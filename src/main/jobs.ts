@@ -168,6 +168,7 @@ async function plan(goal: string, done: JobStep[], problem?: string) {
     {
       max_tokens: 2500,
       system: `${persona()}\n${RULES}\n${profileText()}\nBreak the student's goal into the steps still needed, in order. Each step must be small enough to do in one go (usually 1 to 4 actions) and include every detail (URLs, exact text, choices) so it can be done without the original goal. Group typing into one form into one or two steps. Any submit / send / buy / place-order / post / delete action must be its OWN step (never combined with filling things in), so the student can approve it.
+If the goal already includes what the assignment asks (instructions, rubric, what the syllabus says), that IS the assignment: never plan steps to go read the syllabus, rubric, instructions or course pages again. Plan only the doing (write it, fill it in), starting from the page that's already open.
 Milo checks every step on screen automatically, so NEVER add separate "review", "confirm", "verify" or "make sure" steps, and never write "only if the previous step...". Each step stands alone: it must make sense with no memory of earlier steps.
 Don't add a "report" or "tell the student" step: the answer is given at the end automatically. For reading/research, a step can say what to read (e.g. "read every laptop's name, price and battery on page 1"); what Milo reads is remembered for the final answer.
 Don't write "do not click X yet" in a step; just leave the next action for the next step. The final step should leave the result visible (e.g. the confirmation page). If the goal asks a question, add a last step that opens what's needed to answer it.`,
@@ -353,7 +354,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           step.tries = attempt + 1;
           save(j, deps);
           // The whole goal is NOT shown here: seeing it, his hands ran ahead and did the next steps too.
-          const context = `(This is ONE step of a bigger job. Do only this step, exactly as written, then finish with done. Don't do anything the step doesn't say, even if it looks like the obvious next thing.)`;
+          const context = `(This is ONE step of a bigger job. Do only this step, exactly as written, then finish with done. Don't do anything the step doesn't say, even if it looks like the obvious next thing. Leave other apps, windows and files alone unless this step says otherwise; if you're lost, finish and say what you see.)`;
           const permission = j.approved ? "\n(The student already approved submitting / sending / buying for this job: go ahead without asking.)" : "";
           const retry =
             attempt > 0

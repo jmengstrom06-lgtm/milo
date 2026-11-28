@@ -1319,8 +1319,10 @@ async function doTask(task: string) {
   globalShortcut.register("Escape", () => (taskAbort = true));
   const history: string[] = [];
 
-  // 1) Instant commands (no AI round trip): open apps, sites, tabs, searches.
-  const quick = plan(task);
+  // 1) Instant commands (no AI round trip): open apps, sites, tabs, searches. Only the request itself counts:
+  //    the notes a job adds below it ("the last try didn't work: close the Preview window...") are context for
+  //    the AI, never commands (a note once made Milo quit Chrome and open a download).
+  const quick = plan(task.split("\n")[0]);
   let newTabJustOpened = false;
   try {
     for (const q of quick.steps) {
