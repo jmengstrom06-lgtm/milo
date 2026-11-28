@@ -32,22 +32,7 @@ const SPEC_TOOL = {
       style: { type: "string", enum: ["APA", "MLA", "Chicago", "unspecified"] },
       voice: { type: "string", description: "e.g. 'first person, reflective, professional'." },
       total_words: { type: "number", description: "Total target words (pages x 275 for double-spaced pages)." },
-      parts: {
-        type: "array",
-        description: "EVERY required part in order, matching the instructions exactly (e.g. six topic entries + a synthesis). If parts depend on topics the student chooses, name them generically ('Topic entry 1: OB topic').",
-        items: {
-          type: "object",
-          properties: {
-            heading: { type: "string" },
-            goal: { type: "string" },
-            words: { type: "number" },
-            components: { type: "array", items: { type: "string" }, description: "Required structure inside this part, with any weights, e.g. 'Frame and explain (about 25%): define, theory, distinguish, management question'." },
-            sources: { type: "number", description: "Minimum sources this part must cite." },
-            experience: { type: "boolean", description: "Does this part need the student's own real experience/situation?" },
-          },
-          required: ["heading", "goal", "words", "components", "sources", "experience"],
-        },
-      },
+      part_headings: { type: "array", items: { type: "string" }, description: "EVERY required part in order, matching the instructions exactly (e.g. six topic entries + a synthesis). If parts depend on topics the student chooses, name them generically ('Topic entry 1 (OB)')." },
       source_rule: {
         type: "object",
         properties: {
@@ -71,7 +56,7 @@ const SPEC_TOOL = {
       checks: { type: "array", items: { type: "string" }, description: "Each requirement as a short checklist line (to verify the finished work)." },
       ai_policy: { type: "string", description: "What the material says about AI use, quoted briefly. Empty if nothing." },
     },
-    required: ["title", "style", "voice", "total_words", "parts", "source_rule", "choices", "questions", "checks", "ai_policy"],
+    required: ["title", "style", "voice", "total_words", "part_headings", "source_rule", "choices", "questions", "checks", "ai_policy"],
   },
 };
 
@@ -128,6 +113,31 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
   };
 }
 
+const PARTS_TOOL = {
+  name: "assignment_parts",
+  description: "Each required part in detail.",
+  input_schema: {
+    type: "object",
+    properties: {
+      parts: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            heading: { type: "string" },
+            goal: { type: "string", description: "What this part must do, one sentence." },
+            words: { type: "number" },
+            structure: { type: "string", description: "The required structure inside this part with any weights, separated by ' | ', e.g. 'Frame and explain (about 25%): define, theory, distinguish, management question | Synthesize research (about 35%): ... | Apply and test (about 40%): ...'. Empty if none." },
+            sources: { type: "number", description: "Minimum sources this part must cite." },
+            experience: { type: "boolean", description: "Needs the student's own real experience/situation?" },
+          },
+          required: ["heading", "goal", "words", "structure", "sources", "experience"],
+        },
+      },
+    },
+    required: ["parts"],
+  },
+};
 export let lastSpecError = "";
 export async function buildSpec(brief: string): Promise<Spec | null> {
   const r = await callTool<Record<string, unknown>>(
@@ -146,8 +156,27 @@ export async function buildSpec(brief: string): Promise<Spec | null> {
     bb("assignment", "spec_failed", { error: lastSpecError });
     return null;
   }
-  const s = cleanSpec(r.data);
-  if (!s.parts.length) lastSpecError = `no parts in the answer (parts: ${typeof r.data.parts}, keys: ${Object.keys(r.data).join(",")})`;
+  // the parts in detail, as their own smaller step (one big nested answer came back garbled on long assignments)
+  const heads = (Array.isArray(r.data.part_headings) ? r.data.part_headings : arr(r.data.part_headings)).map((h) => String(h)).filter(Boolean);
+  const pr = await callTool<Record<string, unknown>>(
+    {
+      model: models.smart(),
+      max_tokens: 12000,
+      system: `${persona()}\nDetail each required part of a college assignment exactly as its instructions say: same parts, same order, every structure element and weight, real lengths (pages x 275 words).`,
+      tools: [PARTS_TOOL],
+      tool_choice: { type: "auto" },
+      messages: [{ role: "user", content: `${brief.slice(0, 40000)}\n\nThe required parts, in order:\n${heads.map((h, i) => `${i + 1}. ${h}`).join("\n")}\nTotal length: about ${r.data.total_words} words.` }],
+    },
+    PARTS_TOOL.name
+  ).catch((e) => ({ ok: false as const, text: (e as Error).message }));
+  if (!pr.ok) {
+    lastSpecError = `parts: ${pr.text.slice(0, 280)}`;
+    bb("assignment", "spec_failed", { error: lastSpecError });
+    return null;
+  }
+  const parts = arr(pr.data.parts).map((p) => ({ ...p, components: typeof p.structure === "string" ? (p.structure as string).split(/\s*\|\s*/).filter(Boolean) : p.components }));
+  const s = cleanSpec({ ...r.data, parts });
+  if (!s.parts.length) lastSpecError = `no parts in the answer (headings: ${heads.length}, parts: ${typeof pr.data.parts})`;
   bb("assignment", "spec", { parts: s.parts.length, words: s.totalWords, minSources: s.sourceRule.minTotal, choices: s.choices.length, questions: s.questions.length, style: s.style });
   return s.parts.length ? s : null;
 }
