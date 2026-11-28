@@ -57,7 +57,7 @@ async function plan(ask: PaperAsk, course: string): Promise<Plan> {
       system: `${persona()}\nYou plan college ${ask.kind}s. Target length: about ${ask.words} words. Citation style: ${ask.style}.${course ? ` Class: ${course}.` : ""}`,
       tools: [PLAN_TOOL],
       tool_choice: { type: "auto" }, // "tool"/"any" are refused by the newest models; callTool insists and retries
-      messages: [{ role: "user", content: `Plan a ${ask.kind} on: ${ask.topic}` }],
+      messages: [{ role: "user", content: ask.brief ? `Plan a ${ask.kind} that completes this assignment exactly: follow every requirement (length, parts, what to cover, voice, format).\n\n${ask.brief.slice(0, 8000)}\n\nTopic in short: ${ask.topic}` : `Plan a ${ask.kind} on: ${ask.topic}` }],
     },
     PLAN_TOOL.name
   );
@@ -119,7 +119,7 @@ async function writeSectionOnce(ask: PaperAsk, p: Plan, i: number, sources: (Sou
     model: models.smart(),
     max_tokens: room,
     system: `You write one section of a college ${ask.kind} at a strong undergraduate level: clear, specific, confident, varied sentences, no filler, no clichés ("in today's world", "delve", "tapestry"), no bullet points, no headings. Write ONLY this section's paragraphs, separated by blank lines. Length: ${Math.round(s.words * 0.9)} to ${Math.round(s.words * 1.1)} words. Stay inside that range.
-Use the sources below for facts and cite them in ${ask.style} in-text style ${cite}. Only cite facts that appear in the source notes. Never invent sources, quotes, page numbers or statistics.`,
+Use the sources below for facts and cite them in ${ask.style} in-text style ${cite}. Only cite facts that appear in the source notes. Never invent sources, quotes, page numbers or statistics.${ask.brief ? `\nThis completes a real class assignment. Do exactly what it asks, in the voice it asks for (first person for journals and reflections):\n${ask.brief.slice(0, 3000)}` : ""}`,
     messages: [
       {
         role: "user",
@@ -150,7 +150,7 @@ export async function writePaper(ask: PaperAsk, opts: { course?: string; name?: 
   emit({ stage: "sources", text: "Finding real sources…" });
   bb("paper", "stage", { stage: "sources", sections: p.sections.length });
   // sources are worth waiting for, but not forever: without them he writes from what he knows and says so
-  const sources = await limit(findSources(ask.topic, p.searches), 150, "Finding sources").catch((e) => {
+  const sources = await (ask.noSources ? Promise.resolve([] as (Source & { notes: string })[]) : limit(findSources(ask.topic, p.searches), 150, "Finding sources")).catch((e) => {
     bb("paper", "sources_timeout", { error: (e as Error).message });
     return [] as (Source & { notes: string })[];
   });

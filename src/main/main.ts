@@ -45,7 +45,7 @@ import { homeWin, openHome, toHome } from "./home";
 import { addChunk, discardLecture, fileLecture, finishLecture, finishLeftovers, forgetLectureNote, lectureNow, startLecture } from "./lecture";
 import { classFor, COLORS, loadClasses, saveClasses, SUBJECT_WORDS, type Klass } from "./classes";
 import { mergeD2l } from "./classSync";
-import { parsePaperAsk } from "./paperFormat";
+import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
 import { checkMath, isQuantitative, type MathVerdict } from "./mathcheck";
@@ -58,7 +58,8 @@ import { discussionPlan, draftDiscussion, pickTopic, requirementsOf, toHtml, typ
 import { forgetClasses, readClasses } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
-import { openAssignment } from "./assignmentOpen";
+import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
+import { solveToDoc, sortAssignment, type Sorted } from "./assignmentWork";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
 import { callTool } from "./brain";
@@ -972,6 +973,12 @@ ipcMain.handle("milo:paper", async (_e, request: string, studentName?: string) =
   const ask = parsePaperAsk(String(request ?? ""));
   if (!ask) return { ok: false, text: "Tell me what to write, like “write a 3 page paper on the causes of World War 1.”" };
   if (!ask.topic) return { ok: false, needTopic: true, text: "Sure. What's it about?" };
+  const named = classFor(String(request));
+  const cls = named && [named.name, named.code].some((w) => w && String(request).toLowerCase().includes(w.toLowerCase().split(/\s+/)[0])) ? named : null;
+  return paperJob(ask, cls?.name, studentName);
+});
+/** Write a paper into a new Google Doc, live (the student watches it appear). */
+async function paperJob(ask: PaperAsk, course?: string, studentName?: string) {
   if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
   if (!googleStatus().connected) return { ok: false, connect: true, text: "Connect your Google account first so I can write it in Google Docs. Say connect Google." };
   paperRunning = true;
@@ -982,11 +989,8 @@ ipcMain.handle("milo:paper", async (_e, request: string, studentName?: string) =
     toHome("milo:paper-progress", p);
   };
   try {
-    // the class goes in the MLA header only if they named it (classFor falls back to the active class otherwise)
-    const named = classFor(String(request));
-    const cls = named && [named.name, named.code].some((w) => w && String(request).toLowerCase().includes(w.toLowerCase().split(/\s+/)[0])) ? named : null;
     const r = await writePaper(ask, {
-      course: cls?.name,
+      course,
       name: studentName ? String(studentName).slice(0, 60) : undefined,
       aborted: () => paperStop,
       emit: (p) => {
@@ -1017,7 +1021,7 @@ ipcMain.handle("milo:paper", async (_e, request: string, studentName?: string) =
   } finally {
     paperRunning = false;
   }
-});
+}
 ipcMain.handle("milo:google-send", async (_e, draftId: string) => {
   try {
     await gmailSendDraft(String(draftId));
@@ -1130,6 +1134,45 @@ ipcMain.handle("milo:assignment-open", async (_e, q: { portal: string; title: st
   } catch (e) {
     if (e instanceof SignInNeeded) return { ok: false, signin: true, text: "Your D2L sign-in ran out. Sign in to D2L in Chrome and try again." };
     return { ok: false, text: "I couldn't reach D2L just now." };
+  }
+});
+// "Do it for me": what kind of work it is, then the tool made for that kind (never clicking around a site)
+let opened: { key: string; a: OpenedAssignment; sorted: Sorted } | null = null;
+ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: string; course: string; show?: boolean }) => {
+  try {
+    const a = await openAssignment(String(q.portal), { title: String(q.title ?? ""), course: String(q.course ?? "") });
+    if (!a) return { ok: false, text: `I couldn't find “${q.title}” in your D2L.` };
+    if (q.show) openInChrome(a.url);
+    const sorted = await sortAssignment(a);
+    opened = { key: `${a.course.id}|${a.name}`, a, sorted };
+    return { ok: true, route: sorted.type, name: a.name, course: a.course.short, url: a.url, text: a.text, words: sorted.words, sources: sorted.sources };
+  } catch (e) {
+    if (e instanceof SignInNeeded) return { ok: false, signin: true, text: "Your D2L sign-in ran out. Sign in to D2L in Chrome and try again." };
+    return { ok: false, text: "I couldn't reach D2L just now." };
+  }
+});
+ipcMain.handle("milo:assignment-write", async (_e, studentName?: string) => {
+  const o = opened;
+  if (!o) return { ok: false, text: "Pick the assignment again first." };
+  if (!googleStatus().connected) return { ok: false, connect: true, text: "Connect your Google account first so I can write it in Google Docs. Say connect Google." };
+  const s = o.sorted;
+  const ask: PaperAsk = { topic: s.topic, words: s.words, style: s.style, kind: s.kind, mode: "full", brief: o.a.text, noSources: !s.sources };
+  const r = await paperJob(ask, o.a.course.name, studentName);
+  return r.ok ? { ...r, text: `${r.text} When you're happy with it, download it (File, Download) and turn it in on the D2L page I opened.` } : r;
+});
+ipcMain.handle("milo:assignment-solve", async (_e, portal: string) => {
+  const o = opened;
+  if (!o) return { ok: false, text: "Pick the assignment again first." };
+  if (!googleStatus().connected) return { ok: false, connect: true, text: "Connect your Google account first so I can put the answers in Google Docs. Say connect Google." };
+  try {
+    const r = await solveToDoc(String(portal), o.a);
+    if (!r.ok) return r;
+    openInChrome(r.url);
+    did({ kind: "doc", title: `Answered ${o.a.name}`, detail: `${r.answered || "All"} questions, with the work shown`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
+    return { ok: true, url: r.url, text: `Done. Every answer for ${o.a.name} is in a Google Doc with the work shown. Check it over, then put your answers in and turn it in on D2L.` };
+  } catch (e) {
+    if (e instanceof GoogleNotConnected) return gerr(e);
+    return { ok: false, text: `I hit a problem: ${(e as Error).message.slice(0, 120)}` };
   }
 });
 /** Where Chrome is right now: "d2l" (signed in, on the class site), "signin" (a login page), or "other". */

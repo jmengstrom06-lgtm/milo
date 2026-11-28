@@ -8,7 +8,7 @@ import { attachmentText } from "./assignmentMatch";
 import { callClaude } from "./brain";
 import { models } from "./gateway";
 import { syllabusSource } from "./syllabus";
-import { assignmentsFor, courses, d2lGet, D2L_LE as LE, d2lOrigin, d2lStrip, discussionTopics, matchCourse, type Course } from "./d2l";
+import { assignmentFileUrl, assignmentsFor, courses, d2lGet, D2L_LE as LE, d2lOrigin, d2lStrip, discussionTopics, matchCourse, type Course } from "./d2l";
 
 const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter((w) => w.length > 1 && !/^(the|a|an|my|of|for|and|to|in|on)$/.test(w));
 /** How well a D2L item name matches what the student / the calendar called it (0..1). (pure) */
@@ -46,7 +46,7 @@ async function fromSyllabus(portal: string, c: Course, name: string): Promise<st
   return /^nothing\.?$/i.test(out) ? "" : out.slice(0, 4000);
 }
 
-export type OpenedAssignment = { kind: "assignment" | "quiz" | "discussion"; course: Course; name: string; due: string | null; url: string; text: string };
+export type OpenedAssignment = { kind: "assignment" | "quiz" | "discussion"; course: Course; name: string; due: string | null; url: string; text: string; pdfs?: string[] };
 
 export async function openAssignment(portal: string, want: { title: string; course: string }): Promise<OpenedAssignment | null> {
   const t0 = Date.now();
@@ -61,7 +61,8 @@ export async function openAssignment(portal: string, want: { title: string; cour
       const syl = needsSyllabus(asg.instructions, att) ? await fromSyllabus(portal, course, asg.name) : "";
       const text = [`Assignment: ${asg.name} (${course.name})`, asg.due ? `Due: ${new Date(asg.due).toLocaleString()}` : "", asg.instructions && `Instructions:\n${asg.instructions}`, asg.rubric, att && `From the attached prompt:\n${att}`, syl && `What the syllabus says about it:\n${syl}`, asg.attachments.length ? `Attached files: ${asg.attachments.map((a) => a.name).join(", ")}` : ""].filter(Boolean).join("\n\n");
       bb("assignment", "opened", { kind: "assignment", course: course.short, ms: Date.now() - t0, chars: text.length, rubric: !!asg.rubric, attachment: !!att, syllabus: syl.length });
-      return { kind: "assignment", course, name: asg.name, due: asg.due, url: `${o}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${asg.id}&grpid=0&isprv=0&bp=0&ou=${course.id}`, text };
+      const pdfs = asg.attachments.filter((f) => /\.pdf$/i.test(f.name) && (!f.size || f.size < 8e6)).slice(0, 2).map((f) => assignmentFileUrl(portal, course.id, asg.id, f.fileId));
+      return { kind: "assignment", pdfs, course, name: asg.name, due: asg.due, url: `${o}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${asg.id}&grpid=0&isprv=0&bp=0&ou=${course.id}`, text };
     }
     type Q = { QuizId: number; Name: string; DueDate?: string | null; Description?: { Text?: { Html?: string; Text?: string } } };
     const qs = await d2lGet<{ Objects?: Q[] } | Q[]>(portal, `/d2l/api/le/${LE}/${course.id}/quizzes/`).catch(() => [] as Q[]);

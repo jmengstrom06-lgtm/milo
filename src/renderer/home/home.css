@@ -501,3 +501,4 @@ kbd { font-family: var(--mono); font-weight: 600; font-size: 11px; color: var(--
 .hb-ck.ok { background: rgba(61, 214, 140, 0.15); color: var(--ok); }
 .hb-ck.bad { background: rgba(242, 85, 90, 0.18); color: #ff8a8e; }
 .hb-ck.off { background: rgba(255, 255, 255, 0.06); color: var(--muted); }
+.hb-choice { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 8px 12px 56px; }
