@@ -3,7 +3,7 @@
 import path from "node:path";
 import dotenv from "dotenv";
 import { sortAssignment } from "../src/main/assignmentWork";
-import { buildSpec } from "../src/main/assignmentSpec";
+import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const C = { id: 1, name: "Class", short: "Class", code: "", subject: "" };
@@ -79,7 +79,7 @@ async function main() {
   const specFails: string[] = [];
   for (const [label, brief, check] of SPECS) {
     const sp = await buildSpec(brief);
-    const why = sp ? check(sp) : "no spec";
+    const why = sp ? check(sp) : `no spec (${lastSpecError})`;
     console.log(`${why === true ? "PASS" : "FAIL"} spec: ${label}${sp ? ` -> ${sp.parts.length} parts, ${sp.totalWords} words, ${sp.sourceRule.minTotal} sources (scholarly ${sp.sourceRule.scholarly}), ${sp.choices.length} choices, ${sp.questions.length} questions` : ""}${why === true ? "" : `\n   !! ${why}`}`);
     if (why !== true) specFails.push(label);
   }

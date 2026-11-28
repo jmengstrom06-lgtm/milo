@@ -60,12 +60,12 @@ const SPEC_TOOL = {
       },
       choices: {
         type: "array",
-        description: "Things the student must pick (e.g. '3 organizational behavior topics from the assigned reading'), with the real options listed in the material. Empty if none.",
+        description: "ONLY when the instructions explicitly tell the student to choose something (e.g. 'select 3 OB topics from the assigned reading'), with the real options listed in the material. Empty otherwise: a topic Milo can decide, or one already given, is not a choice.",
         items: { type: "object", properties: { id: { type: "string" }, question: { type: "string" }, options: { type: "array", items: { type: "string" } }, pick: { type: "number" } }, required: ["id", "question", "options", "pick"] },
       },
       questions: {
         type: "array",
-        description: "What ONLY the student knows and the work needs (their real experiences, team, job, goals). Plain, friendly wording, one per needed situation, at most 6. Empty if the work doesn't need personal input.",
+        description: "ONLY when the instructions require the student's own experiences, reflection, situation or opinions (journals, reflections, application sections): what only they know, plain friendly wording, one per needed situation, at most 6. Empty for research papers, briefs, reports, analyses and problem sets that don't ask about the student.",
         items: { type: "object", properties: { id: { type: "string" }, question: { type: "string" }, hint: { type: "string", description: "What a good answer includes, e.g. 'what happened, who was involved, what you did'." }, part: { type: "string", description: "Which part it's for, or 'all'." } }, required: ["id", "question", "hint", "part"] },
       },
       checks: { type: "array", items: { type: "string" }, description: "Each requirement as a short checklist line (to verify the finished work)." },
@@ -115,20 +115,26 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
   };
 }
 
+export let lastSpecError = "";
 export async function buildSpec(brief: string): Promise<Spec | null> {
   const r = await callTool<Record<string, unknown>>(
     {
       model: models.smart(),
-      max_tokens: 6000,
+      max_tokens: 16000,
       system: `${persona()}\nYou read a college assignment's full instructions (from the course site, attached prompt and syllabus) and write down EXACTLY what it requires. Follow the instructions literally: every part, count, length, structure, percentage, source rule and format detail they state. Never shrink or simplify the work. When they say to choose from the assigned reading/topics, list the real options from the material. Ask the student only for what only they know.`,
       tools: [SPEC_TOOL],
       tool_choice: { type: "auto" },
       messages: [{ role: "user", content: brief.slice(0, 40000) }],
     },
     SPEC_TOOL.name
-  ).catch(() => null);
-  if (!r?.ok) return null;
+  ).catch((e) => ({ ok: false as const, text: (e as Error).message }));
+  if (!r.ok) {
+    lastSpecError = r.text.slice(0, 300);
+    bb("assignment", "spec_failed", { error: lastSpecError });
+    return null;
+  }
   const s = cleanSpec(r.data);
+  if (!s.parts.length) lastSpecError = "no parts in the answer";
   bb("assignment", "spec", { parts: s.parts.length, words: s.totalWords, minSources: s.sourceRule.minTotal, choices: s.choices.length, questions: s.questions.length, style: s.style });
   return s.parts.length ? s : null;
 }
