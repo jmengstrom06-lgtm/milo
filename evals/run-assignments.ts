@@ -4,6 +4,8 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { sortAssignment } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
+import { writePartFull } from "../src/main/assignmentWriter";
+import { countWords } from "../src/main/paperFormat";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const C = { id: 1, name: "Class", short: "Class", code: "", subject: "" };
@@ -84,6 +86,31 @@ async function main() {
     if (why !== true) specFails.push(label);
   }
   console.log(`Spec: ${SPECS.length - specFails.length}/${SPECS.length}`);
-  if (rate < 0.9 || specFails.length) process.exit(1);
+  // Writing one full part (Nov 28: parts came back 0-133 of 825 words). Needs its full length, its structure,
+  // the given sources cited, and a marked spot (never an invented story) when the student gave no experience.
+  const writeFails: string[] = [];
+  const sp = await buildSpec(JOURNAL);
+  if (sp) {
+    const part = { ...sp.parts[0], heading: "Topic 1 (OB): Motivation", goal: "Explain motivation (goal-setting theory), synthesize research, apply it to a real situation.", searches: [] as string[] };
+    const srcs = [
+      { kind: "article" as const, title: "Building a practically useful theory of goal setting and task motivation", authors: ["Edwin A. Locke", "Gary P. Latham"], year: 2002, container: "American Psychologist", url: "https://doi.org/10.1037/0003-066X.57.9.705", notes: "A 35-year review of goal-setting research: specific, difficult goals lead to higher performance than vague 'do your best' goals; effects work through attention, effort, persistence and strategy; moderated by commitment, feedback, task complexity and ability." },
+      { kind: "article" as const, title: "Self-determination theory in work organizations: The state of a science", authors: ["Edward L. Deci", "Anja H. Olafsen", "Richard M. Ryan"], year: 2017, container: "Annual Review of Organizational Psychology and Organizational Behavior", url: "https://doi.org/10.1146/annurev-orgpsych-032516-113108", notes: "Autonomous motivation (intrinsic and well-internalized) predicts performance, wellbeing and persistence better than controlled motivation; managers support it through autonomy, competence and relatedness need satisfaction." },
+    ];
+    for (const [label, exp] of [["no experience given", ""], ["with the student's experience", "I work at my family's fastener company. Last summer our warehouse team kept missing same-day ship targets. I suggested we post a daily target per picker and review it at 2pm."]] as const) {
+      const t0 = Date.now();
+      const text = await writePartFull(JOURNAL, sp, part, 0, srcs, exp, "");
+      const w = countWords(text);
+      const why =
+        w < part.words * 0.9 ? `${w} of ${part.words} words` :
+        !/Locke/.test(text) || !/Deci/.test(text) ? "didn't cite both sources" :
+        !exp && !/\[YOUR EXAMPLE:/.test(text) ? "no marked spot for the student's example" :
+        exp && !/warehouse|picker|ship/i.test(text) ? "didn't use the student's experience" :
+        exp && /\[YOUR EXAMPLE:/.test(text) ? "left a blank despite the experience" : true;
+      console.log(`${why === true ? "PASS" : "FAIL"} write: ${label} -> ${w} words in ${((Date.now() - t0) / 1000).toFixed(0)}s${why === true ? "" : `\n   !! ${why}`}`);
+      if (why !== true) writeFails.push(label);
+    }
+  } else writeFails.push("no spec to write from");
+  console.log(`Write: ${2 - writeFails.length}/2`);
+  if (rate < 0.9 || specFails.length || writeFails.length) process.exit(1);
 }
 void main();

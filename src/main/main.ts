@@ -1195,7 +1195,15 @@ ipcMain.handle("milo:assignment-write", async (_e, studentName?: string, answers
       did({ kind: "doc", title: `Wrote ${o.a.name}`, detail: `${r.words.toLocaleString()} words, ${r.sources} sources`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
       track("assignment_written", { words: r.words, target: o.spec.totalWords, sources: r.sources, met: r.checks.filter((c) => c.ok).length, of: r.checks.length, holes: r.placeholders });
       const misses = r.checks.filter((c) => !c.ok).map((c) => c.label);
-      return { ok: true, url: r.url, checks: r.checks, text: `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} sources, written to the instructions.${misses.length ? ` Still to do: ${misses.join("; ")}.` : " Every requirement checks out."} Read it over, make it yours, then turn it in on D2L.` };
+      const unfinished = r.words < o.spec.totalWords * 0.9;
+      return {
+        ok: !unfinished,
+        url: r.url,
+        checks: r.checks,
+        text: unfinished
+          ? `I didn't finish it: ${misses.join("; ")}. What's there is in your Google Docs. Ask me again and I'll write it fresh.`
+          : `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} peer-reviewed sources, written to the instructions.${misses.length ? ` Still to do: ${misses.join("; ")}.` : " Every requirement checks out."} Read it over, make it yours, then turn it in on D2L.`,
+      };
     } catch (e) {
       if (e instanceof GoogleNotConnected) return gerr(e);
       return { ok: false, text: `I hit a problem writing it: ${(e as Error).message.slice(0, 120)}` };

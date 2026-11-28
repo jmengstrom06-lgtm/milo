@@ -151,7 +151,7 @@ type Found = Source & { notes?: string };
 
 /** Scholarly sources that really exist: OpenAlex (250M+ papers, free, no key). Each has a DOI or a landing page. */
 export async function scholarly(query: string, n = 6): Promise<Found[]> {
-  const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&filter=has_doi:true,type:article|review|book-chapter&sort=relevance_score:desc&per_page=${Math.min(n * 2, 20)}&mailto=hello@milo.study`;
+  const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&filter=has_doi:true,type:article|review|book-chapter,language:en,is_paratext:false&sort=relevance_score:desc&per_page=${Math.min(n * 2, 20)}&mailto=hello@milo.study`;
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
     if (!r.ok) return [];
@@ -159,6 +159,9 @@ export async function scholarly(query: string, n = 6): Promise<Found[]> {
     const d = (await r.json()) as { results?: W[] };
     return (d.results ?? [])
       .filter((w) => w.title && w.doi && (w.authorships?.length ?? 0) > 0)
+      // real, established research: not working papers / preprints, not from the future, not ALL-CAPS records
+      .filter((w) => !/working paper|preprint|ssrn|arxiv|research square|biorxiv|medrxiv|zenodo/i.test(w.primary_location?.source?.display_name ?? "") && (w.publication_year ?? 0) <= new Date().getFullYear() && w.title !== w.title!.toUpperCase())
+      .sort((a, b) => Number((b.cited_by_count ?? 0) >= 10) - Number((a.cited_by_count ?? 0) >= 10)) // well-cited first, relevance order otherwise kept
       .slice(0, n)
       .map((w) => ({
         kind: "article" as const,
