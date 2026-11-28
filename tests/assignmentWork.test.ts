@@ -17,3 +17,9 @@ describe("what kind of work it is", () => {
     expect(sortedFrom({ kind: "assignment", name: "X" }, null).type).toBe("other");
   });
 });
+
+import { OUTSIDE_SITE } from "../src/main/assignmentWork";
+describe("homework on a publisher's site", () => {
+  it.each(["Complete Homework 9 in MyLab Statistics", "Mastering Biology Ch 5", "Do the SmartBook in Connect", "WebAssign set 3", "ALEKS objective 4"])("outside: %s", (t) => expect(OUTSIDE_SITE.test(t)).toBe(true));
+  it.each(["Problem Set 7: chapter 7 problems 1-12", "Write a 500 word reflection", "Connect the concepts to your own experience"])("not outside: %s", (t) => expect(OUTSIDE_SITE.test(t)).toBe(false));
+});
