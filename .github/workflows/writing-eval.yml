@@ -29,6 +29,9 @@ on:
       - "evals/run-classes.ts"
       - "src/main/assignmentWork.ts"
       - "evals/run-assignments.ts"
+      - "src/main/assignmentSpec.ts"
+      - "src/main/assignmentWriter.ts"
+      - "src/main/assignmentOpen.ts"
 
 jobs:
   writing:
@@ -61,7 +64,7 @@ jobs:
           CLASSES_ONLY: ${{ github.event.inputs.classes_only }}
           TZ: America/Chicago
         run: npm run eval:classes
-      - name: Assignment sorting bench (real AI, picks the right tool for Do it for me)
+      - name: Assignment bench (real AI: picks the right tool, turns instructions + syllabus into the exact spec)
         if: always()
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

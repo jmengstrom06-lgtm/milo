@@ -68,7 +68,8 @@ contextBridge.exposeInMainWorld("milo", {
   assignmentOpen: (q: { portal: string; title: string; course: string; show?: boolean }) => ipcRenderer.invoke("milo:assignment-open", q),
   chromeD2lState: (portal: string) => ipcRenderer.invoke("milo:chrome-d2l-state", portal),
   assignmentRoute: (q: { portal: string; title: string; course: string; show?: boolean }) => ipcRenderer.invoke("milo:assignment-route", q),
-  assignmentWrite: (name?: string) => ipcRenderer.invoke("milo:assignment-write", name),
+  assignmentWrite: (name?: string, answers?: Record<string, string | string[]>) => ipcRenderer.invoke("milo:assignment-write", name, answers),
+  syllabusPick: () => ipcRenderer.invoke("milo:syllabus-pick"),
   assignmentSolve: (portal: string) => ipcRenderer.invoke("milo:assignment-solve", portal),
   onFlag: (fn: () => void) => {
     const l = () => fn();

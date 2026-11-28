@@ -1,0 +1,151 @@
+// Turn an assignment's instructions (D2L + attached prompt + syllabus) into an exact spec Milo writes to:
+// every required part, its length and structure, the source rules, the voice and format, what the student must
+// choose (topics), and what only the student knows (their own experiences), asked in a short form first.
+// Nothing personal is ever made up. Normalizing and the compliance check are pure (tested).
+
+import { callTool, persona } from "./brain";
+import { log as bb } from "./blackbox";
+import { models } from "./gateway";
+
+export type SpecPart = { heading: string; goal: string; words: number; components: string[]; sources: number; experience: boolean };
+export type Spec = {
+  title: string;
+  style: "APA" | "MLA" | "Chicago";
+  voice: string;
+  totalWords: number;
+  parts: SpecPart[];
+  sourceRule: { minTotal: number; perPart: number; scholarly: boolean; notCounted: string };
+  choices: { id: string; question: string; options: string[]; pick: number }[];
+  questions: { id: string; question: string; hint: string; part: string }[];
+  checks: string[];
+  aiPolicy: string;
+};
+export type Answers = Record<string, string | string[]>;
+
+const SPEC_TOOL = {
+  name: "assignment_spec",
+  description: "Exactly what this assignment requires.",
+  input_schema: {
+    type: "object",
+    properties: {
+      title: { type: "string", description: "A specific working title." },
+      style: { type: "string", enum: ["APA", "MLA", "Chicago", "unspecified"] },
+      voice: { type: "string", description: "e.g. 'first person, reflective, professional'." },
+      total_words: { type: "number", description: "Total target words (pages x 275 for double-spaced pages)." },
+      parts: {
+        type: "array",
+        description: "EVERY required part in order, matching the instructions exactly (e.g. six topic entries + a synthesis). If parts depend on topics the student chooses, name them generically ('Topic entry 1: OB topic').",
+        items: {
+          type: "object",
+          properties: {
+            heading: { type: "string" },
+            goal: { type: "string" },
+            words: { type: "number" },
+            components: { type: "array", items: { type: "string" }, description: "Required structure inside this part, with any weights, e.g. 'Frame and explain (about 25%): define, theory, distinguish, management question'." },
+            sources: { type: "number", description: "Minimum sources this part must cite." },
+            experience: { type: "boolean", description: "Does this part need the student's own real experience/situation?" },
+          },
+          required: ["heading", "goal", "words", "components", "sources", "experience"],
+        },
+      },
+      source_rule: {
+        type: "object",
+        properties: {
+          min_total: { type: "number" },
+          per_part: { type: "number" },
+          scholarly: { type: "boolean", description: "Peer-reviewed / scholarly sources required?" },
+          not_counted: { type: "string", description: "What doesn't count toward the minimum (e.g. 'the assigned textbooks')." },
+        },
+        required: ["min_total", "per_part", "scholarly", "not_counted"],
+      },
+      choices: {
+        type: "array",
+        description: "Things the student must pick (e.g. '3 organizational behavior topics from the assigned reading'), with the real options listed in the material. Empty if none.",
+        items: { type: "object", properties: { id: { type: "string" }, question: { type: "string" }, options: { type: "array", items: { type: "string" } }, pick: { type: "number" } }, required: ["id", "question", "options", "pick"] },
+      },
+      questions: {
+        type: "array",
+        description: "What ONLY the student knows and the work needs (their real experiences, team, job, goals). Plain, friendly wording, one per needed situation, at most 6. Empty if the work doesn't need personal input.",
+        items: { type: "object", properties: { id: { type: "string" }, question: { type: "string" }, hint: { type: "string", description: "What a good answer includes, e.g. 'what happened, who was involved, what you did'." }, part: { type: "string", description: "Which part it's for, or 'all'." } }, required: ["id", "question", "hint", "part"] },
+      },
+      checks: { type: "array", items: { type: "string" }, description: "Each requirement as a short checklist line (to verify the finished work)." },
+      ai_policy: { type: "string", description: "What the material says about AI use, quoted briefly. Empty if nothing." },
+    },
+    required: ["title", "style", "voice", "total_words", "parts", "source_rule", "choices", "questions", "checks", "ai_policy"],
+  },
+};
+
+const num = (x: unknown, lo: number, hi: number, d: number) => {
+  const n = Math.round(Number(x));
+  return isFinite(n) && n >= lo ? Math.min(hi, n) : d;
+};
+const str = (x: unknown, n = 400) => (typeof x === "string" ? x.trim().slice(0, n) : "");
+/** Clean what the model returned into a usable spec. Parts' words add up to the total. (pure) */
+export function cleanSpec(raw: Record<string, unknown>): Spec {
+  const parts = (Array.isArray(raw.parts) ? raw.parts : []).slice(0, 14).map((p: Record<string, unknown>) => ({
+    heading: str(p.heading, 120) || "Section",
+    goal: str(p.goal, 500),
+    words: num(p.words, 50, 4000, 300),
+    components: (Array.isArray(p.components) ? p.components : []).map((c) => str(c, 400)).filter(Boolean).slice(0, 8),
+    sources: num(p.sources, 0, 10, 0),
+    experience: !!p.experience,
+  }));
+  const sum = parts.reduce((n, p) => n + p.words, 0);
+  const total = num(raw.total_words, 100, 15000, sum || 800);
+  if (parts.length && sum && Math.abs(sum - total) / total > 0.15) for (const p of parts) p.words = Math.max(60, Math.round((p.words / sum) * total));
+  const sr = (raw.source_rule ?? {}) as Record<string, unknown>;
+  const style = (["APA", "MLA", "Chicago"] as const).includes(raw.style as never) ? (raw.style as Spec["style"]) : "APA";
+  return {
+    title: str(raw.title, 160) || "Assignment",
+    style,
+    voice: str(raw.voice, 200),
+    totalWords: parts.length ? parts.reduce((n, p) => n + p.words, 0) : total,
+    parts,
+    sourceRule: { minTotal: num(sr.min_total, 0, 60, 0), perPart: num(sr.per_part, 0, 10, 0), scholarly: !!sr.scholarly, notCounted: str(sr.not_counted, 200) },
+    choices: (Array.isArray(raw.choices) ? raw.choices : [])
+      .map((c: Record<string, unknown>, i) => ({ id: str(c.id, 40) || `c${i}`, question: str(c.question, 200), options: (Array.isArray(c.options) ? c.options : []).map((o) => str(o, 120)).filter(Boolean).slice(0, 24), pick: num(c.pick, 1, 12, 1) }))
+      .filter((c) => c.question && c.options.length)
+      .slice(0, 4),
+    questions: (Array.isArray(raw.questions) ? raw.questions : [])
+      .map((q: Record<string, unknown>, i) => ({ id: str(q.id, 40) || `q${i}`, question: str(q.question, 300), hint: str(q.hint, 200), part: str(q.part, 120) || "all" }))
+      .filter((q) => q.question)
+      .slice(0, 8),
+    checks: (Array.isArray(raw.checks) ? raw.checks : []).map((c) => str(c, 200)).filter(Boolean).slice(0, 14),
+    aiPolicy: str(raw.ai_policy, 400),
+  };
+}
+
+export async function buildSpec(brief: string): Promise<Spec | null> {
+  const r = await callTool<Record<string, unknown>>(
+    {
+      model: models.smart(),
+      max_tokens: 6000,
+      system: `${persona()}\nYou read a college assignment's full instructions (from the course site, attached prompt and syllabus) and write down EXACTLY what it requires. Follow the instructions literally: every part, count, length, structure, percentage, source rule and format detail they state. Never shrink or simplify the work. When they say to choose from the assigned reading/topics, list the real options from the material. Ask the student only for what only they know.`,
+      tools: [SPEC_TOOL],
+      tool_choice: { type: "auto" },
+      messages: [{ role: "user", content: brief.slice(0, 40000) }],
+    },
+    SPEC_TOOL.name
+  ).catch(() => null);
+  if (!r?.ok) return null;
+  const s = cleanSpec(r.data);
+  bb("assignment", "spec", { parts: s.parts.length, words: s.totalWords, minSources: s.sourceRule.minTotal, choices: s.choices.length, questions: s.questions.length, style: s.style });
+  return s.parts.length ? s : null;
+}
+
+export type Written = { heading: string; words: number; sources: number; placeholders: number };
+/** Did the finished work meet the spec? One line per requirement, true when met. (pure) */
+export function complianceOf(spec: Spec, done: Written[], distinctSources: number): { ok: boolean; label: string }[] {
+  const out: { ok: boolean; label: string }[] = [];
+  out.push({ ok: done.length >= spec.parts.length, label: `${done.length} of ${spec.parts.length} parts` });
+  const total = done.reduce((n, d) => n + d.words, 0);
+  out.push({ ok: total >= spec.totalWords * 0.9, label: `${total.toLocaleString()} words (needs about ${spec.totalWords.toLocaleString()})` });
+  const short = done.filter((d, i) => spec.parts[i] && d.words < spec.parts[i].words * 0.85);
+  if (short.length) out.push({ ok: false, label: `Short: ${short.map((d) => d.heading).join(", ")}` });
+  if (spec.sourceRule.minTotal) out.push({ ok: distinctSources >= spec.sourceRule.minTotal, label: `${distinctSources} ${spec.sourceRule.scholarly ? "peer-reviewed " : ""}sources (needs ${spec.sourceRule.minTotal}+)` });
+  const thin = done.filter((d, i) => spec.parts[i] && d.sources < spec.parts[i].sources);
+  if (thin.length) out.push({ ok: false, label: `Needs more sources: ${thin.map((d) => d.heading).join(", ")}` });
+  const holes = done.reduce((n, d) => n + d.placeholders, 0);
+  if (holes) out.push({ ok: false, label: `${holes} spot${holes > 1 ? "s" : ""} marked for your own example` });
+  return out;
+}

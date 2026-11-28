@@ -24,7 +24,7 @@ import { checkupLine, type CheckItem } from "../main/checkup";
 import { sweepCore, sweepSummary } from "../main/sweepCore";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
-import { ClassesCard, DiscussionCard, EditsCard, SourcesCard } from "./WritingCards";
+import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
 import Onboarding, { setupDone } from "./Onboarding";
 import ActivityPanel from "./ActivityPanel";
@@ -164,6 +164,7 @@ export default function App() {
   const [sources, setSources] = useState<Extract<MiloCiteResult, { ok: true }> | null>(null);
   const [discussion, setDiscussion] = useState<Extract<MiloDraftResult, { ok: true }> | null>(null);
   const [classes, setClasses] = useState<Extract<MiloClassesResult, { ok: true }> | null>(null);
+  const [asking, setAsking] = useState<{ name: string; spec: MiloSpec; run: number } | null>(null);
   const [writingBusy, setWritingBusy] = useState(false);
   const writingOn = useRef(false);
   const droppedPath = useRef<string | null>(null);
@@ -1169,6 +1170,7 @@ export default function App() {
         setBubble(`Opening ${item.title}…`);
         const a = await window.milo.assignmentOpen({ portal, title: item.title, course: item.course, show: true }).catch(() => null);
         if (id !== hwRun.current) return;
+        if (a?.ok && a.missing?.includes("syllabus")) return void askForSyllabus(a.course, () => void startHomework(text, byVoice, hw, preset));
         if (a?.ok) {
           bb("homework_direct", { kind: a.kind, course: a.course });
           setBubble("Reading the assignment…");
@@ -1313,6 +1315,7 @@ export default function App() {
     setSources(null);
     setDiscussion(null);
     setClasses(null);
+    setAsking(null);
     hover(false);
   };
   const writingStart = (line: string) => {
@@ -1946,7 +1949,43 @@ export default function App() {
   };
   /** Milo works through the assignment as a job and stops before turning it in: graded work is always the
    *  student's click (the job engine and the browser both hold that button, even if they say "and submit it"). */
+  /** The instructions say "see the syllabus" and D2L won't give it: ask for the file (once per class), then go on. */
+  const askForSyllabus = async (course: string, then: () => void) => {
+    setMood("idle");
+    bb("syllabus_ask", { course });
+    setOffer({
+      seen: `The instructions are in your ${course} syllabus`,
+      options: [
+        {
+          label: "Choose syllabus file",
+          say: "",
+          run: () =>
+            void window.milo.syllabusPick().then(async (r) => {
+              if (!r.ok) return void (r.text && say(r.text).then(() => setBubble(null)));
+              await say(r.text);
+              then();
+            }),
+        },
+      ],
+    });
+    await say(`The instructions say to follow your ${course} syllabus, and I can't open it from D2L. Pick the syllabus file and I'll follow it exactly.`);
+    setBubble(null);
+  };
+  /** Write the assignment to its spec with the student's answers, in a Google Doc they watch fill in. */
+  const writeAssignment = async (run: number, answers: Record<string, string | string[]>) => {
+    setAsking(null);
+    hover(false);
+    setMood("writing");
+    await say("Writing it now, part by part, in a Google Doc. You can watch it appear.");
+    const w = await window.milo.assignmentWrite(name || undefined, answers).catch(() => ({ ok: false as const, text: "Something went wrong writing it. Try again." }));
+    if (run !== hwRun.current) return;
+    setMood(w.ok ? "happy" : "idle");
+    if (w.ok) sfx.success();
+    await say(w.text);
+    setBubble(null);
+  };
   const doItForMe = async (item: { title: string; course: string; due: string }) => {
+    if (await heldBack("write", `${item.course} ${item.title}`)) return; // only if they turned on "follow my syllabus AI rules" for this class
     const run = ++hwRun.current;
     closePlan();
     hush();
@@ -1958,7 +1997,19 @@ export default function App() {
       const r = await window.milo.assignmentRoute({ portal, title: item.title, course: item.course, show: true }).catch(() => null);
       if (run !== hwRun.current) return;
       if (r?.ok) {
-        bb("do_route", { route: r.route, course: r.course });
+        bb("do_route", { route: r.route, course: r.course, need: r.need ?? null, spec: !!r.spec });
+        if (r.need === "syllabus") return void askForSyllabus(r.course, () => void doItForMe(item));
+        if (r.route === "writing" && r.spec) {
+          // ask what only they know (and the choices the assignment leaves them) before writing a word
+          if (r.spec.questions.length || r.spec.choices.length) {
+            setMood("happy");
+            setBubble(null);
+            setAsking({ name: r.name, spec: r.spec, run });
+            await say(`Got the instructions${r.spec.usedSyllabus ? " from your syllabus" : ""}: ${r.spec.parts.length} parts, about ${r.spec.totalWords.toLocaleString()} words. ${r.spec.questions.length ? "It needs your real experiences, so fill in what you can and hit Write it." : "Pick your topics, or just hit Write it."}`);
+            return setBubble(null);
+          }
+          return void writeAssignment(run, {});
+        }
         if (r.route === "writing") {
           setMood("writing");
           setBubble(null);
@@ -5177,6 +5228,7 @@ export default function App() {
       {edits && <EditsCard r={edits} style={panelStyle} hover={hover} onClose={closeWriting} onUndone={(n) => void say(`Undid ${n === 1 ? "that one" : `${n} changes`}.`).then(() => setBubble(null))} />}
       {sources && <SourcesCard r={sources} style={panelStyle} hover={hover} onClose={closeWriting} />}
       {classes && <ClassesCard r={classes} style={panelStyle} hover={hover} onClose={closeWriting} />}
+      {asking && <QuestionsCard key={asking.run} name={asking.name} spec={asking.spec} style={panelStyle} hover={hover} onWrite={(a) => void writeAssignment(asking.run, a)} onClose={() => (setAsking(null), hover(false))} />}
       {discussion && (
         <DiscussionCard
           key={discussion.draft.body.slice(0, 40)}

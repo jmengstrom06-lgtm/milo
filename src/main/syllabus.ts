@@ -4,7 +4,7 @@
 
 import zlib from "node:zlib";
 import { log as bb } from "./blackbox";
-import { contentTopics, fileBase64, type Course } from "./d2l";
+import { contentTopics, d2lOrigin, fileBase64, type Course } from "./d2l";
 import { findBook, readSyllabus, setScheme } from "./gradebook";
 
 export type Scale = { letter: string; min: number }[];
@@ -98,7 +98,7 @@ export async function readTopic(portal: string, t: { Title: string; Url: string 
   const buf = Buffer.from(b64, "base64");
   let text = "";
   let pdf: string | undefined;
-  if (ext === "docx") text = docxText(buf);
+  if (ext === "docx" || (buf.subarray(0, 2).toString() === "PK" && buf.includes("word/"))) text = docxText(buf); // a .docx, even behind a link with no extension
   else if (ext === "pdf" || buf.subarray(0, 4).toString() === "%PDF") pdf = b64;
   else text = buf.toString("utf8").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
   return text || pdf ? { text, pdf, title: t.Title, ext } : null;
@@ -129,7 +129,47 @@ export async function syllabusSource(
   // the course homepage's Overview often has the syllabus attached
   const ov = await courseOverviewFile(portal, c).catch(() => null);
   if (ov) return ov;
+  // or it's a "Syllabus" link in the course's top menu (a custom link, often to a file somewhere else)
+  const nav = await navbarSyllabus(portal, c).catch((e) => (bb("syllabus", "navbar_failed", { error: (e as Error).message.slice(0, 80) }), null));
+  if (nav) return nav;
   bb("syllabus", "not_found", { course: c.short, topics: topics.length, candidates: ranked.length });
+  return null;
+}
+
+/** The links on a page whose text says syllabus (course menu, homepage widgets). (pure) */
+export function syllabusLinks(html: string, origin: string): string[] {
+  const out: string[] = [];
+  for (const m of html.matchAll(/<(?:a|d2l-menu-item-link|d2l-navigation-link[\w-]*)\b[^>]*?\bhref="([^"]+)"[^>]*>([\s\S]{0,300}?)<\/(?:a|d2l-menu-item-link|d2l-navigation-link[\w-]*)>/gi)) {
+    const text = m[2].replace(/<[^>]+>/g, " ");
+    const attrs = m[0].slice(0, 400);
+    if (/syllab/i.test(text) || /(text|title|aria-label)="[^"]*syllab/i.test(attrs)) {
+      const href = m[1].replace(/&amp;/g, "&");
+      out.push(/^https?:/.test(href) ? href : `${origin}${href.startsWith("/") ? "" : "/"}${href}`);
+    }
+  }
+  return [...new Set(out)];
+}
+/** Follow the course menu's Syllabus link to the actual document (a file, or a page that points to one). */
+async function navbarSyllabus(portal: string, c: Course) {
+  const origin = d2lOrigin(portal);
+  const b64 = await fileBase64(portal, `${origin}/d2l/home/${c.id}`, 6e6).catch(() => null);
+  const links = b64 ? syllabusLinks(Buffer.from(b64, "base64").toString("utf8"), origin) : [];
+  bb("syllabus", "navbar_links", { course: c.short, found: links.length });
+  for (const url of links.slice(0, 3)) {
+    const got = await readTopic(portal, { Title: "Syllabus (course menu)", Url: url });
+    if (got?.pdf) return got;
+    if (got?.text && got.text.length > 1500 && !/<html|sign in|log in/i.test(got.text.slice(0, 400))) return got;
+    // a page that only points at the file: follow its first document link
+    const raw = await fileBase64(portal, url, 6e6).catch(() => null);
+    const html = raw ? Buffer.from(raw, "base64").toString("utf8") : "";
+    const doc = html.match(/(?:href|src)="([^"]+\.(?:pdf|docx?)(?:\?[^"]*)?)"/i)?.[1] ?? html.match(/(?:window\.location|location\.href)\s*=\s*['"]([^'"]+)['"]/i)?.[1] ?? html.match(/<iframe[^>]+src="([^"]+)"/i)?.[1];
+    if (doc) {
+      const abs = /^https?:/.test(doc) ? doc : `${origin}${doc.startsWith("/") ? "" : "/"}${doc.replace(/&amp;/g, "&")}`;
+      const g2 = await readTopic(portal, { Title: "Syllabus (course menu)", Url: abs });
+      if (g2 && (g2.pdf || g2.text.length > 1500)) return g2;
+    }
+    bb("syllabus", "navbar_unreadable", { course: c.short, host: (() => { try { return new URL(url).host; } catch { return ""; } })() });
+  }
   return null;
 }
 
