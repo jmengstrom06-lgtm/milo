@@ -81,7 +81,7 @@ async function finalParts(brief: string, spec: Spec, answers: Answers): Promise<
     {
       model: models.smart(),
       max_tokens: 3000,
-      system: `${persona()}\nYou finalize the parts of a college assignment. Keep exactly the parts given, in order (same count). Fill in the student's choices (e.g. which topic each entry covers). If they didn't choose, pick sensible options from the listed ones, all different.`,
+      system: `${persona()}\nYou finalize the parts of a college assignment. Keep exactly the parts given, in order (same count). Fill in the student's choices (e.g. which topic each entry covers). If they didn't choose, pick sensible options from the listed ones: every part a clearly different topic, never two that overlap (e.g. not "competitive advantage" and "resource-based view" both).`,
       tools: [FINAL_TOOL],
       tool_choice: { type: "auto" },
       messages: [{ role: "user", content: `Assignment:\n${brief.slice(0, 12000)}\n\nParts:\n${spec.parts.map((p, i) => `${i + 1}. ${p.heading}: ${p.goal}`).join("\n")}\n\nChoices to fill:\n${spec.choices.map((c) => `- ${c.question} (pick ${c.pick}) from: ${c.options.join("; ")}`).join("\n") || "(none)"}\n\nThe student said:\n${answersText(spec, answers) || "(nothing)"}` }],
@@ -112,14 +112,31 @@ async function sourcesFor(p: Part, need: number, used: Set<string>): Promise<Src
   return out;
 }
 
-async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string): Promise<string> {
+/** One part, at its full length. The model can spend its budget thinking and stop early (Nov 28: parts came back
+ *  with 0-133 of 825 words), so: lots of room, and if it comes back short, continue from exactly where it stopped. */
+export async function writePartFull(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string): Promise<string> {
+  let text = "";
+  for (let round = 0; round < 4 && countWords(text) < p.words * 0.9; round++) {
+    const left = Math.max(120, p.words - countWords(text));
+    const more = await writePart(brief, spec, p, i, srcs, experience, soFar, text, round === 0 ? Math.max(12000, p.words * 6 + 6000) : 20000, left).catch((e) => {
+      bb("assignment", "part_error", { n: i + 1, round, error: (e as Error).message.slice(0, 100) });
+      return "";
+    });
+    if (!more.trim()) continue;
+    // a cut-off sentence continues on the same line; a finished paragraph starts a new one
+    text = !text ? more.trim() : /[.!?"”)\]]\s*$/.test(text) ? `${text}\n\n${more.trim()}` : `${text} ${more.trim()}`;
+    if (round) bb("assignment", "part_continued", { n: i + 1, round, words: countWords(text), target: p.words });
+  }
+  return text;
+}
+async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string, sofarPart = "", room = 12000, left = p.words): Promise<string> {
   const style = spec.style === "MLA" ? "MLA" : "APA";
   const list = srcs.map((s, n) => `[${n + 1}] cite as ${citeAs(s, style)}: ${s.title} (${s.container || "journal"}, ${s.year ?? ""})\n    abstract: ${s.notes}`).join("\n");
   const needsMe = p.experience;
   const r = await callClaude({
     model: models.smart(),
-    max_tokens: Math.max(3000, p.words * 3 + 1500),
-    system: `${persona()}\nYou write ONE part of a college student's assignment, exactly to its instructions, at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. Length: ${Math.round(p.words * 0.92)} to ${Math.round(p.words * 1.08)} words.
+    max_tokens: room,
+    system: `${persona()}\nYou write ONE part of a college student's assignment, exactly to its instructions, at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. ${sofarPart ? `Length of what you add now: about ${left} words (the whole part must reach ${p.words}).` : `Length: ${Math.round(p.words * 0.95)} to ${Math.round(p.words * 1.08)} words. Write the whole part now, at full length.`}
 Required structure for this part (follow it, in this order, with these proportions):
 ${p.components.map((c) => `- ${c}`).join("\n") || "- (as the goal says)"}
 Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers.
@@ -127,7 +144,7 @@ ${needsMe ? (experience ? `The student's own real experience for this part is be
     messages: [
       {
         role: "user",
-        content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThis part (${i + 1} of ${spec.parts.length}): ${p.heading}\nGoal: ${p.goal}\n\nSources:\n${list || "(none found: write from the course material and don't cite)"}\n\n${experience ? `The student's experience:\n${experience}\n\n` : ""}The work so far (end):\n${soFar.slice(-1500) || "(nothing yet)"}\n\nWrite this part now.`,
+        content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThis part (${i + 1} of ${spec.parts.length}): ${p.heading}\nGoal: ${p.goal}\n\nSources:\n${list || "(none found: write from the course material and don't cite)"}\n\n${experience ? `The student's experience:\n${experience}\n\n` : ""}The work so far (end):\n${soFar.slice(-1500) || "(nothing yet)"}\n\n${sofarPart ? `What's written of THIS part so far:\n${sofarPart}\n\nContinue it from exactly where it stops (finish a cut-off sentence first), covering the rest of the required structure. Don't repeat anything already written.` : "Write this part now."}`,
       },
     ],
   });
@@ -160,7 +177,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     if (opts.aborted?.()) break;
     const p = plan.parts[i];
     emit({ stage: "writing", text: `Writing part ${i + 1} of ${plan.parts.length}: ${p.heading}`, url: doc.url, step: i + 1, of: plan.parts.length });
-    const text = await writePart(brief, spec, p, i, perPart[i], experienceFor(spec, answers, p.heading, i), body);
+    const text = await writePartFull(brief, spec, p, i, perPart[i], experienceFor(spec, answers, p.heading, i), body);
     body += `\n\n${text}`;
     await add([{ text: p.heading, role: "heading" }, ...text.split(/\n\s*\n/).map((x) => ({ text: x.trim(), role: "body" as const }))]);
     done.push({ heading: p.heading, words: countWords(text), sources: perPart[i].filter((s) => text.includes(citeAs(s, spec.style === "MLA" ? "MLA" : "APA").slice(1, 12))).length || perPart[i].length, placeholders: (text.match(/\[YOUR EXAMPLE:/g) ?? []).length });
