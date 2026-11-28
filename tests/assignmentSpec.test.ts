@@ -33,9 +33,11 @@ describe("the spec keeps the assignment's real size and rules", () => {
     expect(s.questions.map((q) => q.id)).toEqual(["q1", "q2"]);
     expect(s.aiPolicy).toMatch(/Grammarly/);
   });
-  it("parts that don't add up are scaled to the stated total", () => {
-    const t = cleanSpec({ ...RAW, total_words: 3000 });
-    expect(Math.abs(t.totalWords - 3000)).toBeLessThan(20);
+  it("the parts' own lengths win over a lower stated total (three pages each is three pages each)", () => {
+    expect(cleanSpec({ ...RAW, total_words: 2200 }).totalWords).toBe(5500);
+  });
+  it("parts shorter than the stated total are stretched to it", () => {
+    expect(Math.abs(cleanSpec({ ...RAW, total_words: 8000 }).totalWords - 8000)).toBeLessThan(20);
   });
   it("nonsense in = safe values out", () => {
     const t = cleanSpec({ parts: [{ heading: "", words: -4 }], choices: [{ question: "q", options: [] }] });

@@ -90,7 +90,8 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
   }));
   const sum = parts.reduce((n, p) => n + p.words, 0);
   const total = num(raw.total_words, 100, 15000, sum || 800);
-  if (parts.length && sum && Math.abs(sum - total) / total > 0.15) for (const p of parts) p.words = Math.max(60, Math.round((p.words / sum) * total));
+  // the parts' own lengths (worked out from "three pages each") win; a stated total only ever stretches short parts
+  if (parts.length && sum && sum < total * 0.85) for (const p of parts) p.words = Math.max(60, Math.round((p.words / sum) * total));
   const sr = (typeof raw.source_rule === "string" ? (() => { try { return JSON.parse(raw.source_rule as string); } catch { return {}; } })() : raw.source_rule ?? {}) as Record<string, unknown>;
   const style = (["APA", "MLA", "Chicago"] as const).includes(raw.style as never) ? (raw.style as Spec["style"]) : "APA";
   return {
