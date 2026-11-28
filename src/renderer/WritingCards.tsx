@@ -254,3 +254,82 @@ export function ClassesCard({ r, style, hover, onClose }: { r: Extract<MiloClass
     </div>
   );
 }
+
+/** Before Milo writes an assignment: what it requires (from the instructions + syllabus), the choices it leaves
+ *  to the student, and what only they know (their real experiences). Blank answers = marked spots, never made up. */
+export function QuestionsCard({
+  name,
+  spec,
+  style,
+  hover,
+  onWrite,
+  onClose,
+}: {
+  name: string;
+  spec: MiloSpec;
+  style: React.CSSProperties;
+  hover: Hover;
+  onWrite: (answers: Record<string, string | string[]>) => void;
+  onClose: () => void;
+}) {
+  const [a, setA] = useState<Record<string, string | string[]>>({});
+  const toggle = (id: string, opt: string, max: number) =>
+    setA((x) => {
+      const cur = (x[id] as string[] | undefined) ?? [];
+      const next = cur.includes(opt) ? cur.filter((o) => o !== opt) : cur.length < max ? [...cur, opt] : cur;
+      return { ...x, [id]: next };
+    });
+  const answered = spec.questions.filter((q) => String(a[q.id] ?? "").trim()).length;
+  return (
+    <div className="wc wc--tall" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label={`Before I write ${name}`}>
+      <div className="wc__head">
+        <div>
+          <b>{name}</b>
+          <small>
+            {spec.parts.length} parts · about {spec.totalWords.toLocaleString()} words{spec.minSources ? ` · ${spec.minSources}+ ${spec.scholarly ? "peer-reviewed " : ""}sources` : ""}
+            {spec.usedSyllabus ? " · from your syllabus" : ""}
+          </small>
+        </div>
+        <button className="wc__x" onClick={onClose} aria-label="Close">
+          ✕
+        </button>
+      </div>
+      {spec.aiPolicy && <div className="wc__notes"><small>Your syllabus on AI: “{spec.aiPolicy.slice(0, 220)}”</small></div>}
+      <div className="qc__body">
+        <details className="qc__req">
+          <summary>What it requires ({spec.checks.length})</summary>
+          <ul>{spec.checks.map((c, i) => <li key={i}>{c}</li>)}</ul>
+        </details>
+        {spec.choices.map((c) => (
+          <div className="qc__q" key={c.id}>
+            <b>{c.question}</b>
+            <small>Pick {c.pick}, or leave it and I'll choose</small>
+            <div className="qc__opts">
+              {c.options.map((o) => {
+                const on = ((a[c.id] as string[] | undefined) ?? []).includes(o);
+                return (
+                  <button key={o} className={`qc__opt ${on ? "is-on" : ""}`} onClick={() => toggle(c.id, o, c.pick)}>
+                    {o}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+        {spec.questions.map((q) => (
+          <label className="qc__q" key={q.id}>
+            <b>{q.question}</b>
+            <small>{q.hint}</small>
+            <textarea rows={3} value={String(a[q.id] ?? "")} onChange={(e) => setA((x) => ({ ...x, [q.id]: e.target.value }))} placeholder="Your real experience, in your own words" />
+          </label>
+        ))}
+      </div>
+      <div className="wc__foot">
+        <small className="wc__fine">{spec.questions.length ? (answered < spec.questions.length ? "Blank ones become marked spots for you. I never make up your experiences." : "All set.") : ""}</small>
+        <button className="wc__go" onClick={() => onWrite(a)}>
+          Write it
+        </button>
+      </div>
+    </div>
+  );
+}

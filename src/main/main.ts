@@ -12,6 +12,7 @@ import {
   shell,
   powerMonitor,
   Notification,
+  dialog,
 } from "electron";
 import path from "node:path";
 import fs from "node:fs";
@@ -59,7 +60,10 @@ import { forgetClasses, readClasses } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
-import { solveToDoc, sortAssignment, type Sorted } from "./assignmentWork";
+import { solveToDoc, sortAssignment, sortedFrom, type Sorted } from "./assignmentWork";
+import { buildSpec, type Answers, type Spec } from "./assignmentSpec";
+import { writeToSpec } from "./assignmentWriter";
+import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
 import { callTool } from "./brain";
@@ -86,7 +90,7 @@ import { loadRules, saveRule } from "./classRulesStore";
 import { setStudentContext, type StudentContext } from "./studentContext";
 import { checklist, problems, type FixKind, type Probe } from "./checkup";
 import { clampRect, decideTarget, namesATarget, worthFocusing } from "./areaRules";
-import { syllabusSource } from "./syllabus";
+import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
 import { Action, askMilo, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult } from "./brain";
@@ -1130,31 +1134,75 @@ ipcMain.handle("milo:assignment-open", async (_e, q: { portal: string; title: st
     const a = await openAssignment(String(q.portal), { title: String(q.title ?? ""), course: String(q.course ?? "") });
     if (!a) return { ok: false, text: `I couldn't find “${q.title}” in your D2L.` };
     if (q.show) openInChrome(a.url);
-    return { ok: true, kind: a.kind, name: a.name, course: a.course.short, due: a.due, url: a.url, text: a.text };
+    opened = { key: `${a.course.id}|${a.name}`, a, sorted: sortedFrom(a, null), spec: null, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } };
+    return { ok: true, kind: a.kind, name: a.name, course: a.course.short, due: a.due, url: a.url, text: a.text, missing: a.missing ?? [] };
   } catch (e) {
     if (e instanceof SignInNeeded) return { ok: false, signin: true, text: "Your D2L sign-in ran out. Sign in to D2L in Chrome and try again." };
     return { ok: false, text: "I couldn't reach D2L just now." };
   }
 });
 // "Do it for me": what kind of work it is, then the tool made for that kind (never clicking around a site)
-let opened: { key: string; a: OpenedAssignment; sorted: Sorted } | null = null;
+let opened: { key: string; a: OpenedAssignment; sorted: Sorted; spec: Spec | null; portal: string; want: { title: string; course: string } } | null = null;
 ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: string; course: string; show?: boolean }) => {
   try {
     const a = await openAssignment(String(q.portal), { title: String(q.title ?? ""), course: String(q.course ?? "") });
     if (!a) return { ok: false, text: `I couldn't find “${q.title}” in your D2L.` };
     if (q.show) openInChrome(a.url);
+    // The instructions point somewhere Milo can't reach (the syllabus): ask for it, never guess the requirements.
+    if (a.missing?.includes("syllabus")) {
+      opened = { key: `${a.course.id}|${a.name}`, a, sorted: sortedFrom(a, null), spec: null, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } };
+      return { ok: true, need: "syllabus", route: "other", name: a.name, course: a.course.short, url: a.url, text: a.text, words: 0, sources: false };
+    }
     const sorted = await sortAssignment(a);
-    opened = { key: `${a.course.id}|${a.name}`, a, sorted };
-    return { ok: true, route: sorted.type, name: a.name, course: a.course.short, url: a.url, text: a.text, words: sorted.words, sources: sorted.sources };
+    const spec = sorted.type === "writing" ? await buildSpec(a.text) : null;
+    opened = { key: `${a.course.id}|${a.name}`, a, sorted, spec, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } };
+    return {
+      ok: true,
+      route: sorted.type,
+      name: a.name,
+      course: a.course.short,
+      url: a.url,
+      text: a.text,
+      words: spec?.totalWords ?? sorted.words,
+      sources: sorted.sources,
+      spec: spec ? { parts: spec.parts.map((p) => ({ heading: p.heading, words: p.words })), totalWords: spec.totalWords, minSources: spec.sourceRule.minTotal, scholarly: spec.sourceRule.scholarly, choices: spec.choices, questions: spec.questions, checks: spec.checks, aiPolicy: spec.aiPolicy, usedSyllabus: !!a.usedSyllabus } : null,
+    };
   } catch (e) {
     if (e instanceof SignInNeeded) return { ok: false, signin: true, text: "Your D2L sign-in ran out. Sign in to D2L in Chrome and try again." };
     return { ok: false, text: "I couldn't reach D2L just now." };
   }
 });
-ipcMain.handle("milo:assignment-write", async (_e, studentName?: string) => {
+ipcMain.handle("milo:assignment-write", async (_e, studentName?: string, answers?: Answers) => {
   const o = opened;
   if (!o) return { ok: false, text: "Pick the assignment again first." };
   if (!googleStatus().connected) return { ok: false, connect: true, text: "Connect your Google account first so I can write it in Google Docs. Say connect Google." };
+  if (o.spec) {
+    // written to the exact spec: every part, length, structure and source rule
+    if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
+    paperRunning = true;
+    paperStop = false;
+    let shown = false;
+    const send = (p: { url?: string }) => {
+      overlay?.webContents.send("milo:paper-progress", p);
+      toHome("milo:paper-progress", p);
+      if (p.url && !shown) {
+        shown = true;
+        openInChrome(p.url);
+      }
+    };
+    try {
+      const r = await writeToSpec(o.a.text, o.spec, (answers ?? {}) as Answers, { course: o.a.course.name, name: studentName ? String(studentName).slice(0, 60) : undefined, emit: send, aborted: () => paperStop });
+      did({ kind: "doc", title: `Wrote ${o.a.name}`, detail: `${r.words.toLocaleString()} words, ${r.sources} sources`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
+      track("assignment_written", { words: r.words, target: o.spec.totalWords, sources: r.sources, met: r.checks.filter((c) => c.ok).length, of: r.checks.length, holes: r.placeholders });
+      const misses = r.checks.filter((c) => !c.ok).map((c) => c.label);
+      return { ok: true, url: r.url, checks: r.checks, text: `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} sources, written to the instructions.${misses.length ? ` Still to do: ${misses.join("; ")}.` : " Every requirement checks out."} Read it over, make it yours, then turn it in on D2L.` };
+    } catch (e) {
+      if (e instanceof GoogleNotConnected) return gerr(e);
+      return { ok: false, text: `I hit a problem writing it: ${(e as Error).message.slice(0, 120)}` };
+    } finally {
+      paperRunning = false;
+    }
+  }
   const s = o.sorted;
   const ask: PaperAsk = { topic: s.topic, words: s.words, style: s.style, kind: s.kind, mode: "full", brief: o.a.text, noSources: !s.sources };
   const r = await paperJob(ask, o.a.course.name, studentName);
@@ -1173,6 +1221,24 @@ ipcMain.handle("milo:assignment-solve", async (_e, portal: string) => {
   } catch (e) {
     if (e instanceof GoogleNotConnected) return gerr(e);
     return { ok: false, text: `I hit a problem: ${(e as Error).message.slice(0, 120)}` };
+  }
+});
+/** "Pick your syllabus file": kept for the class, then the assignment is read again with it. */
+ipcMain.handle("milo:syllabus-pick", async () => {
+  const o = opened;
+  if (!o) return { ok: false, text: "Pick the assignment again first." };
+  const r = await dialog.showOpenDialog({ title: `Your ${o.a.course.short} syllabus`, properties: ["openFile"], filters: [{ name: "Syllabus", extensions: ["pdf", "docx", "doc", "txt", "rtf", "pages", "html"] }] });
+  const f = r.canceled ? null : r.filePaths[0];
+  if (!f) return { ok: false, text: "" };
+  try {
+    const buf = fs.readFileSync(f);
+    const isPdf = /\.pdf$/i.test(f) || buf.subarray(0, 4).toString() === "%PDF";
+    const text = isPdf ? "" : /\.docx$/i.test(f) ? docxText(buf) : /\.txt$/i.test(f) ? buf.toString("utf8") : await textOf(f);
+    if (!isPdf && text.trim().length < 300) return { ok: false, text: "I couldn't read that file. Try the PDF or Word version." };
+    saveSyllabus(o.a.course.id, { title: path.basename(f), text, pdf: isPdf ? buf.toString("base64") : undefined, from: "file" });
+    return { ok: true, text: `Got your ${o.a.course.short} syllabus. I'll remember it for this class.` };
+  } catch (e) {
+    return { ok: false, text: `I couldn't open that file: ${(e as Error).message.slice(0, 80)}` };
   }
 });
 /** Where Chrome is right now: "d2l" (signed in, on the class site), "signin" (a login page), or "other". */
