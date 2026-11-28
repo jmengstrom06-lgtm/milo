@@ -94,3 +94,12 @@ describe("files the instructions point to", () => {
   });
   it("nothing related = nothing", () => expect(referencedTopics("Upload here.", "Lab 4", topics)).toEqual([]));
 });
+
+describe("lists that come back as text", () => {
+  it("parts given as a JSON string still count", () => {
+    const s = cleanSpec({ ...RAW, parts: JSON.stringify(RAW.parts), questions: JSON.stringify(RAW.questions), source_rule: JSON.stringify(RAW.source_rule) });
+    expect(s.parts.length).toBe(7);
+    expect(s.questions.length).toBe(2);
+    expect(s.sourceRule.minTotal).toBe(12);
+  });
+});

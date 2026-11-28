@@ -79,21 +79,34 @@ const num = (x: unknown, lo: number, hi: number, d: number) => {
   const n = Math.round(Number(x));
   return isFinite(n) && n >= lo ? Math.min(hi, n) : d;
 };
+/** Lists sometimes come back as JSON text instead of a list: accept both. (pure) */
+export function arr(x: unknown): Record<string, unknown>[] {
+  if (Array.isArray(x)) return x as Record<string, unknown>[];
+  if (typeof x === "string") {
+    try {
+      const v = JSON.parse(x);
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
 const str = (x: unknown, n = 400) => (typeof x === "string" ? x.trim().slice(0, n) : "");
 /** Clean what the model returned into a usable spec. Parts' words add up to the total. (pure) */
 export function cleanSpec(raw: Record<string, unknown>): Spec {
-  const parts = (Array.isArray(raw.parts) ? raw.parts : []).slice(0, 14).map((p: Record<string, unknown>) => ({
+  const parts = arr(raw.parts).slice(0, 14).map((p: Record<string, unknown>) => ({
     heading: str(p.heading, 120) || "Section",
     goal: str(p.goal, 500),
     words: num(p.words, 50, 4000, 300),
-    components: (Array.isArray(p.components) ? p.components : []).map((c) => str(c, 400)).filter(Boolean).slice(0, 8),
+    components: (Array.isArray(p.components) ? p.components : arr(p.components)).map((c) => str(c, 400)).filter(Boolean).slice(0, 8),
     sources: num(p.sources, 0, 10, 0),
     experience: !!p.experience,
   }));
   const sum = parts.reduce((n, p) => n + p.words, 0);
   const total = num(raw.total_words, 100, 15000, sum || 800);
   if (parts.length && sum && Math.abs(sum - total) / total > 0.15) for (const p of parts) p.words = Math.max(60, Math.round((p.words / sum) * total));
-  const sr = (raw.source_rule ?? {}) as Record<string, unknown>;
+  const sr = (typeof raw.source_rule === "string" ? (() => { try { return JSON.parse(raw.source_rule as string); } catch { return {}; } })() : raw.source_rule ?? {}) as Record<string, unknown>;
   const style = (["APA", "MLA", "Chicago"] as const).includes(raw.style as never) ? (raw.style as Spec["style"]) : "APA";
   return {
     title: str(raw.title, 160) || "Assignment",
@@ -102,15 +115,15 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
     totalWords: parts.length ? parts.reduce((n, p) => n + p.words, 0) : total,
     parts,
     sourceRule: { minTotal: num(sr.min_total, 0, 60, 0), perPart: num(sr.per_part, 0, 10, 0), scholarly: !!sr.scholarly, notCounted: str(sr.not_counted, 200) },
-    choices: (Array.isArray(raw.choices) ? raw.choices : [])
+    choices: arr(raw.choices)
       .map((c: Record<string, unknown>, i) => ({ id: str(c.id, 40) || `c${i}`, question: str(c.question, 200), options: (Array.isArray(c.options) ? c.options : []).map((o) => str(o, 120)).filter(Boolean).slice(0, 24), pick: num(c.pick, 1, 12, 1) }))
       .filter((c) => c.question && c.options.length)
       .slice(0, 4),
-    questions: (Array.isArray(raw.questions) ? raw.questions : [])
+    questions: arr(raw.questions)
       .map((q: Record<string, unknown>, i) => ({ id: str(q.id, 40) || `q${i}`, question: str(q.question, 300), hint: str(q.hint, 200), part: str(q.part, 120) || "all" }))
       .filter((q) => q.question)
       .slice(0, 8),
-    checks: (Array.isArray(raw.checks) ? raw.checks : []).map((c) => str(c, 200)).filter(Boolean).slice(0, 14),
+    checks: (Array.isArray(raw.checks) ? raw.checks : arr(raw.checks)).map((c) => str(c, 200)).filter(Boolean).slice(0, 14),
     aiPolicy: str(raw.ai_policy, 400),
   };
 }
@@ -134,7 +147,7 @@ export async function buildSpec(brief: string): Promise<Spec | null> {
     return null;
   }
   const s = cleanSpec(r.data);
-  if (!s.parts.length) lastSpecError = "no parts in the answer";
+  if (!s.parts.length) lastSpecError = `no parts in the answer (parts: ${typeof r.data.parts}, keys: ${Object.keys(r.data).join(",")})`;
   bb("assignment", "spec", { parts: s.parts.length, words: s.totalWords, minSources: s.sourceRule.minTotal, choices: s.choices.length, questions: s.questions.length, style: s.style });
   return s.parts.length ? s : null;
 }
