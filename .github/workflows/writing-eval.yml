@@ -64,7 +64,7 @@ jobs:
           CLASSES_ONLY: ${{ github.event.inputs.classes_only }}
           TZ: America/Chicago
         run: npm run eval:classes
-      - name: Assignment bench (real AI: picks the right tool, turns instructions + syllabus into the exact spec)
+      - name: "Assignment bench (real AI, picks the right tool and turns instructions + syllabus into the exact spec)"
         if: always()
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
