@@ -33,9 +33,11 @@ describe("the spec keeps the assignment's real size and rules", () => {
     expect(s.questions.map((q) => q.id)).toEqual(["q1", "q2"]);
     expect(s.aiPolicy).toMatch(/Grammarly/);
   });
-  it("parts that don't add up are scaled to the stated total", () => {
-    const t = cleanSpec({ ...RAW, total_words: 3000 });
-    expect(Math.abs(t.totalWords - 3000)).toBeLessThan(20);
+  it("the parts' own lengths win over a lower stated total (three pages each is three pages each)", () => {
+    expect(cleanSpec({ ...RAW, total_words: 2200 }).totalWords).toBe(5500);
+  });
+  it("parts shorter than the stated total are stretched to it", () => {
+    expect(Math.abs(cleanSpec({ ...RAW, total_words: 8000 }).totalWords - 8000)).toBeLessThan(20);
   });
   it("nonsense in = safe values out", () => {
     const t = cleanSpec({ parts: [{ heading: "", words: -4 }], choices: [{ question: "q", options: [] }] });
@@ -93,4 +95,13 @@ describe("files the instructions point to", () => {
     expect(referencedTopics("Follow the Journal Guidelines in Module 5.", "Journaling/Research Assignment", topics).map((t) => t.Title)).toEqual(["Journal Guidelines.pdf", "Journaling Assignment Rubric"]);
   });
   it("nothing related = nothing", () => expect(referencedTopics("Upload here.", "Lab 4", topics)).toEqual([]));
+});
+
+describe("lists that come back as text", () => {
+  it("parts given as a JSON string still count", () => {
+    const s = cleanSpec({ ...RAW, parts: JSON.stringify(RAW.parts), questions: JSON.stringify(RAW.questions), source_rule: JSON.stringify(RAW.source_rule) });
+    expect(s.parts.length).toBe(7);
+    expect(s.questions.length).toBe(2);
+    expect(s.sourceRule.minTotal).toBe(12);
+  });
 });
