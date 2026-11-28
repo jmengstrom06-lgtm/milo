@@ -526,8 +526,11 @@ export default function HomeApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const startNext = (kind: "together" | "do" | "teach") => {
-    if (!next) return;
+  const [picking, setPicking] = useState<string | null>(null);
+  const startNext = (kind: "together" | "do" | "teach") => next && startItem(kind, { title: next.title, course: next.course, due: next.due });
+  /** Start any assignment: show it in the chat, and Milo takes it from there. */
+  const startItem = (kind: "together" | "do" | "teach", next: { title: string; course: string; due: string }) => {
+    setPicking(null);
     setView("chat");
     setChatId(null);
     chatIdRef.current = null;
@@ -1000,10 +1003,11 @@ export default function HomeApp() {
                 <section className="hb-card" aria-label="This week">
                   <div className="hb-cardhead">
                     <span className="hb-kicker">COMING UP</span>
-                    <span className="hb-muted">tap one for a game plan</span>
+                    <span className="hb-muted">tap one to start it</span>
                   </div>
                   {week.slice(0, 7).map((d, i) => (
-                    <button key={i} className="hb-due" onClick={() => send(`Make a game plan for ${d.title} in ${d.course}`)}>
+                    <div key={i}>
+                    <button className="hb-due" aria-expanded={picking === `${d.course}|${d.title}`} onClick={() => setPicking((p) => (p === `${d.course}|${d.title}` ? null : `${d.course}|${d.title}`))}>
                       <span className="hb-when" style={{ color: whenShort(d.due_iso) === "TODAY" || whenShort(d.due_iso) === "TMRW" ? "#F5B544" : undefined }}>
                         {whenShort(d.due_iso)}
                       </span>
@@ -1014,6 +1018,8 @@ export default function HomeApp() {
                       </span>
                       <span className="hb-time2">{timeOf(d.due_iso)}</span>
                     </button>
+                    {picking === `${d.course}|${d.title}` && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={startItem} />}
+                    </div>
                   ))}
                   {due && !week.length && <p className="hb-empty">Nothing due in the next 10 days.</p>}
                 </section>
@@ -2226,7 +2232,26 @@ function RulesCard({ cls }: { cls: Klass }) {
   );
 }
 
+/** Tap an assignment, then pick how: Milo helps, does it, or teaches it first. */
+function StartChoice({ item, onPick }: { item: { title: string; course: string; due: string }; onPick: (kind: "together" | "do" | "teach", item: { title: string; course: string; due: string }) => void }) {
+  const go = (kind: "together" | "do" | "teach") => onPick(kind, item);
+  return (
+    <div className="hb-choice" role="group" aria-label={`Start ${item.title}`}>
+      <button className="hb-primary" onClick={() => go("together")}>
+        Help me do it
+      </button>
+      <button className="hb-ghost" onClick={() => go("do")}>
+        Do it for me
+      </button>
+      <button className="hb-ghost" onClick={() => go("teach")}>
+        Teach me first
+      </button>
+    </div>
+  );
+}
+
 function ClassPage({ cls, grade, due, chats, onAsk, onChat }: { cls: Klass; grade: number | null; due: Due[]; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
+  const [pick, setPick] = useState<number | null>(null);
   const [notes, setNotes] = useState<{ id: string; title: string; updated: number }[]>([]);
   const [sets, setSets] = useState<{ id: string; title: string; data: unknown }[]>([]);
   useEffect(() => {
@@ -2267,15 +2292,18 @@ function ClassPage({ cls, grade, due, chats, onAsk, onChat }: { cls: Klass; grad
             <span className="hb-muted">{due.length}</span>
           </div>
           {due.slice(0, 6).map((d, i) => (
-            <button key={i} className="hb-due" onClick={() => onAsk(`Make a game plan for ${d.title} in ${d.course}`)}>
-              <span className="hb-when">{whenShort(d.due_iso)}</span>
-              <i style={{ background: cls.color }} aria-hidden="true" />
-              <span className="hb-duetext">
-                <b>{d.title}</b>
-                <em>{d.due}</em>
-              </span>
-              <span />
-            </button>
+            <div key={i}>
+              <button className="hb-due" aria-expanded={pick === i} onClick={() => setPick((p) => (p === i ? null : i))}>
+                <span className="hb-when">{whenShort(d.due_iso)}</span>
+                <i style={{ background: cls.color }} aria-hidden="true" />
+                <span className="hb-duetext">
+                  <b>{d.title}</b>
+                  <em>{d.due}</em>
+                </span>
+                <span />
+              </button>
+              {pick === i && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={(kind, item) => (setPick(null), M.home.action({ kind, item }))} />}
+            </div>
           ))}
           {!due.length && <p className="hb-empty">Nothing due right now.</p>}
         </section>

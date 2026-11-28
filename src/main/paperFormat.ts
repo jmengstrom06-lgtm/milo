@@ -21,7 +21,7 @@ export function styleFrom(text: string): Style {
   if (/\b(chicago|turabian)\b/i.test(text)) return "Chicago";
   return "MLA";
 }
-export type PaperAsk = { topic: string; words: number; style: Style; kind: "paper" | "essay" | "report"; mode: "full" | "outline" };
+export type PaperAsk = { topic: string; words: number; style: Style; kind: "paper" | "essay" | "report"; mode: "full" | "outline"; brief?: string; noSources?: boolean };
 /** "write a 5 page paper on the causes of WW1 in APA" -> the ask. Null if it isn't a request to write a paper. (pure) */
 export function parsePaperAsk(raw: string): PaperAsk | null {
   const t = raw.trim().replace(/[.!?]+$/, "");

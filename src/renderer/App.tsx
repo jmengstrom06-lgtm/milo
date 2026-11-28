@@ -1949,20 +1949,56 @@ export default function App() {
   const doItForMe = async (item: { title: string; course: string; due: string }) => {
     const run = ++hwRun.current;
     closePlan();
-    setMood("happy");
-    await say("On it. I'll work through it and leave it open for you to check and turn in yourself.");
-    let where = portal ? `In Chrome, go to ${portal}, open my ${item.course} course, open the assignment "${item.title}", and complete it.` : `Complete my assignment "${item.title}"${item.course ? ` for ${item.course}` : ""} on screen.`;
+    hush();
+    setMood("looking");
+    // Read it, know what kind of work it is, and use the tool made for that (no clicking around D2L).
     if (portal) {
-      // straight to the assignment's own page, with what it asks already read from D2L
-      setBubble(`Opening ${item.title}…`);
-      const a = await window.milo.assignmentOpen({ portal, title: item.title, course: item.course, show: true }).catch(() => null);
+      setBubble(`Reading ${item.title}…`);
+      void say(`On it. Reading ${item.title}.`);
+      const r = await window.milo.assignmentRoute({ portal, title: item.title, course: item.course, show: true }).catch(() => null);
       if (run !== hwRun.current) return;
-      if (a?.ok) {
+      if (r?.ok) {
+        bb("do_route", { route: r.route, course: r.course });
+        if (r.route === "writing") {
+          setMood("writing");
+          setBubble(null);
+          await say(`It's a writing assignment. I'm writing it in a Google Doc now. You can watch it appear.`);
+          const w = await window.milo.assignmentWrite(name || undefined).catch(() => ({ ok: false as const, text: "Something went wrong writing it. Try again." }));
+          if (run !== hwRun.current) return;
+          setMood(w.ok ? "happy" : "idle");
+          if (w.ok) sfx.success();
+          await say(w.text);
+          return setBubble(null);
+        }
+        if (r.route === "problems") {
+          setMood("thinking");
+          setBubble("Working out every answer…");
+          void say("It's a problem set. Working out every answer, with the work shown.");
+          const w = await window.milo.assignmentSolve(portal).catch(() => ({ ok: false as const, text: "Something went wrong. Try again." }));
+          if (run !== hwRun.current) return;
+          setMood(w.ok ? "happy" : "idle");
+          if (w.ok) sfx.success();
+          await say(w.text);
+          return setBubble(null);
+        }
+        if (r.route === "discussion") return void startDiscussion(`${r.course} ${r.name}`);
+        if (r.route === "quiz") {
+          setMood("happy");
+          await say(`${r.name} is open in Chrome. Start your attempt, then say “fill this in” and I'll answer every question. You submit it.`);
+          return setBubble(null);
+        }
+        // anything else (slides, an outside site...): work through it on the page, with what it asks already read
         if (!(await chromeOnD2l(run))) return;
-        where = `In Chrome, the ${a.kind} "${a.name}" for ${a.course} is open (${a.url}). Complete it there.\nWhat it asks (read from D2L):\n${a.text.slice(0, 3000)}`;
+        setBubble("Planning it out…");
+        const goal = `In Chrome, the assignment "${r.name}" for ${r.course} is open (${r.url}). Complete it there.\nWhat it asks (read from D2L):\n${r.text.slice(0, 3000)}\nStop before submitting: the student turns it in.`;
+        bb("offer_do", { goal: goal.slice(0, 200) });
+        void window.milo.jobStart(goal, { approved: false });
+        return;
       }
     }
+    // not in D2L (or no D2L): the step-by-step way
     setBubble("Planning it out…");
+    const where = portal ? `In Chrome, go to ${portal}, open my ${item.course} course, open the assignment "${item.title}", and complete it.` : `Complete my assignment "${item.title}"${item.course ? ` for ${item.course}` : ""} on screen.`;
     const goal = `${where} Stop before submitting: the student turns it in.`;
     bb("offer_do", { goal });
     void window.milo.jobStart(goal, { approved: false });
