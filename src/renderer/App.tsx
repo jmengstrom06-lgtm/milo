@@ -1905,12 +1905,12 @@ export default function App() {
     setOffer({
       seen: `${item.title}${item.course ? ` · ${item.course}` : ""}`,
       options: [
-        { label: "Do it for me", say: "", run: () => ((offerRef.current = null), void doItForMe(item)) },
         { label: "Help me do it", say: "", run: () => ((offerRef.current = null), void startHomework(`${item.title} ${item.course}`.trim(), true, { target: "", here: false }, item)) },
+        { label: "Do it for me", say: "", run: () => ((offerRef.current = null), void doItForMe(item)) },
         { label: "Teach me first", say: "", run: () => ((offerRef.current = null), void teachFirst(item)) },
       ],
     });
-    if (spoken) void say(`${item.title}: want me to do it, help you do it, or teach it first?`).then(() => setBubble(null));
+    if (spoken) void say(`${item.title}: want help doing it, want me to do it, or teach it first?`).then(() => setBubble(null));
   };
   /** "Want to start on X?" The same three ways. */
   const offerStart = async (item: { title: string; course: string; due: string }) => {

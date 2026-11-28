@@ -944,13 +944,13 @@ export default function HomeApp() {
                           </span>
                           <span>Due {next.due}</span>
                         </div>
-                        <p>I can do it for you, help you do it, or teach it first. You always turn it in yourself.</p>
+                        <p>I can help you do it, do it for you, or teach it first. You always turn it in yourself.</p>
                         <div className="hb-row">
-                          <button className="hb-primary" onClick={() => startNext("do")}>
-                            Do it for me
-                          </button>
-                          <button className="hb-ghost" onClick={() => startNext("together")}>
+                          <button className="hb-primary" onClick={() => startNext("together")}>
                             Help me do it
+                          </button>
+                          <button className="hb-ghost" onClick={() => startNext("do")}>
+                            Do it for me
                           </button>
                           <button className="hb-ghost" onClick={() => startNext("teach")}>
                             Teach me first
