@@ -50,8 +50,12 @@ export function sortedFrom(a: Pick<OpenedAssignment, "kind" | "name">, raw: Part
   return { type, topic: String(raw?.topic || a.name).slice(0, 160), words: words || 800, style, kind, sources: !!raw?.sources, why: String(raw?.why || "").slice(0, 200) };
 }
 
+/** Homework that lives on a publisher's site is done there, not in a doc. (pure) */
+export const OUTSIDE_SITE = /\b(mylab|mastering ?\w*|connect(ed)? (homework|assignment)|mcgraw[- ]?hill connect|webassign|aleks|achieve|sapling|cengage|mindtap|wileyplus|pearson|knewton|zybooks|top ?hat|perusall|packback|labster|smartbook)\b/i;
+
 export async function sortAssignment(a: OpenedAssignment): Promise<Sorted> {
   if (a.kind !== "assignment") return sortedFrom(a, null);
+  if (OUTSIDE_SITE.test(`${a.name} ${a.text.slice(0, 3000)}`)) return sortedFrom(a, { type: "other", topic: a.name, why: "done on an outside homework site" });
   const r = await callTool<Record<string, unknown>>(
     {
       model: models.fast(),
