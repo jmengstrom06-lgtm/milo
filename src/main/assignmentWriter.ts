@@ -5,7 +5,7 @@
 
 import { callClaude, callTool, persona } from "./brain";
 import { log as bb } from "./blackbox";
-import { citeLine, type Source as Cite } from "./citations";
+import { citeLine, split, type Source as Cite } from "./citations";
 import { models } from "./gateway";
 import { docsBatch, docsNew } from "./google";
 import { countWords, docRequests, mlaDate, type Para } from "./paperFormat";
@@ -71,8 +71,7 @@ export function experienceFor(spec: Spec, a: Answers, heading: string, i: number
 }
 /** "Smith", "Smith & Lee", "Smith et al." with the year, for in-text citations. (pure) */
 export function citeAs(s: Pick<Cite, "authors" | "year">, style: "APA" | "MLA"): string {
-  const last = (n: string) => n.trim().split(/\s+/).pop() ?? n;
-  const a = s.authors.map(last);
+  const a = s.authors.map((n) => split(n).last);
   const who = a.length === 0 ? "Anonymous" : a.length === 1 ? a[0] : a.length === 2 ? `${a[0]} ${style === "APA" ? "&" : "and"} ${a[1]}` : `${a[0]} et al.`;
   return style === "APA" ? `(${who}, ${s.year ?? "n.d."})` : `(${who})`;
 }
@@ -108,22 +107,125 @@ export function broaderSearches(heading: string): string[] {
   const topic = heading.replace(/^[^:]*:\s*/, "").replace(/[()&]/g, " ").replace(/\s+/g, " ").trim();
   return [...new Set([topic, `${topic} organizations`, `${topic} employees management`, `${topic} review`, `${topic} meta-analysis`])].filter((q) => q.length > 2);
 }
-async function sourcesFor(p: Part, need: number, used: Set<string>): Promise<Src[]> {
-  const out: Src[] = [];
-  const queries = [...p.searches, ...broaderSearches(p.heading)];
-  for (let qi = 0; qi < queries.length; qi++) {
-    if (out.length >= need) break;
-    const q = queries[qi];
-    const found = await scholarly(q, 20).catch(() => []);
-    const minAbstract = qi < p.searches.length ? 120 : 60; // broader searches accept shorter abstracts
-    for (const f of found) {
-      if (out.length >= need) break;
-      const key = (f.doi || f.url || f.title).toLowerCase();
-      if (used.has(key) || !f.notes || f.notes.length < minAbstract || !f.authors.length) continue;
-      if (qi >= p.searches.length && !relevant(f.title, p.heading)) continue; // wide searches: only clearly on-topic titles
-      used.add(key);
-      out.push({ ...(f as Cite), notes: f.notes });
+const PICK_TOOL = {
+  name: "rate_sources",
+  description: "How well each candidate source fits this part of the assignment.",
+  input_schema: {
+    type: "object",
+    properties: {
+      ratings: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            n: { type: "integer", description: "The candidate's number." },
+            fit: { type: "integer", description: "5 = a core study or review on exactly this topic in this field; 4 = solid and on topic; 3 = related but off-angle; 2 = a different field or a narrow side case; 1 = unrelated or not a research article." },
+          },
+          required: ["n", "fit"],
+        },
+      },
+    },
+    required: ["ratings"],
+  },
+};
+/** The best-fitting candidates: rated 4 or 5, best first, at most `need`. (pure) */
+export function bestFit<T>(cands: T[], ratings: { n: number; fit: number }[], need: number, min = 4): T[] {
+  const fit = new Map(ratings.map((r) => [r.n, r.fit]));
+  return cands
+    .map((c, i) => ({ c, f: fit.get(i + 1) ?? 0, i }))
+    .filter((x) => x.f >= min)
+    .sort((a, b) => b.f - a.f || a.i - b.i)
+    .slice(0, need)
+    .map((x) => x.c);
+}
+/** Ratings as the model sent them (sometimes a JSON string, numbers as strings) made usable. (pure) */
+export function readRatings(raw: unknown): { n: number; fit: number }[] | null {
+  let v = raw;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return null;
     }
+  }
+  if (!Array.isArray(v)) return null;
+  return v
+    .map((x) => ({ n: Number((x as { n?: unknown })?.n), fit: Number((x as { fit?: unknown })?.fit) }))
+    .filter((x) => Number.isInteger(x.n) && x.n > 0 && Number.isFinite(x.fit));
+}
+/** Rates candidate sources for one part, 15 at a time. null when no batch could be rated (callers fall back to title checks). */
+export async function rateSources(p: Pick<Part, "heading" | "goal">, field: string, cands: Pick<Src, "title" | "container" | "year" | "notes">[]): Promise<{ n: number; fit: number }[] | null> {
+  if (!cands.length) return [];
+  const SIZE = 15;
+  const batches = Array.from({ length: Math.ceil(cands.length / SIZE) }, (_, b) => cands.slice(b * SIZE, b * SIZE + SIZE));
+  const rated = await Promise.all(
+    batches.map(async (batch, b) => {
+      const list = batch.map((c, i) => `[${i + 1}] ${c.title} (${c.container || "journal"}, ${c.year ?? "n.d."})\n    ${c.notes.slice(0, 450)}`).join("\n");
+      for (const model of [models.fast(), models.smart()]) {
+        const r = await callTool<{ ratings: unknown }>(
+          {
+            model,
+            max_tokens: 1500,
+            system: RATE_RULES,
+            tools: [PICK_TOOL],
+            tool_choice: { type: "auto" },
+            messages: [{ role: "user", content: `Course and assignment: ${field.slice(0, 400)}\n\nThis part: ${p.heading}\nGoal: ${p.goal}\n\nCandidates (rate all ${batch.length}):\n${list}` }],
+          },
+          PICK_TOOL.name
+        ).catch(() => null);
+        const got = r?.ok ? readRatings(r.data.ratings) : null;
+        if (got?.length) return got.filter((x) => x.n <= batch.length).map((x) => ({ n: x.n + b * SIZE, fit: x.fit }));
+      }
+      return null;
+    })
+  );
+  if (rated.every((x) => x === null)) return null;
+  return rated.flatMap((x) => x ?? []);
+}
+const RATE_RULES = `You pick research sources for one part of a college assignment, like a careful professor would. Rate every candidate, by its number.
+High: a study or review squarely on this part's topic, as the course's field means it (e.g. "motivation" in organizational behavior = employee motivation at work), in a journal of that field or a close one.
+A section name as the heading (Background, Options, Synthesis) means: judge fit to the assignment's topic and that section's goal.
+Never a source about writing itself (APA style, citation accuracy, how to write a paper) unless the assignment is about that.
+Low: the same word in another field (economics, medicine, engineering, education of children, etc.); a narrow side case (one small country's one industry, one unusual population) unless the part is about that; commentaries, editorials, book reviews, replies, conference abstracts; anything whose abstract doesn't support the part's point.`;
+/** A heading that names a section, not a topic ("Background", "Options", "Integrative synthesis"). (pure) */
+export const genericHeading = (h: string) =>
+  /^(executive summary|summary|abstract|introduction|background|context|options?|alternatives|recommendations?|conclusions?|discussion|analysis|methods?|methodology|literature review|results|findings|implications|limitations|reflection|integrative synthesis.*|synthesis.*|application plan|overview|next steps)$/i.test(h.replace(/^[^:]*:\s*/, "").replace(/\(.*?\)/g, "").trim());
+async function sourcesFor(p: Part, need: number, used: Set<string>, field: string, topic: string): Promise<Src[]> {
+  // a section heading says nothing about what to search for: use the assignment's topic for the wide searches
+  const about = genericHeading(p.heading) ? topic : p.heading;
+  const out: Src[] = [];
+  const seen = new Set(used);
+  const spare: Src[] = []; // related but off-angle (3 of 5): only used to reach the required count
+  const rounds = [p.searches.filter((q) => !genericHeading(q)), broaderSearches(about)];
+  for (let round = 0; round < rounds.length && out.length < need; round++) {
+    // gather a pool, then keep only the ones that truly fit this part (Nov 28: an Indonesian multi-industry study,
+    // an economics paper and a commentary got in because they came up first)
+    const pool: Src[] = [];
+    for (const q of rounds[round]) {
+      if (pool.length >= 30) break;
+      const found = await scholarly(q, 20).catch(() => []);
+      for (const f of found) {
+        const key = (f.doi || f.url || f.title).toLowerCase();
+        if (seen.has(key) || !f.notes || f.notes.length < 80 || !f.authors.length) continue;
+        if (round && !relevant(f.title, about)) continue; // wide searches: only clearly on-topic titles
+        seen.add(key);
+        pool.push({ ...(f as Cite), notes: f.notes });
+      }
+    }
+    const ratings = await rateSources(p, field, pool);
+    const picked = ratings ? bestFit(pool, ratings, need - out.length) : pool.filter((f) => relevant(f.title, about)).slice(0, need - out.length);
+    if (ratings) spare.push(...bestFit(pool, ratings.filter((r) => r.fit === 3), pool.length, 3));
+    bb("assignment", "source_fit", { heading: p.heading.slice(0, 40), round, pool: pool.length, kept: picked.length, rated: ratings ? ratings.length : false, fits: ratings ? [5, 4, 3, 2, 1].map((f) => ratings.filter((r) => r.fit === f).length).join("/") : "" });
+    for (const f of picked) {
+      used.add((f.doi || f.url || f.title).toLowerCase());
+      out.push(f);
+    }
+  }
+  // still short of what the assignment requires: the closest of the rest, never anything rated 2 or below
+  for (const f of spare) {
+    if (out.length >= need) break;
+    used.add((f.doi || f.url || f.title).toLowerCase());
+    out.push(f);
   }
   return out;
 }
@@ -177,7 +279,7 @@ async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Sr
     system: `${persona()}\nYou write ONE part of a college student's assignment as a draft they asked for, exactly to its instructions. The student was shown their course's AI policy and decides how to use this draft, so never comment on the policy, never address the student, never offer options or ask questions: output only the assignment text itself. Write it at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. ${sofarPart ? `Length of what you add now: about ${left} words (the whole part must reach ${p.words}).` : `Length: ${Math.round(p.words * 0.95)} to ${Math.round(p.words * 1.08)} words. Write the whole part now, at full length.`}
 Required structure for this part (follow it, in this order, with these proportions):
 ${p.components.map((c) => `- ${c}`).join("\n") || "- (as the goal says)"}
-Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers.
+Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers. Name a theory or classic idea without citing its originator unless that work is in your list.
 ${needsMe ? (experience ? `The student's own real experience for this part is below: use it, in first person, faithfully. Don't add events, people or details they didn't give.` : `This part needs the student's own real experience and they haven't given it. NEVER invent one. Where it goes, write a bracketed placeholder paragraph that tells them exactly what to add, starting with "[YOUR EXAMPLE:" and ending with "]", and write everything else around it.`) : "Don't invent personal experiences."}`,
     messages: [
       {
@@ -237,7 +339,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     if (!need) continue;
     status[i].status = "sources";
     tell("writing", `Finding research for ${p.heading}…`);
-    srcs[i] = await sourcesFor(p, need, used).catch(() => []);
+    srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`, plan.title.replace(/^(policy brief|research paper|essay|report|assignment)\s*[:\-]\s*/i, "")).catch(() => []);
     status[i].status = "waiting";
     bb("assignment", "sources", { n: i + 1, found: srcs[i].length, need });
   }
@@ -293,5 +395,5 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   if (cc.unknown.length) checks.push({ ok: false, label: `${cc.unknown.length} citation${cc.unknown.length > 1 ? "s" : ""} not in the reference list (highlighted to check)` });
   if (notWritten.length) checks.unshift({ ok: false, label: `Not written: ${notWritten.join(", ")} (highlighted in the doc)` });
   const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i])).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));
-  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, notWritten, unknownCites: cc.unknown.length, texts, paras };
+  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, notWritten, unknownCites: cc.unknown.length, citeIssues: cc.unknown.map((u) => u.raw), texts, paras };
 }

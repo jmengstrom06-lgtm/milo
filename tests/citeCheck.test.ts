@@ -60,3 +60,55 @@ describe("unknown citations are highlighted", () => {
     expect(out.match(MARKER)?.length).toBe(1);
   });
 });
+
+describe("names that tripped the checker", () => {
+  it("a three-author narrative citation is matched by its last author too", () => {
+    expect(checkCitations(["Deci, Olafsen, and Ryan (2017) show autonomy matters."], [deci], "APA").unknown).toEqual([]);
+  });
+  it("suffixes are skipped", () => {
+    const king = { authors: ["Martin L. King Jr."], year: 1999 };
+    expect(checkCitations(["As argued (King, 1999)."], [king], "APA")).toEqual({ cited: [true], unknown: [] });
+  });
+});
+
+import { split } from "../src/main/citations";
+import { genericHeading } from "../src/main/assignmentWriter";
+describe("names and headings", () => {
+  it("particles stay with the last name, suffixes drop", () => {
+    expect(split("Carsten K. W. De Dreu").last).toBe("De Dreu");
+    expect(split("Daan van Knippenberg").last).toBe("van Knippenberg");
+    expect(split("Martin L. King Jr.").last).toBe("King");
+    expect(split("Edwin A. Locke").last).toBe("Locke");
+  });
+  it("curly apostrophes match straight ones", () => {
+    const src = { authors: ["Charles A. O’Reilly", "Jennifer A. Chatman"], year: 2014 };
+    expect(checkCitations(["O'Reilly et al. (2014) found culture matters."], [src], "APA").unknown).toEqual([]);
+  });
+  it("De Dreu is matched", () => {
+    const src = { authors: ["Carsten K. W. De Dreu", "Laurie R. Weingart"], year: 2003 };
+    expect(checkCitations(["De Dreu and Weingart (2003) show conflict hurts teams."], [src], "APA")).toEqual({ cited: [true], unknown: [] });
+  });
+  it("section headings are known as sections, topics are not", () => {
+    expect(["Background", "Options", "Integrative synthesis and application plan (2 pages)", "Part 2: Recommendation"].every(genericHeading)).toBe(true);
+    expect(["Topic 1 (OB): Motivation", "Food waste in college dining"].some(genericHeading)).toBe(false);
+  });
+});
+
+import { readRatings } from "../src/main/assignmentWriter";
+describe("Nov 29 bench misses", () => {
+  it("possessive narrative citations", () => {
+    const src = { authors: ["John D. Sterman"], year: 1989 };
+    expect(checkCitations(["Sterman's (1989) beer game shows delays."], [src], "APA").unknown).toEqual([]);
+  });
+  it("unicode hyphens in names, in the source or the text", () => {
+    const src = { authors: ["Danny Miller", "Isabelle Le Breton‐Miller"], year: 2006 };
+    expect(checkCitations(["Miller and Le Breton-Miller (2006) argue it."], [src], "APA").unknown).toEqual([]);
+    const src2 = { authors: ["Sandhya Rajbhandari‐Thapa", "A. B. Other", "C. D. Third"], year: 2018 };
+    expect(checkCitations(["Rajbhandari‐Thapa et al. (2018) measured waste."], [src2], "APA")).toEqual({ cited: [true], unknown: [] });
+  });
+  it("ratings arrive as a JSON string with string numbers", () => {
+    expect(readRatings('[{"n":"1","fit":"5"},{"n":2,"fit":3}]')).toEqual([{ n: 1, fit: 5 }, { n: 2, fit: 3 }]);
+    expect(readRatings("not json")).toBeNull();
+    expect(readRatings([{ n: 0, fit: 4 }, { n: 3, fit: 4 }])).toEqual([{ n: 3, fit: 4 }]);
+  });
+});

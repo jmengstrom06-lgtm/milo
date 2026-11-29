@@ -4,8 +4,10 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { answeredCount, solveText, sortAssignment } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
-import { notAssignmentText, writePartFull, writeToSpec } from "../src/main/assignmentWriter";
+import { bestFit, notAssignmentText, rateSources, writePartFull, writeToSpec } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
+import { onLog } from "../src/main/blackbox";
+import { inTextCitations } from "../src/main/citeCheck";
 import { MARKER, countWords } from "../src/main/paperFormat";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
@@ -66,6 +68,8 @@ const SPECS: [string, string, (s: Sp) => true | string][] = [
 ];
 
 async function main() {
+  // show what the writer did in CI (which sources were kept per part, which citations were flagged)
+  onLog((src, ev, d) => { if (src === "assignment" && /source_fit|citations|part_declined|sources/.test(ev)) console.log(`   [${ev}] ${JSON.stringify(d).slice(0, 300)}`); });
   let pass = 0;
   const out = await Promise.all(CASES.map(async ([name, text, want]) => {
     const s = await sortAssignment({ kind: "assignment", course: C, name, due: null, url: "", text: `Assignment: ${name}\n\n${text}` });
@@ -113,7 +117,24 @@ async function main() {
       if (why !== true) writeFails.push(label);
     }
   } else writeFails.push("no spec to write from");
-  console.log(`Write: ${2 - writeFails.length}/2`);
+  
+  // Source fit (Nov 28: an Indonesian multi-industry study, an economics paper and a commentary made it into a
+  // motivation entry). Given a mixed pool, Milo must keep the core studies and drop the rest.
+  const POOL: { title: string; container: string; year: number; notes: string; good: boolean }[] = [
+    { good: true, title: "Building a practically useful theory of goal setting and task motivation: A 35-year odyssey", container: "American Psychologist", year: 2002, notes: "Reviews 35 years of research showing that specific, difficult goals lead to higher task performance than vague goals, through attention, effort, persistence and strategies, moderated by commitment, feedback and task complexity." },
+    { good: false, title: "The effect of work motivation and compensation on employee performance: Evidence from manufacturing, banking and retail firms in Central Java", container: "Journal of Asian Business Studies", year: 2021, notes: "Survey of 212 employees in three industries in Central Java, Indonesia. Regression shows motivation and compensation significantly affect performance. Implications for local firms are discussed." },
+    { good: false, title: "Organizational capabilities and the economic history of the industrial enterprise", container: "Journal of Economic Perspectives", year: 1992, notes: "Argues that the growth of the modern industrial enterprise is explained by organizational capabilities built through investment in production, distribution and management, drawing on the history of US, British and German firms." },
+    { good: true, title: "Self-determination theory in work organizations: The state of a science", container: "Annual Review of Organizational Psychology and Organizational Behavior", year: 2017, notes: "Reviews self-determination theory research at work: autonomous motivation predicts performance, wellbeing and persistence better than controlled motivation; managers support it through satisfying needs for autonomy, competence and relatedness." },
+    { good: false, title: "Five reasons why the 'Big Five' article has been frequently cited", container: "Personnel Psychology", year: 1998, notes: "A commentary reflecting on why the authors' 1991 meta-analysis of personality and job performance became widely cited, discussing timing, the five-factor model's acceptance, and methodological contributions." },
+    { good: false, title: "Patient motivation and adherence to cardiac rehabilitation programs", container: "Journal of Cardiopulmonary Rehabilitation", year: 2015, notes: "Examines motivational factors associated with adherence among 340 cardiac rehabilitation patients; self-efficacy and social support predicted attendance at 12 weeks." },
+    { good: true, title: "Motivation related to work: A century of progress", container: "Journal of Applied Psychology", year: 2017, notes: "Traces 100 years of work motivation research, from needs and expectancy theories to goal setting, self-regulation and job design, and summarizes what is known about how motivation shapes effort and performance at work." },
+    { good: false, title: "Motivating children to read: Classroom interventions in early elementary school", container: "Reading Research Quarterly", year: 2019, notes: "A randomized study of reading-motivation interventions with 480 first and second graders; choice and collaboration increased time spent reading." },
+  ];
+  const fitR = await rateSources({ heading: "Topic 1 (OB): Motivation", goal: "Explain motivation at work (goal setting, self-determination), synthesize the research, apply it to a workplace situation." }, "Organizational Behavior and Strategy (MANA 30253), Journaling/Research Assignment: research-based entries on OB and strategy topics", POOL);
+  const kept = fitR ? bestFit(POOL, fitR, 3) : [];
+  const fitWhy = !fitR ? "couldn't rate the sources" : kept.some((k) => !k.good) ? `kept off-topic: ${kept.filter((k) => !k.good).map((k) => k.title.slice(0, 50)).join("; ")}` : kept.length < 3 ? `only kept ${kept.length} of the 3 good ones` : true;
+  console.log(`${fitWhy === true ? "PASS" : "FAIL"} source fit: kept ${kept.length} of 8 (3 good, 5 off-topic)${fitWhy === true ? "" : `\n   !! ${fitWhy}`}`);
+  if (fitWhy !== true) writeFails.push("source fit");
   // End to end, like a real "Do it for me": specced and written whole into a doc, then checked against every
   // requirement. Several kinds of assignment, not just the journal.
   const e2eFails: string[] = [];
@@ -124,8 +145,8 @@ async function main() {
   const STORY = "The guest speaker ran logistics at Target. She said her team cut meeting time in half with one shared tracker everyone updates before meetings. That surprised me because my group project meetings run an hour with no agenda; I'm going to set up a shared tracker for our final project.";
   const RUNS: [string, string, (q: { id: string }) => string, (text: string, sp: Sp) => true | string][] = [
     ["journal (one experience answered, rest left for the student)", JOURNAL, (q) => (q === sp?.questions[0] ? "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks." : ""), () => true],
-    ["short reflection (every question answered: his story must be used, no blanks)", REFLECTION, () => STORY, (t) => (!/Target|tracker/i.test(t) ? "didn't use the student's answers" : /\[YOUR EXAMPLE:/.test(t) ? "left a blank though everything was answered" : /\(\w[^()]*\d{4}\)/.test(t) ? "cited a source the assignment didn't ask for" : true)],
-    ["policy brief (research only, nothing personal)", BRIEF, () => "", (t) => (/\[YOUR EXAMPLE:/.test(t) ? "asked for personal input a policy brief doesn't need" : !/\(\w[^()]*\d{4}\)/.test(t) ? "no in-text citations" : true)],
+    ["short reflection (every question answered: his story must be used, no blanks)", REFLECTION, () => STORY, (t) => (!/Target|tracker/i.test(t) ? "didn't use the student's answers" : /\[YOUR EXAMPLE:/.test(t) ? "left a blank though everything was answered" : inTextCitations(t, "APA").length ? "cited a source the assignment didn't ask for" : true)],
+    ["policy brief (research only, nothing personal)", BRIEF, () => "", (t) => (/\[YOUR EXAMPLE:/.test(t) ? "asked for personal input a policy brief doesn't need" : !inTextCitations(t, "APA").length ? "no in-text citations" : true)],
   ];
   for (const [label, brief, answer, extra] of RUNS) {
     const t0 = Date.now();
@@ -146,7 +167,7 @@ async function main() {
       r.words < spec.totalWords * 0.9 ? `${r.words} of ${spec.totalWords} words` :
       r.sources < spec.sourceRule.minTotal ? `${r.sources} sources (needs ${spec.sourceRule.minTotal})` :
       talked >= 0 ? `part ${talked + 1} has chat text or markdown` :
-      r.unknownCites ? `${r.unknownCites} citations to sources not in the reference list` :
+      r.unknownCites ? `${r.unknownCites} citations to sources not in the reference list: ${r.citeIssues.slice(0, 6).join(" ")} | listed: ${paras.filter((p) => p.role === "cited").map((p) => p.text.slice(0, 40)).join(" / ")}` :
       refs !== r.sources ? `${refs} references listed for ${r.sources} sources` :
       r.placeholders && !paras.some((p) => p.text.match(MARKER)) ? "marked spots not highlighted in the doc" :
       failed.length ? failed.join("; ") :

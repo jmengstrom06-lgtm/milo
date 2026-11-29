@@ -2,13 +2,14 @@
 // in-text citation should point to a reference. A citation to something not in the list is highlighted for the
 // student to check (it may be invented); a reference never cited is left out of the list. Pure (tested).
 
-import type { Source } from "./citations";
+import { split, type Source } from "./citations";
 
 type Style = "APA" | "MLA";
 export type Found = { part: number; raw: string; name: string; year?: string; end: number };
 
-const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-const lastOf = (n: string) => n.trim().split(/\s+/).pop() ?? n;
+const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019`]/g, "'").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/'s$/, "").toLowerCase();
+/** The word a citation is matched on: the last word of the last name ("De Dreu" -> "Dreu", "King Jr." -> "King"). */
+export const lastOf = (n: string) => split(n).last.split(" ").pop() || n;
 /** The name a source is cited by: its first author's last name, as citeAs writes it. */
 export const citeName = (s: Pick<Source, "authors">) => norm(lastOf(s.authors[0] ?? "Anonymous"));
 
@@ -16,7 +17,7 @@ export const citeName = (s: Pick<Source, "authors">) => norm(lastOf(s.authors[0]
 const NOT_NAMES = new Set(
   "in by from since until during before after the a an around about circa fall spring summer winter january february march april may june july august september october november december see also cf e.g i.e est founded".split(" "),
 );
-const NAME = "[A-Z][\\p{L}'’-]+";
+const NAME = "[A-Z][\\p{L}'’\\u2010-\\u2015-]+";
 const WHO = `(${NAME})(?:\\s+(?:&|and)\\s+${NAME}|\\s+et al\\.)?`;
 const YEAR = "(\\d{4}[a-z]?|n\\.d\\.)";
 
@@ -52,7 +53,8 @@ export function checkCitations(texts: string[], srcs: Pick<Source, "authors" | "
   const cited = srcs.map((s) => new RegExp(`\\b${citeName(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(norm(all)));
   const known = (f: Found) =>
     srcs.some((s) => {
-      if (citeName(s) !== f.name) return false;
+      // any author's name counts: "Deci, Olafsen, and Ryan (2017)" is read as Ryan (2017)
+      if (citeName(s) !== f.name && !s.authors.some((a) => norm(lastOf(a)) === f.name)) return false;
       if (style === "MLA" || !f.year) return true;
       return f.year === "n.d." ? !s.year : String(s.year ?? "") === f.year.replace(/[a-z]$/, "");
     });
