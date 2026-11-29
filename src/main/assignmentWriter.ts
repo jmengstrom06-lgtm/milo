@@ -11,6 +11,7 @@ import { docsBatch, docsNew } from "./google";
 import { countWords, docRequests, mlaDate, type Para } from "./paperFormat";
 import { getProfile } from "./profile";
 import { scholarly } from "./writing";
+import { checkCitations, markUnknown } from "./citeCheck";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 
@@ -262,7 +263,13 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   if (opts.aborted?.()) throw new Error("Stopped");
   // the reference list, then the whole doc in one go
   const style = spec.style === "MLA" ? "MLA" : "APA";
-  const all = srcs.flat();
+  // in-text citations and the reference list must match: citations to nothing get highlighted, uncited sources dropped
+  const cc = checkCitations(texts, srcs.flat(), style);
+  plan.parts.forEach((_, i) => (texts[i] = markUnknown(texts[i], cc.unknown.filter((u) => u.part === i))));
+  let k = 0;
+  const kept = srcs.map((list) => list.filter(() => cc.cited[k++]));
+  const all = kept.flat();
+  if (cc.unknown.length || all.length < srcs.flat().length) bb("assignment", "citations", { unknown: cc.unknown.map((u) => u.raw).slice(0, 8), uncited: srcs.flat().length - all.length });
   const me = spec.style === "MLA" ? getProfile() : null;
   const paras: Para[] = [
     ...(spec.style === "MLA" ? [me?.name || opts.name, opts.course, mlaDate()].filter(Boolean).map((text) => ({ text: String(text), role: "header" as const })) : []),
@@ -277,13 +284,14 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   ];
   tell("doc", "Putting it in your Google Doc…");
   const doc = await (opts.makeDoc ?? googleDoc)(plan.title, paras, spec.style);
-  const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: srcs[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length }));
+  const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: kept[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length }));
   const notWritten = plan.parts.filter((_, i) => !texts[i]).map((p) => p.heading);
   const checks = complianceOf(spec, done, all.length);
   const words = done.reduce((n, d) => n + d.words, 0);
   bb("assignment", "written", { parts: done.length, words, target: spec.totalWords, sources: all.length, seconds: Math.round((Date.now() - t0) / 1000), met: checks.filter((c) => c.ok).length, of: checks.length });
   tell("done", "Done", doc.url);
+  if (cc.unknown.length) checks.push({ ok: false, label: `${cc.unknown.length} citation${cc.unknown.length > 1 ? "s" : ""} not in the reference list (highlighted to check)` });
   if (notWritten.length) checks.unshift({ ok: false, label: `Not written: ${notWritten.join(", ")} (highlighted in the doc)` });
   const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i])).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));
-  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, notWritten, texts, paras };
+  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, notWritten, unknownCites: cc.unknown.length, texts, paras };
 }

@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { CHECK_NOTE, checkCitations, inTextCitations, markUnknown } from "../src/main/citeCheck";
+import { MARKER } from "../src/main/paperFormat";
+
+const locke = { authors: ["Edwin A. Locke", "Gary P. Latham"], year: 2002 };
+const deci = { authors: ["Edward L. Deci", "Anja H. Olafsen", "Richard M. Ryan"], year: 2017 };
+const barney = { authors: ["Jay Barney"], year: 1991 };
+const pena = { authors: ["María Peña"], year: 2020 };
+
+describe("finding in-text citations", () => {
+  it("APA parenthetical, several in one, with page numbers", () => {
+    const f = inTextCitations("Goals raise effort (Locke & Latham, 2002; Deci et al., 2017, p. 4).", "APA");
+    expect(f.map((x) => [x.name, x.year])).toEqual([["locke", "2002"], ["deci", "2017"]]);
+  });
+  it("APA narrative", () => {
+    const f = inTextCitations("Locke and Latham (2002) found it. Deci et al. (2017) agree. Barney (1991, p. 101) argued.", "APA");
+    expect(f.map((x) => x.name)).toEqual(["locke", "deci", "barney"]);
+  });
+  it("years that aren't citations are ignored", () => {
+    expect(inTextCitations("Sales fell (in 2019) and again (Spring 2020). The firm (founded 1977) grew.", "APA")).toEqual([]);
+  });
+  it("MLA parenthetical with pages", () => {
+    const f = inTextCitations("Goals matter (Locke and Latham 705). Needs too (Deci et al.).", "MLA");
+    expect(f.map((x) => x.name)).toEqual(["locke", "deci"]);
+  });
+  it("accented names", () => expect(inTextCitations("As shown (Peña, 2020).", "APA")[0].name).toBe("pena"));
+});
+
+describe("citations and references match", () => {
+  it("everything matches: nothing flagged, every source kept", () => {
+    const r = checkCitations(["Goals work (Locke & Latham, 2002).", "Deci et al. (2017) add autonomy. Resources matter (Barney, 1991)."], [locke, deci, barney], "APA");
+    expect(r.unknown).toEqual([]);
+    expect(r.cited).toEqual([true, true, true]);
+  });
+  it("a citation to a source that isn't in the list is caught (possibly invented)", () => {
+    const r = checkCitations(["Goals work (Locke & Latham, 2002). Teams gel (Tuckman, 1965)."], [locke], "APA");
+    expect(r.unknown.map((u) => u.name)).toEqual(["tuckman"]);
+  });
+  it("the wrong year is caught", () => {
+    expect(checkCitations(["Goals work (Locke & Latham, 1990)."], [locke], "APA").unknown.length).toBe(1);
+  });
+  it("a source never cited is dropped from the list", () => {
+    expect(checkCitations(["Goals work (Locke & Latham, 2002)."], [locke, barney], "APA").cited).toEqual([true, false]);
+  });
+  it("accents don't break the match", () => {
+    const r = checkCitations(["Shown before (Peña, 2020)."], [pena], "APA");
+    expect(r).toEqual({ cited: [true], unknown: [] });
+  });
+  it("MLA: an acronym in parentheses isn't treated as a citation", () => {
+    expect(checkCitations(["Bolts follow the standard (ASME). Goals work (Locke and Latham 705)."], [locke], "MLA").unknown).toEqual([]);
+  });
+});
+
+describe("unknown citations are highlighted", () => {
+  it("a note goes right after the citation, and it is a highlighted spot", () => {
+    const text = "Teams gel (Tuckman, 1965). Goals work (Locke & Latham, 2002).";
+    const { unknown } = checkCitations([text], [locke], "APA");
+    const out = markUnknown(text, unknown);
+    expect(out).toBe(`Teams gel (Tuckman, 1965) ${CHECK_NOTE}. Goals work (Locke & Latham, 2002).`);
+    expect(out.match(MARKER)?.length).toBe(1);
+  });
+});

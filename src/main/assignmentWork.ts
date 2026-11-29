@@ -100,6 +100,19 @@ export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{
     const b64 = await fileBase64(portal, u, 8e6).catch(() => null);
     if (b64) docs.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: b64 } });
   }
+  const s = await solveText(a, docs);
+  if (!s.ok) return s;
+  const body = s.body;
+  const title = `${a.name} (answers)`;
+  const d = await docsCreate(title, `${a.name}\n${a.course.name}\n\n${body}\n`);
+  const answered = answeredCount(body);
+  bb("assignment", "solved", { chars: body.length, answered, pdfs: docs.length });
+  return { ok: true, url: d.url, title, answered };
+}
+/** How many numbered answers the work has. (pure) */
+export const answeredCount = (body: string) => (body.match(/^\s*(?:\d+[.)]|[a-z][.)]|Q\d+)/gim) ?? []).length;
+/** The worked answers, as plain text. (exported for the bench) */
+export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown[] = []): Promise<{ ok: true; body: string } | { ok: false; text: string }> {
   const r = await callClaude({
     model: models.smart(),
     max_tokens: 12000,
@@ -109,9 +122,5 @@ export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{
   if (!r.ok) return { ok: false, text: r.text };
   const body = r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim();
   if (!body) return { ok: false, text: "I couldn't work that one out." };
-  const title = `${a.name} (answers)`;
-  const d = await docsCreate(title, `${a.name}\n${a.course.name}\n\n${body}\n`);
-  const answered = (body.match(/^\s*(?:\d+[.)]|[a-z][.)]|Q\d+)/gim) ?? []).length;
-  bb("assignment", "solved", { chars: body.length, answered, pdfs: docs.length });
-  return { ok: true, url: d.url, title, answered };
+  return { ok: true, body };
 }

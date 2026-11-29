@@ -2,7 +2,7 @@
 // assignment text (as read from D2L) into writing / problems / other. Needs ANTHROPIC_API_KEY. Fails under 90%.
 import path from "node:path";
 import dotenv from "dotenv";
-import { sortAssignment } from "../src/main/assignmentWork";
+import { answeredCount, solveText, sortAssignment } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
 import { notAssignmentText, writePartFull, writeToSpec } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
@@ -114,28 +114,53 @@ async function main() {
     }
   } else writeFails.push("no spec to write from");
   console.log(`Write: ${2 - writeFails.length}/2`);
-  // End to end, like Jake's Nov 28 run: the journal is sorted as writing by rule, specced, and written whole
-  // (all parts at once, 3 at a time) into a doc, then checked against every requirement.
-  let e2e: true | string = "no spec";
+  // End to end, like a real "Do it for me": specced and written whole into a doc, then checked against every
+  // requirement. Several kinds of assignment, not just the journal.
+  const e2eFails: string[] = [];
   const route = ruleSort("Journaling/Research Assignment", JOURNAL);
-  if (route !== "writing") e2e = `sorted as ${route}`;
-  else if (sp) {
+  if (route !== "writing") e2eFails.push(`journal sorted as ${route}`);
+  const REFLECTION = SPECS[1][1];
+  const BRIEF = SPECS[2][1];
+  const STORY = "The guest speaker ran logistics at Target. She said her team cut meeting time in half with one shared tracker everyone updates before meetings. That surprised me because my group project meetings run an hour with no agenda; I'm going to set up a shared tracker for our final project.";
+  const RUNS: [string, string, (q: { id: string }) => string, (text: string, sp: Sp) => true | string][] = [
+    ["journal (one experience answered, rest left for the student)", JOURNAL, (q) => (q === sp?.questions[0] ? "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks." : ""), () => true],
+    ["short reflection (every question answered: his story must be used, no blanks)", REFLECTION, () => STORY, (t) => (!/Target|tracker/i.test(t) ? "didn't use the student's answers" : /\[YOUR EXAMPLE:/.test(t) ? "left a blank though everything was answered" : /\(\w[^()]*\d{4}\)/.test(t) ? "cited a source the assignment didn't ask for" : true)],
+    ["policy brief (research only, nothing personal)", BRIEF, () => "", (t) => (/\[YOUR EXAMPLE:/.test(t) ? "asked for personal input a policy brief doesn't need" : !/\(\w[^()]*\d{4}\)/.test(t) ? "no in-text citations" : true)],
+  ];
+  for (const [label, brief, answer, extra] of RUNS) {
     const t0 = Date.now();
+    const spec = brief === JOURNAL ? sp : await buildSpec(brief);
+    if (!spec) { e2eFails.push(label); console.log(`FAIL end to end: ${label}\n   !! no spec (${lastSpecError})`); continue; }
     let made: { title: string; paras: { text: string; role: string }[] } | null = null;
     const answers: Record<string, string | string[]> = {};
-    const q0 = sp.questions[0];
-    if (q0) answers[q0.id] = "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks.";
-    const r = await writeToSpec(JOURNAL, sp, answers, { onProgress: () => {}, makeDoc: async (title, paras) => ((made = { title, paras }), { url: "doc://test" }) });
+    for (const q of spec.questions) { const a = answer(q); if (a) answers[q.id] = a; }
+    const r = await writeToSpec(brief, spec, answers, { onProgress: () => {}, makeDoc: async (title, paras) => ((made = { title, paras }), { url: "doc://test" }) });
     const secs = Math.round((Date.now() - t0) / 1000);
-    const headings = (made as { paras: { role: string }[] } | null)?.paras.filter((p) => p.role === "heading").length ?? 0;
+    const paras = (made as { paras: { text: string; role: string }[] } | null)?.paras ?? [];
+    const body = r.texts.join("\n\n");
+    const refs = paras.filter((p) => p.role === "cited").length;
     const failed = r.checks.filter((c) => !c.ok && !/spot/.test(c.label)).map((c) => c.label);
     const talked = r.texts.findIndex((t) => notAssignmentText(t) || /\*\*/.test(t));
-    if (talked >= 0) failed.push(`part ${talked + 1} has chat text or markdown`);
-    if (r.placeholders && !(made as { paras: { text: string }[] } | null)?.paras.some((p) => p.text.match(MARKER))) failed.push("marked spots not in the doc");
-    e2e = headings < sp.parts.length ? `${headings} headings for ${sp.parts.length} parts` : r.words < sp.totalWords * 0.9 ? `${r.words} of ${sp.totalWords} words` : r.sources < sp.sourceRule.minTotal ? `${r.sources} sources (needs ${sp.sourceRule.minTotal})` : failed.length ? failed.join("; ") : secs > 420 ? `too slow: ${secs}s` : true;
-    console.log(`   per part: ${r.checks.map((c) => c.label).join(" | ")}`);
-    console.log(`${e2e === true ? "PASS" : "FAIL"} end to end: ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, ${secs}s${e2e === true ? "" : `\n   !! ${e2e}`}`);
+    const why =
+      paras.filter((p) => p.role === "heading").length < spec.parts.length ? "missing headings" :
+      r.words < spec.totalWords * 0.9 ? `${r.words} of ${spec.totalWords} words` :
+      r.sources < spec.sourceRule.minTotal ? `${r.sources} sources (needs ${spec.sourceRule.minTotal})` :
+      talked >= 0 ? `part ${talked + 1} has chat text or markdown` :
+      r.unknownCites ? `${r.unknownCites} citations to sources not in the reference list` :
+      refs !== r.sources ? `${refs} references listed for ${r.sources} sources` :
+      r.placeholders && !paras.some((p) => p.text.match(MARKER)) ? "marked spots not highlighted in the doc" :
+      failed.length ? failed.join("; ") :
+      secs > 420 ? `too slow: ${secs}s` : extra(body, spec);
+    console.log(`${why === true ? "PASS" : "FAIL"} end to end: ${label} -> ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, ${secs}s${why === true ? "" : `\n   !! ${why}`}`);
+    if (why !== true) e2eFails.push(label);
   }
-  if (rate < 0.9 || specFails.length || writeFails.length || e2e !== true) process.exit(1);
+  // A problem set: every question answered, numbered, worked, right, in plain text
+  const PSET = "Assignment: Homework 4\nInstructions: Show your work.\n1. Find the mean of 2, 4, 6 and 8.\n2. A car goes 120 km in 2 hours. What is its average speed in km/h?\n3. Solve for x: 3x + 5 = 20.\n4. What is 15% of 80?";
+  const ps = await solveText({ text: PSET });
+  const psWhy = !ps.ok ? `failed: ${ps.text}` : answeredCount(ps.body) < 4 ? `${answeredCount(ps.body)} of 4 answered` : !(/\b5\b/.test(ps.body) && /\b60\b/.test(ps.body) && /x\s*=\s*5\b/.test(ps.body) && /\b12\b/.test(ps.body)) ? "a wrong answer" : /\*\*|^#/m.test(ps.body) ? "markdown in the answers" : true;
+  console.log(`${psWhy === true ? "PASS" : "FAIL"} problem set: 4 questions${psWhy === true ? "" : `\n   !! ${psWhy}`}`);
+  if (psWhy !== true) e2eFails.push("problem set");
+  console.log(`End to end: ${RUNS.length + 1 - e2eFails.length}/${RUNS.length + 1}`);
+  if (rate < 0.9 || specFails.length || writeFails.length || e2eFails.length) process.exit(1);
 }
 void main();

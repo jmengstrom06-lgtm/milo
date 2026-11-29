@@ -1,0 +1,72 @@
+// Do the in-text citations and the reference list match? Every reference should be cited in the text, and every
+// in-text citation should point to a reference. A citation to something not in the list is highlighted for the
+// student to check (it may be invented); a reference never cited is left out of the list. Pure (tested).
+
+import type { Source } from "./citations";
+
+type Style = "APA" | "MLA";
+export type Found = { part: number; raw: string; name: string; year?: string; end: number };
+
+const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const lastOf = (n: string) => n.trim().split(/\s+/).pop() ?? n;
+/** The name a source is cited by: its first author's last name, as citeAs writes it. */
+export const citeName = (s: Pick<Source, "authors">) => norm(lastOf(s.authors[0] ?? "Anonymous"));
+
+// Capitalized words that sit before a year in parentheses without being an author.
+const NOT_NAMES = new Set(
+  "in by from since until during before after the a an around about circa fall spring summer winter january february march april may june july august september october november december see also cf e.g i.e est founded".split(" "),
+);
+const NAME = "[A-Z][\\p{L}'’-]+";
+const WHO = `(${NAME})(?:\\s+(?:&|and)\\s+${NAME}|\\s+et al\\.)?`;
+const YEAR = "(\\d{4}[a-z]?|n\\.d\\.)";
+
+/** Every in-text citation in one part's text. (pure) */
+export function inTextCitations(text: string, style: Style, part = 0): Found[] {
+  const out: Found[] = [];
+  const ok = (name: string) => !NOT_NAMES.has(norm(name));
+  if (style === "APA") {
+    // (Locke & Latham, 2002; Deci et al., 2017, p. 4)
+    for (const m of text.matchAll(/\(([^()]*?\b(?:\d{4}[a-z]?|n\.d\.)[^()]*)\)/g)) {
+      for (const seg of m[1].split(";")) {
+        const s = seg.trim().replace(/^(?:e\.g\.,?|see(?: also)?|cf\.)\s+/i, "").match(new RegExp(`^${WHO},?\\s+${YEAR}`, "u"));
+        if (s && ok(s[1])) out.push({ part, raw: m[0], name: norm(s[1]), year: s[2], end: (m.index ?? 0) + m[0].length });
+      }
+    }
+    // Locke and Latham (2002) found...
+    for (const m of text.matchAll(new RegExp(`\\b${WHO}\\s+\\(${YEAR}(?:,[^)]*)?\\)`, "gu"))) {
+      if (ok(m[1])) out.push({ part, raw: m[0], name: norm(m[1]), year: m[2], end: (m.index ?? 0) + m[0].length });
+    }
+  } else {
+    // (Locke and Latham 705), (Deci et al.), (Smith 12-14): a bare "(Smith)" only counts when it is a known name
+    for (const m of text.matchAll(new RegExp(`\\(${WHO}(\\s+\\d+(?:[-–]\\d+)?)?\\)`, "gu"))) {
+      if (ok(m[1])) out.push({ part, raw: m[0], name: norm(m[1]), year: m[2] ? "page" : undefined, end: (m.index ?? 0) + m[0].length });
+    }
+  }
+  return out;
+}
+
+/** Which sources are cited, and which citations match no source. (pure) */
+export function checkCitations(texts: string[], srcs: Pick<Source, "authors" | "year">[], style: Style): { cited: boolean[]; unknown: Found[] } {
+  const all = texts.join("\n");
+  // generous on purpose: a source is kept if its name shows up at all, so a citation the parser misses never costs a real reference
+  const cited = srcs.map((s) => new RegExp(`\\b${citeName(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(norm(all)));
+  const known = (f: Found) =>
+    srcs.some((s) => {
+      if (citeName(s) !== f.name) return false;
+      if (style === "MLA" || !f.year) return true;
+      return f.year === "n.d." ? !s.year : String(s.year ?? "") === f.year.replace(/[a-z]$/, "");
+    });
+  const found = texts.flatMap((t, i) => inTextCitations(t, style, i));
+  // MLA: a lone capitalized word in parentheses is often not a citation ("(ASME)"); only flag ones that look like one
+  const unknown = found.filter((f) => !known(f) && (style === "APA" || f.year === "page" || /et al\.| and /.test(f.raw)));
+  return { cited, unknown };
+}
+
+export const CHECK_NOTE = "[CHECK: this source isn't in your reference list]";
+/** The text with a highlighted note after each citation that matches no source. (pure) */
+export function markUnknown(text: string, unknown: Found[]): string {
+  const ends = [...new Set(unknown.map((u) => u.end))].sort((a, b) => b - a);
+  let t = text;
+  for (const e of ends) t = `${t.slice(0, e)} ${CHECK_NOTE}${t.slice(e)}`;
+  return t;
+}
