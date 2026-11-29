@@ -126,6 +126,9 @@ export const CITE_PAGE = /^(?:cite|make (?:me )?a citation for|give me (?:a |the
 export const CLASSES_Q =
   /^(?:(?:hey |ok |okay )?milo,?\s*)?(?:did|have|has|when|when's|whens|what|what's|whats|how|how's|which|any|am|is|are|was|were|tell me|can you (?:tell me|see|look up|check)|do i have)\b/;
 export const CLASSES_ABOUT = /\b(?:grades?|graded|scores?|scored|feedback|comments?|quiz(?:zes)?|exams?|midterms?|tests?|discussions?|posts?|posted|replied|repl(?:y|ies)|assignments?|dropbox|turn(?:ed)? (?:it )?in|submit(?:ted)?|missing|attempts?|time limit|professor|prof|passing|failing|doing|behind|worst|lowest|best class|highest)\b/;
+/** "finish my paper", "keep writing my essay", "resume the assignment" */
+export const isFinishPaper = (t: string) =>
+  /^(?:(?:can you|could you|please|milo,?)\s+)?(?:finish|resume|continue|keep writing|pick up)\s+(?:writing\s+)?(?:my|the)\s+(?:paper|essay|assignment|journal|report|writing)(?:\s+(?:where you left off|you were writing))?$/i.test(t.trim().replace(/[.!?]+$/, ""));
 export const isClassesQ = (t: string) =>
   CLASSES_Q.test(t) &&
   CLASSES_ABOUT.test(t) &&

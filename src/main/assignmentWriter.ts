@@ -319,32 +319,57 @@ async function pool<T>(n: number, items: T[], run: (x: T, i: number) => Promise<
   }));
 }
 
-export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number }) {
+/** Where a paper got to: saved after every step so a stop, a quit, a crash or Google signing out never loses work. */
+export type WriteState = { plan: { title: string; parts: Part[] }; srcs: Src[][]; researched: boolean[]; texts: string[] };
+/** Parts that still need writing: anything under 85% of its length. (pure) */
+export const partsLeft = (st: Pick<WriteState, "plan" | "texts">) => st.plan.parts.map((p, i) => i).filter((i) => countWords(st.texts[i] ?? "") < st.plan.parts[i].words * 0.85);
+export class Stopped extends Error {
+  constructor() {
+    super("Stopped");
+  }
+}
+
+export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void }) {
   const t0 = Date.now();
   const status: PartStatus[] = spec.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" }));
   const tell = (stage: SpecProgress["stage"], text: string, url?: string) => opts.onProgress({ stage, text, parts: status.map((x) => ({ ...x })), url });
-  tell("plan", "Laying out every part…");
-  const plan = await finalParts(brief, spec, answers);
+  const back = opts.resume && opts.resume.plan.parts.length === spec.parts.length ? opts.resume : null;
+  if (!back) tell("plan", "Laying out every part…");
+  const plan = back?.plan ?? (await finalParts(brief, spec, answers));
   plan.parts.forEach((p, i) => (status[i].heading = p.heading));
   const outline = `The whole assignment (other parts are written separately; don't repeat them):\n${plan.parts.map((p, n) => `${n + 1}. ${p.heading}: ${p.goal}`).join("\n")}`;
-  const used = new Set<string>();
-  const texts: string[] = plan.parts.map(() => "");
-  const srcs: Src[][] = plan.parts.map(() => []);
-  tell("writing", "Finding research and writing each part…");
+  const texts: string[] = plan.parts.map((_, i) => back?.texts[i] ?? "");
+  const srcs: Src[][] = plan.parts.map((_, i) => back?.srcs[i] ?? []);
+  const researched: boolean[] = plan.parts.map((_, i) => !!back?.researched[i]);
+  const used = new Set<string>(srcs.flat().map((f) => (f.doi || f.url || f.title).toLowerCase()));
+  const save = () => {
+    try {
+      opts.save?.({ plan, srcs, researched, texts });
+    } catch {
+      /* saving progress must never stop the writing */
+    }
+  };
+  save();
+  plan.parts.forEach((p, i) => {
+    if (!partsLeft({ plan, texts }).includes(i)) Object.assign(status[i], { words: countWords(texts[i]), status: "done" });
+  });
+  tell("writing", back ? "Picking up where I left off…" : "Finding research and writing each part…");
   // research first, one part at a time (the research index limits bursts), then the writing in parallel
   for (let i = 0; i < plan.parts.length; i++) {
     if (opts.aborted?.()) break;
     const p = plan.parts[i];
     const need = Math.max(p.sources, spec.sourceRule.perPart);
-    if (!need) continue;
+    if (!need || researched[i] || status[i].status === "done") continue;
     status[i].status = "sources";
     tell("writing", `Finding research for ${p.heading}…`);
     srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`, plan.title.replace(/^(policy brief|research paper|essay|report|assignment)\s*[:\-]\s*/i, "")).catch(() => []);
     status[i].status = "waiting";
+    researched[i] = true;
+    save();
     bb("assignment", "sources", { n: i + 1, found: srcs[i].length, need });
   }
   await pool(opts.parallel ?? 3, plan.parts, async (p, i) => {
-    if (opts.aborted?.()) return;
+    if (opts.aborted?.() || status[i].status === "done") return;
     status[i].status = "writing";
     tell("writing", `Writing ${p.heading}…`);
     for (let attempt = 0; attempt < 2 && countWords(texts[i]) < p.words * 0.85; attempt++) {
@@ -357,12 +382,13 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
       if (countWords(t) > countWords(texts[i])) texts[i] = t;
     }
     texts[i] = plainText(texts[i]);
+    save();
     status[i].words = countWords(texts[i]);
     status[i].status = !texts[i] ? "failed" : status[i].words < p.words * 0.85 ? "short" : "done";
     bb("assignment", "part", { n: i + 1, words: status[i].words, target: p.words, sources: srcs[i].length, status: status[i].status });
     tell("writing", `${status.filter((x) => x.status === "done" || x.status === "short").length} of ${status.length} parts written`);
   });
-  if (opts.aborted?.()) throw new Error("Stopped");
+  if (opts.aborted?.()) throw new Stopped(); // everything written so far is saved: a resume writes only what's left
   // the reference list, then the whole doc in one go
   const style = spec.style === "MLA" ? "MLA" : "APA";
   // in-text citations and the reference list must match: citations to nothing get highlighted, uncited sources dropped
