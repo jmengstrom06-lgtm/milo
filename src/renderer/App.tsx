@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, isBareGo, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
+import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, isBareGo, isFinishPaper, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
@@ -1864,6 +1864,26 @@ export default function App() {
   }, [lecture]);
   const startHomeworkRef = useRef(startHomework);
   startHomeworkRef.current = startHomework;
+  const finishPaperRef = useRef<() => Promise<void>>(async () => {});
+  // Milo was quit (or crashed, or the Mac slept) partway through a paper: offer to finish it, once, after the greeting
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      const p = await window.milo.assignmentPending().catch(() => null);
+      if (!p) return;
+      bb("paper_pending_offer", { done: p.done, of: p.of });
+      setOffer({
+        seen: `${p.name}: ${p.done} of ${p.of} parts written`,
+        options: [
+          { label: "Finish it", say: "", run: () => (setOffer(null), void finishPaperRef.current()) },
+          { label: "Throw it away", say: "", run: () => (setOffer(null), void window.milo.assignmentDiscard().then(() => say("Okay, it's gone.").then(() => setBubble(null)))) },
+        ],
+      });
+      await say(`Last time I was partway through ${p.name}${p.done ? `: ${p.done} of ${p.of} parts are written and saved` : ""}. Want me to finish it?`);
+      setBubble(null);
+    }, 15000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const doItForMeRef = useRef<(item: { title: string; course: string; due: string }) => Promise<void>>(async () => {});
   const teachFirstRef = useRef<(item: { title: string; course: string; due: string }) => Promise<void>>(async () => {});
   /** Teach the material behind an assignment first (a short lesson + practice), then they can do it. */
@@ -1955,12 +1975,13 @@ export default function App() {
   /** Milo works through the assignment as a job and stops before turning it in: graded work is always the
    *  student's click (the job engine and the browser both hold that button, even if they say "and submit it"). */
   /** The instructions say "see the syllabus" and D2L won't give it: ask for the file (once per class), then go on. */
-  const askForSyllabus = async (course: string, then: () => void) => {
+  const askForSyllabus = async (course: string, then: () => void, without?: () => void) => {
     setMood("idle");
     bb("syllabus_ask", { course });
     setOffer({
       seen: `The instructions are in your ${course} syllabus`,
       options: [
+        ...(without ? [{ label: "Go without it", say: "", run: () => (setOffer(null), bb("syllabus_skip", { course }), without()) }] : []),
         {
           label: "Choose syllabus file",
           say: "",
@@ -1973,7 +1994,7 @@ export default function App() {
         },
       ],
     });
-    await say(`The instructions say to follow your ${course} syllabus, and I can't open it from D2L. Pick the syllabus file and I'll follow it exactly.`);
+    await say(`The instructions say to follow your ${course} syllabus, and I can't open it from D2L. Pick the syllabus file and I'll follow it exactly.${without ? " No syllabus? I can go from the instructions alone and flag what to check." : ""}`);
     setBubble(null);
   };
   /** Write the assignment to its spec with the student's answers, in a Google Doc they watch fill in. */
@@ -1984,15 +2005,66 @@ export default function App() {
     setWork((w) => (w ? { ...w, phase: "writing", text: "Finding research and writing each part, three at a time…", parts: w.spec?.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" as const })) } : w));
     setMood("writing");
     void say("Writing it now. Watch each part fill in on the panel.");
-    const w = await window.milo.assignmentWrite(name || undefined, answers).catch(() => ({ ok: false, text: "Something went wrong writing it. Try again." }) as { ok: boolean; text: string; url?: string; checks?: { ok: boolean; label: string }[] });
+    const w = await window.milo.assignmentWrite(name || undefined, answers).catch(() => ({ ok: false, text: "Something went wrong writing it. Try again." }) as MiloWriteResult);
     if (run !== hwRun.current) return;
+    await afterWrite(w);
+  };
+  type MiloWriteResult = Awaited<ReturnType<typeof window.milo.assignmentWrite>>;
+  /** Show how writing went. Stopped, cut off, or Google signed out: the work is saved, and finishing is one tap. */
+  const afterWrite = async (w: MiloWriteResult) => {
     setWork((x) => (x ? { ...x, phase: "done", ok: w.ok, text: w.text, url: w.url, checks: w.checks } : x));
     setMood(w.ok ? "happy" : "idle");
     if (w.ok) sfx.success();
+    bb("write_result", { ok: w.ok, stopped: !!w.stopped, connect: !!w.connect, resumable: !!w.resumable });
+    if (w.connect) setOffer({ seen: "Google needs you to sign in", options: [{ label: "Connect Google", say: "", run: () => void connectThen(() => void (w.resumable ? finishPaper() : lastItem.current ? doItForMe(lastItem.current) : undefined)) }] });
+    else if (w.resumable) setOffer({ seen: "Your paper is saved", options: [{ label: "Finish it now", say: "", run: () => (setOffer(null), void finishPaper()) }] });
     await say(w.text);
     setBubble(null);
   };
-  const doItForMe = async (item: { title: string; course: string; due: string }) => {
+  /** Google sign-in, then carry on with what the student was doing (never "say it again"). */
+  const connectThen = async (next: () => void) => {
+    setOffer(null);
+    setMood("thinking");
+    void say("Sign in with Google in your browser. I'll keep going the second you're connected.");
+    const r = await window.milo.google.connect().catch(() => ({ ok: false, text: "Google sign-in didn't open. Try again." }));
+    bb("google_connect_then", { ok: r.ok });
+    if (!r.ok) {
+      await say(r.text);
+      return setBubble(null);
+    }
+    next();
+  };
+  /** A paper that was stopped, cut off by a quit or crash, or waiting on Google: finish it, writing only what's left. */
+  const finishPaper = async () => {
+    const p = await window.milo.assignmentPending().catch(() => null);
+    if (!p) {
+      await say("I don't have a paper in progress.");
+      return setBubble(null);
+    }
+    const run = ++hwRun.current;
+    closePlan();
+    setAsking(null);
+    setWork({ phase: "writing", name: p.name, course: p.course, run, text: p.done ? `Picking up where I left off: ${p.done} of ${p.of} parts are already written.` : "Picking up where I left off…" });
+    setMood("writing");
+    void say(p.done ? `Finishing ${p.name}. ${p.done} of ${p.of} parts are already done, so I'll just write the rest.` : `Finishing ${p.name}.`);
+    const w = await window.milo.assignmentResume().catch(() => ({ ok: false, text: "Something went wrong. Try again." }) as MiloWriteResult);
+    if (run !== hwRun.current) return;
+    await afterWrite(w);
+  };
+  finishPaperRef.current = finishPaper;
+  /** D2L signed out mid-start: sign in, and the same assignment picks right back up (no saying it again). */
+  const afterD2lSignIn = (next: () => void) => {
+    let done = false;
+    const off = window.milo.home.onD2lState((st) => {
+      if (!st.ok || done) return;
+      done = true;
+      off();
+      bb("d2l_resume_after_signin", {});
+      next();
+    });
+    setTimeout(() => !done && ((done = true), off()), 10 * 60e3);
+  };
+  const doItForMe = async (item: { title: string; course: string; due: string }, opt: { noSyllabus?: boolean } = {}) => {
     if (await heldBack("write", `${item.course} ${item.title}`)) return; // only if they turned on "follow my syllabus AI rules" for this class
     if (!portal) return void say("Connect your school's D2L first, then I can read the assignment. Open Home base and add it.").then(() => setBubble(null));
     const run = ++hwRun.current;
@@ -2004,8 +2076,16 @@ export default function App() {
     setWork({ phase: "reading", name: item.title, course: item.course, run, text: "Reading the assignment, its files and your syllabus…" });
     void say(`On it. Reading ${item.title}.`);
     // Read it, know what kind of work it is, and use the tool made for that. Never clicking around websites.
-    const r = await window.milo.assignmentRoute({ portal, title: item.title, course: item.course, show: true }).catch(() => null);
+    const r = await window.milo.assignmentRoute({ portal, title: item.title, course: item.course, show: true, noSyllabus: opt.noSyllabus }).catch(() => null);
     if (run !== hwRun.current) return;
+    if (r && !r.ok && r.signin) {
+      setWork(null);
+      setMood("idle");
+      afterD2lSignIn(() => void doItForMe(item, opt));
+      void fixD2l();
+      await say(`Your D2L sign-in ran out. Sign in and I'll start ${item.title} right away.`);
+      return setBubble(null);
+    }
     if (!r || !r.ok) {
       setWork(null);
       setMood("idle");
@@ -2015,7 +2095,20 @@ export default function App() {
     bb("do_route", { route: r.route, course: r.course, need: r.need ?? null, spec: !!r.spec });
     if (r.need === "syllabus") {
       setWork(null);
-      return void askForSyllabus(r.course, () => void doItForMe(item));
+      return void askForSyllabus(r.course, () => void doItForMe(item), () => void doItForMe(item, { noSyllabus: true }));
+    }
+    // it goes in Google Docs: connect first, before the student fills anything in, then carry straight on
+    if (r.route === "writing" || r.route === "problems") {
+      const g = await window.milo.google.status().catch(() => null);
+      if (run !== hwRun.current) return;
+      if (g && !g.connected) {
+        setWork(null);
+        setMood("idle");
+        bb("do_needs_google", { route: r.route });
+        setOffer({ seen: "I write it in your Google Docs", options: [{ label: "Connect Google", say: "", run: () => void connectThen(() => void doItForMe(item, opt)) }] });
+        await say("I write it in your Google Docs, so connect Google first. Tap Connect Google and I'll start the second you're in.");
+        return setBubble(null);
+      }
     }
     if (r.route === "writing" && r.spec) {
       setWork({ phase: "form", name: r.name, course: r.course, run, spec: r.spec, text: "" });
@@ -2031,14 +2124,10 @@ export default function App() {
       setWork({ phase: "writing", name: r.name, course: r.course, run, text: r.route === "writing" ? "Writing it in a Google Doc…" : "Working out every answer, with the work shown…" });
       setMood(r.route === "writing" ? "writing" : "thinking");
       void say(r.route === "writing" ? "It's a writing assignment. Writing it now." : "It's a problem set. Working out every answer, with the work shown.");
-      const fail = { ok: false, text: "Something went wrong. Try again." } as { ok: boolean; text: string; url?: string };
-      const w = r.route === "writing" ? await window.milo.assignmentWrite(name || undefined).catch(() => fail) : await window.milo.assignmentSolve(portal).catch(() => fail);
+      const fail = { ok: false, text: "Something went wrong. Try again." } as MiloWriteResult;
+      const w: MiloWriteResult = r.route === "writing" ? await window.milo.assignmentWrite(name || undefined).catch(() => fail) : await window.milo.assignmentSolve(portal).catch(() => fail);
       if (run !== hwRun.current) return;
-      setWork((x) => (x ? { ...x, phase: "done", ok: w.ok, text: w.text, url: w.url } : x));
-      setMood(w.ok ? "happy" : "idle");
-      if (w.ok) sfx.success();
-      await say(w.text);
-      return setBubble(null);
+      return void afterWrite(w);
     }
     if (r.route === "discussion") {
       setWork(null);
@@ -3288,6 +3377,11 @@ export default function App() {
       bb("profile_saved", { key: fact.key });
       setMood("happy");
       say(`Got it, I'll remember your ${profileLabel(fact.key).toLowerCase()} and fill it in for you.`).then(() => setBubble(null));
+      return;
+    }
+    if (isFinishPaper(text)) {
+      bb("route_instant", { text, kind: "finish_paper" });
+      void finishPaperRef.current();
       return;
     }
     // "Milo, remember my favorite study spot is the common area": saved right now, not "someday"

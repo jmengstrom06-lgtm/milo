@@ -1,5 +1,7 @@
 export {};
 
+/** What writing an assignment came back with: done, or stopped / cut off with the work saved to finish later. */
+type MiloWriteResult = { ok: boolean; text: string; url?: string; checks?: { ok: boolean; label: string }[]; connect?: boolean; stopped?: boolean; resumable?: boolean };
 declare global {
   type GoogleReply = { ok: boolean; text: string; connect?: boolean; link?: string; linkLabel?: string };
   type MiloJobStep = { do: string; done_when: string; status: "todo" | "doing" | "retrying" | "done" | "failed" | "skipped"; tries: number; note?: string };
@@ -191,10 +193,13 @@ declare global {
       gameplan: (hint: string, brief?: { text: string; url: string; title: string }) => Promise<{ ok: true; data: GamePlan } | { ok: false; text: string }>;
       assignmentOpen: (q: { portal: string; title: string; course: string; show?: boolean }) => Promise<{ ok: true; kind: "assignment" | "quiz" | "discussion"; name: string; course: string; due: string | null; url: string; text: string; missing?: string[] } | { ok: false; text: string; signin?: boolean }>;
       chromeD2lState: (portal: string) => Promise<{ state: "d2l" | "signin" | "other"; url: string }>;
-      assignmentRoute: (q: { portal: string; title: string; course: string; show?: boolean }) => Promise<{ ok: true; need?: "syllabus"; why?: string; route: "writing" | "problems" | "discussion" | "quiz" | "other"; name: string; course: string; url: string; text: string; words: number; sources: boolean; spec?: MiloSpec | null } | { ok: false; text: string; signin?: boolean }>;
-      assignmentWrite: (name?: string, answers?: Record<string, string | string[]>) => Promise<{ ok: boolean; text: string; url?: string; checks?: { ok: boolean; label: string }[] }>;
+      assignmentPending: () => Promise<{ name: string; course: string; done: number; of: number } | null>;
+      assignmentResume: () => Promise<MiloWriteResult>;
+      assignmentDiscard: () => Promise<boolean>;
+      assignmentRoute: (q: { portal: string; title: string; course: string; show?: boolean; noSyllabus?: boolean }) => Promise<{ ok: true; need?: "syllabus"; why?: string; route: "writing" | "problems" | "discussion" | "quiz" | "other"; name: string; course: string; url: string; text: string; words: number; sources: boolean; spec?: MiloSpec | null } | { ok: false; text: string; signin?: boolean }>;
+      assignmentWrite: (name?: string, answers?: Record<string, string | string[]>) => Promise<MiloWriteResult>;
       syllabusPick: () => Promise<{ ok: boolean; text: string }>;
-      assignmentSolve: (portal: string) => Promise<{ ok: boolean; text: string; url?: string }>;
+      assignmentSolve: (portal: string) => Promise<MiloWriteResult>;
       macSay: (text: string) => Promise<{ ok: true; audio: string } | { ok: false; text: string }>;
       onFlag: (fn: () => void) => () => void;
       setClickable: (clickable: boolean) => void;

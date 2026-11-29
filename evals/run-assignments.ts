@@ -4,7 +4,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { answeredCount, solveText, sortAssignment } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
-import { bestFit, notAssignmentText, rateSources, writePartFull, writeToSpec } from "../src/main/assignmentWriter";
+import { bestFit, notAssignmentText, partsLeft, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
 import { onLog } from "../src/main/blackbox";
 import { inTextCitations } from "../src/main/citeCheck";
@@ -175,13 +175,37 @@ async function main() {
     console.log(`${why === true ? "PASS" : "FAIL"} end to end: ${label} -> ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, ${secs}s${why === true ? "" : `\n   !! ${why}`}`);
     if (why !== true) e2eFails.push(label);
   }
+  // Stopped partway (or Milo quit, or Google signed out), then finished: only what's missing gets written, and
+  // what was already written stays exactly as it was.
+  {
+    const spec = await buildSpec(BRIEF);
+    let why: true | string = "no spec";
+    if (spec) {
+      let saved: WriteState | null = null;
+      let stop = false;
+      let stopped = false;
+      const t0 = Date.now();
+      try {
+        await writeToSpec(BRIEF, spec, {}, { onProgress: (p) => void (p.parts.some((x) => x.status === "done") && (stop = true)), aborted: () => stop, save: (st) => void (saved = JSON.parse(JSON.stringify(st))), makeDoc: async () => ({ url: "doc://x" }) });
+      } catch (e) {
+        stopped = e instanceof Stopped;
+      }
+      const st = saved as WriteState | null;
+      const before = st ? spec.parts.length - partsLeft(st).length : 0;
+      const r = await writeToSpec(BRIEF, spec, {}, { onProgress: () => {}, resume: st, makeDoc: async () => ({ url: "doc://x" }) });
+      const same = st ? st.texts.every((t, i) => !t || partsLeft(st).includes(i) || r.texts[i].slice(0, 300) === t.slice(0, 300)) : false;
+      why = !stopped ? "the stop didn't stop it" : !before ? "nothing was saved before the stop" : before >= spec.parts.length ? "every part finished before the stop (nothing to resume)" : !same ? "rewrote parts that were already done" : r.words < spec.totalWords * 0.9 ? `${r.words} of ${spec.totalWords} words after finishing` : true;
+      console.log(`${why === true ? "PASS" : "FAIL"} stop and finish: ${before} of ${spec.parts.length} parts saved at the stop, finished to ${r.words} words, ${Math.round((Date.now() - t0) / 1000)}s${why === true ? "" : `\n   !! ${why}`}`);
+    } else console.log(`FAIL stop and finish: no spec`);
+    if (why !== true) e2eFails.push("stop and finish");
+  }
   // A problem set: every question answered, numbered, worked, right, in plain text
   const PSET = "Assignment: Homework 4\nInstructions: Show your work.\n1. Find the mean of 2, 4, 6 and 8.\n2. A car goes 120 km in 2 hours. What is its average speed in km/h?\n3. Solve for x: 3x + 5 = 20.\n4. What is 15% of 80?";
   const ps = await solveText({ text: PSET });
   const psWhy = !ps.ok ? `failed: ${ps.text}` : answeredCount(ps.body) < 4 ? `${answeredCount(ps.body)} of 4 answered` : !(/\b5\b/.test(ps.body) && /\b60\b/.test(ps.body) && /x\s*=\s*5\b/.test(ps.body) && /\b12\b/.test(ps.body)) ? "a wrong answer" : /\*\*|^#/m.test(ps.body) ? "markdown in the answers" : true;
   console.log(`${psWhy === true ? "PASS" : "FAIL"} problem set: 4 questions${psWhy === true ? "" : `\n   !! ${psWhy}`}`);
   if (psWhy !== true) e2eFails.push("problem set");
-  console.log(`End to end: ${RUNS.length + 1 - e2eFails.length}/${RUNS.length + 1}`);
+  console.log(`End to end: ${RUNS.length + 2 - e2eFails.length}/${RUNS.length + 2}`);
   if (rate < 0.9 || specFails.length || writeFails.length || e2eFails.length) process.exit(1);
 }
 void main();

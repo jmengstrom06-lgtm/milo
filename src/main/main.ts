@@ -62,7 +62,8 @@ import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
 import { solveToDoc, sortAssignment, sortedFrom, type Sorted } from "./assignmentWork";
 import { buildSpec, type Answers, type Spec } from "./assignmentSpec";
-import { writeToSpec, type SpecProgress } from "./assignmentWriter";
+import { Stopped, writeToSpec, type SpecProgress } from "./assignmentWriter";
+import { clearPaper, loadPaper, pendingOf, saveDir, savePaper } from "./writeSave";
 import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
@@ -1143,18 +1144,20 @@ ipcMain.handle("milo:assignment-open", async (_e, q: { portal: string; title: st
 });
 // "Do it for me": what kind of work it is, then the tool made for that kind (never clicking around a site)
 let opened: { key: string; a: OpenedAssignment; sorted: Sorted; spec: Spec | null; portal: string; want: { title: string; course: string } } | null = null;
-ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: string; course: string; show?: boolean }) => {
+ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: string; course: string; show?: boolean; noSyllabus?: boolean }) => {
   try {
     const a = await openAssignment(String(q.portal), { title: String(q.title ?? ""), course: String(q.course ?? "") });
     if (!a) return { ok: false, text: `I couldn't find “${q.title}” in your D2L.` };
     if (q.show) openInChrome(a.url);
     // The instructions point somewhere Milo can't reach (the syllabus): ask for it, never guess the requirements.
-    if (a.missing?.includes("syllabus")) {
+    if (a.missing?.includes("syllabus") && !q.noSyllabus) {
       opened = { key: `${a.course.id}|${a.name}`, a, sorted: sortedFrom(a, null), spec: null, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } };
       return { ok: true, need: "syllabus", route: "other", name: a.name, course: a.course.short, url: a.url, text: a.text, words: 0, sources: false };
     }
     const sorted = await sortAssignment(a);
     const spec = sorted.type === "writing" ? await buildSpec(a.text) : null;
+    // going without the syllabus the instructions point to: say so in the checks the student sees at the end
+    if (spec && q.noSyllabus && a.missing?.includes("syllabus")) spec.checks = [...spec.checks, "Your syllabus wasn't used: check its requirements (length, sources, format) before you turn it in"];
     opened = { key: `${a.course.id}|${a.name}`, a, sorted, spec, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } };
     return {
       ok: true,
@@ -1173,43 +1176,62 @@ ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: s
     return { ok: false, text: "I couldn't reach D2L just now." };
   }
 });
+/** Write an assignment to its spec, saving progress after every step: a stop, a quit, a crash or Google signing
+ *  out never loses work, and a resume writes only what's left. */
+async function writeOpened(o: { key: string; a: OpenedAssignment; spec: Spec }, studentName: string | undefined, answers: Answers, resume: Parameters<typeof writeToSpec>[3]["resume"]) {
+  if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
+  paperRunning = true;
+  paperStop = false;
+  const send = (p: SpecProgress) => {
+    overlay?.webContents.send("milo:assign-progress", p);
+    toHome("milo:assign-progress", p);
+    if (p.stage === "done" && p.url) openInChrome(p.url);
+  };
+  const keep = (state: Parameters<typeof savePaper>[0]["state"]) => savePaper({ key: o.key, a: o.a, spec: o.spec, answers, studentName, state });
+  keep(resume ?? null);
+  try {
+    const r = await writeToSpec(o.a.text, o.spec, answers, { course: o.a.course.name, name: studentName ? String(studentName).slice(0, 60) : undefined, onProgress: send, aborted: () => paperStop, resume, save: keep });
+    clearPaper();
+    did({ kind: "doc", title: `Wrote ${o.a.name}`, detail: `${r.words.toLocaleString()} words, ${r.sources} sources`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
+    track("assignment_written", { words: r.words, target: o.spec.totalWords, sources: r.sources, met: r.checks.filter((c) => c.ok).length, of: r.checks.length, holes: r.placeholders, resumed: !!resume });
+    const misses = r.checks.filter((c) => !c.ok).map((c) => c.label);
+    const unfinished = r.words < o.spec.totalWords * 0.9;
+    const noSyl = o.spec.checks.some((c) => /syllabus wasn't used/.test(c)) ? " I didn't have your syllabus, so check its requirements before you turn it in." : "";
+    return {
+      ok: !unfinished,
+      url: r.url,
+      checks: r.checks,
+      text: r.notWritten.length
+        ? `It's in your Google Docs, but I didn't write ${r.notWritten.length === 1 ? "one part" : `${r.notWritten.length} parts`}: ${r.notWritten.join(", ")}. Those are highlighted in yellow for you to write.${r.spots.length ? ` Your own examples go in the yellow spots in ${r.spots.join(", ")}.` : ""}${noSyl}`
+        : unfinished
+          ? `I didn't finish it: ${misses.join("; ")}. What's there is in your Google Docs. Ask me again and I'll write it fresh.`
+          : `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} peer-reviewed sources, written to the instructions.${r.spots.length ? ` Your own examples go in the yellow highlighted spots in ${r.spots.join(", ")}.` : ""}${r.unknownCites ? ` ${r.unknownCites === 1 ? "One citation isn't" : `${r.unknownCites} citations aren't`} in the reference list, highlighted for you to check.` : ""}${!r.spots.length && !r.unknownCites && !noSyl ? " Every requirement checks out." : ""}${noSyl} Read it over, make it yours, then turn it in on D2L.`,
+    };
+  } catch (e) {
+    const p = pendingOf(loadPaper());
+    const sofar = p && p.done ? ` ${p.done} of ${p.of} parts are written and saved.` : "";
+    if (e instanceof Stopped) return { ok: false, stopped: true, resumable: true, text: `Stopped.${sofar} Say “finish my paper” whenever you want, and I'll pick up where I left off.` };
+    if (e instanceof GoogleNotConnected) return { ok: false, connect: true, resumable: true, text: `${p && p.done === p.of ? "Your paper is written and saved, but" : `I saved what I'd written,${sofar ? sofar.toLowerCase() : ""} but`} Google needs you to sign in again. Connect Google and I'll finish it without starting over.` };
+    return { ok: false, resumable: !!sofar, text: `I hit a problem writing it: ${(e as Error).message.slice(0, 120)}.${sofar ? `${sofar} Say “finish my paper” to pick up where I left off.` : ""}` };
+  } finally {
+    paperRunning = false;
+  }
+}
+// A paper that was stopped, cut off by a quit or crash, or waiting on Google: offered back, finished without rewriting.
+ipcMain.handle("milo:assignment-pending", () => (paperRunning ? null : pendingOf(loadPaper())));
+ipcMain.handle("milo:assignment-discard", () => (clearPaper(), true));
+ipcMain.handle("milo:assignment-resume", async () => {
+  const sv = loadPaper();
+  if (!sv) return { ok: false, text: "I don't have a paper in progress." };
+  if (!googleStatus().connected) return { ok: false, connect: true, resumable: true, text: "Connect your Google account first, then I'll finish it. Say connect Google." };
+  opened = { key: sv.key, a: sv.a, sorted: sortedFrom(sv.a, null), spec: sv.spec, portal: opened?.portal ?? "", want: { title: sv.a.name, course: sv.a.course.name } };
+  return writeOpened({ key: sv.key, a: sv.a, spec: sv.spec }, sv.studentName, sv.answers, sv.state);
+});
 ipcMain.handle("milo:assignment-write", async (_e, studentName?: string, answers?: Answers) => {
   const o = opened;
   if (!o) return { ok: false, text: "Pick the assignment again first." };
   if (!googleStatus().connected) return { ok: false, connect: true, text: "Connect your Google account first so I can write it in Google Docs. Say connect Google." };
-  if (o.spec) {
-    // written to the exact spec: every part, length, structure and source rule
-    if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
-    paperRunning = true;
-    paperStop = false;
-    const send = (p: SpecProgress) => {
-      overlay?.webContents.send("milo:assign-progress", p);
-      toHome("milo:assign-progress", p);
-      if (p.stage === "done" && p.url) openInChrome(p.url);
-    };
-    try {
-      const r = await writeToSpec(o.a.text, o.spec, (answers ?? {}) as Answers, { course: o.a.course.name, name: studentName ? String(studentName).slice(0, 60) : undefined, onProgress: send, aborted: () => paperStop });
-      did({ kind: "doc", title: `Wrote ${o.a.name}`, detail: `${r.words.toLocaleString()} words, ${r.sources} sources`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
-      track("assignment_written", { words: r.words, target: o.spec.totalWords, sources: r.sources, met: r.checks.filter((c) => c.ok).length, of: r.checks.length, holes: r.placeholders });
-      const misses = r.checks.filter((c) => !c.ok).map((c) => c.label);
-      const unfinished = r.words < o.spec.totalWords * 0.9;
-      return {
-        ok: !unfinished,
-        url: r.url,
-        checks: r.checks,
-        text: r.notWritten.length
-          ? `It's in your Google Docs, but I didn't write ${r.notWritten.length === 1 ? "one part" : `${r.notWritten.length} parts`}: ${r.notWritten.join(", ")}. Those are highlighted in yellow for you to write.${r.spots.length ? ` Your own examples go in the yellow spots in ${r.spots.join(", ")}.` : ""}`
-          : unfinished
-            ? `I didn't finish it: ${misses.join("; ")}. What's there is in your Google Docs. Ask me again and I'll write it fresh.`
-            : `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} peer-reviewed sources, written to the instructions.${r.spots.length ? ` Your own examples go in the yellow highlighted spots in ${r.spots.join(", ")}.` : ""}${r.unknownCites ? ` ${r.unknownCites === 1 ? "One citation isn't" : `${r.unknownCites} citations aren't`} in the reference list, highlighted for you to check.` : ""}${!r.spots.length && !r.unknownCites ? " Every requirement checks out." : ""} Read it over, make it yours, then turn it in on D2L.`,
-      };
-    } catch (e) {
-      if (e instanceof GoogleNotConnected) return gerr(e);
-      return { ok: false, text: `I hit a problem writing it: ${(e as Error).message.slice(0, 120)}` };
-    } finally {
-      paperRunning = false;
-    }
-  }
+  if (o.spec) return writeOpened({ key: o.key, a: o.a, spec: o.spec }, studentName, (answers ?? {}) as Answers, null);
   const s = o.sorted;
   const ask: PaperAsk = { topic: s.topic, words: s.words, style: s.style, kind: s.kind, mode: "full", brief: o.a.text, noSources: !s.sources };
   const r = await paperJob(ask, o.a.course.name, studentName);
@@ -2458,6 +2480,7 @@ app.on("web-contents-created", (_e, contents) => {
 });
 
 app.whenReady().then(() => {
+  saveDir(app.getPath("userData"));
   watchBack();
   // the numbers that say if Milo works: a day used, and AI spend so far today (every 3 hours)
   metrics.active();
