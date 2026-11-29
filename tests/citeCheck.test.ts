@@ -60,3 +60,13 @@ describe("unknown citations are highlighted", () => {
     expect(out.match(MARKER)?.length).toBe(1);
   });
 });
+
+describe("names that tripped the checker", () => {
+  it("a three-author narrative citation is matched by its last author too", () => {
+    expect(checkCitations(["Deci, Olafsen, and Ryan (2017) show autonomy matters."], [deci], "APA").unknown).toEqual([]);
+  });
+  it("suffixes are skipped", () => {
+    const king = { authors: ["Martin L. King Jr."], year: 1999 };
+    expect(checkCitations(["As argued (King, 1999)."], [king], "APA")).toEqual({ cited: [true], unknown: [] });
+  });
+});

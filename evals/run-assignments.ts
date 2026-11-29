@@ -163,7 +163,7 @@ async function main() {
       r.words < spec.totalWords * 0.9 ? `${r.words} of ${spec.totalWords} words` :
       r.sources < spec.sourceRule.minTotal ? `${r.sources} sources (needs ${spec.sourceRule.minTotal})` :
       talked >= 0 ? `part ${talked + 1} has chat text or markdown` :
-      r.unknownCites ? `${r.unknownCites} citations to sources not in the reference list` :
+      r.unknownCites ? `${r.unknownCites} citations to sources not in the reference list: ${r.citeIssues.slice(0, 6).join(" ")} | listed: ${paras.filter((p) => p.role === "cited").map((p) => p.text.slice(0, 40)).join(" / ")}` :
       refs !== r.sources ? `${refs} references listed for ${r.sources} sources` :
       r.placeholders && !paras.some((p) => p.text.match(MARKER)) ? "marked spots not highlighted in the doc" :
       failed.length ? failed.join("; ") :

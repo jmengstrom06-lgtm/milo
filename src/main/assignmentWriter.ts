@@ -11,7 +11,7 @@ import { docsBatch, docsNew } from "./google";
 import { countWords, docRequests, mlaDate, type Para } from "./paperFormat";
 import { getProfile } from "./profile";
 import { scholarly } from "./writing";
-import { checkCitations, markUnknown } from "./citeCheck";
+import { checkCitations, lastOf, markUnknown } from "./citeCheck";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 
@@ -71,8 +71,7 @@ export function experienceFor(spec: Spec, a: Answers, heading: string, i: number
 }
 /** "Smith", "Smith & Lee", "Smith et al." with the year, for in-text citations. (pure) */
 export function citeAs(s: Pick<Cite, "authors" | "year">, style: "APA" | "MLA"): string {
-  const last = (n: string) => n.trim().split(/\s+/).pop() ?? n;
-  const a = s.authors.map(last);
+  const a = s.authors.map(lastOf);
   const who = a.length === 0 ? "Anonymous" : a.length === 1 ? a[0] : a.length === 2 ? `${a[0]} ${style === "APA" ? "&" : "and"} ${a[1]}` : `${a[0]} et al.`;
   return style === "APA" ? `(${who}, ${s.year ?? "n.d."})` : `(${who})`;
 }
@@ -130,11 +129,11 @@ const PICK_TOOL = {
   },
 };
 /** The best-fitting candidates: rated 4 or 5, best first, at most `need`. (pure) */
-export function bestFit<T>(cands: T[], ratings: { n: number; fit: number }[], need: number): T[] {
+export function bestFit<T>(cands: T[], ratings: { n: number; fit: number }[], need: number, min = 4): T[] {
   const fit = new Map(ratings.map((r) => [r.n, r.fit]));
   return cands
     .map((c, i) => ({ c, f: fit.get(i + 1) ?? 0, i }))
-    .filter((x) => x.f >= 4)
+    .filter((x) => x.f >= min)
     .sort((a, b) => b.f - a.f || a.i - b.i)
     .slice(0, need)
     .map((x) => x.c);
@@ -161,6 +160,7 @@ Low: the same word in another field (economics, medicine, engineering, education
 async function sourcesFor(p: Part, need: number, used: Set<string>, field: string): Promise<Src[]> {
   const out: Src[] = [];
   const seen = new Set(used);
+  const spare: Src[] = []; // related but off-angle (3 of 5): only used to reach the required count
   const rounds = [p.searches, broaderSearches(p.heading)];
   for (let round = 0; round < rounds.length && out.length < need; round++) {
     // gather a pool, then keep only the ones that truly fit this part (Nov 28: an Indonesian multi-industry study,
@@ -179,11 +179,18 @@ async function sourcesFor(p: Part, need: number, used: Set<string>, field: strin
     }
     const ratings = await rateSources(p, field, pool);
     const picked = ratings ? bestFit(pool, ratings, need - out.length) : pool.filter((f) => relevant(f.title, p.heading)).slice(0, need - out.length);
+    if (ratings) spare.push(...bestFit(pool, ratings.filter((r) => r.fit === 3), pool.length, 3));
     bb("assignment", "source_fit", { heading: p.heading.slice(0, 40), round, pool: pool.length, kept: picked.length, rated: !!ratings });
     for (const f of picked) {
       used.add((f.doi || f.url || f.title).toLowerCase());
       out.push(f);
     }
+  }
+  // still short of what the assignment requires: the closest of the rest, never anything rated 2 or below
+  for (const f of spare) {
+    if (out.length >= need) break;
+    used.add((f.doi || f.url || f.title).toLowerCase());
+    out.push(f);
   }
   return out;
 }
@@ -237,7 +244,7 @@ async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Sr
     system: `${persona()}\nYou write ONE part of a college student's assignment as a draft they asked for, exactly to its instructions. The student was shown their course's AI policy and decides how to use this draft, so never comment on the policy, never address the student, never offer options or ask questions: output only the assignment text itself. Write it at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. ${sofarPart ? `Length of what you add now: about ${left} words (the whole part must reach ${p.words}).` : `Length: ${Math.round(p.words * 0.95)} to ${Math.round(p.words * 1.08)} words. Write the whole part now, at full length.`}
 Required structure for this part (follow it, in this order, with these proportions):
 ${p.components.map((c) => `- ${c}`).join("\n") || "- (as the goal says)"}
-Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers.
+Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers. Name a theory or classic idea without citing its originator unless that work is in your list.
 ${needsMe ? (experience ? `The student's own real experience for this part is below: use it, in first person, faithfully. Don't add events, people or details they didn't give.` : `This part needs the student's own real experience and they haven't given it. NEVER invent one. Where it goes, write a bracketed placeholder paragraph that tells them exactly what to add, starting with "[YOUR EXAMPLE:" and ending with "]", and write everything else around it.`) : "Don't invent personal experiences."}`,
     messages: [
       {
@@ -353,5 +360,5 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   if (cc.unknown.length) checks.push({ ok: false, label: `${cc.unknown.length} citation${cc.unknown.length > 1 ? "s" : ""} not in the reference list (highlighted to check)` });
   if (notWritten.length) checks.unshift({ ok: false, label: `Not written: ${notWritten.join(", ")} (highlighted in the doc)` });
   const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i])).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));
-  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, notWritten, unknownCites: cc.unknown.length, texts, paras };
+  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, notWritten, unknownCites: cc.unknown.length, citeIssues: cc.unknown.map((u) => u.raw), texts, paras };
 }
