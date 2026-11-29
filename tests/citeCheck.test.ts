@@ -112,3 +112,15 @@ describe("Nov 29 bench misses", () => {
     expect(readRatings([{ n: 0, fit: 4 }, { n: 3, fit: 4 }])).toEqual([{ n: 3, fit: 4 }]);
   });
 });
+
+import { cleanSpec as cs } from "../src/main/assignmentSpec";
+describe("course textbooks (Nov 29: the strategy textbook was cited but never listed)", () => {
+  it("are read from the spec", () => {
+    const s = cs({ title: "x", parts: [{ heading: "A", goal: "g", words: 300 }], textbooks: [{ reference: "Hitt, M. A., Ireland, R. D., & Hoskisson, R. E. (2020). Strategic management (13th ed.). Cengage.", author_last_names: ["Hitt", "Ireland", "Hoskisson"], year: 2020 }, { reference: "", author_last_names: [] }] });
+    expect(s.textbooks).toEqual([{ reference: "Hitt, M. A., Ireland, R. D., & Hoskisson, R. E. (2020). Strategic management (13th ed.). Cengage.", names: ["Hitt", "Ireland", "Hoskisson"], year: 2020 }]);
+  });
+  it("a cited textbook counts as a known source", () => {
+    const r = checkCitations(["Business strategy has three forms (Hitt et al., 2020)."], [{ authors: ["Hitt", "Ireland", "Hoskisson"], year: 2020 }], "APA");
+    expect(r).toEqual({ cited: [true], unknown: [] });
+  });
+});
