@@ -6,6 +6,7 @@ import { answeredCount, solveText, sortAssignment } from "../src/main/assignment
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
 import { bestFit, notAssignmentText, rateSources, writePartFull, writeToSpec } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
+import { onLog } from "../src/main/blackbox";
 import { MARKER, countWords } from "../src/main/paperFormat";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
@@ -66,6 +67,8 @@ const SPECS: [string, string, (s: Sp) => true | string][] = [
 ];
 
 async function main() {
+  // show what the writer did in CI (which sources were kept per part, which citations were flagged)
+  onLog((src, ev, d) => { if (src === "assignment" && /source_fit|citations|part_declined|sources/.test(ev)) console.log(`   [${ev}] ${JSON.stringify(d).slice(0, 300)}`); });
   let pass = 0;
   const out = await Promise.all(CASES.map(async ([name, text, want]) => {
     const s = await sortAssignment({ kind: "assignment", course: C, name, due: null, url: "", text: `Assignment: ${name}\n\n${text}` });

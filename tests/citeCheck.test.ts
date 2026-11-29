@@ -70,3 +70,26 @@ describe("names that tripped the checker", () => {
     expect(checkCitations(["As argued (King, 1999)."], [king], "APA")).toEqual({ cited: [true], unknown: [] });
   });
 });
+
+import { split } from "../src/main/citations";
+import { genericHeading } from "../src/main/assignmentWriter";
+describe("names and headings", () => {
+  it("particles stay with the last name, suffixes drop", () => {
+    expect(split("Carsten K. W. De Dreu").last).toBe("De Dreu");
+    expect(split("Daan van Knippenberg").last).toBe("van Knippenberg");
+    expect(split("Martin L. King Jr.").last).toBe("King");
+    expect(split("Edwin A. Locke").last).toBe("Locke");
+  });
+  it("curly apostrophes match straight ones", () => {
+    const src = { authors: ["Charles A. O’Reilly", "Jennifer A. Chatman"], year: 2014 };
+    expect(checkCitations(["O'Reilly et al. (2014) found culture matters."], [src], "APA").unknown).toEqual([]);
+  });
+  it("De Dreu is matched", () => {
+    const src = { authors: ["Carsten K. W. De Dreu", "Laurie R. Weingart"], year: 2003 };
+    expect(checkCitations(["De Dreu and Weingart (2003) show conflict hurts teams."], [src], "APA")).toEqual({ cited: [true], unknown: [] });
+  });
+  it("section headings are known as sections, topics are not", () => {
+    expect(["Background", "Options", "Integrative synthesis and application plan (2 pages)", "Part 2: Recommendation"].every(genericHeading)).toBe(true);
+    expect(["Topic 1 (OB): Motivation", "Food waste in college dining"].some(genericHeading)).toBe(false);
+  });
+});

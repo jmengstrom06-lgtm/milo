@@ -2,18 +2,14 @@
 // in-text citation should point to a reference. A citation to something not in the list is highlighted for the
 // student to check (it may be invented); a reference never cited is left out of the list. Pure (tested).
 
-import type { Source } from "./citations";
+import { split, type Source } from "./citations";
 
 type Style = "APA" | "MLA";
 export type Found = { part: number; raw: string; name: string; year?: string; end: number };
 
-const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-/** A person's last name, skipping suffixes ("Martin Luther King Jr." -> "King"). */
-export const lastOf = (n: string) => {
-  const w = n.trim().replace(/,/g, "").split(/\s+/);
-  while (w.length > 1 && /^(jr|sr|ii|iii|iv)\.?$/i.test(w[w.length - 1])) w.pop();
-  return w.pop() ?? n;
-};
+const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019`]/g, "'").toLowerCase();
+/** The word a citation is matched on: the last word of the last name ("De Dreu" -> "Dreu", "King Jr." -> "King"). */
+export const lastOf = (n: string) => split(n).last.split(" ").pop() || n;
 /** The name a source is cited by: its first author's last name, as citeAs writes it. */
 export const citeName = (s: Pick<Source, "authors">) => norm(lastOf(s.authors[0] ?? "Anonymous"));
 

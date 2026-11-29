@@ -29,9 +29,14 @@ const ORG_WORDS = /\b(associations?|institutes?|universit(y|ies)|departments?|ag
 /** A group, not a person: org words, or a long name with "of"/"and"/"for" in it. */
 const isOrg = (n: string) => ORG_WORDS.test(n) || (n.split(/\s+/).length >= 4 && /\b(of|and|for|the)\b/i.test(n));
 const ORG = { test: isOrg };
-const split = (name: string) => {
-  const parts = name.trim().replace(/\s+/g, " ").split(" ");
-  return { last: parts.pop() ?? "", first: parts };
+const PARTICLE = /^(de|del|della|der|den|di|da|du|dos|das|la|le|van|von|ter|ten|st\.?)$/i;
+/** Last name and given names. Keeps particles ("De Dreu", "van Knippenberg"), drops suffixes ("Jr."). (pure) */
+export const split = (name: string) => {
+  const parts = name.trim().replace(/,/g, "").replace(/\s+/g, " ").split(" ");
+  while (parts.length > 1 && /^(jr|sr|ii|iii|iv)\.?$/i.test(parts[parts.length - 1])) parts.pop();
+  const last = [parts.pop() ?? ""];
+  while (parts.length > 1 && PARTICLE.test(parts[parts.length - 1])) last.unshift(parts.pop()!);
+  return { last: last.join(" "), first: parts };
 };
 const initials = (first: string[]) => first.map((f) => `${f.replace(/\./g, "")[0]?.toUpperCase()}.`).join(" ");
 const sentence = (t: string) => t.replace(/\s+/g, " ").trim().replace(/[.]$/, "");

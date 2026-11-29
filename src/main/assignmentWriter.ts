@@ -5,13 +5,13 @@
 
 import { callClaude, callTool, persona } from "./brain";
 import { log as bb } from "./blackbox";
-import { citeLine, type Source as Cite } from "./citations";
+import { citeLine, split, type Source as Cite } from "./citations";
 import { models } from "./gateway";
 import { docsBatch, docsNew } from "./google";
 import { countWords, docRequests, mlaDate, type Para } from "./paperFormat";
 import { getProfile } from "./profile";
 import { scholarly } from "./writing";
-import { checkCitations, lastOf, markUnknown } from "./citeCheck";
+import { checkCitations, markUnknown } from "./citeCheck";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 
@@ -71,7 +71,7 @@ export function experienceFor(spec: Spec, a: Answers, heading: string, i: number
 }
 /** "Smith", "Smith & Lee", "Smith et al." with the year, for in-text citations. (pure) */
 export function citeAs(s: Pick<Cite, "authors" | "year">, style: "APA" | "MLA"): string {
-  const a = s.authors.map(lastOf);
+  const a = s.authors.map((n) => split(n).last);
   const who = a.length === 0 ? "Anonymous" : a.length === 1 ? a[0] : a.length === 2 ? `${a[0]} ${style === "APA" ? "&" : "and"} ${a[1]}` : `${a[0]} et al.`;
   return style === "APA" ? `(${who}, ${s.year ?? "n.d."})` : `(${who})`;
 }
@@ -148,6 +148,8 @@ export async function rateSources(p: Pick<Part, "heading" | "goal">, field: stri
       max_tokens: 2000,
       system: `You pick research sources for one part of a college assignment, like a careful professor would. Rate every candidate.
 High: a study or review squarely on this part's topic, as the course's field means it (e.g. "motivation" in organizational behavior = employee motivation at work), in a journal of that field or a close one.
+A section name as the heading (Background, Options, Synthesis) means: judge fit to the assignment's topic and that section's goal.
+Never a source about writing itself (APA style, citation accuracy, how to write a paper) unless the assignment is about that.
 Low: the same word in another field (economics, medicine, engineering, education of children, etc.); a narrow side case (one small country's one industry, one unusual population) unless the part is about that; commentaries, editorials, book reviews, replies, conference abstracts; anything whose abstract doesn't support the part's point.`,
       tools: [PICK_TOOL],
       tool_choice: { type: "auto" },
@@ -157,11 +159,16 @@ Low: the same word in another field (economics, medicine, engineering, education
   ).catch(() => null);
   return r?.ok && Array.isArray(r.data.ratings) ? r.data.ratings.filter((x) => Number.isInteger(x.n) && Number.isFinite(x.fit)) : null;
 }
-async function sourcesFor(p: Part, need: number, used: Set<string>, field: string): Promise<Src[]> {
+/** A heading that names a section, not a topic ("Background", "Options", "Integrative synthesis"). (pure) */
+export const genericHeading = (h: string) =>
+  /^(executive summary|summary|abstract|introduction|background|context|options?|alternatives|recommendations?|conclusions?|discussion|analysis|methods?|methodology|literature review|results|findings|implications|limitations|reflection|integrative synthesis.*|synthesis.*|application plan|overview|next steps)$/i.test(h.replace(/^[^:]*:\s*/, "").replace(/\(.*?\)/g, "").trim());
+async function sourcesFor(p: Part, need: number, used: Set<string>, field: string, topic: string): Promise<Src[]> {
+  // a section heading says nothing about what to search for: use the assignment's topic for the wide searches
+  const about = genericHeading(p.heading) ? topic : p.heading;
   const out: Src[] = [];
   const seen = new Set(used);
   const spare: Src[] = []; // related but off-angle (3 of 5): only used to reach the required count
-  const rounds = [p.searches, broaderSearches(p.heading)];
+  const rounds = [p.searches.filter((q) => !genericHeading(q)), broaderSearches(about)];
   for (let round = 0; round < rounds.length && out.length < need; round++) {
     // gather a pool, then keep only the ones that truly fit this part (Nov 28: an Indonesian multi-industry study,
     // an economics paper and a commentary got in because they came up first)
@@ -172,13 +179,13 @@ async function sourcesFor(p: Part, need: number, used: Set<string>, field: strin
       for (const f of found) {
         const key = (f.doi || f.url || f.title).toLowerCase();
         if (seen.has(key) || !f.notes || f.notes.length < 80 || !f.authors.length) continue;
-        if (round && !relevant(f.title, p.heading)) continue; // wide searches: only clearly on-topic titles
+        if (round && !relevant(f.title, about)) continue; // wide searches: only clearly on-topic titles
         seen.add(key);
         pool.push({ ...(f as Cite), notes: f.notes });
       }
     }
     const ratings = await rateSources(p, field, pool);
-    const picked = ratings ? bestFit(pool, ratings, need - out.length) : pool.filter((f) => relevant(f.title, p.heading)).slice(0, need - out.length);
+    const picked = ratings ? bestFit(pool, ratings, need - out.length) : pool.filter((f) => relevant(f.title, about)).slice(0, need - out.length);
     if (ratings) spare.push(...bestFit(pool, ratings.filter((r) => r.fit === 3), pool.length, 3));
     bb("assignment", "source_fit", { heading: p.heading.slice(0, 40), round, pool: pool.length, kept: picked.length, rated: !!ratings });
     for (const f of picked) {
@@ -304,7 +311,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     if (!need) continue;
     status[i].status = "sources";
     tell("writing", `Finding research for ${p.heading}…`);
-    srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`).catch(() => []);
+    srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`, plan.title.replace(/^(policy brief|research paper|essay|report|assignment)\s*[:\-]\s*/i, "")).catch(() => []);
     status[i].status = "waiting";
     bb("assignment", "sources", { n: i + 1, found: srcs[i].length, need });
   }
