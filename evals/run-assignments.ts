@@ -141,7 +141,7 @@ async function main() {
   // requirement. Several kinds of assignment, not just the journal.
   const e2eFails: string[] = [];
   const route = ruleSort("Journaling/Research Assignment", JOURNAL);
-  if (route !== "writing") e2eFails.push(`journal sorted as ${route}`);
+  if (route !== "writing") (e2eFails.push(`journal sorted as ${route}`), console.log(`FAIL journal sorted by rules as ${route} (should be writing)`));
   const REFLECTION = SPECS[1][1];
   const BRIEF = SPECS[2][1];
   const STORY = "The guest speaker ran logistics at Target. She said her team cut meeting time in half with one shared tracker everyone updates before meetings. That surprised me because my group project meetings run an hour with no agenda; I'm going to set up a shared tracker for our final project.";

@@ -51,7 +51,9 @@ export function sortedFrom(a: Pick<OpenedAssignment, "kind" | "name">, raw: Part
 }
 
 /** Homework that lives on a publisher's site is done there, not in a doc. (pure) */
-export const OUTSIDE_SITE = /\b(mylab|mastering ?\w*|connect(ed)? (homework|assignment)|mcgraw[- ]?hill connect|webassign|aleks|achieve|sapling|cengage|mindtap|wileyplus|pearson|knewton|zybooks|top ?hat|perusall|packback|labster|smartbook)\b/i;
+// Platforms only, never a publisher's name alone: a syllabus listing a Cengage or Pearson textbook is not homework on their
+// site (Nov 29 bench: "Cengage" in the required texts sent a writing journal to "can't do this one").
+export const OUTSIDE_SITE = /\b(mylab|mastering (physics|chemistry|biology|a&p|engineering|biology|astronomy|geology)|connect(ed)? (homework|assignment)|mcgraw[- ]?hill connect|webassign|aleks|macmillan achieve|achieve (homework|assignment)|sapling|mindtap|cengage (unlimited|mindtap|owl)|wileyplus|pearson (mylab|mastering|revel)|revel|knewton|zybooks|top ?hat|perusall|packback|labster|smartbook)\b/i;
 
 const WRITING = /\b(journal(ing)?|essay|paper|reflection|reflective|report|memo|summary|response paper|analysis paper|proposal|policy brief|literature review|annotated bibliography|narrative|letter|blog post|op-?ed|case (study|analysis)|research assignment|write[- ]?up|position paper|critique|book review|article review)\b/i;
 const PROBLEMS = /\b(problem set|problems? \d|worksheet|exercises?\s+[a-z]?\d|homework \d+|questions? \d+(\s*-\s*\d+)?|calculat(e|ions)|solve|show (all )?(your )?work|journal entries and the trial balance)\b/i;
@@ -59,9 +61,9 @@ const NOT_WRITTEN = /\b(slides?|presentation|powerpoint|video|record(ing)?|podca
 /** Sure cases decided by rules, so one flaky AI answer can't send Milo down the wrong path. Null = needs a look. (pure) */
 export function ruleSort(name: string, text: string): WorkType | null {
   const head = `${name} ${text.slice(0, 4000)}`;
+  if (OUTSIDE_SITE.test(name) || NOT_WRITTEN.test(name)) return "other";
+  if (WRITING.test(name)) return "writing"; // "Journaling/Research Assignment" is writing whatever the syllabus mentions
   if (OUTSIDE_SITE.test(head)) return "other";
-  if (NOT_WRITTEN.test(name)) return "other";
-  if (WRITING.test(name)) return "writing";
   if (PROBLEMS.test(name)) return "problems";
   if (WRITING.test(head) && !PROBLEMS.test(head) && !NOT_WRITTEN.test(head)) return "writing";
   if (PROBLEMS.test(head) && !WRITING.test(head)) return "problems";
@@ -70,8 +72,8 @@ export function ruleSort(name: string, text: string): WorkType | null {
 
 export async function sortAssignment(a: OpenedAssignment): Promise<Sorted> {
   if (a.kind !== "assignment") return sortedFrom(a, null);
-  if (OUTSIDE_SITE.test(`${a.name} ${a.text.slice(0, 3000)}`)) return sortedFrom(a, { type: "other", topic: a.name, why: "done on an outside homework site" });
   const sure = ruleSort(a.name, a.text);
+  if (sure === "other" && OUTSIDE_SITE.test(`${a.name} ${a.text.slice(0, 4000)}`)) return sortedFrom(a, { type: "other", topic: a.name, why: "done on an outside homework site" });
   if (sure) {
     bb("assignment", "sorted", { type: sure, by: "rules" });
     return sortedFrom(a, { type: sure, topic: a.name, why: "rules" });
