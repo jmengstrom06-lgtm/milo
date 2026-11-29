@@ -187,23 +187,26 @@ High: a study or review squarely on this part's topic, as the course's field mea
 A section name as the heading (Background, Options, Synthesis) means: judge fit to the assignment's topic and that section's goal.
 Never a source about writing itself (APA style, citation accuracy, how to write a paper) unless the assignment is about that.
 Low: the same word in another field (economics, medicine, engineering, education of children, etc.); a narrow side case (one small country's one industry, one unusual population) unless the part is about that; commentaries, editorials, book reviews, replies, conference abstracts; anything whose abstract doesn't support the part's point.`;
+/** How long one part's research may take before writing starts anyway (Nov 29: a paper sat at 0 of 7 for 5 minutes). */
+export const RESEARCH_BUDGET_MS = 40_000;
 /** A heading that names a section, not a topic ("Background", "Options", "Integrative synthesis"). (pure) */
 export const genericHeading = (h: string) =>
   /^(executive summary|summary|abstract|introduction|background|context|options?|alternatives|recommendations?|conclusions?|discussion|analysis|methods?|methodology|literature review|results|findings|implications|limitations|reflection|integrative synthesis.*|synthesis.*|application plan|overview|next steps)$/i.test(h.replace(/^[^:]*:\s*/, "").replace(/\(.*?\)/g, "").trim());
-async function sourcesFor(p: Part, need: number, used: Set<string>, field: string, topic: string): Promise<Src[]> {
+type Search = typeof scholarly;
+async function sourcesFor(p: Part, need: number, used: Set<string>, field: string, topic: string, until = Date.now() + RESEARCH_BUDGET_MS, search: Search = scholarly): Promise<Src[]> {
   // a section heading says nothing about what to search for: use the assignment's topic for the wide searches
   const about = genericHeading(p.heading) ? topic : p.heading;
   const out: Src[] = [];
   const seen = new Set(used);
   const spare: Src[] = []; // related but off-angle (3 of 5): only used to reach the required count
   const rounds = [p.searches.filter((q) => !genericHeading(q)), broaderSearches(about)];
-  for (let round = 0; round < rounds.length && out.length < need; round++) {
+  for (let round = 0; round < rounds.length && out.length < need && Date.now() < until; round++) {
     // gather a pool, then keep only the ones that truly fit this part (Nov 28: an Indonesian multi-industry study,
     // an economics paper and a commentary got in because they came up first)
     const pool: Src[] = [];
     for (const q of rounds[round]) {
-      if (pool.length >= 30) break;
-      const found = await scholarly(q, 20).catch(() => []);
+      if (pool.length >= 30 || Date.now() > until) break; // never stall a part on slow research
+      const found = await search(q, 20).catch(() => []);
       for (const f of found) {
         const key = (f.doi || f.url || f.title).toLowerCase();
         if (seen.has(key) || !f.notes || f.notes.length < 80 || !f.authors.length) continue;
@@ -308,15 +311,22 @@ const googleDoc: DocMaker = async (title, paras, style) => {
   return { url: doc.url };
 };
 
-/** Run jobs a few at a time, in order of start. */
-async function pool<T>(n: number, items: T[], run: (x: T, i: number) => Promise<void>) {
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      await run(items[i], i);
-    }
-  }));
+/** Run at most n jobs at once, in the order they're added. */
+function limiter(n: number) {
+  let running = 0;
+  const queue: (() => void)[] = [];
+  return <T>(job: () => Promise<T>): Promise<T> =>
+    new Promise<T>((done, fail) => {
+      const go = () => {
+        running++;
+        job().then(done, fail).finally(() => {
+          running--;
+          queue.shift()?.();
+        });
+      };
+      if (running < n) go();
+      else queue.push(go);
+    });
 }
 
 /** Where a paper got to: saved after every step so a stop, a quit, a crash or Google signing out never loses work. */
@@ -329,7 +339,7 @@ export class Stopped extends Error {
   }
 }
 
-export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void }) {
+export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void; search?: Search; researchMs?: number }) {
   const t0 = Date.now();
   const status: PartStatus[] = spec.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" }));
   const tell = (stage: SpecProgress["stage"], text: string, url?: string) => opts.onProgress({ stage, text, parts: status.map((x) => ({ ...x })), url });
@@ -354,21 +364,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     if (!partsLeft({ plan, texts }).includes(i)) Object.assign(status[i], { words: countWords(texts[i]), status: "done" });
   });
   tell("writing", back ? "Picking up where I left off…" : "Finding research and writing each part…");
-  // research first, one part at a time (the research index limits bursts), then the writing in parallel
-  for (let i = 0; i < plan.parts.length; i++) {
-    if (opts.aborted?.()) break;
-    const p = plan.parts[i];
-    const need = Math.max(p.sources, spec.sourceRule.perPart);
-    if (!need || researched[i] || status[i].status === "done") continue;
-    status[i].status = "sources";
-    tell("writing", `Finding research for ${p.heading}…`);
-    srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`, plan.title.replace(/^(policy brief|research paper|essay|report|assignment)\s*[:\-]\s*/i, "")).catch(() => []);
-    status[i].status = "waiting";
-    researched[i] = true;
-    save();
-    bb("assignment", "sources", { n: i + 1, found: srcs[i].length, need });
-  }
-  await pool(opts.parallel ?? 3, plan.parts, async (p, i) => {
+  const writeOne = async (p: Part, i: number) => {
     if (opts.aborted?.() || status[i].status === "done") return;
     status[i].status = "writing";
     tell("writing", `Writing ${p.heading}…`);
@@ -387,7 +383,28 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     status[i].status = !texts[i] ? "failed" : status[i].words < p.words * 0.85 ? "short" : "done";
     bb("assignment", "part", { n: i + 1, words: status[i].words, target: p.words, sources: srcs[i].length, status: status[i].status });
     tell("writing", `${status.filter((x) => x.status === "done" || x.status === "short").length} of ${status.length} parts written`);
-  });
+  };
+  // each part starts writing the moment its research is in (up to 3 at once), while the next part's research
+  // runs: words show up within a minute instead of after all the research
+  const slot = limiter(opts.parallel ?? 3);
+  const writing: Promise<void>[] = [];
+  for (let i = 0; i < plan.parts.length; i++) {
+    if (opts.aborted?.()) break;
+    const p = plan.parts[i];
+    if (status[i].status === "done") continue;
+    const need = Math.max(p.sources, spec.sourceRule.perPart);
+    if (need && !researched[i]) {
+      status[i].status = "sources";
+      tell("writing", `Finding research for ${p.heading}…`);
+      srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`, plan.title.replace(/^(policy brief|research paper|essay|report|assignment)\s*[:\-]\s*/i, ""), Date.now() + (opts.researchMs ?? RESEARCH_BUDGET_MS), opts.search).catch(() => []);
+      status[i].status = "waiting";
+      researched[i] = true;
+      save();
+      bb("assignment", "sources", { n: i + 1, found: srcs[i].length, need });
+    }
+    writing.push(slot(() => writeOne(p, i)));
+  }
+  await Promise.all(writing);
   if (opts.aborted?.()) throw new Stopped(); // everything written so far is saved: a resume writes only what's left
   // the reference list, then the whole doc in one go
   const style = spec.style === "MLA" ? "MLA" : "APA";
@@ -407,6 +424,8 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
       ...(texts[i]
         ? texts[i].split(/\n\s*\n/).map((x) => ({ text: x.trim(), role: "body" as const }))
         : [{ text: `[MILO DIDN'T WRITE THIS PART: ${p.goal} Your sources for it are in the reference list.]`, role: "body" as const }]),
+      // research couldn't be reached for a part that needs it: say so right there, not just in a list
+      ...(texts[i] && Math.max(p.sources, spec.sourceRule.perPart) > 0 && !kept[i].length ? [{ text: "[ADD: this part needs a source or two. I couldn't reach the research databases for it.]", role: "body" as const }] : []),
     ]),
     ...(all.length ? [{ text: style === "APA" ? "References" : "Works Cited", role: "cited_title" as const }, ...all.map((x) => citeLine(x, style)).sort((a, b) => a.localeCompare(b)).map((text) => ({ text, role: "cited" as const }))] : []),
   ];

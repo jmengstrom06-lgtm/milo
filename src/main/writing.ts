@@ -4,6 +4,7 @@
 // Pure decisions live in docEdit.ts and citations.ts (tested); this file talks to the AI and Google.
 
 import { callClaude, callTool, persona } from "./brain";
+import { accessToken, SUPABASE_ANON, SUPABASE_URL } from "./account";
 import { log as bb } from "./blackbox";
 import { models } from "./gateway";
 import { docsBatch, docsFull } from "./google";
@@ -152,23 +153,25 @@ type Found = Source & { notes?: string };
 /** Scholarly sources that really exist: OpenAlex (250M+ papers, free, no key). Each has a DOI or a landing page. */
 /** Peer-reviewed research for a topic: OpenAlex first, Crossref if OpenAlex is busy or turns up too little. */
 export async function scholarly(query: string, n = 6): Promise<Found[]> {
-  const a = await openAlex(query, n);
-  if (a.length >= Math.min(3, n)) return a;
-  const b = await crossref(query, n).catch(() => []);
+  // both indexes at once: no waiting on one before asking the other (Nov 29: a paper stalled when one ran dry)
+  const t0 = Date.now();
+  const [a, b] = await Promise.all([openAlex(query, n).catch(() => []), crossref(query, n).catch(() => [])]);
   const seen = new Set(a.map((x) => (x.doi ?? "").toLowerCase()));
-  return [...a, ...b.filter((x) => !seen.has((x.doi ?? "").toLowerCase()))].slice(0, n);
+  const out = [...a, ...b.filter((x) => !seen.has((x.doi ?? "").toLowerCase()))].slice(0, n);
+  bb("research", "search", { q: query.slice(0, 50), openalex: a.length, crossref: b.length, via: lastVia, ms: Date.now() - t0 });
+  return out;
 }
 const jats = (s = "") => s.replace(/<jats:title>[^<]*<\/jats:title>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 /** Crossref's index of journal articles (no key needed): the backup when OpenAlex is busy. */
 async function crossref(query: string, n: number): Promise<Found[]> {
-  const url = `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(query)}&filter=type:journal-article,has-abstract:true&rows=${Math.min(n * 2, 20)}&select=DOI,title,author,issued,container-title,volume,issue,page,abstract,language,is-referenced-by-count&mailto=hello@milo.study`;
-  let r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { "user-agent": "Milo/1.0 (mailto:hello@milo.study)" } });
-  for (let i = 0; i < 2 && (r.status === 429 || r.status >= 500); i++) {
-    await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
-    r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { "user-agent": "Milo/1.0 (mailto:hello@milo.study)" } });
+  const url = `https://api.crossref.org/works?query=${encodeURIComponent(query)}&filter=type:journal-article,has-abstract:true&rows=${Math.min(n * 2, 20)}&select=DOI,title,author,issued,container-title,volume,issue,page,abstract,language,is-referenced-by-count&mailto=hello@milo.study`;
+  let r = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { "user-agent": "Milo/1.0 (mailto:hello@milo.study)" } });
+  if (r.status === 429 || r.status >= 500) {
+    await new Promise((ok) => setTimeout(ok, 1000));
+    r = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { "user-agent": "Milo/1.0 (mailto:hello@milo.study)" } });
   }
   if (!r.ok) {
-    console.warn(`[crossref] ${r.status} for "${query.slice(0, 40)}"`);
+    bb("research", "crossref_failed", { status: r.status });
     return [];
   }
   type W = { DOI?: string; title?: string[]; author?: { given?: string; family?: string; name?: string }[]; issued?: { "date-parts"?: number[][] }; "container-title"?: string[]; volume?: string; issue?: string; page?: string; abstract?: string; language?: string; "is-referenced-by-count"?: number };
@@ -196,44 +199,64 @@ async function crossref(query: string, n: number): Promise<Found[]> {
       };
     });
 }
-async function openAlex(query: string, n = 6): Promise<Found[]> {
-  const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&filter=has_doi:true,type:article|review|book-chapter,language:en,is_paratext:false&sort=relevance_score:desc&per_page=${Math.min(n * 2, 20)}&mailto=hello@milo.study`;
-  try {
-    // the research index limits how fast anyone can ask: wait and retry instead of coming back empty
-    let r = await fetch(url, { signal: AbortSignal.timeout(12000) });
-    for (let i = 0; i < 3 && (r.status === 429 || r.status >= 500); i++) {
-      await new Promise((ok) => setTimeout(ok, 1200 * (i + 1)));
-      r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+type OAWork = { title?: string; doi?: string; publication_year?: number; publication_date?: string; authorships?: { author?: { display_name?: string } }[]; primary_location?: { source?: { display_name?: string } }; biblio?: { volume?: string; issue?: string; first_page?: string; last_page?: string }; cited_by_count?: number; abstract_inverted_index?: Record<string, number[]> };
+let lastVia = "";
+let serverOffUntil = 0; // Milo's research server isn't set up / unreachable: don't ask again for a while
+let keylessOffUntil = 0; // the keyless allowance (about 10 searches a day per computer) ran out
+/** OpenAlex works for a search: through Milo's server (its API key), else directly (tiny keyless allowance). */
+async function openAlexWorks(query: string, per: number): Promise<OAWork[] | null> {
+  if (Date.now() > serverOffUntil) {
+    const token = await accessToken().catch(() => null);
+    if (token) {
+      const r = await fetch(`${SUPABASE_URL}/functions/v1/milo-research/search`, {
+        method: "POST",
+        signal: AbortSignal.timeout(15000),
+        headers: { Authorization: `Bearer ${token}`, apikey: SUPABASE_ANON, "content-type": "application/json" },
+        body: JSON.stringify({ query, per_page: per }),
+      }).catch(() => null);
+      if (r?.ok) {
+        lastVia = "server";
+        return (((await r.json().catch(() => ({}))) as { results?: OAWork[] }).results ?? []);
+      }
+      bb("research", "server_search_failed", { status: r?.status ?? 0 });
+      if (!r || r.status === 503 || r.status === 404) serverOffUntil = Date.now() + 10 * 60e3;
     }
-    if (!r.ok) {
-      console.warn(`[scholarly] ${r.status} for "${query.slice(0, 40)}"`);
-      return [];
-    }
-    type W = { title?: string; doi?: string; publication_year?: number; publication_date?: string; authorships?: { author?: { display_name?: string } }[]; primary_location?: { source?: { display_name?: string } }; biblio?: { volume?: string; issue?: string; first_page?: string; last_page?: string }; cited_by_count?: number; abstract_inverted_index?: Record<string, number[]> };
-    const d = (await r.json()) as { results?: W[] };
-    return (d.results ?? [])
-      .filter((w) => w.title && w.doi && (w.authorships?.length ?? 0) > 0)
-      // real, established research: not working papers / preprints, not from the future, not ALL-CAPS records
-      .filter((w) => !/working paper|preprint|ssrn|arxiv|research square|biorxiv|medrxiv|zenodo/i.test(w.primary_location?.source?.display_name ?? "") && (w.publication_year ?? 0) <= new Date().getFullYear() && w.title !== w.title!.toUpperCase())
-      .sort((a, b) => Number((b.cited_by_count ?? 0) >= 10) - Number((a.cited_by_count ?? 0) >= 10)) // well-cited first, relevance order otherwise kept
-      .slice(0, n)
-      .map((w) => ({
-        kind: "article" as const,
-        title: w.title!.replace(/<[^>]+>/g, ""),
-        authors: (w.authorships ?? []).map((a) => a.author?.display_name ?? "").filter(Boolean).slice(0, 20),
-        year: w.publication_year,
-        date: w.publication_date,
-        container: w.primary_location?.source?.display_name ?? "",
-        volume: w.biblio?.volume ?? "",
-        issue: w.biblio?.issue ?? "",
-        pages: w.biblio?.first_page ? `${w.biblio.first_page}${w.biblio.last_page ? `-${w.biblio.last_page}` : ""}` : "",
-        doi: w.doi!.replace(/^https?:\/\/doi\.org\//, ""),
-        url: w.doi!,
-        notes: abstractOf(w.abstract_inverted_index).slice(0, 700),
-      }));
-  } catch {
-    return [];
   }
+  if (Date.now() < keylessOffUntil) return null;
+  const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&filter=has_doi:true,type:article|review|book-chapter,language:en,is_paratext:false&sort=relevance_score:desc&per_page=${per}&mailto=hello@milo.study`;
+  const r = await fetch(url, { signal: AbortSignal.timeout(10000) }).catch(() => null);
+  if (!r?.ok) {
+    // out of allowance (or down): stop asking for an hour instead of waiting on it every search
+    if (!r || r.status === 429 || r.status === 401 || r.status === 403) keylessOffUntil = Date.now() + 3600e3;
+    bb("research", "openalex_failed", { status: r?.status ?? 0 });
+    return null;
+  }
+  lastVia = "keyless";
+  return (((await r.json().catch(() => ({}))) as { results?: OAWork[] }).results ?? []);
+}
+async function openAlex(query: string, n = 6): Promise<Found[]> {
+  const works = await openAlexWorks(query, Math.min(n * 2, 20));
+  if (!works) return [];
+  return works
+    .filter((w) => w.title && w.doi && (w.authorships?.length ?? 0) > 0)
+    // real, established research: not working papers / preprints, not from the future, not ALL-CAPS records
+    .filter((w) => !/working paper|preprint|ssrn|arxiv|research square|biorxiv|medrxiv|zenodo/i.test(w.primary_location?.source?.display_name ?? "") && (w.publication_year ?? 0) <= new Date().getFullYear() && w.title !== w.title!.toUpperCase())
+    .sort((a, b) => Number((b.cited_by_count ?? 0) >= 10) - Number((a.cited_by_count ?? 0) >= 10)) // well-cited first, relevance order otherwise kept
+    .slice(0, n)
+    .map((w) => ({
+      kind: "article" as const,
+      title: w.title!.replace(/<[^>]+>/g, ""),
+      authors: (w.authorships ?? []).map((a) => a.author?.display_name ?? "").filter(Boolean).slice(0, 20),
+      year: w.publication_year,
+      date: w.publication_date,
+      container: w.primary_location?.source?.display_name ?? "",
+      volume: w.biblio?.volume ?? "",
+      issue: w.biblio?.issue ?? "",
+      pages: w.biblio?.first_page ? `${w.biblio.first_page}${w.biblio.last_page ? `-${w.biblio.last_page}` : ""}` : "",
+      doi: w.doi!.replace(/^https?:\/\/doi\.org\//, ""),
+      url: w.doi!,
+      notes: abstractOf(w.abstract_inverted_index).slice(0, 700),
+    }));
 }
 const abstractOf = (inv?: Record<string, number[]>) => {
   if (!inv) return "";
