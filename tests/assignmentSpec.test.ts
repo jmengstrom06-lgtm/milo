@@ -143,3 +143,11 @@ describe("spots the student must look at are highlighted in the doc", () => {
   });
   it("other kinds of spots too", () => expect([..."[CHECK: page number] and [MILO DIDN'T WRITE THIS PART: x]".matchAll(MARKER)].length).toBe(2));
 });
+
+import { bestFit } from "../src/main/assignmentWriter";
+describe("only sources that fit the part are kept", () => {
+  const c = ["a", "b", "c", "d", "e"];
+  it("keeps 4s and 5s, best first, up to what's needed", () => expect(bestFit(c, [{ n: 1, fit: 4 }, { n: 2, fit: 2 }, { n: 3, fit: 5 }, { n: 4, fit: 4 }, { n: 5, fit: 1 }], 2)).toEqual(["c", "a"]));
+  it("unrated candidates are never kept", () => expect(bestFit(c, [{ n: 2, fit: 5 }], 3)).toEqual(["b"]));
+  it("nothing fits: nothing kept (better short than off-topic)", () => expect(bestFit(c, c.map((_, i) => ({ n: i + 1, fit: 3 })), 2)).toEqual([]));
+});

@@ -108,21 +108,81 @@ export function broaderSearches(heading: string): string[] {
   const topic = heading.replace(/^[^:]*:\s*/, "").replace(/[()&]/g, " ").replace(/\s+/g, " ").trim();
   return [...new Set([topic, `${topic} organizations`, `${topic} employees management`, `${topic} review`, `${topic} meta-analysis`])].filter((q) => q.length > 2);
 }
-async function sourcesFor(p: Part, need: number, used: Set<string>): Promise<Src[]> {
+const PICK_TOOL = {
+  name: "rate_sources",
+  description: "How well each candidate source fits this part of the assignment.",
+  input_schema: {
+    type: "object",
+    properties: {
+      ratings: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            n: { type: "integer", description: "The candidate's number." },
+            fit: { type: "integer", description: "5 = a core study or review on exactly this topic in this field; 4 = solid and on topic; 3 = related but off-angle; 2 = a different field or a narrow side case; 1 = unrelated or not a research article." },
+          },
+          required: ["n", "fit"],
+        },
+      },
+    },
+    required: ["ratings"],
+  },
+};
+/** The best-fitting candidates: rated 4 or 5, best first, at most `need`. (pure) */
+export function bestFit<T>(cands: T[], ratings: { n: number; fit: number }[], need: number): T[] {
+  const fit = new Map(ratings.map((r) => [r.n, r.fit]));
+  return cands
+    .map((c, i) => ({ c, f: fit.get(i + 1) ?? 0, i }))
+    .filter((x) => x.f >= 4)
+    .sort((a, b) => b.f - a.f || a.i - b.i)
+    .slice(0, need)
+    .map((x) => x.c);
+}
+/** Rates candidate sources for one part. null when the rating couldn't be done (callers fall back to title checks). */
+export async function rateSources(p: Pick<Part, "heading" | "goal">, field: string, cands: Pick<Src, "title" | "container" | "year" | "notes">[]): Promise<{ n: number; fit: number }[] | null> {
+  if (!cands.length) return [];
+  const list = cands.map((c, i) => `[${i + 1}] ${c.title} (${c.container || "journal"}, ${c.year ?? "n.d."})\n    ${c.notes.slice(0, 500)}`).join("\n");
+  const r = await callTool<{ ratings: { n: number; fit: number }[] }>(
+    {
+      model: models.fast(),
+      max_tokens: 2000,
+      system: `You pick research sources for one part of a college assignment, like a careful professor would. Rate every candidate.
+High: a study or review squarely on this part's topic, as the course's field means it (e.g. "motivation" in organizational behavior = employee motivation at work), in a journal of that field or a close one.
+Low: the same word in another field (economics, medicine, engineering, education of children, etc.); a narrow side case (one small country's one industry, one unusual population) unless the part is about that; commentaries, editorials, book reviews, replies, conference abstracts; anything whose abstract doesn't support the part's point.`,
+      tools: [PICK_TOOL],
+      tool_choice: { type: "auto" },
+      messages: [{ role: "user", content: `Course and assignment: ${field.slice(0, 400)}\n\nThis part: ${p.heading}\nGoal: ${p.goal}\n\nCandidates:\n${list}` }],
+    },
+    PICK_TOOL.name
+  ).catch(() => null);
+  return r?.ok && Array.isArray(r.data.ratings) ? r.data.ratings.filter((x) => Number.isInteger(x.n) && Number.isFinite(x.fit)) : null;
+}
+async function sourcesFor(p: Part, need: number, used: Set<string>, field: string): Promise<Src[]> {
   const out: Src[] = [];
-  const queries = [...p.searches, ...broaderSearches(p.heading)];
-  for (let qi = 0; qi < queries.length; qi++) {
-    if (out.length >= need) break;
-    const q = queries[qi];
-    const found = await scholarly(q, 20).catch(() => []);
-    const minAbstract = qi < p.searches.length ? 120 : 60; // broader searches accept shorter abstracts
-    for (const f of found) {
-      if (out.length >= need) break;
-      const key = (f.doi || f.url || f.title).toLowerCase();
-      if (used.has(key) || !f.notes || f.notes.length < minAbstract || !f.authors.length) continue;
-      if (qi >= p.searches.length && !relevant(f.title, p.heading)) continue; // wide searches: only clearly on-topic titles
-      used.add(key);
-      out.push({ ...(f as Cite), notes: f.notes });
+  const seen = new Set(used);
+  const rounds = [p.searches, broaderSearches(p.heading)];
+  for (let round = 0; round < rounds.length && out.length < need; round++) {
+    // gather a pool, then keep only the ones that truly fit this part (Nov 28: an Indonesian multi-industry study,
+    // an economics paper and a commentary got in because they came up first)
+    const pool: Src[] = [];
+    for (const q of rounds[round]) {
+      if (pool.length >= 30) break;
+      const found = await scholarly(q, 20).catch(() => []);
+      for (const f of found) {
+        const key = (f.doi || f.url || f.title).toLowerCase();
+        if (seen.has(key) || !f.notes || f.notes.length < 80 || !f.authors.length) continue;
+        if (round && !relevant(f.title, p.heading)) continue; // wide searches: only clearly on-topic titles
+        seen.add(key);
+        pool.push({ ...(f as Cite), notes: f.notes });
+      }
+    }
+    const ratings = await rateSources(p, field, pool);
+    const picked = ratings ? bestFit(pool, ratings, need - out.length) : pool.filter((f) => relevant(f.title, p.heading)).slice(0, need - out.length);
+    bb("assignment", "source_fit", { heading: p.heading.slice(0, 40), round, pool: pool.length, kept: picked.length, rated: !!ratings });
+    for (const f of picked) {
+      used.add((f.doi || f.url || f.title).toLowerCase());
+      out.push(f);
     }
   }
   return out;
@@ -237,7 +297,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     if (!need) continue;
     status[i].status = "sources";
     tell("writing", `Finding research for ${p.heading}…`);
-    srcs[i] = await sourcesFor(p, need, used).catch(() => []);
+    srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`).catch(() => []);
     status[i].status = "waiting";
     bb("assignment", "sources", { n: i + 1, found: srcs[i].length, need });
   }
