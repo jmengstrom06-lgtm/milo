@@ -150,11 +150,65 @@ export async function undoEdits(docId: string, applied: Edit[]): Promise<{ ok: b
 type Found = Source & { notes?: string };
 
 /** Scholarly sources that really exist: OpenAlex (250M+ papers, free, no key). Each has a DOI or a landing page. */
+/** Peer-reviewed research for a topic: OpenAlex first, Crossref if OpenAlex is busy or turns up too little. */
 export async function scholarly(query: string, n = 6): Promise<Found[]> {
+  const a = await openAlex(query, n);
+  if (a.length >= Math.min(3, n)) return a;
+  const b = await crossref(query, n).catch(() => []);
+  const seen = new Set(a.map((x) => (x.doi ?? "").toLowerCase()));
+  return [...a, ...b.filter((x) => !seen.has((x.doi ?? "").toLowerCase()))].slice(0, n);
+}
+const jats = (s = "") => s.replace(/<jats:title>[^<]*<\/jats:title>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+/** Crossref's index of journal articles (no key needed): the backup when OpenAlex is busy. */
+async function crossref(query: string, n: number): Promise<Found[]> {
+  const url = `https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(query)}&filter=type:journal-article,has-abstract:true&rows=${Math.min(n * 2, 20)}&select=DOI,title,author,issued,container-title,volume,issue,page,abstract,language,is-referenced-by-count&mailto=hello@milo.study`;
+  let r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { "user-agent": "Milo/1.0 (mailto:hello@milo.study)" } });
+  for (let i = 0; i < 2 && (r.status === 429 || r.status >= 500); i++) {
+    await new Promise((ok) => setTimeout(ok, 1500 * (i + 1)));
+    r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { "user-agent": "Milo/1.0 (mailto:hello@milo.study)" } });
+  }
+  if (!r.ok) {
+    console.warn(`[crossref] ${r.status} for "${query.slice(0, 40)}"`);
+    return [];
+  }
+  type W = { DOI?: string; title?: string[]; author?: { given?: string; family?: string; name?: string }[]; issued?: { "date-parts"?: number[][] }; "container-title"?: string[]; volume?: string; issue?: string; page?: string; abstract?: string; language?: string; "is-referenced-by-count"?: number };
+  const d = (await r.json()) as { message?: { items?: W[] } };
+  return (d.message?.items ?? [])
+    .filter((w) => w.DOI && w.title?.[0] && (w.author?.length ?? 0) > 0 && (!w.language || w.language === "en") && w.title[0] !== w.title[0].toUpperCase())
+    .filter((w) => (w.issued?.["date-parts"]?.[0]?.[0] ?? 0) <= new Date().getFullYear())
+    .sort((x, y) => Number((y["is-referenced-by-count"] ?? 0) >= 10) - Number((x["is-referenced-by-count"] ?? 0) >= 10))
+    .slice(0, n)
+    .map((w) => {
+      const [y, m, day] = w.issued?.["date-parts"]?.[0] ?? [];
+      return {
+        kind: "article" as const,
+        title: w.title![0].replace(/<[^>]+>/g, ""),
+        authors: (w.author ?? []).map((a) => a.name ?? [a.given, a.family].filter(Boolean).join(" ")).filter(Boolean).slice(0, 20),
+        year: y,
+        date: y ? [y, m, day].filter(Boolean).map((v, i) => (i ? String(v).padStart(2, "0") : String(v))).join("-") : undefined,
+        container: w["container-title"]?.[0] ?? "",
+        volume: w.volume ?? "",
+        issue: w.issue ?? "",
+        pages: w.page ?? "",
+        doi: w.DOI!,
+        url: `https://doi.org/${w.DOI}`,
+        notes: jats(w.abstract).slice(0, 700),
+      };
+    });
+}
+async function openAlex(query: string, n = 6): Promise<Found[]> {
   const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&filter=has_doi:true,type:article|review|book-chapter,language:en,is_paratext:false&sort=relevance_score:desc&per_page=${Math.min(n * 2, 20)}&mailto=hello@milo.study`;
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
-    if (!r.ok) return [];
+    // the research index limits how fast anyone can ask: wait and retry instead of coming back empty
+    let r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    for (let i = 0; i < 3 && (r.status === 429 || r.status >= 500); i++) {
+      await new Promise((ok) => setTimeout(ok, 1200 * (i + 1)));
+      r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    }
+    if (!r.ok) {
+      console.warn(`[scholarly] ${r.status} for "${query.slice(0, 40)}"`);
+      return [];
+    }
     type W = { title?: string; doi?: string; publication_year?: number; publication_date?: string; authorships?: { author?: { display_name?: string } }[]; primary_location?: { source?: { display_name?: string } }; biblio?: { volume?: string; issue?: string; first_page?: string; last_page?: string }; cited_by_count?: number; abstract_inverted_index?: Record<string, number[]> };
     const d = (await r.json()) as { results?: W[] };
     return (d.results ?? [])

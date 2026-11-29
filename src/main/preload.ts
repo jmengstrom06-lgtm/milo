@@ -245,6 +245,11 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:writing-live", h);
     return () => ipcRenderer.removeListener("milo:writing-live", h);
   },
+  onAssignProgress: (fn: (p: unknown) => void) => {
+    const l = (_e: unknown, p: unknown) => fn(p);
+    ipcRenderer.on("milo:assign-progress", l);
+    return () => ipcRenderer.removeListener("milo:assign-progress", l);
+  },
   onPaperProgress: (fn: (p: unknown) => void) => {
     const l = (_e: unknown, p: unknown) => fn(p);
     ipcRenderer.on("milo:paper-progress", l);

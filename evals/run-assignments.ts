@@ -4,7 +4,8 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { sortAssignment } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
-import { writePartFull } from "../src/main/assignmentWriter";
+import { writePartFull, writeToSpec } from "../src/main/assignmentWriter";
+import { ruleSort } from "../src/main/assignmentWork";
 import { countWords } from "../src/main/paperFormat";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
@@ -111,6 +112,25 @@ async function main() {
     }
   } else writeFails.push("no spec to write from");
   console.log(`Write: ${2 - writeFails.length}/2`);
-  if (rate < 0.9 || specFails.length || writeFails.length) process.exit(1);
+  // End to end, like Jake's Nov 28 run: the journal is sorted as writing by rule, specced, and written whole
+  // (all parts at once, 3 at a time) into a doc, then checked against every requirement.
+  let e2e: true | string = "no spec";
+  const route = ruleSort("Journaling/Research Assignment", JOURNAL);
+  if (route !== "writing") e2e = `sorted as ${route}`;
+  else if (sp) {
+    const t0 = Date.now();
+    let made: { title: string; paras: { text: string; role: string }[] } | null = null;
+    const answers: Record<string, string | string[]> = {};
+    const q0 = sp.questions[0];
+    if (q0) answers[q0.id] = "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks.";
+    const r = await writeToSpec(JOURNAL, sp, answers, { onProgress: () => {}, makeDoc: async (title, paras) => ((made = { title, paras }), { url: "doc://test" }) });
+    const secs = Math.round((Date.now() - t0) / 1000);
+    const headings = (made as { paras: { role: string }[] } | null)?.paras.filter((p) => p.role === "heading").length ?? 0;
+    const failed = r.checks.filter((c) => !c.ok && !/spot/.test(c.label)).map((c) => c.label);
+    e2e = headings < sp.parts.length ? `${headings} headings for ${sp.parts.length} parts` : r.words < sp.totalWords * 0.9 ? `${r.words} of ${sp.totalWords} words` : r.sources < sp.sourceRule.minTotal ? `${r.sources} sources (needs ${sp.sourceRule.minTotal})` : failed.length ? failed.join("; ") : secs > 420 ? `too slow: ${secs}s` : true;
+    console.log(`   per part: ${r.checks.map((c) => c.label).join(" | ")}`);
+    console.log(`${e2e === true ? "PASS" : "FAIL"} end to end: ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, ${secs}s${e2e === true ? "" : `\n   !! ${e2e}`}`);
+  }
+  if (rate < 0.9 || specFails.length || writeFails.length || e2e !== true) process.exit(1);
 }
 void main();
