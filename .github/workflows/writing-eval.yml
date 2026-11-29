@@ -34,9 +34,15 @@ on:
       - "src/main/assignmentOpen.ts"
 
 jobs:
+  # the four real-AI benches run side by side (they used to run one after another: about 20 minutes a round)
   writing:
+    name: bench (${{ matrix.bench }})
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        bench: [writing, doc, classes, assignments]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -46,26 +52,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Writing bench (real AI)
+      - name: Run the ${{ matrix.bench }} bench (real AI)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           WRITING_ONLY: ${{ github.event.inputs.only }}
-        run: npm run eval:writing
-      - name: Doc agent bench (real AI, 18 kinds of request)
-        if: always()
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DOC_ONLY: ${{ github.event.inputs.doc_only }}
-        run: npm run eval:doc
-      - name: Classes bench (real AI, 40 questions about grades, quizzes, discussions, turn-ins)
-        if: always()
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLASSES_ONLY: ${{ github.event.inputs.classes_only }}
           TZ: America/Chicago
-        run: npm run eval:classes
-      - name: "Assignment bench (real AI, picks the right tool and turns instructions + syllabus into the exact spec)"
-        if: always()
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: npm run eval:assignments
+        run: npm run eval:${{ matrix.bench }}
