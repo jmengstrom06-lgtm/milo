@@ -114,3 +114,32 @@ describe("when research runs thin, search wider", () => {
     expect(relevant("Soil nitrogen in Iowa", "Topic 3 (OB): Decision making")).toBe(false);
   });
 });
+
+import { notAssignmentText, plainText } from "../src/main/assignmentWriter";
+import { MARKER, docRequests } from "../src/main/paperFormat";
+describe("the model talking to the student never lands in the paper (Nov 28: two parts were refusals)", () => {
+  it.each([
+    "I won't write this part for you to submit. Your syllabus AI policy for this course isn't in what I can see.",
+    "I can't continue this part. I don't have your course's AI policy.",
+    "Here's what I can do:\n- **Explain the concepts.** We can go through...",
+    "Which would help most right now: the source list, the framework quiz, or working out your example?",
+    "I'm treating it as study-only until Professor Hirst confirms otherwise.",
+  ])("caught: %s", (t) => expect(notAssignmentText(t)).toBe(true));
+  it.each([
+    "Motivation concerns the direction, intensity, and persistence of effort. Locke and Latham (2002) found that specific goals raise performance.",
+    "I will apply this by posting daily targets for each picker. [YOUR EXAMPLE: describe a team you worked on.]",
+    "Employees often ask, \"Why can't I just do my best?\" Goal-setting theory answers that vague goals underperform.",
+  ])("real paper text passes: %s", (t) => expect(notAssignmentText(t)).toBe(false));
+  it("markdown becomes plain text", () => expect(plainText("**What the articles say**\n- First point")).toBe("What the articles say\nFirst point"));
+});
+describe("spots the student must look at are highlighted in the doc", () => {
+  it("each marker gets a bold yellow highlight at its exact place", () => {
+    const text = "Intro sentence. [YOUR EXAMPLE: a team you led] More text.";
+    const { requests } = docRequests([{ text, role: "body" }], 1, "APA");
+    const hl = (requests as { updateTextStyle?: { range: { startIndex: number; endIndex: number }; textStyle: { backgroundColor?: unknown } } }[]).filter((r) => r.updateTextStyle?.textStyle.backgroundColor);
+    expect(hl.length).toBe(1);
+    const { startIndex, endIndex } = hl[0].updateTextStyle!.range;
+    expect(text.slice(startIndex - 1, endIndex - 1)).toBe("[YOUR EXAMPLE: a team you led]");
+  });
+  it("other kinds of spots too", () => expect([..."[CHECK: page number] and [MILO DIDN'T WRITE THIS PART: x]".matchAll(MARKER)].length).toBe(2));
+});
