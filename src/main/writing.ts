@@ -164,7 +164,7 @@ export async function scholarly(query: string, n = 6): Promise<Found[]> {
 const jats = (s = "") => s.replace(/<jats:title>[^<]*<\/jats:title>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 /** Crossref's index of journal articles (no key needed): the backup when OpenAlex is busy. */
 async function crossref(query: string, n: number): Promise<Found[]> {
-  const url = `https://api.crossref.org/works?query=${encodeURIComponent(query)}&filter=type:journal-article,has-abstract:true&rows=${Math.min(n * 2, 20)}&select=DOI,title,author,issued,container-title,volume,issue,page,abstract,language,is-referenced-by-count&mailto=hello@milo.study`;
+  const url = `https://api.crossref.org/works?query=${encodeURIComponent(query)}&filter=type:journal-article,has-abstract:true&rows=${Math.min(n * 2, 20)}&select=DOI,title,author,issued,container-title,volume,issue,page,abstract,is-referenced-by-count&mailto=hello@milo.study`;
   let r = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { "user-agent": "Milo/1.0 (mailto:hello@milo.study)" } });
   if (r.status === 429 || r.status >= 500) {
     await new Promise((ok) => setTimeout(ok, 1000));

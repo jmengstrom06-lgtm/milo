@@ -39,3 +39,18 @@ describe("sure cases are decided by rules, not a flaky AI answer", () => {
   ])("%s -> %s", (name, text, want) => expect(ruleSort(name, text)).toBe(want));
   it("unclear stays for a closer look", () => expect(ruleSort("Assignment 3", "Upload your work here.")).toBeNull());
 });
+
+describe("a publisher's name is not an outside homework site (Nov 29 bench)", () => {
+  it("a journal whose syllabus lists Cengage and Pearson textbooks is writing", () => {
+    expect(ruleSort("Journaling/Research Assignment", "Required texts: Nelson & Quick, ORGB (6th ed.). Cengage. Robbins, Organizational Behavior. Pearson. Write six entries...")).toBe("writing");
+  });
+  it("'achieve' as a word is not Macmillan Achieve", () => {
+    expect(ruleSort("Reflection 2", "Reflect on how you will achieve your goals this semester in 500 words.")).toBe("writing");
+  });
+  it("real platforms are still caught", () => {
+    expect(ruleSort("MyLab Homework 9", "")).toBe("other");
+    expect(ruleSort("Chapter 4 problems", "Complete the problems in MindTap by Friday.")).toBe("other");
+    expect(ruleSort("Homework 3", "Do it in Pearson MyLab Statistics.")).toBe("other");
+    expect(ruleSort("Week 5", "Complete the Achieve homework for chapter 5.")).toBe("other");
+  });
+});

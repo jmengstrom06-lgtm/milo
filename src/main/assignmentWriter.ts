@@ -275,6 +275,7 @@ export async function writePartFull(brief: string, spec: Spec, p: Part, i: numbe
 async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string, sofarPart = "", room = 12000, left = p.words): Promise<string> {
   const style = spec.style === "MLA" ? "MLA" : "APA";
   const list = srcs.map((s, n) => `[${n + 1}] cite as ${citeAs(s, style)}: ${s.title} (${s.container || "journal"}, ${s.year ?? ""})\n    abstract: ${s.notes}`).join("\n");
+  const books = (spec.textbooks ?? []).map((b) => `- cite as ${citeAs({ authors: b.names, year: b.year }, style)}: ${b.reference}`).join("\n");
   const needsMe = p.experience;
   const r = await callClaude({
     model: models.smart(),
@@ -282,7 +283,9 @@ async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Sr
     system: `${persona()}\nYou write ONE part of a college student's assignment as a draft they asked for, exactly to its instructions. The student was shown their course's AI policy and decides how to use this draft, so never comment on the policy, never address the student, never offer options or ask questions: output only the assignment text itself. Write it at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. ${sofarPart ? `Length of what you add now: about ${left} words (the whole part must reach ${p.words}).` : `Length: ${Math.round(p.words * 0.95)} to ${Math.round(p.words * 1.08)} words. Write the whole part now, at full length.`}
 Required structure for this part (follow it, in this order, with these proportions):
 ${p.components.map((c) => `- ${c}`).join("\n") || "- (as the goal says)"}
-Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers. Name a theory or classic idea without citing its originator unless that work is in your list.
+Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers. Name a theory or classic idea without citing its originator unless that work is in your list.${books ? ` The course textbooks below may also be cited, exactly as shown, for what they cover:\n${books}` : ""}
+Never state as fact anything about how the student worked (their research steps, drafts, tools, AI use, what they checked). Only if THIS part's own goal or structure asks for that, write a "[YOUR EXAMPLE: ...]" placeholder telling them what to describe; otherwise leave it out entirely.
+A made-up organization or scenario must be plainly framed as hypothetical ("Consider a hypothetical..."); never present an invented company, person or event as real or as the student's own.
 ${needsMe ? (experience ? `The student's own real experience for this part is below: use it, in first person, faithfully. Don't add events, people or details they didn't give.` : `This part needs the student's own real experience and they haven't given it. NEVER invent one. Where it goes, write a bracketed placeholder paragraph that tells them exactly what to add, starting with "[YOUR EXAMPLE:" and ending with "]", and write everything else around it.`) : "Don't invent personal experiences."}`,
     messages: [
       {
@@ -409,7 +412,9 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   // the reference list, then the whole doc in one go
   const style = spec.style === "MLA" ? "MLA" : "APA";
   // in-text citations and the reference list must match: citations to nothing get highlighted, uncited sources dropped
-  const cc = checkCitations(texts, srcs.flat(), style);
+  const books = spec.textbooks ?? [];
+  const cc = checkCitations(texts, [...srcs.flat(), ...books.map((b) => ({ authors: b.names, year: b.year }))], style);
+  const bookCited = cc.cited.slice(srcs.flat().length);
   plan.parts.forEach((_, i) => (texts[i] = markUnknown(texts[i], cc.unknown.filter((u) => u.part === i))));
   let k = 0;
   const kept = srcs.map((list) => list.filter(() => cc.cited[k++]));
@@ -427,7 +432,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
       // research couldn't be reached for a part that needs it: say so right there, not just in a list
       ...(texts[i] && Math.max(p.sources, spec.sourceRule.perPart) > 0 && !kept[i].length ? [{ text: "[ADD: this part needs a source or two. I couldn't reach the research databases for it.]", role: "body" as const }] : []),
     ]),
-    ...(all.length ? [{ text: style === "APA" ? "References" : "Works Cited", role: "cited_title" as const }, ...all.map((x) => citeLine(x, style)).sort((a, b) => a.localeCompare(b)).map((text) => ({ text, role: "cited" as const }))] : []),
+    ...(all.length || bookCited.some(Boolean) ? [{ text: style === "APA" ? "References" : "Works Cited", role: "cited_title" as const }, ...[...all.map((x) => citeLine(x, style)), ...books.filter((_, j) => bookCited[j]).map((b) => b.reference)].sort((a, b) => a.localeCompare(b)).map((text) => ({ text, role: "cited" as const }))] : []),
   ];
   tell("doc", "Putting it in your Google Doc…");
   const doc = await (opts.makeDoc ?? googleDoc)(plan.title, paras, spec.style);

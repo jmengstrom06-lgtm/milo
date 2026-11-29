@@ -19,6 +19,8 @@ export type Spec = {
   questions: { id: string; question: string; hint: string; part: string }[];
   checks: string[];
   aiPolicy: string;
+  /** The course's own textbooks/readings the student may cite (not counted toward a source minimum). */
+  textbooks: { reference: string; names: string[]; year?: number }[];
 };
 export type Answers = Record<string, string | string[]>;
 
@@ -55,8 +57,21 @@ const SPEC_TOOL = {
       },
       checks: { type: "array", items: { type: "string" }, description: "Each requirement as a short checklist line (to verify the finished work)." },
       ai_policy: { type: "string", description: "What the material says about AI use, quoted briefly. Empty if nothing." },
+      textbooks: {
+        type: "array",
+        description: "The course's required textbooks or assigned readings named in the material, so they can be cited. Empty if none are named. Never invent details that aren't given.",
+        items: {
+          type: "object",
+          properties: {
+            reference: { type: "string", description: "The full reference-list entry in the assignment's style, using only details in the material (authors, year, title, edition, publisher)." },
+            author_last_names: { type: "array", items: { type: "string" } },
+            year: { type: "number" },
+          },
+          required: ["reference", "author_last_names"],
+        },
+      },
     },
-    required: ["title", "style", "voice", "total_words", "part_headings", "source_rule", "choices", "questions", "checks", "ai_policy"],
+    required: ["title", "style", "voice", "total_words", "part_headings", "source_rule", "choices", "questions", "checks", "ai_policy", "textbooks"],
   },
 };
 
@@ -113,6 +128,10 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
       .slice(0, 8),
     checks: (Array.isArray(raw.checks) ? raw.checks : arr(raw.checks)).map((c) => str(c, 200)).filter(Boolean).slice(0, 14),
     aiPolicy: str(raw.ai_policy, 400),
+    textbooks: arr(raw.textbooks)
+      .map((b: Record<string, unknown>) => ({ reference: str(b.reference, 300), names: (Array.isArray(b.author_last_names) ? b.author_last_names : arr(b.author_last_names)).map((n) => str(n, 60)).filter(Boolean).slice(0, 6), year: num(b.year, 1900, 2100, 0) || undefined }))
+      .filter((b) => b.reference && b.names.length)
+      .slice(0, 6),
   };
 }
 

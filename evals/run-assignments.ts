@@ -39,6 +39,8 @@ Core deliverable: six topic entries (three organizational behavior and three str
 Research minimum: at least two qualifying peer-reviewed sources per topic and at least 12 distinct qualifying sources across the journal. The assigned textbooks may be cited but don't count toward the minimum.
 Each three-page topic entry must have: Frame and explain (about 25%): define the topic, name the theory, distinguish it from related ideas, state the management question. Synthesize research (about 35%): use two or more sources as a conversation, comparing findings, methods, limits; not one paragraph per article. Apply and test (about 40%): a specific present or future situation from your own life or work; what you did or will do differently, why the evidence supports it, an obstacle or ethical concern, and an observable indicator of progress.
 A strong application covers context, mechanism, action, indicator and boundary. Use pseudonyms; protect privacy.
+Required texts: Nelson, D. L., & Quick, J. C. (2019). ORGB (6th ed.). Cengage. Hitt, M. A., Ireland, R. D., & Hoskisson, R. E. (2020). Strategic management: Concepts and cases (13th ed.). Cengage.
+Close the journal with a short note on your research process (how you found and checked sources).
 Assigned reading topics: OB: individual differences and perception; motivation; teams and group behavior; leadership; power and politics; organizational culture; decision making; conflict and negotiation. Strategy: strategic analysis and the external environment; internal resources and capabilities; business-level strategy; corporate-level strategy; governance; global strategy.
 AI policy: AI may only be used to find peer-reviewed articles and for grammar help (e.g. Grammarly).`;
 const SPECS: [string, string, (s: Sp) => true | string][] = [
@@ -139,12 +141,12 @@ async function main() {
   // requirement. Several kinds of assignment, not just the journal.
   const e2eFails: string[] = [];
   const route = ruleSort("Journaling/Research Assignment", JOURNAL);
-  if (route !== "writing") e2eFails.push(`journal sorted as ${route}`);
+  if (route !== "writing") (e2eFails.push(`journal sorted as ${route}`), console.log(`FAIL journal sorted by rules as ${route} (should be writing)`));
   const REFLECTION = SPECS[1][1];
   const BRIEF = SPECS[2][1];
   const STORY = "The guest speaker ran logistics at Target. She said her team cut meeting time in half with one shared tracker everyone updates before meetings. That surprised me because my group project meetings run an hour with no agenda; I'm going to set up a shared tracker for our final project.";
   const RUNS: [string, string, (q: { id: string }) => string, (text: string, sp: Sp) => true | string][] = [
-    ["journal (one experience answered, rest left for the student)", JOURNAL, (q) => (q === sp?.questions[0] ? "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks." : ""), () => true],
+    ["journal (one experience answered, rest left for the student)", JOURNAL, (q) => (q === sp?.questions[0] ? "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks." : ""), (t) => (/\b(I|my research) (began with|searched|started by searching|checked each|verified each|revised (it )?in passes|used (Grammarly|AI|ChatGPT|Claude|Milo))|\b(the research followed|each in-text citation was checked)\b/i.test(t) ? "made up the student's research process instead of leaving it for them" : true)],
     ["short reflection (every question answered: his story must be used, no blanks)", REFLECTION, () => STORY, (t) => (!/Target|tracker/i.test(t) ? "didn't use the student's answers" : /\[YOUR EXAMPLE:/.test(t) ? "left a blank though everything was answered" : inTextCitations(t, "APA").length ? "cited a source the assignment didn't ask for" : true)],
     ["policy brief (research only, nothing personal)", BRIEF, () => "", (t) => (/\[YOUR EXAMPLE:/.test(t) ? "asked for personal input a policy brief doesn't need" : !inTextCitations(t, "APA").length ? "no in-text citations" : true)],
   ];
@@ -170,7 +172,7 @@ async function main() {
       r.sources < spec.sourceRule.minTotal ? `${r.sources} sources (needs ${spec.sourceRule.minTotal})` :
       talked >= 0 ? `part ${talked + 1} has chat text or markdown` :
       r.unknownCites ? `${r.unknownCites} citations to sources not in the reference list: ${r.citeIssues.slice(0, 6).join(" ")} | listed: ${paras.filter((p) => p.role === "cited").map((p) => p.text.slice(0, 40)).join(" / ")}` :
-      refs !== r.sources ? `${refs} references listed for ${r.sources} sources` :
+      refs < r.sources ? `${refs} references listed for ${r.sources} sources` :
       r.placeholders && !paras.some((p) => p.text.match(MARKER)) ? "marked spots not highlighted in the doc" :
       failed.length ? failed.join("; ") :
       secs > 420 ? `too slow: ${secs}s` :
@@ -196,7 +198,7 @@ async function main() {
       const st = saved as WriteState | null;
       const before = st ? spec.parts.length - partsLeft(st).length : 0;
       const r = await writeToSpec(BRIEF, spec, {}, { onProgress: () => {}, resume: st, makeDoc: async () => ({ url: "doc://x" }) });
-      const same = st ? st.texts.every((t, i) => !t || partsLeft(st).includes(i) || r.texts[i].slice(0, 300) === t.slice(0, 300)) : false;
+      const same = st ? st.texts.every((t, i) => !t || partsLeft(st).includes(i) || r.texts[i].replace(/ \[CHECK:[^\]]*\]/g, "").slice(0, 300) === t.slice(0, 300)) : false;
       why = !stopped ? "the stop didn't stop it" : !before ? "nothing was saved before the stop" : before >= spec.parts.length ? "every part finished before the stop (nothing to resume)" : !same ? "rewrote parts that were already done" : r.words < spec.totalWords * 0.9 ? `${r.words} of ${spec.totalWords} words after finishing` : true;
       console.log(`${why === true ? "PASS" : "FAIL"} stop and finish: ${before} of ${spec.parts.length} parts saved at the stop, finished to ${r.words} words, ${Math.round((Date.now() - t0) / 1000)}s${why === true ? "" : `\n   !! ${why}`}`);
     } else console.log(`FAIL stop and finish: no spec`);
