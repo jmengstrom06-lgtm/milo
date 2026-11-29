@@ -138,27 +138,55 @@ export function bestFit<T>(cands: T[], ratings: { n: number; fit: number }[], ne
     .slice(0, need)
     .map((x) => x.c);
 }
-/** Rates candidate sources for one part. null when the rating couldn't be done (callers fall back to title checks). */
+/** Ratings as the model sent them (sometimes a JSON string, numbers as strings) made usable. (pure) */
+export function readRatings(raw: unknown): { n: number; fit: number }[] | null {
+  let v = raw;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(v)) return null;
+  return v
+    .map((x) => ({ n: Number((x as { n?: unknown })?.n), fit: Number((x as { fit?: unknown })?.fit) }))
+    .filter((x) => Number.isInteger(x.n) && x.n > 0 && Number.isFinite(x.fit));
+}
+/** Rates candidate sources for one part, 15 at a time. null when no batch could be rated (callers fall back to title checks). */
 export async function rateSources(p: Pick<Part, "heading" | "goal">, field: string, cands: Pick<Src, "title" | "container" | "year" | "notes">[]): Promise<{ n: number; fit: number }[] | null> {
   if (!cands.length) return [];
-  const list = cands.map((c, i) => `[${i + 1}] ${c.title} (${c.container || "journal"}, ${c.year ?? "n.d."})\n    ${c.notes.slice(0, 500)}`).join("\n");
-  const r = await callTool<{ ratings: { n: number; fit: number }[] }>(
-    {
-      model: models.fast(),
-      max_tokens: 2000,
-      system: `You pick research sources for one part of a college assignment, like a careful professor would. Rate every candidate.
+  const SIZE = 15;
+  const batches = Array.from({ length: Math.ceil(cands.length / SIZE) }, (_, b) => cands.slice(b * SIZE, b * SIZE + SIZE));
+  const rated = await Promise.all(
+    batches.map(async (batch, b) => {
+      const list = batch.map((c, i) => `[${i + 1}] ${c.title} (${c.container || "journal"}, ${c.year ?? "n.d."})\n    ${c.notes.slice(0, 450)}`).join("\n");
+      for (const model of [models.fast(), models.smart()]) {
+        const r = await callTool<{ ratings: unknown }>(
+          {
+            model,
+            max_tokens: 1500,
+            system: RATE_RULES,
+            tools: [PICK_TOOL],
+            tool_choice: { type: "auto" },
+            messages: [{ role: "user", content: `Course and assignment: ${field.slice(0, 400)}\n\nThis part: ${p.heading}\nGoal: ${p.goal}\n\nCandidates (rate all ${batch.length}):\n${list}` }],
+          },
+          PICK_TOOL.name
+        ).catch(() => null);
+        const got = r?.ok ? readRatings(r.data.ratings) : null;
+        if (got?.length) return got.filter((x) => x.n <= batch.length).map((x) => ({ n: x.n + b * SIZE, fit: x.fit }));
+      }
+      return null;
+    })
+  );
+  if (rated.every((x) => x === null)) return null;
+  return rated.flatMap((x) => x ?? []);
+}
+const RATE_RULES = `You pick research sources for one part of a college assignment, like a careful professor would. Rate every candidate, by its number.
 High: a study or review squarely on this part's topic, as the course's field means it (e.g. "motivation" in organizational behavior = employee motivation at work), in a journal of that field or a close one.
 A section name as the heading (Background, Options, Synthesis) means: judge fit to the assignment's topic and that section's goal.
 Never a source about writing itself (APA style, citation accuracy, how to write a paper) unless the assignment is about that.
-Low: the same word in another field (economics, medicine, engineering, education of children, etc.); a narrow side case (one small country's one industry, one unusual population) unless the part is about that; commentaries, editorials, book reviews, replies, conference abstracts; anything whose abstract doesn't support the part's point.`,
-      tools: [PICK_TOOL],
-      tool_choice: { type: "auto" },
-      messages: [{ role: "user", content: `Course and assignment: ${field.slice(0, 400)}\n\nThis part: ${p.heading}\nGoal: ${p.goal}\n\nCandidates:\n${list}` }],
-    },
-    PICK_TOOL.name
-  ).catch(() => null);
-  return r?.ok && Array.isArray(r.data.ratings) ? r.data.ratings.filter((x) => Number.isInteger(x.n) && Number.isFinite(x.fit)) : null;
-}
+Low: the same word in another field (economics, medicine, engineering, education of children, etc.); a narrow side case (one small country's one industry, one unusual population) unless the part is about that; commentaries, editorials, book reviews, replies, conference abstracts; anything whose abstract doesn't support the part's point.`;
 /** A heading that names a section, not a topic ("Background", "Options", "Integrative synthesis"). (pure) */
 export const genericHeading = (h: string) =>
   /^(executive summary|summary|abstract|introduction|background|context|options?|alternatives|recommendations?|conclusions?|discussion|analysis|methods?|methodology|literature review|results|findings|implications|limitations|reflection|integrative synthesis.*|synthesis.*|application plan|overview|next steps)$/i.test(h.replace(/^[^:]*:\s*/, "").replace(/\(.*?\)/g, "").trim());
@@ -187,7 +215,7 @@ async function sourcesFor(p: Part, need: number, used: Set<string>, field: strin
     const ratings = await rateSources(p, field, pool);
     const picked = ratings ? bestFit(pool, ratings, need - out.length) : pool.filter((f) => relevant(f.title, about)).slice(0, need - out.length);
     if (ratings) spare.push(...bestFit(pool, ratings.filter((r) => r.fit === 3), pool.length, 3));
-    bb("assignment", "source_fit", { heading: p.heading.slice(0, 40), round, pool: pool.length, kept: picked.length, rated: !!ratings });
+    bb("assignment", "source_fit", { heading: p.heading.slice(0, 40), round, pool: pool.length, kept: picked.length, rated: ratings ? ratings.length : false, fits: ratings ? [5, 4, 3, 2, 1].map((f) => ratings.filter((r) => r.fit === f).length).join("/") : "" });
     for (const f of picked) {
       used.add((f.doi || f.url || f.title).toLowerCase());
       out.push(f);

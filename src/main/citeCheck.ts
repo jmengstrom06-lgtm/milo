@@ -7,7 +7,7 @@ import { split, type Source } from "./citations";
 type Style = "APA" | "MLA";
 export type Found = { part: number; raw: string; name: string; year?: string; end: number };
 
-const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019`]/g, "'").toLowerCase();
+const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019`]/g, "'").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/'s$/, "").toLowerCase();
 /** The word a citation is matched on: the last word of the last name ("De Dreu" -> "Dreu", "King Jr." -> "King"). */
 export const lastOf = (n: string) => split(n).last.split(" ").pop() || n;
 /** The name a source is cited by: its first author's last name, as citeAs writes it. */
@@ -17,7 +17,7 @@ export const citeName = (s: Pick<Source, "authors">) => norm(lastOf(s.authors[0]
 const NOT_NAMES = new Set(
   "in by from since until during before after the a an around about circa fall spring summer winter january february march april may june july august september october november december see also cf e.g i.e est founded".split(" "),
 );
-const NAME = "[A-Z][\\p{L}'’-]+";
+const NAME = "[A-Z][\\p{L}'’\\u2010-\\u2015-]+";
 const WHO = `(${NAME})(?:\\s+(?:&|and)\\s+${NAME}|\\s+et al\\.)?`;
 const YEAR = "(\\d{4}[a-z]?|n\\.d\\.)";
 

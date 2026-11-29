@@ -93,3 +93,22 @@ describe("names and headings", () => {
     expect(["Topic 1 (OB): Motivation", "Food waste in college dining"].some(genericHeading)).toBe(false);
   });
 });
+
+import { readRatings } from "../src/main/assignmentWriter";
+describe("Nov 29 bench misses", () => {
+  it("possessive narrative citations", () => {
+    const src = { authors: ["John D. Sterman"], year: 1989 };
+    expect(checkCitations(["Sterman's (1989) beer game shows delays."], [src], "APA").unknown).toEqual([]);
+  });
+  it("unicode hyphens in names, in the source or the text", () => {
+    const src = { authors: ["Danny Miller", "Isabelle Le Breton‐Miller"], year: 2006 };
+    expect(checkCitations(["Miller and Le Breton-Miller (2006) argue it."], [src], "APA").unknown).toEqual([]);
+    const src2 = { authors: ["Sandhya Rajbhandari‐Thapa", "A. B. Other", "C. D. Third"], year: 2018 };
+    expect(checkCitations(["Rajbhandari‐Thapa et al. (2018) measured waste."], [src2], "APA")).toEqual({ cited: [true], unknown: [] });
+  });
+  it("ratings arrive as a JSON string with string numbers", () => {
+    expect(readRatings('[{"n":"1","fit":"5"},{"n":2,"fit":3}]')).toEqual([{ n: 1, fit: 5 }, { n: 2, fit: 3 }]);
+    expect(readRatings("not json")).toBeNull();
+    expect(readRatings([{ n: 0, fit: 4 }, { n: 3, fit: 4 }])).toEqual([{ n: 3, fit: 4 }]);
+  });
+});
