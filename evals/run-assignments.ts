@@ -7,6 +7,7 @@ import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
 import { bestFit, notAssignmentText, rateSources, writePartFull, writeToSpec } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
 import { onLog } from "../src/main/blackbox";
+import { inTextCitations } from "../src/main/citeCheck";
 import { MARKER, countWords } from "../src/main/paperFormat";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
@@ -144,8 +145,8 @@ async function main() {
   const STORY = "The guest speaker ran logistics at Target. She said her team cut meeting time in half with one shared tracker everyone updates before meetings. That surprised me because my group project meetings run an hour with no agenda; I'm going to set up a shared tracker for our final project.";
   const RUNS: [string, string, (q: { id: string }) => string, (text: string, sp: Sp) => true | string][] = [
     ["journal (one experience answered, rest left for the student)", JOURNAL, (q) => (q === sp?.questions[0] ? "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks." : ""), () => true],
-    ["short reflection (every question answered: his story must be used, no blanks)", REFLECTION, () => STORY, (t) => (!/Target|tracker/i.test(t) ? "didn't use the student's answers" : /\[YOUR EXAMPLE:/.test(t) ? "left a blank though everything was answered" : /\(\w[^()]*\d{4}\)/.test(t) ? "cited a source the assignment didn't ask for" : true)],
-    ["policy brief (research only, nothing personal)", BRIEF, () => "", (t) => (/\[YOUR EXAMPLE:/.test(t) ? "asked for personal input a policy brief doesn't need" : !/\(\w[^()]*\d{4}\)/.test(t) ? "no in-text citations" : true)],
+    ["short reflection (every question answered: his story must be used, no blanks)", REFLECTION, () => STORY, (t) => (!/Target|tracker/i.test(t) ? "didn't use the student's answers" : /\[YOUR EXAMPLE:/.test(t) ? "left a blank though everything was answered" : inTextCitations(t, "APA").length ? "cited a source the assignment didn't ask for" : true)],
+    ["policy brief (research only, nothing personal)", BRIEF, () => "", (t) => (/\[YOUR EXAMPLE:/.test(t) ? "asked for personal input a policy brief doesn't need" : !inTextCitations(t, "APA").length ? "no in-text citations" : true)],
   ];
   for (const [label, brief, answer, extra] of RUNS) {
     const t0 = Date.now();

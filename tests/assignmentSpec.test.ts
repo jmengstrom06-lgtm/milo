@@ -151,3 +151,11 @@ describe("only sources that fit the part are kept", () => {
   it("unrated candidates are never kept", () => expect(bestFit(c, [{ n: 2, fit: 5 }], 3)).toEqual(["b"]));
   it("nothing fits: nothing kept (better short than off-topic)", () => expect(bestFit(c, c.map((_, i) => ({ n: i + 1, fit: 3 })), 2)).toEqual([]));
 });
+
+import { cleanSpec as cleanSpec2 } from "../src/main/assignmentSpec";
+describe("the reference list is never a part to write (Nov 29 bench)", () => {
+  it("drops References / Works Cited parts", () => {
+    const s = cleanSpec2({ title: "x", total_words: 1000, parts: [{ heading: "Topic 1", goal: "g", words: 500 }, { heading: "Topic 2", goal: "g", words: 500 }, { heading: "References", goal: "list", words: 200, sources: 6 }, { heading: "Part 4: Works Cited", goal: "list", words: 100 }] });
+    expect(s.parts.map((p) => p.heading)).toEqual(["Topic 1", "Topic 2"]);
+  });
+});
