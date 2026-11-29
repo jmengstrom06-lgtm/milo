@@ -155,8 +155,10 @@ async function main() {
     let made: { title: string; paras: { text: string; role: string }[] } | null = null;
     const answers: Record<string, string | string[]> = {};
     for (const q of spec.questions) { const a = answer(q); if (a) answers[q.id] = a; }
-    const r = await writeToSpec(brief, spec, answers, { onProgress: () => {}, makeDoc: async (title, paras) => ((made = { title, paras }), { url: "doc://test" }) });
+    let firstAt = 0;
+    const r = await writeToSpec(brief, spec, answers, { onProgress: (p) => void (!firstAt && p.parts.some((x) => x.status === "done" || x.status === "short") && (firstAt = Date.now())), makeDoc: async (title, paras) => ((made = { title, paras }), { url: "doc://test" }) });
     const secs = Math.round((Date.now() - t0) / 1000);
+    const first = firstAt ? Math.round((firstAt - t0) / 1000) : secs;
     const paras = (made as { paras: { text: string; role: string }[] } | null)?.paras ?? [];
     const body = r.texts.join("\n\n");
     const refs = paras.filter((p) => p.role === "cited").length;
@@ -171,8 +173,9 @@ async function main() {
       refs !== r.sources ? `${refs} references listed for ${r.sources} sources` :
       r.placeholders && !paras.some((p) => p.text.match(MARKER)) ? "marked spots not highlighted in the doc" :
       failed.length ? failed.join("; ") :
-      secs > 420 ? `too slow: ${secs}s` : extra(body, spec);
-    console.log(`${why === true ? "PASS" : "FAIL"} end to end: ${label} -> ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, ${secs}s${why === true ? "" : `\n   !! ${why}`}`);
+      secs > 420 ? `too slow: ${secs}s` :
+      first > 120 ? `first part took ${first}s (the student sees nothing until then)` : extra(body, spec);
+    console.log(`${why === true ? "PASS" : "FAIL"} end to end: ${label} -> ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, first part ${first}s, all ${secs}s${why === true ? "" : `\n   !! ${why}`}`);
     if (why !== true) e2eFails.push(label);
   }
   // Stopped partway (or Milo quit, or Google signed out), then finished: only what's missing gets written, and
@@ -199,13 +202,29 @@ async function main() {
     } else console.log(`FAIL stop and finish: no spec`);
     if (why !== true) e2eFails.push("stop and finish");
   }
+  // The research databases are down or out of allowance (Nov 29: every search came back empty and the paper sat
+  // at 0 of 7). The paper must still get written, fast, with the missing sources marked where they go.
+  {
+    const spec = await buildSpec(BRIEF);
+    let why: true | string = "no spec";
+    if (spec) {
+      const t0 = Date.now();
+      let made: { text: string; role: string }[] = [];
+      const r = await writeToSpec(BRIEF, spec, {}, { onProgress: () => {}, search: async () => [], researchMs: 15000, makeDoc: async (_t, paras) => ((made = paras), { url: "doc://x" }) });
+      const secs = Math.round((Date.now() - t0) / 1000);
+      const flagged = made.filter((p) => /^\[ADD: this part needs a source/.test(p.text)).length;
+      why = r.notWritten.length ? `didn't write ${r.notWritten.join(", ")}` : r.words < spec.totalWords * 0.9 ? `${r.words} of ${spec.totalWords} words` : !flagged ? "didn't mark where sources are missing" : r.unknownCites ? "made up citations with no sources" : secs > 200 ? `too slow: ${secs}s` : true;
+      console.log(`${why === true ? "PASS" : "FAIL"} research down: ${r.words} words, ${flagged} parts marked for sources, ${secs}s${why === true ? "" : `\n   !! ${why}`}`);
+    } else console.log("FAIL research down: no spec");
+    if (why !== true) e2eFails.push("research down");
+  }
   // A problem set: every question answered, numbered, worked, right, in plain text
   const PSET = "Assignment: Homework 4\nInstructions: Show your work.\n1. Find the mean of 2, 4, 6 and 8.\n2. A car goes 120 km in 2 hours. What is its average speed in km/h?\n3. Solve for x: 3x + 5 = 20.\n4. What is 15% of 80?";
   const ps = await solveText({ text: PSET });
   const psWhy = !ps.ok ? `failed: ${ps.text}` : answeredCount(ps.body) < 4 ? `${answeredCount(ps.body)} of 4 answered` : !(/\b5\b/.test(ps.body) && /\b60\b/.test(ps.body) && /x\s*=\s*5\b/.test(ps.body) && /\b12\b/.test(ps.body)) ? "a wrong answer" : /\*\*|^#/m.test(ps.body) ? "markdown in the answers" : true;
   console.log(`${psWhy === true ? "PASS" : "FAIL"} problem set: 4 questions${psWhy === true ? "" : `\n   !! ${psWhy}`}`);
   if (psWhy !== true) e2eFails.push("problem set");
-  console.log(`End to end: ${RUNS.length + 2 - e2eFails.length}/${RUNS.length + 2}`);
+  console.log(`End to end: ${RUNS.length + 3 - e2eFails.length}/${RUNS.length + 3}`);
   if (rate < 0.9 || specFails.length || writeFails.length || e2eFails.length) process.exit(1);
 }
 void main();
