@@ -171,7 +171,87 @@ export async function signedInVia(portal: string): Promise<Via | null> {
   }
 }
 
+// ---------- signed in or not: one answer for all of Milo, told to every window the moment it changes ----------
+export type D2lState = "ok" | "signin";
+let d2lState: D2lState | null = null;
+let statePortal = "";
+const stateListeners: ((s: D2lState) => void)[] = [];
+export const onD2lState = (fn: (s: D2lState) => void) => void stateListeners.push(fn);
+export const currentD2lState = () => d2lState;
+function setD2lState(s: D2lState) {
+  if (s === d2lState) return;
+  d2lState = s;
+  bb("d2l", "state", { s });
+  for (const f of stateListeners) f(s);
+  if (s === "signin") watchSignIn();
+}
+/** Signed out: keep checking (Chrome every few seconds, Milo's own sign-in now and then) so the moment the
+ *  student signs in, everything updates by itself. Stops after 15 minutes. */
+let watching: ReturnType<typeof setInterval> | null = null;
+function watchSignIn() {
+  if (watching || !statePortal) return;
+  const t0 = Date.now();
+  let ticks = 0;
+  watching = setInterval(async () => {
+    ticks++;
+    if (d2lState === "ok" || Date.now() - t0 > 15 * 60e3) {
+      clearInterval(watching!);
+      watching = null;
+      return;
+    }
+    if (bridgeConnected()) {
+      chromeOutUntil = 0;
+      const c = await chromeFetchOnce(statePortal, `/d2l/api/lp/${LP}/users/whoami`).catch(() => null);
+      if (c?.s === 200) {
+        using("chrome");
+        bb("d2l", "signed_back_in", { via: "chrome", afterS: Math.round((Date.now() - t0) / 1000) });
+        return setD2lState("ok");
+      }
+    }
+    if (ticks % 8 === 0) {
+      pageAt = 0;
+      const ok = await d2lPage(statePortal).then(() => true).catch(() => false);
+      if (ok) {
+        using("milo");
+        bb("d2l", "signed_back_in", { via: "milo", afterS: Math.round((Date.now() - t0) / 1000) });
+        setD2lState("ok");
+      }
+    }
+  }, 4000);
+}
+/** The Chrome extension just (re)connected: if Milo thought D2L was signed out, look again right away. */
+export function recheckOnConnect() {
+  if (d2lState !== "signin" || !statePortal) return;
+  chromeOutUntil = 0;
+  chromeAbsentAt = 0;
+  void chromeFetchOnce(statePortal, `/d2l/api/lp/${LP}/users/whoami`).then((c) => c?.s === 200 && (using("chrome"), setD2lState("ok"))).catch(() => {});
+}
+
+/** Every D2L read: Chrome's sign-in first, then Milo's own. If Milo's says "sign in" but Chrome's extension
+ *  connected meanwhile (it often wakes up a second late at startup), ask Chrome once more before saying so. */
 async function api<T>(portal: string, path: string): Promise<T> {
+  statePortal = portal || statePortal;
+  try {
+    const r = await apiInner<T>(portal, path);
+    setD2lState("ok");
+    return r;
+  } catch (e) {
+    if (e instanceof SignInNeeded && bridgeConnected()) {
+      chromeOutUntil = 0;
+      chromeAbsentAt = 0;
+      const c = await chromeFetchOnce(portal, path).catch(() => null);
+      if (c?.s === 200 && c.b) {
+        using("chrome");
+        bb("d2l", "chrome_late_ok", { path: path.split("?")[0].slice(0, 60) });
+        setD2lState("ok");
+        return JSON.parse(c.b) as T;
+      }
+    }
+    if (e instanceof SignInNeeded) setD2lState("signin");
+    throw e;
+  }
+}
+async function apiInner<T>(portal: string, path: string): Promise<T> {
   const c = await chromeFetch(portal, path);
   if (c) {
     if (c.s === 200 && c.b) {
@@ -401,18 +481,35 @@ export function links(origin_: string, ou: number) {
 
 /** Is Milo signed in to D2L right now? (startup check + self-test) */
 export async function d2lCheck(portal: string): Promise<{ ok: boolean; signin: boolean; text: string; via?: Via; chrome: boolean }> {
+  statePortal = portal || statePortal;
   const c = await chromeFetch(portal, `/d2l/api/lp/${LP}/users/whoami`);
   const chrome = bridgeConnected(); // after asking: the extension may have just woken up
   if (c && c.s === 200) {
     using("chrome");
+    setD2lState("ok");
     return { ok: true, signin: false, text: "", via: "chrome", chrome };
   }
   try {
     await d2lPage(portal);
     using("milo");
+    setD2lState("ok");
     return { ok: true, signin: false, text: "", via: "milo", chrome };
   } catch (e) {
-    if (e instanceof SignInNeeded) bb("d2l", "signin_needed", { chrome });
+    if (e instanceof SignInNeeded) {
+      // the extension may have connected while Milo's own sign-in was being tried
+      if (bridgeConnected()) {
+        chromeOutUntil = 0;
+        chromeAbsentAt = 0;
+        const again = await chromeFetchOnce(portal, `/d2l/api/lp/${LP}/users/whoami`).catch(() => null);
+        if (again?.s === 200) {
+          using("chrome");
+          setD2lState("ok");
+          return { ok: true, signin: false, text: "", via: "chrome", chrome: true };
+        }
+      }
+      bb("d2l", "signin_needed", { chrome });
+      setD2lState("signin");
+    }
     return { ok: false, signin: e instanceof SignInNeeded, text: (e as Error).message, chrome };
   }
 }

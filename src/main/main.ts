@@ -22,7 +22,7 @@ import { speak } from "./voice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE } from "./blackbox";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
-import { bridgeConnected, call as ext, registerNativeHost, startBridge } from "./bridge";
+import { bridgeConnected, call as ext, onExtensionConnected, registerNativeHost, startBridge } from "./bridge";
 import { findDoc } from "./findDoc";
 import { firstLook, propose, preview, applyToDoc, exportText, type Source as PaperSource } from "./paperFlow";
 import { SimDoc } from "./docSim";
@@ -52,7 +52,7 @@ import { feedUrl } from "./school";
 import { checkMath, isQuantitative, type MathVerdict } from "./mathcheck";
 import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
-import { d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, dueSoon as d2lDue, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
+import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, dueSoon as d2lDue, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
 import { discussionPlan, draftDiscussion, pickTopic, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
@@ -2464,6 +2464,13 @@ app.whenReady().then(() => {
     track("cost_snapshot", { usd_today: Math.round(spentToday() * 1000) / 1000 });
   }, 3 * 3600e3);
   startBridge(extensionFolder());
+  // one signed-in answer for every window: when D2L comes back, Home and the frog update by themselves
+  onExtensionConnected(() => recheckOnConnect());
+  onD2lState((s) => {
+    const v = { ok: s === "ok" };
+    toOverlay("milo:d2l-state", v);
+    toHome("milo:d2l-state", v);
+  });
   registerNativeHost(binaryPath()); // so the Chrome Web Store version of the extension can find Milo
   if (process.platform === "darwin") app.dock?.hide();
   firstRunDefaults();

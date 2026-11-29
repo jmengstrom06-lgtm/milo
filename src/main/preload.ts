@@ -189,6 +189,11 @@ contextBridge.exposeInMainWorld("milo", {
     action: (a: unknown) => ipcRenderer.send("milo:home-action", a),
     talk: () => ipcRenderer.send("milo:home-talk"),
     grades: (portal: string, fresh?: boolean) => ipcRenderer.invoke("milo:home-grades", portal, !!fresh),
+    onD2lState: (fn: (s: { ok: boolean }) => void) => {
+      const l = (_e: unknown, s: { ok: boolean }) => fn(s);
+      ipcRenderer.on("milo:d2l-state", l);
+      return () => ipcRenderer.removeListener("milo:d2l-state", l);
+    },
     onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => {
       const l = (_e: unknown, ev: { kind: string; payload: unknown }) => fn(ev);
       ipcRenderer.on("milo:echo", l);

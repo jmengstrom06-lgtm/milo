@@ -233,6 +233,7 @@ declare global {
         talk: () => void;
         grades: (portal: string, fresh?: boolean) => Promise<{ name: string; grade: number | null }[]>;
         onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => () => void;
+        onD2lState: (fn: (s: { ok: boolean }) => void) => () => void;
         echo: (kind: string, payload: unknown) => void;
         onRouteText: (fn: (text: string) => void) => () => void;
         onAction: (fn: (a: { kind: string; item: { title: string; course: string; due: string } }) => void) => () => void;

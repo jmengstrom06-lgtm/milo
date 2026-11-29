@@ -378,9 +378,14 @@ export default function HomeApp() {
   const d2lWas = useRef<boolean | null>(null);
   useEffect(() => {
     const ok = d2l?.ok ?? null;
-    if (ok && d2lWas.current === false && portal) void M.home.grades(portal, true).then(setGrades);
+    if (ok && d2lWas.current === false && portal) {
+      void M.home.grades(portal, true).then(setGrades);
+      void loadDue();
+    }
     d2lWas.current = ok;
   }, [d2l?.ok, portal]);
+  // Milo tells Home the moment D2L signs out or back in (no button, no waiting 10 minutes)
+  useEffect(() => M.home.onD2lState?.((s) => setD2l((d) => ({ ok: s.ok, via: d?.via }))), []);
   const gradeOf = (name: string) => grades.find((g) => g.name === name || g.name.startsWith(name) || name.startsWith(g.name))?.grade ?? null;
   // ---- checkup: run on open and every 30 minutes; fixes rerun it ----
   const [check, setCheck] = useState<MiloCheckItem[] | null>(null);

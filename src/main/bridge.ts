@@ -46,6 +46,9 @@ export function registerNativeHost(helperPath: string | null) {
   bb("bridge", "native_host", { ids: EXTENSION_IDS.length, helper: helperPath });
 }
 
+const connectListeners: (() => void)[] = [];
+/** Run something whenever Milo's Chrome extension (re)connects. */
+export const onExtensionConnected = (fn: () => void) => void connectListeners.push(fn);
 export const bridgeConnected = () => !!client && client.readyState === WebSocket.OPEN;
 
 export function startBridge(extensionDir: string, port = 47321, tries = 0) {
@@ -78,6 +81,7 @@ export function startBridge(extensionDir: string, port = 47321, tries = 0) {
     client?.close();
     client = sock;
     bb("bridge", "extension_connected");
+    for (const f of connectListeners) setTimeout(() => f(), 300);
     const ping = setInterval(() => call("ping", {}, 5000).catch(() => {}), 20000); // keeps Chrome's worker awake
     sock.on("message", (raw) => {
       let m: { id: number; ok: boolean; data?: unknown; error?: string };
