@@ -96,15 +96,23 @@ async function finalParts(brief: string, spec: Spec, answers: Answers): Promise<
 }
 
 /** Peer-reviewed sources for one part, never reusing another part's (the assignment counts distinct sources). */
+/** Broader searches to try when the planned ones don't turn up enough: the topic itself, then the topic in a workplace. (pure) */
+export function broaderSearches(heading: string): string[] {
+  const topic = heading.replace(/^[^:]*:\s*/, "").replace(/[()&]/g, " ").replace(/\s+/g, " ").trim();
+  return [...new Set([topic, `${topic} organizations`, `${topic} employees management`, topic.split(" ").slice(0, 2).join(" ")])].filter((q) => q.length > 2);
+}
 async function sourcesFor(p: Part, need: number, used: Set<string>): Promise<Src[]> {
   const out: Src[] = [];
-  for (const q of p.searches) {
+  const queries = [...p.searches, ...broaderSearches(p.heading)];
+  for (let qi = 0; qi < queries.length; qi++) {
     if (out.length >= need) break;
-    const found = await scholarly(q, 8).catch(() => []);
+    const q = queries[qi];
+    const found = await scholarly(q, 10).catch(() => []);
+    const minAbstract = qi < p.searches.length ? 120 : 60; // broader searches accept shorter abstracts
     for (const f of found) {
       if (out.length >= need) break;
       const key = (f.doi || f.url || f.title).toLowerCase();
-      if (used.has(key) || !f.notes || f.notes.length < 120 || !f.authors.length) continue;
+      if (used.has(key) || !f.notes || f.notes.length < minAbstract || !f.authors.length) continue;
       used.add(key);
       out.push({ ...(f as Cite), notes: f.notes });
     }

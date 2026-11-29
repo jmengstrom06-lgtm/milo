@@ -105,3 +105,8 @@ describe("lists that come back as text", () => {
     expect(s.sourceRule.minTotal).toBe(12);
   });
 });
+
+import { broaderSearches } from "../src/main/assignmentWriter";
+describe("when research runs thin, search wider", () => {
+  it("the topic itself, then in a workplace", () => expect(broaderSearches("Topic 3 (OB): Decision making")).toEqual(["Decision making", "Decision making organizations", "Decision making employees management"]));
+});
