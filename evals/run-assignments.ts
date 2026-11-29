@@ -4,9 +4,9 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { sortAssignment } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
-import { writePartFull, writeToSpec } from "../src/main/assignmentWriter";
+import { notAssignmentText, writePartFull, writeToSpec } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
-import { countWords } from "../src/main/paperFormat";
+import { MARKER, countWords } from "../src/main/paperFormat";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const C = { id: 1, name: "Class", short: "Class", code: "", subject: "" };
@@ -106,7 +106,9 @@ async function main() {
         !/Locke/.test(text) || !/Deci/.test(text) ? "didn't cite both sources" :
         !exp && !/\[YOUR EXAMPLE:/.test(text) ? "no marked spot for the student's example" :
         exp && !/warehouse|picker|ship/i.test(text) ? "didn't use the student's experience" :
-        exp && /\[YOUR EXAMPLE:/.test(text) ? "left a blank despite the experience" : true;
+        exp && /\[YOUR EXAMPLE:/.test(text) ? "left a blank despite the experience" :
+        notAssignmentText(text) ? "talked to the student instead of writing" :
+        /\*\*|^\s*[-*]\s/m.test(text) ? "markdown in the paper" : true;
       console.log(`${why === true ? "PASS" : "FAIL"} write: ${label} -> ${w} words in ${((Date.now() - t0) / 1000).toFixed(0)}s${why === true ? "" : `\n   !! ${why}`}`);
       if (why !== true) writeFails.push(label);
     }
@@ -127,6 +129,9 @@ async function main() {
     const secs = Math.round((Date.now() - t0) / 1000);
     const headings = (made as { paras: { role: string }[] } | null)?.paras.filter((p) => p.role === "heading").length ?? 0;
     const failed = r.checks.filter((c) => !c.ok && !/spot/.test(c.label)).map((c) => c.label);
+    const talked = r.texts.findIndex((t) => notAssignmentText(t) || /\*\*/.test(t));
+    if (talked >= 0) failed.push(`part ${talked + 1} has chat text or markdown`);
+    if (r.placeholders && !(made as { paras: { text: string }[] } | null)?.paras.some((p) => p.text.match(MARKER))) failed.push("marked spots not in the doc");
     e2e = headings < sp.parts.length ? `${headings} headings for ${sp.parts.length} parts` : r.words < sp.totalWords * 0.9 ? `${r.words} of ${sp.totalWords} words` : r.sources < sp.sourceRule.minTotal ? `${r.sources} sources (needs ${sp.sourceRule.minTotal})` : failed.length ? failed.join("; ") : secs > 420 ? `too slow: ${secs}s` : true;
     console.log(`   per part: ${r.checks.map((c) => c.label).join(" | ")}`);
     console.log(`${e2e === true ? "PASS" : "FAIL"} end to end: ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, ${secs}s${e2e === true ? "" : `\n   !! ${e2e}`}`);

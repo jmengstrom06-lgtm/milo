@@ -129,6 +129,24 @@ async function sourcesFor(p: Part, need: number, used: Set<string>): Promise<Src
 
 /** One part, at its full length. The model can spend its budget thinking and stop early (Nov 28: parts came back
  *  with 0-133 of 825 words), so: lots of room, and if it comes back short, continue from exactly where it stopped. */
+/** Not assignment text: the model talking to the student instead (declining, offering options, asking what
+ *  they want). That must never land in their paper. (pure) */
+export function notAssignmentText(t: string): boolean {
+  return (
+    /\bI (won't|will not|can't|cannot|am not able to|'m not able to) (write|continue|draft|do|finish|complete|produce)\b/i.test(t) ||
+    /\bhere'?s what I can (do|help with)\b/i.test(t) ||
+    /\b(which (one )?would (help|you like)|want me to|would you like me to|let me know if)\b[^.]*\?/i.test(t) ||
+    /\bI'?m treating (it|this|the course) as\b/i.test(t) ||
+    /^\s*[-*]\s+\*\*/m.test(t)
+  );
+}
+/** Markdown that slips in (bold, bullets, headings) as plain paper text. (pure) */
+export const plainText = (t: string) =>
+  t
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*[-*•]\s+/gm, "")
+    .trim();
 export async function writePartFull(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string): Promise<string> {
   let text = "";
   for (let round = 0; round < 4 && countWords(text) < p.words * 0.9; round++) {
@@ -138,6 +156,10 @@ export async function writePartFull(brief: string, spec: Spec, p: Part, i: numbe
       return "";
     });
     if (!more.trim()) continue;
+    if (notAssignmentText(more)) {
+      bb("assignment", "part_declined", { n: i + 1, round, said: more.slice(0, 160) });
+      return round ? text : ""; // never keep the model's message to the student as paper text
+    }
     // a cut-off sentence continues on the same line; a finished paragraph starts a new one
     text = !text ? more.trim() : /[.!?"”)\]]\s*$/.test(text) ? `${text}\n\n${more.trim()}` : `${text} ${more.trim()}`;
     if (round) bb("assignment", "part_continued", { n: i + 1, round, words: countWords(text), target: p.words });
@@ -151,7 +173,7 @@ async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Sr
   const r = await callClaude({
     model: models.smart(),
     max_tokens: room,
-    system: `${persona()}\nYou write ONE part of a college student's assignment, exactly to its instructions, at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. ${sofarPart ? `Length of what you add now: about ${left} words (the whole part must reach ${p.words}).` : `Length: ${Math.round(p.words * 0.95)} to ${Math.round(p.words * 1.08)} words. Write the whole part now, at full length.`}
+    system: `${persona()}\nYou write ONE part of a college student's assignment as a draft they asked for, exactly to its instructions. The student was shown their course's AI policy and decides how to use this draft, so never comment on the policy, never address the student, never offer options or ask questions: output only the assignment text itself. Write it at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. ${sofarPart ? `Length of what you add now: about ${left} words (the whole part must reach ${p.words}).` : `Length: ${Math.round(p.words * 0.95)} to ${Math.round(p.words * 1.08)} words. Write the whole part now, at full length.`}
 Required structure for this part (follow it, in this order, with these proportions):
 ${p.components.map((c) => `- ${c}`).join("\n") || "- (as the goal says)"}
 Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers.
@@ -231,6 +253,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
       });
       if (countWords(t) > countWords(texts[i])) texts[i] = t;
     }
+    texts[i] = plainText(texts[i]);
     status[i].words = countWords(texts[i]);
     status[i].status = !texts[i] ? "failed" : status[i].words < p.words * 0.85 ? "short" : "done";
     bb("assignment", "part", { n: i + 1, words: status[i].words, target: p.words, sources: srcs[i].length, status: status[i].status });
@@ -244,15 +267,23 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const paras: Para[] = [
     ...(spec.style === "MLA" ? [me?.name || opts.name, opts.course, mlaDate()].filter(Boolean).map((text) => ({ text: String(text), role: "header" as const })) : []),
     { text: plan.title, role: "title" },
-    ...plan.parts.flatMap((p, i) => [{ text: p.heading, role: "heading" as const }, ...texts[i].split(/\n\s*\n/).map((x) => ({ text: x.trim(), role: "body" as const }))]),
+    ...plan.parts.flatMap((p, i) => [
+      { text: p.heading, role: "heading" as const },
+      ...(texts[i]
+        ? texts[i].split(/\n\s*\n/).map((x) => ({ text: x.trim(), role: "body" as const }))
+        : [{ text: `[MILO DIDN'T WRITE THIS PART: ${p.goal} Your sources for it are in the reference list.]`, role: "body" as const }]),
+    ]),
     ...(all.length ? [{ text: style === "APA" ? "References" : "Works Cited", role: "cited_title" as const }, ...all.map((x) => citeLine(x, style)).sort((a, b) => a.localeCompare(b)).map((text) => ({ text, role: "cited" as const }))] : []),
   ];
   tell("doc", "Putting it in your Google Doc…");
   const doc = await (opts.makeDoc ?? googleDoc)(plan.title, paras, spec.style);
   const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: srcs[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length }));
+  const notWritten = plan.parts.filter((_, i) => !texts[i]).map((p) => p.heading);
   const checks = complianceOf(spec, done, all.length);
   const words = done.reduce((n, d) => n + d.words, 0);
   bb("assignment", "written", { parts: done.length, words, target: spec.totalWords, sources: all.length, seconds: Math.round((Date.now() - t0) / 1000), met: checks.filter((c) => c.ok).length, of: checks.length });
   tell("done", "Done", doc.url);
-  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), texts, paras };
+  if (notWritten.length) checks.unshift({ ok: false, label: `Not written: ${notWritten.join(", ")} (highlighted in the doc)` });
+  const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i])).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));
+  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, notWritten, texts, paras };
 }

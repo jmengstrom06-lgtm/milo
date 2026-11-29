@@ -45,6 +45,8 @@ export function parsePaperAsk(raw: string): PaperAsk | null {
 export const mlaDate = (d = new Date()) => `${d.getDate()} ${d.toLocaleString("en-US", { month: "long" })} ${d.getFullYear()}`;
 
 /** Docs batchUpdate requests that insert `paras` at `start` and style them. Returns the requests and the next index. (pure) */
+/** A spot in the work the student must deal with themselves. (exported for tests) */
+export const MARKER = /\[(?:YOUR EXAMPLE|CHECK|ADD|MILO DIDN'T WRITE)[^\]]*\]/g;
 export function docRequests(paras: Para[], start: number, style: Style): { requests: unknown[]; next: number } {
   const requests: unknown[] = [];
   let i = start;
@@ -72,6 +74,11 @@ export function docRequests(paras: Para[], start: number, style: Style): { reque
         fields: "weightedFontFamily,fontSize,bold",
       },
     });
+    // spots the student has to look at ([YOUR EXAMPLE: ...], [CHECK: ...], [MILO DIDN'T WRITE ...]): bright and bold
+    for (const m of p.text.matchAll(MARKER)) {
+      const s = i + (m.index ?? 0);
+      requests.push({ updateTextStyle: { range: { startIndex: s, endIndex: s + m[0].length }, textStyle: { bold: true, backgroundColor: { color: { rgbColor: { red: 1, green: 0.9, blue: 0.2 } } } }, fields: "bold,backgroundColor" } });
+    }
     i += p.text.length;
   }
   // (a Works Cited hanging indent = indentStart 0.5" with indentFirstLine 0: the first line hangs out to the margin)
