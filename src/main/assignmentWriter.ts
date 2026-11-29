@@ -96,10 +96,16 @@ async function finalParts(brief: string, spec: Spec, answers: Answers): Promise<
 }
 
 /** Peer-reviewed sources for one part, never reusing another part's (the assignment counts distinct sources). */
+/** Does a title share a real word with the part's topic? (pure) */
+export function relevant(title: string, heading: string): boolean {
+  const t = title.toLowerCase();
+  const words = heading.replace(/^[^:]*:\s*/, "").toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 4);
+  return words.some((w) => t.includes(w.slice(0, Math.max(5, w.length - 2))));
+}
 /** Broader searches to try when the planned ones don't turn up enough: the topic itself, then the topic in a workplace. (pure) */
 export function broaderSearches(heading: string): string[] {
   const topic = heading.replace(/^[^:]*:\s*/, "").replace(/[()&]/g, " ").replace(/\s+/g, " ").trim();
-  return [...new Set([topic, `${topic} organizations`, `${topic} employees management`, topic.split(" ").slice(0, 2).join(" ")])].filter((q) => q.length > 2);
+  return [...new Set([topic, `${topic} organizations`, `${topic} employees management`, `${topic} review`, `${topic} meta-analysis`])].filter((q) => q.length > 2);
 }
 async function sourcesFor(p: Part, need: number, used: Set<string>): Promise<Src[]> {
   const out: Src[] = [];
@@ -107,12 +113,13 @@ async function sourcesFor(p: Part, need: number, used: Set<string>): Promise<Src
   for (let qi = 0; qi < queries.length; qi++) {
     if (out.length >= need) break;
     const q = queries[qi];
-    const found = await scholarly(q, 10).catch(() => []);
+    const found = await scholarly(q, 20).catch(() => []);
     const minAbstract = qi < p.searches.length ? 120 : 60; // broader searches accept shorter abstracts
     for (const f of found) {
       if (out.length >= need) break;
       const key = (f.doi || f.url || f.title).toLowerCase();
       if (used.has(key) || !f.notes || f.notes.length < minAbstract || !f.authors.length) continue;
+      if (qi >= p.searches.length && !relevant(f.title, p.heading)) continue; // wide searches: only clearly on-topic titles
       used.add(key);
       out.push({ ...(f as Cite), notes: f.notes });
     }

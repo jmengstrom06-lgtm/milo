@@ -108,5 +108,9 @@ describe("lists that come back as text", () => {
 
 import { broaderSearches } from "../src/main/assignmentWriter";
 describe("when research runs thin, search wider", () => {
-  it("the topic itself, then in a workplace", () => expect(broaderSearches("Topic 3 (OB): Decision making")).toEqual(["Decision making", "Decision making organizations", "Decision making employees management"]));
+  it("the topic itself, then in a workplace", () => expect(broaderSearches("Topic 3 (OB): Decision making").slice(0, 3)).toEqual(["Decision making", "Decision making organizations", "Decision making employees management"]));
+  it("wide-search results must be on topic", () => {
+    expect(relevant("Intuition and deliberation in managerial decisions", "Topic 3 (OB): Decision making")).toBe(true);
+    expect(relevant("Soil nitrogen in Iowa", "Topic 3 (OB): Decision making")).toBe(false);
+  });
 });
