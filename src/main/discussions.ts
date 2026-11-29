@@ -111,6 +111,10 @@ Never invent quotes, page numbers or statistics. Only cite readings the prompt o
   );
   if (!r.ok) return { error: r.text };
   const seen = new Set<number>();
+  // lists sometimes come back as JSON text: accept both
+  const asList = <T,>(x: unknown): T[] => (Array.isArray(x) ? x : typeof x === "string" ? (() => { try { const v = JSON.parse(x); return Array.isArray(v) ? v : []; } catch { return []; } })() : []);
+  r.data.replies = asList(r.data.replies);
+  r.data.checklist = asList(r.data.checklist);
   const replies = (r.data.replies ?? [])
     .filter((x) => others[x.post] && !seen.has(x.post) && (seen.add(x.post), true))
     .slice(0, Math.max(req.replies, 0) || 3)
