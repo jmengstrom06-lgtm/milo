@@ -1201,7 +1201,7 @@ ipcMain.handle("milo:assignment-write", async (_e, studentName?: string, answers
           ? `It's in your Google Docs, but I didn't write ${r.notWritten.length === 1 ? "one part" : `${r.notWritten.length} parts`}: ${r.notWritten.join(", ")}. Those are highlighted in yellow for you to write.${r.spots.length ? ` Your own examples go in the yellow spots in ${r.spots.join(", ")}.` : ""}`
           : unfinished
             ? `I didn't finish it: ${misses.join("; ")}. What's there is in your Google Docs. Ask me again and I'll write it fresh.`
-            : `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} peer-reviewed sources, written to the instructions.${r.spots.length ? ` Your own examples go in the yellow highlighted spots in ${r.spots.join(", ")}.` : " Every requirement checks out."} Read it over, make it yours, then turn it in on D2L.`,
+            : `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} peer-reviewed sources, written to the instructions.${r.spots.length ? ` Your own examples go in the yellow highlighted spots in ${r.spots.join(", ")}.` : ""}${r.unknownCites ? ` ${r.unknownCites === 1 ? "One citation isn't" : `${r.unknownCites} citations aren't`} in the reference list, highlighted for you to check.` : ""}${!r.spots.length && !r.unknownCites ? " Every requirement checks out." : ""} Read it over, make it yours, then turn it in on D2L.`,
       };
     } catch (e) {
       if (e instanceof GoogleNotConnected) return gerr(e);
