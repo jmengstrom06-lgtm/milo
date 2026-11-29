@@ -206,12 +206,20 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const texts: string[] = plan.parts.map(() => "");
   const srcs: Src[][] = plan.parts.map(() => []);
   tell("writing", "Finding research and writing each part…");
-  await pool(opts.parallel ?? 3, plan.parts, async (p, i) => {
-    if (opts.aborted?.()) return;
+  // research first, one part at a time (the research index limits bursts), then the writing in parallel
+  for (let i = 0; i < plan.parts.length; i++) {
+    if (opts.aborted?.()) break;
+    const p = plan.parts[i];
+    const need = Math.max(p.sources, spec.sourceRule.perPart);
+    if (!need) continue;
     status[i].status = "sources";
     tell("writing", `Finding research for ${p.heading}…`);
-    const need = Math.max(p.sources, spec.sourceRule.perPart);
-    srcs[i] = need ? await sourcesFor(p, need, used).catch(() => []) : [];
+    srcs[i] = await sourcesFor(p, need, used).catch(() => []);
+    status[i].status = "waiting";
+    bb("assignment", "sources", { n: i + 1, found: srcs[i].length, need });
+  }
+  await pool(opts.parallel ?? 3, plan.parts, async (p, i) => {
+    if (opts.aborted?.()) return;
     status[i].status = "writing";
     tell("writing", `Writing ${p.heading}…`);
     for (let attempt = 0; attempt < 2 && countWords(texts[i]) < p.words * 0.85; attempt++) {

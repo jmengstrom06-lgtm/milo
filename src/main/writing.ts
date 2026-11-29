@@ -153,8 +153,16 @@ type Found = Source & { notes?: string };
 export async function scholarly(query: string, n = 6): Promise<Found[]> {
   const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&filter=has_doi:true,type:article|review|book-chapter,language:en,is_paratext:false&sort=relevance_score:desc&per_page=${Math.min(n * 2, 20)}&mailto=hello@milo.study`;
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(12000) });
-    if (!r.ok) return [];
+    // the research index limits how fast anyone can ask: wait and retry instead of coming back empty
+    let r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    for (let i = 0; i < 3 && (r.status === 429 || r.status >= 500); i++) {
+      await new Promise((ok) => setTimeout(ok, 1200 * (i + 1)));
+      r = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    }
+    if (!r.ok) {
+      console.warn(`[scholarly] ${r.status} for "${query.slice(0, 40)}"`);
+      return [];
+    }
     type W = { title?: string; doi?: string; publication_year?: number; publication_date?: string; authorships?: { author?: { display_name?: string } }[]; primary_location?: { source?: { display_name?: string } }; biblio?: { volume?: string; issue?: string; first_page?: string; last_page?: string }; cited_by_count?: number; abstract_inverted_index?: Record<string, number[]> };
     const d = (await r.json()) as { results?: W[] };
     return (d.results ?? [])

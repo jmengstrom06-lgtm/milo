@@ -128,6 +128,7 @@ async function main() {
     const headings = (made as { paras: { role: string }[] } | null)?.paras.filter((p) => p.role === "heading").length ?? 0;
     const failed = r.checks.filter((c) => !c.ok && !/spot/.test(c.label)).map((c) => c.label);
     e2e = headings < sp.parts.length ? `${headings} headings for ${sp.parts.length} parts` : r.words < sp.totalWords * 0.9 ? `${r.words} of ${sp.totalWords} words` : r.sources < sp.sourceRule.minTotal ? `${r.sources} sources (needs ${sp.sourceRule.minTotal})` : failed.length ? failed.join("; ") : secs > 420 ? `too slow: ${secs}s` : true;
+    console.log(`   per part: ${r.checks.map((c) => c.label).join(" | ")}`);
     console.log(`${e2e === true ? "PASS" : "FAIL"} end to end: ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, ${secs}s${e2e === true ? "" : `\n   !! ${e2e}`}`);
   }
   if (rate < 0.9 || specFails.length || writeFails.length || e2e !== true) process.exit(1);
