@@ -24,7 +24,7 @@ import { checkupLine, type CheckItem } from "../main/checkup";
 import { sweepCore, sweepSummary } from "../main/sweepCore";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
-import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard } from "./WritingCards";
+import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard, WorkPanel, type Work } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
 import Onboarding, { setupDone } from "./Onboarding";
 import ActivityPanel from "./ActivityPanel";
@@ -165,6 +165,10 @@ export default function App() {
   const [discussion, setDiscussion] = useState<Extract<MiloDraftResult, { ok: true }> | null>(null);
   const [classes, setClasses] = useState<Extract<MiloClassesResult, { ok: true }> | null>(null);
   const [asking, setAsking] = useState<{ name: string; spec: MiloSpec; run: number } | null>(null);
+  const [assign, setWork] = useState<Work | null>(null);
+  const lastItem = useRef<{ title: string; course: string; due: string } | null>(null);
+  const lastAnswers = useRef<Record<string, string | string[]>>({});
+  useEffect(() => window.milo.onAssignProgress((p) => setWork((w) => (w && w.phase === "writing" ? { ...w, text: p.text, parts: p.parts.length ? p.parts : w.parts } : w))), []);
   const [writingBusy, setWritingBusy] = useState(false);
   const writingOn = useRef(false);
   const droppedPath = useRef<string | null>(null);
@@ -1316,6 +1320,7 @@ export default function App() {
     setDiscussion(null);
     setClasses(null);
     setAsking(null);
+    setWork(null);
     hover(false);
   };
   const writingStart = (line: string) => {
@@ -1972,13 +1977,16 @@ export default function App() {
     setBubble(null);
   };
   /** Write the assignment to its spec with the student's answers, in a Google Doc they watch fill in. */
+  /** Write it to the spec, with the panel showing every part as it's written. */
   const writeAssignment = async (run: number, answers: Record<string, string | string[]>) => {
     setAsking(null);
-    hover(false);
+    lastAnswers.current = answers;
+    setWork((w) => (w ? { ...w, phase: "writing", text: "Finding research and writing each part, three at a time…", parts: w.spec?.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" as const })) } : w));
     setMood("writing");
-    await say("Writing it now, part by part, in a Google Doc. You can watch it appear.");
-    const w = await window.milo.assignmentWrite(name || undefined, answers).catch(() => ({ ok: false as const, text: "Something went wrong writing it. Try again." }));
+    void say("Writing it now. Watch each part fill in on the panel.");
+    const w = await window.milo.assignmentWrite(name || undefined, answers).catch(() => ({ ok: false, text: "Something went wrong writing it. Try again." }) as { ok: boolean; text: string; url?: string; checks?: { ok: boolean; label: string }[] });
     if (run !== hwRun.current) return;
+    setWork((x) => (x ? { ...x, phase: "done", ok: w.ok, text: w.text, url: w.url, checks: w.checks } : x));
     setMood(w.ok ? "happy" : "idle");
     if (w.ok) sfx.success();
     await say(w.text);
@@ -1986,73 +1994,68 @@ export default function App() {
   };
   const doItForMe = async (item: { title: string; course: string; due: string }) => {
     if (await heldBack("write", `${item.course} ${item.title}`)) return; // only if they turned on "follow my syllabus AI rules" for this class
+    if (!portal) return void say("Connect your school's D2L first, then I can read the assignment. Open Home base and add it.").then(() => setBubble(null));
     const run = ++hwRun.current;
     closePlan();
     hush();
+    setAsking(null);
+    lastItem.current = item;
     setMood("looking");
-    // Read it, know what kind of work it is, and use the tool made for that (no clicking around D2L).
-    if (portal) {
-      setBubble(`Reading ${item.title}…`);
-      void say(`On it. Reading ${item.title}.`);
-      const r = await window.milo.assignmentRoute({ portal, title: item.title, course: item.course, show: true }).catch(() => null);
-      if (run !== hwRun.current) return;
-      if (r?.ok) {
-        bb("do_route", { route: r.route, course: r.course, need: r.need ?? null, spec: !!r.spec });
-        if (r.need === "syllabus") return void askForSyllabus(r.course, () => void doItForMe(item));
-        if (r.route === "writing" && r.spec) {
-          // ask what only they know (and the choices the assignment leaves them) before writing a word
-          if (r.spec.questions.length || r.spec.choices.length) {
-            setMood("happy");
-            setBubble(null);
-            setAsking({ name: r.name, spec: r.spec, run });
-            await say(`Got the instructions${r.spec.usedSyllabus ? " from your syllabus" : ""}: ${r.spec.parts.length} parts, about ${r.spec.totalWords.toLocaleString()} words. ${r.spec.questions.length ? "It needs your real experiences, so fill in what you can and hit Write it." : "Pick your topics, or just hit Write it."}`);
-            return setBubble(null);
-          }
-          return void writeAssignment(run, {});
-        }
-        if (r.route === "writing") {
-          setMood("writing");
-          setBubble(null);
-          await say(`It's a writing assignment. I'm writing it in a Google Doc now. You can watch it appear.`);
-          const w = await window.milo.assignmentWrite(name || undefined).catch(() => ({ ok: false as const, text: "Something went wrong writing it. Try again." }));
-          if (run !== hwRun.current) return;
-          setMood(w.ok ? "happy" : "idle");
-          if (w.ok) sfx.success();
-          await say(w.text);
-          return setBubble(null);
-        }
-        if (r.route === "problems") {
-          setMood("thinking");
-          setBubble("Working out every answer…");
-          void say("It's a problem set. Working out every answer, with the work shown.");
-          const w = await window.milo.assignmentSolve(portal).catch(() => ({ ok: false as const, text: "Something went wrong. Try again." }));
-          if (run !== hwRun.current) return;
-          setMood(w.ok ? "happy" : "idle");
-          if (w.ok) sfx.success();
-          await say(w.text);
-          return setBubble(null);
-        }
-        if (r.route === "discussion") return void startDiscussion(`${r.course} ${r.name}`);
-        if (r.route === "quiz") {
-          setMood("happy");
-          await say(`${r.name} is open in Chrome. Start your attempt, then say “fill this in” and I'll answer every question. You submit it.`);
-          return setBubble(null);
-        }
-        // anything else (slides, an outside site...): work through it on the page, with what it asks already read
-        if (!(await chromeOnD2l(run))) return;
-        setBubble("Planning it out…");
-        const goal = `In Chrome, the assignment "${r.name}" for ${r.course} is open (${r.url}). Complete it there.\nWhat it asks (read from D2L):\n${r.text.slice(0, 3000)}\nStop before submitting: the student turns it in.`;
-        bb("offer_do", { goal: goal.slice(0, 200) });
-        void window.milo.jobStart(goal, { approved: false });
-        return;
-      }
+    setWork({ phase: "reading", name: item.title, course: item.course, run, text: "Reading the assignment, its files and your syllabus…" });
+    void say(`On it. Reading ${item.title}.`);
+    // Read it, know what kind of work it is, and use the tool made for that. Never clicking around websites.
+    const r = await window.milo.assignmentRoute({ portal, title: item.title, course: item.course, show: true }).catch(() => null);
+    if (run !== hwRun.current) return;
+    if (!r || !r.ok) {
+      setWork(null);
+      setMood("idle");
+      await say(r?.text || "I couldn't reach D2L just now. Try again in a second.");
+      return setBubble(null);
     }
-    // not in D2L (or no D2L): the step-by-step way
-    setBubble("Planning it out…");
-    const where = portal ? `In Chrome, go to ${portal}, open my ${item.course} course, open the assignment "${item.title}", and complete it.` : `Complete my assignment "${item.title}"${item.course ? ` for ${item.course}` : ""} on screen.`;
-    const goal = `${where} Stop before submitting: the student turns it in.`;
-    bb("offer_do", { goal });
-    void window.milo.jobStart(goal, { approved: false });
+    bb("do_route", { route: r.route, course: r.course, need: r.need ?? null, spec: !!r.spec });
+    if (r.need === "syllabus") {
+      setWork(null);
+      return void askForSyllabus(r.course, () => void doItForMe(item));
+    }
+    if (r.route === "writing" && r.spec) {
+      setWork({ phase: "form", name: r.name, course: r.course, run, spec: r.spec, text: "" });
+      if (r.spec.questions.length || r.spec.choices.length) {
+        setMood("happy");
+        setAsking({ name: r.name, spec: r.spec, run });
+        await say(`Got the instructions${r.spec.usedSyllabus ? " from your syllabus" : ""}: ${r.spec.parts.length} parts, about ${r.spec.totalWords.toLocaleString()} words. ${r.spec.questions.length ? "It needs your real experiences, so fill in what you can and hit Write it." : "Pick your topics, or just hit Write it."}`);
+        return setBubble(null);
+      }
+      return void writeAssignment(run, {});
+    }
+    if (r.route === "writing" || r.route === "problems") {
+      setWork({ phase: "writing", name: r.name, course: r.course, run, text: r.route === "writing" ? "Writing it in a Google Doc…" : "Working out every answer, with the work shown…" });
+      setMood(r.route === "writing" ? "writing" : "thinking");
+      void say(r.route === "writing" ? "It's a writing assignment. Writing it now." : "It's a problem set. Working out every answer, with the work shown.");
+      const fail = { ok: false, text: "Something went wrong. Try again." } as { ok: boolean; text: string; url?: string };
+      const w = r.route === "writing" ? await window.milo.assignmentWrite(name || undefined).catch(() => fail) : await window.milo.assignmentSolve(portal).catch(() => fail);
+      if (run !== hwRun.current) return;
+      setWork((x) => (x ? { ...x, phase: "done", ok: w.ok, text: w.text, url: w.url } : x));
+      setMood(w.ok ? "happy" : "idle");
+      if (w.ok) sfx.success();
+      await say(w.text);
+      return setBubble(null);
+    }
+    if (r.route === "discussion") {
+      setWork(null);
+      return void startDiscussion(`${r.course} ${r.name}`);
+    }
+    if (r.route === "quiz") {
+      setWork(null);
+      setMood("happy");
+      await say(`${r.name} is open in Chrome. Start your attempt, then say “fill this in” and I'll answer every question. You submit it.`);
+      return setBubble(null);
+    }
+    // slides, a video, an outside homework site...: Milo says so plainly and offers what he can do well
+    const why = /outside/i.test(r.why ?? "") ? "it's done on an outside homework site" : "it isn't written work I can produce directly";
+    setWork({ phase: "cant", name: r.name, course: r.course, run, text: `I can't do this one for you: ${why}. I can help you do it step by step, or teach you what it needs first.` });
+    setMood("idle");
+    await say(`I can't do this one for you, since ${why}. Want me to help you do it, or teach it first?`);
+    setBubble(null);
   };
   doItForMeRef.current = doItForMe;
   teachFirstRef.current = teachFirst;
@@ -5228,7 +5231,26 @@ export default function App() {
       {edits && <EditsCard r={edits} style={panelStyle} hover={hover} onClose={closeWriting} onUndone={(n) => void say(`Undid ${n === 1 ? "that one" : `${n} changes`}.`).then(() => setBubble(null))} />}
       {sources && <SourcesCard r={sources} style={panelStyle} hover={hover} onClose={closeWriting} />}
       {classes && <ClassesCard r={classes} style={panelStyle} hover={hover} onClose={closeWriting} />}
-      {asking && <QuestionsCard key={asking.run} name={asking.name} spec={asking.spec} style={panelStyle} hover={hover} onWrite={(a) => void writeAssignment(asking.run, a)} onClose={() => (setAsking(null), hover(false))} />}
+      {asking && <QuestionsCard key={asking.run} name={asking.name} spec={asking.spec} style={panelStyle} hover={hover} onWrite={(a) => void writeAssignment(asking.run, a)} onClose={() => (setAsking(null), setWork(null), hover(false))} />}
+      {assign && !asking && (
+        <WorkPanel
+          w={assign}
+          style={panelStyle}
+          hover={hover}
+          onHelp={() => {
+            const it = lastItem.current;
+            setWork(null);
+            if (it) void startHomework(`${it.title} ${it.course}`.trim(), true, { target: "", here: false }, it);
+          }}
+          onTeach={() => {
+            const it = lastItem.current;
+            setWork(null);
+            if (it) void teachFirst(it);
+          }}
+          onRetry={() => void writeAssignment(assign.run, lastAnswers.current)}
+          onClose={() => (setWork(null), hover(false))}
+        />
+      )}
       {discussion && (
         <DiscussionCard
           key={discussion.draft.body.slice(0, 40)}

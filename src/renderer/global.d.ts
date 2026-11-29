@@ -27,6 +27,8 @@ declare global {
     | { ok: false; text: string; connect?: boolean; docs?: { id: string; title: string }[] };
   type MiloSource = { kind: "article" | "web"; title: string; authors: string[]; year?: number; date?: string; container?: string; site?: string; url: string; why: string };
   type MiloCiteResult = { ok: true; style: "MLA" | "APA"; sources: MiloSource[]; placed: number; addedList: boolean; applied: MiloEdit[]; docId: string } | { ok: false; text: string; connect?: boolean };
+  type MiloPartStatus = { heading: string; target: number; words: number; status: "waiting" | "sources" | "writing" | "done" | "short" | "failed" };
+  type MiloAssignProgress = { stage: "plan" | "writing" | "doc" | "done" | "error"; text: string; parts: MiloPartStatus[]; url?: string };
   type MiloSpec = { parts: { heading: string; words: number }[]; totalWords: number; minSources: number; scholarly: boolean; choices: { id: string; question: string; options: string[]; pick: number }[]; questions: { id: string; question: string; hint: string; part: string }[]; checks: string[]; aiPolicy: string; usedSyllabus: boolean };
   type MiloClassAction = { kind: "none" } | { kind: "forecast"; course: string; letter: string; exam: string } | { kind: "open"; course: string; page: string } | { kind: "discussion"; course: string; topic: string } | { kind: "quiz_prep"; course: string; quiz: string };
   type MiloClassesResult = { ok: true; answer: string; rows: { label: string; value: string; note?: string }[]; course: string; action: MiloClassAction; url?: string } | { ok: false; text: string; signin?: boolean };
@@ -189,7 +191,7 @@ declare global {
       gameplan: (hint: string, brief?: { text: string; url: string; title: string }) => Promise<{ ok: true; data: GamePlan } | { ok: false; text: string }>;
       assignmentOpen: (q: { portal: string; title: string; course: string; show?: boolean }) => Promise<{ ok: true; kind: "assignment" | "quiz" | "discussion"; name: string; course: string; due: string | null; url: string; text: string; missing?: string[] } | { ok: false; text: string; signin?: boolean }>;
       chromeD2lState: (portal: string) => Promise<{ state: "d2l" | "signin" | "other"; url: string }>;
-      assignmentRoute: (q: { portal: string; title: string; course: string; show?: boolean }) => Promise<{ ok: true; need?: "syllabus"; route: "writing" | "problems" | "discussion" | "quiz" | "other"; name: string; course: string; url: string; text: string; words: number; sources: boolean; spec?: MiloSpec | null } | { ok: false; text: string; signin?: boolean }>;
+      assignmentRoute: (q: { portal: string; title: string; course: string; show?: boolean }) => Promise<{ ok: true; need?: "syllabus"; why?: string; route: "writing" | "problems" | "discussion" | "quiz" | "other"; name: string; course: string; url: string; text: string; words: number; sources: boolean; spec?: MiloSpec | null } | { ok: false; text: string; signin?: boolean }>;
       assignmentWrite: (name?: string, answers?: Record<string, string | string[]>) => Promise<{ ok: boolean; text: string; url?: string; checks?: { ok: boolean; label: string }[] }>;
       syllabusPick: () => Promise<{ ok: boolean; text: string }>;
       assignmentSolve: (portal: string) => Promise<{ ok: boolean; text: string; url?: string }>;
@@ -288,6 +290,7 @@ declare global {
       discussionPost: (q: { subject: string; body: string; replies: { parentId: number; to: string; body: string }[] }) => Promise<{ ok: boolean; posted?: number; url?: string; pasted?: boolean; text?: string; verified?: boolean; failed?: string[] }>;
       readThis: (q: { path?: string; ask: string; portal?: string }) => Promise<MiloReadResult>;
       onWritingLive: (fn: (p: { stage: string; text: string; i?: number; n?: number }) => void) => () => void;
+      onAssignProgress: (fn: (p: MiloAssignProgress) => void) => () => void;
       onPaperProgress: (fn: (p: { stage: string; text: string; url?: string; step?: number; of?: number }) => void) => () => void;
       d2lFeedUrl: (portal: string) => Promise<string | null>;
       d2lSubscribeUrl: (portal: string) => Promise<string | null>;

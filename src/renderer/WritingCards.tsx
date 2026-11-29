@@ -333,3 +333,106 @@ export function QuestionsCard({
     </div>
   );
 }
+
+export type Work = {
+  phase: "reading" | "form" | "writing" | "done" | "cant";
+  name: string;
+  course: string;
+  run: number;
+  text: string;
+  spec?: MiloSpec;
+  parts?: MiloPartStatus[];
+  url?: string;
+  checks?: { ok: boolean; label: string }[];
+  ok?: boolean;
+};
+const PART_ICON: Record<MiloPartStatus["status"], string> = { waiting: "○", sources: "◔", writing: "◑", done: "✓", short: "!", failed: "✕" };
+/** Do it for me, step by step where the student can see it: reading, their input, each part, the check. */
+export function WorkPanel({
+  w,
+  style,
+  hover,
+  onHelp,
+  onTeach,
+  onRetry,
+  onClose,
+}: {
+  w: Work;
+  style: React.CSSProperties;
+  hover: Hover;
+  onHelp: () => void;
+  onTeach: () => void;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
+  const steps: { label: string; state: "done" | "now" | "todo" }[] = [
+    { label: "Read the assignment and syllabus", state: w.phase === "reading" ? "now" : "done" },
+    { label: "Your input", state: w.phase === "reading" ? "todo" : w.phase === "form" ? "now" : "done" },
+    { label: "Write every part", state: w.phase === "writing" ? "now" : w.phase === "done" ? "done" : "todo" },
+    { label: "Check it against the requirements", state: w.phase === "done" ? "done" : "todo" },
+  ];
+  const doneParts = (w.parts ?? []).filter((p) => p.status === "done" || p.status === "short").length;
+  return (
+    <div className="wc wc--tall" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label={`Working on ${w.name}`}>
+      <div className="wc__head">
+        <div>
+          <b>{w.name}</b>
+          <small>{w.course}{w.spec ? ` · ${w.spec.parts.length} parts · about ${w.spec.totalWords.toLocaleString()} words` : ""}</small>
+        </div>
+        <button className="wc__x" onClick={onClose} aria-label="Close">
+          ✕
+        </button>
+      </div>
+      {w.phase !== "cant" && (
+        <ol className="wp__steps">
+          {steps.map((s) => (
+            <li key={s.label} className={`wp__step is-${s.state}`}>
+              <span>{s.state === "done" ? "✓" : s.state === "now" ? "●" : "○"}</span> {s.label}
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="wc__sum">{w.text}</p>
+      {w.parts && w.parts.length > 0 && (
+        <ul className="wc__list">
+          {w.parts.map((p, i) => (
+            <li key={i} className={`wp__part is-${p.status}`}>
+              <span className="wp__icon">{PART_ICON[p.status]}</span>
+              <span className="wp__name">{p.heading}</span>
+              <span className="wp__words">{p.words ? `${p.words.toLocaleString()} / ${p.target.toLocaleString()}` : p.status === "sources" ? "research" : p.status === "writing" ? "writing…" : ""}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {w.phase === "writing" && w.parts && <div className="wp__bar"><i style={{ width: `${Math.round((100 * doneParts) / Math.max(1, w.parts.length))}%` }} /></div>}
+      {w.checks && (
+        <div className="wc__checks">
+          {w.checks.map((c, i) => (
+            <span key={i} className={c.ok ? "ok" : "no"}>
+              {c.ok ? "✓" : "!"} {c.label}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="wc__foot">
+        {w.phase === "cant" ? (
+          <>
+            <button className="wc__ghost" onClick={onTeach}>Teach me first</button>
+            <button className="wc__go" onClick={onHelp}>Help me do it</button>
+          </>
+        ) : w.phase === "done" ? (
+          <>
+            {!w.ok ? <button className="wc__ghost" onClick={onRetry}>Write it again</button> : <span />}
+            {w.url && (
+              <button className="wc__go" onClick={() => window.milo.openUrl(w.url!)}>
+                Open the doc
+              </button>
+            )}
+          </>
+        ) : (
+          <small className="wc__fine">{w.phase === "writing" ? `${doneParts} of ${w.parts?.length ?? 0} parts` : "Working…"}</small>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -62,7 +62,7 @@ import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
 import { solveToDoc, sortAssignment, sortedFrom, type Sorted } from "./assignmentWork";
 import { buildSpec, type Answers, type Spec } from "./assignmentSpec";
-import { writeToSpec } from "./assignmentWriter";
+import { writeToSpec, type SpecProgress } from "./assignmentWriter";
 import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
@@ -1159,6 +1159,7 @@ ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: s
     return {
       ok: true,
       route: sorted.type,
+      why: sorted.why,
       name: a.name,
       course: a.course.short,
       url: a.url,
@@ -1181,17 +1182,13 @@ ipcMain.handle("milo:assignment-write", async (_e, studentName?: string, answers
     if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
     paperRunning = true;
     paperStop = false;
-    let shown = false;
-    const send = (p: { url?: string }) => {
-      overlay?.webContents.send("milo:paper-progress", p);
-      toHome("milo:paper-progress", p);
-      if (p.url && !shown) {
-        shown = true;
-        openInChrome(p.url);
-      }
+    const send = (p: SpecProgress) => {
+      overlay?.webContents.send("milo:assign-progress", p);
+      toHome("milo:assign-progress", p);
+      if (p.stage === "done" && p.url) openInChrome(p.url);
     };
     try {
-      const r = await writeToSpec(o.a.text, o.spec, (answers ?? {}) as Answers, { course: o.a.course.name, name: studentName ? String(studentName).slice(0, 60) : undefined, emit: send, aborted: () => paperStop });
+      const r = await writeToSpec(o.a.text, o.spec, (answers ?? {}) as Answers, { course: o.a.course.name, name: studentName ? String(studentName).slice(0, 60) : undefined, onProgress: send, aborted: () => paperStop });
       did({ kind: "doc", title: `Wrote ${o.a.name}`, detail: `${r.words.toLocaleString()} words, ${r.sources} sources`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
       track("assignment_written", { words: r.words, target: o.spec.totalWords, sources: r.sources, met: r.checks.filter((c) => c.ok).length, of: r.checks.length, holes: r.placeholders });
       const misses = r.checks.filter((c) => !c.ok).map((c) => c.label);

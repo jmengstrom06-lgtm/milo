@@ -144,7 +144,7 @@ ${needsMe ? (experience ? `The student's own real experience for this part is be
     messages: [
       {
         role: "user",
-        content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThis part (${i + 1} of ${spec.parts.length}): ${p.heading}\nGoal: ${p.goal}\n\nSources:\n${list || "(none found: write from the course material and don't cite)"}\n\n${experience ? `The student's experience:\n${experience}\n\n` : ""}The work so far (end):\n${soFar.slice(-1500) || "(nothing yet)"}\n\n${sofarPart ? `What's written of THIS part so far:\n${sofarPart}\n\nContinue it from exactly where it stops (finish a cut-off sentence first), covering the rest of the required structure. Don't repeat anything already written.` : "Write this part now."}`,
+        content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThis part (${i + 1} of ${spec.parts.length}): ${p.heading}\nGoal: ${p.goal}\n\nSources:\n${list || "(none found: write from the course material and don't cite)"}\n\n${experience ? `The student's experience:\n${experience}\n\n` : ""}${soFar.slice(0, 3000)}\n\n${sofarPart ? `What's written of THIS part so far:\n${sofarPart}\n\nContinue it from exactly where it stops (finish a cut-off sentence first), covering the rest of the required structure. Don't repeat anything already written.` : "Write this part now."}`,
       },
     ],
   });
@@ -152,47 +152,84 @@ ${needsMe ? (experience ? `The student's own real experience for this part is be
   return r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim();
 }
 
-export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; emit: (p: PaperProgress) => void; aborted?: () => boolean }) {
-  const { emit } = opts;
-  const t0 = Date.now();
-  emit({ stage: "planning", text: "Laying out every part…" });
-  const plan = await finalParts(brief, spec, answers);
-  emit({ stage: "sources", text: spec.sourceRule.scholarly ? "Finding peer-reviewed research for each part…" : "Finding research for each part…" });
-  const used = new Set<string>();
-  const perPart: Src[][] = [];
-  for (const p of plan.parts) perPart.push(p.sources || spec.sourceRule.perPart ? await sourcesFor(p, Math.max(p.sources, spec.sourceRule.perPart), used) : []);
-  const doc = await docsNew(plan.title);
+export type PartStatus = { heading: string; target: number; words: number; status: "waiting" | "sources" | "writing" | "done" | "short" | "failed" };
+export type SpecProgress = { stage: "plan" | "writing" | "doc" | "done" | "error"; text: string; parts: PartStatus[]; url?: string };
+type DocMaker = (title: string, paras: Para[], style: Spec["style"]) => Promise<{ url: string }>;
+
+/** The finished work as one Google Doc, made in one go once every part is written (no half-written doc). */
+const googleDoc: DocMaker = async (title, paras, style) => {
+  const doc = await docsNew(title);
   let at = 1;
-  const add = async (paras: Para[]) => {
-    const { requests, next } = docRequests(paras, at, spec.style);
+  for (let i = 0; i < paras.length; i += 40) {
+    const { requests, next } = docRequests(paras.slice(i, i + 40), at, style);
     await docsBatch(doc.id, requests);
     at = next;
-  };
-  const me = getProfile();
-  const header: Para[] = spec.style === "MLA" ? [me.name || opts.name, opts.course, mlaDate()].filter(Boolean).map((text) => ({ text: String(text), role: "header" as const })) : [];
-  await add([...header, { text: plan.title, role: "title" }]);
-  const done: Written[] = [];
-  let body = "";
-  for (let i = 0; i < plan.parts.length; i++) {
-    if (opts.aborted?.()) break;
-    const p = plan.parts[i];
-    emit({ stage: "writing", text: `Writing part ${i + 1} of ${plan.parts.length}: ${p.heading}`, url: doc.url, step: i + 1, of: plan.parts.length });
-    const text = await writePartFull(brief, spec, p, i, perPart[i], experienceFor(spec, answers, p.heading, i), body);
-    body += `\n\n${text}`;
-    await add([{ text: p.heading, role: "heading" }, ...text.split(/\n\s*\n/).map((x) => ({ text: x.trim(), role: "body" as const }))]);
-    done.push({ heading: p.heading, words: countWords(text), sources: perPart[i].filter((s) => text.includes(citeAs(s, spec.style === "MLA" ? "MLA" : "APA").slice(1, 12))).length || perPart[i].length, placeholders: (text.match(/\[YOUR EXAMPLE:/g) ?? []).length });
-    bb("assignment", "part", { n: i + 1, words: done[i].words, target: p.words, sources: perPart[i].length, placeholders: done[i].placeholders });
   }
-  const all = perPart.flat();
-  emit({ stage: "citing", text: "Adding the reference list…", url: doc.url });
-  if (all.length) {
-    const style = spec.style === "MLA" ? "MLA" : "APA";
-    const entries = all.map((s) => citeLine(s, style)).sort((a, b) => a.localeCompare(b));
-    await add([{ text: style === "APA" ? "References" : "Works Cited", role: "cited_title" }, ...entries.map((text) => ({ text, role: "cited" as const }))]);
-  }
+  return { url: doc.url };
+};
+
+/** Run jobs a few at a time, in order of start. */
+async function pool<T>(n: number, items: T[], run: (x: T, i: number) => Promise<void>) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      await run(items[i], i);
+    }
+  }));
+}
+
+export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number }) {
+  const t0 = Date.now();
+  const status: PartStatus[] = spec.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" }));
+  const tell = (stage: SpecProgress["stage"], text: string, url?: string) => opts.onProgress({ stage, text, parts: status.map((x) => ({ ...x })), url });
+  tell("plan", "Laying out every part…");
+  const plan = await finalParts(brief, spec, answers);
+  plan.parts.forEach((p, i) => (status[i].heading = p.heading));
+  const outline = `The whole assignment (other parts are written separately; don't repeat them):\n${plan.parts.map((p, n) => `${n + 1}. ${p.heading}: ${p.goal}`).join("\n")}`;
+  const used = new Set<string>();
+  const texts: string[] = plan.parts.map(() => "");
+  const srcs: Src[][] = plan.parts.map(() => []);
+  tell("writing", "Finding research and writing each part…");
+  await pool(opts.parallel ?? 3, plan.parts, async (p, i) => {
+    if (opts.aborted?.()) return;
+    status[i].status = "sources";
+    tell("writing", `Finding research for ${p.heading}…`);
+    const need = Math.max(p.sources, spec.sourceRule.perPart);
+    srcs[i] = need ? await sourcesFor(p, need, used).catch(() => []) : [];
+    status[i].status = "writing";
+    tell("writing", `Writing ${p.heading}…`);
+    for (let attempt = 0; attempt < 2 && countWords(texts[i]) < p.words * 0.85; attempt++) {
+      if (opts.aborted?.()) return;
+      // a second attempt starts fresh (a broken first try isn't patched)
+      const t = await writePartFull(brief, spec, p, i, srcs[i], experienceFor(spec, answers, p.heading, i), outline).catch((e) => {
+        bb("assignment", "part_error", { n: i + 1, attempt, error: (e as Error).message.slice(0, 100) });
+        return "";
+      });
+      if (countWords(t) > countWords(texts[i])) texts[i] = t;
+    }
+    status[i].words = countWords(texts[i]);
+    status[i].status = !texts[i] ? "failed" : status[i].words < p.words * 0.85 ? "short" : "done";
+    bb("assignment", "part", { n: i + 1, words: status[i].words, target: p.words, sources: srcs[i].length, status: status[i].status });
+    tell("writing", `${status.filter((x) => x.status === "done" || x.status === "short").length} of ${status.length} parts written`);
+  });
+  if (opts.aborted?.()) throw new Error("Stopped");
+  // the reference list, then the whole doc in one go
+  const style = spec.style === "MLA" ? "MLA" : "APA";
+  const all = srcs.flat();
+  const me = spec.style === "MLA" ? getProfile() : null;
+  const paras: Para[] = [
+    ...(spec.style === "MLA" ? [me?.name || opts.name, opts.course, mlaDate()].filter(Boolean).map((text) => ({ text: String(text), role: "header" as const })) : []),
+    { text: plan.title, role: "title" },
+    ...plan.parts.flatMap((p, i) => [{ text: p.heading, role: "heading" as const }, ...texts[i].split(/\n\s*\n/).map((x) => ({ text: x.trim(), role: "body" as const }))]),
+    ...(all.length ? [{ text: style === "APA" ? "References" : "Works Cited", role: "cited_title" as const }, ...all.map((x) => citeLine(x, style)).sort((a, b) => a.localeCompare(b)).map((text) => ({ text, role: "cited" as const }))] : []),
+  ];
+  tell("doc", "Putting it in your Google Doc…");
+  const doc = await (opts.makeDoc ?? googleDoc)(plan.title, paras, spec.style);
+  const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: srcs[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length }));
   const checks = complianceOf(spec, done, all.length);
   const words = done.reduce((n, d) => n + d.words, 0);
   bb("assignment", "written", { parts: done.length, words, target: spec.totalWords, sources: all.length, seconds: Math.round((Date.now() - t0) / 1000), met: checks.filter((c) => c.ok).length, of: checks.length });
-  emit({ stage: "done", text: "Done", url: doc.url });
-  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0) };
+  tell("done", "Done", doc.url);
+  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), texts, paras };
 }

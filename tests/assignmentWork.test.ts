@@ -23,3 +23,19 @@ describe("homework on a publisher's site", () => {
   it.each(["Complete Homework 9 in MyLab Statistics", "Mastering Biology Ch 5", "Do the SmartBook in Connect", "WebAssign set 3", "ALEKS objective 4"])("outside: %s", (t) => expect(OUTSIDE_SITE.test(t)).toBe(true));
   it.each(["Problem Set 7: chapter 7 problems 1-12", "Write a 500 word reflection", "Connect the concepts to your own experience"])("not outside: %s", (t) => expect(OUTSIDE_SITE.test(t)).toBe(false));
 });
+
+import { ruleSort } from "../src/main/assignmentWork";
+describe("sure cases are decided by rules, not a flaky AI answer", () => {
+  it.each([
+    ["Journaling/Research Assignment", "Complete the journaling and research assignment as described in the syllabus.", "writing"],
+    ["Reflection 3", "", "writing"],
+    ["Persuasive Essay", "", "writing"],
+    ["Lab Report 4", "", "writing"],
+    ["Week 5", "Write a 500-word response paper on the reading.", "writing"],
+    ["Problem Set 7", "", "problems"],
+    ["Homework 5", "Answer questions 1-6. Show your work.", "problems"],
+    ["Group Presentation", "Prepare slides for a 10-minute presentation.", "other"],
+    ["Homework 9", "Complete it in MyLab Statistics.", "other"],
+  ])("%s -> %s", (name, text, want) => expect(ruleSort(name, text)).toBe(want));
+  it("unclear stays for a closer look", () => expect(ruleSort("Assignment 3", "Upload your work here.")).toBeNull());
+});
