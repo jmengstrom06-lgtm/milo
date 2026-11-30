@@ -2,6 +2,8 @@
 // crisp at any size and needs no assets. Blinks, bobs and sways his tail on his own. When the Rive
 // file arrives it can replace this component behind the same props.
 
+import MiloArt, { type Pose } from "../MiloArt";
+
 export type FrogMood = "idle" | "happy" | "wave" | "celebrate" | "think" | "focus" | "write" | "listen" | "sad" | "worried" | "sleep";
 export type FrogOutfit = "none" | "beanie" | "headphones" | "scarf" | "gradcap";
 
@@ -39,7 +41,24 @@ const Loop = (p: { type: "translate" | "rotate"; values: string; dur: string }) 
   <animateTransform attributeName="transform" type={p.type} values={p.values} dur={p.dur} repeatCount="indefinite" />
 );
 
-export default function MiloFrog({ mood = "idle", outfit = "none", size = 120, title }: { mood?: FrogMood; outfit?: FrogOutfit; size?: number; title?: string }) {
+/** Home base's moods as poses of Milo's real art. (pure) */
+export function homePose(mood: FrogMood): Pose {
+  if (mood === "wave" || mood === "happy" || mood === "celebrate" || mood === "think" || mood === "write") return mood;
+  if (mood === "sleep") return "sleep";
+  if (mood === "focus" || mood === "sad" || mood === "worried") return "think";
+  return "idle";
+}
+
+/** Milo on Home base: his real art. (The drawn version below stays for share images, which need plain SVG.) */
+export default function MiloFrog({ mood = "idle", size = 120, title }: { mood?: FrogMood; outfit?: FrogOutfit; size?: number; title?: string }) {
+  return (
+    <div style={{ width: size, height: size, display: "flex", justifyContent: "center", alignItems: "flex-end", flex: "none" }}>
+      <MiloArt pose={homePose(mood)} height={size} title={title} />
+    </div>
+  );
+}
+
+export function MiloFrogSvg({ mood = "idle", outfit = "none", size = 120, title }: { mood?: FrogMood; outfit?: FrogOutfit; size?: number; title?: string }) {
   const closed = mood === "sleep" || mood === "celebrate" || mood === "happy";
   const [lx, ly] = LOOK[mood] ?? [0, 0];
   const [bob, bobDur] = BOB[mood] ?? ["0 0;0 -3;0 0", "3s"];

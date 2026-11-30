@@ -3,7 +3,8 @@
 
 import { useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import MiloFrog, { type FrogMood, type FrogOutfit } from "./MiloFrog";
+import MiloFrog, { homePose, MiloFrogSvg, type FrogMood, type FrogOutfit } from "./MiloFrog";
+import { ASPECT, POSE_ART } from "../MiloArt";
 
 export type Moment = { id: string; kicker: string; big: string; small: string; mood: FrogMood; from: string; to: string };
 
@@ -23,11 +24,19 @@ async function drawCard(m: Moment, outfit: FrogOutfit): Promise<Blob> {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
 
-  const svg = renderToStaticMarkup(<MiloFrog mood={m.mood} outfit={outfit} size={760} />).replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+  // Milo's real art for this moment (the drawn version only if the picture can't load)
   const img = new Image();
-  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  await img.decode();
-  ctx.drawImage(img, (W - 760) / 2, 440, 760, 760);
+  img.src = POSE_ART[homePose(m.mood)];
+  try {
+    await img.decode();
+    const h = 760, w = Math.round(h * ASPECT);
+    ctx.drawImage(img, (W - w) / 2, 440, w, h);
+  } catch {
+    const svg = renderToStaticMarkup(<MiloFrogSvg mood={m.mood} outfit={outfit} size={760} />).replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    await img.decode();
+    ctx.drawImage(img, (W - 760) / 2, 440, 760, 760);
+  }
 
   ctx.textAlign = "center";
   ctx.fillStyle = "rgba(255,255,255,0.78)";
