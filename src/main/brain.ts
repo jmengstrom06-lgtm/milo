@@ -15,6 +15,7 @@ export type TeachStep = { say: string; write: string };
 export type TeachResult = {
   found: boolean;
   target: { x: number; y: number; width: number; height: number } | null; // pixels in the screenshot
+  target_label?: string;
   topic: string;
   intro: string;
   steps: TeachStep[];
@@ -81,6 +82,7 @@ const TEACH_TOOL = {
         },
         required: ["x", "y", "width", "height"],
       },
+      target_label: { type: "string", description: "The number/letter printed on the page for the target question (e.g. '1', 'Q5', 'b'), or empty if it has none." },
       topic: { type: "string", description: "2 to 5 word title, e.g. 'Normal distribution z-score'." },
       intro: { type: "string", description: "One short spoken line Milo says when he lands, casual and hype." },
       steps: {
@@ -104,7 +106,7 @@ const TEACH_TOOL = {
       others: {
         type: "array",
         description:
-          "Up to 6 OTHER distinct questions visible on screen (not the target). label = the number/letter printed on the page (e.g. '3', 'Q5', 'b'), or 2 to 3 words if unnumbered. Pixel boxes like target.",
+          "EVERY other distinct question visible on screen (not the target), up to 30, in the order printed on the page. When an AREA is picked, only the questions inside it. label = the number/letter printed on the page (e.g. '3', 'Q5', 'b'), or 2 to 3 words if unnumbered. Pixel boxes like target.",
         items: {
           type: "object",
           properties: {
@@ -322,7 +324,7 @@ export async function teachFromScreen(
   size: { width: number; height: number },
   mode: Mode,
   request: string,
-  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number } } = {}
+  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number }; area?: boolean } = {}
 ): Promise<ApiOk<TeachResult> | ApiErr> {
   const system = `${persona()}
 You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome.
@@ -331,7 +333,8 @@ Choosing the target question, in priority order:
 1. If a FOCUS box is given, use the question in that box.
 2. If the student names one (a number like "4" or "number four", a letter, a topic, words from it, "the last one", "the one at the bottom"), pick exactly that one.
 3. If they say "this", "this one", "here" or "that one" and a POINTER location is given, pick the question under or nearest the pointer.
-4. Otherwise pick the most prominent unanswered question.
+4. If the student picked an AREA (everything outside it is dimmed) and it holds several questions, pick the FIRST one in the order printed on the page (the lowest number, or the top one), even if a later one is marked wrong or looks more interesting. They'll go through the rest in order.
+5. Otherwise pick the most prominent unanswered question.
 Spoken numbers may arrive as words ("number three"); match them to the numbers printed on the page.
 ${MODE_RULES[mode]}
 Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols, say numbers in words if needed).
@@ -354,6 +357,7 @@ If there is nothing to help with, set found=false and use intro to say so playfu
               (hints.focus
                 ? `FOCUS box (keep helping with this same question): x=${Math.round(hints.focus.x)}, y=${Math.round(hints.focus.y)}, width=${Math.round(hints.focus.width)}, height=${Math.round(hints.focus.height)}.\n`
                 : "") +
+              (hints.area ? "The student picked an AREA of the screen (everything outside it is dimmed). Work only inside it, and list every question in it.\n" : "") +
               (hints.pointer ? `POINTER (student's mouse) is at x=${Math.round(hints.pointer.x)}, y=${Math.round(hints.pointer.y)}.\n` : "") +
               (request?.trim() ? `Student says: "${request.trim()}"` : 'Student says: "Milo, help me with this."'),
           },

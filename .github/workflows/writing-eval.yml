@@ -32,6 +32,9 @@ on:
       - "src/main/assignmentSpec.ts"
       - "src/main/assignmentWriter.ts"
       - "src/main/assignmentOpen.ts"
+      - "src/main/brain.ts"
+      - "src/renderer/problemQueue.ts"
+      - "evals/run-area.ts"
 
 jobs:
   # the four real-AI benches run side by side (they used to run one after another: about 20 minutes a round)
@@ -42,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        bench: [writing, doc, classes, assignments]
+        bench: [writing, doc, classes, assignments, area]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -52,6 +55,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - if: matrix.bench == 'area'
+        run: npx playwright install --with-deps chromium
       - name: Run the ${{ matrix.bench }} bench (real AI)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

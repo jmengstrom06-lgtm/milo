@@ -416,9 +416,11 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
     cursor.x >= bounds.x && cursor.x <= bounds.x + bounds.width && cursor.y >= bounds.y && cursor.y <= bounds.y + bounds.height;
   const pointer = onScreen ? { x: (cursor.x - bounds.x) * pxPerPtSmall, y: (cursor.y - bounds.y) * pxPerPtSmall } : undefined;
 
+  const area = !focus && "how" in fj && fj.how === "picked";
   let lesson = await teachFromScreen(small.b64, small.size, mode, request, {
     pointer,
     focus: focus ? toPx(focus) : undefined,
+    area,
   });
   if (!lesson.ok) return lesson;
   // Math and science checker: work the answer out in code before saying it. Wrong? Redo it with the computed value.
@@ -429,6 +431,7 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
       const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${v.computed.join(", ")} for the final answer, which doesn't match "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, {
         pointer,
         focus: focus ? toPx(focus) : undefined,
+        area,
       });
       if (redo.ok && redo.data.found) lesson = redo;
     }
@@ -438,9 +441,9 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
   const box = lesson.data.found && t ? toPt(t) : null;
   const others = (lesson.data.others ?? [])
     .filter((o) => o && o.width > 4 && o.height > 4)
-    .slice(0, 6)
+    .slice(0, 30)
     .map((o) => ({ label: String(o.label).slice(0, 12), box: toPt(o) }));
-  return { ok: true, lesson: lesson.data, box, others };
+  return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12) };
 });
 
 // Lock-on: zoom into a sharp crop around the first guess and find the exact edges.
