@@ -139,3 +139,15 @@ describe("the review's cases", () => {
     expect(r.ok && r.section).toBe("Lab 2   Minerals");
   });
 });
+
+import { unwrapJsonFields } from "../src/main/brain";
+describe("AI answers with lists sent back as text", () => {
+  const schema = { type: "object", properties: { steps: { type: "array", items: { type: "object", properties: { say: { type: "string" } } } }, source_rule: { type: "object", properties: { min_total: { type: "number" } } }, note: { type: "string" } } };
+  it("unwraps lists and objects the schema expects, never real text", () => {
+    const out = unwrapJsonFields({ steps: '[{"say":"a"}]', source_rule: '{"min_total": 12}', note: "[YOUR EXAMPLE: your own story]" }, schema);
+    expect(out).toEqual({ steps: [{ say: "a" }], source_rule: { min_total: 12 }, note: "[YOUR EXAMPLE: your own story]" });
+  });
+  it("leaves broken JSON alone", () => {
+    expect(unwrapJsonFields({ steps: "[{oops" }, schema)).toEqual({ steps: "[{oops" });
+  });
+});

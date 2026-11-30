@@ -256,13 +256,37 @@ function toolInput<T>(blocks: Block[], name: string): T | null {
 }
 
 // Call Claude and make sure we get the tool's structured output (one retry if not).
+/** The AI sometimes hands back a field that should be a list or an object as a JSON string ("[{...}]").
+ *  Unwrap those, but only where the tool's own schema says the field is an array or object, so real text
+ *  that happens to start with "[" (like "[YOUR EXAMPLE: ...]") is never touched. (pure) */
+export function unwrapJsonFields<T>(out: T, schema: unknown): T {
+  const props = (schema as { properties?: Record<string, { type?: string; items?: unknown; properties?: unknown }> } | undefined)?.properties;
+  if (!props || !out || typeof out !== "object") return out;
+  const o = out as Record<string, unknown>;
+  for (const [k, p] of Object.entries(props)) {
+    let v = o[k];
+    if ((p?.type === "array" || p?.type === "object") && typeof v === "string" && /^\s*[[{]/.test(v)) {
+      try {
+        const parsed = JSON.parse(v);
+        if (p.type === "array" ? Array.isArray(parsed) : parsed && typeof parsed === "object" && !Array.isArray(parsed)) v = o[k] = parsed;
+      } catch {
+        /* leave it: the caller's own checks decide */
+      }
+    }
+    // one level down: an object field, or each object in a list
+    if (p?.type === "object" && v && typeof v === "object") unwrapJsonFields(v, p);
+    if (p?.type === "array" && Array.isArray(v) && (p.items as { type?: string })?.type === "object") v.forEach((x) => unwrapJsonFields(x, p.items));
+  }
+  return out;
+}
 async function callTool<T>(body: Record<string, unknown>, toolName: string): Promise<ApiOk<T> | ApiErr> {
   const sys = `${body.system ?? ""}\n\nAlways respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
+  const schema = ((body.tools as { name?: string; input_schema?: unknown }[] | undefined) ?? []).find((t) => t.name === toolName)?.input_schema;
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await callClaude({ ...body, system: sys });
     if (!r.ok) return r;
     const out = toolInput<T>(r.data, toolName);
-    if (out) return { ok: true, data: out };
+    if (out) return { ok: true, data: unwrapJsonFields(out, schema) };
   }
   return { ok: false, text: "I got my wires crossed. Try again?" };
 }
