@@ -84,7 +84,8 @@ import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolve
 import { plan } from "./quick";
 import { research } from "./research";
 import { buildTool } from "./builder";
-import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, readAiPolicy } from "./brain";
+import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, readAiPolicy, scanHeadings, teachSectionAI } from "./brain";
+import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
 import { looksLikeRubric, prefs, setPrefs, type Prefs } from "./prefs";
@@ -445,6 +446,92 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
     .slice(0, 30)
     .map((o) => ({ label: String(o.label).slice(0, 12), box: toPt(o) }));
   return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12) };
+});
+
+// Study a whole section of the open document ("teach me lab 2", "move on", "lab 3"): find its heading (scrolling
+// up or down), read all of it across screens, teach only from it. Never from memory, never another app.
+let studyGen = 0; // each study run has its own number: "stop", or a newer run, ends an older one
+ipcMain.handle("milo:study-stop", () => void studyGen++);
+ipcMain.handle("milo:study-section", async (_e, want: Want, request: string, known: string[]) => {
+  const gen = ++studyGen;
+  let k = 1; // screenshot pixels per point, from the latest capture
+  let last = null as Shot | null;
+  let focus = null as ScreenRect | null;
+  const capture = async () => {
+    const cap = await captureScreen();
+    if (!cap.ok) throw new Error(cap.text);
+    last = cap.shot;
+    const fj = await focusedJpeg(cap.shot, 1568, "", false);
+    const small = fj.small; // (never the "which one?" buttons here: the whole screen is fine)
+    k = small.k * cap.shot.pxPerPt;
+    const box = !fj.ask ? fj.box : null;
+    focus = box ? { x: cap.shot.bounds.x + box.x / k, y: cap.shot.bounds.y + box.y / k, width: box.width / k, height: box.height / k } : null;
+    // where the document itself starts: below a browser's toolbar and tabs (and a web app's own header)
+    const browser = /chrome|safari|arc|edge|firefox|brave|opera/i.test(workWindow?.app ?? "");
+    const top = box ? box.y + (browser ? 120 : 36) * k : 0;
+    const bottom = box ? box.y + box.height : small.size.height;
+    return { b64: small.b64, size: small.size, pane: { y: Math.round(top), height: Math.max(200, Math.round(bottom - top)) } };
+  };
+  const scroll = async (dyPx: number, atX?: number) => {
+    handsBusy++;
+    overlay?.setFocusable(false);
+    overlay?.blur();
+    applyClickable();
+    try {
+      const wa = screen.getPrimaryDisplay().workArea;
+      const area = focus ?? pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, screen.getPrimaryDisplay().bounds) ? workWindow.box : null) ?? wa;
+      const before = last ? thumb(last.full) : null;
+      // the pointer over the document (where its headings are), not a sidebar or a chat next to it
+      const x = typeof atX === "number" && last ? last.bounds.x + atX / k : area.x + area.width / 2;
+      const native = await scrollAt(x, area.y + area.height * 0.55, dyPx / k);
+      if (!native) await pressKeys(dyPx > 0 ? "pagedown" : "pageup");
+      await sleep(600);
+      const after = await captureScreen();
+      return after.ok ? changed(before, thumb(after.shot.full)) : true;
+    } finally {
+      handsBusy = Math.max(0, handsBusy - 1);
+      applyClickable();
+      overlay?.setFocusable(true);
+    }
+  };
+  try {
+    const r = await teachSection(
+      {
+        capture,
+        scroll,
+        scan: (s) => scanHeadings(s.b64, s.size).catch(() => []),
+        teach: (shots, section, req, next) => teachSectionAI(shots, section, req, next).catch(() => null),
+        stopped: () => gen !== studyGen,
+        log: (ev, data) => bb("study", ev, data),
+      },
+      want,
+      String(request ?? "").slice(0, 600),
+      Array.isArray(known) ? known.map(String).slice(0, 40) : []
+    );
+    if (!r.ok) return { ok: false, why: r.why, headings: r.headings };
+    if (gen !== studyGen) return { ok: false, why: "stopped", headings: r.headings };
+    const shot = last;
+    const b = shot ? shot.bounds : { x: 0, y: 0 };
+    const wa = shot ? shot.workArea : { x: 0, y: 0 };
+    const h = r.heading;
+    const hx = h.x ?? (focus ? (focus.x - b.x) * k : 40), hw = h.width ?? (focus ? focus.width * k : 600);
+    const toPt = (x: number, y: number, w: number, ht: number) => ({ x: b.x + x / k - wa.x, y: b.y + y / k - wa.y, width: w / k, height: ht / k });
+    const box = toPt(hx, Math.max(0, h.y - (h.height ?? 28) / 2 - 4), hw, (h.height ?? 28) + 8);
+    track("study_section", { screens: r.screens, steps: r.lesson.steps.length, next: !!r.next });
+    return {
+      ok: true,
+      section: r.section,
+      next: r.next,
+      prev: r.prev,
+      headings: r.headings,
+      notes: r.lesson.notes,
+      box,
+      lesson: { found: true, target: null, topic: r.lesson.topic, intro: r.lesson.intro, steps: r.lesson.steps, answer: "", check_question: "", summary: r.lesson.summary, others: [] } as TeachResult,
+    };
+  } catch (e) {
+    bb("study", "failed", { error: (e as Error).message.slice(0, 120) });
+    return { ok: false, why: "error", headings: [] };
+  }
 });
 
 // Lock-on: zoom into a sharp crop around the first guess and find the exact edges.

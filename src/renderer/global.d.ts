@@ -151,7 +151,7 @@ declare global {
         check: (item: { prompt: string; answer: string; skill?: string }, answer: string) => Promise<import("./kit/types").Res<{ correct: boolean; feedback: string }>>;
         mark: (skill: string, correct: boolean) => Promise<boolean>;
         weak: () => Promise<{ skill: string; right: number; wrong: number; last: number }[]>;
-        sketch: (request: string) => Promise<import("./kit/types").Res<import("./kit/types").Sketch>>;
+        sketch: (request: string, context?: string) => Promise<import("./kit/types").Res<import("./kit/types").Sketch>>;
         image: (prompt: string) => Promise<{ ok: true; b64: string } | { ok: false; text: string }>;
         hasImages: () => Promise<boolean>;
         tableOps: (request: string, t: { columns: string[]; rows: (string | number)[][] }, stats: string) => Promise<import("./kit/types").Res<{ ops: import("./kit/types").TableOp[]; say: string }>>;
@@ -383,6 +383,8 @@ declare global {
       sweepPlan: (skip: string[], extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | Err>;
       scrollTop: () => Promise<{ ok: true } | Err>;
       sweepFill: (item: SweepItem) => Promise<{ ok: true } | Err>;
+      studySection: (want: { name: string } | { after: string } | { before: string }, request: string, known: string[]) => Promise<{ ok: true; section: string; next: string | null; prev: string | null; headings: string[]; notes: string; box: MiloBox; lesson: MiloLesson } | { ok: false; why: string; headings: string[] }>;
+      studyStop: () => Promise<void>;
       scrollPage: (area?: MiloRect, up?: boolean) => Promise<{ ok: true; moved?: boolean } | Err>;
       build: (req: string) => Promise<boolean>;
       stopBuild: () => void;

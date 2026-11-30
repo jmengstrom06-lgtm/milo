@@ -215,6 +215,8 @@ export function brainTrouble(status: number, detail: string): string {
   return "Something went wrong on my end. Try that again.";
 }
 
+/** The last error the AI service sent back (for the log and the benches). */
+export let lastApiError = "";
 async function callClaude(body: Record<string, unknown>): Promise<ApiOk<Block[]> | ApiErr> {
   fixImageTypes(body);
   try {
@@ -224,6 +226,7 @@ async function callClaude(body: Record<string, unknown>): Promise<ApiOk<Block[]>
       if (limit) return { ok: false, text: limit };
       const detail = await res.text();
       bb("brain", "api_error", { status: res.status, model: (body.model as string) ?? model(), detail: detail.slice(0, 500) });
+      lastApiError = `${res.status} ${detail.slice(0, 300)}`;
       return { ok: false, text: brainTrouble(res.status, detail) };
     }
     const data = (await res.json()) as { content?: Block[]; usage?: Record<string, number> };
@@ -253,13 +256,37 @@ function toolInput<T>(blocks: Block[], name: string): T | null {
 }
 
 // Call Claude and make sure we get the tool's structured output (one retry if not).
+/** The AI sometimes hands back a field that should be a list or an object as a JSON string ("[{...}]").
+ *  Unwrap those, but only where the tool's own schema says the field is an array or object, so real text
+ *  that happens to start with "[" (like "[YOUR EXAMPLE: ...]") is never touched. (pure) */
+export function unwrapJsonFields<T>(out: T, schema: unknown): T {
+  const props = (schema as { properties?: Record<string, { type?: string; items?: unknown; properties?: unknown }> } | undefined)?.properties;
+  if (!props || !out || typeof out !== "object") return out;
+  const o = out as Record<string, unknown>;
+  for (const [k, p] of Object.entries(props)) {
+    let v = o[k];
+    if ((p?.type === "array" || p?.type === "object") && typeof v === "string" && /^\s*[[{]/.test(v)) {
+      try {
+        const parsed = JSON.parse(v);
+        if (p.type === "array" ? Array.isArray(parsed) : parsed && typeof parsed === "object" && !Array.isArray(parsed)) v = o[k] = parsed;
+      } catch {
+        /* leave it: the caller's own checks decide */
+      }
+    }
+    // one level down: an object field, or each object in a list
+    if (p?.type === "object" && v && typeof v === "object") unwrapJsonFields(v, p);
+    if (p?.type === "array" && Array.isArray(v) && (p.items as { type?: string })?.type === "object") v.forEach((x) => unwrapJsonFields(x, p.items));
+  }
+  return out;
+}
 async function callTool<T>(body: Record<string, unknown>, toolName: string): Promise<ApiOk<T> | ApiErr> {
   const sys = `${body.system ?? ""}\n\nAlways respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
+  const schema = ((body.tools as { name?: string; input_schema?: unknown }[] | undefined) ?? []).find((t) => t.name === toolName)?.input_schema;
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await callClaude({ ...body, system: sys });
     if (!r.ok) return r;
     const out = toolInput<T>(r.data, toolName);
-    if (out) return { ok: true, data: out };
+    if (out) return { ok: true, data: unwrapJsonFields(out, schema) };
   }
   return { ok: false, text: "I got my wires crossed. Try again?" };
 }
@@ -1353,3 +1380,118 @@ export async function findOption(jpegBase64: string, size: { width: number; heig
   );
   return r.ok && r.data.found && typeof r.data.x === "number" && typeof r.data.y === "number" ? { x: r.data.x, y: r.data.y } : null;
 }
+
+// ---------------------------------------------------------------------------
+// Studying a document section by section (studySection.ts): find the main headings, then teach one section
+// from screenshots of all of it.
+const HEADINGS_TOOL = {
+  name: "headings",
+  description: "List the main section headings visible in the document the student is studying.",
+  input_schema: {
+    type: "object",
+    properties: {
+      headings: {
+        type: "array",
+        description: "Top to bottom. Only MAIN sections (the biggest headings: 'Lab 3 Igneous rocks', 'Chapter 4: Cells', 'Unit 2', 'Practice final', 'Answer key'). NOT sub-headings inside a section, NOT numbered questions or steps, NOT anything in sidebars, chat lists, menus or Milo's own windows.",
+        items: {
+          type: "object",
+          properties: { text: { type: "string", description: "The heading exactly as printed." }, y: { type: "number", description: "Pixel y of the heading's center." }, x: { type: "number" }, width: { type: "number" }, height: { type: "number" } },
+          required: ["text", "y"],
+        },
+      },
+    },
+    required: ["headings"],
+  },
+};
+export async function scanHeadings(jpegBase64: string, size: { width: number; height: number }): Promise<{ text: string; y: number; x?: number; width?: number; height?: number }[]> {
+  const r = await callTool<{ headings: { text: string; y: number; x?: number; width?: number; height?: number }[] }>(
+    {
+      model: models.fast(),
+      max_tokens: 800,
+      system: "You read the structure of a document on a student's screen. Report only the main section headings of the document itself, with exact text and pixel positions.",
+      tools: [HEADINGS_TOOL],
+      tool_choice: { type: "tool", name: HEADINGS_TOOL.name },
+      messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpegBase64 } }, { type: "text", text: `Screenshot is ${size.width}x${size.height} pixels. List the main section headings visible, top to bottom.` }] }],
+    },
+    HEADINGS_TOOL.name
+  );
+  if (!r.ok || !Array.isArray(r.data.headings)) return [];
+  return r.data.headings.filter((h) => h && typeof h.text === "string" && h.text.trim() && typeof h.y === "number" && h.y >= 0 && h.y <= size.height).sort((a, b) => a.y - b.y);
+}
+
+const SECTION_TOOL = {
+  name: "teach_section",
+  description: "Teach one whole section of the student's document, only from what it says.",
+  input_schema: {
+    type: "object",
+    properties: {
+      topic: { type: "string", description: "The section's name, e.g. 'Lab 2 Minerals'." },
+      intro: { type: "string", description: "One short spoken line: which section and how many parts you'll cover. E.g. 'Lab 2, Minerals. Five things to know.'" },
+      steps: {
+        type: "array",
+        description: "4 to 10 steps that together cover EVERYTHING in the section, in the section's own order: every sub-heading, list, table, diagram caption and worked example.",
+        items: {
+          type: "object",
+          properties: {
+            say: { type: "string", description: "What Milo says: one to three casual sentences, plain words, for text-to-speech (no symbols or LaTeX)." },
+            write: { type: "string", description: "Short notebook line for this step. Math in $...$ LaTeX allowed." },
+          },
+          required: ["say", "write"],
+        },
+      },
+      summary: { type: "string", description: "One or two sentences: the takeaways to remember for the test." },
+      notes: { type: "string", description: "A faithful, compact copy of the section's content (key terms, facts, numbers, steps, table rows), up to about 2,500 characters, so Milo can quiz, sketch or make flashcards from it later." },
+    },
+    required: ["topic", "intro", "steps", "summary", "notes"],
+  },
+};
+export async function teachSectionAI(shots: { b64: string; size: { width: number; height: number } }[], section: string, request: string, next: string | null) {
+  const r = await callTool<{ topic: string; intro: string; steps: { say: string; write: string }[]; summary: string; notes: string }>(
+    {
+      max_tokens: 5000,
+      system: `${persona()}
+You are teaching the student ONE section of the document open on their screen: "${section}". The screenshots show that section from its heading down (in order; later ones are further down the page). Other sections may peek in at the edges: ignore everything above the "${section}" heading and everything from the next section's heading on${next ? ` ("${next}")` : ""}.
+Teach ONLY what this section says. Cover all of it, in its order: every sub-heading, list, table, worked example and figure caption. You may explain a term from the page in plain words, but never add topics, facts or numbers the section doesn't contain, and never say you don't have their handout: it's on the screenshots.
+Never promise to move on, wait, or ask them to say next: the app handles moving to the next section.`,
+      tools: [SECTION_TOOL],
+      tool_choice: { type: "auto" },
+      messages: [
+        {
+          role: "user",
+          content: [
+            ...shots.map((s) => ({ type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: s.b64 } })),
+            { type: "text", text: `Section: "${section}". ${shots.length} screenshot${shots.length > 1 ? "s" : ""}, top to bottom. The student said: "${request.slice(0, 400)}"` },
+          ],
+        },
+      ],
+    },
+    SECTION_TOOL.name
+  );
+  if (!r.ok) {
+    lastSectionError = `${r.text} [${lastApiError}]`;
+    bb("study", "teach_failed", { why: r.text.slice(0, 120) });
+    return null;
+  }
+  const d = r.data;
+  // some models hand back the steps as a JSON string, or as plain strings: take them either way
+  let raw: unknown = d.steps;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = [];
+    }
+  }
+  const steps = (Array.isArray(raw) ? raw : [])
+    .map((x) => (typeof x === "string" ? { say: x, write: "" } : x as { say?: string; write?: string }))
+    .filter((x): x is { say: string; write: string } => !!x && typeof x.say === "string" && !!x.say.trim())
+    .map((x) => ({ say: x.say, write: String(x.write ?? "") }));
+  if (!steps.length) {
+    lastSectionError = `no steps (${typeof d.steps})`;
+    bb("study", "teach_empty", { type: typeof d.steps });
+    return null;
+  }
+  return { topic: d.topic || section, intro: noSetTalk(d.intro || ""), steps, summary: noSetTalk(d.summary || ""), notes: String(d.notes ?? "").slice(0, 4000) };
+}
+/** Why the last section lesson failed (for the log and the bench). */
+export let lastSectionError = "";

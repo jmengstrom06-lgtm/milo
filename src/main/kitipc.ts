@@ -126,7 +126,9 @@ export function registerKit(d: Deps) {
   });
 
   // ---- Sketch
-  handle("kit:sketch", async (_e, request: string) => {
+  handle("kit:sketch", async (_e, request: string, context?: string) => {
+    // a section of the study guide just taught: sketch from that, not from whatever's on screen now
+    if (typeof context === "string" && context.trim()) return makeSketch(String(request ?? ""), context.slice(0, 6000));
     const src = await screen(String(request ?? ""));
     return makeSketch(String(request ?? ""), src.pageText ?? "");
   });

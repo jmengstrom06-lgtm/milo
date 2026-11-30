@@ -51,6 +51,14 @@ gets the right result. For each area below: run its check, and only call it done
   button that does something).
 - **Real check:** the `firstrun_*` lines in the session log, with the seconds at each step.
 
+### Studying a document section by section ("teach me lab 1", "move on", "lab 3", "go back")
+- **Tests:** `tests/studySection.test.ts` (find a section up or down, read all of it across screens, next and
+  previous by name), `tests/studyNav.test.ts` (Jake's exact words, follow-ups, things that are not moving on).
+- **Bench:** `eval:guide` studies the real Geology study guide with real AI: Lab 1, "move on" to Lab 2 (all of
+  it, down to the last specimen), "lab three", "go back". Each lesson must come from that section only, know the
+  next one by name, and never say it lacks the handout.
+- **Done means:** "move on" never teaches from memory, never answers "I can't", never operates another app.
+
 ### Reliability (never stuck, never loses work)
 - **Tests:** `tests/writeResume.test.ts`, `tests/d2lState.test.ts`; bench "stop and finish" and "research down".
 - **Done means:** a stop, quit, crash, Google or D2L sign-out keeps the work and offers to finish it.
