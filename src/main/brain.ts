@@ -215,6 +215,8 @@ export function brainTrouble(status: number, detail: string): string {
   return "Something went wrong on my end. Try that again.";
 }
 
+/** The last error the AI service sent back (for the log and the benches). */
+export let lastApiError = "";
 async function callClaude(body: Record<string, unknown>): Promise<ApiOk<Block[]> | ApiErr> {
   fixImageTypes(body);
   try {
@@ -224,6 +226,7 @@ async function callClaude(body: Record<string, unknown>): Promise<ApiOk<Block[]>
       if (limit) return { ok: false, text: limit };
       const detail = await res.text();
       bb("brain", "api_error", { status: res.status, model: (body.model as string) ?? model(), detail: detail.slice(0, 500) });
+      lastApiError = `${res.status} ${detail.slice(0, 300)}`;
       return { ok: false, text: brainTrouble(res.status, detail) };
     }
     const data = (await res.json()) as { content?: Block[]; usage?: Record<string, number> };
@@ -1427,7 +1430,7 @@ You are teaching the student ONE section of the document open on their screen: "
 Teach ONLY what this section says. Cover all of it, in its order: every sub-heading, list, table, worked example and figure caption. You may explain a term from the page in plain words, but never add topics, facts or numbers the section doesn't contain, and never say you don't have their handout: it's on the screenshots.
 Never promise to move on, wait, or ask them to say next: the app handles moving to the next section.`,
       tools: [SECTION_TOOL],
-      tool_choice: { type: "tool", name: SECTION_TOOL.name },
+      tool_choice: { type: "auto" },
       messages: [
         {
           role: "user",
@@ -1441,7 +1444,7 @@ Never promise to move on, wait, or ask them to say next: the app handles moving 
     SECTION_TOOL.name
   );
   if (!r.ok) {
-    lastSectionError = r.text;
+    lastSectionError = `${r.text} [${lastApiError}]`;
     bb("study", "teach_failed", { why: r.text.slice(0, 120) });
     return null;
   }
