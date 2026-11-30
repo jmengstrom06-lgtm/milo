@@ -24,6 +24,7 @@ import { checkupLine, type CheckItem } from "../main/checkup";
 import { sweepCore, sweepSummary } from "../main/sweepCore";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
+import { inOrder, namedOne, QUEUE_LINES, queueVoice, spoken as spokenLabel, wantsAll, type Problem } from "./problemQueue";
 import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard, WorkPanel, type Work } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
 import FirstRun, { type FirstRunChoice } from "./FirstRun";
@@ -114,6 +115,8 @@ function closeEnough(a: MiloBox, b: MiloBox) {
 }
 const wantsScreen = (text: string) =>
   /\b(this|screen|on here|look at|this question|this problem|number \d+|question \d+|#\d+)\b/i.test(text);
+
+type LookOk = Extract<Awaited<ReturnType<typeof window.milo.look>>, { ok: true }>;
 
 export default function App() {
   const [pos, setPos] = useState<Pos>(home);
@@ -525,6 +528,7 @@ export default function App() {
   // ---- the magic: look at the screen and teach --------------------------------
   const closeLesson = useCallback(() => {
     runId.current++;
+    problemQ.current = null;
     hush();
     setLesson(null);
     setBox(null);
@@ -537,8 +541,12 @@ export default function App() {
     moveTo(home(), "jump").then(() => setMood("sitting"));
   }, [hover, moveTo]);
 
+  const lookRef = useRef<(m: MiloMode, request: string, focus?: MiloBox | null, byVoice?: boolean, opts?: { preset?: LookOk; all?: boolean; inQueue?: boolean }) => Promise<void>>(async () => {});
+  const areaOn = useRef(false); // an area is picked right now (main clears it when they move to another app)
+  useEffect(() => window.milo.onAreaCleared(() => void (areaOn.current = false)), []);
   const look = useCallback(
-    async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false) => {
+    async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean } = {}) => {
+      if (!opts.inQueue) problemQ.current = null; // a new ask ends any set in progress
       const id = ++runId.current;
       lastRequest.current = request;
       voiceSession.current = byVoice;
@@ -553,7 +561,7 @@ export default function App() {
       setMood("looking");
       setBubble(m === "do" ? "On it. Let me see…" : "Ooh, let me look…");
 
-      const r = await window.milo.look(m, request, focus);
+      const r = opts.preset ?? (await window.milo.look(m, request, focus));
       if (id !== runId.current) return;
       setBusy(false);
       if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle"); // "Which one?" buttons are up
@@ -563,6 +571,7 @@ export default function App() {
         setMessages((msgs) => [...msgs, { role: "assistant", content: r.text }]);
         await say(r.text, { minMs: 4000 });
         if (id === runId.current) setBubble(null);
+        if (opts.inQueue && problemQ.current && id === runId.current) void problemsAfter(); // one hiccup doesn't end the set
         return;
       }
 
@@ -571,9 +580,35 @@ export default function App() {
       if (voiceRef.current) [L.intro, ...L.steps.map((s) => s.say), m === "do" ? L.summary : ""].forEach((t) => t && tts.prefetch(t));
       if (!L.found || !b) {
         setMood("happy");
-        await say(L.intro || "I don't see a question on your screen. Open one up and try again!");
+        await say(opts.inQueue ? "I couldn't read that one. Moving on." : L.intro || "I don't see a question on your screen. Open one up and try again!");
         if (id === runId.current) setBubble(null);
+        if (opts.inQueue && problemQ.current && id === runId.current) void problemsAfter();
         return;
+      }
+
+      // Several problems in the area they picked: in number order, all at once or one at a time (they choose).
+      if (!opts.inQueue) {
+        const all: Problem[] = inOrder([{ label: r.label || L.topic, box: b }, ...(r.others ?? [])]);
+        if ((r.area || opts.all) && all.length >= 2 && !namedOne(request)) {
+          setMood("happy");
+          bb("problem_set", { n: all.length, first: all[0].label, target: r.label, ask: !(opts.all || wantsAll(request)) });
+          const set = { list: all, i: 0, nonstop: true, mode: m, byVoice, waiting: false, first: r };
+          if (opts.all || wantsAll(request)) return void startProblems(set, true);
+          problemQ.current = { ...set, waiting: true, choosing: true };
+          setBox(b);
+          setOthers(r.others ?? []);
+          setOffer({
+            seen: `${all.length} problems in your area`,
+            options: [
+              { label: "All of them, nonstop", say: "", run: () => void startProblems(set, true) },
+              { label: "One at a time", say: "", run: () => void startProblems(set, false) },
+            ],
+          });
+          await say(QUEUE_LINES.ask(all.length));
+          if (id === runId.current) setBubble(null);
+          if (byVoice || ears.current?.mode === "always") listen();
+          return;
+        }
       }
 
       // 1) Spotlight the problem and fly over to it.
@@ -667,11 +702,79 @@ export default function App() {
       }
       if (id !== runId.current) return;
       setBubble(null);
+      if (opts.inQueue && problemQ.current) return void problemsAfter();
       // Keep the conversation going: listen for an answer or a follow-up without needing a key.
       if (byVoice || ears.current?.mode === "always") listen();
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [moveTo, say, listen]
   );
+  lookRef.current = look;
+
+  // ---- a set of problems: number order, nonstop or one at a time ----
+  const problemQ = useRef<{ list: Problem[]; i: number; nonstop: boolean; mode: MiloMode; byVoice: boolean; waiting: boolean; choosing?: boolean; first: LookOk | null } | null>(null);
+  /** Work problem i of the set (the first one reuses what Milo already read, if it's the one he picked). */
+  const problemsGo = (i: number) => {
+    const q = problemQ.current;
+    if (!q) return;
+    q.i = i;
+    q.waiting = false;
+    q.choosing = false;
+    setOffer(null);
+    const p = q.list[i];
+    const pre = i === 0 && q.first && (q.first.label || q.first.lesson.topic) === p.label ? q.first : undefined;
+    q.first = null;
+    bb("problem_go", { n: i + 1, of: q.list.length, label: p.label, nonstop: q.nonstop });
+    void lookRef.current(q.mode, `question ${p.label}`, pre ? null : p.box, q.byVoice, { preset: pre, inQueue: true });
+  };
+  const startProblems = async (set: { list: Problem[]; i: number; nonstop: boolean; mode: MiloMode; byVoice: boolean; waiting: boolean; first: LookOk | null }, nonstop: boolean) => {
+    problemQ.current = { ...set, nonstop, waiting: false, choosing: false };
+    setOffer(null);
+    const run = runId.current;
+    await say(QUEUE_LINES.start(set.list.length, nonstop));
+    if (run !== runId.current || !problemQ.current) return;
+    problemsGo(0);
+  };
+  /** One problem done: straight on to the next, or wait for "next". */
+  const problemsAfter = async () => {
+    const q = problemQ.current;
+    if (!q) return;
+    const cur = q.list[q.i];
+    const next = q.list[q.i + 1];
+    if (!next) {
+      problemQ.current = null;
+      bb("problem_set_done", { n: q.list.length });
+      setMood("celebrating");
+      setConfetti({ x: posRef.current.x + MILO_W / 2, y: posRef.current.y + 40, seed: Date.now() });
+      await say(QUEUE_LINES.done(q.list.length));
+      return setBubble(null);
+    }
+    if (q.nonstop) {
+      const run = runId.current;
+      await Promise.all([say(QUEUE_LINES.next(next.label)), sleep(600)]);
+      if (run !== runId.current || problemQ.current !== q) return;
+      return problemsGo(q.i + 1);
+    }
+    q.waiting = true;
+    setOffer({
+      seen: `Done with ${spokenLabel(cur.label)}`,
+      options: [
+        { label: `Next: ${/^\d/.test(next.label) ? `#${next.label}` : next.label}`, say: "", run: () => problemsGo(q.i + 1) },
+        { label: "Do the rest nonstop", say: "", run: () => ((q.nonstop = true), problemsGo(q.i + 1)) },
+        { label: "Stop here", say: "", run: () => ((problemQ.current = null), setOffer(null)) },
+      ],
+    });
+    await say(QUEUE_LINES.pause(cur.label, next.label));
+    setBubble(null);
+    if (q.byVoice || ears.current?.mode === "always") listen();
+  };
+  /** "Solve all the problems in the area I picked": the set, nonstop, in order (never a whole-page sweep). */
+  const areaAll = (text: string): boolean => {
+    if (!areaOn.current || !wantsAll(text)) return false;
+    bb("route_instant", { text, kind: "area_all" });
+    void look(lessonMode === "do" || /\b(solve|do|answer|finish)\b/i.test(text) ? "do" : lessonMode, text, null, true, { all: true });
+    return true;
+  };
 
   const skipAhead = () => {
     if (!lesson) return;
@@ -3199,6 +3302,21 @@ export default function App() {
     // Filler ("uh", "cool", "okay") never decides anything. Curly quotes from speech-to-text become plain ones.
     const text = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
     lastAsk.current = text;
+    // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
+    {
+      const q = problemQ.current;
+      if (q?.waiting) {
+        const t = text.toLowerCase();
+        const v = q.choosing ? (/\b(one at a time|one by one|each one|stop after|wait)\b/.test(t) ? "one" : /\b(all|nonstop|non-stop|every|straight through|the whole|them all)\b/.test(t) ? "all" : null) : queueVoice(text);
+        if (v) {
+          bb("route_instant", { text, kind: "problem_set", v });
+          if (v === "one" || v === "all") return void startProblems(q, v === "all");
+          if (v === "stop") return void ((problemQ.current = null), setOffer(null), say("Okay, stopping here.").then(() => setBubble(null)));
+          if (v === "nonstop") q.nonstop = true;
+          return problemsGo(q.i + 1);
+        }
+      }
+    }
     // the paper panel is waiting: "accept" / "keep it" writes it, "cancel" closes it
     if (paperRef.current?.phase === "review") {
       const a = text.trim().toLowerCase().replace(/^(?:hey |ok |okay )?milo[,.!]?\s*/, "");
@@ -3602,6 +3720,7 @@ export default function App() {
     function runIntent(intent: Intent) {
     switch (intent.kind) {
       case "hush":
+        problemQ.current = null;
         hush();
         void window.milo.paperStop();
         sweepStop.current = true;
@@ -3615,6 +3734,7 @@ export default function App() {
         startResearch(intent.question, spoken);
         return;
       case "sweep":
+        if (areaAll(text)) return;
         runSweep(intent.show ? false : intent.fill ? true : undefined);
         return;
       case "build":
@@ -3848,6 +3968,7 @@ export default function App() {
         } else runTask(text, spoken);
         return;
       case "sweep":
+        if (areaAll(text)) return;
         runSweep(SHOW_ONLY.test(text.toLowerCase()) ? false : FILL_IN.test(text.toLowerCase()) ? true : undefined);
         return;
       case "build":
@@ -4497,6 +4618,7 @@ export default function App() {
     const then = picking?.then;
     setPicking(null);
     hover(false);
+    areaOn.current = true;
     void window.milo.areaSet(b).then(() => {
       setAreaFlash({ box: b, id: Date.now() });
       if (then) return routeRef.current(then, false);

@@ -28,6 +28,10 @@ gets the right result. For each area below: run its check, and only call it done
 ### Homework help (Teach me / Help me / Do it for me, worksheets)
 - **Bench:** `eval:writing` (sources, discussion, reading), `eval:sweep`, `eval:preflight`, `eval` (router).
 - **Done means:** the right mode, correct answers on the bench problems, nothing submitted for the student.
+- **Several problems in a picked area:** `eval:area` (real AI on real screenshots: a 13-question test with #2
+  marked wrong, part of a page, lettered parts, one named problem) and `tests/problemQueue.test.ts`. Done means
+  he starts at the first problem in the area, lists every one in it (none outside), asks "all nonstop or one at
+  a time", then goes in number order. "Solve all the problems in my area" never turns into a whole-page sweep.
 
 ### Deadlines and grades
 - **Bench:** `eval:classes` (40 questions about grades, quizzes, discussions, turn-ins).
