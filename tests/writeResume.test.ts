@@ -91,3 +91,55 @@ describe("the self-check reviewer's answer", () => {
   it("a part with no problems counts as ok", () => expect(readReview([{ n: 2, ok: false, problems: [] }], 3)).toEqual([{ n: 2, ok: true, problems: [] }]));
   it("garbage is no review, not a crash", () => expect(readReview("nope", 3)).toBeNull());
 });
+
+describe("watch it write", () => {
+  const fakeLive = (o: { startFails?: boolean; finishFails?: boolean } = {}) => {
+    const calls = { start: 0, shows: [] as number[], finish: 0, skeleton: [] as string[] };
+    return {
+      calls,
+      live: {
+        start: async (_t: string, sk: { text: string }[]) => {
+          calls.start++;
+          calls.skeleton = sk.map((p) => p.text);
+          if (o.startFails) throw new Error("google down");
+          return { url: "doc://live" };
+        },
+        show: (i: number) => void calls.shows.push(i),
+        finish: async () => {
+          calls.finish++;
+          if (o.finishFails) throw new Error("google down");
+          return { url: "doc://live" };
+        },
+      },
+    };
+  };
+  it("the doc opens first with every heading, parts appear, and the finished paper lands in the same doc", async () => {
+    const f = fakeLive();
+    const makeDoc = vi.fn(async () => ({ url: "doc://new" }));
+    const seen: { live?: string; say?: string }[] = [];
+    const r = await writeToSpec("brief", spec, {}, ctx({ resume: full, makeDoc, live: f.live, onProgress: (p) => seen.push(p) }));
+    expect(f.calls.start).toBe(1);
+    expect(f.calls.skeleton).toEqual(expect.arrayContaining(["Cutting Food Waste", "Background", "Options", "Recommendation"]));
+    expect(f.calls.shows.sort()).toEqual([0, 1, 2]);
+    expect(makeDoc).not.toHaveBeenCalled();
+    expect(r.url).toBe("doc://live");
+    expect(seen.find((p) => p.live)?.live).toBe("doc://live");
+    expect(seen.filter((p) => p.say).map((p) => p.say)).toContain("Formatting it and adding your references.");
+  });
+  it("Google hiccups at the start: no live doc, the paper still gets written the usual way", async () => {
+    const f = fakeLive({ startFails: true });
+    const makeDoc = vi.fn(async () => ({ url: "doc://new" }));
+    const seen: { say?: string }[] = [];
+    const r = await writeToSpec("brief", spec, {}, ctx({ resume: full, makeDoc, live: f.live, onProgress: (p) => seen.push(p) }));
+    expect(r.url).toBe("doc://new");
+    expect(f.calls.shows).toEqual([]);
+    expect(seen.some((p) => p.say)).toBe(false); // never "your doc is open" when it isn't
+  });
+  it("the final rewrite fails: a fresh doc in one go, nothing lost", async () => {
+    const f = fakeLive({ finishFails: true });
+    const makeDoc = vi.fn(async () => ({ url: "doc://new" }));
+    const r = await writeToSpec("brief", spec, {}, ctx({ resume: full, makeDoc, live: f.live }));
+    expect(makeDoc).toHaveBeenCalledOnce();
+    expect(r.url).toBe("doc://new");
+  });
+});

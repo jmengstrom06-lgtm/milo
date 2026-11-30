@@ -430,7 +430,14 @@ export function WorkPanel({
             )}
           </>
         ) : (
-          <small className="wc__fine">{w.phase === "writing" ? `${doneParts} of ${w.parts?.length ?? 0} parts` : "Working…"}</small>
+          <>
+            <small className="wc__fine">{w.phase === "writing" ? `${doneParts} of ${w.parts?.length ?? 0} parts` : "Working…"}</small>
+            {w.phase === "writing" && w.url && (
+              <button className="wc__ghost" onClick={() => window.milo.openUrl(w.url!)}>
+                Watch it write
+              </button>
+            )}
+          </>
         )}
       </div>
     </div>

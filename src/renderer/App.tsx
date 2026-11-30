@@ -169,7 +169,16 @@ export default function App() {
   const [assign, setWork] = useState<Work | null>(null);
   const lastItem = useRef<{ title: string; course: string; due: string } | null>(null);
   const lastAnswers = useRef<Record<string, string | string[]>>({});
-  useEffect(() => window.milo.onAssignProgress((p) => setWork((w) => (w && w.phase === "writing" ? { ...w, text: p.text, parts: p.parts.length ? p.parts : w.parts } : w))), []);
+  useEffect(
+    () =>
+      window.milo.onAssignProgress((p) => {
+        setWork((w) => (w && w.phase === "writing" ? { ...w, text: p.text, parts: p.parts.length ? p.parts : w.parts, url: p.live ?? w.url } : w));
+        // watch it write: Milo talks through the big moments (doc open, first sources, first part, checking, formatting)
+        if (p.say) void say(p.say).then(() => setBubble(null));
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
   const [writingBusy, setWritingBusy] = useState(false);
   const writingOn = useRef(false);
   const droppedPath = useRef<string | null>(null);
@@ -2005,7 +2014,7 @@ export default function App() {
     lastAnswers.current = answers;
     setWork((w) => (w ? { ...w, phase: "writing", text: "Finding research and writing each part, three at a time…", parts: w.spec?.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" as const })) } : w));
     setMood("writing");
-    void say("Writing it now. Watch each part fill in on the panel.");
+    void say("Writing it now. Your Google Doc opens in a few seconds.");
     const w = await window.milo.assignmentWrite(name || undefined, answers).catch(() => ({ ok: false, text: "Something went wrong writing it. Try again." }) as MiloWriteResult);
     if (run !== hwRun.current) return;
     await afterWrite(w);

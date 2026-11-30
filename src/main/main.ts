@@ -52,6 +52,7 @@ import { feedUrl } from "./school";
 import { checkMath, isQuantitative, type MathVerdict } from "./mathcheck";
 import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
+import { liveDoc } from "./liveDoc";
 import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, dueSoon as d2lDue, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
@@ -1182,15 +1183,18 @@ async function writeOpened(o: { key: string; a: OpenedAssignment; spec: Spec }, 
   if (paperRunning) return { ok: false, text: "I'm already writing one. Give me a minute." };
   paperRunning = true;
   paperStop = false;
+  let liveUrl = "";
   const send = (p: SpecProgress) => {
     overlay?.webContents.send("milo:assign-progress", p);
     toHome("milo:assign-progress", p);
-    if (p.stage === "done" && p.url) openInChrome(p.url);
+    // watch it write: the doc opens the moment it exists, and isn't opened a second time at the end
+    if (p.live && !liveUrl) openInChrome((liveUrl = p.live));
+    if (p.stage === "done" && p.url && p.url !== liveUrl) openInChrome(p.url);
   };
   const keep = (state: Parameters<typeof savePaper>[0]["state"]) => savePaper({ key: o.key, a: o.a, spec: o.spec, answers, studentName, state });
   keep(resume ?? null);
   try {
-    const r = await writeToSpec(o.a.text, o.spec, answers, { course: o.a.course.name, name: studentName ? String(studentName).slice(0, 60) : undefined, onProgress: send, aborted: () => paperStop, resume, save: keep });
+    const r = await writeToSpec(o.a.text, o.spec, answers, { course: o.a.course.name, name: studentName ? String(studentName).slice(0, 60) : undefined, onProgress: send, aborted: () => paperStop, resume, save: keep, live: liveDoc({ create: docsNew, batch: docsBatch, read: docsFull }) });
     clearPaper();
     did({ kind: "doc", title: `Wrote ${o.a.name}`, detail: `${r.words.toLocaleString()} words, ${r.sources} sources`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
     track("assignment_written", { words: r.words, target: o.spec.totalWords, sources: r.sources, met: r.checks.filter((c) => c.ok).length, of: r.checks.length, holes: r.placeholders, resumed: !!resume });
