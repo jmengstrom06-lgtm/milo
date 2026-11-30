@@ -319,6 +319,15 @@ Each fact under 20 words, third person ("Takes STAT 2023 with Dr. Lee"). Never r
   return r.ok && Array.isArray(r.data.facts) ? r.data.facts.filter((f) => typeof f === "string" && f.trim()) : [];
 }
 
+/** Drops sentences where a lesson promises to pace a set ("Tell me when to continue to question 2", "I'll stop
+ *  after each one"): the app does that, and a promise it doesn't keep leaves the student stuck. (pure) */
+export function noSetTalk(text: string): string {
+  const bad = /\b(continue|move on|go on|keep going|next (one|question|problem)|on to (question|number)|ready for (question|number|the next|#)|question (two|2) (is )?next|i'?ll (stop|wait|pause)|until you say|whenever you(?:'re ready| say| want)|when you'?re ready|tell me when|let me know when)\b/i;
+  const parts = text.split(/(?<=[.!?])\s+/);
+  const kept = parts.filter((p) => !bad.test(p));
+  return kept.length ? kept.join(" ") : text.replace(/\s*(tell me when|let me know when)[^.!?]*[.!?]?/i, "").trim();
+}
+
 export async function teachFromScreen(
   jpegBase64: string,
   size: { width: number; height: number },
@@ -329,6 +338,7 @@ export async function teachFromScreen(
   const system = `${persona()}
 You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome.
 Never say you can't type, click or fill things in: Milo can. This view explains one problem; if they want a whole worksheet typed in, Milo does that separately.
+This lesson is ONE problem. If they asked for several (a range, "each one", "one by one"), do the FIRST one they asked for, and never promise to go on, to wait, or to "say continue": Milo's app runs the set and moves to the next one itself.
 Choosing the target question, in priority order:
 1. If a FOCUS box is given, use the question in that box.
 2. If the student names one (a number like "4" or "number four", a letter, a topic, words from it, "the last one", "the one at the bottom"), pick exactly that one.
@@ -368,6 +378,9 @@ If there is nothing to help with, set found=false and use intro to say so playfu
   if (!r.ok) return r;
   const out = r.data;
   out.steps = Array.isArray(out.steps) ? out.steps : [];
+  // Milo's app runs sets of problems itself: never a lesson that promises to wait for "continue"
+  out.intro = noSetTalk(out.intro ?? "");
+  out.summary = noSetTalk(out.summary ?? "");
   out.target = out.target ?? null;
   return { ok: true, data: out };
 }
@@ -583,7 +596,7 @@ const ROUTE_TOOL = {
           "move = the student wants Milo himself (the frog character) to go somewhere on the screen: 'move to the bottom left', 'go to the other side', 'get out of the way'.",
           "close = close / dismiss what Milo has open himself: one of his apps (Sheet, Study, Notes, Sketch, Planner: 'close that', 'close the sheet', 'get rid of this'), his research box (it looks like a browser window, the student may call it 'the tab', 'this tab', 'the research tab', 'that page', 'the window'), a tool he built, or a lesson. When Milo's research box is open, 'close this tab' / 'close that' means the research box, not Chrome.",
           "open_result = open the page shown in the research box in Chrome ('open it in Chrome', 'open that article').",
-          "sweep = a whole worksheet, form, quiz or problem set on screen: 'fill in this worksheet', 'complete this', 'do all the questions', 'put the answers in the boxes', 'fill these in' (even if they also say 'put Jake for the name'). Milo answers every question on the page, scrolling as needed, and types the answers into the boxes. look (mode do) is for ONE problem only. build = make a small working app/tool/calculator. quiz = quiz me. brief = what's due / daily brief. watch = watch me work (on:false to stop). checkwork = check my work once.",
+          "sweep = a whole worksheet, form, quiz or problem set on screen: 'fill in this worksheet', 'complete this', 'do all the questions', 'put the answers in the boxes', 'fill these in' (even if they also say 'put Jake for the name'). Milo answers every question asked for (a range like 'one through thirteen' too), starting where the student is, and types the answers in (or shows them on a page that can't be typed into). look (mode do) is for ONE problem, OR for working through several with the steps, one at a time: 'go through each one by one', 'stop after each one', 'explain each of the first ten', or anything about a picked area. build = make a small working app/tool/calculator. quiz = quiz me. brief = what's due / daily brief. watch = watch me work (on:false to stop). checkwork = check my work once.",
           "lockin = start a focus session where Milo studies alongside the student and pulls them back when they drift to TikTok, Instagram, YouTube etc.: 'lock in', 'lock in for 45 minutes on stats', 'focus mode', 'help me focus', 'start a pomodoro', 'keep me off my phone while I study', 'I need to grind out this essay'. Set minutes if they gave a length and request = the subject if they named one. on:false to end a running session: 'stop the lock in', 'end focus', 'I'm done studying'.",
           "chat = conversation, or a quick question about a concept ('what is a derivative?'). But 'teach me X' / 'help me learn X' / 'I don't understand X' = kit study (a real lesson with practice).",
           "undo = take back something MILO himself just did (his edits to a paper, citations he added, a calendar event, a post): 'undo that', 'undo the changes you made to my paper', 'put it back how it was', 'remove the sources you added'. Milo undoes it himself, exactly; NEVER task (pressing Cmd+Z in an app could undo the student's own typing).",
@@ -738,7 +751,8 @@ export async function sweepPlan(
   size: { width: number; height: number },
   skip: string[],
   extra = "",
-  name = ""
+  name = "",
+  opts: { area?: boolean } = {}
 ): Promise<ApiOk<{ questions: SweepItem[]; more_below: boolean; next_button?: { x: number; y: number }; scroll_area?: { x: number; y: number; width: number; height: number } }> | ApiErr> {
   return callTool(
     {
@@ -758,7 +772,7 @@ What the student asked: "${extra}". If they say an answer is wrong or name quest
           role: "user",
           content: [
             { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpegBase64 } },
-            { type: "text", text: `Screenshot is ${size.width}x${size.height} pixels. Do the whole worksheet.` },
+            { type: "text", text: `Screenshot is ${size.width}x${size.height} pixels. ${opts.area ? "The student picked an AREA (everything outside it is dimmed): answer ONLY the questions inside it, none outside it." : "Do the whole worksheet."}` },
           ],
         },
       ],

@@ -32,6 +32,11 @@ gets the right result. For each area below: run its check, and only call it done
   marked wrong, part of a page, lettered parts, one named problem) and `tests/problemQueue.test.ts`. Done means
   he starts at the first problem in the area, lists every one in it (none outside), asks "all nonstop or one at
   a time", then goes in number order. "Solve all the problems in my area" never turns into a whole-page sweep.
+- **Real study guide:** `eval:guide` runs the exact asks that failed on Nov 30 against Jake's Geology Lab Final
+  study guide in a document viewer (`evals/fixtures/geology-study-guide.html`): picked area, "first ten, stop
+  after each", "do one through thirteen" (read-only page: answers on the card, never "couldn't fill", never a
+  jump to the top of the doc, answers checked against the guide's own key), and a picked area with the fast
+  answers (no scrolling).
 
 ### Deadlines and grades
 - **Bench:** `eval:classes` (40 questions about grades, quizzes, discussions, turn-ins).

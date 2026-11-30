@@ -21,10 +21,10 @@ import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
-import { sweepCore, sweepSummary } from "../main/sweepCore";
+import { sweepCore, sweepSummary, wantedRange } from "../main/sweepCore";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
-import { inOrder, namedOne, QUEUE_LINES, queueVoice, spoken as spokenLabel, wantsAll, type Problem } from "./problemQueue";
+import { inOrder, namedOne, paceFrom, problemSet, QUEUE_LINES, queueVoice, spoken as spokenLabel, wantsAll, type Problem } from "./problemQueue";
 import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard, WorkPanel, type Work } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
 import FirstRun, { type FirstRunChoice } from "./FirstRun";
@@ -335,6 +335,7 @@ export default function App() {
   };
   const pendingTask = useRef<string | null>(null);
   const blockedTask = useRef<{ task: string; at: number } | null>(null); // waiting for the student to sign in
+  const resumeDepth = useRef(0);
   const lastCommand = useRef<string | null>(null);
   const lastCommandAt = useRef(0);
   // The "Got it" card: what Milo heard, waiting for go / cancel / more.
@@ -588,12 +589,15 @@ export default function App() {
 
       // Several problems in the area they picked: in number order, all at once or one at a time (they choose).
       if (!opts.inQueue) {
-        const all: Problem[] = inOrder([{ label: r.label || L.topic, box: b }, ...(r.others ?? [])]);
-        if ((r.area || opts.all) && all.length >= 2 && !namedOne(request)) {
+        const range = wantedRange(request);
+        const all: Problem[] = problemSet([{ label: r.label || L.topic, box: b }, ...(r.others ?? [])], range);
+        const many = r.area || opts.all || wantsAll(request) || !!range;
+        if (many && all.length >= 2 && (range || !namedOne(request))) {
           setMood("happy");
-          bb("problem_set", { n: all.length, first: all[0].label, target: r.label, ask: !(opts.all || wantsAll(request)) });
-          const set = { list: all, i: 0, nonstop: true, mode: m, byVoice, waiting: false, first: r };
-          if (opts.all || wantsAll(request)) return void startProblems(set, true);
+          const pace = paceFrom(request) ?? (opts.all ? "all" : null);
+          bb("problem_set", { n: all.length, first: all[0].label, target: r.label, range, pace, area: !!r.area });
+          const set = { list: all, i: 0, nonstop: true, mode: m, byVoice, waiting: false, first: r, area: !!r.area };
+          if (pace) return void startProblems(set, pace === "all");
           problemQ.current = { ...set, waiting: true, choosing: true };
           setBox(b);
           setOthers(r.others ?? []);
@@ -680,11 +684,14 @@ export default function App() {
             if (await teachFrom(stoppedAt)) {
               setFinished(true);
               setMood("happy");
+              if (opts.inQueue && problemQ.current) return void problemsAfter(); // part of a set: on to the next
               await say(L.check_question ? "Your turn. What do you get?" : "That's the move!");
               setBubble(null);
               listen();
             }
           };
+          // part of a set: "next" still moves on (a set never just stalls)
+          if (opts.inQueue && problemQ.current) problemQ.current.waiting = true;
         }
         return;
       }
@@ -712,7 +719,8 @@ export default function App() {
   lookRef.current = look;
 
   // ---- a set of problems: number order, nonstop or one at a time ----
-  const problemQ = useRef<{ list: Problem[]; i: number; nonstop: boolean; mode: MiloMode; byVoice: boolean; waiting: boolean; choosing?: boolean; first: LookOk | null } | null>(null);
+  type ProblemRun = { list: Problem[]; i: number; nonstop: boolean; mode: MiloMode; byVoice: boolean; waiting: boolean; choosing?: boolean; first: LookOk | null; area?: boolean };
+  const problemQ = useRef<ProblemRun | null>(null);
   /** Work problem i of the set (the first one reuses what Milo already read, if it's the one he picked). */
   const problemsGo = (i: number) => {
     const q = problemQ.current;
@@ -724,10 +732,54 @@ export default function App() {
     const p = q.list[i];
     const pre = i === 0 && q.first && (q.first.label || q.first.lesson.topic) === p.label ? q.first : undefined;
     q.first = null;
-    bb("problem_go", { n: i + 1, of: q.list.length, label: p.label, nonstop: q.nonstop });
-    void lookRef.current(q.mode, `question ${p.label}`, pre ? null : p.box, q.byVoice, { preset: pre, inQueue: true });
+    bb("problem_go", { n: i + 1, of: q.list.length, label: p.label, nonstop: q.nonstop, onScreen: !!p.box });
+    if (pre) return void lookRef.current(q.mode, `question ${p.label}`, null, q.byVoice, { preset: pre, inQueue: true });
+    void findProblem(q, p);
   };
-  const startProblems = async (set: { list: Problem[]; i: number; nonstop: boolean; mode: MiloMode; byVoice: boolean; waiting: boolean; first: LookOk | null }, nonstop: boolean) => {
+  const sameLabel = (a?: string, b?: string) => {
+    const n = (l?: string) => (l ?? "").toLowerCase().replace(/^(question|problem|number|q|#|no\.?)\s*/i, "").replace(/[().:\s]/g, "");
+    return !!n(a) && n(a) === n(b);
+  };
+  /** A problem that wasn't on screen: scroll down until it is (a few tries), then work it. */
+  /** Find problem p and work it: where it was (the page may have moved since), else scroll down, then up. */
+  const findProblem = async (q: ProblemRun, p: Problem) => {
+    const run = runId.current;
+    setMood("looking");
+    setBubble(`Finding ${spokenLabel(p.label)}…`);
+    const moves: ("here" | "down" | "up")[] = q.area ? ["here"] : ["here", "down", "down", "down", "down", "up", "up", "up", "up", "up", "up", "up", "up"];
+    let dir: "down" | "up" = "down";
+    for (let k = 0; k < moves.length; k++) {
+      const mv = moves[k];
+      if (mv !== "here") {
+        // switching to up: first go back past where it started
+        const s = await window.milo.scrollPage(undefined, mv === "up").catch(() => null);
+        if (!s || !s.ok || s.moved === false) {
+          if (mv === "down" && dir === "down") {
+            dir = "up";
+            const firstUp = moves.indexOf("up");
+            if (firstUp > k) k = firstUp - 1;
+            continue;
+          }
+          break;
+        }
+        dir = mv;
+        await sleep(450);
+      }
+      // the first try uses the box it had (if any); after a scroll, look fresh
+      const r = await window.milo.look(q.mode, `question ${p.label}`, k === 0 ? p.box : null).catch(() => null);
+      if (run !== runId.current || problemQ.current !== q) return;
+      if (r && r.ok && r.lesson.found && r.box && sameLabel(r.label, p.label)) {
+        bb("problem_found", { label: p.label, tries: k });
+        return void lookRef.current(q.mode, `question ${p.label}`, null, q.byVoice, { preset: r, inQueue: true });
+      }
+    }
+    if (run !== runId.current || problemQ.current !== q) return;
+    bb("problem_not_found", { label: p.label });
+    setBubble(null);
+    await say(`I couldn't find ${spokenLabel(p.label)} on the page. Moving on.`);
+    if (run === runId.current && problemQ.current === q) void problemsAfter();
+  };
+  const startProblems = async (set: ProblemRun, nonstop: boolean) => {
     problemQ.current = { ...set, nonstop, waiting: false, choosing: false };
     setOffer(null);
     const run = runId.current;
@@ -769,10 +821,16 @@ export default function App() {
     if (q.byVoice || ears.current?.mode === "always") listen();
   };
   /** "Solve all the problems in the area I picked": the set, nonstop, in order (never a whole-page sweep). */
+  // Several problems worked one at a time (with the steps), not the fast whole-page answers: a picked area
+  // (unless they said to fill it in), or "one by one / stop after each".
   const areaAll = (text: string): boolean => {
-    if (!areaOn.current || !wantsAll(text)) return false;
-    bb("route_instant", { text, kind: "area_all" });
-    void look(lessonMode === "do" || /\b(solve|do|answer|finish)\b/i.test(text) ? "do" : lessonMode, text, null, true, { all: true });
+    const t = text.toLowerCase();
+    const fillIn = /\b(fill (it |this |them |these )?in|type (it|them|the answers?)|put (the )?answers? in)\b/.test(t);
+    const fast = SHOW_ONLY.test(t); // "just show me the answers": the fast answers, inside the area
+    const oneByOne = paceFrom(text) === "one";
+    if (!((areaOn.current && !fillIn && !fast) || oneByOne)) return false;
+    bb("route_instant", { text, kind: "problem_set_route", area: areaOn.current, oneByOne });
+    void look(/\b(teach|explain|help me (do|understand))\b/.test(t) ? "teach" : "do", text, null, true, { all: wantsAll(text) || !!wantedRange(text) });
     return true;
   };
 
@@ -2639,6 +2697,7 @@ export default function App() {
   const runSweep = async (fillOverride?: boolean, fromTop = false) => {
     if (await heldBack("fill", "")) return;
     runId.current++;
+    problemQ.current = null; // a worksheet run ends any set of problems in progress
     hush();
     setChatOpen(false);
     setLesson(null);
@@ -2662,10 +2721,11 @@ export default function App() {
         .then((p) => p.autofill !== false)
         .catch(() => true));
     show({ fill: sweepFill.current });
-    say(sweepFill.current ? "Reading the whole page." : "Reading the whole page. I'll show you each answer and how I got it, you type it in.").then(() => setBubble(null));
+    say(sweepFill.current ? "Reading the page." : "Reading the page. I'll show you each answer and how I got it.").then(() => setBubble(null));
 
     const ask = lastAsk.current; // "...and fill in Jake for the name": the whole request goes with the plan
-    void fromTop; // the core always starts at the top now
+    // where to start: the student's place, moved up only to the start of the set (never the top of a long doc);
+    // the top only for "go back over it"
     // one question: lock on, put the answer in (or just show it)
     const doItem = async (it: SweepItem, items: SweepItem[]) => {
       show({ items, index: items.indexOf(it), status: "working" });
@@ -2702,6 +2762,12 @@ export default function App() {
           return r.ok && r.moved !== false;
         },
         top: async () => void (await window.milo.scrollTop()),
+        up: async () => {
+          show({ status: "scrolling" });
+          setBox(null);
+          const r = await window.milo.scrollPage(undefined, true);
+          return r.ok && r.moved !== false;
+        },
         next: async (at) => {
           // one question per page: press Next (never Submit) like a student would
           show({ status: "scrolling" });
@@ -2712,6 +2778,11 @@ export default function App() {
         },
         stopped: () => sweepStop.current,
         log: (ev, data) => bb(ev, data),
+        onReadOnly: () => {
+          // a PDF or a doc in a viewer: nowhere to type, so every answer goes on the card instead
+          sweepFill.current = false;
+          show({ fill: false });
+        },
         onPhase: (ph) => {
           if (ph === "checking") {
             show({ status: "scanning" });
@@ -2720,7 +2791,8 @@ export default function App() {
           }
         },
       },
-      { fill: sweepFill.current }
+      // start where they are; a picked area never scrolls; "1 through 13" stops at 13
+      { fill: sweepFill.current, start: fromTop ? "top" : "here", noScroll: areaOn.current, range: wantedRange(ask) }
     );
     if (out.stopped) return show({ status: "stopped" });
     if (out.error) {
@@ -2741,7 +2813,7 @@ export default function App() {
     setMood(out.missed.length ? "idle" : "celebrating");
     if (!out.missed.length) sfx.success();
     bb("sweep_done", { fill: sweepFill.current, n: out.results.length, missed: out.missed });
-    await say(sweepSummary(out, sweepFill.current));
+    await say(sweepSummary(out, sweepFill.current && !out.readOnly));
     setBubble(null);
     setMood("happy");
   };
@@ -3307,7 +3379,7 @@ export default function App() {
       const q = problemQ.current;
       if (q?.waiting) {
         const t = text.toLowerCase();
-        const v = q.choosing ? (/\b(one at a time|one by one|each one|stop after|wait)\b/.test(t) ? "one" : /\b(all|nonstop|non-stop|every|straight through|the whole|them all)\b/.test(t) ? "all" : null) : queueVoice(text);
+        const v = q.choosing ? (/\b(one at a time|one by one|each one|stop after|wait|continue|next|go ahead|start)\b/.test(t) ? "one" : /\b(all|nonstop|non-stop|every|straight through|the whole|them all)\b/.test(t) ? "all" : null) : queueVoice(text);
         if (v) {
           bb("route_instant", { text, kind: "problem_set", v });
           if (v === "one" || v === "all") return void startProblems(q, v === "all");
@@ -3811,8 +3883,18 @@ export default function App() {
       case "resume": {
         const r = resumeRef.current;
         resumeRef.current = null;
+        // "continue" re-runs the last real request, never itself (Nov 30: it looped 3,600 times in a second)
+        const prev = lastCommand.current;
+        const prevIsResume = !!prev && parse(stripGo(prev), { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind === "resume";
         if (r) r();
-        else if (lastCommand.current) routeRef.current(lastCommand.current);
+        else if (prev && !prevIsResume && !resumeDepth.current && Date.now() - lastCommandAt.current < 120e3) {
+          resumeDepth.current++;
+          try {
+            routeRef.current(prev);
+          } finally {
+            resumeDepth.current--;
+          }
+        }
         else say("There's nothing to pick back up.").then(() => setBubble(null));
         return;
       }
