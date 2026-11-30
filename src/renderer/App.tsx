@@ -661,6 +661,7 @@ export default function App() {
 
       // 3) Open the notebook and write each step while explaining it.
       setLesson(L);
+      if (sectionRef(L.topic)) softAnchor.current = { topic: L.topic, at: Date.now() }; // "move on" knows where they were
       interrupted.current = false;
       resumeRef.current = null;
       let stoppedAt = -1;
@@ -726,6 +727,7 @@ export default function App() {
 
   // ---- studying a document section by section: "teach me lab 1", "move on", "lab 3", "go back" ----
   const studyRef = useRef<StudyThread | null>(null);
+  const softAnchor = useRef<{ topic: string; at: number } | null>(null);
   const studyRun = useRef(0);
   const studyNow = () => (studyRef.current && Date.now() - studyRef.current.at < 45 * 60e3 ? studyRef.current : null);
   /** Find the section in the open document, read all of it, teach it from the page, and know what's next. */
@@ -733,7 +735,7 @@ export default function App() {
     const th = studyNow();
     const run = ++studyRun.current;
     problemQ.current = null;
-    runId.current++;
+    const myRun = ++runId.current;
     hush();
     setLesson(null);
     setBox(null);
@@ -748,8 +750,9 @@ export default function App() {
     setBubble(`Reading ${label}…`);
     const r = await window.milo.studySection(want, text, th?.headings ?? []).catch(() => ({ ok: false as const, why: "error", headings: [] as string[] }));
     setBusy(false);
-    if (run !== studyRun.current) return;
+    if (run !== studyRun.current || myRun !== runId.current) return; // stopped, or they asked for something else meanwhile
     if (!r.ok) {
+      if (r.why === "stopped") return setBubble(null);
       setMood("idle");
       bb("study_fail", { why: r.why, want });
       const seen = r.headings.filter((h) => h.trim()).slice(0, 12);
@@ -771,12 +774,20 @@ export default function App() {
   /** Everything that means "study the next part of what's open". True when it handled the request. */
   const studyRoute = (text: string): boolean => {
     const th = studyNow();
-    const nav = parseStudyNav(text);
-    // "continue" after an interrupted lesson finishes that lesson first
-    if (nav?.kind === "next" && resumeRef.current && /^\W*(milo\W*)?(continue|keep going|go on|go ahead)\W*$/i.test(text)) return false;
     // what they're on: the section just taught, or a screen lesson about a section ("Lab 2 mineral identification")
     const lessonTopic = lessonRef.current?.topic ?? "";
-    const anchor = th?.section ?? (sectionRef(lessonTopic) ? lessonTopic : null);
+    const lessonAnchor = sectionRef(lessonTopic) && !/^(part|exercise|activity|topic|lesson)\b/.test(sectionRef(lessonTopic)!) ? lessonTopic : null;
+    // a screen lesson about a section that's since been closed (they opened Sketch after it) still counts
+    const soft = softAnchor.current && Date.now() - softAnchor.current.at < 45 * 60e3 ? softAnchor.current.topic : null;
+    const anchor = th?.section ?? lessonAnchor ?? soft;
+    const anchorKind = anchor ? (sectionRef(anchor) ?? "").split(" ")[0] || null : null;
+    const nav = parseStudyNav(text, anchorKind);
+    // "continue" after an interrupted lesson finishes that lesson first
+    if (nav?.kind === "next" && resumeRef.current && /^\W*(milo\W*)?(continue|keep going|go on|go ahead)\W*$/i.test(text)) return false;
+    // another feature is up (an app, a quiz, a game plan, research, a tool, a paper, a worksheet, a regular
+    // lesson): its own "next" / "back" win; only a section named outright still moves the study session
+    const otherUp = !!(kitApp || quiz || gp || researchQ || tool || sweep || paperRef.current || (lessonRef.current && (!th || lessonRef.current.topic !== th.section) && !lessonAnchor));
+    if (nav && nav.kind !== "go" && (otherUp || !anchor)) return false;
     if (nav && anchor) {
       bb("route_instant", { text, kind: "study_nav", nav, anchor });
       void studyGo(nav.kind === "next" ? { after: anchor } : nav.kind === "prev" ? { before: anchor } : { name: nav.name }, text);
@@ -3462,8 +3473,6 @@ export default function App() {
         }
       }
     }
-    // studying a document section by section: "move on", "lab 3", "go back", "teach me lab 2 on my study guide"
-    if (studyRoute(text)) return;
     // the paper panel is waiting: "accept" / "keep it" writes it, "cancel" closes it
     if (paperRef.current?.phase === "review") {
       const a = text.trim().toLowerCase().replace(/^(?:hey |ok |okay )?milo[,.!]?\s*/, "");
@@ -3491,6 +3500,8 @@ export default function App() {
       homeQuietUntil.current = 0;
     }
     fromHome.current = false;
+    // studying a document section by section: "move on", "lab 3", "go back", "teach me lab 2 on my study guide"
+    if (studyRoute(text)) return;
     const dstate: DecideState = { kitOpen: (kitApp as DecideState["kitOpen"]) ?? null, researchOpen: !!researchQ, toolOpen: !!tool, lessonOpen: !!lessonRef.current, hasLastAnswer: !!lastAnswer() };
     // "Which class was that?" -> "stats": file it there (and learn the time slot for next week)
     if (lectureClassAsk.current && Date.now() - lectureClassAsk.current.at < 120e3) {
@@ -3877,6 +3888,8 @@ export default function App() {
     switch (intent.kind) {
       case "hush":
         problemQ.current = null;
+        studyRun.current++;
+        void window.milo.studyStop();
         hush();
         void window.milo.paperStop();
         sweepStop.current = true;
@@ -4237,12 +4250,13 @@ export default function App() {
   };
 
   /** Open one of Milo's own apps (Study, Sketch, Notes, Sheet, Planner, Pocket). */
-  const openKit = (app: KitApp, requestIn = "") => {
-    // a follow-up about the section just taught ("sketch it from memory", "quiz me on this lab"): give the app
-    // the section itself, so it never says "I don't have your handout"
+  const openKit = (app: KitApp, request = "") => {
+    // a follow-up about the section just taught ("sketch it from memory", "quiz me on this lab"): the app gets
+    // the section itself (kept apart from the request), so it never says "I don't have your handout"
     const th = studyNow();
-    const request = th && th.notes && requestIn && aboutSection(requestIn, th) ? `${requestIn}\n\nUse the student's own study guide for this. The section "${th.section}" says:\n${th.notes}` : requestIn;
-    if (request !== requestIn) bb("kit_with_section", { app, section: th?.section });
+    const said = lastAsk.current || request; // judged on the student's own words, not the router's rewording
+    const context = th && th.notes && (app === "study" || app === "sketch") && aboutSection(said, th) ? `From the student's study guide, the section "${th.section}":\n${th.notes}` : undefined;
+    if (context) bb("kit_with_section", { app, section: th?.section });
     setRingOpen(false);
     setChatOpen(false);
     setLesson(null);
@@ -4251,7 +4265,7 @@ export default function App() {
     if (tool) closeTool();
     setRpSize(app === "pocket" || app === "notes" ? "compact" : "half");
     setMood("writing");
-    kitRef.current?.open(app, request);
+    kitRef.current?.open(app, request, context);
   };
   const lastAnswer = () => (researchThread.current.at(-1)?.a || lastSaid.current || "").replace(/\*\*/g, "");
 

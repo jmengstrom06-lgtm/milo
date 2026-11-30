@@ -35,3 +35,21 @@ describe("studying section by section: what they mean", () => {
     expect(sayHeading("Chapter 4: Cells")).toBe("Chapter 4: Cells");
   });
 });
+
+describe("the review's false positives", () => {
+  it("everyday talk while studying is not moving on", () => {
+    for (const t of ["what's due next week", "plan my next week", "next page", "is lab 3 hard", "I finished lab 2", "start lab 3 homework", "open lab 3 report in google docs", "when is my lab 3 report due"]) expect(parseStudyNav(t, "lab"), t).toBeNull();
+    expect(parseStudyNav("when's my next lecture", "lab")).toBeNull();
+  });
+  it("still moves when it's about the sections", () => {
+    expect(parseStudyNav("next lab", "lab")).toEqual({ kind: "next" });
+    expect(parseStudyNav("okay, the next chapter", "chapter")).toEqual({ kind: "next" });
+    expect(parseStudyNav("open lab three", "lab")).toEqual({ kind: "go", name: "lab 3" });
+    expect(parseStudyNav("now do lab 4", "lab")).toEqual({ kind: "go", name: "lab 4" });
+  });
+  it("homework parts are not sections to teach", () => {
+    expect(sectionAsk("explain part 2")).toBeNull();
+    expect(sectionAsk("teach me exercise 4 on my screen")).toBeNull();
+    expect(sectionAsk("go through chapter 5 with me")).toBe("chapter 5");
+  });
+});

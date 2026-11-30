@@ -16,7 +16,8 @@ import { startersFor } from "./subjects";
 import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem } from "./types";
 
 export type KitHandle = {
-  open: (app: KitApp, request?: string) => void;
+  /** context: material to work from (the section of a study guide just taught), kept apart from the request */
+  open: (app: KitApp, request?: string, context?: string) => void;
   close: () => void;
   current: () => KitApp | null;
   /** Unmistakable speech for the open app (instant). Returns true if handled. */
@@ -280,9 +281,9 @@ const KitHost = forwardRef<KitHandle, {
           ? `${r}\n(Change this existing drawing "${sketch.title}" and return the full updated SVG: ${sketch.svg})`
           : r
       : r;
-  const loadSketch = async (request: string) => {
+  const loadSketch = async (request: string, context?: string) => {
     const id = begin("sketch", "Sketching it");
-    const r = await window.milo.kit.sketch(request);
+    const r = await window.milo.kit.sketch(request, context);
     if (id !== req.current) return;
     if (!r.ok) return fail(id, r.text);
     setLoading(null);
@@ -337,7 +338,7 @@ const KitHost = forwardRef<KitHandle, {
     p.say(r.data.say || "Saved to your notes.");
   };
 
-  const open = (a: KitApp, request = "") => {
+  const open = (a: KitApp, request = "", context?: string) => {
     const r = request.trim();
     setEditClasses(null);
     const browse = r ? parseBrowse(r) : null;
@@ -370,8 +371,8 @@ const KitHost = forwardRef<KitHandle, {
       show(a);
       return;
     }
-    if (a === "study") loadStudy(r);
-    else if (a === "sketch") loadSketch(r);
+    if (a === "study") loadStudy(r, undefined, context);
+    else if (a === "sketch") loadSketch(r, context);
     else if (a === "sheet") loadTable(r);
     else if (a === "planner") loadPlan(r);
     else if (a === "notes") {

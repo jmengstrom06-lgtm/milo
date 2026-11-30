@@ -9,7 +9,7 @@
 import path from "node:path";
 import dotenv from "dotenv";
 import { chromium, type Page } from "playwright";
-import { scanHeadings, sweepPlan, teachFromScreen, teachSectionAI } from "../src/main/brain";
+import { lastSectionError, scanHeadings, sweepPlan, teachFromScreen, teachSectionAI } from "../src/main/brain";
 import { teachSection, type Want } from "../src/main/studySection";
 import { inArea, labelNum, sweepCore, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 import { namedOne, paceFrom, problemSet, wantsAll } from "../src/renderer/problemQueue";
@@ -192,7 +192,10 @@ async function main() {
       const r = await teachSection(deps, st.want(prev, known), st.ask, known);
       const secs = Math.round((Date.now() - t0) / 1000);
       if (!r.ok) {
-        report(st.name, `failed: ${r.why} (headings seen: ${r.headings.join(" | ")})`, "");
+        report(st.name, `failed: ${r.why}${r.why === "teach_failed" ? ` (${lastSectionError})` : ""} (headings seen: ${r.headings.join(" | ")})`, "");
+        // keep the walk going from where it should be, so one miss doesn't fail every step after it
+        prev = { 0: "Lab 1 Plate tectonics", 1: "Lab 2 Minerals", 2: "Lab 3 Igneous rocks", 3: "Lab 2 Minerals" }[STEPS.indexOf(st)] ?? prev;
+        known = r.headings;
         continue;
       }
       const all = [r.lesson.intro, ...r.lesson.steps.map((x) => `${x.say} ${x.write}`), r.lesson.summary, r.lesson.notes].join(" ");

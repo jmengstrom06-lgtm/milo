@@ -450,10 +450,10 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
 
 // Study a whole section of the open document ("teach me lab 2", "move on", "lab 3"): find its heading (scrolling
 // up or down), read all of it across screens, teach only from it. Never from memory, never another app.
-let studyStop = false;
-ipcMain.handle("milo:study-stop", () => void (studyStop = true));
+let studyGen = 0; // each study run has its own number: "stop", or a newer run, ends an older one
+ipcMain.handle("milo:study-stop", () => void studyGen++);
 ipcMain.handle("milo:study-section", async (_e, want: Want, request: string, known: string[]) => {
-  studyStop = false;
+  const gen = ++studyGen;
   let k = 1; // screenshot pixels per point, from the latest capture
   let last = null as Shot | null;
   let focus = null as ScreenRect | null;
@@ -462,12 +462,17 @@ ipcMain.handle("milo:study-section", async (_e, want: Want, request: string, kno
     if (!cap.ok) throw new Error(cap.text);
     last = cap.shot;
     const fj = await focusedJpeg(cap.shot, 1568, "", false);
-    if (fj.ask) throw new Error("ask");
-    k = fj.small.k * cap.shot.pxPerPt;
-    focus = fj.box ? { x: cap.shot.bounds.x + fj.box.x / k, y: cap.shot.bounds.y + fj.box.y / k, width: fj.box.width / k, height: fj.box.height / k } : null;
-    return { b64: fj.small.b64, size: fj.small.size };
+    const small = fj.small; // (never the "which one?" buttons here: the whole screen is fine)
+    k = small.k * cap.shot.pxPerPt;
+    const box = !fj.ask ? fj.box : null;
+    focus = box ? { x: cap.shot.bounds.x + box.x / k, y: cap.shot.bounds.y + box.y / k, width: box.width / k, height: box.height / k } : null;
+    // where the document itself starts: below a browser's toolbar and tabs (and a web app's own header)
+    const browser = /chrome|safari|arc|edge|firefox|brave|opera/i.test(workWindow?.app ?? "");
+    const top = box ? box.y + (browser ? 120 : 36) * k : 0;
+    const bottom = box ? box.y + box.height : small.size.height;
+    return { b64: small.b64, size: small.size, pane: { y: Math.round(top), height: Math.max(200, Math.round(bottom - top)) } };
   };
-  const scroll = async (dyPx: number) => {
+  const scroll = async (dyPx: number, atX?: number) => {
     handsBusy++;
     overlay?.setFocusable(false);
     overlay?.blur();
@@ -476,7 +481,9 @@ ipcMain.handle("milo:study-section", async (_e, want: Want, request: string, kno
       const wa = screen.getPrimaryDisplay().workArea;
       const area = focus ?? pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, screen.getPrimaryDisplay().bounds) ? workWindow.box : null) ?? wa;
       const before = last ? thumb(last.full) : null;
-      const native = await scrollAt(area.x + area.width / 2, area.y + area.height / 2, dyPx / k);
+      // the pointer over the document (where its headings are), not a sidebar or a chat next to it
+      const x = typeof atX === "number" && last ? last.bounds.x + atX / k : area.x + area.width / 2;
+      const native = await scrollAt(x, area.y + area.height * 0.55, dyPx / k);
       if (!native) await pressKeys(dyPx > 0 ? "pagedown" : "pageup");
       await sleep(600);
       const after = await captureScreen();
@@ -494,7 +501,7 @@ ipcMain.handle("milo:study-section", async (_e, want: Want, request: string, kno
         scroll,
         scan: (s) => scanHeadings(s.b64, s.size).catch(() => []),
         teach: (shots, section, req, next) => teachSectionAI(shots, section, req, next).catch(() => null),
-        stopped: () => studyStop,
+        stopped: () => gen !== studyGen,
         log: (ev, data) => bb("study", ev, data),
       },
       want,
@@ -502,6 +509,7 @@ ipcMain.handle("milo:study-section", async (_e, want: Want, request: string, kno
       Array.isArray(known) ? known.map(String).slice(0, 40) : []
     );
     if (!r.ok) return { ok: false, why: r.why, headings: r.headings };
+    if (gen !== studyGen) return { ok: false, why: "stopped", headings: r.headings };
     const shot = last;
     const b = shot ? shot.bounds : { x: 0, y: 0 };
     const wa = shot ? shot.workArea : { x: 0, y: 0 };

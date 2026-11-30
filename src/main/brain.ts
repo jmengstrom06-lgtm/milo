@@ -1440,8 +1440,31 @@ Never promise to move on, wait, or ask them to say next: the app handles moving 
     },
     SECTION_TOOL.name
   );
-  if (!r.ok) return null;
+  if (!r.ok) {
+    lastSectionError = r.text;
+    bb("study", "teach_failed", { why: r.text.slice(0, 120) });
+    return null;
+  }
   const d = r.data;
-  const steps = (Array.isArray(d.steps) ? d.steps : []).filter((s) => s && s.say);
+  // some models hand back the steps as a JSON string, or as plain strings: take them either way
+  let raw: unknown = d.steps;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = [];
+    }
+  }
+  const steps = (Array.isArray(raw) ? raw : [])
+    .map((x) => (typeof x === "string" ? { say: x, write: "" } : x as { say?: string; write?: string }))
+    .filter((x): x is { say: string; write: string } => !!x && typeof x.say === "string" && !!x.say.trim())
+    .map((x) => ({ say: x.say, write: String(x.write ?? "") }));
+  if (!steps.length) {
+    lastSectionError = `no steps (${typeof d.steps})`;
+    bb("study", "teach_empty", { type: typeof d.steps });
+    return null;
+  }
   return { topic: d.topic || section, intro: noSetTalk(d.intro || ""), steps, summary: noSetTalk(d.summary || ""), notes: String(d.notes ?? "").slice(0, 4000) };
 }
+/** Why the last section lesson failed (for the log and the bench). */
+export let lastSectionError = "";

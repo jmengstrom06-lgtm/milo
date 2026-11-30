@@ -82,7 +82,9 @@ describe("headings", () => {
   it("numbers and names", () => {
     expect(normHeading("Lab 3   Igneous rocks")).toBe("lab 3 igneous rocks");
     expect(normHeading("lab three")).toBe("lab 3");
-    expect(sectionKey("Chapter Four: Cells")).toEqual({ kind: "chapter", n: 4 });
+    expect(sectionKey("Chapter Four: Cells")).toEqual({ kind: "chapter", n: 4, id: "4" });
+    expect(sectionKey("Section 2.3 Enzymes")).toEqual({ kind: "section", n: 2.3, id: "2.3" });
+    expect(matchesName("Section 2.3 Enzymes", "section 2.1")).toBe(false);
     expect(matchesName("Lab 3   Igneous rocks", "lab three")).toBe(true);
     expect(matchesName("Lab 3   Igneous rocks", "lab 2")).toBe(false);
     expect(matchesName("Lab 2   Minerals", "minerals")).toBe(true);
@@ -98,5 +100,42 @@ describe("headings", () => {
     expect(directionTo({ name: "lab 5" }, ["Lab 2 Minerals"])).toBe("down");
     expect(directionTo({ name: "lab 1" }, ["Lab 4 Sedimentary"])).toBe("up");
     expect(directionTo({ after: "Lab 1" }, [])).toBe("down");
+  });
+});
+
+describe("the review's cases", () => {
+  it("'next' after Lab 2 when the student already read ahead into Lab 4: finds Lab 3 above", async () => {
+    const f = fakeDoc(GUIDE, { start: 5950 });
+    const r = await teachSection(f.deps, { after: "Lab 2   Minerals" }, "next", ["Lab 1   Plate tectonics", "Lab 2   Minerals", "Lab 3   Igneous rocks"]);
+    expect(r.ok && r.section).toBe("Lab 3   Igneous rocks");
+  });
+  it("'next' from a lesson topic ('Lab 2 mineral identification') in the middle of Lab 2", async () => {
+    const f = fakeDoc(GUIDE, { start: 3500 });
+    const r = await teachSection(f.deps, { after: "Lab 2 mineral identification" }, "move on");
+    expect(r.ok && r.section).toBe("Lab 3   Igneous rocks");
+  });
+  it("a sub-heading inside a lab doesn't end it or become 'next'", async () => {
+    const f = fakeDoc([...GUIDE, { text: "A reliable order for an unknown", y: 2900 }, { text: "Specimen table", y: 3600 }].sort((a, b) => a.y - b.y), { start: 1350 });
+    const r = await teachSection(f.deps, { after: "Lab 1   Plate tectonics" }, "move on");
+    expect(r.ok && r.section).toBe("Lab 2   Minerals");
+    expect(r.ok && r.next).toBe("Lab 3   Igneous rocks");
+    expect(f.taught[0].shots.length).toBeGreaterThanOrEqual(4);
+  });
+  it("not found: the page goes back where it was", async () => {
+    const f = fakeDoc(GUIDE, { start: 2000 });
+    const r = await teachSection(f.deps, { name: "lab 12" }, "lab 12");
+    expect(r.ok).toBe(false);
+    expect(f.top()).toBe(2000);
+  });
+  it("no sections at all: gives up quickly and puts the page back", async () => {
+    const f = fakeDoc([{ text: "Title", y: 10 }], { start: 3000, end: 20000 });
+    const r = await teachSection(f.deps, { name: "lab 2" }, "lab 2");
+    expect(r.ok).toBe(false);
+    expect(f.top()).toBe(3000);
+  });
+  it("a topic name far below, using the sections already seen", async () => {
+    const f = fakeDoc(GUIDE, { start: 11900 });
+    const r = await teachSection(f.deps, { name: "minerals" }, "minerals", GUIDE.map((g) => g.text));
+    expect(r.ok && r.section).toBe("Lab 2   Minerals");
   });
 });
