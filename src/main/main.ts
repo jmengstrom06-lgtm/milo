@@ -84,7 +84,8 @@ import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolve
 import { plan } from "./quick";
 import { research } from "./research";
 import { buildTool } from "./builder";
-import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, readAiPolicy } from "./brain";
+import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, readAiPolicy, scanHeadings, teachSectionAI } from "./brain";
+import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
 import { looksLikeRubric, prefs, setPrefs, type Prefs } from "./prefs";
@@ -445,6 +446,84 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
     .slice(0, 30)
     .map((o) => ({ label: String(o.label).slice(0, 12), box: toPt(o) }));
   return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12) };
+});
+
+// Study a whole section of the open document ("teach me lab 2", "move on", "lab 3"): find its heading (scrolling
+// up or down), read all of it across screens, teach only from it. Never from memory, never another app.
+let studyStop = false;
+ipcMain.handle("milo:study-stop", () => void (studyStop = true));
+ipcMain.handle("milo:study-section", async (_e, want: Want, request: string, known: string[]) => {
+  studyStop = false;
+  let k = 1; // screenshot pixels per point, from the latest capture
+  let last = null as Shot | null;
+  let focus = null as ScreenRect | null;
+  const capture = async () => {
+    const cap = await captureScreen();
+    if (!cap.ok) throw new Error(cap.text);
+    last = cap.shot;
+    const fj = await focusedJpeg(cap.shot, 1568, "", false);
+    if (fj.ask) throw new Error("ask");
+    k = fj.small.k * cap.shot.pxPerPt;
+    focus = fj.box ? { x: cap.shot.bounds.x + fj.box.x / k, y: cap.shot.bounds.y + fj.box.y / k, width: fj.box.width / k, height: fj.box.height / k } : null;
+    return { b64: fj.small.b64, size: fj.small.size };
+  };
+  const scroll = async (dyPx: number) => {
+    handsBusy++;
+    overlay?.setFocusable(false);
+    overlay?.blur();
+    applyClickable();
+    try {
+      const wa = screen.getPrimaryDisplay().workArea;
+      const area = focus ?? pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, screen.getPrimaryDisplay().bounds) ? workWindow.box : null) ?? wa;
+      const before = last ? thumb(last.full) : null;
+      const native = await scrollAt(area.x + area.width / 2, area.y + area.height / 2, dyPx / k);
+      if (!native) await pressKeys(dyPx > 0 ? "pagedown" : "pageup");
+      await sleep(600);
+      const after = await captureScreen();
+      return after.ok ? changed(before, thumb(after.shot.full)) : true;
+    } finally {
+      handsBusy = Math.max(0, handsBusy - 1);
+      applyClickable();
+      overlay?.setFocusable(true);
+    }
+  };
+  try {
+    const r = await teachSection(
+      {
+        capture,
+        scroll,
+        scan: (s) => scanHeadings(s.b64, s.size).catch(() => []),
+        teach: (shots, section, req, next) => teachSectionAI(shots, section, req, next).catch(() => null),
+        stopped: () => studyStop,
+        log: (ev, data) => bb("study", ev, data),
+      },
+      want,
+      String(request ?? "").slice(0, 600),
+      Array.isArray(known) ? known.map(String).slice(0, 40) : []
+    );
+    if (!r.ok) return { ok: false, why: r.why, headings: r.headings };
+    const shot = last;
+    const b = shot ? shot.bounds : { x: 0, y: 0 };
+    const wa = shot ? shot.workArea : { x: 0, y: 0 };
+    const h = r.heading;
+    const hx = h.x ?? (focus ? (focus.x - b.x) * k : 40), hw = h.width ?? (focus ? focus.width * k : 600);
+    const toPt = (x: number, y: number, w: number, ht: number) => ({ x: b.x + x / k - wa.x, y: b.y + y / k - wa.y, width: w / k, height: ht / k });
+    const box = toPt(hx, Math.max(0, h.y - (h.height ?? 28) / 2 - 4), hw, (h.height ?? 28) + 8);
+    track("study_section", { screens: r.screens, steps: r.lesson.steps.length, next: !!r.next });
+    return {
+      ok: true,
+      section: r.section,
+      next: r.next,
+      prev: r.prev,
+      headings: r.headings,
+      notes: r.lesson.notes,
+      box,
+      lesson: { found: true, target: null, topic: r.lesson.topic, intro: r.lesson.intro, steps: r.lesson.steps, answer: "", check_question: "", summary: r.lesson.summary, others: [] } as TeachResult,
+    };
+  } catch (e) {
+    bb("study", "failed", { error: (e as Error).message.slice(0, 120) });
+    return { ok: false, why: "error", headings: [] };
+  }
 });
 
 // Lock-on: zoom into a sharp crop around the first guess and find the exact edges.

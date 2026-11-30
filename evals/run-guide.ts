@@ -9,7 +9,8 @@
 import path from "node:path";
 import dotenv from "dotenv";
 import { chromium, type Page } from "playwright";
-import { sweepPlan, teachFromScreen } from "../src/main/brain";
+import { scanHeadings, sweepPlan, teachFromScreen, teachSectionAI } from "../src/main/brain";
+import { teachSection, type Want } from "../src/main/studySection";
 import { inArea, labelNum, sweepCore, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 import { namedOne, paceFrom, problemSet, wantsAll } from "../src/renderer/problemQueue";
 
@@ -159,12 +160,56 @@ async function main() {
     report(c.name, why, `${got.join(" ")}${readOnly ? " (read-only)" : ""}`);
   }
 
+  // 6. studying lab by lab (Nov 30: "move on to lab two" taught from memory; "lab three" asked ChatGPT)
+  {
+    await pg.goto(FIXTURE);
+    await pg.evaluate(() => {
+      const h = [...document.querySelectorAll("h2")].find((e) => e.textContent?.startsWith("Lab 1"))!;
+      document.getElementById("viewer")!.scrollTop = (h as HTMLElement).offsetTop - 80;
+    });
+    const deps = {
+      capture: async () => ({ b64: await shot(pg), size: { width: W, height: H } }),
+      scroll: async (dy: number) => {
+        const before = await scrollTop(pg);
+        await pg.evaluate((dy) => document.getElementById("viewer")!.scrollBy(0, dy), Math.round(dy));
+        await pg.waitForTimeout(120);
+        return (await scrollTop(pg)) !== before;
+      },
+      scan: (sh: { b64: string; size: { width: number; height: number } }) => scanHeadings(sh.b64, sh.size),
+      teach: (shots: { b64: string; size: { width: number; height: number } }[], section: string, req: string, next: string | null) => teachSectionAI(shots, section, req, next),
+      stopped: () => false,
+    };
+    const STEPS: { name: string; want: (prev: string, known: string[]) => Want; ask: string; is: RegExp; has: RegExp[]; not: RegExp; next: RegExp }[] = [
+      { name: "teach Lab 1 from the guide", want: () => ({ name: "lab 1" }), ask: "go through lab one plate tectonics and teach me everything that's on the screen", is: /lab 1/i, has: [/bathymetry|map clues|san andreas|himalaya/i], not: /streak|cleavage/i, next: /lab 2/i },
+      { name: "'move on' -> Lab 2, all of it (to Galena at the bottom)", want: (prev) => ({ after: prev }), ask: "move on", is: /lab 2/i, has: [/streak/i, /hardness/i, /galena/i], not: /bathymetry|subduction|phaneritic/i, next: /lab 3/i },
+      { name: "'lab three' by name", want: () => ({ name: "lab 3" }), ask: "move on to lab three", is: /lab 3/i, has: [/phaneritic|porphyritic|felsic|mafic/i, /scoria|obsidian|pumice/i], not: /streak|bathymetry/i, next: /lab 4/i },
+      { name: "'go back' -> Lab 2", want: (prev) => ({ before: prev }), ask: "go back", is: /lab 2/i, has: [/streak|hardness/i], not: /phaneritic/i, next: /lab 3/i },
+    ];
+    let prev = "";
+    let known: string[] = [];
+    for (const st of STEPS) {
+      const t0 = Date.now();
+      const r = await teachSection(deps, st.want(prev, known), st.ask, known);
+      const secs = Math.round((Date.now() - t0) / 1000);
+      if (!r.ok) {
+        report(st.name, `failed: ${r.why} (headings seen: ${r.headings.join(" | ")})`, "");
+        continue;
+      }
+      const all = [r.lesson.intro, ...r.lesson.steps.map((x) => `${x.say} ${x.write}`), r.lesson.summary, r.lesson.notes].join(" ");
+      const missing = st.has.filter((re) => !re.test(all));
+      const why = !st.is.test(r.section) ? `taught "${r.section}"` : missing.length ? `missing what the section says: ${missing.map(String).join(", ")}` : st.not.test(all) ? `pulled in another section: ${String(st.not)}` : !r.next || !st.next.test(r.next) ? `next is "${r.next}"` : /don'?t have (your|the) (handout|guide)|say next|tell me when/i.test(all) ? "says it lacks the handout / promises to wait" : true;
+      report(st.name, why, `"${r.section}", ${r.screens} screen${r.screens > 1 ? "s" : ""}, ${r.lesson.steps.length} steps, next "${r.next}" (${secs}s)`);
+      prev = r.section;
+      known = r.headings;
+    }
+  }
+
   // 5. guard: naming one still means one
   report("'answer number 4 in 2-3 sentences' is not a range", wantedRange("answer number 4 in 2-3 sentences") === null ? true : "read as a range", "named");
   report("'do number 7' is one problem", namedOne("do number 7") && !wantsAll("do number 7") ? true : "treated as a set", "named");
 
   await browser.close();
-  console.log(`\n${7 - fails.length} of 7 study guide cases passed`);
+  console.log(`\n${11 - fails.length} of 11 study guide cases passed`);
   if (fails.length) process.exit(1);
 }
 void main();

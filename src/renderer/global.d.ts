@@ -383,6 +383,8 @@ declare global {
       sweepPlan: (skip: string[], extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | Err>;
       scrollTop: () => Promise<{ ok: true } | Err>;
       sweepFill: (item: SweepItem) => Promise<{ ok: true } | Err>;
+      studySection: (want: { name: string } | { after: string } | { before: string }, request: string, known: string[]) => Promise<{ ok: true; section: string; next: string | null; prev: string | null; headings: string[]; notes: string; box: MiloBox; lesson: MiloLesson } | { ok: false; why: string; headings: string[] }>;
+      studyStop: () => Promise<void>;
       scrollPage: (area?: MiloRect, up?: boolean) => Promise<{ ok: true; moved?: boolean } | Err>;
       build: (req: string) => Promise<boolean>;
       stopBuild: () => void;
