@@ -11,6 +11,8 @@ import talkArt from "./assets/milo/talk.webp";
 import thinkArt from "./assets/milo/think.webp";
 import waveArt from "./assets/milo/wave.webp";
 import writeArt from "./assets/milo/write.webp";
+import scarfArt from "./assets/milo/scarf.webp";
+import { currentScarf } from "./schools";
 
 export type Pose = "idle" | "happy" | "wave" | "celebrate" | "think" | "point" | "write" | "sleep";
 
@@ -52,8 +54,22 @@ function useStyles() {
   document.head.appendChild(el);
 }
 
-export default function MiloArt({ pose, speaking = false, height, flip = false, title }: { pose: Pose; speaking?: boolean; height: number; flip?: boolean; title?: string }) {
+/** The school scarf color, kept in step across windows (the student can change it on Home base). */
+export function useScarf(): string | undefined {
+  const [c, setC] = useState(() => currentScarf());
+  useEffect(() => {
+    const on = () => setC(currentScarf());
+    window.addEventListener("milo-school", on);
+    window.addEventListener("storage", on);
+    return () => (window.removeEventListener("milo-school", on), window.removeEventListener("storage", on));
+  }, []);
+  return c;
+}
+
+export default function MiloArt({ pose, speaking = false, height, flip = false, title, scarf }: { pose: Pose; speaking?: boolean; height: number; flip?: boolean; title?: string; scarf?: string | null }) {
   useStyles();
+  const schoolScarf = useScarf();
+  const scarfColor = scarf === null ? undefined : scarf ?? schoolScarf;
   const [mouth, setMouth] = useState(false);
   const [blink, setBlink] = useState(false);
   useEffect(() => {
@@ -93,6 +109,13 @@ export default function MiloArt({ pose, speaking = false, height, flip = false, 
           {FRAMES.map((f) => (
             <img key={f} src={ART[f]} alt="" draggable={false} style={{ opacity: f === show ? 1 : 0 }} />
           ))}
+          {scarfColor && (
+            <>
+              {/* the scarf is drawn in white; its school color is laid on and its knit shading multiplied back over */}
+              <div style={{ position: "absolute", inset: 0, background: scarfColor, WebkitMaskImage: `url(${scarfArt})`, maskImage: `url(${scarfArt})`, WebkitMaskSize: "100% 100%", maskSize: "100% 100%" }} />
+              <img src={scarfArt} alt="" draggable={false} style={{ mixBlendMode: "multiply" }} />
+            </>
+          )}
         </div>
       </div>
     </div>

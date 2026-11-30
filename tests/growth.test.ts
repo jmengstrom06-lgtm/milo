@@ -27,10 +27,9 @@ describe("Milo growth", () => {
   });
 
   it("unlocks outfits by level", () => {
+    // only "Just Milo" until there's art for the other outfits (the school scarf isn't a level reward)
     expect(unlocked(1, "none")).toBe(true);
-    expect(unlocked(1, "beanie")).toBe(false);
-    expect(unlocked(3, "headphones")).toBe(true);
-    expect(unlocked(4, "scarf")).toBe(false);
+    expect(unlocked(9, "beanie")).toBe(false);
   });
 
   it("finds the longest streak anywhere in history", () => {

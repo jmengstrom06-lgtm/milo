@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { firstOffer } from "../decide";
 import MiloFrog, { type FrogMood, type FrogOutfit } from "./MiloFrog";
 import { levelSeen, markLevelSeen, OUTFITS, readGrowth, readMoments, setOutfit, unlocked, XP } from "./growth";
+import SchoolPicker from "./SchoolPicker";
 import ExamNight from "./ExamNight";
 import ShareSheet, { type Moment } from "./Share";
 import { demoOn, setDemo, withDemo } from "./demo";
@@ -1176,23 +1177,12 @@ export default function HomeApp() {
               </section>
 
               <div className="hb-grid2">
-                <section className="hb-card" aria-label="Wardrobe">
+                <section className="hb-card" aria-label="School colors">
                   <div className="hb-cardhead">
-                    <span className="hb-kicker">WARDROBE</span>
-                    <span className="hb-muted">Earned by real studying, never bought</span>
+                    <span className="hb-kicker">SCHOOL COLORS</span>
+                    <span className="hb-muted">Milo wears your school's colors</span>
                   </div>
-                  <div className="hb-wardrobe" role="radiogroup" aria-label="Milo's outfit">
-                    {OUTFITS.map((o) => {
-                      const open = unlocked(growth.level, o.id);
-                      return (
-                        <button key={o.id} role="radio" aria-checked={outfit === o.id} aria-disabled={!open} className={`hb-outfit ${outfit === o.id ? "on" : ""} ${open ? "" : "locked"}`} onClick={() => pickOutfit(o.id)}>
-                          <MiloFrog size={78} outfit={o.id} />
-                          <b>{o.label}</b>
-                          <span>{open ? (outfit === o.id ? "Wearing" : "Unlocked") : o.how}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <SchoolPicker />
                 </section>
 
                 <section className="hb-card" aria-label="Streak">

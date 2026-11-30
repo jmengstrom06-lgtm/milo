@@ -8,13 +8,8 @@ export const XP = { step: 10, focusDay: 40 } as const;
 const LEVELS = [0, 50, 150, 300, 500, 750, 1050, 1400, 1800, 2250];
 const NAMES = ["New friend", "Study pal", "Desk buddy", "Study buddy", "Lock-in legend", "Focus pro", "Exam crusher", "Dean's list", "Professor", "Legend"];
 
-export const OUTFITS: { id: FrogOutfit; label: string; level: number; how: string }[] = [
-  { id: "none", label: "Just Milo", level: 1, how: "Always" },
-  { id: "beanie", label: "Beanie", level: 2, how: "Level 2" },
-  { id: "headphones", label: "Headphones", level: 3, how: "Level 3" },
-  { id: "scarf", label: "Scarf", level: 5, how: "Level 5" },
-  { id: "gradcap", label: "Grad cap", level: 7, how: "Level 7" },
-];
+// Outfits other than the school scarf come back when there's art for them (the drawn ones don't match his new look)
+export const OUTFITS: { id: FrogOutfit; label: string; level: number; how: string }[] = [{ id: "none", label: "Just Milo", level: 1, how: "Always" }];
 
 export type Ledger = Record<string, number>;
 export type PlanLike = { key: string; done: number[] };
