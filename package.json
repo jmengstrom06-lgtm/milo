@@ -35,7 +35,8 @@
     "eval:doc": "vite-node --config vitest.config.ts evals/run-docwork.ts",
     "eval:classes": "vite-node --config vitest.config.ts evals/run-classes.ts",
     "eval:assignments": "vite-node --config vitest.config.ts evals/run-assignments.ts",
-    "eval:area": "vite-node --config vitest.config.ts evals/run-area.ts"
+    "eval:area": "vite-node --config vitest.config.ts evals/run-area.ts",
+    "eval:guide": "vite-node --config vitest.config.ts evals/run-guide.ts"
   },
   "dependencies": {
     "@fontsource/caveat": "^5.3.0",

@@ -35,6 +35,9 @@ on:
       - "src/main/brain.ts"
       - "src/renderer/problemQueue.ts"
       - "evals/run-area.ts"
+      - "evals/run-guide.ts"
+      - "src/main/sweepCore.ts"
+      - "evals/fixtures/**"
 
 jobs:
   # the four real-AI benches run side by side (they used to run one after another: about 20 minutes a round)
@@ -45,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        bench: [writing, doc, classes, assignments, area]
+        bench: [writing, doc, classes, assignments, area, guide]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -55,7 +58,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - if: matrix.bench == 'area'
+      - if: matrix.bench == 'area' || matrix.bench == 'guide'
         run: npx playwright install --with-deps chromium
       - name: Run the ${{ matrix.bench }} bench (real AI)
         env:

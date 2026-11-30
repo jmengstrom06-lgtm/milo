@@ -1,0 +1,158 @@
+// `npm run eval:guide` : Jake's real Geology Lab Final study guide (Nov 30), open in a document viewer, scrolled
+// to the practice final at the end. The exact asks that failed, with real AI on real screenshots:
+//   - a picked area + "do this for me": start at #1, find every problem in the area, nothing outside it
+//   - "go through each of the first ten questions, stop after each one": a set of 1 to 10, one at a time
+//   - "do one through thirteen": answers for exactly 1 to 13, read-only page (no "couldn't fill"), never jumps
+//     to the top of the doc, answers right against the study guide's own key
+//   - a picked area + the fast answers: just the problems in the area, no scrolling
+// Needs ANTHROPIC_API_KEY. Fails if any case fails.
+import path from "node:path";
+import dotenv from "dotenv";
+import { chromium, type Page } from "playwright";
+import { sweepPlan, teachFromScreen } from "../src/main/brain";
+import { labelNum, sweepCore, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
+import { namedOne, paceFrom, problemSet, wantsAll } from "../src/renderer/problemQueue";
+
+dotenv.config({ path: path.join(__dirname, "..", ".env") });
+const W = 1280;
+const H = 800;
+const FIXTURE = `file://${path.join(__dirname, "fixtures", "geology-study-guide.html")}`;
+
+// the study guide's own answer key, for the questions with one clear answer
+const KEY: Record<string, RegExp> = {
+  "1": /divergent/i,
+  "2": /nazca[\s\S]*east|east[\s\S]*nazca/i,
+  "3": /\bB\b|lithosphere is the crust and rigid/i,
+  "5": /hematite[\s\S]*magnetite/i,
+  "9": /\bB\b|gas cavit|vesicle/i,
+  "12": /\bA\b|mudcrack/i,
+  "13": /slate[\s\S]*phyllite[\s\S]*schist[\s\S]*gneiss/i,
+};
+
+async function open(pg: Page) {
+  await pg.goto(FIXTURE);
+  // the viewer, scrolled the way Jake had it: the practice final heading near the top of the screen
+  return pg.evaluate(() => {
+    const h = [...document.querySelectorAll("h2")].find((e) => e.textContent?.startsWith("Practice final"))!;
+    const v = document.getElementById("viewer")!;
+    v.scrollTop = (h as HTMLElement).offsetTop - 60;
+    return v.scrollTop;
+  });
+}
+const scrollTop = (pg: Page) => pg.evaluate(() => document.getElementById("viewer")!.scrollTop);
+/** Where a question's line sits on screen right now (for drawing an area around some of them). */
+const yOf = (pg: Page, n: number) =>
+  pg.evaluate((n) => {
+    // only the practice final's questions (the lab notes above it have numbered steps too)
+    let e = [...document.querySelectorAll("h2")].find((h) => h.textContent?.startsWith("Practice final"))?.nextElementSibling;
+    for (; e && e.tagName !== "H2"; e = e.nextElementSibling) if (e.tagName === "P" && e.textContent?.startsWith(`${n}. `)) return Math.round(e.getBoundingClientRect().top);
+    return -1;
+  }, n);
+async function dim(pg: Page, a: { x: number; y: number; width: number; height: number } | null) {
+  await pg.evaluate((a) => {
+    document.getElementById("dim")?.remove();
+    if (!a) return;
+    const d = document.createElement("div");
+    d.id = "dim";
+    Object.assign(d.style, { position: "fixed", left: `${a.x}px`, top: `${a.y}px`, width: `${a.width}px`, height: `${a.height}px`, boxShadow: "0 0 0 9999px rgba(0,0,0,0.55)", pointerEvents: "none", zIndex: "9" });
+    document.body.appendChild(d);
+  }, a);
+}
+const shot = async (pg: Page) => (await pg.screenshot({ type: "jpeg", quality: 85 })).toString("base64");
+const norm = (l: string) => l.toLowerCase().replace(/^(question|problem|q|#)\s*/, "").replace(/[().\s]/g, "");
+const nums = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
+
+async function main() {
+  if (!process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping the study guide bench.");
+  const browser = await chromium.launch(process.env.PW_CHROME ? { executablePath: process.env.PW_CHROME } : {});
+  const pg = await browser.newPage({ viewport: { width: W, height: H } });
+  const fails: string[] = [];
+  const report = (name: string, why: true | string, detail: string) => {
+    console.log(`${why === true ? "PASS" : "FAIL"} ${name} -> ${detail}${why === true ? "" : `\n   !! ${why}`}`);
+    if (why !== true) fails.push(name);
+  };
+
+  // 1. a picked area around questions 1 to 13 + "do this for me" (the area's "Do it" button)
+  {
+    await open(pg);
+    const top = (await yOf(pg, 1)) - 26;
+    const bottom = (await yOf(pg, 14)) - 4;
+    await dim(pg, { x: 320, y: top, width: 640, height: bottom - top });
+    const r = await teachFromScreen(await shot(pg), { width: W, height: H }, "do", "do this for me", { area: true });
+    const L = r.ok ? r.data : null;
+    const set = L?.target ? problemSet([{ label: L.target_label || L.topic, box: L.target }, ...(L.others ?? []).map((o) => ({ label: o.label, box: o }))], null) : [];
+    const got = set.map((p) => norm(p.label));
+    const missing = nums(1, 13).filter((n) => !got.includes(n));
+    const extra = got.filter((n) => !nums(1, 13).includes(n));
+    report("picked area 1-13, 'do this for me'", !L?.found ? "found nothing" : got[0] !== "1" ? `starts at ${got[0]}` : missing.length ? `missed ${missing.join(",")}` : extra.length ? `outside the area: ${extra.join(",")}` : true, `order ${set.map((p) => p.label).join(" ")}`);
+  }
+
+  // 2. the voice ask that started at 1 and then froze on "continue"
+  {
+    await open(pg);
+    await dim(pg, null);
+    const ask = "On my screen at the end of this study guide is a practice final. It has twenty seven questions. I want you to go through each of the first ten questions and complete them one by one. Stop after each one, and let me tell you when to move on.";
+    const r = await teachFromScreen(await shot(pg), { width: W, height: H }, "do", ask, {});
+    const L = r.ok ? r.data : null;
+    const range = wantedRange(ask);
+    const set = L?.target ? problemSet([{ label: L.target_label || L.topic, box: L.target }, ...(L.others ?? []).map((o) => ({ label: o.label, box: o }))], range) : [];
+    const onScreen = set.filter((p) => p.box).length;
+    const why = !L?.found ? "found nothing" : norm(L.target_label ?? "") !== "1" ? `started at ${L.target_label}` : !(wantsAll(ask) || range) ? "not seen as a set" : paceFrom(ask) !== "one" ? "didn't hear 'stop after each one'" : set.map((p) => p.label).join(",") !== nums(1, 10).join(",") ? `set is ${set.map((p) => p.label).join(",")}` : onScreen < 8 ? `only ${onScreen} of 10 located on screen` : /continue|tell me when|i'?ll stop/i.test(`${L.intro} ${L.summary}`) ? "the lesson still promises to wait for 'continue'" : true;
+    report("'first ten, stop after each one'", why, `target ${L?.target_label}, set ${set.map((p) => `${p.label}${p.box ? "" : "?"}`).join(" ")}, pace ${paceFrom(ask)}`);
+  }
+
+  // 3 + 4. the fast answers: "do one through thirteen" over the whole viewer, then inside a picked area
+  for (const c of [
+    { name: "'do one through thirteen' (read-only doc)", ask: "I have a practice final open, and I want you to do questions one through thirteen, please.", area: null as null | [number, number], want: nums(1, 13) },
+    { name: "picked area 4-9 + fast answers", ask: "do this for me", area: [4, 10] as [number, number], want: nums(4, 9) },
+  ]) {
+    const start = await open(pg);
+    let area: { x: number; y: number; width: number; height: number } | null = null;
+    if (c.area) {
+      const t = (await yOf(pg, c.area[0])) - 6;
+      area = { x: 320, y: t, width: 640, height: (await yOf(pg, c.area[1])) - 4 - t };
+    }
+    await dim(pg, area);
+    let readOnly = false;
+    let minTop = start;
+    const answers: Record<string, string> = {};
+    const out = await sweepCore<SweepItemCore & { answer: string }>(
+      {
+        plan: async (skip) => {
+          const r = await sweepPlan(await shot(pg), { width: W, height: H }, skip, c.ask, "Jake");
+          if (!r.ok) return { ok: false as const, text: r.text };
+          return { ok: true as const, more: !!r.data.more_below, items: (r.data.questions ?? []).filter((q) => q && q.answer).map((q) => ({ label: String(q.label ?? ""), answer: q.answer, kind: (q.input?.kind ?? "none") as SweepItemCore["kind"], later: false })) };
+        },
+        fill: async (it) => ((answers[it.label] = it.answer), false),
+        scroll: async () => {
+          const before = await scrollTop(pg);
+          await pg.evaluate(() => document.getElementById("viewer")!.scrollBy(0, 480));
+          await pg.waitForTimeout(150);
+          return (await scrollTop(pg)) !== before;
+        },
+        top: async () => {
+          await pg.evaluate(() => (document.getElementById("viewer")!.scrollTop = 0));
+          minTop = 0;
+        },
+        stopped: () => false,
+        onReadOnly: () => void (readOnly = true),
+      },
+      { fill: true, start: "here", noScroll: !!area, range: wantedRange(c.ask) },
+    );
+    minTop = Math.min(minTop, await scrollTop(pg));
+    const got = out.results.map((r) => norm(r.label)).filter((l) => !isNaN(labelNum(l)));
+    const missing = c.want.filter((n) => !got.includes(n));
+    const extra = got.filter((n) => !c.want.includes(n));
+    const wrong = Object.entries(KEY).filter(([n]) => c.want.includes(n) && answers[n] !== undefined && !KEY[n].test(answers[n])).map(([n]) => `${n}: "${answers[n].slice(0, 60)}"`);
+    const why = out.empty ? "said there were no questions" : minTop < start - 5 ? "scrolled up / jumped to the top of the doc" : !readOnly ? "didn't see the page is read-only" : out.missed.length ? `said it couldn't fill ${out.missed.join(",")}` : missing.length ? `missed ${missing.join(",")}` : extra.length ? `answered ones not asked for: ${extra.join(",")}` : wrong.length ? `wrong vs the key: ${wrong.join("; ")}` : true;
+    report(c.name, why, `${got.join(" ")}${readOnly ? " (read-only)" : ""}`);
+  }
+
+  // 5. guard: naming one still means one
+  report("'do number 7' is one problem", namedOne("do number 7") && !wantsAll("do number 7") ? true : "treated as a set", "named");
+
+  await browser.close();
+  console.log(`\n${5 - fails.length} of 5 study guide cases passed`);
+  if (fails.length) process.exit(1);
+}
+void main();

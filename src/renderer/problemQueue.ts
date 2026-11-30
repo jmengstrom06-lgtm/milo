@@ -2,7 +2,7 @@
 // a time (the student says "next"). Pure, so it's tested.
 
 export type Box = { x: number; y: number; width: number; height: number };
-export type Problem = { label: string; box: Box };
+export type Problem = { label: string; box: Box | null }; // box null = not on screen yet (Milo scrolls to find it)
 
 /** "3", "Q3", "#3", "3a", "Question 3" -> [3, "a"]; letters alone ("b") -> [NaN, "b"]. (pure) */
 function key(label: string): [number, string] {
@@ -17,13 +17,16 @@ function key(label: string): [number, string] {
 export function inOrder(list: Problem[]): Problem[] {
   const seen = new Set<string>();
   const uniq = list.filter((p) => {
-    const k = p.label.trim().toLowerCase() || `${Math.round(p.box.y)}:${Math.round(p.box.x)}`;
+    const k = p.label.trim().toLowerCase() || `${Math.round(p.box?.y ?? 0)}:${Math.round(p.box?.x ?? 0)}`;
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
   });
   const numbered = uniq.filter((p) => !isNaN(key(p.label)[0]));
-  const byPlace = (a: Problem, b: Problem) => (Math.abs(a.box.y - b.box.y) > 8 ? a.box.y - b.box.y : a.box.x - b.box.x);
+  const byPlace = (a: Problem, b: Problem) => {
+    const ay = a.box?.y ?? 1e9, by = b.box?.y ?? 1e9;
+    return Math.abs(ay - by) > 8 ? ay - by : (a.box?.x ?? 0) - (b.box?.x ?? 0);
+  };
   if (numbered.length >= Math.ceil(uniq.length / 2)) {
     return [...uniq].sort((a, b) => {
       const [na, la] = key(a.label);
@@ -72,3 +75,21 @@ export const QUEUE_LINES = {
   pause: (label: string, next: string) => `That's ${spoken(label)}. Say next for ${spoken(next)}.`,
   done: (n: number) => `That's all ${num(n)}. Nice work.`,
 };
+
+/** "one by one, stop after each" -> one at a time; "nonstop", "all at once" -> nonstop; else they get asked. (pure) */
+export function paceFrom(text: string): "one" | "all" | null {
+  const t = text.toLowerCase();
+  if (/\b(one (at a|by) (time|one)|stop after (each|every)|after each one|(let|until) (me|i) (tell|say)|wait for me|tell you when|pause after)\b/.test(t)) return "one";
+  if (/\b(non-?stop|straight through|all at once|without stopping|don'?t stop|back to back)\b/.test(t)) return "all";
+  return null;
+}
+
+/** The set to work: what's on screen in order, or exactly the range they asked for (off-screen ones get found). (pure) */
+export function problemSet(visible: Problem[], range: { from: number; to: number } | null): Problem[] {
+  const seen = inOrder(visible);
+  if (!range) return seen;
+  const num = (l: string) => Number((l.match(/^(?:q|question|problem|#)?\s*(\d+)/i) ?? [])[1] ?? NaN);
+  const out: Problem[] = [];
+  for (let n = range.from; n <= range.to && out.length < 60; n++) out.push(seen.find((p) => num(p.label) === n) ?? { label: String(n), box: null });
+  return out;
+}

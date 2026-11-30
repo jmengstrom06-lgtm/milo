@@ -78,9 +78,14 @@ export function Pin({ item, filled }: { item: SweepItem; filled: boolean }) {
     <div className="pin pin--check" style={style} title={`Filled in: ${item.answer}`}>
       ✓
     </div>
-  ) : (
+  ) : item.answer.length <= 18 ? (
     <div className="pin pin--ans" style={style}>
       <MathText text={item.answer} />
+    </div>
+  ) : (
+    // a long answer never goes on top of the page (it covered the next questions): a small tag, full text on the card
+    <div className="pin pin--tag" style={style} title={item.answer}>
+      ✓ {item.label}
     </div>
   );
 }

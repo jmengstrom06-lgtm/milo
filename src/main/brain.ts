@@ -329,6 +329,7 @@ export async function teachFromScreen(
   const system = `${persona()}
 You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome.
 Never say you can't type, click or fill things in: Milo can. This view explains one problem; if they want a whole worksheet typed in, Milo does that separately.
+This lesson is ONE problem. If they asked for several (a range, "each one", "one by one"), do the FIRST one they asked for, and never promise to go on, to wait, or to "say continue": Milo's app runs the set and moves to the next one itself.
 Choosing the target question, in priority order:
 1. If a FOCUS box is given, use the question in that box.
 2. If the student names one (a number like "4" or "number four", a letter, a topic, words from it, "the last one", "the one at the bottom"), pick exactly that one.
