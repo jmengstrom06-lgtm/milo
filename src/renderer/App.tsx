@@ -26,7 +26,8 @@ import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact
 import AreaPicker, { AreaFlash } from "./AreaPicker";
 import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard, WorkPanel, type Work } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
-import Onboarding, { setupDone } from "./Onboarding";
+import FirstRun, { type FirstRunChoice } from "./FirstRun";
+import { setupDone } from "./firstRun";
 import ActivityPanel from "./ActivityPanel";
 import FeedbackPanel from "./FeedbackPanel";
 import JobCard from "./JobCard";
@@ -2403,7 +2404,7 @@ export default function App() {
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setup, signIn]);
-  const finishSetup = () => {
+  const finishSetup = (brief = true) => {
     try {
       localStorage.setItem("milo.onboarded", "1");
       localStorage.removeItem("milo.setupStep");
@@ -2416,7 +2417,40 @@ export default function App() {
     hover(false);
     moveTo(home(), "jump");
     firstBrief.current = true;
-    if (portal) window.setTimeout(() => startBrief(true), 900); // the first thing he does: tell you what's due, then offer to start
+    if (portal && brief) window.setTimeout(() => startBrief(true), 900); // the first thing he does: tell you what's due, then offer to start
+    else firstBrief.current = false;
+  };
+  /** The first run ended on a choice: he steps out of the setup and does it right away. */
+  const afterFirstRun = (choice: FirstRunChoice, item?: { title: string; course: string; due: string }) => {
+    try {
+      localStorage.setItem("milo.briefItems", "[]");
+    } catch {
+      /* ignore */
+    }
+    finishSetup(false);
+    window.setTimeout(() => {
+      if (choice === "do" && item) void doItForMe(item);
+      else if (choice === "help" && item) void startHomework(`${item.title} ${item.course}`.trim(), true, { target: "", here: false }, item);
+      else if (choice === "teach" && item) void teachFirst(item);
+      else if (choice === "plan") routeRef.current("plan my week", false);
+      else if (choice === "screen") routeRef.current("look at my screen", false);
+    }, 700);
+  };
+  /** D2L just connected during the first run: line up classes, the calendar link and the radar, all quietly. */
+  const firstRunConnected = (p: string) => {
+    void window.milo.classesSync(p).catch(() => null);
+    void ensureFeed(p);
+    scanRadar(() => {});
+  };
+  /** The first run sets the school's D2L address without the usual "you're connected" talk. */
+  const setPortalQuiet = (url: string) => {
+    const u = /^https?:\/\//.test(url) ? url : `https://${url}`;
+    setPortal(u);
+    try {
+      localStorage.setItem("milo.portal", u);
+    } catch {
+      /* ignore */
+    }
   };
 
   /** "Open chrome, find a worksheet, and complete it": the computer part first, then the screen job on what's open. */
@@ -5048,7 +5082,7 @@ export default function App() {
 
       <div
         className="milo-wrap"
-        style={{ left: pos.x, top: pos.y, width: MILO_W, height: MILO_H }}
+        style={{ left: pos.x, top: pos.y, width: MILO_W, height: MILO_H, visibility: setup ? "hidden" : undefined }}
         onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
         onMouseLeave={() => !chatOpen && hover(false)}
         onClick={() => {
@@ -5093,7 +5127,7 @@ export default function App() {
         {handsFree && !answering && !watching && !working && !pending && !sweep && <div className={`ears-on ${earState === "hearing" ? "ears-on--hot" : ""}`}>Say "Hey Milo"</div>}
       </div>
 
-      {bubble && <Bubble text={short(bubble)} style={bStyle} />}
+      {bubble && !setup && <Bubble text={short(bubble)} style={bStyle} />}
       {menu && !bubble && !pending && (
         <div className="qmenu" style={bStyle} role="menu" aria-label="Milo" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           {(
@@ -5233,18 +5267,23 @@ export default function App() {
         </button>
       )}
       {setup && (
-        <Onboarding
+        <FirstRun
           name={name}
           setName={setNameState}
-          portal={portal}
-          onPortal={(u) => {
-            setPortalUrl(u);
-            setSignIn(true);
+          speaking={speaking}
+          say={(t) => say(t, { noBarge: true }).then(() => setBubble(null))}
+          voice={voice}
+          onVoice={() => {
+            if (voice) hush();
+            setVoice((v) => !v);
           }}
-          onDone={finishSetup}
-          say={(t) => void say(t).then(() => setBubble(null))}
+          setPortal={setPortalQuiet}
+          signIn={signIn}
+          openSignIn={setSignIn}
+          onConnected={firstRunConnected}
+          onFinish={afterFirstRun}
           hover={hover}
-          shifted={signIn}
+          log={(ev, data) => bb(ev, data ?? {})}
         />
       )}
       {job && (

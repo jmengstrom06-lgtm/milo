@@ -27,9 +27,9 @@ export function Highlight({ box, dim, locked, warn }: { box: MiloBox; dim: boole
 }
 
 // Confetti burst from a point.
-export function Confetti({ x, y, seed }: { x: number; y: number; seed: number }) {
+export function Confetti({ x, y, seed, colors: palette, z }: { x: number; y: number; seed: number; colors?: string[]; z?: number }) {
   const bits = useMemo(() => {
-    const colors = ["#ffcf3f", "#ff6b6b", "#4dabf7", "#51cf66", "#b197fc", "#ff922b"];
+    const colors = palette?.length ? palette : ["#ffcf3f", "#ff6b6b", "#4dabf7", "#51cf66", "#b197fc", "#ff922b"];
     return Array.from({ length: 70 }).map((_, i) => {
       const angle = Math.random() * Math.PI * 2;
       const dist = 120 + Math.random() * 260;
@@ -46,7 +46,7 @@ export function Confetti({ x, y, seed }: { x: number; y: number; seed: number })
   }, [seed]);
 
   return (
-    <div className="confetti" style={{ left: x, top: y }}>
+    <div className="confetti" style={{ left: x, top: y, zIndex: z }}>
       {bits.map((b) => (
         <span
           key={b.id}

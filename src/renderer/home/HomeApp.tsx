@@ -177,7 +177,7 @@ export default function HomeApp() {
   const [mems, setMems] = useState<string[] | null>(null);
   const [teach, setTeach] = useState("");
   const [prefs, setPrefsState] = useState<MiloPrefs | null>(null);
-  const [acct, setAcct] = useState<{ signedIn: boolean; email: string } | null>(null);
+  const [acct, setAcct] = useState<{ signedIn: boolean; email: string; guest?: boolean } | null>(null);
   const [acctEmail, setAcctEmail] = useState("");
   const [acctCode, setAcctCode] = useState("");
   const [acctStep, setAcctStep] = useState<"email" | "code">("email");
@@ -1526,13 +1526,15 @@ export default function HomeApp() {
                     <div>
                       <b>
                         <i className="hb-dot ok" aria-hidden="true" />
-                        {acct.email}
+                        {acct.email || "This Mac"}
                       </b>
-                      <span>Signed in. Your memory, classes and plans sync across your Macs.</span>
+                      <span>{acct.guest ? "Your account lives on this Mac. Your memory, classes and plans are saved." : "Signed in. Your memory, classes and plans sync across your Macs."}</span>
                     </div>
-                    <button className="hb-ghost hb-sm" onClick={() => void M.accountSignOut().then(setAcct)}>
-                      Sign out
-                    </button>
+                    {!acct.guest && (
+                      <button className="hb-ghost hb-sm" onClick={() => void M.accountSignOut().then(setAcct)}>
+                        Sign out
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <form

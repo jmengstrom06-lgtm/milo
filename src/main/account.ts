@@ -12,7 +12,7 @@ export const SUPABASE_ANON =
   process.env.MILO_SUPABASE_ANON ||
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZnZwdGtoenhucHZkaGduZmNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUwNTA5MjUsImV4cCI6MjExMDYyNjkyNX0.mC3xaAR52KxW918DscQq8zY7kiDiY_LXjgkjFDsgxNU";
 
-type Session = { access_token: string; refresh_token: string; expires_at: number; email: string; user_id: string };
+type Session = { access_token: string; refresh_token: string; expires_at: number; email: string; user_id: string; guest?: boolean };
 
 let session: Session | null = null;
 let loaded = false;
@@ -53,6 +53,7 @@ function take(data: Record<string, any>) {
     expires_at: Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600),
     email: data.user?.email ?? session?.email ?? "",
     user_id: data.user?.id ?? session?.user_id ?? "",
+    guest: data.user ? !!data.user.is_anonymous : session?.guest,
   };
   save();
 }
@@ -229,19 +230,46 @@ export async function verifyCode(email: string, input: string): Promise<{ ok: bo
   return result;
 }
 
+let guestTry: Promise<boolean> | null = null;
+/** No account yet: make a quiet one for this Mac (an anonymous account), so Milo can talk and think from the
+ *  first second with no sign-up form. Google or an email can be added later. Safe to call often. */
+export function ensureAccount(): Promise<boolean> {
+  load();
+  if (session) return Promise.resolve(true);
+  return (guestTry ??= (async () => {
+    try {
+      const r = await auth("signup", { data: { via: "milo-app" } });
+      if (r.ok && r.data.access_token) {
+        take(r.data);
+        bb("account", "guest_ok", {});
+        onChange();
+        return true;
+      }
+      bb("account", "guest_failed", { status: r.status, why: String(r.data.error_code ?? r.data.msg ?? "").slice(0, 80) });
+      return false;
+    } catch (e) {
+      bb("account", "guest_failed", { why: (e as Error).message.slice(0, 80) });
+      return false;
+    } finally {
+      guestTry = null;
+    }
+  })());
+}
+
 export function signOut() {
   session = null;
   save();
 }
 
-export function account(): { signedIn: boolean; email: string } {
+export function account(): { signedIn: boolean; email: string; guest: boolean } {
   load();
-  return { signedIn: !!session, email: session?.email ?? "" };
+  return { signedIn: !!session, email: session?.email ?? "", guest: !!session?.guest };
 }
 
 /** A fresh access token, refreshing if it's about to expire. Null when signed out. */
 export async function accessToken(): Promise<string | null> {
   load();
+  if (!session && !(await ensureAccount())) return null;
   if (!session) return null;
   if (session.expires_at - 60 > Date.now() / 1000) return session.access_token;
   const r = await auth("token?grant_type=refresh_token", { refresh_token: session.refresh_token });

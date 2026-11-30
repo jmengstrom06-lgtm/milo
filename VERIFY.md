@@ -30,6 +30,15 @@ gets the right result. For each area below: run its check, and only call it done
 - **Bench:** `eval:classes` (40 questions about grades, quizzes, discussions, turn-ins).
 - **Done means:** every number comes from D2L data, never guessed; sign-in problems say so plainly.
 
+### First run (the first impression)
+- **Tests:** `tests/firstRun.test.ts` (every line 15 words or fewer, titles, days, grades, school search).
+- **Walk it:** a preview with fake D2L data (`preview/`, not committed: mount `FirstRun` with a fake `window.milo`)
+  and screenshot every step on four paths: sign in, already signed in, sign-in closed, nothing due.
+- **Done means:** under 60 seconds to the offer, at most 3 taps before the classes show up, real voice from the
+  first word (a quiet account is made at launch), never a bad grade out loud, no dead ends (every path ends on a
+  button that does something).
+- **Real check:** the `firstrun_*` lines in the session log, with the seconds at each step.
+
 ### Reliability (never stuck, never loses work)
 - **Tests:** `tests/writeResume.test.ts`, `tests/d2lState.test.ts`; bench "stop and finish" and "research down".
 - **Done means:** a stop, quit, crash, Google or D2L sign-out keeps the work and offers to finish it.
