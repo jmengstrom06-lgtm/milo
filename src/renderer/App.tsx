@@ -684,11 +684,14 @@ export default function App() {
             if (await teachFrom(stoppedAt)) {
               setFinished(true);
               setMood("happy");
+              if (opts.inQueue && problemQ.current) return void problemsAfter(); // part of a set: on to the next
               await say(L.check_question ? "Your turn. What do you get?" : "That's the move!");
               setBubble(null);
               listen();
             }
           };
+          // part of a set: "next" still moves on (a set never just stalls)
+          if (opts.inQueue && problemQ.current) problemQ.current.waiting = true;
         }
         return;
       }
@@ -730,31 +733,51 @@ export default function App() {
     const pre = i === 0 && q.first && (q.first.label || q.first.lesson.topic) === p.label ? q.first : undefined;
     q.first = null;
     bb("problem_go", { n: i + 1, of: q.list.length, label: p.label, nonstop: q.nonstop, onScreen: !!p.box });
-    if (pre || p.box) return void lookRef.current(q.mode, `question ${p.label}`, pre ? null : p.box, q.byVoice, { preset: pre, inQueue: true });
+    if (pre) return void lookRef.current(q.mode, `question ${p.label}`, null, q.byVoice, { preset: pre, inQueue: true });
     void findProblem(q, p);
   };
+  const sameLabel = (a?: string, b?: string) => {
+    const n = (l?: string) => (l ?? "").toLowerCase().replace(/^(question|problem|number|q|#|no\.?)\s*/i, "").replace(/[().:\s]/g, "");
+    return !!n(a) && n(a) === n(b);
+  };
   /** A problem that wasn't on screen: scroll down until it is (a few tries), then work it. */
+  /** Find problem p and work it: where it was (the page may have moved since), else scroll down, then up. */
   const findProblem = async (q: ProblemRun, p: Problem) => {
     const run = runId.current;
     setMood("looking");
     setBubble(`Finding ${spokenLabel(p.label)}…`);
-    for (let tries = 0; tries < 5; tries++) {
-      const r = await window.milo.look(q.mode, `question ${p.label}`, null).catch(() => null);
+    const moves: ("here" | "down" | "up")[] = q.area ? ["here"] : ["here", "down", "down", "down", "down", "up", "up", "up", "up", "up", "up", "up", "up"];
+    let dir: "down" | "up" = "down";
+    for (let k = 0; k < moves.length; k++) {
+      const mv = moves[k];
+      if (mv !== "here") {
+        // switching to up: first go back past where it started
+        const s = await window.milo.scrollPage(undefined, mv === "up").catch(() => null);
+        if (!s || !s.ok || s.moved === false) {
+          if (mv === "down" && dir === "down") {
+            dir = "up";
+            const firstUp = moves.indexOf("up");
+            if (firstUp > k) k = firstUp - 1;
+            continue;
+          }
+          break;
+        }
+        dir = mv;
+        await sleep(450);
+      }
+      // the first try uses the box it had (if any); after a scroll, look fresh
+      const r = await window.milo.look(q.mode, `question ${p.label}`, k === 0 ? p.box : null).catch(() => null);
       if (run !== runId.current || problemQ.current !== q) return;
-      const n = (l?: string) => (l ?? "").replace(/^(question|problem|q|#)\s*/i, "").trim().toLowerCase();
-      if (r && r.ok && r.lesson.found && r.box && n(r.label) === n(p.label)) {
-        bb("problem_found", { label: p.label, scrolls: tries });
+      if (r && r.ok && r.lesson.found && r.box && sameLabel(r.label, p.label)) {
+        bb("problem_found", { label: p.label, tries: k });
         return void lookRef.current(q.mode, `question ${p.label}`, null, q.byVoice, { preset: r, inQueue: true });
       }
-      if (q.area) break; // a picked area is a fixed spot: never scroll it
-      const s = await window.milo.scrollPage().catch(() => null);
-      if (!s || !s.ok || s.moved === false) break;
-      await sleep(500);
     }
+    if (run !== runId.current || problemQ.current !== q) return;
     bb("problem_not_found", { label: p.label });
     setBubble(null);
     await say(`I couldn't find ${spokenLabel(p.label)} on the page. Moving on.`);
-    if (problemQ.current === q) void problemsAfter();
+    if (run === runId.current && problemQ.current === q) void problemsAfter();
   };
   const startProblems = async (set: ProblemRun, nonstop: boolean) => {
     problemQ.current = { ...set, nonstop, waiting: false, choosing: false };
@@ -803,8 +826,9 @@ export default function App() {
   const areaAll = (text: string): boolean => {
     const t = text.toLowerCase();
     const fillIn = /\b(fill (it |this |them |these )?in|type (it|them|the answers?)|put (the )?answers? in)\b/.test(t);
+    const fast = SHOW_ONLY.test(t); // "just show me the answers": the fast answers, inside the area
     const oneByOne = paceFrom(text) === "one";
-    if (!((areaOn.current && !fillIn) || oneByOne)) return false;
+    if (!((areaOn.current && !fillIn && !fast) || oneByOne)) return false;
     bb("route_instant", { text, kind: "problem_set_route", area: areaOn.current, oneByOne });
     void look(/\b(teach|explain|help me (do|understand))\b/.test(t) ? "teach" : "do", text, null, true, { all: wantsAll(text) || !!wantedRange(text) });
     return true;
@@ -2673,6 +2697,7 @@ export default function App() {
   const runSweep = async (fillOverride?: boolean, fromTop = false) => {
     if (await heldBack("fill", "")) return;
     runId.current++;
+    problemQ.current = null; // a worksheet run ends any set of problems in progress
     hush();
     setChatOpen(false);
     setLesson(null);
@@ -2699,7 +2724,8 @@ export default function App() {
     say(sweepFill.current ? "Reading the page." : "Reading the page. I'll show you each answer and how I got it.").then(() => setBubble(null));
 
     const ask = lastAsk.current; // "...and fill in Jake for the name": the whole request goes with the plan
-    void fromTop; // the core always starts at the top now
+    // where to start: the student's place, moved up only to the start of the set (never the top of a long doc);
+    // the top only for "go back over it"
     // one question: lock on, put the answer in (or just show it)
     const doItem = async (it: SweepItem, items: SweepItem[]) => {
       show({ items, index: items.indexOf(it), status: "working" });
@@ -2736,6 +2762,12 @@ export default function App() {
           return r.ok && r.moved !== false;
         },
         top: async () => void (await window.milo.scrollTop()),
+        up: async () => {
+          show({ status: "scrolling" });
+          setBox(null);
+          const r = await window.milo.scrollPage(undefined, true);
+          return r.ok && r.moved !== false;
+        },
         next: async (at) => {
           // one question per page: press Next (never Submit) like a student would
           show({ status: "scrolling" });
@@ -2760,7 +2792,7 @@ export default function App() {
         },
       },
       // start where they are; a picked area never scrolls; "1 through 13" stops at 13
-      { fill: sweepFill.current, start: "here", noScroll: areaOn.current, range: wantedRange(ask) }
+      { fill: sweepFill.current, start: fromTop ? "top" : "here", noScroll: areaOn.current, range: wantedRange(ask) }
     );
     if (out.stopped) return show({ status: "stopped" });
     if (out.error) {
@@ -3347,7 +3379,7 @@ export default function App() {
       const q = problemQ.current;
       if (q?.waiting) {
         const t = text.toLowerCase();
-        const v = q.choosing ? (/\b(one at a time|one by one|each one|stop after|wait)\b/.test(t) ? "one" : /\b(all|nonstop|non-stop|every|straight through|the whole|them all)\b/.test(t) ? "all" : null) : queueVoice(text);
+        const v = q.choosing ? (/\b(one at a time|one by one|each one|stop after|wait|continue|next|go ahead|start)\b/.test(t) ? "one" : /\b(all|nonstop|non-stop|every|straight through|the whole|them all)\b/.test(t) ? "all" : null) : queueVoice(text);
         if (v) {
           bb("route_instant", { text, kind: "problem_set", v });
           if (v === "one" || v === "all") return void startProblems(q, v === "all");
@@ -3855,7 +3887,7 @@ export default function App() {
         const prev = lastCommand.current;
         const prevIsResume = !!prev && parse(stripGo(prev), { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind === "resume";
         if (r) r();
-        else if (prev && !prevIsResume && !resumeDepth.current) {
+        else if (prev && !prevIsResume && !resumeDepth.current && Date.now() - lastCommandAt.current < 120e3) {
           resumeDepth.current++;
           try {
             routeRef.current(prev);

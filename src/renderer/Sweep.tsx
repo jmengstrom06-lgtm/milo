@@ -84,8 +84,8 @@ export function Pin({ item, filled }: { item: SweepItem; filled: boolean }) {
     </div>
   ) : (
     // a long answer never goes on top of the page (it covered the next questions): a small tag, full text on the card
-    <div className="pin pin--tag" style={style} title={item.answer}>
-      ✓ {item.label}
+    <div className="pin pin--tag" style={style}>
+      #{item.label} · on the card
     </div>
   );
 }

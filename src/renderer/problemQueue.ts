@@ -1,5 +1,6 @@
 // Several problems in the area the student picked: Milo works them in number order, either nonstop or one at
 // a time (the student says "next"). Pure, so it's tested.
+import { labelNum } from "../main/sweepCore";
 
 export type Box = { x: number; y: number; width: number; height: number };
 export type Problem = { label: string; box: Box | null }; // box null = not on screen yet (Milo scrolls to find it)
@@ -43,6 +44,7 @@ export function inOrder(list: Problem[]): Problem[] {
 /** "do all of them", "solve every problem in the area", "each question": they want the whole set. (pure) */
 export function wantsAll(text: string): boolean {
   const t = text.toLowerCase();
+  if (/\b(parts?|steps?|pieces?|sections?) of (this|that|the|question|problem|number|#|\d)/.test(t)) return false; // "all parts of question 4" is one problem
   return (
     /\b(all|every|each)\b(?: (?:of )?(?:the|these|those|them))?\s*(?:\w+\s+){0,2}(problems?|questions?|ones?|parts?)\b/.test(t) ||
     /\b(all of (them|these|those|it)|the whole (thing|page|area|set)|them all|everything (in|on) (there|here|it|this|the area))\b/.test(t)
@@ -52,7 +54,7 @@ export function wantsAll(text: string): boolean {
 /** They named one ("number 4", "question 3", "the last one", "this one"): no need to ask about the rest. (pure) */
 export function namedOne(text: string): boolean {
   const t = text.toLowerCase();
-  return /(\b(number|question|problem|q)|#)\s*(\d+[a-z]?|[a-z]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen)\b|\b(the )?(first|second|third|last|next|bottom|top) (one|question|problem)\b|\b(this|that) one\b/.test(t) && !wantsAll(t);
+  return /\b(number|question|problem)\s+(\d+[a-z]?|[a-z]\b|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen)\b|\bq\d+\b|#\s*\d+|\b(the )?(first|second|third|last|next|bottom|top) (one|question|problem)\b|\b(this|that) one\b/.test(t) && !wantsAll(t);
 }
 
 /** While working through a set: what they said, if it's about the set. (pure) */
@@ -79,7 +81,8 @@ export const QUEUE_LINES = {
 /** "one by one, stop after each" -> one at a time; "nonstop", "all at once" -> nonstop; else they get asked. (pure) */
 export function paceFrom(text: string): "one" | "all" | null {
   const t = text.toLowerCase();
-  if (/\b(one (at a|by) (time|one)|stop after (each|every)|after each one|(let|until) (me|i) (tell|say)|wait for me|tell you when|pause after)\b/.test(t)) return "one";
+  // only when it's about a set ("each", "one by one"), so "don't submit until I say so" isn't a pace
+  if (/\b(one (at a|by) (time|one)|(stop|pause|wait) after (each|every)|after (each|every) (one|question|problem))\b/.test(t)) return "one";
   if (/\b(non-?stop|straight through|all at once|without stopping|don'?t stop|back to back)\b/.test(t)) return "all";
   return null;
 }
@@ -88,8 +91,11 @@ export function paceFrom(text: string): "one" | "all" | null {
 export function problemSet(visible: Problem[], range: { from: number; to: number } | null): Problem[] {
   const seen = inOrder(visible);
   if (!range) return seen;
-  const num = (l: string) => Number((l.match(/^(?:q|question|problem|#)?\s*(\d+)/i) ?? [])[1] ?? NaN);
   const out: Problem[] = [];
-  for (let n = range.from; n <= range.to && out.length < 60; n++) out.push(seen.find((p) => num(p.label) === n) ?? { label: String(n), box: null });
+  // every visible part of a number (3a, 3b) stays; a number not on screen yet is found later
+  for (let n = range.from; n <= range.to && out.length < 60; n++) {
+    const parts = seen.filter((p) => labelNum(p.label) === n);
+    out.push(...(parts.length ? parts : [{ label: String(n), box: null }]));
+  }
   return out;
 }

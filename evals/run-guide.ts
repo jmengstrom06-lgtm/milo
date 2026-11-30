@@ -10,7 +10,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { chromium, type Page } from "playwright";
 import { sweepPlan, teachFromScreen } from "../src/main/brain";
-import { labelNum, sweepCore, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
+import { inArea, labelNum, sweepCore, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 import { namedOne, paceFrom, problemSet, wantsAll } from "../src/renderer/problemQueue";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
@@ -29,15 +29,16 @@ const KEY: Record<string, RegExp> = {
   "13": /slate[\s\S]*phyllite[\s\S]*schist[\s\S]*gneiss/i,
 };
 
-async function open(pg: Page) {
+async function open(pg: Page, below = 0) {
   await pg.goto(FIXTURE);
   // the viewer, scrolled the way Jake had it: the practice final heading near the top of the screen
-  return pg.evaluate(() => {
+  // (below > 0: scrolled further down, past the start of the questions)
+  return pg.evaluate((below) => {
     const h = [...document.querySelectorAll("h2")].find((e) => e.textContent?.startsWith("Practice final"))!;
     const v = document.getElementById("viewer")!;
-    v.scrollTop = (h as HTMLElement).offsetTop - 60;
-    return v.scrollTop;
-  });
+    v.scrollTop = (h as HTMLElement).offsetTop - 60 + below;
+    return (h as HTMLElement).offsetTop - 60;
+  }, below);
 }
 const scrollTop = (pg: Page) => pg.evaluate(() => document.getElementById("viewer")!.scrollTop);
 /** Where a question's line sits on screen right now (for drawing an area around some of them). */
@@ -98,15 +99,16 @@ async function main() {
     const set = L?.target ? problemSet([{ label: L.target_label || L.topic, box: L.target }, ...(L.others ?? []).map((o) => ({ label: o.label, box: o }))], range) : [];
     const onScreen = set.filter((p) => p.box).length;
     const why = !L?.found ? "found nothing" : norm(L.target_label ?? "") !== "1" ? `started at ${L.target_label}` : !(wantsAll(ask) || range) ? "not seen as a set" : paceFrom(ask) !== "one" ? "didn't hear 'stop after each one'" : set.map((p) => p.label).join(",") !== nums(1, 10).join(",") ? `set is ${set.map((p) => p.label).join(",")}` : onScreen < 8 ? `only ${onScreen} of 10 located on screen` : /continue|tell me when|i'?ll stop/i.test(`${L.intro} ${L.summary}`) ? "the lesson still promises to wait for 'continue'" : true;
-    report("'first ten, stop after each one'", why, `target ${L?.target_label}, set ${set.map((p) => `${p.label}${p.box ? "" : "?"}`).join(" ")}, pace ${paceFrom(ask)}`);
+    report("'first ten, stop after each one'", why, `"${L?.intro}" / "${L?.summary}" target ${L?.target_label}, set ${set.map((p) => `${p.label}${p.box ? "" : "?"}`).join(" ")}, pace ${paceFrom(ask)}`);
   }
 
   // 3 + 4. the fast answers: "do one through thirteen" over the whole viewer, then inside a picked area
   for (const c of [
     { name: "'do one through thirteen' (read-only doc)", ask: "I have a practice final open, and I want you to do questions one through thirteen, please.", area: null as null | [number, number], want: nums(1, 13) },
     { name: "picked area 4-9 + fast answers", ask: "do this for me", area: [4, 10] as [number, number], want: nums(4, 9) },
-  ]) {
-    const start = await open(pg);
+    { name: "scrolled down past #1, 'do one through thirteen'", ask: "do one through thirteen", area: null, want: nums(1, 13), below: 560 },
+  ] as { name: string; ask: string; area: null | [number, number]; want: string[]; below?: number }[]) {
+    const start = await open(pg, c.below ?? 0);
     let area: { x: number; y: number; width: number; height: number } | null = null;
     if (c.area) {
       const t = (await yOf(pg, c.area[0])) - 6;
@@ -114,20 +116,28 @@ async function main() {
     }
     await dim(pg, area);
     let readOnly = false;
-    let minTop = start;
+    let minTop = await scrollTop(pg);
     const answers: Record<string, string> = {};
     const out = await sweepCore<SweepItemCore & { answer: string }>(
       {
         plan: async (skip) => {
-          const r = await sweepPlan(await shot(pg), { width: W, height: H }, skip, c.ask, "Jake");
+          // the same as the app's milo:sweep-plan: told about the area, and only questions inside it kept
+          const r = await sweepPlan(await shot(pg), { width: W, height: H }, skip, c.ask, "Jake", { area: !!area });
           if (!r.ok) return { ok: false as const, text: r.text };
-          return { ok: true as const, more: !!r.data.more_below, items: (r.data.questions ?? []).filter((q) => q && q.answer).map((q) => ({ label: String(q.label ?? ""), answer: q.answer, kind: (q.input?.kind ?? "none") as SweepItemCore["kind"], later: false })) };
+          return { ok: true as const, more: !!r.data.more_below, items: (r.data.questions ?? []).filter((q) => q && q.answer && (!area || (q.box && inArea(q.box, area)))).map((q) => ({ label: String(q.label ?? ""), answer: q.answer, kind: (q.input?.kind ?? "none") as SweepItemCore["kind"], later: false })) };
         },
         fill: async (it) => ((answers[it.label] = it.answer), false),
         scroll: async () => {
           const before = await scrollTop(pg);
           await pg.evaluate(() => document.getElementById("viewer")!.scrollBy(0, 480));
           await pg.waitForTimeout(150);
+          return (await scrollTop(pg)) !== before;
+        },
+        up: async () => {
+          const before = await scrollTop(pg);
+          await pg.evaluate(() => document.getElementById("viewer")!.scrollBy(0, -480));
+          await pg.waitForTimeout(150);
+          minTop = Math.min(minTop, await scrollTop(pg));
           return (await scrollTop(pg)) !== before;
         },
         top: async () => {
@@ -144,15 +154,17 @@ async function main() {
     const missing = c.want.filter((n) => !got.includes(n));
     const extra = got.filter((n) => !c.want.includes(n));
     const wrong = Object.entries(KEY).filter(([n]) => c.want.includes(n) && answers[n] !== undefined && !KEY[n].test(answers[n])).map(([n]) => `${n}: "${answers[n].slice(0, 60)}"`);
-    const why = out.empty ? "said there were no questions" : minTop < start - 5 ? "scrolled up / jumped to the top of the doc" : !readOnly ? "didn't see the page is read-only" : out.missed.length ? `said it couldn't fill ${out.missed.join(",")}` : missing.length ? `missed ${missing.join(",")}` : extra.length ? `answered ones not asked for: ${extra.join(",")}` : wrong.length ? `wrong vs the key: ${wrong.join("; ")}` : true;
+    // it may scroll up to the practice final's start, never into the lab notes above it
+    const why = out.empty ? "said there were no questions" : minTop < start - 300 ? "went up into the notes / the top of the doc" : !readOnly ? "didn't see the page is read-only" : out.missed.length ? `said it couldn't fill ${out.missed.join(",")}` : missing.length ? `missed ${missing.join(",")}` : extra.length ? `answered ones not asked for: ${extra.join(",")}` : wrong.length ? `wrong vs the key: ${wrong.join("; ")}` : true;
     report(c.name, why, `${got.join(" ")}${readOnly ? " (read-only)" : ""}`);
   }
 
   // 5. guard: naming one still means one
+  report("'answer number 4 in 2-3 sentences' is not a range", wantedRange("answer number 4 in 2-3 sentences") === null ? true : "read as a range", "named");
   report("'do number 7' is one problem", namedOne("do number 7") && !wantsAll("do number 7") ? true : "treated as a set", "named");
 
   await browser.close();
-  console.log(`\n${5 - fails.length} of 5 study guide cases passed`);
+  console.log(`\n${7 - fails.length} of 7 study guide cases passed`);
   if (fails.length) process.exit(1);
 }
 void main();

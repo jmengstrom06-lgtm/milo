@@ -60,3 +60,39 @@ describe("Nov 30: 'go through each of the first ten, stop after each one'", () =
     expect(wantsAll("go through each of the first ten questions")).toBe(true);
   });
 });
+
+import { noSetTalk } from "../src/main/brain";
+import { inArea } from "../src/main/sweepCore";
+describe("the review's false positives", () => {
+  it("plurals and parts are not one named problem or a set", () => {
+    expect(namedOne("do these problems")).toBe(false);
+    expect(namedOne("do the questions in my area")).toBe(false);
+    expect(namedOne("question 4")).toBe(true);
+    expect(namedOne("do q3")).toBe(true);
+    expect(wantsAll("solve all parts of question 4")).toBe(false);
+    expect(wantsAll("explain each step of this problem")).toBe(false);
+  });
+  it("'until I say so' about submitting isn't a pace", () => {
+    expect(paceFrom("fill in the worksheet but don't submit until I say so")).toBeNull();
+    expect(paceFrom("tell you when I'm ready")).toBeNull();
+    expect(paceFrom("Stop after each one, and let me tell you when to move on.")).toBe("one");
+  });
+  it("3a and 3b both stay in a range", () => {
+    expect(problemSet([P("3b", 40), P("3a", 30), P("2", 20)], { from: 2, to: 4 }).map((p) => p.label)).toEqual(["2", "3a", "3b", "4"]);
+  });
+});
+
+describe("Nov 30 bench findings", () => {
+  it("a lesson never promises to wait for 'continue' (the app runs the set)", () => {
+    expect(noSetTalk("Question 1 is a divergent boundary with the youngest crust at the ridge center. Tell me when to continue to question 2.")).toBe("Question 1 is a divergent boundary with the youngest crust at the ridge center.");
+    expect(noSetTalk("Starting with question one. I'll stop after each one until you say continue.")).not.toMatch(/continue|stop after/i);
+    expect(noSetTalk("Slab dips east under South America.")).toBe("Slab dips east under South America.");
+  });
+  it("only questions inside a picked area", () => {
+    const a = { x: 320, y: 260, width: 640, height: 210 };
+    expect(inArea({ x: 334, y: 266, width: 600, height: 16 }, a)).toBe(true);
+    expect(inArea({ x: 334, y: 147, width: 600, height: 30 }, a)).toBe(false);
+    expect(inArea({ x: 334, y: 480, width: 600, height: 16 }, a)).toBe(false);
+    expect(inArea({ x: 334, y: 455, width: 600, height: 60 }, a)).toBe(true); // a tall box judged by its first line
+  });
+});

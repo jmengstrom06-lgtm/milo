@@ -15,6 +15,7 @@ function fakePage(qs: { label: string; y: number; kind?: SweepItemCore["kind"] }
   return {
     filled,
     at: () => top,
+    setTop: async (t: number) => void (top = t),
     moves: () => ({ scrolls, tops }),
     deps: {
       plan: async (skip: string[]) => ({
@@ -207,12 +208,66 @@ describe("what they asked for", () => {
     expect(wantedRange("questions 4 to 9")).toEqual({ from: 4, to: 9 });
     expect(wantedRange("do 1-10")).toEqual({ from: 1, to: 10 });
     expect(wantedRange("go through each of the first ten questions")).toEqual({ from: 1, to: 10 });
-    expect(wantedRange("twenty one through twenty seven")).toEqual({ from: 21, to: 27 });
+    expect(wantedRange("do twenty one through twenty seven")).toEqual({ from: 21, to: 27 });
+    expect(wantedRange("problems 1-10")).toEqual({ from: 1, to: 10 });
+    expect(wantedRange("I want you to do questions one through thirteen, please")).toEqual({ from: 1, to: 13 });
     expect(wantedRange("do this for me")).toBeNull();
     expect(wantedRange("it has twenty seven questions")).toBeNull();
+    // the review's list: everyday numbers that are not a set of questions
+    for (const t of ["answer number 4 in 2-3 sentences", "explain this in one to two sentences", "solve the integral from 1 to 4", "what is 7-9", "it's from 2 to 3 pm", "do number 4, it's worth 10 to 15 points", "skip the first two and do the rest", "skip the first two questions", "the first ten minutes", "do the problems on pages 10-12", "do 2 to 3 sentences for each"])
+      expect(wantedRange(t), t).toBeNull();
   });
   it("question numbers from labels", () => {
     expect([labelNum("3"), labelNum("Q12"), labelNum("2 top"), labelNum("5a")]).toEqual([3, 12, 2, 5]);
     expect(labelNum("Name")).toBeNaN();
+  });
+});
+
+describe("the review's cases", () => {
+  // the study guide: lab notes with numbered steps near the top, the practice final much lower
+  const doc = [
+    ...Array.from({ length: 5 }, (_, i) => ({ label: String(i + 1), y: 400 + i * 60, kind: "none" as const })), // lab steps (the AI may call them questions)
+    ...Array.from({ length: 27 }, (_, i) => ({ label: String(i + 1), y: 5000 + i * 60, kind: "none" as const })),
+  ];
+  const withUp = (p: ReturnType<typeof fakePage>, step = 480) => ({
+    ...p.deps,
+    up: async () => {
+      const before = p.at();
+      await p.setTop(Math.max(0, before - step));
+      return p.at() !== before;
+    },
+  });
+  it("scrolled down to 20-27, 'do 1 through 13': goes up to the practice final's #1, not the lab steps at the top", async () => {
+    const p = fakePage(doc, { startAt: 5000 + 19 * 60, view: 600 });
+    const o = await sweepCore(withUp(p), { fill: true, start: "here", range: { from: 1, to: 13 } });
+    expect(o.results.map((r) => r.label)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"]);
+    expect(p.moves().tops).toBe(0);
+    expect(p.at()).toBeGreaterThan(4000); // never went back to the lab notes
+  });
+  it("a normal worksheet scrolled to #11 in show mode still gets 1 to 20", async () => {
+    const p = fakePage(sheet(20), { startAt: 100 + 10 * 140, view: 800 });
+    const o = await sweepCore(withUp(p), { fill: false, start: "here" });
+    expect(o.results.map((r) => Number(r.label)).sort((a, b) => a - b)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+  });
+  it("a range number never seen is said, even when just showing answers", async () => {
+    const p = fakePage(doc.slice(5, 5 + 10), { startAt: 4950, view: 2000 });
+    const o = await sweepCore(p.deps, { fill: false, start: "here", range: { from: 1, to: 13 } });
+    expect(o.unseen).toEqual(["11", "12", "13"]);
+    expect(sweepSummary(o, false)).toMatch(/couldn't find numbers 11, 12 and 13/);
+  });
+  it("blanks that look typeable but nothing takes: read-only, answers on the card", async () => {
+    const qs = Array.from({ length: 6 }, (_, i) => ({ label: String(i + 1), y: 100 + i * 100, kind: "type" as const }));
+    const p = fakePage(qs, { view: 900 });
+    const o = await sweepCore({ ...p.deps, fill: async () => false }, { fill: true, start: "here" });
+    expect(o.readOnly).toBe(true);
+    expect(o.missed).toEqual([]);
+  });
+  it("a range keeps the Name field and doesn't change the caller's deps", async () => {
+    const p = fakePage([{ label: "Name", y: 50 }, ...sheet(6)], { view: 2000 });
+    const deps = p.deps;
+    const plan = deps.plan;
+    const o = await sweepCore(deps, { fill: true, start: "here", range: { from: 2, to: 4 } });
+    expect(o.results.map((r) => r.label).sort()).toEqual(["2", "3", "4", "Name"]);
+    expect(deps.plan).toBe(plan);
   });
 });

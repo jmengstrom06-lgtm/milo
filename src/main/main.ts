@@ -53,6 +53,7 @@ import { checkMath, isQuantitative, type MathVerdict } from "./mathcheck";
 import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
+import { inArea } from "./sweepCore";
 import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, dueSoon as d2lDue, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
@@ -334,13 +335,13 @@ async function focusedJpeg(shot: Shot, max: number, said = "", named = true) {
     overlay?.webContents.send("milo:target-ask", f.ask);
     return { ask: true as const, small };
   }
-  if (!f.box) return { ask: false as const, small, how: f.how };
+  if (!f.box) return { ask: false as const, small, how: f.how, box: null };
   const { width, height } = small.size;
   const k = small.k;
   const resized = k < 1 ? shot.full.resize({ width, height, quality: "best" }) : shot.full;
   const dimmed = dimOutside(resized, f.box);
   bb("area", "focus", { how: f.how, label: f.label });
-  return { ask: false as const, small: { ...small, b64: dimmed.toJPEG(85).toString("base64") }, how: f.how, label: f.label };
+  return { ask: false as const, small: { ...small, b64: dimmed.toJPEG(85).toString("base64") }, how: f.how, label: f.label, box: f.box };
 }
 const ASKED = { ok: false as const, text: "", asked: true };
 
@@ -1709,10 +1710,14 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
   const cap = await captureScreen();
   if (!cap.ok) return cap;
   const { shot } = cap;
-  const small = (await focusedJpeg(shot, 1568, "", false)).small;
+  const fj = await focusedJpeg(shot, 1568, "", false);
+  const small = fj.small;
   const k = small.k * shot.pxPerPt;
-  const r = await sweepPlan(small.b64, small.size, skip ?? [], String(extra ?? "").slice(0, 400), String(name ?? "").slice(0, 40));
+  // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
+  const area = !fj.ask && fj.how === "picked" ? fj.box : null;
+  const r = await sweepPlan(small.b64, small.size, skip ?? [], String(extra ?? "").slice(0, 400), String(name ?? "").slice(0, 40), { area: !!area });
   if (!r.ok) return r;
+  if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
   const { bounds, workArea } = shot;
   const bottom = workArea.y + workArea.height - 70; // a box this close to the edge is often half hidden: do it after scrolling
   const toOverlay = (x: number, y: number) => ({ x: bounds.x + x / k - workArea.x, y: bounds.y + y / k - workArea.y });
@@ -1812,7 +1817,7 @@ ipcMain.handle("milo:scroll-top", async () => {
     overlay?.setFocusable(true);
   }
 });
-ipcMain.handle("milo:scroll-page", async (_e, frame?: ScreenRect) => {
+ipcMain.handle("milo:scroll-page", async (_e, frame?: ScreenRect, up?: boolean) => {
   // Scroll ~60% of what Milo is looking at (the picked area / the work window / the screen), with the pointer
   // over it so the right pane scrolls. Then compare: if nothing moved, that was the end of the page.
   handsBusy++;
@@ -1826,15 +1831,16 @@ ipcMain.handle("milo:scroll-page", async (_e, frame?: ScreenRect) => {
     const before = await captureScreen();
     const cx = area!.x + area!.width / 2;
     const cy = area!.y + area!.height / 2;
-    const native = await scrollAt(cx, cy, Math.max(150, area!.height * 0.55));
+    const amount = Math.max(150, area!.height * 0.55);
+    const native = await scrollAt(cx, cy, up ? -amount : amount);
     if (!native) {
       await pressKeys("escape"); // older helper: keyboard (leave any text box so the page itself scrolls)
-      await pressKeys("pagedown");
+      await pressKeys(up ? "pageup" : "pagedown");
     }
     await sleep(650);
     const after = await captureScreen();
     const moved = before.ok && after.ok ? changed(thumb(before.shot.full), thumb(after.shot.full)) : true;
-    bb("sweep", "scroll", { native, moved });
+    bb("sweep", "scroll", { native, moved, up: !!up });
     return { ok: true, moved };
   } catch (err) {
     return { ok: false, text: (err as Error).message };
