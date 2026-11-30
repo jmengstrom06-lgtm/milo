@@ -197,7 +197,7 @@ async function main() {
       }
       const st = saved as WriteState | null;
       const before = st ? spec.parts.length - partsLeft(st).length : 0;
-      const r = await writeToSpec(BRIEF, spec, {}, { onProgress: () => {}, resume: st, makeDoc: async () => ({ url: "doc://x" }) });
+      const r = await writeToSpec(BRIEF, spec, {}, { onProgress: () => {}, resume: st, selfCheck: false, makeDoc: async () => ({ url: "doc://x" }) }); // resume alone (the self-check may rightly rewrite a part)
       const same = st ? st.texts.every((t, i) => !t || partsLeft(st).includes(i) || r.texts[i].replace(/ \[CHECK:[^\]]*\]/g, "").slice(0, 300) === t.slice(0, 300)) : false;
       why = !stopped ? "the stop didn't stop it" : !before ? "nothing was saved before the stop" : before >= spec.parts.length ? "every part finished before the stop (nothing to resume)" : !same ? "rewrote parts that were already done" : r.words < spec.totalWords * 0.9 ? `${r.words} of ${spec.totalWords} words after finishing` : true;
       console.log(`${why === true ? "PASS" : "FAIL"} stop and finish: ${before} of ${spec.parts.length} parts saved at the stop, finished to ${r.words} words, ${Math.round((Date.now() - t0) / 1000)}s${why === true ? "" : `\n   !! ${why}`}`);
