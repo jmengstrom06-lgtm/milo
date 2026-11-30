@@ -156,6 +156,8 @@ contextBridge.exposeInMainWorld("milo", {
   gradeScore: (q: { course: string; name: string; earned: number; possible?: number }) => ipcRenderer.invoke("milo:grade-score", q),
   gradeNow: (course: string, portal?: string) => ipcRenderer.invoke("milo:grade-now", course, portal),
   d2lDue: (portal: string) => ipcRenderer.invoke("milo:d2l-due", portal),
+  d2lCourses: (portal: string) => ipcRenderer.invoke("milo:d2l-courses", portal),
+  accountEnsure: () => ipcRenderer.invoke("milo:account-ensure"),
   d2lCheck: (portal: string) => ipcRenderer.invoke("milo:d2l-check", portal),
   classesSync: (portal: string) => ipcRenderer.invoke("milo:classes-sync", portal),
   suggest: (said: string) => ipcRenderer.invoke("milo:suggest", said),

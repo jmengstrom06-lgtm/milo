@@ -43,7 +43,9 @@ const CSS = `
 .miloart--sleep .miloart__move{animation-duration:5s}
 .miloart__pop{position:relative;width:100%;height:100%;transform-origin:50% 100%;animation:miloPop .45s cubic-bezier(.34,1.56,.64,1)}
 .miloart__pop img{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;user-select:none}
-@media (prefers-reduced-motion: reduce){.miloart__move,.miloart__pop{animation:none!important}}
+@keyframes miloScarf{0%{transform:translateY(-22%) scale(1.15);opacity:0}45%{transform:translateY(3%) scale(.97);opacity:1}70%{transform:translateY(-1.5%) scale(1.01)}100%{transform:none;opacity:1}}
+.miloart__scarf{position:absolute;inset:0;transform-origin:50% 60%;animation:miloScarf .7s cubic-bezier(.34,1.4,.64,1) both}
+@media (prefers-reduced-motion: reduce){.miloart__move,.miloart__pop,.miloart__scarf{animation:none!important}}
 `;
 let styled = false;
 function useStyles() {
@@ -110,11 +112,11 @@ export default function MiloArt({ pose, speaking = false, height, flip = false, 
             <img key={f} src={ART[f]} alt="" draggable={false} style={{ opacity: f === show ? 1 : 0 }} />
           ))}
           {scarfColor && (
-            <>
+            <div className="miloart__scarf" key={scarfColor}>
               {/* the scarf is drawn in white; its school color is laid on and its knit shading multiplied back over */}
               <div style={{ position: "absolute", inset: 0, background: scarfColor, WebkitMaskImage: `url(${scarfArt})`, maskImage: `url(${scarfArt})`, WebkitMaskSize: "100% 100%", maskSize: "100% 100%" }} />
               <img src={scarfArt} alt="" draggable={false} style={{ mixBlendMode: "multiply" }} />
-            </>
+            </div>
           )}
         </div>
       </div>

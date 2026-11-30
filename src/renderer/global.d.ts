@@ -216,7 +216,7 @@ declare global {
       stt: (audio: ArrayBuffer) => Promise<{ ok: true; text: string } | Err>;
       micAccess: () => Promise<boolean>;
       tts: (text: string, urgent?: boolean, around?: { previous?: string; next?: string }) => Promise<{ ok: true; audio: string } | Err>;
-      account: () => Promise<{ signedIn: boolean; email: string }>;
+      account: () => Promise<{ signedIn: boolean; email: string; guest?: boolean }>;
       accountSend: (email: string) => Promise<{ ok: boolean; text: string }>;
       perms: () => Promise<{ mic: boolean; screen: boolean; hands: boolean }>;
       profileGet: () => Promise<Record<string, string>>;
@@ -300,6 +300,8 @@ declare global {
       onPaperProgress: (fn: (p: { stage: string; text: string; url?: string; step?: number; of?: number }) => void) => () => void;
       d2lFeedUrl: (portal: string) => Promise<string | null>;
       d2lSubscribeUrl: (portal: string) => Promise<string | null>;
+      d2lCourses: (portal: string) => Promise<{ ok: true; courses: { name: string; short: string }[] } | { ok: false; signin: boolean; text: string }>;
+      accountEnsure: () => Promise<boolean>;
       d2lDue: (portal: string) => Promise<{ ok: true; items: { title: string; course: string; due: string; due_iso?: string; kind?: string }[] } | { ok: false; signin: boolean; text: string }>;
       syllabus: (course: string) => Promise<{ ok: boolean; text: string }>;
       exam: (q: { course: string; kind?: string; extra?: string }) => Promise<{ ok: true; topic: string; questions: { q: string; choices: string[]; correct: number; explain: string }[] } | { ok: false; text: string }>;

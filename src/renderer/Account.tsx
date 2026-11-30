@@ -75,7 +75,7 @@ export default function AccountChip() {
         <div className="acct">
           {acct.signedIn ? (
             <>
-              <div className="acct__row">Signed in as {acct.email}</div>
+              <div className="acct__row">{acct.email ? `Signed in as ${acct.email}` : "Signed in on this Mac"}</div>
               <button className="chip" onClick={out}>Sign out</button>
             </>
           ) : step === "email" ? (

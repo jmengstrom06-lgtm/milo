@@ -72,7 +72,7 @@ import { models } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
 import { binaryPath, stopNative } from "./native";
-import { account, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
+import { account, ensureAccount, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
@@ -1411,6 +1411,15 @@ ipcMain.handle("milo:d2l-open-chrome", async (_e, url: string) => {
     return false;
   }
 });
+/** This term's classes on D2L (first run shows them as they come in). */
+ipcMain.handle("milo:d2l-courses", async (_e, portal: string) => {
+  try {
+    const list = await d2lCourses(String(portal));
+    return { ok: true as const, courses: list.filter((c) => !/ Lab$/.test(c.short)).map((c) => ({ name: c.name, short: c.short })) };
+  } catch (e) {
+    return { ok: false as const, signin: e instanceof SignInNeeded, text: (e as Error).message };
+  }
+});
 ipcMain.handle("milo:d2l-due", async (_e, portal: string) => {
   try {
     return { ok: true as const, items: await d2lDue(String(portal)) };
@@ -2365,6 +2374,7 @@ ipcMain.handle("milo:tts", (_e, text: string, urgent?: boolean, around?: { previ
 
 // ---------- account + memory ----------
 ipcMain.handle("milo:account", () => account());
+ipcMain.handle("milo:account-ensure", async () => (await ensureAccount().catch(() => false)) && account().signedIn);
 ipcMain.handle("milo:account-send", (_e, email: string) => sendCode(email));
 ipcMain.handle("milo:account-verify", async (_e, email: string, code: string) => {
   const r = await verifyCode(email, code);
@@ -2523,6 +2533,7 @@ app.whenReady().then(() => {
   }
   // Ready for an emailed sign-in link even if Milo restarted after sending it.
   void startCallbackServer();
+  void ensureAccount(); // a quiet account from the first launch, so Milo talks in his real voice right away
   // Pick up where we left off: account, memories.
   const uid = userId();
   if (uid) identify(uid, account().email);

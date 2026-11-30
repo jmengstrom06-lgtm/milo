@@ -38,6 +38,11 @@ function macClip(key: string): Promise<Clip> {
     .catch((): Clip => ({ ok: false }));
 }
 
+/** The account just came online: try the natural voice again right away (a "no-key" pause from before it existed). */
+export function voiceReady() {
+  elevenDownUntil = 0;
+}
+
 /** Start generating audio for a line now, so it's ready when Milo needs it. */
 export function prefetch(text: string, urgent = false, around?: { previous?: string; next?: string }): Promise<Clip> {
   const key = text.trim();
