@@ -322,7 +322,7 @@ Each fact under 20 words, third person ("Takes STAT 2023 with Dr. Lee"). Never r
 /** Drops sentences where a lesson promises to pace a set ("Tell me when to continue to question 2", "I'll stop
  *  after each one"): the app does that, and a promise it doesn't keep leaves the student stuck. (pure) */
 export function noSetTalk(text: string): string {
-  const bad = /\b(continue|move on|go on|keep going|next (one|question|problem)|on to (question|number)|i'?ll (stop|wait|pause)|until you say|when you'?re ready|tell me when|let me know when)\b/i;
+  const bad = /\b(continue|move on|go on|keep going|next (one|question|problem)|on to (question|number)|ready for (question|number|the next|#)|question (two|2) (is )?next|i'?ll (stop|wait|pause)|until you say|whenever you(?:'re ready| say| want)|when you'?re ready|tell me when|let me know when)\b/i;
   const parts = text.split(/(?<=[.!?])\s+/);
   const kept = parts.filter((p) => !bad.test(p));
   return kept.length ? kept.join(" ") : text.replace(/\s*(tell me when|let me know when)[^.!?]*[.!?]?/i, "").trim();

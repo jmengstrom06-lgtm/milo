@@ -98,7 +98,7 @@ async function main() {
     const range = wantedRange(ask);
     const set = L?.target ? problemSet([{ label: L.target_label || L.topic, box: L.target }, ...(L.others ?? []).map((o) => ({ label: o.label, box: o }))], range) : [];
     const onScreen = set.filter((p) => p.box).length;
-    const why = !L?.found ? "found nothing" : norm(L.target_label ?? "") !== "1" ? `started at ${L.target_label}` : !(wantsAll(ask) || range) ? "not seen as a set" : paceFrom(ask) !== "one" ? "didn't hear 'stop after each one'" : set.map((p) => p.label).join(",") !== nums(1, 10).join(",") ? `set is ${set.map((p) => p.label).join(",")}` : onScreen < 8 ? `only ${onScreen} of 10 located on screen` : /continue|tell me when|i'?ll stop/i.test(`${L.intro} ${L.summary}`) ? "the lesson still promises to wait for 'continue'" : true;
+    const why = !L?.found ? "found nothing" : norm(L.target_label ?? "") !== "1" ? `started at ${L.target_label}` : !(wantsAll(ask) || range) ? "not seen as a set" : paceFrom(ask) !== "one" ? "didn't hear 'stop after each one'" : set.map((p) => p.label).join(",") !== nums(1, 10).join(",") ? `set is ${set.map((p) => p.label).join(",")}` : onScreen < 8 ? `only ${onScreen} of 10 located on screen` : /continue|tell me when|i'?ll stop|whenever you|ready for (question|number|the next)/i.test(`${L.intro} ${L.summary}`) ? "the lesson still promises to wait for 'continue'" : true;
     report("'first ten, stop after each one'", why, `"${L?.intro}" / "${L?.summary}" target ${L?.target_label}, set ${set.map((p) => `${p.label}${p.box ? "" : "?"}`).join(" ")}, pace ${paceFrom(ask)}`);
   }
 

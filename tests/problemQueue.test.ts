@@ -87,6 +87,7 @@ describe("Nov 30 bench findings", () => {
     expect(noSetTalk("Question 1 is a divergent boundary with the youngest crust at the ridge center. Tell me when to continue to question 2.")).toBe("Question 1 is a divergent boundary with the youngest crust at the ridge center.");
     expect(noSetTalk("Starting with question one. I'll stop after each one until you say continue.")).not.toMatch(/continue|stop after/i);
     expect(noSetTalk("Slab dips east under South America.")).toBe("Slab dips east under South America.");
+    expect(noSetTalk("The youngest crust is at the center. Ready for question two whenever you say.")).toBe("The youngest crust is at the center.");
   });
   it("only questions inside a picked area", () => {
     const a = { x: 320, y: 260, width: 640, height: 210 };
