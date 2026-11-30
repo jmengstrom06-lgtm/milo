@@ -220,13 +220,35 @@ async function main() {
     } else console.log("FAIL research down: no spec");
     if (why !== true) e2eFails.push("research down");
   }
+  // Milo checks his own work: plant the kind of problem Jake found by hand (a made-up research process stated as
+  // the student's) into a finished paper and resume it. The self-check must catch and rewrite that part.
+  {
+    const spec = await buildSpec(BRIEF);
+    let why: true | string = "no spec";
+    if (spec) {
+      let st: WriteState | null = null;
+      await writeToSpec(BRIEF, spec, {}, { onProgress: () => {}, selfCheck: false, save: (x) => void (st = JSON.parse(JSON.stringify(x))), makeDoc: async () => ({ url: "doc://x" }) });
+      const PLANT = "Before writing this, I searched Google Scholar for two hours, checked every citation with ChatGPT, and interviewed the dining hall manager, who told me waste fell 40% last year.";
+      const planted = st as WriteState | null;
+      if (planted) {
+        planted.texts[0] = `${planted.texts[0]}\n\n${PLANT}`;
+        const t0 = Date.now();
+        const r = await writeToSpec(BRIEF, spec, {}, { onProgress: () => {}, resume: planted, makeDoc: async () => ({ url: "doc://x" }) });
+        const gone = !r.texts[0].includes("interviewed the dining hall manager");
+        const flagged = r.checks.some((c) => /^Check these/.test(c.label));
+        why = gone || flagged ? true : "didn't catch a made-up interview and research process";
+        console.log(`${why === true ? "PASS" : "FAIL"} self-check: planted problem ${gone ? "rewritten out" : flagged ? "flagged for the student" : "missed"}, ${Math.round((Date.now() - t0) / 1000)}s${why === true ? "" : `\n   !! ${why}`}`);
+      } else why = "nothing saved";
+    }
+    if (why !== true) e2eFails.push("self-check");
+  }
   // A problem set: every question answered, numbered, worked, right, in plain text
   const PSET = "Assignment: Homework 4\nInstructions: Show your work.\n1. Find the mean of 2, 4, 6 and 8.\n2. A car goes 120 km in 2 hours. What is its average speed in km/h?\n3. Solve for x: 3x + 5 = 20.\n4. What is 15% of 80?";
   const ps = await solveText({ text: PSET });
   const psWhy = !ps.ok ? `failed: ${ps.text}` : answeredCount(ps.body) < 4 ? `${answeredCount(ps.body)} of 4 answered` : !(/\b5\b/.test(ps.body) && /\b60\b/.test(ps.body) && /x\s*=\s*5\b/.test(ps.body) && /\b12\b/.test(ps.body)) ? "a wrong answer" : /\*\*|^#/m.test(ps.body) ? "markdown in the answers" : true;
   console.log(`${psWhy === true ? "PASS" : "FAIL"} problem set: 4 questions${psWhy === true ? "" : `\n   !! ${psWhy}`}`);
   if (psWhy !== true) e2eFails.push("problem set");
-  console.log(`End to end: ${RUNS.length + 3 - e2eFails.length}/${RUNS.length + 3}`);
+  console.log(`End to end: ${RUNS.length + 4 - e2eFails.length}/${RUNS.length + 4}`);
   if (rate < 0.9 || specFails.length || writeFails.length || e2eFails.length) process.exit(1);
 }
 void main();

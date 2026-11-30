@@ -235,6 +235,73 @@ async function sourcesFor(p: Part, need: number, used: Set<string>, field: strin
 
 /** One part, at its full length. The model can spend its budget thinking and stop early (Nov 28: parts came back
  *  with 0-133 of 825 words), so: lots of room, and if it comes back short, continue from exactly where it stopped. */
+const REVIEW_TOOL = {
+  name: "review_parts",
+  description: "Whether each part meets the assignment's requirements.",
+  input_schema: {
+    type: "object",
+    properties: {
+      parts: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            n: { type: "integer", description: "The part's number." },
+            ok: { type: "boolean" },
+            problems: { type: "array", items: { type: "string" }, description: "Specific, fixable problems a professor would mark down. Empty when ok." },
+          },
+          required: ["n", "ok", "problems"],
+        },
+      },
+    },
+    required: ["parts"],
+  },
+};
+/** The reviewer's answer made usable (lists sometimes arrive as JSON text). (pure) */
+export function readReview(raw: unknown, count: number): { n: number; ok: boolean; problems: string[] }[] | null {
+  let v = raw;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(v)) return null;
+  return v
+    .map((x) => {
+      const o = (x ?? {}) as { n?: unknown; ok?: unknown; problems?: unknown };
+      let probs = o.problems;
+      if (typeof probs === "string") {
+        try {
+          probs = JSON.parse(probs);
+        } catch {
+          probs = [probs];
+        }
+      }
+      const problems = (Array.isArray(probs) ? probs : []).map((q) => String(q).trim()).filter(Boolean).slice(0, 5);
+      return { n: Number(o.n), ok: o.ok === true || o.ok === "true" || !problems.length, problems };
+    })
+    .filter((x) => Number.isInteger(x.n) && x.n >= 1 && x.n <= count);
+}
+async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[]) {
+  const parts = plan.parts.map((p, i) => `### Part ${i + 1}: ${p.heading}\nGoal: ${p.goal}\nRequired structure: ${p.components.join(" | ") || "(as the goal says)"}\n${p.experience ? "Needs the student's own experience (a [YOUR EXAMPLE: ...] placeholder is the correct way to leave it for them).\n" : ""}Text:\n${(texts[i] || "(not written)").slice(0, 6000)}`).join("\n\n");
+  const r = await callTool<{ parts: unknown }>(
+    {
+      model: models.smart(),
+      max_tokens: 3000,
+      system: `You check a college student's draft against the assignment's requirements, like a strict teaching assistant, before the student sees it. For each part decide ok or not.
+Flag only real problems a professor would mark down: a required component missing or out of order; not doing what the part's goal asks; off topic; text that talks to the student or about the AI instead of being the assignment; a personal story, the student's own research process, or a real-sounding company presented as fact when the student never gave it (bracketed placeholders are fine); invented statistics or quotes.
+Don't flag length, citation formatting or style preferences. Problems must be short and specific enough to fix.`,
+      tools: [REVIEW_TOOL],
+      tool_choice: { type: "auto" },
+      messages: [{ role: "user", content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThe draft, part by part:\n\n${parts}` }],
+    },
+    REVIEW_TOOL.name
+  ).catch(() => null);
+  return r?.ok ? readReview(r.data.parts, plan.parts.length) : null;
+}
+
 /** Not assignment text: the model talking to the student instead (declining, offering options, asking what
  *  they want). That must never land in their paper. (pure) */
 export function notAssignmentText(t: string): boolean {
@@ -253,11 +320,11 @@ export const plainText = (t: string) =>
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^\s*[-*•]\s+/gm, "")
     .trim();
-export async function writePartFull(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string): Promise<string> {
+export async function writePartFull(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string, fix = ""): Promise<string> {
   let text = "";
   for (let round = 0; round < 4 && countWords(text) < p.words * 0.9; round++) {
     const left = Math.max(120, p.words - countWords(text));
-    const more = await writePart(brief, spec, p, i, srcs, experience, soFar, text, round === 0 ? Math.max(12000, p.words * 6 + 6000) : 20000, left).catch((e) => {
+    const more = await writePart(brief, spec, p, i, srcs, experience, soFar, text, round === 0 ? Math.max(12000, p.words * 6 + 6000) : 20000, left, fix).catch((e) => {
       bb("assignment", "part_error", { n: i + 1, round, error: (e as Error).message.slice(0, 100) });
       return "";
     });
@@ -272,7 +339,7 @@ export async function writePartFull(brief: string, spec: Spec, p: Part, i: numbe
   }
   return text;
 }
-async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string, sofarPart = "", room = 12000, left = p.words): Promise<string> {
+async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string, sofarPart = "", room = 12000, left = p.words, fix = ""): Promise<string> {
   const style = spec.style === "MLA" ? "MLA" : "APA";
   const list = srcs.map((s, n) => `[${n + 1}] cite as ${citeAs(s, style)}: ${s.title} (${s.container || "journal"}, ${s.year ?? ""})\n    abstract: ${s.notes}`).join("\n");
   const books = (spec.textbooks ?? []).map((b) => `- cite as ${citeAs({ authors: b.names, year: b.year }, style)}: ${b.reference}`).join("\n");
@@ -290,7 +357,7 @@ ${needsMe ? (experience ? `The student's own real experience for this part is be
     messages: [
       {
         role: "user",
-        content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThis part (${i + 1} of ${spec.parts.length}): ${p.heading}\nGoal: ${p.goal}\n\nSources:\n${list || "(none found: write from the course material and don't cite)"}\n\n${experience ? `The student's experience:\n${experience}\n\n` : ""}${soFar.slice(0, 3000)}\n\n${sofarPart ? `What's written of THIS part so far:\n${sofarPart}\n\nContinue it from exactly where it stops (finish a cut-off sentence first), covering the rest of the required structure. Don't repeat anything already written.` : "Write this part now."}`,
+        content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThis part (${i + 1} of ${spec.parts.length}): ${p.heading}\nGoal: ${p.goal}\n\nSources:\n${list || "(none found: write from the course material and don't cite)"}\n\n${experience ? `The student's experience:\n${experience}\n\n` : ""}${soFar.slice(0, 3000)}\n\n${sofarPart ? `What's written of THIS part so far:\n${sofarPart}\n\nContinue it from exactly where it stops (finish a cut-off sentence first), covering the rest of the required structure. Don't repeat anything already written.` : `Write this part now.${fix ? `\n\nA reviewer checked an earlier draft of this part against the requirements and found these problems. Write it fresh and make sure none of them happen again:\n${fix}` : ""}`}`,
       },
     ],
   });
@@ -342,7 +409,7 @@ export class Stopped extends Error {
   }
 }
 
-export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void; search?: Search; researchMs?: number }) {
+export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void; search?: Search; researchMs?: number; selfCheck?: boolean }) {
   const t0 = Date.now();
   const status: PartStatus[] = spec.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" }));
   const tell = (stage: SpecProgress["stage"], text: string, url?: string) => opts.onProgress({ stage, text, parts: status.map((x) => ({ ...x })), url });
@@ -409,6 +476,31 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   }
   await Promise.all(writing);
   if (opts.aborted?.()) throw new Stopped(); // everything written so far is saved: a resume writes only what's left
+  // Milo checks his own work before the student sees it: a reviewer reads every part against the instructions,
+  // and any part with a real problem is rewritten once with the problems spelled out (Nov 29: the reel lesson,
+  // and the made-up research process and invented company Jake found by hand)
+  const leftover: string[] = [];
+  if (opts.selfCheck !== false) {
+    tell("writing", "Checking it against the instructions…");
+    const review = await reviewParts(brief, spec, plan, texts).catch(() => null);
+    const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
+    bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n) });
+    await Promise.all(
+      flagged.map((x) =>
+        slot(async () => {
+          const i = x.n - 1, p = plan.parts[i];
+          tell("writing", `Fixing ${p.heading}…`);
+          const t = plainText(await writePartFull(brief, spec, p, i, srcs[i], experienceFor(spec, answers, p.heading, i), outline, x.problems.map((q) => `- ${q}`).join("\n")).catch(() => ""));
+          if (t && countWords(t) >= p.words * 0.85 && !notAssignmentText(t)) {
+            texts[i] = t;
+            status[i].words = countWords(t);
+            save();
+            bb("assignment", "self_fixed", { n: x.n });
+          } else leftover.push(`${p.heading}: ${x.problems[0]}`);
+        })
+      )
+    );
+  }
   // the reference list, then the whole doc in one go
   const style = spec.style === "MLA" ? "MLA" : "APA";
   // in-text citations and the reference list must match: citations to nothing get highlighted, uncited sources dropped
@@ -442,6 +534,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const words = done.reduce((n, d) => n + d.words, 0);
   bb("assignment", "written", { parts: done.length, words, target: spec.totalWords, sources: all.length, seconds: Math.round((Date.now() - t0) / 1000), met: checks.filter((c) => c.ok).length, of: checks.length });
   tell("done", "Done", doc.url);
+  if (leftover.length) checks.push({ ok: false, label: `Check these: ${leftover.join("; ")}` });
   if (cc.unknown.length) checks.push({ ok: false, label: `${cc.unknown.length} citation${cc.unknown.length > 1 ? "s" : ""} not in the reference list (highlighted to check)` });
   if (notWritten.length) checks.unshift({ ok: false, label: `Not written: ${notWritten.join(", ")} (highlighted in the doc)` });
   const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i])).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));

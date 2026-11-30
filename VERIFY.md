@@ -1,0 +1,51 @@
+# How to prove Milo works
+
+Every change is checked before it merges. "It compiled" and "the unit tests pass" are not proof that a student
+gets the right result. For each area below: run its check, and only call it done when the bar is met.
+
+## The loop (every change)
+
+1. `npm run typecheck` and `npx vitest run` (pure logic, about 1,000 tests).
+2. Push the branch. CI runs the real-AI benches in parallel (`.github/workflows/writing-eval.yml`):
+   `eval:writing`, `eval:doc`, `eval:classes`, `eval:assignments`. Merge only when every check is green.
+3. A bench that fails is a finding, not noise: read its `!!` line, fix the cause, push again. Never loosen a
+   bench to make it pass unless the bench itself was wrong (say so in the commit).
+4. After it ships, read the student's next real log (below) and confirm the change did what it should.
+
+## Area by area
+
+### Writing papers ("Do it for me")
+- **Bench:** `eval:assignments` (sorting, spec, single part, end to end on several assignment types, stop and
+  finish, research down, problem set, source fit) and the real-assignment set in `evals/real/` when present.
+- **Done means:** every part written to length; required source count met with on-topic sources; every in-text
+  citation in the reference list and every reference cited; no chat text, markdown or made-up personal stories
+  (missing experiences are yellow `[YOUR EXAMPLE: ...]` spots); the self-check passes; first part within 120s.
+- **Real check:** read the Google Doc it produced (Drive connector) against the instructions, not just the log.
+
+### Homework help (Teach me / Help me / Do it for me, worksheets)
+- **Bench:** `eval:writing` (sources, discussion, reading), `eval:sweep`, `eval:preflight`, `eval` (router).
+- **Done means:** the right mode, correct answers on the bench problems, nothing submitted for the student.
+
+### Deadlines and grades
+- **Bench:** `eval:classes` (40 questions about grades, quizzes, discussions, turn-ins).
+- **Done means:** every number comes from D2L data, never guessed; sign-in problems say so plainly.
+
+### Reliability (never stuck, never loses work)
+- **Tests:** `tests/writeResume.test.ts`, `tests/d2lState.test.ts`; bench "stop and finish" and "research down".
+- **Done means:** a stop, quit, crash, Google or D2L sign-out keeps the work and offers to finish it.
+
+## Reading a real run
+
+- Logs are on Jake's Mac in `~/Milo Logs/session-*.jsonl` (times are UTC). Newest file = latest run.
+- Assignment runs: grep `"src":"assignment"` (opened, sorted, spec, sources, source_fit, part, citations,
+  written) and `"src":"research"` (which database answered, any failures).
+- Anything that took over a minute with no new event is a stall: find the last event and why it waited.
+
+## Traps we've already hit
+
+- CI machines get a fresh research allowance every run, so a rate limit only shows up on a real Mac. Research
+  goes through Milo's server (`backend/milo-research`, secret `OPENALEX_API_KEY`); check its logs in Supabase.
+- A word in a syllabus (a publisher's name, "achieve") once sent a paper to "can't do this one". Sorting rules
+  must look at the assignment's name first.
+- The model sometimes talks to the student instead of writing; `notAssignmentText` drops that.
+- Secrets never go in the app or the repo. Only Supabase function secrets.

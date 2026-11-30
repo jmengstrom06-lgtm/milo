@@ -27,7 +27,7 @@ const full: WriteState = {
   researched: [true, true, true],
   texts: [words(100, "Waste is high (Smith, 2020)."), words(100, "Composting helps (Lee, 2019)."), words(100)],
 };
-const ctx = (a: Partial<Parameters<typeof writeToSpec>[3]> = {}) => ({ onProgress: () => {}, ...a });
+const ctx = (a: Partial<Parameters<typeof writeToSpec>[3]> = {}) => ({ onProgress: () => {}, selfCheck: false, ...a });
 
 describe("a paper in progress survives a stop, a quit, a crash or Google signing out", () => {
   it("everything already written: no rewriting, just the doc", async () => {
@@ -81,4 +81,13 @@ describe("the saved file", () => {
 describe("asking to finish", () => {
   it.each(["finish my paper", "Milo, finish my paper", "keep writing my essay", "resume the assignment", "can you finish my journal", "continue writing my paper"])("%s", (t) => expect(isFinishPaper(t)).toBe(true));
   it.each(["finish my homework tonight with me", "write my paper", "my paper is finished"])("not: %s", (t) => expect(isFinishPaper(t)).toBe(false));
+});
+
+import { readReview } from "../src/main/assignmentWriter";
+describe("the self-check reviewer's answer", () => {
+  it("reads lists that arrive as JSON text, and drops parts that don't exist", () => {
+    expect(readReview('[{"n":1,"ok":false,"problems":"[\\"Missing the obstacle\\"]"},{"n":9,"ok":false,"problems":["x"]}]', 3)).toEqual([{ n: 1, ok: false, problems: ["Missing the obstacle"] }]);
+  });
+  it("a part with no problems counts as ok", () => expect(readReview([{ n: 2, ok: false, problems: [] }], 3)).toEqual([{ n: 2, ok: true, problems: [] }]));
+  it("garbage is no review, not a crash", () => expect(readReview("nope", 3)).toBeNull());
 });
