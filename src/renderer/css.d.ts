@@ -1,2 +1,7 @@
 // Lets main.tsx load stylesheets lazily (overlay vs Home base).
 declare module "*.css";
+// Milo's character art (Vite turns each import into a URL).
+declare module "*.webp" {
+  const url: string;
+  export default url;
+}

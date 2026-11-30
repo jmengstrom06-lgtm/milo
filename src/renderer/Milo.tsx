@@ -1,6 +1,8 @@
 // Placeholder characters drawn in SVG. These get swapped for Rive characters later;
 // each mood maps 1:1 to a state in the Rive state machine we'll build.
 // Every character uses the same part names (milo__arm--left, milo__eyes, ...) so all moods work for all of them.
+import MiloArt, { type Pose } from "./MiloArt";
+
 export type Mood =
   | "idle"
   | "walking"
@@ -35,6 +37,28 @@ export const CHARACTERS: Record<Character, { label: string; persona: string; acc
   },
 };
 
+/** The overlay's moods as poses of Milo's real art. (pure) */
+export function poseFor(mood: Mood): Pose {
+  switch (mood) {
+    case "celebrating":
+    case "jumping":
+      return "celebrate";
+    case "happy":
+      return "happy";
+    case "pointing":
+    case "knocking":
+      return "point";
+    case "writing":
+    case "studying":
+      return "write";
+    case "thinking":
+    case "looking":
+      return "think";
+    default:
+      return "idle"; // idle, walking, sitting, listening
+  }
+}
+
 export default function Milo({
   mood,
   facing,
@@ -46,6 +70,13 @@ export default function Milo({
   speaking: boolean;
   character: Character;
 }) {
+  // the frog is Milo's real art now; the monkey keeps its drawn version
+  if (character === "frog")
+    return (
+      <div className={`milo milo--${mood} ${speaking ? "milo--speaking" : ""}`} style={{ width: 120, height: 140, display: "flex", justifyContent: "center", alignItems: "flex-end" }} aria-label="Milo">
+        <MiloArt pose={poseFor(mood)} speaking={speaking} height={140} flip={facing === "left"} />
+      </div>
+    );
   return (
     <svg
       className={`milo milo--${mood} ${speaking ? "milo--speaking" : ""}`}
@@ -55,7 +86,7 @@ export default function Milo({
       style={{ transform: facing === "left" ? "scaleX(-1)" : undefined }}
       aria-label="Milo"
     >
-      {character === "frog" ? <Frog /> : <Monkey />}
+      <Monkey />
 
       {/* thinking dots (shared) */}
       <g className="milo__dots">
