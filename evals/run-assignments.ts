@@ -1,5 +1,7 @@
 // `npm run eval:assignments` : does "Do it for me" pick the right tool? Real AI sorts 14 real-world kinds of
 // assignment text (as read from D2L) into writing / problems / other. Needs ANTHROPIC_API_KEY. Fails under 90%.
+import { fakeDocs } from "./fakeDocs";
+import { liveDoc } from "../src/main/liveDoc";
 import path from "node:path";
 import dotenv from "dotenv";
 import { answeredCount, solveText, sortAssignment } from "../src/main/assignmentWork";
@@ -158,9 +160,24 @@ async function main() {
     const answers: Record<string, string | string[]> = {};
     for (const q of spec.questions) { const a = answer(q); if (a) answers[q.id] = a; }
     let firstAt = 0;
-    const r = await writeToSpec(brief, spec, answers, { onProgress: (p) => void (!firstAt && p.parts.some((x) => x.status === "done" || x.status === "short") && (firstAt = Date.now())), makeDoc: async (title, paras) => ((made = { title, paras }), { url: "doc://test" }) });
+    let openAt = 0;
+    // watch it write, against a stand-in Google Doc: it opens fast, text shows up in it, and it ends as the full paper
+    const docs = fakeDocs();
+    const live = liveDoc(docs.io);
+    const finish = live.finish;
+    live.finish = async (paras, style) => ((made = { title: "", paras }), finish(paras, style));
+    const r = await writeToSpec(brief, spec, answers, { live, onProgress: (p) => void ((!firstAt && p.parts.some((x) => x.status === "done" || x.status === "short") && (firstAt = Date.now())), (!openAt && p.live && (openAt = Date.now()))), makeDoc: async (title, paras) => ((made = { title, paras }), { url: "doc://test" }) });
     const secs = Math.round((Date.now() - t0) / 1000);
     const first = firstAt ? Math.round((firstAt - t0) / 1000) : secs;
+    const opened = openAt ? Math.round((openAt - t0) / 1000) : -1;
+    const shown = docs.firstText() ? Math.round((docs.firstText() - t0) / 1000) : -1;
+    const docText = docs.text();
+    const liveWhy =
+      r.url !== "https://docs.google.com/document/d/d1/edit" ? "the finished paper didn't land in the live doc" :
+      opened < 0 || opened > 40 ? `the doc took ${opened}s to open` :
+      shown < 0 || shown > 130 ? `no text showed up in the doc for ${shown}s` :
+      /Milo is writing this part/.test(docText) ? "a placeholder was left in the finished doc" :
+      !docText.includes(((made as { paras: { text: string }[] } | null)?.paras ?? []).find((p) => p.text.length > 80)?.text.slice(0, 60) ?? "@@") ? "the finished doc doesn't match the paper" : true;
     const paras = (made as { paras: { text: string; role: string }[] } | null)?.paras ?? [];
     const body = r.texts.join("\n\n");
     const refs = paras.filter((p) => p.role === "cited").length;
@@ -176,8 +193,9 @@ async function main() {
       r.placeholders && !paras.some((p) => p.text.match(MARKER)) ? "marked spots not highlighted in the doc" :
       failed.length ? failed.join("; ") :
       secs > 420 ? `too slow: ${secs}s` :
-      first > 120 ? `first part took ${first}s (the student sees nothing until then)` : extra(body, spec);
-    console.log(`${why === true ? "PASS" : "FAIL"} end to end: ${label} -> ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, first part ${first}s, all ${secs}s${why === true ? "" : `\n   !! ${why}`}`);
+      first > 120 ? `first part took ${first}s (the student sees nothing until then)` :
+      liveWhy !== true ? liveWhy : extra(body, spec);
+    console.log(`${why === true ? "PASS" : "FAIL"} end to end: ${label} -> ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, doc open ${opened}s, first text in it ${shown}s, first part ${first}s, all ${secs}s${why === true ? "" : `\n   !! ${why}`}`);
     if (why !== true) e2eFails.push(label);
   }
   // Stopped partway (or Milo quit, or Google signed out), then finished: only what's missing gets written, and

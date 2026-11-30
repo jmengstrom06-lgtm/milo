@@ -30,7 +30,7 @@ declare global {
   type MiloSource = { kind: "article" | "web"; title: string; authors: string[]; year?: number; date?: string; container?: string; site?: string; url: string; why: string };
   type MiloCiteResult = { ok: true; style: "MLA" | "APA"; sources: MiloSource[]; placed: number; addedList: boolean; applied: MiloEdit[]; docId: string } | { ok: false; text: string; connect?: boolean };
   type MiloPartStatus = { heading: string; target: number; words: number; status: "waiting" | "sources" | "writing" | "done" | "short" | "failed" };
-  type MiloAssignProgress = { stage: "plan" | "writing" | "doc" | "done" | "error"; text: string; parts: MiloPartStatus[]; url?: string };
+  type MiloAssignProgress = { stage: "plan" | "writing" | "doc" | "done" | "error"; text: string; parts: MiloPartStatus[]; url?: string; live?: string; say?: string };
   type MiloSpec = { parts: { heading: string; words: number }[]; totalWords: number; minSources: number; scholarly: boolean; choices: { id: string; question: string; options: string[]; pick: number }[]; questions: { id: string; question: string; hint: string; part: string }[]; checks: string[]; aiPolicy: string; usedSyllabus: boolean };
   type MiloClassAction = { kind: "none" } | { kind: "forecast"; course: string; letter: string; exam: string } | { kind: "open"; course: string; page: string } | { kind: "discussion"; course: string; topic: string } | { kind: "quiz_prep"; course: string; quiz: string };
   type MiloClassesResult = { ok: true; answer: string; rows: { label: string; value: string; note?: string }[]; course: string; action: MiloClassAction; url?: string } | { ok: false; text: string; signin?: boolean };

@@ -14,6 +14,7 @@ import { scholarly } from "./writing";
 import { checkCitations, markUnknown } from "./citeCheck";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
+import { skeletonOf, type LiveDoc } from "./liveDoc";
 
 type Part = { heading: string; goal: string; words: number; components: string[]; searches: string[]; sources: number; experience: boolean };
 type Src = Cite & { notes: string };
@@ -366,7 +367,7 @@ ${needsMe ? (experience ? `The student's own real experience for this part is be
 }
 
 export type PartStatus = { heading: string; target: number; words: number; status: "waiting" | "sources" | "writing" | "done" | "short" | "failed" };
-export type SpecProgress = { stage: "plan" | "writing" | "doc" | "done" | "error"; text: string; parts: PartStatus[]; url?: string };
+export type SpecProgress = { stage: "plan" | "writing" | "doc" | "done" | "error"; text: string; parts: PartStatus[]; url?: string; live?: string; say?: string };
 type DocMaker = (title: string, paras: Para[], style: Spec["style"]) => Promise<{ url: string }>;
 
 /** The finished work as one Google Doc, made in one go once every part is written (no half-written doc). */
@@ -380,6 +381,13 @@ const googleDoc: DocMaker = async (title, paras, style) => {
   }
   return { url: doc.url };
 };
+
+/** A heading short enough to say: "Introduction", not "Part 1: Introduction and Background (300 words)". (pure) */
+export function shortHeading(h: string): string {
+  const t = h.replace(/^(part|section|topic)\s*\d+\s*[:.\-]\s*/i, "").replace(/\([^)]*\)/g, "").replace(/\s+/g, " ").trim();
+  const w = t.split(" ");
+  return w.length > 5 ? w.slice(0, 5).join(" ") : t || "The first part";
+}
 
 /** Run at most n jobs at once, in the order they're added. */
 function limiter(n: number) {
@@ -409,10 +417,10 @@ export class Stopped extends Error {
   }
 }
 
-export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void; search?: Search; researchMs?: number; selfCheck?: boolean }) {
+export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void; search?: Search; researchMs?: number; selfCheck?: boolean; live?: LiveDoc }) {
   const t0 = Date.now();
   const status: PartStatus[] = spec.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" }));
-  const tell = (stage: SpecProgress["stage"], text: string, url?: string) => opts.onProgress({ stage, text, parts: status.map((x) => ({ ...x })), url });
+  const tell = (stage: SpecProgress["stage"], text: string, url?: string, more: { live?: string; say?: string } = {}) => opts.onProgress({ stage, text, parts: status.map((x) => ({ ...x })), url, ...more });
   const back = opts.resume && opts.resume.plan.parts.length === spec.parts.length ? opts.resume : null;
   if (!back) tell("plan", "Laying out every part…");
   const plan = back?.plan ?? (await finalParts(brief, spec, answers));
@@ -433,6 +441,17 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   plan.parts.forEach((p, i) => {
     if (!partsLeft({ plan, texts }).includes(i)) Object.assign(status[i], { words: countWords(texts[i]), status: "done" });
   });
+  // watch it write: the doc opens now with every heading, and each part appears in it as soon as it's written
+  const me = spec.style === "MLA" ? getProfile() : null;
+  const header: Para[] = spec.style === "MLA" ? [me?.name || opts.name, opts.course, mlaDate()].filter(Boolean).map((text) => ({ text: String(text), role: "header" as const })) : [];
+  const live = opts.live && !opts.aborted?.() ? await opts.live.start(plan.title, skeletonOf(header, plan.title, plan.parts.map((p) => p.heading)), spec.style === "MLA" ? "MLA" : "APA").catch((e) => (bb("assignment", "live_start_failed", { error: (e as Error).message.slice(0, 100) }), null)) : null;
+  const liveOn = !!(live && opts.live);
+  if (live) {
+    tell("writing", "Your doc is open. Watch it come together.", undefined, { live: live.url, say: "Your doc is open. Watch it come together." });
+    plan.parts.forEach((_, i) => status[i].status === "done" && texts[i] && opts.live!.show(i, plan.parts.length, texts[i]));
+  }
+  let saidSources = false;
+  let saidFirst = false;
   tell("writing", back ? "Picking up where I left off…" : "Finding research and writing each part…");
   const writeOne = async (p: Part, i: number) => {
     if (opts.aborted?.() || status[i].status === "done") return;
@@ -452,7 +471,10 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     status[i].words = countWords(texts[i]);
     status[i].status = !texts[i] ? "failed" : status[i].words < p.words * 0.85 ? "short" : "done";
     bb("assignment", "part", { n: i + 1, words: status[i].words, target: p.words, sources: srcs[i].length, status: status[i].status });
-    tell("writing", `${status.filter((x) => x.status === "done" || x.status === "short").length} of ${status.length} parts written`);
+    if (liveOn && texts[i]) opts.live!.show(i, plan.parts.length, texts[i]);
+    const doneN = status.filter((x) => x.status === "done" || x.status === "short").length;
+    const line = liveOn && texts[i] && !saidFirst ? ((saidFirst = true), `${shortHeading(p.heading)} is in. ${doneN === status.length ? "That's every part." : "More coming."}`) : undefined;
+    tell("writing", `${doneN} of ${status.length} parts written`, undefined, { say: line });
   };
   // each part starts writing the moment its research is in (up to 3 at once), while the next part's research
   // runs: words show up within a minute instead of after all the research
@@ -471,6 +493,10 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
       researched[i] = true;
       save();
       bb("assignment", "sources", { n: i + 1, found: srcs[i].length, need });
+      if (liveOn && !saidSources && srcs[i].length) {
+        saidSources = true;
+        tell("writing", `Found ${srcs[i].length} sources for ${p.heading}`, undefined, { say: `Found ${srcs[i].length === 1 ? "a source" : `${srcs[i].length} sources`} for ${shortHeading(p.heading)}.` });
+      }
     }
     writing.push(slot(() => writeOne(p, i)));
   }
@@ -481,7 +507,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   // and the made-up research process and invented company Jake found by hand)
   const leftover: string[] = [];
   if (opts.selfCheck !== false) {
-    tell("writing", "Checking it against the instructions…");
+    tell("writing", "Checking it against the instructions…", undefined, { say: liveOn ? "Every part's written. Now I'm checking it against the instructions." : undefined });
     const review = await reviewParts(brief, spec, plan, texts).catch(() => null);
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
     bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n) });
@@ -512,9 +538,8 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const kept = srcs.map((list) => list.filter(() => cc.cited[k++]));
   const all = kept.flat();
   if (cc.unknown.length || all.length < srcs.flat().length) bb("assignment", "citations", { unknown: cc.unknown.map((u) => u.raw).slice(0, 8), uncited: srcs.flat().length - all.length });
-  const me = spec.style === "MLA" ? getProfile() : null;
   const paras: Para[] = [
-    ...(spec.style === "MLA" ? [me?.name || opts.name, opts.course, mlaDate()].filter(Boolean).map((text) => ({ text: String(text), role: "header" as const })) : []),
+    ...header,
     { text: plan.title, role: "title" },
     ...plan.parts.flatMap((p, i) => [
       { text: p.heading, role: "heading" as const },
@@ -526,8 +551,9 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     ]),
     ...(all.length || bookCited.some(Boolean) ? [{ text: style === "APA" ? "References" : "Works Cited", role: "cited_title" as const }, ...[...all.map((x) => citeLine(x, style)), ...books.filter((_, j) => bookCited[j]).map((b) => b.reference)].sort((a, b) => a.localeCompare(b)).map((text) => ({ text, role: "cited" as const }))] : []),
   ];
-  tell("doc", "Putting it in your Google Doc…");
-  const doc = await (opts.makeDoc ?? googleDoc)(plan.title, paras, spec.style);
+  tell("doc", liveOn ? "Formatting it and adding your references…" : "Putting it in your Google Doc…", undefined, { say: liveOn ? "Formatting it and adding your references." : undefined });
+  // the live doc gets the finished paper; if that fails for any reason, a fresh doc made in one go
+  const doc = (liveOn ? await opts.live!.finish(paras, spec.style === "MLA" ? "MLA" : "APA").catch((e) => (bb("assignment", "live_finish_failed", { error: (e as Error).message.slice(0, 100) }), null)) : null) ?? (await (opts.makeDoc ?? googleDoc)(plan.title, paras, spec.style));
   const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: kept[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length }));
   const notWritten = plan.parts.filter((_, i) => !texts[i]).map((p) => p.heading);
   const checks = complianceOf(spec, done, all.length);

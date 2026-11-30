@@ -21,6 +21,9 @@ gets the right result. For each area below: run its check, and only call it done
   citation in the reference list and every reference cited; no chat text, markdown or made-up personal stories
   (missing experiences are yellow `[YOUR EXAMPLE: ...]` spots); the self-check passes; first part within 120s.
 - **Real check:** read the Google Doc it produced (Drive connector) against the instructions, not just the log.
+- **Watch it write:** the end-to-end bench writes into a stand-in Google Doc (`evals/fakeDocs.ts`): the doc must
+  open within 40s, real text must show up in it within 130s, and it must end as the full paper with no
+  placeholder left. `tests/liveDoc.test.ts` checks every Docs range the reveal sends.
 
 ### Homework help (Teach me / Help me / Do it for me, worksheets)
 - **Bench:** `eval:writing` (sources, discussion, reading), `eval:sweep`, `eval:preflight`, `eval` (router).
