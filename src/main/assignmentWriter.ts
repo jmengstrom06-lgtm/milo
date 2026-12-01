@@ -314,6 +314,41 @@ export function notAssignmentText(t: string): boolean {
     /^\s*[-*]\s+\*\*/m.test(t)
   );
 }
+// How the student did their research (their searches, databases, checks, drafts, tools) is theirs to tell. Written as
+// fact without them saying it, it's a made-up personal story (Nov 29 by hand, Dec 1 nightly: the journal's "Research
+// Process Note"). Brackets are the student's own yellow spots and never count.
+const PROCESS_STEP = /\b(?:I|we|my research|our research)\s+(?:then\s+|first\s+|also\s+|next\s+)?(?:began|begun|started|searched|looked|consulted|checked|verified|revised|drafted|narrowed|filtered|screened|selected|chose|skimmed|cross-checked|relied|used|turned|ran|located|limited|excluded|gathered|retrieved)\b/i;
+const PROCESS_THING = /\b(?:databases?|google scholar|jstor|pubmed|psycinfo|ebsco|proquest|business source|web of science|scopus|library|sources?|articles?|stud(?:y|ies)|citations?|references?|search(?:es)?|search terms|keywords?|abstracts?|peer[- ]reviewed|full[- ]text|drafts?|proofread\w*|grammarly|chatgpt|claude|milo|AI|APA|MLA|passes)\b/i;
+const PROCESS_PASSIVE = /\b(?:the|this|my) research (?:process )?(?:followed|began|started)\b|\b(?:each|every|all) (?:in-text )?citations? (?:was|were) (?:checked|verified)\b|\b(?:sources|articles|studies) were (?:located|found|screened|selected|gathered|retrieved|identified) (?:through|via|using|in|from|for)\b/i;
+const isProcess = (sentence: string) => {
+  const t = sentence.replace(/\[[^\]]*\]/g, " ");
+  return PROCESS_PASSIVE.test(t) || (PROCESS_STEP.test(t) && PROCESS_THING.test(t));
+};
+const sentencesOf = (para: string) => para.split(/(?<=[.!?])\s+(?=[A-Z[“"])/).filter((x) => x.trim());
+const PROCESS_SPOT = "[YOUR EXAMPLE: Describe how you actually found, chose and checked your sources, in your own words: which databases or sites, what you searched for, and how you decided what to keep.]";
+/** Sentences that state the student's research process as fact when the student never gave it. (pure) */
+export function madeUpProcess(t: string, experience = ""): string[] {
+  if (experience && sentencesOf(experience).some(isProcess)) return []; // they told Milo how they worked
+  return t.split(/\n\s*\n/).flatMap(sentencesOf).filter(isProcess).map((x) => x.trim());
+}
+/** Each paragraph's made-up process steps become one yellow spot for the student; everything else stays. (pure) */
+export function leaveProcessForStudent(t: string, experience = ""): string {
+  if (!madeUpProcess(t, experience).length) return t;
+  return t
+    .split(/(\n\s*\n)/)
+    .map((para, k) => {
+      if (k % 2) return para; // the blank line between paragraphs
+      const ss = sentencesOf(para);
+      if (!ss.some(isProcess)) return para;
+      const out: string[] = [];
+      for (const x of ss) {
+        if (!isProcess(x)) out.push(x.trim());
+        else if (!out.includes(PROCESS_SPOT)) out.push(PROCESS_SPOT);
+      }
+      return out.join(" ");
+    })
+    .join("");
+}
 /** Markdown that slips in (bold, bullets, headings) as plain paper text. (pure) */
 export const plainText = (t: string) =>
   t
@@ -527,6 +562,26 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
       )
     );
   }
+  // never the student's research process stated as fact: one rewrite told exactly what's wrong, then any step
+  // still made up becomes a yellow spot for the student (Dec 1 nightly: the journal's "Research Process Note")
+  await Promise.all(
+    plan.parts.map((p, i) =>
+      slot(async () => {
+        const exp = experienceFor(spec, answers, p.heading, i);
+        const bad = texts[i] ? madeUpProcess(texts[i], exp) : [];
+        if (!bad.length) return;
+        bb("assignment", "made_up_process", { n: i + 1, sentences: bad.length, first: bad[0].slice(0, 120) });
+        if (!opts.aborted?.()) {
+          const fix = `- It states as fact how the student did their research, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts or tools; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
+          const t = plainText(await writePartFull(brief, spec, p, i, srcs[i], exp, outline, fix).catch(() => ""));
+          if (t && countWords(t) >= p.words * 0.85 && !notAssignmentText(t)) texts[i] = t;
+        }
+        texts[i] = leaveProcessForStudent(texts[i], exp);
+        status[i].words = countWords(texts[i]);
+        save();
+      })
+    )
+  );
   // the reference list, then the whole doc in one go
   const style = spec.style === "MLA" ? "MLA" : "APA";
   // in-text citations and the reference list must match: citations to nothing get highlighted, uncited sources dropped
