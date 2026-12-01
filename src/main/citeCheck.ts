@@ -31,13 +31,15 @@ export function inTextCitations(text: string, style: Style, part = 0): Found[] {
     // (Locke & Latham, 2002; Deci et al., 2017, p. 4)
     for (const m of text.matchAll(/\(([^()]*?\b(?:\d{4}[a-z]?|n\.d\.)[^()]*)\)/g)) {
       for (const seg of m[1].split(";")) {
-        const s = seg.trim().replace(/^(?:e\.g\.,?|see(?: also)?|cf\.)\s+/i, "").match(new RegExp(`^${WHO},?\\s+${YEAR}`, "u"));
+        // "Nikkel et al., 2019, as cited in Vader et al., 2025": APA lists only the source that was read (Vader)
+        const s = (seg.split(/,?\s+as cited in\s+/i).pop() ?? seg).trim().replace(/^(?:e\.g\.,?|see(?: also)?|cf\.)\s+/i, "").match(new RegExp(`^${WHO},?\\s+${YEAR}`, "u"));
         if (s && ok(s[1])) out.push({ part, raw: m[0], name: norm(s[1]), year: s[2], end: (m.index ?? 0) + m[0].length });
       }
     }
     // Locke and Latham (2002) found...
     for (const m of text.matchAll(new RegExp(`(?<![\\p{L}'’-])${WHO}\\s+\\(${YEAR}(?:,[^)]*)?\\)`, "gu"))) {
-      if (ok(m[1])) out.push({ part, raw: m[0], name: norm(m[1]), year: m[2], end: (m.index ?? 0) + m[0].length });
+      // "Nikkel et al. (2019, as cited in Vader et al., 2025)": the read source is picked up in the parentheses above
+      if (ok(m[1]) && !/\bas cited in\b/i.test(m[0])) out.push({ part, raw: m[0], name: norm(m[1]), year: m[2], end: (m.index ?? 0) + m[0].length });
     }
   } else {
     // (Locke and Latham 705), (Deci et al.), (Smith 12-14): a bare "(Smith)" only counts when it is a known name

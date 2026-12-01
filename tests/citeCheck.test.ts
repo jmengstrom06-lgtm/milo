@@ -152,3 +152,25 @@ describe("author names that start with a non-English capital", () => {
   });
 });
 
+
+// Dec 1 (PR #107's assignments bench): "(Nikkel et al., 2019, as cited in Vader et al., 2025)" with Vader in the
+// reference list was highlighted as "not in your reference list". APA 7 secondary citations list only the source
+// that was read (Vader), so this is correct and must not be flagged.
+describe("APA secondary citations ('as cited in')", () => {
+  const vader = { authors: ["J. Vader", "V. Hanson", "L. Ahmadi"], year: 2025 };
+  it("parenthetical: only the source that was read counts", () => {
+    const t = "Households waste less when portions are planned (Nikkel et al., 2019, as cited in Vader et al., 2025).";
+    expect(checkCitations([t], [vader], "APA")).toEqual({ cited: [true], unknown: [] });
+  });
+  it("narrative: Nikkel et al. (2019, as cited in Vader et al., 2025)", () => {
+    const t = "Nikkel et al. (2019, as cited in Vader et al., 2025) found that planning cuts waste.";
+    expect(checkCitations([t], [vader], "APA").unknown).toEqual([]);
+  });
+  it("still flagged when the source it was cited in isn't listed either", () => {
+    const t = "Waste fell (Nikkel et al., 2019, as cited in Moreau, 2021).";
+    expect(checkCitations([t], [vader], "APA").unknown.map((u) => u.name)).toEqual(["moreau"]);
+  });
+  it("a plain citation to a source not listed is still flagged", () => {
+    expect(checkCitations(["Waste fell (Nikkel et al., 2019)."], [vader], "APA").unknown.map((u) => u.name)).toEqual(["nikkel"]);
+  });
+});
