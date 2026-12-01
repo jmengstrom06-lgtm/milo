@@ -6,7 +6,7 @@
 --   20261119015402 milo_core, 20261119015408 profiles_column_grants, 20261119021135 enable_pg_net,
 --   20261119072341 auth_pairs, 20261119074407 focus_sessions, 20261120212825 sync_items
 --
--- What metadata CAN'T show (marked TODO below, not guessed):
+-- The TODOs below are filled by 20261130000100_policies_functions.sql (read from live's catalog). Original notes:
 --   * RLS policies (only "RLS enabled" is visible). With RLS on and no policies, the anon key sees nothing.
 --   * column grants from "profiles_column_grants"
 --   * functions, triggers (for example a sign-up trigger that makes the profile row, updated_at triggers)
