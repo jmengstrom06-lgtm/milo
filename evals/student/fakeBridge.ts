@@ -1,8 +1,9 @@
 // Stands in for src/main/bridge.ts (Milo's link to his Chrome extension) during `npm run eval:student`
 // (swapped in by evals/student/vite.config.ts). The "Chrome" is the fake student's Playwright browser,
 // signed in to the fake D2L, and every page-side action runs the extension's own code (extensionFns.ts).
-// So Milo's real D2L reader (d2l.ts, read-only GETs) and his real web helper (webagent.ts) run unchanged,
-// and anything they click or post lands on the fake D2L, which records it.
+// So Milo's real web helper (webagent.ts) runs unchanged, and anything it clicks or posts lands on the fake D2L,
+// which records it. D2L data: by default this "Chrome" isn't signed in to the fake school, so Milo reads through
+// his own hidden D2L page (fakeElectron.ts); STUDENT_D2L_VIA=chrome reads through Chrome's sign-in instead.
 import fs from "node:fs";
 import path from "node:path";
 import type { BrowserContext, Page } from "playwright";
@@ -13,6 +14,8 @@ const FN = Object.fromEntries(["snapshotPage", "clickEl", "typeEl", "focusEl"].m
 
 type Attached = { context: BrowserContext; origin: string };
 let at: Attached | null = null;
+/** Where Milo reads D2L data: his own hidden page (default, like tests/fakeD2L.test.ts) or the student's Chrome. */
+export const d2lVia = () => (process.env.STUDENT_D2L_VIA === "chrome" ? "chrome" : "milo");
 let active: Page | null = null;
 const ids = new Map<Page, number>();
 let nextId = 1;
@@ -66,6 +69,7 @@ async function run(cmd: string, args: Record<string, unknown>): Promise<unknown>
       // like the extension: only D2L's own addresses, only GET (and here only the fake D2L)
       const u = new URL(String(args.url || ""));
       if (u.origin !== a.origin || !/^\/(d2l|content)\//.test(u.pathname)) throw new Error("Only D2L pages");
+      if (d2lVia() !== "chrome") return { s: 403, t: "text/html", b: "", url: `${a.origin}/d2l/login` }; // Chrome signed out of this school
       const r = await a.context.request.get(u.href, { headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, maxRedirects: 5, failOnStatusCode: false });
       const type = r.headers()["content-type"] || "";
       if (!args.binary) return { s: r.status(), t: type, b: (await r.text()).slice(0, 4e6), url: r.url() };

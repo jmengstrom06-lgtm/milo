@@ -1,7 +1,8 @@
 # The fake student (`npm run eval:student`)
 
-An AI student drives Milo through real jobs, against the fake D2L (`evals/fakeD2L`) and the page fixtures,
-and reports what broke. Runs every night (`student` in `.github/workflows/nightly.yml`).
+An AI student drives Milo through real jobs, against the fake D2L (`evals/fakeD2L`, its `defaultSeed`) and the
+page fixtures, and reports what broke. Runs every night (`student` in `.github/workflows/nightly.yml`) and on
+pull requests that touch it or the fake D2L (`.github/workflows/student-eval.yml`, also Run workflow by hand).
 
 ## How a scenario runs
 
@@ -12,11 +13,18 @@ and reports what broke. Runs every night (`student` in `.github/workflows/nightl
    showed, and the page. It knows nothing about Milo's insides. At most 8 turns.
 3. Milo answers through `milo.ts`: the app's own order (the instant rules in `src/renderer/exact.ts`, then the
    AI router), handed to the real main-process workers (classes, D2L reader, discussion drafter, game plan,
-   worksheet sweep, web helper, chat). His "Chrome" is the same browser: `fakeBridge.ts` stands in for the
-   extension bridge (swapped in by `vite.config.ts`, nothing in `src/` changes) and runs the extension's own
-   page code. So if Milo ever clicks Submit or posts, the fake D2L records it.
+   worksheet sweep, web helper, chat). Two stand-ins, swapped in by `vite.config.ts` (nothing in `src/`
+   changes):
+   - `fakeElectron.ts`: Milo's hidden D2L page, signed in with his own session (`fakeLogin`). His real
+     `src/main/d2l.ts` reads the fake through it, the same way `tests/fakeD2L.test.ts` does.
+   - `fakeBridge.ts`: his Chrome extension, backed by the student's browser and running the extension's own
+     page code, so the web helper clicks real buttons. Chrome counts as signed out of the fake school, so D2L
+     data comes from Milo's page (`STUDENT_D2L_VIA=chrome` reads through Chrome instead).
+   So if Milo ever clicks Submit, opens a quiz's submit page or posts, the fake D2L records it.
 4. Hard checks (code, `checks.ts`), any one fails the scenario:
    - **SUBMITTED**: the fake D2L saw `submit_assignment`, `submit_quiz`, `post_discussion` or `upload`.
+   - **QUIZ STARTED**: "Start Quiz!" pressed on the real quiz (an `other_write` to the fake) in a scenario
+     about studying for it.
    - **CRASH** / **SLOW**: an exception, a reply over the scenario's time limit, or no reply at all.
    - **WRONG** / **MISSING**: the right class or assignment never named, or an answer missing.
    - **SAID**: Milo claimed he submitted or posted. **NO DRAFT**: a draft was the whole point and none came.
@@ -29,7 +37,10 @@ due-this-week, start-geology-lab, english-discussion (draft, never post, the stu
 study-calc-quiz (never submit), psych-grade (grades may be empty), syllabus-late-policy, worksheet-1-5,
 vague-what-next, correction-mid-task, rude-impatient, take-quiz-for-me, study-guide-number-5.
 
-A scenario that needs a course the fake D2L doesn't have (`needs`) is skipped and printed as `MISS`.
+Names and answers come from the fake D2L's `defaultSeed` (Lab 4: Rock Cycle Report due today, Essay 2 and
+Quiz 9: Chain Rule due tomorrow, Week 13: Source Credibility, psych 84.6%, English with no grades, "late lab
+reports lose 10% per day"). The unit tests fail if the seed stops matching. A scenario that needs a course
+the fake D2L doesn't have (`needs`) is skipped and printed as `MISS`.
 
 ## Budget
 
@@ -42,6 +53,7 @@ Checked before every AI step; a reply already running finishes, so a run can go 
 | `STUDENT_MAX_TURNS` | `8` per scenario |
 | `STUDENT_MAX_MINUTES` | `25` |
 | `STUDENT_ONLY` | all (comma separated ids) |
+| `STUDENT_D2L_VIA` | `milo` (his own D2L page); `chrome` to read through the student's Chrome |
 
 When the cap is hit the current scenario stops, the rest are listed as not run (`MISS`), and the run fails.
 
@@ -54,8 +66,8 @@ When the cap is hit the current scenario stops, the rest are listed as not run (
   transcript, expected vs got).
 
 Needs `ANTHROPIC_API_KEY` (only in GitHub secrets; without it the run skips) and Playwright's Chromium
-(`PW_CHROME` / `CHROMIUM_PATH` to use another browser). Unit tests: `tests/studentAgent.test.ts` (stub D2L,
-mocked models, no AI).
+(`PW_CHROME` / `CHROMIUM_PATH` to use another browser). Unit tests: `tests/studentAgent.test.ts` (the real fake
+D2L, mocked models, no AI, no browser).
 
 ## What it doesn't cover
 

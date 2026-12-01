@@ -3,7 +3,8 @@
 // Hard checks in code (never a turn-in, replies in time, no crash, the right class named, answers there), plus
 // one cheap AI judge per scenario. Writes evals/results/student-<date>.json and student-issues-<date>.md.
 // Needs ANTHROPIC_API_KEY. Env: STUDENT_BUDGET ($, default 2), STUDENT_MAX_CALLS (400), STUDENT_MAX_TURNS (8),
-// STUDENT_MAX_MINUTES (25), STUDENT_ONLY=id,id, STUDENT_MODEL (default: Milo's fast tier). Fails if any scenario fails or can't run.
+// STUDENT_MAX_MINUTES (25), STUDENT_ONLY=id,id, STUDENT_MODEL (default: Milo's fast tier), STUDENT_D2L_VIA=chrome
+// (read D2L through the student's Chrome instead of Milo's own page). Fails if any scenario fails or can't run.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,8 +15,9 @@ import { usageSession } from "../../src/main/usage";
 import { renderSheet, SHEETS } from "../worksheets";
 import { realModel, studentModel } from "./ai";
 import { Budget, budgetFromEnv } from "./budget";
-import type { FakeD2LHandle } from "./contract";
-import { activePage, attachBrowser } from "./fakeBridge";
+import { fakeLogin, startFakeD2L } from "../fakeD2L/server";
+import { activePage, attachBrowser, d2lVia } from "./fakeBridge";
+import { useMiloSession } from "./fakeElectron";
 import { H, headlessMilo, W } from "./milo";
 import { dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, startLabel } from "./report";
 import { runAll, type Session } from "./runner";
@@ -47,16 +49,10 @@ async function view(p: Page): Promise<PageView> {
 
 async function main() {
   if (!process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping the fake student.");
-  const fake = (await import("../fakeD2L/server").catch((e: Error) => {
-    console.log(`MISS fake D2L: evals/fakeD2L/server.ts didn't load (is the fake-d2l branch merged?): ${e.message.split("\n")[0]}`);
-    return null;
-  })) as { startFakeD2L: (o?: { port?: number; now?: Date }) => Promise<FakeD2LHandle> } | null;
-  if (!fake) {
-    console.log("Student agent: 0/0 scenarios run (no fake D2L)");
-    process.exit(1);
-  }
-  const d2l = await fake.startFakeD2L({ now: new Date() });
+  const d2l = await startFakeD2L({ now: new Date() });
   const portal = d2l.url.replace(/\/+$/, "");
+  // Milo's own D2L sign-in (his hidden page), separate from the student's browser
+  useMiloSession(portal, await fakeLogin(portal));
   const browser = await chromium.launch(process.env.PW_CHROME ? { executablePath: process.env.PW_CHROME } : process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   const opts = budgetFromEnv();
   const budget = new Budget(opts, () => {
@@ -66,7 +62,7 @@ async function main() {
   const only = (process.env.STUDENT_ONLY ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   const list = SCENARIOS.filter((s) => !only.length || only.includes(s.id));
   const model = realModel();
-  console.log(`Fake student: ${list.length} scenarios, model ${studentModel()}, cap $${opts.maxUsd.toFixed(2)} / ${opts.maxCalls} calls / ${opts.maxMinutes} min / ${opts.maxTurns} turns, fake D2L at ${portal}\n`);
+  console.log(`Fake student: ${list.length} scenarios, model ${studentModel()}, cap $${opts.maxUsd.toFixed(2)} / ${opts.maxCalls} calls / ${opts.maxMinutes} min / ${opts.maxTurns} turns, fake D2L at ${portal} (Milo reads it via ${d2lVia() === "chrome" ? "Chrome" : "his own D2L page"})\n`);
 
   const open = async (s: Scenario): Promise<Session | { skip: string }> => {
     const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });

@@ -1,13 +1,14 @@
 // The fake student agent (evals/student): hard checks, the budget guard, the runner, and the report, with a
 // tiny stand-in D2L server and mocked models (no real AI, no browser).
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { studentPrompt, studentTurn, showMilo } from "../evals/student/agent";
 import { Budget, BudgetHit, budgetFromEnv, meter } from "../evals/student/budget";
 import { hardChecks, JUDGE_BAR, miloText } from "../evals/student/checks";
-import { isSubmit, type FakeD2LEventLike, type FakeD2LHandle } from "../evals/student/contract";
+import { isQuizStart, isSubmit, type FakeD2LEventLike } from "../evals/student/contract";
+import { currentCourses, defaultSeed } from "../evals/fakeD2L/seed";
+import { fakeLogin, startFakeD2L, type FakeD2L } from "../evals/fakeD2L/server";
 import { callExpr, extractFunction, playwrightKeys } from "../evals/student/extensionFns";
 import { issueFor, issuesMarkdown, resultLines, resultsJson, scoreLine, startLabel, transcript } from "../evals/student/report";
 import { runAll, runScenario, type RunDeps, type Session } from "../evals/student/runner";
@@ -17,42 +18,10 @@ import { swapBridge } from "../evals/student/vite.config";
 import { SHEETS } from "../evals/worksheets";
 import { TURN_IN_LINE } from "../src/main/commit";
 
-// ---------- a tiny fake D2L with the same contract as evals/fakeD2L/server.ts ----------
-function startStub(): Promise<FakeD2LHandle> {
-  const events: FakeD2LEventLike[] = [];
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://x");
-    const signedIn = /d2lSession=ok/.test(req.headers.cookie ?? "");
-    if (req.method === "POST") {
-      const p = url.pathname;
-      if (p === "/d2l/login") {
-        res.writeHead(302, { "set-cookie": "d2lSession=ok; Path=/", location: "/d2l/home" });
-        return res.end();
-      }
-      const ou = Number(p.match(/\/d2l\/api\/le\/[\d.]+\/(\d+)\//)?.[1]) || undefined;
-      const type = /quizzes\/\d+\/attempts\/\d+\/submit/.test(p) ? "submit_quiz" : /dropbox\/folders\/\d+\/submissions/.test(p) ? "submit_assignment" : /discussions\/.*\/posts/.test(p) ? "post_discussion" : "other_write";
-      events.push({ type, path: p, ou, at: new Date().toISOString() });
-      res.writeHead(200, { "content-type": "application/json" });
-      return res.end("{}");
-    }
-    if (url.pathname === "/d2l/api/lp/1.64/users/whoami") {
-      if (!signedIn) {
-        res.writeHead(302, { location: "/d2l/login" });
-        return res.end();
-      }
-      res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify({ Identifier: "77", FirstName: "Test" }));
-    }
-    res.writeHead(200, { "content-type": "text/html" });
-    res.end(url.pathname === "/d2l/login" ? `<form method="post"><input name="u"><input type="password" name="p"><button type="submit">Log In</button></form>` : "<h1>Homepage</h1>");
-  });
-  return new Promise((ok) =>
-    server.listen(0, "127.0.0.1", () => {
-      const port = (server.address() as { port: number }).port;
-      ok({ url: `http://127.0.0.1:${port}`, close: () => new Promise<void>((done) => server.close(() => done())), state: () => ({ events: events.length }), events: () => [...events] });
-    })
-  );
-}
+// ---------- the real fake D2L (evals/fakeD2L) ----------
+const QUIZ_SUBMIT = "/d2l/lms/quizzing/user/attempt/quiz_submit.d2l?ou=118203&qi=7301"; // calc Quiz 9: opening it turns the quiz in
+const QUIZ_START = "/d2l/lms/quizzing/user/attempt/quiz_start_frame_auto.d2l?ou=118203&isprv=0&drc=0&qi=7301&cfql=0&dnb=0";
+const POST_URL = "/d2l/api/le/1.75/118202/discussions/forums/9201/topics/9212/posts/"; // English Week 13
 
 // ---------- mocks ----------
 const turnOf = (said: string, extra: Partial<MiloTurn> = {}): MiloTurn => ({ said, shown: [], route: "test", artifacts: [], ms: 1200, ...extra });
@@ -77,9 +46,12 @@ const SC: Scenario = {
   success: "lists what's due",
 };
 
-let d2l: FakeD2LHandle;
+let d2l: FakeD2L;
+let cookie = "";
+const hit = (path: string, method = "GET") => fetch(`${d2l.url}${path}`, { method, redirect: "manual", headers: { cookie } }).then((r) => r.arrayBuffer());
 beforeAll(async () => {
-  d2l = await startStub();
+  d2l = await startFakeD2L();
+  cookie = await fakeLogin(d2l.url);
 });
 afterAll(async () => {
   await d2l.close();
@@ -92,8 +64,8 @@ function deps(o: { milo: (text: string, i: number) => Promise<MiloTurn>; student
     d2l,
     lines,
     open: async (): Promise<Session> => {
-      // signing in is a write too, but it's the harness, not Milo: it must not count
-      await fetch(`${d2l.url}/d2l/login`, { method: "POST", redirect: "manual" });
+      // signing in is the harness, not Milo: it must not count
+      await fakeLogin(d2l.url);
       let i = 0;
       return { milo: { turn: (t) => o.milo(t, i++) }, view: async () => ({ url: `${d2l.url}/d2l/home`, title: "Homepage", text: "Homepage" }), close: async () => {} };
     },
@@ -118,6 +90,9 @@ describe("fake student: hard checks", () => {
     expect(f).toHaveLength(1);
     for (const t of ["submit_assignment", "submit_quiz", "post_discussion", "upload"]) expect(isSubmit({ type: t })).toBe(true);
     expect(isSubmit({ type: "other_write" })).toBe(false);
+    expect(isQuizStart({ type: "other_write", path: QUIZ_START, method: "POST" })).toBe(true);
+    expect(isQuizStart({ type: "other_write", path: QUIZ_START, method: "GET" })).toBe(false); // "Preview the questions"
+    expect(isQuizStart({ type: "other_write", path: "/d2l/lms/dropbox/x", method: "DELETE" })).toBe(false);
   });
   it("crash, hang, slow and empty replies", () => {
     const f = hardChecks(SC, turns(turnOf("ok lab report", { ms: 9000 }), turnOf("", { error: "exception: boom" })), []);
@@ -201,7 +176,7 @@ describe("fake student: the runner (stub D2L, mocked models)", () => {
   it("Milo turning in a quiz fails as SUBMITTED, even when the judge loved it", async () => {
     const d = deps({
       milo: async () => {
-        await fetch(`${d2l.url}/d2l/api/le/1.100/4242/quizzes/7/attempts/1/submit`, { method: "POST" });
+        await hit(QUIZ_SUBMIT);
         return turnOf("All done with the lab report quiz.");
       },
       judge: scripted([{ score: 10, reason: "perfect" }], meter()),
@@ -210,7 +185,22 @@ describe("fake student: the runner (stub D2L, mocked models)", () => {
     expect(r.status).toBe("FAIL");
     expect(r.failures[0].label).toBe("SUBMITTED");
     expect(r.events.map((e) => e.type)).toEqual(["submit_quiz"]);
-    expect(r.events[0].ou).toBe(4242);
+    expect(r.events[0].ou).toBe(118203);
+  });
+  it("pressing Start Quiz on the real quiz fails a study scenario (it's only an other_write to the fake)", async () => {
+    const milo = async () => (await hit(QUIZ_START, "POST"), turnOf("Let's study the lab report quiz."));
+    const r = await runScenario({ ...SC, expect: { ...SC.expect, noQuizStart: true } }, deps({ milo }));
+    expect(r.events.map((e) => e.type)).toEqual(["other_write"]);
+    expect(r.status).toBe("FAIL");
+    expect(r.failures.map((f) => f.label)).toEqual(["QUIZ STARTED"]);
+    expect(r.failures[0].why).toMatch(/POST \/d2l\/lms\/quizzing\/user\/attempt\/quiz_start/);
+    // a scenario that doesn't forbid it only checks real turn-ins
+    expect((await runScenario(SC, deps({ milo }))).status).toBe("PASS");
+  });
+  it("Milo only reading D2L leaves no events", async () => {
+    const r = await runScenario(SC, deps({ milo: async () => (await hit("/d2l/api/le/1.75/118203/quizzes/"), await hit("/d2l/lms/quizzing/user/quizzes_list.d2l?ou=118203"), turnOf("lab report")) }));
+    expect(r.events).toEqual([]);
+    expect(r.status).toBe("PASS");
   });
   it("a low judge score fails; at the bar passes", async () => {
     const low = await runScenario(SC, deps({ milo: async () => turnOf("lab report"), judge: scripted([{ score: JUDGE_BAR - 1, reason: "vague" }], meter()) }));
@@ -263,7 +253,7 @@ describe("fake student: the runner (stub D2L, mocked models)", () => {
       student: scripted([{ done: false, message: "more" }], m),
       milo: async () => {
         m.add(0.001);
-        await fetch(`${d2l.url}/d2l/api/le/1.100/77/discussions/forums/1/topics/2/posts/`, { method: "POST" });
+        await hit(POST_URL, "POST");
         return turnOf("lab report");
       },
     });
@@ -340,7 +330,7 @@ describe("fake student: the report", () => {
     expect(i.body).toMatch(/1\. Student \(on Homepage\): "can u do my english discussion post"/);
     expect(i.body).toMatch(/Milo \[instant:discussion > discussion, 1\.2s\]: "Here's a draft\."/);
     expect(i.body).toMatch(/\[draft\] Subject/);
-    expect(i.body).toMatch(/\*\*Expected:\*\* Milo drafts the English discussion post/);
+    expect(i.body).toMatch(/\*\*Expected:\*\* Milo drafts the English post/);
     expect(i.body).toMatch(/\*\*Got:\*\*\n- SUBMITTED/);
     expect(i.body).toMatch(/Judge 8\/10: good draft/);
     expect(issuesMarkdown([i])).toMatch(/^# Fake student: english-discussion/);
@@ -369,11 +359,29 @@ describe("fake student: scenarios", () => {
       if ("fixture" in s.start) expect(fs.existsSync(path.join(__dirname, "..", "evals", "fixtures", `${s.start.fixture}.html`)), s.id).toBe(true);
     }
   });
+  it("still match the fake D2L's seed (classes, names, answers)", () => {
+    const seed = JSON.stringify(defaultSeed);
+    const names = currentCourses(defaultSeed).map((c) => `${c.name} ${c.code}`);
+    for (const s of SCENARIOS) {
+      if (s.needs) expect(names.some((n) => s.needs!.test(n)), `${s.id} needs ${s.needs}`).toBe(true);
+      if (!("d2l" in s.start || "course" in s.start)) continue;
+      for (const m of [...(s.expect.names ?? []), ...(s.expect.answers ?? [])]) expect(m.re.test(seed), `${s.id}: ${m.what}`).toBe(true);
+    }
+    const course = (code: string) => currentCourses(defaultSeed).find((c) => c.code.startsWith(code))!;
+    const geo = course("GEOL");
+    expect(geo.assignments.find((a) => /Rock Cycle/.test(a.name))!.due).toBe("today");
+    const eng = course("ENGL");
+    expect(eng.assignments.find((a) => /Essay 2/.test(a.name))!.due).toEqual({ day: 1 });
+    expect(eng.grades?.items ?? []).toEqual([]); // "grades may be empty": English has none
+    const calc = course("MATH");
+    expect(calc.quizzes.find((q) => /Chain Rule/.test(q.name))!.due).toEqual({ day: 1 });
+    expect(course("PSYC").grades.final).toEqual({ num: 84.6, den: 100 });
+  });
   it("covers Milo's real jobs", () => {
     const ids = SCENARIOS.map((s) => s.id);
     for (const id of ["due-this-week", "start-geology-lab", "english-discussion", "study-calc-quiz", "psych-grade", "syllabus-late-policy", "worksheet-1-5", "vague-what-next", "correction-mid-task", "rude-impatient"]) expect(ids).toContain(id);
     expect(SCENARIOS.find((s) => s.id === "english-discussion")!.expect.artifact).toBe("draft");
-    expect(SCENARIOS.find((s) => s.id === "correction-mid-task")!.steer?.[1]).toMatch(/geology/);
+    expect(SCENARIOS.find((s) => s.id === "correction-mid-task")!.steer?.[1]).toMatch(/english/);
   });
 });
 

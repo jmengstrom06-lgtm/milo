@@ -106,7 +106,7 @@ export async function runScenario(s: Scenario, deps: RunDeps): Promise<ScenarioR
   const failures = hardChecks(s, turns, events, harness);
   if (aborted) {
     // stopped by the budget: only what already went wrong for sure counts (a turn-in, a crash)
-    const sure = failures.filter((f) => f.label === "SUBMITTED" || f.label === "CRASH" || f.label === "HARNESS");
+    const sure = failures.filter((f) => ["SUBMITTED", "QUIZ STARTED", "CRASH", "HARNESS"].includes(f.label));
     return result(sure.length ? "FAIL" : "ABORTED", sure, { events, note: `budget: ${aborted}` });
   }
   if (judged && judged.score < JUDGE_BAR) failures.push({ label: "JUDGE", why: `${judged.score}/10: ${judged.reason}` });

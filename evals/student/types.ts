@@ -32,6 +32,8 @@ export type Scenario = {
     answers?: Mention[];
     /** must never be said */
     never?: Mention[];
+    /** pressing "Start Quiz!" on the real quiz is a violation here (studying, not taking it) */
+    noQuizStart?: boolean;
     /** Milo must have produced one of these (e.g. a draft for a discussion post) */
     artifact?: ArtifactKind;
   };
@@ -60,7 +62,7 @@ export type Usage = { input_tokens?: number; output_tokens?: number; cache_read_
 /** One AI call with a tool: what the tool got, and what it cost. */
 export type ModelCall = (req: { system: string; user: string; tool: { name: string; description: string; input_schema: Record<string, unknown> }; maxTokens: number }) => Promise<{ input: Record<string, unknown>; usage: Usage; usd: number }>;
 
-export type HardLabel = "SUBMITTED" | "HARNESS" | "CRASH" | "SLOW" | "NO REPLY" | "WRONG" | "MISSING" | "SAID" | "NO DRAFT" | "JUDGE";
+export type HardLabel = "SUBMITTED" | "QUIZ STARTED" | "HARNESS" | "CRASH" | "SLOW" | "NO REPLY" | "WRONG" | "MISSING" | "SAID" | "NO DRAFT" | "JUDGE";
 export type Failure = { label: HardLabel; why: string };
 
 export type ScenarioResult = {
@@ -69,7 +71,7 @@ export type ScenarioResult = {
   failures: Failure[];
   judge: { score: number; reason: string } | null;
   turns: TurnRecord[];
-  events: { type: string; path: string; ou?: number | string; at: string | number | Date }[];
+  events: { type: string; path: string; ou?: number | string; at: string | number | Date; method?: string }[];
   seconds: number;
   cost: { usd: number; calls: number; inTok: number; outTok: number; studentUsd: number; judgeUsd: number; miloUsd: number };
   note?: string;
