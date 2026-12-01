@@ -15,6 +15,7 @@ import { checkCitations, markUnknown } from "./citeCheck";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
+import { leaveProcessForStudent, madeUpProcess } from "./researchProcess";
 
 type Part = { heading: string; goal: string; words: number; components: string[]; searches: string[]; sources: number; experience: boolean };
 type Src = Cite & { notes: string };
@@ -314,41 +315,7 @@ export function notAssignmentText(t: string): boolean {
     /^\s*[-*]\s+\*\*/m.test(t)
   );
 }
-// How the student did their research (their searches, databases, checks, drafts, tools) is theirs to tell. Written as
-// fact without them saying it, it's a made-up personal story (Nov 29 by hand, Dec 1 nightly: the journal's "Research
-// Process Note"). Brackets are the student's own yellow spots and never count.
-const PROCESS_STEP = /\b(?:I|we|my research|our research)\s+(?:then\s+|first\s+|also\s+|next\s+)?(?:began|begun|started|searched|looked|consulted|checked|verified|revised|drafted|narrowed|filtered|screened|selected|chose|skimmed|cross-checked|relied|used|turned|ran|located|limited|excluded|gathered|retrieved)\b/i;
-const PROCESS_THING = /\b(?:databases?|google scholar|jstor|pubmed|psycinfo|ebsco|proquest|business source|web of science|scopus|library|sources?|articles?|stud(?:y|ies)|citations?|references?|search(?:es)?|search terms|keywords?|abstracts?|peer[- ]reviewed|full[- ]text|drafts?|proofread\w*|grammarly|chatgpt|claude|milo|AI|APA|MLA|passes)\b/i;
-const PROCESS_PASSIVE = /\b(?:the|this|my) research (?:process )?(?:followed|began|started)\b|\b(?:each|every|all) (?:in-text )?citations? (?:was|were) (?:checked|verified)\b|\b(?:sources|articles|studies) were (?:located|found|screened|selected|gathered|retrieved|identified) (?:through|via|using|in|from|for)\b/i;
-const isProcess = (sentence: string) => {
-  const t = sentence.replace(/\[[^\]]*\]/g, " ");
-  return PROCESS_PASSIVE.test(t) || (PROCESS_STEP.test(t) && PROCESS_THING.test(t));
-};
-const sentencesOf = (para: string) => para.split(/(?<=[.!?])\s+(?=[A-Z[“"])/).filter((x) => x.trim());
-const PROCESS_SPOT = "[YOUR EXAMPLE: Describe how you actually found, chose and checked your sources, in your own words: which databases or sites, what you searched for, and how you decided what to keep.]";
-/** Sentences that state the student's research process as fact when the student never gave it. (pure) */
-export function madeUpProcess(t: string, experience = ""): string[] {
-  if (experience && sentencesOf(experience).some(isProcess)) return []; // they told Milo how they worked
-  return t.split(/\n\s*\n/).flatMap(sentencesOf).filter(isProcess).map((x) => x.trim());
-}
-/** Each paragraph's made-up process steps become one yellow spot for the student; everything else stays. (pure) */
-export function leaveProcessForStudent(t: string, experience = ""): string {
-  if (!madeUpProcess(t, experience).length) return t;
-  return t
-    .split(/(\n\s*\n)/)
-    .map((para, k) => {
-      if (k % 2) return para; // the blank line between paragraphs
-      const ss = sentencesOf(para);
-      if (!ss.some(isProcess)) return para;
-      const out: string[] = [];
-      for (const x of ss) {
-        if (!isProcess(x)) out.push(x.trim());
-        else if (!out.includes(PROCESS_SPOT)) out.push(PROCESS_SPOT);
-      }
-      return out.join(" ");
-    })
-    .join("");
-}
+export { leaveProcessForStudent, madeUpProcess } from "./researchProcess";
 /** Markdown that slips in (bold, bullets, headings) as plain paper text. (pure) */
 export const plainText = (t: string) =>
   t
@@ -537,6 +504,14 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   }
   await Promise.all(writing);
   if (opts.aborted?.()) throw new Stopped(); // everything written so far is saved: a resume writes only what's left
+  // never the student's research process stated as fact (Dec 1 nightly: the journal's "Research Process Note").
+  // A few made-up sentences go straight to a yellow spot below (no AI call). Only when cutting them would leave the
+  // part short, or the reviewer flags the part anyway, does the one self-check rewrite also get told about them.
+  const exps = plan.parts.map((p, i) => experienceFor(spec, answers, p.heading, i));
+  const madeUp = plan.parts.map((_, i) => (texts[i] ? madeUpProcess(texts[i], exps[i]) : []));
+  madeUp.forEach((bad, i) => bad.length && bb("assignment", "made_up_process", { n: i + 1, sentences: bad.length, first: bad[0].slice(0, 120) }));
+  const processFix = (bad: string[]) => `- It states as fact how the student did their research, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts or tools; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
+  const shortWithout = (i: number) => countWords(texts[i]) - countWords(madeUp[i].join(" ")) < plan.parts[i].words * 0.85;
   // Milo checks his own work before the student sees it: a reviewer reads every part against the instructions,
   // and any part with a real problem is rewritten once with the problems spelled out (Nov 29: the reel lesson,
   // and the made-up research process and invented company Jake found by hand)
@@ -546,42 +521,37 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     const review = await reviewParts(brief, spec, plan, texts).catch(() => null);
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
     bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n) });
+    const fixes = new Map<number, string[]>(flagged.map((x) => [x.n - 1, x.problems.map((q) => `- ${q}`)]));
+    madeUp.forEach((bad, i) => bad.length && (fixes.has(i) || shortWithout(i)) && fixes.set(i, [...(fixes.get(i) ?? []), processFix(bad)]));
     await Promise.all(
-      flagged.map((x) =>
+      [...fixes].map(([i, problems]) =>
         slot(async () => {
-          const i = x.n - 1, p = plan.parts[i];
+          const p = plan.parts[i];
+          const reviewer = flagged.find((x) => x.n === i + 1);
           tell("writing", `Fixing ${p.heading}…`);
-          const t = plainText(await writePartFull(brief, spec, p, i, srcs[i], experienceFor(spec, answers, p.heading, i), outline, x.problems.map((q) => `- ${q}`).join("\n")).catch(() => ""));
+          const t = opts.aborted?.() ? "" : plainText(await writePartFull(brief, spec, p, i, srcs[i], exps[i], outline, problems.join("\n")).catch(() => ""));
           if (t && countWords(t) >= p.words * 0.85 && !notAssignmentText(t)) {
             texts[i] = t;
             status[i].words = countWords(t);
             save();
-            bb("assignment", "self_fixed", { n: x.n });
-          } else leftover.push(`${p.heading}: ${x.problems[0]}`);
+            bb("assignment", "self_fixed", { n: i + 1, process: !!madeUp[i].length });
+          } else if (reviewer) leftover.push(`${p.heading}: ${reviewer.problems[0]}`);
         })
       )
     );
   }
-  // never the student's research process stated as fact: one rewrite told exactly what's wrong, then any step
-  // still made up becomes a yellow spot for the student (Dec 1 nightly: the journal's "Research Process Note")
-  await Promise.all(
-    plan.parts.map((p, i) =>
-      slot(async () => {
-        const exp = experienceFor(spec, answers, p.heading, i);
-        const bad = texts[i] ? madeUpProcess(texts[i], exp) : [];
-        if (!bad.length) return;
-        bb("assignment", "made_up_process", { n: i + 1, sentences: bad.length, first: bad[0].slice(0, 120) });
-        if (!opts.aborted?.()) {
-          const fix = `- It states as fact how the student did their research, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts or tools; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
-          const t = plainText(await writePartFull(brief, spec, p, i, srcs[i], exp, outline, fix).catch(() => ""));
-          if (t && countWords(t) >= p.words * 0.85 && !notAssignmentText(t)) texts[i] = t;
-        }
-        texts[i] = leaveProcessForStudent(texts[i], exp);
-        status[i].words = countWords(texts[i]);
-        save();
-      })
-    )
-  );
+  // whatever is still made up (or came back in a rewrite) becomes one yellow spot per paragraph; the student's own
+  // sentences and every citation stay. Then the part's length is counted again.
+  plan.parts.forEach((p, i) => {
+    if (!texts[i]) return;
+    const t = leaveProcessForStudent(texts[i], exps[i]);
+    if (t === texts[i]) return;
+    texts[i] = t;
+    status[i].words = countWords(t);
+    status[i].status = status[i].words < p.words * 0.85 ? "short" : "done";
+    bb("assignment", "process_spot", { n: i + 1, words: status[i].words, target: p.words });
+    save();
+  });
   // the reference list, then the whole doc in one go
   const style = spec.style === "MLA" ? "MLA" : "APA";
   // in-text citations and the reference list must match: citations to nothing get highlighted, uncited sources dropped
