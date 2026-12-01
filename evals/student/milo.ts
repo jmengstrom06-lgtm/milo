@@ -133,27 +133,22 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   }
 
   async function brief(): Promise<Out> {
-    // the app reads the D2L portal page (a screenshot + its text) and D2L's calendar feed
-    const feed = await dueSoon(env.portal, 14).catch(() => []);
-    const feedRows = feed.map((a) => `${a.title} (${a.course}): ${a.due}`);
+    // the app's BriefLoader: the portal in a hidden 1280x2200 view, a snapshot plus all its text, read by the AI
     const side = await page().context().newPage();
     try {
-      await side.setViewportSize({ width: W, height: H });
+      await side.setViewportSize({ width: W, height: 2200 });
       await side.goto(`${env.portal}/d2l/home`, { waitUntil: "load" }).catch(() => {});
       const b64 = (await side.screenshot({ type: "jpeg", quality: 80 })).toString("base64");
       const text = ((await side.evaluate(() => document.body?.innerText ?? "").catch(() => "")) as string).slice(0, 20000);
       const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-      const r = await readBrief(b64, today, `${text}${feedRows.length ? `\n\nD2L calendar (due dates):\n${feedRows.join("\n")}` : ""}`);
-      const items = r.ok ? r.data.items ?? [] : []; // the app: r.data.items ?? []
-      if (r.ok && r.data.signed_in && (items.length || !feed.length)) {
-        const rows = items.map((i) => `${i.title} (${i.course}): ${i.due}${i.urgent ? " [soon]" : ""}`);
-        return out("brief", r.data.spoken ?? "", rows, [{ kind: "list", text: rows.join("\n") }]);
-      }
-      if (!feed.length) return out("brief", r.ok ? r.data.spoken : r.text);
+      const r = await readBrief(b64, today, text);
+      if (!r.ok) return out("brief", r.text);
+      if (!r.data.signed_in) return out("brief:signin", "Sign in to D2L and I'll check what's due.");
+      const rows = (r.data.items ?? []).map((i) => `${i.title} (${i.course}): ${i.due}${i.urgent ? " [soon]" : ""}`); // the app: items ?? []
+      return out("brief", r.data.spoken ?? "", rows, rows.length ? [{ kind: "list", text: rows.join("\n") }] : []);
     } finally {
       await side.close().catch(() => {});
     }
-    return out("brief:feed", `You've got ${feed.length} thing${feed.length > 1 ? "s" : ""} coming up. First: ${feed[0].title} for ${feed[0].course}, ${feed[0].due}.`, feedRows, [{ kind: "list", text: feedRows.join("\n") }]);
   }
 
   async function homework(text: string, target: string): Promise<Out> {

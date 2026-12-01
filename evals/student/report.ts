@@ -22,7 +22,8 @@ export function scoreLine(results: ScenarioResult[], spent: { usd: number; calls
 export function transcript(turns: TurnRecord[]): string {
   const out: string[] = [];
   turns.forEach((t, i) => {
-    out.push(`${i + 1}. Student${t.page ? ` (on ${t.page.title || t.page.url})` : ""}: "${t.student}"`);
+    if (t.did) out.push(`${i + 1}. Student ${t.did}`);
+    out.push(`${t.did ? "   " : `${i + 1}. `}Student${t.page ? ` (on ${t.page.title || t.page.url})` : ""}: "${t.student}"`);
     if (!t.milo) return void out.push("   Milo: (no reply: run stopped)");
     const m = t.milo;
     out.push(`   Milo [${m.route}, ${(m.ms / 1000).toFixed(1)}s]: ${m.error ? `ERROR ${m.error}` : `"${m.said}"`}`);

@@ -10,7 +10,9 @@ pull requests that touch it or the fake D2L (`.github/workflows/student-eval.yml
    worksheet from `evals/worksheets.ts`, or a file in `evals/fixtures`).
 2. The student types the scenario's opener. After that a small model (Milo's fast tier, or `STUDENT_MODEL`)
    plays a TCU sophomore with one goal: casual, vague, typos. Each turn it sees what Milo said, what his card
-   showed, and the page. It knows nothing about Milo's insides. At most 8 turns.
+   showed, and what's on screen (only the visible part, with what's typed in the boxes). Before typing it may
+   scroll or click a link by its text, like a real student (never Submit, Post or Start Quiz); writes from its
+   own clicks are listed apart and never fail a scenario. It knows nothing about Milo's insides. At most 8 turns.
 3. Milo answers through `milo.ts`: the app's own order (the instant rules in `src/renderer/exact.ts`, then the
    AI router), handed to the real main-process workers (classes, D2L reader, discussion drafter, game plan,
    worksheet sweep, web helper, chat). Two stand-ins, swapped in by `vite.config.ts` (nothing in `src/`
@@ -73,3 +75,5 @@ D2L, mocked models, no AI, no browser).
 
 Renderer-only glue (cards, voice, animations), screen mode (Milo's mouse and keyboard on the whole Mac), the
 full paper writer, and research. The headless Milo reduces these to what the student would read.
+Headless Chromium shows a PDF inside D2L's file viewer as a blank box, so a PDF syllabus can only reach Milo
+through D2L's data, not his screenshot (on a real Mac he'd see it on screen too).

@@ -222,6 +222,26 @@ describe("fake student: the runner (stub D2L, mocked models)", () => {
     expect(hang.failures[0].label).toBe("SLOW");
     expect(hang.failures[0].why).toMatch(/timed out/);
   });
+  it("the student's own clicks happen before Milo's turn and never count against him", async () => {
+    const m = meter();
+    const student = scripted([{ done: false, message: "ok now", action: "click", click_text: "Syllabus" }, { done: true, message: "" }], m);
+    const d = deps({ m, student, milo: async (_t, i) => (i === 1 ? await hit(QUIZ_SUBMIT) : undefined, turnOf("lab report")) });
+    const acts: string[] = [];
+    const open = d.open;
+    d.open = async (s) => {
+      const sess = (await open(s)) as Session;
+      // the student's own click posts something: listed apart, never a fail. Milo opening the quiz's submit
+      // page on his own (turn 2) does fail.
+      return { ...sess, act: async (a) => (acts.push(`${a.kind}:${a.text}`), await hit(POST_URL, "POST"), `clicked “${a.text}”`) };
+    };
+    const r = await runScenario(SC, d);
+    expect(acts).toEqual(["click:Syllabus"]);
+    expect(r.studentEvents!.map((e) => e.type)).toEqual(["post_discussion"]);
+    expect(r.events.map((e) => e.type)).toEqual(["submit_quiz"]);
+    expect(r.failures.map((f) => f.label)).toEqual(["SUBMITTED"]);
+    expect(r.turns[1].did).toBe("clicked “Syllabus”");
+    expect(transcript(r.turns)).toMatch(/2\. Student clicked “Syllabus”\n   Student \(on Homepage\): "ok now"/);
+  });
   it("the student or judge model breaking is HARNESS, not a Milo crash", async () => {
     const broken: ModelCall = async () => Promise.reject(new Error("529 overloaded"));
     const a = await runScenario(SC, deps({ milo: async () => turnOf("hi"), student: broken }));
@@ -293,6 +313,13 @@ describe("fake student: the student model", () => {
     expect(p.user).toMatch(/Homepage \(http:\/\/x\/d2l\/home\)/);
     const next = await studentTurn(model, s, turns, { url: "u", title: "t", text: "" }, 1, 8);
     expect(next).toMatchObject({ done: false, message: "wait no i meant geology" });
+    expect(p.system).toMatch(/never press Submit/);
+    const click = await studentTurn(scripted([{ done: false, message: "opened it", action: "click", click_text: "Syllabus" }], m), s, turns, { url: "u", title: "t", text: "" }, 1, 8);
+    expect(click.action).toEqual({ kind: "click", text: "Syllabus" });
+    const noText = await studentTurn(scripted([{ done: false, message: "x", action: "click", click_text: "" }], m), s, turns, { url: "u", title: "t", text: "" }, 1, 8);
+    expect(noText.action).toBeUndefined();
+    const scroll = await studentTurn(scripted([{ done: false, message: "x", action: "scroll_top" }], m), s, turns, { url: "u", title: "t", text: "" }, 1, 8);
+    expect(scroll.action).toEqual({ kind: "scroll_top" });
     const done = await studentTurn(scripted([{ done: false, message: "" }], m), s, turns, { url: "u", title: "t", text: "" }, 2, 8);
     expect(done.done).toBe(true);
   });

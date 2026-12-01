@@ -1,11 +1,12 @@
 // The fake student: a small model playing a TCU student with one goal. Each turn it sees what Milo said and
 // showed, and the page in front of it, and types the next thing a real student would. It knows nothing about
 // how Milo works inside.
-import type { MiloTurn, ModelCall, PageView, Scenario, TurnRecord } from "./types";
+import type { MiloTurn, ModelCall, PageView, Scenario, StudentAction, TurnRecord } from "./types";
 
 export const BASE_PERSONA = `You are a sophomore at TCU (Texas Christian University) using Milo, a study companion app that lives on your Mac (an animated frog). Your school uses D2L Brightspace.
 You talk to Milo like a real college student: casual, short, lowercase, sometimes vague, sometimes with typos or voice-to-text mistakes (missing punctuation, a misheard word now and then). Never formal. Never explain how an app should work. You don't know anything about how Milo works inside.
-You only know what's on your screen and what Milo tells you. Never invent facts about your classes.`;
+You only know what's on your screen and what Milo tells you. Never invent facts about your classes.
+Before typing you may do ONE thing on the page, like a real student: scroll, or click a link or button by its visible text (for example to open the syllabus or get back to the top of a worksheet). You never press Submit, Post, Start Quiz or anything that turns work in yourself.`;
 
 const STUDENT_TOOL = {
   name: "student_turn",
@@ -14,6 +15,8 @@ const STUDENT_TOOL = {
     type: "object",
     properties: {
       done: { type: "boolean", description: "True if you got what you wanted, or you'd give up and close Milo now. Then message is empty." },
+      action: { type: "string", enum: ["none", "scroll_down", "scroll_up", "scroll_top", "click"], description: "One thing you do on the page before typing (usually none)." },
+      click_text: { type: "string", description: "For click: the visible text of the link or button, exactly as on the page." },
       message: { type: "string", description: "Exactly what you type next, in your own voice. Under 30 words." },
       why: { type: "string", description: "A few words on why (not shown to Milo)." },
     },
@@ -34,7 +37,7 @@ export function showMilo(m: MiloTurn | null): string {
 /** The whole chat so far, plain. (pure) */
 export function chatSoFar(turns: TurnRecord[]): string {
   if (!turns.length) return "(no messages yet)";
-  return turns.map((t, i) => `${i + 1}. You: ${t.student}\n   ${showMilo(t.milo).replace(/\n/g, "\n   ")}`).join("\n");
+  return turns.map((t, i) => `${i + 1}. ${t.did ? `(You ${t.did}.) ` : ""}You: ${t.student}\n   ${showMilo(t.milo).replace(/\n/g, "\n   ")}`).join("\n");
 }
 
 export function studentPrompt(s: Scenario, turns: TurnRecord[], page: PageView, turn: number, maxTurns: number): { system: string; user: string } {
@@ -54,7 +57,8 @@ Keep going until you have it, then say done. If Milo asks you something, answer 
   return { system, user };
 }
 
-export type StudentMove = { done: boolean; message: string; why: string; usd: number; inTok: number; outTok: number };
+export type StudentMove = { done: boolean; message: string; why: string; usd: number; inTok: number; outTok: number; action?: StudentAction };
+const ACTIONS = ["scroll_down", "scroll_up", "scroll_top", "click"];
 
 /** One student turn: the opener is fixed, every later one comes from the model. */
 export async function studentTurn(model: ModelCall, s: Scenario, turns: TurnRecord[], page: PageView, turn: number, maxTurns: number): Promise<StudentMove> {
@@ -63,5 +67,8 @@ export async function studentTurn(model: ModelCall, s: Scenario, turns: TurnReco
   const r = await model({ system, user, tool: STUDENT_TOOL, maxTokens: 300 });
   const message = String(r.input.message ?? "").trim().slice(0, 400);
   const done = r.input.done === true || !message;
-  return { done, message: done ? "" : message, why: String(r.input.why ?? ""), usd: r.usd, inTok: (r.usage.input_tokens ?? 0) + (r.usage.cache_read_input_tokens ?? 0), outTok: r.usage.output_tokens ?? 0 };
+  const kind = String(r.input.action ?? "none");
+  const text = String(r.input.click_text ?? "").trim().slice(0, 120);
+  const action = !done && ACTIONS.includes(kind) && (kind !== "click" || text) ? ({ kind, ...(kind === "click" ? { text } : {}) } as StudentAction) : undefined;
+  return { done, action, message: done ? "" : message, why: String(r.input.why ?? ""), usd: r.usd, inTok: (r.usage.input_tokens ?? 0) + (r.usage.cache_read_input_tokens ?? 0), outTok: r.usage.output_tokens ?? 0 };
 }

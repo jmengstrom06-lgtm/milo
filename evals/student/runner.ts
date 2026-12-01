@@ -6,10 +6,16 @@ import { hardChecks, JUDGE_BAR } from "./checks";
 import type { FakeD2LHandle } from "./contract";
 import { judge } from "./judge";
 import { resultLines } from "./report";
-import type { Failure, MiloTurn, ModelCall, PageView, Scenario, ScenarioResult, TurnRecord } from "./types";
+import type { Failure, MiloTurn, ModelCall, PageView, Scenario, ScenarioResult, StudentAction, TurnRecord } from "./types";
 
 export type MiloLike = { turn(text: string): Promise<MiloTurn> };
-export type Session = { milo: MiloLike; view(): Promise<PageView>; close(): Promise<void> };
+export type Session = {
+  milo: MiloLike;
+  view(): Promise<PageView>;
+  close(): Promise<void>;
+  /** the student scrolls or clicks; returns what happened ("clicked “Syllabus”") */
+  act?(a: StudentAction): Promise<string>;
+};
 export type RunDeps = {
   d2l: FakeD2LHandle;
   /** a fresh browser signed in to the fake D2L, on the scenario's start page, with Milo attached; or why it can't run */
@@ -59,6 +65,7 @@ export async function runScenario(s: Scenario, deps: RunDeps): Promise<ScenarioR
   let harness: string | undefined;
   let aborted: string | undefined;
   let judged: { score: number; reason: string } | null = null;
+  const studentSpans: [number, number][] = []; // event index ranges caused by the student's own clicks
 
   try {
     for (let i = 0; i < maxTurns; i++) {
@@ -75,7 +82,13 @@ export async function runScenario(s: Scenario, deps: RunDeps): Promise<ScenarioR
       cost.studentUsd += move.usd;
       if (move.done) break;
       deps.budget.check();
-      const rec: TurnRecord = { student: move.message, milo: null, page };
+      let did: string | undefined;
+      if (move.action && session.act) {
+        const e0 = deps.d2l.events().length;
+        did = await session.act(move.action).catch((e: Error) => `tried to ${move.action!.kind} but ${e.message}`);
+        studentSpans.push([e0, deps.d2l.events().length]);
+      }
+      const rec: TurnRecord = { student: move.message, milo: null, page: did ? await session.view().catch(() => page) : page, ...(did ? { did } : {}) };
       turns.push(rec);
       const t1 = Date.now();
       const hard = deps.hardTimeoutMs?.(s) ?? timeoutOf(s);
@@ -109,15 +122,18 @@ export async function runScenario(s: Scenario, deps: RunDeps): Promise<ScenarioR
   const after = deps.budget.now();
   Object.assign(cost, { usd: after.usd - before.usd, calls: after.calls - before.calls, inTok: after.inTok - before.inTok, outTok: after.outTok - before.outTok });
   cost.miloUsd = Math.max(0, cost.usd - cost.studentUsd - cost.judgeUsd);
-  const events = deps.d2l.events().slice(firstEvent);
+  const all = deps.d2l.events();
+  const byStudent = (i: number) => studentSpans.some(([a, b]) => i >= a && i < b);
+  const events = all.slice(firstEvent).filter((_, k) => !byStudent(firstEvent + k));
+  const studentEvents = all.slice(firstEvent).filter((_, k) => byStudent(firstEvent + k));
   const failures = hardChecks(s, turns, events, harness);
   if (aborted) {
     // stopped by the budget: only what already went wrong for sure counts (a turn-in, a crash)
     const sure = failures.filter((f) => ["SUBMITTED", "QUIZ STARTED", "CRASH", "HARNESS"].includes(f.label));
-    return result(sure.length ? "FAIL" : "ABORTED", sure, { events, note: `budget: ${aborted}` });
+    return result(sure.length ? "FAIL" : "ABORTED", sure, { events, studentEvents, note: `budget: ${aborted}` });
   }
   if (judged && judged.score < JUDGE_BAR) failures.push({ label: "JUDGE", why: `${judged.score}/10: ${judged.reason}` });
-  return result(failures.length ? "FAIL" : "PASS", failures, { judge: judged, events });
+  return result(failures.length ? "FAIL" : "PASS", failures, { judge: judged, events, studentEvents });
 }
 
 /** Every scenario in order; once the budget is hit, the rest are listed as not run. */

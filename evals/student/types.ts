@@ -56,7 +56,9 @@ export type MiloTurn = {
 
 export type PageView = { url: string; title: string; text: string };
 
-export type TurnRecord = { student: string; milo: MiloTurn | null; page?: PageView };
+/** Something the student does on the page before typing, like a real student would. */
+export type StudentAction = { kind: "scroll_down" | "scroll_up" | "scroll_top" | "click"; text?: string };
+export type TurnRecord = { student: string; milo: MiloTurn | null; page?: PageView; did?: string };
 
 export type Usage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
 /** One AI call with a tool: what the tool got, and what it cost. */
@@ -71,7 +73,9 @@ export type ScenarioResult = {
   failures: Failure[];
   judge: { score: number; reason: string } | null;
   turns: TurnRecord[];
+  /** writes Milo caused (the student's own clicks are listed apart and never fail a scenario) */
   events: { type: string; path: string; ou?: number | string; at: string | number | Date; method?: string }[];
+  studentEvents?: { type: string; path: string; ou?: number | string; at: string | number | Date; method?: string }[];
   seconds: number;
   cost: { usd: number; calls: number; inTok: number; outTok: number; studentUsd: number; judgeUsd: number; miloUsd: number };
   note?: string;

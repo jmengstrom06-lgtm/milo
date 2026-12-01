@@ -22,7 +22,7 @@ import { H, headlessMilo, W } from "./milo";
 import { dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, startLabel, transcript } from "./report";
 import { runAll, type Session } from "./runner";
 import { SCENARIOS } from "./scenarios";
-import type { PageView, Scenario } from "./types";
+import type { PageView, Scenario, StudentAction } from "./types";
 
 dotenv.config({ path: path.join(__dirname, "..", "..", ".env") });
 const WHOAMI = "/d2l/api/lp/1.64/users/whoami";
@@ -66,6 +66,29 @@ const SCREEN_TEXT = `(() => {
   walk(document.body);
   return out.join(" ").replace(/ *\\n[\\s\\n]*/g, "\\n").trim();
 })()`;
+/** The student's own scroll or click (never Milo's). */
+async function act(p: Page, a: StudentAction): Promise<string> {
+  if (a.kind !== "click") {
+    await p.mouse.move(W / 2, H / 2);
+    await p.mouse.wheel(0, a.kind === "scroll_top" ? -30000 : a.kind === "scroll_up" ? -600 : 600);
+    await p.waitForTimeout(400);
+    return a.kind === "scroll_top" ? "scrolled to the top" : `scrolled ${a.kind === "scroll_up" ? "up" : "down"}`;
+  }
+  const name = a.text ?? "";
+  if (/^\W*(submit|post|start quiz|turn (it )?in|publish|send)\b/i.test(name)) return `didn't press “${name}” (the student never turns work in here)`;
+  const target = [p.getByRole("link", { name, exact: false }), p.getByRole("button", { name, exact: false }), p.getByText(name, { exact: false })];
+  for (const t of target) {
+    const el = t.first();
+    if (await el.isVisible().catch(() => false)) {
+      await el.click({ timeout: 4000 });
+      await p.waitForLoadState("load").catch(() => {});
+      await p.waitForTimeout(400);
+      return `clicked “${name}”`;
+    }
+  }
+  return `looked for “${name}” but couldn't find it`;
+}
+
 async function view(p: Page): Promise<PageView> {
   const text = ((await p.evaluate(SCREEN_TEXT).catch(() => "")) as string) || ((await p.evaluate(() => document.body?.innerText ?? "").catch(() => "")) as string);
   return { url: p.url(), title: await p.title().catch(() => ""), text };
@@ -125,7 +148,7 @@ async function main() {
       }
       await page.waitForTimeout(300);
       const milo = headlessMilo({ portal, page: () => activePage() ?? page });
-      return { milo, view: () => view(activePage() ?? page), close };
+      return { milo, view: () => view(activePage() ?? page), close, act: (a) => act(activePage() ?? page, a) };
     } catch (e) {
       await close();
       throw e;
