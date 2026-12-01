@@ -4,8 +4,8 @@
 # Uses the "milo tests" API key (capped at $100/month). Run by hand: Actions → nightly → Run workflow.
 name: nightly
 on:
-  # GitHub's cron is best-effort and has skipped runs (Dec 1 2026). Two start times; the gate below makes
-  # sure only one of them actually runs the tests each night. .github/workflows/watchdog.yml alerts if neither ran.
+  # GitHub's cron is best-effort and has skipped runs (Dec 1 2026). Two start times (UTC: 2:13/3:47am CST,
+  # 3:13/4:47am CDT); the gate below makes sure only one of them runs the tests. watchdog.yml alerts if neither ran.
   schedule:
     - cron: "13 8 * * *"
     - cron: "47 9 * * *"
@@ -16,7 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Scheduled runs: skip if another nightly already ran or is running in the last 5 hours.
+  # Scheduled runs: skip only if an EARLIER nightly on main really ran (its report job ran) or is running now.
+  # Any error here means "run": a missed night is worse than a double run.
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -30,11 +31,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          set +e
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          R="repos/${{ github.repository }}"
           since=$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          others=$(gh api "repos/${{ github.repository }}/actions/workflows/nightly.yml/runs?per_page=10" \
-            --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }} and .created_at >= \"$since\" and (.conclusion // \"running\") != \"cancelled\")] | length")
-          if [ "$others" -gt 0 ]; then echo "Another nightly ran in the last 5 hours: skipping."; echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+          ids=$(gh api "$R/actions/workflows/nightly.yml/runs?branch=main&per_page=20" \
+            --jq "[.workflow_runs[] | select(.id < ${{ github.run_id }} and .created_at >= \"$since\" and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | join(\" \")")
+          if [ $? -ne 0 ]; then echo "Couldn't list runs: running anyway."; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          for id in $ids; do
+            # ran (or is running) = its report job exists and wasn't skipped
+            n=$(gh api "$R/actions/runs/$id/jobs?per_page=50" --jq '[.jobs[] | select(.name == "report" and .conclusion != "skipped")] | length') || n=0
+            st=$(gh api "$R/actions/runs/$id" --jq .status) || st=""
+            if [ "${n:-0}" -gt 0 ] || [ "$st" = "in_progress" ]; then echo "Nightly run $id already ran tonight: skipping."; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          done
+          echo "run=true" >> "$GITHUB_OUTPUT"
 
   test:
     needs: gate
