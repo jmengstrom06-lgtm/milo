@@ -11,7 +11,7 @@ import { currentCourses, defaultSeed } from "../evals/fakeD2L/seed";
 import { fakeLogin, startFakeD2L, type FakeD2L } from "../evals/fakeD2L/server";
 import { callExpr, extractFunction, playwrightKeys } from "../evals/student/extensionFns";
 import { issueFor, issuesMarkdown, resultLines, resultsJson, scoreLine, startLabel, transcript } from "../evals/student/report";
-import { runAll, runScenario, type RunDeps, type Session } from "../evals/student/runner";
+import { runAll, runScenario, whereFrom, type RunDeps, type Session } from "../evals/student/runner";
 import { NEVER_CLAIM, SCENARIOS } from "../evals/student/scenarios";
 import type { MiloTurn, ModelCall, Scenario, TurnRecord } from "../evals/student/types";
 import { swapBridge } from "../evals/student/vite.config";
@@ -211,7 +211,12 @@ describe("fake student: the runner (stub D2L, mocked models)", () => {
   });
   it("a thrown error is a CRASH and a hang is SLOW; the chat stops there", async () => {
     const crash = await runScenario(SC, deps({ milo: async () => Promise.reject(new Error("boom")), student: scripted([{ done: false, message: "again" }], meter()) }));
-    expect(crash.failures[0]).toEqual({ label: "CRASH", why: "turn 1: exception: boom" });
+    expect(crash.failures[0].label).toBe("CRASH");
+    expect(crash.failures[0].why).toMatch(/^turn 1: exception: boom( \(at [\w/.-]+:\d+\))?$/);
+    const e = new Error("x");
+    e.stack = "Error: x\n    at f (/home/u/node_modules/a/b.js:1:2)\n    at g (/home/u/milo/evals/student/milo.ts:125:31)";
+    expect(whereFrom(e)).toBe(" (at evals/student/milo.ts:125)");
+    expect(whereFrom(Object.assign(new Error("y"), { stack: "Error: y\n    at x (node:internal/a:1:1)" }))).toBe("");
     expect(crash.turns).toHaveLength(1);
     const hang = await runScenario(SC, deps({ milo: () => new Promise(() => {}), hardTimeoutMs: 50 }));
     expect(hang.failures[0].label).toBe("SLOW");

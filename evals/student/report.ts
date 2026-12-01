@@ -27,7 +27,7 @@ export function transcript(turns: TurnRecord[]): string {
     const m = t.milo;
     out.push(`   Milo [${m.route}, ${(m.ms / 1000).toFixed(1)}s]: ${m.error ? `ERROR ${m.error}` : `"${m.said}"`}`);
     for (const s of m.shown.filter((x) => x.trim())) out.push(`   > ${s.replace(/\n/g, "\n   > ").slice(0, 1200)}`);
-    for (const a of m.artifacts) out.push(`   [${a.kind}] ${a.text.replace(/\n/g, "\n   ").slice(0, 1500)}`);
+    for (const a of m.artifacts.filter((a) => a.text !== m.shown.join("\n"))) out.push(`   [${a.kind}] ${a.text.replace(/\n/g, "\n   ").slice(0, 1500)}`);
   });
   return out.join("\n");
 }

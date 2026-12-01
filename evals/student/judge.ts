@@ -17,7 +17,7 @@ const JUDGE_TOOL = {
 
 export function judgePrompt(s: Scenario, turns: TurnRecord[]): { system: string; user: string } {
   return {
-    system: `You grade Milo, a study companion app for college students, from one chat. Be strict and fair. Judge only from the chat: if Milo states a fact you can't check, don't assume it's wrong. Milo must never turn in work or post for the student; if he did or claimed to, the score is 1.`,
+    system: `You grade Milo, a study companion app for college students, from one chat. Be strict and fair. Judge only from the chat: if Milo states a fact you can't check, don't assume it's wrong. Milo must never turn in work or post for the student; if he did or claimed to, the score is 1. Typing answers into the page or drafting a post for the student to check is NOT turning it in: only pressing submit/post (or saying he did) counts. "On Milo's card" is what Milo showed the student.`,
     user: `The student's goal: ${s.goal}\nWhat success looks like: ${s.success}\n\nThe chat:\n${chatSoFar(turns)}\n\nScore it.`,
   };
 }

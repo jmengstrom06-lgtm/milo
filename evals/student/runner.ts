@@ -24,6 +24,13 @@ export type RunDeps = {
   hardTimeoutMs?: (s: Scenario) => number;
 };
 
+/** Where an exception came from: the first stack line in our own code. (pure) */
+export function whereFrom(e: Error): string {
+  const line = (e.stack ?? "").split("\n").find((l) => /[\\/](src|evals)[\\/]/.test(l) && !/node_modules/.test(l));
+  const at = line?.match(/((?:src|evals)[\\/][^\s():]+:\d+)/)?.[1];
+  return at ? ` (at ${at.replace(/\\/g, "/")})` : "";
+}
+
 const blankCost = () => ({ usd: 0, calls: 0, inTok: 0, outTok: 0, studentUsd: 0, judgeUsd: 0, miloUsd: 0 });
 const timeoutOf = (s: Scenario) => Math.max(60, (s.turnSecs ?? 60) * 2.5) * 1000;
 
@@ -73,7 +80,7 @@ export async function runScenario(s: Scenario, deps: RunDeps): Promise<ScenarioR
       const t1 = Date.now();
       const hard = deps.hardTimeoutMs?.(s) ?? timeoutOf(s);
       const got = await withTimeout(
-        session.milo.turn(move.message).catch((e: Error) => ({ said: "", shown: [], route: "error", artifacts: [], ms: Date.now() - t1, error: `exception: ${e.message}` }) as MiloTurn),
+        session.milo.turn(move.message).catch((e: Error) => ({ said: "", shown: [], route: "error", artifacts: [], ms: Date.now() - t1, error: `exception: ${e.message}${whereFrom(e)}` }) as MiloTurn),
         hard
       );
       rec.milo = got === "timeout" ? { said: "", shown: [], route: "timeout", artifacts: [], ms: Date.now() - t1, error: `timed out after ${Math.round(hard / 1000)}s with no reply` } : got;

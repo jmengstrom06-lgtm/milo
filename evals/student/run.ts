@@ -19,7 +19,7 @@ import { fakeLogin, startFakeD2L } from "../fakeD2L/server";
 import { activePage, attachBrowser, d2lVia } from "./fakeBridge";
 import { useMiloSession } from "./fakeElectron";
 import { H, headlessMilo, W } from "./milo";
-import { dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, startLabel } from "./report";
+import { dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, startLabel, transcript } from "./report";
 import { runAll, type Session } from "./runner";
 import { SCENARIOS } from "./scenarios";
 import type { PageView, Scenario } from "./types";
@@ -43,8 +43,32 @@ async function signIn(context: BrowserContext, page: Page, url: string) {
   if (me.status() !== 200 || !/json/.test(me.headers()["content-type"] ?? "")) throw new Error(`couldn't sign in to the fake D2L (whoami answered ${me.status()})`);
 }
 
+/** What the student can see right now: the text on screen (not what's scrolled away), with what's typed in the
+ *  boxes and which options are picked (innerText leaves those out). */
+const SCREEN_TEXT = `(() => {
+  const vh = innerHeight, vw = innerWidth, out = [];
+  const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw && r.width > 0 && r.height > 0; };
+  const walk = (n) => {
+    if (n.nodeType === 3) { const t = n.textContent.replace(/\\s+/g, " ").trim(); if (t && n.parentElement && onScreen(n.parentElement)) out.push(t); return; }
+    if (n.nodeType !== 1) return;
+    const el = n, tag = el.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") return;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden") return;
+    if ((tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") && onScreen(el)) {
+      const type = (el.getAttribute("type") || "").toLowerCase();
+      if (type === "radio" || type === "checkbox") out.push(el.checked ? "(x)" : "( )");
+      else if (type !== "hidden" && type !== "submit" && type !== "button") out.push(tag === "SELECT" ? "[picked: " + (el.selectedOptions[0]?.text || "nothing") + "]" : el.value ? "[typed: " + el.value + "]" : "[empty box]");
+    }
+    for (const c of el.childNodes) walk(c);
+    if (/^(P|DIV|LI|TR|H[1-6]|LABEL|SECTION|BR)$/.test(tag)) out.push("\\n");
+  };
+  walk(document.body);
+  return out.join(" ").replace(/ *\\n[\\s\\n]*/g, "\\n").trim();
+})()`;
 async function view(p: Page): Promise<PageView> {
-  return { url: p.url(), title: await p.title().catch(() => ""), text: ((await p.evaluate(() => document.body?.innerText ?? "").catch(() => "")) as string).replace(/\n{3,}/g, "\n\n") };
+  const text = ((await p.evaluate(SCREEN_TEXT).catch(() => "")) as string) || ((await p.evaluate(() => document.body?.innerText ?? "").catch(() => "")) as string);
+  return { url: p.url(), title: await p.title().catch(() => ""), text };
 }
 
 async function main() {
@@ -133,6 +157,9 @@ async function main() {
   fs.writeFileSync(path.join(dir, `student-issues-${dateStamp(at)}.md`), issuesMarkdown(issues));
   console.log(`\nWrote ${path.relative(process.cwd(), file)}${issues.length ? ` and ${issues.length} ready-to-file issue${issues.length > 1 ? "s" : ""}` : ""}.`);
   for (const i of issues) console.log(`   issue: ${i.title}`);
+  // the failed chats themselves, so the log alone is enough to start fixing (the JSON has everything)
+  for (const r of results.filter((x) => x.status === "FAIL")) console.log(`\n----- ${r.id} -----\n${transcript(r.turns).slice(0, 3500)}`);
+  if (results.some((x) => x.status === "FAIL")) console.log("");
   console.log(scoreLine(results, spent, opts.maxUsd));
   process.exit(results.every((r) => r.status === "PASS") ? 0 : 1);
 }

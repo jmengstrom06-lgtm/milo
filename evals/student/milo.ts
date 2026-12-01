@@ -19,8 +19,10 @@ import { prepQuiz } from "../../src/main/quizPrep";
 import { sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../../src/main/sweepCore";
 import { runWebTask } from "../../src/main/webagent";
 import { parse, SHOW_ONLY } from "../../src/renderer/commands";
-import { parseGradeNow, parseHomework, parseSyllabus } from "../../src/renderer/decide";
+import { parseGradeNow, parseHomework, parseRadar, parseSyllabus } from "../../src/renderer/decide";
 import { pickSpoken, whereGoes } from "../../src/renderer/exact";
+import { emptyRadar, mergeScan, upcoming, whenText } from "../../src/renderer/radar";
+import { fixWeek } from "../../src/renderer/home/weekFix";
 import { playwrightKeys } from "./extensionFns";
 import type { Artifact, MiloTurn } from "./types";
 
@@ -100,6 +102,36 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     return out("grade:gradebook", gradeNow(course).text);
   }
 
+  /** "what's due this week": the app's deadline radar, straight from D2L's calendar data (no AI). */
+  async function radarList(days: number): Promise<Out> {
+    const now = Date.now();
+    const items = await dueSoon(env.portal);
+    const rows = upcoming(mergeScan(emptyRadar(), items, now), now, days).slice(0, 8);
+    const range = days === 0 ? "today" : days === 1 ? "by tomorrow" : days <= 7 ? "this week" : days <= 14 ? "in the next two weeks" : "coming up";
+    const x = rows[0];
+    const line = !x ? `Nothing due ${range}. You're all caught up.` : `${rows.length === 1 ? "One thing" : `${rows.length} things`} ${range}. First up: ${x.title}${x.course ? ` for ${x.course}` : ""}, due ${whenText(x.dueAt, now, x.due)}.`;
+    const shown = rows.map((r) => `${r.title}${r.course ? ` (${r.course})` : ""}: ${whenText(r.dueAt, now, r.due)}`);
+    return out(`radar:${days}`, line, shown, shown.length ? [{ kind: "list", text: shown.join("\n") }] : []);
+  }
+  const radarDays = (text: string) => (/\btoday\b/i.test(text) ? 0 : /\btomorrow\b/i.test(text) ? 1 : /\bweek\b/i.test(text) ? 7 : 14);
+  /** "what should I work on" / "fix my week": the app opens the week planner in Home base (fixWeek over D2L's
+   *  due dates; no calendar connected here). */
+  async function week(): Promise<Out> {
+    const now = Date.now();
+    const items = upcoming(mergeScan(emptyRadar(), await dueSoon(env.portal), now), now, 8)
+      .filter((x) => x.dueAt != null)
+      .map((x) => ({ id: x.id, title: x.title, course: x.course, dueAt: x.dueAt!, kind: (/exam|midterm|final/i.test(x.title) ? "exam" : x.kind === "quiz" ? "quiz" : "assignment") as "exam" | "quiz" | "assignment" }));
+    const f = fixWeek(items, [], now);
+    const when = (t: number) => new Date(t).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" });
+    const shown = [f.say, ...f.problems.map((p) => `Problem: ${p.text}`), ...f.blocks.map((b) => `${when(b.start)} to ${when(b.end)}: ${b.title}${b.course ? ` (${b.course})` : ""}, ${b.why}`)].filter(Boolean);
+    return out("week", "Looking at your whole week. It's in Home base.", shown, [{ kind: "plan", text: shown.join("\n") }]);
+  }
+  /** The brief (router "brief", "instant:brief"): what's due is a radar question; anything else reads the portal. */
+  async function briefOrRadar(text: string): Promise<Out> {
+    if (/\b(due|deadline|homework|assignment|coming up)\b/i.test(text)) return radarList(radarDays(text));
+    return brief();
+  }
+
   async function brief(): Promise<Out> {
     // the app reads the D2L portal page (a screenshot + its text) and D2L's calendar feed
     const feed = await dueSoon(env.portal, 14).catch(() => []);
@@ -112,9 +144,10 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       const text = ((await side.evaluate(() => document.body?.innerText ?? "").catch(() => "")) as string).slice(0, 20000);
       const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
       const r = await readBrief(b64, today, `${text}${feedRows.length ? `\n\nD2L calendar (due dates):\n${feedRows.join("\n")}` : ""}`);
-      if (r.ok && r.data.signed_in && (r.data.items.length || !feed.length)) {
-        const rows = r.data.items.map((i) => `${i.title} (${i.course}): ${i.due}${i.urgent ? " [soon]" : ""}`);
-        return out("brief", r.data.spoken, rows, [{ kind: "list", text: rows.join("\n") }]);
+      const items = r.ok ? r.data.items ?? [] : []; // the app: r.data.items ?? []
+      if (r.ok && r.data.signed_in && (items.length || !feed.length)) {
+        const rows = items.map((i) => `${i.title} (${i.course}): ${i.due}${i.urgent ? " [soon]" : ""}`);
+        return out("brief", r.data.spoken ?? "", rows, [{ kind: "list", text: rows.join("\n") }]);
       }
       if (!feed.length) return out("brief", r.ok ? r.data.spoken : r.text);
     } finally {
@@ -335,7 +368,12 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     if (disc && EDIT_DRAFT.test(lower) && !/\b(post|submit|send)\b/.test(lower)) return redraft(text);
 
     const where = whereGoes(text);
-    if (where === "instant:brief" || where === "radar:list") return brief();
+    if (where === "radar:list") {
+      const rv = parseRadar(text, false);
+      return radarList(rv && rv.do === "list" ? rv.days : 14);
+    }
+    if (where === "instant:brief") return briefOrRadar(text);
+    if (where === "instant:week") return week();
     if (where === "radar:start_first") return homework(text, "");
     if (where.startsWith("homework:start")) return homework(text, parseHomework(text)?.target ?? "");
     if (where === "instant:discussion") return discussion(text);
@@ -357,7 +395,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       if (it.kind === "task" || it.kind === "chain") return out(r, "Sorry, I missed that. Can you say it one more time?");
       if (it.kind === "look") return tag(r, await look(it.request, it.mode));
       if (it.kind === "sweep") return tag(r, await sweep(text));
-      if (it.kind === "brief") return tag(r, await brief());
+      if (it.kind === "brief") return tag(r, await briefOrRadar(text));
       if (it.kind === "classes") return tag(r, await classes(text));
       if (it.kind === "discussion") return tag(r, await discussion(text));
       if (it.kind === "reading") return screenQ(text, r);
@@ -370,7 +408,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
         o = await classes(text);
         break;
       case "brief":
-        o = await brief();
+        o = await briefOrRadar(text);
         break;
       case "discussion":
         o = await discussion(text);
