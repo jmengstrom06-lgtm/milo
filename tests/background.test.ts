@@ -12,3 +12,15 @@ describe("room chatter vs talking to Milo", () => {
       expect(looksLikeBackground(t), t).toBe(false);
   });
 });
+
+// Nov 30 18:09 (session-2026-11-30-18-08-39): "Hey, Milo." got the chime and "Yeah?", then "Run setup again." was
+// dropped as room chatter (3 words) and the listening window closed, so the repeat was ignored too. Right after
+// he says "Yeah?", what you say next is for him.
+describe("right after 'Yeah?', a short command is for Milo", () => {
+  it.each(["Run setup again.", "Lab three.", "Second one.", "Those procedure"])("%s", (s) => {
+    expect(looksLikeBackground(s, true)).toBe(false);
+  });
+  it("without the wake-up, short scraps are still background", () => {
+    expect(looksLikeBackground("Run setup again.")).toBe(true);
+  });
+});

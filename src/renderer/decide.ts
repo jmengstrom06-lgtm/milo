@@ -237,7 +237,8 @@ export function parseGradeNow(text: string): { course: string } | null {
 
 /** In the few seconds after Milo talks he listens without "Milo". Room chatter caught then ("Mike, we're
  *  gonna go to Lowe's. For what?") shouldn't be treated as a command. */
-export function looksLikeBackground(text: string): boolean {
+export function looksLikeBackground(text: string, justWoke = false): boolean {
+  if (justWoke) return false; // he just said "Yeah?" after "Hey Milo": what comes next is for him (Nov 30)
   const t = text.trim();
   const words = t.split(/\s+/).filter(Boolean).length;
   const sentences = (t.match(/[.!?](\s|$)/g) ?? []).length;
