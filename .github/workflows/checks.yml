@@ -70,7 +70,7 @@ jobs:
         run: |
           V="0.2.${{ github.run_number }}"
           npm version "$V" --no-git-tag-version --allow-same-version
-          echo "VERSION=$V" >> $GITHUB_ENV
+          echo "VERSION=$V" >> "$GITHUB_ENV"
       - name: Build Milo.app
         run: npm run build && npx electron-builder --mac dir --arm64 --publish never
       - name: Sign (stable signature so Mac permissions survive updates)
@@ -80,6 +80,7 @@ jobs:
           APP="release/mac-arm64/Milo.app"
           if [ -n "$P12" ]; then
             security create-keychain -p ci build.keychain
+            # shellcheck disable=SC2046 # word splitting is intended: one argument per existing keychain
             security list-keychains -d user -s build.keychain $(security list-keychains -d user | tr -d '"')
             security unlock-keychain -p ci build.keychain
             security set-keychain-settings -t 3600 build.keychain

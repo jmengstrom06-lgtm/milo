@@ -35,9 +35,10 @@ jobs:
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           R="repos/${{ github.repository }}"
           since=$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-          ids=$(gh api "$R/actions/workflows/nightly.yml/runs?branch=main&per_page=20" \
-            --jq "[.workflow_runs[] | select(.id < ${{ github.run_id }} and .created_at >= \"$since\" and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | join(\" \")")
-          if [ $? -ne 0 ]; then echo "Couldn't list runs: running anyway."; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if ! ids=$(gh api "$R/actions/workflows/nightly.yml/runs?branch=main&per_page=20" \
+            --jq "[.workflow_runs[] | select(.id < ${{ github.run_id }} and .created_at >= \"$since\" and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | join(\" \")"); then
+            echo "Couldn't list runs: running anyway."; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           for id in $ids; do
             # ran (or is running) = its report job exists and wasn't skipped
             n=$(gh api "$R/actions/runs/$id/jobs?per_page=50" --jq '[.jobs[] | select(.name == "report" and .conclusion != "skipped")] | length') || n=0
@@ -94,7 +95,7 @@ jobs:
           set -e
           SECS=$(( $(date +%s) - START ))
           node tools/nightly-status.cjs "${{ matrix.suite }}" "$CODE" "$SECS" run.log "$MILO_COST_LOG"
-          exit $CODE
+          exit "$CODE"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -131,7 +132,7 @@ jobs:
             const fs=require("fs");const log=fs.readFileSync("run.log","utf8").split("\n");
             fs.writeFileSync("status/mac.json", JSON.stringify({suite:"mac-build", ok:Number(process.argv[1])===0, seconds:Number(process.argv[2]), score:"", fails:log.filter(l=>/error/i.test(l)).slice(0,10), tail:log.slice(-25).join("\n")}));
           ' "$CODE" "$(( $(date +%s) - START ))"
-          exit $CODE
+          exit "$CODE"
       # Launch the built app and use it (first run, chat, Home base, settings, a minute idle, quit): tests-e2e/macSmoke.ts.
       # No accounts, keys or network: smoke mode with a local stand-in server. Writes status/mac-smoke.json itself.
       - name: Smoke test the built app
@@ -149,7 +150,7 @@ jobs:
           CODE=${PIPESTATUS[0]}
           set -e
           [ -f status/mac-smoke.json ] || fail "FAIL: the smoke test stopped before writing its result" "$(tail -25 smoke.log)"
-          exit $CODE
+          exit "$CODE"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -176,7 +177,9 @@ jobs:
           pattern: nightly-*
       - name: Last night's scorecard
         run: |
-          git fetch --depth=1 origin reliability-data 2>/dev/null && git show FETCH_HEAD:scorecard.jsonl > "$RUNNER_TEMP/prev.jsonl" || : > "$RUNNER_TEMP/prev.jsonl"
+          if ! { git fetch --depth=1 origin reliability-data 2>/dev/null && git show FETCH_HEAD:scorecard.jsonl > "$RUNNER_TEMP/prev.jsonl"; }; then
+            : > "$RUNNER_TEMP/prev.jsonl"
+          fi
           echo "History lines: $(wc -l < "$RUNNER_TEMP/prev.jsonl")"
       - name: Write the report
         env:

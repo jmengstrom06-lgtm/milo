@@ -33,7 +33,8 @@ jobs:
           for id in $ids; do
             c=$(gh api "$R/actions/runs/$id/jobs?per_page=50" --jq '[.jobs[] | select(.name=="report" and .conclusion != "skipped")] | length')
             ev=$(gh api "$R/actions/runs/$id" --jq .event)
-            ran=$((ran + c)); [ "$ev" = schedule ] && sched=$((sched + c)) || true
+            ran=$((ran + c))
+            if [ "$ev" = schedule ]; then sched=$((sched + c)); fi
           done
           echo "### Watchdog" >> "$GITHUB_STEP_SUMMARY"
           echo "- Nightly runs on main with a report in the last 26h: $ran (started by GitHub's schedule: $sched)" >> "$GITHUB_STEP_SUMMARY"
