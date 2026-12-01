@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [unit, router, preflight, sweep, writing, doc, classes, assignments, area, guide]
+        suite: [unit, router, preflight, sweep, writing, doc, classes, assignments, area, guide, student]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       TZ: America/Chicago
@@ -31,7 +31,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - if: contains(fromJSON('["sweep","area","guide"]'), matrix.suite)
+      - if: contains(fromJSON('["sweep","area","guide","student"]'), matrix.suite)
         run: npx playwright install --with-deps chromium
       - name: Run ${{ matrix.suite }}
         id: run
