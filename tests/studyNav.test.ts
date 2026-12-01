@@ -6,6 +6,10 @@ describe("studying section by section: what they mean", () => {
     expect(parseStudyNav("Milo, now move on to lab two, which is minerals. Teach me everything and then stop at lab three.")).toEqual({ kind: "go", name: "lab 2" });
     expect(parseStudyNav("Milo, move on to lab three.")).toEqual({ kind: "go", name: "lab 3" });
     expect(parseStudyNav("Milo Open Lab three.")).toEqual({ kind: "go", name: "lab 3" });
+    // Nov 30 20:12 UTC: the router failed on this one after 7s (log miner: router_failed); it must go straight to Lab 3
+    expect(parseStudyNav("Milo, look at my screen. There's a study guide, open lab three igneous rocks, and teach me everything on the screen.")).toEqual({ kind: "go", name: "lab 3" });
+    // Nov 30 20:08 UTC: said twice in a row (frustration) before anything happened
+    expect(parseStudyNav("Milo, teach me everything in lab two, which is minerals. Go through it.")).toEqual({ kind: "go", name: "lab 2" });
     expect(sectionAsk("Hey, Milo. Look at my lab study guide right now. I want you to go through lab one plate tectonics and teach me everything that's on the screen so I understand it.")).toBe("lab 1");
     expect(onScreen("look at my lab too, which is minerals. On my study guide, that's open, and teach me everything on the screen.")).toBe(true);
   });

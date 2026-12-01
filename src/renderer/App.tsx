@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, isBareGo, isFinishPaper, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
+import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
@@ -3982,9 +3982,8 @@ export default function App() {
         resumeRef.current = null;
         // "continue" re-runs the last real request, never itself (Nov 30: it looped 3,600 times in a second)
         const prev = lastCommand.current;
-        const prevIsResume = !!prev && parse(stripGo(prev), { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind === "resume";
         if (r) r();
-        else if (prev && !prevIsResume && !resumeDepth.current && Date.now() - lastCommandAt.current < 120e3) {
+        else if (canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current)) {
           resumeDepth.current++;
           try {
             routeRef.current(prev);

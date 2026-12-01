@@ -283,6 +283,13 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
 }
 
 /** Drop a trailing "go" / "do it" / "complete task" the student says to send the command. */
+/** "continue" re-runs the last real request once: never itself, never from inside a replay, never one older than 2 minutes
+ *  (Nov 30: "Milo, continue." in a problem set re-ran "continue." 3,600 times in a second and crashed). */
+export function canReplay(prev: string | null | undefined, depth: number, ageMs: number): prev is string {
+  if (!prev || depth > 0 || ageMs >= 120e3) return false;
+  return parse(stripGo(prev), { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind !== "resume";
+}
+
 export function stripGo(text: string): string {
   // "class is over", "lecture's over", "game over": "over" is the meaning there, not the radio-style end word
   if (/\b(is|'s|are|was|game|all)\s+over[.!?]*$/i.test(text.trim())) return text.trim();
