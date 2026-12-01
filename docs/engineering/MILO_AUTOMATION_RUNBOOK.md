@@ -35,6 +35,14 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
 - Every push to main publishes a release to students (checks.yml build-mac). Treat a main merge of app code as a
   production deploy.
 
+## Merge rules (no exceptions)
+- Merge the exact commit that was reviewed and went green: pass `-f sha=<reviewed sha>` to the merge call. If the
+  head moved after review (even a test-only commit), re-check the new commits first. (Dec 1 2026: #110 was merged
+  one test-only commit past its review; verified after the fact, but that's the wrong order.)
+- Only one merger at a time: this engineering session or the nightly supervisor. Another session merged a change
+  its reviewer had blocked (#107) on Dec 1.
+- A check that is red only because the AI account is out of credits is still red: wait for credits, then rerun.
+
 ## Rules for every fix
 Reproduce, write the failing test, find the root cause (see RC1-RC5 in MILO_KNOWN_FAILURES.md), smallest durable
 fix, run related + full tests, independent review, then merge by the rules above. Never weaken, skip or delete a
