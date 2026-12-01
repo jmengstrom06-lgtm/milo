@@ -205,6 +205,40 @@ async function main() {
     return `${Math.round(box.width)}x${Math.round(box.height)}, ${await imgs.count()} images loaded`;
   });
 
+  // 2b. Math checker sandbox: its worker thread and WebAssembly engine load from inside the packaged app, it
+  // computes real math, untrusted code finds nothing, and a long built-in is cut off while the app keeps running.
+  await flow("math-sandbox", 20000, async () => {
+    const r = await app!.evaluate(async () => {
+      type Run = { ok: boolean; value?: unknown; error?: string };
+      const m = (process as unknown as { mainModule: { require: (p: string) => { runMath: (c: string) => Promise<Run> } } }).mainModule.require("./mathcheck");
+      const t = Date.now();
+      const good = await m.runMath("const a = 1, b = -5, c = 6; const d = Math.sqrt(b * b - 4 * a * c); return [(-b + d) / (2 * a), (-b - d) / (2 * a)];");
+      const ms = Date.now() - t;
+      const blocked = await m.runMath('return Object.constructor("return process")().pid;');
+      // the longest gap between 20 ms timer ticks: a stalled main thread shows up as a gap as long as the run
+      let last = Date.now();
+      let gap = 0;
+      let ticks = 0;
+      const iv = setInterval(() => {
+        const now = Date.now();
+        gap = Math.max(gap, now - last);
+        last = now;
+        ticks++;
+      }, 20);
+      const h0 = Date.now();
+      const heavy = await m.runMath("const a = []; a.length = 2 ** 32 - 1; return a.indexOf(1);");
+      const heavyMs = Date.now() - h0;
+      clearInterval(iv);
+      gap = Math.max(gap, Date.now() - last);
+      return { good, ms, blocked, heavy, heavyMs, ticks, gap, pid: process.pid };
+    });
+    if (!r.good.ok || JSON.stringify(r.good.value) !== "[3,2]") throw new Error(`math sandbox did not compute: ${JSON.stringify(r.good)}`);
+    if (r.blocked.ok && r.blocked.value === r.pid) throw new Error("math code reached the app");
+    if (r.heavy.ok || r.heavyMs > 2000) throw new Error(`a long built-in was not stopped on time (${r.heavyMs}ms, ${JSON.stringify(r.heavy)})`);
+    if (r.gap > 400) throw new Error(`the app's main thread stalled ${r.gap}ms during a math run`);
+    return `quadratic [3,2] in ${r.ms}ms, nothing reachable (${r.blocked.error ?? "no access"}), long built-in stopped in ${r.heavyMs}ms, main thread never paused over ${r.gap}ms (${r.ticks} ticks)`;
+  });
+
   // 3. First run: name, school (one we don't list), the "homework help is ready" page, done.
   await flow("first-run", 45000, async () => {
     const o = overlay!;

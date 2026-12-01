@@ -1,20 +1,176 @@
 // Math and science checker: before Milo gives a numeric answer, he works it out in code and compares.
-// The AI writes a tiny program; it runs here in a locked box (no files, no network, 300 ms max).
+// The AI writes a tiny program from a screenshot of the student's screen, so the program is UNTRUSTED (a page can
+// carry instructions aimed at the AI). It runs in QuickJS compiled to WebAssembly (a separate JS engine with its own
+// memory, no Node, no host objects, no files, no network, no timers), and that engine runs in a throwaway worker
+// thread, so the app never waits on it: after a wall-clock limit the whole thread is killed.
+// Only a JSON string of numbers comes back out.
 // If the program and the answer disagree, the lesson is redone with the computed value as a hint.
 
-import vm from "node:vm";
+import fs from "node:fs";
+import { Worker } from "node:worker_threads";
 import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 
-/** Run untrusted math code safely: only Math and plain JS, no require, no timers, short time limit. */
-export function runMath(code: string): { ok: true; value: unknown } | { ok: false; error: string } {
-  try {
-    const box = vm.createContext({ Math, Number, parseFloat, parseInt, isFinite, Array, Object, JSON }, { codeGeneration: { strings: false, wasm: false } });
-    const value = vm.runInContext(`"use strict";(function(){${code}\n})()`, box, { timeout: 300 });
-    return { ok: true, value };
-  } catch (e) {
-    return { ok: false, error: (e as Error).message };
+/**
+ * Limits for one run of AI-written math code.
+ * - wallMs: the hard stop. The worker thread is terminated, even inside a long built-in (a huge join or indexOf).
+ * - ms: QuickJS's own deadline, a second layer that stops ordinary loops cleanly.
+ * - wasmPages: the hard memory cap (1024 pages of 64 KB = 64 MB, enforced by V8). QuickJS's own memoryBytes limit
+ *   can't count most allocations in this build, so it is only a first check.
+ */
+export const MATH_LIMITS = { wallMs: 900, ms: 500, memoryBytes: 32 * 1024 * 1024, wasmPages: 1024, stackBytes: 128 * 1024, maxItems: 1000, maxOutput: 100_000 } as const;
+
+type MathRun = { ok: true; value: number | number[] } | { ok: false; error: string };
+
+// The engine: four small CommonJS files and the compiled WebAssembly code. They are read here, on the main thread
+// (where Electron can read inside app.asar), and handed to each worker, so the worker never touches the app's files.
+const PKG = "@jitl/quickjs-wasmfile-release-sync";
+const FILES: Record<string, string> = {
+  "quickjs-emscripten-core": "quickjs-emscripten-core",
+  "@jitl/quickjs-ffi-types": "@jitl/quickjs-ffi-types",
+  ffi: `${PKG}/ffi`,
+  loader: `${PKG}/emscripten-module`,
+};
+let engineFiles: { sources: Record<string, string>; wasm: WebAssembly.Module } | null = null;
+function engine() {
+  if (engineFiles) return engineFiles;
+  const sources: Record<string, string> = {};
+  for (const [name, spec] of Object.entries(FILES)) sources[name] = fs.readFileSync(require.resolve(spec), "utf8");
+  const wasm = new WebAssembly.Module(fs.readFileSync(require.resolve(`${PKG}/wasm`))); // compiled once; holds no state
+  engineFiles = { sources, wasm };
+  return engineFiles;
+}
+
+// Runs inside QuickJS. Takes the program text, runs it as a strict function body, and turns the result into JSON
+// with plain numbers only (null for anything that isn't a finite number), so nothing callable ever leaves the box.
+const RUNNER = `(function (src) {
+  "use strict";
+  const N = Number, isArr = Array.isArray, stringify = JSON.stringify, S = String, fin = Number.isFinite, MAX = ${MATH_LIMITS.maxItems};
+  const num = (x) => { const n = N(x); return fin(n) ? n : null; };
+  let v;
+  try { v = (new Function('"use strict";\\n' + src + "\\n"))(); }
+  catch (e) { let m = "error"; try { m = S(e && e.message !== undefined ? e.message : e).slice(0, 300); } catch (_) {} return stringify({ e: m }); }
+  if (isArr(v)) { const out = []; const n = v.length < MAX ? v.length : MAX; for (let i = 0; i < n; i++) out.push(num(v[i])); return stringify({ a: out }); }
+  return stringify({ n: num(v) });
+})`;
+
+// Runs in the worker thread (our own trusted code). Loads the engine from the sources it was given, makes a fresh
+// WebAssembly instance with its own capped memory, runs RUNNER on the program, and posts back the JSON string.
+const WORKER = `"use strict";
+const { parentPort, workerData: d } = require("node:worker_threads");
+const mods = {};
+function load(name) {
+  if (mods[name]) return mods[name].exports;
+  if (!Object.prototype.hasOwnProperty.call(d.sources, name)) {
+    if (name === "node:fs" || name === "fs") return require("node:fs");
+    throw new Error("blocked module " + name);
   }
+  const module = { exports: {} };
+  mods[name] = module;
+  new Function("module", "exports", "require", "__filename", "__dirname", d.sources[name])(module, module.exports, load, "/quickjs/" + name + ".js", "/quickjs");
+  return module.exports;
+}
+(async () => {
+  let rt, ctx;
+  try {
+    const core = load("quickjs-emscripten-core");
+    const { QuickJSFFI } = load("ffi");
+    const loader = load("loader");
+    const base = { type: "sync", importFFI: async () => QuickJSFFI, importModuleLoader: async () => loader };
+    const memory = new WebAssembly.Memory({ initial: 256, maximum: d.limits.wasmPages });
+    const QuickJS = await core.newQuickJSWASMModuleFromVariant(core.newVariant(base, { wasmModule: d.wasm, wasmMemory: memory }));
+    rt = QuickJS.newRuntime();
+    rt.setMemoryLimit(d.limits.memoryBytes);
+    rt.setMaxStackSize(d.limits.stackBytes);
+    rt.setInterruptHandler(core.shouldInterruptAfterDeadline(Date.now() + d.limits.ms));
+    ctx = rt.newContext();
+    const fn = ctx.evalCode(d.runner, "runner.js");
+    if (fn.error) { fn.error.dispose(); parentPort.postMessage({ fail: "sandbox runner failed" }); return; }
+    const src = ctx.newString(d.code);
+    const res = ctx.callFunction(fn.value, ctx.undefined, src);
+    src.dispose();
+    fn.value.dispose();
+    // Promise jobs the program queued are never run: async code ends when the function returns.
+    if (res.error) {
+      const m = ctx.typeof(res.error) === "object" ? ctx.getProp(res.error, "message") : null;
+      const msg = m && ctx.typeof(m) === "string" ? ctx.getString(m) : "stopped";
+      if (m) m.dispose();
+      res.error.dispose();
+      parentPort.postMessage({ fail: /interrupted/i.test(msg) ? "timed out" : msg.slice(0, 200) });
+      return;
+    }
+    const out = ctx.typeof(res.value) === "string" ? ctx.getString(res.value) : "";
+    res.value.dispose();
+    parentPort.postMessage({ out });
+  } catch (e) {
+    parentPort.postMessage({ fail: "sandbox error: " + String((e && e.message) || e).slice(0, 200) });
+  } finally {
+    try { if (ctx) ctx.dispose(); if (rt) rt.dispose(); } catch (_) {}
+  }
+})();
+`;
+
+/**
+ * Run untrusted math code in the sandbox. Returns a number, or an array of numbers (NaN where the program returned
+ * something that isn't a finite number). Never blocks the main thread. Fails closed: any problem (time, memory,
+ * syntax, the engine not loading) is { ok: false }, which the caller treats as "not checked".
+ */
+export function runMath(code: string): Promise<MathRun> {
+  if (typeof code !== "string" || code.length > 20_000) return Promise.resolve({ ok: false, error: "code too long" });
+  return new Promise<MathRun>((resolve) => {
+    let worker: Worker | null = null;
+    let timer: NodeJS.Timeout | undefined;
+    let done = false;
+    const finish = (r: MathRun) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      worker?.terminate().catch(() => {});
+      worker = null;
+      resolve(r);
+    };
+    try {
+      const { sources, wasm } = engine();
+      worker = new Worker(WORKER, {
+        eval: true,
+        workerData: { sources, wasm, code, runner: RUNNER, limits: MATH_LIMITS },
+        env: {}, // no environment variables (no keys) in the worker
+        stdout: true, // the engine's own messages stay out of the app's output
+        stderr: true,
+        resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16, stackSizeMb: 4 },
+      });
+      worker.stdout.resume();
+      worker.stderr.resume();
+      worker.unref(); // never keeps the app alive
+      timer = setTimeout(() => finish({ ok: false, error: "timed out" }), MATH_LIMITS.wallMs);
+      worker.on("message", (m: { out?: unknown; fail?: unknown }) => {
+        if (typeof m?.fail === "string") finish({ ok: false, error: m.fail });
+        else finish(typeof m?.out === "string" ? decode(m.out) : { ok: false, error: "bad result" });
+      });
+      worker.on("error", (e) => finish({ ok: false, error: `sandbox error: ${String(e?.message ?? e).slice(0, 200)}` }));
+      worker.on("exit", () => finish({ ok: false, error: "sandbox stopped" }));
+    } catch (e) {
+      finish({ ok: false, error: `sandbox unavailable: ${String((e as Error)?.message ?? e).slice(0, 200)}` });
+    }
+  });
+}
+
+/** Check the JSON the sandbox sent back: only numbers (or null) get through. */
+function decode(out: string): MathRun {
+  if (!out || out.length > MATH_LIMITS.maxOutput) return { ok: false, error: "no result" };
+  let j: unknown;
+  try {
+    j = JSON.parse(out);
+  } catch {
+    return { ok: false, error: "bad result" };
+  }
+  if (!j || typeof j !== "object" || Array.isArray(j)) return { ok: false, error: "bad result" };
+  const o = j as { e?: unknown; a?: unknown; n?: unknown };
+  const asNum = (x: unknown) => (typeof x === "number" && isFinite(x) ? x : NaN);
+  if (typeof o.e === "string") return { ok: false, error: o.e.slice(0, 300) };
+  if (Array.isArray(o.a)) return { ok: true, value: o.a.slice(0, MATH_LIMITS.maxItems).map(asNum) };
+  if (Object.prototype.hasOwnProperty.call(o, "n")) return { ok: true, value: asNum(o.n) };
+  return { ok: false, error: "bad result" };
 }
 
 /** Numbers in a text answer: "x = 3.5", "about 12,400", "1/4" -> [3.5, 12400, 0.25]. */
@@ -73,7 +229,7 @@ export async function checkMath(problem: string, answer: string, jpeg?: string):
     COMPUTE.name
   );
   if (!r.ok || !r.data.checkable || !r.data.code) return { checked: false, agree: true };
-  const run = runMath(r.data.code);
+  const run = await runMath(r.data.code);
   if (!run.ok) {
     bb("mathcheck", "code_failed", { error: run.error });
     return { checked: false, agree: true };
