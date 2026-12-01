@@ -71,7 +71,10 @@ export function checkCitations(texts: string[], srcs: Pick<Source, "authors" | "
 export const CHECK_NOTE = "[CHECK: this source isn't in your reference list]";
 /** The text with a highlighted note after each citation that matches no source. (pure) */
 export function markUnknown(text: string, unknown: Found[]): string {
-  const ends = [...new Set(unknown.map((u) => u.end))].sort((a, b) => b - a);
+  // a citation inside a highlighted [...] spot gets its note just after that spot, never nested inside it
+  const spots = [...text.matchAll(/\[[^[\]]*\]/g)].map((m) => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
+  const after = (e: number) => spots.find(([s, end]) => e > s && e < end)?.[1] ?? e;
+  const ends = [...new Set(unknown.map((u) => after(u.end)))].sort((a, b) => b - a);
   let t = text;
   for (const e of ends) t = `${t.slice(0, e)} ${CHECK_NOTE}${t.slice(e)}`;
   return t;

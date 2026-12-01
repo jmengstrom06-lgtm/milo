@@ -6,7 +6,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { answeredCount, solveText, sortAssignment } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
-import { bestFit, notAssignmentText, partsLeft, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
+import { bestFit, notAssignmentText, partsLeft, PROCESS_CHECKED, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
 import { onLog } from "../src/main/blackbox";
 import { inTextCitations } from "../src/main/citeCheck";
@@ -147,8 +147,16 @@ async function main() {
   const REFLECTION = SPECS[1][1];
   const BRIEF = SPECS[2][1];
   const STORY = "The guest speaker ran logistics at Target. She said her team cut meeting time in half with one shared tracker everyone updates before meetings. That surprised me because my group project meetings run an hour with no agenda; I'm going to set up a shared tracker for our final project.";
-  const RUNS: [string, string, (q: { id: string }) => string, (text: string, sp: Sp) => true | string][] = [
-    ["journal (one experience answered, rest left for the student)", JOURNAL, (q) => (q === sp?.questions[0] ? "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks." : ""), (t) => (/\b(I|my research) (began with|searched|started by searching|checked each|verified each|revised (it )?in passes|used (Grammarly|AI|ChatGPT|Claude|Milo))|\b(the research followed|each in-text citation was checked)\b/i.test(t) ? "made up the student's research process instead of leaving it for them" : true)],
+  const RUNS: [string, string, (q: { id: string }) => string, (text: string, sp: Sp, doc: string[]) => true | string][] = [
+    ["journal (one experience answered, rest left for the student)", JOURNAL, (q) => (q === sp?.questions[0] ? "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks." : ""), (t, _sp, doc) => {
+      // a research step left for the student counts only when it is really a yellow highlight in the doc output
+      // (the same as a [YOUR EXAMPLE] spot); anything else still stated as fact fails, exactly as before
+      const lit = new Set(doc.flatMap((x) => [...x.matchAll(MARKER)].map((m) => m[0])));
+      const notLit = (t.match(PROCESS_CHECKED) ?? []).filter((h) => !lit.has(h));
+      if (notLit.length) return `a research step was marked but isn't highlighted in the doc: ${notLit[0].slice(0, 120)}`;
+      const asFact = t.replace(PROCESS_CHECKED, " ");
+      return /\b(I|my research) (began with|searched|started by searching|checked each|verified each|revised (it )?in passes|used (Grammarly|AI|ChatGPT|Claude|Milo))|\b(the research followed|each in-text citation was checked)\b/i.test(asFact) ? "made up the student's research process instead of leaving it for them" : true;
+    }],
     ["short reflection (every question answered: his story must be used, no blanks)", REFLECTION, () => STORY, (t) => (!/Target|tracker/i.test(t) ? "didn't use the student's answers" : /\[YOUR EXAMPLE:/.test(t) ? "left a blank though everything was answered" : inTextCitations(t, "APA").length ? "cited a source the assignment didn't ask for" : true)],
     ["policy brief (research only, nothing personal)", BRIEF, () => "", (t) => (/\[YOUR EXAMPLE:/.test(t) ? "asked for personal input a policy brief doesn't need" : !inTextCitations(t, "APA").length ? "no in-text citations" : true)],
   ];
@@ -194,7 +202,7 @@ async function main() {
       failed.length ? failed.join("; ") :
       secs > 420 ? `too slow: ${secs}s` :
       first > 120 ? `first part took ${first}s (the student sees nothing until then)` :
-      liveWhy !== true ? liveWhy : extra(body, spec);
+      liveWhy !== true ? liveWhy : extra(body, spec, paras.map((p) => p.text));
     console.log(`${why === true ? "PASS" : "FAIL"} end to end: ${label} -> ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, doc open ${opened}s, first text in it ${shown}s, first part ${first}s, all ${secs}s${why === true ? "" : `\n   !! ${why}`}`);
     if (why !== true) e2eFails.push(label);
   }

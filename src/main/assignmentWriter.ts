@@ -15,7 +15,7 @@ import { checkCitations, markUnknown } from "./citeCheck";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
-import { leaveProcessForStudent, madeUpProcess } from "./researchProcess";
+import { leaveProcessForStudent, madeUpProcess, processChecks } from "./researchProcess";
 
 type Part = { heading: string; goal: string; words: number; components: string[]; searches: string[]; sources: number; experience: boolean };
 type Src = Cite & { notes: string };
@@ -315,7 +315,7 @@ export function notAssignmentText(t: string): boolean {
     /^\s*[-*]\s+\*\*/m.test(t)
   );
 }
-export { leaveProcessForStudent, madeUpProcess } from "./researchProcess";
+export { leaveProcessForStudent, madeUpProcess, PROCESS_CHECKED, processChecks, unhighlightProcess } from "./researchProcess";
 /** Markdown that slips in (bold, bullets, headings) as plain paper text. (pure) */
 export const plainText = (t: string) =>
   t
@@ -505,13 +505,12 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   await Promise.all(writing);
   if (opts.aborted?.()) throw new Stopped(); // everything written so far is saved: a resume writes only what's left
   // never the student's research process stated as fact (Dec 1 nightly: the journal's "Research Process Note").
-  // A few made-up sentences go straight to a yellow spot below (no AI call). Only when cutting them would leave the
-  // part short, or the reviewer flags the part anyway, does the one self-check rewrite also get told about them.
+  // Nothing is ever deleted: each such sentence stays word for word inside a yellow [CHECK: ...] highlight (below).
+  // If the reviewer flags the part anyway, its one self-check rewrite is also told about them; no extra AI call.
   const exps = plan.parts.map((p, i) => experienceFor(spec, answers, p.heading, i));
   const madeUp = plan.parts.map((_, i) => (texts[i] ? madeUpProcess(texts[i], exps[i]) : []));
   madeUp.forEach((bad, i) => bad.length && bb("assignment", "made_up_process", { n: i + 1, sentences: bad.length, first: bad[0].slice(0, 120) }));
   const processFix = (bad: string[]) => `- It states as fact how the student did their research, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts or tools; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
-  const shortWithout = (i: number) => countWords(texts[i]) - countWords(madeUp[i].join(" ")) < plan.parts[i].words * 0.85;
   // Milo checks his own work before the student sees it: a reviewer reads every part against the instructions,
   // and any part with a real problem is rewritten once with the problems spelled out (Nov 29: the reel lesson,
   // and the made-up research process and invented company Jake found by hand)
@@ -522,7 +521,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
     bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n) });
     const fixes = new Map<number, string[]>(flagged.map((x) => [x.n - 1, x.problems.map((q) => `- ${q}`)]));
-    madeUp.forEach((bad, i) => bad.length && (fixes.has(i) || shortWithout(i)) && fixes.set(i, [...(fixes.get(i) ?? []), processFix(bad)]));
+    madeUp.forEach((bad, i) => bad.length && fixes.has(i) && fixes.set(i, [...(fixes.get(i) ?? []), processFix(bad)]));
     await Promise.all(
       [...fixes].map(([i, problems]) =>
         slot(async () => {
@@ -540,8 +539,8 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
       )
     );
   }
-  // whatever is still made up (or came back in a rewrite) becomes one yellow spot per paragraph; the student's own
-  // sentences and every citation stay. Then the part's length is counted again.
+  // whatever still states a research step Milo can't know (or came back in a rewrite) is highlighted for the student,
+  // word for word: no citation, claim or word is lost. Then the part's length and status are counted again.
   plan.parts.forEach((p, i) => {
     if (!texts[i]) return;
     const t = leaveProcessForStudent(texts[i], exps[i]);
@@ -549,7 +548,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     texts[i] = t;
     status[i].words = countWords(t);
     status[i].status = status[i].words < p.words * 0.85 ? "short" : "done";
-    bb("assignment", "process_spot", { n: i + 1, words: status[i].words, target: p.words });
+    bb("assignment", "process_highlighted", { n: i + 1, sentences: processChecks(t), words: status[i].words, target: p.words });
     save();
   });
   // the reference list, then the whole doc in one go
@@ -579,7 +578,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   tell("doc", liveOn ? "Formatting it and adding your references…" : "Putting it in your Google Doc…", undefined, { say: liveOn ? "Formatting it and adding your references." : undefined });
   // the live doc gets the finished paper; if that fails for any reason, a fresh doc made in one go
   const doc = (liveOn ? await opts.live!.finish(paras, spec.style === "MLA" ? "MLA" : "APA").catch((e) => (bb("assignment", "live_finish_failed", { error: (e as Error).message.slice(0, 100) }), null)) : null) ?? (await (opts.makeDoc ?? googleDoc)(plan.title, paras, spec.style));
-  const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: kept[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length }));
+  const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: kept[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length + processChecks(texts[i]) }));
   const notWritten = plan.parts.filter((_, i) => !texts[i]).map((p) => p.heading);
   const checks = complianceOf(spec, done, all.length);
   const words = done.reduce((n, d) => n + d.words, 0);
@@ -588,6 +587,6 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   if (leftover.length) checks.push({ ok: false, label: `Check these: ${leftover.join("; ")}` });
   if (cc.unknown.length) checks.push({ ok: false, label: `${cc.unknown.length} citation${cc.unknown.length > 1 ? "s" : ""} not in the reference list (highlighted to check)` });
   if (notWritten.length) checks.unshift({ ok: false, label: `Not written: ${notWritten.join(", ")} (highlighted in the doc)` });
-  const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i])).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));
+  const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i]) || processChecks(texts[i]) > 0).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));
   return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, notWritten, unknownCites: cc.unknown.length, citeIssues: cc.unknown.map((u) => u.raw), texts, paras };
 }
