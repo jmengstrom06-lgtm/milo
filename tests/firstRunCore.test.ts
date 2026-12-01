@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayWord, goodGrade, LINES, sayCourse, sayTitle, schoolMatches, weekOf, words } from "../src/renderer/firstRun";
+import { dayWord, goodGrade, LINES, sayCourse, sayTitle, schoolMatches, weekOf, words } from "../src/renderer/firstRunCore";
 import { WEEK_ASK } from "../src/renderer/home/weekFix";
 import { parse } from "../src/renderer/commands";
 

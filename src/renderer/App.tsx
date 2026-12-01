@@ -29,7 +29,7 @@ import { inOrder, namedOne, paceFrom, problemSet, QUEUE_LINES, queueVoice, spoke
 import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard, WorkPanel, type Work } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
 import FirstRun, { type FirstRunChoice } from "./FirstRun";
-import { setupDone } from "./firstRun";
+import { setupDone } from "./firstRunCore";
 import ActivityPanel from "./ActivityPanel";
 import FeedbackPanel from "./FeedbackPanel";
 import JobCard from "./JobCard";

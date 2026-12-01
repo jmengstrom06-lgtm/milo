@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import MiloArt, { type Pose } from "./MiloArt";
 import { Confetti } from "./Effects";
 import { firstOffer } from "./decide";
-import { dayWord, goodGrade, LINES, sayCourse, sayTitle, schoolMatches, weekOf, type DueItem } from "./firstRun";
+import { dayWord, goodGrade, LINES, sayCourse, sayTitle, schoolMatches, weekOf, type DueItem } from "./firstRunCore";
 import { readSchool, saveSchool, scarfColor, type School } from "./schools";
 import { sfx } from "./sfx";
 import { prefetch, voiceReady } from "./voice";
