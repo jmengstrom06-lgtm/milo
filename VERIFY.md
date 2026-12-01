@@ -7,7 +7,10 @@ gets the right result. For each area below: run its check, and only call it done
 
 1. `npm run typecheck` and `npx vitest run` (pure logic, about 1,000 tests).
 2. Push the branch. CI runs the real-AI benches in parallel (`.github/workflows/writing-eval.yml`):
-   `eval:writing`, `eval:doc`, `eval:classes`, `eval:assignments`. Merge only when every check is green.
+   `eval:writing`, `eval:doc`, `eval:classes`, `eval:assignments`, `eval:area`, `eval:guide`. Each push runs the
+   fixed PR slice (`EVAL_SLICE=pr`, every category; docs/engineering/EVAL_SLICES.md). When the PR is ready, add the
+   `full-evals` label: merge only when every check is green, including `full evals passed` (a full pass on the
+   exact commit). Locally, `EVAL_SLICE=pr npm run eval:classes` runs the slice; no variable = the full bench.
 3. A bench that fails is a finding, not noise: read its `!!` line, fix the cause, push again. Never loosen a
    bench to make it pass unless the bench itself was wrong (say so in the commit).
 4. After it ships, read the student's next real log (below) and confirm the change did what it should.

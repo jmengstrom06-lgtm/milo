@@ -81,7 +81,7 @@ const english: ClassInfo = {
   ],
   unread: ["quizzes"],
 };
-const ALL: Snapshot = { at: NOW, all: true, classes: [stats, bio, psych, english] };
+export const ALL: Snapshot = { at: NOW, all: true, classes: [stats, bio, psych, english] };
 const ONLY_STATS: Snapshot = { at: NOW, all: false, classes: [stats] };
 
 type Check = (a: ClassAnswer) => true | string;

@@ -122,8 +122,13 @@ function costLines(rows, history) {
     out.push("", `Saved by sampling tonight: about ${money(saved)}.`);
   }
   if (ai.length) {
-    out.push("", "| Suite | Run | Cost | Streamed | Cache share of input |", "|---|---|---|---|---|");
-    for (const r of ai) out.push(`| ${r.suite} | ${r.mode || "full"}${r.cases ? ` ${r.cases}` : ""} | ${money(r.cost_usd)} | ${r.stream_usd ? money(r.stream_usd) : ""} | ${cacheShare(r.tokens) === null ? "" : `${Math.round(cacheShare(r.tokens) * 100)}%`} |`);
+    // "Last full" is the suite's previous full night (older history lines count as full): the before/after of
+    // any cost change shows up here on its own, the first night it runs
+    out.push("", "| Suite | Run | Cost | Last full | Streamed | Cache share of input |", "|---|---|---|---|---|---|");
+    for (const r of ai) {
+      const lf = lastFullCost(history, r.suite);
+      out.push(`| ${r.suite} | ${r.mode || "full"}${r.cases ? ` ${r.cases}` : ""} | ${money(r.cost_usd)} | ${lf === null ? "" : money(lf)} | ${r.stream_usd ? money(r.stream_usd) : ""} | ${cacheShare(r.tokens) === null ? "" : `${Math.round(cacheShare(r.tokens) * 100)}%`} |`);
+    }
   }
   return out;
 }

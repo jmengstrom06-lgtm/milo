@@ -108,7 +108,7 @@ describe("the report shows what ran and what it cost", () => {
     const md = rep.costLines(rows, [night(1, { cost_usd: 0.27 })]).join("\n");
     expect(md).toMatch(/classes: 8\/40 cases, \$0\.04 \(full run \$0\.27\)/);
     expect(md).toMatch(/Saved by sampling tonight: about \$0\.23/);
-    expect(md).toMatch(/\| classes \| sample 8\/40 \| \$0\.04 \|  \| 90% \|/);
+    expect(md).toMatch(/\| classes \| sample 8\/40 \| \$0\.04 \| \$0\.27 \|  \| 90% \|/);
     expect(md).toMatch(/plus \$0\.10 of streamed calls/);
   });
   it("says so when every suite ran in full", () => {

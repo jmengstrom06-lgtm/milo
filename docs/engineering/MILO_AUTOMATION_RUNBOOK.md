@@ -9,9 +9,9 @@ developer, read this, then MILO_CAPABILITY_MATRIX.md and MILO_KNOWN_FAILURES.md.
 |---|---|---|---|
 | `checks` | every push and PR | typecheck, ~1,200 unit tests, real-AI router eval, workflow lint (actionlint + shellcheck) | check run on the commit |
 | `mac-smoke` | PRs touching src/ | builds Milo.app on macOS and runs 11 smoke flows on the real app | check run |
-| `writing-eval`, `sweep-eval`, `student-eval` | PRs touching their code (student is report-only) | real-AI benches | check run |
+| `writing-eval`, `sweep-eval`, `student-eval` | PRs touching their code (student is report-only) | real-AI benches: the fixed PR slice on each push, the full suite with the `full-evals` label | check runs `bench (<bench>, PR slice / full)`, and the gates `full evals passed` / `sweep passed in full` |
 | `security` | PRs, main, weekly | CodeQL, gitleaks, npm audit, bundle secret scan | check run |
-| `nightly` | 08:13 UTC, backup 09:47 UTC (2:13/3:47am CST) | every suite + Mac build + Mac smoke + fake student; a gate prevents double runs | report job log after `===== NIGHTLY REPORT =====` |
+| `nightly` | 08:13 UTC, backup 09:47 UTC (2:13/3:47am CST) | every suite + Mac build + Mac smoke + fake student; a gate prevents double runs. A real-AI suite unchanged since its last green full night runs in full every 3rd night and as a 20% sample between (never after a failure) | report job log after `===== NIGHTLY REPORT =====` |
 | scorecard | end of each nightly on main | appends one JSON line (numbers only) to branch `reliability-data` / `scorecard.jsonl`; report shows better/worse vs last night | the branch history |
 | `watchdog` | 15:17 and 21:17 UTC | fails (GitHub emails Jake) if no nightly on main produced a report in 26h, or main's checks are red/missing | its own run |
 | Supervisor (Claude scheduled task) | after the nightly | reads results, files Linear issues, test-first fixes with independent review, morning report | Jake's notification |
@@ -21,7 +21,18 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
 
 ## Budgets
 - AI for tests: the "milo tests" Anthropic workspace key (GitHub secret ANTHROPIC_API_KEY), capped at $100/month.
-  The nightly report shows measured cost of Milo's non-streaming calls per suite; the fake student caps itself at $2.
+  The nightly report shows measured cost per suite (non-streaming and streamed apart), how each suite ran (full or
+  sample), what sampling saved, and the prompt cache's share of input; the fake student caps itself at $2.
+  How the costs are kept down: docs/engineering/AI_TEST_COSTS.md.
+
+## Real-AI benches on a PR (the merge rule)
+1. While the PR is changing, each push runs the fixed PR slice of the benches its files touch (every category, a
+   third of the cases; docs/engineering/EVAL_SLICES.md). A slice failure is a finding: fix it before going on.
+2. When the PR is ready to merge (reviewed, nothing left to push), add the label `full-evals`. That runs the full
+   suites on the head commit.
+3. **Merge only after a green full run on the exact commit that was reviewed**: the `full evals passed` (and, if
+   it ran, `sweep passed in full`) check must be green on the PR's head sha. A push after the full run needs a new
+   full run (the label stays on, so it runs by itself). Never merge on a slice.
 - Supabase test copy: free plan project milo-test. Live Supabase is never used by tests.
 - Mac runners: free (public repo).
 
@@ -37,7 +48,7 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
 
 ## Rules for every fix
 Reproduce, write the failing test, find the root cause (see RC1-RC5 in MILO_KNOWN_FAILURES.md), smallest durable
-fix, run related + full tests, independent review, then merge by the rules above. Never weaken, skip or delete a
+fix, run related + full tests, independent review, add `full-evals`, then merge by the rules above. Never weaken, skip or delete a
 test or lower a bar to make something pass. Never claim success without the check that proves it.
 
 ## Resuming after a context reset
