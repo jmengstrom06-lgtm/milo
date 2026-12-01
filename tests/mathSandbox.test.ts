@@ -275,15 +275,21 @@ const HEAVY: Record<string, string> = {
 describe("math sandbox: the app never waits on it", () => {
   for (const [name, code] of Object.entries(HEAVY)) {
     it(`stops ${name} on time, app thread keeps running`, async () => {
-      let ticks = 0;
-      const iv = setInterval(() => ticks++, 20);
+      // longest gap between 20 ms ticks: if the run held the main thread, the gap is as long as the run
+      let last = Date.now();
+      let gap = 0;
+      const iv = setInterval(() => {
+        gap = Math.max(gap, Date.now() - last);
+        last = Date.now();
+      }, 20);
       const t0 = Date.now();
       const r = (await runMath(code)) as Run;
       const ms = Date.now() - t0;
       clearInterval(iv);
+      gap = Math.max(gap, Date.now() - last);
       expect(r.ok).toBe(false);
       expect(ms).toBeLessThan(1500);
-      expect(ticks).toBeGreaterThanOrEqual(Math.floor(ms / 20 / 3)); // the main event loop was free
+      expect(gap).toBeLessThan(400); // the main event loop was free the whole time
     });
   }
 
