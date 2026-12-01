@@ -4,8 +4,9 @@
 #                   so failing on high would keep main red. New high alerts on a PR are caught by GitHub's own
 #                   "CodeQL" check (code scanning compares the PR with main).
 #   gitleaks        secrets anywhere in the full git history. Allowlist: .gitleaks.toml (public keys only).
-#                   A leak in a commit that is new in this PR or push fails. One already in main's history is
-#                   listed and warned about but does not fail (the weekly and by-hand runs only report).
+#                   A leak in a commit that is new in this PR or push fails. One already in main's history, or
+#                   only on another branch, is listed and warned about but does not fail (the weekly and by-hand
+#                   runs only report). A PR is scanned with main's .gitleaks.toml and .gitleaksignore.
 #   npm-audit       known vulnerabilities in production packages. Fails on critical; lists high and moderate.
 #   bundle-secrets  builds Milo and looks for API keys inside what ships (tools/scan-bundle.cjs).
 # Each job writes status/<name>.json in the nightly shape (tools/write-status.cjs), uploaded as security-<name>,
@@ -96,13 +97,15 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           START=$(date +%s)
-          # What counts as "already there": the PR's base branch, or main before this push.
+          # Only a leak in a commit that is new in this change fails: in HEAD (the PR, or the pushed main) and not
+          # in BASE (the PR's base branch, or main before this push). Leaks already on main or only on other
+          # branches (the scan reads every branch) are listed with a warning.
           case "$EVENT" in
             pull_request) BASE="origin/$PR_BASE" ;;
             push) BASE="$PUSH_BEFORE"; [[ "$BASE" =~ ^0*$ ]] && BASE="" ;;
             *) BASE="HEAD" ;;
           esac
-          echo "Leaks already in ${BASE:-(nothing)} are reported, not failed."
+          echo "Leaks in ${BASE:-(nothing)} or only on other branches are reported, not failed."
           # A PR is scanned with main's rules, so it can't loosen its own scan: main's .gitleaks.toml and
           # main's .gitleaksignore (none on main = nothing ignored). Gitleaks always reads ./.gitleaksignore too,
           # so the PR's copy is moved out of the way (history is read from git, not from these files).
@@ -127,7 +130,7 @@ jobs:
           ./gitleaks git --config "$CFG" --gitleaks-ignore-path "$IGN" --ignore-gitleaks-allow --redact --no-banner \
             --exit-code 0 --report-format json --report-path gitleaks.json . > scan.log 2>&1
           SCAN=$?
-          node tools/security-report.cjs gitleaks gitleaks.json --base "$BASE" 2>&1 | tee run.log
+          node tools/security-report.cjs gitleaks gitleaks.json --base "$BASE" --head HEAD 2>&1 | tee run.log
           CODE=${PIPESTATUS[0]}
           cat scan.log >> run.log
           [ "$SCAN" = 0 ] || { echo "FAIL gitleaks exited $SCAN"; cat scan.log; CODE=1; }

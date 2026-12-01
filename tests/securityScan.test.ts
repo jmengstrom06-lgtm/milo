@@ -150,8 +150,8 @@ describe("security status line", () => {
 
 const report = require("../tools/security-report.cjs") as {
   codeql: (sarifs: object[], failOn?: string) => { code: number; lines: string[]; md: string };
-  gitleaks: (r: object, isOld?: (commit: string) => boolean) => { code: number; lines: string[]; md: string };
-  inHistoryOf: (base: string, cwd?: string) => (commit: string) => boolean;
+  gitleaks: (r: object, classify?: (commit: string) => string) => { code: number; lines: string[]; md: string };
+  commitClassifier: (base: string, head?: string, cwd?: string) => (commit: string) => string;
   audit: (r: object | null) => { code: number; lines: string[]; md: string };
 };
 
@@ -197,34 +197,42 @@ describe("security report", () => {
     expect(report.gitleaks([]).code).toBe(0);
   });
 
-  it("gitleaks: a leak already in the base's history is listed and warned about, but does not fail", () => {
+  it("gitleaks: only leaks new in this change fail; ones on main or on other branches are listed and warned about", () => {
     const leaks = [
       { RuleID: "generic-api-key", File: "tests/a.test.ts", StartLine: 5, Commit: "aaaaaaaaaaaa" },
       { RuleID: "jwt", File: "src/b.ts", StartLine: 7, Commit: "bbbbbbbbbbbb" },
+      { RuleID: "jwt", File: "src/c.ts", StartLine: 9, Commit: "cccccccccccc" },
     ];
-    const r = report.gitleaks(leaks, (c) => c.startsWith("a"));
+    const where: Record<string, string> = { a: "base", b: "new", c: "branch" };
+    const r = report.gitleaks(leaks, (c) => where[c[0]]);
     expect(r.code).toBe(1);
-    expect(r.lines[0]).toBe("Gitleaks: 1 new, 1 already in history (full git history scanned)");
+    expect(r.lines[0]).toBe("Gitleaks: 1 new, 1 already on main, 1 on other branches (full git history scanned)");
     expect(r.lines.filter((l) => l.startsWith("FAIL"))).toEqual(["FAIL jwt src/b.ts:7 commit bbbbbbbbbb ()"]);
-    expect(r.lines).toContain("::warning file=tests/a.test.ts,line=5::gitleaks generic-api-key (already in history, commit aaaaaaaaaa)");
-    expect(report.gitleaks(leaks.slice(0, 1), () => true).code).toBe(0);
+    expect(r.lines).toContain("::warning file=tests/a.test.ts,line=5::gitleaks generic-api-key (already on main, commit aaaaaaaaaa)");
+    expect(r.lines).toContain("::warning file=src/c.ts,line=9::gitleaks jwt (on another branch, commit cccccccccc)");
+    expect(report.gitleaks([leaks[0], leaks[2]], (c) => where[c[0]]).code).toBe(0);
+    expect(report.gitleaks(leaks).code).toBe(1); // no classifier: everything is new
   });
 
-  it("gitleaks: tells old commits from new ones with git", () => {
+  it("gitleaks: sorts commits into main, this change, and other branches with git", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gl-hist-"));
     const git = (...a: string[]) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" }).stdout.trim();
+    const commit = (n: string) => {
+      fs.writeFileSync(path.join(dir, "a"), n);
+      git("add", "a");
+      git("commit", "-qm", n);
+      return git("rev-parse", "HEAD");
+    };
     git("init", "-q", "-b", "main");
-    fs.writeFileSync(path.join(dir, "a"), "1");
-    git("add", "a");
-    git("commit", "-qm", "one");
-    const one = git("rev-parse", "HEAD");
+    const onMain = commit("1");
+    git("checkout", "-qb", "other");
+    const onOther = commit("2");
+    git("checkout", "-q", "main");
     git("checkout", "-qb", "pr");
-    fs.writeFileSync(path.join(dir, "a"), "2");
-    git("commit", "-qam", "two");
-    const two = git("rev-parse", "HEAD");
-    const old = report.inHistoryOf("main", dir);
-    expect([old(one), old(two), old("")]).toEqual([true, false, false]);
-    expect(report.inHistoryOf("", dir)(one)).toBe(false);
+    const inPr = commit("3");
+    const where = report.commitClassifier("main", "HEAD", dir);
+    expect([where(onMain), where(inPr), where(onOther), where("")]).toEqual(["base", "new", "branch", "new"]);
+    expect(report.commitClassifier("", "HEAD", dir)(onMain)).toBe("new");
   });
 
   it("npm audit: fails on critical only and lists the rest", () => {

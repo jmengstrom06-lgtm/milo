@@ -2,8 +2,8 @@
 // Used by .github/workflows/security.yml. Plain Node, no install needed.
 //
 //   node tools/security-report.cjs codeql   <sarif folder> [--fail-on critical] CodeQL results
-//   node tools/security-report.cjs gitleaks <report.json> [--base <ref>]       leaks in the git history
-//     (a leak in a commit already in <ref>'s history is listed but does not fail; no --base: every leak fails)
+//   node tools/security-report.cjs gitleaks <report.json> [--base <ref>] [--head <ref>]   leaks in git history
+//     (only a leak in a commit that is in head but not in base fails; see commitClassifier)
 //   node tools/security-report.cjs audit    <npm audit --json output>          vulnerable production packages
 //
 // Lines that start with FAIL are what failed the check (write-status.cjs collects them). The first line of
@@ -54,28 +54,37 @@ function codeql(sarifs, failOn = "critical") {
   return { code: failing.length ? 1 : 0, lines, md: md.join("\n") };
 }
 
-/** True when the commit is already in the base's history (so the finding is not new in this change). */
-function inHistoryOf(base, cwd = process.cwd()) {
-  if (!base) return () => false;
+/** Sorts each leak's commit into one of three groups:
+ *  "new"    in this change: reachable from head, not from base. Only these fail.
+ *  "base"   already in the base's history (main): blocking would keep main red, and a leaked key needs
+ *           rotating, which no commit can do.
+ *  "branch" only on some other branch (the scan reads every branch): that branch's own PR fails on it.
+ *  No base: every leak with a commit in head counts as new. */
+function commitClassifier(base, head = "HEAD", cwd = process.cwd()) {
   const { spawnSync } = require("child_process");
-  return (commit) => !!commit && spawnSync("git", ["merge-base", "--is-ancestor", commit, base], { cwd }).status === 0;
+  const isIn = (commit, ref) => !!commit && !!ref && spawnSync("git", ["merge-base", "--is-ancestor", commit, ref], { cwd }).status === 0;
+  return (commit) => (isIn(commit, base) ? "base" : !commit || isIn(commit, head) ? "new" : "branch");
 }
 
-/** Every new leak fails. Leaks already in the base's history are listed (and warned about) but do not fail:
- *  blocking on them would keep main red, and a leaked key needs rotating, which no commit can do. */
-function gitleaks(report, isOld = () => false) {
-  const leaks = (Array.isArray(report) ? report : []).map((l) => ({ ...l, old: isOld(l.Commit) }));
-  const fresh = leaks.filter((l) => !l.old);
-  const line = (l) => `${l.RuleID} ${l.File}:${l.StartLine} commit ${String(l.Commit || "").slice(0, 10)} (${String(l.Date || "").slice(0, 10)})`;
+const WHERE = { base: "already on main", branch: "on another branch" };
+
+/** Every new leak fails. The others are listed (and warned about) but do not fail. */
+function gitleaks(report, classify = () => "new") {
+  const leaks = (Array.isArray(report) ? report : []).map((l) => ({ ...l, where: classify(l.Commit) }));
+  const fresh = leaks.filter((l) => l.where === "new");
+  const count = (w) => leaks.filter((l) => l.where === w).length;
+  const commit = (l) => String(l.Commit || "").slice(0, 10);
+  const line = (l) => `${l.RuleID} ${l.File}:${l.StartLine} commit ${commit(l)} (${String(l.Date || "").slice(0, 10)})`;
+  const score = `${fresh.length} new, ${count("base")} already on main, ${count("branch")} on other branches`;
   const lines = [
-    `Gitleaks: ${fresh.length} new, ${leaks.length - fresh.length} already in history (full git history scanned)`,
+    `Gitleaks: ${score} (full git history scanned)`,
     // Redacted report: rule, file, line and commit only, never the secret.
-    ...leaks.map((l) => (l.old ? `note already in history: ${line(l)}` : `FAIL ${line(l)}`)),
-    ...leaks.filter((l) => l.old).map((l) => `::warning file=${l.File},line=${l.StartLine}::gitleaks ${l.RuleID} (already in history, commit ${String(l.Commit || "").slice(0, 10)})`),
+    ...leaks.map((l) => (l.where === "new" ? `FAIL ${line(l)}` : `note ${WHERE[l.where]}: ${line(l)}`)),
+    ...leaks.filter((l) => l.where !== "new").map((l) => `::warning file=${l.File},line=${l.StartLine}::gitleaks ${l.RuleID} (${WHERE[l.where]}, commit ${commit(l)})`),
   ];
   const md = [`### Gitleaks (full history)`, ``];
-  md.push(leaks.length ? `**${fresh.length} new, ${leaks.length - fresh.length} already in history.** A real secret must be rotated (a new key), then removed.` : `No secrets found.`, ``);
-  if (leaks.length) md.push(`| New? | Rule | File | Line | Commit |`, `|---|---|---|---|---|`, ...leaks.map((l) => `| ${l.old ? "no" : "**yes**"} | ${l.RuleID} | ${l.File} | ${l.StartLine} | ${String(l.Commit || "").slice(0, 10)} |`));
+  md.push(leaks.length ? `**${score}.** Only new ones fail. A real secret must be rotated (a new key), then removed.` : `No secrets found.`, ``);
+  if (leaks.length) md.push(`| Where | Rule | File | Line | Commit |`, `|---|---|---|---|---|`, ...leaks.map((l) => `| ${l.where === "new" ? "**new**" : WHERE[l.where]} | ${l.RuleID} | ${l.File} | ${l.StartLine} | ${commit(l)} |`));
   return { code: fresh.length ? 1 : 0, lines, md: md.join("\n") };
 }
 
@@ -117,7 +126,7 @@ function main(argv) {
     else r = codeql(files.map((f) => readJson(f, {})), opt("fail-on", "critical"));
   } else if (kind === "gitleaks") {
     const rep = readJson(target, null);
-    r = rep ? gitleaks(rep, inHistoryOf(opt("base", ""))) : { code: 1, lines: ["Gitleaks: no report", `FAIL no gitleaks report at ${target} (did the scan run?)`], md: "### Gitleaks\n\nNo report: the scan did not finish." };
+    r = rep ? gitleaks(rep, commitClassifier(opt("base", ""), opt("head", "HEAD"))) : { code: 1, lines: ["Gitleaks: no report", `FAIL no gitleaks report at ${target} (did the scan run?)`], md: "### Gitleaks\n\nNo report: the scan did not finish." };
   } else if (kind === "audit") r = audit(readJson(target, null));
   else throw new Error(`unknown kind: ${kind}`);
   console.log(r.lines.join("\n"));
@@ -127,4 +136,4 @@ function main(argv) {
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
 
-module.exports = { codeql, gitleaks, audit, bucket, inHistoryOf };
+module.exports = { codeql, gitleaks, audit, bucket, commitClassifier };

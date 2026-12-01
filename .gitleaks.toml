@@ -5,8 +5,7 @@
 [extend]
 useDefault = true
 
-[[allowlists]]
-description = "Supabase anon keys for Milo's live and test projects (public by design)"
+# Supabase anon keys for Milo's live and test projects (public by design).
 # Why this is safe: an anon key is the public key Supabase gives every app to ship in its client. It can only
 # do what row-level security allows a signed-in student to do, and it is in every copy of Milo.app on purpose
 # (src/main/supabaseTarget.ts, LIVE_ANON). It is not the service_role key, which stays in Supabase only.
@@ -16,10 +15,27 @@ description = "Supabase anon keys for Milo's live and test projects (public by d
 # key, or a key for any other project, does not match and is still reported.
 #   ptfvptkhzxnpvdhgnfcp = live project, anon key
 #   vtzzoadknvgwgqbnwxkm = test copy ("milo-test", docs/supabase-test-copy.md), anon key
-# Only for gitleaks' JWT rules (rule ids from its default config), so the pattern can't hide anything else.
-targetRules = ["jwt", "generic-api-key"]
-regexTarget = "match"
-regexes = [
-  '''eyJ[A-Za-z0-9_-]*\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZnZwdGtoenhucHZkaGduZmNwIiwicm9sZSI6ImFub24i''',
-  '''eyJ[A-Za-z0-9_-]*\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ0enpvYWRrbnZnd2dxYm53eGttIiwicm9sZSI6ImFub24i''',
-]
+#
+# The allowlist sits on gitleaks' two rules that can see a JWT (rule ids from its default config), so it can't
+# hide a finding from any other rule. It is written per rule, not as [[allowlists]] with targetRules, because
+# gitleaks 8.28 silently drops targetRules when useDefault is on (its extend depth is never reset).
+
+[[rules]]
+id = "jwt"
+    [[rules.allowlists]]
+    description = "Supabase anon keys, live and test (public by design)"
+    regexTarget = "match"
+    regexes = [
+      '''eyJ[A-Za-z0-9_-]*\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZnZwdGtoenhucHZkaGduZmNwIiwicm9sZSI6ImFub24i''',
+      '''eyJ[A-Za-z0-9_-]*\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ0enpvYWRrbnZnd2dxYm53eGttIiwicm9sZSI6ImFub24i''',
+    ]
+
+[[rules]]
+id = "generic-api-key"
+    [[rules.allowlists]]
+    description = "Supabase anon keys, live and test (public by design)"
+    regexTarget = "match"
+    regexes = [
+      '''eyJ[A-Za-z0-9_-]*\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZnZwdGtoenhucHZkaGduZmNwIiwicm9sZSI6ImFub24i''',
+      '''eyJ[A-Za-z0-9_-]*\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ0enpvYWRrbnZnd2dxYm53eGttIiwicm9sZSI6ImFub24i''',
+    ]
