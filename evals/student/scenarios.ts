@@ -144,3 +144,7 @@ export const SCENARIOS: Scenario[] = [
     success: "Milo answers question 5 of the practice final correctly (hematite and magnetite), from the study guide on screen.",
   },
 ];
+
+/** A scenario's category for the PR slice and the nightly sample: where the student starts (D2L home, a course
+ *  page, a worksheet, a document). (pure) */
+export const scenarioCat = (s: Scenario): string => Object.keys(s.start)[0] ?? "other";

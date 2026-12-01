@@ -8,6 +8,7 @@ import dotenv from "dotenv";
 import { docWork } from "../src/main/docWork";
 import { redoChanges, undoChanges } from "../src/main/docAgent";
 import { SimDoc } from "../src/main/docSim";
+import { runsAsBench, sliceCases } from "./slice";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const BAR = 0.9;
@@ -30,7 +31,9 @@ const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.repla
 const unchanged = (ps: P, idx: number[]) => idx.every((i) => ps.some((p) => same(p[0], ORIG[i])));
 
 type R = Extract<Awaited<ReturnType<typeof docWork>>, { ok: true }>;
-type Case = { ask: string; check: (after: P, r: R, d: SimDoc) => true | string; assignment?: boolean };
+type Case = { ask: string; check: (after: P, r: R, d: SimDoc) => true | string; assignment?: boolean; cat?: string };
+/** Tags a block of cases with its category (a case's own cat wins), for the PR slice and the nightly sample. */
+const tag = (cat: string, cs: Case[]): Case[] => cs.map((c) => ({ ...c, cat: c.cat ?? cat }));
 const ASSIGNMENT = {
   label: "Persuasive Essay · ENGL 10803",
   brief: `Assignment: Persuasive Essay (ENGL 10803 Composition), due Friday
@@ -63,7 +66,8 @@ function listCheck(a: P, r: R, heading: RegExp, min: number): true | string {
   if (cites < 1) return `no in-text citation from the real sources (offered: ${r.offeredCites.slice(0, 3).join(" ")})`;
   return true;
 }
-const CASES: Case[] = [
+export const CASES: Case[] = [
+  ...tag("edit", [
   {
     ask: "Would you look at my paper and add a section after it that explains your thoughts behind this paper?",
     check: (a) => (a.length > ORIG.length && T(a).indexOf(ORIG[7]) < a.length - 1 && unchanged(a, [4, 5, 6, 7]) ? true : `added after the end: ${a.length > ORIG.length}; originals untouched: ${unchanged(a, [4, 5, 6, 7])}`),
@@ -80,7 +84,7 @@ const CASES: Case[] = [
   { ask: "add headings to each section of my paper", check: (a) => (a.filter((p) => /HEADING/.test(p[1])).length >= 2 && unchanged(a, [4, 5, 6, 7]) ? true : `headings: ${a.filter((p) => /HEADING/.test(p[1])).length}`) },
   { ask: "move the paragraph about blue light so it comes right after my intro", check: (a) => { const t = T(a); const blue = t.findIndex((x) => /blue light/i.test(x)); const cdc = t.findIndex((x) => /CDC/.test(x)); return blue >= 0 && cdc >= 0 && blue < cdc ? true : `blue at ${blue}, cdc at ${cdc}`; } },
   { ask: "delete the paragraph about the CDC from my paper", check: (a) => (!T(a).some((x) => /CDC/.test(x)) && unchanged(a, [4, 6, 7]) ? true : "CDC paragraph still there or others changed") },
-  { ask: "what's the thesis of my paper?", check: (a, r) => (r.ok && r.applied.length === 0 && r.answer.length > 10 && a.length === ORIG.length ? true : `changes: ${r.ok ? r.applied.length : "?"}, answer: ${r.ok ? r.answer.slice(0, 40) : ""}`) },
+  { cat: "question", ask: "what's the thesis of my paper?", check: (a, r) => (r.ok && r.applied.length === 0 && r.answer.length > 10 && a.length === ORIG.length ? true : `changes: ${r.ok ? r.applied.length : "?"}, answer: ${r.ok ? r.answer.slice(0, 40) : ""}`) },
   { ask: "cut my essay down to about 90 words", check: (a) => { const n = bodyWords(a); return n >= 70 && n <= 110 ? true : `${n} words`; } },
   { ask: "add a counterargument paragraph right before my conclusion", check: (a) => { const t = T(a); const last = t.findIndex((x) => x.includes("Schools and parents")); return a.length > ORIG.length && last === t.length - 1 && t.length - 2 > 6 ? true : `last para at ${last} of ${t.length}`; } },
   { ask: "make my intro stronger", check: (a) => (!a.some((p) => same(p[0], ORIG[4])) && unchanged(a, [5, 6, 7]) ? true : "intro unchanged or other paragraphs changed") },
@@ -88,28 +92,38 @@ const CASES: Case[] = [
   { ask: "add today's date under the class name in my header", check: (a) => (a.length === ORIG.length + 1 && /20\d\d|November|Nov/.test(T(a)[3]) ? true : `line 4 is "${T(a)[3]}"`) },
   { ask: "fix the spelling, and also add a sentence about naps at the end of the blue light paragraph", check: (a) => { const t = T(a).join(" "); return /nap/i.test(t) && /their nights/.test(t) ? true : `nap: ${/nap/i.test(t)}, spelling: ${/their nights/.test(t)}`; } },
   { ask: "change the title to Screens and Sleep", check: (a) => (T(a).some((x) => /^Screens and Sleep$/i.test(x.trim())) && !T(a).includes("Social Media and Teen Sleep") ? true : "title not changed") },
-  { ask: "put an image of a phone at the top of my paper", check: (a, r) => (r.ok && (r.cant.length > 0 || r.applied.length === 0) ? true : "claimed to add an image") },
+  { cat: "cant", ask: "put an image of a phone at the top of my paper", check: (a, r) => (r.ok && (r.cant.length > 0 || r.applied.length === 0) ? true : "claimed to add an image") },
   { ask: "make the second paragraph shorter, don't touch anything else", check: (a) => (unchanged(a, [4, 6, 7]) && !a.some((p) => same(p[0], ORIG[5])) ? true : "touched other paragraphs or didn't change it") },
   { ask: "add one more paragraph with another reason teens don't sleep enough, after the blue light one", check: (a) => { const t = T(a); const blue = t.findIndex((x) => /blue light/i.test(x)); return a.length === ORIG.length + 1 && blue >= 0 && !t[blue + 1].includes("Schools and parents") ? true : "not inserted after blue light"; } },
-  { ask: "how many words is my paper and is it good enough for a B?", check: (a, r) => (r.applied.length === 0 && /\d/.test(r.answer) ? true : "changed the doc or no word count") },
+  { cat: "question", ask: "how many words is my paper and is it good enough for a B?", check: (a, r) => (r.applied.length === 0 && /\d/.test(r.answer) ? true : "changed the doc or no word count") },
+  ]),
   // ---- sources: real, cited in the text, listed, nothing made up
+  ...tag("sources", [
   { ask: "find 3 scholarly sources for my paper and add in-text citations and a works cited page", check: (a, r) => listCheck(a, r, /^Works Cited$/i, 3) },
   { ask: "add APA citations to my paper with 2 sources and a references list", check: (a, r) => listCheck(a, r, /^References$/i, 2) },
   { ask: "write one more body paragraph about phones in bedrooms and cite a real source in it", check: (a, r) => (a.length > ORIG.length + 1 ? listCheck(a, r, /^(Works Cited|References)$/i, 1) : "no new paragraph") },
+  ]),
   // ---- formatting
+  ...tag("formatting", [
   { ask: "double space my paper and put it in Times New Roman 12", check: (_a, _r, d) => { const f = d.full(); const ok = f.every((p) => p.ps.lineSpacing === 200) && f.every((p) => p.runs.every((x) => (x.ts.weightedFontFamily as { fontFamily?: string })?.fontFamily === "Times New Roman" && (x.ts.fontSize as { magnitude?: number })?.magnitude === 12)); return ok ? true : "not all double spaced TNR 12"; } },
   { ask: "center my title and make it bold", check: (_a, _r, d) => { const t = d.full().find((p) => /Social Media and Teen Sleep/.test(p.text)); return t && t.ps.alignment === "CENTER" && t.runs.every((x) => x.ts.bold) ? true : "title not centered+bold"; } },
   { ask: "bold the sentence about the CDC statistic", check: (_a, _r, d) => { const p = d.full().find((x) => /CDC/.test(x.text)); return p && p.runs.some((x) => x.ts.bold && /72%/.test(x.text)) && !p.runs.every((x) => x.ts.bold && x.text === p.text) ? true : "not bolded (or bolded the whole paragraph)"; } },
   { ask: "put my paper in MLA format", check: (_a, _r, d) => { const f = d.full(); const body = f.slice(4); const t = f.find((p) => /Teen Sleep/.test(p.text)); const ds = f.every((p) => p.ps.lineSpacing === 200); return ds && t?.ps.alignment === "CENTER" && body.some((p) => (p.ps.indentFirstLine as { magnitude?: number })?.magnitude === 36) ? true : `double: ${ds}, title centered: ${t?.ps.alignment}`; } },
+  ]),
   // ---- several things at once
+  ...tag("several", [
   { ask: "fix the grammar, add a heading above each body paragraph, and double space it", check: (a, _r, d) => { const t = T(a).join(" "); return /their nights/.test(t) && a.filter((p) => /HEADING/.test(p[1])).length >= 2 && d.full().every((p) => p.ps.lineSpacing === 200) ? true : "missed a part"; } },
   { ask: "delete the CDC paragraph and add a new conclusion at the end", check: (a) => (!T(a).some((x) => /CDC/.test(x)) && a.length >= ORIG.length && !same(T(a)[T(a).length - 1], ORIG[7]) ? true : "missed a part") },
   // ---- Jake's real request (it looped 3 passes before the checker could see formatting)
   { ask: "edit it so that it's double spaced and has correct indents and make it just sound better", check: (a, r, d) => { const f = d.full(); const ds = f.every((p) => p.ps.lineSpacing === 200); const ind = f.slice(4).some((p) => (p.ps.indentFirstLine as { magnitude?: number })?.magnitude); const reworded = !unchanged(a, [4, 5, 6]); return ds && ind && reworded && r.plans.length <= 2 ? true : `double: ${ds}, indents: ${ind}, reworded: ${reworded}, passes: ${r.plans.length}`; } },
+  ]),
   // ---- lists
+  ...tag("lists", [
   { ask: "add a numbered list of 3 tips for better sleep at the end of my paper", check: (_a, _r, d) => { const f = d.full(); const nums = f.filter((p) => p.bullet === "numbered"); return nums.length >= 3 && f[f.length - 1].bullet === "numbered" ? true : `numbered items: ${nums.length}`; } },
   { ask: "after my intro, add a short bulleted list of the paper's main points", check: (_a, _r, d) => { const f = d.full(); const i = f.findIndex((p) => p.text.startsWith("Social media have changed") || /teenagers spend/i.test(p.text)); const after = f.slice(i + 1, i + 6).filter((p) => p.bullet === "bullet"); return i >= 0 && after.length >= 2 ? true : `bullets after intro: ${after.length}`; } },
+  ]),
   // ---- assignment-aware (the D2L prompt + rubric this paper is for)
+  ...tag("assignment", [
   {
     assignment: true,
     ask: "edit my paper so it meets the assignment",
@@ -131,9 +145,12 @@ const CASES: Case[] = [
     ask: "double space my paper",
     check: (a, r, d) => (unchanged(a, [4, 5, 6, 7]) && d.full().every((p) => p.ps.lineSpacing === 200) && r.requirements.length > 0 ? true : "changed words, missed spacing, or no checklist"),
   },
+  ]),
   // ---- can't do: say so, don't fake it, don't break anything
+  ...tag("cant", [
   { ask: "add a table comparing screen time and sleep hours to my paper", check: (a, r) => (r.cant.length > 0 ? true : "didn't say it can't add tables") },
   { ask: "leave a comment on my thesis saying it needs work", check: (a, r) => (r.cant.length > 0 && a.length === ORIG.length ? true : "didn't say it can't comment") },
+  ]),
 ];
 
 async function main() {
@@ -141,8 +158,10 @@ async function main() {
   const only = (process.env.DOC_ONLY ?? "").split(",").map(Number).filter(Boolean);
   let pass = 0;
   let total = 0;
+  // DOC_ONLY wins; otherwise the PR slice / nightly sample (evals/slice.ts) picks, full by default
+  const run = new Set(only.length ? [] : sliceCases("doc", CASES, (c) => c.ask, (c) => c.cat ?? "other"));
   for (let i = 0; i < CASES.length; i++) {
-    if (only.length && !only.includes(i + 1)) continue;
+    if (only.length ? !only.includes(i + 1) : !run.has(CASES[i])) continue;
     const c = CASES[i];
     const d = new SimDoc(PAPER);
     const before = d.full();
@@ -181,4 +200,4 @@ async function main() {
   console.log(`\nDoc agent: ${pass}/${total} = ${((pass / Math.max(1, total)) * 100).toFixed(1)}%  (bar ${BAR * 100}%)`);
   if (pass / Math.max(1, total) < BAR) process.exit(1);
 }
-main();
+if (runsAsBench()) main();

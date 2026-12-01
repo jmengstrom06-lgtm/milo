@@ -21,7 +21,8 @@ import { useMiloSession } from "./fakeElectron";
 import { H, headlessMilo, W } from "./milo";
 import { dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, startLabel, transcript } from "./report";
 import { runAll, type Session } from "./runner";
-import { SCENARIOS } from "./scenarios";
+import { SCENARIOS, scenarioCat } from "./scenarios";
+import { sliceCases } from "../slice";
 import type { PageView, Scenario, StudentAction } from "./types";
 
 dotenv.config({ path: path.join(__dirname, "..", "..", ".env") });
@@ -107,7 +108,8 @@ async function main() {
     return { usd: u.cost, calls: u.calls, inTok: u.inTok, outTok: u.outTok };
   });
   const only = (process.env.STUDENT_ONLY ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  const list = SCENARIOS.filter((s) => !only.length || only.includes(s.id));
+  // STUDENT_ONLY wins; otherwise the PR slice / nightly sample (evals/slice.ts) picks, full by default
+  const list = only.length ? SCENARIOS.filter((s) => only.includes(s.id)) : sliceCases("student", SCENARIOS, (s) => s.id, scenarioCat);
   const model = realModel();
   console.log(`Fake student: ${list.length} scenarios, model ${studentModel()}, cap $${opts.maxUsd.toFixed(2)} / ${opts.maxCalls} calls / ${opts.maxMinutes} min / ${opts.maxTurns} turns, fake D2L at ${portal} (Milo reads it via ${d2lVia() === "chrome" ? "Chrome" : "his own D2L page"})\n`);
 

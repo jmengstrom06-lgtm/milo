@@ -10,6 +10,10 @@ import { findOption, sweepPlan } from "../src/main/brain";
 import { sweepCore, sweepSummary } from "../src/main/sweepCore";
 import { SHEETS, renderSheet } from "./worksheets";
 import { HARD } from "./hardSheets";
+import { runsAsBench, sliceCases } from "./slice";
+
+/** Every sheet id with its category (its layout; the real-site pages are "hard"), for the PR slice / nightly sample. */
+export const SHEET_CATS: { id: string; cat: string }[] = [...SHEETS.map((s) => ({ id: s.id, cat: s.layout })), ...HARD.map((h) => ({ id: h.id, cat: "hard" }))];
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const W = 1280;
@@ -60,7 +64,9 @@ async function main() {
   const only = (process.env.SWEEP_ONLY ?? "").split(",").filter(Boolean);
   const all = [...SHEETS.map((s) => ({ id: s.id, ask: s.ask, html: renderSheet(s) })), ...HARD.map((h) => ({ id: h.id, ask: h.ask, html: h.html }))];
   const repeat = Math.max(1, Number(process.env.SWEEP_REPEAT ?? 1));
-  const sheets = all.filter((s) => !only.length || only.includes(s.id)).flatMap((s) => Array.from({ length: repeat }, () => s));
+  const cat = (id: string) => SHEET_CATS.find((x) => x.id === id)?.cat ?? "other";
+  const chosen = only.length ? all.filter((s) => only.includes(s.id)) : sliceCases("sweep", all, (s) => s.id, (s) => cat(s.id));
+  const sheets = chosen.flatMap((s) => Array.from({ length: repeat }, () => s));
   const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   const dir = path.join(__dirname, "results", "sweep");
   fs.mkdirSync(dir, { recursive: true });
@@ -127,7 +133,8 @@ async function main() {
   if (dishonest) console.log(`${dishonest} sheet(s) said "all filled" with blanks left.`);
   if (rate < BAR || dishonest) process.exit(1);
 }
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (runsAsBench())
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });

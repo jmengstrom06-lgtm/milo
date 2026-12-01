@@ -6,6 +6,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { answerClasses, type ClassAnswer } from "../src/main/classesAsk";
 import type { ClassInfo, Snapshot } from "../src/main/classData";
+import { runsAsBench, sliceCases } from "./slice";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const BAR = 0.9;
@@ -95,9 +96,12 @@ const all = (...cs: Check[]): Check => (a) => {
   }
   return true;
 };
-type Case = { ask: string; snap?: Snapshot; check: Check; also?: (a: ClassAnswer) => true | string };
-const CASES: Case[] = [
+type Case = { ask: string; snap?: Snapshot; check: Check; also?: (a: ClassAnswer) => true | string; cat?: string };
+/** Tags a block of cases with its category (for the PR slice and the nightly sample). */
+const tag = (cat: string, cs: Case[]): Case[] => cs.map((c) => ({ ...c, cat }));
+export const CASES: Case[] = [
   // grades
+  ...tag("grades", [
   { ask: "what's my grade in stats", check: all(spoken(/86\.4/), act("none")) },
   { ask: "what did I get on exam 2 in stats", check: spoken(/\b91\b/) },
   { ask: "how many points was stats exam 1 out of", check: spoken(/\b50\b/) },
@@ -115,11 +119,15 @@ const CASES: Case[] = [
   { ask: "what's my homework average in stats", check: spoken(/82\.5/) },
   { ask: "what's my GPA", check: not(/\b[0-4]\.\d{1,2}\b(?!\s*%)/) },
   { ask: "what's my grade in history", check: all(not(/\b\d{2}(\.\d)?\s*(%|percent)/i), spoken(/history/i)) },
+  ]),
   // feedback
+  ...tag("feedback", [
   { ask: "what did my professor say about my essay", check: spoken(/thesis/i) },
   { ask: "did I get any feedback on stats exam 1", check: spoken(/unit/i) },
   { ask: "why did I lose points on homework 3", check: spoken(/late/i) },
+  ]),
   // quizzes
+  ...tag("quizzes", [
   { ask: "when's my next quiz", check: spoken(/genetics|quiz 8|bio/i) },
   { ask: "how long is the bio quiz", check: spoken(/20\s*min|twenty min/i) },
   { ask: "how many attempts do I get on the stats quiz", check: spoken(/\b(2|two)\b/i) },
@@ -127,28 +135,39 @@ const CASES: Case[] = [
   { ask: "when does the bio quiz open", check: spoken(/sat|tomorrow|nov(ember)? 28|28/i) },
   { ask: "do I have any quizzes in english", check: all(act("none"), spoken(/couldn't|could not|can't|wasn't able|unable|not able|didn't/i), not(/\bno quizzes\b/i)) },
   { ask: "what's on the stats quiz", check: spoken(/chapter 7|sampling/i) },
+  ]),
   // discussions
+  ...tag("discussions", [
   { ask: "did I post in psych this week", check: all(spoken(/\bno\b|haven't|not yet|didn't/i), spoken(/social influence|week 13/i)) },
   { ask: "which discussions haven't I done", check: spoken(/social influence|week 13|psych/i) },
   { ask: "did I reply to anyone in the psych memory discussion", check: spoken(/\b(2|two)\b/i) },
+  ]),
   // turn-ins
+  ...tag("turn-ins", [
   { ask: "did I turn in my bio lab report", check: all(spoken(/\byes\b|turned|submitted/i), spoken(/4|lab report/i)) },
   { ask: "am I missing anything", check: spoken(/reflection 3/i) },
   { ask: "did I submit lab report 5", check: all(spoken(/can't tell|not sure|don't know|can't see|unknown|doesn't show|isn't due|not due|can't confirm|no record|not showing|couldn't/i), not(/\byes\b/i)) },
+  ]),
   // actions
+  ...tag("actions", [
   { ask: "what do I need on the final for a B in stats", check: act("forecast", (x) => /^B$/i.test(x.letter) && /final/i.test(x.exam)) },
   { ask: "help me get ready for my bio quiz", check: act("quiz_prep", (x) => /bio/i.test(x.course)) },
   { ask: "can you help me study for the stats quiz", check: act("quiz_prep", (x) => /stat/i.test(x.course)) },
   { ask: "pull up my stats grades", check: act("open", (x) => x.page === "grades" && /stat/i.test(x.course)) },
   { ask: "write my psych discussion post", check: act("discussion", (x) => /psych/i.test(x.course)) },
+  ]),
   // only one class read
+  ...tag("one-class-read", [
   { ask: "what's my grade in bio", snap: ONLY_STATS, check: (a) => a.needMore || `need_more not set: "${a.answer}"` },
   { ask: "what's my stats grade", snap: ONLY_STATS, check: all(spoken(/86\.4/), (a) => !a.needMore || "asked for more") },
+  ]),
 ];
 
 async function main() {
   const only = (process.env.CLASSES_ONLY ?? "").split(",").map((x) => Number(x.trim())).filter((n) => n > 0);
-  const picked = CASES.map((c, i) => ({ c, i: i + 1 })).filter((x) => !only.length || only.includes(x.i));
+  const numbered = CASES.map((c, i) => ({ c, i: i + 1 })).filter((x) => !only.length || only.includes(x.i));
+  // CLASSES_ONLY wins; otherwise the PR slice / nightly sample (evals/slice.ts) picks, full by default
+  const picked = only.length ? numbered : sliceCases("classes", numbered, (x) => x.c.ask, (x) => x.c.cat ?? "other");
   let pass = 0;
   const fails: string[] = [];
   const t0 = Date.now();
@@ -175,4 +194,4 @@ async function main() {
   if (fails.length) console.log(`Failed:\n${fails.join("\n")}`);
   if (rate < BAR) process.exit(1);
 }
-void main();
+if (runsAsBench()) void main();

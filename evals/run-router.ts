@@ -6,6 +6,10 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { classify } from "../src/main/brain";
 import { CASES, type Case } from "./router.cases";
+import { runsAsBench, sliceCases } from "./slice";
+
+/** Category for the nightly sample: the decision the router should make (its first accepted kind). */
+export const caseCat = (c: Case) => String(Array.isArray(c.expect.kind) ? c.expect.kind[0] : c.expect.kind);
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const BAR = Number(process.env.EVAL_BAR ?? 0.95);
@@ -28,7 +32,7 @@ async function main() {
     console.log("No ANTHROPIC_API_KEY: skipping router evals.");
     return;
   }
-  const cases = CASES.filter((c) => !filter || filter.test(c.say));
+  const cases = filter ? CASES.filter((c) => filter.test(c.say)) : sliceCases("router", CASES, (c) => `${c.say} ${JSON.stringify(c.ctx ?? {})}`, caseCat);
   const results: Out[] = [];
   let i = 0;
   await Promise.all(
@@ -54,7 +58,8 @@ async function main() {
   fs.writeFileSync(path.join(__dirname, "results", "router-last.json"), JSON.stringify({ at: new Date().toISOString(), rate, pass, total: results.length, results: results.map((r) => ({ say: r.c.say, ok: r.ok, why: r.why, got: r.got, ms: r.ms })) }, null, 1));
   if (rate < BAR) process.exit(1);
 }
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+if (runsAsBench())
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
