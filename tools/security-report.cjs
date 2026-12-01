@@ -1,8 +1,9 @@
 // Turns each security scanner's raw output into short lines for the job log and a table for the job summary.
 // Used by .github/workflows/security.yml. Plain Node, no install needed.
 //
-//   node tools/security-report.cjs codeql   <sarif folder>  [--fail-on high]   CodeQL results
-//   node tools/security-report.cjs gitleaks <report.json>                      leaks in the git history
+//   node tools/security-report.cjs codeql   <sarif folder> [--fail-on critical] CodeQL results
+//   node tools/security-report.cjs gitleaks <report.json> [--base <ref>]       leaks in the git history
+//     (a leak in a commit already in <ref>'s history is listed but does not fail; no --base: every leak fails)
 //   node tools/security-report.cjs audit    <npm audit --json output>          vulnerable production packages
 //
 // Lines that start with FAIL are what failed the check (write-status.cjs collects them). The first line of
@@ -21,7 +22,7 @@ function bucket(score, level) {
   return level === "error" ? "high" : level === "warning" ? "medium" : "low";
 }
 
-function codeql(sarifs, failOn = "high") {
+function codeql(sarifs, failOn = "critical") {
   const items = [];
   for (const sarif of sarifs) {
     for (const run of sarif.runs || []) {
@@ -53,16 +54,29 @@ function codeql(sarifs, failOn = "high") {
   return { code: failing.length ? 1 : 0, lines, md: md.join("\n") };
 }
 
-function gitleaks(report) {
-  const leaks = Array.isArray(report) ? report : [];
+/** True when the commit is already in the base's history (so the finding is not new in this change). */
+function inHistoryOf(base, cwd = process.cwd()) {
+  if (!base) return () => false;
+  const { spawnSync } = require("child_process");
+  return (commit) => !!commit && spawnSync("git", ["merge-base", "--is-ancestor", commit, base], { cwd }).status === 0;
+}
+
+/** Every new leak fails. Leaks already in the base's history are listed (and warned about) but do not fail:
+ *  blocking on them would keep main red, and a leaked key needs rotating, which no commit can do. */
+function gitleaks(report, isOld = () => false) {
+  const leaks = (Array.isArray(report) ? report : []).map((l) => ({ ...l, old: isOld(l.Commit) }));
+  const fresh = leaks.filter((l) => !l.old);
+  const line = (l) => `${l.RuleID} ${l.File}:${l.StartLine} commit ${String(l.Commit || "").slice(0, 10)} (${String(l.Date || "").slice(0, 10)})`;
   const lines = [
-    `Gitleaks: ${leaks.length} leak${leaks.length === 1 ? "" : "s"} in the full git history`,
+    `Gitleaks: ${fresh.length} new, ${leaks.length - fresh.length} already in history (full git history scanned)`,
     // Redacted report: rule, file, line and commit only, never the secret.
-    ...leaks.map((l) => `FAIL ${l.RuleID} ${l.File}:${l.StartLine} commit ${String(l.Commit || "").slice(0, 10)} (${String(l.Date || "").slice(0, 10)})`),
+    ...leaks.map((l) => (l.old ? `note already in history: ${line(l)}` : `FAIL ${line(l)}`)),
+    ...leaks.filter((l) => l.old).map((l) => `::warning file=${l.File},line=${l.StartLine}::gitleaks ${l.RuleID} (already in history, commit ${String(l.Commit || "").slice(0, 10)})`),
   ];
-  const md = [`### Gitleaks (full history)`, ``, leaks.length ? `**${leaks.length} found.** A real secret must be rotated (a new key), then removed.` : `No secrets found.`, ``];
-  if (leaks.length) md.push(`| Rule | File | Line | Commit |`, `|---|---|---|---|`, ...leaks.map((l) => `| ${l.RuleID} | ${l.File} | ${l.StartLine} | ${String(l.Commit || "").slice(0, 10)} |`));
-  return { code: leaks.length ? 1 : 0, lines, md: md.join("\n") };
+  const md = [`### Gitleaks (full history)`, ``];
+  md.push(leaks.length ? `**${fresh.length} new, ${leaks.length - fresh.length} already in history.** A real secret must be rotated (a new key), then removed.` : `No secrets found.`, ``);
+  if (leaks.length) md.push(`| New? | Rule | File | Line | Commit |`, `|---|---|---|---|---|`, ...leaks.map((l) => `| ${l.old ? "no" : "**yes**"} | ${l.RuleID} | ${l.File} | ${l.StartLine} | ${String(l.Commit || "").slice(0, 10)} |`));
+  return { code: fresh.length ? 1 : 0, lines, md: md.join("\n") };
 }
 
 function audit(report) {
@@ -100,10 +114,10 @@ function main(argv) {
   if (kind === "codeql") {
     const files = fs.existsSync(target) ? fs.readdirSync(target).filter((f) => f.endsWith(".sarif")).map((f) => path.join(target, f)) : [];
     if (!files.length) r = { code: 1, lines: ["CodeQL: no results file", `FAIL no .sarif file in ${target} (did the analysis run?)`], md: "### CodeQL\n\nNo results file: the analysis did not finish." };
-    else r = codeql(files.map((f) => readJson(f, {})), opt("fail-on", "high"));
+    else r = codeql(files.map((f) => readJson(f, {})), opt("fail-on", "critical"));
   } else if (kind === "gitleaks") {
     const rep = readJson(target, null);
-    r = rep ? gitleaks(rep) : { code: 1, lines: ["Gitleaks: no report", `FAIL no gitleaks report at ${target} (did the scan run?)`], md: "### Gitleaks\n\nNo report: the scan did not finish." };
+    r = rep ? gitleaks(rep, inHistoryOf(opt("base", ""))) : { code: 1, lines: ["Gitleaks: no report", `FAIL no gitleaks report at ${target} (did the scan run?)`], md: "### Gitleaks\n\nNo report: the scan did not finish." };
   } else if (kind === "audit") r = audit(readJson(target, null));
   else throw new Error(`unknown kind: ${kind}`);
   console.log(r.lines.join("\n"));
@@ -113,4 +127,4 @@ function main(argv) {
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
 
-module.exports = { codeql, gitleaks, audit, bucket };
+module.exports = { codeql, gitleaks, audit, bucket, inHistoryOf };

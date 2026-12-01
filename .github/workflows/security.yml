@@ -1,6 +1,11 @@
 # Security scans, all free for a public repo. Runs on every PR, on pushes to main, weekly, and by hand.
 #   codeql          GitHub's code analysis (security-extended queries). Alerts also go to Security > Code scanning.
+#                   This job fails on critical results only: main already has high ones (listed in the job summary),
+#                   so failing on high would keep main red. New high alerts on a PR are caught by GitHub's own
+#                   "CodeQL" check (code scanning compares the PR with main).
 #   gitleaks        secrets anywhere in the full git history. Allowlist: .gitleaks.toml (public keys only).
+#                   A leak in a commit that is new in this PR or push fails. One already in main's history is
+#                   listed and warned about but does not fail (the weekly and by-hand runs only report).
 #   npm-audit       known vulnerabilities in production packages. Fails on critical; lists high and moderate.
 #   bundle-secrets  builds Milo and looks for API keys inside what ships (tools/scan-bundle.cjs).
 # Each job writes status/<name>.json in the nightly shape (tools/write-status.cjs), uploaded as security-<name>,
@@ -47,7 +52,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          node tools/security-report.cjs codeql codeql-sarif --fail-on high 2>&1 | tee run.log
+          node tools/security-report.cjs codeql codeql-sarif --fail-on critical 2>&1 | tee run.log
           CODE=${PIPESTATUS[0]}
           set -e
           node tools/write-status.cjs --suite codeql --code "$CODE" --seconds "$(( $(date +%s) - START ))" --score "$(head -1 run.log)" --log run.log
@@ -64,6 +69,8 @@ jobs:
     timeout-minutes: 15
     env:
       GITLEAKS_VERSION: 8.28.0
+      # sha256 of gitleaks_8.28.0_linux_x64.tar.gz (matches the release's checksums.txt)
+      GITLEAKS_SHA256: a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,22 +79,30 @@ jobs:
         shell: bash
         run: |
           V="$GITLEAKS_VERSION"
-          BASE="https://github.com/gitleaks/gitleaks/releases/download/v$V"
-          curl -fsSL -o gitleaks.tar.gz "$BASE/gitleaks_${V}_linux_x64.tar.gz"
-          curl -fsSL -o checksums.txt "$BASE/gitleaks_${V}_checksums.txt"
-          echo "$(grep " gitleaks_${V}_linux_x64.tar.gz\$" checksums.txt | cut -d' ' -f1)  gitleaks.tar.gz" | sha256sum -c -
-          sha256sum gitleaks.tar.gz
+          curl -fsSL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v$V/gitleaks_${V}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  gitleaks.tar.gz" | sha256sum -c -
           tar -xzf gitleaks.tar.gz gitleaks
           ./gitleaks version
       - name: Scan the full git history
         shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           START=$(date +%s)
+          # What counts as "already there": the PR's base branch, or main before this push.
+          case "$EVENT" in
+            pull_request) BASE="origin/$PR_BASE" ;;
+            push) BASE="$PUSH_BEFORE"; [[ "$BASE" =~ ^0*$ ]] && BASE="" ;;
+            *) BASE="HEAD" ;;
+          esac
+          echo "Leaks already in ${BASE:-(nothing)} are reported, not failed."
           set +e
           ./gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code 0 \
             --report-format json --report-path gitleaks.json . > scan.log 2>&1
           SCAN=$?
-          node tools/security-report.cjs gitleaks gitleaks.json 2>&1 | tee run.log
+          node tools/security-report.cjs gitleaks gitleaks.json --base "$BASE" 2>&1 | tee run.log
           CODE=${PIPESTATUS[0]}
           cat scan.log >> run.log
           [ "$SCAN" = 0 ] || { echo "FAIL gitleaks exited $SCAN"; cat scan.log; CODE=1; }

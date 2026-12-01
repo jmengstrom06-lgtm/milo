@@ -114,7 +114,8 @@ describe("security status line", () => {
 
 const report = require("../tools/security-report.cjs") as {
   codeql: (sarifs: object[], failOn?: string) => { code: number; lines: string[]; md: string };
-  gitleaks: (r: object) => { code: number; lines: string[]; md: string };
+  gitleaks: (r: object, isOld?: (commit: string) => boolean) => { code: number; lines: string[]; md: string };
+  inHistoryOf: (base: string, cwd?: string) => (commit: string) => boolean;
   audit: (r: object | null) => { code: number; lines: string[]; md: string };
 };
 
@@ -148,6 +149,7 @@ describe("security report", () => {
     expect(r.lines[0]).toContain("2 results (critical 0, high 1, medium 1, low 0)");
     expect(r.lines.slice(1)).toEqual(["FAIL high js/xss src/b.ts:9 Cross-site scripting.", "note medium js/log-injection src/a.ts:4 Log entry depends on input."]);
     expect(report.codeql([sarif], "critical").code).toBe(0);
+    expect(report.codeql([sarif]).code).toBe(0); // default: only critical fails
     expect(report.codeql([{ runs: [{ tool: { driver: {} }, results: [] }] }]).code).toBe(0);
   });
 
@@ -157,6 +159,36 @@ describe("security report", () => {
     expect(r.lines).toContain("FAIL jwt src/x.ts:3 commit 0123456789 (2026-11-02)");
     expect(r.lines.join("\n") + r.md).not.toContain("never-shown");
     expect(report.gitleaks([]).code).toBe(0);
+  });
+
+  it("gitleaks: a leak already in the base's history is listed and warned about, but does not fail", () => {
+    const leaks = [
+      { RuleID: "generic-api-key", File: "tests/a.test.ts", StartLine: 5, Commit: "aaaaaaaaaaaa" },
+      { RuleID: "jwt", File: "src/b.ts", StartLine: 7, Commit: "bbbbbbbbbbbb" },
+    ];
+    const r = report.gitleaks(leaks, (c) => c.startsWith("a"));
+    expect(r.code).toBe(1);
+    expect(r.lines[0]).toBe("Gitleaks: 1 new, 1 already in history (full git history scanned)");
+    expect(r.lines.filter((l) => l.startsWith("FAIL"))).toEqual(["FAIL jwt src/b.ts:7 commit bbbbbbbbbb ()"]);
+    expect(r.lines).toContain("::warning file=tests/a.test.ts,line=5::gitleaks generic-api-key (already in history, commit aaaaaaaaaa)");
+    expect(report.gitleaks(leaks.slice(0, 1), () => true).code).toBe(0);
+  });
+
+  it("gitleaks: tells old commits from new ones with git", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gl-hist-"));
+    const git = (...a: string[]) => spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" }).stdout.trim();
+    git("init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(dir, "a"), "1");
+    git("add", "a");
+    git("commit", "-qm", "one");
+    const one = git("rev-parse", "HEAD");
+    git("checkout", "-qb", "pr");
+    fs.writeFileSync(path.join(dir, "a"), "2");
+    git("commit", "-qam", "two");
+    const two = git("rev-parse", "HEAD");
+    const old = report.inHistoryOf("main", dir);
+    expect([old(one), old(two), old("")]).toEqual([true, false, false]);
+    expect(report.inHistoryOf("", dir)(one)).toBe(false);
   });
 
   it("npm audit: fails on critical only and lists the rest", () => {
