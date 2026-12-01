@@ -2,6 +2,9 @@
 # English dropdowns, history fill-in-the-blank, reading passage, Spanish grid, economics) in a real browser,
 # real AI, the same sweep loop the Mac app runs. Fails under 95% or if Milo claims "all filled" with blanks left.
 # Runs on any change to the worksheet code, and by hand (Actions → sweep-eval → Run workflow).
+# Cost: each push to a PR runs the fixed PR slice (7 of the 14 sheets, every layout; EVAL_SLICE=pr,
+# docs/engineering/EVAL_SLICES.md). The "full-evals" label (add it when the PR is ready to merge) runs all of
+# them; "sweep passed in full" is green only after a full pass on this exact commit. By hand = full.
 name: sweep-eval
 on:
   workflow_dispatch:
@@ -13,18 +16,30 @@ on:
         description: "Run each sheet this many times"
         default: "1"
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "src/main/sweepCore.ts"
       - "src/main/brain.ts"
       - "evals/worksheets.ts"
       - "evals/run-sweep.ts"
+      - "evals/hardSheets.ts"
+      - "evals/slice.ts"
+      - ".github/workflows/sweep-eval.yml"
+
+concurrency:
+  group: sweep-eval-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-evals') && github.run_id || 'run' }}
+  cancel-in-progress: true
 
 jobs:
   sweep:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-evals'
+    name: sweep (${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'PR slice' || 'full' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      # the PR slice on a PR without the full-evals label; every sheet otherwise (SWEEP_ONLY still wins)
+      EVAL_SLICE: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'pr' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -48,3 +63,26 @@ jobs:
         with:
           name: sweep-results
           path: evals/results/sweep/
+
+  # The merge gate: green only when the sweep passed in FULL on this exact commit (this run or an earlier one).
+  full-evals:
+    name: sweep passed in full
+    needs: sweep
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
+            --jq '.check_runs[] | select(.conclusion == "success" and .name == "sweep (full)") | .name' | wc -l)
+          if [ "$n" -lt 1 ]; then
+            echo "::error::The sweep has not passed in full on $SHA. Add the 'full-evals' label when the PR is ready to merge."
+            exit 1
+          fi
+          echo "The sweep passed in full on $SHA."

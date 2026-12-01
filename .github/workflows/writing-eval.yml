@@ -1,5 +1,11 @@
 # The writing bench: edit my paper, real sources, discussion posts, readings. Real AI, checked automatically.
 # Fails under 90%. Runs on any change to the writing code, and by hand (Actions → writing-eval → Run workflow).
+#
+# Cost: while a PR is still changing, each push runs the fixed PR slice of every bench (EVAL_SLICE=pr: every
+# category, a third of the cases, same checks and bars; docs/engineering/EVAL_SLICES.md). Add the label
+# "full-evals" when the PR is ready to merge: that run (and every push while the label is on) is the full suite.
+# The "full evals passed" check is green only when every bench has passed in FULL on this exact commit:
+# merge only then (docs/engineering/MILO_AUTOMATION_RUNBOOK.md). Run by hand = full.
 name: writing-eval
 on:
   workflow_dispatch:
@@ -14,6 +20,7 @@ on:
         description: "Classes bench case numbers, comma separated (empty = all)"
         default: ""
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "src/main/writing.ts"
       - "src/main/docEdit.ts"
@@ -38,11 +45,20 @@ on:
       - "evals/run-guide.ts"
       - "src/main/sweepCore.ts"
       - "evals/fixtures/**"
+      - "evals/slice.ts"
+      - ".github/workflows/writing-eval.yml"
+
+# A newer push makes an older run pointless: cancel it (it was paying for a commit nobody will merge).
+# Adding some other label starts a run that does nothing: it gets its own group so it never cancels a real one.
+concurrency:
+  group: writing-eval-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-evals') && github.run_id || 'run' }}
+  cancel-in-progress: true
 
 jobs:
   # the four real-AI benches run side by side (they used to run one after another: about 20 minutes a round)
   writing:
-    name: bench (${{ matrix.bench }})
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-evals'
+    name: bench (${{ matrix.bench }}, ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'PR slice' || 'full' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -51,6 +67,8 @@ jobs:
         bench: [writing, doc, classes, assignments, area, guide]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      # the PR slice on a PR without the full-evals label; the full suite otherwise
+      EVAL_SLICE: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'pr' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,3 +90,30 @@ jobs:
           CLASSES_ONLY: ${{ github.event.inputs.classes_only }}
           TZ: America/Chicago
         run: npm run eval:${{ matrix.bench }}
+
+  # The merge gate: green only when all six benches passed in FULL on this exact commit (in this run or an
+  # earlier one, e.g. before an unrelated label was added). A PR-slice run leaves it red on purpose.
+  full-evals:
+    name: full evals passed
+    needs: writing
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          want="writing doc classes assignments area guide"
+          got=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
+            --jq '.check_runs[] | select(.conclusion == "success") | .name' | sed -n 's/^bench (\(.*\), full)$/\1/p' | sort -u | tr '\n' ' ')
+          missing=""
+          for b in $want; do case " $got " in *" $b "*) ;; *) missing="$missing $b" ;; esac; done
+          if [ -n "$missing" ]; then
+            echo "::error::Not yet passed in full on $SHA:$missing. Add the 'full-evals' label when the PR is ready to merge (each push without it runs only the PR slice)."
+            exit 1
+          fi
+          echo "Every bench passed in full on $SHA."

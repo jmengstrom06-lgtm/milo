@@ -3,6 +3,8 @@
 # It also runs every night as the "student" suite in nightly.yml. Capped at $2 a run (STUDENT_BUDGET).
 # Here it reports and doesn't block: a Milo finding shouldn't hold up a PR about the harness. The scores
 # go to the job summary; the nightly "student" suite is the one that fails on them.
+# Cost: each push to a PR runs the fixed PR slice (6 of the 12 scenarios, every starting point; EVAL_SLICE=pr).
+# The "full-evals" label runs every scenario. By hand = every scenario.
 name: student-eval
 on:
   workflow_dispatch:
@@ -11,6 +13,7 @@ on:
         description: "Scenario ids, comma separated (empty = all)"
         default: ""
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "evals/student/**"
       - "evals/fakeD2L/**"
@@ -18,16 +21,19 @@ on:
       - ".github/workflows/student-eval.yml"
 
 concurrency:
-  group: student-eval-${{ github.ref }}
+  group: student-eval-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-evals') && github.run_id || 'run' }}
   cancel-in-progress: true
 
 jobs:
   student:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-evals'
+    name: student (${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'PR slice' || 'full' }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       TZ: America/Chicago
+      EVAL_SLICE: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'pr' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
