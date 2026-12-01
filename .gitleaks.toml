@@ -1,0 +1,23 @@
+# Gitleaks settings for Milo (.github/workflows/security.yml scans the whole git history with them).
+# Every default gitleaks rule stays on. The only exceptions below are keys that are public by design.
+# Do not add anything else here: a real secret that was committed must be rotated, not allowlisted.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Supabase anon keys for Milo's live and test projects (public by design)"
+# Why this is safe: an anon key is the public key Supabase gives every app to ship in its client. It can only
+# do what row-level security allows a signed-in student to do, and it is in every copy of Milo.app on purpose
+# (src/main/supabaseTarget.ts, LIVE_ANON). It is not the service_role key, which stays in Supabase only.
+#
+# Each pattern matches only a JWT whose payload starts with {"iss":"supabase","ref":"<ref>","role":"anon"
+# (the base64 of exactly that text, 60 bytes, so it encodes the same way inside any token). A service_role
+# key, or a key for any other project, does not match and is still reported.
+#   ptfvptkhzxnpvdhgnfcp = live project, anon key
+#   vtzzoadknvgwgqbnwxkm = test copy ("milo-test", docs/supabase-test-copy.md), anon key
+regexTarget = "match"
+regexes = [
+  '''eyJ[A-Za-z0-9_-]*\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZnZwdGtoenhucHZkaGduZmNwIiwicm9sZSI6ImFub24i''',
+  '''eyJ[A-Za-z0-9_-]*\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ0enpvYWRrbnZnd2dxYm53eGttIiwicm9sZSI6ImFub24i''',
+]
