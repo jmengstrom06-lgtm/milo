@@ -8,7 +8,9 @@ function walk(dir, out = []) {
   for (const f of fs.readdirSync(dir)) {
     const p = path.join(dir, f);
     if (fs.statSync(p).isDirectory()) walk(p, out);
-    else if (/[\\/]status[\\/][^\\/]+\.json$/.test(p)) out.push(p);
+    // status/<suite>.json, or right at the top of an artifact when status/ was its only folder
+    // (upload-artifact drops that folder then: the Mac job's art/nightly-mac/mac.json and mac-smoke.json)
+    else if (/[\\/](status|nightly-[^\\/]+)[\\/][^\\/]+\.json$/.test(p)) out.push(p);
   }
   return out;
 }
