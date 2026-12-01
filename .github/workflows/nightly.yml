@@ -72,7 +72,7 @@ jobs:
   mac:
     name: mac-build
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -95,11 +95,35 @@ jobs:
             fs.writeFileSync("status/mac.json", JSON.stringify({suite:"mac-build", ok:Number(process.argv[1])===0, seconds:Number(process.argv[2]), score:"", fails:log.filter(l=>/error/i.test(l)).slice(0,10), tail:log.slice(-25).join("\n")}));
           ' "$CODE" "$(( $(date +%s) - START ))"
           exit $CODE
+      # Launch the built app and use it (first run, chat, Home base, settings, a minute idle, quit): tests-e2e/macSmoke.ts.
+      # No accounts, keys or network: smoke mode with a local stand-in server. Writes status/mac-smoke.json itself.
+      - name: Smoke test the built app
+        if: always()
+        shell: bash
+        env:
+          MILO_SMOKE_STATUS: status/mac-smoke.json
+        run: |
+          mkdir -p status
+          fail() { node -e 'require("fs").writeFileSync("status/mac-smoke.json", JSON.stringify({suite:"mac-smoke", ok:false, seconds:0, score:"", fails:[process.argv[1]], tail:process.argv[2]||""}))' "$1" "$2"; }
+          if [ "${{ steps.build.outcome }}" != "success" ]; then fail "SKIP: Milo.app did not build (see mac-build)"; exit 1; fi
+          codesign --force --deep --sign - release/mac-arm64/Milo.app
+          set +e
+          npm run smoke:mac 2>&1 | tee smoke.log
+          CODE=${PIPESTATUS[0]}
+          set -e
+          [ -f status/mac-smoke.json ] || fail "FAIL: the smoke test stopped before writing its result" "$(tail -25 smoke.log)"
+          exit $CODE
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nightly-mac
           path: status/
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-smoke-shots
+          path: test-results/mac-smoke/
+          if-no-files-found: ignore
 
   report:
     needs: [test, mac]

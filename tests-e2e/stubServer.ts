@@ -1,0 +1,128 @@
+// A stand-in for Milo's server, for the Mac smoke test. Runs on 127.0.0.1 only.
+// The real app is pointed here with MILO_SUPABASE_URL, so the smoke test needs no account, no keys and no network:
+// - sign-up hands back a fake guest session,
+// - every AI call ("claude") gets a canned answer (the router always picks "chat"; chat gets STUB_REPLY),
+// - everything else answers "not here" (Milo already handles that like a server that is down).
+// Every request is recorded, so the test can prove the chat reply came from here.
+
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+
+export const STUB_REPLY = "Smoke check: the stand-in brain hears you loud and clear.";
+
+export type Hit = { method: string; path: string; status: number; tool?: string };
+
+type Schema = { type?: string; properties?: Record<string, Schema>; required?: string[]; enum?: unknown[]; items?: Schema };
+
+/** The smallest valid value for a tool's input schema (so any forced tool call parses). */
+export function minimal(s: Schema | undefined): unknown {
+  if (!s) return {};
+  if (s.enum?.length) return s.enum[0];
+  switch (s.type) {
+    case "string":
+      return "";
+    case "number":
+    case "integer":
+      return 0;
+    case "boolean":
+      return false;
+    case "array":
+      return [];
+    case "object":
+    default: {
+      const out: Record<string, unknown> = {};
+      for (const k of s.required ?? []) out[k] = minimal(s.properties?.[k]);
+      return out;
+    }
+  }
+}
+
+type Tool = { name: string; input_schema?: Schema };
+type Block = { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; input: unknown };
+
+/** What the stand-in brain answers for one Messages API request. */
+export function answer(req: { tools?: Tool[]; tool_choice?: { type?: string; name?: string } }): Block[] {
+  const tools = Array.isArray(req.tools) ? req.tools : [];
+  if (tools.some((t) => t.name === "route")) return [{ type: "tool_use", id: "toolu_smoke_route", name: "route", input: { kind: "chat" } }];
+  if (tools.length) {
+    const forced = req.tool_choice?.type === "tool" ? req.tool_choice.name : undefined;
+    const t = tools.find((x) => x.name === forced) ?? tools[0];
+    return [{ type: "tool_use", id: "toolu_smoke_tool", name: t.name, input: minimal(t.input_schema) }];
+  }
+  return [{ type: "text", text: STUB_REPLY }];
+}
+
+const USER = { id: "00000000-0000-4000-8000-000000005e0e", email: "", is_anonymous: true };
+const SESSION = { access_token: "smoke-access-token", refresh_token: "smoke-refresh-token", expires_in: 3600, token_type: "bearer", user: USER };
+
+function sse(res: http.ServerResponse, blocks: Block[], model: string) {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+  const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  send("message_start", { type: "message_start", message: { id: "msg_smoke", type: "message", role: "assistant", model, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } });
+  blocks.forEach((b, index) => {
+    if (b.type === "text") {
+      send("content_block_start", { type: "content_block_start", index, content_block: { type: "text", text: "" } });
+      send("content_block_delta", { type: "content_block_delta", index, delta: { type: "text_delta", text: b.text } });
+    } else {
+      send("content_block_start", { type: "content_block_start", index, content_block: { type: "tool_use", id: b.id, name: b.name, input: {} } });
+      send("content_block_delta", { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(b.input) } });
+    }
+    send("content_block_stop", { type: "content_block_stop", index });
+  });
+  send("message_delta", { type: "message_delta", delta: { stop_reason: blocks.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn" }, usage: { output_tokens: 10 } });
+  send("message_stop", { type: "message_stop" });
+  res.end();
+}
+
+export async function startStub(): Promise<{ url: string; hits: Hit[]; close: () => Promise<void> }> {
+  const hits: Hit[] = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const p = url.pathname;
+      const hit: Hit = { method: req.method ?? "GET", path: p, status: 200 };
+      hits.push(hit);
+      const json = (status: number, data: unknown) => {
+        hit.status = status;
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(data));
+      };
+      if (p === "/auth/v1/signup" || p === "/auth/v1/token") return json(200, SESSION);
+      if (p === "/auth/v1/user") return json(200, USER);
+      if (p === "/functions/v1/milo/health") return json(200, { ok: true, anthropic: true });
+      if (p === "/functions/v1/milo/claude") {
+        let parsed: Record<string, any> = {};
+        try {
+          parsed = JSON.parse(body || "{}");
+        } catch {
+          return json(400, { error: "bad json" });
+        }
+        const blocks = answer(parsed);
+        const tool = blocks.find((b) => b.type === "tool_use") as { name: string } | undefined;
+        hit.tool = tool?.name ?? "text";
+        const model = String(parsed.model ?? "claude-smoke");
+        if (parsed.stream) return sse(res, blocks, model);
+        return json(200, {
+          id: "msg_smoke",
+          type: "message",
+          role: "assistant",
+          model,
+          content: blocks,
+          stop_reason: tool ? "tool_use" : "end_turn",
+          usage: { input_tokens: 1, output_tokens: 1 },
+        });
+      }
+      if (p.startsWith("/rest/v1/")) return req.method === "GET" ? json(200, []) : json(201, []);
+      return json(404, { error: "not_in_smoke_stub" });
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    hits,
+    close: () => new Promise<void>((r) => server.close(() => r())),
+  };
+}

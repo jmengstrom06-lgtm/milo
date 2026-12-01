@@ -5,7 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const LOG_DIR = path.join(os.homedir(), "Milo Logs");
+// (The nightly smoke test keeps its log inside its own throwaway data folder, away from real sessions.)
+const smokeData = process.env.MILO_SMOKE === "1" ? process.env.MILO_SMOKE_DATA : undefined;
+export const LOG_DIR = smokeData ? path.join(smokeData, "Milo Logs") : path.join(os.homedir(), "Milo Logs");
 const CLIP_DIR = path.join(LOG_DIR, "clips");
 const KEEP_CLIPS = 40;
 const KEEP_SESSIONS = 30;

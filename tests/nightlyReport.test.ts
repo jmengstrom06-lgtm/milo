@@ -24,6 +24,20 @@ describe("nightly report", () => {
     expect(md).toContain("1 of 2 passed");
   });
 
+  it("finds status files at the top of an artifact (the Mac job uploads status/ alone)", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightly-"));
+    fs.mkdirSync(path.join(dir, "nightly-mac"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "nightly-mac", "mac.json"), JSON.stringify({ suite: "mac-build", ok: true, seconds: 300, score: "", fails: [], tail: "" }));
+    fs.writeFileSync(path.join(dir, "nightly-mac", "mac-smoke.json"), JSON.stringify({ suite: "mac-smoke", ok: false, seconds: 90, score: "7/11 flows", fails: ["FAIL chat: no reply"], tail: "" }));
+    fs.mkdirSync(path.join(dir, "nightly-doc", "evals", "results"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "nightly-doc", "evals", "results", "x.json"), JSON.stringify({ not: "a status" }));
+    const md = build(dir);
+    expect(md).toContain("| mac-build | pass");
+    expect(md).toContain("| mac-smoke | **FAIL** | 7/11 flows");
+    expect(md).toContain("- FAIL chat: no reply");
+    expect(md).toContain("1 of 2 passed");
+  });
+
   it("says all green when nothing failed", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightly-"));
     fs.mkdirSync(path.join(dir, "a", "status"), { recursive: true });
