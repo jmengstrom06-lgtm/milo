@@ -132,23 +132,46 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     return brief();
   }
 
+  /** The app's startBrief + onBrief: D2L's calendar data first (the next 7 days); reading the portal page with the
+   *  AI only if that fails. Then the greeting and the spoken line, or "Nothing due soon". */
   async function brief(): Promise<Out> {
-    // the app's BriefLoader: the portal in a hidden 1280x2200 view, a snapshot plus all its text, read by the AI
-    const side = await page().context().newPage();
+    const h = new Date().getHours();
+    const greeting = `${h < 5 ? "Hey" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening"}.`;
+    let items: { title: string; course: string; due: string; urgent?: boolean }[];
+    let spoken = "";
+    let route = "brief:d2l";
     try {
-      await side.setViewportSize({ width: W, height: 2200 });
-      await side.goto(`${env.portal}/d2l/home`, { waitUntil: "load" }).catch(() => {});
-      const b64 = (await side.screenshot({ type: "jpeg", quality: 80 })).toString("base64");
-      const text = ((await side.evaluate(() => document.body?.innerText ?? "").catch(() => "")) as string).slice(0, 20000);
-      const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-      const r = await readBrief(b64, today, text);
-      if (!r.ok) return out("brief", r.text);
-      if (!r.data.signed_in) return out("brief:signin", "Sign in to D2L and I'll check what's due.");
-      const rows = (r.data.items ?? []).map((i) => `${i.title} (${i.course}): ${i.due}${i.urgent ? " [soon]" : ""}`); // the app: items ?? []
-      return out("brief", r.data.spoken ?? "", rows, rows.length ? [{ kind: "list", text: rows.join("\n") }] : []);
-    } finally {
-      await side.close().catch(() => {});
+      const now = Date.now();
+      items = (await dueSoon(env.portal))
+        .filter((x) => {
+          const t = x.due_iso ? new Date(x.due_iso).getTime() : NaN;
+          return !isNaN(t) && t > now - 6 * 3600e3 && t < now + 7 * 86400e3;
+        })
+        .map((x) => ({ ...x, urgent: new Date(x.due_iso!).getTime() - now < 48 * 3600e3 }));
+      const first = items[0];
+      spoken = first ? `You've got ${items.length === 1 ? "one thing" : `${items.length} things`} due this week. First up: ${first.title}${first.course ? ` for ${first.course}` : ""}, due ${first.due}.` : "";
+    } catch {
+      // the BriefLoader: the portal in a hidden 1280x2200 view, a snapshot plus all its text, read by the AI
+      route = "brief:page";
+      const side = await page().context().newPage();
+      try {
+        await side.setViewportSize({ width: W, height: 2200 });
+        await side.goto(`${env.portal}/d2l/home`, { waitUntil: "load" }).catch(() => {});
+        const b64 = (await side.screenshot({ type: "jpeg", quality: 80 })).toString("base64");
+        const text = ((await side.evaluate(() => document.body?.innerText ?? "").catch(() => "")) as string).slice(0, 20000);
+        const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+        const r = await readBrief(b64, today, text);
+        if (!r.ok) return out(route, r.text);
+        if (!r.data.signed_in) return out("brief:signin", "Sign in to D2L and I'll check what's due.");
+        items = r.data.items ?? [];
+        spoken = r.data.spoken ?? "";
+      } finally {
+        await side.close().catch(() => {});
+      }
     }
+    const rows = items.map((i) => `${i.title} (${i.course}): ${i.due}${i.urgent ? " [soon]" : ""}`);
+    const said = `${greeting} ${spoken || (items.length ? "" : "Nothing due soon. You're all caught up.")}`.trim();
+    return out(route, said, rows.length ? rows : ["Nothing due soon. You're all caught up."], rows.length ? [{ kind: "list", text: rows.join("\n") }] : []);
   }
 
   async function homework(text: string, target: string): Promise<Out> {
