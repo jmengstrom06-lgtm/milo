@@ -1,22 +1,24 @@
 // Milo accounts (Supabase Auth, email code sign-in) and the backend door.
-// No SDK: plain fetch, so there's nothing native to install. The anon key below is public by design;
-// it can only do what row-level security allows a signed-in student to do.
+// No SDK: plain fetch, so there's nothing native to install. The anon key (supabaseTarget.ts) is public by
+// design; it can only do what row-level security allows a signed-in student to do.
 
 import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { resolveSupabaseTarget } from "./supabaseTarget";
 
-export const SUPABASE_URL = process.env.MILO_SUPABASE_URL || "https://ptfvptkhzxnpvdhgnfcp.supabase.co";
-export const SUPABASE_ANON =
-  process.env.MILO_SUPABASE_ANON ||
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZnZwdGtoenhucHZkaGduZmNwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUwNTA5MjUsImV4cCI6MjExMDYyNjkyNX0.mC3xaAR52KxW918DscQq8zY7kiDiY_LXjgkjFDsgxNU";
+// Which project: live for students, the test copy in any test run (throws if a test run points at live).
+const TARGET = resolveSupabaseTarget();
+export const SUPABASE_URL = TARGET.url;
+export const SUPABASE_ANON = TARGET.anon;
 
 type Session = { access_token: string; refresh_token: string; expires_at: number; email: string; user_id: string; guest?: boolean };
 
 let session: Session | null = null;
 let loaded = false;
-const file = () => path.join(app.getPath("userData"), "account.json");
+// Test runs keep their own sign-in, so a test-copy token never replaces (or signs out) the real one.
+const file = () => path.join(app.getPath("userData"), TARGET.mode === "test" ? "account-test.json" : "account.json");
 
 function load() {
   if (loaded) return;
