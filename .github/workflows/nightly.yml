@@ -24,6 +24,11 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       TZ: America/Chicago
+      # Supabase TEST copy only (docs/supabase-test-copy.md). Secrets not set: these are empty and tests run
+      # exactly as before, with no Supabase at all. They can never point at live (supabaseTarget.ts throws).
+      MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
+      MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
+      MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

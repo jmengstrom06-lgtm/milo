@@ -63,6 +63,10 @@ jobs:
       - name: Run the ${{ matrix.bench }} bench (real AI)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
+          MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
+          MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
+          MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
           WRITING_ONLY: ${{ github.event.inputs.only }}
           DOC_ONLY: ${{ github.event.inputs.doc_only }}
           CLASSES_ONLY: ${{ github.event.inputs.classes_only }}
