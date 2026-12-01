@@ -4,19 +4,35 @@
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import type { DPost, DTopic } from "./d2l";
+import { words as saidWords } from "./classResolve";
 
 /** Which topic they mean: the one they named, else open and not done yet, due soonest. (pure) */
 export function pickTopic(topics: DTopic[], mine: Set<number>, said = "", now = Date.now()): DTopic | null {
   const open = topics.filter((t) => !t.locked && (!t.end || Date.parse(t.end) > now));
   const words = said.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((w) => w.length > 3 && !/^(discussion|discussions|board|post|posts|reply|replies|respond|response|class|week|weeks|topic|forum|please|milo|this|that|these|with|about|write|answer|help|need|have|from|classmates?|peers?|other|today|tonight|tomorrow|before|due|can|you|for|the|and|mine)$/.test(w));
   const named = words.length ? open.find((t) => words.some((w) => `${t.name} ${t.forum}`.toLowerCase().includes(w))) : null;
-  const wk = said.match(/\b(?:week|module|unit|chapter)\s*(\d+)\b/i)?.[1];
+  const wk = saidWords(said).join(" ").match(/\b(?:week|module|unit|chapter)\s*(\d+)\b/)?.[1]; // "week thirteen" too
   const byNum = wk ? open.find((t) => new RegExp(`\\b(week|module|unit|chapter)\\s*0?${wk}\\b`, "i").test(`${t.name} ${t.forum}`)) : null;
   if (byNum) return byNum;
   if (named) return named;
   const due = (t: DTopic) => Date.parse(t.due ?? t.end ?? "") || Infinity;
   const todo = open.filter((t) => !mine.has(t.topicId)).sort((a, b) => due(a) - due(b));
   return todo[0] ?? open.sort((a, b) => due(a) - due(b))[0] ?? null;
+}
+
+/** The topic to write for: one the student named (by name or "week 13", via the class resolver or their words),
+ *  then the one open in Chrome, then the draft already open (a follow-up keeps it), then pickTopic. (pure) */
+export function chooseTopic(topics: DTopic[], mine: Set<number>, said: string, at: { named?: string | null; tab?: number; draft?: number | null } = {}, now = Date.now()): DTopic | null {
+  const open = topics.filter((t) => !t.locked);
+  const named = at.named ? open.find((t) => t.name === at.named) : null;
+  if (named) return named;
+  const wk = saidWords(said).join(" ").match(/\b(?:week|module|unit|chapter)\s*(\d+)\b/)?.[1]; // "week thirteen" too
+  const byNum = wk ? open.find((t) => new RegExp(`\\b(week|module|unit|chapter)\\s*0?${wk}\\b`, "i").test(`${t.name} ${t.forum}`)) : null;
+  if (byNum) return byNum;
+  const tab = at.tab ? topics.find((t) => t.topicId === at.tab) : null;
+  if (tab) return tab;
+  const draft = at.draft ? open.find((t) => t.topicId === at.draft) : null;
+  return draft ?? pickTopic(topics, mine, said, now);
 }
 
 /** What the prompt asks for, counted so Milo can show ✓ for each. (pure) */

@@ -419,6 +419,20 @@ describe("Milo's D2L code reads the fake D2L", () => {
     expect(M.topicUrl(portal, engl.id, t!.topicId)).toBe(`${d2l.url}/d2l/le/118202/discussions/topics/9212/View`);
   });
 
+  it("which class, against the real reader: names in sentences, assignments that imply the class, and the open draft", async () => {
+    const { pickD2lClass, classMem } = await import("../src/main/classPick");
+    classMem.forget();
+    const pick = (s: string, ctx = {}) => pickD2lClass(portal, s, ctx).then((r) => [r.course?.id ?? null, r.item?.title ?? null, r.how]);
+    expect(await pick("its writing as inquiry, the week 13 one")).toEqual([118202, null, "named"]);
+    expect(await pick("the rock cycle lab")).toEqual([118201, "Lab 4: Rock Cycle Report", "item"]);
+    expect(await pick("the week 13 one")).toEqual([118202, "Week 13: Source Credibility", "item"]);
+    expect(await pick("chain rule quiz")).toEqual([118203, "Quiz 9: Chain Rule", "item"]);
+    expect(await pick("can u finish the last part", { draftCourseId: 118202, draftItem: "Week 13: Source Credibility" })).toEqual([118202, "Week 13: Source Credibility", "draft"]);
+    const unclear = await pickD2lClass(portal, "do my discussion post");
+    expect(unclear.course).toBeNull();
+    expect(unclear.ask).toMatch(/^Which class: .+ or .+\?$/);
+  });
+
   it("the calendar link: found on the Subscribe page, and the feed reads back", async () => {
     expect(await M.subscribePageUrl(portal)).toBe(`${d2l.url}/d2l/le/calendar/6606/subscribe/subscribeDialogLaunch?subscriptionOptionId=-1`);
     const feed = await M.calendarFeedUrl(portal);

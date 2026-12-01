@@ -5,6 +5,7 @@ import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { callTool, persona, type ApiErr, type ApiOk } from "./brain";
+import { resolveClass } from "./classResolve";
 
 export type Subject = "math" | "stats" | "science" | "english" | "history" | "language" | "cs" | "business" | "arts" | "other";
 export type Klass = { id: string; name: string; code: string; subject: Subject; color: string };
@@ -79,36 +80,30 @@ export const TOPIC_WORDS: Partial<Record<Subject, RegExp>> = {
 /** Only a class the text actually names (code, name, or subject + "class"); never falls back to the active class. */
 export function classNamed(text: string): Klass | null {
   const s = loadClasses();
-  const t = text.toLowerCase();
-  for (const c of s.classes) {
-    const words = [c.code, c.name].filter(Boolean).map((w) => w.toLowerCase());
-    if (words.some((w) => w.length > 2 && t.includes(w))) return c;
-    const code = c.code.toLowerCase().match(/^([a-z]{2,5})\s*(\d{3,5})/);
-    if (code && new RegExp(`\\b${code[1]}\\s*${code[2]}\\b`).test(t)) return c;
-    // the first real word of the name ("Statistical" in "Statistical Analysis") or its short form ("stats")
-    const first = c.name.toLowerCase().split(/\s+/).find((w) => w.length > 3 && !["intro", "introduction", "principles", "understanding"].includes(w));
-    if (first && new RegExp(`\\b${first.slice(0, 4)}`).test(t)) return c;
-  }
-  for (const c of s.classes) if (c.subject !== "other" && SUBJECT_WORDS[c.subject].test(t)) return c;
+  const r = resolveClass(text, s.classes.map(asResolvable));
+  if (r.course) return r.course.k;
+  if (r.ambiguous) return null;
+  for (const c of s.classes) if (c.subject !== "other" && SUBJECT_WORDS[c.subject].test(text.toLowerCase())) return c;
   return null;
 }
+/** Milo's own class list in the resolver's shape (the code's letters are the department). */
+const asResolvable = (k: Klass) => ({ id: k.id, name: k.name, short: k.name, code: k.code, subject: (k.code.match(/^\s*([A-Za-z]{2,5})\s*-?\s*\d/) ?? [])[1] ?? "", k });
 export const classById = (id: string | null) => (id ? loadClasses().classes.find((c) => c.id === id) ?? null : null);
 
 export function classFor(request: string): Klass | null {
   const s = loadClasses();
   const t = request.toLowerCase();
-  for (const c of s.classes) {
-    const words = [c.code, c.name].filter(Boolean).map((w) => w.toLowerCase());
-    if (words.some((w) => w.length > 2 && t.includes(w))) return c;
-    const code = c.code.toLowerCase().match(/^([a-z]{2,5})\s*(\d{3,5})/);
-    if (code && new RegExp(`\\b${code[1]}\\s*${code[2]}\\b`).test(t)) return c;
-  }
-  for (const c of s.classes) if (c.subject !== "other" && SUBJECT_WORDS[c.subject].test(t) && /\b(class|course|for|in|my)\b/.test(t)) return c;
-  // the topic itself says which class (only if exactly one of their classes is that subject)
-  for (const subj of Object.keys(TOPIC_WORDS) as Subject[]) {
-    if (!TOPIC_WORDS[subj]!.test(t)) continue;
-    const hits = s.classes.filter((c) => c.subject === subj);
-    if (hits.length === 1) return hits[0];
+  // named in any words (the one resolver every feature uses)
+  const r = resolveClass(request, s.classes.map(asResolvable));
+  if (r.course) return r.course.k;
+  if (!r.ambiguous) {
+    for (const c of s.classes) if (c.subject !== "other" && SUBJECT_WORDS[c.subject].test(t) && /\b(class|course|for|in|my)\b/.test(t)) return c;
+    // the topic itself says which class (only if exactly one of their classes is that subject)
+    for (const subj of Object.keys(TOPIC_WORDS) as Subject[]) {
+      if (!TOPIC_WORDS[subj]!.test(t)) continue;
+      const hits = s.classes.filter((c) => c.subject === subj);
+      if (hits.length === 1) return hits[0];
+    }
   }
   return s.classes.find((c) => c.id === s.active) ?? null;
 }

@@ -22,6 +22,7 @@ import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { sweepCore, sweepSummary, wantedRange } from "../main/sweepCore";
+import { followsUpDraft } from "../main/classResolve";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
 import { aboutSection, onScreen, parseStudyNav, sayHeading, sectionAsk, sectionRef, type StudyThread } from "./studyNav";
@@ -1708,6 +1709,13 @@ export default function App() {
     setBubble(null);
   };
   const startDiscussion = async (text: string, change?: string, previous?: MiloDraft) => {
+    // a draft is open and this is a change to it ("make it shorter", "finish the last part"), typed or spoken:
+    // rewrite that draft (same class, same topic) instead of starting over. Main still starts fresh if it names
+    // another class. Posting is never a change: the student presses Post.
+    if (!change && discussion && followsUpDraft(text)) {
+      change = text;
+      previous = discussion.draft;
+    }
     if (!change && (await heldBack("write", text))) return;
     if (!portal) return void say("Connect your school's D2L first. Open Home base and add it.").then(() => setBubble(null));
     if (!change) writingStart("Opening your discussions…");
@@ -3930,6 +3938,7 @@ export default function App() {
         void startPaper(intent.text);
         return;
       case "edit_paper":
+        if (discussion && followsUpDraft(intent.text)) return void startDiscussion(intent.text); // the open draft, not a doc
         void startEdit(intent.text);
         return;
       case "cite":
@@ -4060,6 +4069,7 @@ export default function App() {
   const applyRoute = (rt: MiloRoute, text: string, spoken: boolean, local: Intent) => {
     switch (rt.kind) {
       case "edit_paper":
+        if (discussion && followsUpDraft(text)) return void startDiscussion(text); // the open draft, not a doc
         return void startEdit(text);
       case "cite":
         return void (/\b(this|that) (page|article|site|website)\b|^cite this\b/i.test(text) ? startCitePage(text) : startEdit(text));

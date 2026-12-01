@@ -10,6 +10,7 @@ import { log as bb } from "./blackbox";
 import { bridgeConnected, call as ext } from "./bridge";
 import type { GradeSheet } from "./gradeMath";
 import type { Assignment } from "./school";
+import { resolveClass } from "./classResolve";
 
 const LP = "1.64"; // platform API version (falls back below if a school runs an older one)
 const LE = "1.100"; // learning environment API version
@@ -335,29 +336,11 @@ export function shortName(name: string, code = ""): string {
   return s.replace(/\s+\d{3}(\/\d{3})*$/, "").replace(/\s+Lab Lab$/, " Lab").trim();
 }
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-/** "stats" -> Statistical Analysis, "geology" -> Understanding the Earth (GEOL), "OB" -> Organizational Behavior... */
+/** "stats" -> Statistical Analysis, "geology" -> Understanding the Earth (GEOL), "OB" -> Organizational Behavior,
+ *  and whole sentences ("its writing as inquiry, the week 13 one"). One resolver for every feature
+ *  (classResolve.ts); this is its no-context form. Null when nothing names a class or two really fit. */
 export function matchCourse(said: string, courses: Course[]): Course | null {
-  const n = norm(said).replace(/\b(class|course|lab)\b/g, "").trim();
-  if (!n) return null;
-  const wantLab = /\blab\b/i.test(said);
-  const score = (c: Course) => {
-    const name = norm(c.short);
-    let s = 0;
-    if (name === n) s += 100;
-    if (name.includes(n)) s += 50;
-    if (norm(c.subject) === n || norm(c.code).includes(n)) s += 40;
-    const words = n.split(" ");
-    if (words.every((w) => name.split(" ").some((x) => x.startsWith(w.slice(0, Math.max(3, Math.min(4, w.length))))))) s += 30;
-    if (words.some((w) => w.length >= 4 && c.subject.toLowerCase().startsWith(w.slice(0, 4)))) s += 30; // "english" -> ENGL, "management" -> MANA
-    else if (words.some((w) => w.length >= 4 && name.includes(w.slice(0, 4)))) s += 10;
-    const initials = name.split(" ").filter((w) => !["and", "of", "the", "to", "in"].includes(w)).map((w) => w[0]).join("");
-    const ini = n.replace(/ /g, "");
-    if (ini.length >= 2 && ini.length <= 4 && (initials === ini || initials.startsWith(ini))) s += 35; // "OB" -> Organizational Behavior (and Strategy)
-    if (/ lab$/i.test(c.short) !== wantLab) s -= 5;
-    return s;
-  };
-  const best = courses.map((c) => ({ c, s: score(c) })).sort((a, b) => b.s - a.s)[0];
-  return best && best.s >= 25 ? best.c : null;
+  return resolveClass(said, courses).course;
 }
 
 // ---------- courses ----------

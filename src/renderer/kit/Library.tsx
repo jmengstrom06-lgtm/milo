@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import Drawing from "./Drawing";
 import Graph from "./Graph";
 import { KitIcon } from "./icons";
+import { resolveClass } from "../../main/classResolve";
 import type { ClassStore, GraphSpec, Klass, KitApp, LibApp, LibItem, Note, Plan, Sketch, StudySet, Table } from "./types";
 
 export type LibFilter = LibApp | "notes" | "all";
@@ -44,6 +45,10 @@ const SUBJECT_WORDS: Record<string, RegExp> = {
 
 /** Which of the student's classes does this sentence name? Only an explicit mention counts. */
 export function matchClass(text: string, classes: Klass[]): Klass | null {
+  // the one resolver every feature uses (names in sentences, codes, nicknames, typos, voice)
+  const r = resolveClass(text, classes.map((k) => ({ id: k.id, name: k.name, short: k.name, code: k.code, subject: (k.code.match(/^\s*([A-Za-z]{2,5})\s*-?\s*\d/) ?? [])[1] ?? "", k })));
+  if (r.course) return r.course.k;
+  if (r.ambiguous) return null;
   const t = ` ${text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ")} `;
   // 1) course code ("stat 2023", "bio 1305")
   for (const c of classes) {
