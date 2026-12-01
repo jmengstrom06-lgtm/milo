@@ -1,0 +1,121 @@
+# Nightly: every test Milo has, against the real AI, while Jake sleeps. 2:13am Central.
+# Each test writes a one-line status; the last job turns them into nightly-report.md, which the
+# nightly fixer (a Claude scheduled task) reads at 3am to fix what broke and write the morning report.
+# Uses the "milo tests" API key (capped at $100/month). Run by hand: Actions → nightly → Run workflow.
+name: nightly
+on:
+  schedule:
+    - cron: "13 8 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, router, preflight, sweep, writing, doc, classes, assignments, area, guide]
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      TZ: America/Chicago
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - if: contains(fromJSON('["sweep","area","guide"]'), matrix.suite)
+        run: npx playwright install --with-deps chromium
+      - name: Run ${{ matrix.suite }}
+        id: run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        shell: bash
+        run: |
+          set -o pipefail
+          case "${{ matrix.suite }}" in
+            unit) CMD="npm run typecheck && npm test" ;;
+            router) CMD="npm run eval" ;;
+            *) CMD="npm run eval:${{ matrix.suite }}" ;;
+          esac
+          START=$(date +%s)
+          set +e
+          bash -c "$CMD" 2>&1 | tee run.log
+          CODE=$?
+          set -e
+          SECS=$(( $(date +%s) - START ))
+          mkdir -p status
+          node -e '
+            const fs=require("fs");
+            const log=fs.readFileSync("run.log","utf8").split("\n");
+            const fails=log.filter(l=>/^\s*(FAIL|✗|×|MISS)\b/.test(l)).slice(0,15);
+            const score=[...log].reverse().find(l=>/\d+\s*\/\s*\d+|%|passed|failed/i.test(l))||"";
+            fs.writeFileSync("status/${{ matrix.suite }}.json", JSON.stringify({suite:"${{ matrix.suite }}", ok: Number(process.argv[1])===0, seconds:Number(process.argv[2]), score: score.trim().slice(0,200), fails, tail: log.slice(-25).join("\n")}));
+          ' "$CODE" "$SECS"
+          exit $CODE
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-${{ matrix.suite }}
+          path: |
+            status/
+            evals/results/
+          if-no-files-found: ignore
+
+  mac:
+    name: mac-build
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build Milo.app
+        id: build
+        shell: bash
+        run: |
+          START=$(date +%s)
+          set +e
+          (npm run build && npx electron-builder --mac dir --arm64 --publish never) 2>&1 | tee run.log
+          CODE=${PIPESTATUS[0]}
+          set -e
+          mkdir -p status
+          node -e '
+            const fs=require("fs");const log=fs.readFileSync("run.log","utf8").split("\n");
+            fs.writeFileSync("status/mac.json", JSON.stringify({suite:"mac-build", ok:Number(process.argv[1])===0, seconds:Number(process.argv[2]), score:"", fails:log.filter(l=>/error/i.test(l)).slice(0,10), tail:log.slice(-25).join("\n")}));
+          ' "$CODE" "$(( $(date +%s) - START ))"
+          exit $CODE
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-mac
+          path: status/
+
+  report:
+    needs: [test, mac]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: nightly-*
+      - name: Write the report
+        run: |
+          node tools/nightly-report.cjs art > nightly-report.md
+          cat nightly-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nightly-report
+          path: nightly-report.md
