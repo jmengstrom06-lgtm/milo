@@ -15,8 +15,8 @@ function walk(dir, out = []) {
   return out;
 }
 
-function build(dir) {
-  const rows = walk(dir)
+function rowsOf(dir) {
+  return walk(dir)
     .map((p) => {
       try {
         return JSON.parse(fs.readFileSync(p, "utf8"));
@@ -26,10 +26,50 @@ function build(dir) {
     })
     .filter(Boolean)
     .sort((a, b) => Number(a.ok) - Number(b.ok) || a.suite.localeCompare(b.suite));
+}
+
+const money = (n) => (typeof n === "number" ? `$${n.toFixed(2)}` : "");
+/** "Router: 124/124 = 100.0%" -> { pass: 124, total: 124 } (the last x/y on the score line), else null. */
+function passTotal(score) {
+  const all = [...String(score || "").matchAll(/(\d+)\s*\/\s*(\d+)/g)];
+  if (!all.length) return null;
+  const m = all[all.length - 1];
+  const pass = Number(m[1]), total = Number(m[2]);
+  return total > 0 && pass <= total ? { pass, total } : null;
+}
+
+/** One machine-readable line per night: what the scorecard history (reliability-data branch) stores. */
+function scorecard(rows, meta = {}) {
+  const suites = rows.map((r) => ({ suite: r.suite, ok: !!r.ok, ...(passTotal(r.score) || {}), seconds: r.seconds || 0, cost_usd: r.cost_usd ?? null, ai_calls: r.ai_calls ?? null }));
+  const cost = suites.reduce((n, x) => n + (x.cost_usd || 0), 0);
+  return { date: meta.date || new Date().toISOString(), sha: meta.sha || "", run: meta.run || "", suites_passed: suites.filter((x) => x.ok).length, suites_total: suites.length, cost_usd: Math.round(cost * 1e4) / 1e4, suites };
+}
+
+/** Better / worse vs the previous night, per suite. Plain lines for the report. */
+function compare(prev, cur) {
+  if (!prev) return ["First night on the scorecard: nothing to compare yet."];
+  const before = new Map(prev.suites.map((x) => [x.suite, x]));
+  const out = [];
+  for (const x of cur.suites) {
+    const b = before.get(x.suite);
+    if (!b) { out.push(`- ${x.suite}: new`); continue; }
+    if (b.ok && !x.ok) out.push(`- ${x.suite}: WORSE (was passing)`);
+    else if (!b.ok && x.ok) out.push(`- ${x.suite}: better (now passing)`);
+    else if (x.total && b.total && x.pass / x.total < b.pass / b.total - 1e-9) out.push(`- ${x.suite}: worse ${b.pass}/${b.total} -> ${x.pass}/${x.total}`);
+    else if (x.total && b.total && x.pass / x.total > b.pass / b.total + 1e-9) out.push(`- ${x.suite}: better ${b.pass}/${b.total} -> ${x.pass}/${x.total}`);
+  }
+  for (const b of prev.suites) if (!cur.suites.some((x) => x.suite === b.suite)) out.push(`- ${b.suite}: MISSING tonight`);
+  return out.length ? out : ["No change in any suite."];
+}
+
+function build(dir, prev) {
+  const rows = rowsOf(dir);
   const bad = rows.filter((r) => !r.ok);
   const when = new Date().toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" });
-  const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : "all green"}`, ``, `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.`, ``, `| Test | Result | Score | Time |`, `|---|---|---|---|`];
-  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${Math.round(r.seconds / 60)}m |`);
+  const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : "all green"}`, ``, `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.`, ``, `| Test | Result | Score | Time | AI cost |`, `|---|---|---|---|---|`];
+  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
+  const card = scorecard(rows);
+  lines.push(``, `Measured AI cost of Milo's calls tonight: ${money(card.cost_usd)} (eval harness models such as the fake student print their own).`, ``, `## vs last night`, ``, ...compare(prev, card));
   for (const r of bad) {
     lines.push(``, `## ${r.suite}`, ``);
     if (r.fails && r.fails.length) for (const f of r.fails) lines.push(`- ${f.trim()}`);
@@ -38,5 +78,18 @@ function build(dir) {
   return lines.join("\n") + "\n";
 }
 
-if (require.main === module) process.stdout.write(build(process.argv[2] || "art"));
-module.exports = { build };
+// node tools/nightly-report.cjs <art> [previous scorecard.jsonl] [--card out.json]
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  const dir = args[0] || "art";
+  const hist = args[1] && !args[1].startsWith("--") ? args[1] : "";
+  let prev = null;
+  try {
+    const lines = fs.readFileSync(hist, "utf8").split("\n").filter((l) => l.trim());
+    prev = lines.length ? JSON.parse(lines[lines.length - 1]) : null;
+  } catch {}
+  process.stdout.write(build(dir, prev));
+  const i = args.indexOf("--card");
+  if (i >= 0) fs.writeFileSync(args[i + 1], JSON.stringify(scorecard(rowsOf(dir), { sha: process.env.GITHUB_SHA, run: process.env.GITHUB_RUN_ID })) + "\n");
+}
+module.exports = { build, scorecard, compare, passTotal, rowsOf };
