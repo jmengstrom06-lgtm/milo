@@ -1,0 +1,64 @@
+# The fake student (evals/student): an AI student drives Milo through real jobs against the fake D2L.
+# Runs on changes to the fake student or the fake D2L, and by hand (Actions → student-eval → Run workflow).
+# It also runs every night as the "student" suite in nightly.yml. Capped at $2 a run (STUDENT_BUDGET).
+# Here it reports and doesn't block: a Milo finding shouldn't hold up a PR about the harness. The scores
+# go to the job summary; the nightly "student" suite is the one that fails on them.
+name: student-eval
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Scenario ids, comma separated (empty = all)"
+        default: ""
+  pull_request:
+    paths:
+      - "evals/student/**"
+      - "evals/fakeD2L/**"
+      - "tests/studentAgent.test.ts"
+      - ".github/workflows/student-eval.yml"
+
+concurrency:
+  group: student-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  student:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      TZ: America/Chicago
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Fake student (real AI)
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          STUDENT_ONLY: ${{ github.event.inputs.only }}
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run eval:student 2>&1 | tee run.log
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Fake student"
+            echo '```'
+            grep -E '^(PASS|FAIL|MISS|   !!|Student agent:)' run.log || echo "(no results: see the log)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: student-eval
+          path: evals/results/
+          if-no-files-found: ignore

@@ -38,6 +38,7 @@
     "eval:assignments": "vite-node --config vitest.config.ts evals/run-assignments.ts",
     "eval:area": "vite-node --config vitest.config.ts evals/run-area.ts",
     "eval:guide": "vite-node --config vitest.config.ts evals/run-guide.ts",
+    "eval:student": "vite-node --config evals/student/vite.config.ts evals/student/run.ts",
     "mine-logs": "vite-node --config vitest.config.ts tools/mine-logs.ts --",
     "fake-d2l": "vite-node --config vitest.config.ts evals/fakeD2L/run.ts",
     "supabase:test:reset": "vite-node --config vitest.config.ts tools/supabase-test-reset.ts"

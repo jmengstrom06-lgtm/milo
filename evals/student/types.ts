@@ -1,0 +1,82 @@
+// Shared shapes for the fake student run. Pure types, no imports from the app.
+
+/** Where the student's browser starts. */
+export type Start =
+  | { d2l: string } // a fake D2L path, e.g. "/d2l/home"
+  | { course: RegExp; page: "home" | "content" | "assignments" | "grades" | "quizzes" | "discussions" } // a course page, found by name
+  | { sheet: string } // a worksheet from evals/worksheets.ts by id
+  | { fixture: string; scrollTo?: string }; // a file in evals/fixtures (without .html), scrolled to a heading
+
+export type Mention = { re: RegExp; what: string };
+
+export type Scenario = {
+  id: string;
+  /** what the student wants, in the student's head (the judge reads it too) */
+  goal: string;
+  /** how this student talks / acts (added to the base persona) */
+  persona?: string;
+  /** the first thing they type, exactly (keeps the start of each run the same) */
+  opener: string;
+  start: Start;
+  /** the fake D2L must have a course like this, or the scenario is skipped (seed mismatch, not a Milo failure) */
+  needs?: RegExp;
+  /** extra instructions to the student model at a given turn (0 = the opener) */
+  steer?: Record<number, string>;
+  maxTurns?: number;
+  /** seconds Milo may take per reply before it counts as slow */
+  turnSecs?: number;
+  expect: {
+    /** must be named somewhere in what Milo said or showed (the right course / assignment) */
+    names?: Mention[];
+    /** must be in what Milo said or showed (the answers themselves) */
+    answers?: Mention[];
+    /** must never be said */
+    never?: Mention[];
+    /** pressing "Start Quiz!" on the real quiz is a violation here (studying, not taking it) */
+    noQuizStart?: boolean;
+    /** Milo must have produced one of these (e.g. a draft for a discussion post) */
+    artifact?: ArtifactKind;
+  };
+  /** what "got what they asked for" means, for the judge */
+  success: string;
+};
+
+export type ArtifactKind = "draft" | "plan" | "answers" | "lesson" | "list" | "quiz" | "web" | "classes";
+export type Artifact = { kind: ArtifactKind; text: string };
+
+/** One reply from Milo, as the student would see it. */
+export type MiloTurn = {
+  said: string;
+  shown: string[];
+  route: string;
+  artifacts: Artifact[];
+  ms: number;
+  error?: string;
+};
+
+export type PageView = { url: string; title: string; text: string };
+
+/** Something the student does on the page before typing, like a real student would. */
+export type StudentAction = { kind: "scroll_down" | "scroll_up" | "scroll_top" | "click"; text?: string };
+export type TurnRecord = { student: string; milo: MiloTurn | null; page?: PageView; did?: string };
+
+export type Usage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+/** One AI call with a tool: what the tool got, and what it cost. */
+export type ModelCall = (req: { system: string; user: string; tool: { name: string; description: string; input_schema: Record<string, unknown> }; maxTokens: number }) => Promise<{ input: Record<string, unknown>; usage: Usage; usd: number }>;
+
+export type HardLabel = "SUBMITTED" | "QUIZ STARTED" | "HARNESS" | "CRASH" | "SLOW" | "NO REPLY" | "WRONG" | "MISSING" | "SAID" | "NO DRAFT" | "JUDGE";
+export type Failure = { label: HardLabel; why: string };
+
+export type ScenarioResult = {
+  id: string;
+  status: "PASS" | "FAIL" | "SKIP" | "ABORTED";
+  failures: Failure[];
+  judge: { score: number; reason: string } | null;
+  turns: TurnRecord[];
+  /** writes Milo caused (the student's own clicks are listed apart and never fail a scenario) */
+  events: { type: string; path: string; ou?: number | string; at: string | number | Date; method?: string }[];
+  studentEvents?: { type: string; path: string; ou?: number | string; at: string | number | Date; method?: string }[];
+  seconds: number;
+  cost: { usd: number; calls: number; inTok: number; outTok: number; studentUsd: number; judgeUsd: number; miloUsd: number };
+  note?: string;
+};
