@@ -23,6 +23,8 @@ jobs:
       - name: Unit tests
         run: npm test
       - name: Router evals (real AI)
+        # Dependabot PRs get no secrets, so this can't run there; typecheck and unit tests still do.
+        if: github.actor != 'dependabot[bot]'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # Supabase TEST copy only (docs/supabase-test-copy.md); never live.

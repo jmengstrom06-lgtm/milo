@@ -1,0 +1,11 @@
+# Findings gitleaks reported that were checked by hand and are not secrets. One line per finding:
+# <commit>:<file>:<rule id>:<line> (the Fingerprint in gitleaks' report). Real secrets never go here:
+# rotate them (make a new key) instead.
+
+# tests/d2l.test.ts:52, commit 529919d0e9: the "token" in that D2L calendar link is a made-up test string
+# (12 letters and digits typed by hand), used to check that Milo finds the feed URL. It is not a real token.
+529919d0e9b4c38b73263a04f23975dfc177e229:tests/d2l.test.ts:generic-api-key:52
+
+# .gitleaksignore:5, commit 1716447585: an earlier version of the comment above quoted that same made-up
+# test string, so gitleaks flagged this file itself. Same fake value, not a secret.
+171644758e51a4f29a70dc84cdea2cb12d7457b7:.gitleaksignore:generic-api-key:5
