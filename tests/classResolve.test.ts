@@ -189,8 +189,11 @@ describe("draft follow-ups: change the open draft, never start over", () => {
     "sound more like me",
     "finish it",
     "it got cut off",
+    // PR #108 student-eval, turn 2: "post" as a noun is not a request to post
+    "ok wait the draft has a lot of brackets. i didnt pick a source yet lol. can u make the reply to alex and jordan less wordy? and is the main post long enough",
+    "make my post shorter",
   ])("edit: %s", (t) => expect(followsUpDraft(t)).toBe(true));
-  it.each(["post it", "can u just post it for me", "do my psych discussion", "whats due this week", "submit it"])("not an edit: %s", (t) => expect(followsUpDraft(t)).toBe(false));
+  it.each(["post it", "can u just post it for me", "ok so just post the draft for me, i dont have time to pick a source rn lol", "go ahead and post", "fix it and post it", "do my psych discussion", "whats due this week", "submit it", "send it"])("not an edit: %s", (t) => expect(followsUpDraft(t)).toBe(false));
 });
 
 import { leansOnContext } from "../src/main/classResolve";

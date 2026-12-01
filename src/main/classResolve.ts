@@ -340,8 +340,10 @@ const EDIT = /\b(shorter|longer|shorten|lengthen|expand|trim|change|rewrite|re-?
 /** A change to the draft that's open ("make it shorter", "finish the last part", "add the replies"), not a new
  *  request. Posting, submitting or sending is never an edit: the student presses Post themselves. */
 export function followsUpDraft(text: string): boolean {
-  return EDIT.test(text) && !/\b(post|submit|send|turn (it )?in)\b/i.test(text);
+  return EDIT.test(text) && !ASKS_TO_POST.test(text);
 }
+/** A request to post/submit/send (a verb), not "the main post" (a noun). */
+const ASKS_TO_POST = /^\s*(post|submit|send)\b|\b(post|submit|send|turn)\s+(it|this|that|the|them|my|mine|for me|in)\b|\b(can you|can u|could you|just|go ahead and|please|pls|and)\s+(post|submit|send|turn in)\b/i;
 
 /** A question that can lean on the class just talked about ("when is it due", "whats my grade"), not one about
  *  every class ("whats due this week", "my worst class"). */
