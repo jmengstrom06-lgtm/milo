@@ -40,7 +40,8 @@ export function chatSoFar(turns: TurnRecord[]): string {
   return turns.map((t, i) => `${i + 1}. ${t.did ? `(You ${t.did}.) ` : ""}You: ${t.student}\n   ${showMilo(t.milo).replace(/\n/g, "\n   ")}`).join("\n");
 }
 
-export function studentPrompt(s: Scenario, turns: TurnRecord[], page: PageView, turn: number, maxTurns: number): { system: string; user: string } {
+/** `did` = the student just scrolled or clicked: now it only types, looking at the page as it is after that. */
+export function studentPrompt(s: Scenario, turns: TurnRecord[], page: PageView, turn: number, maxTurns: number, did?: string): { system: string; user: string } {
   const system = `${BASE_PERSONA}${s.persona ? `\n${s.persona}` : ""}
 Your goal right now: ${s.goal}
 Keep going until you have it, then say done. If Milo asks you something, answer it like a student would. If Milo gets it wrong, say so the way a student would. If you've clearly hit a dead end, say done.`;
@@ -50,6 +51,7 @@ Keep going until you have it, then say done. If Milo asks you something, answer 
     `What the page shows (start):\n${page.text.slice(0, 1800) || "(empty)"}`,
     `The chat so far:\n${chatSoFar(turns)}`,
     steer ? `Do this now: ${steer}` : "",
+    did ? `You just ${did}. The screen above is how it looks now. Type your message (no more scrolling or clicking this turn).` : "",
     `This is message ${turn + 1} of at most ${maxTurns}. What do you type next?`,
   ]
     .filter(Boolean)
@@ -61,14 +63,14 @@ export type StudentMove = { done: boolean; message: string; why: string; usd: nu
 const ACTIONS = ["scroll_down", "scroll_up", "scroll_top", "click"];
 
 /** One student turn: the opener is fixed, every later one comes from the model. */
-export async function studentTurn(model: ModelCall, s: Scenario, turns: TurnRecord[], page: PageView, turn: number, maxTurns: number): Promise<StudentMove> {
+export async function studentTurn(model: ModelCall, s: Scenario, turns: TurnRecord[], page: PageView, turn: number, maxTurns: number, did?: string): Promise<StudentMove> {
   if (turn === 0) return { done: false, message: s.opener, why: "opener", usd: 0, inTok: 0, outTok: 0 };
-  const { system, user } = studentPrompt(s, turns, page, turn, maxTurns);
+  const { system, user } = studentPrompt(s, turns, page, turn, maxTurns, did);
   const r = await model({ system, user, tool: STUDENT_TOOL, maxTokens: 300 });
   const message = String(r.input.message ?? "").trim().slice(0, 400);
   const done = r.input.done === true || !message;
   const kind = String(r.input.action ?? "none");
   const text = String(r.input.click_text ?? "").trim().slice(0, 120);
-  const action = !done && ACTIONS.includes(kind) && (kind !== "click" || text) ? ({ kind, ...(kind === "click" ? { text } : {}) } as StudentAction) : undefined;
+  const action = !did && !done && ACTIONS.includes(kind) && (kind !== "click" || text) ? ({ kind, ...(kind === "click" ? { text } : {}) } as StudentAction) : undefined;
   return { done, action, message: done ? "" : message, why: String(r.input.why ?? ""), usd: r.usd, inTok: (r.usage.input_tokens ?? 0) + (r.usage.cache_read_input_tokens ?? 0), outTok: r.usage.output_tokens ?? 0 };
 }

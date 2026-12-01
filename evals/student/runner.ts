@@ -83,12 +83,26 @@ export async function runScenario(s: Scenario, deps: RunDeps): Promise<ScenarioR
       if (move.done) break;
       deps.budget.check();
       let did: string | undefined;
+      let seen = page;
       if (move.action && session.act) {
+        // the student scrolls or clicks first, then looks again and types (a second, short student call)
         const e0 = deps.d2l.events().length;
-        did = await session.act(move.action).catch((e: Error) => `tried to ${move.action!.kind} but ${e.message}`);
+        const a = move.action;
+        did = await session.act(a).catch((e: Error) => `tried to ${a.kind} but ${e.message}`);
         studentSpans.push([e0, deps.d2l.events().length]);
+        seen = await session.view().catch(() => page);
+        deps.budget.check();
+        try {
+          move = await studentTurn(deps.student, s, turns, seen, i, maxTurns, did);
+        } catch (e) {
+          if (e instanceof BudgetHit) throw e;
+          harness = `the student model failed: ${(e as Error).message}`;
+          break;
+        }
+        cost.studentUsd += move.usd;
+        if (move.done) break;
       }
-      const rec: TurnRecord = { student: move.message, milo: null, page: did ? await session.view().catch(() => page) : page, ...(did ? { did } : {}) };
+      const rec: TurnRecord = { student: move.message, milo: null, page: seen, ...(did ? { did } : {}) };
       turns.push(rec);
       const t1 = Date.now();
       const hard = deps.hardTimeoutMs?.(s) ?? timeoutOf(s);

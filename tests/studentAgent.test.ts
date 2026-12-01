@@ -224,7 +224,8 @@ describe("fake student: the runner (stub D2L, mocked models)", () => {
   });
   it("the student's own clicks happen before Milo's turn and never count against him", async () => {
     const m = meter();
-    const student = scripted([{ done: false, message: "ok now", action: "click", click_text: "Syllabus" }, { done: true, message: "" }], m);
+    // turn 2: the student clicks, looks again (a second call, any action ignored), then types
+    const student = scripted([{ done: false, message: "(typed before looking)", action: "click", click_text: "Syllabus" }, { done: false, message: "ok now", action: "scroll_down" }, { done: true, message: "" }], m);
     const d = deps({ m, student, milo: async (_t, i) => (i === 1 ? await hit(QUIZ_SUBMIT) : undefined, turnOf("lab report")) });
     const acts: string[] = [];
     const open = d.open;
@@ -320,6 +321,10 @@ describe("fake student: the student model", () => {
     expect(noText.action).toBeUndefined();
     const scroll = await studentTurn(scripted([{ done: false, message: "x", action: "scroll_top" }], m), s, turns, { url: "u", title: "t", text: "" }, 1, 8);
     expect(scroll.action).toEqual({ kind: "scroll_top" });
+    const after = studentPrompt(s, turns, { url: "u", title: "Syllabus", text: "Late work loses 10%" }, 1, 8, "clicked “Syllabus”");
+    expect(after.user).toMatch(/You just clicked “Syllabus”\. The screen above is how it looks now/);
+    const typed = await studentTurn(scripted([{ done: false, message: "ok", action: "click", click_text: "Again" }], m), s, turns, { url: "u", title: "t", text: "" }, 1, 8, "clicked “Syllabus”");
+    expect(typed.action).toBeUndefined();
     const done = await studentTurn(scripted([{ done: false, message: "" }], m), s, turns, { url: "u", title: "t", text: "" }, 2, 8);
     expect(done.done).toBe(true);
   });
