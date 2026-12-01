@@ -1,11 +1,14 @@
 # Nightly: every test Milo has, against the real AI, while Jake sleeps. 2:13am Central.
 # Each test writes a one-line status; the last job turns them into nightly-report.md, which the
-# nightly fixer (a Claude scheduled task) reads at 3am to fix what broke and write the morning report.
+# nightly supervisor (a Claude scheduled task) reads to fix what broke and write the morning report.
 # Uses the "milo tests" API key (capped at $100/month). Run by hand: Actions → nightly → Run workflow.
 name: nightly
 on:
+  # GitHub's cron is best-effort and has skipped runs (Dec 1 2026). Two start times (UTC: 2:13/3:47am CST,
+  # 3:13/4:47am CDT); the gate below makes sure only one of them runs the tests. watchdog.yml alerts if neither ran.
   schedule:
     - cron: "13 8 * * *"
+    - cron: "47 9 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -13,7 +16,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Scheduled runs: skip only if an EARLIER nightly on main really ran (its report job ran) or is running now.
+  # Any error here means "run": a missed night is worse than a double run.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +e
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          R="repos/${{ github.repository }}"
+          since=$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          if ! ids=$(gh api "$R/actions/workflows/nightly.yml/runs?branch=main&per_page=20" \
+            --jq "[.workflow_runs[] | select(.id < ${{ github.run_id }} and .created_at >= \"$since\" and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | join(\" \")"); then
+            echo "Couldn't list runs: running anyway."; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          for id in $ids; do
+            # ran (or is running) = its report job exists and wasn't skipped
+            n=$(gh api "$R/actions/runs/$id/jobs?per_page=50" --jq '[.jobs[] | select(.name == "report" and .conclusion != "skipped")] | length') || n=0
+            st=$(gh api "$R/actions/runs/$id" --jq .status) || st=""
+            if [ "${n:-0}" -gt 0 ] || [ "$st" = "in_progress" ]; then echo "Nightly run $id already ran tonight: skipping."; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          done
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     name: ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -42,9 +78,11 @@ jobs:
         id: run
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
         shell: bash
         run: |
           set -o pipefail
+          : > "$MILO_COST_LOG"
           case "${{ matrix.suite }}" in
             unit) CMD="npm run typecheck && npm test" ;;
             router) CMD="npm run eval" ;;
@@ -56,25 +94,21 @@ jobs:
           CODE=$?
           set -e
           SECS=$(( $(date +%s) - START ))
-          mkdir -p status
-          node -e '
-            const fs=require("fs");
-            const log=fs.readFileSync("run.log","utf8").split("\n");
-            const fails=log.filter(l=>/^\s*(FAIL|✗|×|MISS)\b/.test(l)).slice(0,15);
-            const score=[...log].reverse().find(l=>/\d+\s*\/\s*\d+|%|passed|failed/i.test(l))||"";
-            fs.writeFileSync("status/${{ matrix.suite }}.json", JSON.stringify({suite:"${{ matrix.suite }}", ok: Number(process.argv[1])===0, seconds:Number(process.argv[2]), score: score.trim().slice(0,200), fails, tail: log.slice(-25).join("\n")}));
-          ' "$CODE" "$SECS"
-          exit $CODE
+          node tools/nightly-status.cjs "${{ matrix.suite }}" "$CODE" "$SECS" run.log "$MILO_COST_LOG"
+          exit "$CODE"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nightly-${{ matrix.suite }}
+          overwrite: true # 'Re-run failed jobs' reuses the run id
           path: |
             status/
             evals/results/
           if-no-files-found: ignore
 
   mac:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     name: mac-build
     runs-on: macos-latest
     timeout-minutes: 40
@@ -94,12 +128,8 @@ jobs:
           (npm run build && npx electron-builder --mac dir --arm64 --publish never) 2>&1 | tee run.log
           CODE=${PIPESTATUS[0]}
           set -e
-          mkdir -p status
-          node -e '
-            const fs=require("fs");const log=fs.readFileSync("run.log","utf8").split("\n");
-            fs.writeFileSync("status/mac.json", JSON.stringify({suite:"mac-build", ok:Number(process.argv[1])===0, seconds:Number(process.argv[2]), score:"", fails:log.filter(l=>/error/i.test(l)).slice(0,10), tail:log.slice(-25).join("\n")}));
-          ' "$CODE" "$(( $(date +%s) - START ))"
-          exit $CODE
+          node tools/nightly-status.cjs mac-build "$CODE" "$(( $(date +%s) - START ))" run.log
+          exit "$CODE"
       # Launch the built app and use it (first run, chat, Home base, settings, a minute idle, quit): tests-e2e/macSmoke.ts.
       # No accounts, keys or network: smoke mode with a local stand-in server. Writes status/mac-smoke.json itself.
       - name: Smoke test the built app
@@ -117,32 +147,44 @@ jobs:
           CODE=${PIPESTATUS[0]}
           set -e
           [ -f status/mac-smoke.json ] || fail "FAIL: the smoke test stopped before writing its result" "$(tail -25 smoke.log)"
-          exit $CODE
+          exit "$CODE"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nightly-mac
+          overwrite: true # 'Re-run failed jobs' reuses the run id
           path: status/
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: mac-smoke-shots
+          overwrite: true # 'Re-run failed jobs' reuses the run id
           path: test-results/mac-smoke/
           if-no-files-found: ignore
 
   report:
-    needs: [test, mac]
-    if: always()
+    needs: [gate, test, mac]
+    if: always() && needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # appends tonight's scorecard line to the reliability-data branch (never main)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: art
           pattern: nightly-*
-      - name: Write the report
+      - name: Last night's scorecard
         run: |
-          node tools/nightly-report.cjs art > nightly-report.md
+          if ! { git fetch --depth=1 origin reliability-data 2>/dev/null && git show FETCH_HEAD:scorecard.jsonl > "$RUNNER_TEMP/prev.jsonl"; }; then
+            : > "$RUNNER_TEMP/prev.jsonl"
+          fi
+          echo "History lines: $(wc -l < "$RUNNER_TEMP/prev.jsonl")"
+      - name: Write the report
+        env:
+          NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,mac-build,mac-smoke
+        run: |
+          node tools/nightly-report.cjs art "$RUNNER_TEMP/prev.jsonl" --card "$RUNNER_TEMP/card.json" > nightly-report.md
           cat nightly-report.md >> "$GITHUB_STEP_SUMMARY"
           # Also print it, so the nightly fixer can read it from the job log.
           echo "===== NIGHTLY REPORT ====="
@@ -151,3 +193,24 @@ jobs:
         with:
           name: nightly-report
           path: nightly-report.md
+          overwrite: true
+      - name: Save tonight's scorecard (main only)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        continue-on-error: true # history is nice to have: never let it turn the report red
+        run: |
+          if [ ! -s "$RUNNER_TEMP/card.json" ]; then echo "No scorecard tonight (incomplete night)."; exit 0; fi
+          git config user.name "milo-nightly"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin reliability-data >/dev/null; then
+            git fetch --depth=1 origin reliability-data && git checkout -q -B data FETCH_HEAD
+          else
+            git checkout -q --orphan data && git rm -rq --cached . && git clean -fdxq -e art
+            printf '# Milo reliability data\n\nOne JSON line per nightly run (numbers only, no logs): tools/nightly-report.cjs scorecard().\n' > README.md
+            git add README.md
+          fi
+          if grep -q "\"run\":\"$GITHUB_RUN_ID\"" scorecard.jsonl 2>/dev/null; then echo "Already saved for run $GITHUB_RUN_ID."; exit 0; fi
+          cat "$RUNNER_TEMP/card.json" >> scorecard.jsonl
+          git add scorecard.jsonl
+          git commit -qm "Nightly scorecard $(date -u +%F) run $GITHUB_RUN_ID"
+          git push -q origin data:reliability-data
+          echo "Scorecard saved: $(wc -l < scorecard.jsonl) nights"

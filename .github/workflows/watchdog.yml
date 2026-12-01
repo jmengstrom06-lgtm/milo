@@ -1,0 +1,60 @@
+# Watchdog: the autonomous test system must not stop silently. Fails (GitHub emails Jake) if no nightly
+# on main produced a report in the last 26 hours, or main's checks are red or missing.
+# Two times in case GitHub skips one (UTC 15:17 and 21:17 = 9:17am and 3:17pm CST).
+# Note: GitHub disables scheduled workflows in a public repo after 60 days with no commits.
+name: watchdog
+on:
+  schedule:
+    - cron: "17 15 * * *"
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+
+jobs:
+  nightly-ran:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          R="repos/${{ github.repository }}"
+          since=$(date -u -d '26 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          # scheduled or manual runs on main only (a run from a branch doesn't prove the nightly works)
+          ids=$(gh api "$R/actions/workflows/nightly.yml/runs?branch=main&per_page=30" \
+            --jq "[.workflow_runs[] | select(.created_at >= \"$since\" and .status == \"completed\" and (.event == \"schedule\" or .event == \"workflow_dispatch\")) | .id] | join(\" \")")
+          ran=0; sched=0
+          for id in $ids; do
+            c=$(gh api "$R/actions/runs/$id/jobs?per_page=50" --jq '[.jobs[] | select(.name=="report" and .conclusion != "skipped")] | length')
+            ev=$(gh api "$R/actions/runs/$id" --jq .event)
+            ran=$((ran + c))
+            if [ "$ev" = schedule ]; then sched=$((sched + c)); fi
+          done
+          echo "### Watchdog" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Nightly runs on main with a report in the last 26h: $ran (started by GitHub's schedule: $sched)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ran" -eq 0 ]; then echo "::error::No nightly test run on main finished in the last 26 hours. The autonomous test system is not running."; exit 1; fi
+          if [ "$sched" -eq 0 ]; then echo "::warning::The nightly only ran because someone started it by hand: GitHub's schedule didn't fire."; fi
+
+  main-green:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          R="repos/${{ github.repository }}"
+          sha=$(gh api "$R/commits/main" --jq .sha)
+          runs=$(gh api "$R/commits/$sha/check-runs?per_page=100" --jq '[.check_runs[] | select(.name=="checks")]')
+          total=$(echo "$runs" | jq length)
+          bad=$(echo "$runs" | jq '[.[] | select(.status=="completed" and .conclusion!="success")] | length')
+          echo "- main $sha: 'checks' runs: $total, not green: $bad" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$total" -eq 0 ]; then echo "::error::main's checks never ran on $sha."; exit 1; fi
+          if [ "$bad" -gt 0 ]; then echo "::error::main's checks are red at $sha."; exit 1; fi

@@ -38,6 +38,22 @@ jobs:
           path: evals/results/
           if-no-files-found: ignore
 
+  # Lints every workflow, including the shell inside run: blocks (shellcheck). A quote in an inline script
+  # once broke all 11 nightly suites without any check noticing (Dec 1 2026 review).
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      SHELLCHECK_OPTS: -S warning # warnings and errors block; style/info notes don't
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.7
+        with:
+          args: -color
+
   # After the checks pass on main: GitHub builds Milo.app on a Mac, signs it, and publishes a release.
   # The installed app sees the release and updates itself.
   build-mac:
@@ -58,7 +74,7 @@ jobs:
         run: |
           V="0.2.${{ github.run_number }}"
           npm version "$V" --no-git-tag-version --allow-same-version
-          echo "VERSION=$V" >> $GITHUB_ENV
+          echo "VERSION=$V" >> "$GITHUB_ENV"
       - name: Build Milo.app
         run: npm run build && npx electron-builder --mac dir --arm64 --publish never
       - name: Sign (stable signature so Mac permissions survive updates)
@@ -68,6 +84,7 @@ jobs:
           APP="release/mac-arm64/Milo.app"
           if [ -n "$P12" ]; then
             security create-keychain -p ci build.keychain
+            # shellcheck disable=SC2046 # word splitting is intended: one argument per existing keychain
             security list-keychains -d user -s build.keychain $(security list-keychains -d user | tr -d '"')
             security unlock-keychain -p ci build.keychain
             security set-keychain-settings -t 3600 build.keychain

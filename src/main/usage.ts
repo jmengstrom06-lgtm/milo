@@ -77,9 +77,21 @@ function add(t: Tally, model: string, u: Usage, cost: number, image: boolean) {
   if (image) t.images++;
 }
 
+/** Test runs (the nightly sets MILO_COST_LOG): one JSON line per AI call, so each suite's real cost is measured. */
+export function costLog(model: string, u: Usage, file = process.env.MILO_COST_LOG) {
+  if (!file) return;
+  try {
+    const line = { model, usd: Math.round(costOf(model, u) * 1e6) / 1e6, in: u.input_tokens ?? 0, out: u.output_tokens ?? 0, read: u.cache_read_input_tokens ?? 0, write: u.cache_creation_input_tokens ?? 0 };
+    fs.appendFileSync(file, JSON.stringify(line) + "\n");
+  } catch {
+    // never let measuring break a call
+  }
+}
+
 /** Record one finished AI call. */
 export function record(model: string, u: Usage | undefined, image: boolean) {
   if (!u) return;
+  costLog(model, u);
   load();
   if (DEV()) {
     // test runs (npm run test:*) share the installed app's data folder: they must not use up the student's day
