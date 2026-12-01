@@ -17,7 +17,9 @@ export const citeName = (s: Pick<Source, "authors">) => norm(lastOf(s.authors[0]
 const NOT_NAMES = new Set(
   "in by from since until during before after the a an around about circa fall spring summer winter january february march april may june july august september october november december see also cf e.g i.e est founded".split(" "),
 );
-const NAME = "[A-Z][\\p{L}'’\\u2010-\\u2015-]+";
+// (\b only knows A-Z, so name edges use \p{L} instead.)
+// A name starts with any capital letter, not just A-Z: "Ćećez-Kecmanović", "Álvarez", "Østergaard", "Ünal".
+const NAME = "\\p{Lu}[\\p{L}'’\\u2010-\\u2015-]+";
 const WHO = `(${NAME})(?:\\s+(?:&|and)\\s+${NAME}|\\s+et al\\.)?`;
 const YEAR = "(\\d{4}[a-z]?|n\\.d\\.)";
 
@@ -34,7 +36,7 @@ export function inTextCitations(text: string, style: Style, part = 0): Found[] {
       }
     }
     // Locke and Latham (2002) found...
-    for (const m of text.matchAll(new RegExp(`\\b${WHO}\\s+\\(${YEAR}(?:,[^)]*)?\\)`, "gu"))) {
+    for (const m of text.matchAll(new RegExp(`(?<![\\p{L}'’-])${WHO}\\s+\\(${YEAR}(?:,[^)]*)?\\)`, "gu"))) {
       if (ok(m[1])) out.push({ part, raw: m[0], name: norm(m[1]), year: m[2], end: (m.index ?? 0) + m[0].length });
     }
   } else {
@@ -50,7 +52,7 @@ export function inTextCitations(text: string, style: Style, part = 0): Found[] {
 export function checkCitations(texts: string[], srcs: Pick<Source, "authors" | "year">[], style: Style): { cited: boolean[]; unknown: Found[] } {
   const all = texts.join("\n");
   // generous on purpose: a source is kept if its name shows up at all, so a citation the parser misses never costs a real reference
-  const cited = srcs.map((s) => new RegExp(`\\b${citeName(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(norm(all)));
+  const cited = srcs.map((s) => new RegExp(`(?<!\\p{L})${citeName(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "iu").test(norm(all)));
   const known = (f: Found) =>
     srcs.some((s) => {
       // any author's name counts: "Deci, Olafsen, and Ryan (2017)" is read as Ryan (2017)
