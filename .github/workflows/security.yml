@@ -43,10 +43,15 @@ jobs:
           languages: javascript-typescript
           build-mode: none
           queries: security-extended
+      # Uploading results needs security-events: write. Every pull_request run may upload, forks and Dependabot
+      # included (code scanning always accepts pull_request uploads). The one gap: a push to main made by
+      # Dependabot (for example a squash-merged Dependabot PR) runs with a read-only token, so that run
+      # analyzes and reports here but skips the upload instead of failing.
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:javascript-typescript
           output: codeql-sarif
+          upload: ${{ (github.event_name == 'push' && github.actor == 'dependabot[bot]') && 'never' || 'always' }}
       - name: Results
         if: always()
         shell: bash
@@ -56,7 +61,7 @@ jobs:
           CODE=${PIPESTATUS[0]}
           set -e
           node tools/write-status.cjs --suite codeql --code "$CODE" --seconds "$(( $(date +%s) - START ))" --score "$(head -1 run.log)" --log run.log
-          exit $CODE
+          exit "$CODE"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -98,9 +103,29 @@ jobs:
             *) BASE="HEAD" ;;
           esac
           echo "Leaks already in ${BASE:-(nothing)} are reported, not failed."
+          # A PR is scanned with main's rules, so it can't loosen its own scan: main's .gitleaks.toml and
+          # main's .gitleaksignore (none on main = nothing ignored). Gitleaks always reads ./.gitleaksignore too,
+          # so the PR's copy is moved out of the way (history is read from git, not from these files).
+          # Only when main has no .gitleaks.toml yet (the PR that sets this up) are the PR's own copies used.
+          CFG=.gitleaks.toml
+          IGN=.
+          if [ "$EVENT" = pull_request ]; then
+            GL="$RUNNER_TEMP/gitleaks-base"
+            mkdir -p "$GL"
+            if git show "origin/$PR_BASE:.gitleaks.toml" > "$GL/gitleaks.toml" 2>/dev/null; then
+              git show "origin/$PR_BASE:.gitleaksignore" > "$GL/.gitleaksignore" 2>/dev/null || : > "$GL/.gitleaksignore"
+              rm -f .gitleaksignore
+              CFG="$GL/gitleaks.toml"
+              IGN="$GL"
+              echo "Using $PR_BASE's .gitleaks.toml and .gitleaksignore."
+            else
+              echo "$PR_BASE has no .gitleaks.toml yet: using this PR's copies (first setup only)."
+            fi
+          fi
           set +e
-          ./gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code 0 \
-            --report-format json --report-path gitleaks.json . > scan.log 2>&1
+          # --ignore-gitleaks-allow: a "gitleaks:allow" comment in the code can't hide a finding either.
+          ./gitleaks git --config "$CFG" --gitleaks-ignore-path "$IGN" --ignore-gitleaks-allow --redact --no-banner \
+            --exit-code 0 --report-format json --report-path gitleaks.json . > scan.log 2>&1
           SCAN=$?
           node tools/security-report.cjs gitleaks gitleaks.json --base "$BASE" 2>&1 | tee run.log
           CODE=${PIPESTATUS[0]}
@@ -108,7 +133,7 @@ jobs:
           [ "$SCAN" = 0 ] || { echo "FAIL gitleaks exited $SCAN"; cat scan.log; CODE=1; }
           set -e
           node tools/write-status.cjs --suite gitleaks --code "$CODE" --seconds "$(( $(date +%s) - START ))" --score "$(head -1 run.log)" --log run.log
-          exit $CODE
+          exit "$CODE"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -134,7 +159,7 @@ jobs:
           CODE=${PIPESTATUS[0]}
           set -e
           node tools/write-status.cjs --suite npm-audit --code "$CODE" --seconds "$(( $(date +%s) - START ))" --score "$(head -1 run.log)" --log run.log
-          exit $CODE
+          exit "$CODE"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -163,17 +188,29 @@ jobs:
           BUILD=$?
           if [ "$BUILD" = 0 ]; then
             # dist/ is the app; extension/ ships inside it too (package.json build.extraResources).
-            node tools/scan-bundle.cjs dist extension 2>&1 | tee run.log
+            # dist/milo-hands (the Swift helper) only builds on a Mac, so here its source native/ is scanned instead;
+            # where the binary exists it is inside dist/ and scanned as bytes.
+            node tools/scan-bundle.cjs dist extension native 2>&1 | tee run.log
             CODE=${PIPESTATUS[0]}
           else
             { echo "Bundle secret scan: build failed"; echo "FAIL the build failed, nothing to scan"; tail -25 build.log; } | tee run.log
             CODE=1
           fi
           set -e
-          SCORE=$(grep -m1 -E '^Bundle secret scan:' run.log)
+          SCORE=$(grep -m1 -E '^Bundle secret scan:' run.log || true)
           node tools/write-status.cjs --suite bundle-secrets --code "$CODE" --seconds "$(( $(date +%s) - START ))" --score "$SCORE" --log run.log
-          echo "### Bundle secret scan"$'\n\n'"$SCORE" >> "$GITHUB_STEP_SUMMARY"
-          exit $CODE
+          HANDS="not built here (Swift, Mac only): its source native/hands.swift was scanned instead"
+          [ -f dist/milo-hands ] && HANDS="scanned as bytes"
+          {
+            echo "### Bundle secret scan"
+            echo
+            echo "${SCORE:-No result line: see the job log.}"
+            echo
+            echo "- Scanned: dist/main and dist/renderer (built here), extension/ (ships in the app), native/"
+            echo "- dist/milo-hands: $HANDS"
+            echo "- Not scanned: the packaged Milo.app (built on the Mac job; node_modules it bundles are not checked here)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$CODE"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -1,5 +1,6 @@
 # Dependabot: once a week, opens update PRs for npm packages and for the GitHub Actions the workflows use.
-# Minor and patch updates come grouped in one PR per ecosystem; major updates come one by one.version: 2
+# Minor and patch updates come grouped in one PR per ecosystem; major updates come one by one.
+version: 2
 updates:
   - package-ecosystem: npm
     directory: /

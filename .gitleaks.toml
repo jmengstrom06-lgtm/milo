@@ -16,6 +16,8 @@ description = "Supabase anon keys for Milo's live and test projects (public by d
 # key, or a key for any other project, does not match and is still reported.
 #   ptfvptkhzxnpvdhgnfcp = live project, anon key
 #   vtzzoadknvgwgqbnwxkm = test copy ("milo-test", docs/supabase-test-copy.md), anon key
+# Only for gitleaks' JWT rules (rule ids from its default config), so the pattern can't hide anything else.
+targetRules = ["jwt", "generic-api-key"]
 regexTarget = "match"
 regexes = [
   '''eyJ[A-Za-z0-9_-]*\.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0ZnZwdGtoenhucHZkaGduZmNwIiwicm9sZSI6ImFub24i''',

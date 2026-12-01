@@ -33,6 +33,12 @@ const fixtures: Record<string, string> = {
   "client-secret-value": `body: { client_secret: "${fill(ALNUM, 24)}" }`,
   "supabase-secret-key": `const s = "${"sb_" + "secret_" + fill(ALNUM, 32)}";`,
   "supabase-service-role-jwt": `const s = "${jwt({ iss: "supabase", ref: "abcdefghijklmnopqrst", role: "service" + "_role" })}";`,
+  "google-api-key": `const k = "${"AI" + "za" + fill(ALNUM, 35)}";`,
+  "github-token": `token: "${"gh" + "p_" + fill(ALNUM, 36)}"`,
+  "openai-key": `const k = "${"sk-" + "proj-" + fill(ALNUM, 40)}";`,
+  "aws-access-key": `id = "${"AK" + "IA" + fill("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 16)}"`,
+  "stripe-live-key": `const k = "${"sk" + "_live_" + fill(ALNUM, 24)}";`,
+  "deepgram-key-nearby": `const keys = { deepgram: { key: "${fill(HEX, 40)}" } };`,
 };
 
 describe("bundle secret scan", () => {
@@ -48,6 +54,36 @@ describe("bundle secret scan", () => {
   it("names ElevenLabs and Deepgram keys assigned in code, not just their formats", () => {
     expect(scanText(`ELEVENLABS_API_KEY: '${fill(ALNUM, 32)}'`).findings).toHaveLength(1);
     expect(scanText(`const DEEPGRAM_KEY=\`${fill(HEX, 40)}\``).findings.map((f) => f.rule)).toContain("named-key-value");
+  });
+
+  it("finds fine-grained GitHub tokens and other gh*_ tokens", () => {
+    expect(scanText(`"${"github" + "_pat_" + fill(ALNUM + "_", 82)}"`).findings.map((f) => f.rule)).toEqual(["github-token"]);
+    expect(scanText(`"${"gh" + "s_" + fill(ALNUM, 36)}"`).findings.map((f) => f.rule)).toEqual(["github-token"]);
+  });
+
+  it("a bare 40-hex value only counts near the word deepgram", () => {
+    expect(scanText(`const sha = "${fill(HEX, 40)}";`).findings).toEqual([]);
+    expect(scanText(`// Deepgram\nconst k = "${fill(HEX, 40)}";`).findings.map((f) => f.rule)).toEqual(["deepgram-key-nearby"]);
+    expect(scanText(`deepgram${" ".repeat(400)}"${fill(HEX, 40)}"`).findings).toEqual([]);
+  });
+
+  it("fails every JWT except the two public anon keys", () => {
+    const supa = (o: object) => jwt({ iss: "supabase", ...o });
+    const bad = [
+      [supa({ ref: "ptfvptkhzxnpvdhgnfcp", role: "authenticated" }), "jwt-not-public-anon"], // a signed-in session
+      [jwt({ iss: "https://ptfvptkhzxnpvdhgnfcp.supabase.co/auth/v1", role: "authenticated", sub: "u1" }), "jwt-not-public-anon"],
+      [supa({ ref: "ptfvptkhzxnpvdhgnfcp", role: "supabase_admin" }), "jwt-not-public-anon"],
+      [supa({ ref: "zzzzzzzzzzzzzzzzzzzz", role: "anon" }), "jwt-not-public-anon"], // another project's anon key
+      [supa({ ref: "vtzzoadknvgwgqbnwxkm", role: "service" + "_role" }), "supabase-service-role-jwt"],
+      [jwt({ iss: "someone-else", role: "anon", ref: "ptfvptkhzxnpvdhgnfcp" }), "jwt-not-public-anon"],
+      [jwt({ sub: "1234567890", name: "x" }), "jwt-not-public-anon"],
+    ] as const;
+    for (const [token, rule] of bad) expect(scanText(`"${token}"`).findings.map((f) => f.rule)).toEqual([rule]);
+    for (const ref of ["ptfvptkhzxnpvdhgnfcp", "vtzzoadknvgwgqbnwxkm"]) {
+      const r = scanText(`"${supa({ ref, role: "anon" })}"`);
+      expect(r.findings).toEqual([]);
+      expect(r.publicKeys).toEqual([expect.objectContaining({ role: "anon", ref })]);
+    }
   });
 
   it("lets public anon keys through and lists them", () => {

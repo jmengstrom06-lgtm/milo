@@ -25,7 +25,18 @@ const RULES = [
   { rule: "client-secret-value", re: /client_?secret["'\`]?\s*[:=]\s*["'\`][A-Za-z0-9_\-]{16,}["'\`]/gi },
   // Supabase secret keys (the new style of service_role key).
   { rule: "supabase-secret-key", re: /\bsb_secret_[A-Za-z0-9_-]{20,}/g },
+  // Other common providers, in case one ever gets pasted in.
+  { rule: "google-api-key", re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
+  { rule: "github-token", re: /\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,})\b/g },
+  { rule: "openai-key", re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/g },
+  { rule: "aws-access-key", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
+  { rule: "stripe-live-key", re: /\b[rs]k_live_[0-9A-Za-z]{20,}/g },
+  // A bare 40-hex value (Deepgram's key format) within 200 characters of the word "deepgram".
+  { rule: "deepgram-key-nearby", re: /\b[a-f0-9]{40}\b/g, near: /deepgram/i, window: 200 },
 ];
+
+/** The only JWTs allowed in the app: the Supabase anon keys, public by design (src/main/supabaseTarget.ts). */
+const PUBLIC_ANON_REFS = ["ptfvptkhzxnpvdhgnfcp", "vtzzoadknvgwgqbnwxkm"];
 
 const JWT = /eyJ[A-Za-z0-9_-]{5,}\.(eyJ[A-Za-z0-9_-]{5,})\.[A-Za-z0-9_-]{10,}/g;
 
@@ -52,17 +63,24 @@ function lineOf(text, index) {
 function scanText(text, file = "<text>") {
   const findings = [];
   const publicKeys = [];
-  for (const { rule, re } of RULES) {
+  for (const { rule, re, near, window = 0 } of RULES) {
     re.lastIndex = 0;
-    for (const m of text.matchAll(re)) findings.push({ rule, file, line: lineOf(text, m.index), match: redact(m[0]) });
+    for (const m of text.matchAll(re)) {
+      if (near && !near.test(text.slice(Math.max(0, m.index - window), m.index + m[0].length + window))) continue;
+      findings.push({ rule, file, line: lineOf(text, m.index), match: redact(m[0]) });
+    }
   }
   JWT.lastIndex = 0;
   for (const m of text.matchAll(JWT)) {
     const p = jwtPayload(m[1]);
     if (!p) continue;
     const where = { file, line: lineOf(text, m.index) };
-    if (p.role === "service_role") findings.push({ rule: "supabase-service-role-jwt", ...where, match: redact(m[0]) + ` ref=${p.ref || "?"}` });
-    else publicKeys.push({ ...where, role: String(p.role || "?"), ref: String(p.ref || "?") });
+    const role = String(p.role || "?");
+    const ref = String(p.ref || (String(p.iss || "").match(/\/\/([a-z0-9]{20})\.supabase\.co/) || [])[1] || "?");
+    // Any JWT fails unless it is one of the two public anon keys: service_role, a signed-in student's session
+    // token (role authenticated), supabase_admin, another project's anon key, or a JWT from anywhere else.
+    if (role === "anon" && PUBLIC_ANON_REFS.includes(ref) && /supabase/.test(String(p.iss || ""))) publicKeys.push({ ...where, role, ref });
+    else findings.push({ rule: role === "service_role" ? "supabase-service-role-jwt" : "jwt-not-public-anon", ...where, match: redact(m[0]) + ` role=${role} ref=${ref}` });
   }
   return { findings, publicKeys };
 }
@@ -76,7 +94,8 @@ function listFiles(p, out = []) {
 }
 
 function scanPaths(paths) {
-  const files = paths.flatMap((p) => listFiles(p));
+  const byPath = paths.map((p) => ({ path: p, files: listFiles(p) }));
+  const files = byPath.flatMap((b) => b.files);
   const findings = [];
   const publicKeys = [];
   for (const f of files) {
@@ -84,17 +103,18 @@ function scanPaths(paths) {
     findings.push(...r.findings);
     publicKeys.push(...r.publicKeys);
   }
-  return { files: files.length, findings, publicKeys };
+  return { files: files.length, findings, publicKeys, coverage: byPath.map((b) => ({ path: b.path, files: b.files.length })) };
 }
 
 function main(argv) {
   const paths = argv.length ? argv : ["dist"];
-  const { files, findings, publicKeys } = scanPaths(paths);
+  const { files, findings, publicKeys, coverage } = scanPaths(paths);
+  for (const c of coverage) console.log(`scanned ${c.path}: ${c.files ? `${c.files} files` : "not there"}`);
   if (!files) {
     console.log(`FAIL nothing to scan in ${paths.join(", ")} (build first)`);
     return 2;
   }
-  for (const k of publicKeys) console.log(`note ${k.file}:${k.line} JWT role=${k.role} ref=${k.ref} (not service_role)`);
+  for (const k of publicKeys) console.log(`note ${k.file}:${k.line} JWT role=${k.role} ref=${k.ref} (public anon key, allowed)`);
   for (const f of findings) console.log(`FAIL ${f.rule} ${f.file}:${f.line} ${f.match}`);
   console.log(`Bundle secret scan: ${findings.length} secret${findings.length === 1 ? "" : "s"} in ${files} files (${paths.join(", ")})`);
   return findings.length ? 1 : 0;
@@ -102,4 +122,4 @@ function main(argv) {
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
 
-module.exports = { scanText, scanPaths, main, RULES };
+module.exports = { scanText, scanPaths, main, RULES, PUBLIC_ANON_REFS };
