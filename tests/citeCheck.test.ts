@@ -124,3 +124,31 @@ describe("course textbooks (Nov 29: the strategy textbook was cited but never li
     expect(r).toEqual({ cited: [true], unknown: [] });
   });
 });
+
+// Nov 30 2026 bench: "Boell and Ćećez-Kecmanović (2014)" was read as "Kecmanović (2014)" and flagged as made up,
+// because a name had to start with A-Z. Names starting with any capital letter (Ć, Á, Ø, Ü...) must count.
+describe("author names that start with a non-English capital", () => {
+  const boell = { authors: ["Sebastian K. Boell", "Dubravka Ćećez-Kecmanović"], year: 2014 };
+  const alvarez = { authors: ["Lucía Álvarez"], year: 2021 };
+  const oster = { authors: ["Jens Østergaard"], year: 2019 };
+  const unal = { authors: ["Ayşe Ünal", "Mark Reed"], year: 2018 };
+  it("APA: finds the whole name", () => {
+    const f = inTextCitations("As shown (Ćećez-Kecmanović, 2014; Álvarez, 2021). Østergaard (2019) agrees. Ünal and Reed (2018) too.", "APA");
+    expect(f.map((x) => [x.name, x.year])).toEqual([["cecez-kecmanovic", "2014"], ["alvarez", "2021"], ["ostergaard", "2019"], ["unal", "2018"]].map(([n, y]) => [n === "ostergaard" ? "østergaard" : n, y]));
+  });
+  it("APA: none of them are flagged as unknown when the source is in the list", () => {
+    const texts = ["Reviews help (Boell & Ćećez-Kecmanović, 2014). Boell and Ćećez-Kecmanović (2014) say so. Also (Ćećez-Kecmanović, 2014).", "Más (Álvarez, 2021). Østergaard (2019) found it. Ünal and Reed (2018) agree."];
+    const cc = checkCitations(texts, [boell, alvarez, oster, unal], "APA");
+    expect(cc.unknown.map((u) => u.raw)).toEqual([]);
+    expect(cc.cited).toEqual([true, true, true, true]);
+  });
+  it("MLA: same", () => {
+    const cc = checkCitations(["One (Álvarez 12). Two (Ćećez-Kecmanović 4). Three (Østergaard)."], [boell, alvarez, oster], "MLA");
+    expect(cc.unknown.map((u) => u.raw)).toEqual([]);
+  });
+  it("a made-up name with an accent is still caught", () => {
+    const cc = checkCitations(["Claimed (Ébert, 2020)."], [alvarez], "APA");
+    expect(cc.unknown.map((u) => u.name)).toEqual(["ebert"]);
+  });
+});
+
