@@ -1,3 +1,5 @@
+// First: smoke mode (only when MILO_SMOKE=1) must be set up before anything else reads the environment.
+import { smokeOn } from "./smoke";
 import {
   app,
   BrowserWindow,
@@ -202,6 +204,7 @@ let lastShot: Shot | null = null;
 
 async function captureScreen(): Promise<{ ok: true; shot: Shot } | { ok: false; text: string }> {
   if (isPaused()) return { ok: false, text: PAUSED_TEXT };
+  if (smokeOn()) return { ok: false, text: SCREEN_PERMISSION_HELP }; // smoke test: never ask macOS for screen recording
   const display = screen.getPrimaryDisplay();
   const { bounds, workArea, scaleFactor } = display;
 
@@ -252,7 +255,7 @@ let pickedArea: { box: ScreenRect; app: string; at: number } | null = null;
 let workWindow: { app: string; box: ScreenRect } | null = null;
 const MILO_APP = /^(milo|electron)$/i;
 setInterval(async () => {
-  if (isPaused()) return;
+  if (isPaused() || smokeOn()) return; // smoke test: no peeking at other apps (it can trigger a permission prompt)
   const w = await frontWindow().catch(() => null);
   if (!w?.app || MILO_APP.test(w.app)) return; // clicking Milo shouldn't change what he looks at
   workWindow = w.frame ? { app: w.app, box: { x: w.frame.x, y: w.frame.y, width: w.frame.w, height: w.frame.h } } : null;
@@ -2331,7 +2334,7 @@ ipcMain.handle("milo:gameplan", async (_e, hint: string, brief?: { text: string;
 });
 ipcMain.handle("milo:mac-say", (_e, text: string) => macSpeak(String(text ?? "")));
 ipcMain.handle("milo:hands-access", () =>
-  process.platform === "darwin" ? systemPreferences.isTrustedAccessibilityClient(true) : true
+  smokeOn() ? false : process.platform === "darwin" ? systemPreferences.isTrustedAccessibilityClient(true) : true
 );
 // ---------- first-run setup: permissions ----------
 const PANE: Record<string, string> = {
@@ -2353,7 +2356,7 @@ ipcMain.handle("milo:perms", () => {
 /** At startup: is everything Milo needs actually working? Problems are said up front, not mid-question. */
 ipcMain.handle("milo:startup-check", async (_e, portal?: string) => {
   if (portal) lastPortal = String(portal);
-  if (selfTestOn() || jobBenchOn()) return { problems: [] };
+  if (selfTestOn() || jobBenchOn() || smokeOn()) return { problems: [] };
   const problems: { kind: string; text: string }[] = [];
   if (process.platform === "darwin") {
     const who = app.isPackaged ? "Milo" : "Terminal";
@@ -2441,6 +2444,7 @@ ipcMain.handle("milo:checkup-fix", async (_e, kind: FixKind) => {
 });
 /** Turn one on: the system prompt if macOS still allows asking, otherwise the exact Settings page. */
 ipcMain.handle("milo:perm-ask", async (_e, kind: string) => {
+  if (smokeOn()) return false; // smoke test: nobody is there to answer a macOS prompt
   if (process.platform !== "darwin") return true;
   bb("setup", "perm_ask", { kind });
   if (kind === "mic") {
@@ -2466,6 +2470,7 @@ ipcMain.handle("milo:relaunch", () => {
 });
 
 ipcMain.handle("milo:mic-access", async () => {
+  if (smokeOn()) return false; // smoke test: never ask macOS for the mic
   if (process.platform !== "darwin") return true;
   if (systemPreferences.getMediaAccessStatus("microphone") === "granted") return true;
   return systemPreferences.askForMediaAccess("microphone");
@@ -2550,6 +2555,7 @@ ipcMain.on("milo:renderer-error", (_e, err: { name?: string; message?: string; s
   e.name = err?.name || "Error";
   e.stack = err?.stack || e.stack;
   captureError(e, "renderer", { process: "renderer" });
+  bb("renderer", "error", { name: e.name, message: e.message.slice(0, 300) }); // in the black box too, so tests and the log doctor see it
 });
 ipcMain.on("milo:copy", (_e, text: string) => clipboard.writeText(text));
 ipcMain.on("milo:set-character", (_e, desc: string) => setCharacter(desc));
@@ -2606,9 +2612,9 @@ app.whenReady().then(() => {
     toOverlay("milo:d2l-state", v);
     toHome("milo:d2l-state", v);
   });
-  registerNativeHost(binaryPath()); // so the Chrome Web Store version of the extension can find Milo
+  if (!smokeOn()) registerNativeHost(binaryPath()); // so the Chrome Web Store version of the extension can find Milo
   if (process.platform === "darwin") app.dock?.hide();
-  firstRunDefaults();
+  if (!smokeOn()) firstRunDefaults(); // (a smoke test must not add itself to the Mac's login items)
   // Let Milo's window use the microphone.
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === "media"));
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === "media");
