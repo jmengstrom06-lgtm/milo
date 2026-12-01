@@ -433,6 +433,30 @@ describe("Milo's D2L code reads the fake D2L", () => {
     expect(unclear.ask).toMatch(/^Which class: .+ or .+\?$/);
   });
 
+  it("which class: the words beat the page, the page beats the last class, an old draft never counts for a fresh ask", async () => {
+    const { pickD2lClass, classMem, withRecentClass, forgetClassContext, guessedClassLine } = await import("../src/main/classPick");
+    const { draftHolder } = await import("../src/main/classResolve");
+    forgetClassContext();
+    const drafts = draftHolder();
+    drafts.set({ courseId: 118202, topicId: 9212, topicName: "Week 13: Source Credibility" });
+    classMem.note(118204); // psych was just talked about
+    const at = (said: string, page: number | null, followUp = false) => pickD2lClass(portal, said, drafts.context(followUp, Date.now(), { pageCourseId: page, ...classMem.context() })).then((r) => [r.course?.id ?? null, r.how]);
+    expect(await at("do my calc discussion", 118201)).toEqual([118203, "named"]); // words first
+    expect(await at("do my discussion post", 118203)).toEqual([118203, "page"]); // then the page (not the old English draft)
+    expect(await at("do my discussion post", null)).toEqual([118204, "recent"]); // then what was just talked about
+    expect(await at("finish the last part", 118203, true)).toEqual([118202, "draft"]); // a follow-up keeps the draft
+    expect(guessedClassLine("page", "Calculus I")).toBe("That's for Calculus I. Tell me if you meant another class.");
+    expect(guessedClassLine("named", "Calculus I")).toBe("");
+    // follow-up questions about the class just talked about; list questions left alone
+    expect(await withRecentClass(portal, "when is it due")).toBe("when is it due (General Psychology)");
+    expect(await withRecentClass(portal, "how am I doing")).toBe("how am I doing");
+    expect(await withRecentClass(portal, "whats my grade in calc")).toBe("whats my grade in calc");
+    // signed out / someone else on this Mac: nothing carries over
+    forgetClassContext();
+    expect(await withRecentClass(portal, "when is it due")).toBe("when is it due");
+    expect(await at("do my discussion post", null)).toEqual([null, "none"]);
+  });
+
   it("the calendar link: found on the Subscribe page, and the feed reads back", async () => {
     expect(await M.subscribePageUrl(portal)).toBe(`${d2l.url}/d2l/le/calendar/6606/subscribe/subscribeDialogLaunch?subscriptionOptionId=-1`);
     const feed = await M.calendarFeedUrl(portal);

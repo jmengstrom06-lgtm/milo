@@ -248,6 +248,7 @@ contextBridge.exposeInMainWorld("milo", {
   paperCite: (ask: string) => ipcRenderer.invoke("milo:paper-cite", ask),
   citePage: (ask: string) => ipcRenderer.invoke("milo:cite-page", ask),
   discussionDraft: (q: unknown) => ipcRenderer.invoke("milo:discussion-draft", q),
+  discussionClose: () => ipcRenderer.invoke("milo:discussion-close"),
   discussionPost: (q: unknown) => ipcRenderer.invoke("milo:discussion-post", q),
   readThis: (q: { path?: string; ask: string; portal?: string }) => ipcRenderer.invoke("milo:read-this", q),
   onWritingLive: (fn: (p: { stage: string; text: string; i?: number; n?: number }) => void) => {

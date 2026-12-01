@@ -49,21 +49,11 @@ export function matchClass(text: string, classes: Klass[]): Klass | null {
   const r = resolveClass(text, classes.map((k) => ({ id: k.id, name: k.name, short: k.name, code: k.code, subject: (k.code.match(/^\s*([A-Za-z]{2,5})\s*-?\s*\d/) ?? [])[1] ?? "", k })));
   if (r.course) return r.course.k;
   if (r.ambiguous) return null;
+  // codes, names and their words are the resolver's job (the old substring checks named "Art History" from
+  // "history paper"). What's left: a subject word for a class named oddly, only when it's clearly about a class
+  // ("my bio folder", "for stats") or that's all that was said.
   const t = ` ${text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ")} `;
-  // 1) course code ("stat 2023", "bio 1305")
-  for (const c of classes) {
-    const code = c.code.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").trim();
-    if (code && (t.includes(` ${code} `) || t.includes(` ${code.replace(/\s+/g, "")} `))) return c;
-  }
-  // 2) the class name, or its first word ("english composition" -> "english")
-  for (const c of classes) {
-    const name = c.name.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").trim();
-    if (name && t.includes(` ${name} `)) return c;
-  }
-  for (const c of classes) {
-    const first = c.name.toLowerCase().split(/\s+/).find((w) => w.length > 3 && !/^(intro|introduction|elementary|principles|general|foundations|advanced|survey|honors)$/.test(w));
-    if (first && t.includes(` ${first} `)) return c;
-  }
+  if (!/\b(class|course|folder|notes|stuff)\b/.test(t) && t.trim().split(/\s+/).length > 3) return null;
   // 3) the subject ("bio" -> the science class, "stats" -> the statistics class); only if exactly one class fits
   const bySubject = classes.filter((c) => c.subject !== "other" && SUBJECT_WORDS[c.subject]?.test(t));
   if (bySubject.length === 1) return bySubject[0];

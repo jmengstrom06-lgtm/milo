@@ -1,7 +1,8 @@
 // "Which class?" against the student's real D2L: their classes, and (only when the words don't name a class
 // outright) their upcoming assignments, quizzes and discussions, plus what's already in play. Every main-process
 // feature that needs one class goes through here; the logic itself is classResolve.ts (pure, unit tested).
-import { classMemory, leansOnContext, resolveClass, type ClassContext, type ClassResolution, type ItemLike } from "./classResolve";
+import { forgetClasses } from "./classData";
+import { classMemory, leansOnContext, namesOtherClassIn, resolveClass, type ClassContext, type ClassResolution, type ItemLike } from "./classResolve";
 import { courses, dueSoon, type Course } from "./d2l";
 
 /** The class (and assignment) just talked about, for every feature in this Milo. */
@@ -41,8 +42,15 @@ export async function recentD2lClass(portal: string): Promise<Course | null> {
   const id = classMem.context().recentCourseId;
   return id == null ? null : (await courses(portal)).find((c) => c.id === id) ?? null;
 }
-/** Does this follow-up name a different class than `courseId` ("now do the psych one" while English is open)? */
+/** Does this follow-up switch to another class than the open draft's? Only by code or whole name. */
 export async function namesOtherClass(portal: string, said: string, courseId: number): Promise<boolean> {
-  const r = resolveClass(said, await courses(portal));
-  return !!r.course && r.course.id !== courseId;
+  return namesOtherClassIn(said, await courses(portal), courseId);
 }
+/** Signed out, or someone else on this Mac: forget the class just talked about and the cached class data. */
+export function forgetClassContext() {
+  classMem.forget();
+  forgetClasses();
+}
+/** The line Milo adds when he picked the class from the page or the last thing talked about (not from the words):
+ *  so the student can catch a wrong guess before using a graded draft. */
+export const guessedClassLine = (how: string, course: string) => (how === "page" || how === "recent" ? `That's for ${course}. Tell me if you meant another class.` : "");

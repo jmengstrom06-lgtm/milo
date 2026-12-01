@@ -83,8 +83,10 @@ export function classNamed(text: string): Klass | null {
   const r = resolveClass(text, s.classes.map(asResolvable));
   if (r.course) return r.course.k;
   if (r.ambiguous) return null;
-  for (const c of s.classes) if (c.subject !== "other" && SUBJECT_WORDS[c.subject].test(text.toLowerCase())) return c;
-  return null;
+  // a subject word for an oddly named class, only as a short answer ("bio", "my stats one"), one class of that subject
+  if (text.trim().split(/\s+/).length > 4) return null;
+  const hits = s.classes.filter((c) => c.subject !== "other" && SUBJECT_WORDS[c.subject].test(text.toLowerCase()));
+  return hits.length === 1 ? hits[0] : null;
 }
 /** Milo's own class list in the resolver's shape (the code's letters are the department). */
 const asResolvable = (k: Klass) => ({ id: k.id, name: k.name, short: k.name, code: k.code, subject: (k.code.match(/^\s*([A-Za-z]{2,5})\s*-?\s*\d/) ?? [])[1] ?? "", k });
@@ -97,7 +99,9 @@ export function classFor(request: string): Klass | null {
   const r = resolveClass(request, s.classes.map(asResolvable));
   if (r.course) return r.course.k;
   if (!r.ambiguous) {
-    for (const c of s.classes) if (c.subject !== "other" && SUBJECT_WORDS[c.subject].test(t) && /\b(class|course|for|in|my)\b/.test(t)) return c;
+    // "<subject> class" for an oddly named class (one class of that subject)
+    const hits = s.classes.filter((c) => c.subject !== "other" && SUBJECT_WORDS[c.subject].test(t) && /\b(class|course)\b/.test(t));
+    if (hits.length === 1) return hits[0];
     // the topic itself says which class (only if exactly one of their classes is that subject)
     for (const subj of Object.keys(TOPIC_WORDS) as Subject[]) {
       if (!TOPIC_WORDS[subj]!.test(t)) continue;

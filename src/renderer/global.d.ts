@@ -36,7 +36,7 @@ declare global {
   type MiloClassesResult = { ok: true; answer: string; rows: { label: string; value: string; note?: string }[]; course: string; action: MiloClassAction; url?: string } | { ok: false; text: string; signin?: boolean };
   type MiloDraft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[] };
   type MiloDraftResult =
-    | { ok: true; draft: MiloDraft; course: string; topic: string; prompt: string; due: string | null; req: { minWords: number; replies: number }; already: boolean; repliesOnly?: boolean; url: string; voice: boolean }
+    | { ok: true; draft: MiloDraft; course: string; topic: string; prompt: string; due: string | null; req: { minWords: number; replies: number }; already: boolean; repliesOnly?: boolean; url: string; voice: boolean; classNote?: string }
     | { ok: false; text: string; signin?: boolean };
   type MiloReadResult =
     | { ok: true; title: string; course: string; noteId: string; studyId: string | null; pages: number; terms: number; cards: number; alerts: number; quiz: { q: string; choices: string[]; correct: number; why: string }[]; summary: string }
@@ -293,6 +293,7 @@ declare global {
       paperCite: (ask: string) => Promise<MiloCiteResult>;
       citePage: (ask: string) => Promise<{ ok: true; line: string; style: "MLA" | "APA" } | { ok: false; text: string }>;
       discussionDraft: (q: { portal: string; ask: string; change?: string; previous?: MiloDraft; name?: string }) => Promise<MiloDraftResult>;
+      discussionClose: () => Promise<void>;
       discussionPost: (q: { subject: string; body: string; replies: { parentId: number; to: string; body: string }[] }) => Promise<{ ok: boolean; posted?: number; url?: string; pasted?: boolean; text?: string; verified?: boolean; failed?: string[] }>;
       readThis: (q: { path?: string; ask: string; portal?: string }) => Promise<MiloReadResult>;
       onWritingLive: (fn: (p: { stage: string; text: string; i?: number; n?: number }) => void) => () => void;

@@ -1573,6 +1573,7 @@ export default function App() {
   const closeWriting = () => {
     setEdits(null);
     setSources(null);
+    if (discussion) void window.milo.discussionClose?.().catch(() => {}); // forget the draft: the next ask starts fresh
     setDiscussion(null);
     setClasses(null);
     setAsking(null);
@@ -1738,6 +1739,7 @@ export default function App() {
     const n = r.draft.replies.length;
     if (r.repliesOnly) await say(`Here ${n === 1 ? `is your reply to ${r.draft.replies[0]?.to.split(" ")[0] ?? "your classmate"}` : `are ${n} replies`} for ${r.topic}${r.voice ? ", in your own voice" : ""}. Change anything, then post.`);
     else await say(`Here's your post for ${r.topic}: ${w} words${r.req.replies ? ` and ${n} replies to classmates` : ""}${r.voice ? ", in your own voice" : ""}. Change anything, then post it.`);
+    if (r.classNote) await say(r.classNote); // he guessed the class from the page or the last one talked about
     setBubble(null);
   };
   const postDiscussion = async (d: MiloDraft) => {
