@@ -181,7 +181,8 @@ async function main() {
     app.on("window", (p) => watch(p, p.url().includes("#home") ? "home" : "window"));
     overlay = await app.firstWindow({ timeout: LAUNCH_LIMIT_MS });
     watch(overlay, "overlay");
-    await overlay.waitForFunction(() => (document.getElementById("root")?.childElementCount ?? 0) > 0, null, { timeout: LAUNCH_LIMIT_MS });
+    // (locator waits only: the app's security policy blocks Playwright's waitForFunction, which uses eval)
+    await overlay.locator("#root > *").first().waitFor({ state: "attached", timeout: LAUNCH_LIMIT_MS });
     const n = app.windows().length;
     const ver = await app.evaluate(({ app: a }) => `${a.getVersion()} packaged=${a.isPackaged}`);
     return `${n} window${n === 1 ? "" : "s"}, v${ver}`;
@@ -196,7 +197,7 @@ async function main() {
     if (!box || box.width < 40 || box.height < 40) throw new Error(`Milo's art is too small: ${JSON.stringify(box)}`);
     // his pictures actually loaded (a missing file in the build shows up here)
     const imgs = art.locator("img");
-    await overlay!.waitForFunction((el) => [...(el as Element).querySelectorAll("img")].every((i) => i.complete), await art.elementHandle(), { timeout: 10000 });
+    for (let i = 0; i < 100 && !(await imgs.evaluateAll((list) => list.every((x) => (x as HTMLImageElement).complete))); i++) await sleep(100);
     const broken = await imgs.evaluateAll((list) => list.filter((i) => !(i as HTMLImageElement).naturalWidth).map((i) => (i as HTMLImageElement).src.split("/").pop()));
     if (broken.length) throw new Error(`Milo's art did not load: ${broken.join(", ")}`);
     if (pageErrors.length) throw new Error(`renderer threw: ${pageErrors[0]}`);
