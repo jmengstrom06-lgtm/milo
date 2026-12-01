@@ -14,25 +14,87 @@ export const models = {
 };
 
 type Body = Record<string, unknown>;
+type Block = Record<string, unknown>;
 
 /**
- * Mark the stable front of the request (tools + system prompt) as cacheable.
- * Repeat calls then skip re-reading it: faster first token and up to ~90% cheaper on that part.
- * Prompts under the model's minimum size simply aren't cached; nothing breaks.
+ * Put this in a system prompt between its stable front (rules that are the same on every call) and a part that
+ * changes per call (a skip list, today's time, what the student just asked). Only the stable front is cached,
+ * so the changing part no longer throws away (and re-pays for) the whole prompt. Removed before sending.
+ */
+export const CACHE_BREAK = "<<<milo-cache-break>>>";
+const MAX_BREAKPOINTS = 4; // the API's limit per request
+const EPHEMERAL = { type: "ephemeral" } as const;
+
+const marked = (b: unknown) => !!b && typeof b === "object" && "cache_control" in (b as Block);
+function countMarks(body: Body): number {
+  let n = 0;
+  if (Array.isArray(body.tools)) n += (body.tools as unknown[]).filter(marked).length;
+  if (Array.isArray(body.system)) n += (body.system as unknown[]).filter(marked).length;
+  if (Array.isArray(body.messages))
+    for (const m of body.messages as { content?: unknown }[]) if (Array.isArray(m?.content)) n += (m.content as unknown[]).filter(marked).length;
+  return n;
+}
+/** A system prompt as blocks, split at CACHE_BREAK (the marker itself removed). Empty pieces are dropped. */
+function systemBlocks(sys: string | Block[]): { blocks: Block[]; split: boolean } {
+  const list: Block[] = typeof sys === "string" ? [{ type: "text", text: sys }] : sys.map((b) => ({ ...b }));
+  const out: Block[] = [];
+  let split = false;
+  for (const b of list) {
+    if (b.type !== "text" || typeof b.text !== "string" || !b.text.includes(CACHE_BREAK)) {
+      out.push(b);
+      continue;
+    }
+    const [front, ...rest] = b.text.split(CACHE_BREAK);
+    const back = rest.join("");
+    const { cache_control: _cc, ...plain } = b;
+    if (front.trim() && back.trim()) {
+      out.push({ ...plain, text: front, cache_control: EPHEMERAL }, { ...plain, text: back });
+      split = true;
+    } else out.push({ ...b, text: front + back });
+  }
+  return { blocks: out, split };
+}
+
+/**
+ * Prompt caching: mark the stable front of the request so repeat calls read it from cache (about a tenth of the
+ * price, and a faster first token) instead of paying for it again.
+ *   - the tool definitions (cached on their own, so they still hit when the system prompt changes per call)
+ *   - the system prompt: all of it, or only the part before CACHE_BREAK when the rest changes per call
+ *   - a conversation (3+ messages): everything up to the newest message, so the next turn reads the history
+ * Blocks the caller already marked (e.g. a big data block before a per-call question) are kept and counted
+ * against the API's limit of 4. Prompts under the model's minimum size simply aren't cached; nothing breaks.
+ * Never changes the original request. (pure)
  */
 export function withCache(body: Body): Body {
   const out: Body = { ...body };
-  const sys = out.system;
-  if (typeof sys === "string" && sys.trim()) {
-    out.system = [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }];
-  } else if (Array.isArray(sys) && sys.length) {
-    const copy = sys.map((b) => ({ ...(b as object) })) as Record<string, unknown>[];
-    copy[copy.length - 1].cache_control = { type: "ephemeral" };
-    out.system = copy;
-  } else if (Array.isArray(out.tools) && out.tools.length) {
-    const tools = (out.tools as Record<string, unknown>[]).map((t) => ({ ...t }));
-    tools[tools.length - 1].cache_control = { type: "ephemeral" };
+  let left = MAX_BREAKPOINTS - countMarks(body);
+  if (Array.isArray(out.tools) && out.tools.length && !(out.tools as unknown[]).some(marked) && left > 0) {
+    const tools = (out.tools as Block[]).map((t) => ({ ...t }));
+    tools[tools.length - 1].cache_control = EPHEMERAL;
     out.tools = tools;
+    left--;
+  }
+  const sys = out.system;
+  if ((typeof sys === "string" && sys.trim()) || (Array.isArray(sys) && sys.length)) {
+    const { blocks, split } = systemBlocks(sys as string | Block[]);
+    if (split) left--;
+    else if (!blocks.some(marked) && left > 0) {
+      blocks[blocks.length - 1].cache_control = EPHEMERAL;
+      left--;
+    }
+    out.system = blocks;
+  }
+  const msgs = out.messages as { role: string; content: unknown }[] | undefined;
+  if (Array.isArray(msgs) && msgs.length >= 3 && left > 0 && countMarks({ messages: msgs }) === 0) {
+    const copy = msgs.map((m) => ({ ...m }));
+    const last = copy[copy.length - 1];
+    const content: Block[] = typeof last.content === "string" ? [{ type: "text", text: last.content }] : Array.isArray(last.content) ? (last.content as Block[]).map((b) => ({ ...b })) : [];
+    const i = content.length - 1;
+    if (i >= 0 && !(content[i].type === "text" && !String(content[i].text ?? "").trim())) {
+      content[i].cache_control = EPHEMERAL;
+      last.content = content;
+      out.messages = copy;
+    }
   }
   return out;
 }
@@ -53,14 +115,60 @@ export async function anthropic(body: Body, signal?: AbortSignal): Promise<Respo
     payload = JSON.stringify(full);
   }
   const res = await send(payload, signal);
-  // Meter what it cost (non-streaming answers carry their token counts).
+  // Meter what it cost. Non-streaming answers carry their token counts; a stream carries them in its
+  // message_start / message_delta events, read from a copy of the stream so the caller's reading is untouched.
   if (res.ok && !full.stream)
     res
       .clone()
       .json()
       .then((d: { usage?: Record<string, number> }) => record(String(full.model), d?.usage, hasImage))
       .catch(() => {});
+  if (res.ok && full.stream && res.body) {
+    const [mine, theirs] = res.body.tee();
+    void streamUsage(mine).then((u) => u && record(u.model || String(full.model), u.usage, hasImage, true));
+    return new Response(theirs, { status: res.status, statusText: res.statusText, headers: res.headers });
+  }
   return res;
+}
+
+/** The token counts of a streamed answer (SSE), or null if the stream had none. Never throws. */
+export async function streamUsage(body: ReadableStream<Uint8Array>): Promise<{ model: string; usage: Record<string, number> } | null> {
+  const usage: Record<string, number> = {};
+  let model = "";
+  let seen = false;
+  const take = (u: unknown) => {
+    if (!u || typeof u !== "object") return;
+    for (const [k, v] of Object.entries(u as Record<string, unknown>)) if (typeof v === "number") ((usage[k] = v), (seen = true));
+  };
+  try {
+    const reader = body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const line = (l: string) => {
+      if (!l.startsWith("data:")) return;
+      try {
+        const e = JSON.parse(l.slice(5).trim()) as { type?: string; message?: { model?: string; usage?: unknown }; usage?: unknown };
+        if (e.type === "message_start") ((model = e.message?.model ?? ""), take(e.message?.usage));
+        else if (e.type === "message_delta") take(e.usage); // output_tokens so far (final on the last delta)
+      } catch {
+        /* not JSON: skip */
+      }
+    };
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i: number;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        line(buf.slice(0, i).trimEnd());
+        buf = buf.slice(i + 1);
+      }
+    }
+    line(buf.trim());
+  } catch {
+    /* the caller stopped or the network dropped: count what we saw */
+  }
+  return seen ? { model, usage } : null;
 }
 
 async function send(payload: string, signal?: AbortSignal): Promise<Response> {
