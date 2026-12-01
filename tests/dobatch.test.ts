@@ -143,12 +143,13 @@ describe("grade forecaster", () => {
 });
 
 describe("math checker", () => {
-  it("runs math in a locked box", () => {
-    expect(runMath("return 1 - Math.pow(1 - 0.3, 4);")).toMatchObject({ ok: true });
-    expect((runMath("return 17*23") as { value: number }).value).toBe(391);
-    expect(runMath("return require('fs')").ok).toBe(false);
-    expect(runMath("while(true){}").ok).toBe(false);
-    expect(runMath("return process.env").ok).toBe(false);
+  it("runs math in a locked box", async () => {
+    expect(await runMath("return 1 - Math.pow(1 - 0.3, 4);")).toMatchObject({ ok: true });
+    expect(((await runMath("return 17*23")) as { value: number }).value).toBe(391);
+    expect((await runMath("return require('fs')")).ok).toBe(false);
+    expect((await runMath("while(true){}")).ok).toBe(false);
+    expect((await runMath("return process.env")).ok).toBe(false);
+    // the full escape suite is in tests/mathSandbox.test.ts
   });
   it("reads numbers out of answers", () => {
     expect(numbersIn("x = 3.5")).toContain(3.5);

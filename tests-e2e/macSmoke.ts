@@ -205,6 +205,25 @@ async function main() {
     return `${Math.round(box.width)}x${Math.round(box.height)}, ${await imgs.count()} images loaded`;
   });
 
+  // 2b. Math checker sandbox: the WebAssembly engine loads from inside the packaged app, computes real math,
+  // and untrusted code can't reach the main process or run forever.
+  await flow("math-sandbox", 20000, async () => {
+    const r = await app!.evaluate(async () => {
+      type Run = { ok: boolean; value?: unknown; error?: string };
+      const m = (process as unknown as { mainModule: { require: (p: string) => { runMath: (c: string) => Promise<Run> } } }).mainModule.require("./mathcheck");
+      const t = Date.now();
+      const good = await m.runMath("const a = 1, b = -5, c = 6; const d = Math.sqrt(b * b - 4 * a * c); return [(-b + d) / (2 * a), (-b - d) / (2 * a)];");
+      const ms = Date.now() - t;
+      const escape = await m.runMath('return Object.constructor("return process")().pid;');
+      const loop = await m.runMath("while (true) {}");
+      return { good, ms, escape, loop, pid: process.pid };
+    });
+    if (!r.good.ok || JSON.stringify(r.good.value) !== "[3,2]") throw new Error(`math sandbox did not compute: ${JSON.stringify(r.good)}`);
+    if (r.escape.ok && r.escape.value === r.pid) throw new Error("math code reached the main process");
+    if (r.loop.ok) throw new Error("an endless loop was not stopped");
+    return `quadratic [3,2] in ${r.ms}ms, escape blocked (${r.escape.error ?? "no access"}), loop ${r.loop.error}`;
+  });
+
   // 3. First run: name, school (one we don't list), the "homework help is ready" page, done.
   await flow("first-run", 45000, async () => {
     const o = overlay!;
