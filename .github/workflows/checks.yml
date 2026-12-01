@@ -38,6 +38,18 @@ jobs:
           path: evals/results/
           if-no-files-found: ignore
 
+  # Lints every workflow, including the shell inside run: blocks (shellcheck). A quote in an inline script
+  # once broke all 11 nightly suites without any check noticing (Dec 1 2026 review).
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.7
+        with:
+          args: -color
+
   # After the checks pass on main: GitHub builds Milo.app on a Mac, signs it, and publishes a release.
   # The installed app sees the release and updates itself.
   build-mac:

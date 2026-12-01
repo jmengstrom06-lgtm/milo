@@ -93,17 +93,7 @@ jobs:
           CODE=$?
           set -e
           SECS=$(( $(date +%s) - START ))
-          mkdir -p status
-          node -e '
-            const fs=require("fs");
-            const log=fs.readFileSync("run.log","utf8").split("\n");
-            const fails=log.filter(l=>/^\s*(FAIL|✗|×|MISS)\b/.test(l)).slice(0,15);
-            const score=[...log].reverse().find(l=>/\d+\s*\/\s*\d+|%|passed|failed/i.test(l))||"";
-            // measured AI cost of Milo's own calls (src/main/usage.ts costLog); eval harness models print their own
-            let usd=0, calls=0;
-            try { for (const l of fs.readFileSync(process.env.MILO_COST_LOG,"utf8").split("\n")) if (l.trim()) { usd+=JSON.parse(l).usd||0; calls++; } } catch {}
-            fs.writeFileSync("status/${{ matrix.suite }}.json", JSON.stringify({suite:"${{ matrix.suite }}", ok: Number(process.argv[1])===0, seconds:Number(process.argv[2]), score: score.trim().slice(0,200), cost_usd: Math.round(usd*1e4)/1e4, ai_calls: calls, fails, tail: log.slice(-25).join("\n")}));
-          ' "$CODE" "$SECS"
+          node tools/nightly-status.cjs "${{ matrix.suite }}" "$CODE" "$SECS" run.log "$MILO_COST_LOG"
           exit $CODE
       - if: always()
         uses: actions/upload-artifact@v4
@@ -189,6 +179,8 @@ jobs:
           git fetch --depth=1 origin reliability-data 2>/dev/null && git show FETCH_HEAD:scorecard.jsonl > "$RUNNER_TEMP/prev.jsonl" || : > "$RUNNER_TEMP/prev.jsonl"
           echo "History lines: $(wc -l < "$RUNNER_TEMP/prev.jsonl")"
       - name: Write the report
+        env:
+          NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,mac-build,mac-smoke
         run: |
           node tools/nightly-report.cjs art "$RUNNER_TEMP/prev.jsonl" --card "$RUNNER_TEMP/card.json" > nightly-report.md
           cat nightly-report.md >> "$GITHUB_STEP_SUMMARY"
@@ -199,22 +191,24 @@ jobs:
         with:
           name: nightly-report
           path: nightly-report.md
+          overwrite: true
       - name: Save tonight's scorecard (main only)
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        continue-on-error: true # history is nice to have: never let it turn the report red
         run: |
-          cp nightly-report.md "$RUNNER_TEMP/"
+          if [ ! -s "$RUNNER_TEMP/card.json" ]; then echo "No scorecard tonight (incomplete night)."; exit 0; fi
           git config user.name "milo-nightly"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if git ls-remote --exit-code --heads origin reliability-data >/dev/null; then
             git fetch --depth=1 origin reliability-data && git checkout -q -B data FETCH_HEAD
           else
             git checkout -q --orphan data && git rm -rq --cached . && git clean -fdxq -e art
-            printf '# Milo reliability data\n\nOne JSON line per nightly run (tools/nightly-report.cjs scorecard()). Written by the nightly report job.\n' > README.md
+            printf '# Milo reliability data\n\nOne JSON line per nightly run (numbers only, no logs): tools/nightly-report.cjs scorecard().\n' > README.md
             git add README.md
           fi
+          if grep -q "\"run\":\"$GITHUB_RUN_ID\"" scorecard.jsonl 2>/dev/null; then echo "Already saved for run $GITHUB_RUN_ID."; exit 0; fi
           cat "$RUNNER_TEMP/card.json" >> scorecard.jsonl
-          cp "$RUNNER_TEMP/nightly-report.md" latest-report.md
-          git add scorecard.jsonl latest-report.md
-          git commit -qm "Nightly scorecard $(date -u +%F) run ${{ github.run_id }}"
+          git add scorecard.jsonl
+          git commit -qm "Nightly scorecard $(date -u +%F) run $GITHUB_RUN_ID"
           git push -q origin data:reliability-data
           echo "Scorecard saved: $(wc -l < scorecard.jsonl) nights"

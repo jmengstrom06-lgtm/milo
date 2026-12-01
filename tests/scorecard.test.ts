@@ -12,7 +12,9 @@ const r = require("../tools/nightly-report.cjs") as {
   scorecard: (rows: unknown[], meta?: object) => Card;
   compare: (prev: Card | null, cur: Card) => string[];
   passTotal: (s: string) => { pass: number; total: number } | null;
+  withMissing: (rows: unknown[], expected?: string[]) => { suite: string; ok: boolean }[];
 };
+const st = require("../tools/nightly-status.cjs") as { status: (suite: string, code: number | string, secs: number | string, log: string, cost: string) => Record<string, unknown> };
 
 const row = (suite: string, ok: boolean, score: string, cost?: number) => ({ suite, ok, seconds: 60, score, cost_usd: cost, ai_calls: 3, fails: [], tail: "" });
 
@@ -21,6 +23,8 @@ describe("scorecard", () => {
     expect(r.passTotal("Router: 124/124 = 100.0%  (bar 95%)")).toEqual({ pass: 124, total: 124 });
     expect(r.passTotal("Spec: 3/3 ... End to end: 6/7")).toEqual({ pass: 6, total: 7 });
     expect(r.passTotal("Tests 1100 passed")).toBeNull();
+    expect(r.passTotal("11 of 11 study guide cases passed")).toEqual({ pass: 11, total: 11 });
+    expect(r.passTotal("SCORE 3 12 (and a stray 5/5)")).toEqual({ pass: 3, total: 12 });
     expect(r.passTotal("7/0")).toBeNull();
   });
 
@@ -64,11 +68,47 @@ describe("cost log (MILO_COST_LOG)", () => {
     costLog("claude-haiku-5-5", u, f);
     const lines = fs.readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(lines).toHaveLength(2);
+    expect(lines[0].usd).toBeCloseTo(0.007, 6); // 1000 in x $2/M + 500 out x $10/M
     expect(lines[0].usd).toBeCloseTo(costOf("claude-sonnet-5-5", u), 6);
     expect(lines[1]).toMatchObject({ model: "claude-haiku-5-5", in: 1000, out: 500 });
   });
   it("does nothing without a file, and never throws on a bad path", () => {
     expect(() => costLog("claude-sonnet-5-5", { input_tokens: 1 }, "")).not.toThrow();
     expect(() => costLog("claude-sonnet-5-5", { input_tokens: 1 }, "/nonexistent/dir/x.jsonl")).not.toThrow();
+    expect(fs.existsSync("/nonexistent/dir/x.jsonl")).toBe(false);
+  });
+});
+
+describe("never a silent or false green", () => {
+  it("no status files at all = NO RESULTS, not all green", () => {
+    const md = r.build(fs.mkdtempSync(path.join(os.tmpdir(), "empty-")), null, []);
+    expect(md).toContain("NO RESULTS");
+    expect(md).not.toContain("all green");
+  });
+  it("an expected suite with no status file is a failure", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "miss-"));
+    fs.mkdirSync(path.join(dir, "nightly-router", "status"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "nightly-router", "status", "router.json"), JSON.stringify(row("router", true, "124/124")));
+    const md = r.build(dir, null, ["router", "student"]);
+    expect(md).toContain("# Milo nightly: 1 failing");
+    expect(md).toContain("| student | **FAIL** | NO RESULT");
+  });
+  it("a malformed history line never breaks the report", () => {
+    const cur = r.scorecard([row("router", true, "124/124")]);
+    expect(r.compare({ not: "a card" } as unknown as Card, cur)[0]).toMatch(/First night/);
+  });
+});
+
+describe("suite status file (tools/nightly-status.cjs)", () => {
+  it("reads the score, fails, and cost; strips colors", () => {
+    const log = "PASS a\nFAIL b: wrong\n  MISS c\n\u001b[32mTests 12 passed\u001b[39m\nRouter: 9/10 = 90%";
+    const cost = '{"usd":0.5}\n{"usd":0.25}\nnot json\n';
+    const s = st.status("router", "1", "42", log, cost);
+    expect(s).toMatchObject({ suite: "router", ok: false, seconds: 42, score: "Router: 9/10 = 90%", cost_usd: 0.75, ai_calls: 2 });
+    expect(s.fails).toEqual(["FAIL b: wrong", "  MISS c"]);
+    expect(st.status("unit", 0, 5, "\u001b[32mTests 12 passed\u001b[39m", "").score).toBe("Tests 12 passed");
+  });
+  it("an explicit SCORE line wins over per-case lines", () => {
+    expect(st.status("x", 0, 1, "SCORE 7 9\ncase 5/5", "").score).toBe("SCORE 7 9");
   });
 });
