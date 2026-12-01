@@ -1,0 +1,50 @@
+# Watchdog: the autonomous test system must not stop silently. Every morning (9:17am Central) this fails,
+# and GitHub emails Jake, if no nightly finished in the last 26 hours or main's checks are red.
+name: watchdog
+on:
+  schedule:
+    - cron: "17 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  checks: read
+  contents: read
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Did the nightly run?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          R="repos/${{ github.repository }}"
+          since=$(date -u -d '26 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          runs=$(gh api "$R/actions/workflows/nightly.yml/runs?per_page=20" \
+            --jq "[.workflow_runs[] | select(.created_at >= \"$since\" and .status == \"completed\" and .conclusion != \"cancelled\" and .conclusion != \"skipped\")]")
+          n=$(echo "$runs" | jq length)
+          # a run whose gate skipped everything still "completes": count only runs whose report job ran
+          ran=0
+          for id in $(echo "$runs" | jq -r '.[].id'); do
+            c=$(gh api "$R/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name=="report" and .conclusion != "skipped")] | length')
+            ran=$((ran + c))
+          done
+          echo "Nightly runs finished in the last 26h: $n (with a report: $ran)"
+          echo "### Watchdog" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Nightly runs with a report in the last 26h: $ran" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ran" -eq 0 ]; then echo "::error::No nightly test run finished in the last 26 hours. The autonomous test system is not running."; exit 1; fi
+      - name: Is main green?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/${{ github.repository }}/commits/main" --jq .sha)
+          bad=$(gh api "repos/${{ github.repository }}/commits/$sha/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.name=="checks" and .status=="completed" and .conclusion!="success")] | length')
+          echo "- main $sha: failing 'checks' runs: $bad" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$bad" -gt 0 ]; then echo "::error::main's checks are red at $sha."; exit 1; fi

@@ -1,11 +1,14 @@
 # Nightly: every test Milo has, against the real AI, while Jake sleeps. 2:13am Central.
 # Each test writes a one-line status; the last job turns them into nightly-report.md, which the
-# nightly fixer (a Claude scheduled task) reads at 3am to fix what broke and write the morning report.
+# nightly supervisor (a Claude scheduled task) reads to fix what broke and write the morning report.
 # Uses the "milo tests" API key (capped at $100/month). Run by hand: Actions → nightly → Run workflow.
 name: nightly
 on:
+  # GitHub's cron is best-effort and has skipped runs (Dec 1 2026). Two start times; the gate below makes
+  # sure only one of them actually runs the tests each night. .github/workflows/watchdog.yml alerts if neither ran.
   schedule:
     - cron: "13 8 * * *"
+    - cron: "47 9 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -13,7 +16,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Scheduled runs: skip if another nightly already ran or is running in the last 5 hours.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          since=$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          others=$(gh api "repos/${{ github.repository }}/actions/workflows/nightly.yml/runs?per_page=10" \
+            --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }} and .created_at >= \"$since\" and (.conclusion // \"running\") != \"cancelled\")] | length")
+          if [ "$others" -gt 0 ]; then echo "Another nightly ran in the last 5 hours: skipping."; echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+
   test:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     name: ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -75,6 +100,8 @@ jobs:
           if-no-files-found: ignore
 
   mac:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     name: mac-build
     runs-on: macos-latest
     timeout-minutes: 40
@@ -131,8 +158,8 @@ jobs:
           if-no-files-found: ignore
 
   report:
-    needs: [test, mac]
-    if: always()
+    needs: [gate, test, mac]
+    if: always() && needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
