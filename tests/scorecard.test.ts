@@ -112,3 +112,29 @@ describe("suite status file (tools/nightly-status.cjs)", () => {
     expect(st.status("x", 0, 1, "SCORE 7 9\ncase 5/5", "").score).toBe("SCORE 7 9");
   });
 });
+
+describe("nightly.yml stays in sync with the report", () => {
+  const yml = fs.readFileSync(path.join(__dirname, "../.github/workflows/nightly.yml"), "utf8");
+  it("NIGHTLY_EXPECTED lists exactly the matrix suites plus the two Mac suites", () => {
+    const matrix = yml.match(/suite:\s*\[([^\]]+)\]/)![1].split(",").map((x) => x.trim());
+    const expected = yml.match(/NIGHTLY_EXPECTED:\s*(\S+)/)![1].split(",");
+    expect([...expected].sort()).toEqual([...matrix, "mac-build", "mac-smoke"].sort());
+  });
+  it("no suite status is written by an inline node -e script (a quote once broke every suite)", () => {
+    expect(yml).not.toMatch(/node -e '[\s\S]{0,400}status\/\$\{\{ matrix\.suite/);
+    expect(yml).toContain('node tools/nightly-status.cjs "${{ matrix.suite }}"');
+    expect(yml).toContain("node tools/nightly-status.cjs mac-build");
+  });
+  it("fail markers include ✗ and × lines", () => {
+    expect(st.status("x", 1, 1, "✗ wrong answer\n× also wrong\nFAILED-ish word", "").fails).toEqual(["✗ wrong answer", "× also wrong"]);
+  });
+  it("a stray non-status JSON in an artifact is ignored", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stray-"));
+    fs.mkdirSync(path.join(dir, "nightly-router"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "nightly-router", "router-last.json"), JSON.stringify({ cases: [1, 2] }));
+    fs.writeFileSync(path.join(dir, "nightly-router", "router.json"), JSON.stringify(row("router", true, "124/124")));
+    const md = r.build(dir, null, ["router"]);
+    expect(md).toContain("1 of 1 passed");
+    expect(md).not.toContain("undefined");
+  });
+});

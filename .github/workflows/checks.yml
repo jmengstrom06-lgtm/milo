@@ -43,6 +43,10 @@ jobs:
   workflows:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      SHELLCHECK_OPTS: -S warning # warnings and errors block; style/info notes don't
     steps:
       - uses: actions/checkout@v4
       - name: actionlint

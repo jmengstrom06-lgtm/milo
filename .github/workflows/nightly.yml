@@ -100,6 +100,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nightly-${{ matrix.suite }}
+          overwrite: true # 'Re-run failed jobs' reuses the run id
           path: |
             status/
             evals/results/
@@ -127,11 +128,7 @@ jobs:
           (npm run build && npx electron-builder --mac dir --arm64 --publish never) 2>&1 | tee run.log
           CODE=${PIPESTATUS[0]}
           set -e
-          mkdir -p status
-          node -e '
-            const fs=require("fs");const log=fs.readFileSync("run.log","utf8").split("\n");
-            fs.writeFileSync("status/mac.json", JSON.stringify({suite:"mac-build", ok:Number(process.argv[1])===0, seconds:Number(process.argv[2]), score:"", fails:log.filter(l=>/error/i.test(l)).slice(0,10), tail:log.slice(-25).join("\n")}));
-          ' "$CODE" "$(( $(date +%s) - START ))"
+          node tools/nightly-status.cjs mac-build "$CODE" "$(( $(date +%s) - START ))" run.log
           exit "$CODE"
       # Launch the built app and use it (first run, chat, Home base, settings, a minute idle, quit): tests-e2e/macSmoke.ts.
       # No accounts, keys or network: smoke mode with a local stand-in server. Writes status/mac-smoke.json itself.
@@ -155,11 +152,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nightly-mac
+          overwrite: true # 'Re-run failed jobs' reuses the run id
           path: status/
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: mac-smoke-shots
+          overwrite: true # 'Re-run failed jobs' reuses the run id
           path: test-results/mac-smoke/
           if-no-files-found: ignore
 

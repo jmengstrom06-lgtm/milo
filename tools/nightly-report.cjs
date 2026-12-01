@@ -24,7 +24,7 @@ function rowsOf(dir) {
         return null;
       }
     })
-    .filter(Boolean)
+    .filter((r) => r && typeof r.suite === "string") // only status files (an eval's own results JSON can sit next to them)
     .sort((a, b) => Number(a.ok) - Number(b.ok) || a.suite.localeCompare(b.suite));
 }
 
@@ -102,6 +102,7 @@ if (require.main === module) {
     const lines = fs.readFileSync(hist, "utf8").split("\n").filter((l) => l.trim());
     prev = lines.length ? JSON.parse(lines[lines.length - 1]) : null;
   } catch {}
+  if (!EXPECTED.length) console.error("WARNING: NIGHTLY_EXPECTED is empty: a missing suite would not show as a failure.");
   process.stdout.write(build(dir, prev));
   const i = args.indexOf("--card");
   if (i >= 0) {

@@ -5,7 +5,7 @@ const fs = require("fs");
 
 function status(suite, code, seconds, logText, costText) {
   const log = String(logText || "").split("\n");
-  const fails = log.filter((l) => /^\s*(FAIL|✗|×|MISS)\b/.test(l)).slice(0, 15);
+  const fails = log.filter((l) => /^\s*(?:(?:FAIL|MISS)\b|[✗×]\s)/.test(l)).slice(0, 15);
   // an explicit "SCORE <pass> <total>" line wins; else the last line that looks like a score
   const explicit = [...log].reverse().find((l) => /^\s*SCORE\s+\d+\s+\d+/.test(l));
   const score = explicit || [...log].reverse().find((l) => /\d+\s*\/\s*\d+|\d+ of \d+|%|passed|failed/i.test(l)) || "";
