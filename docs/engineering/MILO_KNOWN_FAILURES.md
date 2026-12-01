@@ -1,0 +1,39 @@
+# Milo known failures and root causes
+
+Every verified failure, its root cause, and its status. Fix root causes before symptoms: one root cause below
+explains several failures. Linear: team JAK, project Milo. Source: audits + nightly + fake student, Dec 1 2026.
+
+## Root causes (fix these, not the symptoms)
+
+| ID | Root cause | Evidence | Failures it explains | Status |
+|---|---|---|---|---|
+| RC1 | No shared conversation/session state. Each feature re-derives context from the raw sentence; actions (sweep, jobs, papers) never enter the conversation, and the chat prompt forbids claiming unseen actions | brain.ts:45, 309, 679-686; App.tsx:161, 2781-2903 | "nothing was done" after a sweep; counts shift; corrections and "what about calc?" fail; memory only learns from chat | TODO (largest architecture item) |
+| RC2 | No entity resolution. Class/assignment re-matched from strings at every hop, never carried forward | App.tsx:3663; classData.ts:251; main.ts:946, 1412; d2l.ts:339-361 | class named mid-sentence; wrong class from "final"/FINA; follow-ups lose the class | IN PROGRESS (branch brain-class-ref) |
+| RC3 | D2L data split across 4 caches with different parsers; nothing computes what students ask (running grade, exact date windows, syllabus answers) | radar.ts:186; d2l.ts:436; classesAsk.ts RULES; main.ts:2181 | calc grade "no scores"; due-tomorrow leads with today; syllabus not answered; counts disagree | TODO |
+| RC4 | Verification per feature and fails open; replies not grounded in a recorded outcome | jobs.ts:466; docWork.ts:286; doTask round limit returns ok; sweep-fill no readback; citations flagged not repaired | ghost citations (JAK-11); false "done"; part of JAK-12 | TODO |
+| RC5 | The real control flow (5,881-line App.tsx of ordered regex gates with time windows) is the least tested; benches test leaf functions with idealized inputs | App.tsx:3457-3886; run-classes.ts:161 bypasses retrieval | sweep-redo stealing "go back"; integration bugs pass CI | TODO (student agent + router multi-turn cases) |
+
+## Verified failures
+
+| Failure | Found by | Root cause | Linear | Status |
+|---|---|---|---|---|
+| Class named mid-sentence not matched; discussion loops on "Which class?" | fake student | RC2 | | fix in progress |
+| "What's my grade in calc" says no scores when D2L has scored items | fake student | RC3 | | TODO |
+| Syllabus questions answered by asking the student to open it | fake student | RC3 | | TODO |
+| "Due tomorrow" list leads with today's items | fake student | RC3 | | TODO |
+| Worksheet filled, then a reply says nothing was done | fake student | RC1 | | TODO |
+| Counts shift between turns ("8 things" then "13") | fake student | RC1, RC3 | | TODO |
+| Writer cites papers not in its reference list | assignments bench | RC4 | JAK-11 | TODO |
+| Assignments end-to-end fails about half the runs, different case each time | assignments bench | RC4 + single-sample wall-clock gates | JAK-12 | TODO |
+| Accented author names flagged as made up | assignments bench | checker regex | | FIXED (PR #102) |
+| Quiz due time may show close time (calendar feed) | fake D2L | parseIcs keeps the later entry | JAK-9 | TODO (confirm real feed) |
+| Rubric level matched by a field Brightspace may not send | fake D2L | | JAK-10 | TODO |
+| GitHub skipped the scheduled nightly; fixer suspended (Mac absent) | Dec 1 morning check | best-effort cron; device-bound task | | backup cron + gate + watchdog (PR #105); cloud supervisor needs Jake's OK |
+| Mac nightly job got no runner, cancelled after 15 min | baseline nightly | GitHub macOS capacity | | watch for recurrence |
+
+## Inferred risks (not yet reproduced: reproduce before fixing)
+
+- Sweep on an editable Google Doc/Word worksheet: cmd+a then type could replace the whole document (main.ts:1874).
+- No timeout or abort on Claude calls: a hung request hangs the feature and "stop" can't end it.
+- Assistant-only inserts may make the chat history start on an assistant turn (possible API error).
+- Two Chrome profiles with the extension may fight over the bridge in a reconnect loop.

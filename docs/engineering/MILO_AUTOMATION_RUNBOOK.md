@@ -1,0 +1,45 @@
+# Milo automation runbook
+
+How Milo's autonomous engineering runs, what each part does, and what needs Jake. If you are a new agent or
+developer, read this, then MILO_CAPABILITY_MATRIX.md and MILO_KNOWN_FAILURES.md.
+
+## What runs, and when (all on GitHub Actions unless noted)
+
+| What | When | Does | Proves it ran |
+|---|---|---|---|
+| `checks` | every push and PR | typecheck, ~1,200 unit tests, real-AI router eval, workflow lint (actionlint + shellcheck) | check run on the commit |
+| `mac-smoke` | PRs touching src/ | builds Milo.app on macOS and runs 11 smoke flows on the real app | check run |
+| `writing-eval`, `sweep-eval`, `student-eval` | PRs touching their code (student is report-only) | real-AI benches | check run |
+| `security` | PRs, main, weekly | CodeQL, gitleaks, npm audit, bundle secret scan | check run |
+| `nightly` | 08:13 UTC, backup 09:47 UTC (2:13/3:47am CST) | every suite + Mac build + Mac smoke + fake student; a gate prevents double runs | report job log after `===== NIGHTLY REPORT =====` |
+| scorecard | end of each nightly on main | appends one JSON line (numbers only) to branch `reliability-data` / `scorecard.jsonl`; report shows better/worse vs last night | the branch history |
+| `watchdog` | 15:17 and 21:17 UTC | fails (GitHub emails Jake) if no nightly on main produced a report in 26h, or main's checks are red/missing | its own run |
+| Supervisor (Claude scheduled task) | after the nightly | reads results, files Linear issues, test-first fixes with independent review, morning report | Jake's notification |
+
+GitHub's cron is best-effort (it skipped the nightly on Dec 1 2026): that is why there are two start times and a
+watchdog. GitHub also disables scheduled workflows in a public repo after 60 days without commits.
+
+## Budgets
+- AI for tests: the "milo tests" Anthropic workspace key (GitHub secret ANTHROPIC_API_KEY), capped at $100/month.
+  The nightly report shows measured cost of Milo's non-streaming calls per suite; the fake student caps itself at $2.
+- Supabase test copy: free plan project milo-test. Live Supabase is never used by tests.
+- Mac runners: free (public repo).
+
+## Change classes
+- **Low risk, may merge automatically** when every check is green AND an independent reviewer (a fresh agent that
+  didn't write it) found nothing blocking: tests, evals, fake environments, docs, CI that only reports, and Milo
+  logic fixes that a failing test proved and a passing test now covers.
+- **High risk, needs Jake's approval:** anything touching auth, Supabase schema/functions/secrets, billing,
+  updates/release/signing, permissions, the extension's capabilities, security fixes, anything that could let
+  Milo submit graded work or post to D2L, new paid services, deleting or loosening any test.
+- Every push to main publishes a release to students (checks.yml build-mac). Treat a main merge of app code as a
+  production deploy.
+
+## Rules for every fix
+Reproduce, write the failing test, find the root cause (see RC1-RC5 in MILO_KNOWN_FAILURES.md), smallest durable
+fix, run related + full tests, independent review, then merge by the rules above. Never weaken, skip or delete a
+test or lower a bar to make something pass. Never claim success without the check that proves it.
+
+## Resuming after a context reset
+The current checkpoint lives in the claude.ai project doc `claude/milo-engineering-checkpoint.md`. Open PRs:
+`gh api "repos/jmengstrom06-lgtm/milo/pulls?state=open"`. GraphQL is blocked here; use REST.
