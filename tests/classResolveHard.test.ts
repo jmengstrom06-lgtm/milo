@@ -204,6 +204,10 @@ describe("draft edits: only things that act on the draft", () => {
     "fix the grammar and finish the last part",
     "add the replies to alex and jordan",
     "fill in the brackets",
+    // PR #108 student-eval (head 1aac2c8), turn 2: details for the open draft
+    "ok but wait the brackets are everywhere. can u just write it out like i actually picked a source? my source is a article about microplastics in drinking water, by a researcher at a university. not sure the exact title yet",
+    "write it again but less formal",
+    "my source is a blog by a nurse",
   ])("edit: %s", (s) => expect(followsUpDraft(s)).toBe(true));
 });
 

@@ -416,6 +416,8 @@ const DRAFT_OBJ = String.raw`(?:it|this|that|the (?:draft|post|reply|replies|res
 /** Things that act on the draft on screen. */
 const EDIT: RegExp[] = [
   new RegExp(String.raw`\b(?:shorten|lengthen|expand|trim|tighten|rewrite|re-?write|redo|reword|fix|finish|complete|change|edit|tweak|polish|clean up|tone down|cut)\s+${DRAFT_OBJ}\b`),
+  /\bwrite (?:it|this|that) (?:out|again|over|like|as if|without)\b/, // "write it out like i actually picked a source"
+  /\bmy (?:source|article|example) (?:is|was|would be)\b/, // details to fill the draft's [brackets] with
   new RegExp(String.raw`\bmake\s+${DRAFT_OBJ}\b.*\b(?:shorter|longer|simpler|clearer|better|casual|formal|friendlier|wordy|stiff|personal|detailed|sound)\b`),
   /\b(?:add|include|write|put in|fill in|fill)\s+(?:the |my |a |an |some |more )?(?:replies|reply|responses?|brackets?|blanks?|sources?|citations?|quotes?|(?:\w+ )?examples?)\b/,
   /\b(?:sound(?:s)?(?: more)? like me|in my (?:own )?voice|too (?:long|short|formal|stiff|wordy|casual|robotic)|less wordy|got cut(?: off)?|cut off|is cut off)\b/,
