@@ -3,6 +3,8 @@
 An AI student drives Milo through real jobs, against the fake D2L (`evals/fakeD2L`, its `defaultSeed`) and the
 page fixtures, and reports what broke. Runs every night (`student` in `.github/workflows/nightly.yml`) and on
 pull requests that touch it or the fake D2L (`.github/workflows/student-eval.yml`, also Run workflow by hand).
+On pull requests it only reports (scores in the job summary, so Milo findings don't block a harness change);
+the nightly suite fails on them.
 
 ## How a scenario runs
 
