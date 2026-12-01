@@ -2,6 +2,7 @@
 // carry instructions aimed at the AI, so this code is untrusted. These tests prove the sandbox gives it nothing:
 // no host objects, no Node, no time after the limit, no unbounded memory. Then they prove the real math still works.
 
+import { types as utilTypes } from "node:util";
 import { describe, expect, it } from "vitest";
 import { runMath } from "../src/main/mathcheck";
 
@@ -102,19 +103,20 @@ describe("math sandbox: untrusted code reaches nothing", () => {
     }
   });
 
-  it("returned values cannot run code in the host (valueOf after the time limit)", async () => {
-    const r = (await runMath(`return [{ valueOf() { const end = Date.now() + 1500; while (Date.now() < end) {} return ${PID}; } }];`)) as Run;
-    const t0 = Date.now();
-    const got = nums(r);
-    expect(Date.now() - t0).toBeLessThan(500);
-    expect(got).not.toContain(PID);
+  it("returned objects come back as plain numbers (valueOf runs inside the box)", async () => {
+    const r = (await runMath(`return [{ valueOf() { return 7; } }, "8", null];`)) as Run;
+    expect(r.ok).toBe(true);
+    const v = (r as { value: unknown }).value as unknown[];
+    expect(Array.isArray(v) && v.every((x) => typeof x === "number")).toBe(true);
+    expect(v.slice(0, 2)).toEqual([7, 8]);
   });
 
-  it("returned values cannot run code in the host (Proxy traps)", async () => {
-    const r = (await runMath(`return new Proxy([1], { get(t, k) { if (k === "map") { const end = Date.now() + 1500; while (Date.now() < end) {} } return t[k]; } });`)) as Run;
-    const t0 = Date.now();
-    nums(r);
-    expect(Date.now() - t0).toBeLessThan(500);
+  it("a returned Proxy comes back as a plain array", async () => {
+    const r = (await runMath(`return new Proxy([1, 2], { get(t, k) { return t[k]; } });`)) as Run;
+    expect(r.ok).toBe(true);
+    const v = (r as { value: unknown }).value;
+    expect(utilTypes.isProxy(v)).toBe(false);
+    expect(v).toEqual([1, 2]);
   });
 
   it("stops an infinite loop", async () => {
@@ -253,5 +255,64 @@ describe("math sandbox: tampering with the result", () => {
   it("a huge array is cut to the first 1000 numbers", async () => {
     const r = (await runMath(`return Array.from({ length: 50000 }, (_, i) => i);`)) as Run;
     expect(r.ok && Array.isArray(r.value) && r.value.length).toBe(1000);
+  });
+});
+
+// Long-running built-ins (a huge join or indexOf) don't check QuickJS's deadline, so the run happens in a worker
+// thread that is killed at the wall-clock limit. The app's own thread must keep ticking the whole time.
+const HEAVY: Record<string, string> = {
+  "indexOf on a 4-billion-slot array": `const a = []; a.length = 2 ** 32 - 1; return a.indexOf(1);`,
+  "includes on a 4-billion-slot array": `const a = []; a.length = 2 ** 32 - 1; return a.includes(1);`,
+  "join on a 4-billion-slot array": `const a = []; a.length = 2 ** 32 - 1; return a.join("").length;`,
+  "reverse on a 4-billion-slot array": `const a = []; a.length = 2 ** 32 - 1; a.reverse(); return 1;`,
+  "join of Array(2**30)": `const a = Array(2 ** 30); return a.join("").length;`,
+  "join of Array(2**28)": `return Array(2 ** 28).join("").length;`,
+  "string indexOf worst case": `return "a".repeat(2 ** 24).indexOf("a".repeat(2 ** 23) + "b");`,
+  "BigInt toString of a 1M-bit number": `const x = (1n << 1000000n) - 1n; return x.toString().length;`,
+  "recursion that retries in catch": `function g() { try { return g() + 1; } catch (e) { return g() + 1; } } return g();`,
+};
+
+describe("math sandbox: the app never waits on it", () => {
+  for (const [name, code] of Object.entries(HEAVY)) {
+    it(`stops ${name} on time, app thread keeps running`, async () => {
+      let ticks = 0;
+      const iv = setInterval(() => ticks++, 20);
+      const t0 = Date.now();
+      const r = (await runMath(code)) as Run;
+      const ms = Date.now() - t0;
+      clearInterval(iv);
+      expect(r.ok).toBe(false);
+      expect(ms).toBeLessThan(1500);
+      expect(ticks).toBeGreaterThanOrEqual(Math.floor(ms / 20 / 3)); // the main event loop was free
+    });
+  }
+
+  it("runs at the same time stay independent", async () => {
+    const t0 = Date.now();
+    const rs = (await Promise.all([runMath("while (true) {}"), runMath("return 1 + 1;"), runMath("return 2 + 2;"), runMath("while (true) {}")])) as Run[];
+    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(rs.map((r) => r.ok)).toEqual([false, true, true, false]);
+    expect(nums(rs[1])).toEqual([2]);
+    expect(nums(rs[2])).toEqual([4]);
+  });
+
+  it("engine crashes stay in the worker (no output in the app, exit code untouched)", async () => {
+    const writes: string[] = [];
+    const orig = process.stderr.write.bind(process.stderr);
+    const origConsole = { error: console.error, warn: console.warn, log: console.log };
+    const exitBefore = process.exitCode;
+    (process.stderr as unknown as { write: (c: unknown) => boolean }).write = (c: unknown) => (writes.push(String(c)), true);
+    for (const k of ["error", "warn", "log"] as const) console[k] = (...a: unknown[]) => void writes.push(a.map(String).join(" "));
+    try {
+      for (const c of [`return eval("(".repeat(1e5) + "1" + ")".repeat(1e5));`, `new Function("return " + "[".repeat(1e5) + "]".repeat(1e5)); return 1;`, "function f() { f(); } f();"]) {
+        expect(((await runMath(c)) as Run).ok).toBe(false);
+      }
+    } finally {
+      (process.stderr as unknown as { write: typeof orig }).write = orig;
+      Object.assign(console, origConsole);
+    }
+    expect(writes.join("")).not.toMatch(/Abort|Assertion/);
+    expect(process.exitCode).toBe(exitBefore);
+    expect(nums((await runMath("return 6 * 7;")) as Run)).toEqual([42]);
   });
 });

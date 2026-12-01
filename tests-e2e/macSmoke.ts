@@ -205,8 +205,8 @@ async function main() {
     return `${Math.round(box.width)}x${Math.round(box.height)}, ${await imgs.count()} images loaded`;
   });
 
-  // 2b. Math checker sandbox: the WebAssembly engine loads from inside the packaged app, computes real math,
-  // and untrusted code can't reach the main process or run forever.
+  // 2b. Math checker sandbox: its worker thread and WebAssembly engine load from inside the packaged app, it
+  // computes real math, untrusted code finds nothing, and a long built-in is cut off while the app keeps running.
   await flow("math-sandbox", 20000, async () => {
     const r = await app!.evaluate(async () => {
       type Run = { ok: boolean; value?: unknown; error?: string };
@@ -214,14 +214,20 @@ async function main() {
       const t = Date.now();
       const good = await m.runMath("const a = 1, b = -5, c = 6; const d = Math.sqrt(b * b - 4 * a * c); return [(-b + d) / (2 * a), (-b - d) / (2 * a)];");
       const ms = Date.now() - t;
-      const escape = await m.runMath('return Object.constructor("return process")().pid;');
-      const loop = await m.runMath("while (true) {}");
-      return { good, ms, escape, loop, pid: process.pid };
+      const blocked = await m.runMath('return Object.constructor("return process")().pid;');
+      let ticks = 0;
+      const iv = setInterval(() => ticks++, 20);
+      const h0 = Date.now();
+      const heavy = await m.runMath("const a = []; a.length = 2 ** 32 - 1; return a.indexOf(1);");
+      const heavyMs = Date.now() - h0;
+      clearInterval(iv);
+      return { good, ms, blocked, heavy, heavyMs, ticks, pid: process.pid };
     });
     if (!r.good.ok || JSON.stringify(r.good.value) !== "[3,2]") throw new Error(`math sandbox did not compute: ${JSON.stringify(r.good)}`);
-    if (r.escape.ok && r.escape.value === r.pid) throw new Error("math code reached the main process");
-    if (r.loop.ok) throw new Error("an endless loop was not stopped");
-    return `quadratic [3,2] in ${r.ms}ms, escape blocked (${r.escape.error ?? "no access"}), loop ${r.loop.error}`;
+    if (r.blocked.ok && r.blocked.value === r.pid) throw new Error("math code reached the app");
+    if (r.heavy.ok || r.heavyMs > 2000) throw new Error(`a long built-in was not stopped on time (${r.heavyMs}ms, ${JSON.stringify(r.heavy)})`);
+    if (r.ticks < r.heavyMs / 20 / 3) throw new Error(`the app's main thread stalled during a math run (${r.ticks} ticks in ${r.heavyMs}ms)`);
+    return `quadratic [3,2] in ${r.ms}ms, nothing reachable (${r.blocked.error ?? "no access"}), long built-in stopped in ${r.heavyMs}ms with ${r.ticks} main-thread ticks`;
   });
 
   // 3. First run: name, school (one we don't list), the "homework help is ready" page, done.
