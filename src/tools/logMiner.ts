@@ -91,6 +91,8 @@ export function mineSession(lines: LogLine[], session: string, opts: { slowMs?: 
       const toMilo = ["direct", "addressed", "pushToTalk", "forced", "followWindow"].some((f) => l[f] === true || l[f] === "true");
       const flagged = ["direct", "addressed", "pushToTalk", "forced", "followWindow"].some((f) => f in l);
       if (flagged && !toMilo) continue;
+      // just "Hey Milo": he chimes and waits for the command, so there's no reply to time (Nov 30 false alarm)
+      if (/^\W*(?:(?:hey|hi|hello|okay|ok|yo)\W+)?(?:milo|mylo)\W*$/i.test(str(l.text, 200))) continue;
       heard = str(l.text, 200);
       heardAt = ms;
       heardAtT = l.t ?? "";

@@ -339,6 +339,7 @@ export default function App() {
   const resumeDepth = useRef(0);
   const lastCommand = useRef<string | null>(null);
   const lastCommandAt = useRef(0);
+  const wokeAt = useRef(0); // when a bare "Hey Milo" got the chime and "Yeah?"
   // The "Got it" card: what Milo heard, waiting for go / cancel / more.
   const [pending, setPending] = useState<{ text: string; progress: number; unfinished: boolean } | null>(null);
   const pendingRef = useRef<{ text: string; started: number; unfinished: boolean; first?: number; smart?: boolean } | null>(null);
@@ -4404,13 +4405,14 @@ export default function App() {
         setPendingCmd(joined, true);
         return;
       }
-      if (direct && !pushToTalk && !forced && !pendingRef.current && !addressed && !answering && looksLikeBackground(text)) {
+      if (direct && !pushToTalk && !forced && !pendingRef.current && !addressed && !answering && looksLikeBackground(text, Date.now() - wokeAt.current < 15000)) {
         bb("ignored_background", { text: text.slice(0, 120) });
         followUntil.current = 0;
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
         setEarState(e.mode === "off" ? "off" : "waiting");
         return;
       }
+      wokeAt.current = 0; // only the first thing said after "Yeah?" gets the pass
       bb("heard", { text, direct, addressed, pushToTalk, forced, followWindow: Date.now() < followUntil.current, cardUp: !!pendingRef.current }); // you said "Milo" again: that's a NEW command, not more of the last one
       // Did Milo just hear HIMSELF? (Speakers leaking into the mic right after an "interruption".)
       if (Date.now() - e.bargedAt < 20000 && isEcho(text, lastSaid.current)) {
@@ -4444,6 +4446,7 @@ export default function App() {
           // Just "Hey Milo": chime and show "Yeah?" without talking, so his ears stay open for your command.
           setMood("listening");
           followUntil.current = Date.now() + 15000; // "Milo" ... (pause) ... command: people take a breath
+          wokeAt.current = Date.now();
           sfx.chime();
           setHeard(null);
           setBubble("Yeah?");
@@ -4457,6 +4460,7 @@ export default function App() {
           // Just "Milo." — he's listening, wait for the actual command.
           setMood("listening");
           followUntil.current = Date.now() + 10000;
+          wokeAt.current = Date.now();
           sfx.chime();
           setBubble("Yeah?");
           setTimeout(() => setBubble((b) => (b === "Yeah?" ? null : b)), 4000);

@@ -33,6 +33,15 @@ describe("log miner", () => {
     expect(mineSession([L(0, "app", "heard", { text: "hi" }), L(2_000, "app", "say", { text: "hey" })], "s")).toEqual([]);
   });
 
+  // Nov 30: "Hello, Milo." got the chime and "Yeah?" (no speech, by design); the next spoken line came 24s later after
+  // the student picked an area, and the miner called it a 24s reply to "Hello, Milo."
+  it("a bare 'Hey Milo' is not a request to time", () => {
+    for (const hi of ["Hello, Milo.", "Hey, Milo.", "Milo.", "Hi Milo!", "Okay, Milo"]) {
+      expect(mineSession([L(0, "app", "heard", { text: hi, addressed: true }), L(24_000, "app", "say", { text: "What should I do for you?" })], "s"), hi).toEqual([]);
+    }
+    expect(mineSession([L(0, "app", "heard", { text: "Hello, Milo. What's due?", addressed: true }), L(24_000, "app", "say", { text: "x" })], "s")).toHaveLength(1);
+  });
+
   it("ignores background talk not said to Milo", () => {
     const inc = mineSession([L(0, "app", "heard", { text: "bro where is ethan", addressed: false, direct: false }), L(30_000, "app", "say", { text: "x" }), L(31_000, "update", "error")], "s");
     expect(inc.map((i) => i.kind)).toEqual(["error"]);
