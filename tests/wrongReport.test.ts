@@ -13,6 +13,14 @@ import {
   buildReport,
   CONSENT_TEXT,
   deleteWrongReport,
+  exchangeToReport,
+  noteAsk,
+  noteReply,
+  PREVIEW_NOTE,
+  previewReport,
+  readCapped,
+  REPLY_WINDOW_MS,
+  REPORT_MAX_BYTES,
   fingerprint,
   listWrongReports,
   oneLine,
@@ -52,6 +60,9 @@ describe("one copy of the rules on both sides", () => {
     expect(routes).toContain("asStudent(token)");
     expect(routes).not.toMatch(/\badmin\./);
     expect(src).toMatch(/case "report": return await report\(req, token\)/);
+    expect(routes).toContain("readCapped(req.body, REPORT_MAX_BYTES)"); // capped read, never req.text()/req.json()
+    expect(routes.slice(0, routes.indexOf("async function reports("))).not.toMatch(/req\.(text|json|arrayBuffer)\(/);
+    expect(routes).toContain('rpc("wrong_report_times")'); // rate from the append-only log
   });
 });
 
@@ -72,8 +83,24 @@ describe("redaction (before anything is sent)", () => {
     expect(masked("it's 109876543")).toBe("it's [id]");
     expect(masked("ssn 123-45-6789")).toBe("ssn [id]");
   });
+  it("masks spelled-out and disguised ones too (review findings)", () => {
+    const cases: [string, string][] = [
+      ["email me at gmail dot com", "email [email]"],
+      ["jake [at] tcu (dot) edu", "[email]"],
+      ["kid (at) school.edu", "[email]"],
+      ["kid {at} tcu {dot} edu", "[email]"],
+      ["kid\uFF20tcu\u3002edu", "[email]"], // fullwidth at sign, ideographic full stop
+      ["call 8 1 7 5 5 5 0 1 4 2", "call [phone]"],
+      ["\uFF18\uFF11\uFF17\uFF15\uFF15\uFF15\uFF10\uFF11\uFF14\uFF12", "[phone]"], // fullwidth digits
+      ["ssn 123 45 6789", "ssn [id]"],
+      ["it's 123456789012", "it's [id]"], // 11+ digits
+      ["acct 1234 5678 90", "acct [phone]"],
+      ["817-555-01 42", "[phone]"],
+    ];
+    for (const [input, want] of cases) expect(masked(input), input).toBe(want);
+  });
   it("leaves ordinary school numbers alone", () => {
-    for (const s of ["my grade is 86.4%", "pi is 3.14159265", "the answer is 1,000,000", "Chapter 11 quiz at 11:59 PM", "due 2026-12-03", "page 123456", "x = 0.0001234567"]) {
+    for (const s of ["my grade is 86.4%", "pi is 3.14159265", "the answer is 1,000,000", "Chapter 11 quiz at 11:59 PM", "due 2026-12-03", "due 12-03-2026", "page 123456", "x = 0.0001234567", "scores 90 85 77 92", "WWI was 1914-1918", "Exam 2: 91 out of 100", "I looked at the dot product", "I meet at noon"]) {
       expect(redact(s), s).toEqual({ text: s, count: 0 });
     }
   });
@@ -193,12 +220,26 @@ describe("consent gate", () => {
     expect(await sendWrongReport(input, deps(true, { status: 429, data: { text: "Try again in 3 minutes." } }).d)).toMatchObject({ ok: false, text: "Try again in 3 minutes." });
     expect((await sendWrongReport({ student: "x", milo: "" }, deps(true).d)).ok).toBe(false);
   });
-  it("the consent says what goes and what never does", () => {
+  it("the consent and the preview note promise only what is true", () => {
     const all = CONSENT_TEXT.join(" ");
     expect(all).toMatch(/send this conversation snippet to Milo's team/i);
-    expect(all).toMatch(/never your screen, files, grades, D2L or email/i);
+    expect(all).toMatch(/only your message, Milo's reply and your note/i);
+    for (const t of [all, PREVIEW_NOTE]) {
+      expect(t).toMatch(/Milo tries to hide emails, phone numbers and ID numbers/);
+      expect(t).toMatch(/Check the preview/);
+      expect(t).toMatch(/can include grades or names/);
+      expect(t).not.toMatch(/\bnever\b|are hidden|hidden first|\bwithout\b/i); // no promise the masking can't keep
+      expect(t).not.toMatch(/—/);
+    }
     expect(all).toMatch(/delete/i);
-    for (const line of CONSENT_TEXT) expect(line).not.toMatch(/—/);
+  });
+  it("the preview is exactly what is sent", async () => {
+    const { post, d } = deps(true);
+    const full = { ...input, milo: "m".repeat(1200) + " call 817-555-0142", askedAt: Date.now() - 9000, answeredAt: Date.now() - 2000 };
+    await sendWrongReport(full, d);
+    const [, body] = post.mock.calls[0] as unknown as [string, unknown];
+    expect(previewReport(full, d.version)).toEqual(body);
+    expect((body as { milo_text: string }).milo_text.length).toBeGreaterThan(1200); // not cut for display
   });
   it("the yes is saved on this Mac and can be taken back", () => {
     expect(prefs().reportConsent).toBe(0);
@@ -214,6 +255,74 @@ describe("consent gate", () => {
     expect(post).toHaveBeenCalledTimes(1);
     await deleteWrongReport("11111111-1111-1111-1111-111111111111", d);
     expect(post).toHaveBeenLastCalledWith("report-delete", { id: "11111111-1111-1111-1111-111111111111" });
+  });
+});
+
+describe("reading a request body with a hard cap", () => {
+  const stream = (chunks: string[], onCancel = () => {}) =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        for (const x of chunks) c.enqueue(new TextEncoder().encode(x));
+        c.close();
+      },
+      cancel: onCancel,
+    });
+  it("reads a normal body", async () => {
+    expect(await readCapped(stream(['{"a":', '"b"}']), REPORT_MAX_BYTES)).toBe('{"a":"b"}');
+    expect(await readCapped(null, 10)).toBe("");
+    expect(await readCapped(new Request("http://x", { method: "POST", body: "héllo" }).body, 6)).toBe("héllo"); // bytes, not chars
+  });
+  it("stops at the cap even when chunked with no content-length", async () => {
+    const cancel = vi.fn();
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulled++;
+        c.enqueue(new Uint8Array(10_000));
+      },
+      cancel,
+    });
+    expect(await readCapped(endless, REPORT_MAX_BYTES)).toBeNull();
+    expect(pulled).toBeLessThan(10);
+    expect(cancel).toHaveBeenCalled();
+    expect(await readCapped(stream(["x".repeat(REPORT_MAX_BYTES), "y"]), REPORT_MAX_BYTES)).toBeNull();
+  });
+});
+
+describe("which exchange \"that's wrong\" reports", () => {
+  const t0 = Date.UTC(2026, 11, 2, 15);
+  it("Milo's answer to the student's last request, not a 'let me look' before it", () => {
+    let t = noteAsk([], "what's my stats grade", t0);
+    t = noteReply(t, "Let me check D2L…", t0 + 1000, "classes");
+    t = noteReply(t, "You have a 72%.", t0 + 4000, "classes");
+    t = noteAsk(t, "that's wrong", t0 + 9000);
+    t = noteReply(t, "Sorry about that. Check it and hit send.", t0 + 9500, "classes", true);
+    expect(exchangeToReport(t)).toEqual({ student: "what's my stats grade", milo: "You have a 72%.", feature: "classes", askedAt: t0, answeredAt: t0 + 4000 });
+  });
+  it("never a 'Thanks, sent' or a heads-up Milo started himself", () => {
+    let t = noteAsk([], "explain mitosis", t0);
+    t = noteReply(t, "Mitosis makes 4 cells.", t0 + 3000, "chat");
+    t = noteReply(t, "Thanks. Sent to Milo's team so I get it right next time.", t0 + 60e3, "chat", true); // report card (button)
+    t = noteReply(t, "Heads up: Essay 2 is due tomorrow.", t0 + 120e3, "chat", true); // nudge
+    t = noteAsk(t, "you got that wrong", t0 + 130e3);
+    expect(exchangeToReport(t)?.milo).toBe("Mitosis makes 4 cells.");
+  });
+  it("saying it twice still reports the same answer, not Milo's 'sorry'", () => {
+    let t = noteAsk([], "whats due tomorrow", t0);
+    t = noteReply(t, "Nothing is due.", t0 + 2000, "classes");
+    t = noteAsk(t, "that's wrong", t0 + 5000);
+    t = noteReply(t, "Sorry about that.", t0 + 5500, "classes"); // even if not marked aside
+    t = noteAsk(t, "that's not right", t0 + 9000);
+    expect(exchangeToReport(t)).toMatchObject({ student: "whats due tomorrow", milo: "Nothing is due." });
+  });
+  it("nothing to report when the last request got no answer, or the line came much later", () => {
+    let t = noteAsk([], "open my notes", t0);
+    t = noteAsk(t, "that's wrong", t0 + 2000);
+    expect(exchangeToReport(t)).toBeNull();
+    let u = noteAsk([], "quiz me", t0);
+    u = noteReply(u, "Here's a fact I noticed.", t0 + REPLY_WINDOW_MS + 1, "chat");
+    u = noteAsk(u, "that's wrong", t0 + REPLY_WINDOW_MS + 5000);
+    expect(exchangeToReport(u)).toBeNull();
   });
 });
 
@@ -325,6 +434,9 @@ describe("approved regressions (what gates)", () => {
     expect(approvedProblem({ ...approved, evidence: { student: "x" } }, "classes")).toMatch(/real report/);
     expect(approvedProblem({ ...approved, reviewedBy: "" }, "classes")).toMatch(/reviewedBy/);
     expect(approvedProblem({ ...approved, case: { ask: "TODO" } }, "classes")).toMatch(/TODO/);
+    expect(approvedProblem({ ...approved, case: { ask: "email kid@tcu.edu my grade", snap: "ALL", expect: { says: ["86"] } } }, "classes")).toMatch(/private data/);
+    expect(approvedProblem({ ...approved, case: { ask: "my id is 109876543", snap: "ALL", expect: { says: ["86"] } } }, "classes")).toMatch(/private data/);
+    expect(approvedProblem({ ...approved, case: { id: "wr-0123456789abcdef", ask: "what's my stats grade", snap: "ALL", expect: { says: ["86"] } } }, "classes")).toBeNull();
     expect(approvedProblem(approved, "router")).toMatch(/suite/);
     expect(approvedProblem(approved, "classes")).toBeNull();
   });
@@ -344,7 +456,7 @@ describe("approved regressions (what gates)", () => {
     for (const suite of ["router", "classes", "student"]) {
       const dir = path.join(REGRESSIONS_DIR, suite);
       if (!fs.existsSync(dir)) continue;
-      for (const f of fs.readdirSync(dir)) expect(redact(fs.readFileSync(path.join(dir, f), "utf8")).count, `${suite}/${f} has private data`).toBe(0);
+      for (const f of fs.readdirSync(dir)) expect(redact(fs.readFileSync(path.join(dir, f), "utf8").replace(/\bwr-[0-9a-f]{16}\b/g, "wr-id")).count, `${suite}/${f} has private data`).toBe(0);
     }
   });
   it("the drafts folder is never committed", () => {

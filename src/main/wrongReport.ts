@@ -10,9 +10,13 @@ export * from "./reportCore";
 /** The one-time consent, word for word. Shown before the first report; the yes is saved on this Mac. */
 export const CONSENT_TEXT = [
   "Send this conversation snippet to Milo's team so we can fix it?",
-  "Only your message, Milo's reply, and your note go. Never your screen, files, grades, D2L or email.",
-  "Emails, phone numbers and ID numbers are hidden first. You can see and delete your reports any time.",
+  "It sends only your message, Milo's reply and your note. Nothing else from your Mac.",
+  "Milo tries to hide emails, phone numbers and ID numbers. Check the preview before sending; it can include grades or names that appear in the chat.",
+  "You can see and delete your reports any time.",
 ];
+
+/** The line under the preview on every report. */
+export const PREVIEW_NOTE = "Milo tries to hide emails, phone numbers and ID numbers. Check the preview: it can include grades or names from the chat.";
 
 export type ReportInput = {
   student: string;
@@ -76,4 +80,38 @@ export function wrongPhrase(raw: string): { correction: string } | null {
   const rest = t.slice(m[0].length).replace(/^[\s,.;:!-]+/, "").replace(/^(?:milo[,.]?\s*)/i, "");
   const correction = rest.replace(/^(?:it(?:'s| is| should be| should have been)|the (?:right |real |correct )?answer is|should be|actually)\s*/i, "").replace(/[.!]+$/, "").trim();
   return { correction: correction.slice(0, 300) };
+}
+
+// ---- which exchange "that's wrong" is about ------------------------------------------------------------------------
+/** One request and Milo's answer to it. report = the request was itself "that's wrong" (never reported). */
+export type Turn = { ask: string; at: number; report: boolean; reply?: string; replyAt?: number; feature?: string };
+
+/** A reply belongs to the request before it only this long (a later line is not an answer to it). */
+export const REPLY_WINDOW_MS = 10 * 60e3;
+
+/** The student asked something: a new turn (keeps the last few). (pure) */
+export function noteAsk(turns: Turn[], ask: string, at: number): Turn[] {
+  return [...turns.slice(-4), { ask, at, report: !!wrongPhrase(ask) }];
+}
+
+/**
+ * Milo said something. It is the answer to the newest request when it comes soon after it, that request is not a
+ * report, and the line is not an aside (a heads-up Milo starts himself, or the report card's own "Thanks, sent").
+ * The last such line wins (a "Let me look…" is replaced by the answer that follows). (pure)
+ */
+export function noteReply(turns: Turn[], text: string, at: number, feature: string, aside = false): Turn[] {
+  const last = turns[turns.length - 1];
+  if (aside || !last || last.report || at - last.at > REPLY_WINDOW_MS || !String(text ?? "").trim()) return turns;
+  return [...turns.slice(0, -1), { ...last, reply: text, replyAt: at, feature }];
+}
+
+/** The exchange to report: the newest non-report request that Milo answered. (pure) */
+export function exchangeToReport(turns: Turn[]): { student: string; milo: string; feature?: string; askedAt: number; answeredAt: number | null } | null {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t.report) continue;
+    if (!t.reply || !t.ask.trim()) return null; // the last real request got no answer: nothing to report
+    return { student: t.ask, milo: t.reply, feature: t.feature, askedAt: t.at, answeredAt: t.replyAt ?? null };
+  }
+  return null;
 }

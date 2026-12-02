@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Suite } from "./convert";
+import { redact } from "../../src/main/reportCore";
 
 export const REGRESSIONS_DIR = __dirname;
 
@@ -18,6 +19,9 @@ export function approvedProblem(j: Record<string, unknown>, suite: Suite): strin
   if (typeof j.reviewedBy !== "string" || !j.reviewedBy.trim()) return "no reviewedBy";
   if (!j.case || typeof j.case !== "object") return "no case";
   if (/TODO/.test(JSON.stringify(j.case))) return "a TODO is left in the case";
+  // committed to a public repo: anything that looks like an email, phone number or ID means it wasn't rewritten
+  // (the case's own id, wr-<hex key>, is not data)
+  if (redact(JSON.stringify(j.case).replace(/\bwr-[0-9a-f]{16}\b/g, "wr-id")).count > 0) return "looks like it still has private data (an email, phone number or ID): rewrite it with fake data";
   return null;
 }
 

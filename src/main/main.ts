@@ -2260,7 +2260,7 @@ const wrongDeps = (): ReportDeps => ({
 ipcMain.handle("milo:wrong-consent", (_e, yes?: boolean) => {
   if (yes === true) setPrefs({ reportConsent: Date.now() });
   else if (yes === false) setPrefs({ reportConsent: 0 });
-  return { consented: prefs().reportConsent > 0, text: CONSENT_TEXT };
+  return { consented: prefs().reportConsent > 0, text: CONSENT_TEXT, version: app.getVersion() };
 });
 ipcMain.handle("milo:wrong-send", async (_e, input: ReportInput) => {
   const r = await sendWrongReport(input ?? { student: "", milo: "" }, wrongDeps());

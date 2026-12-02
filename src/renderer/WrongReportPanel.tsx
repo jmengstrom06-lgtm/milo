@@ -2,11 +2,12 @@
 // exchange, already masked), an optional one-line "what should it have been?", and the one-time consent the first
 // time. Also the student's own list of reports, where each one can be deleted.
 import { useEffect, useMemo, useState } from "react";
-import { CONSENT_TEXT, previewReport } from "../main/wrongReport";
+import { CONSENT_TEXT, PREVIEW_NOTE, previewReport } from "../main/wrongReport";
 
 export type WrongExchange = { student: string; milo: string; feature?: string; askedAt?: number | null; answeredAt?: number | null };
 
 type View = "report" | "consent" | "list";
+const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" }) : "unknown");
 
 export default function WrongReportPanel({
   style,
@@ -28,12 +29,16 @@ export default function WrongReportPanel({
   const [view, setView] = useState<View>(startOn === "list" || !exchange ? "list" : "report");
   const [correction, setCorrection] = useState(startCorrection ?? "");
   const [consented, setConsented] = useState<boolean | null>(null);
+  const [version, setVersion] = useState("");
   const [busy, setBusy] = useState(false);
   const [list, setList] = useState<MiloWrongSent[] | null>(null);
   const [listNote, setListNote] = useState("");
 
   useEffect(() => {
-    void window.milo.wrongReport.consent().then((c) => setConsented(c.consented));
+    void window.milo.wrongReport.consent().then((c) => {
+      setConsented(c.consented);
+      setVersion(c.version || "");
+    });
   }, []);
   useEffect(() => {
     if (view !== "list") return;
@@ -44,8 +49,8 @@ export default function WrongReportPanel({
     });
   }, [view]);
 
-  // exactly what goes: same masking and trimming as the real send
-  const shown = useMemo(() => (exchange ? previewReport({ ...exchange, correction }, "") : null), [exchange, correction]);
+  // exactly what goes, every field, uncut: same masking and trimming as the real send (main adds nothing else)
+  const shown = useMemo(() => (exchange ? previewReport({ ...exchange, correction }, version) : null), [exchange, correction, version]);
 
   const send = async () => {
     if (!exchange || busy) return;
@@ -104,12 +109,18 @@ export default function WrongReportPanel({
 
       {view === "report" && exchange && (
         <>
-          <div className="wr-snip" aria-label="What will be sent">
+          <div className="wr-snip" aria-label="Exactly what will be sent" tabIndex={0}>
             <div>
               <b>You</b> {shown?.student_text || "(nothing)"}
             </div>
             <div>
-              <b>Milo</b> {shown ? (shown.milo_text.length > 280 ? shown.milo_text.slice(0, 279) + "…" : shown.milo_text) : ""}
+              <b>Milo</b> {shown?.milo_text ?? ""}
+            </div>
+            <div>
+              <b>Your note</b> {shown?.correction ?? "(none)"}
+            </div>
+            <div className="wr-snip__meta">
+              <b>Also</b> app {shown?.app_version ?? ""}, feature {shown?.feature ?? ""}, asked {when(shown?.asked_at)}, answered {when(shown?.answered_at)}, duplicate key {shown?.fingerprint ?? ""}, hidden items {shown?.redactions ?? 0}
             </div>
           </div>
           <input
@@ -124,7 +135,8 @@ export default function WrongReportPanel({
             }}
           />
           <div className="fb-note">
-            Sends only this exchange{shown && shown.redactions ? ` (${shown.redactions} private detail${shown.redactions === 1 ? "" : "s"} hidden)` : ""}. Never your screen, files, grades or D2L.
+            {PREVIEW_NOTE}
+            {shown && shown.redactions ? ` Milo hid ${shown.redactions} thing${shown.redactions === 1 ? "" : "s"} above.` : ""}
           </div>
           <div className="jb-actions">
             <button className="kit-btn kit-btn--sm kit-btn--primary" disabled={busy || !shown} onClick={() => void send()}>

@@ -104,26 +104,55 @@ insert into public.wrong_reports (student_text, milo_text) select 'q' || g, 'r' 
 select t.fails($q$insert into public.wrong_reports (student_text, milo_text) values ('six', 'six')$q$, 'rate_limited');
 select t.eq((select count(*) from public.wrong_reports), 5, 'C kept exactly 5');
 
--- older reports count toward the day (30) but not the burst (5 in 10 minutes)
+-- deleting reports does not reset the limit (it counts an append-only log the student can't touch)
+select t.eq(t.rows($q$delete from public.wrong_reports$q$), 5, 'C deletes their 5');
+select t.fails($q$insert into public.wrong_reports (student_text, milo_text) values ('after delete', 'still limited')$q$, 'rate_limited');
+select t.eq((select count(*) from public.wrong_report_times()), 5, 'C''s own times still count the deleted ones');
+
+-- the log is off limits to students (and the times function shows only your own)
+select t.fails($q$select count(*) from public.wrong_report_log$q$, 'permission denied');
+select t.fails($q$insert into public.wrong_report_log (user_id) values ('00000000-0000-0000-0000-00000000000c')$q$, 'permission denied');
+select t.fails($q$delete from public.wrong_report_log$q$, 'permission denied');
+select t.fails($q$update public.wrong_report_log set created_at = now() - interval '2 days'$q$, 'permission denied');
+select t.as_student('00000000-0000-0000-0000-00000000000b');
+select t.eq((select count(*) from public.wrong_report_times()), 1, 'B sees only their own times');
+
+-- older entries count toward the day (30) but not the burst (5 in 10 minutes)
 reset role;
-update public.wrong_reports set created_at = now() - interval '1 hour' where user_id = '00000000-0000-0000-0000-00000000000c';
-insert into public.wrong_reports (user_id, created_at, student_text, milo_text)
-  select '00000000-0000-0000-0000-00000000000c', now() - interval '2 hours', 'old' || g, 'old' || g from generate_series(1, 24) g;
+select set_config('request.jwt.claims', '{"role":"service_role"}', false);
+update public.wrong_report_log set created_at = now() - interval '1 hour' where user_id = '00000000-0000-0000-0000-00000000000c';
+insert into public.wrong_report_log (user_id, created_at)
+  select '00000000-0000-0000-0000-00000000000c', now() - interval '2 hours' from generate_series(1, 24) g;
 set role authenticated;
 select t.as_student('00000000-0000-0000-0000-00000000000c');
 insert into public.wrong_reports (student_text, milo_text) values ('thirtieth', 'ok');
 select t.fails($q$insert into public.wrong_reports (student_text, milo_text) values ('thirty-first', 'no')$q$, 'rate_limited');
+select t.eq((select count(*) from public.wrong_reports), 1, 'C has 1 report (5 deleted, 1 refused after them, the 30th kept)');
+
+-- entries older than a day stop counting and are cleared from the log
+reset role;
+insert into public.wrong_report_log (user_id, created_at) values ('00000000-0000-0000-0000-00000000000b', now() - interval '25 hours');
+set role authenticated;
+select t.as_student('00000000-0000-0000-0000-00000000000b');
+insert into public.wrong_reports (student_text, milo_text) values ('b again', 'ok');
+reset role;
+select t.eq((select count(*) from public.wrong_report_log where user_id = '00000000-0000-0000-0000-00000000000b' and created_at < now() - interval '24 hours'), 0, 'old log entries cleared');
+
+-- signed out: no times either
+set role anon;
+select t.fails($q$select * from public.wrong_report_times()$q$, 'permission denied');
 
 -- ---- service role (Milo's team, the converter on the test copy) reads everyone's -----------------------------------
 reset role;
 set role service_role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', false);
-select t.eq((select count(*) from public.wrong_reports), 32, 'service role sees all reports (A 1, B 1, C 30)');
+select t.eq((select count(*) from public.wrong_reports), 4, 'service role sees all reports (A 1, B 2, C 1)');
 select t.eq(t.rows($q$update public.wrong_reports set status = 'drafted' where student_text = 'again'$q$), 1, 'service role can mark a report drafted');
 
 -- ---- a deleted account takes its reports with it -----------------------------------------------------------------
 reset role;
 delete from auth.users where id = '00000000-0000-0000-0000-00000000000b';
 select t.eq((select count(*) from public.wrong_reports where user_id = '00000000-0000-0000-0000-00000000000b'), 0, 'reports deleted with the account');
+select t.eq((select count(*) from public.wrong_report_log where user_id = '00000000-0000-0000-0000-00000000000b'), 0, 'log entries deleted with the account');
 
 select 'ALL WRONG_REPORTS SQL TESTS PASSED' as result;

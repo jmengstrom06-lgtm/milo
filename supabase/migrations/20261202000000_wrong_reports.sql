@@ -52,6 +52,18 @@ grant all on public.wrong_reports to service_role;
 -- Rate limit in the database too (the milo function checks first; this stops direct API calls):
 -- at most 5 reports in 10 minutes and 30 in 24 hours per student. Same numbers as REPORT_RATE in
 -- src/main/reportCore.ts. The service role is not limited.
+-- Counted in an append-only log, not in wrong_reports, so deleting reports does not reset the limit. Students have
+-- no access to the log at all (RLS on, no policies, no grants); only this trigger (security definer) writes it,
+-- and it keeps just the last 24 hours per student.
+create table public.wrong_report_log (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+create index wrong_report_log_user_idx on public.wrong_report_log using btree (user_id, created_at desc);
+alter table public.wrong_report_log enable row level security;
+revoke all on public.wrong_report_log from anon, authenticated;
+grant all on public.wrong_report_log to service_role;
+
 create or replace function public.wrong_reports_rate_limit()
  returns trigger
  language plpgsql
@@ -67,13 +79,15 @@ begin
     return new;
   end if;
   perform pg_advisory_xact_lock(hashtext('wrong_reports:' || new.user_id::text));
-  select count(*) filter (where r.created_at > now() - interval '10 minutes'), count(*)
+  delete from public.wrong_report_log l where l.user_id = new.user_id and l.created_at <= now() - interval '24 hours';
+  select count(*) filter (where l.created_at > now() - interval '10 minutes'), count(*)
     into n_burst, n_day
-    from public.wrong_reports r
-    where r.user_id = new.user_id and r.created_at > now() - interval '24 hours';
+    from public.wrong_report_log l
+    where l.user_id = new.user_id;
   if n_burst >= 5 or n_day >= 30 then
     raise exception 'rate_limited: too many reports, try again later' using errcode = 'P0001';
   end if;
+  insert into public.wrong_report_log (user_id) values (new.user_id);
   return new;
 end $function$;
 
@@ -81,3 +95,20 @@ revoke all on function public.wrong_reports_rate_limit() from public, anon, auth
 
 create trigger wrong_reports_rate_limit before insert on public.wrong_reports
   for each row execute function public.wrong_reports_rate_limit();
+
+-- The signed-in student's own report times in the last 24 hours (deleted reports included), so the milo function
+-- can say how long to wait. Nobody else's.
+create or replace function public.wrong_report_times()
+ returns setof timestamptz
+ language sql
+ stable
+ security definer
+ set search_path to ''
+as $function$
+  select l.created_at from public.wrong_report_log l
+  where l.user_id = auth.uid() and l.created_at > now() - interval '24 hours'
+  order by l.created_at desc
+$function$;
+
+revoke all on function public.wrong_report_times() from public, anon;
+grant execute on function public.wrong_report_times() to authenticated, service_role;

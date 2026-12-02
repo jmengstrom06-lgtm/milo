@@ -332,7 +332,7 @@ declare global {
       onOpenFeedback: (cb: () => void) => () => void;
       /** "Milo got this wrong" (src/main/wrongReport.ts): consent once, then only the flagged exchange, masked. */
       wrongReport: {
-        consent: (yes?: boolean) => Promise<{ consented: boolean; text: string[] }>;
+        consent: (yes?: boolean) => Promise<{ consented: boolean; text: string[]; version: string }>;
         send: (input: MiloWrongInput) => Promise<{ ok: boolean; needConsent?: boolean; text: string; id?: string }>;
         list: () => Promise<{ ok: boolean; reports: MiloWrongSent[]; text?: string }>;
         remove: (id: string) => Promise<{ ok: boolean; text: string }>;

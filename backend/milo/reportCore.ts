@@ -15,6 +15,9 @@ export const REPORT_LIMITS = {
 /** At most this many reports per student: a short burst, and a day. */
 export const REPORT_RATE = { burst: 5, burstMinutes: 10, day: 30 } as const;
 
+/** Bytes read from a report request at most (16,000 characters of UTF-8 is at most 64,000 bytes). */
+export const REPORT_MAX_BYTES = 64_000;
+
 /** The only fields a report carries. Anything else in a body is dropped. */
 export type ReportPayload = {
   student_text: string;
@@ -29,33 +32,94 @@ export type ReportPayload = {
 };
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// Spelled-out emails: "me at gmail dot com", "jake [at] tcu (dot) edu", "kid (at) school.edu"
+const AT = String.raw`(?:\s*(?:@|\[\s*at\s*\]|\(\s*at\s*\)|\{\s*at\s*\})\s*|\s+at\s+)`;
+const DOT = String.raw`(?:\s*(?:\.|\[\s*dot\s*\]|\(\s*dot\s*\)|\{\s*dot\s*\})\s*|\s+dot\s+)`;
+const EMAIL_SPELLED = new RegExp(String.raw`[A-Za-z0-9._%+-]+${AT}[A-Za-z0-9-]+(?:${DOT}[A-Za-z0-9-]+)*?${DOT}(?:com|edu|org|net|gov|io|us|uk|ca|info|biz|me|co)\b`, "gi");
 // US-style phone numbers: 817-555-0142, (817) 555 0142, +1 817.555.0142
 const PHONE = /(?<![\w.])(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}(?![\w])/g;
 // "student ID 123456789", "TCU ID: A1234567", "ID# 1234567", "id number is 7654321"
-const LABELED_ID = /\b((?:student|tcu|school|campus|banner)\s*(?:id|number|no\.?|#)|id\s*(?:#|number|no\.?)|my id)(\s*(?:is|:|#|-)?\s*)([A-Za-z]?\d[\d-]{3,14})\b/gi;
-// A bare run of 7 to 10 digits that is not part of a decimal or a 1,000,000-style number (IDs, phone numbers
-// with no dashes). Privacy first: a long integer in a math answer is masked too.
-const BARE_ID = /(?<![\d.,])\d{7,10}(?![\d]|[.,]\d)/g;
+const LABELED_ID = /\b((?:student|tcu|school|campus|banner)\s*(?:id|number|no\.?|#)|id\s*(?:#|number|no\.?)|my id)(\s*(?:is|:|#|-)?\s*)([A-Za-z]?\d[\d -]{3,20}\d|[A-Za-z]?\d{4,})\b/gi;
 // Social Security style: 123-45-6789
 const SSN = /\b\d{3}-\d{2}-\d{4}\b/g;
+// Any run of digits, with spaces, dashes or brackets between groups ("8 1 7 5 5 5 0 1 4 2", "1234 5678 90",
+// "817-555-01 42"). Not part of a decimal or a 1,000,000-style number. Which runs are masked: see digitRun.
+const DIGIT_RUN = /(?<![\d.,])\d+(?:[ \t\-\u2013()]{1,3}\d+)*(?!\d|[.,]\d)/g;
+const DATE = /^(?:\d{4}[-\u2013]\d{1,2}[-\u2013]\d{1,2}|(?:0?[1-9]|1[0-2])[-\u2013](?:0?[1-9]|[12]\d|3[01])[-\u2013]\d{4})$/;
+const YEARS = /^(?:1[5-9]|20)\d{2}\s*[-\u2013]\s*(?:1[5-9]|20)\d{2}$/;
 
-/** Mask emails, phone numbers and student IDs. Returns the masked text and how many things were masked. (pure) */
+/**
+ * Is this run of digits a phone number or an ID? Counted with the separators collapsed: 7 or more digits in one
+ * group, or spread over groups that look like one number (all single digits, two groups of 3+, or a group of 4+).
+ * Dates (2026-12-03) and year ranges (1914-1918) are kept. Short lists like "90 85 77 92" are kept. (pure)
+ */
+function digitRun(run: string): "[phone]" | "[id]" | null {
+  const groups = run.split(/[^\d]+/).filter(Boolean);
+  const digits = groups.join("");
+  if (digits.length < 7) return null;
+  if (groups.length > 1) {
+    if (DATE.test(run.trim()) || YEARS.test(run.trim())) return null;
+    const oneNumber = groups.every((g) => g.length === 1) || groups.filter((g) => g.length >= 3).length >= 2 || groups.some((g) => g.length >= 4);
+    if (!oneNumber) return null;
+  }
+  return digits.length === 10 || (digits.length === 11 && digits[0] === "1") ? "[phone]" : "[id]";
+}
+
+/**
+ * Mask emails, phone numbers and student IDs (best effort: a person can still spell one out in a way this misses,
+ * which is why the student sees exactly what is sent first). Fullwidth and other compatibility characters are
+ * folded first (NFKC), so "＠" and "８１７" count. Returns the masked text and how many things were masked. (pure)
+ */
 export function redact(text: string): { text: string; count: number } {
   let count = 0;
   const mask = (label: string) => () => {
     count++;
     return label;
   };
-  let t = String(text ?? "");
+  let t = String(text ?? "").normalize("NFKC").replace(/[\u3002\uFF61]/g, ".");
   t = t.replace(EMAIL, mask("[email]"));
+  t = t.replace(EMAIL_SPELLED, mask("[email]"));
   t = t.replace(SSN, mask("[id]"));
   t = t.replace(LABELED_ID, (_m, label: string, sep: string) => {
     count++;
     return `${label}${sep}[id]`;
   });
   t = t.replace(PHONE, mask("[phone]"));
-  t = t.replace(BARE_ID, mask("[id]"));
+  t = t.replace(DIGIT_RUN, (run) => {
+    const label = digitRun(run);
+    if (!label) return run;
+    count++;
+    return label;
+  });
   return { text: t, count };
+}
+
+/**
+ * Read a request body with a hard byte cap, even when it arrives in chunks with no content-length. Stops reading
+ * (and cancels the stream) as soon as the cap is passed. null = too big. (pure: works on any ReadableStream)
+ */
+export async function readCapped(body: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<string | null> {
+  if (!body) return "";
+  const reader = body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.byteLength;
+  }
+  return new TextDecoder().decode(all);
 }
 
 /** Cut to n characters, ending in an ellipsis when cut. (pure) */
@@ -106,8 +170,9 @@ export function buildReport(input: {
   askedAt?: unknown;
   answeredAt?: unknown;
 }): { ok: true; payload: ReportPayload } | { ok: false; error: string } {
-  const s = redact(String(input.student ?? ""));
-  const m = redact(String(input.milo ?? ""));
+  // cut very long text before masking (bounds the work), then to the limit after
+  const s = redact(String(input.student ?? "").slice(0, REPORT_LIMITS.student * 2));
+  const m = redact(String(input.milo ?? "").slice(0, REPORT_LIMITS.milo * 2));
   const c = redact(oneLine(typeof input.correction === "string" ? input.correction : "") ?? "");
   const student_text = clip(s.text, REPORT_LIMITS.student);
   const milo_text = clip(m.text, REPORT_LIMITS.milo);

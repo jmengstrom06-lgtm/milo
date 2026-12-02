@@ -3,7 +3,7 @@
 //         /milo/report, /milo/reports, /milo/report-delete ("Milo got this wrong", table wrong_reports)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { rateDecision, validateReportBody } from "./reportCore.ts";
+import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false },
@@ -121,14 +121,17 @@ const asStudent = (token: string) =>
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function report(req: Request, token: string) {
-  if (Number(req.headers.get("content-length") ?? 0) > 64_000) return json(413, { error: "too_big" });
-  const v = validateReportBody(await req.text()); // size limits, masking again, unknown fields dropped
+  if (Number(req.headers.get("content-length") ?? 0) > REPORT_MAX_BYTES) return json(413, { error: "too_big" });
+  // hard cap while reading, even for a chunked body with no (or a false) content-length
+  const raw = await readCapped(req.body, REPORT_MAX_BYTES);
+  if (raw === null) return json(413, { error: "too_big" });
+  const v = validateReportBody(raw); // size limits, masking again, unknown fields dropped
   if (!v.ok) return json(v.status, { error: v.error });
   const db = asStudent(token);
-  const since = new Date(Date.now() - 24 * 3600e3).toISOString();
-  const { data: recent, error: readErr } = await db.from("wrong_reports").select("created_at").gte("created_at", since).limit(100);
+  // the student's report times from the append-only log (deleting reports doesn't reset them)
+  const { data: recent, error: readErr } = await db.rpc("wrong_report_times");
   if (readErr) return json(500, { error: "server_error" });
-  const rate = rateDecision((recent ?? []).map((r: { created_at: string }) => Date.parse(r.created_at)), Date.now());
+  const rate = rateDecision(((recent ?? []) as string[]).map((t) => Date.parse(t)), Date.now());
   if (!rate.ok) return json(429, { error: "rate_limited", text: `That's a lot of reports. Try again in ${rate.retryMinutes} minute${rate.retryMinutes === 1 ? "" : "s"}.` });
   const { data, error } = await db.from("wrong_reports").insert(v.payload).select("id").single();
   if (error) return json(error.message.includes("rate_limited") ? 429 : 400, { error: error.message.includes("rate_limited") ? "rate_limited" : "rejected" });

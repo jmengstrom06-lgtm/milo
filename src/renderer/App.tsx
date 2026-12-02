@@ -35,7 +35,7 @@ import { setupDone } from "./firstRunCore";
 import ActivityPanel from "./ActivityPanel";
 import FeedbackPanel from "./FeedbackPanel";
 import WrongReportPanel, { type WrongExchange } from "./WrongReportPanel";
-import { wrongPhrase } from "../main/wrongReport";
+import { exchangeToReport, noteAsk, noteReply, wrongPhrase, type Turn } from "../main/wrongReport";
 import JobCard from "./JobCard";
 import { parseProfileFact, profileLabel } from "../main/profileFacts";
 import { detectLms, LMS, parseIcs } from "../main/school";
@@ -317,10 +317,9 @@ export default function App() {
   const boxRef = useRef<MiloBox | null>(null);
   const finishedRef = useRef(false);
   const lastSaid = useRef("");
-  const lastReply = useRef({ text: "", at: 0 }); // what Milo said last, out loud or on screen only (for "that's wrong")
-  // "Milo got this wrong": the student's last two requests (the newest may be "that's wrong" itself) and which
-  // feature answered last, so a report carries the exchange it is about
-  const asks = useRef<{ text: string; at: number }[]>([]);
+  // "Milo got this wrong": the last few requests with Milo's answer to each (src/main/wrongReport.ts noteAsk /
+  // noteReply), and which feature answered last, so "that's wrong" reports the right exchange
+  const turns = useRef<Turn[]>([]);
   const lastFeature = useRef("chat");
   const researchStart = useRef<{ q: string; at: number } | null>(null); // so a second half can be added
   const startResearchRef = useRef<(q: string, spoken?: boolean, followUp?: boolean) => void>(() => {});
@@ -468,8 +467,9 @@ export default function App() {
   }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn]);
 
   // ---- voice ------------------------------------------------------------------
-  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean } = {}) => {
-    lastReply.current = { text, at: Date.now() };
+  // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
+  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean } = {}) => {
+    turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
     try {
       window.milo.home.echo("said", text);
@@ -3437,13 +3437,8 @@ export default function App() {
   };
 
   // ---- "Milo got this wrong" ---------------------------------------------------------
-  /** Milo's last reply and the request before "that's wrong" (null when there is no such pair yet). */
-  const lastExchange = (): WrongExchange | null => {
-    const prev = asks.current.length > 1 ? asks.current[asks.current.length - 2] : null;
-    const said = lastReply.current;
-    if (!prev?.text.trim() || !said.text.trim()) return null;
-    return { student: prev.text, milo: said.text, feature: lastFeature.current, askedAt: prev.at, answeredAt: said.at || null };
-  };
+  /** Milo's answer to the student's last real request (not a report, an aside or a heads-up). null = none yet. */
+  const lastExchange = (): WrongExchange | null => exchangeToReport(turns.current);
   /** The small "Not right?" on a reply in the chat: that reply and the student message just before it. */
   const openWrongAt = (i: number) => {
     const m = messages[i];
@@ -3496,7 +3491,7 @@ export default function App() {
     // Filler ("uh", "cool", "okay") never decides anything. Curly quotes from speech-to-text become plain ones.
     const text = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
     lastAsk.current = text;
-    asks.current = [...asks.current.slice(-1), { text, at: Date.now() }];
+    turns.current = noteAsk(turns.current, text, Date.now());
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
     {
       const q = problemQ.current;
@@ -3611,9 +3606,9 @@ export default function App() {
       if (w) {
         const ex = lastExchange();
         bb("wrong_report_open", { via: spoken ? "voice" : "typed", found: !!ex, withCorrection: !!w.correction });
-        if (!ex) return void say("I haven't answered anything yet to report.").then(() => setBubble(null));
+        if (!ex) return void say("I haven't answered anything yet to report.", { aside: true }).then(() => setBubble(null));
         setWrong({ exchange: ex, correction: w.correction });
-        say(w.correction ? "Sorry about that. Check it and hit send." : "Sorry about that. Want to add what it should be? Then hit send.").then(() => setBubble(null));
+        say(w.correction ? "Sorry about that. Check it and hit send." : "Sorry about that. Want to add what it should be? Then hit send.", { aside: true }).then(() => setBubble(null));
         return;
       }
     }
@@ -5125,7 +5120,7 @@ export default function App() {
     bb("nudge", { id: n.id.split("-")[0] });
     sfx.chime();
     setMood("happy");
-    say(n.text).then(() => setBubble(null));
+    say(n.text, { aside: true }).then(() => setBubble(null)); // a heads-up, not an answer ("that's wrong" skips it)
   };
   // welcome back after class / time away
   useEffect(
@@ -5299,7 +5294,7 @@ export default function App() {
           startOn={wrong.list ? "list" : undefined}
           style={{ right: 18, top: activityOpen || feedback !== null ? 300 : 14, width: 340 }}
           hover={hover}
-          onSay={(t) => void say(t).then(() => setBubble(null))}
+          onSay={(t) => void say(t, { aside: true }).then(() => setBubble(null))}
           onClose={() => {
             setWrong(null);
             hover(false);
