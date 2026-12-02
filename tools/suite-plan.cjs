@@ -28,8 +28,9 @@ const ENTRY = {
   guide: "evals/run-guide.ts",
   student: "evals/student/run.ts",
 };
-/** Read by every bench at run time (not imported), or deciding how it runs. */
-const ALWAYS = ["package-lock.json", "vitest.config.ts", "evals/student/vite.config.ts", ".github/workflows/nightly.yml", "evals/fixtures"];
+/** Read by every bench at run time (not imported), or deciding how it runs. (extension/background.js: the student
+ * suite's fake bridge runs the real extension's page code) */
+const ALWAYS = ["package-lock.json", "extension/background.js", "vitest.config.ts", "evals/student/vite.config.ts", ".github/workflows/nightly.yml", "evals/fixtures"];
 /** Env vars that pick a model (the defaults live in src/main/gateway.ts, which is in every import graph). */
 const MODEL_ENV = ["MILO_MODEL", "MILO_FAST_MODEL", "MILO_ROUTER_MODEL", "MILO_WEB_MODEL", "STUDENT_MODEL", "HARNESS_MODEL", "HARNESS_JUDGE_MODEL"];
 const FULL_EVERY = 3; // nights

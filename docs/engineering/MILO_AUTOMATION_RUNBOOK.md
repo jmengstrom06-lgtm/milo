@@ -33,6 +33,9 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
 3. **Merge only after a green full run on the exact commit that was reviewed**: the `full evals passed` (and, if
    it ran, `sweep passed in full`) check must be green on the PR's head sha. A push after the full run needs a new
    full run (the label stays on, so it runs by itself). Never merge on a slice.
+4. GitHub enforces this: `full evals passed` and `sweep passed in full` are required checks on main (with
+   `checks`). Both run on every PR; when a PR touches no bench code they pass at once ("nothing to gate"), and if
+   the changed-file list can't be read they fail (safe side).
 - Supabase test copy: free plan project milo-test. Live Supabase is never used by tests.
 - Mac runners: free (public repo).
 

@@ -36,6 +36,14 @@ describe("judge calibration (evals/student/calibrate.ts)", () => {
     expect(agreement(pairs(9, 0))).toMatchObject({ ok: false, why: "only 9 graded chats (need 10)" });
     expect(agreement([])).toMatchObject({ chats: 0, rate: 0, ok: false });
   });
+  it("counts distinct chats, not repeat gradings", () => {
+    const twice = [...pairs(5, 0), ...pairs(5, 0)];
+    expect(agreement(twice)).toMatchObject({ chats: 5, grades: 10, ok: false, why: "only 5 graded chats (need 10)" });
+  });
+  it("never switches to a judge that passes a chat the current judge failed", () => {
+    const soft = Array.from({ length: 20 }, (_, i) => ({ id: `s${i}`, current: i === 0 ? 3 : 8, candidate: 9 }));
+    expect(agreement(soft)).toMatchObject({ rate: 0.95, lenient: 1, ok: false });
+  });
   it("a different score on the same side of the bar still agrees", () => {
     expect(agreement(Array.from({ length: 10 }, (_, i) => ({ id: `${i}`, current: 7, candidate: 10 }))).rate).toBe(1);
     expect(agreement([{ id: "a", current: 7, candidate: 6 }], 7, 0.9, 1).rate).toBe(0);

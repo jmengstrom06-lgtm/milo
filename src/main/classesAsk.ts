@@ -70,8 +70,7 @@ export async function answerClasses(ask: string, snap: Snapshot, now = Date.now(
       system: `${persona()}\n${RULES}\nAlways answer by calling classes_answer.${snap.all ? "" : `\nOnly ${snap.classes.map((c) => c.course.short).join(", ")} was read. If the question is about a different class (or needs all of them), set need_more.`}`,
       tools: [TOOL],
       tool_choice: { type: "auto" },
-      // the D2L data is the same for every question until the next sync: cached, so only the question is new
-      messages: [{ role: "user", content: [{ type: "text", text: `D2L data:\n${snapshotText(snap, now)}\n\n`, cache_control: { type: "ephemeral" } }, { type: "text", text: `The student asked: "${ask}"` }] }],
+      messages: [{ role: "user", content: `D2L data:\n${snapshotText(snap, now)}\n\nThe student asked: "${ask}"` }],
     },
     TOOL.name
   );

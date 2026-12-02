@@ -36,9 +36,9 @@ goes on after the last push. The more a PR is pushed, the more it saves (six pus
 - **`CACHE_BREAK`** splits a system prompt into a cached stable front and a per-call tail, with the exact same
   text sent. Used by the worksheet sweep (skip list, the student's ask) and chat (the clock line, which changed
   every minute and broke chat's cache for every student).
-- **The classes answerer** marks the D2L data block, which is the same for every question until the next sync.
-  (For students the data starts with today's date and time, so it hits for questions asked in the same minute;
-  in the bench the clock is fixed, so 35 of 40 questions read it.)
+- **The classes answerer is NOT cached** (removed after review): its D2L data starts with "Today: <date, time>",
+  so for a real student the prefix changes every minute and a cache write (1.25x) would almost never be read.
+  Its tools and system prompt are still cached by the shared gateway rule.
 - **Conversations** of 3+ messages cache their history for the next turn (chat, research follow-ups).
 - **Streamed calls** (the doc agent's plan, research, the builder) are now metered for the test cost log
   (`stream: true` lines). They do not count toward a student's daily budget yet: that would change when the

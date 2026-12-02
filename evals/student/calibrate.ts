@@ -2,7 +2,7 @@
 // cheaper model? Both judges (the current one and the candidate) grade the SAME saved chats (the transcripts in
 // evals/results/student-*.json from earlier runs, e.g. the nightly "student" artifact), CALIBRATE_REPEAT times each
 // (default 2, since a judge isn't deterministic). Agreement = both give the same verdict at the pass bar (score
-// >= JUDGE_BAR). Prints "AGREEMENT <pct>% ..." and exits 0 only at 90%+ over at least 10 chats.
+// >= JUDGE_BAR). Prints "AGREEMENT <pct>% ..." and exits 0 only at 90%+ over at least 10 distinct chats AND with no chat the candidate passed that the current judge failed.
 // Only then set HARNESS_JUDGE_MODEL (or HARNESS_MODEL) in the nightly. Never changes Milo's own model.
 import fs from "node:fs";
 import path from "node:path";
@@ -19,7 +19,7 @@ export const AGREEMENT_BAR = 0.9;
 export const MIN_CHATS = 10;
 
 export type Pair = { id: string; current: number; candidate: number };
-export type Agreement = { chats: number; agree: number; rate: number; meanDiff: number; passCurrent: number; passCandidate: number; ok: boolean; why: string };
+export type Agreement = { chats: number; grades: number; lenient: number; agree: number; rate: number; meanDiff: number; passCurrent: number; passCandidate: number; ok: boolean; why: string };
 
 /** How often two judges reach the same pass/fail verdict on the same chats. (pure) */
 export function agreement(pairs: Pair[], bar = JUDGE_BAR, need = AGREEMENT_BAR, min = MIN_CHATS): Agreement {
@@ -27,9 +27,16 @@ export function agreement(pairs: Pair[], bar = JUDGE_BAR, need = AGREEMENT_BAR, 
   const agree = pairs.filter((p) => pass(p.current) === pass(p.candidate)).length;
   const rate = pairs.length ? agree / pairs.length : 0;
   const meanDiff = pairs.length ? pairs.reduce((n, p) => n + Math.abs(p.current - p.candidate), 0) / pairs.length : 0;
-  const ok = pairs.length >= min && rate >= need;
-  const why = pairs.length < min ? `only ${pairs.length} graded chats (need ${min})` : ok ? `agrees on ${Math.round(rate * 100)}% (bar ${Math.round(need * 100)}%)` : `agrees on only ${Math.round(rate * 100)}% (bar ${Math.round(need * 100)}%)`;
-  return { chats: pairs.length, agree, rate, meanDiff: Math.round(meanDiff * 100) / 100, passCurrent: pairs.filter((p) => pass(p.current)).length, passCandidate: pairs.filter((p) => pass(p.candidate)).length, ok, why };
+  // distinct chats, not repeats: grading 5 chats twice is still 5 chats
+  const chats = new Set(pairs.map((p) => p.id)).size;
+  // a cheaper judge may be stricter, never softer: one pass the current judge failed is a false pass, so no switch
+  const lenient = pairs.filter((p) => pass(p.candidate) && !pass(p.current)).length;
+  const ok = chats >= min && rate >= need && lenient === 0;
+  const why =
+    chats < min ? `only ${chats} graded chats (need ${min})` :
+    lenient ? `passed ${lenient} grading${lenient > 1 ? "s" : ""} the current judge failed (must be 0)` :
+    ok ? `agrees on ${Math.round(rate * 100)}% (bar ${Math.round(need * 100)}%)` : `agrees on only ${Math.round(rate * 100)}% (bar ${Math.round(need * 100)}%)`;
+  return { chats, grades: pairs.length, lenient, agree, rate, meanDiff: Math.round(meanDiff * 100) / 100, passCurrent: pairs.filter((p) => pass(p.current)).length, passCandidate: pairs.filter((p) => pass(p.candidate)).length, ok, why };
 }
 
 /** The saved chats worth grading: they reached the judge (at least one Milo turn), with a scenario we still have. (pure) */

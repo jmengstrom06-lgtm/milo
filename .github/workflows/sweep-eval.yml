@@ -15,24 +15,45 @@ on:
       repeat:
         description: "Run each sheet this many times"
         default: "1"
+  # no paths filter: the merge gate below must exist on EVERY PR so it can be a required check;
+  # the "eval paths changed" job decides whether the real-AI bench runs at all
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths:
-      - "src/main/sweepCore.ts"
-      - "src/main/brain.ts"
-      - "evals/worksheets.ts"
-      - "evals/run-sweep.ts"
-      - "evals/hardSheets.ts"
-      - "evals/slice.ts"
-      - ".github/workflows/sweep-eval.yml"
 
 concurrency:
   group: sweep-eval-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-evals') && github.run_id || 'run' }}
   cancel-in-progress: true
 
 jobs:
+  # Does this PR touch anything the bench tests? If not, the bench is skipped and the gate passes.
+  changes:
+    name: eval paths changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      eval: ${{ steps.c.outputs.eval }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "eval=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[].filename')
+          hit=""
+          while IFS= read -r f; do
+            case "$f" in
+              "src/main/sweepCore.ts" | "src/main/brain.ts" | "evals/worksheets.ts" | "evals/run-sweep.ts" | "evals/hardSheets.ts" | "evals/slice.ts" | ".github/workflows/sweep-eval.yml" | "src/main/gateway.ts" | "src/main/usage.ts") hit="$f"; break ;;
+            esac
+          done <<< "$files"
+          if [ -n "$hit" ]; then echo "eval=true" >> "$GITHUB_OUTPUT"; echo "Bench needed: $hit changed."; else echo "eval=false" >> "$GITHUB_OUTPUT"; echo "No bench code changed."; fi
+
   sweep:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-evals'
+    needs: changes
+    if: needs.changes.outputs.eval == 'true' && (github.event.action != 'labeled' || github.event.label.name == 'full-evals')
     name: sweep (${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'PR slice' || 'full' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -67,7 +88,7 @@ jobs:
   # The merge gate: green only when the sweep passed in FULL on this exact commit (this run or an earlier one).
   full-evals:
     name: sweep passed in full
-    needs: sweep
+    needs: [changes, sweep]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -77,8 +98,11 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVAL: ${{ needs.changes.outputs.eval }}
         shell: bash
         run: |
+          if [ "$EVAL" = "false" ]; then echo "No bench code changed in this PR: nothing to gate."; exit 0; fi
+          if [ "$EVAL" != "true" ]; then echo "::error::Could not tell which files changed; failing safe."; exit 1; fi
           n=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
             --jq '.check_runs[] | select(.conclusion == "success" and .name == "sweep (full)") | .name' | wc -l)
           if [ "$n" -lt 1 ]; then

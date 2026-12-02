@@ -19,34 +19,10 @@ on:
       classes_only:
         description: "Classes bench case numbers, comma separated (empty = all)"
         default: ""
+  # no paths filter: the merge gate below must exist on EVERY PR so it can be a required check;
+  # the "eval paths changed" job decides whether the real-AI bench runs at all
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths:
-      - "src/main/writing.ts"
-      - "src/main/docEdit.ts"
-      - "src/main/citations.ts"
-      - "src/main/discussions.ts"
-      - "src/main/reading.ts"
-      - "evals/run-writing.ts"
-      - "src/main/docAgent.ts"
-      - "src/main/docWork.ts"
-      - "evals/run-docwork.ts"
-      - "src/main/classData.ts"
-      - "src/main/classesAsk.ts"
-      - "evals/run-classes.ts"
-      - "src/main/assignmentWork.ts"
-      - "evals/run-assignments.ts"
-      - "src/main/assignmentSpec.ts"
-      - "src/main/assignmentWriter.ts"
-      - "src/main/assignmentOpen.ts"
-      - "src/main/brain.ts"
-      - "src/renderer/problemQueue.ts"
-      - "evals/run-area.ts"
-      - "evals/run-guide.ts"
-      - "src/main/sweepCore.ts"
-      - "evals/fixtures/**"
-      - "evals/slice.ts"
-      - ".github/workflows/writing-eval.yml"
 
 # A newer push makes an older run pointless: cancel it (it was paying for a commit nobody will merge).
 # Adding some other label starts a run that does nothing: it gets its own group so it never cancels a real one.
@@ -55,9 +31,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Does this PR touch anything the bench tests? If not, the bench is skipped and the gate passes.
+  changes:
+    name: eval paths changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      eval: ${{ steps.c.outputs.eval }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "eval=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[].filename')
+          hit=""
+          while IFS= read -r f; do
+            case "$f" in
+              "src/main/writing.ts" | "src/main/docEdit.ts" | "src/main/citations.ts" | "src/main/discussions.ts" | "src/main/reading.ts" | "evals/run-writing.ts" | "src/main/docAgent.ts" | "src/main/docWork.ts" | "evals/run-docwork.ts" | "src/main/classData.ts" | "src/main/classesAsk.ts" | "evals/run-classes.ts" | "src/main/assignmentWork.ts" | "evals/run-assignments.ts" | "src/main/assignmentSpec.ts" | "src/main/assignmentWriter.ts" | "src/main/assignmentOpen.ts" | "src/main/brain.ts" | "src/renderer/problemQueue.ts" | "evals/run-area.ts" | "evals/run-guide.ts" | "src/main/sweepCore.ts" | "evals/fixtures/"* | "evals/slice.ts" | ".github/workflows/writing-eval.yml" | "src/main/gateway.ts" | "src/main/usage.ts") hit="$f"; break ;;
+            esac
+          done <<< "$files"
+          if [ -n "$hit" ]; then echo "eval=true" >> "$GITHUB_OUTPUT"; echo "Bench needed: $hit changed."; else echo "eval=false" >> "$GITHUB_OUTPUT"; echo "No bench code changed."; fi
+
   # the four real-AI benches run side by side (they used to run one after another: about 20 minutes a round)
   writing:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-evals'
+    needs: changes
+    if: needs.changes.outputs.eval == 'true' && (github.event.action != 'labeled' || github.event.label.name == 'full-evals')
     name: bench (${{ matrix.bench }}, ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'PR slice' || 'full' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -95,7 +98,7 @@ jobs:
   # earlier one, e.g. before an unrelated label was added). A PR-slice run leaves it red on purpose.
   full-evals:
     name: full evals passed
-    needs: writing
+    needs: [changes, writing]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -105,8 +108,11 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVAL: ${{ needs.changes.outputs.eval }}
         shell: bash
         run: |
+          if [ "$EVAL" = "false" ]; then echo "No bench code changed in this PR: nothing to gate."; exit 0; fi
+          if [ "$EVAL" != "true" ]; then echo "::error::Could not tell which files changed; failing safe."; exit 1; fi
           want="writing doc classes assignments area guide"
           got=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
             --jq '.check_runs[] | select(.conclusion == "success") | .name' | sed -n 's/^bench (\(.*\), full)$/\1/p' | sort -u | tr '\n' ' ')

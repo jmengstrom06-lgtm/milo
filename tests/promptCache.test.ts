@@ -77,23 +77,18 @@ describe("what the real call paths send", () => {
       return answer(b);
     });
 
-  it("classes: the D2L data block is cached (the same for every question), the question is not", async () => {
+  it("classes: the D2L data is NOT cached (it starts with the current minute, so a cache write would never be read)", async () => {
     capture((b) => reply({ answer: "86.4%", rows: [], action: { kind: "none" } }, b.tools[0].name));
     const snap = { at: 0, all: true, classes: [] };
     await answerClasses("what's my grade in stats", snap as never, Date.parse("2026-11-27T18:00:00Z"));
-    await answerClasses("am I passing biology", snap as never, Date.parse("2026-11-27T18:00:00Z"));
+    await answerClasses("am I passing biology", snap as never, Date.parse("2026-11-27T18:01:00Z"));
     expect(sent).toHaveLength(2);
     for (const b of sent) {
-      const [data, q] = b.messages[0].content;
-      expect(data.text).toMatch(/^D2L data:/);
-      expect(data.cache_control).toEqual({ type: "ephemeral" });
-      expect(q.cache_control).toBeUndefined();
-      expect(b.tools.at(-1).cache_control).toEqual({ type: "ephemeral" });
+      expect(typeof b.messages[0].content).toBe("string");
+      expect(b.messages[0].content).toMatch(/^D2L data:\nToday: /);
       expect(marks(b)).toBeLessThanOrEqual(4);
     }
-    // everything up to and including the data is identical between the two questions: that is what gets reused
-    const prefix = (b: B) => JSON.stringify([b.tools, b.system, b.messages[0].content[0]]);
-    expect(prefix(sent[0])).toBe(prefix(sent[1]));
+    expect(sent[0].messages[0].content).not.toBe(sent[1].messages[0].content);
   });
 
   it("worksheet sweep: the instructions are cached, the per-call skip list and ask are not", async () => {
