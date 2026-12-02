@@ -45,6 +45,7 @@
     "fake-blackboard": "vite-node --config vitest.config.ts evals/fakeBlackboard/run.ts",
     "fake-moodle": "vite-node --config vitest.config.ts evals/fakeMoodle/run.ts",
     "fake-d2l": "vite-node --config vitest.config.ts evals/fakeD2L/run.ts",
+    "fake-canvas": "vite-node --config vitest.config.ts evals/fakeCanvas/run.ts",
     "supabase:test:reset": "vite-node --config vitest.config.ts tools/supabase-test-reset.ts",
     "build:whisper": "node scripts/build-whisper.js"
   },
