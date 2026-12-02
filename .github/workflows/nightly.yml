@@ -192,8 +192,14 @@ jobs:
           path: test-results/mac-smoke/
           if-no-files-found: ignore
 
+  # Real on-device models (Kokoro voice, whisper.cpp lectures) on a Mac: $0, writes status/on-device.json.
+  on-device:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    uses: ./.github/workflows/on-device.yml
+
   report:
-    needs: [gate, test, mac]
+    needs: [gate, test, mac, on-device]
     if: always() && needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -212,7 +218,7 @@ jobs:
           echo "History lines: $(wc -l < "$RUNNER_TEMP/prev.jsonl")"
       - name: Write the report
         env:
-          NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,mac-build,mac-smoke
+          NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,mac-build,mac-smoke,on-device
         run: |
           node tools/nightly-report.cjs art "$RUNNER_TEMP/prev.jsonl" --card "$RUNNER_TEMP/card.json" > nightly-report.md
           cat nightly-report.md >> "$GITHUB_STEP_SUMMARY"

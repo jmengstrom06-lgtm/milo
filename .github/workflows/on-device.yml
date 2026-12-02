@@ -1,0 +1,83 @@
+# On-device voice (Kokoro) and lecture transcription (whisper.cpp) with the REAL models on GitHub's Mac.
+# $0: no AI account or keys, so it is not one of the paid real-AI benches. Models come from HuggingFace and are
+# cached between runs. Checks: Kokoro makes audible speech for 3 Milo lines within a time budget; whisper.cpp
+# transcribes a macOS `say` clip under a word-error bar; whisper understands Kokoro's own audio; every model file
+# matches its pinned SHA-256. Also runs every night (nightly.yml calls this file). See tests-e2e/onDevice.ts.
+name: on-device
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - "src/main/models.ts"
+      - "src/main/modelStore.ts"
+      - "src/main/kokoro.ts"
+      - "src/main/voiceRouter.ts"
+      - "src/main/whisper.ts"
+      - "src/main/onDevice.ts"
+      - "scripts/build-whisper.js"
+      - "tests-e2e/onDevice.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/on-device.yml"
+
+concurrency:
+  group: on-device-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  on-device:
+    name: on-device
+    runs-on: macos-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.milo-models
+          key: milo-models-${{ hashFiles('src/main/models.ts') }}
+          restore-keys: milo-models-
+      - name: whisper.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            dist/milo-whisper
+            dist/milo-whisper.stamp
+          key: milo-whisper-${{ runner.arch }}-${{ hashFiles('scripts/build-whisper.js') }}
+      - name: Real models
+        shell: bash
+        env:
+          MILO_REQUIRE_WHISPER: "1"
+        run: |
+          mkdir -p status
+          START=$(date +%s)
+          export MODELS_DIR="$HOME/.milo-models"
+          set +e
+          { npm run build:whisper && npx tsx tests-e2e/onDevice.ts; } 2>&1 | tee run.log
+          CODE=${PIPESTATUS[0]}
+          set -e
+          node tools/nightly-status.cjs on-device "$CODE" "$(( $(date +%s) - START ))" run.log
+          {
+            echo "### On-device models"
+            echo '```'
+            grep -E '^(PASS|FAIL|METRIC|PIN|REVISION|SCORE)' run.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$CODE"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-on-device
+          overwrite: true
+          path: |
+            status/
+            test-results/on-device/
+          if-no-files-found: ignore

@@ -2,7 +2,7 @@
 // otherwise the best Mac voice, rendered to audio. EVERYTHING plays through this page's own audio
 // (Web Audio), so the mic's echo cancelling can remove Milo's voice and he doesn't hear himself.
 
-type Clip = { ok: true; bytes: Uint8Array; engine: "elevenlabs" | "mac" } | { ok: false };
+type Clip = { ok: true; bytes: Uint8Array; engine: "kokoro" | "elevenlabs" | "mac" } | { ok: false };
 const cache = new Map<string, Promise<Clip>>();
 let current: AudioBufferSourceNode | null = null;
 let ctx: AudioContext | null = null;
@@ -52,7 +52,7 @@ export function prefetch(text: string, urgent = false, around?: { previous?: str
   let p = cache.get(ck);
   if (!p) {
     p = useMac ? macClip(key) : window.milo.tts(key, urgent, around).then((r): Clip | Promise<Clip> => {
-      if (r.ok) return { ok: true, bytes: b64ToBytes(r.audio), engine: "elevenlabs" };
+      if (r.ok) return { ok: true, bytes: b64ToBytes(r.audio), engine: r.engine ?? "elevenlabs" };
       if (r.text === "no-key") elevenDownUntil = Date.now() + 10 * 60_000;
       else if (r.text === "quota") {
         if (!elevenDown()) onVoiceTrouble("quota");
@@ -245,7 +245,7 @@ export async function play(text: string, onStart: () => void): Promise<void> {
       }
     };
     const clips = parts.map((p, i) => prefetch(p, i === 0, { previous: parts[i - 1], next: parts[i + 1] }));
-    window.milo.log("voice", "play", { engine: "elevenlabs_chunks", chunks: parts.length, chars: text.length });
+    window.milo.log("voice", "play", { engine: "natural_chunks", chunks: parts.length, chars: text.length });
     for (let i = 0; i < parts.length; i++) {
       const clip = await clips[i];
       if (token !== speakToken) return;
