@@ -2720,15 +2720,17 @@ app.whenReady().then(() => {
   startUpdater(() => tray.refresh());
 });
 
+// The on-device voice's native session must be freed before Milo exits, or onnxruntime aborts the process at
+// exit (a crash report). Hold the first quit, free it (2s at most), then quit for real. Always runs, so the Mac
+// smoke test's Quit flow covers this path.
 let voiceClosed = false;
-app.on("will-quit", (e) => {
-  // the on-device voice's native session must be freed first, or onnxruntime aborts Milo at exit (a crash report)
-  if (!voiceClosed) {
-    voiceClosed = true;
-    e.preventDefault();
-    void Promise.race([closeLocalVoice(), new Promise((r) => setTimeout(r, 2000))]).finally(() => app.quit());
-    return;
-  }
+app.on("before-quit", (e) => {
+  if (voiceClosed) return;
+  voiceClosed = true;
+  e.preventDefault();
+  void Promise.race([closeLocalVoice(), new Promise((r) => setTimeout(r, 2000))]).finally(() => setImmediate(() => app.quit()));
+});
+app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   stopFocus();
   stopNative();
