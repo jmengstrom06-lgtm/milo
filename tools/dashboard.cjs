@@ -26,7 +26,7 @@ const AREAS = [
   ["doc", "Google Docs changes", "Edits to the student's paper land the way they asked"],
   ["preflight", "Assignment check", "Catches real gaps without false alarms"],
   ["student", "Fake student", "An AI student uses Milo for real tasks"],
-  ["crowd", "Student crowd", "A new, seeded mix of students uses Milo every night"],
+  ["crowd", "Student crowd", "A new mix of students every night, plus tricksters who try to make Milo break his rules"],
   ["unit", "Basic code checks", "Type checks and about 1,200 unit tests"],
   ["mac-build", "Mac app builds", "Milo.app builds on a Mac"],
   ["mac-smoke", "Mac app smoke test", "The built app launches, chats and quits cleanly"],
