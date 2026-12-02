@@ -1,8 +1,15 @@
 // Deadline radar: remembers every assignment Milo has seen in D2L, notices what's NEW and what MOVED,
 // and decides when to warn (3 days out, the day before, the morning of). Pure logic: no React, no I/O.
+// Its date windows ("tomorrow" = the next calendar day only) are the class store's (src/main/lms/when.ts).
+
+import { inWindow, PAST_SHOWN, SAME_ITEM_MS, stillShown, windowForDays, windowOf } from "../main/lms/when";
 
 export type Warn = "new" | "moved" | "d3" | "d1" | "today";
-export type ScanItem = { title: string; course: string; due: string; due_iso?: string; kind?: string };
+/** `checked`: this scan read the class's turn-in status just now; then `done` is what D2L said (missing = D2L
+ *  didn't say). Without `checked`, nothing is known about turn-in from this scan. */
+export type ScanItem = { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean };
+/** A remembered turn-in status is trusted this long after D2L confirmed it; after that it's unknown again. */
+export const DONE_TRUSTED_MS = 30 * 60e3;
 export type RadarItem = {
   id: string;
   title: string;
@@ -15,6 +22,14 @@ export type RadarItem = {
   prevDue?: string; // what it said before it moved
   movedAt?: number;
   warned: Partial<Record<Warn, number>>;
+  /** Turned in / posted, as D2L last said (true / false; missing = it didn't say). Only trusted until
+   *  doneAt + DONE_TRUSTED_MS: read it through doneNow(). */
+  done?: boolean;
+  /** When D2L last confirmed `done`. */
+  doneAt?: number;
+  /** Each source that lists it ("d2l", "feed") and when it last did. A source that stops listing it removes itself;
+   *  the item is dropped only when no source lists it any more. */
+  sources?: Record<string, number>;
 };
 export type Radar = { items: RadarItem[]; scans: number; lastScan: number };
 export type Alert = { item: RadarItem; why: Warn[] };
@@ -24,7 +39,7 @@ const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-export const keyOf = (course: string, title: string) => `${norm(course)}|${norm(title)}`;
+export const keyOf = (course: string, title: string, dueIso?: string) => `${norm(course)}|${norm(title)}${dueIso ? `@${dueIso.slice(0, 10)}` : ""}`;
 
 /** "2026-11-21T23:59" (local time) -> ms. */
 export function parseDue(iso?: string): number | null {
@@ -69,12 +84,18 @@ export function sameCourse(a: string, b: string): boolean {
   };
   return short.every((w) => w.length >= 3 && long.some((l) => pre(w, l)));
 }
-/** One assignment seen twice (two sources wrote the class or title a bit differently)? (pure) */
-function sameItem(x: { course: string; title: string; dueAt: number | null }, y: { course: string; title: string; dueAt: number | null }) {
+type Ident = { course: string; title: string; dueAt: number | null };
+/** Same name in the same class, whatever the date. (pure) */
+function sameName(x: Ident, y: Ident) {
   if (!similar(x.title, y.title)) return false;
   if (sameCourse(x.course, y.course)) return true;
   // the class written as a code on one side ("MANA 30253"): same title, due the very same minute
   return x.dueAt != null && x.dueAt === y.dueAt && norm(x.title) === norm(y.title);
+}
+/** One assignment seen twice: same name, and due within SAME_ITEM_MS (a weekly repeat is another item). (pure) */
+function sameItem(x: Ident, y: Ident) {
+  const near = x.dueAt == null || y.dueAt == null || Math.abs(x.dueAt - y.dueAt) <= SAME_ITEM_MS;
+  return near && sameName(x, y);
 }
 /** Fold copies of the same assignment into one (keeps the most recently seen version's wording). (pure) */
 export function dedupe(list: RadarItem[]): RadarItem[] {
@@ -86,40 +107,80 @@ export function dedupe(list: RadarItem[]): RadarItem[] {
     else {
       twin.firstSeen = Math.min(twin.firstSeen, x.firstSeen);
       twin.warned = { ...x.warned, ...twin.warned }; // never warn twice for one thing
+      twin.sources = { ...x.sources, ...twin.sources };
       if (twin.dueAt == null) twin.dueAt = x.dueAt;
     }
   }
   return items.filter((x) => out.includes(x));
 }
 
-/** Fold one D2L scan into what Milo already knows. */
-export function mergeScan(r: Radar, scan: ScanItem[], now: number): Radar {
+/** Turn-in status right now: what D2L said, if it said so within DONE_TRUSTED_MS; otherwise unknown. (pure) */
+export const doneNow = (x: Pick<RadarItem, "done" | "doneAt">, now: number): boolean | undefined =>
+  x.done !== undefined && x.doneAt != null && now - x.doneAt <= DONE_TRUSTED_MS ? x.done : undefined;
+
+/** Fold one scan into what Milo already knows. `via` names the source; `covers` is the date range that source lists
+ *  in full (D2L's calendar: yesterday through 60 days out; a calendar feed: everything). An item that source listed
+ *  before, dated inside that range, and no longer lists is dropped. Turn-in status is taken only from items the
+ *  scan `checked`, stamped with the time. */
+export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?: string; covers?: { from: number; to: number } } = {}): Radar {
   const first = r.scans === 0;
-  const items = r.items.map((x) => ({ ...x, warned: { ...x.warned } }));
-  for (const s of scan) {
-    if (!s || !s.title) continue;
-    const dueAt = parseDue(s.due_iso);
-    const id = keyOf(s.course, s.title);
-    const old = items.find((x) => x.id === id) ?? items.find((x) => sameItem(x, { course: s.course, title: s.title, dueAt }));
+  const items = r.items.map((x) => ({ ...x, warned: { ...x.warned }, ...(x.sources ? { sources: { ...x.sources } } : {}) }));
+  const via = opts.via;
+  const cv = opts.covers;
+  const inCover = (x: RadarItem) => !!cv && x.dueAt != null && x.dueAt >= cv.from && x.dueAt <= cv.to;
+  // a scan that comes back empty, or far smaller than what this source listed before, failed: it never drops anything
+  const before = via ? items.filter((x) => x.sources?.[via] != null && inCover(x)).length : 0;
+  const trusted = !!via && !!cv && scan.length > 0 && !(before >= 4 && scan.length < before * 0.5);
+  const list = scan.filter((s) => s && s.title).map((s) => ({ s, dueAt: parseDue(s.due_iso) }));
+  // 1) the same item (same name, due within 2 hours); 2) a future item whose date moved
+  const claimed = new Map<(typeof list)[number], RadarItem>();
+  const taken = new Set<RadarItem>();
+  for (const e of list) {
+    const id = keyOf(e.s.course, e.s.title, e.s.due_iso);
+    const old = items.find((x) => !taken.has(x) && x.id === id) ?? items.find((x) => !taken.has(x) && sameItem(x, { course: e.s.course, title: e.s.title, dueAt: e.dueAt }));
+    if (old) {
+      claimed.set(e, old);
+      taken.add(old);
+    }
+  }
+  for (const e of list) {
+    if (claimed.has(e)) continue;
+    const old = items.find((x) => !taken.has(x) && (x.dueAt == null || x.dueAt >= now) && sameName(x, { course: e.s.course, title: e.s.title, dueAt: e.dueAt }));
+    if (old) {
+      claimed.set(e, old);
+      taken.add(old);
+    }
+  }
+  for (const e of list) {
+    const { s, dueAt } = e;
+    const old = claimed.get(e);
     if (!old) {
       items.push({
-        id,
+        id: keyOf(s.course, s.title, s.due_iso),
         title: s.title,
         course: s.course,
         due: s.due,
         dueAt,
         kind: s.kind || "assignment",
+        ...(s.checked && s.done !== undefined ? { done: s.done, doneAt: now } : {}),
+        ...(via ? { sources: { [via]: now } } : {}),
         firstSeen: now,
         lastSeen: now,
         // the very first scan is "what's already there", not news
         warned: first ? { new: now } : {},
       });
+      taken.add(items[items.length - 1]);
       continue;
     }
+    if (via) old.sources = { ...old.sources, [via]: now };
     old.lastSeen = now;
+    if (s.checked) {
+      if (s.done === undefined) delete old.done;
+      else old.done = s.done;
+      old.doneAt = now;
+    }
     old.title = s.title;
     old.course = s.course || old.course; // the newest source's spelling of the class
-    old.id = keyOf(old.course, old.title);
     if (dueAt != null && old.dueAt != null && Math.abs(dueAt - old.dueAt) > 30 * 60e3) {
       old.prevDue = old.due;
       old.movedAt = now;
@@ -133,9 +194,21 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number): Radar {
     }
     if (dueAt != null) old.dueAt = dueAt;
     old.due = s.due || old.due;
+    old.id = keyOf(old.course, old.title, s.due_iso);
   }
-  // forget things more than a day past due, and things not seen for 2 weeks
-  const kept = dedupe(items).filter((x) => (x.dueAt == null ? now - x.lastSeen < 14 * DAY : x.dueAt > now - DAY));
+  // this source stopped listing it (a trusted scan, in the dates it covers): it no longer counts as a source;
+  // dropped only when no source lists it any more
+  if (trusted && via)
+    for (const x of items)
+      if (!taken.has(x) && x.sources?.[via] != null && inCover(x)) {
+        const { [via]: _gone, ...rest } = x.sources;
+        x.sources = rest;
+      }
+  const dropped = (x: RadarItem) => !!x.sources && Object.keys(x.sources).length === 0;
+  // forget what no source lists, things not seen for 2 weeks, and past due beyond the shared rule
+  const kept = dedupe(items.filter((x) => !dropped(x))).filter((x) =>
+    x.dueAt == null ? now - x.lastSeen < 14 * DAY : x.dueAt > now - (doneNow(x, now) === false ? PAST_SHOWN.notTurnedIn : PAST_SHOWN.unknown)
+  );
   return { items: kept, scans: r.scans + 1, lastScan: now };
 }
 
@@ -143,7 +216,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number): Radar {
 export function pendingAlerts(r: Radar, now: number): Alert[] {
   const out: Alert[] = [];
   for (const x of dedupe(r.items)) {
-    if (x.dueAt != null && x.dueAt < now) continue; // past due: too late to warn
+    if (doneNow(x, now) || (x.dueAt != null && x.dueAt < now)) continue; // turned in, or past due: nothing to warn about
     const why: Warn[] = [];
     if (!x.warned.new && now - x.firstSeen < 3 * DAY) why.push("new");
     if (x.movedAt && !x.warned.moved) why.push("moved");
@@ -182,10 +255,10 @@ export function markWarned(r: Radar, alerts: Alert[], now: number): Radar {
   };
 }
 
-/** Coming up, soonest first. range: days ahead (Infinity = everything). */
+/** Coming up and not turned in, soonest first. range: days ahead (Infinity = everything). */
 export function upcoming(r: Radar, now: number, range = Infinity): RadarItem[] {
   return dedupe(r.items)
-    .filter((x) => x.dueAt == null || (x.dueAt >= now - HOUR && daysUntil(x.dueAt, now) <= range))
+    .filter((x) => !doneNow(x, now) && (x.dueAt == null || (x.dueAt >= now - HOUR && daysUntil(x.dueAt, now) <= range)))
     .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
 }
 
@@ -226,4 +299,32 @@ export function alertLine(alerts: Alert[], now: number): string {
   else one = `Heads up: ${name} is due ${when}.`;
   const more = alerts.length - 1;
   return `${one}${more ? ` Plus ${more} more coming up.` : ""} Want to start it?`;
+}
+
+const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+/** "What's due today / tomorrow / this week": the whole list (never cut short, so the count is the real count).
+ *  days 0 = the rest of today, 1 = tomorrow only (never today's things), 7 = now through 7 days out. (pure) */
+export function listDue(r: Radar, now: number, days: number, tz = localZone()): RadarItem[] {
+  const w = windowForDays(days);
+  if (w === "all") return upcoming(r, now, days);
+  const win = windowOf(w, now, tz); // the class store's own window, so this count is the store's count
+  return upcoming(r, now).filter((x) => inWindow(x.dueAt, win));
+}
+/** Past due and still shown by the class store's rule (PAST_SHOWN): not turned in, the last 7 days; unknown, the
+ *  last day. Same items as the store's overdue + past_day. (pure) */
+export function pastDue(r: Radar, now: number): RadarItem[] {
+  return dedupe(r.items)
+    .filter((x) => x.dueAt != null && stillShown(x.dueAt, doneNow(x, now), now))
+    .sort((a, b) => a.dueAt! - b.dueAt!);
+}
+/** The spoken line for that list: the full count, then the first one, then anything just past due. (pure) */
+export function listLine(items: RadarItem[], days: number, now: number, past: RadarItem[] = []): string {
+  const late = past.length ? ` Also past due: ${past[0].title}${past.length > 1 ? ` and ${past.length - 1} more` : ""}${past.every((x) => doneNow(x, now) === false) ? ", not turned in yet" : ", I couldn't check if you turned it in"}.` : "";
+  return listLineOnly(items, days, now) + late;
+}
+function listLineOnly(items: RadarItem[], days: number, now: number): string {
+  const range = days <= 0 ? "today" : days === 1 ? "tomorrow" : days <= 7 ? "this week" : days <= 14 ? "in the next two weeks" : "coming up";
+  const x = items[0];
+  if (!x) return `Nothing due ${range}. You're all caught up.`;
+  return `${items.length === 1 ? "One thing" : `${items.length} things`} ${range === "tomorrow" ? "due tomorrow" : range}. First up: ${x.title}${x.course ? ` for ${x.course}` : ""}, due ${whenText(x.dueAt, now, x.due)}.`;
 }
