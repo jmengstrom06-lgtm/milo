@@ -9,7 +9,7 @@
 import type { Page } from "playwright";
 import { askMilo, askScreen, checkAnswer, classify, findOption, makePractice, makeQuiz, readBrief, sweepPlan, teachFromScreen, type ChatMessage, type Mode, type TeachResult } from "../../src/main/brain";
 import { answerClasses } from "../../src/main/classesAsk";
-import { dueList, readClasses, syllabusFor } from "../../src/main/classData";
+import { dueList, dueRead, readClasses, syllabusFor } from "../../src/main/classData";
 import { courses, discussionTopics, links, matchCourse, myUserId, SignInNeeded, topicPosts, type Course, type DPost, type DTopic } from "../../src/main/d2l";
 import { chooseTopic, discussionPlan, draftDiscussion, type DiscPlan, type Draft } from "../../src/main/discussions";
 import { classMem, guessedClassLine, namesOtherClass, pickD2lClass, recentD2lClass, withRecentClass } from "../../src/main/classPick";
@@ -105,7 +105,8 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   /** "what's due this week": the app's deadline radar, straight from D2L's calendar data (no AI). */
   async function radarList(days: number): Promise<Out> {
     const now = Date.now();
-    const r = mergeScan(emptyRadar(), await dueList(env.portal), now, { complete: true, via: "d2l" });
+    const d = await dueRead(env.portal);
+    const r = mergeScan(emptyRadar(), d.items, now, { complete: d.complete, via: "d2l" });
     const all = listDue(r, now, days);
     const rows = all.slice(0, 8); // the card shows 8; the count is the whole list
     const line = listLine(all, days, now, days <= 7 ? pastDue(r, now) : []);

@@ -2,7 +2,7 @@
 // and decides when to warn (3 days out, the day before, the morning of). Pure logic: no React, no I/O.
 // Its date windows ("tomorrow" = the next calendar day only) are the class store's (src/main/lms/when.ts).
 
-import { inWindow, windowForDays, windowOf } from "../main/lms/when";
+import { inWindow, PAST_SHOWN, stillShown, windowForDays, windowOf } from "../main/lms/when";
 
 export type Warn = "new" | "moved" | "d3" | "d1" | "today";
 /** `done`: turned in / posted, when D2L said so (missing = unknown). */
@@ -155,7 +155,9 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { compl
     old.due = s.due || old.due;
   }
   // forget things more than a day past due, things not seen for 2 weeks, and (complete scans) what D2L dropped
-  const kept = dedupe(items.filter((x) => !opts.complete || !opts.via || x.via !== opts.via || seen.has(x))).filter((x) => (x.dueAt == null ? now - x.lastSeen < 14 * DAY : x.dueAt > now - DAY));
+  const kept = dedupe(items.filter((x) => !opts.complete || !opts.via || x.via !== opts.via || seen.has(x))).filter((x) =>
+    x.dueAt == null ? now - x.lastSeen < 14 * DAY : x.dueAt > now - (x.done === false ? PAST_SHOWN.notTurnedIn : PAST_SHOWN.unknown)
+  );
   return { items: kept, scans: r.scans + 1, lastScan: now };
 }
 
@@ -257,10 +259,11 @@ export function listDue(r: Radar, now: number, days: number, tz = localZone()): 
   const win = windowOf(w, now, tz); // the class store's own window, so this count is the store's count
   return upcoming(r, now).filter((x) => inWindow(x.dueAt, win));
 }
-/** Past due in the last 24 hours and not known to be turned in (the class store's past_day + overdue). (pure) */
+/** Past due and still shown by the class store's rule (PAST_SHOWN): not turned in, the last 7 days; unknown, the
+ *  last day. Same items as the store's overdue + past_day. (pure) */
 export function pastDue(r: Radar, now: number): RadarItem[] {
   return dedupe(r.items)
-    .filter((x) => x.done !== true && x.dueAt != null && x.dueAt < now && x.dueAt >= now - DAY)
+    .filter((x) => x.dueAt != null && stillShown(x.dueAt, x.done, now))
     .sort((a, b) => a.dueAt! - b.dueAt!);
 }
 /** The spoken line for that list: the full count, then the first one, then anything just past due. (pure) */

@@ -62,7 +62,7 @@ import { docIdFrom } from "./docEdit";
 import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
-import { dueList, forgetClasses, gradeAnswer, readClasses, syllabusFor } from "./classData";
+import { dueRead, forgetClasses, gradeAnswer, readClasses, syllabusFor } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
@@ -1548,7 +1548,8 @@ ipcMain.handle("milo:d2l-courses", async (_e, portal: string) => {
 });
 ipcMain.handle("milo:d2l-due", async (_e, portal: string) => {
   try {
-    return { ok: true as const, items: await dueList(String(portal)) }; // the class store: same items and counts as every other answer
+    const r = await dueRead(String(portal)); // the class store: same items and counts as every other answer
+    return { ok: true as const, items: r.items, complete: r.complete };
   } catch (e) {
     return { ok: false as const, signin: e instanceof SignInNeeded, text: (e as Error).message };
   }

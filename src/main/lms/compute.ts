@@ -123,7 +123,12 @@ export function asksSyllabus(raw: string): boolean {
   const question = /^(what|what's|whats|what are|when|when's|whens|how|how's|hows|is|are|does|do i|do we|did|can i|can we|am i|will|tell me|explain|according to)\b/.test(t) || (/^(read|check|look at)\b/.test(t) && /\b(tell me|what|how|when|explain)\b/.test(t));
   if (!question) return false;
   if (/^(where|where's|wheres) (is |are )?(my |the )?syllab/.test(t)) return false; // finding it, not what it says
-  if (/\bsyllab/.test(t)) return true;
+  // "the syllabus quiz" is an item's name, not the syllabus
+  const named = /\bsyllab\w*\s+(quiz|quizzes|assignment|test|exam|activity|acknowledg\w*|check|agreement|scavenger|module)\b/;
+  if (/\bsyllab/.test(t.replace(new RegExp(named.source, "g"), " "))) return true;
+  if (named.test(t)) return false;
+  // what an exam or part is worth comes from the syllabus when D2L has no weights
+  if (/^(how much|what percent(age)?|what %)\b.*\b(worth|count|counts|of (my|the) (final )?grade|weighted)\b/.test(t)) return true;
   return /\b(late|attendance|absence|make-?up|extra credit|regrade|ai|chatgpt|collaboration|academic integrity|participation|grading|exam|phone|cheating|plagiarism)\s+(polic(?:y|ies)|rules?)\b/.test(t) || /\blate penalt(y|ies)\b/.test(t) || /\boffice hours\b/.test(t);
 }
 

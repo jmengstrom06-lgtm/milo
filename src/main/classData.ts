@@ -12,6 +12,7 @@ import { loadSyllabus, saveSyllabus } from "./syllabusStore";
 import type { Assignment } from "./school";
 import { buildD2lStore } from "./lms/d2lAdapter";
 import { localTz, type ClassStore, type Syllabus } from "./lms/model";
+import { stillShown } from "./lms/when";
 
 export type GItem = { id: number; name: string; category: string; score: number | null; outOf: number | null; pct: number | null; shown: string; weight: number | null; feedback: string; when: string | null; bonus?: boolean; excluded?: boolean };
 export type QuizInfo = { id: number; name: string; due: string | null; start: string | null; end: string | null; minutes: number | null; attempts: number | null; about: string };
@@ -293,20 +294,27 @@ export const forgetClasses = () => (cache = null);
  *  plus turn-in status from the last full read if it's fresh), yesterday through 60 days out. The same items and
  *  dates the classes answer counts, so the two can't disagree. Throws SignInNeeded like any D2L read. */
 export async function dueList(portal: string, now = Date.now()): Promise<Assignment[]> {
+  return (await dueRead(portal, now)).items;
+}
+/** dueList, plus whether the turn-in status in it is fresh for EVERY class (a full read under 5 minutes old).
+ *  Only then may the radar treat it as the whole truth (replace its remembered done flags). */
+export async function dueRead(portal: string, now = Date.now()): Promise<{ items: Assignment[]; complete: boolean }> {
   const calendar = await calendarDue(portal, 60, now);
   const snap = cachedSnapshot(portal);
+  const complete = !!snap?.all;
   const store = storeOf({ at: now, classes: snap?.classes ?? [], all: false, calendar }, now);
   const url = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
-  return store.courses
+  const items = store.courses
     .flatMap((c) =>
       c.work
         .filter((w) => {
           const t = dueAt(w);
-          return t != null && t > now - 86400e3 && t < now + 60 * 86400e3;
+          return t != null && t < now + 60 * 86400e3 && (t >= now || stillShown(t, w.done, now)); // past: the shared rule
         })
         .map((w) => calendarAssignment({ title: w.title, courseId: Number(c.course.id), course: c.course.short, end: new Date(dueAt(w)!).toISOString(), kind: w.kind, url: url.get(`${c.course.id}|${w.title}`) }, w.done))
     )
     .sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
+  return { items, complete };
 }
 
 /** "What's my grade in calc": D2L's own number, or the running grade worked out from the scored items and weights

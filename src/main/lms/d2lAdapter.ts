@@ -50,7 +50,8 @@ export function fromD2lClass(k: ClassInfo): CourseData {
 const bare = (c: Course): CourseData => ({ course: courseOf(c), reported: null, categories: [], grades: [], work: [], syllabus: null, announcements: [], unread: [], detail: false });
 
 /** The store: every class, each read class in full, and every calendar due date that isn't already one of a
- *  class's own items (same class, same name). The item's own dates win; an item with none takes the calendar's. (pure) */
+ *  class's own items (same class, same name). The item's own dates win; an item with none takes the calendar's;
+ *  a repeated name with another date stays its own entry. (pure) */
 export function buildD2lStore(all: Course[], read: ClassInfo[], calendar: CalendarDue[], at: number, tz: string): ClassStore {
   const byId = new Map<number, CourseData>();
   for (const c of all) byId.set(c.id, bare(c));
@@ -59,14 +60,19 @@ export function buildD2lStore(all: Course[], read: ClassInfo[], calendar: Calend
     const c = byId.get(e.courseId);
     if (!c) continue;
     const n = norm(e.title);
-    const same = c.work.find((w) => norm(w.title) === n);
-    if (same) {
-      // the item's own date wins; an item with no date takes the calendar's (never drop a due date)
-      if (same.due == null && same.closes == null) same.due = ms(e.end);
+    const at = ms(e.end);
+    const same = c.work.filter((w) => norm(w.title) === n);
+    // already there with this very date (its due or close date): nothing new
+    if (same.some((w) => w.due === at || w.closes === at)) continue;
+    // an item with this name and no date takes the calendar's date (never drop a due date)
+    const dateless = same.find((w) => w.due == null && w.closes == null);
+    if (dateless) {
+      dateless.due = at;
       continue;
     }
+    // a repeat ("Weekly Quiz" every week) or a date the item doesn't have: its own entry
     const kind: WorkKind = e.kind === "quiz" || e.kind === "discussion" || e.kind === "exam" ? e.kind : "assignment";
-    c.work.push({ id: `cal:${n}`, courseId: c.course.id, kind, title: e.title, due: ms(e.end), closes: null, opens: null, done: null, from: "calendar" });
+    c.work.push({ id: `cal:${n}:${at ?? "none"}`, courseId: c.course.id, kind, title: e.title, due: at, closes: null, opens: null, done: null, from: "calendar" });
   }
   return { source: "d2l", at, tz, courses: [...byId.values()] };
 }

@@ -3,6 +3,12 @@
 // expects. "Tomorrow" never includes today. Pure: every function takes `now` and the zone.
 
 const DAY = 86400e3;
+/** How far back past-due work is still shown, everywhere (class store, radar, due list): work the LMS says wasn't
+ *  turned in for a week; work whose turn-in status is unknown for a day. */
+export const PAST_SHOWN = { notTurnedIn: 7 * DAY, unknown: DAY } as const;
+/** Is past-due work still worth showing? done: true = turned in (never), false = not turned in, null = unknown. */
+export const stillShown = (due: number, done: boolean | null | undefined, now: number): boolean =>
+  done !== true && due < now && due >= now - (done === false ? PAST_SHOWN.notTurnedIn : PAST_SHOWN.unknown);
 
 type Parts = { y: number; m: number; d: number; h: number; mi: number; s: number };
 const fmtCache = new Map<string, Intl.DateTimeFormat>();
@@ -49,15 +55,15 @@ export type Window = { name: WindowName; from: number; to: number };
 
 /** The window as [from, to) instants. today / week / two_weeks start at `now` (something due an hour ago is
  *  past due, not "due today"); tomorrow is exactly the next calendar day; week = today through 7 days out;
- *  past_day = the last 24 hours. Day edges sit 1 ms after midnight, so due at exactly 12:00 AM counts for the
+ *  overdue = the last 7 days, past_day = the last 24 hours (PAST_SHOWN). Day edges sit 1 ms after midnight, so due at exactly 12:00 AM counts for the
  *  night before. */
 export function windowOf(name: WindowName, now: number, tz: string): Window {
   const edge = (plus: number) => startOfDay(now, tz, plus) + 1;
   switch (name) {
     case "overdue":
-      return { name, from: -Infinity, to: now };
+      return { name, from: now - PAST_SHOWN.notTurnedIn, to: now };
     case "past_day":
-      return { name, from: now - DAY, to: now };
+      return { name, from: now - PAST_SHOWN.unknown, to: now };
     case "today":
       return { name, from: now, to: edge(1) };
     case "tomorrow":

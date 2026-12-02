@@ -434,6 +434,23 @@ describe("Milo's D2L code reads the fake D2L", () => {
     expect(snapshotText(all, t)).toContain(`due in the next 7 days (today through a week out) ${counts.week}.`);
   }, 30000);
 
+  it("RC3 due list: says the turn-in status is the whole truth only when every class was just read", async () => {
+    const { dueRead, forgetClasses, readClasses } = await import("../src/main/classData");
+    forgetClasses();
+    const cold = await dueRead(portal);
+    expect(cold.complete).toBe(false); // no fresh read: the radar must keep what it knew
+    expect(cold.items.length).toBeGreaterThan(0);
+    await readClasses(portal, "calc", { fresh: true });
+    expect((await dueRead(portal)).complete).toBe(false); // one class only
+    await readClasses(portal, "all classes", { fresh: true });
+    const warm = await dueRead(portal);
+    expect(warm.complete).toBe(true);
+    expect(warm.items.map((x) => x.title)).toEqual(expect.arrayContaining(cold.items.map((x) => x.title)));
+    // the only additions: past-due work D2L says wasn't turned in (shown for a week once turn-ins are read)
+    const extra = warm.items.filter((x) => !cold.items.some((y) => y.title === x.title));
+    expect(extra.map((x) => [x.title, x.done])).toEqual([["Lab 3: Minerals Worksheet", false]]);
+  }, 30000);
+
   it("assignments: instructions, rubric (best level), attachment file", async () => {
     const cs = await M.courses(portal);
     const list = await M.assignmentsFor(portal, cs[0]);

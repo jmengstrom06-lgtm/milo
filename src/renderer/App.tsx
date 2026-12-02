@@ -2509,7 +2509,8 @@ export default function App() {
   const radarAfter = useRef<((ok: boolean) => void) | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const radarBusy = useRef(false); // is now a bad moment to interrupt? (kept fresh every render, below)
-  const ingest = (items: ScanItem[], d2l = false) => setRadar(mergeScan(radarRef.current, items, Date.now(), d2l ? { complete: true, via: "d2l" } : {}));
+  // a D2L read with fresh turn-in status for every class is the whole truth; otherwise keep what's known
+  const ingest = (items: ScanItem[], d2l = false, complete = false) => setRadar(mergeScan(radarRef.current, items, Date.now(), d2l ? { complete, via: "d2l" } : {}));
   /** Read the calendar feed (if connected) into the radar. Resolves true if it worked. */
   const scanFeed = async (): Promise<boolean> => {
     if (!feed) return false;
@@ -2533,7 +2534,7 @@ export default function App() {
       void window.milo.d2lDue(portal).then((r) => {
         bb("radar_d2l", r.ok ? { ok: true, items: r.items.length } : { ok: false, signin: r.signin });
         if (r.ok) {
-          ingest(r.items, true); // D2L's own read: the whole truth (turn-in status, dropped items)
+          ingest(r.items, true, !!r.complete); // D2L's own read: the whole truth only when its turn-in status is fresh
           if (after) after(true);
           else checkAlerts();
           return;
