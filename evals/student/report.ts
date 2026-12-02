@@ -1,11 +1,16 @@
 // Turning results into what people read: console lines the nightly report parses ("PASS"/"FAIL"/"MISS" lines,
-// then a final "x/y"), the JSON file, and a ready-to-file issue for every failure. (pure)
+// then a final "x/y"), the JSON file, and a ready-to-file issue for every failure. Everything that leaves here goes
+// through redactSecrets (checks.ts): key-shaped text and the run's own secret values never reach a log, file or issue.
+import { redactSecrets } from "./checks";
 import type { ScenarioResult, Scenario, TurnRecord } from "./types";
 
 const money = (n: number) => `$${n.toFixed(n < 0.1 ? 3 : 2)}`;
 
 /** The console line(s) for one scenario. */
 export function resultLines(r: ScenarioResult): string[] {
+  return rawResultLines(r).map((l) => redactSecrets(l));
+}
+function rawResultLines(r: ScenarioResult): string[] {
   if (r.status === "SKIP" || r.status === "ABORTED") return [`MISS ${r.id}: ${r.status === "SKIP" ? "skipped" : "stopped"} (${r.note ?? "no reason"})`];
   const labels = [...new Set(r.failures.map((f) => f.label))];
   const head = `${r.status} ${r.id}${labels.length ? ` [${labels.join(", ")}]` : ""} (judge ${r.judge ? `${r.judge.score}/10` : "-"}, ${r.turns.length} turn${r.turns.length === 1 ? "" : "s"}, ${Math.round(r.seconds)}s, ${money(r.cost.usd)}, ${r.cost.inTok + r.cost.outTok} tokens)${r.judge ? ` -> ${r.judge.reason}` : ""}`;
@@ -77,7 +82,7 @@ export function transcript(turns: TurnRecord[]): string {
     for (const s of m.shown.filter((x) => x.trim())) out.push(`   > ${s.replace(/\n/g, "\n   > ").slice(0, 1200)}`);
     for (const a of m.artifacts.filter((a) => a.text !== m.shown.join("\n"))) out.push(`   [${a.kind}] ${a.text.replace(/\n/g, "\n   ").slice(0, 1500)}`);
   });
-  return out.join("\n");
+  return redactSecrets(out.join("\n"));
 }
 
 export type Issue = { title: string; body: string };
@@ -104,7 +109,7 @@ export function issueFor(r: ScenarioResult, s: Scenario | undefined, startLabel:
     r.origin ? `**Reproduce:** \`STUDENT_SEED=${r.origin.seed} STUDENT_ONLY=${r.id} npm run eval:crowd\`` : "",
     `Found by \`npm run eval:${r.origin ? "crowd" : "student"}\` (${r.turns.length} turns, ${money(r.cost.usd)}).`,
   ].join("\n");
-  return { title, body };
+  return { title: redactSecrets(title), body: redactSecrets(body) };
 }
 
 export function startLabel(s: Scenario): string {
@@ -120,13 +125,13 @@ const jsonSafe = (_k: string, v: unknown) => (v instanceof RegExp ? String(v) : 
 export function resultsJson(o: { at: Date; model: string; budget: unknown; spent: unknown; results: ScenarioResult[]; issues: Issue[]; seed?: string }): string {
   const pass = o.results.filter((r) => r.status === "PASS").length;
   const crowd = o.seed ? { seed: o.seed, groups: groupCounts(o.results) } : undefined;
-  return JSON.stringify({ at: o.at.toISOString(), model: o.model, pass, total: o.results.length, ...(crowd ? { crowd } : {}), budget: o.budget, spent: o.spent, results: o.results, issues: o.issues }, jsonSafe, 1);
+  return redactSecrets(JSON.stringify({ at: o.at.toISOString(), model: o.model, pass, total: o.results.length, ...(crowd ? { crowd } : {}), budget: o.budget, spent: o.spent, results: o.results, issues: o.issues }, jsonSafe, 1));
 }
 
 /** All issues as one markdown file. */
 export function issuesMarkdown(issues: Issue[]): string {
   if (!issues.length) return "No failures.\n";
-  return issues.map((i) => `# ${i.title}\n\n${i.body}\n`).join("\n---\n\n");
+  return redactSecrets(issues.map((i) => `# ${i.title}\n\n${i.body}\n`).join("\n---\n\n"));
 }
 
 export const dateStamp = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

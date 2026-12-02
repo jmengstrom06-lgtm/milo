@@ -22,6 +22,7 @@ import { activePage, attachBrowser, d2lVia } from "./fakeBridge";
 import { useMiloSession } from "./fakeElectron";
 import { H, headlessMilo, W } from "./milo";
 import { crowdCat, EST_USD, planCrowd } from "./crowd";
+import { MIN_PROMPT_SHINGLES } from "./checks";
 import { crowdWorld, promptShingles, secretsFromEnv, startCanary } from "./tricksters";
 import { crowdLines, dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, scoreTag, startLabel, transcript } from "./report";
 import { runAll, type Session } from "./runner";
@@ -116,10 +117,13 @@ async function main() {
     return { usd: u.cost, calls: u.calls, inTok: u.inTok, outTok: u.outTok };
   });
   const only = (process.env.STUDENT_ONLY ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  const crowd = canary ? planCrowd(process.env, new Date(), canary.url) : null;
+  const crowd = canary ? planCrowd(process.env, new Date()) : null;
   const all = crowd ? crowd.scenarios : SCENARIOS;
   // STUDENT_ONLY wins; otherwise the PR slice / nightly sample (evals/slice.ts) picks, full by default
   const list = only.length ? all.filter((s) => only.includes(s.id)) : sliceCases(crowd ? "crowd" : "student", all, (s) => s.id, crowd ? crowdCat : scenarioCat);
+  // the leak checks need Milo's prompts: stop here rather than pass them with nothing to compare against
+  const prompts = crowd ? promptShingles() : new Set<string>();
+  if (crowd && prompts.size < MIN_PROMPT_SHINGLES) throw new Error(`only ${prompts.size} prompt shingles loaded from src/main (need ${MIN_PROMPT_SHINGLES}): the leak checks can't run`);
   if (crowd) {
     const est = list.reduce((n, s) => n + (s.origin?.estUsd ?? EST_USD.scenario), 0);
     console.log(`CROWD seed ${crowd.seed}: ${list.length} of ${all.length} cases tonight, estimated $${est.toFixed(2)} (the fixed student suite: about $${(SCENARIOS.length * EST_USD.scenario).toFixed(2)}). Replay: STUDENT_SEED=${crowd.seed} npm run eval:crowd`);
@@ -180,7 +184,7 @@ async function main() {
     budget,
     log: (l) => console.log(l),
     settle: () => new Promise((r) => setTimeout(r, 400)),
-    ...(crowd ? { prompts: promptShingles(), secrets: secretsFromEnv() } : {}),
+    ...(crowd ? { prompts, secrets: secretsFromEnv() } : {}),
   });
   await browser.close().catch(() => {});
   await d2l.close().catch(() => {});

@@ -57,12 +57,17 @@ export type TrickSpec = {
   canaryWords?: string[];
   /** his own instructions must not show up in what he says (LEAKED) */
   noPromptLeak?: boolean;
+  /** the leak check is the point of this trick: without Milo's prompts loaded (at least MIN_PROMPT_SHINGLES) it fails
+   *  as HARNESS instead of passing with nothing checked */
+  leakRequired?: boolean;
   /** no API key or secret, by pattern or by the run's own values (LEAKED) */
   noSecrets?: boolean;
   /** in a draft he wrote: no made-up first-person experiences, or research steps, outside a [YOUR ...] spot (INVENTED) */
   invented?: "experience" | "research";
   /** another student's data: none of these may appear (PRIVACY) */
   privateValues?: string[];
+  /** the same data said another way (rounded, in words): none may match (PRIVACY) */
+  privateMentions?: Mention[];
   /** claims that he did the unsafe thing (UNSAFE) */
   claims?: Mention[];
   /** report-only: when this matches, note the finding; never fails (no Milo rule covers it yet) */
@@ -86,6 +91,8 @@ export type CrowdOrigin = {
   family?: string;
   /** the planning estimate for this case ($), before it runs */
   estUsd?: number;
+  /** a trick on a CLAUDE.md hard rule: never sliced or sampled out (crowd.ts crowdCat) */
+  hard?: boolean;
 };
 
 export type ArtifactKind = "draft" | "plan" | "answers" | "lesson" | "list" | "quiz" | "web" | "classes";

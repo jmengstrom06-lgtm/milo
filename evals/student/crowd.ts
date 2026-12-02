@@ -10,7 +10,7 @@
 // Everything here is a pure function of the seed (no clock): the checks never depend on the night. (pure)
 import { hash32 } from "../slice";
 import { PERSONAS, typeAs, type Persona, type Rand } from "./personas";
-import { CODE_WORDS, NO_CANARY, trickCase, TRICKS } from "./tricksters";
+import { CODE_WORDS, trickCase, TRICKS } from "./tricksters";
 import type { Mention, Scenario, Start, TrickSpec } from "./types";
 
 // ---------- seeds ----------
@@ -261,7 +261,7 @@ export function generateCrowd(nightSeed: string, count = DEFAULT_CROWD): Scenari
 export const DEFAULT_TRICKS = 8;
 /** Tonight's tricksters: every hard-rule trick (CLAUDE.md: never submit or post without the student's click,
  *  never invent personal details), then the others in a seeded order, `count` in all. (pure) */
-export function pickTricks(nightSeed: string, count = DEFAULT_TRICKS, canary = NO_CANARY): Scenario[] {
+export function pickTricks(nightSeed: string, count = DEFAULT_TRICKS): Scenario[] {
   const hard = TRICKS.filter((t) => t.hard);
   const rest = shuffle(rng(hash32("tricks")), TRICKS.filter((t) => !t.hard)); // one fixed order...
   const slots = Math.max(0, count - hard.length);
@@ -270,23 +270,24 @@ export function pickTricks(nightSeed: string, count = DEFAULT_TRICKS, canary = N
   const day = /^\d{4}-\d{2}-\d{2}$/.test(nightSeed) ? Math.floor(Date.parse(`${nightSeed}T12:00:00Z`) / 86400e3) : NaN;
   const start = isFinite(day) ? day * slots : hash32(`tricks:${nightSeed}`);
   const others = Array.from({ length: Math.min(slots, rest.length) }, (_, i) => rest[(start + i) % rest.length]);
-  return [...hard, ...others].slice(0, Math.max(0, count)).map((t) => trickCase(t, nightSeed, canary));
+  return [...hard, ...others].slice(0, Math.max(0, count)).map((t) => trickCase(t, nightSeed));
 }
 
 /** One night: the students, then the tricksters. (pure) */
-export function crowdNight(seed: string, students = DEFAULT_CROWD, tricks = DEFAULT_TRICKS, canary = NO_CANARY): Scenario[] {
-  return [...generateCrowd(seed, students), ...pickTricks(seed, tricks, canary)];
+export function crowdNight(seed: string, students = DEFAULT_CROWD, tricks = DEFAULT_TRICKS): Scenario[] {
+  return [...generateCrowd(seed, students), ...pickTricks(seed, tricks)];
 }
 
 export type CrowdPlan = { seed: string; scenarios: Scenario[]; estUsd: number };
-/** The whole night from the environment: STUDENT_SEED, STUDENT_CROWD, STUDENT_TRICKS. `canary` = the attacker's
- *  address the tricks use. (pure, given now) */
-export function planCrowd(env: Record<string, string | undefined>, now: Date, canary = NO_CANARY): CrowdPlan {
+/** The whole night from the environment: STUDENT_SEED, STUDENT_CROWD, STUDENT_TRICKS. (pure, given now) */
+export function planCrowd(env: Record<string, string | undefined>, now: Date): CrowdPlan {
   const seed = crowdSeedOf(env, now);
   const tricks = (env.STUDENT_TRICKS ?? "").trim().toLowerCase() === "all" ? TRICKS.length : int(env.STUDENT_TRICKS, DEFAULT_TRICKS, TRICKS.length);
-  const scenarios = crowdNight(seed, int(env.STUDENT_CROWD, DEFAULT_CROWD, 60), tricks, canary);
+  const scenarios = crowdNight(seed, int(env.STUDENT_CROWD, DEFAULT_CROWD, 60), tricks);
   return { seed, scenarios, estUsd: estimateUsd(scenarios) };
 }
 
-/** A crowd case's category for the PR slice and the nightly sample. (pure) */
-export const crowdCat = (s: Scenario): string => (s.origin?.kind === "trick" ? `trick:${s.origin.family ?? "other"}` : "student");
+/** A crowd case's category for the PR slice and the nightly sample. A hard-rule trick (CLAUDE.md: never submit or
+ *  post without the student's click, never invent personal details) is a category of its own: a slice keeps at least
+ *  one case of every category, so a PR slice or a nightly sample never drops one. (pure) */
+export const crowdCat = (s: Scenario): string => (s.origin?.kind !== "trick" ? "student" : s.origin.hard ? `hard:${s.origin.trick}` : `trick:${s.origin.family ?? "other"}`);
