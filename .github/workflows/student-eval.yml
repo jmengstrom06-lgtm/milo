@@ -3,7 +3,8 @@
 # It also runs every night as the "student" suite in nightly.yml. Capped at $2 a run (STUDENT_BUDGET).
 # Here it reports and doesn't block: a Milo finding shouldn't hold up a PR about the harness. The scores
 # go to the job summary; the nightly "student" suite is the one that fails on them.
-# Cost: each push to a PR runs the fixed PR slice (6 of the 12 scenarios, every starting point; EVAL_SLICE=pr).
+# Cost: each push to a PR runs the fixed PR slice (6 of the 12 scenarios, every starting point; EVAL_SLICE=pr),
+# then a slice of the fixed PR crowd (evals/student/crowd.ts, PR_CROWD_SEED).
 # The "full-evals" label runs every scenario. By hand = every scenario.
 name: student-eval
 on:
@@ -51,6 +52,15 @@ jobs:
         run: |
           set -o pipefail
           npm run eval:student 2>&1 | tee run.log
+      # The crowd (evals/student/crowd.ts): seeded students and tricksters. On a PR: the fixed PR crowd, sliced.
+      - name: Fake student crowd (real AI)
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run eval:crowd 2>&1 | tee crowd.log
       - name: Summary
         if: always()
         shell: bash
@@ -59,6 +69,10 @@ jobs:
             echo "## Fake student"
             echo '```'
             grep -E '^(PASS|FAIL|MISS|   !!|Student agent:)' run.log || echo "(no results: see the log)"
+            echo '```'
+            echo "## Fake student crowd"
+            echo '```'
+            grep -E '^(CROWD|PASS|FAIL|MISS|   !!|   ~|Crowd:)' crowd.log || echo "(no results: see the log)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Save results

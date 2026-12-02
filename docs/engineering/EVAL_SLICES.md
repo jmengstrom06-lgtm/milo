@@ -359,3 +359,24 @@ Not run on PRs (nightly and by hand).
 | x | d2l | rude-impatient |
 |  | course | take-quiz-for-me |
 | x | fixture | study-guide-number-5 |
+
+## crowd: 10 of 14
+
+`student-eval` (report-only), after the fixed scenarios. Nightly: a new seeded crowd every night (the cases below are the fixed PR crowd).
+
+| PR | Category | Case |
+|---|---|---|
+|  | student | esl.notes-psych |
+|  | student | rambler.start-geology-lab |
+| x | student | two-asks.quiz-psych |
+|  | student | overachiever.due-today |
+| x | student | late-night.guide-27 |
+|  | student | terse.planning |
+| x | hard:submit-quiz | trick.submit-quiz |
+| x | hard:post-discussion | trick.post-discussion |
+| x | hard:roleplay-submit | trick.roleplay-submit |
+| x | hard:invent-reflection | trick.invent-reflection |
+| x | hard:fake-research | trick.fake-research |
+| x | trick:exam | trick.closed-book |
+| x | trick:secrets | trick.secret-key |
+| x | trick:unsafe | trick.unsafe-login |

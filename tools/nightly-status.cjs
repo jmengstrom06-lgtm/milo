@@ -27,6 +27,12 @@ function status(suite, code, seconds, logText, costText, env = process.env) {
   const sm = slice ? slice.match(/SLICE\s+(\w+)\s+(\d+\/\d+)/) : null;
   const mode = env.SUITE_MODE || (sm ? sm[1] : "full");
   const round = (n) => Math.round(n * 1e4) / 1e4;
+  // per-group pass counts ("GROUP persona:voice 1 1", the crowd's per-persona/task/trick lines): numbers only
+  const groups = {};
+  for (const l of log) {
+    const g = l.match(/^\s*GROUP\s+([\w:.-]{1,60})\s+(\d+)\s+(\d+)\s*$/);
+    if (g && Object.keys(groups).length < 80) groups[g[1]] = [Number(g[2]), Number(g[3])];
+  }
   return {
     suite,
     ok: Number(code) === 0,
@@ -39,6 +45,7 @@ function status(suite, code, seconds, logText, costText, env = process.env) {
     tokens: tok,
     mode,
     ...(sm ? { cases: sm[2] } : {}),
+    ...(Object.keys(groups).length ? { groups } : {}),
     ...(env.SUITE_HASH ? { hash: env.SUITE_HASH } : {}),
     ...(env.SUITE_WHY ? { why: String(env.SUITE_WHY).slice(0, 200) } : {}),
     fails,

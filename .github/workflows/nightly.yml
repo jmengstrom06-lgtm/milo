@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [unit, router, preflight, sweep, writing, doc, classes, assignments, area, guide, student]
+        suite: [unit, router, preflight, sweep, writing, doc, classes, assignments, area, guide, student, crowd]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       TZ: America/Chicago
@@ -80,7 +80,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - if: contains(fromJSON('["sweep","area","guide","student"]'), matrix.suite)
+      - if: contains(fromJSON('["sweep","area","guide","student","crowd"]'), matrix.suite)
         run: npx playwright install --with-deps chromium
       # Full, or a sample when nothing it depends on changed since its last green full night (never after a failure)
       - name: Plan ${{ matrix.suite }} (full or sample)
@@ -206,7 +206,7 @@ jobs:
       contents: write # appends tonight's scorecard line and the dashboard to the reliability-data branch (never main)
     env:
       # the report and the dashboard both read it: a suite missing from a night shows as a failure
-      NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,mac-build,mac-smoke,on-device
+      NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,crowd,mac-build,mac-smoke,on-device
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
