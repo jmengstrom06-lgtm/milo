@@ -21,6 +21,7 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import dotenv from "dotenv";
 import { speak } from "./voice";
+import { closeLocalVoice } from "./onDevice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE } from "./blackbox";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
@@ -2719,7 +2720,15 @@ app.whenReady().then(() => {
   startUpdater(() => tray.refresh());
 });
 
-app.on("will-quit", () => {
+let voiceClosed = false;
+app.on("will-quit", (e) => {
+  // the on-device voice's native session must be freed first, or onnxruntime aborts Milo at exit (a crash report)
+  if (!voiceClosed) {
+    voiceClosed = true;
+    e.preventDefault();
+    void Promise.race([closeLocalVoice(), new Promise((r) => setTimeout(r, 2000))]).finally(() => app.quit());
+    return;
+  }
   globalShortcut.unregisterAll();
   stopFocus();
   stopNative();

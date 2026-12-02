@@ -10,6 +10,8 @@ export const KOKORO_RATE = 24000;
 const STYLE = 256;
 const MAX_TOKENS = 510;
 
+const VOWELS = "aeiouæɑɐɒɔəɛɜɪʊʌɨᵻAIOWY";
+
 /** phonemize's IPA -> the symbols Kokoro was trained on (misaki's US set). (pure) */
 export function toKokoroPhonemes(ipa: string): string {
   return ipa
@@ -27,6 +29,8 @@ export function toKokoroPhonemes(ipa: string): string {
     .replace(/r/g, "ɹ")
     .replace(/x/g, "k")
     .replace(/g/g, "ɡ")
+    // stress goes right before the vowel it stresses, as Kokoro was trained ("ˈθɜɹdi" -> "θˈɜɹdi")
+    .replace(new RegExp(`([ˈˌ])([^${VOWELS}ˈˌ\\s]+)(?=[${VOWELS}])`, "g"), "$2$1")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -130,6 +134,13 @@ export class Kokoro {
       intraOpNumThreads: this.o.threads ?? 4,
       graphOptimizationLevel: "all",
     });
+  }
+
+  /** Free the native session. Must run before the app quits: onnxruntime aborts the process at exit otherwise. */
+  async close(): Promise<void> {
+    const s = this.session as { release?: () => Promise<void> } | null;
+    this.session = null;
+    await s?.release?.().catch(() => {});
   }
 
   /** One piece of text -> samples. Pieces run one at a time; the timeout starts when this piece's turn comes. */

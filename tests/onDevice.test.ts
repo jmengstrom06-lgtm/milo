@@ -80,7 +80,12 @@ describe("voice: which engine speaks", () => {
 // ---- Kokoro pieces -------------------------------------------------------------------------------------
 describe("Kokoro text and audio", () => {
   it("maps phonemize's IPA to Kokoro's symbols", () => {
-    expect(toKokoroPhonemes("heɪ  naɪs ˈθɝˌdi ɡoʊ ɫɛt dʒʌst tʃɪp aʊt bɔɪ ɚ r")).toBe("hA nIs ˈθɜɹˌdi ɡO lɛt ʤʌst ʧɪp Wt bY əɹ ɹ");
+    expect(toKokoroPhonemes("heɪ  naɪs θɝdi ɡoʊ ɫɛt dʒʌst tʃɪp aʊt bɔɪ ɚ r")).toBe("hA nIs θɜɹdi ɡO lɛt ʤʌst ʧɪp Wt bY əɹ ɹ");
+  });
+  it("puts stress right before the vowel, as Kokoro was trained", () => {
+    expect(toKokoroPhonemes("ˈθɝˌdi")).toBe("θˈɜɹdˌi");
+    expect(toKokoroPhonemes("ˈfɹaɪˌdeɪ təˈmɔɹoʊ")).toBe("fɹˈIdˌA təmˈɔɹO");
+    expect(toKokoroPhonemes("ˌoʊˈkeɪ")).toBe("ˌOkˈA");
   });
   it("tokenizes with padding, drops unknown symbols, caps length", () => {
     const vocab = { h: 50, A: 24, " ": 16 };
@@ -132,6 +137,18 @@ describe("Kokoro text and audio", () => {
     expect(seen[0].ids[0]).toBe(0);
     expect(seen[0].ids.at(-1)).toBe(0);
     expect(seen[0]).toMatchObject({ style: 256, speed: 1 });
+  });
+  it("close() frees the native session (onnxruntime aborts at exit otherwise) and stops new work", async () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, "tok.json"), JSON.stringify({ model: { vocab: Object.fromEntries([..."abcdefghijklmnopqrstuvwxyz"].map((c, i) => [c, i + 1])) } }));
+    fs.writeFileSync(path.join(dir, "voice.bin"), Buffer.alloc(510 * 256 * 4));
+    const release = vi.fn(async () => {});
+    const ort = { Tensor: class {}, InferenceSession: { create: async () => ({ run: async () => ({}), release }) } } as unknown as Ort;
+    const k = new Kokoro({ modelPath: "m", tokenizerPath: path.join(dir, "tok.json"), voicePath: path.join(dir, "voice.bin"), ort: () => ort, phonemize: (t) => t });
+    await k.load();
+    await k.close();
+    expect(release).toHaveBeenCalledTimes(1);
+    await expect(k.synth("hello", 1000)).rejects.toThrow("not loaded");
   });
   it("a load with a bad tokenizer or voice file fails (so Milo stays on the cloud voice)", async () => {
     const dir = tmp();
@@ -248,8 +265,11 @@ describe("model manifest", () => {
     expect(kokoroVoiceId("nope")).toBe("am_puck");
     for (const id of Object.keys(KOKORO_VOICES)) expect(isPinned(kokoroFiles(id)[2])).toBe(true);
   });
-  it("downloads come only from huggingface over https", () => {
-    for (const f of [KOKORO_MODEL, KOKORO_TOKENIZER, WHISPER_MODELS.small, WHISPER_MODELS.base]) expect(f.url).toMatch(/^https:\/\/huggingface\.co\//);
+  it("every model file is pinned, from huggingface over https, at a fixed commit (never a moving branch)", () => {
+    for (const f of [KOKORO_MODEL, KOKORO_TOKENIZER, WHISPER_MODELS.small, WHISPER_MODELS.base, ...Object.keys(KOKORO_VOICES).map((v) => kokoroFiles(v)[2])]) {
+      expect(isPinned(f), f.name).toBe(true);
+      expect(f.url).toMatch(/^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\//);
+    }
   });
   it("Apple-chip Macs get small.en, Intel Macs get base.en", () => {
     expect(whisperModelFor("arm64").name).toContain("small.en");

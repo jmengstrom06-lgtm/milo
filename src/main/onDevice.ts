@@ -28,6 +28,14 @@ let engineVoice = "";
 let vState: LocalState = "missing";
 let vFailedAt = 0;
 
+/** Called before quit (main.ts): onnxruntime crashes the app at exit if its session is still open. */
+export async function closeLocalVoice(): Promise<void> {
+  const k = engine;
+  engine = null;
+  vState = "missing";
+  await k?.close();
+}
+
 export const localVoice: LocalVoice = {
   state() {
     const voice = kokoroVoiceId(prefs().kokoroVoice);

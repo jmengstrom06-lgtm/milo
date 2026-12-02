@@ -156,9 +156,10 @@ async function main() {
     }
   }
 
+  await k.close(); // the app does this before quitting; the exit code below proves no crash at exit
   check(unpinned === 0, `every model file pinned to a checksum (${unpinned} unpinned: see PIN lines)`);
   console.log(`SCORE ${pass} ${total}`);
-  process.exit(pass === total ? 0 : 1);
+  process.exitCode = pass === total ? 0 : 1; // natural exit: an abort in native teardown would show as a crash code
 }
 
 main().catch((e) => {

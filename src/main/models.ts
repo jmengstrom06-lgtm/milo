@@ -1,27 +1,27 @@
 // The on-device models Milo downloads on first use (never bundled in the app). Every file is pinned by size and
 // SHA-256: a file that doesn't match is thrown away and Milo keeps using the cloud voice / cloud transcription.
-// Empty sha256 = not pinned yet: the downloader refuses it (Milo stays on the cloud path).
-// The voice hashes were computed from the kokoro-js npm package's copies; CI checks them against HuggingFace.
+// Every pin (repo commit, size, SHA-256) was printed by the real-model CI check (tests-e2e/onDevice.ts), which
+// re-verifies all of them against HuggingFace on every run. An empty sha256 would mean "not pinned": refused.
 // Sources: Kokoro-82M (Apache-2.0, hexgrad; ONNX export by onnx-community) and whisper.cpp's ggml models (MIT).
 
 export type ModelFile = { name: string; url: string; sha256: string; bytes: number };
 
-const KOKORO_REPO = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main"; // TODO(pin): swap "main" for the commit the CI bootstrap prints
-const WHISPER_REPO = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"; // TODO(pin): swap "main" for the commit the CI bootstrap prints
+const KOKORO_REPO = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231";
+const WHISPER_REPO = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
 
 /** Kokoro's 8-bit model: the smallest one that still sounds like the full model. */
 export const KOKORO_MODEL: ModelFile = {
   name: "kokoro-v1.0-q8.onnx",
   url: `${KOKORO_REPO}/onnx/model_quantized.onnx`,
-  sha256: "" /* UNPINNED: filled from the CI bootstrap run, never guessed */,
-  bytes: 0, // UNPINNED
+  sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+  bytes: 92361116,
 };
 /** Kokoro's phoneme -> token table (read at load time, so it always matches the model). */
 export const KOKORO_TOKENIZER: ModelFile = {
   name: "kokoro-v1.0-tokenizer.json",
   url: `${KOKORO_REPO}/tokenizer.json`,
-  sha256: "" /* UNPINNED: filled from the CI bootstrap run, never guessed */,
-  bytes: 0, // UNPINNED
+  sha256: "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34",
+  bytes: 3497,
 };
 
 /** The voices a student can pick. am_puck is Milo's (the owner chose it). */
@@ -48,14 +48,14 @@ export const WHISPER_MODELS: Record<"small" | "base", ModelFile> = {
   small: {
     name: "ggml-small.en-q5_1.bin",
     url: `${WHISPER_REPO}/ggml-small.en-q5_1.bin`,
-    sha256: "" /* UNPINNED: filled from the CI bootstrap run, never guessed */,
-    bytes: 0, // UNPINNED
+    sha256: "bfdff4894dcb76bbf647d56263ea2a96645423f1669176f4844a1bf8e478ad30",
+    bytes: 190098681,
   },
   base: {
     name: "ggml-base.en-q5_1.bin",
     url: `${WHISPER_REPO}/ggml-base.en-q5_1.bin`,
-    sha256: "" /* UNPINNED: filled from the CI bootstrap run, never guessed */,
-    bytes: 0, // UNPINNED
+    sha256: "4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f",
+    bytes: 59721011,
   },
 };
 export const whisperModelFor = (arch: string): ModelFile => (arch === "arm64" ? WHISPER_MODELS.small : WHISPER_MODELS.base);
