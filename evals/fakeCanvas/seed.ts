@@ -123,10 +123,12 @@ export async function canvasSeed(base: string, now: Date, seed: FakeD2LSeed = de
       due_at: date(a.due), lock_at: date(a.lock), unlock_at: null, published: !a.hidden, html_url: `${url}/assignments/${a.id}` }));
     const submissions = items.map(a => {
       const due = date(a.due), submitted = date(a.submitted), score = a.score ?? null;
+      const late = !!(due && submitted && submitted > due);
+      const missing = !!(due && due < now.toISOString() && !submitted && score === null && !a.excused);
       return { id: id * 100000 + a.id, assignment_id: a.id, user_id: student.id, score, grade: score === null ? null : String(score),
         excused: !!a.excused, submitted_at: submitted, workflow_state: score !== null || a.excused ? "graded" : submitted ? "submitted" : "unsubmitted",
-        attempt: submitted ? 1 : null, late: !!(due && submitted && submitted > due),
-        missing: !!(due && due < now.toISOString() && !submitted && score === null && !a.excused), submission_type: submitted ? a.type : null };
+        attempt: submitted ? 1 : null, late, missing, seconds_late: late ? Math.round((Date.parse(submitted!) - Date.parse(due!)) / 1000) : 0,
+        late_policy_status: null, submission_type: submitted ? a.type : null };
     });
     const weighted = groups.length > 0;
     // Canvas computes the running grade itself from the gradebook, so it always matches the scores it serves.

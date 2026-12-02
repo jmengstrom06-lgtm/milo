@@ -56,6 +56,10 @@ describe("fake Canvas REST API", () => {
       apply_assignment_group_weights: true, enrollments: [{ type: "student", computed_current_score: 88.13 }] });
     expect((await json(writing+"?include[]=syllabus_body")).syllabus_body).toContain("Grading scale: A = 94%");
     expect(await json(past)).toMatchObject({ workflow_state: "completed", apply_assignment_group_weights: false });
+    // students see only available courses by default; the concluded one needs state[] or enrollment_state
+    expect((await json("/courses")).map((c: { id: number }) => c.id)).not.toContain(117999);
+    expect((await json("/courses?enrollment_state=completed")).map((c: { id: number }) => c.id)).toEqual([117999]);
+    expect((await json("/courses?state[]=completed")).map((c: { id: number }) => c.id)).toEqual([117999]);
   });
 
   it("follows the Link URLs across three pages, preserving includes, filters and order", async () => {
@@ -101,7 +105,7 @@ describe("fake Canvas REST API", () => {
     expect(edge).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "Excused reflection", submission: expect.objectContaining({ excused: true }) }),
       expect.objectContaining({ name: "Dropped practice", submission: expect.objectContaining({ score: 1 }) }),
-      expect.objectContaining({ name: "Late practice", submission: expect.objectContaining({ late: true, score: 9 }) }),
+      expect.objectContaining({ name: "Late practice", submission: expect.objectContaining({ late: true, seconds_late: 86400, score: 9 }) }),
       expect.objectContaining({ name: "Extra credit", points_possible: 0, submission: expect.objectContaining({ score: 2 }) }),
       expect.objectContaining({ name: expect.stringMatching(/^Écosystèmes 🌎.{200}/u), due_at: null, lock_at: str })]));
   });

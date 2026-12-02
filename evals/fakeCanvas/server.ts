@@ -143,7 +143,8 @@ export async function startFakeCanvas(opts: { now?: Date; port?: number; seed?: 
     // https://canvas.instructure.com/doc/api/courses.html (list courses, get a single course)
     if (root === "courses" && !id) {
       const state = p.get("enrollment_state");
-      const states = p.getAll("state[]");
+      // A student sees only "available" courses unless state[] or enrollment_state asks otherwise.
+      const states = p.getAll("state[]").length || state ? p.getAll("state[]") : ["available"];
       return list(data.courses.filter(c => (!state || c.enrollment.enrollment_state === state) &&
         (!states.length || states.includes(c.course.workflow_state))).map(c => courseView(c,p)));
     }
