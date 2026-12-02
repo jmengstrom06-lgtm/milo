@@ -13,12 +13,15 @@ import { callTool, persona } from "./brain";
 
 /**
  * Limits for one run of AI-written math code.
- * - wallMs: the hard stop. The worker thread is terminated, even inside a long built-in (a huge join or indexOf).
+ * - bootMs: how long the worker may take to start the engine (our own trusted code) before the program runs. On a
+ *   busy Mac a cold start can pass 900 ms (nightly Dec 2 2026), which used to time out before the program ran.
+ * - wallMs: the hard stop for the program, counted from when the engine is ready. The worker thread is terminated,
+ *   even inside a long built-in (a huge join or indexOf).
  * - ms: QuickJS's own deadline, a second layer that stops ordinary loops cleanly.
  * - wasmPages: the hard memory cap (1024 pages of 64 KB = 64 MB, enforced by V8). QuickJS's own memoryBytes limit
  *   can't count most allocations in this build, so it is only a first check.
  */
-export const MATH_LIMITS = { wallMs: 900, ms: 500, memoryBytes: 32 * 1024 * 1024, wasmPages: 1024, stackBytes: 128 * 1024, maxItems: 1000, maxOutput: 100_000 } as const;
+export const MATH_LIMITS = { bootMs: 5000, wallMs: 900, ms: 500, memoryBytes: 32 * 1024 * 1024, wasmPages: 1024, stackBytes: 128 * 1024, maxItems: 1000, maxOutput: 100_000 } as const;
 
 type MathRun = { ok: true; value: number | number[] } | { ok: false; error: string };
 
@@ -82,11 +85,13 @@ function load(name) {
     rt = QuickJS.newRuntime();
     rt.setMemoryLimit(d.limits.memoryBytes);
     rt.setMaxStackSize(d.limits.stackBytes);
-    rt.setInterruptHandler(core.shouldInterruptAfterDeadline(Date.now() + d.limits.ms));
     ctx = rt.newContext();
     const fn = ctx.evalCode(d.runner, "runner.js");
     if (fn.error) { fn.error.dispose(); parentPort.postMessage({ fail: "sandbox runner failed" }); return; }
     const src = ctx.newString(d.code);
+    // The engine is up: from here on the untrusted program runs, and the main thread's wall clock starts.
+    rt.setInterruptHandler(core.shouldInterruptAfterDeadline(Date.now() + d.limits.ms));
+    parentPort.postMessage({ ready: true });
     const res = ctx.callFunction(fn.value, ctx.undefined, src);
     src.dispose();
     fn.value.dispose();
@@ -142,8 +147,17 @@ export function runMath(code: string): Promise<MathRun> {
       worker.stdout.resume();
       worker.stderr.resume();
       worker.unref(); // never keeps the app alive
-      timer = setTimeout(() => finish({ ok: false, error: "timed out" }), MATH_LIMITS.wallMs);
-      worker.on("message", (m: { out?: unknown; fail?: unknown }) => {
+      // Two clocks: the engine gets bootMs to start (trusted code); the program then gets wallMs, no more.
+      timer = setTimeout(() => finish({ ok: false, error: "sandbox did not start in time" }), MATH_LIMITS.bootMs);
+      let started = false;
+      worker.on("message", (m: { ready?: unknown; out?: unknown; fail?: unknown }) => {
+        if (m?.ready === true) {
+          if (started || done) return;
+          started = true;
+          clearTimeout(timer);
+          timer = setTimeout(() => finish({ ok: false, error: "timed out" }), MATH_LIMITS.wallMs);
+          return;
+        }
         if (typeof m?.fail === "string") finish({ ok: false, error: m.fail });
         else finish(typeof m?.out === "string" ? decode(m.out) : { ok: false, error: "bad result" });
       });
