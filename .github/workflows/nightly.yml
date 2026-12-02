@@ -192,15 +192,21 @@ jobs:
           path: test-results/mac-smoke/
           if-no-files-found: ignore
 
+  # Real on-device models (Kokoro voice, whisper.cpp lectures) on a Mac: $0, writes status/on-device.json.
+  on-device:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    uses: ./.github/workflows/on-device.yml
+
   report:
-    needs: [gate, test, mac]
+    needs: [gate, test, mac, on-device]
     if: always() && needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write # appends tonight's scorecard line and the dashboard to the reliability-data branch (never main)
     env:
       # the report and the dashboard both read it: a suite missing from a night shows as a failure
-      NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,crowd,mac-build,mac-smoke
+      NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,crowd,mac-build,mac-smoke,on-device
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

@@ -40,6 +40,23 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
 - Supabase test copy: free plan project milo-test. Live Supabase is never used by tests.
 - Mac runners: free (public repo).
 
+## On-device voice and lecture check (`on-device`, $0)
+Real Kokoro and whisper.cpp models on GitHub's Mac (on PRs that touch them, and nightly), plus a universal build
+check (both architectures, launch to quit, signed copy verifies). It costs nothing (no AI account).
+- **Bars:** whisper word errors <= 15% on a `say` clip; Kokoro audio understood by whisper (WER <= 30%); every
+  model file pinned to a checksum; first sound of a line <= **3.0s**.
+- **Why 3.0s and not 1.5s (decision, Dec 2 2026, PR #129):** the CI Mac is a 3-core virtual M1 whose speed varies
+  2-3x from run to run, so first-sound there is only a gross-regression bar. Measured on it (pieces cut at ~60 chars,
+  before the 40-char cut and the warm-up): first sound 1.8s / 2.3s / 4.4s, Kokoro at 1.3-1.7x real time; an
+  earlier run on the same VM type was 0.6x. The product target stays ~1.5s on a student's Mac.
+- **The safety net is in the app:** a piece that overruns its time limit (or errors, or is silent) is spoken by the
+  cloud voice, that piece only, so no word is repeated or skipped (tests/onDevice.test.ts).
+- **Choppy-speech guard:** pieces after the first are short (second <= 2x the first, min 50 chars; then <= 80).
+  If making speech takes more than 0.8x as long as it plays (averaged over 2+ pieces), the cloud voice speaks for
+  30 minutes (`"kokoro_slow"` in the log), then Kokoro is measured again.
+- **Real numbers:** every line logs `"src":"voice"` `"timing"` with `first_ms`, `total_ms`, `engines` and `pieces`
+  (never the words). Read them from Jake's `~/Milo Logs` to see what students actually get.
+
 ## Change classes
 - **Low risk, may merge automatically** when every check is green AND an independent reviewer (a fresh agent that
   didn't write it) found nothing blocking: tests, evals, fake environments, docs, CI that only reports, and Milo

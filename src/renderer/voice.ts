@@ -1,8 +1,9 @@
 // Plays Milo's lines. ElevenLabs audio when available (prefetched so there are no gaps),
 // otherwise the best Mac voice, rendered to audio. EVERYTHING plays through this page's own audio
 // (Web Audio), so the mic's echo cancelling can remove Milo's voice and he doesn't hear himself.
+import { FIRST_MAX, speechChunks } from "../main/speechChunks";
 
-type Clip = { ok: true; bytes: Uint8Array; engine: "elevenlabs" | "mac" } | { ok: false };
+type Clip = { ok: true; bytes: Uint8Array; engine: "kokoro" | "elevenlabs" | "mac" } | { ok: false };
 const cache = new Map<string, Promise<Clip>>();
 let current: AudioBufferSourceNode | null = null;
 let ctx: AudioContext | null = null;
@@ -52,8 +53,10 @@ export function prefetch(text: string, urgent = false, around?: { previous?: str
   let p = cache.get(ck);
   if (!p) {
     p = useMac ? macClip(key) : window.milo.tts(key, urgent, around).then((r): Clip | Promise<Clip> => {
-      if (r.ok) return { ok: true, bytes: b64ToBytes(r.audio), engine: "elevenlabs" };
-      if (r.text === "no-key") elevenDownUntil = Date.now() + 10 * 60_000;
+      if (r.ok) return { ok: true, bytes: b64ToBytes(r.audio), engine: r.engine ?? "elevenlabs" };
+      // no key and the on-device voice isn't ready yet: ask again soon (asking is a free local call, and the
+      // on-device voice may be ready by the next line)
+      if (r.text === "no-key") elevenDownUntil = Date.now() + 30_000;
       else if (r.text === "quota") {
         if (!elevenDown()) onVoiceTrouble("quota");
         elevenDownUntil = Date.now() + 5 * 60_000; // check again in a few minutes
@@ -213,28 +216,32 @@ const alreadyFetching = (text: string) => {
   return cache.has("el:" + k) || cache.has("mac:" + k);
 };
 
-/** Sentences grouped into chunks: a short first one (so Milo starts fast), then fuller ones. */
-function speechChunks(text: string): string[] {
-  const sentences = splitSentences(text);
-  const out: string[] = [];
-  for (const s of sentences) {
-    const last = out[out.length - 1];
-    if (out.length >= 1 && last.length < 60) out[out.length - 1] = `${last} ${s}`;
-    else if (out.length >= 2 && last.length + s.length < 220) out[out.length - 1] = `${last} ${s}`;
-    else out.push(s);
-  }
-  return out;
-}
-
 /**
  * Speak a line. Resolves when Milo finishes talking.
- * Long lines are split into sentences: the first one is made and played right away while the rest
+ * Lines are split (src/main/speechChunks.ts): a short first piece is made and played right away while the rest
  * are made in the background, so Milo starts talking in a fraction of the time.
  */
 export async function play(text: string, onStart: () => void): Promise<void> {
+  // Timing for Jake's Mac, in the local log (never the words): how long until the first sound, the whole line,
+  // and which engine spoke each piece.
+  const t0 = performance.now();
+  const t = { first: -1, engines: [] as string[], pieces: 1, stopped: false };
+  const started = () => {
+    if (t.first < 0) t.first = Math.round(performance.now() - t0);
+    onStart();
+  };
+  try {
+    await playLine(text, started, t);
+  } finally {
+    window.milo.log("voice", "timing", { first_ms: t.first, total_ms: Math.round(performance.now() - t0), engines: t.engines, pieces: t.pieces, chars: text.length, stopped: t.stopped });
+  }
+}
+
+async function playLine(text: string, onStart: () => void, t: { engines: string[]; pieces: number; stopped: boolean }): Promise<void> {
   stop();
   const token = speakToken;
-  const parts = text.length > 140 && !alreadyFetching(text) && !elevenDown() ? speechChunks(text) : [text];
+  const parts = text.length > FIRST_MAX && !alreadyFetching(text) && !elevenDown() ? speechChunks(text) : [text];
+  t.pieces = parts.length;
 
   if (parts.length > 1) {
     let begun = false;
@@ -245,23 +252,26 @@ export async function play(text: string, onStart: () => void): Promise<void> {
       }
     };
     const clips = parts.map((p, i) => prefetch(p, i === 0, { previous: parts[i - 1], next: parts[i + 1] }));
-    window.milo.log("voice", "play", { engine: "elevenlabs_chunks", chunks: parts.length, chars: text.length });
+    window.milo.log("voice", "play", { engine: "natural_chunks", chunks: parts.length, chars: text.length });
     for (let i = 0; i < parts.length; i++) {
       const clip = await clips[i];
-      if (token !== speakToken) return;
+      if (token !== speakToken) return void (t.stopped = true);
       if (!clip.ok || !(await playBytes(clip.bytes, begin))) {
+        t.engines.push("chromium_speech");
         await systemSpeak(parts.slice(i).join(" "), begin);
         return;
       }
-      if (token !== speakToken) return;
+      t.engines.push(clip.engine);
+      if (token !== speakToken) return void (t.stopped = true);
     }
     return;
   }
 
   const clip = await prefetch(text, true);
-  if (token !== speakToken) return; // stopped while it was loading
+  if (token !== speakToken) return void (t.stopped = true); // stopped while it was loading
   window.milo.log("voice", "play", { engine: clip.ok ? clip.engine : "chromium_speech", free: freeVoice, chars: text.length });
-  if (clip.ok && (await playBytes(clip.bytes, onStart))) return;
+  if (clip.ok && (await playBytes(clip.bytes, onStart))) return void t.engines.push(clip.engine);
+  t.engines.push("chromium_speech");
   await systemSpeak(text, onStart); // last resort
 }
 

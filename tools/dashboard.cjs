@@ -30,6 +30,7 @@ const AREAS = [
   ["unit", "Basic code checks", "Type checks and about 1,200 unit tests"],
   ["mac-build", "Mac app builds", "Milo.app builds on a Mac"],
   ["mac-smoke", "Mac app smoke test", "The built app launches, chats and quits cleanly"],
+  ["on-device", "Free voice and lecture notes", "Milo's on-Mac voice and lecture transcription work with the real models"],
 ];
 const LABEL = new Map(AREAS.map(([id, name, what]) => [id, { name, what }]));
 const ORDER = new Map(AREAS.map(([id], i) => [id, i]));
