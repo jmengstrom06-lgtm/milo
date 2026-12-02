@@ -23,12 +23,15 @@ explains several failures. Linear: team JAK, project Milo. Source: audits + nigh
 | "Due tomorrow" list leads with today's items | fake student | RC3 | | TODO |
 | Worksheet filled, then a reply says nothing was done | fake student | RC1 | | TODO |
 | Counts shift between turns ("8 things" then "13") | fake student | RC1, RC3 | | TODO |
-| Writer cites papers not in its reference list | assignments bench | RC4 | JAK-11 | TODO |
+| Writer cites papers not in its reference list (again Dec 2: "Soma (2022)", the only assignments fail) | assignments bench | RC4 | JAK-11 | TODO |
 | Assignments end-to-end fails about half the runs, different case each time | assignments bench | RC4 + single-sample wall-clock gates | JAK-12 | TODO |
 | Accented author names flagged as made up | assignments bench | checker regex | | FIXED (PR #102) |
 | Quiz due time may show close time (calendar feed) | fake D2L | parseIcs keeps the later entry | JAK-9 | TODO (confirm real feed) |
 | Rubric level matched by a field Brightspace may not send | fake D2L | | JAK-10 | TODO |
 | GitHub skipped the scheduled nightly; fixer suspended (Mac absent) | Dec 1 morning check | best-effort cron; device-bound task | | backup cron + gate + watchdog (PR #105); cloud supervisor needs Jake's OK |
+| Math check timed out on a cold start: the 900 ms limit counted engine start-up (Mac smoke, Dec 2 and once before) | nightly mac-smoke | sandbox timing | JAK-18 | FIXED (PR #127) |
+| "List everything due tomorrow" answered with today's list; past-due item called "due today" | fake student | RC3 | JAK-16 | TODO (PR #126) |
+| Router asked "write it or help?" for a plain essay request (1 of 124, flaky) | router bench | RC5? | JAK-19 | watch |
 | Mac nightly job got no runner, cancelled after 15 min | baseline nightly | GitHub macOS capacity | | watch for recurrence |
 
 ## Inferred risks (not yet reproduced: reproduce before fixing)
