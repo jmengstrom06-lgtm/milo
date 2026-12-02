@@ -5,13 +5,13 @@
 import type { ClassInfo } from "../classData";
 import type { CalendarDue, Course } from "../d2l";
 import type { ClassStore, CourseData, LmsCourse, WorkItem, WorkKind } from "./model";
+import { SAME_ITEM_MS } from "./when";
 
 const ms = (iso: string | null | undefined): number | null => {
   const t = iso ? Date.parse(iso) : NaN;
   return isNaN(t) ? null : t;
 };
-/** Same name and dates this close = the same item (time zones and rounding differ; weekly repeats don't). */
-export const SAME_ITEM_MS = 2 * 3600e3;
+export { SAME_ITEM_MS };
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 export const courseOf = (c: Course): LmsCourse => ({ id: String(c.id), name: c.name, short: c.short, code: c.code });
 

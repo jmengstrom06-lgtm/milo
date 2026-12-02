@@ -3,6 +3,9 @@
 // expects. "Tomorrow" never includes today. Pure: every function takes `now` and the zone.
 
 const DAY = 86400e3;
+/** Same name and due dates this close = the same item (time zones and rounding differ); further apart = a repeat
+ *  ("Weekly Quiz"). Used by the class store and the radar alike. */
+export const SAME_ITEM_MS = 2 * 3600e3;
 /** How far back past-due work is still shown, everywhere (class store, radar, due list): work the LMS says wasn't
  *  turned in for a week; work whose turn-in status is unknown for a day. */
 export const PAST_SHOWN = { notTurnedIn: 7 * DAY, unknown: DAY } as const;

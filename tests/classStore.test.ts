@@ -7,7 +7,7 @@ import type { ClassStore, CourseData, GradeItem, WorkItem } from "../src/main/lm
 import { dayOffset, dueText, PAST_SHOWN, startOfDay, stillShown, windowForDays, windowOf, zonedTime } from "../src/main/lms/when";
 import type { ClassInfo, Snapshot } from "../src/main/classData";
 import { answerClasses, answerContent, MAX_SYLLABUS_PDF, MAX_SYLLABUS_TEXT, RULES } from "../src/main/classesAsk";
-import { DONE_TRUSTED_MS, doneNow, emptyRadar, listDue, listLine, mergeScan, pastDue, pendingAlerts, upcoming, type ScanItem } from "../src/renderer/radar";
+import { DONE_TRUSTED_MS, doneNow, dedupe, emptyRadar, listDue, listLine, mergeScan, pastDue, pendingAlerts, upcoming, type ScanItem } from "../src/renderer/radar";
 import { whereGoes } from "../src/renderer/exact";
 
 const CHI = "America/Chicago";
@@ -445,9 +445,10 @@ describe("final review fixes", () => {
     let r = mergeScan(emptyRadar(), [hw(), hw({ title: "Essay 2", due_iso: "2026-12-20T23:59" })], now, { via: "d2l", covers: cov });
     r = mergeScan(r, [hw({ title: "Essay 2", due_iso: "2026-12-20T23:59" })], now + 60e3, { via: "d2l", covers: cov });
     expect(r.items.map((x) => x.title)).toEqual(["Essay 2"]);
-    let f = mergeScan(emptyRadar(), [hw({ title: "Feed item" })], now, { via: "feed", covers: { from: -Infinity, to: Infinity } });
-    f = mergeScan(f, [], now + 60e3, { via: "feed", covers: { from: -Infinity, to: Infinity } });
-    expect(f.items).toEqual([]);
+    const all = { from: -Infinity, to: Infinity };
+    let f = mergeScan(emptyRadar(), [hw({ title: "Feed item" }), hw({ title: "Essay 9" })], now, { via: "feed", covers: all });
+    f = mergeScan(f, [hw({ title: "Essay 9" })], now + 60e3, { via: "feed", covers: all });
+    expect(f.items.map((x) => x.title)).toEqual(["Essay 9"]);
     // a scan that names no source (page reading) never drops anything
     let g = mergeScan(emptyRadar(), [hw()], now, { via: "d2l", covers: cov });
     g = mergeScan(g, [], now + 60e3);
@@ -468,5 +469,54 @@ describe("final review fixes", () => {
   it("nit: a syllabus question after an item name still counts", () => {
     expect(asksSyllabus("when is the syllabus quiz due and what is the late policy")).toBe(true);
     expect(asksSyllabus("is the syllabus quiz due")).toBe(false);
+  });
+});
+
+// ---------- round-4 review fixes (PR #126, 781481f): each failed before its fix ----------
+describe("round-4 review fixes", () => {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const now = zonedTime(2026, 12, 1, 12, 0, tz);
+  const all = { from: -Infinity, to: Infinity };
+  const cov = { from: now - 86400e3, to: now + 60 * 86400e3 };
+  const it_ = (title: string, due_iso: string): ScanItem => ({ title, course: "Calc", due: "", due_iso });
+  const five = ["Essay 1", "Lab 2", "Memo 3", "Poster 4", "Survey 5"].map((t, i) => it_(t, `2026-12-0${i + 3}T23:59`));
+  it("1. an empty or much smaller scan is a failed scan: it drops nothing (feed and D2L)", () => {
+    for (const [via, covers] of [["feed", all], ["d2l", cov]] as const) {
+      let r = mergeScan(emptyRadar(), five, now, { via, covers });
+      r = mergeScan(r, [], now + 60e3, { via, covers }); // blank feed / HTML error page / no courses
+      expect(r.items, via).toHaveLength(5);
+      r = mergeScan(r, five.slice(0, 2), now + 120e3, { via, covers }); // 2 of 5: garbled
+      expect(r.items, via).toHaveLength(5);
+      r = mergeScan(r, five.slice(0, 4), now + 180e3, { via, covers }); // 4 of 5: a real removal
+      expect(r.items.map((x) => x.title), via).toEqual(five.slice(0, 4).map((x) => x.title));
+    }
+  });
+  it("2. same title in the same class: within 2 hours = one item, a week apart = two (weekly repeats)", () => {
+    const r = mergeScan(emptyRadar(), [it_("Quiz", "2026-12-03T23:59"), it_("Quiz", "2026-12-04T00:59"), it_("Quiz", "2026-12-10T23:59")], now);
+    expect(listDue(r, now, 14).map((x) => x.due_iso ?? new Date(x.dueAt!).getDate())).toHaveLength(2);
+    expect(new Set(r.items.map((x) => x.id)).size).toBe(2);
+    expect(dedupe(r.items)).toHaveLength(2);
+    // a moved future date is still the same item ("moved", not "new")
+    let m = mergeScan(emptyRadar(), [it_("Lab 4", "2026-12-05T23:59")], now);
+    m = mergeScan(m, [it_("Lab 4", "2026-12-07T23:59")], now + 60e3);
+    expect(m.items).toHaveLength(1);
+    expect(pendingAlerts(m, now + 60e3)[0].why).toContain("moved");
+    // the store: an item and a calendar entry 1 hour apart are one; a week apart are two
+    const C = { id: 7, name: "Calc", short: "Calc", code: "", subject: "" };
+    const k: ClassInfo = { course: C, current: null, categories: [], grades: [], quizzes: [{ id: 1, name: "Quiz", due: "2026-12-03T23:00:00Z", start: null, end: null, minutes: null, attempts: null, about: "" }], discussions: [], assignments: [], unread: [] };
+    const cal = (end: string) => ({ title: "Quiz", courseId: 7, course: "Calc", end, kind: "quiz" });
+    expect(buildD2lStore([C], [k], [cal("2026-12-04T00:00:00Z")], NOW, CHI).courses[0].work).toHaveLength(1);
+    expect(buildD2lStore([C], [k], [cal("2026-12-10T23:00:00Z")], NOW, CHI).courses[0].work).toHaveLength(2);
+  });
+  it("3. a D2L scan that leaves an item out doesn't drop it while the feed still lists it (and it never re-alerts as new)", () => {
+    let r = mergeScan(emptyRadar(), five, now, { via: "feed", covers: all });
+    r = mergeScan(r, five, now + 60e3, { via: "d2l", covers: cov }); // D2L was the last to list them
+    r = mergeScan(r, five.slice(0, 4), now + 120e3, { via: "d2l", covers: cov }); // D2L leaves out Survey 5
+    expect(r.items.map((x) => x.title)).toContain("Survey 5"); // the feed still lists it
+    r = mergeScan(r, five, now + 180e3, { via: "d2l", covers: cov });
+    expect(pendingAlerts(r, now + 180e3).filter((a) => a.why.includes("new"))).toEqual([]);
+    r = mergeScan(r, five.slice(0, 4), now + 240e3, { via: "feed", covers: all });
+    r = mergeScan(r, five.slice(0, 4), now + 300e3, { via: "d2l", covers: cov });
+    expect(r.items.map((x) => x.title)).not.toContain("Survey 5"); // no source lists it any more
   });
 });
