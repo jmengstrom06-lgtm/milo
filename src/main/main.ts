@@ -100,6 +100,7 @@ import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
 import { Action, askMilo, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult } from "./brain";
+import { stepsLine } from "./researchProcess";
 
 if (!app.isPackaged) dotenv.config({ path: path.join(app.getAppPath(), ".env") }); // dev keys only; installed Milo uses the student's account
 startTelemetry();
@@ -1300,10 +1301,10 @@ async function writeOpened(o: { key: string; a: OpenedAssignment; spec: Spec }, 
       url: r.url,
       checks: r.checks,
       text: r.notWritten.length
-        ? `It's in your Google Docs, but I didn't write ${r.notWritten.length === 1 ? "one part" : `${r.notWritten.length} parts`}: ${r.notWritten.join(", ")}. Those are highlighted in yellow for you to write.${r.spots.length ? ` Your own examples go in the yellow spots in ${r.spots.join(", ")}.` : ""}${noSyl}`
+        ? `It's in your Google Docs, but I didn't write ${r.notWritten.length === 1 ? "one part" : `${r.notWritten.length} parts`}: ${r.notWritten.join(", ")}. Those are highlighted in yellow for you to write.${r.spots.length ? ` Your own examples go in the yellow spots in ${r.spots.join(", ")}.` : ""}${stepsLine(r.steps)}${noSyl}`
         : unfinished
           ? `I didn't finish it: ${misses.join("; ")}. What's there is in your Google Docs. Ask me again and I'll write it fresh.`
-          : `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} peer-reviewed sources, written to the instructions.${r.spots.length ? ` Your own examples go in the yellow highlighted spots in ${r.spots.join(", ")}.` : ""}${r.unknownCites ? ` ${r.unknownCites === 1 ? "One citation isn't" : `${r.unknownCites} citations aren't`} in the reference list, highlighted for you to check.` : ""}${!r.spots.length && !r.unknownCites && !noSyl ? " Every requirement checks out." : ""}${noSyl} Read it over, make it yours, then turn it in on D2L.`,
+          : `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} peer-reviewed sources, written to the instructions.${r.spots.length ? ` Your own examples go in the yellow highlighted spots in ${r.spots.join(", ")}.` : ""}${stepsLine(r.steps)}${r.unknownCites ? ` ${r.unknownCites === 1 ? "One citation isn't" : `${r.unknownCites} citations aren't`} in the reference list, highlighted for you to check.` : ""}${!r.spots.length && !r.steps && !r.unknownCites && !noSyl ? " Every requirement checks out." : ""}${noSyl} Read it over, make it yours, then turn it in on D2L.`,
     };
   } catch (e) {
     const p = pendingOf(loadPaper());

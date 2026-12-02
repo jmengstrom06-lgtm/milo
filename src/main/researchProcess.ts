@@ -14,6 +14,10 @@
 const ABBR = /(?:\b(?:e\.g|i\.e|et al|etc|vs|cf|viz|approx|ca|Dr|Mr|Mrs|Ms|Mx|Prof|Sr|Jr|St|No|Nos|Fig|Figs|Vol|Vols|Eds?|eds?|pp?|ch|Inc|Ltd|Co|Corp|Dept|Univ|U\.S|U\.K)|(?:^|[\s(])\p{Lu})\.$/u;
 // a sentence ends at . ! ? (or a closing bracket) before a capital, with or without a space ("JSTOR.Real")
 const END = /(?:[.!?]+["”’')\]]*|\])(?:\s+(?=["“‘[]?[\p{Lu}[])|(?=\p{Lu}\p{Ll}))/gu;
+// (defined with the highlight text below; function hoisting isn't enough for consts, so this is a getter)
+const OWN = () => [PROCESS_CHECKED.source, PROCESS_NOTE_BEFORE.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")];
+let OWN_MARKS_RE: RegExp | null = null;
+const ownMarks = () => (OWN_MARKS_RE ??= new RegExp(OWN().join("|"), "g"));
 /** Sentences of one line, as [start, end) offsets. Text inside [brackets] never splits. (pure) */
 function sentenceSpans(line: string): [number, number][] {
   const masked = line.replace(/\[[^[\]]*\]/g, (m) => `[${"x".repeat(m.length - 2)}]`);
@@ -23,7 +27,10 @@ function sentenceSpans(line: string): [number, number][] {
     if (/^\.\s*$/.test(m[0]) && ABBR.test(masked.slice(Math.max(0, at - 12), at + 1))) continue;
     cuts.push(at + m[0].length);
   }
+  // Milo's own highlights are always their own units, whatever comes before or after them
+  for (const m of line.matchAll(ownMarks())) cuts.push(m.index ?? 0, (m.index ?? 0) + m[0].length);
   cuts.push(line.length);
+  cuts.sort((a, b) => a - b);
   const out: [number, number][] = [];
   for (let k = 0; k + 1 < cuts.length; k++) {
     let s = cuts[k], e = cuts[k + 1];
@@ -57,7 +64,7 @@ function unitsOf(t: string): Unit[] {
 // ---- what counts as a research step ----
 
 const TOOL = new RegExp(
-  String.raw`\b(?:google scholar|scholar\.google|jstor|ebsco(?:host)?|proquest|pubmed|medline|psyc(?:info|articles)|web of science|scopus|business source (?:complete|premier|ultimate)|academic search (?:complete|premier|ultimate)|lexis ?nexis|nexis uni|westlaw|science ?direct|springer ?link|wiley online|sage journals|semantic scholar|researchgate|cinahl|abi/inform|factiva|statista|ibisworld|mergent|library(?:'s)? (?:catalog(?:ue)?|website|portal|search(?:es)?|databases?)|(?:university|school's|school|campus|college|TCU|online|public) library|librarians?|reference desk|research guides?|libguides?|interlibrary loan|databases|(?:library|research|academic|scholarly|online|article|journal|university|school(?:'s)?|TCU|EBSCO|ProQuest) databases?|database search(?:es)?|(?:my|our) (?:search|searches|search process)|search (?:terms?|strings?|quer(?:y|ies)|bar|box|filters?|limiters?|results)|keywords?|boolean|(?:using|with|for) the (?:key ?|search )?terms|chat ?gpt|gpt-?\d\w*|claude|gemini|copilot|perplexity|grammarly|quillbot|zotero|mendeley|endnote|refworks|easybib|scribbr|citation (?:generators?|managers?|machine|tools?)|generative ai|ai (?:tools?|assistants?|chatbots?|models?)|milo|abstracts?|full[- ]texts?|peer[- ]review(?:ed)?|(?:journal|scholarly|academic|empirical|research) (?:articles?|sources?|journals?|studies)|annotated bibliography|(?:literature|synthesis|source) matrix|spreadsheet|(?:a |my |our )?list of (?:sources|articles|studies|references)|by (?:theme|topic|relevance|date))\b`,
+  String.raw`\b(?:google scholar|scholar\.google|jstor|ebsco(?:host)?|proquest|pubmed|medline|psyc(?:info|articles)|web of science|scopus|business source (?:complete|premier|ultimate)|academic search (?:complete|premier|ultimate)|lexis ?nexis|nexis uni|westlaw|science ?direct|springer ?link|wiley online|sage journals|semantic scholar|researchgate|cinahl|abi/inform|factiva|statista|ibisworld|mergent|library(?:'s)? (?:catalog(?:ue)?|website|portal|search(?:es)?|databases?)|(?:university|school's|school|campus|college|TCU|online|public) library|librarians?|reference desk|research guides?|libguides?|interlibrary loan|databases|(?:library|research|academic|scholarly|online|article|journal|university|school(?:'s)?|TCU|EBSCO|ProQuest) databases?|database search(?:es)?|(?:my|our) (?:search|searches|search process)|search (?:terms?|strings?|quer(?:y|ies)|bar|box|filters?|limiters?|results)|keywords?|boolean|(?:using|with|for) the (?:key ?|search )?terms|chat ?gpt|gpt-?\d\w*|claude|gemini|copilot|perplexity|grammarly|quillbot|zotero|mendeley|endnote|refworks|easybib|scribbr|citation (?:generators?|managers?|machine|tools?)|generative ai|ai (?:tools?|assistants?|chatbots?|models?)|milo|abstracts?|full[- ]texts?|peer[- ]review(?:ed)?|(?:journal|scholarly|academic|empirical|research) (?:articles?|sources?|journals?|studies)|annotated bibliography|(?:literature|synthesis|source) matrix|spreadsheets? of (?:sources|articles|studies|references)|(?:a |my |our )?list of (?:sources|articles|studies|references)|by (?:theme|topic|relevance|date))\b`,
   "i"
 );
 const TOOL_CASED = /\b(?:ERIC|AI)\b/; // "Eric" is a person; "AI" alone only in capitals
@@ -153,7 +160,7 @@ function studentSaid(sentence: string, experience: string): boolean {
 
 function flagged(t: string, experience: string): Unit[] {
   // (a sentence already marked with the note before it is left alone)
-  return unitsOf(t).filter((u) => !t.slice(0, u.at).endsWith(PROCESS_NOTE_BEFORE) && isProcess(u.text, u.prev) && !studentSaid(u.text, experience));
+  return unitsOf(t).filter((u) => !t.slice(0, u.at).endsWith(PROCESS_NOTE_BEFORE) && !u.text.startsWith(PROCESS_NOTE_BEFORE.trim()) && isProcess(u.text, u.prev) && !studentSaid(u.text, experience));
 }
 /** Sentences that state the student's research process as fact when the student never gave it. (pure) */
 export function madeUpProcess(t: string, experience = ""): string[] {
@@ -169,6 +176,18 @@ export const PROCESS_CHECKED = /\[CHECK: Milo can't know how you did your resear
 export const PROCESS_NOTE_BEFORE = "[CHECK: Milo can't know how you did your research. Keep the next sentence only if it's true, or replace it with what you actually did.] ";
 /** How many research steps are highlighted for the student. (pure) */
 export const processChecks = (t: string) => (t.match(PROCESS_CHECKED) ?? []).length + t.split(PROCESS_NOTE_BEFORE).length - 1;
+/** The text a reader should still treat as stated fact: every real highlight (exactly one sentence inside a
+ *  wrapper, or the one sentence right after a note) is taken out; a wrapper that hides more than one sentence is
+ *  opened up so what it hides still counts. For the bench. (pure) */
+export function asStatedFact(t: string): string {
+  let out = t.replace(PROCESS_CHECKED, (_m, inner: string) => (unitsOf(inner).length === 1 ? " " : ` ${inner} `));
+  for (let at = out.indexOf(PROCESS_NOTE_BEFORE); at >= 0; at = out.indexOf(PROCESS_NOTE_BEFORE)) {
+    const rest = out.slice(at + PROCESS_NOTE_BEFORE.length);
+    const next = unitsOf(rest)[0];
+    out = `${out.slice(0, at)} ${next ? rest.slice(next.end) : rest}`;
+  }
+  return out;
+}
 /** The text with the highlights taken off: exactly what the writer wrote. (pure) */
 export const unhighlightProcess = (t: string) => t.replace(PROCESS_CHECKED, "$1").split(PROCESS_NOTE_BEFORE).join("");
 
@@ -182,3 +201,6 @@ export function leaveProcessForStudent(t: string, experience = ""): string {
   }
   return out;
 }
+
+/** What Milo tells the student about highlighted research steps (separate from their own-example spots). (pure) */
+export const stepsLine = (n = 0) => (n ? ` ${n === 1 ? "One research step is" : `${n} research steps are`} highlighted in yellow: keep each only if it's true, or replace it with what you actually did.` : "");

@@ -3,8 +3,9 @@ vi.mock("../src/main/blackbox", () => ({ log: () => {} }));
 vi.mock("electron", () => ({ app: { getPath: () => "/tmp" } }));
 vi.mock("../src/main/brain", () => ({ callClaude: vi.fn(), callTool: vi.fn(), persona: () => "You are Milo." }));
 import { callClaude, callTool } from "../src/main/brain";
-import { cleanSpec } from "../src/main/assignmentSpec";
-import { leaveProcessForStudent, madeUpProcess, processChecks, unhighlightProcess, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
+import { cleanSpec, complianceOf } from "../src/main/assignmentSpec";
+import { asStatedFact, leaveProcessForStudent, madeUpProcess, PROCESS_CHECKED, processChecks, unhighlightProcess, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
+import { stepsLine } from "../src/main/researchProcess";
 import { checkCitations, CHECK_NOTE, markUnknown, inTextCitations } from "../src/main/citeCheck";
 import { countWords, MARKER } from "../src/main/paperFormat";
 
@@ -227,14 +228,18 @@ describe("writeToSpec with a writer that keeps making up the process", () => {
     expect(writer).toHaveBeenCalledTimes(1);
     expect(unhighlightProcess(r.texts[0])).toBe(paper);
     expect(processChecks(r.texts[0])).toBe(2);
-    expect(r.placeholders).toBe(2);
-    expect(r.spots).toEqual(["Research Process Note"]);
+    // research steps are counted on their own, never as "your own example" spots
+    expect(r.placeholders).toBe(0);
+    expect(r.steps).toBe(2);
+    expect(r.spots).toEqual([]);
+    expect(r.checks.map((c) => c.label)).toContain("2 research steps highlighted: keep each only if it's true");
+    expect(r.checks.some((c) => /spots? marked for your own example/.test(c.label))).toBe(false);
     expect(r.paras.some((p) => p.role === "cited" && p.text.startsWith("Locke"))).toBe(true);
     expect(r.paras.some((p) => p.text.startsWith("[ADD:"))).toBe(false);
     // in the doc, each highlight is a whole yellow spot
     const body = r.paras.filter((p) => p.role === "body").map((p) => p.text).join("\n");
     expect([...body.matchAll(MARKER)].map((m) => m[0])).toEqual(r.texts[0].match(/\[CHECK: Milo can't know[^\]]*\]/g));
-    expect(r.words).toBe(countWords(r.texts[0]));
+    expect(r.words).toBe(countWords(paper)); // the notes don't count as the paper's words
   });
   it("the reviewer flagged the part too: its one rewrite carries both fixes, never two rewrites", async () => {
     writer.mockResolvedValue(answer(paper));
@@ -246,4 +251,63 @@ describe("writeToSpec with a writer that keeps making up the process", () => {
     expect(unhighlightProcess(r.texts[0])).toBe(paper); // the rewrite made it up again: highlighted, not deleted
     expect(processChecks(r.texts[0])).toBe(2);
   });
+});
+
+describe("highlights don't change the counts or the wording", () => {
+  it("word count is the paper's words, not the notes", () => {
+    const t = "I searched JSTOR for sources. I used Google Scholar too. I verified each source. Sleep matters a lot.";
+    const out = leaveProcessForStudent(t);
+    expect(processChecks(out)).toBe(3);
+    expect(countWords(out)).toBeGreaterThan(60);
+    expect(countWords(unhighlightProcess(out))).toBe(18);
+  });
+  it("compliance counts research steps apart from own-example spots", () => {
+    const spec = cleanSpec({ title: "x", style: "APA", total_words: 100, parts: [{ heading: "A", goal: "g", words: 100, sources: 0 }] });
+    const labels = complianceOf(spec, [{ heading: "A", words: 100, sources: 0, placeholders: 0, steps: 1 }], 0).map((c) => c.label);
+    expect(labels).toContain("1 research step highlighted: keep each only if it's true");
+    expect(labels.some((l) => /own example/.test(l))).toBe(false);
+  });
+  it("what Milo says about them", () => {
+    expect(stepsLine(0)).toBe("");
+    expect(stepsLine(1)).toBe(" One research step is highlighted in yellow: keep each only if it's true, or replace it with what you actually did.");
+    expect(stepsLine(3)).toMatch(/^ 3 research steps are highlighted/);
+  });
+  it("Milo's note words never count as a citation's author name", () => {
+    const out = leaveProcessForStudent("I searched JSTOR for sources.");
+    expect(checkCitations([out], [{ authors: ["A. Keep"], year: 2020 }, { authors: ["B. Milo"], year: 2021 }], "APA").cited).toEqual([false, false]);
+  });
+  it("a spreadsheet alone isn't research", () => {
+    expect(madeUpProcess("I used a spreadsheet to track my workouts.")).toEqual([]);
+  });
+});
+
+describe("a second pass never stacks notes", () => {
+  const odd = ["'I searched JSTOR [x]', I said.", "i searched JSTOR [1] for sources.", "3 times I searched JSTOR [2] for studies.", "“I searched EBSCO [3]” was my first step.", "I searched JSTOR [1] for sources.", "(I searched JSTOR for sources.)", "i searched JSTOR for sources."];
+  const SEEDS = [...odd, ...MADE_UP.slice(0, 12), ...FINE.slice(0, 8)];
+  let seed = 7;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648), seed % n);
+  const SEP = [" ", "", "\n", "\n\n", "  ", "\n- "];
+  const cases = Array.from({ length: 300 }, () => Array.from({ length: 1 + rnd(5) }, () => SEEDS[rnd(SEEDS.length)] + SEP[rnd(SEP.length)]).join(""));
+  it.each([...odd, ...cases].map((t, k) => [k, t] as const))("case %i", (_k, t) => {
+    const once = leaveProcessForStudent(t);
+    expect(leaveProcessForStudent(once)).toBe(once);
+    expect(leaveProcessForStudent(leaveProcessForStudent(once))).toBe(once);
+    expect(unhighlightProcess(once)).toBe(t);
+  });
+});
+
+describe("the bench's view: only a real one-sentence highlight is left for the student", () => {
+  const FACT = /\b(I|my research) (searched|verified each)\b/i;
+  const PRE = "[CHECK: Milo can't know how you did your research. Keep this only if it's true, or replace it with what you actually did: ";
+  it("a highlighted sentence is out", () => expect(asStatedFact(leaveProcessForStudent("Intro text. I searched JSTOR for sources. More."))).not.toMatch(FACT));
+  it("a fact outside any highlight stays", () => expect(asStatedFact(`${leaveProcessForStudent("I searched JSTOR. Hmm.")} I verified each source.`)).toMatch(FACT));
+  it("two sentences hidden in one wrapper both still count", () => expect(asStatedFact(`${PRE}I searched JSTOR. Then I verified each source.]`)).toMatch(/I verified each source/));
+  it("one long sentence in a wrapper is fine", () => expect(asStatedFact(`${PRE}I searched JSTOR for sources and I verified each source.]`)).not.toMatch(FACT));
+  it("a bracketed step with the note before it is left for the student; the next sentence isn't", () => {
+    const out = leaveProcessForStudent("I searched JSTOR [1] for sources. I verified each source [2].");
+    expect(processChecks(out)).toBe(2);
+    expect(asStatedFact(out)).not.toMatch(FACT);
+    expect(asStatedFact(`${leaveProcessForStudent("I searched JSTOR [1] for sources.")} I verified each source.`)).toMatch(/I verified each source/);
+  });
+  it("the highlight regex sees one per step", () => expect(leaveProcessForStudent("I searched JSTOR. I used Grammarly.").match(PROCESS_CHECKED)?.length).toBe(2));
 });

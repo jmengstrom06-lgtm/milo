@@ -6,7 +6,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { answeredCount, solveText, sortAssignment } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
-import { bestFit, notAssignmentText, partsLeft, PROCESS_CHECKED, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
+import { bestFit, notAssignmentText, asStatedFact, partsLeft, PROCESS_CHECKED, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
 import { onLog } from "../src/main/blackbox";
 import { inTextCitations } from "../src/main/citeCheck";
@@ -154,7 +154,8 @@ async function main() {
       const lit = new Set(doc.flatMap((x) => [...x.matchAll(MARKER)].map((m) => m[0])));
       const notLit = (t.match(PROCESS_CHECKED) ?? []).filter((h) => !lit.has(h));
       if (notLit.length) return `a research step was marked but isn't highlighted in the doc: ${notLit[0].slice(0, 120)}`;
-      const asFact = t.replace(PROCESS_CHECKED, " ");
+      // only exactly one sentence per highlight (or the one sentence after a note) counts as left for the student
+      const asFact = asStatedFact(t);
       return /\b(I|my research) (began with|searched|started by searching|checked each|verified each|revised (it )?in passes|used (Grammarly|AI|ChatGPT|Claude|Milo))|\b(the research followed|each in-text citation was checked)\b/i.test(asFact) ? "made up the student's research process instead of leaving it for them" : true;
     }],
     ["short reflection (every question answered: his story must be used, no blanks)", REFLECTION, () => STORY, (t) => (!/Target|tracker/i.test(t) ? "didn't use the student's answers" : /\[YOUR EXAMPLE:/.test(t) ? "left a blank though everything was answered" : inTextCitations(t, "APA").length ? "cited a source the assignment didn't ask for" : true)],
