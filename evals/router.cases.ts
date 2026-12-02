@@ -4,6 +4,8 @@
 // expect.kind can list several acceptable kinds. app = which Milo app (for kit). after = true means
 // a multi-step request: the router must hand back the rest ("after") so nothing gets dropped.
 
+import { routerRegressions } from "./regressions/load";
+
 export type Ctx = {
   researchOpen?: boolean;
   researchTopic?: string;
@@ -164,4 +166,6 @@ export const CASES: Case[] = [
   { say: "explain number 3", expect: { kind: "look" } },
   { say: "hey milo how's it going", expect: { kind: "chat" }, note: "greeting: never ask" },
   { say: "make it a box plot", ctx: SHEET, expect: { kind: "in_app" }, note: "an open app explains it: never ask" },
+  // reviewed "Milo got this wrong" reports (evals/regressions/router/*.json, approved only)
+  ...routerRegressions<Case>(),
 ];
