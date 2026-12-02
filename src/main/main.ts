@@ -56,13 +56,13 @@ import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
 import { inArea } from "./sweepCore";
-import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, dueSoon as d2lDue, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
+import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
 import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
-import { forgetClasses, readClasses } from "./classData";
+import { dueList, forgetClasses, gradeAnswer, readClasses, syllabusFor } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
@@ -1424,7 +1424,7 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
   try {
     const asked = await withRecentClass(portal, ask);
     let snap = await readClasses(portal, asked, { fresh: !!q.fresh });
-    let r = await answerClasses(asked, snap);
+    let r = await answerClasses(asked, snap, Date.now(), await syllabusFor(portal, asked, snap)); // a syllabus question reads the syllabus itself
     if (r.ok && r.data.needMore && !snap.all) {
       snap = await readClasses(portal, "all classes", {});
       r = await answerClasses(asked, snap);
@@ -1495,9 +1495,9 @@ ipcMain.handle("milo:grade-now", async (_e, course: string, portal?: string) => 
       const list = await d2lCourses(portal);
       const c = String(course).trim() ? d2lMatch(String(course), list) : list.find((x) => x.id === classMem.context().recentCourseId) ?? null;
       if (c) classMem.note(c.id);
-      const d = c ? await d2lSheet(portal, c) : null;
-      bb("d2l", "grade_now", { course, matched: c?.short ?? null, current: d?.sheet.current_percent ?? null });
-      if (d?.sheet.current_percent != null) return { ok: true, text: `You've got a ${d.sheet.current_percent}% in ${d.sheet.course} right now.` };
+      const line = c ? await gradeAnswer(portal, c) : null; // the class store: D2L's number, or worked out from scored items
+      bb("d2l", "grade_now", { course, matched: c?.short ?? null, found: !!line });
+      if (line) return { ok: true, text: line };
     } catch (e) {
       bb("d2l", "grade_now_failed", { error: (e as Error).message, signin: e instanceof SignInNeeded });
       if (e instanceof SignInNeeded) return { ok: false, signin: true, text: "Your D2L sign-in ran out." };
@@ -1548,7 +1548,7 @@ ipcMain.handle("milo:d2l-courses", async (_e, portal: string) => {
 });
 ipcMain.handle("milo:d2l-due", async (_e, portal: string) => {
   try {
-    return { ok: true as const, items: await d2lDue(String(portal)) };
+    return { ok: true as const, items: await dueList(String(portal)) }; // the class store: same items and counts as every other answer
   } catch (e) {
     return { ok: false as const, signin: e instanceof SignInNeeded, text: (e as Error).message };
   }

@@ -6,6 +6,7 @@ import { fastDecide, parseExam, parseFinalWeight, parseForecast, parseGoogle, pa
 import { parseProfileFact } from "../main/profileFacts";
 import { lectureCommand } from "../main/lectureNotes";
 import { plan as quickPlan } from "../main/quick";
+import { asksSyllabus } from "../main/lms/compute";
 
 /** Start a lock-in focus session. */
 export const LOCKIN_START =
@@ -50,6 +51,7 @@ export function whereGoes(raw: string): string {
   if (parseForecast(text)) return "forecast";
   if (parseScore(text)) return "score";
   if (parseSyllabus(text)) return "syllabus";
+  if (asksSyllabus(text)) return "syllabus:ask"; // what a syllabus says: the classes answerer, with the syllabus
   if (parseGradeNow(text)) return "grade";
   if (parseFinalWeight(text)) return "finalweight";
   if (parseExam(text)) return "exam";

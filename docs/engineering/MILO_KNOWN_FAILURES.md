@@ -9,7 +9,7 @@ explains several failures. Linear: team JAK, project Milo. Source: audits + nigh
 |---|---|---|---|---|
 | RC1 | No shared conversation/session state. Each feature re-derives context from the raw sentence; actions (sweep, jobs, papers) never enter the conversation, and the chat prompt forbids claiming unseen actions | brain.ts:45, 309, 679-686; App.tsx:161, 2781-2903 | "nothing was done" after a sweep; counts shift; corrections and "what about calc?" fail; memory only learns from chat | TODO (largest architecture item) |
 | RC2 | No entity resolution. Class/assignment re-matched from strings at every hop, never carried forward | App.tsx:3663; classData.ts:251; main.ts:946, 1412; d2l.ts:339-361 | class named mid-sentence; wrong class from "final"/FINA; follow-ups lose the class | IN PROGRESS (branch brain-class-ref) |
-| RC3 | D2L data split across 4 caches with different parsers; nothing computes what students ask (running grade, exact date windows, syllabus answers) | radar.ts:186; d2l.ts:436; classesAsk.ts RULES; main.ts:2181 | calc grade "no scores"; due-tomorrow leads with today; syllabus not answered; counts disagree | TODO |
+| RC3 | D2L data split across 4 caches with different parsers; nothing computes what students ask (running grade, exact date windows, syllabus answers) | radar.ts:186; d2l.ts:436; classesAsk.ts RULES; main.ts:2181 | calc grade "no scores"; due-tomorrow leads with today; syllabus not answered; counts disagree | FIX IN PR (branch brain-class-data): one LMS-neutral class store (src/main/lms) with code-computed grades, windows, counts and syllabus lookup. Left: Home's grade list still uses D2L's own number only |
 | RC4 | Verification per feature and fails open; replies not grounded in a recorded outcome | jobs.ts:466; docWork.ts:286; doTask round limit returns ok; sweep-fill no readback; citations flagged not repaired | ghost citations (JAK-11); false "done"; part of JAK-12 | TODO |
 | RC5 | The real control flow (5,881-line App.tsx of ordered regex gates with time windows) is the least tested; benches test leaf functions with idealized inputs | App.tsx:3457-3886; run-classes.ts:161 bypasses retrieval | sweep-redo stealing "go back"; integration bugs pass CI | TODO (student agent + router multi-turn cases) |
 
@@ -18,11 +18,11 @@ explains several failures. Linear: team JAK, project Milo. Source: audits + nigh
 | Failure | Found by | Root cause | Linear | Status |
 |---|---|---|---|---|
 | Class named mid-sentence not matched; discussion loops on "Which class?" | fake student | RC2 | | fix in progress |
-| "What's my grade in calc" says no scores when D2L has scored items | fake student | RC3 | | TODO |
-| Syllabus questions answered by asking the student to open it | fake student | RC3 | | TODO |
-| "Due tomorrow" list leads with today's items | fake student | RC3 | | TODO |
+| "What's my grade in calc" says no scores when D2L has scored items | fake student | RC3 | | FIX IN PR (running grade from scored items + weights; tests/fakeD2L.test.ts "RC3 ... calc") |
+| Syllabus questions answered by asking the student to open it | fake student | RC3 | | FIX IN PR (routed to classes, syllabus read from D2L and attached; "RC3 syllabus") |
+| "Due tomorrow" list leads with today's items | fake student | RC3 | | FIX IN PR (exact tomorrow window in the student's time zone; "RC3 ... tomorrow") |
 | Worksheet filled, then a reply says nothing was done | fake student | RC1 | | TODO |
-| Counts shift between turns ("8 things" then "13") | fake student | RC1, RC3 | | TODO |
+| Counts shift between turns ("8 things" then "13") | fake student | RC1, RC3 | | RC3 part FIX IN PR (count no longer capped at the 8 shown; radar and classes count the same store; "RC3 counts"). RC1 part TODO |
 | Writer cites papers not in its reference list | assignments bench | RC4 | JAK-11 | TODO |
 | Assignments end-to-end fails about half the runs, different case each time | assignments bench | RC4 + single-sample wall-clock gates | JAK-12 | TODO |
 | Accented author names flagged as made up | assignments bench | checker regex | | FIXED (PR #102) |

@@ -5,27 +5,34 @@
 // The builders are pure (tested); readClasses does the fetching.
 
 import { log as bb } from "./blackbox";
-import { courses, d2lGet, D2L_LE as LE, d2lStrip, matchCourse, myUserId, type Course } from "./d2l";
+import { calendarAssignment, calendarDue, courses, d2lGet, D2L_LE as LE, d2lStrip, matchCourse, myUserId, type CalendarDue, type Course } from "./d2l";
+import { asksSyllabus, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
+import { syllabusSource } from "./syllabus";
+import { loadSyllabus, saveSyllabus } from "./syllabusStore";
+import type { Assignment } from "./school";
+import { buildD2lStore } from "./lms/d2lAdapter";
+import { localTz, type ClassStore, type Syllabus } from "./lms/model";
 
-export type GItem = { id: number; name: string; category: string; score: number | null; outOf: number | null; pct: number | null; shown: string; weight: number | null; feedback: string; when: string | null };
+export type GItem = { id: number; name: string; category: string; score: number | null; outOf: number | null; pct: number | null; shown: string; weight: number | null; feedback: string; when: string | null; bonus?: boolean; excluded?: boolean };
 export type QuizInfo = { id: number; name: string; due: string | null; start: string | null; end: string | null; minutes: number | null; attempts: number | null; about: string };
 export type DiscInfo = { forumId: number; topicId: number; name: string; forum: string; due: string | null; end: string | null; locked: boolean; posted: boolean | null; replies: number };
 export type AsgInfo = { id: number; name: string; due: string | null; submitted: boolean | null; at: string | null };
 export type ClassInfo = {
   course: Course;
   current: { pct: number | null; shown: string } | null;
-  categories: { name: string; weight: number; pct: number | null }[];
+  categories: { name: string; weight: number; pct: number | null; dropLowest?: number; dropHighest?: number }[];
   grades: GItem[];
   quizzes: QuizInfo[];
   discussions: DiscInfo[];
   assignments: AsgInfo[];
   unread: string[];
 };
-export type Snapshot = { at: number; classes: ClassInfo[]; all: boolean };
+/** `calendar`: every class's due dates from D2L's calendar (null = couldn't read it), so counts cover all classes. */
+export type Snapshot = { at: number; classes: ClassInfo[]; all: boolean; calendar?: CalendarDue[] | null };
 
 // ---------- pure builders ----------
-type GObj = { Id: number; Name: string; GradeType?: string; Weight?: number; MaxPoints?: number; CategoryId?: number };
-type GCat = { Id: number; Name: string; Weight?: number };
+type GObj = { Id: number; Name: string; GradeType?: string; Weight?: number; MaxPoints?: number; CategoryId?: number; IsBonus?: boolean; ExcludeFromFinalGradeCalculation?: boolean };
+type GCat = { Id: number; Name: string; Weight?: number; NumberOfLowestToDrop?: number; NumberOfHighestToDrop?: number };
 type GVal = {
   GradeObjectIdentifier: string;
   GradeObjectName?: string;
@@ -60,6 +67,8 @@ export function gradesOf(objs: GObj[], cats: GCat[], vals: GVal[], fin: { Displa
         weight: o.Weight ? round(o.Weight) : null,
         feedback: d2lStrip(v?.Comments?.Html || v?.Comments?.Text || "").slice(0, 600),
         when: v?.LastModified ?? v?.ReleasedDate ?? null,
+        ...(o.IsBonus ? { bonus: true } : {}),
+        ...(o.ExcludeFromFinalGradeCalculation ? { excluded: true } : {}),
       };
     });
   // a value D2L released for an item that isn't in the item list (it happens): keep it
@@ -72,7 +81,7 @@ export function gradesOf(objs: GObj[], cats: GCat[], vals: GVal[], fin: { Displa
     .map((k) => {
       const got = objs.filter((o) => o.CategoryId === k.Id).map((o) => items.find((i) => i.id === o.Id)).filter((i): i is GItem => !!i && i.pct != null && !!i.outOf);
       const pts = got.reduce((n, i) => n + i.outOf!, 0);
-      return { name: k.Name, weight: round(k.Weight!), pct: got.length && pts ? round(got.reduce((n, i) => n + i.pct! * i.outOf!, 0) / pts) : null };
+      return { name: k.Name, weight: round(k.Weight!), pct: got.length && pts ? round(got.reduce((n, i) => n + i.pct! * i.outOf!, 0) / pts) : null, ...(k.NumberOfLowestToDrop ? { dropLowest: k.NumberOfLowestToDrop } : {}), ...(k.NumberOfHighestToDrop ? { dropHighest: k.NumberOfHighestToDrop } : {}) };
     });
   const shown = (fin?.DisplayedGrade ?? "").trim();
   const finPct = fin?.PointsNumerator != null && fin?.PointsDenominator ? round((100 * fin.PointsNumerator) / fin.PointsDenominator) : parseFloat(shown);
@@ -181,7 +190,18 @@ export function snapshotText(s: Snapshot, now = Date.now()): string {
       );
     if (c.unread.length) out.push(`Couldn't read from D2L: ${c.unread.join(", ")}`);
   }
+  // worked out by code from the one class store (lms/), so every answer gives the same numbers
+  out.push("", "## Worked out by Milo (exact; copy these, don't recount)", ...storeFacts(storeOf(s, now), now));
+  if (s.calendar === null) out.push("D2L's calendar couldn't be read, so the counts only cover the classes above.");
   return out.join("\n");
+}
+
+/** The snapshot as the LMS-neutral class store: the classes read in full, plus every class's calendar due dates. */
+export function storeOf(s: Snapshot, now = Date.now(), tz = localTz()): ClassStore {
+  const all = new Map<number, Course>();
+  for (const c of s.classes) all.set(c.course.id, c.course);
+  for (const e of s.calendar ?? []) if (!all.has(e.courseId)) all.set(e.courseId, { id: e.courseId, name: e.course, short: e.course, code: "", subject: "" });
+  return buildD2lStore([...all.values()], s.classes, s.calendar ?? [], now, tz);
 }
 
 // ---------- reading it ----------
@@ -258,11 +278,62 @@ export async function readClasses(portal: string, ask = "", opts: { fresh?: bool
   const t0 = Date.now();
   const me = await myUserId(portal).catch(() => null);
   const get: Get = (p) => d2lGet(portal, p);
-  const classes = await Promise.all((one ? [one] : all).map((c) => readClass(get, c, me)));
-  const snap: Snapshot = { at: Date.now(), classes, all: !one };
+  const [classes, calendar] = await Promise.all([Promise.all((one ? [one] : all).map((c) => readClass(get, c, me))), calendarDue(portal).catch(() => null)]);
+  const snap: Snapshot = { at: Date.now(), classes, all: !one, calendar };
   cache = { key, snap };
   bb("classes", "read", { classes: classes.length, ms: Date.now() - t0, unread: classes.flatMap((c) => c.unread.map((u) => `${c.course.short}:${u}`)).slice(0, 10) });
   return snap;
 }
+/** The last full read of every class, if it's still fresh (5 minutes): no new D2L requests. */
+export const cachedSnapshot = (portal: string): Snapshot | null => (cache && cache.key.startsWith(`${portal}|`) && Date.now() - cache.snap.at < 5 * 60e3 ? cache.snap : null);
 /** Something changed (a post, a submission): read fresh next time. */
 export const forgetClasses = () => (cache = null);
+
+/** What's due, for the deadline radar and the brief: the class store's work (D2L's calendar for every class,
+ *  plus turn-in status from the last full read if it's fresh), yesterday through 60 days out. The same items and
+ *  dates the classes answer counts, so the two can't disagree. Throws SignInNeeded like any D2L read. */
+export async function dueList(portal: string, now = Date.now()): Promise<Assignment[]> {
+  const calendar = await calendarDue(portal, 60, now);
+  const snap = cachedSnapshot(portal);
+  const store = storeOf({ at: now, classes: snap?.classes ?? [], all: false, calendar }, now);
+  const url = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
+  return store.courses
+    .flatMap((c) =>
+      c.work
+        .filter((w) => {
+          const t = dueAt(w);
+          return t != null && t > now - 86400e3 && t < now + 60 * 86400e3;
+        })
+        .map((w) => calendarAssignment({ title: w.title, courseId: Number(c.course.id), course: c.course.short, end: new Date(dueAt(w)!).toISOString(), kind: w.kind, url: url.get(`${c.course.id}|${w.title}`) }, w.done))
+    )
+    .sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
+}
+
+/** "What's my grade in calc": D2L's own number, or the running grade worked out from the scored items and weights
+ *  (never "no scores" when D2L has scored items). Null when D2L has nothing scored for the class. */
+export async function gradeAnswer(portal: string, course: Course): Promise<string | null> {
+  const snap = await readClasses(portal, course.short);
+  const c = storeOf(snap).courses.find((x) => x.course.id === String(course.id));
+  return c ? gradeLine(c) : null;
+}
+
+/** A class's syllabus: the copy kept on this Mac, else found in D2L (and kept). Null if D2L doesn't have one. */
+export async function syllabusOf(portal: string, c: Course): Promise<Syllabus | null> {
+  const kept = loadSyllabus(c.id);
+  if (kept && (kept.text || kept.pdf)) return { title: kept.title, text: kept.text, pdf: kept.pdf, from: kept.from === "file" ? "file" : "lms" };
+  const src = await syllabusSource(portal, c).catch(() => null);
+  if (!src || (!src.text && !src.pdf)) return null;
+  saveSyllabus(c.id, { title: src.title, text: src.text, pdf: src.pdf, from: "d2l" });
+  return { title: src.title, text: src.text, pdf: src.pdf, from: "lms" };
+}
+export type SyllabusPart = { course: string; found: boolean } & Partial<ReturnType<typeof syllabusLookup>>;
+/** A question about what a syllabus says, for the one class it's about: the part of that syllabus it needs (or
+ *  "not found"), so the answer comes from the syllabus itself. Empty when it isn't a syllabus question or no
+ *  single class is meant (then the answerer asks which class). */
+export async function syllabusFor(portal: string, ask: string, snap: Snapshot): Promise<SyllabusPart[]> {
+  if (!asksSyllabus(ask) || snap.all || snap.classes.length !== 1) return [];
+  const c = snap.classes[0].course;
+  const s = await syllabusOf(portal, c);
+  bb("classes", "syllabus", { course: c.short, found: !!s, pdf: !!s?.pdf });
+  return [s ? { course: c.short, found: true, ...syllabusLookup(s, ask) } : { course: c.short, found: false }];
+}

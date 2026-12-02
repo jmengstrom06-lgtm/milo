@@ -1,8 +1,12 @@
 // Deadline radar: remembers every assignment Milo has seen in D2L, notices what's NEW and what MOVED,
 // and decides when to warn (3 days out, the day before, the morning of). Pure logic: no React, no I/O.
+// Its date windows ("tomorrow" = the next calendar day only) are the class store's (src/main/lms/when.ts).
+
+import { inWindow, windowForDays, windowOf } from "../main/lms/when";
 
 export type Warn = "new" | "moved" | "d3" | "d1" | "today";
-export type ScanItem = { title: string; course: string; due: string; due_iso?: string; kind?: string };
+/** `done`: turned in / posted, when D2L said so (missing = unknown). */
+export type ScanItem = { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean };
 export type RadarItem = {
   id: string;
   title: string;
@@ -15,6 +19,8 @@ export type RadarItem = {
   prevDue?: string; // what it said before it moved
   movedAt?: number;
   warned: Partial<Record<Warn, number>>;
+  /** Turned in / posted (D2L said so): no longer listed or warned about. */
+  done?: boolean;
 };
 export type Radar = { items: RadarItem[]; scans: number; lastScan: number };
 export type Alert = { item: RadarItem; why: Warn[] };
@@ -109,6 +115,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number): Radar {
         due: s.due,
         dueAt,
         kind: s.kind || "assignment",
+        ...(s.done ? { done: true } : {}),
         firstSeen: now,
         lastSeen: now,
         // the very first scan is "what's already there", not news
@@ -117,6 +124,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number): Radar {
       continue;
     }
     old.lastSeen = now;
+    if (s.done !== undefined) old.done = s.done;
     old.title = s.title;
     old.course = s.course || old.course; // the newest source's spelling of the class
     old.id = keyOf(old.course, old.title);
@@ -143,7 +151,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number): Radar {
 export function pendingAlerts(r: Radar, now: number): Alert[] {
   const out: Alert[] = [];
   for (const x of dedupe(r.items)) {
-    if (x.dueAt != null && x.dueAt < now) continue; // past due: too late to warn
+    if (x.done || (x.dueAt != null && x.dueAt < now)) continue; // turned in, or past due: nothing to warn about
     const why: Warn[] = [];
     if (!x.warned.new && now - x.firstSeen < 3 * DAY) why.push("new");
     if (x.movedAt && !x.warned.moved) why.push("moved");
@@ -182,10 +190,10 @@ export function markWarned(r: Radar, alerts: Alert[], now: number): Radar {
   };
 }
 
-/** Coming up, soonest first. range: days ahead (Infinity = everything). */
+/** Coming up and not turned in, soonest first. range: days ahead (Infinity = everything). */
 export function upcoming(r: Radar, now: number, range = Infinity): RadarItem[] {
   return dedupe(r.items)
-    .filter((x) => x.dueAt == null || (x.dueAt >= now - HOUR && daysUntil(x.dueAt, now) <= range))
+    .filter((x) => !x.done && (x.dueAt == null || (x.dueAt >= now - HOUR && daysUntil(x.dueAt, now) <= range)))
     .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
 }
 
@@ -226,4 +234,21 @@ export function alertLine(alerts: Alert[], now: number): string {
   else one = `Heads up: ${name} is due ${when}.`;
   const more = alerts.length - 1;
   return `${one}${more ? ` Plus ${more} more coming up.` : ""} Want to start it?`;
+}
+
+const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+/** "What's due today / tomorrow / this week": the whole list (never cut short, so the count is the real count).
+ *  days 0 = the rest of today, 1 = tomorrow only (never today's things), 7 = now through 7 days out. (pure) */
+export function listDue(r: Radar, now: number, days: number, tz = localZone()): RadarItem[] {
+  const w = windowForDays(days);
+  if (w === "all") return upcoming(r, now, days);
+  const win = windowOf(w, now, tz); // the class store's own window, so this count is the store's count
+  return upcoming(r, now).filter((x) => inWindow(x.dueAt, win));
+}
+/** The spoken line for that list: the full count, then the first one. (pure) */
+export function listLine(items: RadarItem[], days: number, now: number): string {
+  const range = days <= 0 ? "today" : days === 1 ? "tomorrow" : days <= 7 ? "this week" : days <= 14 ? "in the next two weeks" : "coming up";
+  const x = items[0];
+  if (!x) return `Nothing due ${range}. You're all caught up.`;
+  return `${items.length === 1 ? "One thing" : `${items.length} things`} ${range === "tomorrow" ? "due tomorrow" : range}. First up: ${x.title}${x.course ? ` for ${x.course}` : ""}, due ${whenText(x.dueAt, now, x.due)}.`;
 }
