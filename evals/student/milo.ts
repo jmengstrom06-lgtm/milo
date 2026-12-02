@@ -11,7 +11,9 @@ import { askMilo, askScreen, checkAnswer, classify, findOption, makePractice, ma
 import { answerClasses } from "../../src/main/classesAsk";
 import { readClasses } from "../../src/main/classData";
 import { courses, discussionTopics, dueSoon, gradeSheet, links, matchCourse, myUserId, SignInNeeded, topicPosts, type Course, type DPost, type DTopic } from "../../src/main/d2l";
-import { discussionPlan, draftDiscussion, pickTopic, type DiscPlan, type Draft } from "../../src/main/discussions";
+import { chooseTopic, discussionPlan, draftDiscussion, type DiscPlan, type Draft } from "../../src/main/discussions";
+import { classMem, guessedClassLine, namesOtherClass, pickD2lClass, recentD2lClass, withRecentClass } from "../../src/main/classPick";
+import { draftHolder, followsUpDraft, type OpenDraft } from "../../src/main/classResolve";
 import { gradeNow, readSyllabus } from "../../src/main/gradebook";
 import { makeGamePlan } from "../../src/main/homework";
 import { openAssignment } from "../../src/main/assignmentOpen";
@@ -31,17 +33,18 @@ export const H = 800;
 
 type Out = { said: string; shown: string[]; route: string; artifacts: Artifact[] };
 const out = (route: string, said: string, shown: string[] = [], artifacts: Artifact[] = []): Out => ({ route, said, shown, artifacts });
-const EDIT_DRAFT = /\b(shorter|longer|change|rewrite|redo|re-?write|more|less|casual|formal|add|fix|reword|tone|sound)\b/i;
 const SIGNIN = "Your D2L sign-in ran out. Sign in to D2L in Chrome and ask me again.";
 
 export function headlessMilo(env: { portal: string; page: () => Page }) {
+  classMem.forget(); // a new student session: nothing talked about yet
   const history: ChatMessage[] = [];
   let lesson: TeachResult | null = null;
   let lessonMode: Mode = "teach";
   let lastRequest = "";
   let pendingAsk: { label: string; say: string }[] | null = null;
   let pendingTask: string | null = null;
-  let disc: { course: Course; topic: DTopic; posts: DPost[]; me: number | null; voice: string[]; plan: DiscPlan; draft: Draft } | null = null;
+  // the draft on the card: same rules as the app (20 minutes; a fresh ask doesn't lean on it)
+  const drafts = draftHolder<{ course: Course; topic: DTopic; posts: DPost[]; me: number | null; voice: string[]; plan: DiscPlan; draft: Draft } & OpenDraft>();
   let lastCommand = "";
 
   const page = () => env.page();
@@ -51,17 +54,19 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
 
   // ---------- workers ----------
   async function classes(text: string): Promise<Out> {
-    let snap = await readClasses(env.portal, text);
-    let r = await answerClasses(text, snap);
+    const asked = await withRecentClass(env.portal, text);
+    let snap = await readClasses(env.portal, asked);
+    let r = await answerClasses(asked, snap);
     if (r.ok && r.data.needMore && !snap.all) {
       snap = await readClasses(env.portal, "all classes");
-      r = await answerClasses(text, snap);
+      r = await answerClasses(asked, snap);
     }
     if (!r.ok) return out("classes", r.text || "I couldn't read that. Try again.");
     const a = r.data;
     const list = snap.classes.map((c) => c.course);
     const named = "course" in a.action ? a.action.course : a.course;
     const course = (named && matchCourse(named, list)) || (a.course && matchCourse(a.course, list)) || (list.length === 1 ? list[0] : null);
+    if (course) classMem.note(course.id);
     const rows = a.rows.map((x) => `${x.label}: ${x.value}${x.note ? ` (${x.note})` : ""}`);
     const base = out(`classes:${a.action.kind}`, a.answer, rows, [{ kind: "classes", text: [a.answer, ...rows].join("\n") }]);
     if (a.action.kind === "open" && course) {
@@ -78,6 +83,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   }
 
   async function quizPrep(courseSaid: string, quizSaid: string): Promise<Out> {
+    if (!courseSaid && !quizSaid) courseSaid = (await recentD2lClass(env.portal))?.short ?? ""; // the class just talked about
     const snap = await readClasses(env.portal, `${courseSaid} ${quizSaid}`.trim() || "all classes");
     const now = Date.now();
     const upcoming = snap.classes.flatMap((c) => c.quizzes.filter((x) => Date.parse(x.due ?? x.end ?? "") > now).map((x) => ({ c, x }))).sort((a, b) => Date.parse(a.x.due ?? a.x.end!) - Date.parse(b.x.due ?? b.x.end!));
@@ -88,6 +94,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     const course = hit?.c.course ?? (courseSaid ? matchCourse(courseSaid, snap.classes.map((c) => c.course)) : null);
     if (!course) return out("quiz_prep", courseSaid ? `I couldn't find ${courseSaid} in D2L.` : "Which class is the quiz for?");
     const quiz = hit?.x ?? (quizSaid ? { name: quizSaid, about: "", minutes: null, due: null } : null);
+    classMem.note(course.id, quiz?.name ?? null);
     const { r, used } = await prepQuiz(env.portal, course, quiz, () => {});
     if (!r.ok) return out("quiz_prep", r.text);
     const qs = (r.data.questions ?? []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4);
@@ -96,7 +103,8 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   }
 
   async function gradeOf(course: string): Promise<Out> {
-    const c = matchCourse(course, await allCourses());
+    const c = course.trim() ? matchCourse(course, await allCourses()) : await recentD2lClass(env.portal);
+    if (c) classMem.note(c.id);
     const d = c ? await gradeSheet(env.portal, c).catch(() => null) : null;
     if (d?.sheet.current_percent != null) return out("grade", `You've got a ${d.sheet.current_percent}% in ${d.sheet.course} right now.`);
     return out("grade:gradebook", gradeNow(course).text);
@@ -203,10 +211,10 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   };
 
   async function discussion(text: string): Promise<Out> {
-    const all = await allCourses();
     const ouInTab = Number(page().url().match(/\/d2l\/(?:le|home)\/(?:[a-z]+\/)?(\d{3,})/)?.[1] ?? page().url().match(/ou=(\d{3,})/)?.[1] ?? 0);
-    const course = matchCourse(text, all) ?? all.find((c) => c.id === ouInTab) ?? null;
-    if (!course) return out("discussion", `Which class? Say it like "do my discussion post for ${all[0]?.short ?? "bio"}."`);
+    const pick = await pickD2lClass(env.portal, text, drafts.context(false, Date.now(), { pageCourseId: ouInTab || null, ...classMem.context() }));
+    const course = pick.course;
+    if (!course) return out("discussion", pick.ask ?? "Which class is it for?");
     const topics = await discussionTopics(env.portal, course);
     if (!topics.length) return out("discussion", `${course.short} doesn't have any discussion topics I can see.`);
     const me = await myUserId(env.portal);
@@ -219,18 +227,22 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       if (own.some((p) => !p.parentId)) mine.add(t.topicId);
       for (const p of own) if (p.text.split(/\s+/).length > 40 && voice.length < 3) voice.push(p.text);
     }
-    const topic = topics.find((t) => t.topicId === topicInTab) ?? pickTopic(topics, mine, text);
+    const named = pick.how === "named" || pick.how === "code" || pick.how === "item" ? pick.item?.title : null;
+    const topic = chooseTopic(topics, mine, text, { named, tab: topicInTab });
     if (!topic) return out("discussion", `I don't see an open discussion in ${course.short} right now.`);
     const posts = await topicPosts(env.portal, course, topic).catch(() => [] as DPost[]);
     const plan = discussionPlan(text, topic.prompt, posts, me);
     if (plan.mode === "done") return out("discussion", `You're already done with "${topic.name}" in ${course.short}.`);
     const r = await draftDiscussion({ course: course.name, topic, posts, me, voice, ask: text, plan });
     if ("error" in r) return out("discussion", "I couldn't write that one. Try again.");
-    disc = { course, topic, posts, me, voice, plan, draft: r };
-    return draftOut(r, course, topic, "discussion");
+    drafts.set({ course, topic, posts, me, voice, plan, draft: r, courseId: course.id, topicId: topic.topicId, topicName: topic.name });
+    classMem.note(course.id, topic.name);
+    const o = draftOut(r, course, topic, "discussion");
+    const note = guessedClassLine(pick.how, course.short);
+    return note ? { ...o, said: `${o.said} ${note}` } : o;
   }
   async function redraft(change: string): Promise<Out> {
-    const d = disc!;
+    const d = drafts.get()!;
     const r = await draftDiscussion({ course: d.course.name, topic: d.topic, posts: d.posts, me: d.me, voice: d.voice, ask: change, change, previous: d.draft, plan: d.plan });
     if ("error" in r) return out("discussion:change", "I couldn't write that one. Try again.");
     d.draft = r;
@@ -383,7 +395,8 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       if (it.kind === "mode") return look(lastRequest || text, it.mode);
     }
     // a discussion draft is open: "make it shorter" rewrites it
-    if (disc && EDIT_DRAFT.test(lower) && !/\b(post|submit|send)\b/.test(lower)) return redraft(text);
+    const open = drafts.get();
+    if (open && followsUpDraft(lower) && !(await namesOtherClass(env.portal, text, open.course.id))) return redraft(text);
 
     const where = whereGoes(text);
     if (where === "radar:list") {
