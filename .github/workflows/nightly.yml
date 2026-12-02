@@ -197,7 +197,10 @@ jobs:
     if: always() && needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write # appends tonight's scorecard line to the reliability-data branch (never main)
+      contents: write # appends tonight's scorecard line and the dashboard to the reliability-data branch (never main)
+    env:
+      # the report and the dashboard both read it: a suite missing from a night shows as a failure
+      NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,crowd,mac-build,mac-smoke
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -211,8 +214,6 @@ jobs:
           fi
           echo "History lines: $(wc -l < "$RUNNER_TEMP/prev.jsonl")"
       - name: Write the report
-        env:
-          NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,crowd,mac-build,mac-smoke
         run: |
           node tools/nightly-report.cjs art "$RUNNER_TEMP/prev.jsonl" --card "$RUNNER_TEMP/card.json" > nightly-report.md
           cat nightly-report.md >> "$GITHUB_STEP_SUMMARY"
@@ -244,3 +245,27 @@ jobs:
           git commit -qm "Nightly scorecard $(date -u +%F) run $GITHUB_RUN_ID"
           git push -q origin data:reliability-data
           echo "Scorecard saved: $(wc -l < scorecard.jsonl) nights"
+      # One page for Jake: did last night pass, scores per area, trend, cost, what's failing and since when
+      # (tools/dashboard.cjs; numbers only, no links or scripts). Committed next to the scorecard as dashboard.html;
+      # never published anywhere else. Its own step so a dashboard problem can never cost a scorecard line.
+      - name: Update the scores dashboard (main only)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        continue-on-error: true # nice to have: never let it turn the report red
+        run: |
+          # the script from this run's commit (the save step may have left the data branch checked out)
+          git show "$GITHUB_SHA:tools/dashboard.cjs" > "$RUNNER_TEMP/dashboard.cjs"
+          if ! git fetch --depth=1 origin reliability-data; then echo "No reliability-data branch yet."; exit 0; fi
+          git checkout -q -f -B dash FETCH_HEAD
+          # no scorecard line tonight = the night didn't finish: the page says so instead of showing an old green
+          if [ -s "$RUNNER_TEMP/card.json" ]; then
+            node "$RUNNER_TEMP/dashboard.cjs" scorecard.jsonl dashboard.html
+          else
+            node "$RUNNER_TEMP/dashboard.cjs" scorecard.jsonl dashboard.html --incomplete
+          fi
+          git add dashboard.html
+          if git diff --cached --quiet; then echo "Dashboard unchanged."; exit 0; fi
+          git config user.name "milo-nightly"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Scores dashboard $(date -u +%F) run $GITHUB_RUN_ID"
+          git push -q origin dash:reliability-data
+          echo "Dashboard saved: dashboard.html on reliability-data"
