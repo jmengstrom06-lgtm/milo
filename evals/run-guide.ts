@@ -11,10 +11,21 @@ import dotenv from "dotenv";
 import { chromium, type Page } from "playwright";
 import { lastSectionError, scanHeadings, sweepPlan, teachFromScreen, teachSectionAI } from "../src/main/brain";
 import { teachSection, type Want } from "../src/main/studySection";
+import { runsAsBench, sliceUnits, type Unit } from "./slice";
 import { inArea, labelNum, sweepCore, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 import { namedOne, paceFrom, problemSet, wantsAll } from "../src/renderer/problemQueue";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
+/** The bench's blocks and their categories, for the PR slice and the nightly sample. The lab-by-lab walk is one
+ *  block (each step starts from the last). The two guards make no AI call and always run. */
+export const UNITS: Unit[] = [
+  { id: "picked area 1-13", cat: "teach-set" },
+  { id: "first ten, stop after each", cat: "teach-set" },
+  { id: "one through thirteen (read-only)", cat: "fast-answers" },
+  { id: "picked area 4-9 + fast answers", cat: "fast-answers" },
+  { id: "scrolled past #1, one through thirteen", cat: "fast-answers" },
+  { id: "study lab by lab", cat: "study" },
+];
 const W = 1280;
 const H = 800;
 const FIXTURE = `file://${path.join(__dirname, "fixtures", "geology-study-guide.html")}`;
@@ -69,13 +80,16 @@ async function main() {
   const browser = await chromium.launch(process.env.PW_CHROME ? { executablePath: process.env.PW_CHROME } : {});
   const pg = await browser.newPage({ viewport: { width: W, height: H } });
   const fails: string[] = [];
+  const want = sliceUnits("guide", UNITS);
+  let ran = 0;
   const report = (name: string, why: true | string, detail: string) => {
+    ran++;
     console.log(`${why === true ? "PASS" : "FAIL"} ${name} -> ${detail}${why === true ? "" : `\n   !! ${why}`}`);
     if (why !== true) fails.push(name);
   };
 
   // 1. a picked area around questions 1 to 13 + "do this for me" (the area's "Do it" button)
-  {
+  if (want.has("picked area 1-13")) {
     await open(pg);
     const top = (await yOf(pg, 1)) - 26;
     const bottom = (await yOf(pg, 14)) - 4;
@@ -90,7 +104,7 @@ async function main() {
   }
 
   // 2. the voice ask that started at 1 and then froze on "continue"
-  {
+  if (want.has("first ten, stop after each")) {
     await open(pg);
     await dim(pg, null);
     const ask = "On my screen at the end of this study guide is a practice final. It has twenty seven questions. I want you to go through each of the first ten questions and complete them one by one. Stop after each one, and let me tell you when to move on.";
@@ -104,11 +118,11 @@ async function main() {
   }
 
   // 3 + 4. the fast answers: "do one through thirteen" over the whole viewer, then inside a picked area
-  for (const c of [
-    { name: "'do one through thirteen' (read-only doc)", ask: "I have a practice final open, and I want you to do questions one through thirteen, please.", area: null as null | [number, number], want: nums(1, 13) },
-    { name: "picked area 4-9 + fast answers", ask: "do this for me", area: [4, 10] as [number, number], want: nums(4, 9) },
-    { name: "scrolled down past #1, 'do one through thirteen'", ask: "do one through thirteen", area: null, want: nums(1, 13), below: 560 },
-  ] as { name: string; ask: string; area: null | [number, number]; want: string[]; below?: number }[]) {
+  for (const c of ([
+    { unit: "one through thirteen (read-only)", name: "'do one through thirteen' (read-only doc)", ask: "I have a practice final open, and I want you to do questions one through thirteen, please.", area: null as null | [number, number], want: nums(1, 13) },
+    { unit: "picked area 4-9 + fast answers", name: "picked area 4-9 + fast answers", ask: "do this for me", area: [4, 10] as [number, number], want: nums(4, 9) },
+    { unit: "scrolled past #1, one through thirteen", name: "scrolled down past #1, 'do one through thirteen'", ask: "do one through thirteen", area: null, want: nums(1, 13), below: 560 },
+  ] as { unit: string; name: string; ask: string; area: null | [number, number]; want: string[]; below?: number }[]).filter((c) => want.has(c.unit))) {
     const start = await open(pg, c.below ?? 0);
     let area: { x: number; y: number; width: number; height: number } | null = null;
     if (c.area) {
@@ -161,7 +175,7 @@ async function main() {
   }
 
   // 6. studying lab by lab (Nov 30: "move on to lab two" taught from memory; "lab three" asked ChatGPT)
-  {
+  if (want.has("study lab by lab")) {
     await pg.goto(FIXTURE);
     await pg.evaluate(() => {
       const h = [...document.querySelectorAll("h2")].find((e) => e.textContent?.startsWith("Lab 1"))!;
@@ -212,7 +226,7 @@ async function main() {
   report("'do number 7' is one problem", namedOne("do number 7") && !wantsAll("do number 7") ? true : "treated as a set", "named");
 
   await browser.close();
-  console.log(`\n${11 - fails.length} of 11 study guide cases passed`);
+  console.log(`\n${ran - fails.length} of ${ran} study guide cases passed`);
   if (fails.length) process.exit(1);
 }
-void main();
+if (runsAsBench()) void main();

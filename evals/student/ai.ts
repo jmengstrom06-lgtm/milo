@@ -4,7 +4,12 @@ import { anthropic, models } from "../../src/main/gateway";
 import { costOf } from "../../src/main/usage";
 import type { ModelCall, Usage } from "./types";
 
-export const studentModel = () => process.env.STUDENT_MODEL || models.fast();
+// The harness models (never Milo's own): HARNESS_MODEL sets the fake student and the judge, HARNESS_JUDGE_MODEL
+// the judge alone. Unset = exactly as before (STUDENT_MODEL, else Milo's fast tier). Switch the judge only after
+// `npm run eval:calibrate-judge` agrees with the current judge on 90%+ of real transcripts
+// (docs/engineering/AI_TEST_COSTS.md).
+export const studentModel = (env: Record<string, string | undefined> = process.env) => env.HARNESS_MODEL || env.STUDENT_MODEL || models.fast();
+export const judgeModel = (env: Record<string, string | undefined> = process.env) => env.HARNESS_JUDGE_MODEL || studentModel(env);
 
 export function realModel(model = studentModel()): ModelCall {
   return async ({ system, user, tool, maxTokens }) => {

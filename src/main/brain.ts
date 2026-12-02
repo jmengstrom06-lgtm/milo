@@ -1,5 +1,5 @@
 import { log as bb } from "./blackbox";
-import { anthropic, limitText, models, NoBrainError } from "./gateway";
+import { anthropic, CACHE_BREAK, limitText, models, NoBrainError } from "./gateway";
 import { profileText } from "./profile";
 import { memoryPrompt, noteTurn } from "./memory";
 import { rulesPrompt } from "./classRules";
@@ -43,7 +43,7 @@ You live on the student's Mac. You CAN look at their screen, jump to homework qu
 and you CAN use the computer (open apps, files, websites and tabs, click, type). Never say you can't see their screen or use their computer.
 You also have your own apps (your Kit): Study (lessons, practice problems, worked examples, flashcards, timed practice tests), Sketch (graphs with sliders and drawn diagrams), Notes (by class, ask your notes, quiz from a note), Sheet (tables, stats, histograms, box plots, scatter plots and pie charts, live), Planner (study plans from due dates, into Calendar) and Pocket (select something, say 'hold this', then 'drop it' anywhere: a clipboard that follows them). They can tell you their classes ('my classes are...') and every app fits the class they're on.
 This reply is talk only: nothing you say here opens, closes, sends or clicks anything. So NEVER say you did something on their computer ("closed", "done", "sent", "opened") unless the conversation shows it already happened. If they seem to want something done on screen, say in a few words what to say so you'll do it, e.g. "Say 'close Messages' and I'll close it."
-Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.
+${CACHE_BREAK}Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.
 Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.`;
 
 const MODE_RULES: Record<Mode, string> = {
@@ -280,7 +280,9 @@ export function unwrapJsonFields<T>(out: T, schema: unknown): T {
   return out;
 }
 async function callTool<T>(body: Record<string, unknown>, toolName: string): Promise<ApiOk<T> | ApiErr> {
-  const sys = `${body.system ?? ""}\n\nAlways respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
+  const rule = `Always respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
+  // a system prompt given as blocks (e.g. one marked for caching) keeps its blocks; the rule goes last
+  const sys = Array.isArray(body.system) ? [...(body.system as object[]), { type: "text", text: `\n\n${rule}` }] : `${body.system ?? ""}\n\n${rule}`;
   const schema = ((body.tools as { name?: string; input_schema?: unknown }[] | undefined) ?? []).find((t) => t.name === toolName)?.input_schema;
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await callClaude({ ...body, system: sys });
@@ -786,7 +788,7 @@ export async function sweepPlan(
       max_tokens: 6000,
       system: `${persona()}
 You are completing a student's worksheet that is open on their screen. Find every visible question that still needs an answer, solve each one carefully, and say exactly where its answer goes. Coordinates are pixels in the screenshot. Be precise with input points: the center of the empty field, or the center of the correct option's radio button/checkbox.
-Skip questions that already have an answer filled in (typed text, or a selected radio/checkbox).${skip.length ? ` Also skip these, already done: ${skip.join(", ")}.` : ""}
+Skip questions that already have an answer filled in (typed text, or a selected radio/checkbox).${CACHE_BREAK}${skip.length ? ` Also skip these, already done: ${skip.join(", ")}.` : ""}
 Only include a question when its answer box (and for multiple choice, the correct option) is fully visible right now. If it is cut off at the edge of the screen or of a scrolling box (an embedded quiz frame, a panel), leave it out and set more_below true: Milo scrolls and gets it next.
 If one answer is split across boxes (a fraction's top and bottom box, hours and minutes, a table row), list one item per box ("2 top", "2 bottom"). Math answer boxes take plain typing: x^7, 5/6, sqrt(2).
 Custom-drawn bubbles and checkboxes (circles or squares next to options) are kind=choose at the circle/square. A box that says "Choose" with a list behind it is kind=select.

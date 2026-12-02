@@ -13,7 +13,7 @@ import { chromium, type BrowserContext, type Page } from "playwright";
 import { courses, links } from "../../src/main/d2l";
 import { usageSession } from "../../src/main/usage";
 import { renderSheet, SHEETS } from "../worksheets";
-import { realModel, studentModel } from "./ai";
+import { judgeModel, realModel, studentModel } from "./ai";
 import { Budget, budgetFromEnv } from "./budget";
 import { fakeLogin, startFakeD2L } from "../fakeD2L/server";
 import { activePage, attachBrowser, d2lVia } from "./fakeBridge";
@@ -21,7 +21,8 @@ import { useMiloSession } from "./fakeElectron";
 import { H, headlessMilo, W } from "./milo";
 import { dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, startLabel, transcript } from "./report";
 import { runAll, type Session } from "./runner";
-import { SCENARIOS } from "./scenarios";
+import { SCENARIOS, scenarioCat } from "./scenarios";
+import { sliceCases } from "../slice";
 import type { PageView, Scenario, StudentAction } from "./types";
 
 dotenv.config({ path: path.join(__dirname, "..", "..", ".env") });
@@ -107,9 +108,10 @@ async function main() {
     return { usd: u.cost, calls: u.calls, inTok: u.inTok, outTok: u.outTok };
   });
   const only = (process.env.STUDENT_ONLY ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  const list = SCENARIOS.filter((s) => !only.length || only.includes(s.id));
+  // STUDENT_ONLY wins; otherwise the PR slice / nightly sample (evals/slice.ts) picks, full by default
+  const list = only.length ? SCENARIOS.filter((s) => only.includes(s.id)) : sliceCases("student", SCENARIOS, (s) => s.id, scenarioCat);
   const model = realModel();
-  console.log(`Fake student: ${list.length} scenarios, model ${studentModel()}, cap $${opts.maxUsd.toFixed(2)} / ${opts.maxCalls} calls / ${opts.maxMinutes} min / ${opts.maxTurns} turns, fake D2L at ${portal} (Milo reads it via ${d2lVia() === "chrome" ? "Chrome" : "his own D2L page"})\n`);
+  console.log(`Fake student: ${list.length} scenarios, model ${studentModel()}${judgeModel() !== studentModel() ? `, judge ${judgeModel()}` : ""}, cap $${opts.maxUsd.toFixed(2)} / ${opts.maxCalls} calls / ${opts.maxMinutes} min / ${opts.maxTurns} turns, fake D2L at ${portal} (Milo reads it via ${d2lVia() === "chrome" ? "Chrome" : "his own D2L page"})\n`);
 
   const open = async (s: Scenario): Promise<Session | { skip: string }> => {
     const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
@@ -159,7 +161,7 @@ async function main() {
     d2l,
     open,
     student: model,
-    judge: model,
+    judge: judgeModel() === studentModel() ? model : realModel(judgeModel()),
     budget,
     log: (l) => console.log(l),
     settle: () => new Promise((r) => setTimeout(r, 400)),

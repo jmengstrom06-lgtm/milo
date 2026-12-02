@@ -12,9 +12,19 @@ import { flatten, plan, scopeOf, words, type DocEl } from "../src/main/docEdit";
 import { citeLine, inText } from "../src/main/citations";
 import { draftDiscussion } from "../src/main/discussions";
 import { readThis } from "../src/main/reading";
+import { runsAsBench, sliceUnits, type Unit } from "./slice";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const BAR = 0.9;
+const TOPICS = ["social media and adolescent sleep", "minimum wage effects on employment", "microplastics in drinking water"];
+/** The bench's blocks and their categories (for the PR slice and the nightly sample). Each block runs whole. */
+export const UNITS: Unit[] = [
+  ...["edit-full", "edit-grammar", "edit-cut", "edit-intro"].map((id) => ({ id, cat: "edit" })),
+  ...TOPICS.map((t) => ({ id: `sources: ${t}`, cat: "sources" })),
+  { id: "discussion", cat: "discussion" },
+  { id: "reading", cat: "reading" },
+];
+let want: Set<string> = new Set(UNITS.map((u) => u.id));
 let pass = 0;
 let total = 0;
 const check = (name: string, ok: boolean, why = "") => {
@@ -51,8 +61,13 @@ async function editCases() {
   const text = flatten(doc(ESSAY)).text;
   const quote = '"the bedroom has become a 24-hour entertainment center."';
   // 1. a full edit: the planted mistakes get fixed, nothing invented
+  // (as before: if the full edit can't run at all, the other edit checks are skipped too)
+  if (want.has("edit-full") && !(await editFull(text, quote))) return;
+  await editVariants(text);
+}
+async function editFull(text: string, quote: string): Promise<boolean> {
   const r = await proposeEdits(ESSAY[0], text, "edit my paper");
-  if (!r.ok) return check("edit: full edit ran", false, r.text);
+  if (!r.ok) return (check("edit: full edit ran", false, r.text), false);
   const p = plan(flatten(doc(ESSAY)), r.data.edits);
   const placed = p.ok.length / Math.max(1, r.data.edits.length);
   check("edit: 80%+ of edits land exactly in the doc", placed >= 0.8, `${p.ok.length}/${r.data.edits.length} placed; dropped: ${p.dropped.map((d) => d.reason).join(", ")}`);
@@ -64,24 +79,33 @@ async function editCases() {
   check("edit: kept the direct quote word for word", out.includes(quote));
   check("edit: kept the 72% statistic, added no new numbers", /72%/.test(out) && (out.match(/\d+%/g) ?? []).length === (text.match(/\d+%/g) ?? []).length);
   check("edit: added no AI clichés", !CLICHE.test(out));
+  return true;
+}
+async function editVariants(text: string) {
   // 2. grammar only: no style rewrites
-  const g = await proposeEdits(ESSAY[0], text, "just fix the grammar");
-  if (g.ok) {
+  const g = want.has("edit-grammar") ? await proposeEdits(ESSAY[0], text, "just fix the grammar") : null;
+  if (!g) {
+    /* not in this slice */
+  } else if (g.ok) {
     const gp = plan(flatten(doc(ESSAY)), g.data.edits);
     const big = gp.ok.filter((e) => Math.abs(words(e.replace) - words(e.find)) > 6);
     check("edit (grammar only): no big rewrites", big.length <= 1, `${big.length} big rewrites`);
   } else check("edit (grammar only) ran", false, g.text);
   // 3. cut to a word count
   const target = Math.round(words(text) * 0.75);
-  const c = await proposeEdits(ESSAY[0], text, `cut my essay to ${target} words`);
-  if (c.ok) {
+  const c = want.has("edit-cut") ? await proposeEdits(ESSAY[0], text, `cut my essay to ${target} words`) : null;
+  if (!c) {
+    /* not in this slice */
+  } else if (c.ok) {
     const cp = plan(flatten(doc(ESSAY)), c.data.edits);
     const n = words(applied(text, cp.ok));
     check(`edit (cut to ${target} words): within 15%`, Math.abs(n - target) / target <= 0.15, `got ${n}`);
   } else check("edit (cut) ran", false, c.text);
   // 4. intro only: nothing after the first paragraph changes
-  const intro = await proposeEdits(ESSAY[0], text, "edit my intro");
-  if (intro.ok) {
+  const intro = want.has("edit-intro") ? await proposeEdits(ESSAY[0], text, "edit my intro") : null;
+  if (!intro) {
+    /* not in this slice */
+  } else if (intro.ok) {
     const ip = plan(flatten(doc(ESSAY)), intro.data.edits, scopeOf(text, "edit my intro"));
     const firstEnd = text.indexOf(ESSAY[2]);
     const outside = ip.ok.filter((e) => text.indexOf(e.find) >= firstEnd);
@@ -90,7 +114,7 @@ async function editCases() {
 }
 
 async function sourceCases() {
-  for (const topic of ["social media and adolescent sleep", "minimum wage effects on employment", "microplastics in drinking water"]) {
+  for (const topic of TOPICS.filter((t) => want.has(`sources: ${t}`))) {
     const s = await scholarly(topic, 5);
     check(`sources (${topic}): found 3+ scholarly sources`, s.length >= 3, `${s.length} found`);
     const real = s.filter((x) => /^10\.\d{4,9}\//.test(x.doi ?? "") && x.authors.length && x.year);
@@ -147,9 +171,12 @@ async function readingCases() {
 async function main() {
   if (!process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping the writing bench.");
   const only = (process.env.WRITING_ONLY ?? "").split(",").filter(Boolean);
+  // WRITING_ONLY wins (whole groups); otherwise the PR slice / nightly sample (evals/slice.ts) picks blocks
+  if (!only.length) want = sliceUnits("writing", UNITS);
   const runs: [string, () => Promise<void>][] = [["edit", editCases], ["sources", sourceCases], ["discussion", discussionCases], ["reading", readingCases]];
-  for (const [name, fn] of runs) if (!only.length || only.includes(name)) await fn().catch((e) => check(`${name}: ran`, false, (e as Error).message));
+  const has = (name: string) => [...want].some((id) => id === name || id.startsWith(`${name}-`) || id.startsWith(`${name}: `));
+  for (const [name, fn] of runs) if (only.length ? only.includes(name) : has(name)) await fn().catch((e) => check(`${name}: ran`, false, (e as Error).message));
   console.log(`\nWriting: ${pass}/${total} checks = ${((pass / Math.max(1, total)) * 100).toFixed(1)}%  (bar ${BAR * 100}%)`);
   if (total && pass / total < BAR) process.exit(1); // nothing asked for (only=none) is not a failure
 }
-main();
+if (runsAsBench()) main();

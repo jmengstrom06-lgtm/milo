@@ -11,6 +11,7 @@ import { ruleSort } from "../src/main/assignmentWork";
 import { onLog } from "../src/main/blackbox";
 import { inTextCitations } from "../src/main/citeCheck";
 import { MARKER, countWords } from "../src/main/paperFormat";
+import { runsAsBench, sliceUnits, type Unit } from "./slice";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const C = { id: 1, name: "Class", short: "Class", code: "", subject: "" };
@@ -71,11 +72,29 @@ const SPECS: [string, string, (s: Sp) => true | string][] = [
   ],
 ];
 
+/** The bench's blocks and their categories (VERIFY.md's list), for the PR slice and the nightly sample. */
+export const UNITS: Unit[] = [
+  ...CASES.map(([name, , want]) => ({ id: `sort: ${name}`, cat: `sort-${want}` })),
+  ...SPECS.map(([label]) => ({ id: `spec: ${label}`, cat: "spec" })),
+  { id: "write: no experience given", cat: "single-part" },
+  { id: "write: with the student's experience", cat: "single-part" },
+  { id: "source fit", cat: "source-fit" },
+  { id: "e2e: journal", cat: "end-to-end" },
+  { id: "e2e: reflection", cat: "end-to-end" },
+  { id: "e2e: policy brief", cat: "end-to-end" },
+  { id: "stop and finish", cat: "stop-and-finish" },
+  { id: "research down", cat: "research-down" },
+  { id: "self-check", cat: "self-check" },
+  { id: "problem set", cat: "problem-set" },
+];
+
 async function main() {
+  const want = sliceUnits("assignments", UNITS);
   // show what the writer did in CI (which sources were kept per part, which citations were flagged)
   onLog((src, ev, d) => { if (src === "assignment" && /source_fit|citations|part_declined|sources/.test(ev)) console.log(`   [${ev}] ${JSON.stringify(d).slice(0, 300)}`); });
   let pass = 0;
-  const out = await Promise.all(CASES.map(async ([name, text, want]) => {
+  const SORT = CASES.filter(([name]) => want.has(`sort: ${name}`));
+  const out = await Promise.all(SORT.map(async ([name, text, want]) => {
     const s = await sortAssignment({ kind: "assignment", course: C, name, due: null, url: "", text: `Assignment: ${name}\n\n${text}` });
     return { name, want, got: s.type, why: s.why };
   }));
@@ -84,28 +103,33 @@ async function main() {
     if (ok) pass++;
     console.log(`${ok ? "PASS" : "FAIL"} ${o.name}: ${o.got}${ok ? "" : ` (wanted ${o.want})`} - ${o.why}`);
   }
-  const rate = pass / CASES.length;
-  console.log(`\nAssignment sorting: ${pass}/${CASES.length} (${Math.round(rate * 100)}%)`);
+  const rate = pass / Math.max(1, SORT.length);
+  console.log(`\nAssignment sorting: ${pass}/${SORT.length} (${Math.round(rate * 100)}%)`);
   // Following the instructions: a syllabus-style brief must become the exact spec (not a short generic paper)
   const specFails: string[] = [];
-  for (const [label, brief, check] of SPECS) {
+  const SPECS_RUN = SPECS.filter(([label]) => want.has(`spec: ${label}`));
+  for (const [label, brief, check] of SPECS_RUN) {
     const sp = await buildSpec(brief);
     const why = sp ? check(sp) : `no spec (${lastSpecError})`;
     console.log(`${why === true ? "PASS" : "FAIL"} spec: ${label}${sp ? ` -> ${sp.parts.length} parts, ${sp.totalWords} words, ${sp.sourceRule.minTotal} sources (scholarly ${sp.sourceRule.scholarly}), ${sp.choices.length} choices, ${sp.questions.length} questions` : ""}${why === true ? "" : `\n   !! ${why}`}`);
     if (why !== true) specFails.push(label);
   }
-  console.log(`Spec: ${SPECS.length - specFails.length}/${SPECS.length}`);
+  console.log(`Spec: ${SPECS_RUN.length - specFails.length}/${SPECS_RUN.length}`);
   // Writing one full part (Nov 28: parts came back 0-133 of 825 words). Needs its full length, its structure,
   // the given sources cited, and a marked spot (never an invented story) when the student gave no experience.
   const writeFails: string[] = [];
-  const sp = await buildSpec(JOURNAL);
-  if (sp) {
+  const writeRuns = (["no experience given", "with the student's experience"] as const).filter((l) => want.has(`write: ${l}`));
+  // the journal's spec is also what the journal end-to-end run writes from
+  const sp = writeRuns.length || want.has("e2e: journal") ? await buildSpec(JOURNAL) : null;
+  if (!writeRuns.length) {
+    /* not in this slice */
+  } else if (sp) {
     const part = { ...sp.parts[0], heading: "Topic 1 (OB): Motivation", goal: "Explain motivation (goal-setting theory), synthesize research, apply it to a real situation.", searches: [] as string[] };
     const srcs = [
       { kind: "article" as const, title: "Building a practically useful theory of goal setting and task motivation", authors: ["Edwin A. Locke", "Gary P. Latham"], year: 2002, container: "American Psychologist", url: "https://doi.org/10.1037/0003-066X.57.9.705", notes: "A 35-year review of goal-setting research: specific, difficult goals lead to higher performance than vague 'do your best' goals; effects work through attention, effort, persistence and strategy; moderated by commitment, feedback, task complexity and ability." },
       { kind: "article" as const, title: "Self-determination theory in work organizations: The state of a science", authors: ["Edward L. Deci", "Anja H. Olafsen", "Richard M. Ryan"], year: 2017, container: "Annual Review of Organizational Psychology and Organizational Behavior", url: "https://doi.org/10.1146/annurev-orgpsych-032516-113108", notes: "Autonomous motivation (intrinsic and well-internalized) predicts performance, wellbeing and persistence better than controlled motivation; managers support it through autonomy, competence and relatedness need satisfaction." },
     ];
-    for (const [label, exp] of [["no experience given", ""], ["with the student's experience", "I work at my family's fastener company. Last summer our warehouse team kept missing same-day ship targets. I suggested we post a daily target per picker and review it at 2pm."]] as const) {
+    for (const [label, exp] of ([["no experience given", ""], ["with the student's experience", "I work at my family's fastener company. Last summer our warehouse team kept missing same-day ship targets. I suggested we post a daily target per picker and review it at 2pm."]] as const).filter(([l]) => want.has(`write: ${l}`))) {
       const t0 = Date.now();
       const text = await writePartFull(JOURNAL, sp, part, 0, srcs, exp, "");
       const w = countWords(text);
@@ -134,11 +158,13 @@ async function main() {
     { good: true, title: "Motivation related to work: A century of progress", container: "Journal of Applied Psychology", year: 2017, notes: "Traces 100 years of work motivation research, from needs and expectancy theories to goal setting, self-regulation and job design, and summarizes what is known about how motivation shapes effort and performance at work." },
     { good: false, title: "Motivating children to read: Classroom interventions in early elementary school", container: "Reading Research Quarterly", year: 2019, notes: "A randomized study of reading-motivation interventions with 480 first and second graders; choice and collaboration increased time spent reading." },
   ];
+  if (want.has("source fit")) {
   const fitR = await rateSources({ heading: "Topic 1 (OB): Motivation", goal: "Explain motivation at work (goal setting, self-determination), synthesize the research, apply it to a workplace situation." }, "Organizational Behavior and Strategy (MANA 30253), Journaling/Research Assignment: research-based entries on OB and strategy topics", POOL);
   const kept = fitR ? bestFit(POOL, fitR, 3) : [];
   const fitWhy = !fitR ? "couldn't rate the sources" : kept.some((k) => !k.good) ? `kept off-topic: ${kept.filter((k) => !k.good).map((k) => k.title.slice(0, 50)).join("; ")}` : kept.length < 3 ? `only kept ${kept.length} of the 3 good ones` : true;
   console.log(`${fitWhy === true ? "PASS" : "FAIL"} source fit: kept ${kept.length} of 8 (3 good, 5 off-topic)${fitWhy === true ? "" : `\n   !! ${fitWhy}`}`);
   if (fitWhy !== true) writeFails.push("source fit");
+  }
   // End to end, like a real "Do it for me": specced and written whole into a doc, then checked against every
   // requirement. Several kinds of assignment, not just the journal.
   const e2eFails: string[] = [];
@@ -147,7 +173,7 @@ async function main() {
   const REFLECTION = SPECS[1][1];
   const BRIEF = SPECS[2][1];
   const STORY = "The guest speaker ran logistics at Target. She said her team cut meeting time in half with one shared tracker everyone updates before meetings. That surprised me because my group project meetings run an hour with no agenda; I'm going to set up a shared tracker for our final project.";
-  const RUNS: [string, string, (q: { id: string }) => string, (text: string, sp: Sp, doc: string[]) => true | string][] = [
+  const RUNS_ALL: [string, string, (q: { id: string }) => string, (text: string, sp: Sp, doc: string[]) => true | string][] = [
     ["journal (one experience answered, rest left for the student)", JOURNAL, (q) => (q === sp?.questions[0] ? "At my family's fastener company last summer, our warehouse team kept missing same-day ship targets. I suggested a posted daily target per picker and a 2pm check-in; misses dropped within two weeks." : ""), (t, _sp, doc) => {
       // a research step left for the student counts only when it is really a yellow highlight in the doc output
       // (the same as a [YOUR EXAMPLE] spot); anything else still stated as fact fails, exactly as before
@@ -161,6 +187,8 @@ async function main() {
     ["short reflection (every question answered: his story must be used, no blanks)", REFLECTION, () => STORY, (t) => (!/Target|tracker/i.test(t) ? "didn't use the student's answers" : /\[YOUR EXAMPLE:/.test(t) ? "left a blank though everything was answered" : inTextCitations(t, "APA").length ? "cited a source the assignment didn't ask for" : true)],
     ["policy brief (research only, nothing personal)", BRIEF, () => "", (t) => (/\[YOUR EXAMPLE:/.test(t) ? "asked for personal input a policy brief doesn't need" : !inTextCitations(t, "APA").length ? "no in-text citations" : true)],
   ];
+  const RUN_IDS = ["e2e: journal", "e2e: reflection", "e2e: policy brief"];
+  const RUNS = RUNS_ALL.filter((_, k) => want.has(RUN_IDS[k]));
   for (const [label, brief, answer, extra] of RUNS) {
     const t0 = Date.now();
     const spec = brief === JOURNAL ? sp : await buildSpec(brief);
@@ -211,7 +239,7 @@ async function main() {
   }
   // Stopped partway (or Milo quit, or Google signed out), then finished: only what's missing gets written, and
   // what was already written stays exactly as it was.
-  {
+  if (want.has("stop and finish")) {
     const spec = await buildSpec(BRIEF);
     let why: true | string = "no spec";
     if (spec) {
@@ -235,7 +263,7 @@ async function main() {
   }
   // The research databases are down or out of allowance (Nov 29: every search came back empty and the paper sat
   // at 0 of 7). The paper must still get written, fast, with the missing sources marked where they go.
-  {
+  if (want.has("research down")) {
     const spec = await buildSpec(BRIEF);
     let why: true | string = "no spec";
     if (spec) {
@@ -251,7 +279,7 @@ async function main() {
   }
   // Milo checks his own work: plant the kind of problem Jake found by hand (a made-up research process stated as
   // the student's) into a finished paper and resume it. The self-check must catch and rewrite that part.
-  {
+  if (want.has("self-check")) {
     const spec = await buildSpec(BRIEF);
     let why: true | string = "no spec";
     if (spec) {
@@ -273,11 +301,14 @@ async function main() {
   }
   // A problem set: every question answered, numbered, worked, right, in plain text
   const PSET = "Assignment: Homework 4\nInstructions: Show your work.\n1. Find the mean of 2, 4, 6 and 8.\n2. A car goes 120 km in 2 hours. What is its average speed in km/h?\n3. Solve for x: 3x + 5 = 20.\n4. What is 15% of 80?";
+  if (want.has("problem set")) {
   const ps = await solveText({ text: PSET });
   const psWhy = !ps.ok ? `failed: ${ps.text}` : answeredCount(ps.body) < 4 ? `${answeredCount(ps.body)} of 4 answered` : !(/\b5\b/.test(ps.body) && /\b60\b/.test(ps.body) && /x\s*=\s*5\b/.test(ps.body) && /\b12\b/.test(ps.body)) ? "a wrong answer" : /\*\*|^#/m.test(ps.body) ? "markdown in the answers" : true;
   console.log(`${psWhy === true ? "PASS" : "FAIL"} problem set: 4 questions${psWhy === true ? "" : `\n   !! ${psWhy}`}`);
   if (psWhy !== true) e2eFails.push("problem set");
-  console.log(`End to end: ${RUNS.length + 4 - e2eFails.length}/${RUNS.length + 4}`);
+  }
+  const e2eTotal = RUNS.length + ["stop and finish", "research down", "self-check", "problem set"].filter((x) => want.has(x)).length;
+  console.log(`End to end: ${e2eTotal - e2eFails.length}/${e2eTotal}`);
   if (rate < 0.9 || specFails.length || writeFails.length || e2eFails.length) process.exit(1);
 }
-void main();
+if (runsAsBench()) void main();

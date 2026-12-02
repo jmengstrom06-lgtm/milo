@@ -2,6 +2,9 @@
 # Each test writes a one-line status; the last job turns them into nightly-report.md, which the
 # nightly supervisor (a Claude scheduled task) reads to fix what broke and write the morning report.
 # Uses the "milo tests" API key (capped at $100/month). Run by hand: Actions → nightly → Run workflow.
+# Cost: a real-AI suite whose inputs haven't changed since its last green full night runs in full every 3rd
+# night and as a date-seeded 20% sample in between (tools/suite-plan.cjs). A suite that failed last time,
+# or whose code, fixtures or model changed, always runs in full. "full" below forces every suite in full.
 name: nightly
 on:
   # GitHub's cron is best-effort and has skipped runs (Dec 1 2026). Two start times (UTC: 2:13/3:47am CST,
@@ -10,6 +13,11 @@ on:
     - cron: "13 8 * * *"
     - cron: "47 9 * * *"
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Run every suite in full (no samples)"
+        type: boolean
+        default: false
 
 concurrency:
   group: nightly
@@ -74,15 +82,36 @@ jobs:
       - run: npm ci
       - if: contains(fromJSON('["sweep","area","guide","student"]'), matrix.suite)
         run: npx playwright install --with-deps chromium
+      # Full, or a sample when nothing it depends on changed since its last green full night (never after a failure)
+      - name: Plan ${{ matrix.suite }} (full or sample)
+        id: plan
+        if: matrix.suite != 'unit'
+        env:
+          FORCE_FULL: ${{ github.event.inputs.full == 'true' || github.ref != 'refs/heads/main' }}
+        shell: bash
+        run: |
+          : > "$RUNNER_TEMP/history.jsonl"
+          if git fetch -q --depth=1 origin reliability-data 2>/dev/null; then
+            git show FETCH_HEAD:scorecard.jsonl > "$RUNNER_TEMP/history.jsonl" 2>/dev/null || : > "$RUNNER_TEMP/history.jsonl"
+          fi
+          node tools/suite-plan.cjs "${{ matrix.suite }}" "$RUNNER_TEMP/history.jsonl" >> "$GITHUB_OUTPUT" || echo "mode=full" >> "$GITHUB_OUTPUT"
       - name: Run ${{ matrix.suite }}
         id: run
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
+          SUITE_MODE: ${{ steps.plan.outputs.mode || 'full' }}
+          SUITE_HASH: ${{ steps.plan.outputs.hash }}
+          SUITE_WHY: ${{ steps.plan.outputs.why }}
         shell: bash
         run: |
           set -o pipefail
           : > "$MILO_COST_LOG"
+          if [ "$SUITE_MODE" = "sample" ]; then
+            EVAL_SEED=$(date -u +%F)
+            export EVAL_SLICE=sample EVAL_SEED
+            echo "Sampling tonight: $SUITE_WHY"
+          fi
           case "${{ matrix.suite }}" in
             unit) CMD="npm run typecheck && npm test" ;;
             router) CMD="npm run eval" ;;
@@ -104,6 +133,7 @@ jobs:
           path: |
             status/
             evals/results/
+            cost.jsonl
           if-no-files-found: ignore
 
   mac:

@@ -5,6 +5,10 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { preflightCheck } from "../src/main/brain";
 import { CASES } from "./preflight.cases";
+import { runsAsBench, sliceCases } from "./slice";
+
+/** Category for the PR slice / nightly sample: work that meets everything (must stay quiet) or has real gaps. */
+export const caseCat = (c: { missing: RegExp[] }) => (c.missing.length ? "has-gaps" : "clean");
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 
@@ -15,7 +19,7 @@ async function main() {
   let shouldCatch = 0;
   let caught = 0;
   let errors = 0;
-  for (const c of CASES) {
+  for (const c of sliceCases("preflight", CASES, (c) => c.name, caseCat)) {
     const r = await preflightCheck({ work: c.work, rubric: c.rubric || undefined });
     if (!r.ok) {
       console.log(`✗ ${c.name}: ${r.text}`);
@@ -38,4 +42,4 @@ async function main() {
   if (errors) console.log(`${errors} case(s) errored: that's a fail.`);
   if (errors || fwRate >= 0.05 || recall < 0.7) process.exit(1);
 }
-void main();
+if (runsAsBench()) void main();

@@ -1,0 +1,98 @@
+# What the AI tests cost, and how they stay cheap
+
+Baseline (nightly run 46706301037, Milo's own non-streaming calls): assignments $1.62, sweep $0.78, student $0.75
+(plus its harness models), doc $0.53, guide $0.38, classes $0.27, preflight $0.10, writing $0.11, area $0.05,
+router $0.02. About $4.60 a night, plus streamed calls that were not measured. One full PR round of
+`writing-eval` (six benches) is about $2.96, plus $0.78 for `sweep-eval` and $0.75 for `student-eval`, and it used
+to run on every push.
+
+The rule for every saving below: same cases, same checks, same bars, same model for Milo's own calls. A slice or
+a sample only changes WHICH cases run on a given push or night, never what a case checks.
+
+## 1. PR pushes run a slice; merging needs a full run
+
+- `EVAL_SLICE=pr` (evals/slice.ts) runs a fixed subset of each bench: every category, `ceil(n / 3)` of each.
+  The exact cases are in [EVAL_SLICES.md](EVAL_SLICES.md) (`npm run eval:slices`; a unit test keeps it current).
+- `writing-eval`, `sweep-eval` and `student-eval` run the slice on each push to a PR, and cancel a run that a
+  newer push made pointless.
+- Add the **`full-evals`** label when the PR is ready to merge: that run, and every push while the label is on,
+  is the full suite. Running a workflow by hand is always full. The nightly is always full or a planned sample.
+- The checks **`full evals passed`** (writing-eval) and **`sweep passed in full`** (sweep-eval) are green only
+  when every bench passed in FULL on that exact commit. A slice run leaves them red on purpose.
+
+Slice cost per push, weighting each bench by its baseline cost: writing about 55%, doc 37%, classes 38%,
+assignments about 70% (its stop-and-finish, research-down, self-check and problem-set tests are each their own
+category, so they always run), guide about 50%, area 100%. About $1.70 instead of $2.96 per push. A PR with four
+pushes went from 4 full rounds ($11.80) to 3 slices + 1 full ($8.10, 31% less), or 4 slices + 1 full if the label
+goes on after the last push. The more a PR is pushed, the more it saves (six pushes: 46%).
+
+## 2. Prompt caching where it was meant to apply
+
+`withCache` (src/main/gateway.ts) already marked the system prompt. Gaps it now closes:
+
+- **Tools cached on their own.** When the system prompt changes per call (the sweep's skip list, teach modes,
+  study sections) the whole prefix used to be re-written to the cache (1.25x) on every call and never read.
+  The tool definitions now have their own breakpoint, so they are read (0.05x on Sonnet 5.5) even then.
+- **`CACHE_BREAK`** splits a system prompt into a cached stable front and a per-call tail, with the exact same
+  text sent. Used by the worksheet sweep (skip list, the student's ask) and chat (the clock line, which changed
+  every minute and broke chat's cache for every student).
+- **The classes answerer is NOT cached** (removed after review): its D2L data starts with "Today: <date, time>",
+  so for a real student the prefix changes every minute and a cache write (1.25x) would almost never be read.
+  Its tools and system prompt are still cached by the shared gateway rule.
+- **Conversations** of 3+ messages cache their history for the next turn (chat, research follow-ups).
+- **Streamed calls** (the doc agent's plan, research, the builder) are now metered for the test cost log
+  (`stream: true` lines). They do not count toward a student's daily budget yet: that would change when the
+  guardrails swap models, which is Jake's call.
+
+Expected: about $0.10 to $0.20 a night across sweep, guide, area and classes (cache writes that were never read
+become reads), and the same per-call saving for real students on sweeps and chat. Outputs (most of the
+assignments bench) can't be cached. Proof: the report's "Cache share of input" column per suite.
+
+## 3. Unchanged suites sample at night
+
+`tools/suite-plan.cjs` hashes each real-AI suite's inputs: the bench, every local file it imports (esbuild's import
+graph), the eval fixtures, the lockfile, the eval configs, nightly.yml and the model ids. If the hash matches the
+suite's last **green full** night, it runs in full every 3rd night and as a date-seeded 20% sample (every category)
+in between. Never sampled: a suite that failed or went missing last time, a changed suite, no history, a run by
+hand with "full", or a run off main. The scorecard line (branch `reliability-data`) stores each suite's `mode`,
+`hash` and `cases`.
+
+Saving: only on nights a suite's inputs didn't change. `src/main/brain.ts` and `gateway.ts` are in every suite's
+graph, so a night after a Milo change runs nearly everything in full. On quiet stretches a suite costs about
+(1 + 2 x sample) / 3 of its full price: roughly 45% to 55% less for classes, doc, router and sweep, about 30% less
+for assignments (its single-case categories always run).
+
+## 4. Harness models (the fake student and its judge; never Milo)
+
+- `HARNESS_MODEL` sets the fake student and the judge; `HARNESS_JUDGE_MODEL` the judge alone. Unset = exactly as
+  before (`STUDENT_MODEL`, else Milo's fast tier, today `claude-haiku-5-5`).
+- Before switching the judge: `npm run eval:calibrate-judge -- <candidate model> [student-*.json ...]`. Both judges
+  grade the same saved chats (the nightly "student" artifact's `evals/results/student-*.json`), twice each by
+  default. It passes only when they reach the same pass/fail verdict on **90%+** of at least 10 chats. Flip the
+  env var in nightly.yml only after a passing calibration, and say so in the commit.
+- A new fake-student model: run the nightly student suite by hand with `HARNESS_MODEL=<model>` twice and compare the
+  per-scenario results with the last two nights; switch only if the scores match.
+- Finding: the harness already runs on the cheapest tier, so there is nothing cheaper to switch to today. The flag
+  and the calibration are ready for when a cheaper model ships.
+
+## 5. Message Batches API (50% off): not used, on purpose
+
+Checked for the suites that don't measure latency: classes (40 independent questions), preflight (20),
+the doc bench's checker calls, and the router's accuracy part.
+
+- **Fits poorly.** Batches finish "most within an hour", up to 24 hours. The nightly job has 35 minutes, and the
+  report runs right after. A late batch would mean a missing suite, which the report counts as a failure.
+- **Small money.** Classes and preflight are about $0.37 a night before caching (about $0.32 after): batching saves
+  about $0.16 a night. The doc checker and the router calls are inside Milo's own flow (each step waits for the
+  last), so they can't be batched without a second code path that tests something other than what students run.
+- **Latency.** The router bench reports median and slowest latency; a batched run can't. Classes prints seconds
+  per question.
+- **If wanted later:** an opt-in separate job (not the nightly matrix) that sends classes + preflight as one
+  batch with 1-hour cache on the shared D2L data, posts its result to the next morning's report, and never blocks
+  the nightly. Expected saving about $5 a month. Not worth its complexity now.
+
+## Before and after, once there are credits again
+
+Nothing to run by hand: the first nightly after this merges shows, per suite, "Cost" next to "Last full" (the old
+nightly lines count as full) and the cache share of input. Sampled suites list what sampling saved. For PRs, the
+`full evals passed` gate and the job names (`bench (doc, PR slice)` / `bench (doc, full)`) show what each push ran.
