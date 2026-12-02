@@ -45,15 +45,17 @@ export function writeDrafts(rows: ReportRow[], outDir: string): { created: strin
     const dir = path.join(outDir, d.suite);
     const file = path.join(dir, `${d.id}.json`);
     fs.mkdirSync(dir, { recursive: true });
-    if (fs.existsSync(file)) {
-      const merged = mergeDraft(JSON.parse(fs.readFileSync(file, "utf8")) as Draft, d);
-      fs.writeFileSync(file, JSON.stringify(merged, null, 2) + "\n");
-      updated.push(file);
-      drafts.push(merged);
-    } else {
-      fs.writeFileSync(file, JSON.stringify(d, null, 2) + "\n");
-      created.push(file);
-      drafts.push(d);
+    // one open file handle for read + write (no check-then-write race)
+    const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o600);
+    try {
+      const had = fs.readFileSync(fd, "utf8");
+      const next = had.trim() ? mergeDraft(JSON.parse(had) as Draft, d) : d;
+      fs.ftruncateSync(fd, 0);
+      fs.writeSync(fd, JSON.stringify(next, null, 2) + "\n", 0);
+      (had.trim() ? updated : created).push(file);
+      drafts.push(next);
+    } finally {
+      fs.closeSync(fd);
     }
   }
   return { created, updated, drafts };
