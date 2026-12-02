@@ -87,14 +87,37 @@ export async function blackboardSeed(now: Date, seed: FakeD2LSeed = defaultSeed)
       ...c.grades?.items.filter(g => !work.some(a => a.name === g.name)).map(g => ({ ...g,
         due: null, exempt: false, hidden: false, submitted: undefined, contentId: undefined })) ?? [],
     ];
+    const weighted = c.grades?.categories.length ? c.grades.categories :
+      (c.grades?.items.filter(item => item.weight > 0) ?? []);
+    const aliases = Object.fromEntries(weighted.map((item, i) => [`part${i + 1}`, bbId(item.id)]));
+    const formula = weighted.length ? {
+      formula: weighted.map((item, i) => `part${i + 1} * ${item.weight / 100}`).join(" + "),
+      aliases,
+    } : undefined;
+    // The public grade-column response exposes includeInCalculations. Materialize the
+    // drop-lowest result through that flag in the concluded, points-based practice set.
+    const dropped = c.kind === "past" ? gradeItems.filter(item => item.score != null && item.max > 0 && !item.exempt)
+      .sort((a, b) => a.score! / a.max - b.score! / b.max)[0]?.id : undefined;
+    const counted = gradeItems.filter(item => !item.hidden && !item.exempt && item.id !== dropped && item.score != null);
+    const overallPossible = weighted.length ? 100 : counted.reduce((total, item) => total + item.max, 0);
+    const overallScore = c.grades?.final?.num ??
+      (c.kind === "past" ? counted.reduce((total, item) => total + (item.score ?? 0), 0) : undefined);
     const columns = gradeItems.map(item => ({ id: bbId(item.id), name: item.name, contentId: item.contentId,
-      categoryId: item.categoryId ? bbId(item.categoryId) : undefined,
-      grading: { type: "Manual", due: date(item.due), attemptsAllowed: 1 },
-      score: { possible: item.max }, availability: visibility(item.hidden) }));
+      gradebookCategoryId: item.categoryId ? bbId(item.categoryId) : undefined,
+      grading: { type: item.contentId ? "Attempts" : "Manual", due: date(item.due), attemptsAllowed: 1 },
+      score: { possible: item.max }, availability: visibility(item.hidden), includeInCalculations: item.id !== dropped && !item.hidden,
+      ...(item.id === dropped && { description: "Lowest-scoring practice; excluded by the fixture's drop-lowest rule." }),
+    }));
     const grades = gradeItems.filter(item => !item.hidden).map(item => ({
       userId: user.id, columnId: bbId(item.id), status: item.score == null ? "NotAttempted" : "Completed",
       score: item.score ?? undefined, exempt: item.exempt,
     }));
+    const overallId = bbId(c.ou + 600000);
+    const overall = weighted.length || c.kind === "past" ? {
+      id: overallId, name: "Overall Grade", externalGrade: true, formula,
+      score: { possible: overallPossible }, availability: visibility(), includeInCalculations: false,
+    } : undefined;
+    if (overallScore !== undefined) grades.push({ userId: user.id, columnId: overallId, status: "Completed", score: overallScore, exempt: false });
     const attempts = gradeItems.filter(item => !item.hidden && item.submitted).map(item => ({
       id: bbId(item.id + 500000), columnId: bbId(item.id), userId: user.id,
       attemptDate: date(item.submitted), status: "Completed", score: item.score ?? undefined,
@@ -117,7 +140,7 @@ export async function blackboardSeed(now: Date, seed: FakeD2LSeed = defaultSeed)
       ...(c.ou === 118201 ? [{ id: 2199, title: "Field notes day", at: { day: 2, at: "00:00" }, type: "Course", allDay: true }] : []),
     ]).map(e => ({ id: bbId(e.id), title: e.title, calendarId: course.id, type: e.type,
       start: date(e.at)!, end: date(e.at)!, allDay: e.allDay }));
-    return { course, contents, columns, grades, attempts, categories, schemas, announcements, discussions, calendar, quizzes: c.quizzes };
+    return { course, contents, columns: overall ? [...columns, overall] : columns, grades, attempts, categories, schemas, announcements, discussions, calendar, quizzes: c.quizzes };
   }));
   return { user, courses, files, pageSize: seed.pageSize };
 }

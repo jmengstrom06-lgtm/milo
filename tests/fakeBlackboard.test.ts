@@ -73,7 +73,7 @@ describe("fake Blackboard Learn", () => {
   it("returns columns, grades, attempts, schemas and categories with linked IDs", async () => {
     const gb = "/v2"+geo+"/gradebook", col = gb+"/columns/_5101_1";
     expect((await json(gb+"/columns")).results[0]).toMatchObject({ id: "_5101_1", grading: { due: expect.any(String) }, score: { possible: 20 } });
-    expect(await json(col)).toMatchObject({ categoryId: "_4101_1" });
+    expect(await json(col)).toMatchObject({ gradebookCategoryId: "_4101_1" });
     const attempts = (await json(col+"/attempts")).results;
     expect(attempts).toMatchObject([{ userId: "_31337_1", status: "Completed", score: 17 }]);
     expect(await json(col+"/attempts/"+attempts[0].id)).toEqual(attempts[0]);
@@ -85,6 +85,22 @@ describe("fake Blackboard Learn", () => {
     expect(await json(older+"/categories/_4101_1")).toMatchObject({ title: "Lab Reports" });
     expect((await json(older+"/schemas")).results[0]).toMatchObject({ symbols: [{ symbol: "A" }, { symbol: "B" }, { symbol: "C" }, { symbol: "D" }, { symbol: "F" }] });
     expect(await json(older+"/schemas/_118201_1")).toMatchObject({ title: "Letter" });
+  });
+
+  it("exposes weighted and points-based totals, excluded practices, extra credit and late attempts", async () => {
+    const geoColumns = await json("/v2"+geo+"/gradebook/columns?limit=100");
+    expect(geoColumns.results.at(-1)).toMatchObject({ name: "Overall Grade", score: { possible: 100 },
+      formula: { formula: "part1 * 0.5 + part2 * 0.3 + part3 * 0.2", aliases: { part1: "_4101_1" } } });
+    const past = "/v2/courses/_117999_1/gradebook";
+    const columns = (await json(past+"/columns?limit=100")).results;
+    expect(columns.at(-1)).toMatchObject({ name: "Overall Grade", score: { possible: 10 } });
+    expect(columns).toContainEqual(expect.objectContaining({ name: "Dropped practice", includeInCalculations: false }));
+    expect(columns).toContainEqual(expect.objectContaining({ name: "Extra credit", score: { possible: 0 } }));
+    const grades = (await json(past+"/users/_31337_1?limit=100")).results;
+    expect(grades).toContainEqual(expect.objectContaining({ columnId: "_5991_1", exempt: true }));
+    expect(grades.at(-1)).toMatchObject({ score: 11 });
+    const late = (await json(past+"/columns/_5993_1/attempts")).results[0];
+    expect(Date.parse(late.attemptDate)).toBeGreaterThan(Date.parse(columns.find((c: { id: string }) => c.id === "_5993_1").grading.due));
   });
 
   it("returns calendar items, announcements, test questions, discussions and messages", async () => {
@@ -127,7 +143,11 @@ it.each([
   ["2026-11-01T05:00:00.000Z","2026-11-06T05:59:00.000Z"],
 ])("keeps Chicago due windows at %s", async (iso, weekDue) => {
   const data = await blackboardSeed(new Date(iso));
-  const get = (id: string) => data.courses[0].columns.find(c => c.id === id)!.grading.due!;
+  const get = (id: string) => {
+    const column = data.courses[0].columns.find(c => c.id === id);
+    if (!column || !("grading" in column) || !column.grading.due) throw new Error(`Missing due date for ${id}`);
+    return column.grading.due;
+  };
   const local = (s: string) => new Date(s).toLocaleDateString("en-US", { timeZone: "America/Chicago" });
   expect(local(get("_5103_1"))).toBe(local(iso));
   expect(Date.parse(get("_5103_1"))).toBeGreaterThanOrEqual(Date.parse(iso));
