@@ -102,9 +102,9 @@ export async function canvasSeed(base: string, now: Date, seed: FakeD2LSeed = de
         submitted: t.posts.find(p => p.userId === student.id)?.at });
       const entries = t.posts.map(p => ({ id: p.id, user_id: p.userId, user_name: p.who, parent_id: p.parentId ?? null,
         created_at: date(p.at), updated_at: date(p.at), message: html(p.text), read_state: "read" }));
-      return { entries, topic: { id: t.id, title: t.name, message: html(t.prompt), assignment_id: t.id,
+      return { entries, topic: { id: t.id, title: t.name, message: html(t.prompt), assignment_id: t.id, posted_at: date(c.start),
         html_url: `${url}/discussion_topics/${t.id}`, discussion_type: "threaded", published: true, locked: !!t.locked,
-        discussion_subentry_count: entries.length } };
+        lock_at: date(t.end), require_initial_post: false, user_can_see_posts: true, discussion_subentry_count: entries.length } };
     });
     for (const g of grades?.items ?? []) {
       if (!items.some(i => i.name === g.name)) add({ id: g.id, name: g.name, due: null, points: g.max, instructions: g.feedback ?? "", type: "none" });
@@ -129,7 +129,8 @@ export async function canvasSeed(base: string, now: Date, seed: FakeD2LSeed = de
         missing: !!(due && due < now.toISOString() && !submitted && score === null && !a.excused), submission_type: submitted ? a.type : null };
     });
     const weighted = groups.length > 0;
-    const current = grades?.final ? 100 * grades.final.num / grades.final.den : scoreFor(items, groupRows, weighted, false);
+    // Canvas computes the running grade itself from the gradebook, so it always matches the scores it serves.
+    const current = scoreFor(items, groupRows, weighted, false);
     const final = scoreFor(items, groupRows, weighted, true);
     const scale: [number, string][] = id === 118201 ?
       [[93,"A"],[90,"A-"],[87,"B+"],[83,"B"],[80,"B-"],[77,"C+"],[73,"C"],[70,"C-"],[60,"D"]] :

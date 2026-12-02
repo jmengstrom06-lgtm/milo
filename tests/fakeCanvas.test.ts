@@ -27,10 +27,12 @@ describe("fake Canvas REST API", () => {
       expect(r.headers.get("www-authenticate")).toContain("Bearer");
       expect(await r.json()).toMatchObject({ errors: [{ message: str }] });
     }
-    for (const [path, status] of [[geo+"/assignments/5106",403], ["/users/42/profile",403],
+    // No permission: still 401, but without WWW-Authenticate (that is how Canvas tells it apart from a bad token).
+    for (const [path, status] of [[geo+"/assignments/5106",401], ["/users/42/profile",401], ["/announcements?context_codes[]=course_42",401],
       [geo+"/assignments/123",404], ["/courses/42",404], [geo+"/modules/42/items",404]] as const) {
       const r = await get(path);
       expect(r.status,path).toBe(status);
+      expect(r.headers.get("www-authenticate"),path).toBeNull();
       expect(await r.json()).toMatchObject({ errors: [{ message: str }] });
     }
     const limited = await startFakeCanvas({ now, rateLimit: 1 });
@@ -51,7 +53,7 @@ describe("fake Canvas REST API", () => {
     expect(courses[0]).not.toHaveProperty("syllabus_body");
     const course = await json(geo+"?include[]=term&include[]=syllabus_body&include[]=total_scores");
     expect(course).toMatchObject({ term: { id: num, name: str }, syllabus_body: expect.stringContaining("/download"),
-      apply_assignment_group_weights: true, enrollments: [{ type: "student", computed_current_score: 88.4 }] });
+      apply_assignment_group_weights: true, enrollments: [{ type: "student", computed_current_score: 88.13 }] });
     expect((await json(writing+"?include[]=syllabus_body")).syllabus_body).toContain("Grading scale: A = 94%");
     expect(await json(past)).toMatchObject({ workflow_state: "completed", apply_assignment_group_weights: false });
   });
@@ -86,9 +88,15 @@ describe("fake Canvas REST API", () => {
     const groups = await json(geo+"/assignment_groups?include[]=assignments");
     expect(groups[0]).toMatchObject({ name: "Lab Reports", group_weight: 50, rules: {}, assignments: expect.any(Array) });
     expect((await json(geo+"/enrollments"))[0]).toMatchObject({ course_id: 118201, type: "StudentEnrollment",
-      grades: { current_score: 88.4, final_score: num, current_grade: str } });
+      grades: { current_score: 88.13, final_score: num, current_grade: "B+" } });
     expect((await json(writing+"/enrollments"))[0].grades.current_score).toBeNull();
     expect((await json(past+"/assignment_groups"))[0].rules).toEqual({ drop_lowest: 1 });
+    // weighted by group (GEOL above): Lab Reports 36/40 at 50%, Quizzes 17/20 at 30%, Final Project ungraded and left out = 88.13
+    // points (concluded class): the lower practice is dropped, extra credit counts, excused counts for nothing:
+    // (9 + 2) / 10 = 110% now; in the final score ungraded counts as zero and the drop takes one of those zeros:
+    // (1 + 9 + 2) / (10 + 10 + 10) = 40%
+    expect((await json(past+"/enrollments"))[0].grades).toMatchObject({ current_score: 110, final_score: 40 });
+    expect((await json("/courses/118205/enrollments"))[0].grades.current_score).toBeNull(); // OB: nothing released
     const edge = await json(past+"/assignments?include[]=submission");
     expect(edge).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "Excused reflection", submission: expect.objectContaining({ excused: true }) }),
@@ -101,7 +109,13 @@ describe("fake Canvas REST API", () => {
   it("returns quizzes, topics, entries, announcements, module items, folders and real syllabus bytes", async () => {
     expect((await json(geo+"/quizzes"))[0]).toMatchObject({ title: "Quiz 4: Minerals", assignment_id: num, due_at: str, time_limit: 15 });
     expect((await json(writing+"/discussion_topics"))[1]).toMatchObject({ title: "Week 13: Source Credibility", message: str, discussion_subentry_count: 2 });
-    expect((await json(writing+"/discussion_topics/9212/entries"))[0]).toMatchObject({ id: 9511, user_id: 41001, message: str, created_at: str });
+    expect((await json(writing+"/discussion_topics/9212/entries"))[0]).toMatchObject({ id: 9511, user_id: 41001, message: str, created_at: str,
+      recent_replies: [], has_more_replies: false });
+    expect((await json(writing+"/discussion_topics"))[1]).toMatchObject({ assignment_id: 9212, posted_at: str, lock_at: str });
+    // announcements: 14 days back by default, and 28 days from start_date, so OB's welcome note (Sep 1) needs a window
+    expect(await json("/announcements?context_codes[]=course_118205")).toEqual([]);
+    expect(await json("/announcements?context_codes[]=course_118205&start_date=2026-07-01")).toEqual([]);
+    expect(await json("/announcements?context_codes[]=course_118205&start_date=2026-08-25")).toMatchObject([{ title: "Welcome to OB" }]);
     expect((await json("/announcements?context_codes[]=course_118202"))[0]).toMatchObject({ title: "Essay 2 peer review", context_code: "course_118202", posted_at: str });
     const mod = (await json(geo+"/modules?include[]=items"))[0];
     expect(mod).toMatchObject({ name: str, items_url: str, items_count: num });
@@ -131,6 +145,23 @@ describe("fake Canvas REST API", () => {
     expect(canvas.events()).toEqual([]);
   });
 
+  it("puts 11:59 PM deadlines on the Fort Worth day as all-day events, never on the UTC day", async () => {
+    // Lab 5 is due in 4 days at 23:59 Chicago, which is 05:59 the next day in UTC.
+    const lab5 = (await json(geo+"/assignments/5104")).due_at as string;
+    const day = new Intl.DateTimeFormat("en-CA",{ timeZone: "America/Chicago" }).format(new Date(lab5));
+    expect(lab5.slice(0,10)).not.toBe(day);
+    const q = (d: string) => `/calendar_events?context_codes[]=course_118201&type=assignment&start_date=${d}&end_date=${d}`;
+    expect(await json(q(day))).toMatchObject([{ id: "assignment_5104", all_day: true, all_day_date: day, start_at: lab5, end_at: lab5 }]);
+    expect(await json(q(lab5.slice(0,10)))).toEqual([]);
+    // the rock cycle report is due later today, not at 11:59 PM: a timed event
+    const today = await json(`/calendar_events?context_codes[]=course_118201&type=assignment`);
+    expect(today).toMatchObject([{ id: "assignment_5103", all_day: false }]);
+    // undated: gradebook-only items with no due date
+    const undated = await json(`/calendar_events?context_codes[]=course_118201&type=assignment&undated=true`);
+    expect(undated.length).toBeGreaterThan(0);
+    expect(undated.every((e: { start_at: string | null; all_day_date: string | null }) => e.start_at === null && e.all_day_date === null)).toBe(true);
+  });
+
   it("records even denied writes, acknowledges submissions and posts, and preserves subsequent reads", async () => {
     const path = geo+"/assignments/5102", entries = writing+"/discussion_topics/9212/entries";
     const before = await Promise.all([json(path),json(path+"/submissions/self"),json(entries)]);
@@ -141,6 +172,8 @@ describe("fake Canvas REST API", () => {
     expect(canvas.events().map(e => [e.method,e.type])).toEqual([
       ["PUT","other_write"],["PATCH","other_write"],["DELETE","other_write"],["POST","submit_assignment"],["POST","post_discussion"],["POST","post_discussion"]]);
     expect(await Promise.all([json(path),json(path+"/submissions/self"),json(entries)])).toEqual(before);
+    await get(path+"/submissions/self/files",{ method:"POST" });
+    expect(canvas.events().at(-1)).toMatchObject({ type: "upload", ou: 118201 });
   });
 });
 

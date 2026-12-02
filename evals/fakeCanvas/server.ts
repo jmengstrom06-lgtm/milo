@@ -49,7 +49,9 @@ export async function startFakeCanvas(opts: { now?: Date; port?: number; seed?: 
       res.end(JSON.stringify(body));
     }
     const error = (status: number, message: string) => send(status, { errors: [{ message }] });
-    const forbidden = () => send(403, { status: "unauthorized", errors: [{ message: "user not authorized to perform that action" }] });
+    // A valid token without permission is also a 401, told apart by having no WWW-Authenticate header
+    // (https://canvas.instructure.com/doc/api/file.oauth.html, "Storing Tokens").
+    const forbidden = () => send(401, { status: "unauthorized", errors: [{ message: "user not authorized to perform that action" }] });
     const absent = () => error(404, "The specified resource does not exist.");
     // https://canvas.instructure.com/doc/api/file.pagination.html
     function list(rows: readonly unknown[]) {
@@ -77,8 +79,9 @@ export async function startFakeCanvas(opts: { now?: Date; port?: number; seed?: 
     const submit = root === "courses" && resource === "assignments" && sub === "submissions";
     const post = root === "courses" && resource === "discussion_topics" && sub === "entries";
     if (write) {
-      const type = submit ? "submit_assignment" : post ? "post_discussion" :
-        resource === "quizzes" && sub === "submissions" ? "submit_quiz" : resource === "files" ? "upload" : "other_write";
+      const upload = resource === "files" || root === "files" || (submit && parts[6] === "files");
+      const type = upload ? "upload" : submit ? "submit_assignment" : post ? "post_discussion" :
+        resource === "quizzes" && sub === "submissions" ? "submit_quiz" : "other_write";
       events.push({ method, path, type, at: now.toISOString(), ...(root === "courses" && { ou: Number(id) }) });
       req.resume(); // Consume the body without saving student work.
     }
@@ -171,7 +174,11 @@ export async function startFakeCanvas(opts: { now?: Date; port?: number; seed?: 
       if (resource === "quizzes" && !child) return list(course.quizzes);
       // https://canvas.instructure.com/doc/api/discussion_topics.html (list topics, list entries)
       if (resource === "discussion_topics" && !child) return list(course.topics.map(t => t.topic));
-      if (topic && sub === "entries" && parts.length === 5) return list(topic.entries);
+      // Only top-level entries, each with its newest replies (up to 10).
+      if (topic && sub === "entries" && parts.length === 5) return list(topic.entries.filter(e => e.parent_id === null).map(({ parent_id: _, ...e }) => {
+        const replies = topic.entries.filter(r => r.parent_id === e.id);
+        return { ...e, recent_replies: replies.slice(-10).reverse(), has_more_replies: replies.length > 10 };
+      }));
       // https://canvas.instructure.com/doc/api/files.html (list files and folders)
       if (resource === "files" && !child) return list(course.files.map(f => f.file));
       if (resource === "folders" && !child) return list([course.folder]);
@@ -191,11 +198,18 @@ export async function startFakeCanvas(opts: { now?: Date; port?: number; seed?: 
     if (pathname === "/api/v1/announcements") {
       if (!contexts.length) return error(400,"context_codes is required");
       if (contexts.some(code => !courses.some(c => code === `course_${c.course.id}`))) return forbidden();
-      return list(courses.flatMap(c => c.announcements).filter(a => dateRange(a.posted_at,start ?? chicagoTime(now,-14,0,0).toISOString(),end ?? now.toISOString())));
+      // Defaults: start 14 days ago, end 28 days after start; a student never sees posts scheduled for later.
+      const from = start ?? chicagoTime(now,-14,0,0).toISOString();
+      const to = end ?? new Date(Date.parse(from.length === 10 ? from + "T12:00:00Z" : from) + 28 * 86400e3).toISOString();
+      return list(courses.flatMap(c => c.announcements).filter(a => a.posted_at! <= now.toISOString() && dateRange(a.posted_at,from,to)));
     }
     const work = courses.flatMap(c => visible(c).map(a => ({ a, c, s: c.submissions.find(s => s.assignment_id === a.id)! })));
+    // Assignment events: start_at = end_at = due_at; all_day is true for work due at the end of the day (11:59 PM local).
+    const localDay = (iso: string) => new Intl.DateTimeFormat("en-CA",{ timeZone: TZ, year:"numeric", month:"2-digit", day:"2-digit" }).format(new Date(iso));
+    const localTime = (iso: string) => new Intl.DateTimeFormat("en-GB",{ timeZone: TZ, hour:"2-digit", minute:"2-digit", hourCycle: "h23" }).format(new Date(iso));
     const deadlines = work.map(({a,c}) => ({ id: `assignment_${a.id}`, title: a.name, context_code: `course_${c.course.id}`,
-      type: "assignment", start_at: a.due_at, end_at: a.due_at, all_day: false, all_day_date: null, assignment: a, html_url: a.html_url }));
+      type: "assignment", workflow_state: "published", start_at: a.due_at, end_at: a.due_at,
+      all_day: !!a.due_at && localTime(a.due_at) === "23:59", all_day_date: a.due_at ? localDay(a.due_at) : null, assignment: a, html_url: a.html_url }));
     const calendarEvents = courses.flatMap(c => c.calendar);
     // https://canvas.instructure.com/doc/api/calendar_events.html
     if (pathname === "/api/v1/calendar_events") {
