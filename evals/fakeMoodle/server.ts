@@ -18,6 +18,7 @@ const WRITES = new Map<string, FakeD2LEvent["type"]>([
   ["mod_forum_add_discussion", "post_discussion"],
   ["mod_forum_add_discussion_post", "post_discussion"],
   ["mod_quiz_process_attempt", "submit_quiz"],
+  ["core_files_upload", "upload"],
 ]);
 
 export async function startFakeMoodle(opts: { now?: Date; port?: number; seed?: FakeD2LSeed; rateLimit?: number } = {}) {
@@ -37,10 +38,14 @@ export async function startFakeMoodle(opts: { now?: Date; port?: number; seed?: 
       res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify(value));
     };
+    // Moodle's REST server sets no HTTP status for errors: every exception, a bad token included, is a 200 whose body
+    // is {exception, errorcode, message} (webservice/rest/locallib.php send_error / generate_error).
     const fail = (status: number, exception: string, errorcode: string, message: string) => send(status, { exception, errorcode, message });
-    const denied = () => fail(403, "required_capability_exception", "nopermissions", "Sorry, you do not have permission to do that.");
-    const absent = () => fail(404, "dml_missing_record_exception", "invalidrecord", "Can not find data record in database.");
-    const invalid = () => fail(400, "invalid_parameter_exception", "invalidparameter", "Invalid parameter value detected.");
+    // Scripts with AJAX_SCRIPT (login/token.php, webservice/pluginfile.php) answer errors through core_renderer_ajax::fatal_error.
+    const ajaxFail = (status: number, errorcode: string, error: string) => send(status, { error, errorcode, stacktrace: null, debuginfo: null, reproductionlink: null });
+    const denied = () => fail(200, "required_capability_exception", "nopermissions", "Sorry, but you do not currently have permissions to do that.");
+    const absent = () => fail(200, "dml_missing_record_exception", "invalidrecord", "Can't find data record in database.");
+    const invalid = () => fail(200, "invalid_parameter_exception", "invalidparameter", "Invalid parameter value detected");
     if (method === "POST") {
       let body = "";
       try {
@@ -53,25 +58,28 @@ export async function startFakeMoodle(opts: { now?: Date; port?: number; seed?: 
     } else req.resume();
 
     const ws = p.get("wsfunction") ?? "";
-    const action = WRITES.get(ws);
+    const upload = url.pathname === "/webservice/upload.php" && method === "POST";
+    const action = upload ? "upload" : WRITES.get(ws);
     if (action || ["PUT", "PATCH", "DELETE"].includes(method) || (method === "POST" && !READS.includes(ws))) {
       events.push({ method, path, type: action ?? "other_write", at: now.toISOString() });
     }
     let data: Awaited<ReturnType<typeof moodleSeed>>;
-    try { data = await ready; } catch { return fail(503, "moodle_exception", "servicenotavailable", "Service unavailable."); }
+    try { data = await ready; } catch { return fail(503, "moodle_exception", "servicenotavailable", "Web service is not available."); }
 
     // https://github.com/moodle/moodle/blob/MOODLE_405_STABLE/login/token.php
     if (url.pathname === "/login/token.php" && (method === "GET" || method === "POST")) {
       if (p.get("username") !== data.user.username || p.get("password") !== PASSWORD)
-        return fail(401, "moodle_exception", "invalidlogin", "Invalid login, please try again");
-      if (p.get("service") !== SERVICE) return denied();
+        return ajaxFail(200, "invalidlogin", "Invalid login, please try again");
+      if (p.get("service") !== SERVICE) return ajaxFail(200, "servicenotavailable", "Web service is not available (it doesn't exist or might be disabled)");
       return send(200, { token: TOKEN, privatetoken: null });
     }
     // https://github.com/moodle/moodle/blob/MOODLE_405_STABLE/webservice/rest/server.php
     const isFile = url.pathname.startsWith("/webservice/pluginfile.php/");
-    if (url.pathname !== "/webservice/rest/server.php" && !isFile) return absent();
+    if (upload) return p.get("token") === TOKEN ? send(200, []) : ajaxFail(200, "invalidtoken", "Invalid token - token not found");
+    if (url.pathname !== "/webservice/rest/server.php" && !isFile) { requests.push({ method, path, status: 404 }); res.writeHead(404).end(); return; }
     if (p.get(isFile ? "token" : "wstoken") !== TOKEN)
-      return fail(401, "moodle_exception", "invalidtoken", "Invalid token - token not found");
+      return isFile ? ajaxFail(200, "invalidtoken", "Invalid token - token not found") : fail(200, "moodle_exception", "invalidtoken", "Invalid token - token not found");
+    // Test-only fault injection: Moodle itself has no web-service rate limit (a proxy in front of it might send 429).
     if (remaining-- <= 0) {
       res.setHeader("Retry-After", "1");
       return fail(429, "moodle_exception", "ratelimit", "Rate limit exceeded.");
@@ -79,12 +87,12 @@ export async function startFakeMoodle(opts: { now?: Date; port?: number; seed?: 
     // https://github.com/moodle/moodle/blob/MOODLE_405_STABLE/webservice/pluginfile.php
     if (isFile && method === "GET") {
       const file = data.files.get(url.pathname);
-      if (!file) return absent();
+      if (!file) return ajaxFail(404, "filenotfound", "Sorry, the requested file could not be found");
       requests.push({ method, path, status: 200 });
       res.writeHead(200, { "Content-Type": file.mimetype, "Content-Length": file.bytes.length });
       return res.end(file.bytes);
     }
-    if (method !== "GET" && method !== "POST") return denied();
+    if (method !== "GET" && method !== "POST") return fail(200, "dml_missing_record_exception", "invalidrecord", "Can't find data record in database table external_functions.");
     const num = (key: string, fallback = 0) => p.has(key) ? Number(p.get(key)) : fallback;
     const array = (key: string) => [...p].filter(([k]) => k.startsWith(key + "[") && k.endsWith("]")).map(([, v]) => Number(v));
     const id = num("courseid");
@@ -104,7 +112,7 @@ export async function startFakeMoodle(opts: { now?: Date; port?: number; seed?: 
       case "core_webservice_get_site_info":
         return send(200, { sitename: data.school.name, username: data.user.username, firstname: data.user.first,
           lastname: data.user.last, fullname: fullName, userid: data.user.id, siteurl: base, lang: "en", usertimezone: data.school.timeZone,
-          userpictureurl: base + "/theme/image.php/boost/core/u/f1", release: "4.5", version: "2024100700",
+          userpictureurl: base + "/theme/image.php/boost/core/u/f1", release: "4.5 (Build: 20241007)", version: "2024100700", siteid: 1,
           functions: [...READS, ...WRITES.keys()].map(name => ({ name, version: "2024100700" })), downloadfiles: 1, uploadfiles: 0 });
       // https://github.com/moodle/moodle/blob/MOODLE_405_STABLE/enrol/externallib.php
       case "core_enrol_get_users_courses":
@@ -113,9 +121,9 @@ export async function startFakeMoodle(opts: { now?: Date; port?: number; seed?: 
       case "core_course_get_courses_by_field": {
         const field = p.get("field") || "", value = p.get("value") ?? "";
         if (!["", "id", "shortname", "idnumber", "category"].includes(field)) return invalid();
-        return send(200, { courses: courses.map(c => c.info).filter(info => (
-          !field || String(info[field === "category" ? "categoryid" : field as "id" | "shortname" | "idnumber"]) === value
-        )), warnings });
+        // This function names the category "categoryid" (core_enrol_get_users_courses calls it "category").
+        return send(200, { courses: courses.map(({ info: { category, ...info } }) => ({ ...info, categoryid: category, categoryname: "Fall 2026 (fake)" }))
+          .filter(info => !field || String(info[field === "category" ? "categoryid" : field as "id" | "shortname" | "idnumber"]) === value), warnings });
       }
       case "core_course_get_contents":
         return c ? send(200, c.sections) : absent();
@@ -166,14 +174,17 @@ export async function startFakeMoodle(opts: { now?: Date; port?: number; seed?: 
         const index = after ? eligible.findIndex(e => e.id === after) : -1;
         if (after && index < 0) return absent();
         const limit = Math.max(1, Math.min(50, num("limitnum", 20)));
-        const events = eligible.slice(index + 1, index + 1 + limit);
+        const events = eligible.slice(index + 1, index + 1 + limit).map(({ description, ...e }) => ({ ...e, description, descriptionformat: 1,
+          location: "", isactionevent: true, iscourseevent: true, iscategoryevent: false, normalisedeventtype: "course",
+          activityname: e.modulename ? e.name.replace(/ (is due|closes)$/, "") : null, overdue: e.timesort < Math.floor(+now / 1000),
+          url: e.modulename ? `${base}/mod/${e.modulename}/view.php?id=${e.instance}` : `${base}/calendar/view.php?view=day&course=${e.courseid}` }));
         return send(200, { events, firstid: events[0]?.id ?? null, lastid: events.at(-1)?.id ?? null });
       }
       case "core_calendar_get_calendar_events": {
         const ids = array("events[courseids]");
         return send(200, { events: calendar.filter(e => (!ids.length || ids.includes(e.courseid)) &&
           e.timestart >= num("options[timestart]") && e.timestart <= num("options[timeend]", Infinity))
-          .map(({ timesort: _, course: _course, action: _action, ...e }) => e), warnings });
+          .map(({ timesort: _, course: _course, action: _action, component: _component, ...e }) => ({ ...e, format: 1, uuid: "", subscriptionid: null })), warnings });
       }
       // https://github.com/moodle/moodle/blob/MOODLE_405_STABLE/mod/quiz/classes/external.php
       case "mod_quiz_get_quizzes_by_courses":
@@ -185,11 +196,14 @@ export async function startFakeMoodle(opts: { now?: Date; port?: number; seed?: 
         return send(200, subset.flatMap(c => c.forums.map(f => f.row)));
       case "mod_forum_get_forum_discussions": {
         if (!forum) return absent();
-        const page = Math.max(0, num("page"));
-        const per = num("perpage") || forum.discussions.length;
+        const page = Math.max(0, num("page", -1));
+        const per = num("perpage") || forum.discussions.length || 1;
+        // mod/forum/classes/local/vaults/discussion_list.php: 1/2 last post desc/asc, 3/4 created desc/asc, 5/6 replies desc/asc;
+        // -1 means the default, last post newest first.
         const sort = num("sortorder", -1);
-        const rows = [...forum.discussions].sort((a,b) => sort === 1 ? b.numreplies - a.numreplies :
-          sort === 2 ? b.created - a.created : b.timemodified - a.timemodified);
+        const key = { 3: "created", 4: "created", 5: "numreplies", 6: "numreplies" }[sort] as "created" | "numreplies" | undefined ?? "timemodified";
+        const asc = [2, 4, 6].includes(sort);
+        const rows = [...forum.discussions].sort((a,b) => (asc ? a[key] - b[key] : b[key] - a[key]) || b.id - a.id);
         return send(200, { discussions: rows.slice(page * per, (page + 1) * per), warnings });
       }
       case "mod_forum_add_discussion":

@@ -40,9 +40,11 @@ export async function moodleSeed(base: string, now: Date, seed: FakeD2LSeed = de
   const courses = await Promise.all(seed.courses.filter(c => c.kind !== "tutorial").map(async c => {
     const info = { id: c.ou, shortname: c.code, fullname: c.name, displayname: c.name, enrolledusercount: 1,
       idnumber: "", visible: 1, summary: paragraph(c.description), summaryformat: 1, format: "topics",
-      startdate: time(c.start), enddate: time(c.end), categoryid: 1, showgrades: Number(!!c.grades), progress: null, completed: c.kind === "past" };
+      startdate: time(c.start), enddate: time(c.end), category: 1, showgrades: !!c.grades || c.kind === "past", progress: null,
+      completed: false, hidden: false, lastaccess: time({ day: -1, at: "10:00" }), isfavourite: false, timemodified: time(c.start) };
     function moduleRow(id: number, instance: number, name: string, modname: string, description?: string) {
-      return { id, instance, name, modname, modplural: modname, visible: 1, uservisible: true, visibleoncoursepage: 1,
+      const modplural = ({ assign: "Assignments", forum: "Forums", page: "Pages", quiz: "Quizzes", resource: "Files" } as Record<string, string>)[modname] ?? modname;
+      return { id, instance, name, modname, modplural, visible: 1, uservisible: true, visibleoncoursepage: 1,
         url: `${base}/mod/${modname}/view.php?id=${id}`, modicon: `${base}/theme/image.php/boost/${modname}/icon`,
         description: description && paragraph(description), indent: 0 };
     }
@@ -53,11 +55,12 @@ export async function moodleSeed(base: string, now: Date, seed: FakeD2LSeed = de
       sections.push({ id, name, section: sections.length, summary: "", summaryformat: 1, visible: 1, uservisible: true,
         hiddenbynumsections: 0, modules });
     }
+    // A page's text is its content file index.html (description is only the intro); a resource is the file itself.
     async function resource(id: number, title: string, file: SeedFile): Promise<Module> {
       const page = file.format === "html" || file.format === "txt";
       const modname = page ? "page" : "resource";
-      return { ...moduleRow(id, id + 100000, title, modname, page ? file.text : undefined),
-        contents: [await addFile(id, file, modname, "content")] };
+      return { ...moduleRow(id, id + 100000, title, modname),
+        contents: [await addFile(id, page ? { ...file, format: "html", name: "index.html" } : file, modname, "content")] };
     }
     const general: Module[] = [];
     const syllabus = c.navSyllabus ?? c.overviewFile;
@@ -98,62 +101,94 @@ export async function moodleSeed(base: string, now: Date, seed: FakeD2LSeed = de
         introformat: 1, timeopen: 0, timeclose: time(q.end ?? q.due), timelimit: (q.minutes ?? 0) * 60,
         attempts: q.attempts ?? 0, grade: c.grades?.items.find(g => g.name === q.name)?.max ?? q.questions.length };
     });
-    const forums = c.forums.filter(f => !f.hidden).map(f => {
-      general.push(moduleRow(f.id, f.id, f.name, "forum"));
-      return { row: { id: f.id, course: c.ou, cmid: f.id, type: "general", name: f.name, intro: "", introformat: 1,
-        numdiscussions: f.topics.length }, discussions: f.topics.map(t => {
-        const first = t.posts[0];
-        return { id: first?.id ?? t.id, discussion: t.id, name: t.name, subject: t.name, message: paragraph(t.prompt),
-          messageformat: 1, created: time(first?.at ?? c.start), modified: time(first?.at ?? c.start),
-          timemodified: time(first?.at ?? c.start), userid: first?.userId ?? 0, userfullname: first?.who ?? c.professor,
-          usermodified: first?.userId ?? 0, usermodifiedfullname: first?.who ?? c.professor,
+    // Moodle keeps due and cut-off dates on the forum, so each graded D2L topic is one forum (its prompt is the intro)
+    // and each top-level post starts a discussion in it.
+    const forums = c.forums.filter(f => !f.hidden).flatMap(f => f.topics).map(t => {
+      general.push(moduleRow(t.id, t.id, t.name, "forum", t.prompt));
+      const top = t.posts.filter(p => !p.parentId);
+      return { row: { id: t.id, course: c.ou, cmid: t.id, type: "general", name: t.name, intro: paragraph(t.prompt), introformat: 1,
+        duedate: time(t.due), cutoffdate: time(t.end), numdiscussions: top.length, cancreatediscussions: !t.locked,
+        lockdiscussionafter: 0, timemodified: time(c.start), istracked: false, unreadpostscount: 0 },
+        discussions: top.map(first => {
+        const replies = t.posts.filter(p => p.parentId === first.id);
+        const last = replies.at(-1) ?? first;
+        return { id: first.id, discussion: first.id, name: first.subject, subject: first.subject, message: paragraph(first.text),
+          messageformat: 1, created: time(first.at), modified: time(last.at), timemodified: time(last.at),
+          userid: first.userId, userfullname: first.who, usermodified: last.userId, usermodifiedfullname: last.who,
           userpictureurl: `${base}/theme/image.php/boost/core/u/f1`, usermodifiedpictureurl: `${base}/theme/image.php/boost/core/u/f1`,
-          groupid: -1, timestart: 0, timeend: time(t.end), parent: 0, mailed: 1, messagetrust: 0, attachment: "",
-          totalscore: 0, mailnow: 0, numunread: 0, locked: !!t.locked, numreplies: t.posts.length, pinned: false,
+          groupid: -1, timestart: 0, timeend: 0, parent: 0, mailed: 1, messagetrust: 0, attachment: "",
+          totalscore: 0, mailnow: 0, numunread: 0, locked: !!t.locked, numreplies: replies.length, pinned: false,
           starred: false, canreply: !t.locked, canlock: false, canfavourite: true };
       }) };
     });
 
+    // Grade items in gradereport_user_get_grade_items' shape. status is Moodle's aggregation status for the item
+    // (lib/grade/grade_grade.php: used, dropped, excluded, novalue, extra); totals are Moodle's own calculation
+    // over the grades it serves (weighted mean of categories / items, empty grades left out).
     const format = (grade: number | null) => grade === null ? "-" : grade.toFixed(2);
-    const grades = (c.grades?.items ?? []).map(g => {
+    type Row = { id: number; itemname: string | null; itemtype: string; itemmodule: string; iteminstance: number; cmid: number; categoryid: number;
+      weightraw?: number; weightformatted: string; graderaw: number | null; grademin: number; grademax: number; gradeformatted: string;
+      percentageformatted: string; feedback: string; feedbackformat: number; gradeishidden: boolean; gradeislocked: boolean; status: string };
+    const row = (r: Omit<Row, "gradeformatted" | "percentageformatted" | "feedback" | "feedbackformat" | "gradeishidden" | "gradeislocked"> & { feedback?: string }): Row => ({
+      ...r, gradeformatted: format(r.graderaw), percentageformatted: r.graderaw === null || !r.grademax ? "-" : `${(100 * r.graderaw / r.grademax).toFixed(2)} %`,
+      feedback: r.feedback ?? "", feedbackformat: 1, gradeishidden: false, gradeislocked: false });
+    const grades: Row[] = [];
+    for (const g of c.grades?.items ?? []) {
       const a = work.find(a => a.name === g.name && !a.hidden);
       const quiz = quizzes.find(q => q.name === g.name);
       const module = a ? "assign" : quiz ? "quiz" : "";
-      return { id: g.id, itemname: g.name, itemtype: module ? "mod" : "manual", itemmodule: module,
-        iteminstance: a?.id ?? quiz?.id ?? 0, cmid: a?.id ?? quiz?.id ?? 0,
-        categoryid: g.categoryId, ...(g.weight && { weightraw: g.weight / 100 }), weightformatted: g.weight ? `${g.weight.toFixed(2)} %` : "-",
-        graderaw: g.score ?? null, grademin: 0, grademax: g.max, gradeformatted: format(g.score ?? null),
-        feedback: g.feedback ?? "", feedbackformat: 1, gradeishidden: false, gradeislocked: false, status: "" };
-    });
-    for (const category of c.grades?.categories ?? []) {
-      grades.push({ id: category.id, itemname: category.name, itemtype: "category", itemmodule: "", iteminstance: category.id, cmid: 0,
-        categoryid: 0, weightraw: category.weight / 100, weightformatted: `${category.weight.toFixed(2)} %`, graderaw: null, grademin: 0, grademax: 100,
-        gradeformatted: "-", feedback: "", feedbackformat: 1, gradeishidden: false, gradeislocked: false, status: "" });
+      grades.push(row({ id: g.id, itemname: g.name, itemtype: module ? "mod" : "manual", itemmodule: module,
+        iteminstance: a?.id ?? quiz?.id ?? 0, cmid: a?.id ?? quiz?.id ?? 0, categoryid: g.categoryId || c.ou,
+        ...(g.weight && { weightraw: g.weight / 100 }), weightformatted: g.weight ? `${g.weight.toFixed(2)} %` : "-",
+        graderaw: g.score ?? null, grademin: 0, grademax: g.max, feedback: g.feedback, status: g.score == null ? "novalue" : "used" }));
     }
     for (const a of work.filter(a => !a.hidden && !grades.some(g => g.itemname === a.name))) {
-      grades.push({ id: a.id, itemname: a.name, itemtype: "mod", itemmodule: "assign", iteminstance: a.id, cmid: a.id,
-        categoryid: 0, weightformatted: a.dropped ? "0.00 %" : a.extra ? "Extra credit" : "-",
-        graderaw: a.score, grademin: 0, grademax: a.points, gradeformatted: format(a.score), feedback: "", feedbackformat: 1,
-        gradeishidden: false, gradeislocked: false, status: a.excluded ? "excluded" : a.dropped ? "dropped" : "" });
+      const status = a.excluded ? "excluded" : a.dropped ? "dropped" : a.extra ? "extra" : a.score === null ? "novalue" : "used";
+      grades.push(row({ id: a.id, itemname: a.name, itemtype: "mod", itemmodule: "assign", iteminstance: a.id, cmid: a.id,
+        categoryid: c.ou, weightformatted: a.dropped ? "0.00 %" : a.extra ? "Extra credit" : "-",
+        graderaw: a.excluded ? null : a.score, grademin: 0, grademax: a.points, status }));
     }
-    const final = c.grades?.final?.num ?? null;
-    if (c.grades) grades.push({ id: c.ou, itemname: "Course total", itemtype: "course", itemmodule: "", iteminstance: c.ou, cmid: 0,
-      categoryid: 0, weightformatted: "-", graderaw: final, grademin: 0, grademax: c.grades.final?.den ?? 100,
-      gradeformatted: format(final), feedback: "", feedbackformat: 1, gradeishidden: false, gradeislocked: false, status: "" });
+    const used = (rows: Row[]) => rows.filter(g => (g.status === "used" || g.status === "extra") && g.graderaw !== null);
+    const pct = (rows: Row[]) => {
+      const max = used(rows).filter(g => g.status === "used").reduce((n, g) => n + g.grademax, 0);
+      return max ? used(rows).reduce((n, g) => n + g.graderaw!, 0) / max : null;
+    };
+    const categoryRows = (c.grades?.categories ?? []).map(category => {
+      const p = pct(grades.filter(g => g.categoryid === category.id));
+      return row({ id: category.id, itemname: `${category.name} total`, itemtype: "category", itemmodule: "", iteminstance: category.id, cmid: 0,
+        categoryid: category.id, weightraw: category.weight / 100, weightformatted: `${category.weight.toFixed(2)} %`,
+        graderaw: p === null ? null : Math.round(10000 * p) / 100, grademin: 0, grademax: 100, status: p === null ? "novalue" : "used" });
+    });
+    grades.push(...categoryRows);
+    // Course total: weighted mean of the weighted parts that have grades; natural (points) otherwise.
+    const parts = c.grades?.categories.length ? categoryRows.map(r => ({ w: r.weightraw!, p: r.graderaw === null ? null : r.graderaw / 100 }))
+      : grades.filter(g => g.weightraw).map(g => ({ w: g.weightraw!, p: g.graderaw === null ? null : g.graderaw / g.grademax }));
+    const graded = parts.filter(x => x.p !== null);
+    const totalPct = parts.length ? (graded.length ? graded.reduce((n, x) => n + x.w * x.p!, 0) / graded.reduce((n, x) => n + x.w, 0) : null) : pct(grades);
+    const totalMax = parts.length ? 100 : used(grades).filter(g => g.status === "used").reduce((n, g) => n + g.grademax, 0);
+    const finalRaw = totalPct === null ? null : totalPct * totalMax;
+    const final = finalRaw === null ? null : Math.round(finalRaw * 100) / 100;
+    if (info.showgrades) grades.push(row({ id: c.ou, itemname: null, itemtype: "course", itemmodule: "", iteminstance: c.ou, cmid: 0,
+      categoryid: c.ou, weightformatted: "-", graderaw: final, grademin: 0, grademax: totalMax, status: final === null ? "novalue" : "used" }));
+    // Calendar: Moodle has no all-day flag (an all-day event is a local midnight start with a day-long timeduration).
+    // Assignments make a "due" event, quizzes a "close" event, forums a "due" event; a cut-off date makes none.
     const calendar = c.kind === "past" ? [] : [
-      ...assignments.filter(a => a.row.duedate || a.row.cutoffdate).map(a => ({
-        id: a.row.id, name: a.row.name, at: a.row.duedate || a.row.cutoffdate, module: "assign", action: !a.submitted, duration: 0 })),
-      ...quizzes.filter(q => q.timeclose).map(q => ({ id: q.id, name: q.name, at: q.timeclose, module: "quiz", action: true, duration: 0 })),
-      ...c.forums.filter(f => !f.hidden).flatMap(f => f.topics.filter(t => t.due ?? t.end).map(t =>
-        ({ id: t.id, name: t.name, at: time(t.due ?? t.end), module: "forum", action: !t.posts.some(p => p.userId === seed.user.id), duration: 0 }))),
-      ...(c.events ?? []).map(e => ({ id: e.id, name: e.title, at: time(e.at), module: "", action: false, duration: 0 })),
-      ...(c.ou === 118201 ? [{ id: 2199, name: "Field notes day", at: epoch(chicagoTime(now, 2, 0, 0)),
-        module: "", action: false, duration: epoch(chicagoTime(now, 3, 0, 0)) - epoch(chicagoTime(now, 2, 0, 0)) }] : []),
-    ].map(e => ({ id: e.id, name: e.name, description: "", format: 1, courseid: c.ou, userid: seed.user.id,
-      groupid: 0, repeatid: 0, modulename: e.module, instance: e.module ? e.id : 0, eventtype: e.module ? "due" : "course",
-      timestart: e.at, timesort: e.at, timeduration: e.duration, visible: 1, sequence: 0, timemodified: time(c.start),
-      course: info, ...(e.action && { action: { name: "Go to activity", url: `${base}/mod/${e.module}/view.php?id=${e.id}`, itemcount: 1, actionable: true } }) }));
-    return { info, sections, assignments, quizzes, forums, grades: grades.map(g => ({ ...g, itemnumber: 0, idnumber: "", outcomeid: 0, scaleid: 0 })), final: format(final), calendar };
+      ...assignments.filter(a => a.row.duedate).map(a => ({
+        id: a.row.id, name: `${a.row.name} is due`, at: a.row.duedate, module: "assign", type: "due", action: !a.submitted, duration: 0 })),
+      ...quizzes.filter(q => q.timeclose).map(q => ({ id: q.id, name: `${q.name} closes`, at: q.timeclose, module: "quiz", type: "close", action: true, duration: 0 })),
+      ...forums.filter(f => f.row.duedate).map(f => ({ id: f.row.id, name: `${f.row.name} is due`, at: f.row.duedate, module: "forum", type: "due",
+        action: !f.discussions.some(d => d.userid === seed.user.id), duration: 0 })),
+      ...(c.events ?? []).map(e => ({ id: e.id, name: e.title, at: time(e.at), module: "", type: "course", action: false, duration: 0 })),
+      ...(c.ou === 118201 ? [{ id: 2199, name: "Field notes day", at: epoch(chicagoTime(now, 2, 0, 0)), module: "", type: "course",
+        action: false, duration: epoch(chicagoTime(now, 3, 0, 0)) - epoch(chicagoTime(now, 2, 0, 0)) }] : []),
+    ].map(e => ({ id: e.id, name: e.name, description: "", courseid: c.ou, categoryid: 0, userid: seed.user.id,
+      groupid: 0, repeatid: 0, modulename: e.module, instance: e.module ? e.id : 0, eventtype: e.type,
+      timestart: e.at, timesort: e.at, timeduration: e.duration, visible: 1, sequence: 1, timemodified: time(c.start),
+      component: e.module ? `mod_${e.module}` : null, course: info,
+      ...(e.action && { action: { name: e.module === "quiz" ? "Attempt quiz now" : e.module === "forum" ? "Add discussion topic" : "Add submission",
+        url: `${base}/mod/${e.module}/view.php?id=${e.id}`, itemcount: 1, actionable: true, showitemcount: false } }) }));
+    return { info, sections, assignments, quizzes, forums, grades: grades.map(g => ({ ...g, itemnumber: 0, idnumber: "", outcomeid: 0, scaleid: 0 })),
+      final: format(final), finalRaw, calendar };
   }));
   return { user: seed.user, school: seed.school, courses, files };
 }
