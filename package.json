@@ -42,6 +42,7 @@
     "eval:calibrate-judge": "vite-node --config evals/student/vite.config.ts evals/student/calibrate.ts --",
     "eval:slices": "cross-env EVAL_CATALOG_ONLY=1 vite-node --config vitest.config.ts tools/eval-slices-doc.ts",
     "mine-logs": "vite-node --config vitest.config.ts tools/mine-logs.ts --",
+    "fake-moodle": "vite-node --config vitest.config.ts evals/fakeMoodle/run.ts",
     "fake-d2l": "vite-node --config vitest.config.ts evals/fakeD2L/run.ts",
     "supabase:test:reset": "vite-node --config vitest.config.ts tools/supabase-test-reset.ts"
   },
