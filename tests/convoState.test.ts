@@ -2,7 +2,7 @@
 // what he did, with expiry; and resolving "the second one", "it", "the other one", "what about bio",
 // "no, the stats one", "yes" BEFORE any AI call. Checked against the fake D2L's real classes and items.
 import { describe, expect, it } from "vitest";
-import { convoPrompt, draftReplaceAsk, makeConvo, needsCourses, REPLACE_DRAFT, resolveRefs, resolveTurn, routeLine, swapClass, wantsReplace, type Entity } from "../src/main/convoState";
+import { convoPrompt, draftReplaceAsk, makeConvo, needsCourses, REPLACE_DRAFT, resolveRefs, resolveTurn, routeLine, swapClass, readOnly, wantsReplace, type Entity } from "../src/main/convoState";
 import { shortName } from "../src/main/d2l";
 import { currentCourses, defaultSeed } from "../evals/fakeD2L/seed";
 
@@ -319,5 +319,38 @@ describe("review fixes (PR #139)", () => {
     await run(c, "whats my grade in psych", T0);
     c.focusClass(P, "General Psychology", null, T0);
     for (const s of ["no thanks", "and then", "nah im good", "no worries"]) expect(await run(c, s, T0 + min), s).toEqual({ kind: "none" });
+  });
+});
+
+describe("read-only is an allowlist (re-check of PR #139)", () => {
+  const WRITES = ["complete the lab", "answer the quiz questions", "upload my essay", "hand in the lab", "save the essay", "add the quiz to my calendar", "email my professor about the grade", "generate a study guide", "solve the quiz problems", "grade my essay", "message my professor about the late policy", "delete the quiz from my calendar", "turn in the lab", "submit the essay", "post the discussion", "send the essay", "take the quiz", "start the lab", "write my essay", "make a study guide for the exam"];
+  const READS = ["whats my grade in psych", "when is the next quiz in psych", "is the lab due today", "did i submit the lab", "how many quizzes are left", "show me my grades", "tell me the late policy", "which assignments are missing", "what's due this week", "and when is it due? (Lab 4: Rock Cycle Report (Understanding the Earth Lab))", "do i have anything due tomorrow", "how am i doing in calc"];
+  it("anything that does something is never read-only", () => {
+    for (const s of WRITES) expect(readOnly(s), s).toBe(false);
+  });
+  it("questions about class data are", () => {
+    for (const s of READS) expect(readOnly(s), s).toBe(true);
+  });
+  it("a write is never replayed by 'what about biology' / 'the other class', and never re-run by a stray yes", async () => {
+    for (const s of WRITES) {
+      const c = makeConvo();
+      await run(c, `${s} for psych`, T0);
+      c.focusClass(P, "General Psychology", null, T0);
+      c.focusClass(M, "Calculus I", null, T0 + 1000);
+      c.focusClass(P, "General Psychology", null, T0 + 2000);
+      expect(await run(c, "what about calc", T0 + min), s).toEqual({ kind: "none" });
+      const o = await run(c, "and the other class?", T0 + min);
+      expect(o.kind === "rewrite" ? o.text : "", s).not.toContain(s.split(" ")[0]); // never the write again
+      const y = makeConvo();
+      y.ask({ question: "Is this for General Psychology?", kind: "choose", options: [{ title: "General Psychology", courseId: P, kind: "class" }], ask: s }, T0);
+      expect(await run(y, "yeah", T0 + 20e3), s).toEqual({ kind: "none" });
+    }
+  });
+  it("Milo asking a question doesn't keep a quiet session alive", () => {
+    const c = makeConvo();
+    c.heard("whats due", T0);
+    c.did("Answered 5 questions on the worksheet", T0 + 10 * min);
+    for (let i = 1; i <= 25; i++) c.ask({ question: "Want a hand?", kind: "confirm", options: [], ask: "", yes: null }, T0 + i * min);
+    expect(c.snapshot(T0 + 25 * min).actions).toHaveLength(0);
   });
 });
