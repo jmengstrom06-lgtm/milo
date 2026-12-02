@@ -2,7 +2,7 @@
 // what he did, with expiry; and resolving "the second one", "it", "the other one", "what about bio",
 // "no, the stats one", "yes" BEFORE any AI call. Checked against the fake D2L's real classes and items.
 import { describe, expect, it } from "vitest";
-import { convoPrompt, makeConvo, needsCourses, resolveRefs, resolveTurn, routeLine, swapClass, type Entity } from "../src/main/convoState";
+import { convoPrompt, draftReplaceAsk, makeConvo, needsCourses, REPLACE_DRAFT, resolveRefs, resolveTurn, routeLine, swapClass, wantsReplace, type Entity } from "../src/main/convoState";
 import { shortName } from "../src/main/d2l";
 import { currentCourses, defaultSeed } from "../evals/fakeD2L/seed";
 
@@ -46,7 +46,8 @@ describe("conversation state", () => {
     expect(c.snapshot(T0 + 2 * min).pending).not.toBeNull();
     expect(c.snapshot(T0 + 4 * min).pending).toBeNull();
     expect(c.snapshot(T0 + 4 * min).list?.items).toHaveLength(4);
-    expect(c.classContext(T0 + 10 * min)).toEqual({ recentCourseId: P });
+    expect(c.snapshot(T0 + 6 * min).list).toBeNull();
+    expect(c.classContext(T0 + 4 * min)).toEqual({ recentCourseId: P }); // a class in focus lasts 5 minutes from when it was talked about
     const later = c.snapshot(T0 + 10 * min + 21 * min);
     expect(later.list).toBeNull();
     expect(later.course).toBeNull();
@@ -236,5 +237,80 @@ describe("resolving references (no AI)", () => {
   it("resolveRefs alone is pure: same state, same answer", () => {
     const st = withList().snapshot(T0);
     expect(resolveRefs("start the second one", st, courses)).toEqual(resolveRefs("start the second one", st, courses));
+  });
+});
+
+describe("review fixes (PR #139)", () => {
+  it("a list, item or class goes stale 5 minutes after it was shown, even while Milo keeps talking; then Milo asks", async () => {
+    const c = withList(7, T0);
+    for (let i = 1; i <= 15; i++) c.said(`proactive line ${i}`, T0 + i * min); // Milo talking never keeps old things alive
+    expect(c.snapshot(T0 + 15 * min).list).toBeNull();
+    expect(await run(c, "start the second one", T0 + 15 * min)).toMatchObject({ kind: "clarify", options: [] });
+    const it = makeConvo();
+    it.focusItem(due[0], T0);
+    for (let i = 1; i <= 10; i++) it.heard("lol ok", T0 + i * min); // unrelated chat
+    expect(await run(it, "when is it due", T0 + 10 * min)).toMatchObject({ kind: "clarify" });
+    expect(it.classContext(T0 + 10 * min)).toEqual({});
+    // shown again or referenced: fresh again
+    const re = withList(7, T0);
+    await run(re, "start the second one", T0 + 4 * min);
+    expect(await run(re, "and when is it due", T0 + 8 * min)).toMatchObject({ kind: "rewrite", why: "pronoun", item: { title: "Chapter 11 Quiz" } });
+  });
+
+  it("Milo's own lines don't hold off the idle reset", () => {
+    const c = makeConvo();
+    c.heard("fill this in", T0);
+    c.did("Answered 5 questions on the worksheet", T0);
+    for (let i = 1; i <= 25; i++) c.said("still here", T0 + i * min);
+    expect(c.snapshot(T0 + 25 * min).actions).toHaveLength(0); // 25 min with no student turn: a fresh session
+  });
+
+  it("'what about bio' never replays a draft, a write or a start: only read-only data questions", async () => {
+    const c = makeConvo();
+    await run(c, "write my psych discussion post", T0);
+    c.focusClass(P, "General Psychology", null, T0);
+    expect(await run(c, "what about bio", T0 + min)).toEqual({ kind: "none" });
+    expect(await run(c, "what about calc", T0 + min)).toEqual({ kind: "none" });
+    const s = makeConvo();
+    await run(s, "start my geology lab", T0);
+    s.focusClass(G, short(G), null, T0);
+    expect(await run(s, "what about calc", T0 + min)).toEqual({ kind: "none" });
+    const g = makeConvo();
+    await run(g, "when is the next quiz in psych", T0);
+    g.focusClass(P, "General Psychology", null, T0);
+    expect(await run(g, "what about calc", T0 + min)).toMatchObject({ kind: "rewrite", why: "class_switch" });
+  });
+
+  it("a yes re-runs a write only when Milo asked about that exact write, and only for a minute", async () => {
+    const c = makeConvo();
+    c.ask({ question: "Is this for General Psychology?", kind: "choose", options: [{ title: "General Psychology", courseId: P, kind: "class" }], ask: "do my discussion post", writeOk: true }, T0);
+    expect(await run(c, "yeah", T0 + 2 * min)).toEqual({ kind: "none" }); // a stray yeah later: nothing runs
+    const ok = makeConvo();
+    ok.ask({ question: "Is this for General Psychology?", kind: "choose", options: [{ title: "General Psychology", courseId: P, kind: "class" }], ask: "do my discussion post", writeOk: true }, T0);
+    expect(await run(ok, "yeah", T0 + 20e3)).toMatchObject({ kind: "rewrite", text: "do my discussion post (General Psychology)" });
+    // a read-only question keeps the normal window
+    const ro = makeConvo();
+    ro.ask({ question: "Do you mean Calculus I?", kind: "choose", options: [{ title: "Calculus I", courseId: M, kind: "class" }], ask: "whats my grade" }, T0);
+    expect(await run(ro, "yes", T0 + 2 * min)).toMatchObject({ kind: "rewrite" });
+  });
+
+  it("an open draft is never replaced silently: Milo asks, and only his yes replaces it", async () => {
+    const c = makeConvo();
+    expect(draftReplaceAsk(c, "Week 13: Source Credibility", "do my bio discussion post", T0)).toBe("Your draft for “Week 13: Source Credibility” isn't posted yet. Want me to replace it with a new one?");
+    expect(await run(c, "yes", T0 + 20e3)).toMatchObject({ kind: "rewrite", why: "yes", text: `do my bio discussion post ${REPLACE_DRAFT}` });
+    expect(wantsReplace(`do my bio discussion post ${REPLACE_DRAFT}`)).toEqual({ replace: true, ask: "do my bio discussion post" });
+    expect(wantsReplace("do my bio discussion post")).toEqual({ replace: false, ask: "do my bio discussion post" });
+    const no = makeConvo();
+    draftReplaceAsk(no, "Week 13", "do my bio discussion post", T0);
+    expect(await run(no, "no", T0 + 10e3)).toEqual({ kind: "reply", text: "Okay, I won't." });
+  });
+
+  it("chatter never looks like a class switch or a correction", async () => {
+    const st = makeConvo().snapshot();
+    for (const s of ["no thanks", "and then", "no thanks im good", "nah im good", "wait what", "and so", "no worries", "what about it", "and also"]) expect(needsCourses(s, st), s).toBe(false);
+    const c = makeConvo();
+    await run(c, "whats my grade in psych", T0);
+    c.focusClass(P, "General Psychology", null, T0);
+    for (const s of ["no thanks", "and then", "nah im good", "no worries"]) expect(await run(c, s, T0 + min), s).toEqual({ kind: "none" });
   });
 });
