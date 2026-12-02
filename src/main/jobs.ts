@@ -13,6 +13,7 @@ import { failRecipe, verifyRecipe } from "./recipes";
 import { TURN_IN_LINE, turnInStep } from "./commit";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
+import { CHECK_MS, COULDNT, within } from "./verify";
 
 export type StepStatus = "todo" | "doing" | "retrying" | "done" | "failed" | "skipped";
 /** A check the page itself can answer, no AI needed: "the URL has /done", "the page says Thanks", "the Name box says Test Student". */
@@ -194,8 +195,9 @@ function screenContent(v: Look, text: string) {
 }
 
 /** The AI check. With the page's text, the small fast model reads it; only without it does the big one look at a screenshot. */
+/** Never a pass on error: a check that fails or times out is "not done", so the step is tried again (RC4). */
 async function check(step: JobStep, v: Look, said: string) {
-  return callTool<{ done: boolean; evidence: string; fix: string }>(
+  return within(callTool<{ done: boolean; evidence: string; fix: string }>(
     {
       model: v.pageText && !v.jpeg ? models.fast() : models.smart(),
       max_tokens: 600,
@@ -205,7 +207,7 @@ async function check(step: JobStep, v: Look, said: string) {
       messages: [{ role: "user", content: screenContent(v, `Step: ${step.do}\nDone when: ${step.done_when}\nMilo's hands said afterwards: "${said.slice(0, 300)}"`) }],
     },
     CHECK_TOOL.name
-  );
+  ), CHECK_MS, { ok: false as const, text: "timed out", timedOut: true as const });
 }
 
 async function finalCheck(goal: string, steps: JobStep[], v: Look) {
@@ -338,6 +340,14 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           if (!done0) {
             if (!v0.pageText) v0 = await deps.look({ shot: true }).catch(() => ({}));
             const c0 = await check(step, v0, "(I was stopped partway through this step.)");
+            if (!c0.ok && "timedOut" in c0) {
+              // can't tell whether it already happened: never do it again blind
+              step.interrupted = true;
+              j.status = "stuck";
+              j.question = COULDNT.stepCheck;
+              save(j, deps);
+              return j;
+            }
             done0 = c0.ok && !!c0.data.done;
           }
           if (done0) {
@@ -418,6 +428,17 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           }
           if (!v.pageText) v = await deps.look({ shot: true }).catch(() => ({})); // no page to read (an app, a canvas page): look at the screen
           let c = await check(step, v, r.text ?? "");
+          if (!c.ok && "timedOut" in c) {
+            // the check timed out: it may still be running, and doing the step again could do it twice. Stop and ask.
+            step.status = "todo";
+            step.tries = attempt;
+            step.interrupted = true; // "keep going" looks before doing it again
+            j.status = "stuck";
+            j.question = COULDNT.stepCheck;
+            save(j, deps);
+            bb("job", "step_unchecked", { step: i + 1 });
+            return j;
+          }
           if (c.ok && !c.data.done && !v.jpeg) {
             // the quick text check couldn't confirm it: one real look before calling it a miss
             v = await deps.look({ shot: true }).catch(() => v);
@@ -462,10 +483,19 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
       save(j, deps);
       let v: Look = await deps.look({ shot: false }).catch(() => ({}));
       if (!v.pageText) v = await deps.look({ shot: true }).catch(() => ({}));
-      const g = await finalCheck(j.goal, j.steps, v);
-      if (!g.ok || g.data.complete || !g.data.missing.length) {
+      const g = await within(finalCheck(j.goal, j.steps, v), CHECK_MS, { ok: false as const, text: "timed out" });
+      if (!g.ok) {
+        // the final check couldn't run (error, timeout): never "done" on faith (RC4). Every step is kept; "keep
+        // going" runs the check again.
+        j.status = "stuck";
+        j.question = COULDNT.jobCheck;
+        save(j, deps);
+        bb("job", "unchecked", { id: j.id, why: g.text.slice(0, 120) });
+        return j;
+      }
+      if (g.data.complete || !(Array.isArray(g.data.missing) ? g.data.missing : []).length) {
         j.status = "done";
-        j.summary = g.ok ? String(g.data.summary ?? "Done.") : "Done.";
+        j.summary = String(g.data.summary || "Done.");
         save(j, deps);
         bb("job", "done", { id: j.id, steps: j.steps.length, actions: j.actions, replans: j.replans });
         return j;
@@ -474,8 +504,11 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
       bb("job", "gaps", { missing: g.data.missing });
       const real = (Array.isArray(g.data.missing) ? g.data.missing : []).filter((m) => typeof m === "string" && m && !/\b(confirm|verify|re-?check|double[- ]check|make sure|ensure|check that|were actually|was actually)\b/i.test(m));
       if (!real.length) {
+        // only "confirm / verify X" was left: those steps already passed their own checks, so it's done, but what the
+        // checker couldn't confirm is said, never claimed (no re-doing steps: that redid a whole survey)
+        const unsure = (Array.isArray(g.data.missing) ? g.data.missing : []).filter((m) => typeof m === "string" && m).slice(0, 2);
         j.status = "done";
-        j.summary = String(g.data.summary || "Done.");
+        j.summary = `${String(g.data.summary || "Done.")}${unsure.length ? ` I couldn't confirm this part, so give it a quick look: ${unsure.join("; ").replace(/\.$/, "")}.` : ""}`;
         save(j, deps);
         bb("job", "done", { id: j.id, steps: j.steps.length, actions: j.actions, replans: j.replans, gapsIgnored: true });
         return j;

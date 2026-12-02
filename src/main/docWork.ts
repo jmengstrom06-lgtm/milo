@@ -6,6 +6,7 @@ import { callClaude, callTool, persona } from "./brain";
 import { scholarly, webSources } from "./writing";
 import { citeLine, inText, styleOf, type Source } from "./citations";
 import { log as bb } from "./blackbox";
+import { CHECK_MS, COULDNT, within } from "./verify";
 import { models } from "./gateway";
 import { docWords, listing, opApplier, paragraphs, type Change, type DocIO, type Op, type Plan } from "./docAgent";
 import { completedItems, streamTool } from "./toolStream";
@@ -161,7 +162,7 @@ export async function gatherSources(ask: string, docText: string, title: string)
 }
 
 export type DocResult =
-  | { ok: true; title: string; summary: string; answer: string; applied: Change[]; skipped: number; skippedWhy: string[]; plans: string[]; notes: string[]; cant: string; missing: string; wordsBefore: number; wordsAfter: number; offered: string[]; offeredCites: string[]; sourceSearch: string; requirements: { req: string; met: boolean; note?: string }[]; assignment: string }
+  | { ok: true; title: string; summary: string; answer: string; unchecked?: string; applied: Change[]; skipped: number; skippedWhy: string[]; plans: string[]; notes: string[]; cant: string; missing: string; wordsBefore: number; wordsAfter: number; offered: string[]; offeredCites: string[]; sourceSearch: string; requirements: { req: string; met: boolean; note?: string }[]; assignment: string }
   | { ok: false; text: string };
 
 /** Do what they asked to the doc, check it, finish what's missing. */
@@ -208,6 +209,8 @@ export async function docWork(
   let cant = "";
   let notes: string[] = [];
   let requirements: { req: string; met: boolean; note?: string }[] = [];
+  // the last check of the doc against the request couldn't run or couldn't decide: said, never a silent pass (RC4)
+  let unchecked = "";
   for (let round = 0; round < 3; round++) {
     const doc = round === 0 ? first : await io.read();
     const ps = paragraphs(doc.content);
@@ -272,7 +275,7 @@ export async function docWork(
             : `- ${c.op}: ${c.find ? `"${c.find.slice(0, 120)}" → ` : ""}${c.replace ? `"${c.replace.slice(0, 200)}"` : "(removed)"}`
       )
       .join("\n");
-    const chk = await callTool<{ done: boolean; missing: string; extra: string }>(
+    const chk = await within(callTool<{ done: boolean; missing: string; extra: string }>(
       {
         model: models.fast(),
         max_tokens: 600,
@@ -282,8 +285,13 @@ export async function docWork(
         messages: [{ role: "user", content: `Request: "${ask}"\n\nChanges made:\n${changeList || "(none)"}\n\nThe doc now:\n${listing(after)}` }],
       },
       CHECK_TOOL.name
-    );
-    if (!chk.ok) break;
+    ), CHECK_MS, { ok: false as const, text: "timed out" });
+    if (!chk.ok) {
+      unchecked = COULDNT.docCheck;
+      bb("docwork", "unchecked", { round, why: chk.text.slice(0, 120) });
+      break;
+    }
+    unchecked = "";
     bb("docwork", "check", { round, done: chk.data.done, missing: chk.data.missing?.slice(0, 160), extra: chk.data.extra?.slice(0, 120) });
     if (chk.data.done) {
       missing = "";
@@ -291,11 +299,12 @@ export async function docWork(
     }
     missing = (chk.data.missing || "").trim();
     if (!missing || /^part of the request$/i.test(missing)) {
-      // the checker couldn't say what's missing: nothing concrete to do, so stop here
+      // the checker couldn't say what's missing: nothing concrete to do, so stop here, and say it wasn't confirmed
       missing = "";
+      unchecked = COULDNT.docCheck;
       break;
     }
   }
   const end = await io.read();
-  return { ok: true, title: first.title, summary: summary || (applied.length ? "Done." : "I read it."), answer, applied, skipped, skippedWhy, plans, notes, requirements, assignment: opts.assignment?.label ?? "", offered, offeredCites, sourceSearch: offered.length || WANTS_SOURCES.test(ask) ? lastTopic : "", cant, missing, wordsBefore, wordsAfter: docWords(end.content) };
+  return { ok: true, title: first.title, summary: summary || (applied.length ? "Done." : "I read it."), answer, unchecked: applied.length ? unchecked : "", applied, skipped, skippedWhy, plans, notes, requirements, assignment: opts.assignment?.label ?? "", offered, offeredCites, sourceSearch: offered.length || WANTS_SOURCES.test(ask) ? lastTopic : "", cant, missing, wordsBefore, wordsAfter: docWords(end.content) };
 }

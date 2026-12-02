@@ -104,7 +104,8 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
     experience: !!p.experience,
   }))
     // the reference list (and a title page) are made by Milo, not written as parts
-    .filter((p) => !/^(references?|works cited|bibliography|reference list|citations|title page|cover page)$/i.test(p.heading.replace(/^(part|section)\s*\d+\s*[:.-]\s*/i, "").trim()));
+    // ("References (APA)" too: a part made of the list once failed the bench as "needs more sources", JAK-12)
+    .filter((p) => !/^(references?|works cited|bibliography|reference list|references? (?:list|page)|works cited (?:list|page)|citations|title page|cover page)$/i.test(p.heading.replace(/^(part|section)\s*\d+\s*[:.-]\s*/i, "").replace(/\s*\([^)]*\)\s*/g, " ").trim()));
   const sum = parts.reduce((n, p) => n + p.words, 0);
   const total = num(raw.total_words, 100, 15000, sum || 800);
   // the parts' own lengths (worked out from "three pages each") win; a stated total only ever stretches short parts

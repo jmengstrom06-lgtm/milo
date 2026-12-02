@@ -1509,7 +1509,8 @@ export default function App() {
   const paperTopic = useRef<{ base: string; at: number } | null>(null);
   /** Optional syllabus rules: if the student asked Milo to follow this class's rules and they say no, say why and stop. */
   const heldBack = async (act: "check" | "write" | "fill", said: string) => {
-    const r = await window.milo.rules.check(act, said).catch(() => ({ ok: true as const, text: "" }));
+    // a rules check that can't run holds back (fails closed), it never waves the work through
+    const r = await window.milo.rules.check(act, said).catch(() => ({ ok: false as const, text: "I couldn't check your class rules for this just now, so I held off. Try again in a moment." }));
     if (r.ok) return false;
     setMood("idle");
     say(r.text || "Your syllabus rules for this class say no to that.").then(() => setBubble(null));
@@ -1628,7 +1629,7 @@ export default function App() {
     setMood("happy");
     sfx.success();
     const gist = (v.summary || "Done.").split(/(?<=[.!?])\s+/)[0];
-    const left = v.missing ? ` I couldn't finish everything: ${v.missing}.` : v.cant ? ` One part I can't do here: ${v.cant}.` : "";
+    const left = (v.missing ? ` I couldn't finish everything: ${v.missing}.` : v.cant ? ` One part I can't do here: ${v.cant}.` : "") + (v.unchecked ? ` ${v.unchecked}.` : "");
     const next = v.source === "gdoc" ? "Say accept, or tap any change to keep your original." : "Tap any change to keep your original, then save it as a Google Doc or a Word file.";
     const met = v.requirements.filter((x) => x.met).length;
     const asg = v.assignment && v.requirements.length ? ` I checked it against ${v.assignment.split(" · ")[0]}: ${met} of ${v.requirements.length} requirements met.` : "";
