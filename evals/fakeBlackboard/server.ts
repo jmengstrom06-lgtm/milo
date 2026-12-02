@@ -73,9 +73,16 @@ export async function startFakeBlackboard(opts: { now?: Date; port?: number; see
     }
     // https://developer.blackboard.com/assets/lib/swagger-ui/swagger-index.html#/calendar
     if (version === "v1" && root === "calendars" && id === "items" && !resource && read) {
-      const since = url.searchParams.get("since"), until = url.searchParams.get("until");
+      // https://docs.anthology.com/docs/blackboard/rest-apis/hands-on/calendar-apis: with neither since nor until,
+      // the next two weeks from now; at most 16 weeks between them. type and courseId narrow the list.
+      const q = url.searchParams;
+      const since = q.get("since") ?? (q.get("until") ? null : now.toISOString());
+      const until = q.get("until") ?? (q.get("since") ? null : new Date(now.getTime() + 14 * 86400e3).toISOString());
+      if (since && until && Date.parse(until) - Date.parse(since) > 16 * 7 * 86400e3) return fail(400, "The maximum time span between since and until is 16 weeks.");
+      const type = q.get("type"), courseId = q.get("courseId");
       return page(data.courses.flatMap(c => c.calendar).filter(e =>
-        (!since || Date.parse(e.start) >= Date.parse(since)) && (!until || Date.parse(e.end) <= Date.parse(until)))
+        (!since || Date.parse(e.start) >= Date.parse(since)) && (!until || Date.parse(e.end) <= Date.parse(until)) &&
+        (!type || e.type === type) && (!courseId || e.calendarId === courseId))
         .sort((a,b) => a.start.localeCompare(b.start)));
     }
 
@@ -93,7 +100,7 @@ export async function startFakeBlackboard(opts: { now?: Date; port?: number; see
       if (item.availability.available === "No") return forbidden();
       if (!nested && read) return send(200, view(item));
       if (!nested && write) return method === "DELETE" ? send(204) : send(200, view(item));
-      if (nested === "children" && !key && read) return page(c.contents.filter(i => i.parentId === sub).map(view));
+      if (nested === "children" && !key && read) return page(c.contents.filter(i => i.parentId === sub && i.availability.available === "Yes").map(view));
       // https://developer.blackboard.com/assets/lib/swagger-ui/swagger-index.html#/content%20attachments
       if (nested === "attachments" && read) {
         const file = data.files.get(item.fileId ?? "");

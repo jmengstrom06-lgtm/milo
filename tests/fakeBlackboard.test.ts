@@ -68,6 +68,8 @@ describe("fake Blackboard Learn", () => {
     expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1);
     expect((await json("/v1"+english+"/contents/_3211_1")).body).toContain("A = 94%");
     expect((await request("/v1"+geo+"/contents/_5106_1")).status).toBe(403);
+    expect((await json("/v1"+geo+"/contents?limit=100")).results.some((i: { id: string }) => i.id === "_5106_1")).toBe(false);
+    expect(await json("/v1"+geo+"/contents/_3111_1")).toMatchObject({ contentHandler: { id: "resource/x-bb-file", file: { fileName: "GEOL10113_Lab_Syllabus.pdf", mimeType: "application/pdf" } } });
   });
 
   it("returns columns, grades, attempts, schemas and categories with linked IDs", async () => {
@@ -77,9 +79,28 @@ describe("fake Blackboard Learn", () => {
     const attempts = (await json(col+"/attempts")).results;
     expect(attempts).toMatchObject([{ userId: "_31337_1", status: "Completed", score: 17 }]);
     expect(await json(col+"/attempts/"+attempts[0].id)).toEqual(attempts[0]);
-    expect((await json(gb+"/users/_31337_1")).results).toMatchObject([
-      { columnId: "_5101_1", score: 17 }, { columnId: "_5102_1", status: "NotAttempted" }, { columnId: "_5103_1" },
-    ]);
+    // grade records: "Graded" with a displayGrade; nothing at all for work not turned in and not graded
+    const mine = (await json(gb+"/users/_31337_1?limit=100")).results;
+    expect(mine[0]).toMatchObject({ columnId: "_5101_1", status: "Graded", score: 17, displayGrade: { scaleType: "Score", score: 17 } });
+    expect(mine.some((g: { columnId: string }) => g.columnId === "_5102_1")).toBe(false);
+    expect(mine.every((g: { status: string }) => g.status === "Graded" || g.status === "NeedsGrading")).toBe(true);
+    // weighted overall: Lab Reports 36/40 at 50%, Quizzes 17/20 at 30%, nothing graded in Final Project = 88.13
+    expect(mine.at(-1)).toMatchObject({ columnId: "_718201_1", status: "Graded", score: 88.13 });
+    // a test is a content item linked to its own grade column (Ultra: x-bb-asmt-test-link with assessmentId + gradeColumnId)
+    expect(await json("/v1"+geo+"/contents/_7101_1")).toMatchObject({ contentHandler: { id: "resource/x-bb-asmt-test-link", assessmentId: "_7101_1", gradeColumnId: "_7101_1" } });
+    expect(await json(gb+"/columns/_7101_1")).toMatchObject({ contentId: "_7101_1", gradebookCategoryId: "_4102_1", grading: { type: "Attempts" } });
+    expect(mine).toContainEqual(expect.objectContaining({ columnId: "_7101_1", score: 9 }));
+    // so is an assignment, and the column points back at it
+    const lab4 = await json("/v1"+geo+"/contents/_5103_1");
+    expect(lab4).toMatchObject({ hasGradebookColumns: true, contentHandler: { id: "resource/x-bb-asmt-test-link", gradeColumnId: "_5103_1" } });
+    expect(await json(gb+"/columns/"+lab4.contentHandler.gradeColumnId)).toMatchObject({ contentId: "_5103_1" });
+    // no grades in the gradebook at all (ENGL) and items with nothing released (OB)
+    // ENGL: no scores, only the turned-in journal waiting for a grade
+    expect((await json("/v2"+english+"/gradebook/users/_31337_1")).results).toEqual([
+      { userId: "_31337_1", columnId: "_5201_1", status: "NeedsGrading", exempt: false }]);
+    // OB: nothing released; the turned-in charter waits for a grade, and there is no overall grade yet
+    expect((await json("/v2/courses/_118205_1/gradebook/users/_31337_1")).results).toEqual([
+      { userId: "_31337_1", columnId: "_5501_1", status: "NeedsGrading", exempt: false }]);
     const older = "/v1"+geo+"/gradebook";
     expect((await json(older+"/categories")).results[0]).toMatchObject({ id: "_4101_1", title: "Lab Reports" });
     expect(await json(older+"/categories/_4101_1")).toMatchObject({ title: "Lab Reports" });
@@ -89,13 +110,18 @@ describe("fake Blackboard Learn", () => {
 
   it("exposes weighted and points-based totals, excluded practices, extra credit and late attempts", async () => {
     const geoColumns = await json("/v2"+geo+"/gradebook/columns?limit=100");
-    expect(geoColumns.results.at(-1)).toMatchObject({ name: "Overall Grade", score: { possible: 100 },
+    expect(geoColumns.results.at(-1)).toMatchObject({ name: "Overall Grade", score: { possible: 100 }, grading: { type: "Calculated" },
       formula: { formula: "part1 * 0.5 + part2 * 0.3 + part3 * 0.2", aliases: { part1: "_4101_1" } } });
     const past = "/v2/courses/_117999_1/gradebook";
     const columns = (await json(past+"/columns?limit=100")).results;
     expect(columns.at(-1)).toMatchObject({ name: "Overall Grade", score: { possible: 10 } });
     expect(columns).toContainEqual(expect.objectContaining({ name: "Dropped practice", includeInCalculations: false }));
     expect(columns).toContainEqual(expect.objectContaining({ name: "Extra credit", score: { possible: 0 } }));
+    // close-only: availability ends (adaptive release), no due date
+    const closeOnly = await json("/v1/courses/_117999_1/contents/_5995_1");
+    expect(closeOnly.title).toMatch(/^Écosystèmes 🌎 .{200}/u);
+    expect(closeOnly.availability).toMatchObject({ adaptiveRelease: { end: expect.any(String) } });
+    expect(columns.find((c: { id: string }) => c.id === "_5995_1").grading.due).toBeNull();
     const grades = (await json(past+"/users/_31337_1?limit=100")).results;
     expect(grades).toContainEqual(expect.objectContaining({ columnId: "_5991_1", exempt: true }));
     expect(grades.at(-1)).toMatchObject({ score: 11 });
@@ -105,7 +131,19 @@ describe("fake Blackboard Learn", () => {
 
   it("returns calendar items, announcements, test questions, discussions and messages", async () => {
     const events = (await json("/v1/calendars/items?limit=100")).results;
-    expect(events).toContainEqual(expect.objectContaining({ title: "Field notes day", allDay: true, calendarId: "_118201_1" }));
+    // no all-day flag in Blackboard: an all-day item runs local midnight to local midnight
+    const day = events.find((e: { title: string }) => e.title === "Field notes day");
+    expect(day).toMatchObject({ type: "Course", calendarId: "_118201_1", calendarName: expect.any(String), start: "2026-12-02T06:00:00.000Z", end: "2026-12-03T06:00:00.000Z" });
+    expect(day).not.toHaveProperty("allDay");
+    // graded work: read-only GradebookColumn items keyed by the column id
+    expect(events).toContainEqual(expect.objectContaining({ id: "_5104_1", type: "GradebookColumn", dynamicCalendarItemProps: expect.objectContaining({ gradable: true }) }));
+    // default window: the next two weeks, so the final project (20 days out) and past work are not in it
+    expect(events.some((e: { id: string }) => e.id === "_5105_1" || e.id === "_5102_1")).toBe(false);
+    expect((await json("/v1/calendars/items?since=2026-11-30T00:00:00Z&until=2027-01-15T00:00:00Z&limit=100")).results)
+      .toContainEqual(expect.objectContaining({ id: "_5105_1" }));
+    expect((await request("/v1/calendars/items?since=2026-08-01T00:00:00Z&until=2027-01-15T00:00:00Z")).status).toBe(400);
+    expect((await json("/v1/calendars/items?type=Course&courseId=_118201_1&limit=100")).results.every((e: { type: string; calendarId: string }) =>
+      e.type === "Course" && e.calendarId === "_118201_1")).toBe(true);
     expect((await json("/v1"+geo+"/announcements")).results[0]).toMatchObject({ id: "_8101_1", title: "Lab 4 report due tonight" });
     expect(await json("/v1"+geo+"/announcements/_8101_1")).toMatchObject({ body: expect.any(String) });
     const questions = "/v1"+geo+"/assessments/_7101_1/questions";
@@ -154,4 +192,22 @@ it.each([
   expect(get("_5104_1")).toBe(weekDue);
   expect(Date.parse(get("_5102_1"))).toBeLessThan(Date.parse(iso));
   expect(Date.parse(get("_5105_1"))).toBeGreaterThan(Date.parse(iso) + 7 * 86400e3);
+});
+
+it("puts 11:59 PM work in the Fort Worth day's window and keeps all-day items a local day long across DST", async () => {
+  // Lab 5 is due in 4 days at 11:59 PM Chicago = 05:59 UTC the next day; a local-day window must hold it.
+  const server = await startFakeBlackboard({ now });
+  try {
+    const items = (since: string, until: string) => fetch(`${server.url}${root}/v1/calendars/items?since=${since}&until=${until}&limit=100`, { headers: auth }).then(r => r.json());
+    const dec4 = (await items("2026-12-04T06:00:00.000Z", "2026-12-05T05:59:59.999Z")).results;
+    expect(dec4).toContainEqual(expect.objectContaining({ id: "_5104_1", start: "2026-12-05T05:59:00.000Z" }));
+    const dec5 = (await items("2026-12-05T06:00:00.000Z", "2026-12-06T05:59:59.999Z")).results;
+    expect(dec5.some((e: { id: string }) => e.id === "_5104_1")).toBe(false);
+  } finally { await server.close(); }
+  // Field notes day lands on Sunday March 8 2026, the spring-forward day: 23 hours long.
+  const spring = (await blackboardSeed(new Date("2026-03-06T18:00:00Z"))).courses[0].calendar.find(e => e.title === "Field notes day")!;
+  expect([spring.start, spring.end]).toEqual(["2026-03-08T06:00:00.000Z", "2026-03-09T05:00:00.000Z"]);
+  // and on Sunday November 1 2026, fall-back: 25 hours long
+  const fall = (await blackboardSeed(new Date("2026-10-30T18:00:00Z"))).courses[0].calendar.find(e => e.title === "Field notes day")!;
+  expect([fall.start, fall.end]).toEqual(["2026-11-01T05:00:00.000Z", "2026-11-02T06:00:00.000Z"]);
 });
