@@ -218,3 +218,19 @@ describe("the three ways to start an assignment", () => {
     ["not now", "no"],
   ])("%s -> %s", (said, want) => expect(parseOfferAnswer(said)).toBe(want));
 });
+
+// Real failure, Dec 2 (Jake's log, 03:08 UTC): "what do I have to do this week" -> "One thing this week. First up:
+// Journaling/Research Assignment". Then "Milo, do the entire thing for me right now." ran a worksheet sweep on the
+// D2L home page ("I don't see any questions to answer on this page", 23s). With the due list up, it means that assignment.
+describe("'do the whole thing for me' with the due list up", () => {
+  it.each([
+    "do the entire thing for me right now",
+    "Milo, do the entire thing for me right now.",
+    "do the whole thing for me",
+    "just do it for me",
+    "do it for me",
+  ])("%s -> do the first one", (said) => expect(parseRadar(said, true)).toEqual({ do: "do_first" }));
+  it("still a plain start when they don't say for me", () => expect(parseRadar("do it", true)).toEqual({ do: "start_first" }));
+  it("no list up: not the radar's", () => expect(parseRadar("do the entire thing for me right now", false)).toBeNull());
+  it("the offer hears 'entire' too", () => expect(parseOfferAnswer("do the entire thing for me right now")).toBe("do"));
+});
