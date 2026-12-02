@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { isPaused } from "./pause";
+import { smokeOn } from "./smoke";
 import { prefs } from "./prefs";
 import { kokoroFiles, kokoroVoiceId, whisperModelFor, KOKORO_MODEL, KOKORO_TOKENIZER, kokoroVoiceFile } from "./models";
 import { ensureAll, filePath, isReady, removeFile, type StoreDeps } from "./modelStore";
@@ -20,7 +21,8 @@ const RETRY_MS = 15 * 60_000;
 const modelsDir = () => path.join(app.getPath("userData"), "models");
 const threads = () => Math.max(2, Math.min(4, Math.floor(os.cpus().length / 2)));
 const store = (src: string): StoreDeps => ({
-  blocked: () => (isPaused() ? "paused" : null),
+  // paused: wait; smoke test: no network, and a download would slow the app under test
+  blocked: () => (isPaused() ? "paused" : smokeOn() ? "smoke" : null),
   log: (event, data) => bb(src, `model_${event}`, data),
   rehashOnce: true,
 });

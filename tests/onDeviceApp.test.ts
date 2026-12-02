@@ -86,6 +86,21 @@ describe("closing the on-device voice before Milo exits", () => {
   });
 });
 
+describe("downloads", () => {
+  it("never download in the Mac smoke test (no network; it would slow the app under test)", async () => {
+    const m = await import("../src/main/onDevice");
+    process.env.MILO_SMOKE = "1";
+    try {
+      m.localVoice.prepare();
+      await tick();
+      const deps = (h.ensureAll.mock.calls.at(-1) as unknown as [string, unknown[], { blocked: () => string | null }])[2];
+      expect(deps.blocked()).toBe("smoke");
+    } finally {
+      delete process.env.MILO_SMOKE;
+    }
+  });
+});
+
 describe("self-heal", () => {
   it("a model that fails to load is deleted so it downloads and verifies again", async () => {
     const m = await import("../src/main/onDevice");
