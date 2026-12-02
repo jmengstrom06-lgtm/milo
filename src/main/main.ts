@@ -59,7 +59,9 @@ import { inArea } from "./sweepCore";
 import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, dueSoon as d2lDue, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
-import { discussionPlan, draftDiscussion, pickTopic, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
+import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
+import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
+import { draftHolder, type OpenDraft } from "./classResolve";
 import { forgetClasses, readClasses } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
@@ -100,6 +102,7 @@ import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
 import { Action, askMilo, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult } from "./brain";
+import { stepsLine } from "./researchProcess";
 
 if (!app.isPackaged) dotenv.config({ path: path.join(app.getAppPath(), ".env") }); // dev keys only; installed Milo uses the student's account
 startTelemetry();
@@ -936,18 +939,27 @@ ipcMain.handle("milo:cite-page", async (_e, ask: string) => {
 
 // Discussion posts: drafted from the real prompt + classmates' posts, posted only on yes.
 type DiscCtx = { portal: string; course: Course; topic: DTopic; posts: DPost[]; me: number | null; voice: string[]; plan: DiscPlan };
-let disc: DiscCtx | null = null;
+/** The draft on the card: 20 minutes, cleared when posted or closed (classResolve.draftHolder). */
+const drafts = draftHolder<DiscCtx & OpenDraft>();
 ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: string; change?: string; previous?: Draft; name?: string }) => {
   const portal = String(q?.portal ?? "");
   if (!portal) return { ok: false, text: "Connect your school's D2L first, then ask me." };
   try {
-    if (!q.change || !disc) {
-      const all = await courses(portal);
-      // which class: named, or the one open in Chrome
+    // a change to the open draft, unless it names another class ("now do the psych one")
+    const open = drafts.get();
+    const fresh = !q.change || !open || (await namesOtherClass(portal, q.change, open.course.id));
+    let classFrom = "";
+    if (fresh) {
+      // which class: named (in any words), or the draft already open, or the one open in Chrome, or the one just
+      // talked about. Asks only when two or more really fit, and names them.
       const tab = await activeTab("Google Chrome").catch(() => ({ url: "", title: "" }));
       const ouInTab = Number(tab.url.match(/\/d2l\/(?:le|home)\/(?:[a-z]+\/)?(\d{4,})/)?.[1] ?? tab.url.match(/ou=(\d{4,})/)?.[1] ?? 0);
-      const course = matchCourse(String(q.ask), all) ?? all.find((c) => c.id === ouInTab) ?? null;
-      if (!course) return { ok: false, text: `Which class? Say it like “do my discussion post for ${all[0]?.short ?? "bio"}.”` };
+      // a fresh ask: the words, then the page, then the class just talked about (an old draft doesn't count)
+      const pick = await pickD2lClass(portal, String(q.ask), drafts.context(false, Date.now(), { pageCourseId: ouInTab || null, ...classMem.context() }));
+      classFrom = pick.how;
+      const course = pick.course;
+      bb("discussion", "class", { how: pick.how, course: course?.short ?? null, ask: pick.ask ? pick.options.map((c) => c.short) : null });
+      if (!course) return { ok: false, text: pick.ask ?? "Which class is it for?" };
       toOverlay("milo:writing-live", { stage: "reading", text: `Opening ${course.short} discussions…` });
       const topics = await discussionTopics(portal, course);
       if (!topics.length) return { ok: false, text: `${course.short} doesn't have any discussion topics I can see.` };
@@ -963,7 +975,8 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
         if (own.some((p) => !p.parentId)) mine.add(t.topicId);
         for (const p of own) if (p.text.split(/\s+/).length > 40 && voice.length < 3) voice.push(p.text);
       }
-      const topic = topics.find((t) => t.topicId === topicInTab) ?? pickTopic(topics, mine, String(q.ask));
+      const named = pick.how === "named" || pick.how === "code" || pick.how === "item" ? pick.item?.title : null;
+      const topic = chooseTopic(topics, mine, String(q.ask), { named, tab: topicInTab });
       if (!topic) return { ok: false, text: `I don't see an open discussion in ${course.short} right now.` };
       toOverlay("milo:writing-live", { stage: "reading", text: `Reading “${topic.name}” and your classmates' posts…` });
       const posts = await topicPosts(portal, course, topic).catch(() => [] as DPost[]);
@@ -975,23 +988,24 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
       }
       if (plan.mode === "done") return { ok: false, done: true, text: `You're already done with “${topic.name}” in ${course.short}: you posted${plan.repliedTo.length ? ` and replied ${plan.repliedTo.length} time${plan.repliedTo.length > 1 ? "s" : ""}` : ""}${requirementsOf(topic.prompt).replies ? `, and it asks for ${requirementsOf(topic.prompt).replies}` : ""}.` };
       if (plan.mode === "replies" && !posts.some((p) => p.userId !== me && !p.parentId && !plan.repliedTo.includes(p.id))) return { ok: false, text: `Nobody else has posted in “${topic.name}” yet${plan.repliedTo.length ? " that you haven't already replied to" : ""}, so there's nothing to reply to. Check back later.` };
-      disc = { portal, course, topic, posts, me, voice, plan };
+      drafts.set({ portal, course, topic, posts, me, voice, plan, courseId: course.id, topicId: topic.topicId, topicName: topic.name });
+      classMem.note(course.id, topic.name);
     }
-    const d = disc!;
-    toOverlay("milo:writing-live", { stage: "writing", text: q.change ? "Rewriting it…" : "Writing your post…" });
-    const r = await draftDiscussion({ course: d.course.name, topic: d.topic, posts: d.posts, me: d.me, voice: d.voice, ask: String(q.ask ?? ""), name: q.name, change: q.change, previous: q.previous, plan: d.plan });
+    const d = drafts.get()!;
+    toOverlay("milo:writing-live", { stage: "writing", text: !fresh ? "Rewriting it…" : "Writing your post…" });
+    const r = await draftDiscussion({ course: d.course.name, topic: d.topic, posts: d.posts, me: d.me, voice: d.voice, ask: String(q.ask ?? ""), name: q.name, change: fresh ? undefined : q.change, previous: fresh ? undefined : q.previous, plan: d.plan });
     if ("error" in r) return { ok: false, text: "I couldn't write that one. Try again." };
     const req = { ...requirementsOf(d.topic.prompt), replies: d.plan.replies, ...(d.plan.mode === "replies" ? { minWords: 0 } : {}) };
     const already = d.plan.posted;
-    track("discussion_draft", { replies: r.replies.length, words: r.body.split(/\s+/).length, minWords: req.minWords, voice: d.voice.length, change: !!q.change });
-    return { ok: true, draft: r, course: d.course.short, topic: d.topic.name, prompt: d.topic.prompt.slice(0, 600), due: d.topic.due ?? d.topic.end, req, already, repliesOnly: d.plan.mode === "replies", url: topicUrl(d.portal, d.course.id, d.topic.topicId), voice: d.voice.length > 0 };
+    track("discussion_draft", { replies: r.replies.length, words: r.body.split(/\s+/).length, minWords: req.minWords, voice: d.voice.length, change: !fresh });
+    return { ok: true, draft: r, course: d.course.short, topic: d.topic.name, prompt: d.topic.prompt.slice(0, 600), due: d.topic.due ?? d.topic.end, req, already, repliesOnly: d.plan.mode === "replies", url: topicUrl(d.portal, d.course.id, d.topic.topicId), voice: d.voice.length > 0, classNote: guessedClassLine(classFrom, d.course.short) };
   } catch (e) {
     if (e instanceof SignInNeeded) return { ok: false, signin: true, text: "Your D2L sign-in ran out. Sign in to D2L in Chrome and ask me again." };
     return { ok: false, text: "I couldn't open the discussion. Try again." };
   }
 });
 ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: string; replies: { parentId: number; to: string; body: string }[] }) => {
-  const d = disc;
+  const d = drafts.get();
   if (!d) return { ok: false, text: "Ask me to draft it again first." };
   const posted: number[] = [];
   const body = String(q.body ?? "").trim();
@@ -1034,8 +1048,13 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
     proof: seen === posted.length ? { level: "confirmed", how: `Read the topic back from D2L: all ${posted.length} post${posted.length > 1 ? "s are" : " is"} there.` } : { level: "checked", how: `D2L saved ${posted.length} post${posted.length > 1 ? "s" : ""}${seen >= 0 ? `, ${seen} showed up when I read it back` : ""}.` },
   });
   track("discussion_post", { posts: posted.length, verified: seen === posted.length });
+  // done with this one: the next ask picks the next topic, in the same class
+  drafts.clear();
+  classMem.note(d.course.id, null);
   return { ok: true, posted: posted.length, verified: seen === posted.length, failed, url: topicUrl(d.portal, d.course.id, d.topic.topicId) };
 });
+/** The draft card closed without posting: forget it, so the next ask starts fresh. */
+ipcMain.handle("milo:discussion-close", () => void drafts.clear());
 activity.onUndo("discussion_delete", async (d) => {
   for (const id of (d.ids as number[]) ?? []) await deletePost(String(d.portal), Number(d.ou), { forumId: Number(d.forumId), topicId: Number(d.topicId) }, Number(id));
 });
@@ -1230,6 +1249,7 @@ ipcMain.handle("milo:assignment-open", async (_e, q: { portal: string; title: st
     const a = await openAssignment(String(q.portal), { title: String(q.title ?? ""), course: String(q.course ?? "") });
     if (!a) return { ok: false, text: `I couldn't find “${q.title}” in your D2L.` };
     if (q.show) openInChrome(a.url);
+    classMem.note(a.course.id, a.name);
     opened = { key: `${a.course.id}|${a.name}`, a, sorted: sortedFrom(a, null), spec: null, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } };
     return { ok: true, kind: a.kind, name: a.name, course: a.course.short, due: a.due, url: a.url, text: a.text, missing: a.missing ?? [] };
   } catch (e) {
@@ -1300,10 +1320,10 @@ async function writeOpened(o: { key: string; a: OpenedAssignment; spec: Spec }, 
       url: r.url,
       checks: r.checks,
       text: r.notWritten.length
-        ? `It's in your Google Docs, but I didn't write ${r.notWritten.length === 1 ? "one part" : `${r.notWritten.length} parts`}: ${r.notWritten.join(", ")}. Those are highlighted in yellow for you to write.${r.spots.length ? ` Your own examples go in the yellow spots in ${r.spots.join(", ")}.` : ""}${noSyl}`
+        ? `It's in your Google Docs, but I didn't write ${r.notWritten.length === 1 ? "one part" : `${r.notWritten.length} parts`}: ${r.notWritten.join(", ")}. Those are highlighted in yellow for you to write.${r.spots.length ? ` Your own examples go in the yellow spots in ${r.spots.join(", ")}.` : ""}${stepsLine(r.steps)}${noSyl}`
         : unfinished
           ? `I didn't finish it: ${misses.join("; ")}. What's there is in your Google Docs. Ask me again and I'll write it fresh.`
-          : `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} peer-reviewed sources, written to the instructions.${r.spots.length ? ` Your own examples go in the yellow highlighted spots in ${r.spots.join(", ")}.` : ""}${r.unknownCites ? ` ${r.unknownCites === 1 ? "One citation isn't" : `${r.unknownCites} citations aren't`} in the reference list, highlighted for you to check.` : ""}${!r.spots.length && !r.unknownCites && !noSyl ? " Every requirement checks out." : ""}${noSyl} Read it over, make it yours, then turn it in on D2L.`,
+          : `Done. ${o.a.name} is in your Google Docs: ${r.words.toLocaleString()} words, ${r.sources} peer-reviewed sources, written to the instructions.${r.spots.length ? ` Your own examples go in the yellow highlighted spots in ${r.spots.join(", ")}.` : ""}${stepsLine(r.steps)}${r.unknownCites ? ` ${r.unknownCites === 1 ? "One citation isn't" : `${r.unknownCites} citations aren't`} in the reference list, highlighted for you to check.` : ""}${!r.spots.length && !r.steps && !r.unknownCites && !noSyl ? " Every requirement checks out." : ""}${noSyl} Read it over, make it yours, then turn it in on D2L.`,
     };
   } catch (e) {
     const p = pendingOf(loadPaper());
@@ -1402,11 +1422,12 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
   if (!portal) return { ok: false, text: "Connect your school's D2L first, then ask me about your classes." };
   const t0 = Date.now();
   try {
-    let snap = await readClasses(portal, ask, { fresh: !!q.fresh });
-    let r = await answerClasses(ask, snap);
+    const asked = await withRecentClass(portal, ask);
+    let snap = await readClasses(portal, asked, { fresh: !!q.fresh });
+    let r = await answerClasses(asked, snap);
     if (r.ok && r.data.needMore && !snap.all) {
       snap = await readClasses(portal, "all classes", {});
-      r = await answerClasses(ask, snap);
+      r = await answerClasses(asked, snap);
     }
     if (!r.ok) return { ok: false, text: r.text || "I couldn't read that. Try again." };
     const a = r.data;
@@ -1424,7 +1445,8 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
         openInChrome(url);
       } else answer = `${answer} Which class should I open?`.trim();
     }
-    bb("classes", "answer", { ms: Date.now() - t0, classes: snap.classes.length, all: snap.all, action: a.action.kind, rows: a.rows.length, course: course?.short ?? null });
+    if (course) classMem.note(course.id);
+    bb("classes", "answer", { ms: Date.now() - t0, classes: snap.classes.length, all: snap.all, action: a.action.kind, rows: a.rows.length, course: course?.short ?? null, followUp: asked !== ask });
     track("classes_ask", { action: a.action.kind, all: snap.all, ms: Date.now() - t0 });
     return { ok: true, answer, rows: a.rows, course: course?.short ?? a.course, action: a.action, url };
   } catch (e) {
@@ -1438,6 +1460,9 @@ ipcMain.handle("milo:quiz-prep", async (_e, q: { portal: string; course?: string
   const portal = String(q?.portal ?? "");
   if (!portal) return { ok: false, text: "Connect your school's D2L first." };
   try {
+    // no class said: the one just talked about ("help me study for the quiz" right after the calc grade)
+    const recent = !q.course && !q.quiz ? (await courses(portal)).find((c) => c.id === classMem.context().recentCourseId) : undefined;
+    if (recent) q = { ...q, course: recent.short };
     const want = `${q.course ?? ""} ${q.quiz ?? ""}`.trim();
     const snap = await readClasses(portal, want || "all classes");
     const now = Date.now();
@@ -1449,6 +1474,7 @@ ipcMain.handle("milo:quiz-prep", async (_e, q: { portal: string; course?: string
     const course = hit?.c.course ?? (q.course ? matchCourse(String(q.course), snap.classes.map((c) => c.course)) : null);
     if (!course) return { ok: false, text: q.course ? `I couldn't find ${q.course} in D2L.` : "Which class is the quiz for?" };
     const quiz = hit?.x ?? (q.quiz ? { name: String(q.quiz), about: "", minutes: null, due: null } : null);
+    classMem.note(course.id, quiz?.name ?? null);
     const { r, used } = await prepQuiz(portal, course, quiz, () => {});
     if (!r.ok) return { ok: false, text: r.text };
     const questions = (r.data.questions ?? []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4);
@@ -1466,7 +1492,9 @@ ipcMain.handle("milo:grade-now", async (_e, course: string, portal?: string) => 
   // D2L's own number first (exact), then Milo's gradebook
   if (portal) {
     try {
-      const c = d2lMatch(String(course), await d2lCourses(portal));
+      const list = await d2lCourses(portal);
+      const c = String(course).trim() ? d2lMatch(String(course), list) : list.find((x) => x.id === classMem.context().recentCourseId) ?? null;
+      if (c) classMem.note(c.id);
       const d = c ? await d2lSheet(portal, c) : null;
       bb("d2l", "grade_now", { course, matched: c?.short ?? null, current: d?.sheet.current_percent ?? null });
       if (d?.sheet.current_percent != null) return { ok: true, text: `You've got a ${d.sheet.current_percent}% in ${d.sheet.course} right now.` };
@@ -2492,11 +2520,15 @@ ipcMain.handle("milo:account-verify", async (_e, email: string, code: string) =>
 });
 ipcMain.handle("milo:account-signout", () => {
   signOut();
+  forgetClassContext();
+  drafts.clear();
   track("sign_out");
   return account();
 });
 // Signed in from the browser link: catch up and tell the window.
 onAccountChange(async () => {
+  forgetClassContext(); // maybe someone else on this Mac now
+  drafts.clear();
   const id = userId();
   if (id) identify(id, account().email);
   await syncMemories();
@@ -2608,6 +2640,7 @@ app.whenReady().then(() => {
   // one signed-in answer for every window: when D2L comes back, Home and the frog update by themselves
   onExtensionConnected(() => recheckOnConnect());
   onD2lState((s) => {
+    if (s === "signin") (forgetClassContext(), drafts.clear()); // signed out of school: start clean (shared Macs)
     const v = { ok: s === "ok" };
     toOverlay("milo:d2l-state", v);
     toHome("milo:d2l-state", v);

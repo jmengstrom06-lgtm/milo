@@ -113,6 +113,26 @@ function waitForLoad(tabId, ms = 8000) {
   });
 }
 
+// Only D2L Brightspace's own hosts (the school's *.brightspace.com, or D2L's own domains), over https,
+// on a /d2l/ or course-file /content/ path. Anything else is refused, even if Milo's app asks for it.
+const D2L_HOSTS = [".brightspace.com", ".d2l.com", ".desire2learn.com"];
+function d2lHostOk(host) {
+  host = String(host || "").toLowerCase();
+  return D2L_HOSTS.some((d) => host.endsWith(d) && host.length > d.length);
+}
+function d2lUrlOk(href) {
+  let u;
+  try {
+    u = new URL(String(href || ""));
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port) return null;
+  if (!d2lHostOk(u.hostname)) return null;
+  if (!/^\/(d2l|content)\//.test(u.pathname)) return null;
+  return u;
+}
+
 async function run(cmd, args) {
   switch (cmd) {
     case "status":
@@ -120,10 +140,12 @@ async function run(cmd, args) {
     case "d2l_fetch": {
       // Read the student's D2L with the sign-in they already have in Chrome. Only D2L's own addresses
       // (https, a /d2l/ or course-file /content/ path), only reading (GET). Never anything else, never sending anything.
-      const u = new URL(String(args.url || ""));
-      if (u.protocol !== "https:" || !/^\/(d2l|content)\//.test(u.pathname)) throw new Error("Only D2L pages");
+      const u = d2lUrlOk(args.url);
+      if (!u) throw new Error("Only D2L pages");
       const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "follow" });
       const type = r.headers.get("content-type") || "";
+      // sent somewhere else (usually the school's sign-in page): report where, never pass that page back
+      if (!d2lHostOk(new URL(r.url).hostname)) return { s: 401, t: "", b: null, url: r.url };
       if (!args.binary) return { s: r.status, t: type, b: (await r.text()).slice(0, 4e6), url: r.url };
       if (!r.ok) return { s: r.status, t: type, b: null, url: r.url };
       const buf = new Uint8Array(await r.arrayBuffer());
