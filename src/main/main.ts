@@ -21,6 +21,7 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import dotenv from "dotenv";
 import { speak } from "./voice";
+import { closeLocalVoice, exitSafely } from "./onDevice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE } from "./blackbox";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
@@ -2492,10 +2493,10 @@ ipcMain.handle("milo:perm-ask", async (_e, kind: string) => {
   return true;
 });
 /** Screen Recording only takes effect after a restart. */
-ipcMain.handle("milo:relaunch", () => {
+ipcMain.handle("milo:relaunch", async () => {
   bb("setup", "relaunch", {});
   app.relaunch();
-  app.exit(0);
+  await exitSafely(0); // app.exit skips before-quit: free the voice session first or onnxruntime aborts
 });
 
 ipcMain.handle("milo:mic-access", async () => {
@@ -2720,6 +2721,16 @@ app.whenReady().then(() => {
   startUpdater(() => tray.refresh());
 });
 
+// The on-device voice's native session must be freed before Milo exits, or onnxruntime aborts the process at
+// exit (a crash report). Hold the first quit, free it (6s at most; normally instant), then quit for real. Always runs, so the Mac
+// smoke test's Quit flow covers this path.
+let voiceClosed = false;
+app.on("before-quit", (e) => {
+  if (voiceClosed) return;
+  voiceClosed = true;
+  e.preventDefault();
+  void Promise.race([closeLocalVoice(), new Promise((r) => setTimeout(r, 6000))]).finally(() => setImmediate(() => app.quit()));
+});
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   stopFocus();

@@ -1,0 +1,176 @@
+# On-device voice (Kokoro) and lecture transcription (whisper.cpp) with the REAL models on GitHub's Mac.
+# $0: no AI account or keys, so it is not one of the paid real-AI benches. Models come from HuggingFace and are
+# cached between runs. Checks: Kokoro makes audible speech for 3 Milo lines within a time budget; whisper.cpp
+# transcribes a macOS `say` clip under a word-error bar; whisper understands Kokoro's own audio; every model file
+# matches its pinned SHA-256. Also runs every night (nightly.yml calls this file). See tests-e2e/onDevice.ts.
+name: on-device
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths:
+      - "src/main/models.ts"
+      - "src/main/modelStore.ts"
+      - "src/main/kokoro.ts"
+      - "src/main/voiceRouter.ts"
+      - "src/main/whisper.ts"
+      - "src/main/onDevice.ts"
+      - "scripts/build-whisper.js"
+      - "tests-e2e/onDevice.ts"
+      - "src/main/main.ts"
+      - "src/main/speechChunks.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/on-device.yml"
+
+concurrency:
+  group: on-device-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  on-device:
+    name: on-device
+    runs-on: macos-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.milo-models
+          key: milo-models-${{ hashFiles('src/main/models.ts') }}
+          restore-keys: milo-models-
+      - name: whisper.cpp build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            dist/milo-whisper
+            dist/milo-whisper.stamp
+          key: milo-whisper-${{ runner.arch }}-${{ hashFiles('scripts/build-whisper.js') }}
+      - name: Real models
+        shell: bash
+        env:
+          MILO_REQUIRE_WHISPER: "1"
+        run: |
+          mkdir -p status
+          START=$(date +%s)
+          export MODELS_DIR="$HOME/.milo-models"
+          set +e
+          { npm run build:whisper && npx tsx tests-e2e/onDevice.ts; } 2>&1 | tee run.log
+          CODE=${PIPESTATUS[0]}
+          set -e
+          node tools/nightly-status.cjs on-device "$CODE" "$(( $(date +%s) - START ))" run.log
+          {
+            echo "### On-device models"
+            echo '```'
+            grep -E '^(PASS|FAIL|METRIC|PIN|REVISION|SCORE)' run.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$CODE"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-on-device
+          overwrite: true
+          path: |
+            status/
+            test-results/on-device/
+          if-no-files-found: ignore
+
+  # The installable app is universal (Apple chip + Intel), built by `npm run dist`. Build it the same way here
+  # (unsigned, nothing shipped) and prove the merge kept both architectures of the new native pieces, that it
+  # launches and quits, and that a signed copy verifies.
+  universal:
+    name: universal-build
+    runs-on: macos-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the universal app like a release (unsigned)
+        env:
+          MILO_UNIVERSAL: "1"
+          MILO_REQUIRE_WHISPER: "1"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm run build
+          npx electron-builder --mac dir --universal -c.mac.identity=null --publish never
+      - name: Both architectures are in the app
+        shell: bash
+        run: |
+          APP=release/mac-universal/Milo.app
+          ORT="$APP/Contents/Resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/darwin"
+          fail=0
+          has() { # file, arch...
+            local f="$1"; shift
+            if [ ! -f "$f" ]; then echo "FAIL missing $f"; fail=1; return; fi
+            echo "$(lipo -archs "$f")  <- $f"
+            for a in "$@"; do lipo "$f" -verify_arch "$a" || { echo "FAIL $f lacks $a"; fail=1; }; done
+          }
+          has "$APP/Contents/MacOS/Milo" arm64 x86_64
+          has "$APP/Contents/Resources/milo-whisper" arm64 x86_64
+          has "$APP/Contents/Resources/milo-hands" arm64 x86_64
+          for f in "$ORT"/arm64/*.node "$ORT"/arm64/*.dylib; do has "$f" arm64; done
+          for f in "$ORT"/x64/*.node "$ORT"/x64/*.dylib; do has "$f" x86_64; done
+          [ -d "$APP/Contents/Resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/linux" ] && { echo "FAIL linux binaries shipped"; fail=1; }
+          du -sh "$APP"
+          exit "$fail"
+      - name: The voice runtime and whisper load on both architectures
+        shell: bash
+        run: |
+          APP="$PWD/release/mac-universal/Milo.app"
+          RES="$APP/Contents/Resources"
+          # The app requires these from inside app.asar (Electron redirects native files to app.asar.unpacked).
+          # Check it that way, and that the unpacked copy stands on its own too. listSupportedBackends() calls
+          # into the native binary, so this proves the right slice really loaded.
+          JS="for (const base of ['$RES/app.asar/node_modules', '$RES/app.asar.unpacked/node_modules']) {
+                const o = require(base + '/onnxruntime-node');
+                const b = o.listSupportedBackends().map((x) => x.name);
+                if (!b.includes('cpu')) { console.error('no cpu backend from ' + base); process.exit(2); }
+                console.log(process.arch, 'onnxruntime ok from', base.split('/').slice(-2).join('/'), b.join(','));
+              }
+              const p = require('$RES/app.asar/node_modules/phonemize');
+              if (!p.phonemize('hello').length) process.exit(3);
+              console.log(process.arch, 'phonemize ok');"
+          load() { ELECTRON_RUN_AS_NODE=1 "$@" "$APP/Contents/MacOS/Milo" -e "$JS"; }
+          load
+          "$RES/milo-whisper" --help > /dev/null 2>&1 || { echo "FAIL whisper (arm64) does not run"; exit 1; }
+          echo "arm64 whisper ok"
+          if softwareupdate --install-rosetta --agree-to-license > /dev/null 2>&1 || arch -x86_64 /usr/bin/true 2>/dev/null; then
+            load arch -x86_64
+            arch -x86_64 "$RES/milo-whisper" --help > /dev/null 2>&1 || { echo "FAIL whisper (x86_64) does not run"; exit 1; }
+            echo "x86_64 whisper ok"
+          else
+            echo "::warning::Rosetta unavailable: Intel slices checked by lipo only"
+          fi
+      - name: A signed copy verifies, launches and quits
+        shell: bash
+        env:
+          MILO_SMOKE_APP: ${{ runner.temp }}/signed/Milo.app/Contents/MacOS/Milo
+          MILO_SMOKE_OUT: test-results/universal-smoke
+          MILO_SMOKE_IDLE_SECONDS: "5"
+        run: |
+          mkdir -p "$RUNNER_TEMP/signed"
+          cp -R release/mac-universal/Milo.app "$RUNNER_TEMP/signed/"
+          codesign --force --deep --sign - "$RUNNER_TEMP/signed/Milo.app"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/signed/Milo.app"
+          npm run smoke:mac
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: universal-build
+          path: test-results/universal-smoke/
+          if-no-files-found: ignore

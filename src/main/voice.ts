@@ -1,9 +1,13 @@
 import { log as bb } from "./blackbox";
 import { limited } from "./limiter";
 import { account, backend } from "./account";
+import { prefs } from "./prefs";
+import { localVoice } from "./onDevice";
+import { VoiceRouter, type SpeakResult } from "./voiceRouter";
 
-// Milo's voice: ElevenLabs text-to-speech, called from the main process so the key stays private.
-// Falls back (in the renderer) to the Mac's built-in voice if there's no key or the call fails.
+// Milo's voice. First choice (the default setting): Kokoro on this Mac (free, private, works offline).
+// Backup, automatically, whenever Kokoro isn't ready or fails: ElevenLabs, called from the main process so the key
+// stays private. Last resort (in the renderer): the Mac's built-in voice.
 
 const DEFAULT_VOICE = "bIHbv24MWmeRgasZH58o"; // ElevenLabs premade "Will": young, upbeat, conversational
 
@@ -11,7 +15,13 @@ const DEFAULT_VOICE = "bIHbv24MWmeRgasZH58o"; // ElevenLabs premade "Will": youn
  * One line of speech as MP3. `around` = the sentences before/after this one, so a line split into
  * sentences still sounds like one smooth thought.
  */
-export async function speak(
+let router: VoiceRouter | null = null;
+export function speak(text: string, urgent = false, around: { previous?: string; next?: string } = {}): Promise<SpeakResult> {
+  router ??= new VoiceRouter({ local: localVoice, log: (e, d) => bb("voice", e, d) });
+  return router.speak(text, prefs().voiceEngine, (t) => cloudSpeak(t, urgent, around));
+}
+
+async function cloudSpeak(
   text: string,
   urgent = false,
   around: { previous?: string; next?: string } = {}

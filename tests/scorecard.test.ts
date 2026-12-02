@@ -115,10 +115,19 @@ describe("suite status file (tools/nightly-status.cjs)", () => {
 
 describe("nightly.yml stays in sync with the report", () => {
   const yml = fs.readFileSync(path.join(__dirname, "../.github/workflows/nightly.yml"), "utf8");
-  it("NIGHTLY_EXPECTED lists exactly the matrix suites plus the two Mac suites", () => {
+  it("NIGHTLY_EXPECTED lists exactly the matrix suites plus the two Mac suites and on-device", () => {
     const matrix = yml.match(/suite:\s*\[([^\]]+)\]/)![1].split(",").map((x) => x.trim());
     const expected = yml.match(/NIGHTLY_EXPECTED:\s*(\S+)/)![1].split(",");
-    expect([...expected].sort()).toEqual([...matrix, "mac-build", "mac-smoke"].sort());
+    expect([...expected].sort()).toEqual([...matrix, "mac-build", "mac-smoke", "on-device"].sort());
+  });
+  it("the on-device suite is called by the nightly, waited for by the report, and writes its status", () => {
+    expect(yml).toMatch(/on-device:\s*\n\s*needs: gate[\s\S]{0,120}uses: \.\/\.github\/workflows\/on-device\.yml/);
+    expect(yml).toMatch(/report:\s*\n\s*needs: \[[^\]]*on-device/);
+    const od = fs.readFileSync(path.join(__dirname, "../.github/workflows/on-device.yml"), "utf8");
+    expect(od).toContain("workflow_call:");
+    expect(od).toContain("node tools/nightly-status.cjs on-device");
+    expect(od).toContain("name: nightly-on-device");
+    expect(od).not.toMatch(/ANTHROPIC|secrets\./); // $0: never touches the paid AI account
   });
   it("no suite status is written by an inline node -e script (a quote once broke every suite)", () => {
     expect(yml).not.toMatch(/node -e '[\s\S]{0,400}status\/\$\{\{ matrix\.suite/);
