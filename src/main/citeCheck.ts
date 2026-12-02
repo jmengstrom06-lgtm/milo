@@ -3,6 +3,7 @@
 // student to check (it may be invented); a reference never cited is left out of the list. Pure (tested).
 
 import { split, type Source } from "./citations";
+import { unhighlightProcess } from "./researchProcess";
 
 type Style = "APA" | "MLA";
 export type Found = { part: number; raw: string; name: string; year?: string; end: number };
@@ -52,7 +53,7 @@ export function inTextCitations(text: string, style: Style, part = 0): Found[] {
 
 /** Which sources are cited, and which citations match no source. (pure) */
 export function checkCitations(texts: string[], srcs: Pick<Source, "authors" | "year">[], style: Style): { cited: boolean[]; unknown: Found[] } {
-  const all = texts.join("\n");
+  const all = texts.map(unhighlightProcess).join("\n"); // Milo's highlight notes aren't citations
   // generous on purpose: a source is kept if its name shows up at all, so a citation the parser misses never costs a real reference
   const cited = srcs.map((s) => new RegExp(`(?<!\\p{L})${citeName(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "iu").test(norm(all)));
   const known = (f: Found) =>
@@ -71,7 +72,10 @@ export function checkCitations(texts: string[], srcs: Pick<Source, "authors" | "
 export const CHECK_NOTE = "[CHECK: this source isn't in your reference list]";
 /** The text with a highlighted note after each citation that matches no source. (pure) */
 export function markUnknown(text: string, unknown: Found[]): string {
-  const ends = [...new Set(unknown.map((u) => u.end))].sort((a, b) => b - a);
+  // a citation inside a highlighted [...] spot gets its note just after that spot, never nested inside it
+  const spots = [...text.matchAll(/\[[^[\]]*\]/g)].map((m) => [m.index ?? 0, (m.index ?? 0) + m[0].length]);
+  const after = (e: number) => spots.find(([s, end]) => e > s && e < end)?.[1] ?? e;
+  const ends = [...new Set(unknown.map((u) => after(u.end)))].sort((a, b) => b - a);
   let t = text;
   for (const e of ends) t = `${t.slice(0, e)} ${CHECK_NOTE}${t.slice(e)}`;
   return t;

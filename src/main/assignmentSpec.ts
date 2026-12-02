@@ -203,7 +203,7 @@ export async function buildSpec(brief: string): Promise<Spec | null> {
   return s.parts.length ? s : null;
 }
 
-export type Written = { heading: string; words: number; sources: number; placeholders: number };
+export type Written = { heading: string; words: number; sources: number; placeholders: number; steps?: number };
 /** Did the finished work meet the spec? One line per requirement, true when met. (pure) */
 export function complianceOf(spec: Spec, done: Written[], distinctSources: number): { ok: boolean; label: string }[] {
   const out: { ok: boolean; label: string }[] = [];
@@ -217,5 +217,7 @@ export function complianceOf(spec: Spec, done: Written[], distinctSources: numbe
   if (thin.length) out.push({ ok: false, label: `Needs more sources: ${thin.map((d) => d.heading).join(", ")}` });
   const holes = done.reduce((n, d) => n + d.placeholders, 0);
   if (holes) out.push({ ok: false, label: `${holes} spot${holes > 1 ? "s" : ""} marked for your own example` });
+  const steps = done.reduce((n, d) => n + (d.steps ?? 0), 0);
+  if (steps) out.push({ ok: false, label: `${steps} research step${steps > 1 ? "s" : ""} highlighted: keep each only if it's true` });
   return out;
 }
