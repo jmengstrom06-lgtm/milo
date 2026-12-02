@@ -126,7 +126,6 @@ export function asksSyllabus(raw: string): boolean {
   // "the syllabus quiz" is an item's name, not the syllabus
   const named = /\bsyllab\w*\s+(quiz|quizzes|assignment|test|exam|activity|acknowledg\w*|check|agreement|scavenger|module)\b/;
   if (/\bsyllab/.test(t.replace(new RegExp(named.source, "g"), " "))) return true;
-  if (named.test(t)) return false;
   // what an exam or part is worth comes from the syllabus when D2L has no weights
   if (/^(how much|what percent(age)?|what %)\b.*\b(worth|count|counts|of (my|the) (final )?grade|weighted)\b/.test(t)) return true;
   return /\b(late|attendance|absence|make-?up|extra credit|regrade|ai|chatgpt|collaboration|academic integrity|participation|grading|exam|phone|cheating|plagiarism)\s+(polic(?:y|ies)|rules?)\b/.test(t) || /\blate penalt(y|ies)\b/.test(t) || /\boffice hours\b/.test(t);

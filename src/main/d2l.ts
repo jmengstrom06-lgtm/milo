@@ -396,9 +396,9 @@ export async function calendarDue(portal: string, days = 60, now = Date.now()): 
   return [...out.values()].sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
 }
 /** The calendar entry as the radar's item (local wall-clock date). (pure) */
-export function calendarAssignment(e: CalendarDue, done?: boolean | null): Assignment {
+export function calendarAssignment(e: CalendarDue, done?: boolean | null, checked = false): Assignment {
   const d = new Date(e.end);
-  return { title: e.title, course: e.course, due: human(d), due_iso: localIso(d), kind: e.kind, url: e.url, source: "feed", ...(done != null ? { done } : {}) };
+  return { title: e.title, course: e.course, due: human(d), due_iso: localIso(d), kind: e.kind, url: e.url, source: "feed", ...(done != null ? { done } : {}), ...(checked ? { checked: true } : {}) };
 }
 /** Everything due across all classes, from D2L's calendar (yesterday through `days` ahead). */
 export async function dueSoon(portal: string, days = 60): Promise<Assignment[]> {

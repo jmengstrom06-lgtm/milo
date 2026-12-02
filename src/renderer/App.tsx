@@ -2509,8 +2509,9 @@ export default function App() {
   const radarAfter = useRef<((ok: boolean) => void) | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const radarBusy = useRef(false); // is now a bad moment to interrupt? (kept fresh every render, below)
-  // a D2L read with fresh turn-in status for every class is the whole truth; otherwise keep what's known
-  const ingest = (items: ScanItem[], d2l = false, complete = false) => setRadar(mergeScan(radarRef.current, items, Date.now(), d2l ? { complete, via: "d2l" } : {}));
+  // each source drops what it stops listing in the range it covers (D2L's read: yesterday to 60 days; a feed: all)
+  // (a page-reading scan names no source: it never drops anything)
+  const ingest = (items: ScanItem[], via?: string, covers?: { from: number; to: number }) => setRadar(mergeScan(radarRef.current, items, Date.now(), via ? { via, covers } : {}));
   /** Read the calendar feed (if connected) into the radar. Resolves true if it worked. */
   const scanFeed = async (): Promise<boolean> => {
     if (!feed) return false;
@@ -2523,8 +2524,8 @@ export default function App() {
     bb("feed_scan", { ok: true, items: items.length });
     if (!portal) {
       // no hidden D2L scan to bump the scan count: count this one
-      setRadar({ ...mergeScan(radarRef.current, items, Date.now()) });
-    } else ingest(items);
+      setRadar({ ...mergeScan(radarRef.current, items, Date.now(), { via: "feed", covers: { from: -Infinity, to: Infinity } }) });
+    } else ingest(items, "feed", { from: -Infinity, to: Infinity });
     return true;
   };
   const scanRadar = (after?: (ok: boolean) => void) => {
@@ -2534,7 +2535,7 @@ export default function App() {
       void window.milo.d2lDue(portal).then((r) => {
         bb("radar_d2l", r.ok ? { ok: true, items: r.items.length } : { ok: false, signin: r.signin });
         if (r.ok) {
-          ingest(r.items, true, !!r.complete); // D2L's own read: the whole truth only when its turn-in status is fresh
+          ingest(r.items, "d2l", r.covers ?? { from: 0, to: 0 }); // turn-in status only where D2L just said it
           if (after) after(true);
           else checkAlerts();
           return;

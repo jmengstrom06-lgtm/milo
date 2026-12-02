@@ -434,18 +434,22 @@ describe("Milo's D2L code reads the fake D2L", () => {
     expect(snapshotText(all, t)).toContain(`due in the next 7 days (today through a week out) ${counts.week}.`);
   }, 30000);
 
-  it("RC3 due list: says the turn-in status is the whole truth only when every class was just read", async () => {
+  it("RC3 due list: turn-in status is marked fresh per class, only for classes just read (no extra reads)", async () => {
     const { dueRead, forgetClasses, readClasses } = await import("../src/main/classData");
     forgetClasses();
     const cold = await dueRead(portal);
-    expect(cold.complete).toBe(false); // no fresh read: the radar must keep what it knew
     expect(cold.items.length).toBeGreaterThan(0);
+    expect(cold.items.some((x) => x.checked)).toBe(false); // nothing read fresh: no status claimed
+    const reads = d2l.state().requests.length;
+    await dueRead(portal);
+    expect(d2l.state().requests.length - reads).toBeLessThanOrEqual(2); // the calendar (and courses), nothing per class
     await readClasses(portal, "calc", { fresh: true });
-    expect((await dueRead(portal)).complete).toBe(false); // one class only
+    const one = await dueRead(portal);
+    expect([...new Set(one.items.filter((x) => x.checked).map((x) => x.course))]).toEqual(["Calculus I"]); // per class
     await readClasses(portal, "all classes", { fresh: true });
     const warm = await dueRead(portal);
-    expect(warm.complete).toBe(true);
-    expect(warm.items.map((x) => x.title)).toEqual(expect.arrayContaining(cold.items.map((x) => x.title)));
+    expect(warm.items.every((x) => x.checked)).toBe(true);
+    expect(warm.covers.to - warm.covers.from).toBe(61 * 86400e3);
     // the only additions: past-due work D2L says wasn't turned in (shown for a week once turn-ins are read)
     const extra = warm.items.filter((x) => !cold.items.some((y) => y.title === x.title));
     expect(extra.map((x) => [x.title, x.done])).toEqual([["Lab 3: Minerals Worksheet", false]]);

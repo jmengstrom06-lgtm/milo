@@ -1549,7 +1549,7 @@ ipcMain.handle("milo:d2l-courses", async (_e, portal: string) => {
 ipcMain.handle("milo:d2l-due", async (_e, portal: string) => {
   try {
     const r = await dueRead(String(portal)); // the class store: same items and counts as every other answer
-    return { ok: true as const, items: r.items, complete: r.complete };
+    return { ok: true as const, items: r.items, covers: r.covers };
   } catch (e) {
     return { ok: false as const, signin: e instanceof SignInNeeded, text: (e as Error).message };
   }

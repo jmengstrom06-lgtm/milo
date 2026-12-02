@@ -10,6 +10,8 @@ const ms = (iso: string | null | undefined): number | null => {
   const t = iso ? Date.parse(iso) : NaN;
   return isNaN(t) ? null : t;
 };
+/** Same name and dates this close = the same item (time zones and rounding differ; weekly repeats don't). */
+export const SAME_ITEM_MS = 2 * 3600e3;
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 export const courseOf = (c: Course): LmsCourse => ({ id: String(c.id), name: c.name, short: c.short, code: c.code });
 
@@ -62,8 +64,9 @@ export function buildD2lStore(all: Course[], read: ClassInfo[], calendar: Calend
     const n = norm(e.title);
     const at = ms(e.end);
     const same = c.work.filter((w) => norm(w.title) === n);
-    // already there with this very date (its due or close date): nothing new
-    if (same.some((w) => w.due === at || w.closes === at)) continue;
+    // already there with (nearly) this date, its due or close date: the same item, not a repeat
+    const near = (t: number | null) => t != null && at != null && Math.abs(t - at) <= SAME_ITEM_MS;
+    if (same.some((w) => near(w.due) || near(w.closes))) continue;
     // an item with this name and no date takes the calendar's date (never drop a due date)
     const dateless = same.find((w) => w.due == null && w.closes == null);
     if (dateless) {

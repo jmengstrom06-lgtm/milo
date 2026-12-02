@@ -296,12 +296,12 @@ export const forgetClasses = () => (cache = null);
 export async function dueList(portal: string, now = Date.now()): Promise<Assignment[]> {
   return (await dueRead(portal, now)).items;
 }
-/** dueList, plus whether the turn-in status in it is fresh for EVERY class (a full read under 5 minutes old).
- *  Only then may the radar treat it as the whole truth (replace its remembered done flags). */
-export async function dueRead(portal: string, now = Date.now()): Promise<{ items: Assignment[]; complete: boolean }> {
+/** dueList, plus the date range D2L's calendar lists in full (so the radar can drop what D2L removed). Each item is
+ *  `checked` when its class's turn-in status was read in the last 5 minutes (per class); only then is `done` news.
+ *  No extra D2L reads: turn-in status comes from the last class read, if it's fresh. */
+export async function dueRead(portal: string, now = Date.now()): Promise<{ items: Assignment[]; covers: { from: number; to: number } }> {
   const calendar = await calendarDue(portal, 60, now);
   const snap = cachedSnapshot(portal);
-  const complete = !!snap?.all;
   const store = storeOf({ at: now, classes: snap?.classes ?? [], all: false, calendar }, now);
   const url = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
   const items = store.courses
@@ -311,10 +311,10 @@ export async function dueRead(portal: string, now = Date.now()): Promise<{ items
           const t = dueAt(w);
           return t != null && t < now + 60 * 86400e3 && (t >= now || stillShown(t, w.done, now)); // past: the shared rule
         })
-        .map((w) => calendarAssignment({ title: w.title, courseId: Number(c.course.id), course: c.course.short, end: new Date(dueAt(w)!).toISOString(), kind: w.kind, url: url.get(`${c.course.id}|${w.title}`) }, w.done))
+        .map((w) => calendarAssignment({ title: w.title, courseId: Number(c.course.id), course: c.course.short, end: new Date(dueAt(w)!).toISOString(), kind: w.kind, url: url.get(`${c.course.id}|${w.title}`) }, w.done, c.detail))
     )
     .sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
-  return { items, complete };
+  return { items, covers: { from: now - 86400e3, to: now + 60 * 86400e3 } };
 }
 
 /** "What's my grade in calc": D2L's own number, or the running grade worked out from the scored items and weights

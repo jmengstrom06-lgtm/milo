@@ -106,7 +106,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   async function radarList(days: number): Promise<Out> {
     const now = Date.now();
     const d = await dueRead(env.portal);
-    const r = mergeScan(emptyRadar(), d.items, now, { complete: d.complete, via: "d2l" });
+    const r = mergeScan(emptyRadar(), d.items, now, { via: "d2l", covers: d.covers });
     const all = listDue(r, now, days);
     const rows = all.slice(0, 8); // the card shows 8; the count is the whole list
     const line = listLine(all, days, now, days <= 7 ? pastDue(r, now) : []);
