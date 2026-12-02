@@ -22,7 +22,7 @@ type Snap = {
 };
 export type WebStep = { say: string; action: string; screenPt: { x: number; y: number } | null };
 export type WebResult =
-  | { status: "done" | "ask" | "stopped"; text: string; replayed?: boolean }
+  | { status: "done" | "ask" | "stopped"; text: string; replayed?: boolean; unsure?: boolean }
   | { status: "blocked"; text: string; blocker: string }
   | { status: "need_screen"; text: string; history: string[] }
   | { status: "error"; text: string };
