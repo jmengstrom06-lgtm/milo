@@ -190,7 +190,9 @@ async function main() {
     const paras = (made as { paras: { text: string; role: string }[] } | null)?.paras ?? [];
     const body = r.texts.join("\n\n");
     const refs = paras.filter((p) => p.role === "cited").length;
-    const failed = r.checks.filter((c) => !c.ok && !/spot/.test(c.label)).map((c) => c.label);
+    // a highlighted research step is left for the student on purpose, like a [YOUR EXAMPLE] spot;
+    // the journal check above already fails anything still stated as fact
+    const failed = r.checks.filter((c) => !c.ok && !/spot|research step/.test(c.label)).map((c) => c.label);
     const talked = r.texts.findIndex((t) => notAssignmentText(t) || /\*\*/.test(t));
     const why =
       paras.filter((p) => p.role === "heading").length < spec.parts.length ? "missing headings" :
