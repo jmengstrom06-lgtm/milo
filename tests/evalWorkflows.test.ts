@@ -23,6 +23,8 @@ describe("PR bench workflows", () => {
         expect(y).toContain('if [ "$EVAL" = "false" ]; then');
         expect(y).toContain('if [ "$EVAL" != "true" ]; then echo "::error::Could not tell which files changed; failing safe."; exit 1; fi');
         expect(y).toMatch(/"src\/main\/gateway\.ts"/);
+        // a renamed bench file counts by its old name too
+        expect(y).toContain(".filename, (.previous_filename // empty)");
       }
       expect(y).toContain(`\${{ ${SLICE_EXPR} && 'PR slice' || 'full' }}`);
     });
