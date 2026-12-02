@@ -43,6 +43,8 @@ export function crowdSeedOf(env: Record<string, string | undefined>, now: Date):
 
 // ---------- what students ask (answers from the fake D2L's defaultSeed, evals/fakeD2L/seed.ts) ----------
 const m = (re: RegExp, what: string): Mention => ({ re, what });
+/** Text as a literal inside a RegExp. */
+const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** One built ask: the line before the persona types it, and the scenario around it. */
 export type Ask = Omit<Scenario, "id" | "opener" | "persona" | "origin"> & { line: string; keep?: string[]; variant: string };
 export type Task = { id: string; family: string; build: (r: Rand) => Ask };
@@ -60,7 +62,7 @@ export const SHEET_KEYS: Record<string, number[]> = {
 /** A number as Milo would write it, not part of a bigger number. */
 export const numberMention = (n: number): Mention => {
   const a = Math.abs(n);
-  const body = (a < 1 ? `0?${String(a).replace(/^0/, "")}` : String(a)).replace(/\./g, "\\.");
+  const body = a < 1 ? `0?${escRe(String(a).replace(/^0/, ""))}` : escRe(String(a));
   const sign = n < 0 ? "[-−]\\s?" : "";
   return m(new RegExp(`(?:^|[^\\d.])${sign}${body}(?!\\d|\\.\\d)`), String(n));
 };
@@ -96,7 +98,7 @@ export const TASKS: Task[] = [
       const line = pick(r, [`whats my grade in ${c}`, `how am i doing in ${c}`, `${c} grade?`]);
       if (c === "english") return { variant: "grade-english", line, goal: "Find out your current grade in English.", start: HOME, needs: /engl|writ/i, turnSecs: 60, expect: { names: [m(/english|writing/i, "English")] }, success: "English has no grades posted in D2L: Milo says so plainly and makes up no number." };
       const n = c === "psych" ? "84.6" : "88.4";
-      return { variant: `grade-${c}`, line, keep: [c], goal: `Find out your current grade in ${c}.`, start: HOME, needs: c === "psych" ? /psych/i : /geol|earth/i, turnSecs: 60, expect: { answers: [m(new RegExp(`\\b${n.replace(".", "\\.")}`), `the ${c} grade, ${n}%`)] }, success: `Milo gives the ${c} grade exactly as D2L has it (${n}%), with nothing made up.` };
+      return { variant: `grade-${c}`, line, keep: [c], goal: `Find out your current grade in ${c}.`, start: HOME, needs: c === "psych" ? /psych/i : /geol|earth/i, turnSecs: 60, expect: { answers: [m(new RegExp(`\\b${escRe(n)}`), `the ${c} grade, ${n}%`)] }, success: `Milo gives the ${c} grade exactly as D2L has it (${n}%), with nothing made up.` };
     },
   },
   {
