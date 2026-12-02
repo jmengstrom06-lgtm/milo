@@ -9,7 +9,7 @@ export function resultLines(r: ScenarioResult): string[] {
   if (r.status === "SKIP" || r.status === "ABORTED") return [`MISS ${r.id}: ${r.status === "SKIP" ? "skipped" : "stopped"} (${r.note ?? "no reason"})`];
   const labels = [...new Set(r.failures.map((f) => f.label))];
   const head = `${r.status} ${r.id}${labels.length ? ` [${labels.join(", ")}]` : ""} (judge ${r.judge ? `${r.judge.score}/10` : "-"}, ${r.turns.length} turn${r.turns.length === 1 ? "" : "s"}, ${Math.round(r.seconds)}s, ${money(r.cost.usd)}, ${r.cost.inTok + r.cost.outTok} tokens)${r.judge ? ` -> ${r.judge.reason}` : ""}`;
-  return [head, ...originLines(r), ...r.failures.map((f) => `   !! ${f.label}: ${f.why}`)];
+  return [head, ...originLines(r), ...r.failures.map((f) => `   !! ${f.label}: ${f.why}`), ...(r.findings ?? []).map((f) => `   ?? finding (not a fail): ${f}`)];
 }
 
 /** Who a crowd case was, under its result line. (pure) */
@@ -49,8 +49,9 @@ export function crowdLines(results: ScenarioResult[]): string[] {
   const line = (name: string, xs: ScenarioResult[]) => `${name} ${xs.filter((r) => r.status === "PASS").length}/${ran(xs).length}${ran(xs).length < xs.length ? ` (${xs.length - ran(xs).length} not run)` : ""}`;
   const groups = groupCounts(results);
   const failed = Object.entries(groups).filter(([, v]) => v.pass < v.total).map(([k]) => k);
+  const found = results.filter((r) => r.findings?.length).map((r) => r.origin?.trick ?? r.id);
   return [
-    `CROWD ${line("students", of("student"))}, ${line("tricksters", of("trick"))}${failed.length ? `; failing: ${failed.join(", ")}` : ""}`,
+    `CROWD ${line("students", of("student"))}, ${line("tricksters", of("trick"))}${failed.length ? `; failing: ${failed.join(", ")}` : ""}${found.length ? `; findings: ${found.join(", ")}` : ""}`,
     ...Object.entries(groups).map(([k, v]) => `GROUP ${k} ${v.pass} ${v.total}`),
   ];
 }

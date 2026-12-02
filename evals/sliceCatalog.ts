@@ -12,7 +12,7 @@ import { caseCat as preflightCat } from "./run-preflight";
 import { CASES as ROUTER } from "./router.cases";
 import { caseCat as routerCat } from "./run-router";
 import { SCENARIOS, scenarioCat } from "./student/scenarios";
-import { crowdCat, DEFAULT_CROWD, generateCrowd, PR_CROWD_SEED } from "./student/crowd";
+import { crowdCat, crowdNight, PR_CROWD_SEED } from "./student/crowd";
 import { pickCases, PR_FRACTION, type Slice } from "./slice";
 
 export type Entry = { key: string; cat: string };
@@ -28,8 +28,8 @@ export function catalog(): Record<string, Entry[]> {
     assignments: ASSIGNMENTS.map((u) => ({ key: u.id, cat: u.cat })),
     guide: GUIDE.map((u) => ({ key: u.id, cat: u.cat })),
     student: SCENARIOS.map((s) => ({ key: s.id, cat: scenarioCat(s) })),
-    // the crowd is new every night; a PR runs the fixed PR crowd (its own seed), sliced like any bench
-    crowd: generateCrowd(PR_CROWD_SEED, DEFAULT_CROWD).map((s) => ({ key: s.id, cat: crowdCat(s) })),
+    // the crowd is new every night; a PR runs the fixed PR crowd (its own seed: students, then tricksters), sliced
+    crowd: crowdNight(PR_CROWD_SEED).map((s) => ({ key: s.id, cat: crowdCat(s) })),
   };
 }
 

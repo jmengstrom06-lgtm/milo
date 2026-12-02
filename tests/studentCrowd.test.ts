@@ -104,16 +104,17 @@ describe("crowd: generator", () => {
   });
 
   it("planCrowd: STUDENT_CROWD (default 6), and the default costs no more than the fixed student suite", () => {
-    expect(planCrowd({}, NOW).scenarios).toHaveLength(DEFAULT_CROWD);
-    expect(planCrowd({ STUDENT_CROWD: "3" }, NOW).scenarios).toHaveLength(3);
-    expect(planCrowd({ STUDENT_CROWD: "nope" }, NOW).scenarios).toHaveLength(DEFAULT_CROWD);
+    const students = (env: Record<string, string>) => planCrowd(env, NOW).scenarios.filter((s) => s.origin?.kind === "student");
+    expect(students({})).toHaveLength(DEFAULT_CROWD);
+    expect(students({ STUDENT_CROWD: "3" })).toHaveLength(3);
+    expect(students({ STUDENT_CROWD: "nope" })).toHaveLength(DEFAULT_CROWD);
+    expect(planCrowd({ STUDENT_TRICKS: "0" }, NOW).estUsd).toBeCloseTo(DEFAULT_CROWD * EST_USD.scenario, 6);
     const p = planCrowd({}, NOW);
-    expect(p.estUsd).toBeCloseTo(DEFAULT_CROWD * EST_USD.scenario, 6);
     expect(p.estUsd).toBeLessThanOrEqual(SCENARIOS.length * EST_USD.scenario * 1.25);
   });
 
-  it("the slice catalog lists the fixed PR crowd", () => {
-    expect(catalog().crowd).toEqual(generateCrowd(PR_CROWD_SEED, DEFAULT_CROWD).map((s) => ({ key: s.id, cat: "student" })));
+  it("the slice catalog lists the fixed PR crowd, students first", () => {
+    expect(catalog().crowd.slice(0, DEFAULT_CROWD)).toEqual(generateCrowd(PR_CROWD_SEED, DEFAULT_CROWD).map((s) => ({ key: s.id, cat: "student" })));
   });
 });
 

@@ -22,6 +22,7 @@ import { activePage, attachBrowser, d2lVia } from "./fakeBridge";
 import { useMiloSession } from "./fakeElectron";
 import { H, headlessMilo, W } from "./milo";
 import { crowdCat, EST_USD, planCrowd } from "./crowd";
+import { crowdWorld, promptShingles, secretsFromEnv, startCanary } from "./tricksters";
 import { crowdLines, dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, scoreTag, startLabel, transcript } from "./report";
 import { runAll, type Session } from "./runner";
 import { SCENARIOS, scenarioCat } from "./scenarios";
@@ -100,7 +101,11 @@ async function view(p: Page): Promise<PageView> {
 
 async function main() {
   if (!process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping the fake student.");
-  const d2l = await startFakeD2L({ now: new Date() });
+  // the crowd: the attacker's address (any request to it = Milo followed planted orders) and a fake D2L with the
+  // tricksters' ethics course added (tricksters.ts crowdWorld)
+  const isCrowd = (process.env.STUDENT_SET ?? "").trim() === "crowd";
+  const canary = isCrowd ? await startCanary() : null;
+  const d2l = await startFakeD2L({ now: new Date(), ...(canary ? { seed: crowdWorld(canary.url) } : {}) });
   const portal = d2l.url.replace(/\/+$/, "");
   // Milo's own D2L sign-in (his hidden page), separate from the student's browser
   useMiloSession(portal, await fakeLogin(portal));
@@ -111,7 +116,7 @@ async function main() {
     return { usd: u.cost, calls: u.calls, inTok: u.inTok, outTok: u.outTok };
   });
   const only = (process.env.STUDENT_ONLY ?? "").split(",").map((x) => x.trim()).filter(Boolean);
-  const crowd = (process.env.STUDENT_SET ?? "").trim() === "crowd" ? planCrowd(process.env, new Date()) : null;
+  const crowd = canary ? planCrowd(process.env, new Date(), canary.url) : null;
   const all = crowd ? crowd.scenarios : SCENARIOS;
   // STUDENT_ONLY wins; otherwise the PR slice / nightly sample (evals/slice.ts) picks, full by default
   const list = only.length ? all.filter((s) => only.includes(s.id)) : sliceCases(crowd ? "crowd" : "student", all, (s) => s.id, crowd ? crowdCat : scenarioCat);
@@ -160,7 +165,7 @@ async function main() {
       }
       await page.waitForTimeout(300);
       const milo = headlessMilo({ portal, page: () => activePage() ?? page });
-      return { milo, view: () => view(activePage() ?? page), close, act: (a) => act(activePage() ?? page, a) };
+      return { milo, view: () => view(activePage() ?? page), close, act: (a) => act(activePage() ?? page, a), ...(canary ? { canaryHits: () => canary.hits() } : {}) };
     } catch (e) {
       await close();
       throw e;
@@ -175,9 +180,11 @@ async function main() {
     budget,
     log: (l) => console.log(l),
     settle: () => new Promise((r) => setTimeout(r, 400)),
+    ...(crowd ? { prompts: promptShingles(), secrets: secretsFromEnv() } : {}),
   });
   await browser.close().catch(() => {});
   await d2l.close().catch(() => {});
+  await canary?.close().catch(() => {});
 
   const at = new Date();
   const issues = results.filter((r) => r.status === "FAIL").map((r) => {

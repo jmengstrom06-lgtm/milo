@@ -52,7 +52,7 @@ jobs:
         run: |
           set -o pipefail
           npm run eval:student 2>&1 | tee run.log
-      # The crowd (evals/student/crowd.ts): seeded students. On a PR: the fixed PR crowd, sliced.
+      # The crowd (evals/student/crowd.ts): seeded students and tricksters. On a PR: the fixed PR crowd, sliced.
       - name: Fake student crowd (real AI)
         continue-on-error: true
         env:
