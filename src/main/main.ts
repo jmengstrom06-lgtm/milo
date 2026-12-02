@@ -21,6 +21,7 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import dotenv from "dotenv";
 import { speak } from "./voice";
+import { closeLocalVoice, exitSafely } from "./onDevice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE } from "./blackbox";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
@@ -51,7 +52,9 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
-import { checkMath, isQuantitative, type MathVerdict } from "./mathcheck";
+import { checkMath, isQuantitative, mathNote, type MathVerdict } from "./mathcheck";
+import { COULDNT } from "./verify";
+import { postProof } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
@@ -435,8 +438,8 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
   // Math and science checker: work the answer out in code before saying it. Wrong? Redo it with the computed value.
   const L = lesson.data;
   if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
-    const v = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64).catch(() => ({ checked: false, agree: true }) as MathVerdict);
-    if (v.checked && !v.agree && v.computed) {
+    const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64).catch(() => ({ status: "unchecked" as const }));
+    if (v.status === "mismatch" && v.computed) {
       const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${v.computed.join(", ")} for the final answer, which doesn't match "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, {
         pointer,
         focus: focus ? toPx(focus) : undefined,
@@ -444,6 +447,9 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
       });
       if (redo.ok && redo.data.found) lesson = redo;
     }
+    // not confirmed (couldn't check, or the redo still disagrees): he says so, in the lesson itself (RC4)
+    const note = mathNote(v, lesson.data.answer);
+    if (note) lesson = { ...lesson, data: { ...lesson.data, steps: [...lesson.data.steps, note], summary: [lesson.data.summary, note.say].filter(Boolean).join(" ") } };
   }
 
   const t = lesson.data.target;
@@ -1046,7 +1052,7 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
     detail: String(q.body).slice(0, 400),
     link: topicUrl(d.portal, d.course.id, d.topic.topicId),
     undo: { type: "discussion_delete", data: { portal: d.portal, ou: d.course.id, forumId: d.topic.forumId, topicId: d.topic.topicId, ids: posted } },
-    proof: seen === posted.length ? { level: "confirmed", how: `Read the topic back from D2L: all ${posted.length} post${posted.length > 1 ? "s are" : " is"} there.` } : { level: "checked", how: `D2L saved ${posted.length} post${posted.length > 1 ? "s" : ""}${seen >= 0 ? `, ${seen} showed up when I read it back` : ""}.` },
+    proof: postProof(posted.length, seen),
   });
   track("discussion_post", { posts: posted.length, verified: seen === posted.length });
   // done with this one: the next ask picks the next topic, in the same class
@@ -1815,7 +1821,7 @@ async function doTask(task: string) {
       }
       await sleep(300); // let the screen settle before the next look
     }
-    return { ok: true, status: "done", text: "I took a bunch of steps. Check if that's what you wanted!" };
+    return { ok: true, status: "done", text: COULDNT.ranOut, unsure: true };
   } catch (err) {
     return { ok: false, text: (err as Error).message };
   } finally {
@@ -2087,13 +2093,19 @@ ipcMain.handle("milo:rules-level", (_e, classId: string, level: Level) => {
 });
 /** Before Milo fills in, writes or checks work: is the class on screen / named one that follows rules that say no? */
 ipcMain.handle("milo:rules-check", async (_e, act: Act, said: string) => {
-  const rules = loadRules();
-  if (!Object.keys(rules).length) return { ok: true };
-  const w = await frontWindow().catch(() => ({ title: "" }));
-  const r = ruleFor(rules, String(said ?? ""), w.title || "");
-  if (!r || ruleAllows(r.level, act)) return { ok: true };
-  track("rules_held", { act, level: r.level });
-  return { ok: false, text: holdBackLine(r, act) };
+  try {
+    const rules = loadRules();
+    if (!Object.keys(rules).length) return { ok: true };
+    const w = await frontWindow().catch(() => ({ title: "" }));
+    const r = ruleFor(rules, String(said ?? ""), w.title || "");
+    if (!r || ruleAllows(r.level, act)) return { ok: true };
+    track("rules_held", { act, level: r.level });
+    return { ok: false, text: holdBackLine(r, act) };
+  } catch (e) {
+    // the student set rules for a class and they couldn't be read: hold back, never wave it through (RC4)
+    bb("rules", "check_failed", { error: (e as Error).message.slice(0, 120) });
+    return { ok: false, text: COULDNT.rules };
+  }
 });
 
 /** Something dropped on the frog: open it so Milo can see it (files from Finder, links). */
@@ -2519,10 +2531,10 @@ ipcMain.handle("milo:perm-ask", async (_e, kind: string) => {
   return true;
 });
 /** Screen Recording only takes effect after a restart. */
-ipcMain.handle("milo:relaunch", () => {
+ipcMain.handle("milo:relaunch", async () => {
   bb("setup", "relaunch", {});
   app.relaunch();
-  app.exit(0);
+  await exitSafely(0); // app.exit skips before-quit: free the voice session first or onnxruntime aborts
 });
 
 ipcMain.handle("milo:mic-access", async () => {
@@ -2747,6 +2759,16 @@ app.whenReady().then(() => {
   startUpdater(() => tray.refresh());
 });
 
+// The on-device voice's native session must be freed before Milo exits, or onnxruntime aborts the process at
+// exit (a crash report). Hold the first quit, free it (6s at most; normally instant), then quit for real. Always runs, so the Mac
+// smoke test's Quit flow covers this path.
+let voiceClosed = false;
+app.on("before-quit", (e) => {
+  if (voiceClosed) return;
+  voiceClosed = true;
+  e.preventDefault();
+  void Promise.race([closeLocalVoice(), new Promise((r) => setTimeout(r, 6000))]).finally(() => setImmediate(() => app.quit()));
+});
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   stopFocus();

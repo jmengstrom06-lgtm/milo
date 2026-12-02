@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { COULDNT } from "../src/main/verify";
 import { labelNum, sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 
 // A fake page: questions at y positions, a viewport that scrolls, fills that may fail.
@@ -269,5 +270,45 @@ describe("the review's cases", () => {
     const o = await sweepCore(deps, { fill: true, start: "here", range: { from: 2, to: 4 } });
     expect(o.results.map((r) => r.label).sort()).toEqual(["2", "3", "4", "Name"]);
     expect(deps.plan).toBe(plan);
+  });
+});
+
+// RC4: the read-back that checks the answers landed fails closed
+describe("the sweep's read-back can't run", () => {
+  const withBrokenReadBack = (failFrom: number) => {
+    const page = fakePage(sheet(3));
+    let plans = 0;
+    const plan = page.deps.plan;
+    return { ...page.deps, plan: async (skip: string[]) => (++plans >= failFrom ? { ok: false as const, text: "couldn't see the page" } : plan(skip)) };
+  };
+  it("the page can't be read back: never 'all filled', it says it couldn't check", async () => {
+    const o = await sweepCore(withBrokenReadBack(3), { fill: true }); // plans 1-2 read the page; 3+ are the read-back
+    expect(o.unchecked).toBe(true);
+    expect(sweepSummary(o, true)).toBe(`Filled 3. ${COULDNT.readBack}`);
+  });
+  it("a blank refilled, then the re-read fails: it says it couldn't check", async () => {
+    const page = fakePage(sheet(3), { failOnce: ["2"] });
+    let plans = 0;
+    const plan = page.deps.plan;
+    // plans 1-2 read the page, 3-4 are the read-back (2 is still blank), 5 is the re-read after refilling it
+    const o = await sweepCore({ ...page.deps, plan: async (skip: string[]) => (++plans >= 5 ? { ok: false as const, text: "couldn't see" } : plan(skip)) }, { fill: true });
+    expect(o.unchecked).toBe(true);
+  });
+  it("the re-read works and shows other things that aren't blanks: no false warning", async () => {
+    const page = fakePage(sheet(3), { failOnce: ["2"] });
+    const plan = page.deps.plan;
+    const note = { label: "Name", answer: "", kind: "none" as const };
+    const o = await sweepCore({ ...page.deps, plan: async (skip: string[]) => { const p = await plan(skip); return p.ok ? { ...p, items: [...p.items, note] } : p; } }, { fill: true });
+    expect(o.unchecked).toBeUndefined();
+    expect(sweepSummary(o, true)).not.toContain(COULDNT.readBack);
+  });
+  it("read back fine: done, no warning", async () => {
+    const o = await sweepCore(fakePage(sheet(3)).deps, { fill: true });
+    expect(o.unchecked).toBeUndefined();
+    expect(sweepSummary(o, true)).toBe("Done. All 3 filled in. Give it a quick look before you submit.");
+  });
+  it("only showing answers (no fill): no read-back, no warning", async () => {
+    const o = await sweepCore(withBrokenReadBack(2), { fill: false });
+    expect(o.unchecked).toBeUndefined();
   });
 });

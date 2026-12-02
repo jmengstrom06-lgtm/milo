@@ -91,7 +91,7 @@ export const UNITS: Unit[] = [
 async function main() {
   const want = sliceUnits("assignments", UNITS);
   // show what the writer did in CI (which sources were kept per part, which citations were flagged)
-  onLog((src, ev, d) => { if (src === "assignment" && /source_fit|citations|part_declined|sources/.test(ev)) console.log(`   [${ev}] ${JSON.stringify(d).slice(0, 300)}`); });
+  onLog((src, ev, d) => { if (src === "assignment" && /source_fit|citations|citations_repaired|part_declined|sources|self_check/.test(ev)) console.log(`   [${ev}] ${JSON.stringify(d).slice(0, 300)}`); });
   let pass = 0;
   const SORT = CASES.filter(([name]) => want.has(`sort: ${name}`));
   const out = await Promise.all(SORT.map(async ([name, text, want]) => {

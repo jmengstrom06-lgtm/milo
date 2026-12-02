@@ -131,3 +131,12 @@ export function sayActivity(list: ActEntry[], sinceLabel = "today"): string {
   const more = done.length - top.length;
   return `${sinceLabel[0].toUpperCase()}${sinceLabel.slice(1)} I ${top.length === 1 ? "did one thing" : `did ${done.length} things`}: ${top.join("; ")}${more > 0 ? `, and ${more} more` : ""}. They're all in What I did, with Undo.`;
 }
+
+/** Proof for posts Milo made, from reading the topic back. seen = how many showed up, -1 = the read-back failed.
+ *  Only an all-found read-back is "confirmed"; a failed one says so (RC4: never claimed as checked). (pure) */
+export function postProof(posted: number, seen: number): Proof {
+  const n = `${posted} post${posted > 1 ? "s" : ""}`;
+  if (seen >= posted) return { level: "confirmed", how: `Read the topic back from D2L: all ${posted} post${posted > 1 ? "s are" : " is"} there.` };
+  if (seen < 0) return { level: "tried", how: `D2L said it saved ${n}, but I couldn't read the topic back to check.` };
+  return { level: "tried", how: `D2L said it saved ${n}, but only ${seen} showed up when I read it back. Check the topic.` };
+}
