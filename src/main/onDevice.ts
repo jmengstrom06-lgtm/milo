@@ -45,9 +45,10 @@ export async function closeLocalVoice(): Promise<void> {
   if (k && !(await k.close())) bb("voice", "kokoro_close_busy", {});
 }
 
-/** app.exit() skips before-quit: every exit path goes through this so the voice session is freed first (2s cap). */
+/** app.exit() skips before-quit: every exit path goes through this so the voice session is freed first (6s cap:
+ *  a line being made gets up to 5s to stop at its next piece). */
 export async function exitSafely(code = 0): Promise<void> {
-  await Promise.race([closeLocalVoice().catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+  await Promise.race([closeLocalVoice().catch(() => {}), new Promise((r) => setTimeout(r, 6000))]);
   app.exit(code);
 }
 
@@ -93,7 +94,9 @@ export const localVoice: LocalVoice = {
         bb("voice", "kokoro_ready", { ms: Date.now() - t0, voice });
       })
       .catch((e: Error) => {
-        if (stage === "load" && !closing) for (const f of files) removeFile(dir, f); // self-heal: fetch and verify again
+        // self-heal: a model that won't LOAD is fetched and verified again. A warm-up failure (files loaded, the
+        // engine couldn't run on this Mac) keeps the ~100 MB of files.
+        if (stage === "load" && !closing && !e.message.startsWith("warmup:")) for (const f of files) removeFile(dir, f);
         // paused: just try again next time Milo talks; anything else: wait a while
         vState = e.message.startsWith("blocked:") || closing ? "missing" : "failed";
         if (vState === "failed") vFailedAt = Date.now();
@@ -105,6 +108,8 @@ export const localVoice: LocalVoice = {
     if (!engine || closing) return Promise.reject(new Error("not loaded"));
     return engine.synth(text, timeoutMs);
   },
+  speed: () => engine?.speed() ?? { ratio: 0, pieces: 0 },
+  resetSpeed: () => engine?.resetSpeed(),
 };
 
 // ---- lecture transcription -----------------------------------------------------------------------------------

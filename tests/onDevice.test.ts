@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ app: { getPath: () => fs.mkdtempSync(path.join(os.tmpdir(), "prefs-")) } }));
 import { __forgetChecks, DISK_MARGIN, ensureFile, isPinned, isReady, filePath, removeFile } from "../src/main/modelStore";
 import { audible, Kokoro, splitForKokoro, tokenize, toKokoroPhonemes, wavFromFloat32, type Ort } from "../src/main/kokoro";
-import { FAILS_BEFORE_REST, REST_MS, synthBudgetMs, VoiceRouter, type LocalState, type LocalVoice } from "../src/main/voiceRouter";
+import { FAILS_BEFORE_REST, REST_MS, SLOW_REST_MS, synthBudgetMs, VoiceRouter, type LocalState, type LocalVoice } from "../src/main/voiceRouter";
 import { cleanTranscript, EarsHealth, hearChunk, transcribeLocal, wavRms, type LocalEars } from "../src/main/whisper";
 import { KOKORO_MODEL, KOKORO_TOKENIZER, KOKORO_VOICES, kokoroFiles, kokoroVoiceId, WHISPER_MODELS, whisperModelFor, type ModelFile } from "../src/main/models";
 import { prefs, setPrefs } from "../src/main/prefs";
@@ -91,6 +91,29 @@ describe("voice: which engine speaks", () => {
     expect(spoken.map((x) => x.engine).slice(0, 3)).toEqual(["kokoro", "elevenlabs", "elevenlabs"]);
     expect(cloud.mock.calls.map((c) => (c as unknown as [string])[0])).toEqual([pieces[1], pieces[2]]); // only the failed pieces, once each
     expect(spoken.map((x) => x.text).join(" ").split(/\s+/)).toEqual(line.split(/\s+/));
+  });
+  it("a Mac too slow to keep up (make time > 0.8x play time on 2+ pieces): cloud voice for 30 min, then re-test", async () => {
+    let t = 1000;
+    let sp = { ratio: 1.2, pieces: 2 };
+    const logs: [string, Record<string, unknown>][] = [];
+    const local = { state: () => "ready" as LocalState, prepare: vi.fn(), synth: vi.fn(async () => speech()), speed: () => sp, resetSpeed: vi.fn(() => (sp = { ratio: 0, pieces: 0 })) };
+    const r = new VoiceRouter({ local, log: (e, d) => logs.push([e, d]), now: () => t });
+    const cloud = vi.fn(async () => ({ ok: true as const, audio: "Y2xvdWQ=" }));
+    expect(await r.speak("Hi there.", "kokoro", cloud)).toMatchObject({ engine: "elevenlabs" });
+    expect(logs.find(([e]) => e === "kokoro_slow")?.[1]).toMatchObject({ ratio: 1.2, pieces: 2 });
+    expect(logs.find(([e]) => e === "fallback")?.[1]).toMatchObject({ reason: "slow" });
+    expect(JSON.stringify(logs)).not.toContain("Hi there");
+    expect(local.resetSpeed).toHaveBeenCalled();
+    t += SLOW_REST_MS - 1;
+    expect(r.pick("kokoro")).toEqual({ engine: "elevenlabs", reason: "slow" });
+    expect(local.synth).not.toHaveBeenCalled();
+    t += 2;
+    expect(r.pick("kokoro")).toEqual({ engine: "kokoro" }); // measured again from scratch
+  });
+  it("one slow piece, or a fast Mac, keeps Kokoro", () => {
+    const mk = (sp: { ratio: number; pieces: number }) => new VoiceRouter({ local: { state: () => "ready", prepare: vi.fn(), synth: vi.fn(), speed: () => sp }, log: () => {} });
+    expect(mk({ ratio: 3, pieces: 1 }).pick("kokoro")).toEqual({ engine: "kokoro" });
+    expect(mk({ ratio: 0.3, pieces: 10 }).pick("kokoro")).toEqual({ engine: "kokoro" });
   });
   it("a cloud failure is passed on (the renderer then uses the Mac voice)", async () => {
     const { r } = router("missing", async () => speech());
@@ -241,6 +264,29 @@ describe("Kokoro text and audio", () => {
     open();
     await expect(loading).rejects.toThrow("closed");
     expect(st.release).toHaveBeenCalledTimes(1);
+  });
+  it("measures speed per piece (warm-up not counted)", async () => {
+    const { k, st, tick } = gated();
+    await k.load();
+    expect(k.speed().pieces).toBe(0);
+    const a = k.synth("one.", 5000);
+    await tick();
+    st.gates.shift()!();
+    await a;
+    expect(k.speed().pieces).toBe(1);
+    expect(k.speed().ratio).toBeGreaterThanOrEqual(0);
+    k.resetSpeed();
+    expect(k.speed()).toEqual({ ratio: 0, pieces: 0 });
+  });
+  it("a warm-up failure frees the session and says 'warmup' (so the files are kept)", async () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, "tok.json"), JSON.stringify({ model: { vocab: Object.fromEntries([..."abcdefghijklmnopqrstuvwxyz. "].map((c, i) => [c, i + 1])) } }));
+    fs.writeFileSync(path.join(dir, "voice.bin"), Buffer.alloc(510 * 256 * 4));
+    const release = vi.fn(async () => {});
+    const ort = { Tensor: class {}, InferenceSession: { create: async () => ({ run: async () => Promise.reject(new Error("bad op")), release }) } } as unknown as Ort;
+    const k = new Kokoro({ modelPath: "m", tokenizerPath: path.join(dir, "tok.json"), voicePath: path.join(dir, "voice.bin"), ort: () => ort, phonemize: (t) => t });
+    await expect(k.load()).rejects.toThrow(/^warmup: bad op/);
+    expect(release).toHaveBeenCalledTimes(1);
   });
   it("close() frees the native session (onnxruntime aborts at exit otherwise) and stops new work", async () => {
     const dir = tmp();

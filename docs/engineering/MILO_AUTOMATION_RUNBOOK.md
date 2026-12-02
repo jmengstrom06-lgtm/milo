@@ -50,6 +50,9 @@ check (both architectures, launch to quit, signed copy verifies). It costs nothi
   earlier run on the same VM type was 0.6x. The product target stays ~1.5s on a student's Mac.
 - **The safety net is in the app:** a piece that overruns its time limit (or errors, or is silent) is spoken by the
   cloud voice, that piece only, so no word is repeated or skipped (tests/onDevice.test.ts).
+- **Choppy-speech guard:** pieces after the first are short (second <= 2x the first, min 50 chars; then <= 80).
+  If making speech takes more than 0.8x as long as it plays (averaged over 2+ pieces), the cloud voice speaks for
+  30 minutes (`"kokoro_slow"` in the log), then Kokoro is measured again.
 - **Real numbers:** every line logs `"src":"voice"` `"timing"` with `first_ms`, `total_ms`, `engines` and `pieces`
   (never the words). Read them from Jake's `~/Milo Logs` to see what students actually get.
 

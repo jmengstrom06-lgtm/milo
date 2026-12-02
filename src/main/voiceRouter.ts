@@ -15,6 +15,9 @@ export type LocalVoice = {
   /** Start downloading / loading in the background (does nothing if already under way or Milo is paused). */
   prepare(): void;
   synth(text: string, timeoutMs: number): Promise<Float32Array>;
+  /** Make time / play time, averaged over recent pieces (see Kokoro.speed). */
+  speed?(): { ratio: number; pieces: number };
+  resetSpeed?(): void;
 };
 
 /** Enough time for a slow Mac, short enough that a stuck engine doesn't leave the student waiting. (pure) */
@@ -23,10 +26,15 @@ export const synthBudgetMs = (chars: number) => 3000 + chars * 30;
 /** After this many failures in a row, skip the on-device voice for a while (no repeated waits on a broken engine). */
 export const FAILS_BEFORE_REST = 3;
 export const REST_MS = 10 * 60_000;
+/** Slower than this (make time / play time), the next piece isn't ready when the last one ends: gaps. */
+export const SLOW_RATIO = 0.8;
+export const SLOW_MIN_PIECES = 2;
+export const SLOW_REST_MS = 30 * 60_000;
 
 export class VoiceRouter {
   private fails = 0;
   private restUntil = 0;
+  private slowUntil = 0;
   constructor(
     private o: {
       local: LocalVoice;
@@ -40,6 +48,15 @@ export class VoiceRouter {
     if (want !== "kokoro") return { engine: "elevenlabs", reason: "setting" };
     const now = (this.o.now ?? Date.now)();
     if (now < this.restUntil) return { engine: "elevenlabs", reason: "resting" };
+    if (now < this.slowUntil) return { engine: "elevenlabs", reason: "slow" };
+    const sp = this.o.local.speed?.();
+    if (sp && sp.pieces >= SLOW_MIN_PIECES && sp.ratio > SLOW_RATIO) {
+      // this Mac can't make speech as fast as it plays (choppy): cloud voice for a while, then measure again
+      this.slowUntil = now + SLOW_REST_MS;
+      this.o.local.resetSpeed?.();
+      this.o.log("kokoro_slow", { ratio: +sp.ratio.toFixed(2), pieces: sp.pieces, rest_min: SLOW_REST_MS / 60_000 });
+      return { engine: "elevenlabs", reason: "slow" };
+    }
     const s = this.o.local.state();
     if (s !== "ready") return { engine: "elevenlabs", reason: `not_ready_${s}` };
     return { engine: "kokoro" };

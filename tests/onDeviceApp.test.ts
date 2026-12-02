@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
   ensureAll: vi.fn(async () => []),
   removeFile: vi.fn(),
   loadGate: null as null | Promise<void>,
-  loadFails: false,
+  loadFails: false as boolean | string,
   closes: 0,
   instances: 0,
   exit: vi.fn(),
@@ -26,7 +26,7 @@ vi.mock("../src/main/kokoro", () => ({
     }
     async load() {
       if (h.loadGate) await h.loadGate;
-      if (h.loadFails) throw new Error("bad model");
+      if (h.loadFails) throw new Error(typeof h.loadFails === "string" ? h.loadFails : "bad model");
     }
     async close() {
       h.closes++;
@@ -109,6 +109,14 @@ describe("self-heal", () => {
     await tick();
     expect(m.localVoice.state()).toBe("failed");
     expect(h.removeFile).toHaveBeenCalledTimes(3); // model, tokenizer, voice
+  });
+  it("a warm-up-only failure keeps the files (they loaded fine; only a load failure self-heals)", async () => {
+    const m = await import("../src/main/onDevice");
+    h.loadFails = "warmup: bad op";
+    m.localVoice.prepare();
+    await tick();
+    expect(m.localVoice.state()).toBe("failed");
+    expect(h.removeFile).not.toHaveBeenCalled();
   });
   it("a failed download deletes nothing (resume keeps its partial file)", async () => {
     const m = await import("../src/main/onDevice");

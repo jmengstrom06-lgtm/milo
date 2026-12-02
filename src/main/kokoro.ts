@@ -121,6 +121,8 @@ export class Kokoro {
   private running: Promise<unknown> | null = null;
   private stuck = false;
   private closed = false;
+  private ema = 0;
+  private measured = 0;
   constructor(private o: KokoroOptions) {}
 
   async load(): Promise<void> {
@@ -146,15 +148,24 @@ export class Kokoro {
     this.session = session;
     // Warm-up: one tiny run now, so the student's first real line doesn't pay onnxruntime's first-run cost
     // (memory planning, kernel setup). Its sound is thrown away. A failure here means the engine can't speak.
-    await this.synthAll("Hi.", { cancelled: false });
+    try {
+      await this.synthAll("Hi.", { cancelled: false });
+    } catch (e) {
+      // the files loaded fine (don't delete them); the engine just couldn't run here. Free it and say so.
+      this.session = null;
+      await (session as { release?: () => Promise<void> }).release?.().catch(() => {});
+      throw new Error(`warmup: ${(e as Error).message}`);
+    }
   }
 
   /**
    * Free the native session. Must run before the app exits: onnxruntime aborts the process at exit otherwise.
    * No new work starts; queued lines are refused; a line being made gets up to `waitMs` to finish (it stops at
-   * the next sentence). Returns false if it was still running (then the session is NOT released mid-run).
+   * the next sentence; pieces are short, so normally well under a second). Returns false if it was still running:
+   * then the session is NOT released mid-run (that would crash), and the exit may still abort. There is no safe
+   * way to stop a native run from JS, so this is logged (kokoro_close_busy) rather than forced.
    */
-  async close(waitMs = 1500): Promise<boolean> {
+  async close(waitMs = 5000): Promise<boolean> {
     this.closed = true;
     for (const j of this.jobs.splice(0)) j.rej(new Error("closed"));
     if (this.running) {
@@ -192,11 +203,15 @@ export class Kokoro {
       job.rej(new Error("timeout"));
       for (const j of this.jobs.splice(0)) j.rej(new Error("busy"));
     }, job.ms);
+    const began = Date.now();
     const work = this.synthAll(job.text, ctl);
     this.running = work;
     work
       .then(
-        (v) => job.res(v),
+        (v) => {
+          this.measure(Date.now() - began, v.length);
+          job.res(v);
+        },
         (e: Error) => job.rej(e)
       )
       .finally(() => {
@@ -205,6 +220,22 @@ export class Kokoro {
         this.stuck = false;
         this.pump();
       });
+  }
+
+  /** Speed: time to make a piece / how long it plays (EMA over pieces; queue wait and warm-up not counted). Above 1
+   *  this Mac can't keep up with playback, so speech has gaps. */
+  private measure(ms: number, samples: number) {
+    if (samples <= 0) return;
+    const r = ms / ((samples / KOKORO_RATE) * 1000);
+    this.ema = this.measured ? 0.5 * this.ema + 0.5 * r : r;
+    this.measured++;
+  }
+  speed(): { ratio: number; pieces: number } {
+    return { ratio: this.ema, pieces: this.measured };
+  }
+  resetSpeed() {
+    this.ema = 0;
+    this.measured = 0;
   }
 
   private async synthAll(text: string, ctl: { cancelled: boolean }): Promise<Float32Array> {

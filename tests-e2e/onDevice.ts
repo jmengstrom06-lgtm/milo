@@ -187,6 +187,8 @@ async function main() {
     }
   }
 
+  const sp = k.speed();
+  console.log(`METRIC kokoro_speed_ratio ${sp.ratio.toFixed(2)} pieces ${sp.pieces} (app switches to the cloud voice above 0.8)`);
   await k.close(); // the app does this before quitting; the exit code below proves no crash at exit
   check(unpinned === 0, `every model file pinned to a checksum (${unpinned} unpinned: see PIN lines)`);
   console.log(`SCORE ${pass} ${total}`);
