@@ -1,6 +1,6 @@
 // Real-model check for Milo's on-device voice and lecture transcription. Runs on a macOS CI runner ($0: no AI
 // account, no keys). Downloads the real models once (cached by CI), then:
-//   1. Kokoro speaks 3 Milo lines the way the app does (piece by piece): audible, first sound within 1.5s.
+//   1. Kokoro speaks 3 Milo lines the way the app does (piece by piece): audible, first sound within 3s on CI.
 //      Total time, real-time factor and playback gaps are reported (not gating).
 //   2. whisper.cpp transcribes a clip made with macOS `say`: word error rate under the bar.
 //   3. Round trip: whisper transcribes Kokoro's own audio (proves Kokoro says the right words, not just noise).
@@ -29,7 +29,10 @@ const LINES = [
   "Okay, let's go through problem three one step at a time.",
 ];
 const SAY_TEXT = "Today we are going to talk about the normal distribution and how to find a z score from the mean and the standard deviation.";
-const FIRST_AUDIO_BAR_MS = 1500; // what a student feels: the wait before Milo's first sound
+// What a student feels is the wait before Milo's first sound. The CI Mac (3-core virtual M1) is not a student's
+// Mac and its speed varies 2-3x run to run, so this is a gross-regression bar, not the product target (~1.5s on a
+// real Mac; real numbers come from the "voice timing" lines in Jake's log). Decision: PR #129, runbook.
+const FIRST_AUDIO_BAR_MS = 3000;
 const WER_BAR = 0.15; // whisper on a clean `say` clip
 const ROUND_TRIP_BAR = 0.3; // whisper on Kokoro's voice: looser, two models' errors add up
 

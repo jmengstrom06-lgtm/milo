@@ -144,6 +144,9 @@ export class Kokoro {
       throw new Error("closed");
     }
     this.session = session;
+    // Warm-up: one tiny run now, so the student's first real line doesn't pay onnxruntime's first-run cost
+    // (memory planning, kernel setup). Its sound is thrown away. A failure here means the engine can't speak.
+    await this.synthAll("Hi.", { cancelled: false });
   }
 
   /**

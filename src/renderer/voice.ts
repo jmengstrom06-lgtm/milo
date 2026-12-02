@@ -222,9 +222,26 @@ const alreadyFetching = (text: string) => {
  * are made in the background, so Milo starts talking in a fraction of the time.
  */
 export async function play(text: string, onStart: () => void): Promise<void> {
+  // Timing for Jake's Mac, in the local log (never the words): how long until the first sound, the whole line,
+  // and which engine spoke each piece.
+  const t0 = performance.now();
+  const t = { first: -1, engines: [] as string[], pieces: 1, stopped: false };
+  const started = () => {
+    if (t.first < 0) t.first = Math.round(performance.now() - t0);
+    onStart();
+  };
+  try {
+    await playLine(text, started, t);
+  } finally {
+    window.milo.log("voice", "timing", { first_ms: t.first, total_ms: Math.round(performance.now() - t0), engines: t.engines, pieces: t.pieces, chars: text.length, stopped: t.stopped });
+  }
+}
+
+async function playLine(text: string, onStart: () => void, t: { engines: string[]; pieces: number; stopped: boolean }): Promise<void> {
   stop();
   const token = speakToken;
   const parts = text.length > FIRST_MAX && !alreadyFetching(text) && !elevenDown() ? speechChunks(text) : [text];
+  t.pieces = parts.length;
 
   if (parts.length > 1) {
     let begun = false;
@@ -238,20 +255,23 @@ export async function play(text: string, onStart: () => void): Promise<void> {
     window.milo.log("voice", "play", { engine: "natural_chunks", chunks: parts.length, chars: text.length });
     for (let i = 0; i < parts.length; i++) {
       const clip = await clips[i];
-      if (token !== speakToken) return;
+      if (token !== speakToken) return void (t.stopped = true);
       if (!clip.ok || !(await playBytes(clip.bytes, begin))) {
+        t.engines.push("chromium_speech");
         await systemSpeak(parts.slice(i).join(" "), begin);
         return;
       }
-      if (token !== speakToken) return;
+      t.engines.push(clip.engine);
+      if (token !== speakToken) return void (t.stopped = true);
     }
     return;
   }
 
   const clip = await prefetch(text, true);
-  if (token !== speakToken) return; // stopped while it was loading
+  if (token !== speakToken) return void (t.stopped = true); // stopped while it was loading
   window.milo.log("voice", "play", { engine: clip.ok ? clip.engine : "chromium_speech", free: freeVoice, chars: text.length });
-  if (clip.ok && (await playBytes(clip.bytes, onStart))) return;
+  if (clip.ok && (await playBytes(clip.bytes, onStart))) return void t.engines.push(clip.engine);
+  t.engines.push("chromium_speech");
   await systemSpeak(text, onStart); // last resort
 }
 

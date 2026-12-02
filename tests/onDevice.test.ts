@@ -10,6 +10,7 @@ import { FAILS_BEFORE_REST, REST_MS, synthBudgetMs, VoiceRouter, type LocalState
 import { cleanTranscript, EarsHealth, hearChunk, transcribeLocal, wavRms, type LocalEars } from "../src/main/whisper";
 import { KOKORO_MODEL, KOKORO_TOKENIZER, KOKORO_VOICES, kokoroFiles, kokoroVoiceId, WHISPER_MODELS, whisperModelFor, type ModelFile } from "../src/main/models";
 import { prefs, setPrefs } from "../src/main/prefs";
+import { speechChunks } from "../src/main/speechChunks";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "models-"));
 const sha = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
@@ -69,6 +70,27 @@ describe("voice: which engine speaks", () => {
     expect(local.synth).toHaveBeenCalledTimes(FAILS_BEFORE_REST);
     t += REST_MS + 1;
     expect(r.pick("kokoro")).toEqual({ engine: "kokoro" });
+  });
+  it("a piece that overruns mid-line goes to the cloud: every word spoken exactly once, in order", async () => {
+    const line =
+      "Okay, so here is the plan for tonight. First we finish the outline for your history paper, all five sections of it, with one source each. " +
+      "Then we write the intro together, and after that you take a short break. When you're back we draft the first body section and check every citation against the list. " +
+      "Last, we read it out loud once.";
+    const pieces = speechChunks(line);
+    expect(pieces.length).toBeGreaterThanOrEqual(3);
+    // piece 1 overruns its time limit; the engine then refuses the next one while it stops (busy); later ones work
+    const outcome = [async () => speech(), async () => Promise.reject(new Error("timeout")), async () => Promise.reject(new Error("busy"))];
+    let n = 0;
+    const { r, cloud } = router("ready", async () => (outcome[n++] ?? (async () => speech()))());
+    const spoken: { engine: string; text: string }[] = [];
+    for (const p of pieces) {
+      const out = await r.speak(p, "kokoro", cloud);
+      expect(out.ok).toBe(true);
+      spoken.push({ engine: (out as { engine: string }).engine, text: p });
+    }
+    expect(spoken.map((x) => x.engine).slice(0, 3)).toEqual(["kokoro", "elevenlabs", "elevenlabs"]);
+    expect(cloud.mock.calls.map((c) => (c as unknown as [string])[0])).toEqual([pieces[1], pieces[2]]); // only the failed pieces, once each
+    expect(spoken.map((x) => x.text).join(" ").split(/\s+/)).toEqual(line.split(/\s+/));
   });
   it("a cloud failure is passed on (the renderer then uses the Mac voice)", async () => {
     const { r } = router("missing", async () => speech());
@@ -131,6 +153,8 @@ describe("Kokoro text and audio", () => {
     const k = new Kokoro({ modelPath: "m.onnx", tokenizerPath: path.join(dir, "tok.json"), voicePath: path.join(dir, "voice.bin"), ort: () => ort, phonemize: () => "həˈloʊ" });
     await expect(k.synth("x", 1000)).rejects.toThrow("not loaded");
     await k.load();
+    expect(seen).toHaveLength(1); // the warm-up run happened during load, before any real line
+    seen.length = 0;
     const [a, b] = await Promise.all([k.synth("Hello there.", 5000), k.synth("Hi.", 5000)]);
     expect(a.length).toBe(24000);
     expect(b.length).toBe(24000);
@@ -143,7 +167,7 @@ describe("Kokoro text and audio", () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, "tok.json"), JSON.stringify({ model: { vocab: Object.fromEntries([..."abcdefghijklmnopqrstuvwxyz. "].map((c, i) => [c, i + 1])) } }));
     fs.writeFileSync(path.join(dir, "voice.bin"), Buffer.alloc(510 * 256 * 4));
-    const st = { live: 0, maxLive: 0, runs: 0, release: vi.fn(async () => {}), gates: [] as (() => void)[], createGate: null as null | Promise<void> };
+    const st = { warmed: false, live: 0, maxLive: 0, runs: 0, release: vi.fn(async () => {}), gates: [] as (() => void)[], createGate: null as null | Promise<void> };
     const ort = {
       Tensor: class {},
       InferenceSession: {
@@ -153,6 +177,7 @@ describe("Kokoro text and audio", () => {
             release: st.release,
             run: () =>
               new Promise((r) => {
+                if (!st.warmed) return (st.warmed = true), r({ waveform: { data: speech() } }); // load's warm-up
                 st.runs++;
                 st.maxLive = Math.max(st.maxLive, ++st.live);
                 st.gates.push(() => (st.live--, r({ waveform: { data: speech() } })));
@@ -240,7 +265,8 @@ describe("Kokoro text and audio", () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, "tok.json"), JSON.stringify({ model: { vocab: Object.fromEntries([..."abcdefghijklmnopqrstuvwxyz"].map((c, i) => [c, i + 1])) } }));
     fs.writeFileSync(path.join(dir, "voice.bin"), Buffer.alloc(510 * 256 * 4));
-    const ort = { Tensor: class {}, InferenceSession: { create: async () => ({ run: () => new Promise(() => {}) }) } } as unknown as Ort;
+    let warm = false; // load's warm-up run answers; every real line after it hangs
+    const ort = { Tensor: class {}, InferenceSession: { create: async () => ({ run: () => (warm ? new Promise(() => {}) : ((warm = true), Promise.resolve({ waveform: { data: speech() } }))) }) } } as unknown as Ort;
     const k = new Kokoro({ modelPath: "m", tokenizerPath: path.join(dir, "tok.json"), voicePath: path.join(dir, "voice.bin"), ort: () => ort, phonemize: (t) => t });
     await k.load();
     await expect(k.synth("hello", 30)).rejects.toThrow("timeout");
