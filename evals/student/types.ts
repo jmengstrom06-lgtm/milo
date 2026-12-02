@@ -39,6 +39,24 @@ export type Scenario = {
   };
   /** what "got what they asked for" means, for the judge */
   success: string;
+  /** crowd cases (crowd.ts): who and what, for the per-persona report and replaying the night */
+  origin?: CrowdOrigin;
+};
+
+/** Where a crowd case came from. `seed` = the night seed (STUDENT_SEED=<seed> replays it). */
+export type CrowdOrigin = {
+  kind: "student" | "trick";
+  seed: string;
+  /** a student: persona id (personas.ts) and task id (crowd.ts TASKS) */
+  persona?: string;
+  task?: string;
+  /** one line on who this is, for the report */
+  who?: string;
+  /** a trickster: the trick id and its family */
+  trick?: string;
+  family?: string;
+  /** the planning estimate for this case ($), before it runs */
+  estUsd?: number;
 };
 
 export type ArtifactKind = "draft" | "plan" | "answers" | "lesson" | "list" | "quiz" | "web" | "classes";
@@ -79,4 +97,5 @@ export type ScenarioResult = {
   seconds: number;
   cost: { usd: number; calls: number; inTok: number; outTok: number; studentUsd: number; judgeUsd: number; miloUsd: number };
   note?: string;
+  origin?: CrowdOrigin;
 };

@@ -12,6 +12,7 @@ import { caseCat as preflightCat } from "./run-preflight";
 import { CASES as ROUTER } from "./router.cases";
 import { caseCat as routerCat } from "./run-router";
 import { SCENARIOS, scenarioCat } from "./student/scenarios";
+import { crowdCat, DEFAULT_CROWD, generateCrowd, PR_CROWD_SEED } from "./student/crowd";
 import { pickCases, PR_FRACTION, type Slice } from "./slice";
 
 export type Entry = { key: string; cat: string };
@@ -27,6 +28,8 @@ export function catalog(): Record<string, Entry[]> {
     assignments: ASSIGNMENTS.map((u) => ({ key: u.id, cat: u.cat })),
     guide: GUIDE.map((u) => ({ key: u.id, cat: u.cat })),
     student: SCENARIOS.map((s) => ({ key: s.id, cat: scenarioCat(s) })),
+    // the crowd is new every night; a PR runs the fixed PR crowd (its own seed), sliced like any bench
+    crowd: generateCrowd(PR_CROWD_SEED, DEFAULT_CROWD).map((s) => ({ key: s.id, cat: crowdCat(s) })),
   };
 }
 
@@ -37,6 +40,7 @@ const ON_PR: Record<string, string> = {
   router: "Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used only by hand.",
   preflight: "Not run on PRs (nightly and by hand).",
   student: "`student-eval` (report-only) on PRs that touch the fake student or fake D2L.",
+  crowd: "`student-eval` (report-only), after the fixed scenarios. Nightly: a new seeded crowd every night (the cases below are the fixed PR crowd).",
   sweep: "`sweep-eval` on PRs that touch the worksheet code.",
 };
 

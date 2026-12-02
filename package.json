@@ -39,6 +39,7 @@
     "eval:area": "vite-node --config vitest.config.ts evals/run-area.ts",
     "eval:guide": "vite-node --config vitest.config.ts evals/run-guide.ts",
     "eval:student": "vite-node --config evals/student/vite.config.ts evals/student/run.ts",
+    "eval:crowd": "cross-env STUDENT_SET=crowd vite-node --config evals/student/vite.config.ts evals/student/run.ts",
     "eval:calibrate-judge": "vite-node --config evals/student/vite.config.ts evals/student/calibrate.ts --",
     "eval:slices": "cross-env EVAL_CATALOG_ONLY=1 vite-node --config vitest.config.ts tools/eval-slices-doc.ts",
     "mine-logs": "vite-node --config vitest.config.ts tools/mine-logs.ts --",

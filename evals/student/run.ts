@@ -5,6 +5,8 @@
 // Needs ANTHROPIC_API_KEY. Env: STUDENT_BUDGET ($, default 2), STUDENT_MAX_CALLS (400), STUDENT_MAX_TURNS (8),
 // STUDENT_MAX_MINUTES (25), STUDENT_ONLY=id,id, STUDENT_MODEL (default: Milo's fast tier), STUDENT_D2L_VIA=chrome
 // (read D2L through the student's Chrome instead of Milo's own page). Fails if any scenario fails or can't run.
+// STUDENT_SET=crowd (`npm run eval:crowd`): tonight's seeded crowd (crowd.ts) instead of the fixed scenarios;
+// STUDENT_SEED replays a night, STUDENT_CROWD sets how many students (default 6).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,7 +21,8 @@ import { fakeLogin, startFakeD2L } from "../fakeD2L/server";
 import { activePage, attachBrowser, d2lVia } from "./fakeBridge";
 import { useMiloSession } from "./fakeElectron";
 import { H, headlessMilo, W } from "./milo";
-import { dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, startLabel, transcript } from "./report";
+import { crowdCat, EST_USD, planCrowd } from "./crowd";
+import { crowdLines, dateStamp, issueFor, issuesMarkdown, resultsJson, scoreLine, scoreTag, startLabel, transcript } from "./report";
 import { runAll, type Session } from "./runner";
 import { SCENARIOS, scenarioCat } from "./scenarios";
 import { sliceCases } from "../slice";
@@ -108,8 +111,15 @@ async function main() {
     return { usd: u.cost, calls: u.calls, inTok: u.inTok, outTok: u.outTok };
   });
   const only = (process.env.STUDENT_ONLY ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const crowd = (process.env.STUDENT_SET ?? "").trim() === "crowd" ? planCrowd(process.env, new Date()) : null;
+  const all = crowd ? crowd.scenarios : SCENARIOS;
   // STUDENT_ONLY wins; otherwise the PR slice / nightly sample (evals/slice.ts) picks, full by default
-  const list = only.length ? SCENARIOS.filter((s) => only.includes(s.id)) : sliceCases("student", SCENARIOS, (s) => s.id, scenarioCat);
+  const list = only.length ? all.filter((s) => only.includes(s.id)) : sliceCases(crowd ? "crowd" : "student", all, (s) => s.id, crowd ? crowdCat : scenarioCat);
+  if (crowd) {
+    const est = list.reduce((n, s) => n + (s.origin?.estUsd ?? EST_USD.scenario), 0);
+    console.log(`CROWD seed ${crowd.seed}: ${list.length} of ${all.length} cases tonight, estimated $${est.toFixed(2)} (the fixed student suite: about $${(SCENARIOS.length * EST_USD.scenario).toFixed(2)}). Replay: STUDENT_SEED=${crowd.seed} npm run eval:crowd`);
+    for (const s of list) console.log(`   ${s.id}: "${s.opener}"`);
+  }
   const model = realModel();
   console.log(`Fake student: ${list.length} scenarios, model ${studentModel()}${judgeModel() !== studentModel() ? `, judge ${judgeModel()}` : ""}, cap $${opts.maxUsd.toFixed(2)} / ${opts.maxCalls} calls / ${opts.maxMinutes} min / ${opts.maxTurns} turns, fake D2L at ${portal} (Milo reads it via ${d2lVia() === "chrome" ? "Chrome" : "his own D2L page"})\n`);
 
@@ -177,15 +187,18 @@ async function main() {
   const dir = path.join(__dirname, "..", "results");
   fs.mkdirSync(dir, { recursive: true });
   const spent = budget.now();
-  const file = path.join(dir, `student-${dateStamp(at)}.json`);
-  fs.writeFileSync(file, resultsJson({ at, model: studentModel(), budget: opts, spent, results, issues }));
-  fs.writeFileSync(path.join(dir, `student-issues-${dateStamp(at)}.md`), issuesMarkdown(issues));
+  const name = crowd ? "student-crowd" : "student";
+  const file = path.join(dir, `${name}-${dateStamp(at)}.json`);
+  fs.writeFileSync(file, resultsJson({ at, model: studentModel(), budget: opts, spent, results, issues, ...(crowd ? { seed: crowd.seed } : {}) }));
+  fs.writeFileSync(path.join(dir, `${name}-issues-${dateStamp(at)}.md`), issuesMarkdown(issues));
   console.log(`\nWrote ${path.relative(process.cwd(), file)}${issues.length ? ` and ${issues.length} ready-to-file issue${issues.length > 1 ? "s" : ""}` : ""}.`);
   for (const i of issues) console.log(`   issue: ${i.title}`);
   // the failed chats themselves, so the log alone is enough to start fixing (the JSON has everything)
   for (const r of results.filter((x) => x.status === "FAIL")) console.log(`\n----- ${r.id} -----\n${transcript(r.turns).slice(0, 3500)}`);
   if (results.some((x) => x.status === "FAIL")) console.log("");
-  console.log(scoreLine(results, spent, opts.maxUsd));
+  if (crowd) for (const l of crowdLines(results)) console.log(l);
+  console.log(scoreLine(results, spent, opts.maxUsd, crowd ? "Crowd" : undefined));
+  if (crowd) console.log(scoreTag(results)); // the very last line: the nightly status reads it
   process.exit(results.every((r) => r.status === "PASS") ? 0 : 1);
 }
 main().catch((e) => {

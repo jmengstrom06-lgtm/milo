@@ -78,7 +78,7 @@ describe("eval slices (evals/slice.ts)", () => {
 describe("every real bench's PR slice and nightly sample", () => {
   const all = catalog();
   it("knows every sliced bench", () => {
-    expect(Object.keys(all).sort()).toEqual(["assignments", "classes", "doc", "guide", "preflight", "router", "student", "sweep", "writing"]);
+    expect(Object.keys(all).sort()).toEqual(["assignments", "classes", "crowd", "doc", "guide", "preflight", "router", "student", "sweep", "writing"]);
   });
   for (const [suite, entries] of Object.entries(all)) {
     it(`${suite}: every case has a category (a case listed twice is picked or skipped together)`, () => {

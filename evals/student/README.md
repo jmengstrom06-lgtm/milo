@@ -46,6 +46,28 @@ Quiz 9: Chain Rule due tomorrow, Week 13: Source Credibility, psych 84.6%, Engli
 reports lose 10% per day"). The unit tests fail if the seed stops matching. A scenario that needs a course
 the fake D2L doesn't have (`needs`) is skipped and printed as `MISS`.
 
+## The crowd (`npm run eval:crowd`)
+
+The fixed scenarios above never change. The crowd is a new, seeded sample of students every night, run by the same
+harness, checks and judge as the `crowd` nightly suite (also after the fixed scenarios in `student-eval`).
+
+- **Who** (`personas.ts`): 12 students, freshman to senior, different majors, each with a way of talking: terse,
+  rambling, phone typos, voice-to-text, second-language English, stressed at 11pm, mixing up which class,
+  "that one" follow-ups, procrastinator, over-achiever, low-tech, two asks at once. The persona types the opener
+  (a seeded rewrite: same seed, same words; numbers and problem ranges survive) and steers the student model.
+- **What** (`crowd.ts` TASKS): what's due (today, tomorrow, this week), grades, syllabus questions, worksheets,
+  discussion posts, study guides, planning, lecture notes, studying for a quiz, starting an assignment. Every
+  answer comes from the fake D2L's `defaultSeed`, `evals/worksheets.ts` or the study guide fixture
+  (`tests/studentCrowd.test.ts` fails if they drift apart).
+- **Tonight**: `STUDENT_CROWD` students (default 6), each a different persona and task, at most 5 turns. The night
+  seed is `STUDENT_SEED`, else the date in Fort Worth (a PR slice uses the fixed `PR_CROWD_SEED`). Every result
+  prints its seed; `STUDENT_SEED=<seed> STUDENT_ONLY=<id> npm run eval:crowd` replays one case.
+- **Cost**: printed before the run (`CROWD seed ...: estimated $...`), about $0.08 a student, so the default
+  costs about half of the fixed suite; the run reports what it really spent.
+- **Report**: a `~ student <persona> doing <task>` line under each result, then `CROWD ...` and one
+  `GROUP persona:<id>|task:<id> <pass> <total>` line per group. The nightly keeps those counts in the scorecard
+  (`groups`) and the report lists failing groups and any group that passed last night and fails tonight.
+
 ## Budget
 
 Checked before every AI step; a reply already running finishes, so a run can go over by one reply.

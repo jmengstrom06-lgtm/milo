@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [unit, router, preflight, sweep, writing, doc, classes, assignments, area, guide, student]
+        suite: [unit, router, preflight, sweep, writing, doc, classes, assignments, area, guide, student, crowd]
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       TZ: America/Chicago
@@ -80,7 +80,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - if: contains(fromJSON('["sweep","area","guide","student"]'), matrix.suite)
+      - if: contains(fromJSON('["sweep","area","guide","student","crowd"]'), matrix.suite)
         run: npx playwright install --with-deps chromium
       # Full, or a sample when nothing it depends on changed since its last green full night (never after a failure)
       - name: Plan ${{ matrix.suite }} (full or sample)
@@ -212,7 +212,7 @@ jobs:
           echo "History lines: $(wc -l < "$RUNNER_TEMP/prev.jsonl")"
       - name: Write the report
         env:
-          NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,mac-build,mac-smoke
+          NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,crowd,mac-build,mac-smoke
         run: |
           node tools/nightly-report.cjs art "$RUNNER_TEMP/prev.jsonl" --card "$RUNNER_TEMP/card.json" > nightly-report.md
           cat nightly-report.md >> "$GITHUB_STEP_SUMMARY"

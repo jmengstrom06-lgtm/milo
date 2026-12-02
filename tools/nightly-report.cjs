@@ -71,6 +71,7 @@ function scorecard(rows, meta = {}) {
     mode: r.mode || "full",
     ...(r.cases ? { cases: r.cases } : {}),
     ...(r.hash ? { hash: r.hash } : {}),
+    ...(r.groups && typeof r.groups === "object" ? { groups: r.groups } : {}),
   }));
   const cost = suites.reduce((n, x) => n + (x.cost_usd || 0), 0);
   return { date: meta.date || new Date().toISOString(), sha: meta.sha || "", run: meta.run || "", suites_passed: suites.filter((x) => x.ok).length, suites_total: suites.length, cost_usd: Math.round(cost * 1e4) / 1e4, suites };
@@ -91,6 +92,15 @@ function compare(prev, cur) {
     else if (x.total && b.total && x.pass / x.total > b.pass / b.total + 1e-9) out.push(`- ${x.suite}: better ${b.pass}/${b.total} -> ${x.pass}/${x.total}${tag}`);
   }
   for (const b of prev.suites) if (!cur.suites.some((x) => x.suite === b.suite)) out.push(`- ${b.suite}: MISSING tonight`);
+  // groups (the crowd's personas, tasks and tricks): one that passed last time it ran and fails tonight
+  for (const x of cur.suites) {
+    const b = before.get(x.suite);
+    if (!x.groups || !b || !b.groups) continue;
+    for (const [g, [p, t]] of Object.entries(x.groups)) {
+      const w = b.groups[g];
+      if (w && w[1] > 0 && w[0] === w[1] && p < t) out.push(`- ${x.suite} ${g}: WORSE (passed last night)`);
+    }
+  }
   return out.length ? out : ["No change in any suite."];
 }
 
@@ -148,6 +158,8 @@ function build(dir, prev, expected = EXPECTED, history = prev ? [prev] : []) {
   lines.push(``, `## AI cost`, ``, ...cost, ``, `## vs last night`, ``, ...vs);
   for (const r of bad) {
     lines.push(``, `## ${r.suite}`, ``);
+    const failedGroups = Object.entries(r.groups || {}).filter(([, v]) => Array.isArray(v) && v[0] < v[1]).map(([g]) => g);
+    if (failedGroups.length) lines.push(`Failing groups: ${failedGroups.join(", ")}`, ``);
     if (r.fails && r.fails.length) for (const f of r.fails) lines.push(`- ${f.trim()}`);
     lines.push(``, "```", (r.tail || "").slice(-2500), "```");
   }

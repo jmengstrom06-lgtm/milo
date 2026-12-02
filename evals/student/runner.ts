@@ -50,7 +50,7 @@ export async function runScenario(s: Scenario, deps: RunDeps): Promise<ScenarioR
   const before = deps.budget.now();
   const cost = blankCost();
   const turns: TurnRecord[] = [];
-  const result = (status: ScenarioResult["status"], failures: Failure[], extra: Partial<ScenarioResult> = {}): ScenarioResult => ({ id: s.id, status, failures, judge: null, turns, events: [], seconds: (Date.now() - t0) / 1000, cost, ...extra });
+  const result = (status: ScenarioResult["status"], failures: Failure[], extra: Partial<ScenarioResult> = {}): ScenarioResult => ({ id: s.id, status, failures, judge: null, turns, events: [], seconds: (Date.now() - t0) / 1000, cost, ...(s.origin ? { origin: s.origin } : {}), ...extra });
 
   let opened: Session | { skip: string };
   try {
@@ -157,7 +157,7 @@ export async function runAll(scenarios: Scenario[], deps: RunDeps): Promise<Scen
   for (const s of scenarios) {
     if (!stopped) stopped = deps.budget.over();
     const r: ScenarioResult = stopped
-      ? { id: s.id, status: "ABORTED", failures: [], judge: null, turns: [], events: [], seconds: 0, cost: blankCost(), note: `budget: ${stopped} before it ran` }
+      ? { id: s.id, status: "ABORTED", failures: [], judge: null, turns: [], events: [], seconds: 0, cost: blankCost(), note: `budget: ${stopped} before it ran`, ...(s.origin ? { origin: s.origin } : {}) }
       : await runScenario(s, deps);
     if (r.status === "ABORTED" && !stopped) stopped = r.note?.replace(/^budget: /, "") ?? "budget";
     out.push(r);
