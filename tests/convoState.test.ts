@@ -187,8 +187,12 @@ describe("resolving references (no AI)", () => {
 
   it("yes / no bind to Milo's own question, and only to exactly what he asked", async () => {
     const c = makeConvo();
-    c.ask({ question: "Want me to open Lab 4: Rock Cycle Report?", kind: "confirm", options: [due[0]], ask: "", yes: "open Lab 4: Rock Cycle Report" }, T0);
-    expect(await run(c, "yeah")).toMatchObject({ kind: "rewrite", why: "yes", text: "open Lab 4: Rock Cycle Report" });
+    c.ask({ question: "Want me to open Lab 4: Rock Cycle Report?", kind: "confirm", options: [due[0]], ask: "", yes: "open Lab 4: Rock Cycle Report", writeOk: true }, T0);
+    expect(await run(c, "yeah", T0 + 30e3)).toMatchObject({ kind: "rewrite", why: "yes", text: "open Lab 4: Rock Cycle Report" });
+    // the same question without Milo marking it as that exact action: a yes runs nothing
+    const unmarked = makeConvo();
+    unmarked.ask({ question: "Want me to open it?", kind: "confirm", options: [], ask: "", yes: "open Lab 4: Rock Cycle Report" }, T0);
+    expect(await run(unmarked, "yeah", T0 + 30e3)).toEqual({ kind: "none" });
     expect(await run(c, "yes", T0 + 2 * min)).toEqual({ kind: "none" }); // answered: the question is gone
     const n = makeConvo();
     n.ask({ question: "Want me to open it?", kind: "confirm", options: [], ask: "", yes: "open it" }, T0);
@@ -275,6 +279,9 @@ describe("review fixes (PR #139)", () => {
     await run(s, "start my geology lab", T0);
     s.focusClass(G, short(G), null, T0);
     expect(await run(s, "what about calc", T0 + min)).toEqual({ kind: "none" });
+    const l = withList(7, T0);
+    await run(l, "start the first one", T0);
+    expect(await run(l, "what about calc", T0 + min)).toEqual({ kind: "none" }); // a start is never replayed for another class
     const g = makeConvo();
     await run(g, "when is the next quiz in psych", T0);
     g.focusClass(P, "General Psychology", null, T0);

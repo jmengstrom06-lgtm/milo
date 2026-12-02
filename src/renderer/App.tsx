@@ -1721,6 +1721,11 @@ export default function App() {
     }
     if (!change && (await heldBack("write", text))) return;
     if (!portal) return void say("Connect your school's D2L first. Open Home base and add it.").then(() => setBubble(null));
+    // a draft that isn't posted is never replaced silently: Milo asks first, and only that yes replaces it
+    if (!change && discussion) {
+      const ask = await window.milo.convo.draftGuard(text).catch(() => null);
+      if (ask) return void say(ask).then(() => setBubble(null));
+    }
     if (!change) writingStart("Opening your discussions…");
     else {
       writingOn.current = true;
@@ -3488,9 +3493,14 @@ export default function App() {
   // Every turn goes through the one conversation state first (src/main/convoState.ts, RC1): "the second one",
   // "and when is it due?", "what about calc", "no, the stats one", "yes" become the thing they point at, or Milo
   // asks which one. Then the words go on to the rules and the router as before.
+  const turnChain = useRef<Promise<unknown>>(Promise.resolve());
   routeRef.current = (raw: string, spoken = true) => {
     const said = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
-    void window.milo.convo
+    // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
+    turnChain.current = turnChain.current.then(() => resolveAndRoute(said, spoken)).catch(() => {});
+  };
+  const resolveAndRoute = (said: string, spoken: boolean) =>
+    window.milo.convo
       .resolve(said, portal || "", localQuestion())
       .catch(() => ({ kind: "none" as const }))
       .then((r) => {
@@ -3508,7 +3518,6 @@ export default function App() {
         }
         routeNow(r.kind === "rewrite" ? r.text : said, spoken);
       });
-  };
   const routeNow = (text: string, spoken = true) => {
     lastAsk.current = text;
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"

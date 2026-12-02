@@ -14,7 +14,7 @@ import { courses, discussionTopics, links, matchCourse, myUserId, SignInNeeded, 
 import { chooseTopic, discussionPlan, draftDiscussion, type DiscPlan, type Draft } from "../../src/main/discussions";
 import { classMem, guessedClassLine, namesOtherClass, pickD2lClass, recentD2lClass, withRecentClass } from "../../src/main/classPick";
 import { draftHolder, followsUpDraft, type OpenDraft } from "../../src/main/classResolve";
-import { askedWhichClass, convo, resolveTurn } from "../../src/main/convoState";
+import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, wantsReplace } from "../../src/main/convoState";
 import { readSyllabus } from "../../src/main/gradebook";
 import { makeGamePlan } from "../../src/main/homework";
 import { openAssignment } from "../../src/main/assignmentOpen";
@@ -211,12 +211,17 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     return out(route, p.say, [`${p.title}${p.course ? ` (${p.course})` : ""}${p.due ? `, due ${p.due}` : ""}, about ${p.total_minutes} min`, ...rows], [{ kind: "plan", text: rows.join("\n") }]);
   };
 
-  async function discussion(text: string): Promise<Out> {
+  async function discussion(said: string): Promise<Out> {
+    // like the app: an open, unposted draft is never replaced without asking
+    const w = wantsReplace(said);
+    const open = drafts.get();
+    if (open && !w.replace) return out("discussion:ask_replace", draftReplaceAsk(convo, open.topic.name, w.ask));
+    const text = w.ask;
     const ouInTab = Number(page().url().match(/\/d2l\/(?:le|home)\/(?:[a-z]+\/)?(\d{3,})/)?.[1] ?? page().url().match(/ou=(\d{3,})/)?.[1] ?? 0);
     const pick = await pickD2lClass(env.portal, text, drafts.context(false, Date.now(), { pageCourseId: ouInTab || null, ...classMem.context() }));
     const course = pick.course;
     if (!course) {
-      if (pick.ask && pick.options.length) askedWhichClass(convo, pick.ask, pick.options, text);
+      if (pick.ask && pick.options.length) askedWhichClass(convo, pick.ask, pick.options, text, true);
       return out("discussion", pick.ask ?? "Which class is it for?");
     }
     const topics = await discussionTopics(env.portal, course);

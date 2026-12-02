@@ -229,6 +229,8 @@ declare global {
             | { type: "item"; title: string; course?: string; due?: string }
           )
         ) => void;
+        /** A new discussion ask while a draft is open: the question to ask first, or null. */
+        draftGuard: (ask: string) => Promise<string | null>;
       };
       look: (mode: MiloMode, request: string, focus?: MiloBox | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; area?: boolean; label?: string } | Err>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;

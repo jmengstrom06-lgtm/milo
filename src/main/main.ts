@@ -63,7 +63,7 @@ import { docIdFrom } from "./docEdit";
 import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
-import { askedWhichClass, convo, resolveTurn, routeLine } from "./convoState";
+import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
 import { dueRead, forgetClasses, gradeAnswer, readClasses, syllabusFor } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
@@ -397,7 +397,15 @@ ipcMain.handle("milo:route", (_e, text: string, ctx?: RouteCtx) => classify(Stri
 // and never for longer than 1.5s (a slow D2L must not hold up a reply).
 ipcMain.handle("milo:convo-resolve", (_e, text: string, portal?: string, local?: boolean) => {
   const p = String(portal ?? "");
-  const list = () => (p ? Promise.race([courses(p), new Promise<never>((_r, no) => setTimeout(() => no(new Error("slow")), 1500))]) : Promise.resolve([] as Course[]));
+  const list = async () => {
+    if (!p) return [] as Course[];
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([courses(p), new Promise<never>((_r, no) => (timer = setTimeout(() => no(new Error("slow")), 1500)))]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   return resolveTurn(convo, String(text ?? "").slice(0, 400), list, { local: !!local }).then((r) => {
     if (r.kind !== "none") bb("convo", "resolved", { kind: r.kind, why: r.kind === "rewrite" ? r.why : undefined, options: r.kind === "clarify" ? r.options.length : undefined });
     return r;
@@ -983,7 +991,11 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
   try {
     // a change to the open draft, unless it names another class ("now do the psych one")
     const open = drafts.get();
+    const asked = wantsReplace(String(q.ask ?? ""));
+    q = { ...q, ask: asked.ask };
     const fresh = !q.change || !open || (await namesOtherClass(portal, q.change, open.course.id));
+    // an open draft that isn't posted is never replaced silently: Milo asks, and only that yes replaces it
+    if (fresh && open && !asked.replace) return { ok: false, text: draftReplaceAsk(convo, open.topic.name, String(q.ask)) };
     let classFrom = "";
     if (fresh) {
       // which class: named (in any words), or the draft already open, or the one open in Chrome, or the one just
@@ -996,7 +1008,7 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
       const course = pick.course;
       bb("discussion", "class", { how: pick.how, course: course?.short ?? null, ask: pick.ask ? pick.options.map((c) => c.short) : null });
       if (!course) {
-        if (pick.ask && pick.options.length) askedWhichClass(convo, pick.ask, pick.options, String(q.ask)); // "the psych one" answers it
+        if (pick.ask && pick.options.length) askedWhichClass(convo, pick.ask, pick.options, String(q.ask), true); // "the psych one" answers it
         return { ok: false, text: pick.ask ?? "Which class is it for?" };
       }
       toOverlay("milo:writing-live", { stage: "reading", text: `Opening ${course.short} discussions…` });
@@ -1092,6 +1104,12 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
   drafts.clear();
   classMem.note(d.course.id, null, d.course.short);
   return { ok: true, posted: posted.length, verified: seen === posted.length, failed, url: topicUrl(d.portal, d.course.id, d.topic.topicId) };
+});
+/** Before a new draft: if one is open and not posted, the question to ask first (and it's recorded, so only that
+ *  "yes" replaces it). Null when nothing is open. */
+ipcMain.handle("milo:discussion-guard", (_e, ask: string) => {
+  const open = drafts.get();
+  return open && !wantsReplace(String(ask ?? "")).replace ? draftReplaceAsk(convo, open.topic.name, String(ask ?? "")) : null;
 });
 /** The draft card closed without posting: forget it, so the next ask starts fresh. */
 ipcMain.handle("milo:discussion-close", () => void drafts.clear());

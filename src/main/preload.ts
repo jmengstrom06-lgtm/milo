@@ -86,6 +86,7 @@ contextBridge.exposeInMainWorld("milo", {
   convo: {
     resolve: (text: string, portal?: string, local?: boolean) => ipcRenderer.invoke("milo:convo-resolve", text, portal ?? "", !!local),
     note: (n: Record<string, unknown>) => ipcRenderer.send("milo:convo-note", n),
+    draftGuard: (ask: string) => ipcRenderer.invoke("milo:discussion-guard", ask),
   },
   look: (mode: string, request: string, focus?: unknown) => ipcRenderer.invoke("milo:look", mode, request, focus ?? null),
   refine: (box: unknown, topic: string) => ipcRenderer.invoke("milo:refine", box, topic),
