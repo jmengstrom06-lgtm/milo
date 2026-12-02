@@ -303,7 +303,7 @@ declare global {
       d2lSubscribeUrl: (portal: string) => Promise<string | null>;
       d2lCourses: (portal: string) => Promise<{ ok: true; courses: { name: string; short: string }[] } | { ok: false; signin: boolean; text: string }>;
       accountEnsure: () => Promise<boolean>;
-      d2lDue: (portal: string) => Promise<{ ok: true; items: { title: string; course: string; due: string; due_iso?: string; kind?: string }[] } | { ok: false; signin: boolean; text: string }>;
+      d2lDue: (portal: string) => Promise<{ ok: true; items: { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean }[]; covers?: { from: number; to: number } } | { ok: false; signin: boolean; text: string }>;
       syllabus: (course: string) => Promise<{ ok: boolean; text: string }>;
       exam: (q: { course: string; kind?: string; extra?: string }) => Promise<{ ok: true; topic: string; questions: { q: string; choices: string[]; correct: number; explain: string }[] } | { ok: false; text: string }>;
       classesAsk: (q: { ask: string; portal: string; fresh?: boolean }) => Promise<MiloClassesResult>;

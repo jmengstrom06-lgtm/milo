@@ -16,11 +16,12 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, looksLikeBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertLine, dedupe, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertLine, dedupe, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
+import { asksSyllabus } from "../main/lms/compute";
 import { sweepCore, sweepSummary, wantedRange } from "../main/sweepCore";
 import { followsUpDraft } from "../main/classResolve";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
@@ -2508,7 +2509,9 @@ export default function App() {
   const radarAfter = useRef<((ok: boolean) => void) | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const radarBusy = useRef(false); // is now a bad moment to interrupt? (kept fresh every render, below)
-  const ingest = (items: ScanItem[]) => setRadar(mergeScan(radarRef.current, items, Date.now()));
+  // each source drops what it stops listing in the range it covers (D2L's read: yesterday to 60 days; a feed: all)
+  // (a page-reading scan names no source: it never drops anything)
+  const ingest = (items: ScanItem[], via?: string, covers?: { from: number; to: number }) => setRadar(mergeScan(radarRef.current, items, Date.now(), via ? { via, covers } : {}));
   /** Read the calendar feed (if connected) into the radar. Resolves true if it worked. */
   const scanFeed = async (): Promise<boolean> => {
     if (!feed) return false;
@@ -2521,8 +2524,8 @@ export default function App() {
     bb("feed_scan", { ok: true, items: items.length });
     if (!portal) {
       // no hidden D2L scan to bump the scan count: count this one
-      setRadar({ ...mergeScan(radarRef.current, items, Date.now()) });
-    } else ingest(items);
+      setRadar({ ...mergeScan(radarRef.current, items, Date.now(), { via: "feed", covers: { from: -Infinity, to: Infinity } }) });
+    } else ingest(items, "feed", { from: -Infinity, to: Infinity });
     return true;
   };
   const scanRadar = (after?: (ok: boolean) => void) => {
@@ -2532,7 +2535,7 @@ export default function App() {
       void window.milo.d2lDue(portal).then((r) => {
         bb("radar_d2l", r.ok ? { ok: true, items: r.items.length } : { ok: false, signin: r.signin });
         if (r.ok) {
-          ingest(r.items);
+          ingest(r.items, "d2l", r.covers ?? { from: 0, to: 0 }); // turn-in status only where D2L just said it
           if (after) after(true);
           else checkAlerts();
           return;
@@ -2604,16 +2607,12 @@ export default function App() {
   const showRadarList = (days: number, speak = true, old = false) => {
     const now = Date.now();
     setClock(now);
-    const rows = upcoming(radarRef.current, now, days)
-      .slice(0, 8)
-      .map((item) => ({ item, why: badges(item, now) }));
-    const range = days === 0 ? "today" : days === 1 ? "by tomorrow" : days <= 7 ? "this week" : days <= 14 ? "in the next two weeks" : "coming up";
-    setRadarView({ mode: "list", rows, title: days === 0 ? "Due today" : days === 1 ? "Due by tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
+    // the whole list counts (the card shows the first 8); "tomorrow" is tomorrow only
+    const all = listDue(radarRef.current, now, days);
+    const rows = all.slice(0, 8).map((item) => ({ item, why: badges(item, now) }));
+    setRadarView({ mode: "list", rows, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
     if (!speak) return;
-    const x = rows[0]?.item;
-    const line = !x
-      ? `Nothing due ${range}. You're all caught up.`
-      : `${rows.length === 1 ? "One thing" : `${rows.length} things`} ${range}. First up: ${x.title}${x.course ? ` for ${x.course}` : ""}, due ${whenText(x.dueAt, now, x.due)}.`;
+    const line = listLine(all, days, now, days <= 7 ? pastDue(radarRef.current, now) : []);
     say(old ? `I couldn't reach D2L just now, so this is from my last check. ${line}` : line).then(() => setBubble(null));
   };
   /** "what's due this week": answer instantly from the radar; re-check D2L first only if it's stale. */
@@ -3671,6 +3670,8 @@ export default function App() {
       });
       return;
     }
+    // "what's the late policy in geology": answered from the syllabus itself (main reads it from D2L)
+    if (portal && asksSyllabus(text)) return void askClasses(text);
     const gn = parseGradeNow(text);
     if (gn && portal) return void askClasses(text); // real D2L data: the grade, plus what's behind it
     if (gn) {

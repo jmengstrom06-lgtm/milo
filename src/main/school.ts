@@ -8,7 +8,7 @@
 // More adapters (Canvas API, Blackboard, Moodle) plug in here and output the same Assignment list.
 
 export type LmsKind = "d2l" | "canvas" | "blackboard" | "moodle" | "classroom" | "other";
-export type Assignment = { title: string; course: string; due: string; due_iso?: string; kind?: string; url?: string; source?: "feed" | "page" };
+export type Assignment = { title: string; course: string; due: string; due_iso?: string; kind?: string; url?: string; source?: "feed" | "page"; done?: boolean; checked?: boolean };
 
 export const LMS: Record<LmsKind, { name: string; feedHelp: string; grades: string }> = {
   d2l: {

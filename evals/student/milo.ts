@@ -9,21 +9,21 @@
 import type { Page } from "playwright";
 import { askMilo, askScreen, checkAnswer, classify, findOption, makePractice, makeQuiz, readBrief, sweepPlan, teachFromScreen, type ChatMessage, type Mode, type TeachResult } from "../../src/main/brain";
 import { answerClasses } from "../../src/main/classesAsk";
-import { readClasses } from "../../src/main/classData";
-import { courses, discussionTopics, dueSoon, gradeSheet, links, matchCourse, myUserId, SignInNeeded, topicPosts, type Course, type DPost, type DTopic } from "../../src/main/d2l";
+import { dueList, dueRead, readClasses, syllabusFor } from "../../src/main/classData";
+import { courses, discussionTopics, links, matchCourse, myUserId, SignInNeeded, topicPosts, type Course, type DPost, type DTopic } from "../../src/main/d2l";
 import { chooseTopic, discussionPlan, draftDiscussion, type DiscPlan, type Draft } from "../../src/main/discussions";
 import { classMem, guessedClassLine, namesOtherClass, pickD2lClass, recentD2lClass, withRecentClass } from "../../src/main/classPick";
 import { draftHolder, followsUpDraft, type OpenDraft } from "../../src/main/classResolve";
-import { gradeNow, readSyllabus } from "../../src/main/gradebook";
+import { readSyllabus } from "../../src/main/gradebook";
 import { makeGamePlan } from "../../src/main/homework";
 import { openAssignment } from "../../src/main/assignmentOpen";
 import { prepQuiz } from "../../src/main/quizPrep";
 import { sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../../src/main/sweepCore";
 import { runWebTask } from "../../src/main/webagent";
 import { parse, SHOW_ONLY } from "../../src/renderer/commands";
-import { parseGradeNow, parseHomework, parseRadar, parseSyllabus } from "../../src/renderer/decide";
+import { parseHomework, parseRadar, parseSyllabus } from "../../src/renderer/decide";
 import { pickSpoken, whereGoes } from "../../src/renderer/exact";
-import { emptyRadar, mergeScan, upcoming, whenText } from "../../src/renderer/radar";
+import { emptyRadar, listDue, listLine, mergeScan, pastDue, upcoming, whenText } from "../../src/renderer/radar";
 import { fixWeek } from "../../src/renderer/home/weekFix";
 import { playwrightKeys } from "./extensionFns";
 import type { Artifact, MiloTurn } from "./types";
@@ -56,7 +56,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   async function classes(text: string): Promise<Out> {
     const asked = await withRecentClass(env.portal, text);
     let snap = await readClasses(env.portal, asked);
-    let r = await answerClasses(asked, snap);
+    let r = await answerClasses(asked, snap, Date.now(), await syllabusFor(env.portal, asked, snap));
     if (r.ok && r.data.needMore && !snap.all) {
       snap = await readClasses(env.portal, "all classes");
       r = await answerClasses(asked, snap);
@@ -102,22 +102,14 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     return out("quiz_prep", `Here's a practice quiz for ${quiz?.name ?? "your next quiz"} in ${course.short}${used.length ? `, from ${used.slice(0, 2).join(" and ")}` : ""}. ${qs.length} questions.`, [], [{ kind: "quiz", text: `${r.data.topic}\n${text}` }]);
   }
 
-  async function gradeOf(course: string): Promise<Out> {
-    const c = course.trim() ? matchCourse(course, await allCourses()) : await recentD2lClass(env.portal);
-    if (c) classMem.note(c.id);
-    const d = c ? await gradeSheet(env.portal, c).catch(() => null) : null;
-    if (d?.sheet.current_percent != null) return out("grade", `You've got a ${d.sheet.current_percent}% in ${d.sheet.course} right now.`);
-    return out("grade:gradebook", gradeNow(course).text);
-  }
-
   /** "what's due this week": the app's deadline radar, straight from D2L's calendar data (no AI). */
   async function radarList(days: number): Promise<Out> {
     const now = Date.now();
-    const items = await dueSoon(env.portal);
-    const rows = upcoming(mergeScan(emptyRadar(), items, now), now, days).slice(0, 8);
-    const range = days === 0 ? "today" : days === 1 ? "by tomorrow" : days <= 7 ? "this week" : days <= 14 ? "in the next two weeks" : "coming up";
-    const x = rows[0];
-    const line = !x ? `Nothing due ${range}. You're all caught up.` : `${rows.length === 1 ? "One thing" : `${rows.length} things`} ${range}. First up: ${x.title}${x.course ? ` for ${x.course}` : ""}, due ${whenText(x.dueAt, now, x.due)}.`;
+    const d = await dueRead(env.portal);
+    const r = mergeScan(emptyRadar(), d.items, now, { via: "d2l", covers: d.covers });
+    const all = listDue(r, now, days);
+    const rows = all.slice(0, 8); // the card shows 8; the count is the whole list
+    const line = listLine(all, days, now, days <= 7 ? pastDue(r, now) : []);
     const shown = rows.map((r) => `${r.title}${r.course ? ` (${r.course})` : ""}: ${whenText(r.dueAt, now, r.due)}`);
     return out(`radar:${days}`, line, shown, shown.length ? [{ kind: "list", text: shown.join("\n") }] : []);
   }
@@ -126,7 +118,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
    *  due dates; no calendar connected here). */
   async function week(): Promise<Out> {
     const now = Date.now();
-    const items = upcoming(mergeScan(emptyRadar(), await dueSoon(env.portal), now), now, 8)
+    const items = upcoming(mergeScan(emptyRadar(), await dueList(env.portal), now), now, 8)
       .filter((x) => x.dueAt != null)
       .map((x) => ({ id: x.id, title: x.title, course: x.course, dueAt: x.dueAt!, kind: (/exam|midterm|final/i.test(x.title) ? "exam" : x.kind === "quiz" ? "quiz" : "assignment") as "exam" | "quiz" | "assignment" }));
     const f = fixWeek(items, [], now);
@@ -150,7 +142,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     let route = "brief:d2l";
     try {
       const now = Date.now();
-      items = (await dueSoon(env.portal))
+      items = (await dueList(env.portal))
         .filter((x) => {
           const t = x.due_iso ? new Date(x.due_iso).getTime() : NaN;
           return !isNaN(t) && t > now - 6 * 3600e3 && t < now + 7 * 86400e3;
@@ -183,7 +175,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   }
 
   async function homework(text: string, target: string): Promise<Out> {
-    const items = await dueSoon(env.portal, 14).catch(() => []);
+    const items = await dueList(env.portal).catch(() => []);
     const words = target ? [target.toLowerCase()] : [];
     const item = items.find((it) => !words.length || words.some((w) => `${it.course} ${it.title}`.toLowerCase().includes(w)));
     if (item) {
@@ -414,7 +406,8 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       const r = await readSyllabus(parseSyllabus(text)?.course ?? "", { pageText: p.text.length > 200 ? p.text : undefined, jpeg: await shot() });
       return out("syllabus", r.text);
     }
-    if (where === "grade") return gradeOf(parseGradeNow(text)?.course ?? "");
+    if (where === "syllabus:ask") return classes(text); // the app: asksSyllabus + D2L connected -> askClasses
+    if (where === "grade") return classes(text); // the app: parseGradeNow + D2L connected -> askClasses
     if (where === "forecast" || where === "fast:classes") return classes(text);
     if (where === "instant:sweep") return sweep(text);
 

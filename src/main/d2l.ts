@@ -375,25 +375,34 @@ const localIso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad
 const human = (d: Date) => d.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const kindOf = (t: string) => (/\b(final exam|midterm|exam|test)\b/i.test(t) ? "exam" : /\bquiz/i.test(t) ? "quiz" : /\b(discussion|post|reply)\b/i.test(t) ? "discussion" : "assignment");
 
-/** Everything due across all classes, from D2L's calendar (yesterday through `days` ahead). */
-export async function dueSoon(portal: string, days = 60): Promise<Assignment[]> {
+/** A due date from D2L's calendar, as D2L gives it (the instant, not yet in anyone's time zone). */
+export type CalendarDue = { title: string; courseId: number; course: string; end: string; kind: string; url?: string };
+/** Every due-date event across all classes in D2L's calendar (yesterday through `days` ahead), one per course+title. */
+export async function calendarDue(portal: string, days = 60, now = Date.now()): Promise<CalendarDue[]> {
   const cs = await courses(portal);
   if (!cs.length) return [];
   type Ev = { Title: string; OrgUnitId: number; EndDateTime: string; EventType: number; CalendarEventViewUrl?: string };
-  const from = new Date(Date.now() - 86400e3).toISOString();
-  const to = new Date(Date.now() + days * 86400e3).toISOString();
+  const from = new Date(now - 86400e3).toISOString();
+  const to = new Date(now + days * 86400e3).toISOString();
   const r = await api<{ Objects: Ev[] }>(portal, `/d2l/api/le/${LE}/calendar/events/myEvents/?orgUnitIdsCSV=${cs.map((c) => c.id).join(",")}&startDateTime=${from}&endDateTime=${to}`);
   const byId = new Map(cs.map((c) => [c.id, c]));
-  const out = new Map<string, Assignment>();
+  const out = new Map<string, CalendarDue>();
   for (const e of r.Objects ?? []) {
     if (e.EventType !== 6 && !/\bdue\b/i.test(e.Title)) continue; // 6 = a due date (3 = when it closes)
-    const d = new Date(e.EndDateTime);
-    const c = byId.get(e.OrgUnitId);
     const title = e.Title.replace(/\s*[-–]\s*due$/i, "").trim();
-    const a: Assignment = { title, course: c?.short ?? "", due: human(d), due_iso: localIso(d), kind: kindOf(title), url: e.CalendarEventViewUrl, source: "feed" };
-    out.set(`${a.course}|${title}`.toLowerCase(), a);
+    const course = byId.get(e.OrgUnitId)?.short ?? "";
+    out.set(`${course}|${title}`.toLowerCase(), { title, courseId: e.OrgUnitId, course, end: e.EndDateTime, kind: kindOf(title), url: e.CalendarEventViewUrl });
   }
-  return [...out.values()].sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
+  return [...out.values()].sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
+}
+/** The calendar entry as the radar's item (local wall-clock date). (pure) */
+export function calendarAssignment(e: CalendarDue, done?: boolean | null, checked = false): Assignment {
+  const d = new Date(e.end);
+  return { title: e.title, course: e.course, due: human(d), due_iso: localIso(d), kind: e.kind, url: e.url, source: "feed", ...(done != null ? { done } : {}), ...(checked ? { checked: true } : {}) };
+}
+/** Everything due across all classes, from D2L's calendar (yesterday through `days` ahead). */
+export async function dueSoon(portal: string, days = 60): Promise<Assignment[]> {
+  return (await calendarDue(portal, days)).map((e) => calendarAssignment(e)).sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
 }
 
 // ---------- grades ----------
