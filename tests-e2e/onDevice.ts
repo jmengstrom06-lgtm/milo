@@ -1,6 +1,7 @@
 // Real-model check for Milo's on-device voice and lecture transcription. Runs on a macOS CI runner ($0: no AI
 // account, no keys). Downloads the real models once (cached by CI), then:
-//   1. Kokoro speaks 3 Milo lines: non-empty, audible audio, each within a time budget.
+//   1. Kokoro speaks 3 Milo lines the way the app does (piece by piece): audible, first sound within 1.5s.
+//      Total time, real-time factor and playback gaps are reported (not gating).
 //   2. whisper.cpp transcribes a clip made with macOS `say`: word error rate under the bar.
 //   3. Round trip: whisper transcribes Kokoro's own audio (proves Kokoro says the right words, not just noise).
 // Pinning: a model file without a pinned SHA-256 is downloaded anyway, its hash and size are printed ("PIN ..."),
@@ -16,6 +17,7 @@ import { ensureFile, isPinned } from "../src/main/modelStore";
 import { KOKORO_MODEL, KOKORO_TOKENIZER, KOKORO_VOICES, kokoroVoiceFile, WHISPER_MODELS, type ModelFile } from "../src/main/models";
 import { audible, Kokoro, KOKORO_RATE, wavFromFloat32 } from "../src/main/kokoro";
 import { synthBudgetMs } from "../src/main/voiceRouter";
+import { speechChunks } from "../src/main/speechChunks";
 import { transcribeLocal } from "../src/main/whisper";
 
 const dir = process.env.MODELS_DIR || path.join(os.homedir(), ".milo-models");
@@ -27,6 +29,7 @@ const LINES = [
   "Okay, let's go through problem three one step at a time.",
 ];
 const SAY_TEXT = "Today we are going to talk about the normal distribution and how to find a z score from the mean and the standard deviation.";
+const FIRST_AUDIO_BAR_MS = 1500; // what a student feels: the wait before Milo's first sound
 const WER_BAR = 0.15; // whisper on a clean `say` clip
 const ROUND_TRIP_BAR = 0.3; // whisper on Kokoro's voice: looser, two models' errors add up
 
@@ -99,19 +102,47 @@ async function main() {
   console.log(`METRIC kokoro_load_ms ${Date.now() - t0}`);
   console.log(`METRIC kokoro_model_mb ${(fs.statSync(model).size / 1e6).toFixed(1)}`);
   const kokoroWavs: string[] = [];
+  try {
+    console.log(`METRIC machine "${execFileSync("sysctl", ["-n", "machdep.cpu.brand_string"]).toString().trim()}" cores ${os.cpus().length}`);
+  } catch {
+    /* not important */
+  }
   for (const [i, line] of LINES.entries()) {
-    t0 = Date.now();
-    let samples: Float32Array = new Float32Array(0);
-    try {
-      samples = await k.synth(line, synthBudgetMs(line.length));
-    } catch (e) {
-      console.log(`  synth error: ${(e as Error).message}`);
+    // Spoken the way the app speaks it: pieces (src/main/speechChunks.ts), first piece first, the rest made while
+    // earlier pieces play. Gate: time to the first sound. Reported only: total time and any gaps in playback.
+    const pieces = speechChunks(line);
+    const start = Date.now();
+    let firstMs = -1;
+    let playEnd = 0; // ms after start when the audio queued so far finishes playing
+    let gapMs = 0;
+    let overTimeout = 0;
+    const all: Float32Array[] = [];
+    for (const piece of pieces) {
+      const t = Date.now();
+      let samples: Float32Array = new Float32Array(0);
+      try {
+        samples = await k.synth(piece, synthBudgetMs(piece.length));
+      } catch (e) {
+        console.log(`  synth error: ${(e as Error).message}`);
+      }
+      if (Date.now() - t > synthBudgetMs(piece.length)) overTimeout++;
+      const ready = Date.now() - start;
+      if (firstMs < 0) {
+        firstMs = ready;
+        playEnd = ready;
+      } else if (ready > playEnd) gapMs += ready - playEnd;
+      playEnd = Math.max(playEnd, ready) + (samples.length / KOKORO_RATE) * 1000;
+      all.push(samples);
     }
-    const ms = Date.now() - t0;
+    const samples = new Float32Array(all.reduce((n, a) => n + a.length, 0));
+    all.reduce((at, a) => (samples.set(a, at), at + a.length), 0);
+    const totalMs = Date.now() - start;
     const secs = samples.length / KOKORO_RATE;
-    console.log(`METRIC kokoro_line${i + 1}_ms ${ms} audio_s ${secs.toFixed(2)} rtf ${(ms / 1000 / Math.max(secs, 0.01)).toFixed(2)}`);
+    console.log(
+      `METRIC kokoro_line${i + 1} pieces ${pieces.length} first_audio_ms ${firstMs} total_ms ${totalMs} audio_s ${secs.toFixed(2)} rtf ${(totalMs / 1000 / Math.max(secs, 0.01)).toFixed(2)} gap_ms ${gapMs} over_app_timeout ${overTimeout}`
+    );
     check(audible(samples) && secs > 1, `kokoro line ${i + 1}: audible audio (${secs.toFixed(1)}s)`);
-    check(ms <= synthBudgetMs(line.length), `kokoro line ${i + 1}: within budget (${ms}ms <= ${synthBudgetMs(line.length)}ms)`);
+    check(firstMs >= 0 && firstMs <= FIRST_AUDIO_BAR_MS, `kokoro line ${i + 1}: first sound in ${firstMs}ms <= ${FIRST_AUDIO_BAR_MS}ms`);
     const f = path.join(outDir, `kokoro-${i + 1}.wav`);
     fs.writeFileSync(f, wavFromFloat32(samples));
     kokoroWavs.push(f);

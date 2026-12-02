@@ -1,6 +1,7 @@
 // Plays Milo's lines. ElevenLabs audio when available (prefetched so there are no gaps),
 // otherwise the best Mac voice, rendered to audio. EVERYTHING plays through this page's own audio
 // (Web Audio), so the mic's echo cancelling can remove Milo's voice and he doesn't hear himself.
+import { FIRST_MAX, speechChunks } from "../main/speechChunks";
 
 type Clip = { ok: true; bytes: Uint8Array; engine: "kokoro" | "elevenlabs" | "mac" } | { ok: false };
 const cache = new Map<string, Promise<Clip>>();
@@ -53,7 +54,9 @@ export function prefetch(text: string, urgent = false, around?: { previous?: str
   if (!p) {
     p = useMac ? macClip(key) : window.milo.tts(key, urgent, around).then((r): Clip | Promise<Clip> => {
       if (r.ok) return { ok: true, bytes: b64ToBytes(r.audio), engine: r.engine ?? "elevenlabs" };
-      if (r.text === "no-key") elevenDownUntil = Date.now() + 10 * 60_000;
+      // no key and the on-device voice isn't ready yet: ask again soon (asking is a free local call, and the
+      // on-device voice may be ready by the next line)
+      if (r.text === "no-key") elevenDownUntil = Date.now() + 30_000;
       else if (r.text === "quota") {
         if (!elevenDown()) onVoiceTrouble("quota");
         elevenDownUntil = Date.now() + 5 * 60_000; // check again in a few minutes
@@ -213,28 +216,15 @@ const alreadyFetching = (text: string) => {
   return cache.has("el:" + k) || cache.has("mac:" + k);
 };
 
-/** Sentences grouped into chunks: a short first one (so Milo starts fast), then fuller ones. */
-function speechChunks(text: string): string[] {
-  const sentences = splitSentences(text);
-  const out: string[] = [];
-  for (const s of sentences) {
-    const last = out[out.length - 1];
-    if (out.length >= 1 && last.length < 60) out[out.length - 1] = `${last} ${s}`;
-    else if (out.length >= 2 && last.length + s.length < 220) out[out.length - 1] = `${last} ${s}`;
-    else out.push(s);
-  }
-  return out;
-}
-
 /**
  * Speak a line. Resolves when Milo finishes talking.
- * Long lines are split into sentences: the first one is made and played right away while the rest
+ * Lines are split (src/main/speechChunks.ts): a short first piece is made and played right away while the rest
  * are made in the background, so Milo starts talking in a fraction of the time.
  */
 export async function play(text: string, onStart: () => void): Promise<void> {
   stop();
   const token = speakToken;
-  const parts = text.length > 140 && !alreadyFetching(text) && !elevenDown() ? speechChunks(text) : [text];
+  const parts = text.length > FIRST_MAX && !alreadyFetching(text) && !elevenDown() ? speechChunks(text) : [text];
 
   if (parts.length > 1) {
     let begun = false;

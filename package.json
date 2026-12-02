@@ -158,7 +158,8 @@
       }
     ],
     "asarUnpack": [
-      "node_modules/onnxruntime-node/**"
+      "node_modules/onnxruntime-node/**",
+      "node_modules/onnxruntime-common/**"
     ]
   },
   "overrides": {

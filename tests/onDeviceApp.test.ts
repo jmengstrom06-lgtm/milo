@@ -144,5 +144,13 @@ describe("a release never ships without on-device lecture transcription", () => 
     expect(od).toMatch(/has "\$APP\/Contents\/Resources\/milo-whisper" arm64 x86_64/);
     expect(od).toContain("codesign --verify --deep --strict");
     expect(od).toContain("npm run smoke:mac");
+    expect(od).toContain("app.asar/node_modules"); // loaded the way the app loads it
+    expect(od).toContain("listSupportedBackends()"); // the native binary really loads
+  });
+  it("the voice runtime and everything it requires is unpacked from the asar together", () => {
+    expect(pkg.build.asarUnpack).toEqual(expect.arrayContaining(["node_modules/onnxruntime-node/**", "node_modules/onnxruntime-common/**"]));
+    const ortDeps = Object.keys(JSON.parse(fs.readFileSync(path.join(__dirname, "../node_modules/onnxruntime-node/package.json"), "utf8")).dependencies ?? {});
+    // the only runtime dependency of the binding; adm-zip and global-agent are install-time only
+    expect(ortDeps).toContain("onnxruntime-common");
   });
 });
