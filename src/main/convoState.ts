@@ -98,8 +98,9 @@ export function makeConvo(opts: { idle?: number; pendingMs?: number; focusMs?: n
       const items = l.items.filter((x) => x && clip(x.title)).slice(0, MAX_LIST);
       live(at).list = items.length ? { kind: l.kind, items, total: Math.max(l.total ?? items.length, items.length), days: l.days ?? null, at } : null;
     },
+    /** Milo's question. It doesn't count as activity: only the student's answer keeps the session going. */
     ask(p: Omit<Pending, "at">, at = Date.now()) {
-      live(at).pending = { ...p, at };
+      live(at, false).pending = { ...p, at };
     },
     clearPending() {
       s.pending = null;
@@ -223,10 +224,19 @@ function switchTarget(t: string): { x: string; correction: boolean } | null {
   return { x, correction: CORRECT.test(t) };
 }
 /** A question that only reads class data (grades, due dates, the syllabus, counts): safe to re-run for another
- *  class or on a "yes". Writing, drafting, starting, opening or posting never is. */
-const READS = /\b(due|grades?|graded|scores?|quiz|quizzes|exam|test|midterm|final|assignments?|lab|essay|discussions?|syllabus|policy|late|missing|submitted|feedback|rubric|worth|points|average|passing|how many|when)\b/;
-const WRITES = /\b(write|draft|do|start|begin|post|submit|reply|respond|fill|make|finish|work on|open|take|help me|study|prep|practice|redo|rewrite|tackle|turn in|send|edit|create|plan)\b/;
-export const readOnly = (text: string) => READS.test(norm(text)) && !WRITES.test(norm(text));
+ *  class or on a "yes". An allowlist: it must be asked as a question ("what / when / how / which / is / did I /
+ *  show me / tell me / list"), be about class data, and carry no verb that does something. Writing, completing,
+ *  answering, uploading, handing in, saving, adding, emailing, generating, starting, posting never is. */
+const ASKS = /^(?:(?:and|so|ok|okay|wait|also|then|but|hey|um|uh)\s+)*(?:what'?s|whats|what|when'?s|when|where'?s|where|how'?s|how|which|who|is|are|am|was|were|did|does|do i have|do i|have i|has|any|show(?: me)?|tell me|list|read me|give me)\b/;
+const READS = /\b(due|grades?|graded|scores?|quiz|quizzes|exam|test|midterm|final|assignments?|lab|essay|discussions?|syllabus|policy|late|missing|submitted|feedback|rubric|worth|points|average|passing|doing|class|course|anything|how many)\b/;
+const WRITES =
+  /\b(write|draft|do it|do my|do the|start|begin|post|submit|reply|respond|fill|make|finish|work on|open|take|help me|study|prep|practice|redo|rewrite|tackle|turn (?:it |this |that )?in|hand (?:it |this |that )?in|send|edit|create|plan|complete|answer|solve|upload|save|add|email|e-mail|message|text|generate|delete|remove|drop|book|schedule|remind|grade (?:my|the|this|it|these|those|our)|tell (?:my|the|him|her|them)|ask (?:my|the|him|her))\b/;
+export const readOnly = (text: string) => {
+  const t = norm(text);
+  // "did I submit the lab", "have I posted in psych": asking about the student's own past action is a read
+  const w = t.replace(/\b(?:did|didn'?t|have|haven'?t|has|hasn'?t) (?:i|my [a-z0-9 ]{1,20}?|the [a-z0-9 ]{1,20}?) (?:already |actually |ever |even )?[a-z]+/g, " ");
+  return ASKS.test(t) && READS.test(t) && !WRITES.test(w);
+};
 /** "start / open <item>": in the app this only shows the how-do-you-want-it card (nothing written). A correction
  *  ("no, the calc one") may re-run it for the right item; a class switch never does. */
 const SAFE_START = /^(?:let'?s |ok(?:ay)? |can you |help me )?(?:start|begin|open|work on|tackle|get started on)\b/;
