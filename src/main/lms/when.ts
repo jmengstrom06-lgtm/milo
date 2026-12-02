@@ -33,28 +33,39 @@ export function startOfDay(t: number, tz: string, plusDays = 0): number {
   const q = new Date(noon);
   return zonedTime(q.getUTCFullYear(), q.getUTCMonth() + 1, q.getUTCDate(), 0, 0, tz);
 }
-/** Calendar days from now's day to t's day in the zone (0 = today, 1 = tomorrow, -1 = yesterday). */
+/** Due exactly 12:00 AM reads as the night before ("due Tuesday at midnight" = Tuesday night). */
+const isMidnight = (t: number, tz: string) => {
+  const p = partsIn(t, tz);
+  return p.h === 0 && p.mi === 0 && p.s === 0;
+};
+/** Calendar days from now's day to t's day in the zone (0 = today, 1 = tomorrow, -1 = yesterday). A due time of
+ *  exactly midnight belongs to the day that's ending. */
 export function dayOffset(t: number, now: number, tz: string): number {
-  return Math.round((startOfDay(t, tz) - startOfDay(now, tz)) / DAY);
+  return Math.round((startOfDay(isMidnight(t, tz) ? t - 1 : t, tz) - startOfDay(now, tz)) / DAY);
 }
 
-export type WindowName = "overdue" | "today" | "tomorrow" | "week" | "two_weeks" | "all";
+export type WindowName = "overdue" | "past_day" | "today" | "tomorrow" | "week" | "two_weeks" | "all";
 export type Window = { name: WindowName; from: number; to: number };
 
 /** The window as [from, to) instants. today / week / two_weeks start at `now` (something due an hour ago is
- *  overdue, not "due today"); tomorrow is exactly the next calendar day; week = today through 7 days out. */
+ *  past due, not "due today"); tomorrow is exactly the next calendar day; week = today through 7 days out;
+ *  past_day = the last 24 hours. Day edges sit 1 ms after midnight, so due at exactly 12:00 AM counts for the
+ *  night before. */
 export function windowOf(name: WindowName, now: number, tz: string): Window {
+  const edge = (plus: number) => startOfDay(now, tz, plus) + 1;
   switch (name) {
     case "overdue":
       return { name, from: -Infinity, to: now };
+    case "past_day":
+      return { name, from: now - DAY, to: now };
     case "today":
-      return { name, from: now, to: startOfDay(now, tz, 1) };
+      return { name, from: now, to: edge(1) };
     case "tomorrow":
-      return { name, from: startOfDay(now, tz, 1), to: startOfDay(now, tz, 2) };
+      return { name, from: edge(1), to: edge(2) };
     case "week":
-      return { name, from: now, to: startOfDay(now, tz, 8) };
+      return { name, from: now, to: edge(8) };
     case "two_weeks":
-      return { name, from: now, to: startOfDay(now, tz, 15) };
+      return { name, from: now, to: edge(15) };
     default:
       return { name: "all", from: now, to: Infinity };
   }
@@ -68,8 +79,14 @@ export function windowForDays(days: number): WindowName {
 
 /** "today at 11:59 PM", "tomorrow at 9:00 AM", "Friday at 5:00 PM", "Dec 12 at 11:59 PM", in the zone. */
 export function dueText(t: number, now: number, tz: string): string {
-  const time = new Date(t).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
+  const midnight = isMidnight(t, tz);
+  const time = midnight ? "midnight" : new Date(t).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
   const days = dayOffset(t, now, tz);
+  if (midnight) {
+    if (days === 0) return "tonight at midnight";
+    if (days === 1) return "tomorrow night at midnight";
+    t -= 1; // the day it belongs to
+  }
   if (days === 0) return `today at ${time}`;
   if (days === 1) return `tomorrow at ${time}`;
   if (days === -1) return `yesterday at ${time}`;

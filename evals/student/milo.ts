@@ -23,7 +23,7 @@ import { runWebTask } from "../../src/main/webagent";
 import { parse, SHOW_ONLY } from "../../src/renderer/commands";
 import { parseHomework, parseRadar, parseSyllabus } from "../../src/renderer/decide";
 import { pickSpoken, whereGoes } from "../../src/renderer/exact";
-import { emptyRadar, listDue, listLine, mergeScan, upcoming, whenText } from "../../src/renderer/radar";
+import { emptyRadar, listDue, listLine, mergeScan, pastDue, upcoming, whenText } from "../../src/renderer/radar";
 import { fixWeek } from "../../src/renderer/home/weekFix";
 import { playwrightKeys } from "./extensionFns";
 import type { Artifact, MiloTurn } from "./types";
@@ -105,9 +105,10 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   /** "what's due this week": the app's deadline radar, straight from D2L's calendar data (no AI). */
   async function radarList(days: number): Promise<Out> {
     const now = Date.now();
-    const all = listDue(mergeScan(emptyRadar(), await dueList(env.portal), now), now, days);
+    const r = mergeScan(emptyRadar(), await dueList(env.portal), now, { complete: true, via: "d2l" });
+    const all = listDue(r, now, days);
     const rows = all.slice(0, 8); // the card shows 8; the count is the whole list
-    const line = listLine(all, days, now);
+    const line = listLine(all, days, now, days <= 7 ? pastDue(r, now) : []);
     const shown = rows.map((r) => `${r.title}${r.course ? ` (${r.course})` : ""}: ${whenText(r.dueAt, now, r.due)}`);
     return out(`radar:${days}`, line, shown, shown.length ? [{ kind: "list", text: shown.join("\n") }] : []);
   }

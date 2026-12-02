@@ -52,11 +52,13 @@ export function runningGrade(c: CourseData): RunningGrade | null {
     // items with their own weight outside any weighted category still count
     for (const g of items.filter((g) => !cats.some((k) => k.name === g.category) && (g.weight ?? 0) > 0)) parts.push({ name: g.name, weight: g.weight!, pct: pointsPct([g]) });
     if (c.categories.some((k) => k.weight == null)) notes.push("Some categories have no weight in the LMS, so they aren't counted.");
+    const loose = items.filter((g) => scored(g) && !cats.some((k) => k.name === g.category) && !((g.weight ?? 0) > 0));
+    if (loose.length) notes.push(`Scored but in no weighted category, so not counted: ${loose.map((g) => g.name).join(", ")}.`);
     const has = parts.filter((p) => p.pct != null);
-    if (has.length) {
-      const w = has.reduce((n, p) => n + p.weight, 0);
-      return { pct: round1(has.reduce((n, p) => n + p.weight * p.pct!, 0) / w), basis: "weights", counted: has.map((p) => p.name), notYet: parts.filter((p) => p.pct == null).map((p) => p.name), notes };
-    }
+    // the class weights by category: nothing scored in any weighted part = no grade yet (never fall back to points)
+    if (!has.length) return null;
+    const w = has.reduce((n, p) => n + p.weight, 0);
+    return { pct: round1(has.reduce((n, p) => n + p.weight * p.pct!, 0) / w), basis: "weights", counted: has.map((p) => p.name), notYet: parts.filter((p) => p.pct == null).map((p) => p.name), notes };
   }
   const weighted = items.filter((g) => (g.weight ?? 0) > 0);
   if (weighted.length) {
@@ -66,6 +68,8 @@ export function runningGrade(c: CourseData): RunningGrade | null {
       const w = has.reduce((n, g) => n + g.weight!, 0);
       let pct = has.reduce((n, g) => n + g.weight! * pointsPct([g])!, 0) / w;
       if (bonus.length) notes.push(`Extra credit with no weight (${bonus.map((g) => g.name).join(", ")}) isn't included.`);
+      const loose = items.filter((g) => scored(g) && !g.bonus && !((g.weight ?? 0) > 0));
+      if (loose.length) notes.push(`Scored but with no weight, so not counted: ${loose.map((g) => g.name).join(", ")}.`);
       if (!isFinite(pct)) pct = 0;
       return { pct: round1(pct), basis: "weights", counted: has.map((g) => g.name), notYet: weighted.filter((g) => !scored(g)).map((g) => g.name), notes };
     }
@@ -88,8 +92,9 @@ export function gradeLine(c: CourseData, lms = "D2L"): string | null {
 // ---------- due dates and counts ----------
 /** The date that decides when it's due: the due date, else when it closes. */
 export const dueAt = (w: WorkItem): number | null => w.due ?? w.closes;
-/** Still to do: not known to be done. Overdue needs more: the LMS must say it wasn't turned in (unknown isn't "missing"). */
-const open = (w: WorkItem, name: WindowName) => (name === "overdue" ? w.done === false : w.done !== true);
+/** Still to do: not known to be done. Overdue needs more: the LMS must say it wasn't turned in (unknown isn't
+ *  "missing"). past_day = past due in the last 24 hours with turn-in status unknown (shown, never called missing). */
+const open = (w: WorkItem, name: WindowName) => (name === "overdue" ? w.done === false : name === "past_day" ? w.done === null : w.done !== true);
 export const lmsName = (s: ClassStore["source"]) => ({ d2l: "D2L", canvas: "Canvas", blackboard: "Blackboard", moodle: "Moodle", calendar: "your calendar" })[s];
 
 /** Every open item in a window, soonest first, across the whole store. (pure) */
@@ -100,22 +105,26 @@ export function dueIn(store: ClassStore, name: WindowName, now: number): (WorkIt
     .filter((w) => open(w, name) && inWindow(dueAt(w), win))
     .sort((a, b) => dueAt(a)! - dueAt(b)! || a.title.localeCompare(b.title));
 }
-export type Counts = Record<"overdue" | "today" | "tomorrow" | "week" | "two_weeks", number>;
+export type Counts = Record<"overdue" | "past_day" | "today" | "tomorrow" | "week" | "two_weeks", number>;
 /** The one set of counts every answer uses. (pure) */
 export function openCounts(store: ClassStore, now: number): Counts {
   const n = (w: WindowName) => dueIn(store, w, now).length;
-  return { overdue: n("overdue"), today: n("today"), tomorrow: n("tomorrow"), week: n("week"), two_weeks: n("two_weeks") };
+  return { overdue: n("overdue"), past_day: n("past_day"), today: n("today"), tomorrow: n("tomorrow"), week: n("week"), two_weeks: n("two_weeks") };
 }
 
 // ---------- the syllabus ----------
-/** Does this ask about what a syllabus says (a policy, office hours, the grading breakdown)? (pure) */
+/** Is this a question about what a syllabus SAYS (a policy, office hours, the grading breakdown)? Only real
+ *  questions: requests to do or write something ("do my late assignment", "write my late work email"), to find or
+ *  open the syllabus, or to learn it from the screen are not. (pure) */
 export function asksSyllabus(raw: string): boolean {
-  const t = raw.toLowerCase().replace(/[’‘]/g, "'");
+  let t = raw.toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, "").trim();
+  t = t.replace(/^(?:(?:hey|ok|okay|so|um|uh|yo)\b[, ]*)*(?:milo\b[, ]*)?/, "").replace(/^(?:can|could|would|will) you (?:please )?(?=tell|explain|read|check)/, "").replace(/^please /, "");
   if (/\b((on|off) (my |the )?screen|this page|in front of me)\b/.test(t)) return false;
-  const question = /\b(what|what's|whats|when|where|how|is|are|does|do|can|tell|read|check|look|find|says?|explain)\b/.test(t);
+  const question = /^(what|what's|whats|what are|when|when's|whens|how|how's|hows|is|are|does|do i|do we|did|can i|can we|am i|will|tell me|explain|according to)\b/.test(t) || (/^(read|check|look at)\b/.test(t) && /\b(tell me|what|how|when|explain)\b/.test(t));
   if (!question) return false;
+  if (/^(where|where's|wheres) (is |are )?(my |the )?syllab/.test(t)) return false; // finding it, not what it says
   if (/\bsyllab/.test(t)) return true;
-  return /\b(late|attendance|absence|make-?up|extra credit|regrade|ai|chatgpt|collaboration|academic integrity|participation|grading|exam|phone|cheating|plagiarism)\s+(polic(?:y|ies)|rules?)\b/.test(t) || /\blate (work|penalty|submissions?|assignments?)\b/.test(t) || /\boffice hours\b/.test(t);
+  return /\b(late|attendance|absence|make-?up|extra credit|regrade|ai|chatgpt|collaboration|academic integrity|participation|grading|exam|phone|cheating|plagiarism)\s+(polic(?:y|ies)|rules?)\b/.test(t) || /\blate penalt(y|ies)\b/.test(t) || /\boffice hours\b/.test(t);
 }
 
 const SYN: Record<string, string[]> = {
@@ -169,12 +178,17 @@ export function storeFacts(store: ClassStore, now: number): string[] {
   }
   const counts = openCounts(store, now);
   const list = (w: WindowName) => dueIn(store, w, now).map((x) => `${x.title} (${x.course}, ${x.kind}, ${dueText(dueAt(x)!, now, store.tz)})`);
+  const lms = lmsName(store.source);
+  const checked = store.courses.filter((c) => c.detail).map((c) => c.course.short);
+  const unchecked = store.courses.filter((c) => !c.detail).map((c) => c.course.short);
   out.push(
-    `Open work counts (not turned in or posted; use these exact numbers): overdue ${counts.overdue}, due later today ${counts.today}, due tomorrow ${counts.tomorrow}, due in the next 7 days (today through a week out) ${counts.week}.`,
+    `Turn-in status: ${checked.length ? `read from ${lms} for ${checked.join(", ")} (only for work around now; anything else is unknown)` : "not read for any class"}.${unchecked.length ? ` Not checked for ${unchecked.join(", ")} (only their calendar was read): never say their work is or isn't turned in.` : ""}`,
+    `Open work counts (everything not known to be turned in; use these exact numbers): overdue per ${lms} ${counts.overdue}, past due in the last day with turn-in status unknown ${counts.past_day}, due later today ${counts.today}, due tomorrow ${counts.tomorrow}, due in the next 7 days (today through a week out) ${counts.week}.`,
     `Due later today: ${list("today").join("; ") || "nothing"}`,
     `Due tomorrow (not today): ${list("tomorrow").join("; ") || "nothing"}`,
     `Due in the next 7 days: ${list("week").join("; ") || "nothing"}`,
-    `Overdue and not turned in: ${list("overdue").join("; ") || "nothing"}`
+    `Past due in the last day, couldn't check if turned in: ${list("past_day").join("; ") || "nothing"}`,
+    `Overdue, ${lms} says not turned in: ${list("overdue").join("; ") || "nothing"}`
   );
   return out;
 }

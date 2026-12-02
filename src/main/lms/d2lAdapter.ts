@@ -50,7 +50,7 @@ export function fromD2lClass(k: ClassInfo): CourseData {
 const bare = (c: Course): CourseData => ({ course: courseOf(c), reported: null, categories: [], grades: [], work: [], syllabus: null, announcements: [], unread: [], detail: false });
 
 /** The store: every class, each read class in full, and every calendar due date that isn't already one of a
- *  class's own items (same class, same name). The item's own dates win over the calendar's. (pure) */
+ *  class's own items (same class, same name). The item's own dates win; an item with none takes the calendar's. (pure) */
 export function buildD2lStore(all: Course[], read: ClassInfo[], calendar: CalendarDue[], at: number, tz: string): ClassStore {
   const byId = new Map<number, CourseData>();
   for (const c of all) byId.set(c.id, bare(c));
@@ -59,7 +59,12 @@ export function buildD2lStore(all: Course[], read: ClassInfo[], calendar: Calend
     const c = byId.get(e.courseId);
     if (!c) continue;
     const n = norm(e.title);
-    if (c.work.some((w) => norm(w.title) === n)) continue;
+    const same = c.work.find((w) => norm(w.title) === n);
+    if (same) {
+      // the item's own date wins; an item with no date takes the calendar's (never drop a due date)
+      if (same.due == null && same.closes == null) same.due = ms(e.end);
+      continue;
+    }
     const kind: WorkKind = e.kind === "quiz" || e.kind === "discussion" || e.kind === "exam" ? e.kind : "assignment";
     c.work.push({ id: `cal:${n}`, courseId: c.course.id, kind, title: e.title, due: ms(e.end), closes: null, opens: null, done: null, from: "calendar" });
   }

@@ -16,7 +16,7 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, looksLikeBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertLine, dedupe, listDue, listLine, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertLine, dedupe, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
@@ -2509,7 +2509,7 @@ export default function App() {
   const radarAfter = useRef<((ok: boolean) => void) | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const radarBusy = useRef(false); // is now a bad moment to interrupt? (kept fresh every render, below)
-  const ingest = (items: ScanItem[]) => setRadar(mergeScan(radarRef.current, items, Date.now()));
+  const ingest = (items: ScanItem[], d2l = false) => setRadar(mergeScan(radarRef.current, items, Date.now(), d2l ? { complete: true, via: "d2l" } : {}));
   /** Read the calendar feed (if connected) into the radar. Resolves true if it worked. */
   const scanFeed = async (): Promise<boolean> => {
     if (!feed) return false;
@@ -2533,7 +2533,7 @@ export default function App() {
       void window.milo.d2lDue(portal).then((r) => {
         bb("radar_d2l", r.ok ? { ok: true, items: r.items.length } : { ok: false, signin: r.signin });
         if (r.ok) {
-          ingest(r.items);
+          ingest(r.items, true); // D2L's own read: the whole truth (turn-in status, dropped items)
           if (after) after(true);
           else checkAlerts();
           return;
@@ -2610,7 +2610,7 @@ export default function App() {
     const rows = all.slice(0, 8).map((item) => ({ item, why: badges(item, now) }));
     setRadarView({ mode: "list", rows, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
     if (!speak) return;
-    const line = listLine(all, days, now);
+    const line = listLine(all, days, now, days <= 7 ? pastDue(radarRef.current, now) : []);
     say(old ? `I couldn't reach D2L just now, so this is from my last check. ${line}` : line).then(() => setBubble(null));
   };
   /** "what's due this week": answer instantly from the radar; re-check D2L first only if it's stale. */
