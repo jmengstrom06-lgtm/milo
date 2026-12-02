@@ -17,6 +17,7 @@ on:
       - "src/main/onDevice.ts"
       - "scripts/build-whisper.js"
       - "tests-e2e/onDevice.ts"
+      - "src/main/main.ts"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/on-device.yml"
@@ -80,4 +81,83 @@ jobs:
           path: |
             status/
             test-results/on-device/
+          if-no-files-found: ignore
+
+  # The installable app is universal (Apple chip + Intel), built by `npm run dist`. Build it the same way here
+  # (unsigned, nothing shipped) and prove the merge kept both architectures of the new native pieces, that it
+  # launches and quits, and that a signed copy verifies.
+  universal:
+    name: universal-build
+    runs-on: macos-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the universal app like a release (unsigned)
+        env:
+          MILO_UNIVERSAL: "1"
+          MILO_REQUIRE_WHISPER: "1"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm run build
+          npx electron-builder --mac dir --universal -c.mac.identity=null --publish never
+      - name: Both architectures are in the app
+        shell: bash
+        run: |
+          APP=release/mac-universal/Milo.app
+          ORT="$APP/Contents/Resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/darwin"
+          fail=0
+          has() { # file, arch...
+            local f="$1"; shift
+            if [ ! -f "$f" ]; then echo "FAIL missing $f"; fail=1; return; fi
+            echo "$(lipo -archs "$f")  <- $f"
+            for a in "$@"; do lipo "$f" -verify_arch "$a" || { echo "FAIL $f lacks $a"; fail=1; }; done
+          }
+          has "$APP/Contents/MacOS/Milo" arm64 x86_64
+          has "$APP/Contents/Resources/milo-whisper" arm64 x86_64
+          has "$APP/Contents/Resources/milo-hands" arm64 x86_64
+          for f in "$ORT"/arm64/*.node "$ORT"/arm64/*.dylib; do has "$f" arm64; done
+          for f in "$ORT"/x64/*.node "$ORT"/x64/*.dylib; do has "$f" x86_64; done
+          [ -d "$APP/Contents/Resources/app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/linux" ] && { echo "FAIL linux binaries shipped"; fail=1; }
+          du -sh "$APP"
+          exit "$fail"
+      - name: The voice runtime and whisper load on both architectures
+        shell: bash
+        run: |
+          APP=release/mac-universal/Milo.app
+          ORT="$PWD/$APP/Contents/Resources/app.asar.unpacked/node_modules/onnxruntime-node"
+          load() { ELECTRON_RUN_AS_NODE=1 "$@" "$APP/Contents/MacOS/Milo" -e "const o=require('$ORT'); if(!o.InferenceSession) process.exit(2); console.log(process.arch, 'onnxruntime ok')"; }
+          load
+          "$APP/Contents/Resources/milo-whisper" --help > /dev/null 2>&1 || { echo "FAIL whisper (arm64) does not run"; exit 1; }
+          echo "arm64 whisper ok"
+          if softwareupdate --install-rosetta --agree-to-license > /dev/null 2>&1 || arch -x86_64 /usr/bin/true 2>/dev/null; then
+            load arch -x86_64
+            arch -x86_64 "$APP/Contents/Resources/milo-whisper" --help > /dev/null 2>&1 || { echo "FAIL whisper (x86_64) does not run"; exit 1; }
+            echo "x86_64 whisper ok"
+          else
+            echo "::warning::Rosetta unavailable: Intel slices checked by lipo only"
+          fi
+      - name: A signed copy verifies, launches and quits
+        shell: bash
+        env:
+          MILO_SMOKE_APP: ${{ runner.temp }}/signed/Milo.app/Contents/MacOS/Milo
+          MILO_SMOKE_OUT: test-results/universal-smoke
+          MILO_SMOKE_IDLE_SECONDS: "5"
+        run: |
+          mkdir -p "$RUNNER_TEMP/signed"
+          cp -R release/mac-universal/Milo.app "$RUNNER_TEMP/signed/"
+          codesign --force --deep --sign - "$RUNNER_TEMP/signed/Milo.app"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/signed/Milo.app"
+          npm run smoke:mac
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: universal-build
+          path: test-results/universal-smoke/
           if-no-files-found: ignore

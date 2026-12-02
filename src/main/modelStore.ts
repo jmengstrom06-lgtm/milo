@@ -14,7 +14,27 @@ export type StoreDeps = {
   log?: (event: string, data: Record<string, unknown>) => void;
   /** Abort when no bytes arrive for this long. */
   stallMs?: number;
+  /** Free bytes on the disk holding `dir` (tests pass a fake). */
+  freeBytes?: (dir: string) => number;
+  /** Re-check the SHA-256 of an already-downloaded file once per app launch before it is used. */
+  rehashOnce?: boolean;
 };
+
+/** Room to spare after a download, so a model never fills the student's disk. */
+export const DISK_MARGIN = 500 * 1024 * 1024;
+const freeBytesOn = (dir: string) => {
+  const s = fs.statfsSync(dir);
+  return Number(s.bavail) * Number(s.bsize);
+};
+
+/** Delete a model file and its marker (it failed to load: download and verify it again next time). */
+export function removeFile(dir: string, f: ModelFile): void {
+  for (const p of [markerPath(dir, f), filePath(dir, f), partPath(dir, f)]) fs.rmSync(p, { force: true });
+  rehashed.delete(filePath(dir, f));
+}
+const rehashed = new Set<string>();
+/** Tests: act like a new app launch (nothing re-checked yet). */
+export const __forgetChecks = () => rehashed.clear();
 
 export const filePath = (dir: string, f: ModelFile) => path.join(dir, f.name);
 const markerPath = (dir: string, f: ModelFile) => path.join(dir, `${f.name}.ok`);
@@ -57,7 +77,17 @@ export function ensureFile(dir: string, f: ModelFile, deps: StoreDeps = {}): Pro
 async function download(dir: string, f: ModelFile, deps: StoreDeps): Promise<string> {
   const log = deps.log ?? (() => {});
   if (!isPinned(f)) throw new Error("unpinned");
-  if (isReady(dir, f)) return filePath(dir, f);
+  if (isReady(dir, f)) {
+    if (!deps.rehashOnce || rehashed.has(filePath(dir, f))) return filePath(dir, f);
+    const h = crypto.createHash("sha256");
+    await hashFile(filePath(dir, f), h);
+    if (h.digest("hex") === f.sha256) {
+      rehashed.add(filePath(dir, f));
+      return filePath(dir, f);
+    }
+    log("bad_checksum", { file: f.name, when: "launch_check" });
+    removeFile(dir, f); // changed on disk since it was verified: fetch it again
+  }
   const why = deps.blocked?.();
   if (why) throw new Error(`blocked:${why}`);
   fs.mkdirSync(dir, { recursive: true });
@@ -71,6 +101,11 @@ async function download(dir: string, f: ModelFile, deps: StoreDeps): Promise<str
   if (have > f.bytes) {
     fs.rmSync(part, { force: true });
     have = 0;
+  }
+  const free = (deps.freeBytes ?? freeBytesOn)(dir);
+  if (free < f.bytes - have + DISK_MARGIN) {
+    log("no_space", { file: f.name, free_mb: Math.round(free / 1e6) });
+    throw new Error("no_space");
   }
   const hash = crypto.createHash("sha256");
   const ctrl = new AbortController();
@@ -95,11 +130,13 @@ async function download(dir: string, f: ModelFile, deps: StoreDeps): Promise<str
       if (!res.body) throw new Error("no body");
       log("download", { file: f.name, from: have });
       const out = fs.openSync(part, "a");
+      const reader = res.body.getReader();
       try {
-        const reader = res.body.getReader();
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
+          const stop = deps.blocked?.();
+          if (stop) throw new Error(`blocked:${stop}`); // paused mid-download: keep what we have, resume later
           poke();
           hash.update(value);
           fs.writeSync(out, value);
@@ -108,6 +145,7 @@ async function download(dir: string, f: ModelFile, deps: StoreDeps): Promise<str
         }
       } finally {
         fs.closeSync(out);
+        void reader.cancel().catch(() => {}); // stop the transfer if we bailed out early
       }
     } else {
       await hashFile(part, hash); // the whole file is there from last time, just not checked yet
@@ -123,6 +161,7 @@ async function download(dir: string, f: ModelFile, deps: StoreDeps): Promise<str
   }
   fs.renameSync(part, filePath(dir, f));
   fs.writeFileSync(markerPath(dir, f), f.sha256);
+  rehashed.add(filePath(dir, f));
   log("ready", { file: f.name, bytes: f.bytes });
   return filePath(dir, f);
 }

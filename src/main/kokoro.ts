@@ -109,13 +109,18 @@ export type KokoroOptions = {
   threads?: number;
 };
 
+type Job = { text: string; ms: number; res: (v: Float32Array) => void; rej: (e: Error) => void };
+
 export class Kokoro {
   private session: Awaited<ReturnType<Ort["InferenceSession"]["create"]>> | null = null;
   private ort!: Ort;
   private vocab: Record<string, number> = {};
   private style = new Float32Array(0);
   private phon!: (text: string) => string;
-  private queue: Promise<unknown> = Promise.resolve();
+  private jobs: Job[] = [];
+  private running: Promise<unknown> | null = null;
+  private stuck = false;
+  private closed = false;
   constructor(private o: KokoroOptions) {}
 
   async load(): Promise<void> {
@@ -129,41 +134,81 @@ export class Kokoro {
     const raw = fs.readFileSync(this.o.voicePath);
     this.style = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
     if (this.style.length < STYLE * 2) throw new Error("voice file too small");
-    this.session = await this.ort.InferenceSession.create(this.o.modelPath, {
+    const session = await this.ort.InferenceSession.create(this.o.modelPath, {
       executionProviders: ["cpu"],
       intraOpNumThreads: this.o.threads ?? 4,
       graphOptimizationLevel: "all",
     });
+    if (this.closed) {
+      await (session as { release?: () => Promise<void> }).release?.().catch(() => {});
+      throw new Error("closed");
+    }
+    this.session = session;
   }
 
-  /** Free the native session. Must run before the app quits: onnxruntime aborts the process at exit otherwise. */
-  async close(): Promise<void> {
+  /**
+   * Free the native session. Must run before the app exits: onnxruntime aborts the process at exit otherwise.
+   * No new work starts; queued lines are refused; a line being made gets up to `waitMs` to finish (it stops at
+   * the next sentence). Returns false if it was still running (then the session is NOT released mid-run).
+   */
+  async close(waitMs = 1500): Promise<boolean> {
+    this.closed = true;
+    for (const j of this.jobs.splice(0)) j.rej(new Error("closed"));
+    if (this.running) {
+      const done = await Promise.race([this.running.then(() => true, () => true), new Promise<boolean>((r) => setTimeout(() => r(false), waitMs))]);
+      if (!done) return false;
+    }
     const s = this.session as { release?: () => Promise<void> } | null;
     this.session = null;
     await s?.release?.().catch(() => {});
+    return true;
   }
 
-  /** One piece of text -> samples. Pieces run one at a time; the timeout starts when this piece's turn comes. */
+  /**
+   * One piece of text -> samples. One real run at a time on the session, in order. The time limit starts when
+   * this line's turn comes. A line that runs out of time is cancelled at its next sentence, and while it is
+   * still stopping every new line is refused at once ("busy"), so a stuck engine never piles up runs.
+   */
   synth(text: string, timeoutMs: number): Promise<Float32Array> {
-    const run = this.queue.then(() => this.withTimeout(this.synthAll(text), timeoutMs));
-    this.queue = run.catch(() => {});
-    return run;
-  }
-
-  private withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error("timeout")), ms);
-      p.then(
-        (v) => (clearTimeout(t), resolve(v)),
-        (e) => (clearTimeout(t), reject(e))
-      );
+    if (this.closed) return Promise.reject(new Error("closed"));
+    if (this.stuck) return Promise.reject(new Error("busy"));
+    return new Promise((res, rej) => {
+      this.jobs.push({ text, ms: timeoutMs, res, rej });
+      this.pump();
     });
   }
 
-  private async synthAll(text: string): Promise<Float32Array> {
+  private pump() {
+    if (this.running || !this.jobs.length) return;
+    const job = this.jobs.shift()!;
+    if (this.closed) return job.rej(new Error("closed"));
+    const ctl = { cancelled: false };
+    const t = setTimeout(() => {
+      ctl.cancelled = true;
+      this.stuck = true;
+      job.rej(new Error("timeout"));
+      for (const j of this.jobs.splice(0)) j.rej(new Error("busy"));
+    }, job.ms);
+    const work = this.synthAll(job.text, ctl);
+    this.running = work;
+    work
+      .then(
+        (v) => job.res(v),
+        (e: Error) => job.rej(e)
+      )
+      .finally(() => {
+        clearTimeout(t);
+        this.running = null;
+        this.stuck = false;
+        this.pump();
+      });
+  }
+
+  private async synthAll(text: string, ctl: { cancelled: boolean }): Promise<Float32Array> {
     if (!this.session) throw new Error("not loaded");
     const parts: Float32Array[] = [];
     for (const piece of splitForKokoro(text)) {
+      if (ctl.cancelled || this.closed || !this.session) throw new Error("cancelled");
       const ids = tokenize(toKokoroPhonemes(this.phon(piece)), this.vocab);
       if (ids.length <= 2) continue;
       const row = Math.min(Math.max(ids.length - 2, 0), MAX_TOKENS - 1) * STYLE;

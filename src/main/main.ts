@@ -21,7 +21,7 @@ import fs from "node:fs";
 import { execFile } from "node:child_process";
 import dotenv from "dotenv";
 import { speak } from "./voice";
-import { closeLocalVoice } from "./onDevice";
+import { closeLocalVoice, exitSafely } from "./onDevice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE } from "./blackbox";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
@@ -2492,10 +2492,10 @@ ipcMain.handle("milo:perm-ask", async (_e, kind: string) => {
   return true;
 });
 /** Screen Recording only takes effect after a restart. */
-ipcMain.handle("milo:relaunch", () => {
+ipcMain.handle("milo:relaunch", async () => {
   bb("setup", "relaunch", {});
   app.relaunch();
-  app.exit(0);
+  await exitSafely(0); // app.exit skips before-quit: free the voice session first or onnxruntime aborts
 });
 
 ipcMain.handle("milo:mic-access", async () => {

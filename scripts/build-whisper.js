@@ -13,16 +13,18 @@ const root = path.join(__dirname, "..");
 const out = path.join(root, "dist", "milo-whisper");
 const stamp = `${out}.stamp`;
 const want = `${COMMIT} ${process.env.MILO_UNIVERSAL === "1" ? "universal" : process.arch}`;
-const required = process.env.MILO_REQUIRE_WHISPER === "1"; // CI's on-device check: a failed build is a failure
+// Release builds (npm run dist / release, CI's build-mac) and the on-device check set this: no whisper = no release.
+// Dev builds stay lenient: Milo still works, lectures just use the cloud.
+const required = process.env.MILO_REQUIRE_WHISPER === "1";
 
+let work = null;
 function skip(why) {
-  console.log(`[whisper] ${why}`);
+  if (work) fs.rmSync(work, { recursive: true, force: true });
+  if (required) console.error(`[whisper] FAILED (MILO_REQUIRE_WHISPER=1): ${why}`);
+  else console.log(`[whisper] ${why}`);
   process.exit(required ? 1 : 0);
 }
-if (process.platform !== "darwin") {
-  console.log("[whisper] not on a Mac, skipping");
-  process.exit(0);
-}
+if (process.platform !== "darwin") skip("not on a Mac, skipping");
 if (fs.existsSync(out) && fs.existsSync(stamp) && fs.readFileSync(stamp, "utf8") === want) {
   console.log("[whisper] up to date");
   process.exit(0);
@@ -34,7 +36,7 @@ for (const tool of ["git", "cmake"]) {
     skip(`${tool} not found: lectures will be transcribed in the cloud`);
   }
 }
-const work = fs.mkdtempSync(path.join(os.tmpdir(), "milo-whisper-"));
+work = fs.mkdtempSync(path.join(os.tmpdir(), "milo-whisper-"));
 try {
   const src = path.join(work, "whisper.cpp");
   execFileSync("git", ["clone", "-q", "--depth", "1", "--branch", TAG, "https://github.com/ggml-org/whisper.cpp", src], { stdio: "inherit" });

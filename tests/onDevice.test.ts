@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ app: { getPath: () => fs.mkdtempSync(path.join(os.tmpdir(), "prefs-")) } }));
-import { ensureFile, isPinned, isReady, filePath } from "../src/main/modelStore";
+import { __forgetChecks, DISK_MARGIN, ensureFile, isPinned, isReady, filePath, removeFile } from "../src/main/modelStore";
 import { audible, Kokoro, splitForKokoro, tokenize, toKokoroPhonemes, wavFromFloat32, type Ort } from "../src/main/kokoro";
 import { FAILS_BEFORE_REST, REST_MS, synthBudgetMs, VoiceRouter, type LocalState, type LocalVoice } from "../src/main/voiceRouter";
-import { cleanTranscript, hearChunk, transcribeLocal, wavRms, type LocalEars } from "../src/main/whisper";
+import { cleanTranscript, EarsHealth, hearChunk, transcribeLocal, wavRms, type LocalEars } from "../src/main/whisper";
 import { KOKORO_MODEL, KOKORO_TOKENIZER, KOKORO_VOICES, kokoroFiles, kokoroVoiceId, WHISPER_MODELS, whisperModelFor, type ModelFile } from "../src/main/models";
 import { prefs, setPrefs } from "../src/main/prefs";
 
@@ -138,6 +138,85 @@ describe("Kokoro text and audio", () => {
     expect(seen[0].ids.at(-1)).toBe(0);
     expect(seen[0]).toMatchObject({ style: 256, speed: 1 });
   });
+  // a controllable fake engine: each run() waits until the test lets it finish
+  function gated() {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, "tok.json"), JSON.stringify({ model: { vocab: Object.fromEntries([..."abcdefghijklmnopqrstuvwxyz. "].map((c, i) => [c, i + 1])) } }));
+    fs.writeFileSync(path.join(dir, "voice.bin"), Buffer.alloc(510 * 256 * 4));
+    const st = { live: 0, maxLive: 0, runs: 0, release: vi.fn(async () => {}), gates: [] as (() => void)[], createGate: null as null | Promise<void> };
+    const ort = {
+      Tensor: class {},
+      InferenceSession: {
+        create: async () => {
+          if (st.createGate) await st.createGate;
+          return {
+            release: st.release,
+            run: () =>
+              new Promise((r) => {
+                st.runs++;
+                st.maxLive = Math.max(st.maxLive, ++st.live);
+                st.gates.push(() => (st.live--, r({ waveform: { data: speech() } })));
+              }),
+          };
+        },
+      },
+    } as unknown as Ort;
+    const k = new Kokoro({ modelPath: "m", tokenizerPath: path.join(dir, "tok.json"), voicePath: path.join(dir, "voice.bin"), ort: () => ort, phonemize: (t) => t });
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+    return { k, st, tick };
+  }
+
+  it("a timed-out line is cancelled at its next sentence, and new lines are refused (busy) instead of piling up", async () => {
+    const { k, st, tick } = gated();
+    await k.load();
+    const first = k.synth("one. two. three.", 20);
+    const queued = k.synth("queued.", 5000);
+    await expect(first).rejects.toThrow("timeout");
+    await expect(queued).rejects.toThrow("busy");
+    await expect(k.synth("new line.", 5000)).rejects.toThrow("busy");
+    st.gates.shift()!(); // the stuck run finally returns
+    await tick();
+    expect(st.runs).toBe(1); // it stopped before sentences two and three
+    expect(st.maxLive).toBe(1); // never two runs on one session
+    const after = k.synth("after.", 5000); // engine free again
+    await tick();
+    st.gates.shift()!();
+    expect((await after).length).toBe(24000);
+  });
+  it("close() refuses new and queued lines, waits for the line being made, then releases", async () => {
+    const { k, st, tick } = gated();
+    await k.load();
+    const running = k.synth("now.", 5000);
+    const queued = k.synth("later.", 5000);
+    await tick();
+    const closed = k.close(1000);
+    await expect(queued).rejects.toThrow("closed");
+    await expect(k.synth("x.", 1000)).rejects.toThrow("closed");
+    expect(st.release).not.toHaveBeenCalled(); // never mid-run
+    st.gates.shift()!();
+    await running;
+    expect(await closed).toBe(true);
+    expect(st.release).toHaveBeenCalledTimes(1);
+  });
+  it("close() never releases a session that is still running (gives up after the wait)", async () => {
+    const { k, st, tick } = gated();
+    await k.load();
+    void k.synth("stuck.", 5000).catch(() => {});
+    await tick();
+    expect(await k.close(20)).toBe(false);
+    expect(st.release).not.toHaveBeenCalled();
+  });
+  it("close() during load: the session made afterwards is released, not leaked", async () => {
+    const { k, st } = gated();
+    let open!: () => void;
+    st.createGate = new Promise((r) => (open = r));
+    const loading = k.load();
+    await new Promise((r) => setTimeout(r, 5));
+    await k.close();
+    open();
+    await expect(loading).rejects.toThrow("closed");
+    expect(st.release).toHaveBeenCalledTimes(1);
+  });
   it("close() frees the native session (onnxruntime aborts at exit otherwise) and stops new work", async () => {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, "tok.json"), JSON.stringify({ model: { vocab: Object.fromEntries([..."abcdefghijklmnopqrstuvwxyz"].map((c, i) => [c, i + 1])) } }));
@@ -148,7 +227,7 @@ describe("Kokoro text and audio", () => {
     await k.load();
     await k.close();
     expect(release).toHaveBeenCalledTimes(1);
-    await expect(k.synth("hello", 1000)).rejects.toThrow("not loaded");
+    await expect(k.synth("hello", 1000)).rejects.toThrow("closed");
   });
   it("a load with a bad tokenizer or voice file fails (so Milo stays on the cloud voice)", async () => {
     const dir = tmp();
@@ -245,6 +324,51 @@ describe("model download", () => {
     await expect(ensureFile(tmp(), { ...file, sha256: "" }, { fetch: s.f })).rejects.toThrow("unpinned");
     expect(s.calls).toHaveLength(0);
   });
+  it("pausing mid-download stops it, keeps what arrived, and resumes from there", async () => {
+    const dir = tmp();
+    const chunks = [body.subarray(0, 1500), body.subarray(1500)];
+    let calls = 0;
+    const f = (async (_u: string, init?: { headers?: Record<string, string> }) => {
+      calls++;
+      if (init?.headers?.Range) return new Response(new Uint8Array(body.subarray(Number(/=(\d+)-/.exec(init.headers.Range)![1]))), { status: 206 });
+      let i = 0;
+      return new Response(new ReadableStream<Uint8Array>({ pull(c) { if (i >= chunks.length) return c.close(); c.enqueue(new Uint8Array(chunks[i++])); } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    let checks = 0; // 1: before starting, 2: after chunk one, 3: after chunk two <- the student pauses here
+    await expect(ensureFile(dir, file, { fetch: f, blocked: () => (++checks >= 3 ? "paused" : null) })).rejects.toThrow("blocked:paused");
+    expect(fs.statSync(filePath(dir, file) + ".part").size).toBe(1500);
+    expect(isReady(dir, file)).toBe(false);
+    await ensureFile(dir, file, { fetch: f, blocked: () => null });
+    expect(calls).toBe(2);
+    expect(isReady(dir, file)).toBe(true);
+  });
+  it("not enough free disk space: no download (Milo stays on the cloud)", async () => {
+    const s = fakeServer(body);
+    await expect(ensureFile(tmp(), file, { fetch: s.f, freeBytes: () => body.length + DISK_MARGIN - 1 })).rejects.toThrow("no_space");
+    expect(s.calls).toHaveLength(0);
+    await ensureFile(tmp(), file, { fetch: s.f, freeBytes: () => body.length + DISK_MARGIN });
+  });
+  it("re-checks a downloaded file once per launch and fetches it again if it changed", async () => {
+    const dir = tmp();
+    await ensureFile(dir, file, { fetch: fakeServer(body).f });
+    const p = filePath(dir, file);
+    const bad = fs.readFileSync(p);
+    bad[0] ^= 1; // same size, different bytes: the marker check alone can't see this
+    fs.writeFileSync(p, bad);
+    expect(isReady(dir, file)).toBe(true);
+    __forgetChecks(); // a new app launch
+    const s = fakeServer(body);
+    await ensureFile(dir, file, { fetch: s.f, rehashOnce: true });
+    expect(s.calls).toHaveLength(1);
+    expect(fs.readFileSync(p).equals(body)).toBe(true);
+  });
+  it("removeFile deletes the model and its marker (self-heal after a failed load)", async () => {
+    const dir = tmp();
+    await ensureFile(dir, file, { fetch: fakeServer(body).f });
+    removeFile(dir, file);
+    expect(isReady(dir, file)).toBe(false);
+    expect(fs.existsSync(filePath(dir, file))).toBe(false);
+  });
   it("one download at a time per file", async () => {
     const dir = tmp();
     const s = fakeServer(body);
@@ -336,6 +460,26 @@ describe("lecture: on-device transcription with cloud fallback", () => {
     const e = ears({ run: async () => Promise.reject(new Error("x")) });
     e.cloud.mockRejectedValueOnce(new Error("offline"));
     await expect(hearChunk("c.wav", wavOf(0.3), { wantLocal: true, ...e })).rejects.toThrow("offline");
+  });
+  it("after 3 failures in a row: rests 10 minutes, straight to the cloud, then tries again", async () => {
+    let t = 0;
+    const health = new EarsHealth(() => t);
+    const e = ears({ run: async () => Promise.reject(new Error("x")) });
+    for (let i = 0; i < EarsHealth.FAILS; i++) await hearChunk("c.wav", wavOf(0.3), { wantLocal: true, ...e, health });
+    expect(e.local.run).toHaveBeenCalledTimes(3);
+    await hearChunk("c.wav", wavOf(0.3), { wantLocal: true, ...e, health });
+    expect(e.local.run).toHaveBeenCalledTimes(3);
+    expect(e.logs.at(-2)?.[1]).toMatchObject({ reason: "resting" });
+    t += EarsHealth.REST_MS + 1;
+    await hearChunk("c.wav", wavOf(0.3), { wantLocal: true, ...e, health });
+    expect(e.local.run).toHaveBeenCalledTimes(4);
+  });
+  it("a success resets the failure count", async () => {
+    const health = new EarsHealth(() => 0);
+    let n = 0;
+    const e = ears({ run: async () => (++n % 3 === 0 ? "ok words" : Promise.reject(new Error("x"))) });
+    for (let i = 0; i < 6; i++) await hearChunk("c.wav", wavOf(0.3), { wantLocal: true, ...e, health });
+    expect(health.resting()).toBe(false);
   });
   it("cleans whisper's tags and measures loudness", () => {
     expect(cleanTranscript(" [BLANK_AUDIO]\n Today we cover  z-scores. (music) [Applause] ")).toBe("Today we cover z-scores.");

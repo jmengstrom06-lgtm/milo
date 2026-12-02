@@ -1,5 +1,7 @@
-// Milo's on-device engines, wired to the app: models live in userData/models, downloads wait while Milo is paused,
-// and a failed download or load is retried later (never in a tight loop).
+// Milo's on-device engines, wired to the app: models live in userData/models, downloads wait while Milo is paused
+// (and stop if he gets paused mid-download), need free disk space, and are re-checked once per launch before use.
+// A model that fails to load is deleted so it downloads and verifies again. Failures are retried later, never in a
+// tight loop. The voice's native session is freed before Milo exits (closeLocalVoice).
 
 import { app } from "electron";
 import fs from "node:fs";
@@ -9,7 +11,7 @@ import { log as bb } from "./blackbox";
 import { isPaused } from "./pause";
 import { prefs } from "./prefs";
 import { kokoroFiles, kokoroVoiceId, whisperModelFor, KOKORO_MODEL, KOKORO_TOKENIZER, kokoroVoiceFile } from "./models";
-import { ensureAll, filePath, isReady, type StoreDeps } from "./modelStore";
+import { ensureAll, filePath, isReady, removeFile, type StoreDeps } from "./modelStore";
 import { Kokoro } from "./kokoro";
 import { transcribeLocal, type LocalEars } from "./whisper";
 import type { LocalState, LocalVoice } from "./voiceRouter";
@@ -20,6 +22,7 @@ const threads = () => Math.max(2, Math.min(4, Math.floor(os.cpus().length / 2)))
 const store = (src: string): StoreDeps => ({
   blocked: () => (isPaused() ? "paused" : null),
   log: (event, data) => bb(src, `model_${event}`, data),
+  rehashOnce: true,
 });
 
 // ---- voice -------------------------------------------------------------------------------------------------
@@ -27,29 +30,48 @@ let engine: Kokoro | null = null;
 let engineVoice = "";
 let vState: LocalState = "missing";
 let vFailedAt = 0;
+let loading: Promise<void> | null = null;
+let closing = false;
 
-/** Called before quit (main.ts): onnxruntime crashes the app at exit if its session is still open. */
+/** Before Milo exits: wait for a load under way, refuse new lines, let the current line stop, free the session. */
 export async function closeLocalVoice(): Promise<void> {
+  closing = true;
+  await loading?.catch(() => {});
   const k = engine;
   engine = null;
   vState = "missing";
-  await k?.close();
+  if (k && !(await k.close())) bb("voice", "kokoro_close_busy", {});
+}
+
+/** app.exit() skips before-quit: every exit path goes through this so the voice session is freed first (2s cap). */
+export async function exitSafely(code = 0): Promise<void> {
+  await Promise.race([closeLocalVoice().catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+  app.exit(code);
 }
 
 export const localVoice: LocalVoice = {
   state() {
     const voice = kokoroVoiceId(prefs().kokoroVoice);
-    if (engine && engineVoice !== voice && vState === "ready") vState = "missing"; // student picked another voice
+    if (engine && engineVoice !== voice && vState === "ready") {
+      // the student picked another voice: free the old session, load the new one next time
+      const old = engine;
+      engine = null;
+      vState = "missing";
+      void old.close();
+    }
     if (vState === "failed" && Date.now() - vFailedAt > RETRY_MS) vState = "missing";
     return vState;
   },
   prepare() {
-    if (vState === "downloading" || vState === "loading" || this.state() === "failed" || vState === "ready") return;
+    if (closing || loading || this.state() !== "missing") return;
     const voice = kokoroVoiceId(prefs().kokoroVoice);
     const dir = modelsDir();
+    const files = kokoroFiles(voice);
     vState = "downloading";
-    void ensureAll(dir, kokoroFiles(voice), store("voice"))
+    let stage: "download" | "load" = "download";
+    loading = ensureAll(dir, files, store("voice"))
       .then(async () => {
+        stage = "load";
         vState = "loading";
         const t0 = Date.now();
         const k = new Kokoro({
@@ -59,20 +81,26 @@ export const localVoice: LocalVoice = {
           threads: threads(),
         });
         await k.load();
+        if (closing) {
+          await k.close();
+          throw new Error("closing");
+        }
         engine = k;
         engineVoice = voice;
         vState = "ready";
         bb("voice", "kokoro_ready", { ms: Date.now() - t0, voice });
       })
       .catch((e: Error) => {
+        if (stage === "load" && !closing) for (const f of files) removeFile(dir, f); // self-heal: fetch and verify again
         // paused: just try again next time Milo talks; anything else: wait a while
-        vState = e.message.startsWith("blocked:") ? "missing" : "failed";
+        vState = e.message.startsWith("blocked:") || closing ? "missing" : "failed";
         if (vState === "failed") vFailedAt = Date.now();
-        bb("voice", "kokoro_unavailable", { error: e.message.slice(0, 80) });
-      });
+        bb("voice", "kokoro_unavailable", { stage, error: e.message.slice(0, 80) });
+      })
+      .finally(() => (loading = null));
   },
   synth(text, timeoutMs) {
-    if (!engine) return Promise.reject(new Error("not loaded"));
+    if (!engine || closing) return Promise.reject(new Error("not loaded"));
     return engine.synth(text, timeoutMs);
   },
 };
@@ -80,22 +108,23 @@ export const localVoice: LocalVoice = {
 // ---- lecture transcription -----------------------------------------------------------------------------------
 let eBusy = false;
 let eFailedAt = 0;
+let eChecked = false; // model re-hashed (or freshly downloaded) during this launch
 const whisperModel = () => whisperModelFor(process.arch);
 export function whisperBin(): string | null {
   const candidates = [
-    process.resourcesPath ? path.join(process.resourcesPath, "milo-whisper") : "",
-    path.join(app.getAppPath?.() ?? "", "dist", "milo-whisper"),
-    path.join(__dirname, "..", "milo-whisper"),
+    process.resourcesPath ? path.join(process.resourcesPath, "milo-whisper") : "", // the installed app
+    path.join(app.getAppPath(), "dist", "milo-whisper"), // npm run dev
   ].filter(Boolean);
   return candidates.find((c) => fs.existsSync(c)) ?? null;
 }
 
 export const localEars: LocalEars = {
-  ready: () => !!whisperBin() && isReady(modelsDir(), whisperModel()),
+  ready: () => eChecked && !!whisperBin() && isReady(modelsDir(), whisperModel()),
   prepare() {
-    if (eBusy || !whisperBin() || Date.now() - eFailedAt < RETRY_MS) return;
+    if (eBusy || eChecked || !whisperBin() || Date.now() - eFailedAt < RETRY_MS) return;
     eBusy = true;
     void ensureAll(modelsDir(), [whisperModel()], store("lecture"))
+      .then(() => (eChecked = true))
       .catch((e: Error) => {
         if (!e.message.startsWith("blocked:")) eFailedAt = Date.now();
         bb("lecture", "whisper_unavailable", { error: e.message.slice(0, 80) });

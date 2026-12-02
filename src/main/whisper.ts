@@ -52,6 +52,26 @@ export type LocalEars = {
   run(wavFile: string, seconds: number): Promise<string>;
 };
 
+/** After 3 on-device failures in a row, rest 10 minutes (straight to the cloud), like the voice. */
+export class EarsHealth {
+  static FAILS = 3;
+  static REST_MS = 10 * 60_000;
+  private fails = 0;
+  private until = 0;
+  constructor(private now: () => number = Date.now) {}
+  resting = () => this.now() < this.until;
+  ok() {
+    this.fails = 0;
+  }
+  fail() {
+    if (++this.fails >= EarsHealth.FAILS) {
+      this.until = this.now() + EarsHealth.REST_MS;
+      this.fails = 0;
+    }
+  }
+}
+const health = new EarsHealth();
+
 /**
  * One lecture chunk -> text. On-device first when the student allows it and it's ready; any failure, or a blank
  * result from audio that clearly has speech in it, goes to `cloud` (which throws when it can't, so lecture.ts
@@ -60,19 +80,25 @@ export type LocalEars = {
 export async function hearChunk(
   wavFile: string,
   wav: Buffer,
-  o: { wantLocal: boolean; local: LocalEars; cloud: (wav: Buffer) => Promise<string | null>; log: (event: string, data: Record<string, unknown>) => void }
+  o: { wantLocal: boolean; local: LocalEars; cloud: (wav: Buffer) => Promise<string | null>; log: (event: string, data: Record<string, unknown>) => void; health?: EarsHealth }
 ): Promise<string> {
   const seconds = Math.max(1, Math.round((wav.length - 44) / 32000));
-  if (o.wantLocal && o.local.ready()) {
+  const h = o.health ?? health;
+  if (o.wantLocal && h.resting()) {
+    o.log("fallback", { from: "whisper", reason: "resting" });
+  } else if (o.wantLocal && o.local.ready()) {
     const t0 = Date.now();
     try {
       const text = await o.local.run(wavFile, seconds);
       if (text || wavRms(wav) < SPEECH_RMS) {
+        h.ok();
         o.log("heard", { engine: "whisper", secs: seconds, ms: Date.now() - t0, words: text.split(/\s+/).filter(Boolean).length });
         return text;
       }
+      h.fail();
       o.log("fallback", { from: "whisper", reason: "empty_text" });
     } catch (e) {
+      h.fail();
       const err = e as Error & { killed?: boolean };
       o.log("fallback", { from: "whisper", reason: err.killed ? "timeout" : "error", error: err.message.slice(0, 80) });
     }
