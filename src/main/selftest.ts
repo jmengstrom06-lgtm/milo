@@ -3,6 +3,7 @@
 // watches what actually happens on screen, times it, and grades the "holy shit" factor out of 10.
 // Results land in ~/milo/test-results/<time>/ (report.md, report.json, screenshots of every failure).
 
+import { exitSafely } from "./onDevice";
 import { app, type BrowserWindow } from "electron";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
@@ -1416,4 +1417,4 @@ export async function runSelfTest(win: BrowserWindow) {
 }
 
 export const selfTestOn = () => process.env.MILO_TEST === "1";
-export const quitAfterTest = () => setTimeout(() => app.exit(0), 500);
+export const quitAfterTest = () => setTimeout(() => void exitSafely(0), 500);

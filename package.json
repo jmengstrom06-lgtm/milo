@@ -5,13 +5,13 @@
   "description": "Milo: an animated AI companion that lives on your screen",
   "main": "dist/main/main.js",
   "scripts": {
-    "dev": "npm run build:hands && npm run build:main && concurrently -k -n vite,main,electron \"vite\" \"tsc -p tsconfig.main.json -w --preserveWatchOutput\" \"wait-on tcp:127.0.0.1:5173 dist/main/main.js && cross-env MILO_DEV=1 electron .\"",
+    "dev": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -n vite,main,electron \"vite\" \"tsc -p tsconfig.main.json -w --preserveWatchOutput\" \"wait-on tcp:127.0.0.1:5173 dist/main/main.js && cross-env MILO_DEV=1 electron .\"",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
-    "build": "npm run build:hands && npm run build:main && npm run build:renderer",
+    "build": "npm run build:hands && npm run build:whisper && npm run build:main && npm run build:renderer",
     "start": "npm run build && electron .",
     "setkey": "node scripts/setkey.js",
-    "test:milo": "npm run build:hands && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 electron .\"",
+    "test:milo": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 electron .\"",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.json --noEmit && tsc -p tests-e2e/tsconfig.json",
     "smoke:mac": "tsx tests-e2e/macSmoke.ts",
     "test": "vitest run",
@@ -19,16 +19,16 @@
     "eval:preflight": "vite-node --config vitest.config.ts evals/run-preflight.ts",
     "check": "npm run typecheck && npm test",
     "build:hands": "node scripts/build-hands.js",
-    "dist": "cross-env MILO_UNIVERSAL=1 npm run build && electron-builder --mac --universal",
-    "dist:unsigned": "cross-env MILO_UNIVERSAL=1 CSC_IDENTITY_AUTO_DISCOVERY=false npm run build && electron-builder --mac --universal -c.mac.identity=null",
+    "dist": "cross-env MILO_UNIVERSAL=1 MILO_REQUIRE_WHISPER=1 npm run build && electron-builder --mac --universal",
+    "dist:unsigned": "cross-env MILO_UNIVERSAL=1 MILO_REQUIRE_WHISPER=1 CSC_IDENTITY_AUTO_DISCOVERY=false npm run build && electron-builder --mac --universal -c.mac.identity=null",
     "doctor": "node scripts/log-doctor.js",
-    "test:jobs": "npm run build:hands && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST_JOBS=1 electron .\"",
-    "test:new": "npm run build:hands && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_ONLY=Y,V,X,U,B,N,L,G0 electron .\"",
-    "test:writing": "npm run build:hands && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_ONLY=Q electron .\"",
-    "test:home": "npm run build:hands && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_ONLY=Z electron .\"",
-    "test:pick": "npm run build:hands && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_COMPUTER=1 electron .\"",
-    "test:new:computer": "npm run build:hands && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_COMPUTER=1 MILO_TEST_ONLY=Y,V,X,U,B,N,L,G0 electron .\"",
-    "test:computer": "npm run build:hands && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_COMPUTER=1 electron .\"",
+    "test:jobs": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST_JOBS=1 electron .\"",
+    "test:new": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_ONLY=Y,V,X,U,B,N,L,G0 electron .\"",
+    "test:writing": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_ONLY=Q electron .\"",
+    "test:home": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_ONLY=Z electron .\"",
+    "test:pick": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_COMPUTER=1 electron .\"",
+    "test:new:computer": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_COMPUTER=1 MILO_TEST_ONLY=Y,V,X,U,B,N,L,G0 electron .\"",
+    "test:computer": "npm run build:hands && npm run build:whisper && npm run build:main && concurrently -k -s command-electron -n vite,electron \"vite\" \"wait-on tcp:127.0.0.1:5173 && cross-env MILO_DEV=1 MILO_TEST=1 MILO_TEST_COMPUTER=1 electron .\"",
     "release": "npm run dist && node scripts/publish-update.js",
     "ext:zip": "node scripts/zip-extension.js",
     "eval:sweep": "vite-node --config vitest.config.ts evals/run-sweep.ts",
@@ -43,7 +43,8 @@
     "eval:slices": "cross-env EVAL_CATALOG_ONLY=1 vite-node --config vitest.config.ts tools/eval-slices-doc.ts",
     "mine-logs": "vite-node --config vitest.config.ts tools/mine-logs.ts --",
     "fake-d2l": "vite-node --config vitest.config.ts evals/fakeD2L/run.ts",
-    "supabase:test:reset": "vite-node --config vitest.config.ts tools/supabase-test-reset.ts"
+    "supabase:test:reset": "vite-node --config vitest.config.ts tools/supabase-test-reset.ts",
+    "build:whisper": "node scripts/build-whisper.js"
   },
   "dependencies": {
     "@fontsource/caveat": "^5.3.0",
@@ -52,7 +53,9 @@
     "dotenv": "^16.4.5",
     "electron-updater": "^6.3.9",
     "katex": "^0.19.1",
+    "onnxruntime-node": "1.23.2",
     "pdf-lib": "^1.17.1",
+    "phonemize": "2.0.1",
     "quickjs-emscripten-core": "0.32.0",
     "ws": "^8.23.0"
   },
@@ -88,12 +91,17 @@
       "dist/main/**",
       "dist/renderer/**",
       "package.json",
-      "build/trayTemplate*.png"
+      "build/trayTemplate*.png",
+      "!node_modules/onnxruntime-node/bin/napi-v6/{linux,win32}/**"
     ],
     "extraResources": [
       {
         "from": "dist/milo-hands",
         "to": "milo-hands"
+      },
+      {
+        "from": "dist/milo-whisper",
+        "to": "milo-whisper"
       },
       {
         "from": "extension",
@@ -126,7 +134,7 @@
         "NSAppleEventsUsageDescription": "Milo opens apps, tabs and files for you when you ask.",
         "LSUIElement": true
       },
-      "x64ArchFiles": "Contents/Resources/milo-hands"
+      "x64ArchFiles": "{Contents/Resources/milo-hands,Contents/Resources/milo-whisper,Contents/Resources/app.asar.unpacked/node_modules/onnxruntime-node/**}"
     },
     "dmg": {
       "title": "Milo Installer",
@@ -148,6 +156,13 @@
         "provider": "generic",
         "url": "https://ptfvptkhzxnpvdhgnfcp.supabase.co/storage/v1/object/public/milo-updates"
       }
+    ],
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/**",
+      "node_modules/onnxruntime-common/**"
     ]
+  },
+  "overrides": {
+    "adm-zip": "0.6.1"
   }
 }
