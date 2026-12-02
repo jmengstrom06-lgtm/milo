@@ -65,7 +65,8 @@ describe("JAK-11: a citation not in the reference list is never left as a ghost"
   });
   it("Soma (2022) with no abstract naming it: re-pointed at the listed source the checker says supports the sentence", async () => {
     const r = await repairCitations([SOMA], [[zhang, kaur]], [], "APA", pick([1]));
-    expect(r.texts[0]).toBe("Waste audits make the problem visible to students (Zhang & Kwon, 2022).");
+    // never a silent swap: the student sees what it was and what it now points at
+    expect(r.texts[0]).toBe("Waste audits make the problem visible to students (Zhang & Kwon, 2022) [CHECK: was (Soma, 2022); matched to Zhang & Kwon (2022) in your list].");
     expect(r.unknown).toEqual([]);
     expect(r.fixes[0]).toMatchObject({ how: "supported", was: "(Soma, 2022)" });
   });
@@ -97,19 +98,43 @@ describe("JAK-11: a citation not in the reference list is never left as a ghost"
   });
   it("the Nov 30 case, de Wit et al. (2012) from memory: the particle goes with the name", async () => {
     const r = await repairCitations(["Conflict hurts teams when it turns personal, as de Wit et al. (2012) showed."], [[kaur, zhang]], [], "APA", pick([1]));
-    expect(r.texts[0]).toBe("Conflict hurts teams when it turns personal, as Kaur and Dhir (2021) showed.");
+    expect(r.texts[0]).toBe("Conflict hurts teams when it turns personal, as Kaur and Dhir (2021) [CHECK: was de Wit et al. (2012); matched to Kaur and Dhir (2021) in your list] showed.");
   });
   it("only the ghost's segment of a shared parenthesis changes, and a repeat isn't doubled", async () => {
-    expect((await repairCitations(["Waste fell (Kaur & Dhir, 2021; Soma, 2022)."], [[kaur, zhang]], [], "APA", pick([2]))).texts[0]).toBe("Waste fell (Kaur & Dhir, 2021; Zhang & Kwon, 2022).");
-    expect((await repairCitations(["Waste fell (Kaur & Dhir, 2021; Soma, 2022)."], [[kaur, zhang]], [], "APA", pick([1]))).texts[0]).toBe("Waste fell (Kaur & Dhir, 2021).");
+    expect((await repairCitations(["Waste fell (Kaur & Dhir, 2021; Soma, 2022)."], [[kaur, zhang]], [], "APA", pick([2]))).texts[0]).toBe("Waste fell (Kaur & Dhir, 2021; Zhang & Kwon, 2022) [CHECK: was Soma, 2022; matched to Zhang & Kwon (2022) in your list].");
+    expect((await repairCitations(["Waste fell (Kaur & Dhir, 2021; Soma, 2022)."], [[kaur, zhang]], [], "APA", pick([1]))).texts[0]).toBe("Waste fell (Kaur & Dhir, 2021) [CHECK: was Soma, 2022; matched to Kaur & Dhir (2021) in your list].");
   });
   it("a wrong year for a listed author goes through the checker like any ghost", async () => {
     const r = await repairCitations(["Portions matter (Kaur & Dhir, 2019)."], [[kaur]], [], "APA", pick([1]));
-    expect(r.texts[0]).toBe("Portions matter (Kaur & Dhir, 2021).");
+    expect(r.texts[0]).toBe("Portions matter (Kaur & Dhir, 2021) [CHECK: was (Kaur & Dhir, 2019); matched to Kaur & Dhir (2021) in your list].");
   });
   it("MLA: the made-up page number goes too", async () => {
     const r = await repairCitations(["Portions matter (Soma et al. 12)."], [[kaur]], [], "MLA", pick([1]));
-    expect(r.texts[0]).toBe("Portions matter (Kaur and Dhir).");
+    expect(r.texts[0]).toBe("Portions matter (Kaur and Dhir) [CHECK: was (Soma et al. 12); matched to Kaur and Dhir in your list].");
+  });
+  it("a swapped citation is never a ghost again: the marker itself isn't read as a citation", async () => {
+    const r = await repairCitations([SOMA], [[zhang, kaur]], [], "APA", pick([1]));
+    expect(checkCitations(r.texts, [zhang, kaur], "APA").unknown).toEqual([]);
+    expect(r.fixes.filter((f) => f.how === "supported")).toHaveLength(1);
+  });
+  it("a lowercase particle inside parentheses is found and repaired whole: (de Wit et al., 2012), (van der Berg, 2019)", async () => {
+    expect(checkCitations(["Conflict hurts (de Wit et al., 2012). Teams adapt (van der Berg, 2019)."], [kaur], "APA").unknown.map((u) => u.name)).toEqual(["wit", "berg"]);
+    const r = await repairCitations(["Conflict hurts teams (de Wit et al., 2012)."], [[kaur]], [], "APA", pick([1]));
+    expect(r.texts[0]).toBe("Conflict hurts teams (Kaur & Dhir, 2021) [CHECK: was (de Wit et al., 2012); matched to Kaur & Dhir (2021) in your list].");
+  });
+  it("the checker only picks from the sentence's own part's sources", async () => {
+    const seen: string[][] = [];
+    const spy: Checker = async (asks, cands) => (seen.push(cands.map((c) => String(c.year))), asks.map(() => 1));
+    const r = await repairCitations(["Trays matter (Soma, 2022).", "Plans matter (Lee, 2010)."], [[zhang], [kaur]], [], "APA", spy);
+    expect(seen.sort()).toEqual([["2021"], ["2022"]]);
+    expect(r.texts[0]).toContain("(Zhang & Kwon, 2022)");
+    expect(r.texts[1]).toContain("(Kaur & Dhir, 2021)");
+  });
+  it("an abstract only counts as naming the work when the name and year sit together", async () => {
+    const far = { ...kaur, notes: `Soma reviewed campus programs. ${"Unrelated words here. ".repeat(4)}Another study in 2022 measured trays.` };
+    const r = await repairCitations([SOMA], [[far]], [], "APA", pick([0]));
+    expect(r.texts[0]).not.toContain("as cited in");
+    expect(r.texts[0]).toContain(CHECK_NOTE);
   });
   it("a possessive narrative keeps its 's", () => {
     const f = { part: 0, raw: "Soma's (2022)", name: "soma", year: "2022", end: 13 };
@@ -139,7 +164,8 @@ describe("the paper writer fails closed", () => {
   it("JAK-11: a ghost citation is repaired before the doc is made, and the reference list matches", async () => {
     const r = await write(state("Trays matter (Soma, 2022)."), { citeChecker: pick([1]) });
     expect(r.unknownCites).toBe(0);
-    expect(r.texts[0]).toContain("(Zhang & Kwon, 2022)");
+    expect(r.texts[0]).toContain("(Zhang & Kwon, 2022) [CHECK: was (Soma, 2022)");
+    expect(r.checks).toContainEqual({ ok: false, label: "Re-pointed 1 citation to a source in your list: check the highlighted spot" });
     expect(r.paras.filter((p) => p.role === "cited").map((p) => p.text.slice(0, 5))).toEqual(["Kaur,", "Zhang"]);
   });
   it("the citation checker is down: the ghost is highlighted and the student is told it wasn't checked", async () => {
@@ -152,6 +178,15 @@ describe("the paper writer fails closed", () => {
     ai.tools.review_parts = () => ({ ok: false, text: "overloaded" });
     const r = await write(state("Trays matter (Zhang & Kwon, 2022)."), { selfCheck: true });
     expect(ai.calls.filter((c) => c === "review_parts")).toHaveLength(2);
+    expect(r.checks).toContainEqual({ ok: false, label: COULDNT.selfCheck });
+  });
+  it("the self-check hangs: it isn't called again while the first call may still be running (no double spend)", async () => {
+    vi.useFakeTimers();
+    ai.tools.review_parts = () => "hang";
+    const p = write(state("Trays matter (Zhang & Kwon, 2022)."), { selfCheck: true });
+    await vi.advanceTimersByTimeAsync(200_000);
+    const r = await p;
+    expect(ai.calls.filter((c) => c === "review_parts")).toHaveLength(1);
     expect(r.checks).toContainEqual({ ok: false, label: COULDNT.selfCheck });
   });
   it("the self-check answers for only one part: the other is named as not checked", async () => {
@@ -238,6 +273,18 @@ describe("a job is never called done on a check that didn't run", () => {
     expect(j.status).not.toBe("done");
     expect(j.steps[0].status).toBe("failed");
   });
+  it("the step check hangs: the step isn't done again while that check may still be running", async () => {
+    vi.useFakeTimers();
+    let tasks = 0;
+    ai.tools.job_plan = oneStep;
+    ai.tools.step_check = () => "hang";
+    const p = startJob("fill in my name on the form", deps({ doTask: async () => (tasks++, { ok: true, status: "done", text: "Typed it." }) }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const j = await p;
+    expect(tasks).toBe(1);
+    expect(j.status).toBe("stuck");
+    expect(j.steps[0].status).not.toBe("done");
+  });
   it("only 'verify it' was left: done, but what couldn't be confirmed is said", async () => {
     ai.tools.job_plan = oneStep;
     ai.tools.step_check = () => ({ ok: true, data: { done: true, evidence: "shows it", fix: "" } });
@@ -287,6 +334,16 @@ describe("a grade, score or time Milo couldn't find in D2L is never stated as fa
   });
   it("a time that isn't in the data", () => expect(ungrounded("Quiz 4 closes at 10:00 PM.", DATA)).toEqual(["10:00 PM"]));
   it("dates aren't scores", () => expect(ungrounded("It's due 12/3, or 12/3/2026.", DATA)).toEqual([]));
+  it("an invented grade can't hide behind a date, a weight or points in the data", () => {
+    expect(ungrounded("You have a 3% in STAT.", DATA)).toEqual(["3%"]); // "Dec 3" is in the data, not a 3%
+    expect(ungrounded("You got 50% on the quiz.", DATA)).toEqual(["50%"]); // "42/50" holds a 50, not a 50%
+    expect(ungrounded("You got 30/50 on Exam 2.", DATA)).toEqual(["30/50"]);
+  });
+  it("Milo's own worked-out numbers and plain fractions aren't flagged", () => {
+    const store = `${DATA}\n## Worked out by Milo (exact; copy these, don't recount)\n- STAT running grade: 86.7% from scored work`;
+    expect(ungrounded("You're at 86.7% in STAT, about 87%.", store)).toEqual([]);
+    expect(ungrounded("About 3/4 of the class turned it in, and you've done 3 of 5 quizzes.", DATA)).toEqual([]);
+  });
 });
 
 // ---------- posts read back ----------

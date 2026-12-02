@@ -207,7 +207,7 @@ async function check(step: JobStep, v: Look, said: string) {
       messages: [{ role: "user", content: screenContent(v, `Step: ${step.do}\nDone when: ${step.done_when}\nMilo's hands said afterwards: "${said.slice(0, 300)}"`) }],
     },
     CHECK_TOOL.name
-  ), CHECK_MS, { ok: false as const, text: "timed out" });
+  ), CHECK_MS, { ok: false as const, text: "timed out", timedOut: true as const });
 }
 
 async function finalCheck(goal: string, steps: JobStep[], v: Look) {
@@ -340,6 +340,14 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           if (!done0) {
             if (!v0.pageText) v0 = await deps.look({ shot: true }).catch(() => ({}));
             const c0 = await check(step, v0, "(I was stopped partway through this step.)");
+            if (!c0.ok && "timedOut" in c0) {
+              // can't tell whether it already happened: never do it again blind
+              step.interrupted = true;
+              j.status = "stuck";
+              j.question = COULDNT.stepCheck;
+              save(j, deps);
+              return j;
+            }
             done0 = c0.ok && !!c0.data.done;
           }
           if (done0) {
@@ -420,6 +428,17 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           }
           if (!v.pageText) v = await deps.look({ shot: true }).catch(() => ({})); // no page to read (an app, a canvas page): look at the screen
           let c = await check(step, v, r.text ?? "");
+          if (!c.ok && "timedOut" in c) {
+            // the check timed out: it may still be running, and doing the step again could do it twice. Stop and ask.
+            step.status = "todo";
+            step.tries = attempt;
+            step.interrupted = true; // "keep going" looks before doing it again
+            j.status = "stuck";
+            j.question = COULDNT.stepCheck;
+            save(j, deps);
+            bb("job", "step_unchecked", { step: i + 1 });
+            return j;
+          }
           if (c.ok && !c.data.done && !v.jpeg) {
             // the quick text check couldn't confirm it: one real look before calling it a miss
             v = await deps.look({ shot: true }).catch(() => v);

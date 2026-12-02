@@ -44,12 +44,10 @@ export function sentenceAt(text: string, end: number): string {
 /** A listed source whose abstract names this work: the one Milo actually read about it in (APA only). (pure) */
 export function readIn(f: Found, srcs: RepairSrc[]): RepairSrc | null {
   if (!f.year || f.year === "page") return null;
-  return (
-    srcs.find((s) => {
-      const t = norm(s.notes ?? "");
-      return new RegExp(`(?<![a-z])${esc(f.name)}(?![a-z])`).test(t) && t.includes(f.year!.replace(/[a-z]$/, ""));
-    }) ?? null
-  );
+  const y = f.year.replace(/[a-z]$/, "");
+  // the name and the year must sit together (within ~40 characters), like "Soma (2022)" or "Soma et al., 2022"
+  const near = new RegExp(`(?<![a-z])${esc(f.name)}(?![a-z])[^]{0,40}?(?<!\\d)${y}(?!\\d)|(?<!\\d)${y}(?!\\d)[^]{0,40}?(?<![a-z])${esc(f.name)}(?![a-z])`);
+  return srcs.find((s) => near.test(norm(s.notes ?? ""))) ?? null;
 }
 
 /** Rewrite one citation (as found) so the ghost in it points at `to`, or reads as a secondary citation. (pure) */
@@ -77,6 +75,17 @@ export function rewrite(raw: string, f: Found, style: Style, to: RepairSrc, asCi
   return `(${out.join("; ")})`;
 }
 
+/** The ghost as the student wrote it: the whole citation, or its own segment of a shared parenthesis. (pure) */
+function ghostOf(raw: string, f: Found, style: Style): string {
+  if (!raw.startsWith("(")) return raw;
+  const segs = raw.slice(1, -1).split(";").map((x) => x.trim());
+  if (segs.length === 1) return raw;
+  return segs.find((seg) => inTextCitations(`(${seg})`, style).some((g) => g.name === f.name && (g.year ?? "") === (f.year ?? ""))) ?? raw;
+}
+/** The yellow note after a re-pointed citation: what it was and what it now cites. Never a silent swap. (pure) */
+export const repairNote = (was: string, to: RepairSrc, style: Style, narrative: boolean) =>
+  `[CHECK: was ${was}; matched to ${whoOf(to, style, narrative)}${style === "APA" ? ` (${yearOf(to)})` : ""} in your list]`;
+
 /** Where a found citation starts in its text (a particle like "de" in "de Wit et al." goes with it). (pure) */
 function startOf(text: string, f: Found): number {
   const s = f.end - f.raw.length;
@@ -101,16 +110,27 @@ export async function repairCitations(texts: string[], partSrcs: RepairSrc[][], 
     if (via) plan.set(f, { to: via, asCited: true });
     else toAsk.push(f);
   }
-  // 2) one checker call for the rest: which listed source (if any) supports each sentence?
-  const cands = partSrcs.flat().filter((s) => s.notes);
+  // 2) a checker for the rest: which listed source (if any) supports each sentence?
+  // only a source in the sentence's OWN part's list can take its place (each part has its own research);
   // checked = false: the checker was needed and couldn't answer (no checker, an error, a timeout, a bad answer)
   let checked = true;
-  if (toAsk.length && cands.length) {
-    const asks = toAsk.map((f) => ({ sentence: sentenceAt(texts[f.part], f.end), cite: f.raw }));
-    const picks = checker ? await checker(asks, cands).catch(() => null) : null;
-    if (!Array.isArray(picks) || picks.length !== asks.length) checked = false;
-    else picks.forEach((n, k) => Number.isInteger(n) && n >= 1 && n <= cands.length && plan.set(toAsk[k], { to: cands[n - 1], asCited: false }));
-  }
+  const parts = [...new Set(toAsk.map((f) => f.part))];
+  await Promise.all(
+    parts.map(async (part) => {
+      const mine = toAsk.filter((f) => f.part === part);
+      const cands = (partSrcs[part] ?? []).filter((s) => s.notes);
+      if (!cands.length) return; // nothing in this part's list could support it: highlighted below
+      const asks = mine.map((f) => ({ sentence: sentenceAt(texts[f.part], f.end), cite: f.raw }));
+      const picks = checker ? await checker(asks, cands).catch(() => null) : null;
+      if (!Array.isArray(picks) || picks.length !== asks.length) {
+        checked = false;
+        return;
+      }
+      picks.forEach((n, k) => {
+        if (Number.isInteger(n) && n >= 1 && n <= cands.length) plan.set(mine[k], { to: cands[n - 1], asCited: false });
+      });
+    })
+  );
   // apply from the end of each text so earlier positions stay right; one rewrite per citation (several ghosts can
   // share one parenthesis)
   const groups = new Map<string, Found[]>();
@@ -123,13 +143,16 @@ export async function repairCitations(texts: string[], partSrcs: RepairSrc[][], 
     const swapName = !f0.raw.startsWith("(") && !plan.get(f0)!.asCited;
     const s = swapName ? startOf(t, f0) : f0.end - f0.raw.length;
     let cur = f0.raw;
+    const notes: string[] = [];
     for (const f of g) {
       const p = plan.get(f)!;
       const next = rewrite(cur, f, style, p.to, p.asCited);
+      // a swap to another source is shown to the student; "as cited in" keeps the original name, so it's plain APA
+      if (!p.asCited) notes.push(repairNote(swapName ? t.slice(s, f0.end) : ghostOf(cur, f, style), p.to, style, swapName));
       fixes.push({ part: f.part, was: f.raw, now: next, how: p.asCited ? "as_cited" : "supported" });
       cur = next;
     }
-    out[f0.part] = t.slice(0, s) + cur + t.slice(f0.end);
+    out[f0.part] = t.slice(0, s) + [cur, ...notes].join(" ") + t.slice(f0.end);
   }
   // 3) whatever still matches nothing is highlighted for the student, word for word
   const left = checkCitations(out, all, style).unknown;

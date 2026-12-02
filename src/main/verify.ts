@@ -17,6 +17,10 @@ export function within<T, F>(p: Promise<T>, ms: number, fallback: F): Promise<T 
   });
 }
 
+/** What `within` gives back on a timeout when the caller must tell it from an error: the timed-out call may still be
+ *  running (and billing), so it is never called again at once. */
+export const TIMED_OUT = Symbol("timed out");
+
 /** How long a single check may take before it counts as "couldn't check". */
 export const CHECK_MS = 25_000;
 
@@ -28,5 +32,6 @@ export const COULDNT = {
   jobCheck: "I did every step, but I couldn't check the finished result. Take a look before you count on it.",
   readBack: "I couldn't read the page back to check them, so look them over before you submit.",
   rules: "I couldn't check your class rules for this just now, so I held off. Try again in a moment.",
+  stepCheck: "I did that step, but I couldn't check it worked. Take a look, then say keep going.",
   ranOut: "I ran out of steps before I could tell it's finished. Take a look and tell me what's left.",
 } as const;

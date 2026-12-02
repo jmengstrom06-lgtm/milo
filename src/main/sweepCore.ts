@@ -176,8 +176,13 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
         for (const it of blanks) record(it, await d.fill(it, check.items));
         if (blanks.length) {
           const again = await d.plan([]);
-          if (again.ok) for (const it of again.items) if (!it.later && blanks.some((b) => b.label === it.label) && !missed.includes(it.label)) missed.push(it.label);
-          else unchecked = true;
+          if (again.ok) {
+            for (const it of again.items) {
+              if (!it.later && blanks.some((b) => b.label === it.label) && !missed.includes(it.label)) missed.push(it.label);
+            }
+          } else {
+            unchecked = true; // the re-read failed: never "filled" on faith
+          }
         }
       } else unchecked = true; // couldn't read the page back: never "all filled" on faith
     }
@@ -206,8 +211,13 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
       }
       if (blanks.length) {
         const again = await d.plan([]);
-        if (again.ok) for (const it of again.items) if (!it.later && blanks.some((b) => b.label === it.label) && !missed.includes(it.label)) missed.push(it.label);
-        else unchecked = true;
+        if (again.ok) {
+          for (const it of again.items) {
+            if (!it.later && blanks.some((b) => b.label === it.label) && !missed.includes(it.label)) missed.push(it.label);
+          }
+        } else {
+          unchecked = true; // the re-read failed: never "filled" on faith
+        }
       }
       if (!(await d.scroll(plan.area))) break;
     }

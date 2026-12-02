@@ -13,7 +13,7 @@ import { getProfile } from "./profile";
 import { scholarly } from "./writing";
 import { checkCitations } from "./citeCheck";
 import { repairCitations, whoOf, type Checker } from "./citeRepair";
-import { CHECK_MS, COULDNT, within } from "./verify";
+import { CHECK_MS, COULDNT, TIMED_OUT, within } from "./verify";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
@@ -587,8 +587,13 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     tell("writing", "Checking it against the instructions…", undefined, { say: liveOn ? "Every part's written. Now I'm checking it against the instructions." : undefined });
     // the check itself can fail (an error, a timeout, an answer that can't be read): one more try, then the
     // student is told plainly which parts weren't checked. Never a silent pass (RC4).
-    let review = await within(reviewParts(brief, spec, plan, texts), REVIEW_MS, null);
-    if (!review && !opts.aborted?.()) review = await within(reviewParts(brief, spec, plan, texts), REVIEW_MS, null);
+    // a call that errored is tried once more; one that timed out may still be running (and billing), so never twice
+    const first = await within(reviewParts(brief, spec, plan, texts), REVIEW_MS, TIMED_OUT);
+    let review = first === TIMED_OUT ? null : first;
+    if (!review && first !== TIMED_OUT && !opts.aborted?.()) {
+      const again = await within(reviewParts(brief, spec, plan, texts), REVIEW_MS, TIMED_OUT);
+      review = again === TIMED_OUT ? null : again;
+    }
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
     const notReviewed = review ? plan.parts.filter((_, i) => texts[i] && !review!.some((x) => x.n === i + 1)).map((p) => p.heading) : [];
     if (!review) unchecked.push(COULDNT.selfCheck);
@@ -638,6 +643,8 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     bb("assignment", "citations_repaired", { fixes: rep.fixes.slice(0, 8).map((f) => `${f.how}: ${f.was} -> ${f.now}`.slice(0, 120)), checked: rep.checked });
     save();
   }
+  const swapped = rep.fixes.filter((f) => f.how === "supported").length;
+  if (swapped) unchecked.push(`Re-pointed ${swapped} citation${swapped > 1 ? "s to sources" : " to a source"} in your list: check the highlighted spot${swapped > 1 ? "s" : ""}`);
   if (!rep.checked && rep.unknown.length) unchecked.push(`Couldn't check ${rep.unknown.length === 1 ? "a citation" : "some citations"} against your sources (highlighted)`);
   const cc = checkCitations(texts, [...srcs.flat(), ...bookSrcs], style);
   const bookCited = cc.cited.slice(srcs.flat().length);

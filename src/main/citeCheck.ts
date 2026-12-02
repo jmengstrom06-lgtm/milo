@@ -22,6 +22,8 @@ const NOT_NAMES = new Set(
 // A name starts with any capital letter, not just A-Z: "Ćećez-Kecmanović", "Álvarez", "Østergaard", "Ünal".
 const NAME = "\\p{Lu}[\\p{L}'’\\u2010-\\u2015-]+";
 const WHO = `(${NAME})(?:\\s+(?:&|and)\\s+${NAME}|\\s+et al\\.)?`;
+// "(de Wit et al., 2012)", "(van der Berg, 2019)": lowercase particles before the name inside parentheses
+const PARTICLES = "(?:(?:de|del|della|der|den|di|da|du|dos|das|la|le|van|von|ter|ten)\\s+)*";
 const YEAR = "(\\d{4}[a-z]?|n\\.d\\.)";
 
 /** Every in-text citation in one part's text. (pure) */
@@ -33,7 +35,7 @@ export function inTextCitations(text: string, style: Style, part = 0): Found[] {
     for (const m of text.matchAll(/\(([^()]*?\b(?:\d{4}[a-z]?|n\.d\.)[^()]*)\)/g)) {
       for (const seg of m[1].split(";")) {
         // "Nikkel et al., 2019, as cited in Vader et al., 2025": APA lists only the source that was read (Vader)
-        const s = (seg.split(/,?\s+as cited in\s+/i).pop() ?? seg).trim().replace(/^(?:e\.g\.,?|see(?: also)?|cf\.)\s+/i, "").match(new RegExp(`^${WHO},?\\s+${YEAR}`, "u"));
+        const s = (seg.split(/,?\s+as cited in\s+/i).pop() ?? seg).trim().replace(/^(?:e\.g\.,?|see(?: also)?|cf\.)\s+/i, "").match(new RegExp(`^${PARTICLES}${WHO},?\\s+${YEAR}`, "u"));
         if (s && ok(s[1])) out.push({ part, raw: m[0], name: norm(s[1]), year: s[2], end: (m.index ?? 0) + m[0].length });
       }
     }
@@ -63,13 +65,16 @@ export function checkCitations(texts: string[], srcs: Pick<Source, "authors" | "
       if (style === "MLA" || !f.year) return true;
       return f.year === "n.d." ? !s.year : String(s.year ?? "") === f.year.replace(/[a-z]$/, "");
     });
-  const found = texts.flatMap((t, i) => inTextCitations(t, style, i));
+  // a repair note ("[CHECK: was (Soma, 2022); matched to ...]") names the old citation for the student; it isn't one
+  const found = texts.flatMap((t, i) => inTextCitations(t.replace(REPAIR_NOTE, (m) => " ".repeat(m.length)), style, i));
   // MLA: a lone capitalized word in parentheses is often not a citation ("(ASME)"); only flag ones that look like one
   const unknown = found.filter((f) => !known(f) && (style === "APA" || f.year === "page" || /et al\.| and /.test(f.raw)));
   return { cited, unknown };
 }
 
 export const CHECK_NOTE = "[CHECK: this source isn't in your reference list]";
+/** The note after a citation Milo re-pointed at a listed source (citeRepair.ts): never a silent swap. */
+export const REPAIR_NOTE = /\[CHECK: was [^\]]*\]/g;
 /** The text with a highlighted note after each citation that matches no source. (pure) */
 export function markUnknown(text: string, unknown: Found[]): string {
   // a citation inside a highlighted [...] spot gets its note just after that spot, never nested inside it

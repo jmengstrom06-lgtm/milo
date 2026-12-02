@@ -161,13 +161,15 @@ const timeRe = /\b(1[0-2]|0?[1-9]):([0-5]\d)\s*([ap])\.?m\.?/gi;
 /** Grades, scores and clock times in Milo's answer that the D2L data doesn't contain. A percent may be the data's
  *  number rounded (86.67 -> 87); a score must be there as written; a time must be there. (pure) */
 export function ungrounded(text: string, data: string): string[] {
-  const nums = [...data.matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
-  const near = (x: number) => nums.some((d) => Math.abs(d - x) <= 0.5 + 1e-9);
+  // a percent is checked only against percents in the data (grades, "= 84%", weights, Milo's worked-out grade
+  // lines), never against any number at all (a date, points, a count): rounding to the whole number is allowed
+  const pcts = [...data.matchAll(pctRe)].map((m) => Number(m[1]));
+  const near = (x: number) => pcts.some((d) => Math.abs(d - x) <= 0.5 + 1e-9);
   const flat = data.replace(/\s+/g, " ").toLowerCase();
   const out: string[] = [];
   const scoreless = text.replace(fracRe, (m, a, b, at: number, all: string) => {
-    // a date ("due 12/4", "12/4/2026") isn't a score
-    if (/^\s*\/\s*\d/.test(all.slice(at + m.length)) || /\b(due|on|by|until|before|after|from|to|thru|through)\s*$/i.test(all.slice(Math.max(0, at - 9), at))) return " ";
+    // a date ("due 12/4", "12/4/2026") and a plain fraction ("3/4 of the class") aren't scores
+    if (/^\s*(?:\/\s*\d|of\b)/i.test(all.slice(at + m.length)) || /\b(due|on|by|until|before|after|from|to|thru|through)\s*$/i.test(all.slice(Math.max(0, at - 9), at))) return " ";
     if (!new RegExp(`(?<![\\d.])${a.replace(".", "\\.")}\\s*/\\s*${b.replace(".", "\\.")}(?![\\d.])`).test(data)) out.push(m.replace(/\s+/g, ""));
     return " ";
   });
