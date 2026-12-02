@@ -68,10 +68,36 @@ describe("math sandbox: engine start-up does not count against the program's tim
     expect(terminated).toBe(1);
   });
 
-  it("an answer that arrives without the start signal is still accepted only inside the limits", async () => {
-    script = { answerAt: 100 };
-    const p = runMath("return 2 + 2;");
+  it("a failure during start-up ends at once (no waiting for the start-up limit)", async () => {
+    script = { answerAt: 100, out: "not json" };
+    let r: { ok: boolean } | undefined;
+    void runMath("return 1;").then((x) => (r = x));
     await vi.advanceTimersByTimeAsync(150);
+    expect(r?.ok).toBe(false);
+    expect(terminated).toBe(1);
+  });
+
+  it("a second or late start signal is ignored", async () => {
+    script = { readyAt: 100, answerAt: 150 };
+    const p = runMath("return 2 + 2;");
+    await vi.advanceTimersByTimeAsync(200);
     expect(await p).toEqual({ ok: true, value: 4 });
+    await vi.advanceTimersByTimeAsync(MATH_LIMITS.bootMs + MATH_LIMITS.wallMs);
+    expect(terminated).toBe(1);
+  });
+});
+
+describe("math sandbox worker: the deadline and the start signal come right before the program", () => {
+  it("orders setInterruptHandler -> ready -> callFunction, with nothing untrusted before", async () => {
+    const fs = await import("node:fs");
+    const src = fs.readFileSync(new URL("../src/main/mathcheck.ts", import.meta.url), "utf8");
+    const w = src.slice(src.indexOf("const WORKER"));
+    const deadline = w.indexOf("rt.setInterruptHandler(");
+    const ready = w.indexOf("parentPort.postMessage({ ready: true })");
+    const run = w.indexOf("ctx.callFunction(");
+    expect(deadline).toBeGreaterThan(0);
+    expect(w.indexOf("rt.setInterruptHandler(", deadline + 1)).toBe(-1); // set once, not before start-up
+    expect(deadline).toBeLessThan(ready);
+    expect(ready).toBeLessThan(run);
   });
 });
