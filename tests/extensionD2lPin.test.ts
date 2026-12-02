@@ -18,6 +18,7 @@ describe("extension d2l_fetch only reads D2L", () => {
     "https://school.desire2learn.com/d2l/home",
     "https://x.d2l.com/d2l/le/content/1/viewContent/2/View",
     "https://TCU.Brightspace.com/d2l/home",
+    "https://xn--tc-0ja.brightspace.com/d2l/home",
   ])("allows %s", (u) => expect(d2lUrlOk(u)).not.toBeNull());
 
   it.each([
@@ -34,6 +35,10 @@ describe("extension d2l_fetch only reads D2L", () => {
     "https://localhost/d2l/home",
     "file:///etc/passwd",
     "javascript:alert(1)",
+    "https://tcu.brightspace.com./d2l/home",
+    "https://evil.com%2f.brightspace.com/d2l/home",
+    "https://tcu.brightspace.com\\@evil.com/d2l/home",
+    "https://[::1]/d2l/home",
     "not a url",
     "",
     null,
