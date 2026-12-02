@@ -109,7 +109,9 @@ export async function answerClasses(ask: string, snap: Snapshot, now = Date.now(
     TOOL.name
   );
   if (!r.ok) return { ok: false, text: r.text };
-  const data = cleanAnswer(r.data, ask);
+  // every grade, score and time it says must be in the data it was given; one that isn't is never stated as fact
+  const source = `${snapshotText(snap, now)}\n${syllabi.map((x) => x.text ?? "").join("\n")}`;
+  const data = grounded(cleanAnswer(r.data, ask), source, !!syllabi.some((x) => x.pdf && !x.text));
   // a syllabus question never acts: nothing written in a syllabus can open, draft or start anything
   return { ok: true, data: syllabi.length ? { ...data, action: { kind: "none" } } : data };
 }
@@ -150,4 +152,40 @@ export function cleanAnswer(d: { answer?: string; course?: string; rows?: { labe
     action: act,
     needMore: !!d.need_more,
   };
+}
+
+// ---------- the fact check (RC4) ----------
+const pctRe = /(\d+(?:\.\d+)?)\s*%/g;
+const fracRe = /(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/g;
+const timeRe = /\b(1[0-2]|0?[1-9]):([0-5]\d)\s*([ap])\.?m\.?/gi;
+/** Grades, scores and clock times in Milo's answer that the D2L data doesn't contain. A percent may be the data's
+ *  number rounded (86.67 -> 87); a score must be there as written; a time must be there. (pure) */
+export function ungrounded(text: string, data: string): string[] {
+  const nums = [...data.matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+  const near = (x: number) => nums.some((d) => Math.abs(d - x) <= 0.5 + 1e-9);
+  const flat = data.replace(/\s+/g, " ").toLowerCase();
+  const out: string[] = [];
+  const scoreless = text.replace(fracRe, (m, a, b, at: number, all: string) => {
+    // a date ("due 12/4", "12/4/2026") isn't a score
+    if (/^\s*\/\s*\d/.test(all.slice(at + m.length)) || /\b(due|on|by|until|before|after|from|to|thru|through)\s*$/i.test(all.slice(Math.max(0, at - 9), at))) return " ";
+    if (!new RegExp(`(?<![\\d.])${a.replace(".", "\\.")}\\s*/\\s*${b.replace(".", "\\.")}(?![\\d.])`).test(data)) out.push(m.replace(/\s+/g, ""));
+    return " ";
+  });
+  for (const m of scoreless.matchAll(pctRe)) if (!near(Number(m[1]))) out.push(`${m[1]}%`);
+  for (const m of text.matchAll(timeRe)) {
+    // the clock time must be in the data ("2:00-3:00 PM" holds 2:00 too)
+    const t = `${Number(m[1])}:${m[2]}`;
+    if (!new RegExp(`(?<!\\d)0?${t}(?!\\d)`).test(flat)) out.push(`${t} ${m[3].toUpperCase()}M`);
+  }
+  return [...new Set(out)];
+}
+/** The answer with anything it couldn't check said plainly: "couldn't check" on the spoken answer and on the row
+ *  (fail closed: never a silent pass). A syllabus sent only as a PDF can't be read here, so it isn't flagged. (pure) */
+export function grounded(a: ClassAnswer, data: string, pdfOnly = false): ClassAnswer {
+  if (pdfOnly) return a;
+  const bad = ungrounded([a.answer, ...a.rows.map((r) => `${r.value} ${r.note ?? ""}`)].join("\n"), data);
+  if (!bad.length) return a;
+  const rows = a.rows.map((r) => (ungrounded(`${r.value} ${r.note ?? ""}`, data).length ? { ...r, note: `Couldn't check this against D2L.${r.note ? ` ${r.note}` : ""}`.slice(0, 300) } : r));
+  const list = bad.slice(0, 3).join(", ");
+  return { ...a, rows, answer: `${a.answer} I couldn't check ${list} against D2L, so look at it there before you count on it.` };
 }

@@ -12,6 +12,8 @@
 //    look once more: still blank = missed. Anything seen but never filled = missed.
 // 3. Report only what's true.
 
+import { COULDNT } from "./verify";
+
 export type SweepItemCore = {
   label: string;
   answer: string;
@@ -36,7 +38,7 @@ export type SweepDeps<T extends SweepItemCore> = {
   /** the page has nowhere to type (all answers are shown instead) */
   onReadOnly?: () => void;
 };
-export type SweepOutcome = { results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean };
+export type SweepOutcome = { results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean; /** The read-back that checks the answers landed couldn't run (RC4). */ unchecked?: boolean };
 export type SweepRange = { from: number; to: number };
 
 /** Is a question inside the area they picked? Its center, with a little slack for a loose box. (pure) */
@@ -82,6 +84,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   const plan0 = dIn.plan;
   let pastRange = false;
   let readOnly = false;
+  let unchecked = false; // a read-back of the page failed (RC4)
   d.plan = async (skip) => {
     const p = await plan0(skip);
     if (!p.ok || !range) return p;
@@ -174,8 +177,9 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
         if (blanks.length) {
           const again = await d.plan([]);
           if (again.ok) for (const it of again.items) if (!it.later && blanks.some((b) => b.label === it.label) && !missed.includes(it.label)) missed.push(it.label);
+          else unchecked = true;
         }
-      }
+      } else unchecked = true; // couldn't read the page back: never "all filled" on faith
     }
     await d.next(plan.next);
     pagesTurned++;
@@ -188,7 +192,11 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     else await seekStart();
     for (let page = 0; page < max; page++) {
       const plan = await d.plan([]);
-      if (d.stopped() || !plan.ok) break;
+      if (d.stopped()) break;
+      if (!plan.ok) {
+        unchecked = true; // the read-back failed: the answers may not have landed, so say so
+        break;
+      }
       const blanks = plan.items.filter((it) => !it.later && it.kind !== "none");
       d.log?.("sweep_verify", { page, blanks: blanks.map((b) => b.label) });
       for (const it of blanks) {
@@ -199,6 +207,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
       if (blanks.length) {
         const again = await d.plan([]);
         if (again.ok) for (const it of again.items) if (!it.later && blanks.some((b) => b.label === it.label) && !missed.includes(it.label)) missed.push(it.label);
+        else unchecked = true;
       }
       if (!(await d.scroll(plan.area))) break;
     }
@@ -229,7 +238,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     const have = new Set([...seen].map(labelNum).filter((n) => !isNaN(n)));
     for (let k = range.from; k <= range.to; k++) if (!have.has(k) && !unseen.includes(String(k))) unseen.push(String(k));
   }
-  return { results, missed, unseen, readOnly };
+  return { results, missed, unseen, readOnly, ...(unchecked && opt.fill ? { unchecked: true } : {}) };
 }
 
 /** What Milo says at the end: only what's true. (pure) */
@@ -242,6 +251,7 @@ export function sweepSummary(o: SweepOutcome, fill: boolean): string {
   if (o.readOnly) return `This page can't be typed into, so all ${n} answer${n === 1 ? " is" : "s are"} on the card.${notFound}`;
   if (!fill) return `Done. ${n} answer${n === 1 ? "" : "s"} on screen for you to type in.${notFound}`;
   const unseen = o.unseen?.length ? ` I never saw ${nums(o.unseen)}, so check ${o.unseen.length === 1 ? "it's" : "they're"} answered.` : "";
-  if (!o.missed.length) return unseen ? `Filled ${filled}.${unseen}` : `Done. All ${filled} filled in. Give it a quick look before you submit.`;
-  return `Filled ${filled} of ${n}. I couldn't fill ${nums(o.missed)}. Can you do ${o.missed.length === 1 ? "that one" : "those"}? The answers are on the card.${unseen}`;
+  const check = o.unchecked ? ` ${COULDNT.readBack}` : "";
+  if (!o.missed.length) return unseen || check ? `Filled ${filled}.${unseen}${check}` : `Done. All ${filled} filled in. Give it a quick look before you submit.`;
+  return `Filled ${filled} of ${n}. I couldn't fill ${nums(o.missed)}. Can you do ${o.missed.length === 1 ? "that one" : "those"}? The answers are on the card.${unseen}${check}`;
 }
