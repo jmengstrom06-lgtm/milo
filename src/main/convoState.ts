@@ -1,0 +1,411 @@
+// One conversation state for every Milo feature (RC1). Before this, each feature kept its own context (or none):
+// the class just talked about lived in classPick, the open draft in main.ts, the last list only on the radar card,
+// and Milo's own actions (a filled worksheet, a post) never reached the conversation at all. So "the second one",
+// "what about bio", "no, the stats one", "and when is it due?" and "did you do it?" lost track.
+//
+// Here, in one place: the last few turns (text only, capped), what's in focus (class, assignment/item from the
+// LMS store, document, worksheet, study guide, draft), the last list Milo showed (in order, so "the second one"
+// resolves), the question Milo is waiting on (so "yes" / "no" bind to it), what Milo just did, all with times
+// and an idle expiry (20 minutes, like the draft holder). Pure: no Electron, no LMS calls; unit tested in
+// tests/convoState.test.ts. One instance per Milo (`convo`), so typed, spoken and Home base turns share it.
+//
+// resolveRefs() turns a reference into the thing it means BEFORE any AI call: ordinals, "it / that one",
+// "the other one", class switches and corrections (through the one class resolver), and yes / no to Milo's own
+// question. When two or more things fit it asks a short question instead of guessing. It never invents an item:
+// everything it names came from a list Milo showed or the LMS store. A "yes" only ever runs the exact request
+// Milo asked about; it never posts or submits (those stay behind the student's own click).
+import { askFor, resolveClass, type ClassContext, type ClassId, type ClassLike } from "./classResolve";
+
+export const IDLE_MS = 20 * 60e3;
+/** A question Milo asked is only answered by "yes" / "the second one" for this long. */
+export const PENDING_MS = 3 * 60e3;
+const MAX_TURNS = 8;
+const TURN_CHARS = 300;
+const MAX_LIST = 25;
+const MAX_ACTIONS = 6;
+
+/** A thing Milo showed or talked about: an assignment, quiz, discussion, grade row, or a class (kind "class"). */
+export type Entity = { title: string; id?: string | number | null; courseId?: ClassId | null; course?: string | null; kind?: string | null; due?: string | null };
+export type DocKind = "doc" | "worksheet" | "guide" | "draft" | "paper";
+export type Turn = { who: "student" | "milo"; text: string; at: number };
+export type ListShown = { kind: "due" | "rows"; items: Entity[]; total: number; days?: number | null; at: number };
+/** Milo's open question. `ask` is the request to run once it's answered: "{ref}" marks where the answer goes. */
+export type Pending = { question: string; kind: "choose" | "confirm"; options: Entity[]; ask: string; yes?: string | null; swapFrom?: ClassId | null; at: number };
+export type ConvoSnapshot = {
+  turns: Turn[];
+  course: { id: ClassId; name: string | null; at: number } | null;
+  prevCourse: { id: ClassId; name: string | null; at: number } | null;
+  item: (Entity & { at: number }) | null;
+  doc: { kind: DocKind; title: string; url?: string | null; at: number } | null;
+  list: ListShown | null;
+  pending: Pending | null;
+  /** The last real request (after resolving it), and the item it was about: what a correction re-runs. */
+  lastAsk: { text: string; item: Entity | null; label: string | null; at: number } | null;
+  actions: { what: string; at: number }[];
+};
+
+const empty = (): ConvoSnapshot => ({ turns: [], course: null, prevCourse: null, item: null, doc: null, list: null, pending: null, lastAsk: null, actions: [] });
+const clip = (s: string, n = TURN_CHARS) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+const sameId = (a: ClassId | null | undefined, b: ClassId | null | undefined) => a != null && b != null && String(a) === String(b);
+
+export function makeConvo(opts: { idle?: number; pendingMs?: number } = {}) {
+  const idle = opts.idle ?? IDLE_MS;
+  const pendingMs = opts.pendingMs ?? PENDING_MS;
+  let s = empty();
+  let touched = 0;
+  /** Idle too long: everything goes (a new study session starts fresh). */
+  const live = (at: number) => {
+    if (touched && at - touched > idle) s = empty();
+    touched = at;
+    return s;
+  };
+  const api = {
+    heard(text: string, at = Date.now()) {
+      const st = live(at);
+      if (clip(text)) st.turns = [...st.turns, { who: "student" as const, text: clip(text), at }].slice(-MAX_TURNS);
+    },
+    said(text: string, at = Date.now()) {
+      const st = live(at);
+      if (clip(text)) st.turns = [...st.turns, { who: "milo" as const, text: clip(text), at }].slice(-MAX_TURNS);
+    },
+    /** The class (and optionally the assignment) now in focus. The one before it is kept for "the other class". */
+    focusClass(id: ClassId | null | undefined, name: string | null = null, item: string | Entity | null = null, at = Date.now()) {
+      if (id == null) return;
+      const st = live(at);
+      if (st.course && !sameId(st.course.id, id)) st.prevCourse = st.course;
+      st.course = { id, name: name ?? (st.course && sameId(st.course.id, id) ? st.course.name : null), at };
+      if (item) st.item = { ...(typeof item === "string" ? { title: item } : item), courseId: id, at };
+      else if (st.item && !sameId(st.item.courseId, id)) st.item = null;
+    },
+    focusItem(e: Entity, at = Date.now()) {
+      const st = live(at);
+      if (e.courseId != null) api.focusClass(e.courseId, e.course ?? null, null, at);
+      st.item = { ...e, at };
+    },
+    focusDoc(kind: DocKind, title: string, url: string | null = null, at = Date.now()) {
+      live(at).doc = { kind, title: clip(title, 120), url, at };
+    },
+    /** A list Milo showed (in order). `total` is the whole count when the card shows only the first few. */
+    showed(l: { kind: ListShown["kind"]; items: Entity[]; total?: number; days?: number | null }, at = Date.now()) {
+      const items = l.items.filter((x) => x && clip(x.title)).slice(0, MAX_LIST);
+      live(at).list = items.length ? { kind: l.kind, items, total: Math.max(l.total ?? items.length, items.length), days: l.days ?? null, at } : null;
+    },
+    ask(p: Omit<Pending, "at">, at = Date.now()) {
+      live(at).pending = { ...p, at };
+    },
+    clearPending() {
+      s.pending = null;
+    },
+    setLastAsk(text: string, item: Entity | null = null, label: string | null = null, at = Date.now()) {
+      live(at).lastAsk = { text: clip(text), item, label, at };
+    },
+    /** Something Milo really did (filled a worksheet, drafted or posted, opened an assignment). */
+    did(what: string, at = Date.now()) {
+      const st = live(at);
+      if (clip(what)) st.actions = [...st.actions, { what: clip(what, 200), at }].slice(-MAX_ACTIONS);
+    },
+    snapshot(at = Date.now()): ConvoSnapshot {
+      if (touched && at - touched > idle) s = empty();
+      const out = { ...s };
+      if (out.pending && at - out.pending.at > pendingMs) out.pending = null;
+      return out;
+    },
+    /** For the class resolver: the class (and assignment) just talked about. */
+    classContext(at = Date.now()): ClassContext {
+      const st = api.snapshot(at);
+      if (!st.course) return {};
+      const item = st.item && sameId(st.item.courseId, st.course.id) ? st.item.title : null;
+      return item ? { recentCourseId: st.course.id, recentItem: item } : { recentCourseId: st.course.id };
+    },
+    /** Signed out, or someone else on this Mac. */
+    forget() {
+      s = empty();
+      touched = 0;
+    },
+  };
+  return api;
+}
+export type Convo = ReturnType<typeof makeConvo>;
+
+/** The one conversation for this Milo (main process). */
+export const convo = makeConvo();
+
+// ---------- what the AI sees ----------
+const ago = (at: number, now: number) => {
+  const m = Math.round((now - at) / 60e3);
+  return m < 1 ? "just now" : `${m} min ago`;
+};
+export const labelOf = (e: Entity) => `${e.title}${e.course ? ` (${e.course})` : ""}`;
+
+/** For the chat reply: what Milo really did and what's in focus, so he never says "nothing was done" after a
+ *  sweep, and never claims something that isn't here. */
+export function convoPrompt(st: ConvoSnapshot, now = Date.now()): string {
+  const lines: string[] = [];
+  if (st.actions.length) lines.push(`What you (Milo) already did in this session, recorded by the app (true, even if the chat below doesn't show it): ${st.actions.map((a) => `${a.what} (${ago(a.at, now)})`).join("; ")}. If they ask whether you did it, say so plainly.`);
+  const focus = [st.course?.name ? `class ${st.course.name}` : "", st.item ? `"${st.item.title}"` : "", st.doc ? `the ${st.doc.kind} "${st.doc.title}"` : ""].filter(Boolean);
+  if (focus.length) lines.push(`You were just talking about: ${focus.join(", ")}.`);
+  if (st.list) lines.push(`The last list you showed (${st.list.total} in all): ${st.list.items.slice(0, 8).map((e, i) => `${i + 1}. ${labelOf(e)}`).join("; ")}.`);
+  return lines.length ? `\n${lines.join("\n")}` : "";
+}
+
+/** For the router: one short line about what's in play. */
+export function routeLine(st: ConvoSnapshot, now = Date.now()): string {
+  const parts: string[] = [];
+  if (st.actions.length) parts.push(`Milo just did: ${st.actions.slice(-2).map((a) => a.what).join("; ")} (${ago(st.actions[st.actions.length - 1].at, now)}).`);
+  if (st.item || st.course) parts.push(`The student was just talking about ${st.item ? `"${st.item.title}"${st.course?.name ? ` in ${st.course.name}` : ""}` : st.course!.name ?? "a class"}.`);
+  if (st.list) parts.push(`Milo just showed a list of ${st.list.total}: ${st.list.items.slice(0, 5).map((e, i) => `${i + 1}. ${e.title}`).join("; ")}.`);
+  return parts.join(" ");
+}
+
+// ---------- resolving references ----------
+export type Resolution =
+  /** Nothing to resolve: route the words as they are. */
+  | { kind: "none" }
+  /** The same request with the reference made explicit (what the router and answerers get). */
+  | { kind: "rewrite"; text: string; why: "yes" | "choice" | "ordinal" | "pronoun" | "other" | "class_switch" | "correction" | "list_again"; item?: Entity | null; courseId?: ClassId | null; label?: string | null }
+  /** More than one thing fits (or nothing does): Milo asks this instead of guessing. */
+  | { kind: "clarify"; text: string; options: Entity[]; ask: string; swapFrom?: ClassId | null }
+  /** A plain answer with nothing to run ("no" to Milo's own question). */
+  | { kind: "reply"; text: string };
+
+const norm = (said: string) =>
+  said
+    .toLowerCase()
+    .replace(/[’']/g, "'")
+    .replace(/^(?:hey |ok |okay )?milo[,.!]?\s*/, "")
+    .replace(/[.!?]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+const YES = /^(?:yes|yeah|yea|yep|yup|ya|sure|ok|okay|correct|right|do it|go ahead|please do|sounds good|that one|yes please|yeah do it|yes do it)(?: please| thanks| thank you)?$/;
+const NO = /^(?:no|nope|nah|not that|cancel|never ?mind|nvm|don'?t|no thanks|no thank you|forget it)$/;
+const ORD_WORDS: Record<string, number> = { first: 1, "1st": 1, second: 2, "2nd": 2, third: 3, "3rd": 3, fourth: 4, "4th": 4, fifth: 5, "5th": 5, sixth: 6, "6th": 6, seventh: 7, "7th": 7, eighth: 8, "8th": 8, ninth: 9, "9th": 9, tenth: 10, "10th": 10, last: -1 };
+const ORD_NOUN = "one|assignment|item|thing|quiz|class|course|option|discussion|lab|essay|test|exam|paper|project|homework";
+/** "the second one", "the last assignment", "2nd one". Never "the first problem" or "the first 5" (worksheets). */
+const ORDINAL = new RegExp(String.raw`\b(the\s+)?(${Object.keys(ORD_WORDS).join("|")})(\s+(?:${ORD_NOUN}))?\b(?!\s*(?:\d|problem|question|page|step|part|paragraph|sentence|line|few|half|time|of\b))`);
+const OTHER = new RegExp(String.raw`\bthe other (${ORD_NOUN}|ones?)\b`);
+/** A list follow-up with no new window: "list them all", "how many is that", "what else". Same list, same count. */
+const AGAIN =
+  /^(?:(?:can you|could you|pls|please|just|ok|okay|and|so|wait)\s+)*(?:(?:list|show|tell|read|give)(?: me)?(?: all)? (?:them|those|all of (?:them|those)|them all|the rest|the others|the other ones|the full list|the whole list|everything you (?:found|listed|said))|(?:what|which) (?:are|were) (?:they|those|the rest|the others|the other \w+)|how many(?: (?:is that|are there|is it|things|items|assignments|total|in total))*|what else|the rest|all of them|what are the other(?: \d+| ones)?(?: things)?)(?: again| please| total| in total)?$/;
+const WINDOW = /\b(today|tonight|tomorrow|this week|next week|this month|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday|days?|weeks?|month)\b/;
+/** A question about class data that may point at the thing just talked about. */
+const DATA = /\b(due|grades?|graded|scores?|points?|worth|weighted|weight|rubric|late|feedback|instructions|submitted|turned in|turn it in|deadline|time limit|attempts?|covers?|how long|when'?s)\b/;
+const PRONOUN = /\b(it|that|this|that one|this one)\b(?! (?:week|weekend|month|semester|term|year|class|course)\b)/;
+const SWITCH = /^(?:(?:and|so|ok|okay|now)\s+)?(?:what about|how about|what abt|same (?:thing )?for|do the same for|and for|and in|and)\s+(?:for\s+|in\s+)?(?:my\s+|the\s+)?(.{2,60}?)(?:\s+(?:class|course|one|instead|too|then))?$/;
+const CORRECT = /^(?:(?:no|nah|nope|wait|sorry|oops|actually|not that one|wrong (?:one|class))[ ,!.-]+)+(?:(?:i|i'?d) (?:meant|mean|said|wanted)\s+)?(?:the\s+|my\s+|for\s+|in\s+)?(.{2,60}?)(?:\s+(?:one|class|course))?(?:\s+(?:instead|not\s+.+|please))?$|^(?:i meant|i mean)\s+(?:the\s+|my\s+|for\s+|in\s+)?(.{2,60}?)(?:\s+(?:one|class|course))?$|^not\s+(?:the\s+)?[\w ]{2,30}?[, ]+(?:the\s+|my\s+)?(.{2,60}?)(?:\s+(?:one|class|course))?$/;
+
+/** Does resolving `said` need the student's class list? (So the LMS is only asked when it can matter.) */
+export function needsCourses(said: string, st: ConvoSnapshot): boolean {
+  const t = norm(said);
+  return SWITCH.test(t) || CORRECT.test(t) || OTHER.test(t) || (!!st.pending && st.pending.kind === "choose") || (DATA.test(t) && PRONOUN.test(t));
+}
+
+const ordinalIn = (t: string): { n: number; phrase: string } | null => {
+  const m = t.match(ORDINAL);
+  if (!m) return null;
+  // "the second" / "second one" / a whole answer "second": a reference. "first" alone inside a sentence: not.
+  if (!m[1] && !m[3] && t !== m[2]) return null;
+  return { n: ORD_WORDS[m[2]], phrase: m[0] };
+};
+const pick = (items: Entity[], n: number) => (n === -1 ? items[items.length - 1] : items[n - 1]) ?? null;
+const KIND_WORD = /^(assignment|quiz|lab|report|essay|discussion|exam|test|project|paper|reading|journal|reflection)s?$/;
+const titleWords = (s: string) => norm(s).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !/^(the|and|for|one|class|course|due|week|chapter|part|unit|module)$/.test(w));
+/** Which of these does `t` name by its own words ("the rock cycle one", "the essay one")? A kind word ("essay",
+ *  "quiz") counts less than a word of the title's own, so "the quiz one" with two quizzes stays a tie. */
+function byWords<E extends Entity>(t: string, items: E[]): E[] {
+  const said = new Set(titleWords(t));
+  const scored = items.map((e) => ({ e, n: titleWords(e.title).filter((w) => said.has(w)).reduce((a, w) => a + (KIND_WORD.test(w) ? 1 : 2), 0) }));
+  const best = Math.max(0, ...scored.map((x) => x.n));
+  return best ? scored.filter((x) => x.n === best).map((x) => x.e) : [];
+}
+/** Classes from options or the course list, as the class resolver wants them. */
+const asClass = (e: Entity): ClassLike => ({ id: e.courseId ?? e.title, name: e.title, short: e.title });
+const nameOf = (c: ClassLike) => c.short || c.name;
+const clarifyOf = (options: Entity[], ask: string, lead = "", swapFrom: ClassId | null = null): Resolution => ({
+  kind: "clarify",
+  text: `${lead}${options.length ? askWhich(options) : "Which one do you mean? Say its name."}`.trim(),
+  options: options.slice(0, 3),
+  ask,
+  swapFrom,
+});
+export const askWhich = (options: Entity[]) => {
+  const n = options.slice(0, 3).map((e) => e.title);
+  return n.length === 1 ? `Do you mean ${n[0]}?` : `Which one: ${n.slice(0, -1).join(", ")} or ${n[n.length - 1]}?`;
+};
+/** Put the answer into the request Milo was holding: at "{ref}", or after it. */
+const fill = (ask: string, label: string) => (ask.includes("{ref}") ? ask.replace("{ref}", label) : `${ask} (${label})`);
+
+/** The same request about another class: the words that named the old class swapped for the new one's name. */
+export function swapClass<C extends ClassLike>(text: string, from: ClassId | null, to: C, courses: C[]): string {
+  const toks = text.split(/\s+/);
+  const names = (s: string) => {
+    const r = resolveClass(s, courses);
+    return !r.ambiguous && r.course && r.confidence >= 0.75 && (from == null || sameId(r.course.id, from)) && !sameId(r.course.id, to.id);
+  };
+  const old = courses.find((c) => sameId(c.id, from));
+  const oldWords = new Set(`${old?.name ?? ""} ${old?.short ?? ""} ${old?.code ?? ""}`.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 2));
+  /** The first of two words is part of the class's name ("general psychology", "math 10524"), not "next math". */
+  const partOf = (w: string) => { const x = w.toLowerCase().replace(/[^\w-]/g, ""); return oldWords.has(x) || names(x); };
+  const out: string[] = [];
+  let swapped = false;
+  for (let i = 0; i < toks.length; i++) {
+    const two = i + 1 < toks.length ? `${toks[i]} ${toks[i + 1]}` : "";
+    if (two && names(two) && partOf(toks[i])) {
+      if (!swapped) out.push(nameOf(to));
+      swapped = true;
+      i++;
+    } else if (names(toks[i].replace(/[^\w-]/g, ""))) {
+      if (!out.length || out[out.length - 1] !== nameOf(to)) out.push(nameOf(to) + (toks[i].match(/[?.!,]+$/)?.[0] ?? ""));
+      swapped = true;
+    } else out.push(toks[i]);
+  }
+  return swapped ? out.join(" ") : `${text.replace(/[?.!]+$/, "")} (${nameOf(to)})`;
+}
+
+/** Resolve what `said` points at, from the conversation alone (no AI). `local`: the screen already has its own
+ *  question up (Milo's buttons, the radar card, a problem set waiting): those answer it, not this. */
+export function resolveRefs<C extends ClassLike>(said: string, st: ConvoSnapshot, courses: C[], opts: { local?: boolean } = {}): Resolution {
+  const t = norm(said);
+  if (!t || opts.local || t.length > 200) return { kind: "none" };
+  const orig = said.trim().replace(/\s+/g, " ");
+  /** Swap a phrase found in the normalized words, in the student's own words when it's there. */
+  const put = (phrase: string, label: string) => {
+    const at = orig.toLowerCase().replace(/[’']/g, "'").indexOf(phrase);
+    return at >= 0 ? orig.slice(0, at) + label + orig.slice(at + phrase.length) : t.replace(phrase, label);
+  };
+  const courseOf = (id: ClassId | null | undefined) => courses.find((c) => sameId(c.id, id)) ?? null;
+
+  // 1. Milo's own question: "yes" / "no" / "the second one" / "the stats one"
+  const p = st.pending;
+  if (p) {
+    if (p.kind === "confirm") {
+      if (YES.test(t) && p.yes) return { kind: "rewrite", text: p.yes, why: "yes", item: p.options[0] ?? null };
+      if (NO.test(t)) return { kind: "reply", text: "Okay, I won't." };
+    } else {
+      if (NO.test(t)) return { kind: "reply", text: "Okay." };
+      const ord = ordinalIn(t) ?? (t.match(/^(?:number |#)?(\d{1,2})$/) ? { n: Number(t.match(/(\d{1,2})$/)![1]), phrase: t } : null);
+      let hits: Entity[] = ord ? [pick(p.options, ord.n)].filter((x): x is Entity => !!x) : [];
+      if (!hits.length && YES.test(t) && p.options.length === 1) hits = [p.options[0]];
+      if (!hits.length) {
+        const classes = p.options.filter((o) => o.kind === "class");
+        if (classes.length) {
+          const r = resolveClass(t, classes.map(asClass));
+          hits = r.course ? classes.filter((o) => sameId(o.courseId ?? o.title, r.course!.id)) : r.ambiguous ? classes.filter((o) => r.options.some((c) => sameId(c.id, o.courseId ?? o.title))) : [];
+        }
+        if (!hits.length) hits = byWords(t, p.options);
+      }
+      if (hits.length === 1) {
+        const o = hits[0];
+        if (o.kind === "class") {
+          const to = courseOf(o.courseId) ?? (asClass(o) as C);
+          const text = p.swapFrom != null ? swapClass(p.ask, p.swapFrom, to, courses.length ? courses : [to]) : fill(p.ask, nameOf(to));
+          return { kind: "rewrite", text, why: "choice", courseId: o.courseId ?? null };
+        }
+        return { kind: "rewrite", text: fill(p.ask, labelOf(o)), why: "choice", item: o, label: labelOf(o) };
+      }
+      if (hits.length > 1) return clarifyOf(hits, p.ask, "", p.swapFrom ?? null);
+    }
+  }
+
+  const list = st.list && (!st.doc || st.list.at >= st.doc.at) ? st.list : null; // a worksheet opened after the list owns "the second one"
+
+  // 2. "list them all", "how many is that": the same list, same window, so the count can't shift
+  if (st.list?.kind === "due" && AGAIN.test(t) && !WINDOW.test(t)) {
+    const d = st.list.days;
+    const text = d === 0 ? "what's due today" : d === 1 ? "what's due tomorrow" : d != null && d <= 7 ? "what's due this week" : d != null && d <= 14 ? "what's due next week" : "what's due";
+    return { kind: "rewrite", text, why: "list_again" };
+  }
+
+  // 3. switching class or correcting: "what about bio", "no, the stats one", "wait i meant english", "not calc, english"
+  const sw = t.match(CORRECT) ?? t.match(SWITCH);
+  if (sw) {
+    const correction = CORRECT.test(t);
+    const x = (sw[1] ?? sw[2] ?? sw[3] ?? "").trim();
+    if (x && x.split(" ").length <= 5 && !DATA.test(x) && !/\b(it|that|this|them)\b/.test(x)) {
+      // a thing from the last list, by its class or its own words ("the stats one", "the rock cycle one")
+      const r = courses.length ? resolveClass(x, courses) : null;
+      if (list && (correction || /\bone$/.test(t))) {
+        const inClass = r?.course ? list.items.filter((e) => sameId(e.courseId, r.course!.id)) : [];
+        const hits = inClass.length ? inClass : byWords(x, list.items);
+        const last = st.lastAsk;
+        if (hits.length === 1 && last?.label) return { kind: "rewrite", text: last.text.replace(last.label, labelOf(hits[0])), why: "correction", item: hits[0], label: labelOf(hits[0]) };
+        if (hits.length > 1 && last?.label) return clarifyOf(hits, last.text.replace(last.label, "{ref}"));
+      }
+      if (r?.ambiguous) {
+        const opts = r.options.map((c) => ({ title: nameOf(c), courseId: c.id, kind: "class" }));
+        return st.lastAsk ? clarifyOf(opts, st.lastAsk.text, "", st.course?.id ?? null) : clarifyOf(opts, `${orig} ({ref})`);
+      }
+      if (r?.course && st.lastAsk && !sameId(r.course.id, st.course?.id)) {
+        return { kind: "rewrite", text: swapClass(st.lastAsk.text, st.course?.id ?? null, r.course, courses), why: correction ? "correction" : "class_switch", courseId: r.course.id };
+      }
+    }
+  }
+
+  // 4. "the second one": the list Milo just showed
+  const ord = ordinalIn(t);
+  if (ord && list) {
+    const e = pick(list.items, ord.n);
+    if (!e) return clarifyOf(list.items, t.replace(ord.phrase, "{ref}"), `I only listed ${list.items.length}. `);
+    return { kind: "rewrite", text: put(ord.phrase, labelOf(e)), why: "ordinal", item: e, label: labelOf(e) };
+  }
+
+  // 5. "the other one / the other class"
+  const oth = t.match(OTHER);
+  if (oth) {
+    const classWord = /^(class|course)$/.test(oth[1]);
+    if (!classWord && list && list.items.length >= 2) {
+      const rest = list.items.filter((e) => !(st.item && e.title === st.item.title));
+      if (rest.length === 1) return { kind: "rewrite", text: put(oth[0], labelOf(rest[0])), why: "other", item: rest[0], label: labelOf(rest[0]) };
+      return clarifyOf(rest, t.replace(oth[0], "{ref}"));
+    }
+    if (st.prevCourse && st.course && !sameId(st.prevCourse.id, st.course.id)) {
+      const to = courseOf(st.prevCourse.id) ?? ({ id: st.prevCourse.id, name: st.prevCourse.name ?? "the other class" } as C);
+      if (/^(?:and |what about |how about )?(?:for |in )?the other (?:one|class|course)$/.test(t) && st.lastAsk) return { kind: "rewrite", text: swapClass(st.lastAsk.text, st.course.id, to, courses), why: "other", courseId: to.id };
+      return { kind: "rewrite", text: put(oth[0], nameOf(to)), why: "other", courseId: to.id };
+    }
+    return clarifyOf([], t.replace(oth[0], "{ref}"));
+  }
+
+  // 6. "when is it due", "what's that worth": the thing just talked about (never a doc that's open since)
+  if (DATA.test(t) && PRONOUN.test(t)) {
+    if (courses.length) {
+      const r = resolveClass(t, courses);
+      if (r.course || r.ambiguous) return { kind: "none" }; // a class is named: nothing to fill in
+    }
+    const fresher = (a: number) => !st.doc || a >= st.doc.at;
+    if (list && list.items.length >= 2 && (!st.item || st.item.at < list.at) && fresher(list.at)) return clarifyOf(list.items, `${orig} ({ref})`);
+    if (st.item && fresher(st.item.at)) return { kind: "rewrite", text: `${orig} (${labelOf(st.item)})`, why: "pronoun", item: st.item, label: labelOf(st.item) };
+    if (st.course?.name && fresher(st.course.at)) return { kind: "rewrite", text: `${orig} (${st.course.name})`, why: "pronoun", courseId: st.course.id };
+  }
+  return { kind: "none" };
+}
+
+/** A request worth re-running for a correction or "what about X": about class data, not chatter. */
+const ASKISH = /\b(due|grades?|scores?|quiz|quizzes|exam|test|midterm|final|assignments?|homework|lab|essay|discussion|syllabus|policy|late|start|study|missing|submitted|feedback|rubric|worth|points)\b/;
+
+/** One student turn, start to finish: record it, resolve it, keep the state in step. The LMS class list is only
+ *  read when the words could need it. */
+export async function resolveTurn<C extends ClassLike>(c: Convo, said: string, getCourses: () => Promise<C[]>, opts: { local?: boolean; at?: number } = {}): Promise<Resolution> {
+  const at = opts.at ?? Date.now();
+  c.heard(said, at);
+  const st = c.snapshot(at);
+  const courses = !opts.local && needsCourses(said, st) ? await getCourses().catch(() => [] as C[]) : [];
+  const r = resolveRefs(said, st, courses, opts);
+  if (r.kind === "clarify") {
+    c.ask({ question: r.text, kind: "choose", options: r.options, ask: r.ask, swapFrom: r.swapFrom ?? null }, at);
+    return r;
+  }
+  if (!opts.local) c.clearPending();
+  if (r.kind === "rewrite") {
+    if (r.item) c.focusItem(r.item, at);
+    else if (r.courseId != null) c.focusClass(r.courseId, nameOf(courses.find((x) => sameId(x.id, r.courseId)) ?? { id: r.courseId, name: "" }) || null, null, at);
+  }
+  const final = r.kind === "rewrite" ? r.text : said;
+  if (r.kind !== "reply" && ASKISH.test(norm(final))) c.setLastAsk(final, r.kind === "rewrite" ? r.item ?? null : null, r.kind === "rewrite" ? r.label ?? null : null, at);
+  return r;
+}
+
+/** When a feature asks "Which class: A or B?", the next answer binds to it. */
+export function askedWhichClass<C extends ClassLike>(c: Convo, question: string, options: C[], ask: string) {
+  c.ask({ question, kind: "choose", options: options.map((o) => ({ title: nameOf(o), courseId: o.id, kind: "class" })), ask });
+}
+export { askFor };

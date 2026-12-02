@@ -1,4 +1,5 @@
 import { log as bb } from "./blackbox";
+import { convo, convoPrompt } from "./convoState";
 import { anthropic, CACHE_BREAK, limitText, models, NoBrainError } from "./gateway";
 import { profileText } from "./profile";
 import { memoryPrompt, noteTurn } from "./memory";
@@ -44,7 +45,7 @@ and you CAN use the computer (open apps, files, websites and tabs, click, type).
 You also have your own apps (your Kit): Study (lessons, practice problems, worked examples, flashcards, timed practice tests), Sketch (graphs with sliders and drawn diagrams), Notes (by class, ask your notes, quiz from a note), Sheet (tables, stats, histograms, box plots, scatter plots and pie charts, live), Planner (study plans from due dates, into Calendar) and Pocket (select something, say 'hold this', then 'drop it' anywhere: a clipboard that follows them). They can tell you their classes ('my classes are...') and every app fits the class they're on.
 This reply is talk only: nothing you say here opens, closes, sends or clicks anything. So NEVER say you did something on their computer ("closed", "done", "sent", "opened") unless the conversation shows it already happened. If they seem to want something done on screen, say in a few words what to say so you'll do it, e.g. "Say 'close Messages' and I'll close it."
 ${CACHE_BREAK}Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.
-Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.`;
+Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.${convoPrompt(convo.snapshot())}`;
 
 const MODE_RULES: Record<Mode, string> = {
   teach: `MODE = TEACH ME. Teach the method so the student can do it themselves.
@@ -601,6 +602,8 @@ export type RouteCtx = {
   quizOpen?: boolean;
   lockinOn?: boolean;
   lastCommand?: string;
+  /** What's in play in the conversation (convoState.routeLine): the item / class just talked about, the last list, what Milo just did. */
+  convo?: string;
 };
 
 const ROUTE_TOOL = {
@@ -670,6 +673,7 @@ function routeSystem(ctx: RouteCtx) {
   if (ctx.quizOpen) now.push("A quiz is open.");
   if (ctx.lockinOn) now.push("A lock-in focus session is RUNNING. 'I'm done' / 'stop' / 'end it' about studying = lockin with on:false.");
   if (ctx.lastCommand) now.push(`The student's previous command was: "${ctx.lastCommand}".`);
+  if (ctx.convo) now.push(`${ctx.convo.slice(0, 600)} A question about what Milo just did ('did you do it?', 'what did you put?') is chat, not doing it again.`);
   return [
     "You route requests for Milo, a desktop study companion (an animated frog that lives on the student's screen).",
     "Milo can: research things in his own research box, see and teach homework on screen, operate the computer (apps, sites, typing), move himself around the screen, build small tools, quiz, check work, and read what's due.",

@@ -2611,6 +2611,8 @@ export default function App() {
     const all = listDue(radarRef.current, now, days);
     const rows = all.slice(0, 8).map((item) => ({ item, why: badges(item, now) }));
     setRadarView({ mode: "list", rows, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
+    // the conversation knows what was listed and for which window ("the second one", "how many is that")
+    window.milo.convo.note({ type: "list", kind: "due", portal, items: all.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: all.length, days: Number.isFinite(days) ? days : null });
     if (!speak) return;
     const line = listLine(all, days, now, days <= 7 ? pastDue(radarRef.current, now) : []);
     say(old ? `I couldn't reach D2L just now, so this is from my last check. ${line}` : line).then(() => setBubble(null));
@@ -2907,6 +2909,12 @@ export default function App() {
     setMood(out.missed.length ? "idle" : "celebrating");
     if (!out.missed.length) sfx.success();
     bb("sweep_done", { fill: sweepFill.current, n: out.results.length, missed: out.missed });
+    {
+      // what Milo did is part of the conversation: "did you fill it in?" gets a true answer (RC1)
+      const typed = out.results.filter((x) => x.filled).length;
+      window.milo.convo.note({ type: "did", what: `Answered ${out.results.length} question${out.results.length === 1 ? "" : "s"} on the worksheet${sweepFill.current && !out.readOnly ? `, typed ${typed} into the boxes` : ", shown on my card"}${out.missed.length ? ` (missed ${out.missed.join(", ")})` : ""}` });
+      window.milo.convo.note({ type: "doc", kind: "worksheet", title: "the worksheet on screen" });
+    }
     await say(sweepSummary(out, sweepFill.current && !out.readOnly));
     setBubble(null);
     setMood("happy");
@@ -3464,9 +3472,44 @@ export default function App() {
     lockinOn: lockOn,
     lastCommand: lastCommand.current || undefined,
   });
+  /** Something on screen is already waiting for an answer of its own (Milo's buttons, the radar card, a problem
+   *  set, the paper panel, "which class was that?"): those answer "yes" / "the second one", not the conversation. */
+  const localQuestion = () =>
+    !!problemQ.current?.waiting ||
+    paperRef.current?.phase === "review" ||
+    !!chipsRef.current ||
+    !!radarViewRef.current ||
+    !!pendingTask.current ||
+    (!!lectureClassAsk.current && Date.now() - lectureClassAsk.current.at < 120e3) ||
+    (!!paperTopic.current && Date.now() - paperTopic.current.at < 90e3) ||
+    (!!offerRef.current && Date.now() - offerRef.current.at < 120e3) ||
+    (!!feedOfferRef.current && Date.now() - feedOfferRef.current.at < 60e3) ||
+    !!quizRef.current?.active();
+  // Every turn goes through the one conversation state first (src/main/convoState.ts, RC1): "the second one",
+  // "and when is it due?", "what about calc", "no, the stats one", "yes" become the thing they point at, or Milo
+  // asks which one. Then the words go on to the rules and the router as before.
   routeRef.current = (raw: string, spoken = true) => {
-    // Filler ("uh", "cool", "okay") never decides anything. Curly quotes from speech-to-text become plain ones.
-    const text = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
+    const said = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
+    void window.milo.convo
+      .resolve(said, portal || "", localQuestion())
+      .catch(() => ({ kind: "none" as const }))
+      .then((r) => {
+        if (r.kind === "clarify" || r.kind === "reply") {
+          bb("convo_" + r.kind, { text: said });
+          setMood("idle");
+          return void say(r.text).then(() => setBubble(null));
+        }
+        if (r.kind === "rewrite") {
+          bb("convo_rewrite", { why: r.why, from: said, to: r.text });
+          // "start the second one" after the due list: start that exact item (Milo's how-do-you-want-it card)
+          if (r.item && r.why !== "pronoun" && /^(?:let'?s |ok(?:ay)? |can you |help me )?(?:start|begin|do|work on|tackle|open|get started on)\b/i.test(said) && r.item.course != null) {
+            return void chooseHow({ title: r.item.title, course: r.item.course ?? "", due: r.item.due ?? "" }, spoken);
+          }
+        }
+        routeNow(r.kind === "rewrite" ? r.text : said, spoken);
+      });
+  };
+  const routeNow = (text: string, spoken = true) => {
     lastAsk.current = text;
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
     {

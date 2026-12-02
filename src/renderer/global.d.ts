@@ -209,6 +209,27 @@ declare global {
         text: string,
         ctx?: { researchOpen?: boolean; researchTopic?: string; inLesson?: boolean; lessonTopic?: string; toolOpen?: string; kitOpen?: string; quizOpen?: boolean; lockinOn?: boolean; lastCommand?: string }
       ) => Promise<MiloRoute>;
+      /** The one conversation state (src/main/convoState.ts): resolve a turn first, and say what was shown or done. */
+      convo: {
+        resolve: (
+          text: string,
+          portal?: string,
+          local?: boolean
+        ) => Promise<
+          | { kind: "none" }
+          | { kind: "rewrite"; text: string; why: string; item?: { title: string; course?: string | null; due?: string | null; kind?: string | null } | null }
+          | { kind: "clarify"; text: string }
+          | { kind: "reply"; text: string }
+        >;
+        note: (
+          n: { portal?: string } & (
+            | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; days?: number | null }
+            | { type: "did"; what: string }
+            | { type: "doc"; kind: "doc" | "worksheet" | "guide" | "paper"; title: string; url?: string }
+            | { type: "item"; title: string; course?: string; due?: string }
+          )
+        ) => void;
+      };
       look: (mode: MiloMode, request: string, focus?: MiloBox | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; area?: boolean; label?: string } | Err>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;
       check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string } } | Err>;
