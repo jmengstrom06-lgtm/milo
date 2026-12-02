@@ -1,6 +1,7 @@
 // Web tasks the fast way: read the page through the Chrome extension, act on real elements.
 // Falls back to screen mode (screenshots) for pages that can't be read, like Google Docs.
 
+import { COULDNT } from "./verify";
 import { call, bridgeConnected } from "./bridge";
 import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
@@ -21,7 +22,7 @@ type Snap = {
 };
 export type WebStep = { say: string; action: string; screenPt: { x: number; y: number } | null };
 export type WebResult =
-  | { status: "done" | "ask" | "stopped"; text: string; replayed?: boolean }
+  | { status: "done" | "ask" | "stopped"; text: string; replayed?: boolean; unsure?: boolean }
   | { status: "blocked"; text: string; blocker: string }
   | { status: "need_screen"; text: string; history: string[] }
   | { status: "error"; text: string };
@@ -239,7 +240,7 @@ export async function runWebTask(
     }
     await sleep(150);
   }
-  return { status: "done", text: "I took a bunch of steps. Check if that's what you wanted!" };
+  return { status: "done", text: COULDNT.ranOut, unsure: true };
 }
 
 // ---------- muscle memory replay ----------

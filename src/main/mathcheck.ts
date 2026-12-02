@@ -10,6 +10,7 @@ import fs from "node:fs";
 import { Worker } from "node:worker_threads";
 import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
+import { CHECK_MS, within } from "./verify";
 
 /**
  * Limits for one run of AI-written math code.
@@ -219,39 +220,68 @@ const COMPUTE = {
   },
 };
 
-export type MathVerdict = { checked: boolean; agree: boolean; computed?: number[] };
+/** What the calculator check concluded. "unchecked" = it couldn't run (the AI call failed or timed out, the code
+ *  failed in the sandbox, no number came out): Milo then SAYS the answer isn't double-checked (RC4: never a silent
+ *  pass). "not_math" = there is no number to check. */
+export type MathVerdict = { status: "match" | "mismatch" | "unchecked" | "not_math"; computed?: number[]; why?: string };
 
-/** Work the problem out in code and compare it to Milo's answer. */
-export async function checkMath(problem: string, answer: string, jpeg?: string): Promise<MathVerdict> {
-  if (!isQuantitative(problem, answer)) return { checked: false, agree: true };
-  const r = await callTool<{ code: string; checkable: boolean }>(
-    {
-      max_tokens: 900,
-      system: `${persona()}\nYou check homework math by writing code. Read the problem and write a short JavaScript function body that computes the final numeric answer from the problem's own numbers. Work it out from scratch; don't copy the proposed answer.`,
-      tools: [COMPUTE],
-      tool_choice: { type: "auto" },
-      messages: [
-        {
-          role: "user",
-          content: [
-            ...(jpeg ? [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg } }] : []),
-            { type: "text", text: `${jpeg ? "The problem is on the screen (the one this lesson is about). " : ""}Problem / lesson: ${problem.slice(0, 3000)}\n\nProposed answer: ${answer.slice(0, 600)}` },
-          ],
-        },
-      ],
-    },
-    COMPUTE.name
-  );
-  if (!r.ok || !r.data.checkable || !r.data.code) return { checked: false, agree: true };
-  const run = await runMath(r.data.code);
-  if (!run.ok) {
-    bb("mathcheck", "code_failed", { error: run.error });
-    return { checked: false, agree: true };
-  }
-  const computed = (Array.isArray(run.value) ? run.value : [run.value]).map(Number).filter((n) => isFinite(n));
-  if (!computed.length) return { checked: false, agree: true };
+/** Does an answer agree with what the code computed? Every computed number must be in the answer. (pure) */
+export const agrees = (computed: number[], answer: string) => {
   const said = numbersIn(answer);
-  const agree = computed.every((c) => said.some((s) => close(s, c)));
-  bb("mathcheck", "result", { agree, computed: computed.slice(0, 4), said: said.slice(0, 6) });
-  return { checked: true, agree, computed };
+  return computed.length > 0 && computed.every((c) => said.some((s) => close(s, c)));
+};
+
+/** Work the problem out in code and compare it to Milo's answer. Never throws. */
+export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath): Promise<MathVerdict> {
+  if (!isQuantitative(problem, answer)) return { status: "not_math" };
+  const r = await within(
+    callTool<{ code: string; checkable: boolean }>(
+      {
+        max_tokens: 900,
+        system: `${persona()}\nYou check homework math by writing code. Read the problem and write a short JavaScript function body that computes the final numeric answer from the problem's own numbers. Work it out from scratch; don't copy the proposed answer.`,
+        tools: [COMPUTE],
+        tool_choice: { type: "auto" },
+        messages: [
+          {
+            role: "user",
+            content: [
+              ...(jpeg ? [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg } }] : []),
+              { type: "text", text: `${jpeg ? "The problem is on the screen (the one this lesson is about). " : ""}Problem / lesson: ${problem.slice(0, 3000)}\n\nProposed answer: ${answer.slice(0, 600)}` },
+            ],
+          },
+        ],
+      },
+      COMPUTE.name
+    ),
+    CHECK_MS,
+    { ok: false as const, text: "timed out" }
+  );
+  if (!r.ok) {
+    bb("mathcheck", "unchecked", { why: r.text.slice(0, 80) });
+    return { status: "unchecked", why: r.text.slice(0, 80) };
+  }
+  if (r.data.checkable === false) return { status: "not_math" };
+  if (!r.data.code) return { status: "unchecked", why: "no code" };
+  const ran = await run(r.data.code).catch((e) => ({ ok: false as const, error: String((e as Error)?.message ?? e) }));
+  if (!ran.ok) {
+    bb("mathcheck", "code_failed", { error: ran.error });
+    return { status: "unchecked", why: ran.error.slice(0, 80) };
+  }
+  const computed = (Array.isArray(ran.value) ? ran.value : [ran.value]).map(Number).filter((n) => isFinite(n));
+  if (!computed.length) return { status: "unchecked", why: "no number" };
+  const agree = agrees(computed, answer);
+  bb("mathcheck", "result", { agree, computed: computed.slice(0, 4), said: numbersIn(answer).slice(0, 6) });
+  return { status: agree ? "match" : "mismatch", computed };
+}
+
+const show = (xs: number[]) => xs.slice(0, 3).map((x) => String(Math.round(x * 10000) / 10000)).join(", ");
+/** The step Milo adds to a lesson when its answer isn't confirmed: said out loud and written in the notebook, so an
+ *  unchecked or disputed answer is never shown as plain fact. null = nothing to add. (pure) */
+export function mathNote(v: MathVerdict, finalAnswer: string): { say: string; write: string } | null {
+  if (v.status === "match" || v.status === "not_math") return null;
+  if (v.status === "mismatch" && v.computed?.length) {
+    if (agrees(v.computed, finalAnswer)) return null; // the redo fixed it
+    return { say: `Heads up: my calculator check got ${show(v.computed)}, which doesn't match this answer. Check this one before you use it.`, write: `Calculator check got ${show(v.computed)}. Check this answer.` };
+  }
+  return { say: "I couldn't double-check this answer with my calculator, so check it before you use it.", write: "Not double-checked. Check this answer." };
 }
