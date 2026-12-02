@@ -13,6 +13,7 @@ developer, read this, then MILO_CAPABILITY_MATRIX.md and MILO_KNOWN_FAILURES.md.
 | `security` | PRs, main, weekly | CodeQL, gitleaks, npm audit, bundle secret scan | check run |
 | `nightly` | 08:13 UTC, backup 09:47 UTC (2:13/3:47am CST) | every suite + Mac build + Mac smoke + fake student; a gate prevents double runs. A real-AI suite unchanged since its last green full night runs in full every 3rd night and as a 20% sample between (never after a failure) | report job log after `===== NIGHTLY REPORT =====` |
 | scorecard | end of each nightly on main | appends one JSON line (numbers only) to branch `reliability-data` / `scorecard.jsonl`; report shows better/worse vs last night | the branch history |
+| scores dashboard | right after the scorecard is saved | `tools/dashboard.cjs` turns the scorecard into one page, `dashboard.html` on `reliability-data` (numbers only, no links or scripts, never published elsewhere): last night, per-area scores and change, trend, cost per night and month to date, what's failing and since when | the branch history |
 | `watchdog` | 15:17 and 21:17 UTC | fails (GitHub emails Jake) if no nightly on main produced a report in 26h, or main's checks are red/missing | its own run |
 | Supervisor (Claude scheduled task) | after the nightly | reads results, files Linear issues, test-first fixes with independent review, morning report | Jake's notification |
 
