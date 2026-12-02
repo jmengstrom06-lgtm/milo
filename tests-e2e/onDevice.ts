@@ -4,8 +4,8 @@
 //      Total time, real-time factor and playback gaps are reported (not gating).
 //   2. whisper.cpp transcribes a clip made with macOS `say`: word error rate under the bar.
 //   3. Round trip: whisper transcribes Kokoro's own audio (proves Kokoro says the right words, not just noise).
-// Pinning: a model file without a pinned SHA-256 is downloaded anyway, its hash and size are printed ("PIN ..."),
-// and the run FAILS, so nothing unpinned can ever pass. Paste the PIN lines into src/main/models.ts.
+// Pinning: a model file without a pinned SHA-256 is hashed in memory (never saved), its hash and size are printed
+// ("PIN ...") and the run FAILS, so nothing unpinned can ever pass. Paste the PIN line into src/main/models.ts.
 // Usage: MODELS_DIR=... WHISPER_BIN=dist/milo-whisper npx tsx tests-e2e/onDevice.ts
 
 import crypto from "node:crypto";
@@ -63,17 +63,14 @@ async function get(f: ModelFile): Promise<string> {
     console.log(`verified ${f.name} (${f.bytes} bytes, sha256 ok)`);
     return p;
   }
-  // bootstrap: fetch without trusting it, print what it is, and fail the run
+  // Not pinned: hash the bytes in memory (never written to disk, never used), print the pin to paste into
+  // src/main/models.ts, and stop the run. Only pinned, verified files are ever saved or loaded.
   unpinned++;
-  const p = path.join(dir, `unpinned-${f.name}`);
-  if (!fs.existsSync(p)) {
-    const res = await fetch(f.url);
-    if (!res.ok) throw new Error(`${f.url}: http ${res.status}`);
-    fs.writeFileSync(p, Buffer.from(await res.arrayBuffer()));
-  }
-  const b = fs.readFileSync(p);
+  const res = await fetch(f.url);
+  if (!res.ok) throw new Error(`${f.url}: http ${res.status}`);
+  const b = Buffer.from(await res.arrayBuffer());
   console.log(`PIN ${f.name} sha256=${crypto.createHash("sha256").update(b).digest("hex")} bytes=${b.length}`);
-  return p;
+  throw new Error(`${f.name} is not pinned: paste the PIN line into src/main/models.ts`);
 }
 
 async function revisions() {
@@ -174,7 +171,7 @@ async function main() {
 
   // ---- 3. round trip: Kokoro -> whisper (small.en)
   if (okBin) {
-    const m = path.join(dir, isPinned(WHISPER_MODELS.small) ? WHISPER_MODELS.small.name : `unpinned-${WHISPER_MODELS.small.name}`);
+    const m = await get(WHISPER_MODELS.small);
     for (const [i, f] of kokoroWavs.entries()) {
       const f16 = f.replace(/\.wav$/, "-16k.wav");
       execFileSync("afconvert", ["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", f, f16]);
