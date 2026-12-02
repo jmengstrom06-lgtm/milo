@@ -12,6 +12,7 @@ import ShareSheet, { type Moment } from "./Share";
 import { demoOn, setDemo, withDemo } from "./demo";
 import { WEEK_ASK } from "./weekFix";
 import WeekPanel from "./WeekPanel";
+import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 
 // Home base talks to the Mac through M. In demo mode, reads come from a labeled sample student instead.
 const DEMO = demoOn();
@@ -1368,6 +1369,48 @@ export default function HomeApp() {
                     aria-label="Type worksheet answers in for me"
                     className={`hb-switch ${prefs?.autofill ? "on" : ""}`}
                     onClick={() => setPref({ autofill: !prefs?.autofill })}
+                  >
+                    <i aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="hb-set">
+                  <div>
+                    <b>Milo's voice</b>
+                    <span>
+                      {prefs?.voiceEngine === "elevenlabs"
+                        ? "Cloud voice. Uses the internet for every line."
+                        : "Made on this Mac: free, private, works offline. The first time, it downloads in the background (about 100 MB); until then the cloud voice speaks."}
+                    </span>
+                  </div>
+                  <select
+                    aria-label="Milo's voice"
+                    className="hb-select"
+                    value={prefs?.voiceEngine === "elevenlabs" ? "elevenlabs" : prefs?.kokoroVoice ?? DEFAULT_KOKORO_VOICE}
+                    onChange={(e) => setPref(e.target.value === "elevenlabs" ? { voiceEngine: "elevenlabs" } : { voiceEngine: "kokoro", kokoroVoice: e.target.value })}
+                  >
+                    {Object.entries(KOKORO_VOICES).map(([id, v]) => (
+                      <option key={id} value={id}>
+                        {v.label}
+                      </option>
+                    ))}
+                    <option value="elevenlabs">Cloud voice</option>
+                  </select>
+                </div>
+                <div className="hb-set">
+                  <div>
+                    <b>Turn lectures into text on this Mac</b>
+                    <span>
+                      {prefs?.localLecture === false
+                        ? "Off. Class audio goes to the cloud to be turned into text."
+                        : "On. Class audio stays on this Mac. If that ever fails, I use the cloud so you still get your notes."}
+                    </span>
+                  </div>
+                  <button
+                    role="switch"
+                    aria-checked={prefs?.localLecture !== false}
+                    aria-label="Turn lectures into text on this Mac"
+                    className={`hb-switch ${prefs?.localLecture !== false ? "on" : ""}`}
+                    onClick={() => setPref({ localLecture: prefs?.localLecture === false })}
                   >
                     <i aria-hidden="true" />
                   </button>

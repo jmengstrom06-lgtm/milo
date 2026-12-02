@@ -78,7 +78,11 @@ jobs:
           npm version "$V" --no-git-tag-version --allow-same-version
           echo "VERSION=$V" >> "$GITHUB_ENV"
       - name: Build Milo.app
+        env:
+          MILO_REQUIRE_WHISPER: "1" # a release without on-device lecture transcription fails here, loudly
         run: npm run build && npx electron-builder --mac dir --arm64 --publish never
+      - name: Release has the whisper tool
+        run: test -x release/mac-arm64/Milo.app/Contents/Resources/milo-whisper
       - name: Sign (stable signature so Mac permissions survive updates)
         env:
           P12: ${{ secrets.MILO_SIGN_P12 }}

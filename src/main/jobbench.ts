@@ -4,6 +4,7 @@
 // and the site itself records what actually happened, so nothing is graded on Milo's word.
 // Report: test-results/jobs-<time>/report.md (LATEST-JOBS.txt points at the newest).
 
+import { exitSafely } from "./onDevice";
 import { app } from "electron";
 import fs from "node:fs";
 import http from "node:http";
@@ -359,4 +360,4 @@ export async function runJobBench(api: Api) {
   log(`Full report: test-results/jobs-${stamp}/report.md`);
 }
 
-export const quitAfterBench = () => setTimeout(() => app.exit(0), 500);
+export const quitAfterBench = () => setTimeout(() => void exitSafely(0), 500);
