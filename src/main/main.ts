@@ -65,6 +65,7 @@ import { docIdFrom } from "./docEdit";
 import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
+import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
 import { dueRead, forgetClasses, gradeAnswer, readClasses, syllabusFor } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
@@ -392,7 +393,49 @@ setInterval(() => {
 }, 120);
 
 ipcMain.handle("milo:ask", (_e, history: ChatMessage[]) => askMilo(history));
-ipcMain.handle("milo:route", (_e, text: string, ctx?: RouteCtx) => classify(String(text ?? ""), ctx && typeof ctx === "object" ? ctx : {}));
+ipcMain.handle("milo:route", (_e, text: string, ctx?: RouteCtx) => classify(String(text ?? ""), { ...(ctx && typeof ctx === "object" ? ctx : {}), convo: routeLine(convo.snapshot()) || undefined }));
+// The one conversation state (convoState.ts): every turn is resolved here first ("the second one", "what about
+// bio", "yes"), and the renderer tells it what it showed and did. The class list is read only when it can matter,
+// and never for longer than 1.5s (a slow D2L must not hold up a reply).
+ipcMain.handle("milo:convo-resolve", (_e, text: string, portal?: string, local?: boolean) => {
+  const p = String(portal ?? "");
+  const list = async () => {
+    if (!p) return [] as Course[];
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([courses(p), new Promise<never>((_r, no) => (timer = setTimeout(() => no(new Error("slow")), 1500)))]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  return resolveTurn(convo, String(text ?? "").slice(0, 400), list, { local: !!local }).then((r) => {
+    if (r.kind !== "none") bb("convo", "resolved", { kind: r.kind, why: r.kind === "rewrite" ? r.why : undefined, options: r.kind === "clarify" ? r.options.length : undefined });
+    return r;
+  });
+});
+type ConvoNote = { portal?: string } & (
+  | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; days?: number | null }
+  | { type: "did"; what: string }
+  | { type: "doc"; kind: "doc" | "worksheet" | "guide" | "paper"; title: string; url?: string }
+  | { type: "item"; title: string; course?: string; due?: string });
+ipcMain.on("milo:convo-note", async (_e, n: ConvoNote) => {
+  if (!n || typeof n !== "object") return;
+  // the radar knows classes by their short name: match them to the class store's ids (cached, no D2L call when warm)
+  const ids = async (names: (string | undefined)[]) => {
+    const p = String((n as { portal?: string }).portal ?? "") || lastPortal;
+    const list = p && names.some(Boolean) ? await courses(p).catch(() => [] as Course[]) : [];
+    return (name?: string) => list.find((c) => !!name && (c.short === name || c.name === name || c.code === name))?.id ?? null;
+  };
+  if (n.type === "did") convo.did(String(n.what ?? ""));
+  else if (n.type === "doc") convo.focusDoc(n.kind, String(n.title ?? ""), n.url ?? null);
+  else if (n.type === "list" && Array.isArray(n.items)) {
+    const id = await ids(n.items.map((x) => x?.course));
+    convo.showed({ kind: n.kind === "rows" ? "rows" : "due", items: n.items.map((x) => ({ title: String(x.title ?? ""), course: x.course ?? null, courseId: id(x.course), due: x.due ?? null, kind: x.kind ?? null })), total: Number(n.total) || undefined, days: n.days === null || n.days === undefined ? null : Number(n.days) });
+  } else if (n.type === "item") {
+    const id = await ids([n.course]);
+    convo.focusItem({ title: String(n.title ?? ""), course: n.course ?? null, courseId: id(n.course), due: n.due ?? null });
+  }
+});
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -953,7 +996,11 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
   try {
     // a change to the open draft, unless it names another class ("now do the psych one")
     const open = drafts.get();
+    const asked = wantsReplace(String(q.ask ?? ""));
+    q = { ...q, ask: asked.ask };
     const fresh = !q.change || !open || (await namesOtherClass(portal, q.change, open.course.id));
+    // an open draft that isn't posted is never replaced silently: Milo asks, and only that yes replaces it
+    if (fresh && open && !asked.replace) return { ok: false, text: draftReplaceAsk(convo, open.topic.name, String(q.ask)) };
     let classFrom = "";
     if (fresh) {
       // which class: named (in any words), or the draft already open, or the one open in Chrome, or the one just
@@ -965,7 +1012,10 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
       classFrom = pick.how;
       const course = pick.course;
       bb("discussion", "class", { how: pick.how, course: course?.short ?? null, ask: pick.ask ? pick.options.map((c) => c.short) : null });
-      if (!course) return { ok: false, text: pick.ask ?? "Which class is it for?" };
+      if (!course) {
+        if (pick.ask && pick.options.length) askedWhichClass(convo, pick.ask, pick.options, String(q.ask), true); // "the psych one" answers it
+        return { ok: false, text: pick.ask ?? "Which class is it for?" };
+      }
       toOverlay("milo:writing-live", { stage: "reading", text: `Opening ${course.short} discussions…` });
       const topics = await discussionTopics(portal, course);
       if (!topics.length) return { ok: false, text: `${course.short} doesn't have any discussion topics I can see.` };
@@ -995,7 +1045,8 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
       if (plan.mode === "done") return { ok: false, done: true, text: `You're already done with “${topic.name}” in ${course.short}: you posted${plan.repliedTo.length ? ` and replied ${plan.repliedTo.length} time${plan.repliedTo.length > 1 ? "s" : ""}` : ""}${requirementsOf(topic.prompt).replies ? `, and it asks for ${requirementsOf(topic.prompt).replies}` : ""}.` };
       if (plan.mode === "replies" && !posts.some((p) => p.userId !== me && !p.parentId && !plan.repliedTo.includes(p.id))) return { ok: false, text: `Nobody else has posted in “${topic.name}” yet${plan.repliedTo.length ? " that you haven't already replied to" : ""}, so there's nothing to reply to. Check back later.` };
       drafts.set({ portal, course, topic, posts, me, voice, plan, courseId: course.id, topicId: topic.topicId, topicName: topic.name });
-      classMem.note(course.id, topic.name);
+      classMem.note(course.id, topic.name, course.short);
+      convo.focusDoc("draft", topic.name);
     }
     const d = drafts.get()!;
     toOverlay("milo:writing-live", { stage: "writing", text: !fresh ? "Rewriting it…" : "Writing your post…" });
@@ -1056,8 +1107,14 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
   track("discussion_post", { posts: posted.length, verified: seen === posted.length });
   // done with this one: the next ask picks the next topic, in the same class
   drafts.clear();
-  classMem.note(d.course.id, null);
+  classMem.note(d.course.id, null, d.course.short);
   return { ok: true, posted: posted.length, verified: seen === posted.length, failed, url: topicUrl(d.portal, d.course.id, d.topic.topicId) };
+});
+/** Before a new draft: if one is open and not posted, the question to ask first (and it's recorded, so only that
+ *  "yes" replaces it). Null when nothing is open. */
+ipcMain.handle("milo:discussion-guard", (_e, ask: string) => {
+  const open = drafts.get();
+  return open && !wantsReplace(String(ask ?? "")).replace ? draftReplaceAsk(convo, open.topic.name, String(ask ?? "")) : null;
 });
 /** The draft card closed without posting: forget it, so the next ask starts fresh. */
 ipcMain.handle("milo:discussion-close", () => void drafts.clear());
@@ -1255,7 +1312,7 @@ ipcMain.handle("milo:assignment-open", async (_e, q: { portal: string; title: st
     const a = await openAssignment(String(q.portal), { title: String(q.title ?? ""), course: String(q.course ?? "") });
     if (!a) return { ok: false, text: `I couldn't find “${q.title}” in your D2L.` };
     if (q.show) openInChrome(a.url);
-    classMem.note(a.course.id, a.name);
+    classMem.note(a.course.id, a.name, a.course.short);
     opened = { key: `${a.course.id}|${a.name}`, a, sorted: sortedFrom(a, null), spec: null, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } };
     return { ok: true, kind: a.kind, name: a.name, course: a.course.short, due: a.due, url: a.url, text: a.text, missing: a.missing ?? [] };
   } catch (e) {
@@ -1451,7 +1508,7 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
         openInChrome(url);
       } else answer = `${answer} Which class should I open?`.trim();
     }
-    if (course) classMem.note(course.id);
+    if (course) classMem.note(course.id, null, course.short);
     bb("classes", "answer", { ms: Date.now() - t0, classes: snap.classes.length, all: snap.all, action: a.action.kind, rows: a.rows.length, course: course?.short ?? null, followUp: asked !== ask });
     track("classes_ask", { action: a.action.kind, all: snap.all, ms: Date.now() - t0 });
     return { ok: true, answer, rows: a.rows, course: course?.short ?? a.course, action: a.action, url };
@@ -1480,7 +1537,7 @@ ipcMain.handle("milo:quiz-prep", async (_e, q: { portal: string; course?: string
     const course = hit?.c.course ?? (q.course ? matchCourse(String(q.course), snap.classes.map((c) => c.course)) : null);
     if (!course) return { ok: false, text: q.course ? `I couldn't find ${q.course} in D2L.` : "Which class is the quiz for?" };
     const quiz = hit?.x ?? (q.quiz ? { name: String(q.quiz), about: "", minutes: null, due: null } : null);
-    classMem.note(course.id, quiz?.name ?? null);
+    classMem.note(course.id, quiz?.name ?? null, course.short);
     const { r, used } = await prepQuiz(portal, course, quiz, () => {});
     if (!r.ok) return { ok: false, text: r.text };
     const questions = (r.data.questions ?? []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4);
@@ -1500,7 +1557,7 @@ ipcMain.handle("milo:grade-now", async (_e, course: string, portal?: string) => 
     try {
       const list = await d2lCourses(portal);
       const c = String(course).trim() ? d2lMatch(String(course), list) : list.find((x) => x.id === classMem.context().recentCourseId) ?? null;
-      if (c) classMem.note(c.id);
+      if (c) classMem.note(c.id, null, c.short);
       const line = c ? await gradeAnswer(portal, c) : null; // the class store: D2L's number, or worked out from scored items
       bb("d2l", "grade_now", { course, matched: c?.short ?? null, found: !!line });
       if (line) return { ok: true, text: line };
@@ -2210,7 +2267,10 @@ ipcMain.handle("milo:open-home", () => void openHome(isDev));
 ipcMain.on("milo:home-route", (_e, text: string) => overlay?.webContents.send("milo:route-text", String(text ?? "").slice(0, 4000)));
 ipcMain.on("milo:home-action", (_e, a: unknown) => overlay?.webContents.send("milo:home-action", a));
 ipcMain.on("milo:home-talk", () => !isPaused() && overlay?.webContents.send("milo:talk"));
-ipcMain.on("milo:echo", (_e, kind: string, payload: unknown) => toHome("milo:echo", { kind: String(kind), payload }));
+ipcMain.on("milo:echo", (_e, kind: string, payload: unknown) => {
+  if (kind === "said" && typeof payload === "string") convo.said(payload); // every line Milo says is a turn
+  toHome("milo:echo", { kind: String(kind), payload });
+});
 // The class list's grades. The last good ones are kept on disk, so a slow D2L, a sign-in that ran out or Chrome
 // being closed never blanks them: Home shows what it last knew and fills in fresh numbers when D2L answers.
 type HomeGrade = { name: string; grade: number | null };
