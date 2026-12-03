@@ -18,7 +18,7 @@ declare global {
     summary?: string;
     actions: number;
   };
-  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number };
+  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number; lms?: { kind: "d2l" | "canvas" | "blackboard" | "moodle"; host: string } | null };
   type MiloWrongInput = { student: string; milo: string; correction?: string; feature?: string; askedAt?: number | null; answeredAt?: number | null };
   type MiloWrongSent = import("../main/wrongReport").SentReport;
   type MiloEdit = { find: string; replace: string; why: string; kind?: string; op?: "replace" | "insert" | "delete" | "style"; anchor?: string; styles?: string[]; style?: string; oldStyle?: string };
@@ -262,6 +262,14 @@ declare global {
       startupCheck: (portal?: string) => Promise<{ problems: { kind: string; text: string }[] }>;
       d2lCheck: (portal: string) => Promise<{ ok: boolean; signin: boolean; text: string; via?: "chrome" | "milo"; chrome: boolean }>;
       d2lOpenChrome: (url: string) => Promise<boolean>;
+      lmsD2lFlow: (url: string) => Promise<{ d2l: true } | { d2l: false; line: string }>;
+      lmsChoose: (
+        url: string,
+        picked?: "d2l" | "canvas" | "blackboard" | "moodle" | "other"
+      ) => Promise<{ ok: true; kind: "d2l" | "canvas" | "blackboard" | "moodle"; name: string; url?: string } | { ok: false; reason: "waitlist" | "address" | "ask" | "subpath" | "cancelled"; kind: string | null; guess: string | null; line: string }>;
+      lmsForget: () => Promise<boolean>;
+      lmsRead: () => Promise<{ ok: boolean; signin: boolean; stale?: boolean; text: string }>;
+      lmsSignIn: () => Promise<boolean>;
       classesSync: (portal: string) => Promise<{ ok: boolean; changed: boolean; added?: string[]; renamed?: { from: string; to: string }[]; names?: string[]; text?: string }>;
       home: {
         open: () => Promise<void>;

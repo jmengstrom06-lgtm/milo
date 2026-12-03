@@ -133,10 +133,42 @@ function d2lUrlOk(href) {
   return u;
 }
 
+// Canvas, Blackboard and Moodle: read only from the one school host the student set in Milo (exact match, never
+// "any https host"), only on that LMS's read-only data paths. Same rules as src/main/lms/registry.ts.
+const LMS_PATHS = {
+  canvas: /^\/(api\/v1\/|files\/\d+\/download)/,
+  blackboard: /^\/(learn\/api\/public\/v[123]\/|bbcswebdav\/)/,
+  moodle: /^\/(webservice\/rest\/server\.php$|webservice\/pluginfile\.php\/)/,
+};
+function lmsHostOk(host) {
+  host = String(host || "").toLowerCase();
+  if (!host || host.length > 253 || host.endsWith(".")) return false;
+  const labels = host.split(".");
+  if (labels.length < 2) return false;
+  if (!labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) return false;
+  if (/^\d+$/.test(labels[labels.length - 1])) return false;
+  return !/^(localhost|local|internal|invalid|test|example)$/.test(labels[labels.length - 1]);
+}
+function lmsUrlOk(kind, pin, href) {
+  if (!Object.prototype.hasOwnProperty.call(LMS_PATHS, kind)) return null;
+  pin = String(pin || "").toLowerCase();
+  if (!lmsHostOk(pin)) return null;
+  let u;
+  try {
+    u = new URL(String(href || ""));
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port) return null;
+  if (u.hostname.toLowerCase() !== pin) return null;
+  if (!LMS_PATHS[kind].test(u.pathname)) return null;
+  return u;
+}
+
 async function run(cmd, args) {
   switch (cmd) {
     case "status":
-      return { version: chrome.runtime.getManifest().version, d2l: true };
+      return { version: chrome.runtime.getManifest().version, d2l: true, lms: Object.keys(LMS_PATHS) };
     case "d2l_fetch": {
       // Read the student's D2L with the sign-in they already have in Chrome. Only D2L's own addresses
       // (https, a /d2l/ or course-file /content/ path), only reading (GET). Never anything else, never sending anything.
@@ -144,8 +176,9 @@ async function run(cmd, args) {
       if (!u) throw new Error("Only D2L pages");
       const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "follow" });
       const type = r.headers.get("content-type") || "";
-      // sent somewhere else (usually the school's sign-in page): report where, never pass that page back
-      if (!d2lHostOk(new URL(r.url).hostname)) return { s: 401, t: "", b: null, url: r.url };
+      // sent somewhere else (usually the school's sign-in page), or off D2L's own paths: report where, never pass
+      // that page back
+      if (!d2lHostOk(new URL(r.url).hostname) || !/^\/(d2l|content)\//.test(new URL(r.url).pathname)) return { s: 401, t: "", b: null, url: r.url };
       if (!args.binary) return { s: r.status, t: type, b: (await r.text()).slice(0, 4e6), url: r.url };
       if (!r.ok) return { s: r.status, t: type, b: null, url: r.url };
       const buf = new Uint8Array(await r.arrayBuffer());
@@ -153,6 +186,27 @@ async function run(cmd, args) {
       let bin = "";
       for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
       return { s: r.status, t: type, b: btoa(bin), url: r.url };
+    }
+    case "lms_fetch": {
+      // Canvas / Blackboard / Moodle with the student's Chrome sign-in. Only the exact school host they set, only
+      // the LMS's data paths, only reading (GET). A redirect anywhere else (the school's sign-in) comes back as 401.
+      const u = lmsUrlOk(args.kind, args.pin, args.url);
+      if (!u) throw new Error("Only your school's class site");
+      // never follow a redirect with the student's sign-in (Chrome hides an opaque redirect's target): any redirect
+      // comes back as 401, so no hop can carry credentials anywhere
+      const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary ? "*/*" : "application/json" }, redirect: "manual" });
+      if (r.type === "opaqueredirect" || (r.status >= 300 && r.status < 400)) return { s: 401, t: "", b: null, url: "", h: {}, redirect: true };
+      const type = r.headers.get("content-type") || "";
+      if (new URL(r.url).hostname.toLowerCase() !== u.hostname.toLowerCase()) return { s: 401, t: "", b: null, url: r.url, h: {} };
+      const h = {};
+      for (const k of ["link", "retry-after", "www-authenticate", "x-rate-limit-remaining"]) if (r.headers.get(k)) h[k] = r.headers.get(k);
+      if (!args.binary) return { s: r.status, t: type, b: (await r.text()).slice(0, 4e6), url: r.url, h };
+      if (!r.ok) return { s: r.status, t: type, b: null, url: r.url, h };
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.length > (args.maxBytes || 12e6)) return { s: 413, t: type, b: null, url: r.url, h };
+      let bin = "";
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      return { s: r.status, t: type, b: btoa(bin), url: r.url, h };
     }
     case "tabs": {
       const tabs = await chrome.tabs.query({ lastFocusedWindow: true });

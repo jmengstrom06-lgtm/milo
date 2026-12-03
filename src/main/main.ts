@@ -101,6 +101,9 @@ import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
 import { looksLikeRubric, prefs, setPrefs, type Prefs } from "./prefs";
+import { checkSetting, chooseLms, d2lFlowChoice, displayHost, needsConfirm, waitlistLine, type LmsPick } from "./lms/registry";
+import { forgetLms, lmsName as lmsDisplayName, moodleSignIn, readLms } from "./lms/live";
+import { storeText } from "./lms/storeText";
 import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, type ReportDeps, type ReportInput } from "./wrongReport";
 import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, type Level } from "./classRules";
 import { loadRules, saveRule } from "./classRulesStore";
@@ -756,7 +759,11 @@ ipcMain.handle("milo:google-disconnect", () => {
   return googleStatus();
 });
 ipcMain.handle("milo:prefs-get", () => prefs());
-ipcMain.handle("milo:prefs-set", (_e, p: Partial<Prefs>) => setPrefs(p ?? {}));
+// the LMS school host is never set from a window: only milo:lms-choose (with the student's confirmation) sets it
+ipcMain.handle("milo:prefs-set", (_e, p: Partial<Prefs>) => {
+  const { lms: _ignored, ...rest } = (p ?? {}) as Partial<Prefs>;
+  return setPrefs(rest);
+});
 ipcMain.handle("milo:google-calendar", async (_e, days: number, range: string) => {
   try {
     return { ok: true, text: sayCalendar(await calendarUpcoming(Number(days) || 7), String(range || "this week")) };
@@ -1577,6 +1584,60 @@ ipcMain.handle("milo:grade-now", async (_e, course: string, portal?: string) => 
   return gradeNow(String(course));
 });
 // D2L's calendar, read directly: everything due, every class, in about a second (no AI)
+// Canvas, Blackboard and Moodle (lms/): which LMS the student's school uses, chosen at first run. D2L keeps its own
+// path above. An LMS Milo can't read yet (or one still in preview) is the waitlist: a friendly line, never an error.
+const LMS_PREVIEW = process.env.MILO_LMS_PREVIEW === "1";
+/** "My school uses D2L": D2L as always, unless the address is on another LMS vendor's own domain. Saves nothing. */
+ipcMain.handle("milo:lms-d2l-flow", (_e, url: string) => {
+  const r = d2lFlowChoice(String(url ?? ""));
+  if (r.d2l) return { d2l: true };
+  bb("lms", "waitlist", { lms: r.choice.ok ? r.choice.kind : r.choice.reason === "waitlist" ? r.choice.kind ?? "unknown" : r.choice.reason });
+  return { d2l: false, line: waitlistLine(r.choice) };
+});
+/** "My school uses something else": which system, from the address (and the student's tap when it's unclear). The
+ *  host is always worked out here from the address, never taken from the window. A school's own domain, or a
+ *  change to a saved school, is saved only after the student confirms the address in a Milo dialog. */
+ipcMain.handle("milo:lms-choose", async (e, url: string, picked?: string) => {
+  const pick = typeof picked === "string" && /^(d2l|canvas|blackboard|moodle|other)$/.test(picked) ? (picked as LmsPick) : undefined;
+  const c = chooseLms(String(url ?? ""), LMS_PREVIEW, pick);
+  bb("lms", c.ok ? "chosen" : c.reason === "ask" ? "ask" : "waitlist", { lms: c.ok ? c.kind : c.reason === "waitlist" || c.reason === "subpath" ? c.kind ?? "unknown" : c.reason });
+  if (!c.ok) return { ok: false, reason: c.reason, kind: "kind" in c ? c.kind : null, guess: c.reason === "ask" ? c.guess : null, line: waitlistLine(c) };
+  if (c.kind === "d2l") return { ok: true, kind: c.kind, name: c.name, url: `https://${c.host}/d2l/home` }; // D2L's own flow, unchanged
+  const next = { kind: c.kind, host: c.host };
+  const existing = checkSetting(prefs().lms);
+  const ask = needsConfirm(existing, next, c.sure);
+  if (ask !== "none") {
+    const win = BrowserWindow.fromWebContents(e.sender) ?? undefined;
+    const shown = displayHost(c.host);
+    const message = ask === "change" ? `Change your class site from ${displayHost(existing!.host).text} to ${shown.text}?` : `Is ${shown.text} your school's ${c.name}?`;
+    const detail = `Milo will read your classes only from ${shown.text}.${shown.warn ? `\n\n${shown.warn}` : ""}`;
+    const opts = { type: shown.warn ? ("warning" as const) : ("question" as const), buttons: ["Yes, that's my school", "Cancel"], defaultId: 1, cancelId: 1, message, detail };
+    const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+    if (r.response !== 0) return { ok: false, reason: "cancelled", kind: c.kind, guess: null, line: "" };
+  }
+  if (ask === "change") forgetLms();
+  setPrefs({ lms: next });
+  return { ok: true, kind: c.kind, name: c.name };
+});
+ipcMain.handle("milo:lms-forget", () => {
+  forgetLms();
+  setPrefs({ lms: null });
+  return true;
+});
+ipcMain.handle("milo:lms-read", async () => {
+  if (!LMS_PREVIEW) return { ok: false, signin: false, text: "" };
+  const r = await readLms(prefs().lms);
+  return { ok: r.ok, signin: !r.ok && r.signin, stale: r.ok ? r.stale : !!r.store, text: r.store ? storeText(r.store, Date.now()) : "" };
+});
+ipcMain.handle("milo:lms-signin", async () => {
+  const s = checkSetting(prefs().lms);
+  if (!LMS_PREVIEW || !s || s.kind === "d2l") return false;
+  if (s.kind === "moodle") return moodleSignIn(s);
+  // the school's own sign-in page, in the same saved session Milo reads with
+  const w = new BrowserWindow({ width: 900, height: 760, title: `Sign in to ${lmsDisplayName(s)}`, webPreferences: { partition: "persist:milo-research", contextIsolation: true, nodeIntegration: false } });
+  void w.loadURL(`https://${s.host}/`).catch(() => {});
+  return new Promise<boolean>((done) => w.on("closed", () => done(true)));
+});
 // D2L sign-in: Chrome's first (no Milo login), Milo's own second. The renderer uses these to fix a signed-out state.
 ipcMain.handle("milo:d2l-check", (_e, portal: string) => d2lCheck(String(portal ?? "")));
 ipcMain.handle("milo:d2l-feed-url", (_e, portal: string) => calendarFeedUrl(String(portal ?? "")).catch(() => null));
