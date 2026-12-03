@@ -10,7 +10,7 @@ export type QuickStep =
   | { kind: "type"; text: string; say: string }
   | { kind: "quit"; app: string; say: string };
 
-const APPS: Record<string, string> = {
+export const APPS: Record<string, string> = {
   chrome: "Google Chrome", "google chrome": "Google Chrome", "chrome browser": "Google Chrome", browser: "Google Chrome", "web browser": "Google Chrome", safari: "Safari", firefox: "Firefox", arc: "Arc",
   word: "Microsoft Word", "microsoft word": "Microsoft Word", excel: "Microsoft Excel", "microsoft excel": "Microsoft Excel",
   powerpoint: "Microsoft PowerPoint", "power point": "Microsoft PowerPoint", outlook: "Microsoft Outlook", teams: "Microsoft Teams",
@@ -22,7 +22,7 @@ const APPS: Record<string, string> = {
   settings: "System Settings", "app store": "App Store", notion: "Notion", "photo booth": "Photo Booth", maps: "Maps",
 };
 
-const SITES: Record<string, [string, string]> = {
+export const SITES: Record<string, [string, string]> = {
   youtube: ["https://www.youtube.com", "YouTube"],
   gmail: ["https://mail.google.com", "Gmail"], "google mail": ["https://mail.google.com", "Gmail"],
   "google docs": ["https://docs.google.com/document/u/0/", "Google Docs"], docs: ["https://docs.google.com/document/u/0/", "Google Docs"],

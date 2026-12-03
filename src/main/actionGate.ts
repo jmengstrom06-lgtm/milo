@@ -2,10 +2,12 @@
  *
  * The gates every computer action passes before Milo's hands move. Each rule decides from the ACTION itself and
  * from facts read on this Mac (the app's bundle id, the real element from the page or the accessibility tree, the
- * URL's host), never from words the AI wrote: page text can steer the AI, so the AI's own words can't approve
- * anything. When a fact is missing, the gate fails closed (it asks, or it refuses).
+ * URL), never from words the AI wrote: page text can steer the AI, so the AI's words can't approve anything. Labels
+ * and ARIA come from the page too, so they can only make an action riskier, never safer. When a fact is missing,
+ * the gate fails closed (it asks, or it refuses). A yes is always for one exact action (see consent.ts).
  */
 import { needsYes, TURN_IN_LINE } from "./commit";
+import { APPS, SITES } from "./quick";
 
 export type HoldKind = "open_app" | "type" | "key" | "click" | "commit" | "navigate";
 export type Gate =
@@ -21,6 +23,12 @@ const show = (s: string, n = 40) => {
   const t = squash(s).replace(/["<>]/g, "");
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
+/** A short fingerprint of a text (so a yes to typing one thing isn't a yes to typing another). */
+export function hashText(t: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36) + ":" + t.length;
+}
 
 // ---------- apps ------------------------------------------------------------------------------------------
 /** Apps Milo never opens, types into or clicks in: anything that runs commands, changes the Mac's settings, or
@@ -37,7 +45,7 @@ const DENIED_BUNDLES = new Set(
     "co.zeit.hyper", "com.mitchellh.ghostty", "dev.zed.Zed", "com.sublimetext.4", "com.jetbrains.intellij", "com.jetbrains.pycharm",
     "com.panic.Prompt3", "com.termius-dmg.mac", "com.1password.1password", "com.agilebits.onepassword7", "com.agilebits.onepassword-osx",
     "com.bitwarden.desktop", "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal", "com.dashlane.Dashlane", "org.keepassxc.keepassxc",
-    "com.keepersecurity.passwordmanager", "com.nordpass.macos.NordPass", "com.proton.pass", "in.sinew.Enpass-Desktop", "com.apple.TextEdit.scripting",
+    "com.keepersecurity.passwordmanager", "com.nordpass.macos.NordPass", "com.proton.pass", "in.sinew.Enpass-Desktop",
   ].map((b) => b.toLowerCase())
 );
 const DENIED_BUNDLE_PREFIXES = ["com.1password.", "com.agilebits.", "com.bitwarden.", "com.lastpass.", "com.dashlane.", "org.keepassxc.", "com.googlecode.iterm", "dev.warp.", "com.jetbrains."];
@@ -68,13 +76,15 @@ const TYPE_OK_BUNDLES = new Set(
 const BROWSER_BUNDLES = new Set(["com.google.chrome", "com.google.chrome.beta", "com.apple.safari", "company.thebrowser.browser", "org.mozilla.firefox", "com.microsoft.edgemac", "com.brave.browser", "com.operasoftware.opera"]);
 export const isBrowserBundle = (bundle: string | null | undefined) => BROWSER_BUNDLES.has(String(bundle ?? "").toLowerCase());
 
-/** Did the student's own words name this app? ("open notes" names Notes.) */
+const words = (s: string) => ` ${squash(s).toLowerCase().replace(/[^a-z0-9.]+/g, " ").replace(/\.(?=\s|$)/g, "")} `;
+/** Did the student's own words name this app, exactly? ("open notes" names Notes; "word" names Microsoft Word.) */
 export function studentNamesApp(studentText: string, appName: string): boolean {
-  const s = ` ${squash(studentText).toLowerCase().replace(/[^a-z0-9 ]+/g, " ")} `;
-  const words = squash(appName).toLowerCase().replace(/\.app$|\.us$/g, "").replace(/^(google|microsoft|apple|adobe)\s+/, "").replace(/[^a-z0-9 ]+/g, " ").trim();
-  if (!words) return false;
-  const first = words.split(" ")[0];
-  return s.includes(` ${words} `) || (first.length >= 3 && s.includes(` ${first} `));
+  const s = words(studentText);
+  const app = squash(appName).toLowerCase().replace(/\.app$/, "");
+  if (!app) return false;
+  if (s.includes(` ${app.replace(/[^a-z0-9.]+/g, " ").trim()} `)) return true;
+  // a fixed list of everyday names for apps ("chrome" -> Google Chrome), never a partial match
+  return Object.entries(APPS).some(([alias, real]) => real.toLowerCase() === app && s.includes(` ${alias} `));
 }
 
 /** Opening an app the AI picked. */
@@ -102,7 +112,7 @@ export function parseCombo(combo: string): { mods: Set<string>; key: string } {
 }
 const has = (m: Set<string>, ...xs: string[]) => xs.every((x) => m.has(x)) && m.size === xs.length;
 export type KeyClass = "deny" | "submit" | "ok";
-/** What a key press can do, from the keys alone. */
+/** What a key press can do, from the keys alone. "submit" = can send, run, open or switch things: needs a yes. */
 export function keyClass(combo: string): KeyClass {
   const { mods, key } = parseCombo(combo);
   if (!key) return "deny";
@@ -112,9 +122,10 @@ export function keyClass(combo: string): KeyClass {
   if (key === "q" && mods.has("cmd") && (mods.has("shift") || mods.has("ctrl"))) return "deny"; // log out, lock
   if (mods.has("cmd") && mods.has("shift") && ["u", "g", "a", "k"].includes(key)) return "deny"; // Finder: Utilities, Go to folder, Applications, network
   if (["f3", "f4"].includes(key) && mods.size === 0) return "deny"; // Mission Control / Launchpad
-  // sends, submits, runs
+  // sends, submits, runs, opens, switches apps
   if (key === "enter") return "submit";
-  if (mods.has("cmd") && ["s", "q", "o", "delete"].includes(key)) return "submit";
+  if (key === "space" && mods.has("alt")) return "submit"; // launchers (Alfred, Raycast)
+  if (mods.has("cmd") && ["s", "q", "o", "delete", "tab", "down"].includes(key)) return "submit";
   if (has(mods, "cmd", "shift") && ["s", "delete"].includes(key)) return "submit";
   return "ok";
 }
@@ -123,61 +134,43 @@ const keyCard = (combo: string, where: string) => {
   const k = [...mods, key].join("+");
   return key === "enter" && mods.size === 0 ? `Want me to press Enter${where ? ` in ${where}` : ""}? That can send or submit it.` : `Want me to press ${k}${where ? ` in ${where}` : ""}?`;
 };
+const comboKey = (combo: string) => {
+  const { mods, key } = parseCombo(combo);
+  return `${[...mods].sort().join("+")}+${key}`;
+};
 
 /** A key press in screen mode (no page facts: only the keys and the app in front). */
-export function screenKeyGate(o: { combo: string; frontName: string; frontBundle: string | null; approved?: boolean }): Gate {
+export function screenKeyGate(o: { combo: string; frontName: string; frontBundle: string | null }): Gate {
   if (appDenied(o.frontName, o.frontBundle)) return deny(DENIED_APP_LINE(o.frontName));
   const c = keyClass(o.combo);
   if (c === "deny") return deny("I don't use that shortcut: it opens things I'm not allowed to drive.");
   if (c === "ok") return ALLOW;
-  const { mods, key } = parseCombo(o.combo);
-  // the student already approved submitting / sending for this job: Enter is that
-  if (o.approved && key === "enter") return ALLOW;
-  return confirm(key === "enter" ? "commit" : "key", `key|${String(o.frontBundle ?? o.frontName).toLowerCase()}|${[...mods].sort().join("+")}+${key}`, keyCard(o.combo, show(o.frontName, 24)));
-}
-
-// ---------- elements on a web page ---------------------------------------------------------------------------
-/** What the Chrome extension read from the page itself about one element. */
-export type ElFacts = {
-  tag: string;
-  role?: string;
-  type?: string;
-  label: string;
-  href?: string; // the link's full address, as the browser resolved it
-  submit?: boolean; // clicking it submits a form
-  formAction?: string; // where that form sends its data
-  formMethod?: string;
-  search?: boolean; // a search box (type=search, role=searchbox, inside a search form)
-  editable?: boolean;
-};
-const SAFE_SUBMIT = /^(search|find|go|next|next page|previous|prev|back|continue|filter|apply filters?|load more|show more|view|refresh|sort|look ?up|search courses|search classes)$/i;
-const AMBIGUOUS = /^(ok|okay|yes|y|go|confirm|accept|accept all|allow|agree|i agree|proceed|do it|run|execute|open|install|download|authorize|approve|grant|grant access|continue anyway|trust|enable|connect|link|×|x|→|>|»|✓|✔)$/i;
-/** A label too empty or too vague to tell what the click does. */
-export function ambiguousLabel(label: string): boolean {
-  const l = squash(label);
-  if (!l || l.length < 2 || !/[\p{L}\p{N}]/u.test(l)) return true;
-  return AMBIGUOUS.test(l.replace(/[.!]+$/, ""));
-}
-const BUTTON_ROLES = /^(button|menuitem|menuitemcheckbox|link|option)$/i;
-function buttonish(el: ElFacts): boolean {
-  const tag = (el.tag ?? "").toLowerCase();
-  const type = (el.type ?? "").toLowerCase();
-  if (el.submit) return true;
-  if (tag === "button") return true;
-  if (tag === "input" && /^(submit|button|image|reset)$/.test(type)) return true;
-  if (el.role && BUTTON_ROLES.test(el.role) && el.role.toLowerCase() !== "link") return true;
-  if (tag === "a" && (!el.href || /^javascript:/i.test(el.href) || /#$/.test(el.href))) return true; // a "link" that's really a button
-  return false;
+  const { key } = parseCombo(o.combo);
+  return confirm(key === "enter" ? "commit" : "key", `key|${String(o.frontBundle ?? o.frontName).toLowerCase()}|${comboKey(o.combo)}`, keyCard(o.combo, show(o.frontName, 24)));
 }
 
 // ---------- addresses -----------------------------------------------------------------------------------------
-const TWO_PART_TLD = /^(co|com|ac|edu|gov|org|net|ne|or|go|sch|nhs|ltd|plc)$/;
-/** example.com for www.a.example.com; example.co.uk for x.example.co.uk. */
+/** Suffixes where anyone can have their own site under one name: example.github.io is its own site. */
+const PUBLIC_SUFFIXES = [
+  "co.uk", "ac.uk", "gov.uk", "org.uk", "ltd.uk", "plc.uk", "net.uk", "sch.uk", "nhs.uk", "com.au", "edu.au", "net.au", "org.au", "gov.au",
+  "co.nz", "ac.nz", "org.nz", "co.jp", "ac.jp", "ne.jp", "or.jp", "com.br", "com.mx", "co.in", "ac.in", "co.za", "ac.za", "com.sg", "edu.sg",
+  "com.cn", "edu.cn", "com.hk", "co.kr", "ac.kr", "com.tw", "edu.tw", "co.il", "ac.il", "com.tr", "edu.tr",
+  "github.io", "githubusercontent.com", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "web.app", "firebaseapp.com",
+  "herokuapp.com", "blogspot.com", "wordpress.com", "wixsite.com", "squarespace.com", "weebly.com", "notion.site", "azurewebsites.net",
+  "cloudfront.net", "s3.amazonaws.com", "appspot.com", "glitch.me", "onrender.com", "fly.dev", "ngrok.io", "ngrok-free.app", "replit.app",
+  "repl.co", "surge.sh", "neocities.org", "carrd.co", "framer.app", "webflow.io", "sharepoint.com", "canva.site", "translate.goog",
+  "codeberg.page", "deno.dev", "railway.app",
+];
+/** The registrable site of a host: example.com for www.a.example.com, example.co.uk, me.github.io. */
 export function siteOf(host: string): string {
   const h = String(host ?? "").toLowerCase().replace(/\.$/, "");
   if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":") || !h.includes(".")) return h;
+  const suffix = PUBLIC_SUFFIXES.filter((s) => h === s || h.endsWith(`.${s}`)).sort((a, b) => b.length - a.length)[0];
   const p = h.split(".");
-  if (p.length >= 3 && p[p.length - 1].length === 2 && TWO_PART_TLD.test(p[p.length - 2])) return p.slice(-3).join(".");
+  if (suffix) {
+    const n = suffix.split(".").length;
+    return p.length > n ? p.slice(-(n + 1)).join(".") : h;
+  }
   return p.slice(-2).join(".");
 }
 const parse = (u: string): URL | null => {
@@ -210,30 +203,32 @@ export function exfilLike(u: URL): boolean {
   if (u.hash.length > 300) return true;
   return false;
 }
-/** Hosts the student's own words name: a URL or domain they said, or a site by name ("search google"). */
+/** Everyday site names the student might say, mapped to one exact site each ("youtube" -> youtube.com). */
+const NAMED_SITES: [string, string][] = [
+  ...Object.entries(SITES).map(([name, [url]]) => [name, siteOf(new URL(url).hostname)] as [string, string]),
+  ["google", "google.com"], ["chatgpt", "chatgpt.com"], ["chat gpt", "chatgpt.com"], ["claude", "claude.ai"], ["gemini", "google.com"],
+  ["perplexity", "perplexity.ai"], ["bing", "bing.com"], ["duckduckgo", "duckduckgo.com"], ["khan academy", "khanacademy.org"],
+  ["chegg", "chegg.com"], ["coursera", "coursera.org"],
+];
+/** Did the student's own words name this host? Only an exact host or site they said ("tcu.edu", "youtube.com"),
+ *  or a site by its everyday name from a fixed list ("youtube"). Never a partial or any-TLD match. */
 export function studentNamesHost(studentText: string, host: string): boolean {
-  const s = squash(studentText).toLowerCase();
-  const h = String(host ?? "").toLowerCase().replace(/^www\./, "");
-  if (!h || !s) return false;
+  const s = words(studentText);
+  const h = String(host ?? "").toLowerCase().replace(/\.$/, "");
+  if (!h || !s.trim()) return false;
   const site = siteOf(h);
-  if (s.includes(h) || s.includes(site)) return true;
-  const name = site.split(".")[0];
-  return name.length >= 3 && new RegExp(`\\b${name.replace(/[^a-z0-9-]/g, "")}\\b`).test(s);
+  if (s.includes(` ${h} `) || s.includes(` ${h.replace(/^www\./, "")} `) || s.includes(` ${site} `)) return true;
+  return NAMED_SITES.some(([name, named]) => named === site && s.includes(` ${name} `));
 }
 export type NavCtx = {
   from?: string; // the page the browser is on now
-  lmsHosts: string[]; // the student's class site (configured), plus D2L's own hosts
-  studentText: string; // the student's own request (never the AI's step text)
-  link?: boolean; // following a link that's on the page (not an address the AI made up)
+  lmsHosts: string[]; // the student's own class site hosts (exact), from Milo's settings
+  studentText: string; // the student's own words (never the AI's step text)
 };
-const D2L_SUFFIXES = [".brightspace.com", ".d2l.com", ".desire2learn.com"];
+/** The class site: only the exact hosts the student set up (their school's tenant, not all of brightspace.com). */
 export function isLmsHost(host: string, lmsHosts: string[]): boolean {
-  const h = String(host ?? "").toLowerCase();
-  if (D2L_SUFFIXES.some((d) => h.endsWith(d) && h.length > d.length)) return true;
-  return lmsHosts.some((x) => {
-    const l = String(x ?? "").toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-    return !!l && (h === l || siteOf(h) === siteOf(l));
-  });
+  const h = String(host ?? "").toLowerCase().replace(/\.$/, "");
+  return !!h && lmsHosts.some((x) => String(x ?? "").toLowerCase().replace(/^https?:\/\//, "").replace(/[/:].*$/, "") === h);
 }
 /** Going to an address: a link on the page, or one the AI wants to open. */
 export function navGate(target: string, ctx: NavCtx): Gate {
@@ -244,55 +239,95 @@ export function navGate(target: string, ctx: NavCtx): Gate {
   const host = u.hostname.toLowerCase();
   const from = parse(ctx.from ?? "");
   const sameSite = !!from && /^https?:$/.test(from.protocol) && siteOf(from.hostname) === siteOf(host);
-  const lms = isLmsHost(host, ctx.lmsHosts);
-  const named = studentNamesHost(ctx.studentText, host);
-  const googleSearch = /^(www\.)?google\.com$/.test(host) && /^\/search\/?$/.test(u.pathname);
-  const known = sameSite || lms || named || googleSearch;
+  const known = sameSite || isLmsHost(host, ctx.lmsHosts) || studentNamesHost(ctx.studentText, host) || (/^(www\.)?google\.com$/.test(host) && /^\/search\/?$/.test(u.pathname));
+  const exact = `nav|${u.origin}${u.pathname}${u.search}`;
   if (exfilLike(u)) {
     if (!known) return deny(`I didn't open that link: it goes to ${show(host, 40)} and carries a lot of data in the address.`);
-    return confirm("navigate", `nav|${u.href}`, `That link carries a lot of data in its address. Want me to open it on ${show(host, 40)}?`);
+    return confirm("navigate", exact, `That link carries a lot of data in its address. Want me to open it on ${show(host, 40)}?`);
   }
-  if (known || ctx.link) return ALLOW;
-  return confirm("navigate", `nav|${siteOf(host)}`, `Want me to go to ${show(host, 40)}? You didn't open that site.`);
+  if (known) return ALLOW;
+  return confirm("navigate", exact, `Want me to go to ${show(host, 40)}? You didn't open that site.`);
 }
 
-// ---------- clicks, keys and typing on a web page ------------------------------------------------------------------
-export type WebCtx = { url: string; lmsHosts: string[]; studentText: string; approved?: boolean };
-const elKey = (el: ElFacts, url: string) => {
-  const u = parse(url);
-  return `click|${u ? siteOf(u.hostname) : ""}|${(el.tag ?? "").toLowerCase()}|${(el.role ?? "").toLowerCase()}|${(el.type ?? "").toLowerCase()}|${squash(el.label).toLowerCase().slice(0, 60)}`;
+// ---------- elements on a web page ---------------------------------------------------------------------------
+/** What the Chrome extension read from the page itself about one element. */
+export type ElFacts = {
+  elId?: string; // the extension's private id for this exact element
+  tag: string; // the real tagName
+  inputType?: string; // the real input type (the element's .type, not the attribute)
+  role?: string;
+  type?: string;
+  label: string;
+  href?: string; // the link's full address, as the browser resolved it
+  submit?: boolean; // clicking it submits a form
+  formAction?: string; // where its form sends its data
+  formMethod?: string;
+  formSearch?: boolean; // its form has a real <input type=search>
+  editable?: boolean;
 };
+const AMBIGUOUS = /^(ok|okay|yes|y|go|confirm|accept|accept all|allow|agree|i agree|proceed|do it|run|execute|open|install|download|authorize|approve|grant|grant access|continue anyway|trust|enable|connect|link|×|x|→|>|»|✓|✔)$/i;
+/** A label too empty or too vague to tell what the click does. */
+export function ambiguousLabel(label: string): boolean {
+  const l = squash(label);
+  if (!l || l.length < 2 || !/[\p{L}\p{N}]/u.test(l)) return true;
+  return AMBIGUOUS.test(l.replace(/[.!]+$/, ""));
+}
+const BUTTON_ROLES = /^(button|menuitem|menuitemcheckbox|option)$/i;
+function buttonish(el: ElFacts): boolean {
+  const tag = (el.tag ?? "").toLowerCase();
+  const type = (el.inputType ?? el.type ?? "").toLowerCase();
+  if (el.submit) return true;
+  if (tag === "button") return true;
+  if (tag === "input" && /^(submit|button|image|reset)$/.test(type)) return true;
+  if (el.role && BUTTON_ROLES.test(el.role)) return true;
+  if (tag === "a" && (!el.href || /^javascript:/i.test(el.href) || /#$/.test(el.href))) return true; // a "link" that's really a button
+  return false;
+}
+export type WebCtx = { url: string; lmsHosts: string[]; studentText: string };
+/** The exact action a yes is for: where the page is, and everything that tells this element apart. */
+export function elKey(el: ElFacts, url: string, verb = "click"): string {
+  const u = parse(url);
+  const page = u ? `${u.origin}${u.pathname}` : "";
+  return [verb, page, el.elId ?? "", (el.tag ?? "").toLowerCase(), (el.role ?? "").toLowerCase(), (el.inputType ?? el.type ?? "").toLowerCase(), squash(el.label).toLowerCase().slice(0, 80), el.href ?? "", el.formAction ?? "", (el.formMethod ?? "").toLowerCase()].join("|");
+}
+/** A plain GET search on this same site: the one kind of form send that needs no yes. Decided only from the
+ *  element types and the form's own method and address, never from a label. */
+function safeSearchSend(f: { formAction?: string; formMethod?: string; formSearch?: boolean }, pageUrl: string): boolean {
+  const page = parse(pageUrl);
+  const to = parse(f.formAction ?? "") ?? page;
+  return !!page && !!to && !!f.formSearch && (f.formMethod ?? "").toLowerCase() === "get" && /^https?:$/.test(to.protocol) && siteOf(to.hostname) === siteOf(page.hostname) && !exfilLike(to);
+}
 /** A click on a real element of the page. (Graded work is checked before this: the student turns that in.) */
 export function clickGate(el: ElFacts | undefined, ctx: WebCtx): Gate {
   if (!el) return deny("That button isn't on the page anymore, so I didn't click anything.");
   const label = squash(el.label);
-  // a commit word on the button itself (Send, Submit, Buy, Delete, Save on a calendar...)
-  const commit = needsYes(label, ctx.url);
-  if (commit) return ctx.approved ? ALLOW : confirm("commit", elKey(el, ctx.url), `It's all filled in. Want me to click "${show(label, 30)}"?`);
-  // a link: where does it go?
+  const key = elKey(el, ctx.url);
+  // a commit word on the button itself (Send, Submit, Buy, Delete, Save on a calendar...): always the student's yes
+  if (needsYes(label, ctx.url)) return confirm("commit", key, `It's all filled in. Want me to click "${show(label, 30)}"?`);
+  // a link: where does it go? (a new site gets the same card as going there directly)
   if ((el.tag ?? "").toLowerCase() === "a" && el.href && !/^javascript:/i.test(el.href) && !/^#/.test(el.href)) {
     const u = parse(el.href);
-    if (u && /^mailto:|^tel:|^sms:/i.test(u.protocol)) return confirm("commit", elKey(el, ctx.url), `That link starts a message or call. Want me to open it?`);
-    const g = navGate(el.href, { from: ctx.url, lmsHosts: ctx.lmsHosts, studentText: ctx.studentText, link: true });
-    if (g.verdict !== "allow") return g;
+    if (u && /^(mailto|tel|sms):$/i.test(u.protocol)) return confirm("commit", key, `That link starts a message or call. Want me to open it?`);
+    const g = navGate(el.href, { from: ctx.url, lmsHosts: ctx.lmsHosts, studentText: ctx.studentText });
+    if (g.verdict === "confirm") return { ...g, key };
+    if (g.verdict === "deny") return g;
   }
-  // a button that sends a form
+  // a button that sends a form: only a same-site GET search goes without a yes
   if (el.submit) {
     const page = parse(ctx.url);
     const to = parse(el.formAction ?? "") ?? page;
     if (to && !/^https?:$/.test(to.protocol)) return deny("That form doesn't send to a web address, so I left it alone.");
-    if (to && page && siteOf(to.hostname) !== siteOf(page.hostname) && !isLmsHost(to.hostname, ctx.lmsHosts))
-      return ctx.approved ? ALLOW : confirm("commit", elKey(el, ctx.url), `That button sends the form to ${show(to.hostname, 40)}. Want me to click it?`);
-    if (to && exfilLike(to)) return confirm("commit", elKey(el, ctx.url), `That form sends a lot of data. Want me to click "${show(label, 30) || "it"}"?`);
-    if (!ambiguousLabel(label) && SAFE_SUBMIT.test(label.replace(/[.!]+$/, ""))) return ALLOW;
-    return ctx.approved && !ambiguousLabel(label) ? ALLOW : confirm("commit", elKey(el, ctx.url), ambiguousLabel(label) ? `That button sends a form and has no clear name. Want me to click it?` : `Want me to click "${show(label, 30)}"? It sends the form.`);
+    if (safeSearchSend(el, ctx.url)) return ALLOW;
+    if (to && page && siteOf(to.hostname) !== siteOf(page.hostname)) return confirm("commit", key, `That button sends the form to ${show(to.hostname, 40)}. Want me to click it?`);
+    if (to && exfilLike(to)) return confirm("commit", key, `That form sends a lot of data. Want me to click "${show(label, 30) || "it"}"?`);
+    return confirm("commit", key, ambiguousLabel(label) ? `That button sends a form and has no clear name. Want me to click it?` : `Want me to click "${show(label, 30)}"? It sends the form.`);
   }
   // a button with no clear name: can't tell what it does
-  if (buttonish(el) && ambiguousLabel(label)) return confirm("click", elKey(el, ctx.url), label ? `Want me to click "${show(label, 20)}"? I can't tell what it does.` : "Want me to click that unlabeled button? I can't tell what it does.");
+  if (buttonish(el) && ambiguousLabel(label)) return confirm("click", key, label ? `Want me to click "${show(label, 20)}"? I can't tell what it does.` : "Want me to click that unlabeled button? I can't tell what it does.");
   return ALLOW;
 }
 const AI_CHAT_HOSTS = /^(chatgpt\.com|chat\.openai\.com|claude\.ai|gemini\.google\.com|www\.perplexity\.ai|perplexity\.ai|copilot\.microsoft\.com)$/;
-/** A key press on a web page: Enter in a search box is fine; Enter anywhere else can submit, so it waits. */
+/** A key press on a web page: Enter in a same-site GET search box is fine; anything that can send waits. */
 export function webKeyGate(combo: string, focused: ElFacts | undefined, ctx: WebCtx): Gate {
   const c = keyClass(combo);
   if (c === "deny") return deny("I don't use that shortcut: it opens things I'm not allowed to drive.");
@@ -300,20 +335,20 @@ export function webKeyGate(combo: string, focused: ElFacts | undefined, ctx: Web
   const { mods, key } = parseCombo(combo);
   const u = parse(ctx.url);
   const host = u?.hostname.toLowerCase() ?? "";
+  const where = focused ? elKey(focused, ctx.url, `key:${comboKey(combo)}`) : `key|${u ? u.origin + u.pathname : ""}|${comboKey(combo)}`;
   if (key === "enter" && mods.size === 0) {
-    if (focused?.search) return ALLOW;
-    // "ask ChatGPT X" means send it (the student asked); never on mail, chat and other personal sites
-    if (focused && AI_CHAT_HOSTS.test(host) && (focused.editable || (focused.tag ?? "").toLowerCase() === "textarea")) return ALLOW;
-    if (ctx.approved) return ALLOW;
-    return confirm("commit", `key|${siteOf(host)}|enter|${squash(focused?.label).toLowerCase().slice(0, 40)}`, `Want me to press Enter in "${show(focused?.label ?? "this box", 24) || "this box"}"? That can send or submit it.`);
+    const searchBox = !!focused && (focused.tag ?? "").toLowerCase() === "input" && (focused.inputType ?? "").toLowerCase() === "search";
+    if (searchBox && safeSearchSend(focused!, ctx.url)) return ALLOW;
+    // "ask ChatGPT X": the student named that chat in this request, so sending to it is what they asked for
+    if (focused && AI_CHAT_HOSTS.test(host) && studentNamesHost(ctx.studentText, host) && (focused.editable || (focused.tag ?? "").toLowerCase() === "textarea")) return ALLOW;
+    return confirm("commit", where, `Want me to press Enter in "${show(focused?.label ?? "", 24) || "this box"}"? That can send or submit it.`);
   }
-  if (key === "enter" && ctx.approved) return ALLOW;
-  return confirm(key === "enter" ? "commit" : "key", `key|${siteOf(host)}|${[...mods].sort().join("+")}+${key}`, keyCard(combo, host ? show(host, 30) : ""));
+  return confirm(key === "enter" ? "commit" : "key", where, keyCard(combo, host ? show(host, 30) : ""));
 }
 /** Typing into a box on a web page (filling a field is everyday help). Never a password box. */
 export function webTypeGate(el: ElFacts | undefined): Gate {
   if (!el) return deny("That box isn't on the page anymore, so I didn't type anything.");
-  if ((el.type ?? "").toLowerCase() === "password") return deny("I never type passwords. Type it in yourself and tell me when you're in.");
+  if ((el.inputType ?? el.type ?? "").toLowerCase() === "password") return deny("I never type passwords. Type it in yourself and tell me when you're in.");
   return ALLOW;
 }
 
@@ -322,27 +357,31 @@ export function webTypeGate(el: ElFacts | undefined): Gate {
 export type AxFacts = { role: string; subrole?: string; label: string; bundle: string; app: string };
 const AX_BUTTONS = /^(AXButton|AXMenuItem|AXMenuButton|AXMenuBarItem|AXLink|AXPopUpButton|AXDisclosureTriangle)$/;
 const TURN_IN = /^\W*(submit|turn (it )?in|hand in|finish attempt|submit (quiz|attempt|assignment|answers?|all|test|exam)|save (all )?and submit|finish (quiz|test|exam)|end (quiz|test|exam))\b/i;
-export function screenClickGate(o: { ax: AxFacts | null; frontName: string; frontBundle: string | null; double?: boolean; approved?: boolean; at: { x: number; y: number } }): Gate {
+export const axKey = (ax: AxFacts, at: { x: number; y: number }, verb = "axclick") =>
+  `${verb}|${ax.bundle.toLowerCase()}|${ax.role}|${ax.subrole ?? ""}|${squash(ax.label).toLowerCase().slice(0, 80)}|${Math.round(at.x / 20)},${Math.round(at.y / 20)}`;
+/** Same element as the one the student said yes to? (Read again right before the click.) */
+export const sameAx = (a: AxFacts | null, b: AxFacts | null) =>
+  !!a && !!b && a.role === b.role && (a.subrole ?? "") === (b.subrole ?? "") && squash(a.label) === squash(b.label) && a.bundle.toLowerCase() === b.bundle.toLowerCase();
+export function screenClickGate(o: { ax: AxFacts | null; frontName: string; frontBundle: string | null; double?: boolean; at: { x: number; y: number } }): Gate {
   if (appDenied(o.frontName, o.frontBundle)) return deny(DENIED_APP_LINE(o.frontName));
-  const spot = `${Math.round(o.at.x / 40)},${Math.round(o.at.y / 40)}`;
-  if (!o.ax) return confirm("click", `click?|${String(o.frontBundle ?? "").toLowerCase()}|${spot}`, "Want me to click there? I couldn't read what that button is.");
+  if (!o.ax) return confirm("click", `click?|${String(o.frontBundle ?? "").toLowerCase()}|${Math.round(o.at.x / 20)},${Math.round(o.at.y / 20)}`, "Want me to click there? I couldn't read what that button is.");
   if (appDenied(o.ax.app, o.ax.bundle)) return deny(DENIED_APP_LINE(o.ax.app || o.frontName));
-  if (o.ax.role === "AXDockItem" || /com\.apple\.dock/i.test(o.ax.bundle)) return confirm("open_app", `dock|${squash(o.ax.label).toLowerCase()}`, `Want me to open ${show(o.ax.label, 30) || "that"} from the Dock?`);
-  if (o.double && /com\.apple\.finder/i.test(o.ax.bundle)) return confirm("open_app", `finder-open|${squash(o.ax.label).toLowerCase()}`, `Want me to open "${show(o.ax.label, 30)}" in Finder?`);
+  const k = axKey(o.ax, o.at, o.double ? "axdouble" : "axclick");
+  if (o.ax.role === "AXDockItem" || /com\.apple\.dock/i.test(o.ax.bundle)) return confirm("open_app", k, `Want me to open ${show(o.ax.label, 30) || "that"} from the Dock?`);
+  if (o.double && /com\.apple\.finder/i.test(o.ax.bundle)) return confirm("open_app", k, `Want me to open "${show(o.ax.label, 30)}" in Finder?`);
   const label = squash(o.ax.label);
-  const button = AX_BUTTONS.test(o.ax.role);
-  if (!button) return ALLOW; // a text box, a page, a cell, a checkbox: no commit there
+  if (!AX_BUTTONS.test(o.ax.role)) return ALLOW; // a text box, a page, a cell, a checkbox: no commit there
   if (isBrowserBundle(o.ax.bundle) && TURN_IN.test(label)) return deny(TURN_IN_LINE);
-  const k = `axclick|${o.ax.bundle.toLowerCase()}|${o.ax.role}|${label.toLowerCase().slice(0, 60)}`;
-  if (needsYes(label, "") || /^\W*(save|done|reply|share|invite|confirm)\b/i.test(label)) return o.approved ? ALLOW : confirm("commit", k, `Want me to click "${show(label, 30)}"?`);
+  if (needsYes(label, "") || /^\W*(save|done|reply|share|invite|confirm)\b/i.test(label)) return confirm("commit", k, `Want me to click "${show(label, 30)}"?`);
   if (ambiguousLabel(label)) return confirm("click", k, label ? `Want me to click "${show(label, 20)}"? I can't tell what it does.` : "Want me to click that unlabeled button? I can't tell what it does.");
   return ALLOW;
 }
-/** Typing in screen mode: only into everyday apps, and never a line break without a yes. */
+/** Typing in screen mode: only into everyday apps, and never a line break without a yes. A yes covers typing this
+ *  exact text into this app. */
 export function screenTypeGate(o: { text: string; frontName: string; frontBundle: string | null }): Gate {
   if (appDenied(o.frontName, o.frontBundle)) return deny(DENIED_APP_LINE(o.frontName));
   const b = String(o.frontBundle ?? "").toLowerCase();
-  if (/[\r\n]/.test(o.text)) return confirm("type", `type-nl|${b}`, `Want me to type that into ${show(o.frontName, 24)}? It has a line break, which can send it.`);
+  if (/[\r\n]/.test(o.text)) return confirm("type", `type-nl|${b}|${hashText(o.text)}`, `Want me to type that into ${show(o.frontName, 24)}? It has a line break, which can send it.`);
   if (TYPE_OK_BUNDLES.has(b)) return ALLOW;
-  return confirm("type", `type|${b}`, `Want me to type into ${show(o.frontName, 24)}?`);
+  return confirm("type", `type|${b}|${hashText(o.text)}`, `Want me to type into ${show(o.frontName, 24)}?`);
 }
