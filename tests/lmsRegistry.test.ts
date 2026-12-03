@@ -160,6 +160,9 @@ describe("extension lms_fetch: only the student's exact school host", () => {
     const body = src.slice(src.indexOf('case "lms_fetch"'), src.indexOf('case "tabs"'));
     expect(body).toContain("lmsUrlOk(args.kind, args.pin, args.url)");
     expect(body).toContain('method: "GET"');
+    expect(body).toContain('redirect: "manual"');
+    expect(body).not.toContain('redirect: "follow"');
+    expect(body).toMatch(/r\.type === "opaqueredirect" \|\| \(r\.status >= 300 && r\.status < 400\)\) return \{ s: 401/);
     expect(body).toMatch(/hostname\.toLowerCase\(\) !== u\.hostname\.toLowerCase\(\)\) return \{ s: 401, t: "", b: null/);
     expect(body).not.toMatch(/POST|PUT|DELETE/);
   });

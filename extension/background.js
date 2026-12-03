@@ -171,10 +171,13 @@ async function run(cmd, args) {
       return { version: chrome.runtime.getManifest().version, d2l: true, lms: Object.keys(LMS_PATHS) };
     case "d2l_fetch": {
       // Read the student's D2L with the sign-in they already have in Chrome. Only D2L's own addresses
-      // (https, a /d2l/ or course-file /content/ path), only reading (GET). Never anything else, never sending anything.
+      // (https, a /d2l/ or course-file /content/ path), only reading (GET), never following a redirect. Never anything else.
       const u = d2lUrlOk(args.url);
       if (!u) throw new Error("Only D2L pages");
-      const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "follow" });
+      // never follow a redirect with the student's sign-in: Chrome hides where an opaque redirect goes, so any
+      // redirect is answered as "sign in" (Milo then uses its own sign-in) instead of being followed blind
+      const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "manual" });
+      if (r.type === "opaqueredirect" || (r.status >= 300 && r.status < 400)) return { s: 401, t: "", b: null, url: "", redirect: true };
       const type = r.headers.get("content-type") || "";
       // sent somewhere else (usually the school's sign-in page): report where, never pass that page back
       if (!d2lHostOk(new URL(r.url).hostname)) return { s: 401, t: "", b: null, url: r.url };
@@ -191,7 +194,10 @@ async function run(cmd, args) {
       // the LMS's data paths, only reading (GET). A redirect anywhere else (the school's sign-in) comes back as 401.
       const u = lmsUrlOk(args.kind, args.pin, args.url);
       if (!u) throw new Error("Only your school's class site");
-      const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary ? "*/*" : "application/json" }, redirect: "follow" });
+      // never follow a redirect with the student's sign-in (Chrome hides an opaque redirect's target): any redirect
+      // comes back as 401, so no hop can carry credentials anywhere
+      const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary ? "*/*" : "application/json" }, redirect: "manual" });
+      if (r.type === "opaqueredirect" || (r.status >= 300 && r.status < 400)) return { s: 401, t: "", b: null, url: "", h: {}, redirect: true };
       const type = r.headers.get("content-type") || "";
       if (new URL(r.url).hostname.toLowerCase() !== u.hostname.toLowerCase()) return { s: 401, t: "", b: null, url: r.url, h: {} };
       const h = {};

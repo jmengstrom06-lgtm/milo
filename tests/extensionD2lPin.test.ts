@@ -57,4 +57,11 @@ describe("extension d2l_fetch only reads D2L", () => {
     expect(body).toContain("d2lUrlOk(args.url)");
     expect(body).toMatch(/d2lHostOk\(new URL\(r\.url\)\.hostname\)\) return \{ s: 401, t: "", b: null/);
   });
+
+  it("d2l_fetch never follows a redirect with the student's sign-in: any redirect is 401", () => {
+    const body = src.slice(src.indexOf('case "d2l_fetch"'), src.indexOf('case "lms_fetch"'));
+    expect(body).toContain('redirect: "manual"');
+    expect(body).not.toContain('redirect: "follow"');
+    expect(body).toMatch(/r\.type === "opaqueredirect" \|\| \(r\.status >= 300 && r\.status < 400\)\) return \{ s: 401/);
+  });
 });
