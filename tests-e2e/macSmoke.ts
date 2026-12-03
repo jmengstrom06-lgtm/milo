@@ -157,6 +157,33 @@ function blackBoxProblems(): string[] {
   return out;
 }
 
+/** What the app's own log says about the last quit, in ms after the key press (so a slow quit says where it waited). */
+function quitTimeline(pressedAt: number): string {
+  const dir = path.join(dataDir, "Milo Logs");
+  let files: string[] = [];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.startsWith("session-")).sort();
+  } catch {
+    return "no log";
+  }
+  const f = files.at(-1);
+  if (!f) return "no log";
+  const day = new Date(pressedAt).toISOString().slice(0, 11);
+  const out: string[] = [];
+  for (const line of fs.readFileSync(path.join(dir, f), "utf8").split("\n")) {
+    try {
+      const e = JSON.parse(line) as { t: string; src: string; ev: string; slow?: string[] };
+      if (!/^(quit_|control$|mic_live$|shutdown)/.test(e.ev)) continue;
+      const at = Date.parse(`${day}${e.t}Z`) - pressedAt;
+      if (at < -2000) continue;
+      out.push(`${e.ev}${e.slow ? `(slow: ${e.slow.join("+")})` : ""}@${at}ms`);
+    } catch {
+      /* partial line */
+    }
+  }
+  return out.join(", ") || "nothing logged";
+}
+
 async function main() {
   if (process.platform !== "darwin" && process.env.MILO_SMOKE_ANY_OS !== "1") {
     console.log("SMOKE FAIL setup: the Mac smoke test runs on macOS only");
@@ -174,8 +201,9 @@ async function main() {
   Object.assign(env, { MILO_SMOKE: "1", MILO_SMOKE_DATA: dataDir, MILO_SUPABASE_URL: stub.url, MILO_NO_TELEMETRY: "1", MILO_NO_UPDATES: "1" });
   const started = Date.now();
 
-  // 1. Launch: the app starts and Milo's window shows up with something in it.
-  await flow("launch", LAUNCH_LIMIT_MS + 5000, async () => {
+  const launch = async () => {
+    exit = null;
+    quitting = false;
     app = await electron.launch({ executablePath: APP, args: APP_ARGS, env, timeout: LAUNCH_LIMIT_MS });
     const proc = app.process();
     proc.stderr?.on("data", (d: Buffer) => stderrLines.push(...d.toString().split("\n").filter(Boolean)));
@@ -187,9 +215,12 @@ async function main() {
     // (locator waits only: the app's security policy blocks Playwright's waitForFunction, which uses eval)
     await overlay.locator("#root > *").first().waitFor({ state: "attached", timeout: LAUNCH_LIMIT_MS });
     const n = app.windows().length;
-    const ver = await app.evaluate(({ app: a }) => `${a.getVersion()} packaged=${a.isPackaged}`);
+    const ver = await app.evaluate(({ app: a }) => `${a.getVersion()} packaged=${a.isPackaged} name=${a.getName()}`);
     return `${n} window${n === 1 ? "" : "s"}, v${ver}`;
-  });
+  };
+
+  // 1. Launch: the app starts and Milo's window shows up with something in it.
+  await flow("launch", LAUNCH_LIMIT_MS + 5000, launch);
 
   // 2. Milo renders: his art is on screen with a real size, and nothing has thrown yet.
   await flow("character", 20000, async () => {
@@ -412,6 +443,53 @@ async function main() {
     if (!exit) throw new Error("Milo did not quit within 15s");
     if (exit.code !== 0 || exit.signal) throw new Error(`Milo quit with code ${exit.code}, signal ${exit.signal}`);
     return `exit code 0 in ${secs(Date.now() - start)}`;
+  });
+
+  // 9. Start Milo again (setup is remembered), turn listening on, then Cmd+Q: he must be gone within 3s.
+  // (Dec 3 2026: a student could not quit Milo while he was listening.)
+  await flow("relaunch", LAUNCH_LIMIT_MS + 5000, async () => {
+    const d = await launch();
+    const name = await app!.evaluate(({ app: a }) => a.getName());
+    if (name !== "Milo") throw new Error(`the app calls itself "${name}", not "Milo"`);
+    return d;
+  });
+  await flow("listening", 30000, async () => {
+    const o = overlay!;
+    await o.locator(".milo-wrap").waitFor({ state: "visible", timeout: 15000 });
+    if ((await o.locator(".mic-live").count()) > 0) throw new Error("the mic was on at launch (hands-free must be off until turned on)");
+    const hitsBefore = stub.hits.length;
+    let opened = false;
+    for (let i = 0; i < 4 && !opened; i++) {
+      await o.locator(".milo-wrap").click({ timeout: 5000 }).catch(() => {});
+      const item = o.locator(".qmenu__item", { hasText: "Chat" });
+      opened = await item.waitFor({ timeout: 3000 }).then(() => true).catch(() => false);
+      if (opened) await item.click();
+      else await sleep(1500);
+    }
+    if (!opened) throw new Error("clicking Milo never showed his menu");
+    await o.locator('.mc__head button[aria-label="Settings"]').click();
+    await o.locator(".mc__more").getByRole("switch", { name: /Hands-free/ }).click();
+    // the mic is on, and it says so on screen
+    await o.locator(".mic-live").waitFor({ state: "visible", timeout: 10000 });
+    await sleep(4000); // the (fake) mic runs for a few seconds
+    const streamed = stub.hits.slice(hitsBefore).filter((h) => /\/(stt|deepgram-token)$/.test(h.path));
+    if (streamed.length) throw new Error(`audio went to the cloud with nobody saying "Milo": ${streamed.map((h) => h.path).join(", ")}`);
+    await shot("listening");
+    return `mic on, indicator shown, nothing sent to the cloud`;
+  });
+  await flow("cmd-q-while-listening", 15000, async () => {
+    quitting = true;
+    const start = Date.now();
+    await overlay!.keyboard.press("Meta+q").catch((e) => {
+      if (!/closed|Target/i.test(String(e))) throw e;
+    });
+    while (!exit && Date.now() - start < 10000) await sleep(50);
+    const ms = Date.now() - start;
+    if (!exit) throw new Error("Cmd+Q did not quit Milo while listening (still running after 10s)");
+    if (exit.code !== 0 || exit.signal) throw new Error(`Milo quit with code ${exit.code}, signal ${exit.signal}`);
+    const steps = quitTimeline(start);
+    if (ms > 3000) throw new Error(`Cmd+Q while listening took ${secs(ms)} (must be under 3s): ${steps}`);
+    return `exit code 0 in ${secs(ms)}: ${steps}`;
   });
 
   // Always: make sure it's gone, then look for anything that went wrong along the way.

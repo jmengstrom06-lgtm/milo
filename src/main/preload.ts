@@ -60,7 +60,31 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:flux-event", l);
     return () => ipcRenderer.removeListener("milo:flux-event", l);
   },
-  saveClip: (wav: ArrayBuffer, note?: string) => ipcRenderer.send("milo:save-clip", wav, note ?? ""),
+  // debug mode only, and only a line said TO Milo (addressed); the main process decides, the words are never sent
+  saveClip: (wav: ArrayBuffer, addressed: boolean) => ipcRenderer.send("milo:save-clip", wav, "", addressed),
+  /** "Hey Milo" checked ON this Mac: "woke" | "no" | "unavailable". */
+  wakeCheck: (wav: ArrayBuffer) => ipcRenderer.invoke("milo:wake-check", wav),
+  /** The mic is open (or closed): for the menu bar. */
+  micLive: (on: boolean) => ipcRenderer.send("milo:mic-live", on),
+  /** Cmd+Shift+0 or the menu bar: mic off / back on. */
+  onMicToggle: (fn: () => void) => {
+    const l = () => fn();
+    ipcRenderer.on("milo:mic-toggle", l);
+    return () => ipcRenderer.removeListener("milo:mic-toggle", l);
+  },
+  /** Milo is quitting: close the mic now (and save a lecture's last piece), then call done(). */
+  onShutdown: (fn: () => Promise<void> | void) => {
+    const l = () => void Promise.resolve()
+      .then(fn)
+      .catch(() => {})
+      .finally(() => ipcRenderer.send("milo:shutdown-done"));
+    ipcRenderer.on("milo:shutdown", l);
+    return () => ipcRenderer.removeListener("milo:shutdown", l);
+  },
+  /** Keep words out of the log for a while (a line that may not have been for Milo). */
+  quietLog: (ms: number) => ipcRenderer.send("milo:log-quiet", ms),
+  clipsInfo: () => ipcRenderer.invoke("milo:clips-info"),
+  clipsDelete: () => ipcRenderer.invoke("milo:clips-delete"),
   macSay: (text: string) => ipcRenderer.invoke("milo:mac-say", text),
   bridgeStatus: () => ipcRenderer.invoke("milo:bridge-status"),
   screenAsk: (q: string) => ipcRenderer.invoke("milo:screen-ask", q),

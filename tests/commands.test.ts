@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBareGo, parse, soundsUnfinished } from "../src/renderer/commands";
+import { isBareGo, isReaction, parse, soundsUnfinished } from "../src/renderer/commands";
 
 describe("go words", () => {
   it.each(["go", "Go.", "go ahead", "okay go", "do it", "send it", "let's go"])("%s", (t) => expect(isBareGo(t)).toBe(true));
@@ -88,4 +88,23 @@ describe("topic tells the class", () => {
     expect(TOPIC_WORDS.stats!.test("explain confidence intervals")).toBe(true);
   });
   it("english topics aren't stats", () => expect(TOPIC_WORDS.stats!.test("quiz me on the narrator in the yellow wallpaper")).toBe(false));
+});
+
+// Real failure, Dec 2 (Jake's log, 03:02 UTC): "open a new Chrome tab and look up who Justin Jefferson is" worked.
+// 6 seconds later he said "What?" to his friend. It was glued on ("...who Justin Jefferson is What?") and run again:
+// a second tab, a search for "who justin jefferson is what", and a false "frustration" flag.
+describe("a finished question is not an unfinished sentence", () => {
+  it.each([
+    "open a new Chrome tab and look up who Justin Jefferson is.",
+    "look up what time it is",
+    "tell me where my class is",
+    "find out how old he is",
+  ])("%s", (t) => expect(soundsUnfinished(t)).toBe(false));
+  it.each(["the answer is", "what is", "what time is", "open the"])("still unfinished: %s", (t) => expect(soundsUnfinished(t)).toBe(true));
+});
+describe("reactions are not commands", () => {
+  it.each(["What?", "huh", "Whoa.", "wow", "look at that", "oh my god", "no way", "lol"])("%s", (t) => expect(isReaction(t)).toBe(true));
+  it.each(["what's due this week", "what is 2 plus 2", "open chrome", "look at that problem", "wow, open spotify", "go"])("not: %s", (t) =>
+    expect(isReaction(t)).toBe(false)
+  );
 });
