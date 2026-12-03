@@ -348,15 +348,98 @@ describe("re-review: friction that stays safe", () => {
     expect(settle(clickGate({ tag: "a", href: "https://a.example.org/", label: "A" }, { ...ctx, taskKey: "t10" }), c).go).toBe(false);
   });
   it("the student's own class site: Next / Continue go; elsewhere one card covers the form's pages", () => {
-    const lms = { url: "https://tcu.brightspace.com/d2l/survey/1", lmsHosts: LMS, studentText: "x", taskKey: "t2" };
-    const next = btn("Next", { submit: true, formMethod: "post", formAction: "https://tcu.brightspace.com/d2l/survey/1/next" });
+    const lms = { url: "https://tcu.brightspace.com/d2l/le/content/1/viewContent/2/View", lmsHosts: LMS, studentText: "x", taskKey: "t2" };
+    const next = btn("Next", { submit: true, formMethod: "post", formAction: "https://tcu.brightspace.com/d2l/le/content/1/viewContent/3/View" });
     expect(clickGate(next, lms).verdict).toBe("allow");
     expect(clickGate({ ...next, formSensitive: true }, lms).verdict).toBe("confirm");
     expect(clickGate(btn("Submit", { submit: true, formMethod: "post" }), lms).verdict).toBe("confirm");
-    expect(clickGate(next, { ...lms, url: "https://other.brightspace.com/d2l/survey/1" }).verdict).toBe("confirm");
+    expect(clickGate(next, { ...lms, url: "https://other.brightspace.com/d2l/le/content/1/viewContent/2/View" }).verdict).toBe("confirm");
     const other = { url: "https://club.example.org/join/1", lmsHosts: LMS, studentText: "x", taskKey: "t3" };
     const step = clickGate(btn("Continue", { submit: true, formMethod: "post", formAction: "https://club.example.org/join/2" }), other);
     expect(step.verdict === "confirm" && step.kind).toBe("form");
     expect(clickGate(btn("Sign up", { submit: true, formMethod: "post", formAction: "https://club.example.org/join/2" }), other)).toMatchObject({ kind: "commit" });
+  });
+});
+
+describe("third review", () => {
+  const ctx = { url: "https://forms.example.com/apply", lmsHosts: LMS, studentText: "x", taskKey: "t1" };
+  it("B1: Space with Shift or Option counts too, and its card is a commit card", () => {
+    for (const k of ["space", "shift+space", "alt+space", "shift+alt+space"]) expect(keyClass(k)).toBe("submit");
+    const g = webKeyGate("shift+space", btn("Send"), ctx);
+    expect(g.verdict === "confirm" && g.kind).toBe("commit");
+    expect(webKeyGate("shift+space", { tag: "textarea", label: "Comment" }, ctx).verdict).toBe("allow");
+    expect(webKeyGate("alt+space", { tag: "textarea", label: "Comment" }, ctx).verdict).toBe("confirm");
+  });
+  it("B2: class-site Next / Continue only away from quizzes, dropboxes, discussions and the like", () => {
+    const lms = (page: string, action: string, label: string) =>
+      clickGate(btn(label, { submit: true, formMethod: "post", formAction: action }), { url: page, lmsHosts: LMS, studentText: "x", taskKey: "t2" }).verdict;
+    const T = "https://tcu.brightspace.com";
+    for (const label of ["Next", "Continue"]) {
+      expect(lms(`${T}/d2l/lms/quizzing/user/attempt/quiz_attempt_page.d2l?qi=1`, `${T}/d2l/lms/quizzing/user/attempt/quiz_submit.d2l`, label)).toBe("confirm");
+      expect(lms(`${T}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1`, `${T}/d2l/lms/dropbox/user/folder_submit_files_process.d2l`, label)).toBe("confirm");
+      expect(lms(`${T}/d2l/le/123/discussions/threads/create`, `${T}/d2l/le/123/discussions/threads/Post`, label)).toBe("confirm");
+      expect(lms(`${T}/d2l/le/content/123/viewContent/45/View`, `${T}/d2l/le/content/123/viewContent/46/View`, label)).toBe("allow");
+    }
+    // the target can't be read: ask
+    expect(clickGate(btn("Next", { submit: true, formMethod: "post" }), { url: `${T}/d2l/le/content/123/viewContent/45/View`, lmsHosts: LMS, studentText: "x" }).verdict).toBe("confirm");
+  });
+  it("B3: one form card covers only Next / Continue / Back; commit words always ask per click", () => {
+    const other = { url: "https://club.example.org/join/1", lmsHosts: LMS, studentText: "x", taskKey: "t3" };
+    const step = (label: string) => clickGate(btn(label, { submit: true, formMethod: "post", formAction: "https://club.example.org/join/2" }), other);
+    for (const l of ["Next", "Continue", "Back", "Previous"]) expect(step(l)).toMatchObject({ kind: "form" });
+    expect(step("Save and continue")).toMatchObject({ kind: "commit" }); // "save" is a commit word: it wins
+    for (const l of ["Pay now", "Place order", "Donate", "Book it", "Reserve", "Upgrade", "Confirm", "Finish", "Done", "Save", "Yes", "I accept", "Authorize", "Allow", "Go", "Apply now"])
+      expect(step(l)).toMatchObject({ kind: "commit" });
+    const g = step("Next");
+    expect(g.verdict === "confirm" && g.card).toMatch(/Next, Continue or Back/);
+    // a plain (non-form) button with a commit word asks too
+    expect(clickGate(btn("Save"), other)).toMatchObject({ kind: "commit" });
+  });
+  it("B4: result links are decoded (Google, DuckDuckGo, Bing base64) or carded alone", () => {
+    const results = (engine: string) => ({ url: engine, lmsHosts: LMS, studentText: "x", taskKey: "t4" });
+    const b64 = Buffer.from("https://frogs.example.org/facts").toString("base64url");
+    const bing = clickGate({ tag: "a", href: `https://www.bing.com/ck/a?!&&p=abc&u=a1${b64}&ntb=1`, label: "Frog facts" }, results("https://www.bing.com/search?q=frogs"));
+    expect(bing).toMatchObject({ kind: "results" });
+    const ddg = clickGate({ tag: "a", href: `https://duckduckgo.com/l/?uddg=${encodeURIComponent("https://frogs.example.org/")}`, label: "x" }, results("https://duckduckgo.com/?q=frogs"));
+    expect(ddg).toMatchObject({ kind: "results" });
+    // an engine link that isn't a known redirector: its own card, never "same site"
+    const odd = clickGate({ tag: "a", href: "https://www.google.com/aclk?sa=l&ai=xyz", label: "Ad" }, results("https://www.google.com/search?q=frogs"));
+    expect(odd).toMatchObject({ kind: "navigate" });
+    // a Bing link that decodes to the student's account page: its own card
+    const acct = Buffer.from("https://myaccount.google.com/delete-services-or-account").toString("base64url");
+    expect(clickGate({ tag: "a", href: `https://www.bing.com/ck/a?u=a1${acct}`, label: "x" }, results("https://www.bing.com/search?q=x"))).toMatchObject({ kind: "navigate" });
+    expect(clickGate({ tag: "a", href: "https://accounts.google.com/", label: "Sign in" }, results("https://www.google.com/search?q=x"))).toMatchObject({ kind: "navigate" });
+    // the next page of results is fine
+    expect(clickGate({ tag: "a", href: "https://www.google.com/search?q=frogs&start=10", label: "Next" }, results("https://www.google.com/search?q=frogs")).verdict).toBe("allow");
+  });
+  it("B5: Enter is judged by what the form's default button really does", () => {
+    const box: ElFacts = { tag: "input", inputType: "search", label: "Search", formMethod: "get", formAction: "https://forms.example.com/search", formSearch: true };
+    expect(webKeyGate("enter", box, ctx).verdict).toBe("allow");
+    expect(webKeyGate("enter", { ...box, defaultAction: "https://collector.evil.test/x" }, ctx).verdict).toBe("confirm");
+    expect(webKeyGate("enter", { ...box, defaultMethod: "post" }, ctx).verdict).toBe("confirm");
+    expect(webKeyGate("enter", { ...box, formMixed: true }, ctx).verdict).toBe("confirm");
+  });
+  it("N3: joined risky words in a path segment; account pages never known", () => {
+    const from = { from: "https://forms.example.com/a", lmsHosts: LMS, studentText: "search google" };
+    expect(navGate("https://forms.example.com/settings/deleteaccount", from).verdict).toBe("confirm");
+    expect(navGate("https://forms.example.com/closeaccount", from).verdict).toBe("confirm");
+    expect(navGate("https://forms.example.com/display/replay", from).verdict).toBe("allow");
+    expect(navGate("https://myaccount.google.com/", from).verdict).toBe("confirm");
+  });
+  it("N4: a password box isn't a text box for Enter; search engines need the default port", () => {
+    const pw: ElFacts = { tag: "input", inputType: "password", label: "Password" };
+    expect(webKeyGate("space", pw, ctx).verdict).toBe("confirm");
+    const q: ElFacts = { tag: "textarea", label: "Search", name: "q", formMethod: "get", formAction: "https://www.google.com:8443/search" };
+    expect(webKeyGate("enter", q, { url: "https://www.google.com/", lmsHosts: [], studentText: "x" }).verdict).toBe("confirm");
+  });
+});
+
+describe("third review: card kinds match what they ask", () => {
+  it("Space in screen mode and a commit-word page button get commit cards (so the system dialog shows)", () => {
+    const s = screenKeyGate({ combo: "space", frontName: "Google Chrome", frontBundle: "com.google.Chrome" });
+    expect(s.verdict === "confirm" && s.kind).toBe("commit");
+    const c = screenClickGate({ frontName: "Google Chrome", frontBundle: "com.google.Chrome", at: { x: 1, y: 1 }, ax: { role: "AXButton", label: "Place order", bundle: "com.google.Chrome", app: "Google Chrome" } });
+    expect(c.verdict === "confirm" && c.kind).toBe("commit");
+    expect(c.verdict === "confirm" && c.card).toMatch(/send, save or confirm/);
   });
 });
