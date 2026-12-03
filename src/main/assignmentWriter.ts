@@ -13,7 +13,7 @@ import { getProfile } from "./profile";
 import { scholarly } from "./writing";
 import { checkCitations } from "./citeCheck";
 import { repairCitations, whoOf, type Checker } from "./citeRepair";
-import { CHECK_MS, COULDNT, TIMED_OUT, within } from "./verify";
+import { CHECK_MS, COULDNT, settle, within } from "./verify";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
@@ -290,8 +290,11 @@ export function readReview(raw: unknown, count: number): { n: number; ok: boolea
     })
     .filter((x) => Number.isInteger(x.n) && x.n >= 1 && x.n <= count);
 }
-async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[]) {
-  const parts = plan.parts.map((p, i) => `### Part ${i + 1}: ${p.heading}\nGoal: ${p.goal}\nRequired structure: ${p.components.join(" | ") || "(as the goal says)"}\n${p.experience ? "Needs the student's own experience (a [YOUR EXAMPLE: ...] placeholder is the correct way to leave it for them).\n" : ""}Text:\n${(texts[i] || "(not written)").slice(0, 6000)}`).join("\n\n");
+/** Reviews some of the parts (`which`, 0-based) in one call. Throws when it can't answer, so the caller can tell an
+ *  error (try once more) from a timeout (never call again: it may still be running). */
+async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], which: number[]) {
+  const parts = which.map((i) => { const p = plan.parts[i]; return `### Part ${i + 1}: ${p.heading}\nGoal: ${p.goal}\nRequired structure: ${p.components.join(" | ") || "(as the goal says)"}\n${p.experience ? "Needs the student's own experience (a [YOUR EXAMPLE: ...] placeholder is the correct way to leave it for them).\n" : ""}Text:\n${(texts[i] || "(not written)").slice(0, 6000)}`; }).join("\n\n");
+  const others = plan.parts.map((p, i) => (which.includes(i) ? "" : `${i + 1}. ${p.heading}`)).filter(Boolean).join("; ");
   const r = await callTool<{ parts: unknown }>(
     {
       model: models.smart(),
@@ -301,11 +304,39 @@ Flag only real problems a professor would mark down: a required component missin
 Don't flag length, citation formatting or style preferences. Problems must be short and specific enough to fix.`,
       tools: [REVIEW_TOOL],
       tool_choice: { type: "auto" },
-      messages: [{ role: "user", content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThe draft, part by part:\n\n${parts}` }],
+      messages: [{ role: "user", content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\n${others ? `Other parts of this assignment (checked separately; don't judge them): ${others}\n\n` : ""}The draft, part by part (check each of these):\n\n${parts}` }],
     },
     REVIEW_TOOL.name
-  ).catch(() => null);
-  return r?.ok ? readReview(r.data.parts, plan.parts.length) : null;
+  );
+  if (!r.ok) throw new Error(r.text);
+  const got = readReview(r.data.parts, plan.parts.length);
+  if (!got) throw new Error("unreadable review");
+  return got.filter((x) => which.includes(x.n - 1));
+}
+/** Parts per reviewer call. One call for a whole 8-part journal took longer than REVIEW_MS (Dec 3), so the review
+ *  runs in small batches side by side: each finishes well inside the limit. */
+export const REVIEW_BATCH = 3;
+/** The whole self-check: every written part, in batches. A batch that errors is asked once more; one that times out
+ *  is not (it may still be running). Returns what was reviewed and the parts no batch answered for. */
+async function selfReview(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], aborted?: () => boolean) {
+  const written = plan.parts.map((_, i) => i).filter((i) => texts[i]);
+  const batches = Array.from({ length: Math.ceil(written.length / REVIEW_BATCH) }, (_, b) => written.slice(b * REVIEW_BATCH, b * REVIEW_BATCH + REVIEW_BATCH));
+  const how = { ok: 0, errors: 0, timeouts: 0 };
+  const done = await Promise.all(
+    batches.map(async (which) => {
+      let r = await settle(reviewParts(brief, spec, plan, texts, which), REVIEW_MS);
+      if (r.status === "error" && !aborted?.()) {
+        how.errors++;
+        r = await settle(reviewParts(brief, spec, plan, texts, which), REVIEW_MS);
+      }
+      if (r.status === "ok") how.ok++;
+      else if (r.status === "timeout") how.timeouts++;
+      else how.errors++;
+      return r.status === "ok" ? r.value : null;
+    })
+  );
+  const review = done.flatMap((x) => x ?? []);
+  return { review: done.some((x) => x) ? review : null, missing: written.filter((i) => !review.some((x) => x.n === i + 1)), how };
 }
 
 const SUPPORT_TOOL = {
@@ -587,18 +618,14 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     tell("writing", "Checking it against the instructions…", undefined, { say: liveOn ? "Every part's written. Now I'm checking it against the instructions." : undefined });
     // the check itself can fail (an error, a timeout, an answer that can't be read): one more try, then the
     // student is told plainly which parts weren't checked. Never a silent pass (RC4).
-    // a call that errored is tried once more; one that timed out may still be running (and billing), so never twice
-    const first = await within(reviewParts(brief, spec, plan, texts), REVIEW_MS, TIMED_OUT);
-    let review = first === TIMED_OUT ? null : first;
-    if (!review && first !== TIMED_OUT && !opts.aborted?.()) {
-      const again = await within(reviewParts(brief, spec, plan, texts), REVIEW_MS, TIMED_OUT);
-      review = again === TIMED_OUT ? null : again;
-    }
+    // in small batches side by side; a batch that errored is tried once more, one that timed out may still be
+    // running (and billing), so never twice. Parts no batch answered for are named, never passed.
+    const { review, missing, how } = await selfReview(brief, spec, plan, texts, opts.aborted);
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
-    const notReviewed = review ? plan.parts.filter((_, i) => texts[i] && !review!.some((x) => x.n === i + 1)).map((p) => p.heading) : [];
+    const notReviewed = review ? missing.map((i) => plan.parts[i].heading) : [];
     if (!review) unchecked.push(COULDNT.selfCheck);
     else if (notReviewed.length) unchecked.push(COULDNT.selfCheckParts(notReviewed));
-    bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n), notReviewed: notReviewed.length });
+    bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n), notReviewed: notReviewed.length, ...how });
     const fixes = new Map<number, string[]>(flagged.map((x) => [x.n - 1, x.problems.map((q) => `- ${q}`)]));
     madeUp.forEach((bad, i) => bad.length && fixes.has(i) && fixes.set(i, [...(fixes.get(i) ?? []), processFix(bad)]));
     await Promise.all(
