@@ -12,17 +12,27 @@ never an error. D2L behavior is unchanged.
 | Class store | `src/main/lms/model.ts` | One LMS-neutral picture: courses, work with due / closes / opens, turn-in status, grades, announcements, syllabus, calendar events, per-part read times |
 | Adapters | `src/main/lms/{d2l,canvas,blackboard,moodle}Adapter.ts` | Each LMS's public API shapes into the store. Pure mappers plus one `read*` function over a transport |
 | Reading rules | `src/main/lms/http.ts` | GET only; 429/503 wait for Retry-After (capped) and retry; 401/403/sign-in page = "sign in again"; anything else unclear = a failed read, never an empty one; paging stays on the same site |
-| Safe merge | `src/main/lms/merge.ts` | A failed part keeps its old data and read time; an item leaves only when every source that could list it was read and none does |
-| Registry | `src/main/lms/registry.ts` | Detects the LMS from the school address, the per-student setting (`prefs.lms = { kind, host }`), host and path checks, the waitlist |
+| Safe merge | `src/main/lms/merge.ts`, `trust.ts` | A failed part keeps its old data and read time. The radar's guard (empty, or under half of 4 or more = failed) applies to every source and the course list; same title within 2 hours is one item; turn-in status not re-read is trusted 30 minutes, a known "turned in" sticks |
+| Registry | `src/main/lms/registry.ts` | Detects the LMS (sure only on the vendor's own domain; words in the address are a guess), the per-student setting (`prefs.lms = { kind, host }`), host and path checks, the waitlist |
 | Live reading | `src/main/lms/live.ts` | Electron transports (Chrome extension first, then Milo's own signed-in hidden page), Moodle sign-in, read and merge |
 | AI text | `src/main/lms/storeText.ts`, `safeText.ts` | Teacher-written text fenced as `<lms_data>`, \p{Cf} stripped, fake fences defused, capped; worked-out grades labeled as estimates |
-| Extension | `extension/background.js` `lms_fetch` | Reads only the student's exact school host, on that LMS's data paths, GET only; an off-host redirect returns 401 |
+| Extension | `extension/background.js` `lms_fetch` | Reads only the student's exact school host, on that LMS's data paths, GET only; never follows a redirect (any redirect returns 401, so no credentials go off-host). `d2l_fetch` does the same |
 
 Sign-in is the D2L approach: the student signs in on their school's own page inside Milo (the same saved session),
 or Milo uses the sign-in they already have in Chrome through the extension. Moodle's web services need an app
 token, so Moodle uses the official Moodle app's sign-in (`/admin/tool/mobile/launch.php`): the student signs in
 on their school's page and Moodle hands back a token for them, checked against the sign-in it was made for and
 kept encrypted on the Mac. No secret is in the app or the repo. Nothing here can submit or post.
+
+## First run
+
+- "My school uses D2L": exactly the old behavior. Any usable address is D2L, unless it is on another vendor's own
+  domain (then that LMS's waitlist). Nothing is guessed from words like `learn.` or `elearning`.
+- "My school uses something else": the vendor's domain decides; otherwise Milo asks which system (one tap).
+- The school host is worked out in the main process from the address, never taken from a window. A school's own
+  domain, or a change to a saved school, is saved only after the student confirms the domain in a Milo dialog.
+  Changing schools drops the old store and the Moodle token.
+- Moodle in a subfolder of the school site (`school.edu/moodle`) gets a clear "not supported yet" line.
 
 ## Turning a preview on (testing with a real account)
 
@@ -71,7 +81,10 @@ still read D2L only. Wiring them to the class store is the next step (see "Left 
 - Proxy rate limits (Moodle itself has none).
 
 **All three**
-- Real SSO and MFA flows inside Milo's sign-in window, session lifetime, and time zones of real schools.
+- Real SSO and MFA flows inside Milo's sign-in window (the Moodle window only allows the school's domain and known
+  sign-in services), session lifetime, and time zones of real schools.
+- Whether real API reads ever redirect on the same host: the extension now answers every redirect as "sign in"
+  and Milo falls back to its own sign-in (D2L included).
 
 ## Left to do before launch
 1. Wire the class store into the radar, Home and the classes answerer for non-D2L schools (add `<lms_data>` to
