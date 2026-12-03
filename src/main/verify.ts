@@ -6,15 +6,23 @@
  *  student is told, never like a pass. */
 export type Verdict = "pass" | "fail" | "unknown";
 
-/** A check's promise, or `fallback` when it takes longer than `ms` or throws. Never rejects. */
-export function within<T, F>(p: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+/** How a check's call ended. An error can be tried again; a timeout can't (the call may still be running). */
+export type Settled<T> = { status: "ok"; value: T } | { status: "error"; error: string } | { status: "timeout" };
+/** Wait for a check's call, at most `ms`. Never rejects; says whether it answered, failed, or ran out of time. */
+export function settle<T>(p: Promise<T>, ms: number): Promise<Settled<T>> {
   return new Promise((done) => {
-    const t = setTimeout(() => done(fallback), ms);
+    const t = setTimeout(() => done({ status: "timeout" }), ms);
     p.then(
-      (v) => (clearTimeout(t), done(v)),
-      () => (clearTimeout(t), done(fallback))
+      (value) => (clearTimeout(t), done({ status: "ok", value })),
+      (e) => (clearTimeout(t), done({ status: "error", error: String((e as Error)?.message ?? e).slice(0, 200) }))
     );
   });
+}
+/** A check's promise, or `fallback` when it takes longer than `ms` or throws. Never rejects. (Use `settle` when an
+ *  error and a timeout must be told apart.) */
+export async function within<T, F>(p: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+  const r = await settle(p, ms);
+  return r.status === "ok" ? r.value : fallback;
 }
 
 /** What `within` gives back on a timeout when the caller must tell it from an error: the timed-out call may still be

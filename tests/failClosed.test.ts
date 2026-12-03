@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // One stand-in for every AI call: each test says what each tool answers (or that it fails / never answers).
 type Reply = { ok: true; data: unknown } | { ok: false; text: string } | "hang";
-const ai = vi.hoisted(() => ({ tools: {} as Record<string, () => unknown>, calls: [] as string[] }));
+const ai = vi.hoisted(() => ({ tools: {} as Record<string, (body?: unknown) => unknown>, calls: [] as string[] }));
 vi.mock("../src/main/brain", () => ({
   persona: () => "",
   callClaude: async () => ({ ok: false, text: "no AI in unit tests" }),
-  callTool: async (_body: unknown, name: string) => {
+  callTool: async (body: unknown, name: string) => {
     ai.calls.push(name);
-    const r = (ai.tools[name]?.() ?? { ok: false, text: "down" }) as Reply;
+    const r = (ai.tools[name]?.(body) ?? { ok: false, text: "down" }) as Reply;
     return r === "hang" ? new Promise(() => {}) : r;
   },
 }));
@@ -29,7 +29,7 @@ import { docWork } from "../src/main/docWork";
 import { SimDoc } from "../src/main/docSim";
 import { grounded, ungrounded, type ClassAnswer } from "../src/main/classesAsk";
 import { postProof } from "../src/main/activity";
-import { COULDNT, within } from "../src/main/verify";
+import { COULDNT, settle, within } from "../src/main/verify";
 
 afterEach(() => {
   ai.tools = {};
@@ -199,6 +199,53 @@ describe("the paper writer fails closed", () => {
     const r = await write(state("Trays matter (Zhang & Kwon, 2022)."), { selfCheck: true });
     expect(r.checks.filter((c) => !c.ok)).toEqual([]);
   });
+});
+
+// Dec 3 regression (after #140): the journal's 8 parts went to the reviewer in ONE call, which takes longer than the
+// check's time limit, so every journal failed closed with "couldn't run his last check". A reviewer that answers at a
+// realistic speed (here 15 s per part it reads) must finish on a normal journal.
+const journal = cleanSpec({ title: "Journal", style: "APA", total_words: 800, parts: Array.from({ length: 8 }, (_, i) => ({ heading: `Topic ${i + 1}`, goal: "Explain it", words: 100, sources: 0 })), source_rule: { min_total: 0 } });
+const journalState: WriteState = { plan: { title: "Journal", parts: journal.parts.map((p) => ({ ...p, searches: [] })) }, srcs: journal.parts.map(() => []), researched: journal.parts.map(() => true), texts: journal.parts.map(() => `${words(100)}.`) };
+const partsIn = (body: unknown) => (JSON.stringify(body).match(/### Part (\d+)/g) ?? []).map((m) => Number(m.slice(9)));
+const slowReviewer = (body: unknown) => {
+  const ns = partsIn(body);
+  return new Promise((done) => setTimeout(() => done({ ok: true, data: { parts: ns.map((n) => ({ n, ok: true, problems: [] })) } }), ns.length * 15_000));
+};
+describe("the self-check finishes on a long paper (Dec 3 regression)", () => {
+  const run = async (tool: (body: unknown) => unknown) => {
+    vi.useFakeTimers();
+    ai.tools.review_parts = tool as never;
+    const p = writeToSpec("brief", journal, {}, { onProgress: () => {}, selfCheck: true, resume: journalState, makeDoc: async () => ({ url: "doc://x" }) });
+    await vi.advanceTimersByTimeAsync(400_000);
+    return p;
+  };
+  it("an 8-part journal is reviewed in full, in small batches, within the time limit", async () => {
+    const r = await run(slowReviewer);
+    expect(r.checks.filter((c) => !c.ok)).toEqual([]);
+    expect(ai.calls.filter((c) => c === "review_parts").length).toBeGreaterThan(1);
+  });
+  it("one batch errors once: only that batch is asked again, and the paper is fully checked", async () => {
+    let failed = false;
+    const r = await run((body) => (!failed && partsIn(body).includes(1) ? ((failed = true), { ok: false, text: "overloaded" }) : slowReviewer(body)));
+    expect(r.checks.filter((c) => !c.ok)).toEqual([]);
+  });
+  it("one batch hangs: not asked again (it may still be running), and only its parts are named as not checked", async () => {
+    const r = await run((body) => (partsIn(body).includes(8) ? "hang" : slowReviewer(body)));
+    const hung = ["Topic 7", "Topic 8"]; // the batch holding part 8 (batches of 3: 1-3, 4-6, 7-8)
+    expect(r.checks.filter((c) => !c.ok)).toEqual([{ ok: false, label: COULDNT.selfCheckParts(hung) }]);
+    expect(ai.calls.filter((c) => c === "review_parts")).toHaveLength(3);
+  });
+});
+
+describe("settle tells an error from a timeout", () => {
+  it("error", async () => expect(await settle(Promise.reject(new Error("down")), 1000)).toEqual({ status: "error", error: "down" }));
+  it("timeout", async () => {
+    vi.useFakeTimers();
+    const p = settle(new Promise(() => {}), 1000);
+    vi.advanceTimersByTime(1001);
+    expect(await p).toEqual({ status: "timeout" });
+  });
+  it("ok", async () => expect(await settle(Promise.resolve(3), 1000)).toEqual({ status: "ok", value: 3 }));
 });
 
 describe("JAK-12: the reference list is never planned as a part to write", () => {
