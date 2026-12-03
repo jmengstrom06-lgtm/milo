@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { chatRect, intersects, onScreen, placeChat, placeSidePanel } from "../src/renderer/panelLayout";
+import { chatRect, chatTuckedLine, chatWouldTuck, intersects, onScreen, placeChat, placeSidePanel } from "../src/renderer/panelLayout";
 import type { Rect } from "../src/renderer/bubbleFit";
 
 // Milo's size and the screen margin in App.tsx
@@ -114,5 +114,32 @@ describe("the chat box placement (moved out of App.tsx; small screens no longer 
   it("its box is its tallest size (a growing chat never runs into a panel)", () => {
     const r = chatRect({ left: 20, bottom: 300, width: 360, maxHeight: 400 }, 1470, 920)!;
     expect(r).toEqual({ x: 20, y: 920 - 300 - 400, w: 360, h: 400 });
+  });
+});
+
+describe("picking Chat while a panel leaves it no room", () => {
+  const at = (W: number, H: number, m: Rect, size: "compact" | "half" | "full" = "compact", panelUp = true) => {
+    const chat = chatRect(placeChat(W, H, m), W, H);
+    const panel = size === "half" ? { x: W / 2 + 8, y: 16, w: W / 2 - 24, h: H - 32 } : size === "full" ? { x: 16, y: 16, w: W - 32, h: H - 32 } : null;
+    return chatWouldTuck({ W, H, milo: m, chat, panelUp, size, panel, prefer: "right" });
+  };
+  it("a small screen with the review up: the chat would be tucked, so Milo says so instead of opening it unseen", () => {
+    const W = 640, H = 480;
+    const tuck = at(W, H, milo(W / 2 - MW / 2, H / 2 - MH / 2));
+    expect(tuck).toBe(true);
+    expect(chatTuckedLine(tuck, true)).toBe("Chat's back when you close the review.");
+    expect(chatTuckedLine(tuck, false)).toBe("Chat's back when you close this panel.");
+  });
+  it("a laptop screen with the review up: the chat just opens", () => {
+    for (const [, m] of spots(1470, 920)) expect(chatTuckedLine(at(1470, 920, m), true)).toBeNull();
+  });
+  it("no panel up: the chat always just opens", () => {
+    expect(at(640, 480, milo(260, 170), "compact", false)).toBe(false);
+  });
+  it("a full-screen panel covers where the chat would go: tucked", () => {
+    expect(at(1470, 920, milo(1300, 700), "full")).toBe(true);
+  });
+  it("its lines have no em dashes", () => {
+    for (const l of [chatTuckedLine(true, true), chatTuckedLine(true, false)]) expect(l).not.toMatch(/\u2014/);
   });
 });

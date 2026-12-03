@@ -74,8 +74,9 @@ export function syllabusQuery(name: string): string {
   return [...new Set([...ws, ...stems]), "words", "pages", "length", "format", "apa", "mla", "citation", "sources", "references", "double", "spaced", "font", "requirements", "rubric"].join(" ");
 }
 
-/** Syllabus text as data: inside its own markers, with anything that looks like a marker taken out. (pure) */
-const unmark = (t: string) => t.normalize("NFKC").replace(/<[^<>]*syllabus[\s_-]*data[^<>]*>?/gi, " ").replace(/syllabus[\s_-]*data/gi, "syllabus");
+/** Syllabus text as data: inside its own markers, with anything that looks like a marker taken out. Invisible
+ *  characters (zero-width, bidi controls) go first, so `</syllabus\u200b_data>` can't slip past. (pure) */
+export const unmark = (t: string) => t.normalize("NFKC").replace(/[\u200B-\u200F\u2060\uFEFF\u202A-\u202E]/g, "").replace(/<[^<>]*syllabus[\s_-]*data[^<>]*>?/gi, " ").replace(/syllabus[\s_-]*data/gi, "syllabus");
 
 export type SyllabusPart = { status: "used"; title: string; text: string } | { status: "missing" };
 
@@ -120,11 +121,17 @@ export async function syllabusForBrief(portal: string, course: Course, name: str
   );
 }
 
+/** Is a kept brief still good? 30 minutes, but only 2 when the syllabus was missing, so a syllabus that loads
+ *  later (D2L slow, or the student adds the file) is picked up on the next check. (pure) */
+export function fresh(hit: { at: number; v: AssignmentBrief | null }, now: number): boolean {
+  return now - hit.at < (hit.v?.syllabus === "missing" ? 2 : 30) * 60e3;
+}
+
 /** The assignment this paper is for, as a brief the doc agent works from (null if none matches). */
 export async function findAssignment(portal: string, paper: { key: string; title: string; text: string }, ask: string): Promise<AssignmentBrief | null> {
   if (!portal) return null;
   const hit = cache.get(paper.key);
-  if (hit && Date.now() - hit.at < 30 * 60e3) return hit.v;
+  if (hit && fresh(hit, Date.now())) return hit.v;
   const t0 = Date.now();
   const v = await withTimeout(
     (async () => {

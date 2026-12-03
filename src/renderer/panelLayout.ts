@@ -148,3 +148,18 @@ export function placeSidePanel(o: {
 
 /** A panel's style from its box. (pure) */
 export const styleOf = (r: Rect): React.CSSProperties => ({ left: r.x, top: r.y, width: r.w, height: r.h });
+
+/** Would the chat have to hide if it were open now? Only while a side panel is up and leaves it no room: a
+ *  compact panel that can't fit beside both, or a half/full panel on top of it. (pure) */
+export function chatWouldTuck(o: { W: number; H: number; milo: Rect; chat: Rect | null; panelUp: boolean; size: "compact" | "half" | "full"; panel: Rect | null; prefer: "left" | "right"; margin?: number }): boolean {
+  if (!o.panelUp || !o.chat) return false;
+  if (o.size === "compact") return placeSidePanel({ W: o.W, H: o.H, milo: o.milo, chat: o.chat, prefer: o.prefer, margin: o.margin }).tuckChat;
+  return !!o.panel && intersects(o.panel, o.chat);
+}
+
+/** What Milo says when they pick Chat but it has to stay tucked (instead of opening a chat nobody can see).
+ *  Null when the chat can just open. (pure) */
+export function chatTuckedLine(wouldTuck: boolean, paperUp: boolean): string | null {
+  if (!wouldTuck) return null;
+  return paperUp ? "Chat's back when you close the review." : "Chat's back when you close this panel.";
+}
