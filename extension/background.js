@@ -186,6 +186,13 @@ async function run(cmd, args) {
       const tab = await tabFor(args);
       return exec(tab.id, focusEl, [String(args.id), args.expect || null]);
     }
+    case "verify_focus": {
+      // right before Milo presses a key: is the element that has the keyboard still the one his checks approved?
+      const tab = await tabFor(args);
+      const r = await exec(tab.id, verifyFocus, [String(args.id), args.expect || null]);
+      if (!r?.ok) throw new Error(r?.error || "focus changed");
+      return r;
+    }
     case "navigate": {
       if (!/^https?:\/\//i.test(String(args.url || ""))) throw new Error("Only web addresses");
       const tab = await tabFor(args);
@@ -257,17 +264,40 @@ function snapshotPage(max) {
     return l.slice(0, 90);
   };
   // the facts Milo's safety checks use: from the element's real properties, never its labels or ARIA
+  // A form's own properties can be overwritten by its fields (<input name=action> makes form.action that input),
+  // so read them through the browser's own getters, which a page can't shadow.
+  const get = (proto, name, obj) => {
+    try {
+      return Object.getOwnPropertyDescriptor(proto, name).get.call(obj);
+    } catch {
+      return undefined;
+    }
+  };
   M.facts = (el) => {
     const tag = el.tagName.toLowerCase();
     const inputType = tag === "input" ? String(el.type || "").toLowerCase() : "";
-    const form = el.form || null;
+    const form = tag === "input" || tag === "button" || tag === "textarea" || tag === "select" ? el.form || null : null;
     const btype = tag === "button" ? String(el.type || "submit").toLowerCase() : inputType;
     const submit = !!form && ((tag === "button" && btype === "submit") || (tag === "input" && (inputType === "submit" || inputType === "image")));
-    const f = { tag, inputType, label: M.labelOf(el), href: tag === "a" ? String(el.href || "").slice(0, 4096) : "", submit, formAction: "", formMethod: "", formSearch: false };
-    if (form) {
-      f.formAction = String((submit && el.formAction) || form.action || "").slice(0, 4096);
-      f.formMethod = String((submit && el.formMethod) || form.method || "get").toLowerCase();
-      f.formSearch = [...form.elements].some((x) => x.tagName === "INPUT" && String(x.type).toLowerCase() === "search");
+    const f = {
+      tag, inputType, name: String(el.getAttribute("name") || "").slice(0, 60), label: M.labelOf(el), href: tag === "a" ? String(el.href || "").slice(0, 4096) : "",
+      submit, formAction: "", formMethod: "", formSearch: false, formSensitive: false,
+    };
+    if (form && form instanceof HTMLFormElement) {
+      // a button's own formaction / formmethod win, but only if it really has them
+      const own = submit && el.hasAttribute("formaction");
+      const ownM = submit && el.hasAttribute("formmethod");
+      const action = own ? el.formAction : get(HTMLFormElement.prototype, "action", form);
+      const method = ownM ? el.formMethod : get(HTMLFormElement.prototype, "method", form);
+      f.formAction = typeof action === "string" ? action.slice(0, 4096) : "unreadable:";
+      f.formMethod = typeof method === "string" ? method.toLowerCase() : "unknown";
+      const fields = [...(get(HTMLFormElement.prototype, "elements", form) || [])];
+      f.formSearch = fields.some((x) => x.tagName === "INPUT" && String(x.type).toLowerCase() === "search");
+      f.formSensitive = fields.some((x) => {
+        const ty = String(x.type || "").toLowerCase();
+        const id = `${x.getAttribute("name") || ""} ${x.id || ""} ${x.getAttribute("autocomplete") || ""}`.toLowerCase();
+        return ty === "password" || ty === "file" || /\bcc-|card|cvv|cvc|ccnum|iban|routing/.test(id);
+      });
     }
     return f;
   };
@@ -287,7 +317,7 @@ function snapshotPage(max) {
   M.matches = (el, exp) => {
     if (!exp) return false;
     const f = M.facts(el);
-    return f.tag === exp.tag && f.label === exp.label && f.href === (exp.href || "") && f.formAction === (exp.formAction || "") &&
+    return M.ids.get(el) !== undefined && f.tag === exp.tag && f.label === exp.label && f.href === (exp.href || "") && f.formAction === (exp.formAction || "") &&
       f.formMethod === (exp.formMethod || "") && f.inputType === (exp.inputType || "");
   };
   const SEL =
@@ -316,6 +346,7 @@ function snapshotPage(max) {
       inView,
       rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
       inputType: f.inputType || undefined,
+      name: f.name || undefined,
     };
     if (tag === "input" || tag === "textarea" || tag === "select") {
       item.value = String(el.value ?? "").slice(0, 120);
@@ -335,6 +366,7 @@ function snapshotPage(max) {
       item.formAction = f.formAction;
       item.formMethod = f.formMethod;
       item.formSearch = f.formSearch;
+      item.formSensitive = f.formSensitive;
     }
     if (el.disabled || el.getAttribute("aria-disabled") === "true") item.disabled = true;
     out.push(item);
@@ -435,4 +467,11 @@ function typeEl(id, text, clear, expect) {
   el.dispatchEvent(new InputEvent("input", { bubbles: true, data: text, inputType: "insertText" }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
   return { ok: true, value: String(el.value).slice(-120), rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) } };
+}
+
+function verifyFocus(id, expect) {
+  const got = miloEl(id, expect);
+  if (!got.el) return { ok: false, error: got.error };
+  if (document.activeElement !== got.el || !document.hasFocus()) return { ok: false, error: "The keyboard moved to something else, so Milo didn't press the key" };
+  return { ok: true };
 }

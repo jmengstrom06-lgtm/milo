@@ -10,7 +10,7 @@ import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
 import { TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { describeEl, fill, findEl, recipeFor, RStep, saveRecipe } from "./recipes";
-import { clickGate, navGate, webKeyGate, webTypeGate, type ElFacts, type Gate, type WebCtx } from "./actionGate";
+import { clickGate, elKey, hashText, keyClass, navGate, webKeyGate, webTypeGate, type ElFacts, type Gate, type WebCtx } from "./actionGate";
 import { consent, settle, type Hold } from "./consent";
 
 type El = {
@@ -18,7 +18,7 @@ type El = {
   rect: { x: number; y: number; w: number; h: number };
   value?: string; placeholder?: string; checked?: boolean; editable?: boolean; href?: string; disabled?: boolean;
   // facts from the page itself, for the safety gates (extension facts v3)
-  hrefAbs?: string; inputType?: string; submit?: boolean; formAction?: string; formMethod?: string; formSearch?: boolean;
+  hrefAbs?: string; inputType?: string; name?: string; submit?: boolean; formAction?: string; formMethod?: string; formSearch?: boolean; formSensitive?: boolean;
 };
 type Snap = {
   tabId: number; url: string; title: string; elements: El[]; total: number; text: string; canvasHeavy: boolean;
@@ -77,24 +77,29 @@ export function factsOf(e: El | undefined, s: Pick<Snap, "url">): ElFacts | unde
     }
   }
   return {
-    elId: e.id, tag: (e.tag ?? "").toLowerCase(), inputType: e.inputType, role: e.role, type: e.type, label: e.label ?? "", href,
-    submit: !!e.submit, formAction: e.formAction, formMethod: e.formMethod, formSearch: !!e.formSearch, editable: e.editable,
+    elId: e.id, tag: (e.tag ?? "").toLowerCase(), inputType: e.inputType, name: e.name, role: e.role, type: e.type, label: e.label ?? "", href,
+    submit: !!e.submit, formAction: e.formAction, formMethod: e.formMethod, formSearch: !!e.formSearch, formSensitive: !!e.formSensitive, editable: e.editable,
   };
 }
 /** What the extension must find again at click time: if the element changed, it refuses. */
 export const expectOf = (e: El) => ({ tag: e.tag, label: e.label, href: e.hrefAbs ?? "", formAction: e.formAction ?? "", formMethod: e.formMethod ?? "", inputType: e.inputType ?? "" });
 
+/** The element a key press lands on: whatever has the keyboard, else the one the step names (Milo focuses it). */
+export const keyTarget = (a: Pick<WebAction, "id">, snap: Pick<Snap, "focused">) => snap.focused ?? a.id ?? null;
+/** What a task-level card (results from one search, one form's pages) is tied to: this job step, or this task. */
+export const taskKeyOf = (ctx: Pick<GateCtx, "tag" | "task">) => ctx.tag ?? `task:${hashText(ctx.task ?? "")}`;
 /** The gate for one planned step on this page. */
-export function webStepGate(a: Pick<WebAction, "action" | "id" | "url" | "keys">, snap: Pick<Snap, "url" | "elements" | "focused">, ctx: Pick<GateCtx, "lmsHosts" | "studentText">): Gate {
+export function webStepGate(a: Pick<WebAction, "action" | "id" | "url" | "keys">, snap: Pick<Snap, "url" | "elements" | "focused">, ctx: Pick<GateCtx, "lmsHosts" | "studentText" | "tag" | "task">): Gate {
   const el = a.id ? snap.elements.find((e) => e.id === a.id) : undefined;
-  const c: WebCtx = { lmsHosts: ctx.lmsHosts, studentText: ctx.studentText, url: snap.url };
+  const c: WebCtx = { lmsHosts: ctx.lmsHosts, studentText: ctx.studentText, url: snap.url, taskKey: taskKeyOf(ctx) };
   switch (a.action) {
     case "click":
       return clickGate(factsOf(el, snap), c);
     case "type":
       return webTypeGate(factsOf(el, snap));
     case "key": {
-      const foc = snap.elements.find((e) => e.id === (snap.focused ?? a.id));
+      const t = keyTarget(a, snap);
+      const foc = t ? snap.elements.find((e) => e.id === t) : undefined;
       return webKeyGate(a.keys ?? "enter", factsOf(foc, snap), c);
     }
     case "navigate":
@@ -115,6 +120,8 @@ function screenPoint(s: Snap, r: El["rect"] | undefined) {
 /** Facts the gates need that don't come from the page: the student's own words and the class site. resume: an
  *  action the student just tapped Yes for, done first, exactly. task / tag: what a hold is tied to. */
 export type GateCtx = { studentText: string; lmsHosts: string[]; task?: string; tag?: string; resume?: Hold | null };
+/** How many form pages Milo goes through on the student's own class site before asking (Next / Continue). */
+const LMS_STEPS = 10;
 
 async function snapshot(): Promise<Snap> {
   return call<Snap>("snapshot", {}, 8000);
@@ -149,10 +156,20 @@ async function execStep(a: Pick<WebAction, "action" | "id" | "text" | "clear" | 
         bb("web", "quit_native", {});
         return { newPage: true, traceOk, done: { status: "done", text: "Closed Chrome." } };
       }
-      // Real keystrokes so sites react. Chrome must be the ACTIVE app, not just the front window.
-      await call("focus_window", { tabId: snap.tabId }, 4000).catch(() => {});
-      await activateApp("Google Chrome");
-      if (snap.focused == null && el) await call("focus", { tabId: snap.tabId, id: el.id, expect: expectOf(el) }, 4000).catch(() => {});
+      {
+        // Real keystrokes so sites react. Chrome must be the ACTIVE app, not just the front window.
+        const t = keyTarget(a, snap);
+        const tel = t ? snap.elements.find((e) => e.id === t) : undefined;
+        await call("focus_window", { tabId: snap.tabId }, 4000).catch(() => {});
+        await activateApp("Google Chrome");
+        if (tel && snap.focused !== tel.id) await call("focus", { tabId: snap.tabId, id: tel.id, expect: expectOf(tel) }, 4000);
+        // a key that can press or send something goes only to the element the gate judged: checked again right
+        // before the keystroke (after the window and app switch), and refused if the keyboard moved
+        if (keyClass(a.keys ?? "enter") !== "ok") {
+          if (!tel) throw new Error("I couldn't tell what has the keyboard, so I didn't press the key");
+          await call("verify_focus", { tabId: snap.tabId, id: tel.id, expect: expectOf(tel) }, 4000);
+        }
+      }
       await pressKeys(a.keys ?? "enter");
       history.push(`Pressed ${a.keys}`);
       trace.push({ action: "key", keys: a.keys ?? "enter", el: el ? describeEl(el) : undefined });
@@ -251,9 +268,10 @@ export async function runWebTask(
   // What he did, remembered by what each element IS, so it can be replayed next time (muscle memory).
   const trace: RStep[] = [];
   let traceOk = true;
+  let formSteps = 0;
   const holdFor = (a: WebAction, snap: Snap) => ({
     task: gate.task ?? task, tag: gate.tag,
-    act: { mode: "web" as const, action: a.action as "click", id: a.id, url: a.url, text: a.text, keys: a.keys, clear: a.clear, tabId: snap.tabId, pageUrl: snap.url },
+    act: { mode: "web" as const, action: a.action as "click", id: (a.action === "key" ? keyTarget(a, snap) : a.id) ?? undefined, url: a.url, text: a.text, keys: a.keys, clear: a.clear, tabId: snap.tabId, pageUrl: snap.url },
   });
 
   // The student just tapped Yes for one action: that exact action first.
@@ -337,7 +355,11 @@ export async function runWebTask(
       }
       // The gates: decided from this action and the page's own facts, never from the AI's words. A held step
       // waits for the student's Yes on the card; a refused one never happens.
-      const verdict = settle(webStepGate(a, snap, gate), consent, holdFor(a, snap));
+      let g = webStepGate(a, snap, gate);
+      // form steps on the class site go without a card, but only so many in one request
+      if (g.verdict === "allow" && a.action === "click" && el?.submit && ++formSteps > LMS_STEPS)
+        g = { verdict: "confirm", kind: "commit", key: elKey(factsOf(el, snap)!, snap.url), card: `I've gone through ${LMS_STEPS} pages of this form. Want me to click "${el.label.slice(0, 30)}" too?` };
+      const verdict = settle(g, consent, holdFor(a, snap));
       if (!verdict.go) {
         bb("web", verdict.hold ? "held_for_yes" : "refused", { action: a.action, kind: verdict.hold?.kind, label: el?.label?.slice(0, 40), url: snap.url.slice(0, 80) });
         return verdict.hold ? { status: "ask", text: verdict.say, hold: verdict.hold } : { status: "ask", text: verdict.say, denied: true };

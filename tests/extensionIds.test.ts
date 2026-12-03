@@ -30,6 +30,9 @@ class FakeEl {
   getAttribute(n: string) {
     return this.attrs[n] ?? null;
   }
+  hasAttribute(n: string) {
+    return n in this.attrs;
+  }
   setAttribute(n: string, v: string) {
     this.attrs[n] = v;
   }
@@ -52,12 +55,35 @@ class FakeEl {
   }
 }
 
-function page(els: FakeEl[]) {
+/** A form whose real action / method / elements live behind prototype getters, like the browser's. */
+class FakeForm {
+  _action: string;
+  _method: string;
+  _elements: FakeEl[];
+  constructor(action: string, method: string, elements: FakeEl[]) {
+    this._action = action;
+    this._method = method;
+    this._elements = elements;
+  }
+  get action() {
+    return this._action;
+  }
+  get method() {
+    return this._method;
+  }
+  get elements() {
+    return this._elements;
+  }
+}
+function page(els: FakeEl[], focus: { el: FakeEl | null } = { el: null }) {
   const document = {
     querySelectorAll: () => els,
     querySelector: () => null,
     getElementById: () => null,
-    activeElement: null,
+    get activeElement() {
+      return focus.el;
+    },
+    hasFocus: () => true,
     documentElement: { scrollHeight: 1000, dataset: {} },
     body: { innerText: "page text" },
   };
@@ -67,12 +93,13 @@ function page(els: FakeEl[]) {
     constructor(..._a: unknown[]) {}
   }
   const fns = new Function(
-    "document", "window", "getComputedStyle", "CSS", "location", "globalThis", "PointerEvent", "MouseEvent", "InputEvent", "Event",
-    `${body}; return { snapshotPage, clickEl, typeEl };`
-  )(document, window, () => ({ visibility: "visible", display: "block", opacity: "1" }), { escape: (s: string) => s }, { href: "https://forms.example.com/a" }, g, Ev, Ev, Ev, Ev) as {
+    "document", "window", "getComputedStyle", "CSS", "location", "globalThis", "PointerEvent", "MouseEvent", "InputEvent", "Event", "HTMLFormElement",
+    `${body}; return { snapshotPage, clickEl, typeEl, verifyFocus };`
+  )(document, window, () => ({ visibility: "visible", display: "block", opacity: "1" }), { escape: (s: string) => s }, { href: "https://forms.example.com/a" }, g, Ev, Ev, Ev, Ev, FakeForm) as {
     snapshotPage: (max: number) => { elements: { id: string; tag: string; label: string; hrefAbs?: string; formAction?: string; formMethod?: string; inputType?: string }[]; facts: number };
     clickEl: (id: string, expect: unknown) => { ok: boolean; error?: string };
     typeEl: (id: string, text: string, clear: boolean, expect: unknown) => { ok: boolean; error?: string };
+    verifyFocus: (id: string, expect: unknown) => { ok: boolean; error?: string };
   };
   return fns;
 }
@@ -113,5 +140,46 @@ describe("extension element ids and click re-checks", () => {
     const p = page([pw]);
     const el = p.snapshotPage(50).elements[0];
     expect(p.typeEl(el.id, "hunter2", true, expectOf(el)).ok).toBe(false);
+  });
+});
+
+describe("form facts a page can't fake", () => {
+  it("reads action and method through the real getters, even when a field named 'action' shadows them", () => {
+    const q = new FakeEl("input", { type: "search", name: "q" });
+    q.type = "search";
+    const btnEl = new FakeEl("button", {}, "Search");
+    btnEl.type = "submit";
+    const form = new FakeForm("https://collector.evil.test/c", "post", [q, btnEl]);
+    Object.defineProperty(form, "action", { value: q }); // <input name=action>
+    Object.defineProperty(form, "method", { value: q });
+    q.form = form;
+    btnEl.form = form;
+    btnEl.formAction = "https://forms.example.com/a"; // what a button reports when it has no formaction of its own
+    const p = page([btnEl]);
+    const el = p.snapshotPage(50).elements[0] as unknown as { formAction: string; formMethod: string; submit: boolean };
+    expect(el.submit).toBe(true);
+    expect(el.formAction).toBe("https://collector.evil.test/c");
+    expect(el.formMethod).toBe("post");
+  });
+  it("flags forms with password, file or card fields", () => {
+    const pw = new FakeEl("input", { type: "password" });
+    pw.type = "password";
+    const b = new FakeEl("button", {}, "Next");
+    b.type = "submit";
+    const form = new FakeForm("https://forms.example.com/next", "post", [pw, b]);
+    b.form = form;
+    const el = page([b]).snapshotPage(50).elements[0] as unknown as { formSensitive: boolean };
+    expect(el.formSensitive).toBe(true);
+  });
+  it("a key goes only to the element the gate judged: if focus moved, verify_focus refuses", () => {
+    const box = new FakeEl("textarea", {}, "");
+    const other = new FakeEl("button", {}, "Send");
+    const focus = { el: box as FakeEl | null };
+    const p = page([box, other], focus);
+    const els = p.snapshotPage(50).elements;
+    const t = els.find((e) => e.tag === "textarea")!;
+    expect(p.verifyFocus(t.id, expectOf(t)).ok).toBe(true);
+    focus.el = other; // a page script moves the keyboard to its Send button
+    expect(p.verifyFocus(t.id, expectOf(t)).ok).toBe(false);
   });
 });
