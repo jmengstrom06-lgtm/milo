@@ -111,9 +111,8 @@ describe("if the app's own shutdown stalls (audio teardown after will-quit), a w
   it.skipIf(process.platform === "win32")("kills a process that is still Milo", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-wd-"));
     const bin = path.join(dir, "Milo");
-    fs.copyFileSync("/bin/sleep", bin);
-    fs.chmodSync(bin, 0o755);
-    const p = spawn(bin, ["30"], { stdio: "ignore" });
+    fs.symlinkSync(process.execPath, bin); // a long-running process whose name is "Milo" (some Linux sleeps can't be renamed)
+    const p = spawn(bin, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
     try {
       await new Promise((r) => setTimeout(r, 100));
       expect(alive(p.pid!)).toBe(true);
