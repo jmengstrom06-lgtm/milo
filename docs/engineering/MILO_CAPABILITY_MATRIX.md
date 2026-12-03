@@ -40,6 +40,7 @@ Mac build: no runner assigned (GitHub capacity), cancelled.
 | Screen capture | static-screenshot benches | second monitor invisible; whole screen goes to the AI | Med |
 | Chrome extension + bridge | fake student (fakeBridge), unit | real WebSocket/native host never tested; two-profile reconnect loop (inferred) | High |
 | D2L session | fake D2L, unit | real SSO/MFA untestable in CI | Med |
+| Canvas / Blackboard / Moodle (preview) | fake Canvas, Blackboard, Moodle; unit (tests/lms*.test.ts) | no real school account read yet; not wired to radar, Home or answers (docs/engineering/LMS_SUPPORT.md) | High |
 | Voice in / out | manual only | no audio fixtures or voice-to-action tests | Med |
 | Supabase auth / AI door / quotas | unit (target guard); test copy live-verified | no function or RLS tests in CI | High |
 | Google Docs / Calendar | fake docs benches | real OAuth untestable in CI | Med |
