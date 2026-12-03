@@ -237,7 +237,7 @@ describe("'do the whole thing for me' with the due list up", () => {
 
 // Review of #130: with the due list up, these must never start a do-it-for-me job.
 describe("due list: not an ask to do it", () => {
-  it.each(["don't do it for me", "I don't want you to do it for me", "please don't do the whole thing for me", "I'm slammed", "I'm swamped this week", "I'm out of time, what else is due"])(
+  it.each(["don't do it for me", "I don't want you to do it for me", "please don't do the whole thing for me", "I'm slammed", "I'm swamped this week", "I'm out of time, what else is due", "don't just do it for me", "I'd rather you didn't do it for me", "can you not do it for me"])(
     "%s",
     (said) => expect(parseRadar(said, true)?.do).not.toBe("do_first")
   );

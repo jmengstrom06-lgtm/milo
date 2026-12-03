@@ -360,7 +360,7 @@ export function parseOfferAnswer(raw: string): "together" | "do" | "do_submit" |
   if (/\b(submit|turn (it|this|that) in|hand (it|this) in|turn in)\b/.test(t) && !/\b(don'?t|do not|not|never|without)\b.{0,20}\b(submit|turn|hand)/.test(t)) return "do_submit";
   if (/\b(teach (me|it)|explain (it|this|that)|learn (it|this)|show me how|walk me through the (material|concepts?)|i don'?t (get|understand) (it|this))\b/.test(t)) return "teach";
   if (/^(no|nope|nah|not (now|yet|right now|today)|later|maybe later|never ?mind|i'?m good|no thanks?|not now thanks?)\b/.test(t)) return "no";
-  if (/\b(don'?t|do not|never|no need to)( (want|need) (you )?to)?( you)? (do|finish|complete)\b/.test(t)) return null; // "don't do it for me" is not a yes
+  if (/\b(don'?t|didn'?t|do not|never|no need to|not)( (want|need) (you )?to)?( you)?( (just|really|actually))? (do|finish|complete)\b/.test(t)) return null; // "don't do it for me" is not a yes
   if (/\b(do it (for me|yourself|all|by yourself)|you do it|do the (whole|entire) (thing|assignment)|just do it|you (can )?(do|handle|take care of) it|do it (all )?(on your own|alone)|(by|for) yourself|do (it|this|that) for me|^(just )?do it (but|without)\b|finish it for me|complete it (for me)?|i'?m (slammed|swamped|out of time))\b/.test(t)) return "do";
   if (/^(yes|yeah|yep|yup|sure|ok(ay)?|let'?s (do it|go|start)|together|help me|work through it|with me|go( ahead)?|start|sounds good|please|do it with me)\b/.test(t)) return "together";
   return null;
