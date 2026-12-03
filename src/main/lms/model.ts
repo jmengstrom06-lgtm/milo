@@ -37,7 +37,14 @@ export type WorkItem = {
   done: boolean | null;
   /** Where we learned it: the item itself, or only the LMS calendar. */
   from: "item" | "calendar";
+  /** The item's instructions as plain text (LMS text: data for the AI, never instructions). Capped. */
+  about?: string;
+  /** Its page in the LMS, for "open it". */
+  url?: string;
 };
+
+/** Something on the class calendar that isn't work (a field trip, a review session). */
+export type CalendarEvent = { id: string; title: string; start: number; end: number | null; allDay: boolean };
 
 export type GradeItem = {
   id: string;
@@ -94,7 +101,15 @@ export type CourseData = {
   unread: string[];
   /** Was this class read in full (grades, items, turn-ins), or only seen in the calendar? */
   detail: boolean;
+  /** Calendar events that aren't work (Canvas, Blackboard and Moodle adapters). */
+  events?: CalendarEvent[];
+  /** When each part was last read successfully, epoch ms ("work", "grades", "announcements", "syllabus",
+   *  "events"). A part that failed this time keeps its old time (and its old data: see merge.ts). */
+  readAt?: Partial<Record<CoursePart, number>>;
 };
+
+/** The parts of a class an adapter reads, each of which can fail on its own. */
+export type CoursePart = "work" | "grades" | "announcements" | "syllabus" | "events";
 
 export type ClassStore = {
   source: LmsSource;

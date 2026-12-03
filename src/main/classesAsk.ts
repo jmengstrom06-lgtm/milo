@@ -4,6 +4,7 @@
 // Things that need doing (exact "what do I need" math, a discussion post, quiz prep, opening a page) come
 // back as an action for Milo to run.
 
+import { unmark } from "./lms/safeText";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { snapshotText, type Snapshot, type SyllabusPart } from "./classData";
@@ -70,7 +71,6 @@ export const RULES = `You answer a college student's questions about their own c
 export const MAX_SYLLABUS_PDF = 4_000_000;
 export const MAX_SYLLABUS_TEXT = 8000;
 /** Syllabus text as data: inside its own markers, with anything that looks like a marker taken out. (pure) */
-const unmark = (t: string) => t.normalize("NFKC").replace(/<[^<>]*syllabus[\s_-]*data[^<>]*>?/gi, " ").replace(/syllabus[\s_-]*data/gi, "syllabus");
 const asData = (t: string) => unmark(t).slice(0, MAX_SYLLABUS_TEXT);
 const label = (t: string) => unmark(t).replace(/["<>\n]/g, " ").slice(0, 120);
 
