@@ -9,13 +9,22 @@ export const MAX_LMS_TEXT = 60000;
  *  characters) hide text from a reader but not from the AI: removed. (pure) */
 export const stripFormat = (t: string) => t.replace(/\p{Cf}/gu, "");
 
-/** Any text that looks like one of our data fences (opening or closing, any spacing or case) is defused, so LMS
- *  text can't end its own fence early or start a new one. (pure) */
+/** Anything that could pass for one of our data fences (opening or closing, any spacing or case, hidden with
+ *  invisible characters or full-width letters) is defused, so LMS text can't end its own fence early or start a new
+ *  one. Only tag syntax is touched: ordinary words like "LMS data privacy" stay as written. (pure) */
 export function unmark(t: string): string {
   return stripFormat(t.normalize("NFKC"))
-    .replace(/<[^<>]*(syllabus|lms)[\s_-]*data[^<>]*>?/gi, " ")
-    .replace(/(syllabus|lms)[\s_-]*data/gi, "$1");
+    .replace(/<[\s/!]*(?:syllabus|lms)[\s_-]*data\b(?:[^<>]{0,200}>)?/gi, " ") // a tag that starts with the marker, closed or not
+    .replace(/<[^<>]{0,60}?(?:syllabus|lms)[\s_-]*data[^<>]{0,200}>/gi, " "); // the marker inside any other tag
 }
+
+/** One line of LMS text for a prompt (a title, a name, a grade as shown): defused, no line breaks, capped. (pure) */
+export const oneLine = (t: string | null | undefined, max = 200): string =>
+  unmark(String(t ?? ""))
+    .replace(/[\r\n\u2028\u2029\u0085]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
 /** HTML from the LMS as plain text: tags out, paragraphs kept as line breaks, entities decoded. (pure) */

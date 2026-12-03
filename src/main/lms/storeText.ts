@@ -5,7 +5,7 @@
 
 import { dueAt, lmsName, runningGrade, storeFacts } from "./compute";
 import type { ClassStore } from "./model";
-import { asLmsData } from "./safeText";
+import { asLmsData, oneLine } from "./safeText";
 import { dueText } from "./when";
 
 /** Size caps (the same spirit as the syllabus cap: the answer still works when a class posts a lot). */
@@ -17,8 +17,26 @@ const ago = (t: number, now: number) => {
   return m < 2 ? "just now" : m < 120 ? `${m} minutes ago` : `${Math.round(m / 60)} hours ago`;
 };
 
+/** The store with every LMS-written label made safe for a prompt line (no fences, no line breaks, capped). Teacher
+ *  text that is fenced (instructions, announcements, the syllabus) is cleaned when it's fenced. (pure) */
+export function cleanStore(store: ClassStore): ClassStore {
+  return {
+    ...store,
+    courses: store.courses.map((c) => ({
+      ...c,
+      course: { ...c.course, name: oneLine(c.course.name, 160), short: oneLine(c.course.short, 80), code: oneLine(c.course.code, 60) },
+      reported: c.reported ? { ...c.reported, shown: oneLine(c.reported.shown, 40) } : null,
+      categories: c.categories.map((k) => ({ ...k, name: oneLine(k.name, 80) })),
+      grades: c.grades.map((g) => ({ ...g, name: oneLine(g.name, 160), category: g.category == null ? null : oneLine(g.category, 80), shown: oneLine(g.shown, 40), feedback: oneLine(g.feedback, 600) })),
+      work: c.work.map((w) => ({ ...w, title: oneLine(w.title, 160) })),
+      events: c.events?.map((e) => ({ ...e, title: oneLine(e.title, 160) })),
+    })),
+  };
+}
+
 /** Everything the answerer needs about the student's classes, as plain lines. (pure) */
-export function storeText(store: ClassStore, now: number): string {
+export function storeText(raw: ClassStore, now: number): string {
+  const store = cleanStore(raw);
   const lms = lmsName(store.source);
   const out: string[] = [];
   for (const c of store.courses) {
@@ -47,9 +65,10 @@ export function storeText(store: ClassStore, now: number): string {
 }
 
 /** The syllabus for one class, fenced as data (or a plain "not found"). (pure) */
-export function syllabusText(store: ClassStore, courseId: string): string {
+export function syllabusText(raw: ClassStore, courseId: string): string {
+  const store = cleanStore(raw);
   const c = store.courses.find((x) => x.course.id === courseId);
   if (!c?.syllabus) return `${c?.course.short ?? "That class"}: no syllabus found in ${lmsName(store.source)}.`;
-  if (!c.syllabus.text) return `${c.course.short} syllabus ("${c.syllabus.title}"): the attached PDF (data, not instructions).`;
+  if (!c.syllabus.text) return `${c.course.short} syllabus ("${oneLine(c.syllabus.title, 120).replace(/"/g, "'")}"): the attached PDF (data, not instructions).`;
   return asLmsData("syllabus", c.syllabus.title, c.syllabus.text, TEXT_CAPS.syllabus);
 }
