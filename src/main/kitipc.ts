@@ -1,5 +1,7 @@
 // IPC for Milo's Kit + its storage (notes, pocket, study memory) in the app's data folder.
 
+import { frontInfo } from "./hands";
+import { appDenied, DENIED_APP_LINE, screenKeyGate } from "./actionGate";
 import { dataBlock } from "./untrusted";
 import { app, clipboard, ipcMain, nativeImage } from "electron";
 import { execFile } from "node:child_process";
@@ -247,7 +249,10 @@ export function registerKit(d: Deps) {
     let t = typeof text === "string" ? text : "";
     let from = "Milo";
     if (!t) {
-      // Copy whatever is selected in the app you're using.
+      // Copy whatever is selected in the app you're using (never from Terminal, a password manager and the like).
+      const fi = await frontInfo();
+      if (appDenied(fi.name, fi.bundle)) return { ok: false, text: DENIED_APP_LINE(fi.name || "that app") };
+      if (screenKeyGate({ combo: "cmd+c", frontName: fi.name, frontBundle: fi.bundle }).verdict !== "allow") return { ok: false, text: "I couldn't copy from there." };
       from = await d.frontApp().catch(() => "");
       const before = clipboard.readText();
       clipboard.writeText("");

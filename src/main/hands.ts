@@ -8,6 +8,7 @@ import { app, clipboard } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { native } from "./native";
+import { whyNotOpen } from "./fileSafety";
 import { appDenied, DENIED_APP_LINE, type AxFacts } from "./actionGate";
 
 /** Try the native helper. true = done, false = not available (use osascript). Throws on a real error. */
@@ -59,12 +60,21 @@ export async function assertSafeFront() {
   if (appDenied(f.name, f.bundle)) throw new Error(f.name || f.bundle ? DENIED_APP_LINE(f.name || f.bundle) : "I couldn't tell which app is in front, so I stopped.");
 }
 /** An app's bundle id, from its name ("" if it isn't installed or can't be read). */
+/** Read without ever showing a "Where is X?" dialog: the app's own Info.plist, found in the app folders or by
+ *  Spotlight, each with a short timeout. */
 export async function bundleOf(name: string): Promise<string> {
-  try {
-    return (await run("osascript", ["-e", `id of application "${name.replace(/"/g, "")}"`])).trim();
-  } catch {
-    return "";
+  const quick = (cmd: string, args: string[], ms: number) =>
+    new Promise<string>((resolve) => execFile(cmd, args, { timeout: ms }, (err, out) => resolve(err ? "" : String(out).trim())));
+  const file = `${String(name ?? "").replace(/[/\0]/g, "").replace(/\.app$/i, "")}.app`;
+  if (file === ".app") return "";
+  const dirs = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", path.join(app.getPath("home"), "Applications")];
+  let where = dirs.map((d) => path.join(d, file)).find((p) => fs.existsSync(p)) ?? "";
+  if (!where) {
+    const q = `kMDItemContentType == "com.apple.application-bundle" && kMDItemFSName == "${file.replace(/["\\*]/g, "")}"`;
+    where = (await quick("mdfind", [q], 3000)).split("\n").find((p) => p.endsWith(`/${file}`)) ?? "";
   }
+  if (!where) return "";
+  return quick("plutil", ["-extract", "CFBundleIdentifier", "raw", "-o", "-", path.join(where, "Contents", "Info.plist")], 2000);
 }
 /** What the accessibility tree says is at this screen point (null when it can't be read). */
 export async function elementAt(x: number, y: number): Promise<AxFacts | null> {
@@ -169,8 +179,24 @@ const KEYSTROKE = ["-e", "on run argv", "-e", 'tell application "System Events" 
  */
 export async function typeText(text: string) {
   await assertSafeFront();
-  // Native typing handles any character (accents, math symbols, emoji) and looks smooth on video.
-  if (text.length <= 2500 && (await viaNative("type", { text: text.replace(/\r\n?/g, "\n"), delayMs: 10 }, 15000 + text.length * 40))) return;
+  // Native typing handles any character (accents, math symbols, emoji) and looks smooth on video. It goes in
+  // small pieces, checking the app in front before each one: if Terminal & co. come forward mid-way, it stops.
+  if (text.length <= 2500) {
+    const chars = Array.from(text.replace(/\r\n?/g, "\n"));
+    let native = true;
+    for (let i = 0; i < chars.length; i += 120) {
+      if (i > 0) await assertSafeFront();
+      const ok = await viaNative("type", { text: chars.slice(i, i + 120).join(""), delayMs: 10 }, 15000 + 120 * 40);
+      if (!ok) {
+        if (i === 0) {
+          native = false;
+          break;
+        }
+        throw new Error("I lost the keyboard partway through typing, so I stopped.");
+      }
+    }
+    if (native) return;
+  }
   const t = plainify(text);
   try {
     if (/^[\x20-\x7E\n\t]*$/.test(t) && t.length <= 2500) {
@@ -178,9 +204,13 @@ export async function typeText(text: string) {
       for (let li = 0; li < lines.length; li++) {
         const line = lines[li];
         for (let i = 0; i < line.length; i += 48) {
+          if (li > 0 || i > 0) await assertSafeFront();
           await run("osascript", [...KEYSTROKE, line.slice(i, i + 48)]);
         }
-        if (li < lines.length - 1) await run("osascript", ["-e", 'tell application "System Events" to key code 36']);
+        if (li < lines.length - 1) {
+          await assertSafeFront();
+          await run("osascript", ["-e", 'tell application "System Events" to key code 36']);
+        }
       }
       return;
     }
@@ -384,9 +414,9 @@ export async function openLatestDownload(): Promise<string> {
     .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
     .sort((a, b) => b.t - a.t);
   if (!files.length) throw new Error("Your Downloads folder is empty.");
-  // never run a program or script from Downloads: those open in Terminal or install things
-  if (/\.(app|command|sh|bash|zsh|tool|terminal|pkg|mpkg|dmg|scpt|scptd|applescript|workflow|shortcut|jar|py|rb|pl|js|exe|bin|run|osascript|webloc|inetloc|fileloc|configprofile|mobileconfig)$/i.test(files[0].f))
-    throw new Error(`The newest download, ${files[0].f}, is a program or script. I don't open those: open it yourself if you trust it.`);
+  // never open a program, script or shortcut from Downloads (checked by what the file is, not just its name)
+  const why = whyNotOpen(path.join(dir, files[0].f));
+  if (why) throw new Error(why);
   await run("open", [path.join(dir, files[0].f)]);
   await sleep(1800); // give Preview / Word / the browser a moment to show it
   return files[0].f;
