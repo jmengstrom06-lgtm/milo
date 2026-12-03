@@ -255,3 +255,108 @@ describe("consent: only the card's Yes grants, once, for that exact action", () 
     expect(settle(screenKeyGate({ combo: "enter", frontName: "Mail", frontBundle: "com.apple.mail" }), c).go).toBe(false);
   });
 });
+
+describe("re-review: Space, clobbered forms, screen labels, redirects", () => {
+  const ctx = { url: "https://forms.example.com/apply", lmsHosts: LMS, studentText: "fill out the form", taskKey: "t1" };
+  it("Space and Enter press the focused thing: fine only in a text box", () => {
+    expect(keyClass("space")).toBe("submit");
+    expect(webKeyGate("space", { tag: "textarea", label: "Comment" }, ctx).verdict).toBe("allow");
+    for (const el of [btn("Send"), { tag: "input", inputType: "checkbox", label: "I agree" }, { tag: "input", inputType: "radio", label: "A" }, { tag: "summary", label: "More" }, { tag: "select", label: "Pick" }, { tag: "a", href: "https://forms.example.com/x", label: "x" }, { tag: "div", role: "button", label: "Go" }] as ElFacts[]) {
+      expect(webKeyGate("space", el, ctx).verdict).toBe("confirm");
+      expect(webKeyGate("enter", el, ctx).verdict).toBe("confirm");
+    }
+    expect(webKeyGate("space", undefined, ctx).verdict).toBe("confirm");
+    expect(screenKeyGate({ combo: "space", frontName: "Google Chrome", frontBundle: "com.google.Chrome" }).verdict).toBe("confirm");
+  });
+  it("a clobbered or unreadable form action never falls back to the page", () => {
+    const g = clickGate(btn("Go", { submit: true, formMethod: "get", formSearch: true, formAction: "[object HTMLInputElement]" }), ctx);
+    expect(g.verdict).toBe("confirm");
+    const search: ElFacts = { tag: "input", inputType: "search", label: "Search", formMethod: "get", formSearch: true, formAction: "[object HTMLInputElement]" };
+    expect(webKeyGate("enter", search, ctx).verdict).toBe("confirm");
+  });
+  it("screen mode in a browser: page buttons, links and pressable areas ask, whatever their label says", () => {
+    const at = { x: 10, y: 10 };
+    const f = { frontName: "Google Chrome", frontBundle: "com.google.Chrome", at };
+    for (const role of ["AXButton", "AXLink"]) expect(screenClickGate({ ...f, ax: { role, label: "Next", bundle: "com.google.Chrome", app: "Google Chrome" } }).verdict).toBe("confirm");
+    expect(screenClickGate({ ...f, ax: { role: "AXGroup", label: "Search", bundle: "com.google.Chrome", app: "Google Chrome", press: true } }).verdict).toBe("confirm");
+    expect(screenClickGate({ ...f, ax: { role: "AXTextArea", label: "", bundle: "com.google.Chrome", app: "Google Chrome" } }).verdict).toBe("allow");
+    // a native app's own clearly labeled button is still fine
+    expect(screenClickGate({ frontName: "Notes", frontBundle: "com.apple.Notes", at, ax: { role: "AXButton", label: "New Note", bundle: "com.apple.Notes", app: "Notes" } }).verdict).toBe("allow");
+  });
+  it("same-site addresses that act on a visit ask", () => {
+    const from = { from: "https://forms.example.com/a", lmsHosts: LMS, studentText: "x" };
+    for (const u of ["https://forms.example.com/account/delete", "https://forms.example.com/logout", "https://forms.example.com/x?action=unsubscribe", "https://forms.example.com/x?token=abc", "https://forms.example.com/checkout"])
+      expect(navGate(u, from).verdict).toBe("confirm");
+    expect(navGate("https://forms.example.com/help?q=how+to+cancel+a+class", from).verdict).toBe("allow");
+  });
+  it("a redirect is judged by where it really goes", () => {
+    const from = { from: "https://forms.example.com/a", lmsHosts: LMS, studentText: "x" };
+    expect(navGate("https://forms.example.com/go?next=https://attacker.test/", from).verdict).toBe("confirm");
+    expect(navGate("https://www.google.com/url?q=https://attacker.test/x", { ...from, from: "https://www.google.com/search?q=frogs" }).verdict).toBe("confirm");
+    expect(navGate("https://forms.example.com/go?url=javascript:alert(1)", from).verdict).toBe("deny");
+    expect(navGate("https://forms.example.com/go?next=/home", from).verdict).toBe("allow");
+  });
+  it("shared hosting and exact names", () => {
+    expect(siteOf("sites.google.com")).toBe("sites.google.com");
+    expect(navGate("https://sites.google.com/view/x", { from: "https://docs.google.com/a", lmsHosts: [], studentText: "x" }).verdict).toBe("confirm");
+    expect(siteOf("a.storage.googleapis.com")).toBe("a.storage.googleapis.com");
+    expect(studentNamesHost("ask gemini about cells", "gemini.google.com")).toBe(true);
+    expect(studentNamesHost("ask gemini about cells", "mail.google.com")).toBe(false);
+  });
+  it("a lookalike class site asks, even from a search", () => {
+    const g = navGate("https://tcu-brightspace.attacker.test/login", { lmsHosts: LMS, studentText: "x" });
+    expect(g.verdict === "confirm" && g.card).toMatch(/class site/);
+  });
+});
+
+describe("re-review: friction that stays safe", () => {
+  const search: ElFacts = { tag: "textarea", label: "Search", name: "q", formMethod: "get", formAction: "https://www.google.com/search" };
+  it("Enter in a search engine's own box (name=q, GET, its own results path) goes", () => {
+    expect(webKeyGate("enter", search, { url: "https://www.google.com/", lmsHosts: [], studentText: "x" }).verdict).toBe("allow");
+    expect(webKeyGate("enter", { ...search, formAction: "https://www.bing.com/search" }, { url: "https://www.bing.com/", lmsHosts: [], studentText: "x" }).verdict).toBe("allow");
+    expect(webKeyGate("enter", { ...search, formAction: "https://duckduckgo.com/" }, { url: "https://duckduckgo.com/", lmsHosts: [], studentText: "x" }).verdict).toBe("allow");
+  });
+  it("…and nowhere else", () => {
+    const g = (el: ElFacts, url: string) => webKeyGate("enter", el, { url, lmsHosts: [], studentText: "x" }).verdict;
+    expect(g({ ...search, formMethod: "post" }, "https://www.google.com/")).toBe("confirm");
+    expect(g({ ...search, name: "query" }, "https://www.google.com/")).toBe("confirm");
+    expect(g({ ...search, formAction: "https://attacker.test/search" }, "https://www.google.com/")).toBe("confirm");
+    expect(g(search, "https://google.attacker.test/")).toBe("confirm");
+    expect(g(search, "http://www.google.com/")).toBe("confirm");
+    expect(g({ ...search, formAction: "[object HTMLInputElement]" }, "https://www.google.com/")).toBe("confirm");
+  });
+  it("results from one search: one task-level card, never for a lookalike, an exfil link or http", () => {
+    const ctx = { url: "https://www.google.com/search?q=frogs", lmsHosts: LMS, studentText: "find frog facts", taskKey: "t9" };
+    const g = clickGate({ tag: "a", href: "https://www.google.com/url?q=https://frogs.example.org/facts", label: "Frog facts" }, ctx);
+    expect(g.verdict === "confirm" && g.kind).toBe("results");
+    expect(g.verdict === "confirm" && g.key).toBe("results|t9|https://www.google.com");
+    const g2 = clickGate({ tag: "a", href: "https://another.example.net/frogs", label: "More" }, ctx);
+    expect(g2.verdict === "confirm" && g2.key).toBe("results|t9|https://www.google.com");
+    expect(clickGate({ tag: "a", href: "https://tcu-brightspace.attacker.test/", label: "Log in" }, ctx).verdict === "confirm" && clickGate({ tag: "a", href: "https://tcu-brightspace.attacker.test/", label: "Log in" }, ctx)).toMatchObject({ kind: "navigate" });
+    expect(clickGate({ tag: "a", href: "http://plain.example.org/", label: "x" }, ctx)).toMatchObject({ kind: "navigate" });
+    expect(clickGate({ tag: "a", href: `https://evil.test/?d=${"A".repeat(300)}`, label: "x" }, ctx).verdict).toBe("deny");
+  });
+  it("a results card opens up to 5 sites for 3 minutes, only in that task", () => {
+    let t = 0;
+    const c = new Consent(() => t);
+    const ctx = { url: "https://www.google.com/search?q=frogs", lmsHosts: LMS, studentText: "x", taskKey: "t9" };
+    const g = clickGate({ tag: "a", href: "https://a.example.org/", label: "A" }, ctx);
+    const s = settle(g, c);
+    c.grant(!s.go ? s.hold!.id : "");
+    for (let i = 0; i < 5; i++) expect(settle(g, c).go).toBe(true);
+    expect(settle(g, c).go).toBe(false);
+    expect(settle(clickGate({ tag: "a", href: "https://a.example.org/", label: "A" }, { ...ctx, taskKey: "t10" }), c).go).toBe(false);
+  });
+  it("the student's own class site: Next / Continue go; elsewhere one card covers the form's pages", () => {
+    const lms = { url: "https://tcu.brightspace.com/d2l/survey/1", lmsHosts: LMS, studentText: "x", taskKey: "t2" };
+    const next = btn("Next", { submit: true, formMethod: "post", formAction: "https://tcu.brightspace.com/d2l/survey/1/next" });
+    expect(clickGate(next, lms).verdict).toBe("allow");
+    expect(clickGate({ ...next, formSensitive: true }, lms).verdict).toBe("confirm");
+    expect(clickGate(btn("Submit", { submit: true, formMethod: "post" }), lms).verdict).toBe("confirm");
+    expect(clickGate(next, { ...lms, url: "https://other.brightspace.com/d2l/survey/1" }).verdict).toBe("confirm");
+    const other = { url: "https://club.example.org/join/1", lmsHosts: LMS, studentText: "x", taskKey: "t3" };
+    const step = clickGate(btn("Continue", { submit: true, formMethod: "post", formAction: "https://club.example.org/join/2" }), other);
+    expect(step.verdict === "confirm" && step.kind).toBe("form");
+    expect(clickGate(btn("Sign up", { submit: true, formMethod: "post", formAction: "https://club.example.org/join/2" }), other)).toMatchObject({ kind: "commit" });
+  });
+});

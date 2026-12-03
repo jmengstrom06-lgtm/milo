@@ -7,7 +7,7 @@
  * A grant is for that one exact action: Milo does that same action right away (it doesn't plan again and use
  * the yes on a lookalike), and the grant is then used up.
  */
-import type { Gate, HoldKind } from "./actionGate";
+import { FORM_PAGES, type Gate, type HoldKind } from "./actionGate";
 
 /** What exactly was held, so the yes is spent on that and nothing else. */
 export type HeldAction =
@@ -21,6 +21,15 @@ const HOLD_MS = 10 * 60e3; // a card left open longer than this is stale
 const GRANT_MS = 2 * 60e3; // a yes is used right away, or not at all
 const LONG_GRANT_MS = 3 * 60e3; // typing this text / opening this app: a few tries within a few minutes
 const LONG_USES = 5;
+const FORM_MS = 10 * 60e3;
+/** How far one yes reaches: one action, except typing / opening one app (a few tries), opening results from one
+ *  search (5 sites), and going through one form (its pages: Next / Continue, never a submit, send or pay). */
+export function grantSpan(kind: HoldKind): { uses: number; ms: number } {
+  if (kind === "type" || kind === "open_app") return { uses: LONG_USES, ms: LONG_GRANT_MS };
+  if (kind === "results") return { uses: 5, ms: LONG_GRANT_MS };
+  if (kind === "form") return { uses: FORM_PAGES, ms: FORM_MS };
+  return { uses: 1, ms: GRANT_MS };
+}
 
 export class Consent {
   private pending: Hold | null = null;
@@ -42,8 +51,7 @@ export class Consent {
   grant(id: string): Hold | null {
     const h = this.current();
     if (!h || !id || h.id !== id) return null;
-    const long = h.kind === "type" || h.kind === "open_app";
-    this.grants.set(h.key, { until: this.now() + (long ? LONG_GRANT_MS : GRANT_MS), uses: long ? LONG_USES : 1 });
+    this.grants.set(h.key, { until: this.now() + grantSpan(h.kind).ms, uses: grantSpan(h.kind).uses });
     this.pending = null;
     this.granted = { ...h, at: this.now() };
     return h;

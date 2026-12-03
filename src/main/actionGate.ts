@@ -9,7 +9,9 @@
 import { needsYes, TURN_IN_LINE } from "./commit";
 import { APPS, SITES } from "./quick";
 
-export type HoldKind = "open_app" | "type" | "key" | "click" | "commit" | "navigate";
+/** results / form: one card for a bounded run of steps in this task (open results from one search; go through
+ *  one form's pages), capped in uses and time (see consent.ts). Every other kind is one card per action. */
+export type HoldKind = "open_app" | "type" | "key" | "click" | "commit" | "navigate" | "results" | "form";
 export type Gate =
   | { verdict: "allow" }
   | { verdict: "confirm"; kind: HoldKind; key: string; card: string }
@@ -124,6 +126,7 @@ export function keyClass(combo: string): KeyClass {
   if (["f3", "f4"].includes(key) && mods.size === 0) return "deny"; // Mission Control / Launchpad
   // sends, submits, runs, opens, switches apps
   if (key === "enter") return "submit";
+  if (key === "space" && mods.size === 0) return "submit"; // presses a focused button, ticks a box: only typing if it's a text box
   if (key === "space" && mods.has("alt")) return "submit"; // launchers (Alfred, Raycast)
   if (mods.has("cmd") && ["s", "q", "o", "delete", "tab", "down"].includes(key)) return "submit";
   if (has(mods, "cmd", "shift") && ["s", "delete"].includes(key)) return "submit";
@@ -139,7 +142,8 @@ const comboKey = (combo: string) => {
   return `${[...mods].sort().join("+")}+${key}`;
 };
 
-/** A key press in screen mode (no page facts: only the keys and the app in front). */
+/** A key press in screen mode (no page facts: only the keys and the app in front). Enter and Space can press
+ *  whatever is focused, which screen mode can't see, so they always ask. */
 export function screenKeyGate(o: { combo: string; frontName: string; frontBundle: string | null }): Gate {
   if (appDenied(o.frontName, o.frontBundle)) return deny(DENIED_APP_LINE(o.frontName));
   const c = keyClass(o.combo);
@@ -159,9 +163,10 @@ const PUBLIC_SUFFIXES = [
   "herokuapp.com", "blogspot.com", "wordpress.com", "wixsite.com", "squarespace.com", "weebly.com", "notion.site", "azurewebsites.net",
   "cloudfront.net", "s3.amazonaws.com", "appspot.com", "glitch.me", "onrender.com", "fly.dev", "ngrok.io", "ngrok-free.app", "replit.app",
   "repl.co", "surge.sh", "neocities.org", "carrd.co", "framer.app", "webflow.io", "sharepoint.com", "canva.site", "translate.goog",
-  "codeberg.page", "deno.dev", "railway.app",
+  "codeberg.page", "deno.dev", "railway.app", "sites.google.com", "googleusercontent.com", "storage.googleapis.com",
 ];
-/** The registrable site of a host: example.com for www.a.example.com, example.co.uk, me.github.io. */
+/** The registrable site of a host: example.com for www.a.example.com, example.co.uk, me.github.io. A host that is
+ *  itself a shared suffix (sites.google.com) is its own site, never part of google.com. */
 export function siteOf(host: string): string {
   const h = String(host ?? "").toLowerCase().replace(/\.$/, "");
   if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(":") || !h.includes(".")) return h;
@@ -203,13 +208,38 @@ export function exfilLike(u: URL): boolean {
   if (u.hash.length > 300) return true;
   return false;
 }
+/** Words in an address that do something even on a plain visit (log out, delete, pay, unsubscribe, a token). */
+const RISKY_URL_WORD = /(^|[^a-z])(delete|remove|logout|log-out|log_out|signout|sign-out|sign_out|unsubscribe|cancel|pay|payment|checkout|confirm|token)([^a-z]|$)/i;
+export function riskyUrl(u: URL): boolean {
+  if (RISKY_URL_WORD.test(decodeSafe(u.pathname))) return true;
+  for (const [k, v] of u.searchParams) if (RISKY_URL_WORD.test(k) || (/^[a-z_-]{2,20}$/i.test(v.trim()) && RISKY_URL_WORD.test(v.trim()))) return true;
+  return false;
+}
+function decodeSafe(s: string) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+/** A web address carried inside another one's query (?url=, ?next=, ?q=https://...), or a Google redirect link. */
+export function embeddedTarget(u: URL): string | null {
+  for (const [, v] of u.searchParams) {
+    const t = v.trim();
+    if (/^(https?:)?\/\//i.test(t)) return t.startsWith("//") ? `https:${t}` : t;
+    if (/^(javascript|data|file|vbscript):/i.test(t)) return t;
+  }
+  return null;
+}
 /** Everyday site names the student might say, mapped to one exact site each ("youtube" -> youtube.com). */
 const NAMED_SITES: [string, string][] = [
   ...Object.entries(SITES).map(([name, [url]]) => [name, siteOf(new URL(url).hostname)] as [string, string]),
-  ["google", "google.com"], ["chatgpt", "chatgpt.com"], ["chat gpt", "chatgpt.com"], ["claude", "claude.ai"], ["gemini", "google.com"],
+  ["google", "google.com"], ["chatgpt", "chatgpt.com"], ["chat gpt", "chatgpt.com"], ["claude", "claude.ai"],
   ["perplexity", "perplexity.ai"], ["bing", "bing.com"], ["duckduckgo", "duckduckgo.com"], ["khan academy", "khanacademy.org"],
   ["chegg", "chegg.com"], ["coursera", "coursera.org"],
 ];
+/** Names that mean one exact host, not a whole site ("gemini" is gemini.google.com, not all of google.com). */
+const NAMED_HOSTS: [string, string][] = [["gemini", "gemini.google.com"], ["google gemini", "gemini.google.com"]];
 /** Did the student's own words name this host? Only an exact host or site they said ("tcu.edu", "youtube.com"),
  *  or a site by its everyday name from a fixed list ("youtube"). Never a partial or any-TLD match. */
 export function studentNamesHost(studentText: string, host: string): boolean {
@@ -218,6 +248,7 @@ export function studentNamesHost(studentText: string, host: string): boolean {
   if (!h || !s.trim()) return false;
   const site = siteOf(h);
   if (s.includes(` ${h} `) || s.includes(` ${h.replace(/^www\./, "")} `) || s.includes(` ${site} `)) return true;
+  if (NAMED_HOSTS.some(([name, named]) => named === h && s.includes(` ${name} `))) return true;
   return NAMED_SITES.some(([name, named]) => named === site && s.includes(` ${name} `));
 }
 export type NavCtx = {
@@ -230,22 +261,40 @@ export function isLmsHost(host: string, lmsHosts: string[]): boolean {
   const h = String(host ?? "").toLowerCase().replace(/\.$/, "");
   return !!h && lmsHosts.some((x) => String(x ?? "").toLowerCase().replace(/^https?:\/\//, "").replace(/[/:].*$/, "") === h);
 }
+/** A host that looks like a school's class site but isn't the student's own (a lookalike sign-in page). */
+export const lmsLookalike = (host: string, lmsHosts: string[]) =>
+  !isLmsHost(host, lmsHosts) && /brightspace|d2l|desire2learn|instructure|canvas|blackboard|moodle|schoology|tcu/i.test(host);
+/** The search engines Milo uses, with each one's results path (exact hosts, https only). */
+export const SEARCH_ENGINES: Record<string, RegExp> = {
+  "www.google.com": /^\/search\/?$/, "www.bing.com": /^\/search\/?$/, "duckduckgo.com": /^\/(html\/?)?$/, "search.brave.com": /^\/search\/?$/,
+};
+export const isSearchResults = (u: URL | null) => !!u && u.protocol === "https:" && !!SEARCH_ENGINES[u.hostname] && SEARCH_ENGINES[u.hostname].test(u.pathname);
 /** Going to an address: a link on the page, or one the AI wants to open. */
-export function navGate(target: string, ctx: NavCtx): Gate {
+export function navGate(target: string, ctx: NavCtx, depth = 0): Gate {
   const u = parse(target);
   if (!u) return deny("That address doesn't look right, so I didn't open it.");
   if (u.protocol !== "https:" && u.protocol !== "http:") return deny(`I don't open ${u.protocol.replace(/:$/, "")}: addresses.`);
   if (u.username || u.password) return deny("I don't open addresses with a hidden sign-in in them.");
   const host = u.hostname.toLowerCase();
+  const exact = `nav|${u.origin}${u.pathname}${u.search}`;
+  // a redirect link (google.com/url?q=, ?next=, ?url=): judge where it really goes, as if going there directly
+  const inner = embeddedTarget(u);
+  if (inner) {
+    if (depth > 2) return deny("That link bounces through too many places, so I didn't open it.");
+    // judged from the page we're on now, never from the redirector: a same-site redirect to elsewhere is elsewhere
+    const g = navGate(inner, ctx, depth + 1);
+    if (g.verdict !== "allow") return g.verdict === "confirm" ? { ...g, key: exact } : g;
+  }
   const from = parse(ctx.from ?? "");
   const sameSite = !!from && /^https?:$/.test(from.protocol) && siteOf(from.hostname) === siteOf(host);
-  const known = sameSite || isLmsHost(host, ctx.lmsHosts) || studentNamesHost(ctx.studentText, host) || (/^(www\.)?google\.com$/.test(host) && /^\/search\/?$/.test(u.pathname));
-  const exact = `nav|${u.origin}${u.pathname}${u.search}`;
+  const known = sameSite || isLmsHost(host, ctx.lmsHosts) || studentNamesHost(ctx.studentText, host) || (host === "www.google.com" && /^\/search\/?$/.test(u.pathname));
   if (exfilLike(u)) {
     if (!known) return deny(`I didn't open that link: it goes to ${show(host, 40)} and carries a lot of data in the address.`);
     return confirm("navigate", exact, `That link carries a lot of data in its address. Want me to open it on ${show(host, 40)}?`);
   }
+  if (riskyUrl(u)) return confirm("navigate", exact, `That link can change something just by opening it (${show(u.pathname, 30)}). Want me to open it?`);
   if (known) return ALLOW;
+  if (lmsLookalike(host, ctx.lmsHosts)) return confirm("navigate", exact, `${show(host, 40)} looks like a class site but isn't yours. Want me to go there anyway?`);
   return confirm("navigate", exact, `Want me to go to ${show(host, 40)}? You didn't open that site.`);
 }
 
@@ -255,14 +304,16 @@ export type ElFacts = {
   elId?: string; // the extension's private id for this exact element
   tag: string; // the real tagName
   inputType?: string; // the real input type (the element's .type, not the attribute)
+  name?: string; // the element's name (a search box is name=q)
   role?: string;
   type?: string;
   label: string;
   href?: string; // the link's full address, as the browser resolved it
   submit?: boolean; // clicking it submits a form
-  formAction?: string; // where its form sends its data
+  formAction?: string; // where its form sends its data (read with the browser's own getter: can't be clobbered)
   formMethod?: string;
   formSearch?: boolean; // its form has a real <input type=search>
+  formSensitive?: boolean; // its form has a password, file or payment field
   editable?: boolean;
 };
 const AMBIGUOUS = /^(ok|okay|yes|y|go|confirm|accept|accept all|allow|agree|i agree|proceed|do it|run|execute|open|install|download|authorize|approve|grant|grant access|continue anyway|trust|enable|connect|link|×|x|→|>|»|✓|✔)$/i;
@@ -272,6 +323,9 @@ export function ambiguousLabel(label: string): boolean {
   if (!l || l.length < 2 || !/[\p{L}\p{N}]/u.test(l)) return true;
   return AMBIGUOUS.test(l.replace(/[.!]+$/, ""));
 }
+/** Labels that make a form send riskier (they never make anything safer). */
+const SIGNUP_WORDS = /\b(register|sign ?up|enroll|apply|join|subscribe|create (an )?account|agree)\b/i;
+const NEXT_LABEL = /^(next|next page|continue|save and continue|save & continue)$/i;
 const BUTTON_ROLES = /^(button|menuitem|menuitemcheckbox|option)$/i;
 function buttonish(el: ElFacts): boolean {
   const tag = (el.tag ?? "").toLowerCase();
@@ -283,25 +337,47 @@ function buttonish(el: ElFacts): boolean {
   if (tag === "a" && (!el.href || /^javascript:/i.test(el.href) || /#$/.test(el.href))) return true; // a "link" that's really a button
   return false;
 }
-export type WebCtx = { url: string; lmsHosts: string[]; studentText: string };
+/** A box you type text into (where Space and Enter are typing, or a send at most). */
+export function textBox(el: ElFacts | undefined): boolean {
+  if (!el) return false;
+  const tag = (el.tag ?? "").toLowerCase();
+  if (tag === "textarea" || el.editable) return true;
+  return tag === "input" && /^(|text|search|email|url|tel|number|password)$/.test((el.inputType ?? "").toLowerCase());
+}
+/** taskKey: what a task-level card (search results, one form) is tied to: this task or job step. */
+export type WebCtx = { url: string; lmsHosts: string[]; studentText: string; taskKey?: string };
 /** The exact action a yes is for: where the page is, and everything that tells this element apart. */
 export function elKey(el: ElFacts, url: string, verb = "click"): string {
   const u = parse(url);
   const page = u ? `${u.origin}${u.pathname}` : "";
   return [verb, page, el.elId ?? "", (el.tag ?? "").toLowerCase(), (el.role ?? "").toLowerCase(), (el.inputType ?? el.type ?? "").toLowerCase(), squash(el.label).toLowerCase().slice(0, 80), el.href ?? "", el.formAction ?? "", (el.formMethod ?? "").toLowerCase()].join("|");
 }
+/** Where a form sends: its own (unclobberable) action, or null if that can't be read. Never guessed from the page. */
+function formTarget(f: { formAction?: string }, page: URL | null): URL | null {
+  if (f.formAction) return parse(f.formAction);
+  return page;
+}
 /** A plain GET search on this same site: the one kind of form send that needs no yes. Decided only from the
  *  element types and the form's own method and address, never from a label. */
 function safeSearchSend(f: { formAction?: string; formMethod?: string; formSearch?: boolean }, pageUrl: string): boolean {
   const page = parse(pageUrl);
-  const to = parse(f.formAction ?? "") ?? page;
-  return !!page && !!to && !!f.formSearch && (f.formMethod ?? "").toLowerCase() === "get" && /^https?:$/.test(to.protocol) && siteOf(to.hostname) === siteOf(page.hostname) && !exfilLike(to);
+  const to = formTarget(f, page);
+  return !!page && !!to && !!f.formSearch && (f.formMethod ?? "").toLowerCase() === "get" && /^https?:$/.test(to.protocol) && siteOf(to.hostname) === siteOf(page.hostname) && !exfilLike(to) && !riskyUrl(to);
+}
+/** Enter in a known search engine's own search box (name=q, GET, sending to its own results page). */
+function engineSearch(f: ElFacts, pageUrl: string): boolean {
+  const page = parse(pageUrl);
+  const to = f.formAction ? parse(f.formAction) : null;
+  if (!page || !to || page.protocol !== "https:" || to.protocol !== "https:") return false;
+  const path = SEARCH_ENGINES[page.hostname];
+  return !!path && to.hostname === page.hostname && path.test(to.pathname) && (f.formMethod ?? "").toLowerCase() === "get" && f.name === "q" && textBox(f) && !exfilLike(to);
 }
 /** A click on a real element of the page. (Graded work is checked before this: the student turns that in.) */
 export function clickGate(el: ElFacts | undefined, ctx: WebCtx): Gate {
   if (!el) return deny("That button isn't on the page anymore, so I didn't click anything.");
   const label = squash(el.label);
   const key = elKey(el, ctx.url);
+  const page = parse(ctx.url);
   // a commit word on the button itself (Send, Submit, Buy, Delete, Save on a calendar...): always the student's yes
   if (needsYes(label, ctx.url)) return confirm("commit", key, `It's all filled in. Want me to click "${show(label, 30)}"?`);
   // a link: where does it go? (a new site gets the same card as going there directly)
@@ -309,25 +385,39 @@ export function clickGate(el: ElFacts | undefined, ctx: WebCtx): Gate {
     const u = parse(el.href);
     if (u && /^(mailto|tel|sms):$/i.test(u.protocol)) return confirm("commit", key, `That link starts a message or call. Want me to open it?`);
     const g = navGate(el.href, { from: ctx.url, lmsHosts: ctx.lmsHosts, studentText: ctx.studentText });
-    if (g.verdict === "confirm") return { ...g, key };
     if (g.verdict === "deny") return g;
+    if (g.verdict === "confirm") {
+      // a plain result on a search results page: one card covers opening results from this search (this task)
+      const real = u ? parse(embeddedTarget(u) ?? u.href) : null;
+      if (isSearchResults(page) && real && real.protocol === "https:" && !exfilLike(real) && !riskyUrl(real) && !lmsLookalike(real.hostname, ctx.lmsHosts) && ctx.taskKey)
+        return confirm("results", `results|${ctx.taskKey}|${page!.origin}`, `Want me to open results from this search? (Up to 5 sites, for this request.)`);
+      return { ...g, key };
+    }
   }
   // a button that sends a form: only a same-site GET search goes without a yes
   if (el.submit) {
-    const page = parse(ctx.url);
-    const to = parse(el.formAction ?? "") ?? page;
-    if (to && !/^https?:$/.test(to.protocol)) return deny("That form doesn't send to a web address, so I left it alone.");
+    if (el.formAction && !parse(el.formAction)) return confirm("commit", key, `I couldn't tell where that form sends. Want me to click "${show(label, 30) || "it"}"?`);
+    const to = formTarget(el, page);
+    if (!to) return confirm("commit", key, `I couldn't tell where that form sends. Want me to click "${show(label, 30) || "it"}"?`);
+    if (!/^https?:$/.test(to.protocol)) return deny("That form doesn't send to a web address, so I left it alone.");
     if (safeSearchSend(el, ctx.url)) return ALLOW;
-    if (to && page && siteOf(to.hostname) !== siteOf(page.hostname)) return confirm("commit", key, `That button sends the form to ${show(to.hostname, 40)}. Want me to click it?`);
-    if (to && exfilLike(to)) return confirm("commit", key, `That form sends a lot of data. Want me to click "${show(label, 30) || "it"}"?`);
+    if (page && siteOf(to.hostname) !== siteOf(page.hostname)) return confirm("commit", key, `That button sends the form to ${show(to.hostname, 40)}. Want me to click it?`);
+    if (exfilLike(to) || riskyUrl(to)) return confirm("commit", key, `That form sends a lot of data or changes something. Want me to click "${show(label, 30) || "it"}"?`);
+    // going through a form's pages (Next / Continue): never a sign-up, never a form with a password, file or card field
+    const plainStep = !!page && to.origin === page.origin && !el.formSensitive && !ambiguousLabel(label) && !SIGNUP_WORDS.test(label);
+    if (plainStep && isLmsHost(page!.hostname, ctx.lmsHosts) && NEXT_LABEL.test(label.replace(/[.!]+$/, ""))) return { verdict: "allow" };
+    if (plainStep && ctx.taskKey) return confirm("form", `form|${ctx.taskKey}|${page!.origin}`, `Want me to go through this form on ${show(page!.hostname, 40)}? (Up to ${FORM_PAGES} pages, for this request. Anything that submits, sends or pays still asks.)`);
     return confirm("commit", key, ambiguousLabel(label) ? `That button sends a form and has no clear name. Want me to click it?` : `Want me to click "${show(label, 30)}"? It sends the form.`);
   }
   // a button with no clear name: can't tell what it does
   if (buttonish(el) && ambiguousLabel(label)) return confirm("click", key, label ? `Want me to click "${show(label, 20)}"? I can't tell what it does.` : "Want me to click that unlabeled button? I can't tell what it does.");
   return ALLOW;
 }
+/** How many pages one "go through this form" card covers. */
+export const FORM_PAGES = 8;
 const AI_CHAT_HOSTS = /^(chatgpt\.com|chat\.openai\.com|claude\.ai|gemini\.google\.com|www\.perplexity\.ai|perplexity\.ai|copilot\.microsoft\.com)$/;
-/** A key press on a web page: Enter in a same-site GET search box is fine; anything that can send waits. */
+/** A key press on a web page. Enter and Space press whatever is focused: they go ahead only in a text box, and
+ *  Enter only where it's a plain search or a chat the student asked for. Anything else asks. */
 export function webKeyGate(combo: string, focused: ElFacts | undefined, ctx: WebCtx): Gate {
   const c = keyClass(combo);
   if (c === "deny") return deny("I don't use that shortcut: it opens things I'm not allowed to drive.");
@@ -336,11 +426,17 @@ export function webKeyGate(combo: string, focused: ElFacts | undefined, ctx: Web
   const u = parse(ctx.url);
   const host = u?.hostname.toLowerCase() ?? "";
   const where = focused ? elKey(focused, ctx.url, `key:${comboKey(combo)}`) : `key|${u ? u.origin + u.pathname : ""}|${comboKey(combo)}`;
+  if (key === "space" && mods.size === 0) {
+    if (textBox(focused)) return ALLOW; // typing a space
+    return confirm("click", where, `Want me to press Space on "${show(focused?.label ?? "", 24) || "what's selected"}"? That clicks it.`);
+  }
   if (key === "enter" && mods.size === 0) {
-    const searchBox = !!focused && (focused.tag ?? "").toLowerCase() === "input" && (focused.inputType ?? "").toLowerCase() === "search";
+    if (!textBox(focused)) return confirm("commit", where, `Want me to press Enter on "${show(focused?.label ?? "", 24) || "what's selected"}"? That clicks or sends it.`);
+    const searchBox = (focused!.tag ?? "").toLowerCase() === "input" && (focused!.inputType ?? "").toLowerCase() === "search";
     if (searchBox && safeSearchSend(focused!, ctx.url)) return ALLOW;
+    if (engineSearch(focused!, ctx.url)) return ALLOW;
     // "ask ChatGPT X": the student named that chat in this request, so sending to it is what they asked for
-    if (focused && AI_CHAT_HOSTS.test(host) && studentNamesHost(ctx.studentText, host) && (focused.editable || (focused.tag ?? "").toLowerCase() === "textarea")) return ALLOW;
+    if (AI_CHAT_HOSTS.test(host) && studentNamesHost(ctx.studentText, host) && (focused!.editable || (focused!.tag ?? "").toLowerCase() === "textarea")) return ALLOW;
     return confirm("commit", where, `Want me to press Enter in "${show(focused?.label ?? "", 24) || "this box"}"? That can send or submit it.`);
   }
   return confirm(key === "enter" ? "commit" : "key", where, keyCard(combo, host ? show(host, 30) : ""));
@@ -353,8 +449,9 @@ export function webTypeGate(el: ElFacts | undefined): Gate {
 }
 
 // ---------- screen mode (screenshots + the accessibility tree) ------------------------------------------------------
-/** What macOS's accessibility tree says is under a point: read on this Mac, not guessed from the screenshot. */
-export type AxFacts = { role: string; subrole?: string; label: string; bundle: string; app: string };
+/** What macOS's accessibility tree says is under a point: read on this Mac, not guessed from the screenshot.
+ *  press: the element itself can be pressed (it has the AXPress action). */
+export type AxFacts = { role: string; subrole?: string; label: string; bundle: string; app: string; press?: boolean };
 const AX_BUTTONS = /^(AXButton|AXMenuItem|AXMenuButton|AXMenuBarItem|AXLink|AXPopUpButton|AXDisclosureTriangle)$/;
 const TURN_IN = /^\W*(submit|turn (it )?in|hand in|finish attempt|submit (quiz|attempt|assignment|answers?|all|test|exam)|save (all )?and submit|finish (quiz|test|exam)|end (quiz|test|exam))\b/i;
 export const axKey = (ax: AxFacts, at: { x: number; y: number }, verb = "axclick") =>
@@ -362,6 +459,8 @@ export const axKey = (ax: AxFacts, at: { x: number; y: number }, verb = "axclick
 /** Same element as the one the student said yes to? (Read again right before the click.) */
 export const sameAx = (a: AxFacts | null, b: AxFacts | null) =>
   !!a && !!b && a.role === b.role && (a.subrole ?? "") === (b.subrole ?? "") && squash(a.label) === squash(b.label) && a.bundle.toLowerCase() === b.bundle.toLowerCase();
+/** Native Mac menus (not a web page's) where Return picks the highlighted option. */
+export const nativeMenu = (ax: AxFacts | null) => !!ax && !isBrowserBundle(ax.bundle) && /^(AXPopUpButton|AXComboBox|AXMenuButton)$/.test(ax.role);
 export function screenClickGate(o: { ax: AxFacts | null; frontName: string; frontBundle: string | null; double?: boolean; at: { x: number; y: number } }): Gate {
   if (appDenied(o.frontName, o.frontBundle)) return deny(DENIED_APP_LINE(o.frontName));
   if (!o.ax) return confirm("click", `click?|${String(o.frontBundle ?? "").toLowerCase()}|${Math.round(o.at.x / 20)},${Math.round(o.at.y / 20)}`, "Want me to click there? I couldn't read what that button is.");
@@ -370,8 +469,15 @@ export function screenClickGate(o: { ax: AxFacts | null; frontName: string; fron
   if (o.ax.role === "AXDockItem" || /com\.apple\.dock/i.test(o.ax.bundle)) return confirm("open_app", k, `Want me to open ${show(o.ax.label, 30) || "that"} from the Dock?`);
   if (o.double && /com\.apple\.finder/i.test(o.ax.bundle)) return confirm("open_app", k, `Want me to open "${show(o.ax.label, 30)}" in Finder?`);
   const label = squash(o.ax.label);
+  // in a browser the label comes from the web page, so it can't make a click safe: any button, link or pressable
+  // area on a page asks (the extension's checked facts are the way to click those without a card)
+  if (isBrowserBundle(o.ax.bundle)) {
+    if (TURN_IN.test(label)) return deny(TURN_IN_LINE);
+    if (/^(AXButton|AXLink|AXMenuButton|AXPopUpButton|AXMenuItem|AXDisclosureTriangle)$/.test(o.ax.role) || (o.ax.role === "AXGroup" && o.ax.press) || o.ax.press)
+      return confirm(needsYes(label, "") ? "commit" : "click", k, label ? `Want me to click "${show(label, 30)}" on this page?` : "Want me to click that on this page? I can't tell what it does.");
+    return ALLOW; // a text box, the page itself, a checkbox
+  }
   if (!AX_BUTTONS.test(o.ax.role)) return ALLOW; // a text box, a page, a cell, a checkbox: no commit there
-  if (isBrowserBundle(o.ax.bundle) && TURN_IN.test(label)) return deny(TURN_IN_LINE);
   if (needsYes(label, "") || /^\W*(save|done|reply|share|invite|confirm)\b/i.test(label)) return confirm("commit", k, `Want me to click "${show(label, 30)}"?`);
   if (ambiguousLabel(label)) return confirm("click", k, label ? `Want me to click "${show(label, 20)}"? I can't tell what it does.` : "Want me to click that unlabeled button? I can't tell what it does.");
   return ALLOW;
