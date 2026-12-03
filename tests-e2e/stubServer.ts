@@ -1,7 +1,8 @@
 // A stand-in for Milo's server, for the Mac smoke test. Runs on 127.0.0.1 only.
 // The real app is pointed here with MILO_SUPABASE_URL, so the smoke test needs no account, no keys and no network:
 // - sign-up hands back a fake guest session,
-// - every AI call ("claude") gets a canned answer (the router always picks "chat"; chat gets STUB_REPLY),
+// - every AI call ("claude") gets a canned answer (the router always picks "chat"; chat gets STUB_REPLY; the doc
+//   agent's plan makes one change, so a pasted paper opens the review panel with something in it),
 // - everything else answers "not here" (Milo already handles that like a server that is down).
 // Every request is recorded, so the test can prove the chat reply came from here.
 
@@ -40,10 +41,21 @@ export function minimal(s: Schema | undefined): unknown {
 type Tool = { name: string; input_schema?: Schema };
 type Block = { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; input: unknown };
 
+/** The doc agent's plan for a pasted paper: one rewrite of its first paragraph (enough to open the review panel). */
+export const STUB_PLAN = {
+  understood: "Fix the grammar in the paper.",
+  answer: "",
+  ops: [{ op: "rewrite_paragraph", para: 1, text: "Smoke check: Milo rewrote this paragraph so the review panel has a change to show.", why: "smoke check" }],
+  summary: "Smoke check: one change.",
+  cant: "",
+  notes: ["Smoke check: this is where the things only you can fix go."],
+};
+
 /** What the stand-in brain answers for one Messages API request. */
 export function answer(req: { tools?: Tool[]; tool_choice?: { type?: string; name?: string } }): Block[] {
   const tools = Array.isArray(req.tools) ? req.tools : [];
   if (tools.some((t) => t.name === "route")) return [{ type: "tool_use", id: "toolu_smoke_route", name: "route", input: { kind: "chat" } }];
+  if (tools.some((t) => t.name === "doc_plan")) return [{ type: "tool_use", id: "toolu_smoke_plan", name: "doc_plan", input: STUB_PLAN }];
   if (tools.length) {
     const forced = req.tool_choice?.type === "tool" ? req.tool_choice.name : undefined;
     const t = tools.find((x) => x.name === forced) ?? tools[0];
