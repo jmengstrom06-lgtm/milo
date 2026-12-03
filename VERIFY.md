@@ -7,10 +7,14 @@ gets the right result. For each area below: run its check, and only call it done
 
 1. `npm run typecheck` and `npx vitest run` (pure logic, about 1,000 tests).
 2. Push the branch. CI runs the real-AI benches in parallel (`.github/workflows/writing-eval.yml`):
-   `eval:writing`, `eval:doc`, `eval:classes`, `eval:assignments`, `eval:area`, `eval:guide`. Each push runs the
-   fixed PR slice (`EVAL_SLICE=pr`, every category; docs/engineering/EVAL_SLICES.md). When the PR is ready, add the
-   `full-evals` label: merge only when every check is green, including `full evals passed` (a full pass on the
-   exact commit). Locally, `EVAL_SLICE=pr npm run eval:classes` runs the slice; no variable = the full bench.
+   `eval:writing`, `eval:doc`, `eval:classes`, `eval:assignments`, `eval:area`, `eval:guide`. A push runs the
+   fixed PR slice (`EVAL_SLICE=pr`, every category; docs/engineering/EVAL_SLICES.md) of only the benches that push
+   changed, never the full suites. When the PR is final (reviewed, nothing left to push), add the `full-evals`
+   label: that runs the full suites once on that commit (only the benches the PR touches). A push after that takes
+   the label off: add it again on the new final commit. Merge only when every check is green, including
+   `full evals passed` (a full pass on the PR's current head commit). Every real-AI job has a dollar cap
+   (`MILO_EVAL_MAX_USD`) and fails over it. Locally, `EVAL_SLICE=pr npm run eval:classes` runs the slice; no
+   variable = the full bench.
 3. A bench that fails is a finding, not noise: read its `!!` line, fix the cause, push again. Never loosen a
    bench to make it pass unless the bench itself was wrong (say so in the commit).
 4. After it ships, read the student's next real log (below) and confirm the change did what it should.

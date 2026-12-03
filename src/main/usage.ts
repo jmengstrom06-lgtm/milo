@@ -10,6 +10,7 @@ import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
+import { checkBeforeCall, countCall } from "./evalSpendCap";
 
 /** $ per million tokens. Haiku 5.5 is 5x pricier for prompts over 100k tokens. */
 const PRICES: Record<string, { in: number; out: number; read: number; write: number; longIn?: number; longOut?: number }> = {
@@ -92,6 +93,8 @@ export function costLog(model: string, u: Usage, file = process.env.MILO_COST_LO
 export function record(model: string, u: Usage | undefined, image: boolean, stream = false) {
   if (!u) return;
   costLog(model, u, process.env.MILO_COST_LOG, stream);
+  // test runs with MILO_EVAL_MAX_USD: the run fails once it is over its dollar cap (evalSpendCap.ts)
+  countCall(costOf(model, u));
   // Streamed answers are only measured for the test cost log for now: counting them toward a student's daily
   // budget would change when the guardrails kick in, which is Jake's call (docs/engineering/AI_TEST_COSTS.md).
   if (stream) return;
@@ -139,6 +142,9 @@ export function budget(): Budget {
 let warned: Budget = "ok";
 /** Called before each AI call: which model to really use, or a refusal. */
 export function guard(model: string, hasImage: boolean, kind: "chat" | "work"): { model: string; refuse?: string } {
+  // a test run already over its dollar cap (MILO_EVAL_MAX_USD) pays for nothing more: the call is refused
+  const capped = checkBeforeCall();
+  if (capped) return { model, refuse: capped };
   if (ownKey()) return { model }; // a developer's own AI key on this Mac: they pay, no daily limit
   const b = budget();
   if (b !== warned) {
