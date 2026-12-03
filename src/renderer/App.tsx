@@ -1339,7 +1339,8 @@ export default function App() {
     []
   );
   /** Do a computer task: a long, multi-part one becomes a job (planned, checked, finished); a quick one just runs. */
-  const work = async (task: string, spoken: boolean, said = task) => {
+  /** said: the student's own words (what they said or typed), always passed on its own. */
+  const work = async (task: string, spoken: boolean, said: string) => {
     // writing on a document is the doc agent's job, never screen clicks
     const low = task.toLowerCase();
     if (WRITING_WORK.test(low) && WRITING_VERB.test(low) && !/\b(open|go to|close|share|download|print|email|send|submit|upload|rename)\b/.test(low.split(/[.!?]/)[0])) {
@@ -1352,7 +1353,7 @@ export default function App() {
     setChatOpen(false);
     setMood("thinking");
     setBubble("Planning it out…");
-    void window.milo.jobStart(task);
+    void window.milo.jobStart(task, said);
     return true;
   };
   /** Voice for jobs: "stop", "keep going", "yes go ahead", "what are you doing". */

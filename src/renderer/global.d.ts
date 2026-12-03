@@ -353,7 +353,7 @@ declare global {
         eventAdd: (ev: { title: string; start: string; end?: string; where?: string }) => Promise<GoogleReply>;
       };
       usage: () => Promise<{ calls: number; cost: number; smart: number; fast: number; images: number; soft: number; hard: number }>;
-      jobStart: (goal: string) => Promise<MiloJob>;
+      jobStart: (goal: string, said: string) => Promise<MiloJob>;
       jobResume: () => Promise<MiloJob | null>;
       jobApproveClick: (holdId: string) => Promise<MiloJob | null>;
       jobStop: () => Promise<void>;

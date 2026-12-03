@@ -93,8 +93,8 @@ import { captureError, identify, recentEvents, sendFeedback, startTelemetry, tra
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
 import { planBlocks } from "./focusRules";
 import { backend, rest } from "./account";
-import { activateApp, bundleOf, chromeWindowCount, click, elementAt, frontInfo, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
-import { keyClass, navGate, openAppGate, sameAx, screenClickGate, screenKeyGate, screenTypeGate, type AxFacts, type Gate } from "./actionGate";
+import { activateApp, bundleOf, newestDownload, chromeWindowCount, click, elementAt, frontInfo, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
+import { isBrowserBundle, keyClass, nativeMenu, navGate, openAppGate, sameAx, screenClickGate, screenKeyGate, screenTypeGate, type AxFacts, type Gate } from "./actionGate";
 import { consent, settle, type HeldAction, type Hold } from "./consent";
 import { plan, type QuickStep } from "./quick";
 import { research } from "./research";
@@ -666,8 +666,25 @@ function fromMiloWindow(e: Electron.IpcMainInvokeEvent): boolean {
 }
 // The student clicked Yes on a confirm card (a real click: the card checks that, and this checks the window).
 // Only this turns a held action into a grant: never any text, never a spoken yes.
-ipcMain.handle("milo:task-confirm-click", (e, id: string) => {
+/** Sends, submits, buys and the like get a second yes in a native macOS dialog, which a page or Milo's own window
+ *  can't click for the student. Other cards are confirmed by the click alone. */
+async function nativeYes(id: string): Promise<boolean> {
+  const h = consent.current();
+  if (!h || h.id !== id) return false;
+  if (h.kind !== "commit") return true;
+  const r = await dialog.showMessageBox({
+    type: "question",
+    buttons: ["Not now", "Yes, do it"],
+    defaultId: 0,
+    cancelId: 0,
+    message: h.card,
+    detail: "This can send, submit or buy something. Milo only does it if you click Yes here.",
+  });
+  return r.response === 1 && consent.current()?.id === id;
+}
+ipcMain.handle("milo:task-confirm-click", async (e, id: string) => {
   if (!fromMiloWindow(e)) return bb("task", "confirm_refused", { why: "sender" }), false;
+  if (!(await nativeYes(String(id ?? "")))) return bb("task", "confirm_declined", {}), false;
   const h = consent.grant(String(id ?? ""));
   bb("task", h ? "confirmed" : "confirm_stale", { kind: h?.kind });
   return !!h;
@@ -733,7 +750,7 @@ async function waitIdle(ms = 15000) {
   while (taskRunning && Date.now() - t0 < ms) await sleep(100);
 }
 export const jobs = {
-  start: async (goal: string, opts: { approved?: boolean } = {}) => {
+  start: async (goal: string, opts: { approved?: boolean; said?: string } = {}) => {
     await waitIdle();
     return startJob(goal, jobDeps, opts);
   },
@@ -749,12 +766,14 @@ export const jobs = {
   },
 };
 // a job never starts pre-approved from the window: every held step gets its own card
-ipcMain.handle("milo:job-start", (_e, goal: string) => jobs.start(String(goal ?? "")));
+// said: the student's own words for this job, sent on their own
+ipcMain.handle("milo:job-start", (_e, goal: string, said?: string) => jobs.start(String(goal ?? ""), { said: String(said ?? "") }));
 // "keep going": picks the job back up, approving nothing
 ipcMain.handle("milo:job-resume", () => jobs.resume(false));
 // Yes on the job card's held step: a real click in Milo's own window, for that one step
-ipcMain.handle("milo:job-approve-click", (e, holdId: string) => {
+ipcMain.handle("milo:job-approve-click", async (e, holdId: string) => {
   if (!fromMiloWindow(e)) return bb("job", "approve_refused", { why: "sender" }), null;
+  if (!(await nativeYes(String(holdId ?? "")))) return null;
   return jobs.resume(true, String(holdId ?? ""));
 });
 ipcMain.handle("milo:job-stop", () => jobs.stop());
@@ -1735,6 +1754,14 @@ async function doTask(task: string, opts: TaskOpts = {}): Promise<TaskResult> {
   /** The granted action must still get the same question about the same thing; then the yes is spent on it. */
   const spend = (g: Gate, h: Hold) => g.verdict === "confirm" && g.key === h.key && consent.take(h.key);
   const confirmGate = (kind: Hold["kind"], key: string, card: string): Gate => ({ verdict: "confirm", kind, key, card });
+  // opening a download always names the exact file, and the yes is for that file only (same name, same time)
+  const downloadGate = (): Gate => {
+    const d = newestDownload();
+    if (!d) return { verdict: "deny", say: "Your Downloads folder is empty." };
+    const why = whyNotOpen(path.join(app.getPath("downloads"), d.f));
+    if (why) return { verdict: "deny", say: why };
+    return confirmGate("open_app", `download|${d.f}|${d.t}`, `Want me to open "${d.f.slice(0, 60)}" from your Downloads?`);
+  };
 
   // ---- 1) Instant commands (no AI round trip): open apps, sites, tabs, searches. Only the request itself counts:
   //    the notes a job adds below it ("the last try didn't work: close the Preview window...") are context for
@@ -1745,14 +1772,14 @@ async function doTask(task: string, opts: TaskOpts = {}): Promise<TaskResult> {
     if (q.kind === "keys" && keyClass(q.keys) === "deny") return { verdict: "deny", say: "I don't use that shortcut: it opens things I'm not allowed to drive." };
     // steps parsed from the student's own words just run (the hands still refuse Terminal & co.); a download
     // opens only when they said "download"
-    if (ownWords && (q.kind !== "download" || /\bdownload/i.test(studentText))) return { verdict: "allow" };
+    if (ownWords && q.kind !== "download") return { verdict: "allow" };
     const fi = q.kind === "type" || q.kind === "keys" ? await frontInfo() : { name: "", bundle: "" };
     return q.kind === "app" ? openAppGate({ name: resolveApp(q.app), bundle: await bundleOf(resolveApp(q.app)), studentText })
       : q.kind === "url" ? navGate(q.url, { lmsHosts: gateCtx.lmsHosts, studentText })
       : q.kind === "type" ? screenTypeGate({ text: q.text, frontName: fi.name, frontBundle: fi.bundle })
       : q.kind === "keys" ? screenKeyGate({ combo: q.keys, frontName: fi.name, frontBundle: fi.bundle })
       : q.kind === "quit" ? confirmGate("key", `quit|${resolveApp(q.app).toLowerCase()}`, `Want me to quit ${resolveApp(q.app)}?`)
-      : q.kind === "download" ? confirmGate("open_app", "download|newest", "Want me to open your newest download?")
+      : q.kind === "download" ? downloadGate()
       : { verdict: "allow" };
   };
   const runQuick = async (q: QuickStep) => {
@@ -1762,7 +1789,7 @@ async function doTask(task: string, opts: TaskOpts = {}): Promise<TaskResult> {
       history.push(`Opened the ${q.folder} folder in Finder`);
       newTabJustOpened = false;
     } else if (q.kind === "download") {
-      const name = await openLatestDownload();
+      const name = await openLatestDownload(newestDownload() ?? undefined);
       history.push(`Opened the newest download: ${name}`);
       newTabJustOpened = false;
     } else if (q.kind === "app") {
@@ -2100,8 +2127,11 @@ ipcMain.handle(
         // open, so then find the option on screen and click it
         await typeText(answer);
         await sleep(150);
-        // Return picks the option only inside a real menu: never anywhere it could submit
-        if (ax && /^(AXPopUpButton|AXComboBox|AXMenuButton)$/.test(ax.role)) await pressKeys("return");
+        // Return picks the option only in a native Mac menu, read after the click, and never in a browser (on a web
+        // page Return can submit the form): there the option is clicked instead, through the click gate
+        const fiNow = await frontInfo();
+        const axNow = await elementAt(item.screen.x, item.screen.y);
+        if (!isBrowserBundle(fiNow.bundle) && nativeMenu(axNow)) await pressKeys("return");
         await sleep(250);
         const cap = await captureScreen();
         let at: { x: number; y: number } | null = null;
@@ -2965,7 +2995,7 @@ app.whenReady().then(() => {
     const win = overlay;
     win.webContents.setAudioMuted(true);
     win.webContents.once("did-finish-load", () =>
-      void runJobBench({ start: jobs.start, resume: jobs.resume, stop: jobs.stop, connected: bridgeConnected }).finally(quitAfterBench)
+      void runJobBench({ start: (g: string, o?: { approved?: boolean }) => jobs.start(g, { ...o, said: g }), resume: jobs.resume, stop: jobs.stop, connected: bridgeConnected }).finally(quitAfterBench)
     );
   }
   // Ready for an emailed sign-in link even if Milo restarted after sending it.

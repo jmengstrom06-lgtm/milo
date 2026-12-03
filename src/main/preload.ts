@@ -341,7 +341,7 @@ contextBridge.exposeInMainWorld("milo", {
   quizPrep: (q: { portal: string; course?: string; quiz?: string }) => ipcRenderer.invoke("milo:quiz-prep", q),
   feedFetch: (url: string) => ipcRenderer.invoke("milo:feed-fetch", url),
   feedConnect: (url?: string) => ipcRenderer.invoke("milo:feed-connect", url),
-  jobStart: (goal: string) => ipcRenderer.invoke("milo:job-start", goal),
+  jobStart: (goal: string, said: string) => ipcRenderer.invoke("milo:job-start", goal, said),
   jobResume: () => ipcRenderer.invoke("milo:job-resume"),
   /** The student really clicked Yes on the job card's held step. */
   jobApproveClick: (holdId: string) => ipcRenderer.invoke("milo:job-approve-click", holdId),

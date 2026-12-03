@@ -34,7 +34,7 @@ describe("job holds", () => {
       aborted: () => false,
       resetAbort: () => {},
     };
-    const j = await startJob(GOAL, deps);
+    const j = await startJob(GOAL, deps, { said: GOAL });
     expect(j.status).toBe("needs_you");
     expect(j.hold).toEqual({ id: "h1", kind: "commit" });
     expect(seen[0].opts.studentText).toBe(GOAL); // the student's goal, not the step text that "approves" itself

@@ -31,6 +31,7 @@ export type Job = {
   replans: number;
   approved: boolean; // test bench only: tells the AI not to stop and ask. It approves nothing: every held step gets its own card
   hold?: { id: string; kind: string }; // a gated action waiting for the student's Yes on the card
+  said?: string; // the student's own words for this job (what the gates trust), never the planned steps
   question?: string; // what Milo needs from you (needs_you / stuck)
   summary?: string; // what he did (done)
   actions: number; // how many task runs it took (for the test bench)
@@ -234,7 +235,7 @@ export const jobRunning = () => running;
 // (No regex over the AI's step text decides anything here any more: the safety gates card every action that
 // sends, submits, buys or goes somewhere new, from the page's own facts, one action per Yes.)
 
-export async function startJob(goal: string, deps: JobDeps, opts: { approved?: boolean } = {}): Promise<Job> {
+export async function startJob(goal: string, deps: JobDeps, opts: { approved?: boolean; said?: string } = {}): Promise<Job> {
   const j: Job = {
     id: `j${Date.now().toString(36)}`,
     goal: goal.trim(),
@@ -244,6 +245,7 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
     updatedAt: Date.now(),
     replans: 0,
     approved: !!opts.approved,
+    said: String(opts.said ?? ""),
     actions: 0,
   };
   if (budget() === "hard") {
@@ -369,7 +371,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             attempt > 0
               ? `\n(The last try didn't seem to work: ${fix || step.note || "it didn't happen"}. FIRST look at the page: if part of this step already happened (an item already in the cart, a box already filled), don't do that part again. Only fix what's missing or wrong, a different way this time.)`
               : "";
-          const how = { origin: "job" as const, studentText: j.goal, tag: `${j.id}:${i}` };
+          const how = { origin: "job" as const, studentText: j.said ?? "", tag: `${j.id}:${i}` };
           let r = await deps.doTask(`${step.do}\n${context}${permission}${retry}`, how);
           j.actions++;
           if (deps.aborted()) return stopNow();
