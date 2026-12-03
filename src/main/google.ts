@@ -9,10 +9,12 @@
 import { app, safeStorage, shell } from "electron";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { googleBackend } from "./account";
+import { startCallback } from "./loopback";
+
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // Pilot scopes: Calendar + Docs only. Gmail and all-of-Drive are "restricted" at Google (a paid security audit to
 // get approved), so they're only asked for in developer copies (MILO_GOOGLE_FULL=1).
@@ -101,52 +103,46 @@ export function googleConnect(): Promise<{ ok: boolean; text: string }> {
     if (!googleReady() && !(await refreshGoogleConfig())) return resolve({ ok: false, text: "Google sign-in isn't set up on Milo's server yet. (Make sure you're signed in to Milo first.)" });
     const verifier = crypto.randomBytes(48).toString("base64url");
     const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
-    const state = crypto.randomBytes(16).toString("hex");
-    const srv = http.createServer(async (req, res) => {
-      const u = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (u.pathname !== "/google") return void res.writeHead(404).end();
-      const done = (ok: boolean, text: string) => {
-        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        res.end(`<!doctype html><meta charset="utf-8"><title>Milo</title><body style="font:18px -apple-system,sans-serif;text-align:center;padding:80px"><h2>${ok ? "You're connected" : "That didn't work"}</h2><p>${text}</p><p>You can close this tab.</p></body>`);
-        srv.close();
-        clearTimeout(timer);
-        resolve({ ok, text });
-      };
-      if (u.searchParams.get("state") !== state) return done(false, "Something didn't match. Try again from Milo.");
-      const code = u.searchParams.get("code");
-      if (!code) return done(false, u.searchParams.get("error") === "access_denied" ? "No problem, nothing was connected." : "Google didn't send a code.");
-      try {
-        const port = (srv.address() as { port: number }).port;
-        const t = await tokenCall({ code, redirect_uri: `http://127.0.0.1:${port}/google`, grant_type: "authorization_code", code_verifier: verifier });
-        if (!t.access_token || !t.refresh_token) return done(false, t.error ?? "Google didn't give Milo access.");
-        const email = t.id_token ? (JSON.parse(Buffer.from(t.id_token.split(".")[1], "base64url").toString()) as { email?: string }).email : undefined;
-        store({ access: t.access_token, refresh: t.refresh_token, expires: Date.now() + (t.expires_in ?? 3000) * 1000, email, scope: t.scope });
-        bb("google", "connected", {});
-        done(true, `Milo can now use your Google account${email ? ` (${email})` : ""}.`);
-      } catch (e) {
-        done(false, (e as Error).message);
-      }
-    });
-    const timer = setTimeout(() => {
-      srv.close();
-      resolve({ ok: false, text: "The Google sign-in timed out. Say connect Google to try again." });
-    }, 5 * 60e3);
-    srv.listen(0, "127.0.0.1", () => {
-      const port = (srv.address() as { port: number }).port;
-      const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-      url.search = new URLSearchParams({
-        client_id: clientId(),
-        redirect_uri: `http://127.0.0.1:${port}/google`,
-        response_type: "code",
-        scope: SCOPES().join(" "),
-        access_type: "offline",
-        prompt: "consent",
-        code_challenge: challenge,
-        code_challenge_method: "S256",
-        state,
-      }).toString();
-      void shell.openExternal(url.toString());
-    });
+    const page = (ok: boolean, text: string) =>
+      `<!doctype html><meta charset="utf-8"><title>Milo</title><body style="font:18px -apple-system,sans-serif;text-align:center;padding:80px"><h2>${ok ? "You're connected" : "That didn't work"}</h2><p>${esc(text)}</p><p>You can close this tab.</p></body>`;
+    let redirectUri = "";
+    // One return address for this one sign-in (random port, one-time state, 10 minutes, then it closes).
+    const cb = await startCallback({
+      path: "/google",
+      trusted: (o) => /^https:\/\/([a-z0-9-]+\.)*google\.com$/.test(o),
+      onReject: (why) => bb("google", "callback_rejected", { why }),
+      onTimeout: () => resolve({ ok: false, text: "The Google sign-in timed out. Say connect Google to try again." }),
+      onAnswer: async (q) => {
+        const finish = (ok: boolean, text: string) => (resolve({ ok, text }), page(ok, text));
+        const code = q.get("code");
+        if (!code) return finish(false, q.get("error") === "access_denied" ? "No problem, nothing was connected." : "Google didn't send a code.");
+        try {
+          const t = await tokenCall({ code, redirect_uri: redirectUri, grant_type: "authorization_code", code_verifier: verifier });
+          if (!t.access_token || !t.refresh_token) return finish(false, t.error ?? "Google didn't give Milo access.");
+          const email = t.id_token ? (JSON.parse(Buffer.from(t.id_token.split(".")[1], "base64url").toString()) as { email?: string }).email : undefined;
+          store({ access: t.access_token, refresh: t.refresh_token, expires: Date.now() + (t.expires_in ?? 3000) * 1000, email, scope: t.scope });
+          bb("google", "connected", {});
+          return finish(true, `Milo can now use your Google account${email ? ` (${email})` : ""}.`);
+        } catch (e) {
+          return finish(false, (e as Error).message);
+        }
+      },
+    }).catch(() => null);
+    if (!cb) return resolve({ ok: false, text: "Milo couldn't start the Google sign-in. Try again." });
+    redirectUri = cb.redirectUri;
+    const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    url.search = new URLSearchParams({
+      client_id: clientId(),
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: SCOPES().join(" "),
+      access_type: "offline",
+      prompt: "consent",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: cb.state,
+    }).toString();
+    void shell.openExternal(url.toString());
   }).finally(() => (signingIn = null));
   return signingIn;
 }

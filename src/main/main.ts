@@ -86,7 +86,7 @@ import { makeExam } from "./exam";
 import { transcribe } from "./ears";
 import { binaryPath, stopNative } from "./native";
 import { guardContents, installWebSecurity } from "./webSecurity";
-import { account, ensureAccount, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
+import { account, ensureAccount, onAccountChange, sendCode, signOut, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
@@ -2796,8 +2796,6 @@ app.whenReady().then(() => {
       void runJobBench({ start: jobs.start, resume: jobs.resume, stop: jobs.stop, connected: bridgeConnected }).finally(quitAfterBench)
     );
   }
-  // Ready for an emailed sign-in link even if Milo restarted after sending it.
-  void startCallbackServer();
   void ensureAccount(); // a quiet account from the first launch, so Milo talks in his real voice right away
   // Pick up where we left off: account, memories.
   const uid = userId();
