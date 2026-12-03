@@ -95,11 +95,14 @@ re-run (re-running a failed job skips the plan job). The month counts only runs 
 change on: $90 is what was left of December's $300 workspace cap.
 
 Runs still going: a job's record is uploaded when it ends, so the guard also lists the real-AI runs still queued
-or running (not the one asking) and reserves each of their real-AI jobs at its expected cost (a nightly suite's
-job counts as full: its name doesn't say). If that listing fails, the totals count as unreadable (no full run).
-This closed the gap that let Dec 2 reach $5.84 against the $5 cap. Left: a run whose plan job hasn't made its
-bench jobs yet isn't seen, so two plan jobs in the very same moment can still both go; each job keeps its own
-dollar cap.
+or running (not the one asking; every page) and reserves what they can still spend:
+- a job from its name and the price table (a nightly suite's job counts as full: its name doesn't say); a job on
+  the free list (plan, gate, report, unit, Mac build, on-device, label) costs $0; any other name at least $1;
+- a run whose paid jobs don't exist yet (queued, planning, or planned but not started): its workflow's worst case.
+  A PR bench workflow: the full price if its PR has the `full-evals` label now or it was run by hand (labels
+  unknown: full), else the slice price. The nightly: every suite in full, except a scheduled off night ($0).
+If that listing fails, the totals count as unreadable (no full run). This closed the gap that let Dec 2 reach
+$5.84 against the $5 cap. Each job also keeps its own dollar cap.
 
 A full run can finish over two days: when the label is added (or a run by hand), suites that already have a green
 full check run by GitHub Actions on the exact head commit aren't run again. The gate still needs every needed

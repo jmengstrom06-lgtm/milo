@@ -188,36 +188,100 @@ function nightlyPlan({ day, month, plan, dayCap, monthCap: mCap }) {
 /** The workflows that make real-AI calls. */
 const AI_WORKFLOWS = ["writing-eval", "sweep-eval", "student-eval", "nightly", "checks", "preflight-eval"];
 
-/** What one queued or running job is expected to cost, from its workflow and job name. 0 = no real AI. (pure) */
+/** Jobs that make no real-AI calls, by workflow (exact names, or a prefix ending in "/ "). Anything else in a
+ *  real-AI workflow is priced: from the table when its name says the suite, else at least UNKNOWN_JOB. */
+const FREE_JOBS = {
+  "writing-eval": ["eval paths changed", "full-evals label off after a push", "full evals passed"],
+  "sweep-eval": ["eval paths changed", "sweep passed in full"],
+  "student-eval": ["eval paths changed"],
+  nightly: ["gate", "unit", "mac-build", "report", "on-device / "],
+  checks: ["workflows", "build-mac"],
+  "preflight-eval": [],
+};
+/** A job in a real-AI workflow that isn't on the free list and whose name doesn't say what it runs. */
+const UNKNOWN_JOB = 1;
+const isFree = (workflow, name) => (FREE_JOBS[workflow] || []).some((f) => (f.endsWith("/ ") ? name.startsWith(f) : name === f));
+
+/** What one queued or running job is expected to cost, from its workflow and job name. 0 only for a job on the
+ *  free list; otherwise the table's price, and never less than $1 for a name it doesn't recognize. (pure) */
 function jobCost(workflow, name) {
   const n = String(name || "");
+  if (isFree(workflow, n)) return 0;
+  const mode = (m) => (m === "PR slice" ? "pr" : m === "full" || m === "partial" ? "full" : null);
   let m;
-  if (workflow === "writing-eval" && (m = n.match(/^bench \((\w+), (PR slice|full|partial)\)$/))) return expectedCost(m[2] === "PR slice" ? "pr" : "full", [m[1]]);
-  if (workflow === "sweep-eval" && (m = n.match(/^sweep \((PR slice|full|partial)\)$/))) return expectedCost(m[1] === "PR slice" ? "pr" : "full", ["sweep"]);
-  if (workflow === "student-eval" && (m = n.match(/^student \((PR slice|full|partial)\)$/))) return expectedCost(m[1] === "PR slice" ? "pr" : "full", ["student", "crowd"]);
+  if (workflow === "writing-eval" && (m = n.match(/^bench \(([\w-]+), (PR slice|full|partial)\)$/))) return expectedCost(mode(m[2]), [m[1]]);
+  if (workflow === "sweep-eval" && (m = n.match(/^sweep \((PR slice|full|partial)\)$/))) return expectedCost(mode(m[1]), ["sweep"]);
+  if (workflow === "student-eval" && (m = n.match(/^student \((PR slice|full|partial)\)$/))) return expectedCost(mode(m[1]), ["student", "crowd"]);
   // a nightly suite's job is named after the suite; its mode isn't in the name, so it counts as full (the safe side)
   if (workflow === "nightly" && Object.prototype.hasOwnProperty.call(EXPECTED.full, n)) return expectedCost("full", [n]);
   if (workflow === "checks" && n === "checks") return expectedCost("pr", ["router"]);
   if (workflow === "preflight-eval" && n === "preflight") return expectedCost("full", ["preflight"]);
+  return UNKNOWN_JOB;
+}
+
+/** The job that decides what a run will pay for; until it is done, the run's paid jobs may not exist yet. */
+const PLAN_JOB = { "writing-eval": "eval paths changed", "sweep-eval": "eval paths changed", "student-eval": "eval paths changed", nightly: "gate" };
+/** The jobs a plan job starts (their names before and after the matrix is filled in). */
+const PAID_PREFIX = { "writing-eval": "bench (", "sweep-eval": "sweep (", "student-eval": "student (", nightly: null };
+
+/**
+ * The most a run of this workflow can still spend before its paid jobs exist. (pure)
+ * A PR bench workflow: the full price of all its suites for a run by hand, or a pull_request run whose PR carries
+ * the "full-evals" label now (the run listing doesn't say whether the run came from adding the label; labels
+ * unknown, e.g. a fork's PR: full, the safe side); else the slice price. The nightly: nothing on a scheduled off
+ * night (Tue/Thu/Sat), else every suite in full (the most tonight's plan can ask for).
+ */
+function worstCase(run, now = Date.now()) {
+  const full = run.event === "workflow_dispatch" || (run.event === "pull_request" && (!Array.isArray(run.labels) || run.labels.includes("full-evals")));
+  if (run.name === "writing-eval") return expectedCost(full ? "full" : "pr", ["writing", "doc", "classes", "assignments", "area", "guide"]);
+  if (run.name === "sweep-eval") return expectedCost(full ? "full" : "pr", ["sweep"]);
+  if (run.name === "student-eval") return expectedCost(full ? "full" : "pr", ["student", "crowd"]);
+  if (run.name === "nightly") {
+    const day = new Date(now).toLocaleDateString("en-US", { timeZone: "America/Chicago", weekday: "short" });
+    if (run.event === "schedule" && ["Tue", "Thu", "Sat"].includes(day)) return 0;
+    return expectedCost("full", Object.keys(EXPECTED.full));
+  }
   return 0;
 }
 
-/** The reserve for runs still going: runs = [{ id, name, jobs: [{ name, status }] }]. (pure) */
-function inflightCost(runs, currentRunId = "") {
+/**
+ * What one run still going reserves. (pure) run = { name, event, jobs: [{ name, status }] }.
+ * Before its plan job is done, or after it but before its paid jobs show up: the worst case for the workflow.
+ * A plan that started nothing leaves its paid job skipped under the unfilled name ("bench (${{ matrix.bench }}...")
+ * or, in the nightly, its suite jobs skipped: then only the unfinished jobs count.
+ */
+function runReserve(run, now = Date.now()) {
+  const jobs = run.jobs || [];
+  const plan = PLAN_JOB[run.name];
+  const unfinished = jobs.filter((j) => j && j.status !== "completed");
+  const priced = unfinished.reduce((n, j) => n + jobCost(run.name, j.name), 0);
+  if (!plan) return priced;
+  const planJob = jobs.find((j) => j && j.name === plan);
+  if (!planJob || planJob.status !== "completed") return Math.max(priced, worstCase(run, now));
+  // the plan is done: are its paid jobs listed yet (filled-in names), or skipped (unfilled name, completed)?
+  const prefix = PAID_PREFIX[run.name];
+  const paid = jobs.filter((j) => j && !isFree(run.name, j.name) && (prefix ? j.name.startsWith(prefix) : j.name !== plan));
+  if (!paid.length) return Math.max(priced, worstCase(run, now));
+  return priced;
+}
+
+/** The reserve for runs still going: runs = [{ id, name, event, jobs: [{ name, status }] }]. (pure) */
+function inflightCost(runs, currentRunId = "", now = Date.now()) {
   let usd = 0;
   for (const r of runs || []) {
     if (!r || String(r.id) === String(currentRunId) || !AI_WORKFLOWS.includes(r.name)) continue;
-    for (const j of r.jobs || []) if (j && j.status !== "completed") usd += jobCost(r.name, j.name);
+    usd += runReserve(r, now);
   }
   return usd;
 }
 
-/** The repo's queued and running real-AI runs with their jobs, from the API. Throws when they can't be listed. */
+/** The repo's queued and running real-AI runs with their jobs, from the API (every page). Throws when they can't be
+ *  listed. */
 function listInflight(repo, currentRunId = "") {
-  const gh = (path, jq) => execFileSync("gh", ["api", path, "--jq", jq], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60e3 });
+  const gh = (path, jq) => execFileSync("gh", ["api", path, "--paginate", "--jq", jq], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120e3 });
   const runs = [];
   for (const status of ["in_progress", "queued", "waiting", "pending", "requested"]) {
-    const txt = gh(`repos/${repo}/actions/runs?status=${status}&per_page=100`, ".workflow_runs[] | {id, name}");
+    const txt = gh(`repos/${repo}/actions/runs?status=${status}&per_page=100`, ".workflow_runs[] | {id, name, event, pr: (.pull_requests[0].number // null)}");
     for (const l of txt.split("\n")) if (l.trim()) runs.push(JSON.parse(l));
   }
   const seen = new Set();
@@ -226,7 +290,9 @@ function listInflight(repo, currentRunId = "") {
     if (seen.has(r.id) || String(r.id) === String(currentRunId) || !AI_WORKFLOWS.includes(r.name)) continue;
     seen.add(r.id);
     const jobs = gh(`repos/${repo}/actions/runs/${r.id}/jobs?per_page=100`, ".jobs[] | {name, status}").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
-    out.push({ ...r, jobs });
+    // the PR's labels now (full-evals on = a full run may be coming); no PR number: unknown (priced full)
+    const labels = r.event === "pull_request" && r.pr ? gh(`repos/${repo}/issues/${r.pr}/labels?per_page=100`, ".[].name").split("\n").filter((l) => l.trim()) : null;
+    out.push({ ...r, jobs, labels });
   }
   return out;
 }
@@ -341,4 +407,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { jobCost, inflightCost, withReserve, AI_WORKFLOWS, nightlyPlan, EXPECTED, SAMPLE_SHARE, expectedCost, logTotal, artifactName, costFromName, chicagoDay, todayTotal, monthTotal, totals, monthStart, dailyCap, monthCap, decide, decideBoth, PREFIX };
+module.exports = { runReserve, worstCase, FREE_JOBS, UNKNOWN_JOB, jobCost, inflightCost, withReserve, AI_WORKFLOWS, nightlyPlan, EXPECTED, SAMPLE_SHARE, expectedCost, logTotal, artifactName, costFromName, chicagoDay, todayTotal, monthTotal, totals, monthStart, dailyCap, monthCap, decide, decideBoth, PREFIX };

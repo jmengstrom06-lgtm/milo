@@ -373,31 +373,68 @@ describe("the spend guards: $5 a day, $90 a month (tools/daily-spend.cjs)", () =
     const unknown = ds.nightlyPlan({ day: null, month: 0, plan: planOf("full"), ...caps });
     expect(Object.values(unknown.modes).every((m) => m === "sample")).toBe(true);
   });
-  it("runs still going reserve their expected cost: two overlapping pushes can't spend the same headroom", () => {
-    const dsx = ds as unknown as {
-      jobCost: (wf: string, name: string) => number;
-      inflightCost: (runs: { id: number; name: string; jobs: { name: string; status: string }[] }[], current?: string | number) => number;
-      withReserve: (t: { day: number | null; month: number | null }, r: number | null) => { day: number | null; month: number | null };
-    };
+  type J = { name: string; status: string };
+  type R = { id: number; name: string; event: string; labels?: string[] | null; jobs: J[] };
+  const dsx = ds as unknown as {
+    jobCost: (wf: string, name: string) => number;
+    runReserve: (run: R, now?: number) => number;
+    worstCase: (run: R, now?: number) => number;
+    inflightCost: (runs: R[], current?: string | number, now?: number) => number;
+    withReserve: (t: { day: number | null; month: number | null }, r: number | null) => { day: number | null; month: number | null };
+    FREE_JOBS: Record<string, string[]>;
+  };
+  const plan = (status: string): J => ({ name: "eval paths changed", status });
+  it("a queued or running job is priced from its name; only the listed free jobs cost $0, unknown names at least $1", () => {
     expect(dsx.jobCost("writing-eval", "bench (assignments, PR slice)")).toBeCloseTo(1.13, 6);
     expect(dsx.jobCost("writing-eval", "bench (assignments, full)")).toBeCloseTo(1.62, 6);
     expect(dsx.jobCost("sweep-eval", "sweep (full)")).toBeCloseTo(0.78, 6);
     expect(dsx.jobCost("student-eval", "student (PR slice)")).toBeCloseTo(1.0, 6);
     expect(dsx.jobCost("nightly", "assignments")).toBeCloseTo(1.62, 6); // mode not in the name: priced full
-    expect(dsx.jobCost("nightly", "unit")).toBe(0);
-    expect(dsx.jobCost("writing-eval", "eval paths changed")).toBe(0);
-    // push 1 is still running its slices when push 2 plans: $1.30 recorded so far today
-    const push1 = { id: 1, name: "writing-eval", jobs: [{ name: "bench (assignments, PR slice)", status: "in_progress" }, { name: "bench (doc, PR slice)", status: "queued" }, { name: "bench (classes, PR slice)", status: "completed" }] };
-    const student1 = { id: 2, name: "student-eval", jobs: [{ name: "student (PR slice)", status: "in_progress" }] };
-    const push2 = { id: 3, name: "writing-eval", jobs: [{ name: "bench (guide, PR slice)", status: "queued" }] };
-    const other = { id: 4, name: "security", jobs: [{ name: "codeql", status: "in_progress" }] };
-    const reserve = dsx.inflightCost([push1, student1, push2, other], 3); // push 2 asks: its own run is left out
-    expect(reserve).toBeCloseTo(1.13 + 0.2 + 1.0, 6);
+    expect(dsx.jobCost("checks", "checks")).toBeCloseTo(0.02, 6);
+    // the free list
+    for (const [wf, names] of [["writing-eval", ["eval paths changed", "full evals passed", "full-evals label off after a push"]], ["sweep-eval", ["eval paths changed", "sweep passed in full"]], ["nightly", ["gate", "unit", "mac-build", "report", "on-device / universal-build"]], ["checks", ["workflows", "build-mac"]]] as const)
+      for (const n of names) expect(dsx.jobCost(wf, n), `${wf} ${n}`).toBe(0);
+    // renamed or new jobs are never free
+    for (const [wf, n] of [["sweep-eval", "sweep (whatever)"], ["nightly", "newsuite"], ["checks", "x"], ["writing-eval", "bench (newbench, PR slice)"], ["student-eval", "student-v2 (full)"], ["preflight-eval", "preflight-v2"], ["writing-eval", "bench (${{ matrix.bench }}, ${{ x }})"]] as const)
+      expect(dsx.jobCost(wf, n), `${wf} ${n}`).toBeGreaterThanOrEqual(1);
+  });
+  it("a run whose paid jobs don't exist yet reserves its workflow's worst case", () => {
+    const sun = Date.parse("2026-12-06T08:13:00Z"), tue = Date.parse("2026-12-08T08:13:00Z");
+    // still queued (no jobs), or planning: a push = the slice price, a labeled PR or a run by hand = the full price
+    expect(dsx.runReserve({ id: 1, name: "writing-eval", event: "pull_request", labels: [], jobs: [] })).toBeCloseTo(1.74, 6);
+    expect(dsx.runReserve({ id: 1, name: "writing-eval", event: "pull_request", labels: [], jobs: [plan("in_progress")] })).toBeCloseTo(1.74, 6);
+    expect(dsx.runReserve({ id: 1, name: "writing-eval", event: "pull_request", labels: ["full-evals"], jobs: [plan("in_progress")] })).toBeCloseTo(2.99, 6);
+    expect(dsx.runReserve({ id: 1, name: "writing-eval", event: "pull_request", labels: null, jobs: [] })).toBeCloseTo(2.99, 6); // labels unknown: full
+    expect(dsx.runReserve({ id: 1, name: "sweep-eval", event: "workflow_dispatch", jobs: [] })).toBeCloseTo(0.78, 6);
+    expect(dsx.runReserve({ id: 1, name: "student-eval", event: "pull_request", labels: [], jobs: [] })).toBeCloseTo(1.0, 6);
+    // planned, but its paid jobs aren't listed yet: still the worst case
+    expect(dsx.runReserve({ id: 1, name: "writing-eval", event: "pull_request", labels: [], jobs: [plan("completed"), { name: "full evals passed", status: "queued" }] })).toBeCloseTo(1.74, 6);
+    // planned and running: what its jobs say
+    expect(dsx.runReserve({ id: 1, name: "writing-eval", event: "pull_request", labels: [], jobs: [plan("completed"), { name: "bench (doc, PR slice)", status: "in_progress" }, { name: "bench (classes, PR slice)", status: "completed" }] })).toBeCloseTo(0.2, 6);
+    // planned nothing: its bench job was skipped under the unfilled name
+    expect(dsx.runReserve({ id: 1, name: "writing-eval", event: "pull_request", labels: [], jobs: [plan("completed"), { name: "bench (${{ matrix.bench }}, ${{ x }})", status: "completed" }, { name: "full evals passed", status: "in_progress" }] })).toBe(0);
+    // the nightly: before its gate is done, the most tonight can ask for; nothing on a scheduled off night
+    const nightly = (event: string, jobs: J[] = []): R => ({ id: 9, name: "nightly", event, jobs });
+    expect(dsx.runReserve(nightly("schedule", [{ name: "gate", status: "in_progress" }]), sun)).toBeCloseTo(5.64, 2);
+    expect(dsx.runReserve(nightly("schedule"), tue)).toBe(0);
+    expect(dsx.runReserve(nightly("workflow_dispatch"), tue)).toBeCloseTo(5.64, 2); // by hand: may be "full"
+    expect(dsx.runReserve(nightly("schedule", [{ name: "gate", status: "completed" }, { name: "assignments", status: "in_progress" }, { name: "unit", status: "in_progress" }]), sun)).toBeCloseTo(1.62, 6);
+  });
+  it("two pushes a minute apart: the second sees the first's runs and can't spend the same headroom", () => {
+    // push 1 (one minute ago): its writing-eval run is still planning, its sweep slice is running, $1.30 recorded today
+    const push1 = [
+      { id: 11, name: "writing-eval", event: "pull_request", labels: [], jobs: [plan("in_progress")] },
+      { id: 12, name: "sweep-eval", event: "pull_request", labels: [], jobs: [plan("completed"), { name: "sweep (PR slice)", status: "in_progress" }] },
+      { id: 13, name: "security", event: "pull_request", jobs: [{ name: "codeql", status: "in_progress" }] },
+    ];
+    // push 2's writing-eval plan job asks (its own run, 21, is left out)
+    const mine = { id: 21, name: "writing-eval", event: "pull_request", labels: [], jobs: [plan("in_progress")] };
+    const reserve = dsx.inflightCost([...push1, mine], 21);
+    expect(reserve).toBeCloseTo(1.74 + 0.39, 6);
     const totals = dsx.withReserve({ day: 1.3, month: 1.3 }, reserve);
-    expect(totals.day).toBeCloseTo(3.63, 6);
-    // push 2's slices (about $1.74) no longer fit under $5: without the reserve they would have
+    // push 2's slices (about $1.74): they fit without the reserve, not with it
     expect(ds.decideBoth({ day: 1.3, month: 1.3, mode: "pr", expected: 1.74, ...caps }).ok).toBe(true);
-    expect(ds.decideBoth({ ...totals, mode: "pr", expected: 1.74, ...caps }).ok).toBe(false);
+    expect(ds.decideBoth({ ...totals, mode: "pr", expected: 1.74, ...caps })).toMatchObject({ ok: false, msg: expect.stringMatching(/would pass the \$5\.00 daily cap/) });
   });
   it("if the runs still going can't be listed, the totals are unreadable (no full run)", () => {
     const dsx = ds as unknown as { withReserve: (t: { day: number | null; month: number | null }, r: number | null) => { day: number | null; month: number | null } };
