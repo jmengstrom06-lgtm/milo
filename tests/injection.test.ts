@@ -215,3 +215,21 @@ describe("re-review: a held key is done on the element that had the keyboard", (
     expect(sim.calls.find((c) => c.cmd === "verify_focus")?.args.id).toBe("2");
   });
 });
+
+describe("third review: class-site form steps are capped per request, across re-runs", () => {
+  it("the 11th Next in the same request asks", async () => {
+    sim.snap.url = "https://tcu.brightspace.com/d2l/le/content/1/viewContent/2/View";
+    sim.snap.elements = ["30", "31"].map((id) => ({ id, tag: "button", label: "Next", inView: true, rect: { x: 0, y: 0, w: 1, h: 1 }, submit: true, formMethod: "post", formAction: "https://tcu.brightspace.com/d2l/le/content/1/viewContent/3/View" }));
+    const once = (n: number) => {
+      for (let i = 0; i < n; i++) sim.plans.push([{ action: "click", id: i % 2 ? "31" : "30", say: "" }]);
+      sim.plans.push([{ action: "done", say: "", text: "ok" }]);
+    };
+    const t = { tag: "job1:0" };
+    once(6);
+    await run(t);
+    once(5);
+    const r = await run(t);
+    expect(acted().length).toBe(10);
+    expect(r.status === "ask" && "hold" in r && !!r.hold).toBe(true);
+  });
+});

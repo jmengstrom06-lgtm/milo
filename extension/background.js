@@ -276,7 +276,9 @@ function snapshotPage(max) {
   M.facts = (el) => {
     const tag = el.tagName.toLowerCase();
     const inputType = tag === "input" ? String(el.type || "").toLowerCase() : "";
-    const form = tag === "input" || tag === "button" || tag === "textarea" || tag === "select" ? el.form || null : null;
+    // el.form can be shadowed by the page too: read it through the element type's own getter
+    const proto = { input: globalThis.HTMLInputElement, button: globalThis.HTMLButtonElement, textarea: globalThis.HTMLTextAreaElement, select: globalThis.HTMLSelectElement }[tag];
+    const form = proto ? get(proto.prototype, "form", el) || null : null;
     const btype = tag === "button" ? String(el.type || "submit").toLowerCase() : inputType;
     const submit = !!form && ((tag === "button" && btype === "submit") || (tag === "input" && (inputType === "submit" || inputType === "image")));
     const f = {
@@ -293,6 +295,14 @@ function snapshotPage(max) {
       f.formMethod = typeof method === "string" ? method.toLowerCase() : "unknown";
       const fields = [...(get(HTMLFormElement.prototype, "elements", form) || [])];
       f.formSearch = fields.some((x) => x.tagName === "INPUT" && String(x.type).toLowerCase() === "search");
+      // what Enter in a text box really presses: the form's first submit button, with its own formaction/formmethod
+      const subs = fields.filter((x) => (x.tagName === "BUTTON" && String(x.type || "submit").toLowerCase() === "submit") || (x.tagName === "INPUT" && /^(submit|image)$/.test(String(x.type).toLowerCase())));
+      const d = subs[0];
+      if (d) {
+        f.defaultAction = d.hasAttribute("formaction") ? String(d.formAction).slice(0, 4096) : f.formAction;
+        f.defaultMethod = d.hasAttribute("formmethod") ? String(d.formMethod).toLowerCase() : f.formMethod;
+      }
+      f.formMixed = subs.some((x) => (x.hasAttribute("formaction") && String(x.formAction) !== f.formAction) || (x.hasAttribute("formmethod") && String(x.formMethod).toLowerCase() !== f.formMethod));
       f.formSensitive = fields.some((x) => {
         const ty = String(x.type || "").toLowerCase();
         const id = `${x.getAttribute("name") || ""} ${x.id || ""} ${x.getAttribute("autocomplete") || ""}`.toLowerCase();
@@ -367,6 +377,9 @@ function snapshotPage(max) {
       item.formMethod = f.formMethod;
       item.formSearch = f.formSearch;
       item.formSensitive = f.formSensitive;
+      if (f.defaultAction) item.defaultAction = f.defaultAction;
+      if (f.defaultMethod) item.defaultMethod = f.defaultMethod;
+      if (f.formMixed) item.formMixed = true;
     }
     if (el.disabled || el.getAttribute("aria-disabled") === "true") item.disabled = true;
     out.push(item);

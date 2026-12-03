@@ -19,6 +19,7 @@ type El = {
   value?: string; placeholder?: string; checked?: boolean; editable?: boolean; href?: string; disabled?: boolean;
   // facts from the page itself, for the safety gates (extension facts v3)
   hrefAbs?: string; inputType?: string; name?: string; submit?: boolean; formAction?: string; formMethod?: string; formSearch?: boolean; formSensitive?: boolean;
+  defaultAction?: string; defaultMethod?: string; formMixed?: boolean;
 };
 type Snap = {
   tabId: number; url: string; title: string; elements: El[]; total: number; text: string; canvasHeavy: boolean;
@@ -79,6 +80,7 @@ export function factsOf(e: El | undefined, s: Pick<Snap, "url">): ElFacts | unde
   return {
     elId: e.id, tag: (e.tag ?? "").toLowerCase(), inputType: e.inputType, name: e.name, role: e.role, type: e.type, label: e.label ?? "", href,
     submit: !!e.submit, formAction: e.formAction, formMethod: e.formMethod, formSearch: !!e.formSearch, formSensitive: !!e.formSensitive, editable: e.editable,
+    defaultAction: e.defaultAction, defaultMethod: e.defaultMethod, formMixed: !!e.formMixed,
   };
 }
 /** What the extension must find again at click time: if the element changed, it refuses. */
@@ -122,6 +124,15 @@ function screenPoint(s: Snap, r: El["rect"] | undefined) {
 export type GateCtx = { studentText: string; lmsHosts: string[]; task?: string; tag?: string; resume?: Hold | null };
 /** How many form pages Milo goes through on the student's own class site before asking (Next / Continue). */
 const LMS_STEPS = 10;
+/** Form pages done without a card, per student request (job step or task), across re-runs of that request. */
+const formStepsBy = new Map<string, number>();
+export function countFormStep(taskKey: string): number {
+  const n = (formStepsBy.get(taskKey) ?? 0) + 1;
+  formStepsBy.delete(taskKey);
+  formStepsBy.set(taskKey, n);
+  while (formStepsBy.size > 50) formStepsBy.delete(formStepsBy.keys().next().value as string);
+  return n;
+}
 
 async function snapshot(): Promise<Snap> {
   return call<Snap>("snapshot", {}, 8000);
@@ -268,7 +279,6 @@ export async function runWebTask(
   // What he did, remembered by what each element IS, so it can be replayed next time (muscle memory).
   const trace: RStep[] = [];
   let traceOk = true;
-  let formSteps = 0;
   const holdFor = (a: WebAction, snap: Snap) => ({
     task: gate.task ?? task, tag: gate.tag,
     act: { mode: "web" as const, action: a.action as "click", id: (a.action === "key" ? keyTarget(a, snap) : a.id) ?? undefined, url: a.url, text: a.text, keys: a.keys, clear: a.clear, tabId: snap.tabId, pageUrl: snap.url },
@@ -357,7 +367,7 @@ export async function runWebTask(
       // waits for the student's Yes on the card; a refused one never happens.
       let g = webStepGate(a, snap, gate);
       // form steps on the class site go without a card, but only so many in one request
-      if (g.verdict === "allow" && a.action === "click" && el?.submit && ++formSteps > LMS_STEPS)
+      if (g.verdict === "allow" && a.action === "click" && el?.submit && countFormStep(taskKeyOf(gate)) > LMS_STEPS)
         g = { verdict: "confirm", kind: "commit", key: elKey(factsOf(el, snap)!, snap.url), card: `I've gone through ${LMS_STEPS} pages of this form. Want me to click "${el.label.slice(0, 30)}" too?` };
       const verdict = settle(g, consent, holdFor(a, snap));
       if (!verdict.go) {

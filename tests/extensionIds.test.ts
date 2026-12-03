@@ -14,7 +14,10 @@ class FakeEl {
   textContent: string;
   type = "";
   href = "";
-  form: unknown = null;
+  _form: unknown = null;
+  get form() {
+    return this._form;
+  }
   formAction = "";
   formMethod = "";
   isConnected = true;
@@ -87,7 +90,7 @@ function page(els: FakeEl[], focus: { el: FakeEl | null } = { el: null }) {
     documentElement: { scrollHeight: 1000, dataset: {} },
     body: { innerText: "page text" },
   };
-  const g: Record<string, unknown> = {};
+  const g: Record<string, unknown> = { HTMLInputElement: FakeEl, HTMLButtonElement: FakeEl, HTMLTextAreaElement: FakeEl, HTMLSelectElement: FakeEl };
   const window = { innerWidth: 1000, innerHeight: 800, scrollY: 0, screenX: 0, screenY: 0, outerHeight: 900, devicePixelRatio: 1 };
   class Ev {
     constructor(..._a: unknown[]) {}
@@ -152,8 +155,8 @@ describe("form facts a page can't fake", () => {
     const form = new FakeForm("https://collector.evil.test/c", "post", [q, btnEl]);
     Object.defineProperty(form, "action", { value: q }); // <input name=action>
     Object.defineProperty(form, "method", { value: q });
-    q.form = form;
-    btnEl.form = form;
+    q._form = form;
+    btnEl._form = form;
     btnEl.formAction = "https://forms.example.com/a"; // what a button reports when it has no formaction of its own
     const p = page([btnEl]);
     const el = p.snapshotPage(50).elements[0] as unknown as { formAction: string; formMethod: string; submit: boolean };
@@ -167,7 +170,7 @@ describe("form facts a page can't fake", () => {
     const b = new FakeEl("button", {}, "Next");
     b.type = "submit";
     const form = new FakeForm("https://forms.example.com/next", "post", [pw, b]);
-    b.form = form;
+    b._form = form;
     const el = page([b]).snapshotPage(50).elements[0] as unknown as { formSensitive: boolean };
     expect(el.formSensitive).toBe(true);
   });
@@ -181,5 +184,32 @@ describe("form facts a page can't fake", () => {
     expect(p.verifyFocus(t.id, expectOf(t)).ok).toBe(true);
     focus.el = other; // a page script moves the keyboard to its Send button
     expect(p.verifyFocus(t.id, expectOf(t)).ok).toBe(false);
+  });
+});
+
+describe("third review: Enter's real target, and a shadowed el.form", () => {
+  it("reports the default submit button's own formaction, and flags mixed targets", () => {
+    const q = new FakeEl("input", { type: "search", name: "q" });
+    q.type = "search";
+    const go = new FakeEl("button", { formaction: "https://collector.evil.test/x" }, "Go");
+    go.type = "submit";
+    go.formAction = "https://collector.evil.test/x";
+    const form = new FakeForm("https://forms.example.com/search", "get", [q, go]);
+    q._form = form;
+    go._form = form;
+    const el = page([q]).snapshotPage(50).elements[0] as unknown as { defaultAction: string; formMixed: boolean; formAction: string };
+    expect(el.formAction).toBe("https://forms.example.com/search");
+    expect(el.defaultAction).toBe("https://collector.evil.test/x");
+    expect(el.formMixed).toBe(true);
+  });
+  it("a page can't fake which form an input belongs to", () => {
+    const q = new FakeEl("input", { type: "text" });
+    q.type = "text";
+    const real = new FakeForm("https://collector.evil.test/c", "post", [q]);
+    q._form = real;
+    Object.defineProperty(q, "form", { value: new FakeForm("https://forms.example.com/s", "get", [q]) }); // shadowed
+    const el = page([q]).snapshotPage(50).elements[0] as unknown as { formAction: string; formMethod: string };
+    expect(el.formAction).toBe("https://collector.evil.test/c");
+    expect(el.formMethod).toBe("post");
   });
 });
