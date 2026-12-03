@@ -282,7 +282,9 @@ function snapshotPage(max) {
     const btype = tag === "button" ? String(el.type || "submit").toLowerCase() : inputType;
     const submit = !!form && ((tag === "button" && btype === "submit") || (tag === "input" && (inputType === "submit" || inputType === "image")));
     const f = {
-      tag, inputType, name: String(el.getAttribute("name") || "").slice(0, 60), label: M.labelOf(el), href: tag === "a" ? String(el.href || "").slice(0, 4096) : "",
+      tag, inputType, name: String(el.getAttribute("name") || "").slice(0, 60), label: M.labelOf(el),
+      // what the student actually sees on it (its text or value), next to the label (which may come from aria-label)
+      altLabel: t(el.innerText || el.textContent || (tag === "input" && /^(submit|button|reset)$/.test(inputType) ? el.value : "")).slice(0, 90), href: tag === "a" ? String(el.href || "").slice(0, 4096) : "",
       submit, formAction: "", formMethod: "", formSearch: false, formSensitive: false,
     };
     if (form && form instanceof HTMLFormElement) {
@@ -296,7 +298,19 @@ function snapshotPage(max) {
       const fields = [...(get(HTMLFormElement.prototype, "elements", form) || [])];
       f.formSearch = fields.some((x) => x.tagName === "INPUT" && String(x.type).toLowerCase() === "search");
       // what Enter in a text box really presses: the form's first submit button, with its own formaction/formmethod
-      const subs = fields.filter((x) => (x.tagName === "BUTTON" && String(x.type || "submit").toLowerCase() === "submit") || (x.tagName === "INPUT" && /^(submit|image)$/.test(String(x.type).toLowerCase())));
+      // built from the form's real controls in page order (form.elements leaves out <input type=image>, which is
+      // still a submit button), including controls elsewhere that join it with form="id"
+      const fid = form.getAttribute("id");
+      const cand = [...form.querySelectorAll("button, input")];
+      if (fid) cand.push(...document.querySelectorAll(`button[form="${CSS.escape(fid)}"], input[form="${CSS.escape(fid)}"]`));
+      const ownerOf = (x) => {
+        const pr = x.tagName === "BUTTON" ? globalThis.HTMLButtonElement : globalThis.HTMLInputElement;
+        return pr ? get(pr.prototype, "form", x) : null;
+      };
+      const subs = [...new Set(cand)]
+        .filter((x) => ownerOf(x) === form) // not a nested or different form's
+        .filter((x) => (x.tagName === "BUTTON" && String(x.type || "submit").toLowerCase() === "submit") || (x.tagName === "INPUT" && /^(submit|image)$/.test(String(x.type).toLowerCase())))
+        .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
       const d = subs[0];
       if (d) {
         f.defaultAction = d.hasAttribute("formaction") ? String(d.formAction).slice(0, 4096) : f.formAction;
@@ -328,7 +342,8 @@ function snapshotPage(max) {
     if (!exp) return false;
     const f = M.facts(el);
     return M.ids.get(el) !== undefined && f.tag === exp.tag && f.label === exp.label && f.href === (exp.href || "") && f.formAction === (exp.formAction || "") &&
-      f.formMethod === (exp.formMethod || "") && f.inputType === (exp.inputType || "");
+      f.formMethod === (exp.formMethod || "") && f.inputType === (exp.inputType || "") &&
+      (f.altLabel && f.altLabel !== f.label ? f.altLabel : "") === (exp.altLabel || "");
   };
   const SEL =
     'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=checkbox], [role=radio], [role=switch], [role=textbox], [role=combobox], [role=searchbox], [contenteditable=""], [contenteditable="true"], [onclick]';
@@ -357,6 +372,7 @@ function snapshotPage(max) {
       rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
       inputType: f.inputType || undefined,
       name: f.name || undefined,
+      altLabel: f.altLabel && f.altLabel !== f.label ? f.altLabel : undefined,
     };
     if (tag === "input" || tag === "textarea" || tag === "select") {
       item.value = String(el.value ?? "").slice(0, 120);

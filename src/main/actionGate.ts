@@ -219,12 +219,19 @@ export function riskyUrl(u: URL): boolean {
   for (const [k, v] of u.searchParams) if (RISKY_URL_WORD.test(k) || (/^[a-z_-]{2,20}$/i.test(v.trim()) && RISKY_URL_WORD.test(v.trim()))) return true;
   return false;
 }
+/** Decoded until it stops changing (at most 3 times), so %2564elete is read as delete. */
 function decodeSafe(s: string) {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
+  let out = s;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const next = decodeURIComponent(out);
+      if (next === out) break;
+      out = next;
+    } catch {
+      break;
+    }
   }
+  return out;
 }
 /** A web address carried inside another one's query (?url=, ?next=, ?q=https://...), or a Google redirect link. */
 export function embeddedTarget(u: URL): string | null {
@@ -326,6 +333,7 @@ export type ElFacts = {
   defaultAction?: string;
   defaultMethod?: string;
   formMixed?: boolean;
+  altLabel?: string; // the text the student actually sees on it, when it differs from the label (aria-label)
   editable?: boolean;
 };
 const AMBIGUOUS = /^(ok|okay|yes|y|go|confirm|accept|accept all|allow|agree|i agree|proceed|do it|run|execute|open|install|download|authorize|approve|grant|grant access|continue anyway|trust|enable|connect|link|×|x|→|>|»|✓|✔)$/i;
@@ -430,10 +438,16 @@ function resultLinkGate(u: URL | null, key: string, page: URL, ctx: WebCtx): Gat
 export function clickGate(el: ElFacts | undefined, ctx: WebCtx): Gate {
   if (!el) return deny("That button isn't on the page anymore, so I didn't click anything.");
   const label = squash(el.label);
+  const seen = squash(el.altLabel); // the visible text, when it differs from the label
   const key = elKey(el, ctx.url);
   const page = parse(ctx.url);
-  // a commit word on the button itself (Send, Submit, Buy, Delete, Save on a calendar...): always the student's yes
-  if (needsYes(label, ctx.url) || ((el.submit || buttonish(el)) && COMMIT_WORDS.test(label))) return confirm("commit", key, `Want me to click "${show(label, 30)}"? That can send, save or confirm something.`);
+  // a commit word on the button itself, in its label or its visible text: always the student's yes
+  for (const l of [label, seen].filter(Boolean))
+    if (needsYes(l, ctx.url) || ((el.submit || buttonish(el)) && COMMIT_WORDS.test(l))) return confirm("commit", key, `Want me to click "${show(l, 30)}"? That can send, save or confirm something.`);
+  // a button whose label says one thing and whose text says another: can't tell which is true
+  const norm = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  if ((el.submit || buttonish(el)) && label && seen && norm(label) !== norm(seen) && !norm(seen).includes(norm(label)) && !norm(label).includes(norm(seen)))
+    return confirm("click", key, `That button is labeled "${show(label, 20)}" but shows "${show(seen, 20)}". Want me to click it?`);
   // a link: where does it go? (a new site gets the same card as going there directly)
   if ((el.tag ?? "").toLowerCase() === "a" && el.href && !/^javascript:/i.test(el.href) && !/^#/.test(el.href)) {
     const u = parse(el.href);
@@ -454,7 +468,8 @@ export function clickGate(el: ElFacts | undefined, ctx: WebCtx): Gate {
     if (exfilLike(to) || riskyUrl(to)) return confirm("commit", key, `That form sends a lot of data or changes something. Want me to click "${show(label, 30) || "it"}"?`);
     // going through a form's pages (Next / Continue / Back only): never a sign-up, never a form with a password,
     // file or card field, never a class-site quiz, dropbox, discussion, survey or the like (page or target)
-    const pageStep = !!page && to.origin === page.origin && !el.formSensitive && !SIGNUP_WORDS.test(label) && NEXT_LABEL.test(label.replace(/[.!]+$/, ""));
+    const nextLike = (l: string) => NEXT_LABEL.test(l.replace(/[.!]+$/, ""));
+    const pageStep = !!page && to.origin === page.origin && !el.formSensitive && !SIGNUP_WORDS.test(`${label} ${seen}`) && nextLike(label) && (!seen || nextLike(seen));
     if (pageStep && isLmsHost(page!.hostname, ctx.lmsHosts)) {
       if (!el.formAction || LMS_RISKY_PATH.test(decodeSafe(page!.pathname + page!.search)) || LMS_RISKY_PATH.test(decodeSafe(to.pathname + to.search)))
         return confirm("commit", key, `Want me to click "${show(label, 30)}"? On this class page it could hand something in.`);

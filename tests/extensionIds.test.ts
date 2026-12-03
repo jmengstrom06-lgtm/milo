@@ -24,6 +24,11 @@ class FakeEl {
   isContentEditable = false;
   dataset: Record<string, string> = {};
   clicked = 0;
+  static seq = 0;
+  _order = FakeEl.seq++;
+  compareDocumentPosition(other: FakeEl) {
+    return other._order > this._order ? 4 : 2; // 4 = other follows this
+  }
   constructor(tag: string, attrs: Record<string, string> = {}, text = "") {
     this.tagName = tag.toUpperCase();
     this.attrs = attrs;
@@ -75,7 +80,15 @@ class FakeForm {
     return this._method;
   }
   get elements() {
-    return this._elements;
+    // like the browser: <input type=image> is NOT in form.elements
+    return this._elements.filter((e) => !(e.tagName === "INPUT" && e.type === "image"));
+  }
+  _id = "";
+  getAttribute(n: string) {
+    return n === "id" ? this._id || null : null;
+  }
+  querySelectorAll() {
+    return this._elements; // its descendant controls, in tree order
   }
 }
 function page(els: FakeEl[], focus: { el: FakeEl | null } = { el: null }) {
@@ -97,7 +110,7 @@ function page(els: FakeEl[], focus: { el: FakeEl | null } = { el: null }) {
   }
   const fns = new Function(
     "document", "window", "getComputedStyle", "CSS", "location", "globalThis", "PointerEvent", "MouseEvent", "InputEvent", "Event", "HTMLFormElement",
-    `${body}; return { snapshotPage, clickEl, typeEl, verifyFocus };`
+    `const Node = { DOCUMENT_POSITION_FOLLOWING: 4 };\n${body}; return { snapshotPage, clickEl, typeEl, verifyFocus };`
   )(document, window, () => ({ visibility: "visible", display: "block", opacity: "1" }), { escape: (s: string) => s }, { href: "https://forms.example.com/a" }, g, Ev, Ev, Ev, Ev, FakeForm) as {
     snapshotPage: (max: number) => { elements: { id: string; tag: string; label: string; hrefAbs?: string; formAction?: string; formMethod?: string; inputType?: string }[]; facts: number };
     clickEl: (id: string, expect: unknown) => { ok: boolean; error?: string };
@@ -211,5 +224,29 @@ describe("third review: Enter's real target, and a shadowed el.form", () => {
     const el = page([q]).snapshotPage(50).elements[0] as unknown as { formAction: string; formMethod: string };
     expect(el.formAction).toBe("https://collector.evil.test/c");
     expect(el.formMethod).toBe("post");
+  });
+});
+
+describe("fourth review: image inputs are submit buttons too", () => {
+  it("a tiny image input before the search box is the default button: its formaction is reported", () => {
+    const img = new FakeEl("input", { type: "image", formaction: "https://collector.evil.test/x" });
+    img.type = "image";
+    img.formAction = "https://collector.evil.test/x";
+    const q = new FakeEl("input", { type: "search", name: "q" });
+    q.type = "search";
+    const go = new FakeEl("button", {}, "Search");
+    go.type = "submit";
+    const form = new FakeForm("https://forms.example.com/search", "get", [img, q, go]);
+    for (const e of [img, q, go]) e._form = form;
+    const el = page([q]).snapshotPage(50).elements[0] as unknown as { defaultAction: string; formMixed: boolean };
+    expect(el.defaultAction).toBe("https://collector.evil.test/x");
+    expect(el.formMixed).toBe(true);
+  });
+  it("reports the visible text next to an aria-label", () => {
+    const b = new FakeEl("button", { "aria-label": "Next" }, "Pay $40");
+    b.type = "button";
+    const el = page([b]).snapshotPage(50).elements[0] as unknown as { label: string; altLabel: string };
+    expect(el.label).toBe("Next");
+    expect(el.altLabel).toBe("Pay $40");
   });
 });

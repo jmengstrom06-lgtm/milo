@@ -443,3 +443,24 @@ describe("third review: card kinds match what they ask", () => {
     expect(c.verdict === "confirm" && c.card).toMatch(/send, save or confirm/);
   });
 });
+
+describe("fourth review: two labels, and paths decoded until stable", () => {
+  const ctx = { url: "https://club.example.org/join/1", lmsHosts: LMS, studentText: "x", taskKey: "t5" };
+  const step = (label: string, altLabel?: string) => clickGate(btn(label, { altLabel, submit: true, formMethod: "post", formAction: "https://club.example.org/join/2" }), ctx);
+  it("a commit word in either label asks per click", () => {
+    expect(step("Next", "Pay $40")).toMatchObject({ kind: "commit" });
+    expect(clickGate(btn("Continue", { altLabel: "Delete account" }), ctx)).toMatchObject({ kind: "commit" });
+  });
+  it("labels that disagree ask; Next-like needs both to be Next-like", () => {
+    expect(step("Next", "Next")).toMatchObject({ kind: "form" });
+    expect(step("Next", "")).toMatchObject({ kind: "form" });
+    expect(step("Next", "Join the club")).toMatchObject({ kind: "click" });
+    const lms = { url: "https://tcu.brightspace.com/d2l/le/content/1/viewContent/2/View", lmsHosts: LMS, studentText: "x" };
+    expect(clickGate(btn("Next", { altLabel: "Open grades", submit: true, formMethod: "post", formAction: "https://tcu.brightspace.com/d2l/le/content/1/viewContent/3/View" }), lms).verdict).toBe("confirm");
+  });
+  it("double-encoded risky paths are caught", () => {
+    const from = { from: "https://forms.example.com/a", lmsHosts: LMS, studentText: "x" };
+    expect(navGate("https://forms.example.com/%2564%2565lete", from).verdict).toBe("confirm");
+    expect(navGate("https://forms.example.com/%252564elete", from).verdict).toBe("confirm");
+  });
+});

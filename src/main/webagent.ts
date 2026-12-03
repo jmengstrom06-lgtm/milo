@@ -19,7 +19,7 @@ type El = {
   value?: string; placeholder?: string; checked?: boolean; editable?: boolean; href?: string; disabled?: boolean;
   // facts from the page itself, for the safety gates (extension facts v3)
   hrefAbs?: string; inputType?: string; name?: string; submit?: boolean; formAction?: string; formMethod?: string; formSearch?: boolean; formSensitive?: boolean;
-  defaultAction?: string; defaultMethod?: string; formMixed?: boolean;
+  defaultAction?: string; defaultMethod?: string; formMixed?: boolean; altLabel?: string;
 };
 type Snap = {
   tabId: number; url: string; title: string; elements: El[]; total: number; text: string; canvasHeavy: boolean;
@@ -80,11 +80,11 @@ export function factsOf(e: El | undefined, s: Pick<Snap, "url">): ElFacts | unde
   return {
     elId: e.id, tag: (e.tag ?? "").toLowerCase(), inputType: e.inputType, name: e.name, role: e.role, type: e.type, label: e.label ?? "", href,
     submit: !!e.submit, formAction: e.formAction, formMethod: e.formMethod, formSearch: !!e.formSearch, formSensitive: !!e.formSensitive, editable: e.editable,
-    defaultAction: e.defaultAction, defaultMethod: e.defaultMethod, formMixed: !!e.formMixed,
+    defaultAction: e.defaultAction, defaultMethod: e.defaultMethod, formMixed: !!e.formMixed, altLabel: e.altLabel,
   };
 }
 /** What the extension must find again at click time: if the element changed, it refuses. */
-export const expectOf = (e: El) => ({ tag: e.tag, label: e.label, href: e.hrefAbs ?? "", formAction: e.formAction ?? "", formMethod: e.formMethod ?? "", inputType: e.inputType ?? "" });
+export const expectOf = (e: El) => ({ tag: e.tag, label: e.label, altLabel: e.altLabel ?? "", href: e.hrefAbs ?? "", formAction: e.formAction ?? "", formMethod: e.formMethod ?? "", inputType: e.inputType ?? "" });
 
 /** The element a key press lands on: whatever has the keyboard, else the one the step names (Milo focuses it). */
 export const keyTarget = (a: Pick<WebAction, "id">, snap: Pick<Snap, "focused">) => snap.focused ?? a.id ?? null;

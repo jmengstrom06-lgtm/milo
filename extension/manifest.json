@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Milo",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Lets Milo, your study buddy app for Mac, read and use web pages for you: opening assignments, filling forms, and finishing web tasks faster.",
   "permissions": [
     "tabs",
