@@ -41,6 +41,9 @@ declare global {
   type MiloReadResult =
     | { ok: true; title: string; course: string; noteId: string; studyId: string | null; pages: number; terms: number; cards: number; alerts: number; quiz: { q: string; choices: string[]; correct: number; why: string }[]; summary: string }
     | { ok: false; text: string };
+  type MiloGuideResult =
+    | { ok: true; title: string; course: string; noteId: string; studyId: string | null; sections: number; gaps: number; cards: number; quiz: { q: string; choices: string[]; correct: number; why: string }[]; live: boolean; chars: number }
+    | { ok: false; text: string; needSubject?: boolean };
   type MiloRect = { x: number; y: number; width: number; height: number };
   type MiloCheckItem = { id: string; label: string; ok: boolean | null; detail: string; fix?: { kind: string; label: string } };
   type MiloRuleLevel = "none" | "study" | "credit" | "allowed" | "unclear";
@@ -78,7 +81,7 @@ declare global {
     box?: MiloBox | null;
   };
   type MiloRoute = {
-    kind: "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop" | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes";
+    kind: "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop" | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "guide";
     choices?: { label: string; say: string }[];
     minutes?: number;
     mode?: MiloMode;
@@ -91,6 +94,8 @@ declare global {
     target?: string;
     request?: string;
     failed?: boolean;
+    what?: "guide" | "notes" | "cards" | "test";
+    about?: string;
   };
   type MiloMode = "teach" | "help" | "do";
   type MiloStep = { say: string; write: string };
@@ -127,7 +132,8 @@ declare global {
     | { type: "text"; delta: string }
     | { type: "cite"; url: string; title: string }
     | { type: "done"; answer: string; top: string | null; live: boolean }
-    | { type: "error"; text: string };
+    | { type: "error"; text: string }
+    | { type: "handoff"; what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "after" };
 
   // Electron <webview> (live web pages inside the research panel)
   namespace JSX {
@@ -319,6 +325,7 @@ declare global {
       discussionClose: () => Promise<void>;
       discussionPost: (q: { subject: string; body: string; replies: { parentId: number; to: string; body: string }[] }) => Promise<{ ok: boolean; posted?: number; url?: string; pasted?: boolean; text?: string; verified?: boolean; failed?: string[] }>;
       readThis: (q: { path?: string; ask: string; portal?: string }) => Promise<MiloReadResult>;
+      studyGuide: (q: { ask: string; about?: string; what?: "guide" | "notes" | "cards" | "test" }) => Promise<MiloGuideResult>;
       onWritingLive: (fn: (p: { stage: string; text: string; i?: number; n?: number }) => void) => () => void;
       onAssignProgress: (fn: (p: MiloAssignProgress) => void) => () => void;
       onPaperProgress: (fn: (p: { stage: string; text: string; url?: string; step?: number; of?: number }) => void) => () => void;

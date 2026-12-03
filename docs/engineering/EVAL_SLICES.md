@@ -10,7 +10,7 @@ run on the exact commit that was reviewed (docs/engineering/MILO_AUTOMATION_RUNB
 
 Always full: area (every case is its own category).
 
-## router: 52 of 127
+## router: 58 of 143
 
 Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used only by hand.
 
@@ -64,7 +64,7 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | move | move to the bottom left {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\":  |
 | x | task | close the chrome tab {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\": 30  |
 |  | kit | open your notes {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\": 30 rows, |
-| x | research | what's the weather tomorrow {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores |
+|  | research | what's the weather tomorrow {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores |
 |  | kit | now give me practice problems on this in study {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example |
 |  | in_app | point zero five {"kitOpen":"Milo's Study app (class: Statistics), practice mode on \"Normal distribution: P(X  |
 | x | in_app | I think it's about five percent {"kitOpen":"Milo's Study app (class: Statistics), practice mode on \"Normal di |
@@ -140,6 +140,22 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | look | explain number 3 {} |
 |  | chat | hey milo how's it going {} |
 |  | in_app | make it a box plot {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\": 30 ro |
+| x | research | Citizen: An American Lyric- do some research on this book and tell me whether you could create me a detailed s |
+| x | guide | i need a detailed study guide that dives into the book chapter by chapter. this study guide shopuld teach me a |
+| x | guide | i need a detailed study guide that dives into the book chapter by chapter. this study guide should teach me ab |
+|  | guide | make me a detailed chapter by chapter study guide for it {"researchOpen":true,"researchTopic":"Citizen: An Ame |
+| x | guide | create a study guide for Citizen {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia R |
+|  | guide | ok write me a study guide for this book then {"researchOpen":true,"researchTopic":"Citizen: An American Lyric  |
+|  | guide | build me a study guide for The Great Gatsby {} |
+|  | guide | can you make me a study guide on the French Revolution {} |
+|  | guide | study guide for Of Mice and Men, every chapter, go {} |
+|  | guide | make me flashcards for the book {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Ra |
+|  | guide | make me a practice test on it {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Rank |
+| x | guide | make detailed notes on the book for me {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Cla |
+|  | research | who wrote it? {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Rankine, and whether |
+| x | research | what are the main themes of the book? {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Clau |
+| x | research | is there a section about Serena Williams? {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by  |
+|  | reading | make a study guide from this chapter {} |
 |  | chat | wait did you actually fill them in? {"convo":"Milo just did: Answered 5 questions on the worksheet, typed 5 in |
 |  | classes | whats my grade in Calculus I {"convo":"The student was just talking about General Psychology.","lastCommand":" |
 | x | classes | and when is it due? (Lab 4: Rock Cycle Report (Understanding the Earth Lab)) {"convo":"The student was just ta |
@@ -344,7 +360,7 @@ Not run on PRs (nightly and by hand).
 |  | fast-answers | scrolled past #1, one through thirteen |
 | x | study | study lab by lab |
 
-## student: 7 of 16
+## student: 7 of 17
 
 `student-eval` (report-only) on PRs that touch the fake student or fake D2L.
 
@@ -366,6 +382,7 @@ Not run on PRs (nightly and by hand).
 |  | d2l | due-count-follow-up |
 |  | d2l | grade-what-about |
 |  | d2l | start-the-second-one |
+|  | d2l | book-study-guide |
 
 ## crowd: 10 of 14
 

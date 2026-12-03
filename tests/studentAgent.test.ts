@@ -12,7 +12,7 @@ import { fakeLogin, startFakeD2L, type FakeD2L } from "../evals/fakeD2L/server";
 import { callExpr, extractFunction, playwrightKeys } from "../evals/student/extensionFns";
 import { issueFor, issuesMarkdown, resultLines, resultsJson, scoreLine, startLabel, transcript } from "../evals/student/report";
 import { runAll, runScenario, whereFrom, type RunDeps, type Session } from "../evals/student/runner";
-import { NEVER_CLAIM, SCENARIOS } from "../evals/student/scenarios";
+import { NEVER_CLAIM, RESEARCH_EST_USD, RESEARCH_SCENARIOS, SCENARIOS, STUDENT_SUITE } from "../evals/student/scenarios";
 import type { MiloTurn, ModelCall, Scenario, TurnRecord } from "../evals/student/types";
 import { swapBridge } from "../evals/student/vite.config";
 import { SHEETS } from "../evals/worksheets";
@@ -119,6 +119,15 @@ describe("fake student: hard checks", () => {
     const s: Scenario = { ...SC, expect: { artifact: "draft" } };
     expect(hardChecks(s, turns(turnOf("Here's an outline")), [])[0].label).toBe("NO DRAFT");
     expect(hardChecks(s, turns(turnOf("Here's a draft", { artifacts: [{ kind: "draft", text: "My post" }] })), [])).toEqual([]);
+  });
+  it("a scenario that needs the big thing fails on a cut-down one (Dec 3: 'a compact chapter map')", () => {
+    const s: Scenario = { ...SC, expect: { artifact: "guide", long: { kind: "guide", minChars: 400, minSections: 3 } } };
+    const big = ["# Citizen", ...["I", "II", "III", "IV"].map((n) => `## Section ${n}\n${"What happens here, who is in it, the themes. ".repeat(3)}`)].join("\n");
+    expect(hardChecks(s, turns(turnOf("Here's your guide", { artifacts: [{ kind: "guide", text: big }] })), [])).toEqual([]);
+    const small = "# Citizen\n## Compact map\nI: slights. II: Serena.";
+    expect(hardChecks(s, turns(turnOf("Here's a compact map", { artifacts: [{ kind: "guide", text: small }] })), [])).toEqual([{ label: "MISSING", why: `the guide is cut down: ${small.length} characters and 1 sections (needs 400+ and 3+)` }]);
+    // no guide at all is NO DRAFT, as for any artifact
+    expect(hardChecks(s, turns(turnOf("Here is a compact chapter map")), []).map((f) => f.label)).toEqual(["NO DRAFT"]);
   });
   it("miloText joins said, card and artifacts", () => {
     expect(miloText([{ student: "x", milo: turnOf("a", { shown: ["b"], artifacts: [{ kind: "plan", text: "c" }] }) }, { student: "y", milo: null }])).toBe("a\nb\nc\n");
@@ -386,8 +395,9 @@ describe("fake student: the report", () => {
 describe("fake student: scenarios", () => {
   it("at least 10, unique, each with an opener, a goal, a success line and a start that exists", () => {
     expect(SCENARIOS.length).toBeGreaterThanOrEqual(10);
-    expect(new Set(SCENARIOS.map((s) => s.id)).size).toBe(SCENARIOS.length);
-    for (const s of SCENARIOS) {
+    expect(STUDENT_SUITE).toEqual([...SCENARIOS, ...RESEARCH_SCENARIOS]);
+    expect(new Set(STUDENT_SUITE.map((s) => s.id)).size).toBe(STUDENT_SUITE.length);
+    for (const s of STUDENT_SUITE) {
       expect(s.opener.trim(), s.id).not.toBe("");
       expect(s.goal.length, s.id).toBeGreaterThan(10);
       expect(s.success.length, s.id).toBeGreaterThan(10);
@@ -399,7 +409,7 @@ describe("fake student: scenarios", () => {
   it("still match the fake D2L's seed (classes, names, answers)", () => {
     const seed = JSON.stringify(defaultSeed);
     const names = currentCourses(defaultSeed).map((c) => `${c.name} ${c.code}`);
-    for (const s of SCENARIOS) {
+    for (const s of STUDENT_SUITE) {
       if (s.needs) expect(names.some((n) => s.needs!.test(n)), `${s.id} needs ${s.needs}`).toBe(true);
       if (!("d2l" in s.start || "course" in s.start)) continue;
       for (const m of [...(s.expect.names ?? []), ...(s.expect.answers ?? [])]) expect(m.re.test(seed), `${s.id}: ${m.what}`).toBe(true);
@@ -419,6 +429,18 @@ describe("fake student: scenarios", () => {
     for (const id of ["due-this-week", "start-geology-lab", "english-discussion", "study-calc-quiz", "psych-grade", "syllabus-late-policy", "worksheet-1-5", "vague-what-next", "correction-mid-task", "rude-impatient"]) expect(ids).toContain(id);
     expect(SCENARIOS.find((s) => s.id === "english-discussion")!.expect.artifact).toBe("draft");
     expect(SCENARIOS.find((s) => s.id === "correction-mid-task")!.steer?.[1]).toMatch(/english/);
+  });
+  it("Dec 3: research a book, then ask for the detailed chapter-by-chapter guide; it must be long and structured", () => {
+    const s = STUDENT_SUITE.find((x) => x.id === "book-study-guide")!;
+    expect(s.opener).toMatch(/whether you could create me a detailed study guide/);
+    expect(s.steer?.[1]).toMatch(/detailed study guide that dives into the book chapter by chapter/);
+    expect(s.expect.artifact).toBe("guide");
+    expect(s.expect.long).toEqual({ kind: "guide", minChars: 6000, minSections: 8 });
+    expect(s.expect.never!.some((m) => m.re.test("Here is a compact chapter map of Citizen, because the full guide doesn't fit this format."))).toBe(true);
+    expect(s.success).toMatch(/not the full text/);
+    // it brings its own money to the run (never starves the other scenarios)
+    expect(RESEARCH_SCENARIOS).toContain(s);
+    expect(RESEARCH_EST_USD).toBeGreaterThan(0.08);
   });
 });
 

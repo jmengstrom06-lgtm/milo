@@ -1,4 +1,5 @@
 import { anthropic, limitText, models } from "./gateway";
+import { cutDown, makeAsk, type MakeWhat } from "./makeAsk";
 // Milo's research: Claude with the built-in web search tool, streamed so the panel can show
 // each search, each source, and the answer as it's written.
 
@@ -10,7 +11,11 @@ export type ResearchEvent =
   | { type: "text"; delta: string }
   | { type: "cite"; url: string; title: string }
   | { type: "done"; answer: string; top: string | null; live: boolean }
-  | { type: "error"; text: string };
+  | { type: "error"; text: string }
+  /** Not a question: "make me a detailed study guide" goes to Milo's study-guide builder. `before` = handed off
+   *  without answering (the app starts the builder); `after` = the answer came out cut down, so the app offers
+   *  the full build with one tap. */
+  | { type: "handoff"; what: MakeWhat; request: string; when: "before" | "after" };
 
 const SYSTEM = `You are Milo, a friendly study companion doing live research for a college student.
 Search the web as needed (be quick: 1 to 3 searches is usually enough). Do not write anything before your searches.
@@ -18,6 +23,7 @@ Then answer in this exact shape:
 - First line: the direct answer in ONE short sentence under 20 words (this is read aloud, so no symbols or links).
 - Then 2 to 5 short bullet points with the key facts (numbers, dates, names).
 No preamble, no "according to my search", no closing questions.
+Never cut an answer down and say the full thing "doesn't fit this format": Milo builds long things (study guides, notes, flashcards, practice tests) with a separate builder, so if you are asked to make one, just give the key facts it would rest on.
 This may be a follow-up in an ongoing research thread: use the earlier questions and answers to work out who or what "he", "she", "it", "that" refers to, and search for the new part specifically.`;
 
 export type Turn = { q: string; a: string };
@@ -34,6 +40,11 @@ function model() {
 }
 
 export async function research(question: string, emit: (e: ResearchEvent) => void, signal?: AbortSignal, history: Turn[] = []) {
+  // A request to MAKE study material is not a research question: hand it to the study-guide builder instead of
+  // answering it in one line and a few bullets (Dec 3 2026: "a compact chapter map, because the full guide doesn't
+  // fit this format"). Material on the screen is the reading path's, so that one is left to the router.
+  const make = makeAsk(question);
+  if (make && !make.fromScreen) return emit({ type: "handoff", what: make.what, request: question, when: "before" });
   emit({ type: "status", text: "Thinking about where to look" });
   const res = await anthropic(
     {
@@ -151,6 +162,7 @@ export async function research(question: string, emit: (e: ResearchEvent) => voi
   }
 
   emit({ type: "done", answer: answer.trim(), top: top ?? firstSource, live: true });
+  if (cutDown(answer)) emit({ type: "handoff", what: "guide", request: question, when: "after" });
 }
 
 async function fallback(question: string, emit: (e: ResearchEvent) => void, history: Turn[] = []) {
@@ -161,4 +173,5 @@ async function fallback(question: string, emit: (e: ResearchEvent) => void, hist
   const answer = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
   emit({ type: "text", delta: answer });
   emit({ type: "done", answer, top: `https://www.google.com/search?q=${encodeURIComponent(question)}`, live: false });
+  if (cutDown(answer)) emit({ type: "handoff", what: "guide", request: question, when: "after" });
 }

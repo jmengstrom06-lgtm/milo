@@ -32,8 +32,8 @@ import { SimDoc } from "./docSim";
 import { findAssignment } from "./assignmentMatch";
 import { undoChanges, type Change, type DocIO } from "./docAgent";
 import { runWebTask } from "./webagent";
-import { registerKit } from "./kitipc";
-import { registerLibrary } from "./library";
+import { addNote, registerKit } from "./kitipc";
+import { registerLibrary, saveItem } from "./library";
 import { quitAfterTest, runSelfTest, selfTestOn } from "./selftest";
 import { jobBenchOn, quitAfterBench, runJobBench } from "./jobbench";
 import { makeGamePlan } from "./homework";
@@ -91,6 +91,7 @@ import { rest } from "./account";
 import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
 import { plan } from "./quick";
 import { research } from "./research";
+import { buildGuide } from "./studyGuide";
 import { buildTool } from "./builder";
 import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, readAiPolicy, scanHeadings, teachSectionAI } from "./brain";
 import { teachSection, type Want } from "./studySection";
@@ -1147,6 +1148,32 @@ ipcMain.handle("milo:read-this", async (_e, q: { path?: string; ask: string; por
   } catch (e) {
     bb("reading", "failed", { error: (e as Error).message.slice(0, 120) });
     return { ok: false, text: "I couldn't read that. Try again." };
+  }
+});
+
+// "Make me a detailed study guide for <book>": researched, built in full, saved to Notes (+ flashcards in Study)
+ipcMain.handle("milo:study-guide", async (_e, q: { ask: string; about?: string; what?: "guide" | "notes" | "cards" | "test" }) => {
+  const progress = (t: string) => toOverlay("milo:writing-live", { stage: "reading", text: t });
+  const ask = String(q?.ask ?? "").slice(0, 800);
+  const k = classFor(ask);
+  try {
+    const r = await buildGuide(ask, { about: q?.about ? String(q.about).slice(0, 4000) : undefined, what: q?.what, course: k?.name }, progress);
+    if (!r.ok) return { ok: false as const, text: r.text, needSubject: !!r.needSubject };
+    const g = r.guide;
+    const title = `${g.title}: study guide`;
+    const note = addNote({ title, course: k?.name || "General", body: r.text });
+    const study = g.flashcards.length
+      ? saveItem({
+          app: "study",
+          title: `${g.title}: flashcards`,
+          classId: k?.id ?? null,
+          data: { title: `${g.title}: flashcards`, subject: k?.name ?? "", say: "", items: g.flashcards.map((c, i) => ({ id: `${note.id}-${i}`, kind: "card", skill: g.title, prompt: c.q, answer: c.a, hint: "", steps: [], graph: null })) },
+        })
+      : null;
+    return { ok: true as const, title: g.title, course: k?.name ?? "", noteId: note.id, studyId: study?.id ?? null, sections: g.sections.length, gaps: g.sections.filter((s) => s.gap).length, cards: g.flashcards.length, quiz: g.quiz, live: r.live, chars: r.text.length };
+  } catch (e) {
+    bb("guide", "failed", { error: (e as Error).message.slice(0, 120) });
+    return { ok: false as const, text: "I couldn't build that guide. Try again." };
   }
 });
 

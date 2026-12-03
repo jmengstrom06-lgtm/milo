@@ -30,6 +30,8 @@ const SWEPT: Ctx = { convo: "Milo just did: Answered 5 questions on the workshee
 const PSYCH: Ctx = { convo: "The student was just talking about General Psychology.", lastCommand: "whats my grade in psych" };
 const LAB4: Ctx = { convo: 'The student was just talking about "Lab 4: Rock Cycle Report" in Understanding the Earth Lab. Milo just showed a list of 8: 1. Lab 4: Rock Cycle Report; 2. Chapter 11 Quiz; 3. Essay 2: Rhetorical Analysis.', lastCommand: "whats due this week" };
 const UFC: Ctx = { researchOpen: true, researchTopic: "Who is Usman Nurmagomedov?" };
+// Dec 3 2026: the research box open on a book Jake asked about (the router's own cleaned-up topic, from his log)
+const CITIZEN: Ctx = { researchOpen: true, researchTopic: "Citizen: An American Lyric by Claudia Rankine, and whether Milo could create a detailed study guide for it", lastCommand: "Citizen: An American Lyric- do some research on this book and tell me whether you could create me a detailed study guide for it" };
 
 export const CASES: Case[] = [
   // ---- real (from the logs) -----------------------------------------------------------------
@@ -170,6 +172,23 @@ export const CASES: Case[] = [
   { say: "explain number 3", expect: { kind: "look" } },
   { say: "hey milo how's it going", expect: { kind: "chat" }, note: "greeting: never ask" },
   { say: "make it a box plot", ctx: SHEET, expect: { kind: "in_app" }, note: "an open app explains it: never ask" },
+  // ---- making a study guide / notes / flashcards / a practice test: the builder, never the research box ---------
+  { real: true, say: "Citizen: An American Lyric- do some research on this book and tell me whether you could create me a detailed study guide for it", expect: { kind: ["research", "guide"] }, note: "Dec 3: asks WHETHER Milo could; research (as it did) or building it are both fine" },
+  { real: true, say: "i need a detailed study guide that dives into the book chapter by chapter. this study guide shopuld teach me about all the charaters and events throught the book go", ctx: CITIZEN, expect: { kind: "guide" }, note: "Dec 3: went to research as a follow-up and got 'a compact chapter map, because the full guide doesn't fit this format'" },
+  { say: "i need a detailed study guide that dives into the book chapter by chapter. this study guide should teach me about all the characters and events throughout the book go", expect: { kind: "guide" } },
+  { say: "make me a detailed chapter by chapter study guide for it", ctx: CITIZEN, expect: { kind: "guide" } },
+  { say: "create a study guide for Citizen", ctx: CITIZEN, expect: { kind: "guide" } },
+  { say: "ok write me a study guide for this book then", ctx: CITIZEN, expect: { kind: "guide" } },
+  { say: "build me a study guide for The Great Gatsby", expect: { kind: "guide" } },
+  { say: "can you make me a study guide on the French Revolution", expect: { kind: "guide" } },
+  { say: "study guide for Of Mice and Men, every chapter, go", expect: { kind: "guide" } },
+  { say: "make me flashcards for the book", ctx: CITIZEN, expect: { kind: ["guide", "kit"] } },
+  { say: "make me a practice test on it", ctx: CITIZEN, expect: { kind: ["guide", "kit"] } },
+  { say: "make detailed notes on the book for me", ctx: CITIZEN, expect: { kind: ["guide", "kit"] } },
+  { say: "who wrote it?", ctx: CITIZEN, expect: { kind: "research" }, note: "a question in the research box stays research" },
+  { say: "what are the main themes of the book?", ctx: CITIZEN, expect: { kind: "research" } },
+  { say: "is there a section about Serena Williams?", ctx: CITIZEN, expect: { kind: "research" } },
+  { say: "make a study guide from this chapter", expect: { kind: ["reading", "screen_question", "look"] }, note: "material on screen: the reading path" },
   // ---- RC1: follow-ups after the conversation state resolved them (what the router really gets) ----------------
   { say: "wait did you actually fill them in?", ctx: SWEPT, expect: { kind: ["chat", "screen_question"] }, note: "RC1: a question about what Milo did is never a new sweep (the 'nothing was done' failure)" },
   { say: "whats my grade in Calculus I", ctx: PSYCH, expect: { kind: "classes" }, note: "RC1: 'what about calc?' after the psych grade, resolved" },

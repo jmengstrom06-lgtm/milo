@@ -1845,6 +1845,48 @@ export default function App() {
     await say(`Done. ${r.terms} key terms, ${r.cards} flashcards${r.alerts ? `, and ${r.alerts} things that look like test material` : ""}. Saved to your ${r.course || "General"} notes. Want a quick quiz?`);
     setBubble(null);
   };
+  /** "Make me a detailed study guide for <book>": Milo researches it and builds the whole guide (main/studyGuide.ts),
+   *  saved to Notes with flashcards and a quiz. `about` = what's in play when the words don't name it (the research
+   *  box's topic and what Milo found there). */
+  const startGuide = async (text: string, about?: string, what: "guide" | "notes" | "cards" | "test" = "guide") => {
+    if (researchQ) closeResearch();
+    writingStart("Researching it from summaries and analysis…");
+    const r = await window.milo.studyGuide({ ask: text, about, what }).catch(() => ({ ok: false as const, text: "Something went wrong. Try again." }));
+    writingEnd();
+    if (!r.ok) {
+      setMood("idle");
+      await say(r.text);
+      return setBubble(null);
+    }
+    setBubble(null);
+    setMood("celebrating");
+    sfx.success();
+    kitRef.current?.showNote(r.noteId);
+    window.milo.convo.note({ type: "did", what: `Built a study guide for ${r.title} (${r.sections} sections), saved in Notes` });
+    window.milo.convo.note({ type: "doc", kind: "guide", title: `${r.title}: study guide` });
+    const quizQs = r.quiz.map((q) => ({ q: q.q, choices: q.choices, correct: q.correct, explain: q.why }));
+    const cards = r.cards ? [{ label: `${r.cards} flashcards`, say: `open my ${r.course || ""} flashcards`.replace(/\s+/g, " ") }] : [];
+    const quizBtn = quizQs.length ? [{ label: what === "test" ? "Practice test" : "Quiz me now", say: "__readquiz" }] : [];
+    setOffer({ seen: `${r.title} · ${r.sections} sections`, options: what === "cards" ? [...cards, ...quizBtn] : [...quizBtn, ...cards] });
+    readQuiz.current = quizQs.length ? { topic: r.title, questions: quizQs } : null;
+    await say(
+      `Your study guide for ${r.title} is in your notes: ${r.sections} sections${r.cards ? `, ${r.cards} flashcards` : ""}. ${r.live ? "It's built from public summaries, not the full book" : "It's from what I know, not checked against sources"}${r.gaps ? `, and I marked ${r.gaps} part${r.gaps === 1 ? "" : "s"} I couldn't find` : ""}.`
+    );
+    setBubble(null);
+  };
+  /** What the research box is on, and what Milo found there: the subject of "a study guide for it". */
+  const researchAbout = () => {
+    if (!researchQ) return undefined;
+    const found = researchThread.current.slice(-2).map((t) => `${t.q}\n${t.a.slice(0, 800)}`).join("\n\n");
+    return [researchQ.q, found].filter(Boolean).join("\n\n") || undefined;
+  };
+  const onResearchHandoff = (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "after" }) => {
+    bb("research_handoff", { what: ev.what, when: ev.when });
+    if (ev.when === "before") return void startGuide(ev.request, researchAbout(), ev.what);
+    // the answer came out cut down: one tap builds the real thing
+    const topic = researchQ?.q ?? "";
+    setOffer({ seen: "Want the full study guide?", options: [{ label: "Build the full guide", say: `make me a detailed study guide for ${topic}`.trim() }] });
+  };
   const readQuiz = useRef<{ topic: string; questions: QuizQ[] } | null>(null);
   useEffect(
     () =>
@@ -4135,6 +4177,9 @@ export default function App() {
         return void askClasses(text, spoken);
       case "reading":
         return void startReading(text);
+      case "guide":
+        // a request to MAKE a study guide / notes / flashcards / a practice test: never a research follow-up
+        return void startGuide(rt.request?.trim() || text, researchAbout() ?? rt.about, rt.what ?? "guide");
       case "undo":
         return void runUndo();
       case "ask": {
@@ -5424,6 +5469,7 @@ export default function App() {
           onSize={setRpSize}
           onClose={closeResearch}
           onDone={onResearchDone}
+          onHandoff={onResearchHandoff}
           hover={hover}
         />
       )}

@@ -34,6 +34,8 @@ export type KitHandle = {
   drop: (target?: string) => Promise<void>;
   /** "save that to my notes" */
   saveToNotes: (body: string, title?: string) => Promise<void>;
+  /** Open Notes on a note main already saved (a study guide Milo just built). */
+  showNote: (id: string) => void;
   /** "my classes are stats, English comp, ..." (or no text: open the setup) */
   setupClasses: (text?: string) => void;
 };
@@ -557,6 +559,11 @@ const KitHost = forwardRef<KitHandle, {
       setError(null);
       setEditClasses({ seed: text && text.trim() ? text : undefined });
       if (!app) show("study");
+    },
+    showNote: (id) => {
+      setLib(null);
+      setNotesFocus(id);
+      show("notes");
     },
     saveToNotes: async (body, title) => {
       const n = await window.milo.kit.saveNote({ title: title || body.split(/[.\n]/)[0].slice(0, 60) || "Note", course: "General", body });

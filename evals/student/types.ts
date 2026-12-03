@@ -36,6 +36,9 @@ export type Scenario = {
     noQuizStart?: boolean;
     /** Milo must have produced one of these (e.g. a draft for a discussion post) */
     artifact?: ArtifactKind;
+    /** the artifact must be the real, big thing, not a cut-down version: at least this long, with at least this
+     *  many "## " sections (a study guide built chapter by chapter, not "a compact chapter map") */
+    long?: { kind: ArtifactKind; minChars: number; minSections: number };
   };
   /** what "got what they asked for" means, for the judge */
   success: string;
@@ -95,7 +98,7 @@ export type CrowdOrigin = {
   hard?: boolean;
 };
 
-export type ArtifactKind = "draft" | "plan" | "answers" | "lesson" | "list" | "quiz" | "web" | "classes";
+export type ArtifactKind = "draft" | "plan" | "answers" | "lesson" | "list" | "quiz" | "web" | "classes" | "guide";
 export type Artifact = { kind: ArtifactKind; text: string };
 
 /** One reply from Milo, as the student would see it. */

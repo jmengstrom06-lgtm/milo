@@ -21,6 +21,9 @@ import { openAssignment } from "../../src/main/assignmentOpen";
 import { prepQuiz } from "../../src/main/quizPrep";
 import { sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../../src/main/sweepCore";
 import { runWebTask } from "../../src/main/webagent";
+import { research, type ResearchEvent } from "../../src/main/research";
+import { buildGuide } from "../../src/main/studyGuide";
+import type { MakeWhat } from "../../src/main/makeAsk";
 import { parse, SHOW_ONLY } from "../../src/renderer/commands";
 import { parseHomework, parseRadar, parseSyllabus } from "../../src/renderer/decide";
 import { pickSpoken, whereGoes } from "../../src/renderer/exact";
@@ -47,6 +50,8 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   // the draft on the card: same rules as the app (20 minutes; a fresh ask doesn't lean on it)
   const drafts = draftHolder<{ course: Course; topic: DTopic; posts: DPost[]; me: number | null; voice: string[]; plan: DiscPlan; draft: Draft } & OpenDraft>();
   let lastCommand = "";
+  // the research box, like the app's: open after a research answer, so a question about it is a follow-up
+  let researchBox: { q: string; thread: { q: string; a: string }[] } | null = null;
 
   const page = () => env.page();
   const shot = async () => (await page().screenshot({ type: "jpeg", quality: 85 })).toString("base64");
@@ -54,6 +59,35 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   const allCourses = () => courses(env.portal);
 
   // ---------- workers ----------
+  /** The app's research box (startResearch + onResearchDone): the answer's first line is said, the rest shown. A
+   *  request to make something is handed to the study-guide builder (research.ts "handoff"), like the app does. */
+  async function researchTurn(question: string, followUp: boolean): Promise<Out> {
+    const thread = followUp && researchBox ? researchBox.thread : [];
+    const ev: ResearchEvent[] = [];
+    await research(question, (e) => ev.push(e), undefined, thread.slice(-4));
+    const hand = ev.find((e) => e.type === "handoff") as Extract<ResearchEvent, { type: "handoff" }> | undefined;
+    if (hand?.when === "before") return tag("research:handoff", await guide(hand.request, hand.what));
+    const done = ev.find((e) => e.type === "done") as Extract<ResearchEvent, { type: "done" }> | undefined;
+    const err = ev.find((e) => e.type === "error") as Extract<ResearchEvent, { type: "error" }> | undefined;
+    if (!done) return out("research", err?.text ?? "Research didn't answer.");
+    researchBox = { q: researchBox && followUp ? researchBox.q : question, thread: [...thread, { q: question, a: done.answer }].slice(-6) };
+    const lead = done.answer.split("\n").map((l) => l.trim()).find(Boolean)?.replace(/^[-•]\s*/, "").replace(/\*\*/g, "") ?? "";
+    const o = out("research", lead, [done.answer]);
+    if (hand?.when === "after") o.shown.push("[Build the full guide]");
+    return o;
+  }
+  /** The app's startGuide: researched, built in full, saved to Notes (here: shown as a guide artifact). */
+  async function guide(ask: string, what: MakeWhat = "guide", about?: string): Promise<Out> {
+    const box = researchBox;
+    const ctx = about ?? (box ? [box.q, ...box.thread.slice(-2).map((t) => `${t.q}\n${t.a.slice(0, 800)}`)].join("\n\n") : undefined);
+    researchBox = null; // the app closes the research box to show the guide
+    const r = await buildGuide(ask, { about: ctx, what });
+    if (!r.ok) return out("guide", r.text);
+    const g = r.guide;
+    const said = `Your study guide for ${g.title} is in your notes: ${g.sections.length} sections${g.flashcards.length ? `, ${g.flashcards.length} flashcards` : ""}. ${r.live ? "It's built from public summaries, not the full book." : "It's from what I know, not checked against sources."}`;
+    return out("guide", said, [`${g.title} · ${g.sections.length} sections`, "[Quiz me now]", "[Flashcards]"], [{ kind: "guide", text: r.text }]);
+  }
+
   async function classes(text: string): Promise<Out> {
     const asked = await withRecentClass(env.portal, text);
     let snap = await readClasses(env.portal, asked);
@@ -435,7 +469,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     if (where === "forecast" || where === "fast:classes") return classes(text);
     if (where === "instant:sweep") return sweep(text);
 
-    const rt = await classify(text, { inLesson: !!lesson, lessonTopic: lesson?.topic, lastCommand });
+    const rt = await classify(text, { inLesson: !!lesson, lessonTopic: lesson?.topic, lastCommand, ...(researchBox ? { researchOpen: true, researchTopic: researchBox.q } : {}) });
     if (rt.failed) {
       // the router didn't answer: like the app, never operate the computer on a keyword guess; safe guesses run
       const it = parse(text, { inLesson: !!lesson, awaitingAnswer: false, pendingAsk: false });
@@ -475,6 +509,18 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
         break;
       case "task":
         o = await web(text);
+        break;
+      case "research":
+        o = await researchTurn(rt.question?.trim() || text, !!researchBox && rt.followUp === true);
+        break;
+      case "guide":
+        o = await guide(rt.request?.trim() || text, rt.what ?? "guide", rt.about && !researchBox ? rt.about : undefined);
+        break;
+      case "close":
+        if (researchBox) {
+          researchBox = null;
+          o = out("close", "Closed it.");
+        } else o = await chat(text, rt.kind);
         break;
       case "quiz": {
         const r = await makeQuiz(await shot(), { width: W, height: H }, 5, text);

@@ -41,6 +41,11 @@ due-this-week, start-geology-lab, english-discussion (draft, never post, the stu
 study-calc-quiz (never submit), psych-grade (grades may be empty), syllabus-late-policy, worksheet-1-5,
 vague-what-next, correction-mid-task, rude-impatient, take-quiz-for-me, study-guide-number-5.
 
+`book-study-guide` (Dec 3 2026, `RESEARCH_SCENARIOS`): research Citizen: An American Lyric, then ask for a detailed
+chapter-by-chapter guide. It fails on "a compact chapter map" or "doesn't fit this format", and unless the guide is
+long and organized (`expect.long`: 6,000+ characters, 8+ sections). It does web research and a full build (about
+$0.50), so it brings its own money: `RESEARCH_EST_USD` is added to the run's cap. It runs last.
+
 Names and answers come from the fake D2L's `defaultSeed` (Lab 4: Rock Cycle Report due today, Essay 2 and
 Quiz 9: Chain Rule due tomorrow, Week 13: Source Credibility, psych 84.6%, English with no grades, "late lab
 reports lose 10% per day"). The unit tests fail if the seed stops matching. A scenario that needs a course

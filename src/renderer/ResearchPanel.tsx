@@ -41,6 +41,7 @@ export default function ResearchPanel({
   onSize,
   onClose,
   onDone,
+  onHandoff,
   hover,
 }: {
   question: string;
@@ -50,6 +51,8 @@ export default function ResearchPanel({
   onSize: (s: PanelSize) => void;
   onClose: () => void;
   onDone: (answer: string, top: string | null) => void;
+  /** A request to MAKE study material reached the research box: Milo's study-guide builder takes it. */
+  onHandoff?: (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "after" }) => void;
   hover: (on: boolean) => void;
 }) {
   const [status, setStatus] = useState("Thinking about where to look");
@@ -96,6 +99,9 @@ export default function ResearchPanel({
         case "error":
           setStatus(ev.text);
           setPhase("error");
+          break;
+        case "handoff":
+          onHandoff?.({ what: ev.what, request: ev.request, when: ev.when });
           break;
       }
     });
