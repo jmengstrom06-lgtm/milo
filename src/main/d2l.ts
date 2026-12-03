@@ -11,10 +11,11 @@ import { bridgeConnected, call as ext } from "./bridge";
 import type { GradeSheet } from "./gradeMath";
 import type { Assignment } from "./school";
 import { resolveClass } from "./classResolve";
+import { SCHOOL_PARTITION } from "./partitions";
 
 const LP = "1.64"; // platform API version (falls back below if a school runs an older one)
 const LE = "1.100"; // learning environment API version
-const PARTITION = "persist:milo-research"; // where the student signed in to D2L inside Milo
+const PARTITION = SCHOOL_PARTITION; // where the student signed in to D2L inside Milo (never shared with research pages)
 
 export type Course = { id: number; name: string; short: string; code: string; subject: string };
 

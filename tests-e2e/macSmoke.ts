@@ -273,6 +273,44 @@ async function main() {
     return `quadratic [3,2] in ${r.ms}ms, nothing reachable (${r.blocked.error ?? "no access"}), long built-in stopped in ${r.heavyMs}ms, main thread never paused over ${r.gap}ms (${r.ticks} ticks)`;
   });
 
+  // 2c. Web pages inside Milo: research pages and the school sign-in keep separate cookies, research keeps
+  // nothing on disk, and a web page gets no location, notifications, camera or mic.
+  await flow("web-safety", 20000, async () => {
+    const r = await app!.evaluate(async ({ BrowserWindow, session }) => {
+      const req = (process as unknown as { mainModule: { require: (p: string) => any } }).mainModule.require;
+      const { SCHOOL_PARTITION, WEB_PARTITION } = req("./partitions");
+      const http = req("node:http");
+      const srv = http.createServer((_q: unknown, s: { end: (b: string) => void }) => s.end("<!doctype html><title>t</title>"));
+      await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok));
+      const base = `http://127.0.0.1:${srv.address().port}/`;
+      const ask = async (partition: string) => {
+        const w = new BrowserWindow({ show: false, webPreferences: { partition, sandbox: true, contextIsolation: true } });
+        try {
+          await w.loadURL(base);
+          return (await w.webContents.executeJavaScript(
+            `Promise.all(["geolocation", "notifications", "camera", "microphone"].map((n) => navigator.permissions.query({ name: n }).then((s) => n + "=" + s.state).catch(() => n + "=error")))`
+          )) as string[];
+        } finally {
+          w.destroy();
+        }
+      };
+      const school = session.fromPartition(SCHOOL_PARTITION);
+      const web = session.fromPartition(WEB_PARTITION);
+      await school.cookies.set({ url: base, name: "smoke_school", value: "1", expirationDate: Math.floor(Date.now() / 1000) + 600 });
+      const leaked = (await web.cookies.get({ name: "smoke_school" })).length;
+      await school.cookies.remove(base, "smoke_school");
+      const out = { webPersistent: web.isPersistent(), schoolPersistent: school.isPersistent(), leaked, web: await ask(WEB_PARTITION), school: await ask(SCHOOL_PARTITION) };
+      srv.close();
+      return out;
+    });
+    if (r.webPersistent) throw new Error("research pages keep data on disk");
+    if (!r.schoolPersistent) throw new Error("the school sign-in would not survive a restart");
+    if (r.leaked) throw new Error("research pages can see the school sign-in's cookies");
+    const granted = [...r.web, ...r.school].filter((s) => !/=(denied|error)$/.test(s));
+    if (granted.length) throw new Error(`web pages were allowed: ${granted.join(", ")}`);
+    return `separate cookies, research in memory only, web pages denied (${r.web.join(" ")})`;
+  });
+
   // 3. First run: name, school (one we don't list), the "homework help is ready" page, done.
   await flow("first-run", 45000, async () => {
     const o = overlay!;

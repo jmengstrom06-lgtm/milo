@@ -3,7 +3,6 @@ import { smokeFakeMic, smokeOn } from "./smoke";
 import {
   app,
   BrowserWindow,
-  session,
   clipboard,
   desktopCapturer,
   nativeImage,
@@ -86,6 +85,7 @@ import { models } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
 import { binaryPath, stopNative } from "./native";
+import { guardContents, installWebSecurity } from "./webSecurity";
 import { account, ensureAccount, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
@@ -2749,21 +2749,9 @@ function extensionFolder() {
 }
 ipcMain.handle("milo:extension-folder", () => extensionFolder());
 
-// Web pages shown in the research panel get no access to Milo's internals; links open in Chrome.
-app.on("web-contents-created", (_e, contents) => {
-  contents.on("will-attach-webview", (_ev, prefs) => {
-    delete (prefs as { preload?: string }).preload;
-    prefs.nodeIntegration = false;
-    prefs.contextIsolation = true;
-    prefs.sandbox = true;
-  });
-  if (contents.getType() === "webview") {
-    contents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//.test(url)) openUrl(url);
-      return { action: "deny" };
-    });
-  }
-});
+// Web pages inside Milo (research, school sign-in) get no access to Milo's internals or the Mac; links open in
+// the student's browser. Rules: src/main/webSecurity.ts.
+app.on("web-contents-created", (_e, contents) => guardContents(contents, (url) => void openUrl(url).catch(() => {})));
 
 app.whenReady().then(() => {
   sweepWakeTemp(); // a wake check cut off by a crash or a forced quit leaves no audio behind
@@ -2787,9 +2775,8 @@ app.whenReady().then(() => {
   if (!smokeOn()) registerNativeHost(binaryPath()); // so the Chrome Web Store version of the extension can find Milo
   if (process.platform === "darwin") app.dock?.hide();
   if (!smokeOn()) firstRunDefaults(); // (a smoke test must not add itself to the Mac's login items)
-  // Let Milo's window use the microphone.
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === "media"));
-  session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === "media");
+  // Milo's own pages may use the mic; web pages inside Milo get nothing (src/main/webSecurity.ts).
+  installWebSecurity();
   createOverlay();
   if (overlay) startSync(overlay); // class folders, classes and game plans follow you to any Mac you sign in on
   keepSignedIn(); // D2L / school login survives restarts

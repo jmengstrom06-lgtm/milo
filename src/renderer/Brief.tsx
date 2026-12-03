@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { SCHOOL_PARTITION } from "../main/partitions";
 
 export type Item = { title: string; course: string; due: string; urgent: boolean; due_iso?: string; kind?: string };
 export type BriefState =
@@ -67,7 +68,7 @@ export function BriefLoader({ url, onResult }: { url: string; onResult: (s: Brie
   }, [url]);
   return (
     <div className="brief-offscreen" aria-hidden>
-      <webview ref={ref} src={url} partition="persist:milo-research" style={{ width: "1280px", height: "2200px" }} />
+      <webview ref={ref} src={url} partition={SCHOOL_PARTITION} style={{ width: "1280px", height: "2200px" }} />
     </div>
   );
 }
@@ -192,7 +193,7 @@ export function SignInPanel({ url, style, onDone, hover }: { url: string; style:
         <div className="rp-body">
           <div className="rp-page" style={{ flex: 1 }}>
             <div className="rp-page__view">
-              <webview src={url} partition="persist:milo-research" className="rp-webview" />
+              <webview src={url} partition={SCHOOL_PARTITION} className="rp-webview" />
             </div>
           </div>
         </div>
