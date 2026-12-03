@@ -260,7 +260,7 @@ export class Ears {
     this.idleFrames = 0;
     if (mode === "off") {
       this.stopStream();
-      this.close();
+      await this.close(); // fully let go of the mic (a quit waits for this, so the audio isn't torn down mid-flight)
       this.onLevel(0); // a closed mic is silent: never leave the last loud reading behind
       this.onState("off");
       return;
@@ -321,13 +321,15 @@ export class Ears {
     this.proc.connect(this.ctx.destination); // outputs silence; needed to keep the processor running
   }
 
-  private close() {
+  private async close() {
+    const ctx = this.ctx;
     this.proc?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());
-    this.ctx?.close().catch(() => {});
     this.proc = null;
     this.stream = null;
     this.ctx = null;
+    // wait for the audio engine to stop (capped: closing the mic never hangs anything)
+    if (ctx) await Promise.race([ctx.close().catch(() => {}), new Promise((r) => setTimeout(r, 500))]);
   }
 
   /** Call when an utterance turned out to be the student talking to Milo, so he learns their voice level. */

@@ -4,8 +4,13 @@
 // quits for real. Whatever hangs (a stream that never closes, a busy window, a stuck helper), the hard deadline
 // force-exits: Milo is gone within ~3 seconds, every time. (Dec 3 2026: a student could not quit while listening.)
 
+import { spawn } from "node:child_process";
+
 export const QUIT_DEADLINE_MS = 3000; // the student pressed Quit: gone by then, no matter what
 export const QUIT_STEP_MS = 2000; // each cleanup step gets this long; one that runs over is skipped
+// After Milo's own code is done, the app's shutdown (windows, audio) can still stall where no timer of ours runs
+// (seen on a slow CI Mac: 3.3s after will-quit). A tiny separate process ends Milo if he's still there by then.
+export const QUIT_WATCHDOG_MS = 4000;
 
 export type QuitStep = [name: string, run: () => unknown];
 
@@ -14,6 +19,8 @@ export type QuitDeps = {
   proceed: () => void;
   /** Last resort when even that doesn't finish: exit now (app.exit, through exitSafely). */
   force: () => void;
+  /** Started with the quit: ends this process from outside after `ms` if it is still running. */
+  watchdog?: (ms: number) => void;
   log: (ev: string, data: Record<string, unknown>) => void;
   deadlineMs?: number;
   stepMs?: number;
@@ -44,6 +51,11 @@ export class Quitter {
     const deadline = this.d.deadlineMs ?? QUIT_DEADLINE_MS;
     const stepMs = this.d.stepMs ?? QUIT_STEP_MS;
     this.d.log("quit_start", { steps: steps.map(([n]) => n) });
+    try {
+      this.d.watchdog?.(QUIT_WATCHDOG_MS);
+    } catch {
+      /* the in-process deadline below still runs */
+    }
     this.hard = setTimeout(() => {
       this.d.log("quit_forced", { ms: now() - this.startedAt });
       try {
@@ -83,4 +95,16 @@ export class Quitter {
   willQuit() {
     this.state = "done";
   }
+}
+
+/** The watchdog: $1 = pid, $2 = seconds. Kills only a process with that pid that is still Milo (or Electron in a
+ *  dev run), so a pid reused by another app is never touched. */
+export const WATCHDOG_SH = 'sleep "$2"; c=$(ps -p "$1" -o comm= 2>/dev/null); case "$c" in *Milo*|*Electron*|*electron*) kill -9 "$1";; esac';
+
+/** A separate tiny process that ends Milo `ms` from now if he is somehow still running. No-op once he has exited. */
+export function startQuitWatchdog(pid: number, ms: number) {
+  if (process.platform !== "darwin" && process.platform !== "linux") return;
+  const child = spawn("/bin/sh", ["-c", WATCHDOG_SH, "milo-quit-watchdog", String(pid), (ms / 1000).toFixed(1)], { detached: true, stdio: "ignore" });
+  child.on("error", () => {});
+  child.unref();
 }

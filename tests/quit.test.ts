@@ -4,7 +4,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Quitter, QUIT_DEADLINE_MS, QUIT_STEP_MS } from "../src/main/quit";
+import { spawn, spawnSync } from "node:child_process";
+import os from "node:os";
+import { Quitter, QUIT_DEADLINE_MS, QUIT_STEP_MS, QUIT_WATCHDOG_MS, WATCHDOG_SH } from "../src/main/quit";
 
 const src = (f: string) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
 const never = () => new Promise<void>(() => {});
@@ -81,6 +83,57 @@ describe("the quit itself: always done within 3s", () => {
     expect(step).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(QUIT_DEADLINE_MS);
     expect(d.force).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("if the app's own shutdown stalls (audio teardown after will-quit), a watchdog ends Milo", () => {
+  it("started with the quit, a second after the deadline", () => {
+    vi.useFakeTimers();
+    try {
+      const watchdog = vi.fn();
+      new Quitter({ proceed: () => {}, force: () => {}, log: () => {}, watchdog }).request([]);
+      expect(watchdog).toHaveBeenCalledWith(QUIT_WATCHDOG_MS);
+      expect(QUIT_WATCHDOG_MS).toBeLessThanOrEqual(QUIT_DEADLINE_MS + 1000);
+      expect(src("src/main/main.ts")).toMatch(/watchdog: \(ms\) => startQuitWatchdog\(process\.pid, ms\)/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const run = (pid: number) => spawnSync("/bin/sh", ["-c", WATCHDOG_SH, "t", String(pid), "0.1"]);
+  it.skipIf(process.platform === "win32")("kills a process that is still Milo", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-wd-"));
+    const bin = path.join(dir, "Milo");
+    fs.copyFileSync("/bin/sleep", bin);
+    fs.chmodSync(bin, 0o755);
+    const p = spawn(bin, ["30"], { stdio: "ignore" });
+    try {
+      await new Promise((r) => setTimeout(r, 100));
+      expect(alive(p.pid!)).toBe(true);
+      run(p.pid!);
+      await new Promise((r) => p.once("exit", r));
+      expect(p.signalCode).toBe("SIGKILL");
+    } finally {
+      p.kill("SIGKILL");
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it.skipIf(process.platform === "win32")("never touches another app that got the same pid", async () => {
+    const p = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+    try {
+      await new Promise((r) => setTimeout(r, 100));
+      run(p.pid!);
+      expect(alive(p.pid!)).toBe(true);
+    } finally {
+      p.kill("SIGKILL");
+    }
   });
 });
 

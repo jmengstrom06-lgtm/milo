@@ -24,7 +24,7 @@ import dotenv from "dotenv";
 import { speak } from "./voice";
 import { closeLocalVoice, exitSafely } from "./onDevice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips, oldLogCount, deleteOldLogs, quietWords } from "./blackbox";
-import { Quitter } from "./quit";
+import { Quitter, startQuitWatchdog } from "./quit";
 import { checkWake, sweepWakeTemp } from "./wakeGate";
 import { localEars } from "./onDevice";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
@@ -2892,6 +2892,7 @@ const quitter = new Quitter({
     }
   },
   log: (ev, d) => bb("main", ev, d),
+  watchdog: (ms) => startQuitWatchdog(process.pid, ms),
 });
 app.on("before-quit", (e) => {
   const hold = quitter.request([
