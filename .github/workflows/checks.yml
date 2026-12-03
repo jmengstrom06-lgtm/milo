@@ -9,6 +9,9 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # today's real-AI spend (tools/daily-spend.cjs)
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -22,16 +25,53 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
-      - name: Router evals (real AI)
-        # Dependabot PRs get no secrets, so this can't run there; typecheck and unit tests still do.
+      # Jake's hard budget ($5 a day, $90 a month; tools/daily-spend.cjs). This required job never goes red over
+      # the budget (merges and hotfixes must not freeze): over it, only the router eval is skipped, with a warning.
+      - name: Real-AI budget (decides whether the router eval runs)
+        id: budget
         if: github.actor != 'dependabot[bot]'
         env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "5"
+          MILO_MONTH_MAX_USD: "90"
+        shell: bash
+        run: |
+          if node tools/daily-spend.cjs check pr '["router"]'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Router eval skipped: the real-AI budget says no (see the line above). Typecheck and unit tests still gate this job."
+          fi
+      - name: Router evals (real AI)
+        # Dependabot PRs get no secrets, so this can't run there; typecheck and unit tests still do.
+        if: github.actor != 'dependabot[bot]' && steps.budget.outputs.run == 'true'
+        env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # hard spend guard (src/main/evalSpendCap.ts): the router eval costs about $0.02
+          MILO_EVAL_MAX_USD: "0.5"
+          MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
           # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
           MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
           MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
         run: npm run eval
+      # today's spend for the daily guard: this job's measured cost, in the name of a small artifact
+      - name: Record this job's AI cost
+        id: costname
+        if: always()
+        shell: bash
+        run: |
+          # a job whose cost can't be recorded fails visibly: the budget guards would undercount it
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' router) || name=""
+          if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.costname.outcome == 'success'
+        with:
+          name: ${{ steps.costname.outputs.name }}
+          path: cost.jsonl
+          retention-days: 40 # the monthly guard adds these up
+          if-no-files-found: ignore
       - name: Save eval results
         if: always()
         uses: actions/upload-artifact@v4

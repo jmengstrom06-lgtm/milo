@@ -218,3 +218,31 @@ describe("the three ways to start an assignment", () => {
     ["not now", "no"],
   ])("%s -> %s", (said, want) => expect(parseOfferAnswer(said)).toBe(want));
 });
+
+// Real failure, Dec 2 (Jake's log, 03:08 UTC): "what do I have to do this week" -> "One thing this week. First up:
+// Journaling/Research Assignment". Then "Milo, do the entire thing for me right now." ran a worksheet sweep on the
+// D2L home page ("I don't see any questions to answer on this page", 23s). With the due list up, it means that assignment.
+describe("'do the whole thing for me' with the due list up", () => {
+  it.each([
+    "do the entire thing for me right now",
+    "Milo, do the entire thing for me right now.",
+    "do the whole thing for me",
+    "just do it for me",
+    "do it for me",
+  ])("%s -> do the first one", (said) => expect(parseRadar(said, true)).toEqual({ do: "do_first" }));
+  it("still a plain start when they don't say for me", () => expect(parseRadar("do it", true)).toEqual({ do: "start_first" }));
+  it("no list up: not the radar's", () => expect(parseRadar("do the entire thing for me right now", false)).toBeNull());
+  it("the offer hears 'entire' too", () => expect(parseOfferAnswer("do the entire thing for me right now")).toBe("do"));
+});
+
+// Review of #130: with the due list up, these must never start a do-it-for-me job.
+describe("due list: not an ask to do it", () => {
+  it.each(["don't do it for me", "I don't want you to do it for me", "please don't do the whole thing for me", "I'm slammed", "I'm swamped this week", "I'm out of time, what else is due", "don't just do it for me", "I'd rather you didn't do it for me", "can you not do it for me"])(
+    "%s",
+    (said) => expect(parseRadar(said, true)?.do).not.toBe("do_first")
+  );
+  it("a negated offer answer is not a yes", () => expect(parseOfferAnswer("don't do it for me")).not.toBe("do"));
+  it("still do: 'I don't know, just do it for me'", () => expect(parseOfferAnswer("I don't know, just do it for me")).toBe("do"));
+  it("'and turn it in' on the list still means do the first one (never submitted)", () =>
+    expect(parseRadar("do the entire thing for me and turn it in", true)).toEqual({ do: "do_first" }));
+});

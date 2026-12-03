@@ -2,15 +2,20 @@
 # English dropdowns, history fill-in-the-blank, reading passage, Spanish grid, economics) in a real browser,
 # real AI, the same sweep loop the Mac app runs. Fails under 95% or if Milo claims "all filled" with blanks left.
 # Runs on any change to the worksheet code, and by hand (Actions → sweep-eval → Run workflow).
-# Cost: each push to a PR runs the fixed PR slice (7 of the 14 sheets, every layout; EVAL_SLICE=pr,
-# docs/engineering/EVAL_SLICES.md). The "full-evals" label (add it when the PR is ready to merge) runs all of
-# them; "sweep passed in full" is green only after a full pass on this exact commit. By hand = full.
+# Cost (tools/pr-evals.cjs; docs/engineering/MILO_AUTOMATION_RUNBOOK.md): a push runs the PR slice (7 of the 14
+# sheets, every layout; EVAL_SLICE=pr) only when THAT push changed the sweep's code, never the full sweep. The full
+# sweep runs once on the final commit: when the "full-evals" label is ADDED, or by hand with a PR number (on the
+# PR's branch). "sweep passed in full" is green only after a full pass on the PR's CURRENT head sha. Each run has a
+# dollar cap (MILO_EVAL_MAX_USD): over it, the job stops and fails.
 name: sweep-eval
 on:
   workflow_dispatch:
     inputs:
+      pr:
+        description: "PR number (run this on the PR's branch): the full run counts for its merge gate"
+        default: ""
       only:
-        description: "Sheet ids, comma separated (empty = all)"
+        description: "Sheet ids, comma separated (empty = all; set = a partial run that never counts as full)"
         default: ""
       repeat:
         description: "Run each sheet this many times"
@@ -21,57 +26,139 @@ on:
     types: [opened, synchronize, reopened, labeled]
 
 concurrency:
-  group: sweep-eval-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-evals') && github.run_id || 'run' }}
+  group: sweep-eval-${{ github.event.pull_request.number || github.event.inputs.pr || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-evals') && github.run_id || 'run' }}
   cancel-in-progress: true
 
 jobs:
-  # Does this PR touch anything the bench tests? If not, the bench is skipped and the gate passes.
+  # What this run does: whether the PR needs the sweep in full (need), whether it runs now (run), and how (mode).
   changes:
     name: eval paths changed
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: read
+      checks: read # which suites already passed in full on this commit
+      actions: read # today's spend (tools/daily-spend.cjs)
     outputs:
       eval: ${{ steps.c.outputs.eval }}
+      need: ${{ steps.c.outputs.need }}
+      run: ${{ steps.c.outputs.run }}
+      mode: ${{ steps.c.outputs.mode }}
+      sha: ${{ steps.c.outputs.sha }}
     steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$PR" ]; then echo "sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha)
+          # by hand: only on the PR's own branch, so this run's check runs land on the PR's head commit
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$head" != "${{ github.sha }}" ]; then
+            echo "::error::PR #$PR's head is $head but this run is on ${{ github.sha }}. Run it on the PR's branch: gh workflow run sweep-eval.yml --ref <branch> -f pr=$PR"
+            exit 1
+          fi
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # esbuild, for the bench's import graph (which changed files count)
+      - run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - id: c
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          PARTIAL: ${{ github.event.inputs.only != '' }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          SHA: ${{ steps.pr.outputs.sha }}
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "eval=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          files=$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
-          hit=""
-          while IFS= read -r f; do
-            case "$f" in
-              "src/main/sweepCore.ts" | "src/main/brain.ts" | "evals/worksheets.ts" | "evals/run-sweep.ts" | "evals/hardSheets.ts" | "evals/slice.ts" | ".github/workflows/sweep-eval.yml" | "src/main/gateway.ts" | "src/main/usage.ts") hit="$f"; break ;;
-            esac
-          done <<< "$files"
-          if [ -n "$hit" ]; then echo "eval=true" >> "$GITHUB_OUTPUT"; echo "Bench needed: $hit changed."; else echo "eval=false" >> "$GITHUB_OUTPUT"; echo "No bench code changed."; fi
+          set -uo pipefail
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          pr_files=""; push_files=""
+          if [ -n "$PR" ]; then
+            pr_files="$RUNNER_TEMP/pr-files.txt"
+            # a renamed bench file counts by its old name too; unreadable = the sweep is needed
+            gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' > "$pr_files" || pr_files="$RUNNER_TEMP/unreadable-pr-files"
+          fi
+          if [ "$ACTION" = "synchronize" ] && [ -n "$BEFORE" ] && [ -n "$AFTER" ]; then
+            # what this push changed (only a plain fast-forward; a force push or an error = the whole PR)
+            cmp=$(gh api "repos/${{ github.repository }}/compare/$BEFORE...$AFTER" --jq '.status' 2>/dev/null || echo "")
+            if [ "$cmp" = "ahead" ]; then
+              push_files="$RUNNER_TEMP/push-files.txt"
+              gh api "repos/${{ github.repository }}/compare/$BEFORE...$AFTER" --paginate --jq '.files[] | .filename, (.previous_filename // empty)' > "$push_files" || push_files=""
+            fi
+          fi
+          # a full run: the suites already green in full on this exact commit aren't run (or paid for) again
+          runs_file=""
+          if [ "$EVENT" = "workflow_dispatch" ] || [ "$ACTION" = "labeled" ]; then
+            runs_file="$RUNNER_TEMP/green.jsonl"
+            gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
+              --jq '.check_runs[] | {name, conclusion, head_sha, app: {slug: .app.slug}}' > "$runs_file" || : > "$runs_file"
+          fi
+          node tools/pr-evals.cjs plan sweep-eval "$EVENT" "$ACTION" "$LABEL" "$PARTIAL" "$pr_files" "$push_files" "$runs_file" "$SHA" >> "$GITHUB_OUTPUT"
+      # Jake's hard budget: no new real-AI run once today's measured spend reaches $5 or this month's $90, or if this
+      # run's expected cost would pass either. Today's spend unreadable: only a slice may start, never a full run (tools/daily-spend.cjs).
+      - name: Daily real-AI budget
+        if: steps.c.outputs.run != '' && steps.c.outputs.run != '[]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "5"
+          MILO_MONTH_MAX_USD: "90"
+        run: node tools/daily-spend.cjs check "${{ steps.c.outputs.mode }}" '${{ steps.c.outputs.run }}'
 
   sweep:
     needs: changes
-    if: needs.changes.outputs.eval == 'true' && (github.event.action != 'labeled' || github.event.label.name == 'full-evals')
-    name: sweep (${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'PR slice' || 'full' }})
+    if: needs.changes.outputs.run != '' && needs.changes.outputs.run != '[]'
+    name: sweep (${{ needs.changes.outputs.mode == 'pr' && 'PR slice' || needs.changes.outputs.mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # today's spend (tools/daily-spend.cjs)
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      # the PR slice on a PR without the full-evals label; every sheet otherwise (SWEEP_ONLY still wins)
-      EVAL_SLICE: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'pr' || '' }}
+      # the PR slice on a push; every sheet when the label was added or by hand (SWEEP_ONLY still wins)
+      EVAL_SLICE: ${{ needs.changes.outputs.mode == 'pr' && 'pr' || '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Dollar cap for this job
+        shell: bash
+        run: echo "MILO_EVAL_MAX_USD=$(node tools/pr-evals.cjs cap sweep '${{ needs.changes.outputs.mode }}')" >> "$GITHUB_ENV"
+      # the budget again for a re-run (re-running a failed job skips the plan job above, which checked the first run)
+      - name: Daily real-AI budget
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "5"
+          MILO_MONTH_MAX_USD: "90"
+        run: node tools/daily-spend.cjs check "${{ needs.changes.outputs.mode }}" '["sweep"]'
       - name: Worksheet bench (real AI)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
           # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
           MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
@@ -79,13 +166,35 @@ jobs:
           SWEEP_ONLY: ${{ github.event.inputs.only }}
           SWEEP_REPEAT: ${{ github.event.inputs.repeat }}
         run: npm run eval:sweep
+      # the end-of-job half of the cap: the whole job's AI cost, failing if it went over
+      - name: AI cost vs the cap
+        if: always()
+        run: node tools/cost-cap.cjs cost.jsonl "$MILO_EVAL_MAX_USD"
+      # today's spend for the daily guard: this job's measured cost, in the name of a small artifact
+      - name: Record this job's AI cost
+        id: costname
+        if: always()
+        shell: bash
+        run: |
+          # a job whose cost can't be recorded fails visibly: the budget guards would undercount it
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'sweep') || name=""
+          if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.costname.outcome == 'success'
+        with:
+          name: ${{ steps.costname.outputs.name }}
+          path: cost.jsonl
+          retention-days: 40 # the monthly guard adds these up
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: sweep-results
           path: evals/results/sweep/
 
-  # The merge gate: green only when the sweep passed in FULL on this exact commit (this run or an earlier one).
+  # The merge gate: green only when the sweep passed in FULL on the PR's current head sha (this run or an earlier
+  # one), or the PR doesn't touch the sweep's code.
   full-evals:
     name: sweep passed in full
     needs: [changes, sweep]
@@ -93,20 +202,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       checks: read
+      pull-requests: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
       - env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # the commit the plan was made for, and the one this run is about: they must be the same
+          SHA: ${{ needs.changes.outputs.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
           EVAL: ${{ needs.changes.outputs.eval }}
+          NEED: ${{ needs.changes.outputs.need }}
+          CHANGES: ${{ needs.changes.result }}
         shell: bash
         run: |
-          if [ "$EVAL" = "false" ]; then echo "No bench code changed in this PR: nothing to gate."; exit 0; fi
-          if [ "$EVAL" != "true" ]; then echo "::error::Could not tell which files changed; failing safe."; exit 1; fi
-          n=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
-            --jq '.check_runs[] | select(.conclusion == "success" and .name == "sweep (full)") | .name' | wc -l)
-          if [ "$n" -lt 1 ]; then
-            echo "::error::The sweep has not passed in full on $SHA. Add the 'full-evals' label when the PR is ready to merge."
-            exit 1
+          set -uo pipefail
+          if [ "$CHANGES" != "success" ]; then echo "::error::The 'eval paths changed' job did not succeed ($CHANGES): see it (for example the daily real-AI budget). Failing safe."; exit 1; fi
+          head=""; has_pr=false
+          if [ -n "$PR" ]; then
+            has_pr=true
+            # the PR's head NOW: a run for an older commit can never turn the gate green
+            head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha) || head=""
           fi
-          echo "The sweep passed in full on $SHA."
+          gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
+            --jq '.check_runs[] | {name, conclusion, head_sha, app: {slug: .app.slug}}' > "$RUNNER_TEMP/runs.jsonl" || : > "$RUNNER_TEMP/runs.jsonl"
+          node tools/pr-evals.cjs gate sweep-eval "$SHA" "$head" "$EVAL" "$NEED" "$RUNNER_TEMP/runs.jsonl" "$has_pr" "$EVENT_SHA"
