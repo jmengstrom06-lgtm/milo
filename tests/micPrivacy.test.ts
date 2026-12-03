@@ -78,7 +78,8 @@ describe("the log: never the words of someone not talking to Milo", () => {
   });
   it("a clip is asked for only after Milo knows the line was for him", () => {
     expect(app.match(/window\.milo\.saveClip\(/g)).toHaveLength(1);
-    expect(app).toMatch(/if \(direct \|\| addressed\) \{[\s\S]{0,120}window\.milo\.saveClip\(wav, true\)/);
+    // only a line surely for Milo (wake word on the Mac or push-to-talk), not a follow-up window line
+    expect(app).toMatch(/if \(direct \|\| addressed\) \{[\s\S]{0,120}if \(trusted\) window\.milo\.saveClip\(wav, true\)/);
   });
   it("the stream, the mic and the speech-to-text call log lengths, not words; the ipc log skips them", () => {
     expect(src("src/main/flux.ts")).toMatch(/bb\("flux", "end_of_turn", \{ turn, chars: text\.length/);

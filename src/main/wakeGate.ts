@@ -29,25 +29,28 @@ type Deps = {
 export const WAKE_TMP = path.join(os.tmpdir(), "milo-wake");
 const WAKE_FILE = /^milo-wake-\d+-\d+-[a-z0-9]+\.wav$/;
 
-/** At launch: delete any audio a wake check left behind (Milo crashed or was force-quit mid-check). Only those
- *  files, only in that folder. */
-export function sweepWakeTemp(dir = WAKE_TMP): number {
+/** At launch: delete any audio a wake check left behind (Milo crashed or was force-quit mid-check), in Milo's own
+ *  temp folder and (older builds) directly in the system temp folder. Only files named exactly like ours, plain
+ *  files only (no folders, no links). */
+export function sweepWakeTemp(dir = WAKE_TMP, legacyDir = os.tmpdir()): number {
   let n = 0;
-  let names: string[] = [];
-  try {
-    names = fs.readdirSync(dir);
-  } catch {
-    return 0;
-  }
-  for (const f of names) {
-    if (!WAKE_FILE.test(f)) continue;
+  for (const d of [dir, legacyDir]) {
+    let names: string[] = [];
     try {
-      const p = path.join(dir, f);
-      if (!fs.lstatSync(p).isFile()) continue;
-      fs.rmSync(p, { force: true });
-      n++;
+      names = fs.readdirSync(d);
     } catch {
-      /* gone */
+      continue;
+    }
+    for (const f of names) {
+      if (!WAKE_FILE.test(f)) continue;
+      try {
+        const p = path.join(d, f);
+        if (!fs.lstatSync(p).isFile()) continue;
+        fs.rmSync(p, { force: true });
+        n++;
+      } catch {
+        /* gone */
+      }
     }
   }
   return n;

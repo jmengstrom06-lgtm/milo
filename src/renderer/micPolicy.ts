@@ -58,3 +58,9 @@ export function followOpen(s: { now: number; until: number; lastTrustedAt: numbe
 export function followUntilFor(s: { now: number; ms: number; lastTrustedAt: number }): number {
   return Math.min(s.now + s.ms, s.lastTrustedAt + FOLLOW_CHAIN_MS);
 }
+/** How long an answer window (Milo asked; no "Milo" needed) may hear the room. Hands-free: never past the chain
+ *  limit of the last line surely for Milo (0 = no window: the answer must say "Milo"). Otherwise the full time. */
+export function expectMsFor(s: { now: number; ms: number; lastTrustedAt: number; mode: string }): number {
+  if (s.mode !== "always") return s.ms;
+  return Math.max(0, Math.min(s.ms, s.lastTrustedAt + FOLLOW_CHAIN_MS - s.now));
+}

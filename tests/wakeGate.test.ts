@@ -188,6 +188,23 @@ describe("checkWake: on this Mac only, never the words in the log", () => {
       fs.rmSync(d, { recursive: true, force: true });
     }
   });
+  it("older leftovers sitting directly in the temp folder are swept too (exact names, files only, no links)", () => {
+    const own = fs.mkdtempSync(path.join(os.tmpdir(), "milo-wake-own-"));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "milo-wake-tmpdir-"));
+    try {
+      fs.writeFileSync(path.join(tmp, "milo-wake-9-1700000000000-zz9.wav"), "x");
+      fs.writeFileSync(path.join(tmp, "milo-wake-notes.wav"), "keep"); // not one of ours
+      fs.writeFileSync(path.join(tmp, "other.wav"), "keep");
+      fs.mkdirSync(path.join(tmp, "milo-wake-1-1-dir.wav"));
+      fs.symlinkSync(path.join(tmp, "other.wav"), path.join(tmp, "milo-wake-2-2-lnk.wav"));
+      expect(sweepWakeTemp(own, tmp)).toBe(1);
+      expect(fs.readdirSync(tmp).sort()).toEqual(["milo-wake-1-1-dir.wav", "milo-wake-2-2-lnk.wav", "milo-wake-notes.wav", "other.wav"]);
+      expect(fs.readFileSync(path.join(tmp, "other.wav"), "utf8")).toBe("keep");
+    } finally {
+      fs.rmSync(own, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
   const wav = Buffer.alloc(44 + 32000 * 2);
   let tmp = "";
   beforeEach(() => (tmp = fs.mkdtempSync(path.join(os.tmpdir(), "milo-wake-test-"))));

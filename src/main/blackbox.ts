@@ -55,10 +55,13 @@ export function quietWords(ms: number) {
   quietUntil = Math.max(quietUntil, Date.now() + Math.max(0, Math.min(10 * 60_000, ms)));
 }
 export const wordsQuiet = () => Date.now() < quietUntil;
-// short labels that never hold anyone's words
-const SAFE_KEYS = /^(src|ev|kind|why|reason|mode|status|engine|engines|c|keywordGuess|version|platform|arch|electron|node|result|trigger|step|steps|slow|bin|clip|stage|from_engine|voice|state|course_id)$/;
+// While quiet, only fixed labels survive ("no_wake_word", "chat", "ask"), under any key; anything with a space or
+// punctuation (a sentence, a typed step, an AI's reason) becomes its length. Keys that hold what someone said are
+// always redacted, even a single word ("yes").
+const LABEL = /^[\w.:-]{1,40}$/;
+const WORD_KEYS = /^(text|heard|said|saying|q|question|request|task|was|now|rest|first|note|args|out|transcript|words|answer|title|query|reply)$/i;
 export function redactWords(v: unknown, key = ""): unknown {
-  if (typeof v === "string") return SAFE_KEYS.test(key) && v.length <= 60 ? v : `(${v.length} chars)`;
+  if (typeof v === "string") return LABEL.test(v) && !WORD_KEYS.test(key) ? v : `(${v.length} chars)`;
   if (Array.isArray(v)) return v.slice(0, 50).map((x) => redactWords(x, key));
   if (v && typeof v === "object") {
     const o: Record<string, unknown> = {};
@@ -158,39 +161,34 @@ export function clipCount(dir = CLIP_DIR): number {
 export function deleteClips(dir = CLIP_DIR): number {
   return remove(plainFiles(dir, CLIP_NAME));
 }
-/** The app version that wrote a session log (its first line), or "" if unreadable. */
-function logVersion(file: string): string {
+/** The privacy mark in a session log's first line (0 = none, unreadable or an older version). */
+function logPrivacy(file: string): number {
   try {
     const fd = fs.openSync(file, "r");
     try {
       const buf = Buffer.alloc(2048);
       const n = fs.readSync(fd, buf, 0, buf.length, 0);
       const first = buf.subarray(0, n).toString("utf8").split("\n")[0];
-      const v = (JSON.parse(first) as { version?: unknown }).version;
-      return typeof v === "string" ? v : "";
+      const v = (JSON.parse(first) as { privacy?: unknown }).privacy;
+      return typeof v === "number" ? v : 0;
+    } catch {
+      return 0;
     } finally {
       fs.closeSync(fd);
     }
   } catch {
-    return "";
+    return 0;
   }
 }
-const appVersion = () => {
-  try {
-    return require("electron").app.getVersion() as string;
-  } catch {
-    return "?";
-  }
-};
-/** Session logs written by EARLIER versions (they could hold other people's words). Never this launch's, never
- *  ones this version wrote. */
-export function oldLogs(dir = LOG_DIR, current = LOG_FILE, version = appVersion()): string[] {
-  return plainFiles(dir, SESSION_NAME, current).filter((f) => logVersion(f) !== version);
+/** Session logs written before the privacy change (they could hold other people's words): any without the mark.
+ *  Never this launch's log. */
+export function oldLogs(dir = LOG_DIR, current = LOG_FILE): string[] {
+  return plainFiles(dir, SESSION_NAME, current).filter((f) => logPrivacy(f) < LOG_PRIVACY);
 }
-export const oldLogCount = (dir?: string, current?: string, version?: string) => oldLogs(dir, current, version).length;
+export const oldLogCount = (dir?: string, current?: string) => oldLogs(dir, current).length;
 /** Delete those old session logs. Only ever called from the student's own click. */
-export function deleteOldLogs(dir?: string, current?: string, version?: string): number {
-  return remove(oldLogs(dir, current, version));
+export function deleteOldLogs(dir?: string, current?: string): number {
+  return remove(oldLogs(dir, current));
 }
 
 /** Time a step: const done = timer(); ... log("main","x",{ ms: done() }) */
@@ -199,4 +197,7 @@ export const timer = () => {
   return () => Date.now() - t;
 };
 
-log("main", "session_start", { version: (() => { try { return require("electron").app.getVersion(); } catch { return "?"; } })(), platform: process.platform, arch: process.arch, electron: process.versions.electron, node: process.versions.node });
+// privacy: 2 = written by a version that keeps no one else's words or audio (the one-time cleanup offer only
+// lists session logs WITHOUT this mark; dev builds all share one version number, so the version can't tell).
+export const LOG_PRIVACY = 2;
+log("main", "session_start", { privacy: LOG_PRIVACY, version: (() => { try { return require("electron").app.getVersion(); } catch { return "?"; } })(), platform: process.platform, arch: process.arch, electron: process.versions.electron, node: process.versions.node });

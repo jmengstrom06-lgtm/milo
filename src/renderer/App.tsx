@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { controlWords, followOpen, followUntilFor, FOLLOW_CHAIN_MS, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
+import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
 import * as tts from "./voice";
@@ -370,7 +370,6 @@ export default function App() {
     turnTrusted.current = true;
     lastTrustedAt.current = Date.now();
   };
-  const chainOpen = () => Date.now() - lastTrustedAt.current <= FOLLOW_CHAIN_MS;
   /** Open (or extend) the follow-up window: only for a trusted line, never past the chain limit. */
   const armFollow = (ms: number) => {
     if (!turnTrusted.current) return;
@@ -1129,8 +1128,10 @@ export default function App() {
     setAnswering(hint);
     setMood("listening");
     ears.current?.mute(false); // open the mic now, before the ding, so an instant "yes" is caught
-    // (hands-free: the answer skips "Milo" only right after a line the student surely aimed at Milo)
-    if (ears.current?.mode !== "always" || chainOpen()) ears.current?.expect(ANSWER_MS + 4000);
+    // (hands-free: the answer skips "Milo" only right after a line the student surely aimed at Milo, and never
+    // past the chain limit)
+    const exp = expectMsFor({ now: Date.now(), ms: ANSWER_MS + 4000, lastTrustedAt: lastTrustedAt.current, mode: ears.current?.mode ?? "off" });
+    if (exp > 0) ears.current?.expect(exp);
     sfx.chime(); // the "I'm listening" sound, like Siri's ding
     bb("answer_window_open", { ms: ANSWER_MS });
     window.clearTimeout(answerTimer.current);
@@ -4570,7 +4571,7 @@ export default function App() {
       bb("heard", { ...(trusted ? { text } : { chars: text.length }), direct, addressed, trusted, pushToTalk, forced, followWindow: inFollow(), cardUp: !!pendingRef.current }); // you said "Milo" again: that's a NEW command, not more of the last one
       if (direct || addressed) {
         lastAddressedAt.current = Date.now();
-        window.milo.saveClip(wav, true); // debug mode only (off by default); never a line that wasn't for Milo
+        if (trusted) window.milo.saveClip(wav, true); // debug mode only (off by default); only a line surely for Milo
       }
       // Did Milo just hear HIMSELF? (Speakers leaking into the mic right after an "interruption".)
       if (Date.now() - e.bargedAt < 20000 && isEcho(text, lastSaid.current)) {

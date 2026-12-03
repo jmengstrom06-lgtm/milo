@@ -18,7 +18,7 @@ const store = new Map<string, string>();
 };
 
 import { Ears, WAKE_HEAD } from "../src/renderer/ears";
-import { followOpen, followUntilFor, FOLLOW_CHAIN_MS, migrateHandsFree } from "../src/renderer/micPolicy";
+import { expectMsFor, followOpen, followUntilFor, FOLLOW_CHAIN_MS, migrateHandsFree } from "../src/renderer/micPolicy";
 
 const FRAME = 1024;
 const tone = (amp: number) => () => {
@@ -132,6 +132,30 @@ describe("B2: follow-up windows can't chain from room talk", () => {
   });
 });
 
+describe("an answer window (expect) never outlasts the chain limit in hands-free", () => {
+  const t0 = 1e12;
+  it("clamped to the last trusted line + the chain limit; none at all once that's past", () => {
+    expect(expectMsFor({ now: t0 + 1000, ms: 12_000, lastTrustedAt: t0, mode: "always" })).toBe(12_000);
+    expect(expectMsFor({ now: t0 + 25_000, ms: 12_000, lastTrustedAt: t0, mode: "always" })).toBe(FOLLOW_CHAIN_MS - 25_000);
+    expect(expectMsFor({ now: t0 + FOLLOW_CHAIN_MS, ms: 12_000, lastTrustedAt: t0, mode: "always" })).toBe(0);
+    // push-to-talk / mic off: the student asked, the full window
+    expect(expectMsFor({ now: t0 + 60_000, ms: 12_000, lastTrustedAt: t0, mode: "once" })).toBe(12_000);
+  });
+  it("the app arms expect only through the clamp", () => {
+    const app = src("src/renderer/App.tsx");
+    expect(app.match(/\.expect\(/g)).toHaveLength(1);
+    expect(app).toMatch(/const exp = expectMsFor\(\{ now: Date\.now\(\), ms: ANSWER_MS \+ 4000, lastTrustedAt: lastTrustedAt\.current, mode: ears\.current\?\.mode \?\? "off" \}\);\s*if \(exp > 0\) ears\.current\?\.expect\(exp\);/);
+  });
+});
+
+describe("debug clips: only lines surely for Milo", () => {
+  it("saveClip is asked for only with the trusted flag", () => {
+    const app = src("src/renderer/App.tsx");
+    expect(app.match(/window\.milo\.saveClip\(/g)).toHaveLength(1);
+    expect(app).toMatch(/if \(trusted\) window\.milo\.saveClip\(wav, true\);/);
+  });
+});
+
 describe("B3: everyone starts with hands-free off once", () => {
   it("clears the old setting once, then keeps the student's new choice", () => {
     const m = new Map<string, string>([["milo.handsFree", "on"]]);
@@ -172,20 +196,38 @@ describe("the log keeps no words after a line that wasn't surely for Milo; old l
     expect(lines).toMatch(/"kind":"chat","n":3/);
     expect(lines).toMatch(/"text":"\(34 chars\)"/);
   });
-  it("old session logs: only earlier versions' session-*.jsonl, never this launch's, no folders or links", async () => {
+  it("quiet window: no words under any key, labels only (steps, why, reason, result included)", async () => {
+    const b = await import("../src/main/blackbox");
+    b.quietWords(60_000);
+    b.log("task", "plan", { steps: ['type "secret words"', "click Send"], why: "call my mom", reason: "she asked me", result: "ok, done it", kind: "chat", status: "ask" });
+    b.log("ears", "dropped", { why: "no_wake_word", seconds: 3 });
+    const lines = fs.readFileSync(b.LOG_FILE, "utf8");
+    expect(lines).not.toMatch(/secret|words|mom|asked|click Send|done it/);
+    expect(lines).toMatch(/"kind":"chat","status":"ask"/);
+    expect(lines).toMatch(/"why":"no_wake_word","seconds":3/);
+  });
+  it("this version's logs say so in their first line (privacy: 2)", async () => {
+    const b = await import("../src/main/blackbox");
+    const first = JSON.parse(fs.readFileSync(b.LOG_FILE, "utf8").split("\n")[0]);
+    expect(first.ev).toBe("session_start");
+    expect(first.privacy).toBe(2);
+  });
+  it("old session logs: only session-*.jsonl without the privacy mark, never this launch's, no folders or links", async () => {
     const b = await import("../src/main/blackbox");
     const logs = path.join(dir, "logs");
     fs.mkdirSync(path.join(logs, "sub"), { recursive: true });
-    const line = (v: string) => JSON.stringify({ src: "main", ev: "session_start", version: v }) + "\n";
-    fs.writeFileSync(path.join(logs, "session-2026-11-01-00-00-00.jsonl"), line("0.2.600"));
-    fs.writeFileSync(path.join(logs, "session-2026-12-01-00-00-00.jsonl"), line("0.2.700"));
+    // dev builds all say version 0.1.0: the version can't tell old from new, the privacy mark can
+    const line = (privacy?: number) => JSON.stringify({ src: "main", ev: "session_start", version: "0.1.0", ...(privacy ? { privacy } : {}) }) + "\n";
+    fs.writeFileSync(path.join(logs, "session-2026-11-01-00-00-00.jsonl"), line());
+    fs.writeFileSync(path.join(logs, "session-2026-11-02-00-00-00.jsonl"), "not json\n");
+    fs.writeFileSync(path.join(logs, "session-2026-12-01-00-00-00.jsonl"), line(2));
     const current = path.join(logs, "session-2026-12-03-00-00-00.jsonl");
-    fs.writeFileSync(current, line("0.2.700"));
-    fs.writeFileSync(path.join(logs, "sub", "session-2026-10-01-00-00-00.jsonl"), line("0.1.0"));
+    fs.writeFileSync(current, line()); // this launch: never offered, whatever it says
+    fs.writeFileSync(path.join(logs, "sub", "session-2026-10-01-00-00-00.jsonl"), line());
     fs.writeFileSync(path.join(logs, "notes.txt"), "keep");
     fs.symlinkSync(path.join(logs, "notes.txt"), path.join(logs, "session-2026-09-01-00-00-00.jsonl"));
-    expect(b.oldLogCount(logs, current, "0.2.700")).toBe(1);
-    expect(b.deleteOldLogs(logs, current, "0.2.700")).toBe(1);
+    expect(b.oldLogCount(logs, current)).toBe(2);
+    expect(b.deleteOldLogs(logs, current)).toBe(2);
     expect(fs.readdirSync(logs).sort()).toEqual(["notes.txt", "session-2026-09-01-00-00-00.jsonl", "session-2026-12-01-00-00-00.jsonl", "session-2026-12-03-00-00-00.jsonl", "sub"]);
     expect(fs.readdirSync(path.join(logs, "sub"))).toHaveLength(1);
     expect(fs.readFileSync(path.join(logs, "notes.txt"), "utf8")).toBe("keep");
