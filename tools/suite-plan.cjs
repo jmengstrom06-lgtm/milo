@@ -1,13 +1,15 @@
-// Should tonight's nightly run a suite in full, or only a sample? Plain Node (+ esbuild from node_modules).
+// Should tonight's nightly run a suite in full, a sample, or nothing paid? Plain Node (+ esbuild from node_modules).
 //
-// Budget rule (Dec 2 2026, Jake: hard budget): every real-AI suite runs a date-seeded 20% sample
-// (EVAL_SLICE=sample) on most nights and in FULL once a week (7 nights after its last green full run).
-// A change to a suite's inputs no longer forces a full night by itself: every merged change already passed the
-// full suites it touches on its PR (tools/pr-evals.cjs). Inputs = the bench file and every local file it imports
-// (esbuild's import graph), the eval fixtures, the lockfile, the eval configs, nightly.yml and the model ids;
-// the hash is still recorded and shown. Full, whatever the day:
-//   - a suite that failed (or went missing) last time: a failure is never "confirmed fixed" by a sample
-//   - no history, no green full run yet, a forced run (workflow_dispatch "full"), or not on main
+// Budget schedule (Dec 2 2026, Jake: $90 left for December), by the Chicago day the nightly runs on:
+//   Sunday             FULL
+//   Mon / Wed / Fri    a date-seeded 20% sample (EVAL_SLICE=sample)
+//   Tue / Thu / Sat    off: nothing paid (the suite reports "off"; unit, Mac and on-device checks still run)
+// After a failure (or a missing result), the suite's next paid night is FULL instead of a sample.
+// A change to a suite's inputs never forces a full night by itself: each change passed in full on its PR
+// (tools/pr-evals.cjs). The input hash is still recorded. A forced run (workflow_dispatch "full") or a run off
+// main is full on any day.
+// The failure rules only read nights run under this schedule (scorecard lines with policy POLICY), so the first
+// night after it starts follows the plain schedule (a sample on Mon/Wed/Fri), even for suites that failed before.
 //
 const fs = require("fs");
 const path = require("path");
@@ -33,7 +35,11 @@ const ENTRY = {
 const ALWAYS = ["package-lock.json", "extension/background.js", "vitest.config.ts", "evals/student/vite.config.ts", ".github/workflows/nightly.yml", "evals/fixtures"];
 /** Env vars that pick a model (the defaults live in src/main/gateway.ts, which is in every import graph). */
 const MODEL_ENV = ["MILO_MODEL", "MILO_FAST_MODEL", "MILO_ROUTER_MODEL", "MILO_WEB_MODEL", "STUDENT_MODEL", "HARNESS_MODEL", "HARNESS_JUDGE_MODEL"];
-const FULL_EVERY = 7; // nights: full once a week
+/** The scorecard lines written under this schedule carry this (tools/nightly-report.cjs scorecard). */
+const POLICY = "nightly-v2";
+/** What each Chicago weekday runs. */
+const SCHEDULE = { Sun: "full", Mon: "sample", Tue: "off", Wed: "sample", Thu: "off", Fri: "sample", Sat: "off" };
+const weekday = (t) => new Date(t).toLocaleDateString("en-US", { timeZone: "America/Chicago", weekday: "short" });
 const SALT = "suite-plan-v1";
 
 function filesUnder(rel) {
@@ -91,26 +97,23 @@ function parseHistory(text) {
  * Full or sample, and why. history = parseHistory() of scorecard.jsonl. (pure)
  * Entries without a mode are treated as full runs (the history from before this change).
  */
-function decide({ suite, hash, history, force = false }) {
+function decide({ suite, hash, history, force = false, now = Date.now() }) {
   if (force) return { mode: "full", why: "full run asked for" };
   if (!ENTRY[suite]) return { mode: "full", why: "always full" };
-  const runs = history.map((c) => ({ date: c.date, s: c.suites.find((x) => x.suite === suite) }));
-  const mine = runs.filter((r) => r.s);
-  if (!mine.length) return { mode: "full", why: "no history yet" };
-  // a missing night for this suite (it crashed: no status) counts as a failure
-  if (runs.length && !runs[runs.length - 1].s) return { mode: "full", why: "it had no result last night" };
-  const last = mine[mine.length - 1];
-  if (!last.s.ok) return { mode: "full", why: "it failed last time" };
-  let i = mine.length - 1;
-  while (i >= 0 && !(mine[i].s.ok && (mine[i].s.mode || "full") === "full" && mine[i].s.hash)) i--;
-  if (i < 0) return { mode: "full", why: "no green full run on record yet" };
-  const since = mine.slice(i + 1);
-  if (since.some((r) => !r.s.ok)) return { mode: "full", why: "it failed since its last green full run" };
-  const day = String(mine[i].date).slice(0, 10);
-  if (since.length >= FULL_EVERY - 1) return { mode: "full", why: `full once a week (last green full run ${day})` };
-  const left = FULL_EVERY - 1 - since.length;
-  const changed = hash && mine[i].s.hash !== hash ? "; its inputs changed since, and each change passed in full on its PR" : "";
-  return { mode: "sample", why: `a 20% sample tonight (last green full run ${day}${changed}); full in ${left} night${left === 1 ? "" : "s"}` };
+  const day = weekday(now);
+  const sched = SCHEDULE[day] || "full";
+  const plain = sched === "full" ? `${day}: the weekly full run` : sched === "sample" ? `${day}: a 20% sample (full on Sunday)` : `${day}: off night, nothing paid (samples Mon/Wed/Fri, full Sunday)`;
+  if (sched === "off") return { mode: "off", why: plain };
+  // only nights under this schedule; off and budget-blocked nights are not results
+  const nights = history.filter((c) => c && c.policy === POLICY);
+  if (!nights.length) return { mode: sched, why: `${plain}; first night on the budget schedule` };
+  const last = nights[nights.length - 1].suites.find((x) => x.suite === suite);
+  if (!last) return { mode: "full", why: `${day}: full, it had no result on the last night` };
+  const real = nights.map((c) => c.suites.find((x) => x.suite === suite)).filter((x) => x && x.mode !== "off" && x.mode !== "blocked");
+  const prev = real[real.length - 1];
+  if (prev && !prev.ok) return { mode: "full", why: `${day}: full, it failed on its last run` };
+  const changed = hash && prev && prev.hash && prev.hash !== hash ? "; its inputs changed, and each change passed in full on its PR" : "";
+  return { mode: sched, why: `${plain}${changed}` };
 }
 
 if (require.main === module) {
@@ -141,4 +144,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { decide, parseHistory, suiteHash, importGraph, ENTRY, FULL_EVERY };
+module.exports = { decide, parseHistory, suiteHash, importGraph, ENTRY, POLICY, SCHEDULE, weekday };

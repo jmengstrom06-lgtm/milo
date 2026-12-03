@@ -7,13 +7,14 @@ import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
 type S = { suite: string; ok: boolean; mode?: string; hash?: string; cost_usd?: number; cases?: string };
-type Card = { date: string; suites: S[] };
+type Card = { date: string; suites: S[]; policy?: string };
 const plan = require("../tools/suite-plan.cjs") as {
-  decide: (a: { suite: string; hash: string; history: Card[]; force?: boolean }) => { mode: "full" | "sample"; why: string };
+  decide: (a: { suite: string; hash: string; history: Card[]; force?: boolean; now?: number }) => { mode: "full" | "sample" | "off"; why: string };
   parseHistory: (t: string) => Card[];
   suiteHash: (suite: string, env?: Record<string, string>) => { hash: string; files: string[] };
   ENTRY: Record<string, string>;
-  FULL_EVERY: number;
+  POLICY: string;
+  weekday: (t: number) => string;
 };
 const rep = require("../tools/nightly-report.cjs") as {
   scorecard: (rows: unknown[], meta?: object) => { suites: S[] };
@@ -23,45 +24,49 @@ const rep = require("../tools/nightly-report.cjs") as {
 const st = require("../tools/nightly-status.cjs") as { status: (suite: string, code: number, secs: number, log: string, cost: string, env?: Record<string, string>) => Record<string, unknown> };
 
 const night = (d: number, s: Partial<S> & { suite?: string } = {}): Card => ({ date: `2026-12-${String(d).padStart(2, "0")}T08:30:00Z`, suites: [{ suite: "classes", ok: true, mode: "full", hash: "H", cost_usd: 0.27, ...s }] });
-const decide = (history: Card[], hash = "H", force = false) => plan.decide({ suite: "classes", hash, history, force });
 
-describe("full or sample tonight (tools/suite-plan.cjs)", () => {
-  const samples = (n: number, from = 2, extra: Partial<S> = {}) => Array.from({ length: n }, (_, k) => night(from + k, { mode: "sample", ...extra }));
-  it("budget rule: a 20% sample every night, full once a week (7 nights after the last green full run)", () => {
-    expect(plan.FULL_EVERY).toBe(7);
-    expect(decide([night(1)]).mode).toBe("sample");
-    expect(decide([night(1), ...samples(5)]).mode).toBe("sample");
-    const seventh = decide([night(1), ...samples(6)]);
-    expect(seventh.mode).toBe("full");
-    expect(seventh.why).toMatch(/full once a week/);
-    // and the cycle starts again after that full run
-    expect(decide([night(1), ...samples(6), night(8)]).mode).toBe("sample");
+describe("full, sample or off tonight (tools/suite-plan.cjs)", () => {
+  // the nightly runs at 2:13am Chicago time; Dec 6 2026 is a Sunday
+  const at = (day: number) => Date.parse(`2026-12-${String(day).padStart(2, "0")}T08:13:00Z`);
+  const SUN = at(6), MON = at(7), TUE = at(8), WED = at(9), THU = at(10), FRI = at(11), SAT = at(12);
+  const v2 = (d: number, s: Partial<S> = {}): Card => ({ ...night(d, s), policy: plan.POLICY } as Card);
+  const plain = (history: Card[], now: number, hash = "H", force = false) => plan.decide({ suite: "classes", hash, history, force, now });
+  it("the schedule: full on Sunday, a 20% sample Mon/Wed/Fri, nothing paid Tue/Thu/Sat", () => {
+    const h = [v2(5)];
+    expect(plain(h, SUN).mode).toBe("full");
+    for (const t of [MON, WED, FRI]) expect(plain(h, t).mode).toBe("sample");
+    for (const t of [TUE, THU, SAT]) expect(plain(h, t)).toMatchObject({ mode: "off", why: expect.stringMatching(/off night, nothing paid/) });
   });
-  it("never samples a suite that failed last time (full run or sample night)", () => {
-    expect(decide([night(1), night(2, { ok: false })])).toMatchObject({ mode: "full", why: "it failed last time" });
-    expect(decide([night(1), night(2, { mode: "sample", ok: false })])).toMatchObject({ mode: "full", why: "it failed last time" });
-    // and after the failure is fixed, it needs a new green FULL run before sampling again
-    expect(decide([night(1), night(2, { ok: false }), night(3, { mode: "sample" })]).mode).toBe("full");
+  it("the first night on this schedule follows the plain schedule, even for suites that failed or have no history", () => {
+    // the Dec 2 nightly (before this schedule): assignments and student failed, crowd had no result
+    const before = [night(1, { ok: false }), night(2, { ok: false })];
+    expect(plain(before, FRI)).toMatchObject({ mode: "sample", why: expect.stringMatching(/first night on the budget schedule/) });
+    expect(plan.decide({ suite: "crowd", hash: "H", history: before, now: FRI }).mode).toBe("sample");
+    expect(plain([], MON).mode).toBe("sample");
+    expect(plain([], SUN).mode).toBe("full");
+    expect(plain([], TUE).mode).toBe("off");
   });
-  it("a suite with no result last night (crashed, missing) runs in full", () => {
-    const missing: Card = { date: "2026-12-02", suites: [{ suite: "unit", ok: true }] };
-    expect(decide([night(1), missing])).toMatchObject({ mode: "full", why: "it had no result last night" });
+  it("after a failure (or a missing result) the next paid night is full; off nights stay off", () => {
+    expect(plain([v2(7, { ok: false, mode: "sample" })], WED)).toMatchObject({ mode: "full", why: expect.stringMatching(/failed on its last run/) });
+    expect(plain([v2(7, { ok: false, mode: "sample" })], TUE).mode).toBe("off");
+    // an off night in between doesn't hide the failure
+    expect(plain([v2(7, { ok: false, mode: "sample" }), v2(8, { mode: "off" })], WED).mode).toBe("full");
+    // a budget-blocked night isn't a result either
+    expect(plain([v2(7, { ok: false, mode: "sample" }), v2(8, { mode: "blocked", ok: false })], WED).mode).toBe("full");
+    // fixed: back to the schedule
+    expect(plain([v2(7, { ok: false, mode: "sample" }), v2(9, { mode: "full" })], FRI).mode).toBe("sample");
+    const missing = { date: "2026-12-07", policy: plan.POLICY, suites: [{ suite: "unit", ok: true }] } as Card;
+    expect(plain([missing], WED)).toMatchObject({ mode: "full", why: expect.stringMatching(/no result on the last night/) });
   });
-  it("changed inputs alone no longer force a full night (each change passed in full on its PR); the why says so", () => {
-    const d = decide([night(1)], "NEW");
+  it("changed inputs never force a full night (each change passed in full on its PR); the why says so", () => {
+    const d = plain([v2(7, { mode: "sample", hash: "OLD" })], WED, "NEW");
     expect(d.mode).toBe("sample");
-    expect(d.why).toMatch(/inputs changed since, and each change passed in full on its PR/);
-    expect(decide([night(1, { hash: "OLD" }), night(2, { hash: "H", mode: "sample" })], "H").mode).toBe("sample");
+    expect(d.why).toMatch(/inputs changed, and each change passed in full on its PR/);
   });
-  it("full when there is no history, or a full run is asked for; unknown suites always full", () => {
-    expect(decide([]).mode).toBe("full");
-    expect(decide([night(1)], "H", true)).toMatchObject({ mode: "full", why: "full run asked for" });
-    expect(plan.decide({ suite: "unit", hash: "H", history: [night(1, { suite: "unit" })] }).mode).toBe("full");
-    expect(plan.decide({ suite: "mac-smoke", hash: "H", history: [] }).mode).toBe("full");
-  });
-  it("history from before the sampling change (no mode, no hash) never allows a sample", () => {
-    const old: Card = { date: "2026-11-30", suites: [{ suite: "classes", ok: true }] };
-    expect(decide([old]).mode).toBe("full");
+  it("a forced run is full on any day; suites without a bench always full", () => {
+    expect(plain([v2(5)], TUE, "H", true)).toMatchObject({ mode: "full", why: "full run asked for" });
+    expect(plan.decide({ suite: "unit", hash: "H", history: [], now: TUE }).mode).toBe("full");
+    expect(plan.decide({ suite: "mac-smoke", hash: "H", history: [], now: TUE }).mode).toBe("full");
   });
   it("reads scorecard.jsonl, skipping bad lines", () => {
     const text = `${JSON.stringify(night(1))}\nnot json\n{"no":"suites"}\n${JSON.stringify(night(2))}\n`;
@@ -81,13 +86,16 @@ describe("full or sample tonight (tools/suite-plan.cjs)", () => {
     expect([...matrix.filter((s) => s !== "unit")].sort()).toEqual(Object.keys(plan.ENTRY).sort());
     for (const f of Object.values(plan.ENTRY)) expect(fs.existsSync(path.join(__dirname, "..", f))).toBe(true);
   });
-  it("the CLI prints full when anything goes wrong", () => {
+  it("the CLI follows the schedule on unreadable history, and prints full when planning itself fails", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plan-"));
     const hist = path.join(dir, "h.jsonl");
     fs.writeFileSync(hist, "garbage\n");
-    const out = require("node:child_process").execFileSync("node", [path.join(__dirname, "../tools/suite-plan.cjs"), "classes", hist], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    expect(out).toMatch(/^mode=full$/m);
+    const run = (h: string) => require("node:child_process").execFileSync("node", [path.join(__dirname, "../tools/suite-plan.cjs"), "classes", h], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }) as string;
+    const out = run(hist);
+    expect(out).toMatch(/^mode=(full|sample|off)$/m);
     expect(out).toMatch(/^hash=[0-9a-f]{16}$/m);
+    // a history path that can't be read as a file: planning fails, so full (the budget guard still applies)
+    expect(run(dir)).toMatch(/^mode=full$/m);
   });
 });
 
@@ -105,8 +113,10 @@ describe("the report shows what ran and what it cost", () => {
     const card = rep.scorecard(rows);
     expect(card.suites.find((x) => x.suite === "classes")).toMatchObject({ mode: "sample", hash: "H", cases: "8/40", cache: 0.9 });
     expect(card.suites.find((x) => x.suite === "doc")).toMatchObject({ mode: "full", hash: "D", stream_usd: 0.1 });
-    // and the plan reads it back: a sample night that passed keeps the cycle going
-    expect(plan.decide({ suite: "classes", hash: "H", history: [night(1), { date: "2026-12-02", ...card } as Card] }).mode).toBe("sample");
+    // the line says which schedule it ran under, and the plan reads it back: a sample night that passed keeps
+    // the schedule going (a Wednesday after it: a sample)
+    expect((card as unknown as { policy: string }).policy).toBe(plan.POLICY);
+    expect(plan.decide({ suite: "classes", hash: "H", history: [night(1), { date: "2026-12-07", ...card } as Card], now: Date.parse("2026-12-09T08:13:00Z") }).mode).toBe("sample");
   });
   it("lists sampled suites with what sampling saved vs their last full run", () => {
     const md = rep.costLines(rows, [night(1, { cost_usd: 0.27 })]).join("\n");

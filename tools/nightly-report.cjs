@@ -74,7 +74,8 @@ function scorecard(rows, meta = {}) {
     ...(r.groups && typeof r.groups === "object" ? { groups: r.groups } : {}),
   }));
   const cost = suites.reduce((n, x) => n + (x.cost_usd || 0), 0);
-  return { date: meta.date || new Date().toISOString(), sha: meta.sha || "", run: meta.run || "", suites_passed: suites.filter((x) => x.ok).length, suites_total: suites.length, cost_usd: Math.round(cost * 1e4) / 1e4, suites };
+  // policy: the nightly schedule this night ran under (tools/suite-plan.cjs POLICY reads only these lines)
+  return { date: meta.date || new Date().toISOString(), policy: "nightly-v2", sha: meta.sha || "", run: meta.run || "", suites_passed: suites.filter((x) => x.ok).length, suites_total: suites.length, cost_usd: Math.round(cost * 1e4) / 1e4, suites };
 }
 
 /** Better / worse vs the previous night, per suite. Plain lines for the report. */
@@ -140,7 +141,7 @@ function costLines(rows, history) {
   if (!sampled.length) out.push("", "Every suite ran in full tonight.");
   else {
     let saved = 0;
-    out.push("", `Sampled tonight (20% of each category; full once a week, and after any failure):`, "");
+    out.push("", `Sampled tonight (20% of each category; samples Mon/Wed/Fri, full on Sunday and after any failure):`, "");
     for (const r of sampled) {
       const full = lastFullCost(history, r.suite);
       if (full !== null) saved += Math.max(0, full - (r.cost_usd || 0));
@@ -166,7 +167,7 @@ function build(dir, prev, expected = EXPECTED, history = prev ? [prev] : []) {
   const bad = rows.filter((r) => !r.ok);
   const when = new Date().toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" });
   const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : "all green"}`, ``, `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.`, ``, `| Test | Result | Score | Run | Time | AI cost |`, `|---|---|---|---|---|---|`];
-  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : r.mode === "blocked" ? "blocked (daily budget)" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
+  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : r.mode === "blocked" ? "blocked (budget)" : r.mode === "off" ? "off night" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
   let vs;
   const card = scorecard(rows);
   try { vs = compare(prev, card); } catch (e) { vs = [`Scorecard comparison unavailable (${e.message}).`]; }

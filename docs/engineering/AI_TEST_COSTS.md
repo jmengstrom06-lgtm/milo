@@ -61,32 +61,37 @@ Expected: about $0.10 to $0.20 a night across sweep, guide, area and classes (ca
 become reads), and the same per-call saving for real students on sweeps and chat. Outputs (most of the
 assignments bench) can't be cached. Proof: the report's "Cache share of input" column per suite.
 
-## 3. The nightly samples, full once a week
+## 3. The nightly: full Sunday, samples Mon/Wed/Fri, off Tue/Thu/Sat
 
-Budget rule (Dec 2 2026, Jake: hard budget). Every real-AI suite runs a date-seeded 20% sample (every category)
-most nights and in FULL once a week: 7 nights after its last green full run (`tools/suite-plan.cjs`,
-`FULL_EVERY = 7`). Always full: a suite that failed or went missing last time, no green full run on record, a run
-by hand with "full", or a run off main. A change to a suite's inputs (the bench, every local file it imports, the
-fixtures, the lockfile, the eval configs, nightly.yml, the model ids) no longer forces a full night by itself:
-every merged change already passed, on its PR, the full suites it touches. The hash is still recorded, and the
-report says when a sampled suite's inputs changed. The scorecard line (branch `reliability-data`) stores each
-suite's `mode`, `hash` and `cases`.
+Budget schedule (Dec 2 2026, Jake: $90 left for December; `tools/suite-plan.cjs`), by the Chicago day the
+nightly runs on: Sunday FULL, Mon/Wed/Fri a date-seeded 20% sample (every category), Tue/Thu/Sat nothing paid
+(the real-AI suites report "off night"). After a failure or a missing result, the suite's next paid night is full.
+A run by hand with "full", or a run off main, is full on any day. A change to a suite's inputs never forces a full
+night by itself: every merged change already passed, on its PR, the full suites it touches. The failure rules only
+read scorecard lines written under this schedule (`policy: "nightly-v2"`), so the first night follows the plain
+schedule. The scorecard line (branch `reliability-data`) stores each suite's `mode`, `hash` and `cases`.
 
-Cost: a full night is about $4.60; a night of samples about $1.60 (a sample is about a third of a full run: 20%
-of each category, at least one case per category). So about (6 x $1.60 + $4.60) / 7 = $2.03 a night, $61 a month.
+Cost (expected, measured unit costs): a full night about $5.64 (router $0.02, preflight $0.10, sweep $0.78,
+writing $0.11, doc $0.55, classes $0.27, assignments $1.62, area $0.06, guide $0.38, student $0.75, crowd $1.00);
+a sample night about $1.97 (about 35% of full: 20% of each category, at least one case per category).
+A month: 4.3 Sundays x $5.64 + 13 sample nights x $1.97 = $24.40 + $25.60 = about $50.
+But a full night does not fit under the $5 daily cap, so with `MILO_DAILY_MAX_USD` at $5 the guard turns Sunday
+into samples: 4.3 x $1.97 + 13 x $1.97 = about $34 a month, and no weekly full run.
 
-## 3b. The daily budget ($10 a day, every real-AI run)
+## 3b. The budget guards ($5 a day, $90 a month, every real-AI run)
 
-`tools/daily-spend.cjs`. Every real-AI job (PR benches, nightly suites, the router eval in `checks`) uploads its
-cost log as a small artifact whose NAME holds its measured cost (`ai-cost-<micro-dollars>u-<run>-<attempt>-<job>`,
-kept 3 days). Before any real-AI run starts, the guard lists the repo's artifacts (no downloads), adds up today's
-(Chicago calendar day), and blocks the run if today is at or over `MILO_DAILY_MAX_USD` ($10), or if the run's
-expected cost would take today past it. The message says which. If the artifacts can't be listed it fails closed:
-a PR slice, a nightly sample or the router eval may still run, a full run may not. The nightly asks once for the
-whole night: full plan if it fits, else samples only, else no real AI (each suite then reports "BLOCKED").
-The check runs in the plan job (for the whole run) and again in each bench job (a re-run of a failed job skips the
-plan job). Not covered: two runs that start within the same minute both see the same total; each is still held to
-its own dollar cap.
+`tools/daily-spend.cjs`. Every real-AI job (PR benches, nightly suites, the router eval in `checks`, preflight)
+uploads its cost log as a small artifact whose NAME holds its measured cost
+(`ai-cost-<micro-dollars>u-<run>-<attempt>-<job>`, kept 40 days). Before any real-AI run starts, the guard lists
+the repo's artifacts back to the start of the month (no downloads), adds up today's and this month's (Chicago
+calendar), and blocks the run if either is at or over its cap (`MILO_DAILY_MAX_USD` $5, `MILO_MONTH_MAX_USD` $90),
+or if the run's expected cost would pass either. The message says which. If a total can't be read (API error, the
+listing stopped short) it fails closed: a PR slice, a nightly sample or the router eval may still run, a full run
+may not. The nightly asks once for the whole night: full plan if it fits, else samples only, else no real AI (each
+suite then reports "BLOCKED"). The check runs in the plan job (for the whole run) and again in a bench job that is
+re-run (re-running a failed job skips the plan job). The month counts only runs recorded this way, from this
+change on: $90 is what was left of December's $300 workspace cap. Not covered: two runs that start within the same
+minute both see the same total; each is still held to its own dollar cap.
 
 ## 4. Harness models (the fake student and its judge; never Milo)
 

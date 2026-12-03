@@ -25,12 +25,13 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
-      # Jake's hard budget: no real AI once today's measured spend reaches $10 (tools/daily-spend.cjs)
+      # Jake's hard budget: no real AI once today's measured spend reaches $5 or this month's $90 (tools/daily-spend.cjs)
       - name: Daily real-AI budget
         if: github.actor != 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "10"
+          MILO_DAILY_MAX_USD: "5"
+          MILO_MONTH_MAX_USD: "90"
         run: node tools/daily-spend.cjs check pr '["router"]'
       - name: Router evals (real AI)
         # Dependabot PRs get no secrets, so this can't run there; typecheck and unit tests still do.
@@ -55,7 +56,7 @@ jobs:
         with:
           name: ${{ steps.costname.outputs.name }}
           path: cost.jsonl
-          retention-days: 3
+          retention-days: 40 # the monthly guard adds these up
           if-no-files-found: ignore
       - name: Save eval results
         if: always()

@@ -104,13 +104,17 @@ describe("PR bench workflows", () => {
   it("the router eval on every push has a dollar cap", () => {
     expect(wf("checks.yml")).toMatch(/MILO_EVAL_MAX_USD: "0\.5"/);
   });
-  it("the $10 daily budget guards every real-AI job, and every real-AI job records its cost for it", () => {
+  it("the budget ($5 a day, $90 a month) guards every real-AI job, and every real-AI job records its cost for it", () => {
     for (const f of ["writing-eval.yml", "sweep-eval.yml", "student-eval.yml"]) {
       const y = wf(f);
       // once for the whole run (in the plan job), and again in each bench job (a re-run skips the plan job)
-      expect(y).toContain(`node tools/daily-spend.cjs check "\${{ steps.c.outputs.mode }}" '\${{ steps.c.outputs.run }}'`);
-      expect(y).toMatch(/node tools\/daily-spend\.cjs check "\$\{\{ needs\.changes\.outputs\.mode \}\}" '\["[^"]+"\]'/);
-      expect(y.match(/MILO_DAILY_MAX_USD: "10"/g)?.length).toBe(2);
+      expect(y).toContain(f === "student-eval.yml" ? `node tools/daily-spend.cjs check "\${{ steps.c.outputs.mode }}" '["student","crowd"]'` : `node tools/daily-spend.cjs check "\${{ steps.c.outputs.mode }}" '\${{ steps.c.outputs.run }}'`);
+      expect(y).toMatch(/node tools\/daily-spend\.cjs check "\$\{\{ needs\.changes\.outputs\.mode \}\}" '\["[^']+"\]'/);
+      expect(y.match(/MILO_DAILY_MAX_USD: "5"/g)?.length).toBe(2);
+      expect(y.match(/MILO_MONTH_MAX_USD: "90"/g)?.length).toBe(2);
+      // the per-job check is for re-runs (the first attempt was checked by the plan job)
+      expect(y).toMatch(/- name: Daily real-AI budget\n\s+if: github\.run_attempt > 1\n/);
+      expect(y).toContain("retention-days: 40");
       expect(y).toContain("node tools/daily-spend.cjs name cost.jsonl");
       expect(y).toContain("name: ${{ steps.costname.outputs.name }}");
       expect(y.match(/actions: read/g)?.length).toBeGreaterThanOrEqual(2);
@@ -122,8 +126,17 @@ describe("PR bench workflows", () => {
     const checks = wf("checks.yml");
     expect(checks.indexOf("node tools/daily-spend.cjs check pr '[\"router\"]'")).toBeGreaterThan(-1);
     expect(checks.indexOf("daily-spend.cjs check")).toBeLessThan(checks.indexOf("run: npm run eval\n"));
+    expect(checks).toMatch(/MILO_DAILY_MAX_USD: "5"\n\s+MILO_MONTH_MAX_USD: "90"/);
+    const pre = wf("preflight-eval.yml");
+    expect(pre).toContain("node tools/daily-spend.cjs check full '[\"preflight\"]'");
+    expect(pre).toContain("node tools/daily-spend.cjs name cost.jsonl");
     const nightly = wf("nightly.yml");
     expect(nightly).toContain("node tools/daily-spend.cjs nightly");
+    expect(nightly).toMatch(/MILO_DAILY_MAX_USD: "5"\n\s+MILO_MONTH_MAX_USD: "90"/);
+    // off nights pay for nothing; the budget never turns an off night into a paid one
+    expect(nightly).toContain('if [ "$SUITE_MODE" = "off" ]; then');
+    expect(nightly).toContain('if [ "$mode" != "off" ] && [ "$BUDGET" = "blocked" ]; then');
+    expect(nightly).toContain('elif [ "$mode" = "full" ] && [ "$BUDGET" = "sample" ]; then');
     expect(nightly).toContain("BUDGET: ${{ needs.gate.outputs.budget || 'sample' }}");
     expect(nightly).toContain('if [ "$SUITE_MODE" = "blocked" ]; then');
     expect(nightly).toContain("'nightly-${{ matrix.suite }}')\" >> \"$GITHUB_OUTPUT\"");

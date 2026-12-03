@@ -1,11 +1,12 @@
 # Nightly: every test Milo has, against the real AI, while Jake sleeps. 2:13am Central.
 # Each test writes a one-line status; the last job turns them into nightly-report.md, which the
 # nightly supervisor (a Claude scheduled task) reads to fix what broke and write the morning report.
-# Uses the "milo tests" API key (capped at $200/month; each suite also has its own dollar cap, tools/pr-evals.cjs). Run by hand: Actions → nightly → Run workflow.
-# Cost (Jake's hard budget, Dec 2 2026): every real-AI suite runs a date-seeded 20% sample most nights and in FULL
-# once a week (tools/suite-plan.cjs). A suite that failed last time always runs in full. "full" below forces every
-# suite in full. The daily guard (tools/daily-spend.cjs, $10/day across all real-AI runs) can make a night samples
-# only, or skip the real-AI suites, and says so in the report. Each suite also has its own dollar cap.
+# Uses the "milo tests" API key (workspace cap $300 for December 2026; the repo guards it at $5 a day and $90 a month, tools/daily-spend.cjs; each suite also has its own dollar cap). Run by hand: Actions → nightly → Run workflow.
+# Cost (Jake's hard budget, Dec 2 2026; tools/suite-plan.cjs): real-AI suites run a 20% sample Mon/Wed/Fri, in FULL
+# on Sunday, and nothing paid Tue/Thu/Sat ("off"; unit, Mac and on-device checks still run). After a failure, the
+# next paid night is full. "full" below forces every suite in full. The budget guards (tools/daily-spend.cjs: $5 a
+# day, $90 a month across all real-AI runs) can make a night samples only, or skip the real-AI suites, and say so in
+# the report. Each suite also has its own dollar cap.
 name: nightly
 on:
   # GitHub's cron is best-effort and has skipped runs (Dec 1 2026). Two start times (UTC: 2:13/3:47am CST,
@@ -61,16 +62,31 @@ jobs:
         if: steps.check.outputs.run == 'true'
         with:
           sparse-checkout: tools
-      # Jake's hard budget: full if tonight's full plan fits under today's $10, else samples only, else no real AI.
-      # Today's spend unreadable: samples only (tools/daily-spend.cjs).
+          fetch-depth: 1
+      # Jake's hard budget: tonight's plan (full / sample / off per suite) if it fits under today's $5 and the month's
+      # $90, else samples only, else no real AI. Spend unreadable: no full runs (tools/daily-spend.cjs).
       - id: budget
         if: steps.check.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "10"
+          MILO_DAILY_MAX_USD: "5"
+          MILO_MONTH_MAX_USD: "90"
+          FORCE_FULL: ${{ github.event.inputs.full == 'true' || github.ref != 'refs/heads/main' }}
         shell: bash
         run: |
-          node tools/daily-spend.cjs nightly '["router","preflight","sweep","writing","doc","classes","assignments","area","guide","student","crowd"]' >> "$GITHUB_OUTPUT" || echo "budget=sample" >> "$GITHUB_OUTPUT"
+          : > "$RUNNER_TEMP/history.jsonl"
+          if git fetch -q --depth=1 origin reliability-data 2>/dev/null; then
+            git show FETCH_HEAD:scorecard.jsonl > "$RUNNER_TEMP/history.jsonl" 2>/dev/null || : > "$RUNNER_TEMP/history.jsonl"
+          fi
+          # each suite's plan (the same call the suite makes; no input hashes here, they don't change the mode)
+          plan="{"
+          for s in router preflight sweep writing doc classes assignments area guide student crowd; do
+            m=$(node tools/suite-plan.cjs "$s" "$RUNNER_TEMP/history.jsonl" 2>/dev/null | sed -n 's/^mode=//p')
+            plan="$plan\"$s\":\"${m:-full}\","
+          done
+          plan="${plan%,}}"
+          echo "Tonight's plan: $plan"
+          node tools/daily-spend.cjs nightly "$plan" >> "$GITHUB_OUTPUT" || echo "budget=sample" >> "$GITHUB_OUTPUT"
 
   test:
     needs: gate
@@ -99,7 +115,7 @@ jobs:
       - run: npm ci
       - if: contains(fromJSON('["sweep","area","guide","student","crowd"]'), matrix.suite)
         run: npx playwright install --with-deps chromium
-      # A 20% sample most nights, full once a week and after a failure (tools/suite-plan.cjs), within the daily budget
+      # Sample Mon/Wed/Fri, full Sunday and after a failure, off Tue/Thu/Sat (tools/suite-plan.cjs), within the budget
       - name: Plan ${{ matrix.suite }} (full or sample)
         id: plan
         if: matrix.suite != 'unit'
@@ -108,19 +124,21 @@ jobs:
           BUDGET: ${{ needs.gate.outputs.budget || 'sample' }}
         shell: bash
         run: |
-          # the daily budget wins over the plan: samples only, or nothing (tools/daily-spend.cjs)
-          if [ "$BUDGET" = "blocked" ]; then
-            printf 'mode=blocked\nhash=\nwhy=%s\n' "today's real-AI spend is at the daily cap (MILO_DAILY_MAX_USD)" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ "$BUDGET" = "sample" ]; then
-            hash=$(node tools/suite-plan.cjs --hash "${{ matrix.suite }}" 2>/dev/null || echo "")
-            printf 'mode=sample\nhash=%s\nwhy=%s\n' "$hash" "samples only tonight: the daily real-AI budget (MILO_DAILY_MAX_USD) has no room for full runs" >> "$GITHUB_OUTPUT"; exit 0
-          fi
           : > "$RUNNER_TEMP/history.jsonl"
           if git fetch -q --depth=1 origin reliability-data 2>/dev/null; then
             git show FETCH_HEAD:scorecard.jsonl > "$RUNNER_TEMP/history.jsonl" 2>/dev/null || : > "$RUNNER_TEMP/history.jsonl"
           fi
-          node tools/suite-plan.cjs "${{ matrix.suite }}" "$RUNNER_TEMP/history.jsonl" >> "$GITHUB_OUTPUT" || echo "mode=full" >> "$GITHUB_OUTPUT"
+          plan=$(node tools/suite-plan.cjs "${{ matrix.suite }}" "$RUNNER_TEMP/history.jsonl") || plan=$'mode=full\nhash=\nwhy=planning failed'
+          mode=$(sed -n 's/^mode=//p' <<< "$plan")
+          hash=$(sed -n 's/^hash=//p' <<< "$plan")
+          why=$(sed -n 's/^why=//p' <<< "$plan")
+          # the budget wins over the schedule: an off night stays off; otherwise samples only, or nothing paid
+          if [ "$mode" != "off" ] && [ "$BUDGET" = "blocked" ]; then
+            mode=blocked; why="the real-AI budget (MILO_DAILY_MAX_USD / MILO_MONTH_MAX_USD) has no room tonight"
+          elif [ "$mode" = "full" ] && [ "$BUDGET" = "sample" ]; then
+            mode=sample; why="samples only tonight: the real-AI budget has no room for full runs ($why)"
+          fi
+          printf 'mode=%s\nhash=%s\nwhy=%s\n' "$mode" "$hash" "$why" >> "$GITHUB_OUTPUT"
       - name: Run ${{ matrix.suite }}
         id: run
         env:
@@ -133,6 +151,11 @@ jobs:
         run: |
           set -o pipefail
           : > "$MILO_COST_LOG"
+          if [ "$SUITE_MODE" = "off" ]; then
+            echo "Off night: no paid run. $SUITE_WHY" | tee run.log
+            node tools/nightly-status.cjs "${{ matrix.suite }}" 0 0 run.log "$MILO_COST_LOG"
+            exit 0
+          fi
           if [ "$SUITE_MODE" = "blocked" ]; then
             echo "FAIL BLOCKED: $SUITE_WHY. No real-AI run tonight; it runs again when today's spend is under the cap." | tee run.log
             node tools/nightly-status.cjs "${{ matrix.suite }}" 1 0 run.log "$MILO_COST_LOG"
@@ -174,7 +197,7 @@ jobs:
         with:
           name: ${{ steps.costname.outputs.name }}
           path: cost.jsonl
-          retention-days: 3
+          retention-days: 40 # the monthly guard adds these up
           if-no-files-found: ignore
       - if: always()
         uses: actions/upload-artifact@v4

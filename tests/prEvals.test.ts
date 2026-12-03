@@ -172,19 +172,25 @@ describe("dollar caps per bench job", () => {
   });
 });
 
-describe("the daily spend guard (tools/daily-spend.cjs)", () => {
+describe("the spend guards: $5 a day, $90 a month (tools/daily-spend.cjs)", () => {
+  type Cap = { ok: boolean; msg: string };
   const ds = require("../tools/daily-spend.cjs") as {
     expectedCost: (mode: string, suites: string[]) => number;
     artifactName: (usd: number, run: string | number, attempt: string | number, key: string) => string;
     costFromName: (n: string) => number | null;
     todayTotal: (a: { name: string; created_at: string }[], now?: number) => number;
+    monthTotal: (a: { name: string; created_at: string }[], now?: number) => number;
+    totals: (list: { items: { name: string; created_at: string }[]; from: number } | null, now?: number) => { day: number | null; month: number | null };
     dailyCap: (env: Record<string, string | undefined>) => number;
-    decide: (a: { total: number | null; mode: string; expected: number; cap: number }) => { ok: boolean; msg: string };
-    nightlyBudget: (a: { total: number | null; suites: string[]; cap: number }) => { budget: string; msg: string };
+    monthCap: (env: Record<string, string | undefined>) => number;
+    decide: (a: { total: number | null; mode: string; expected: number; cap: number; period?: string }) => Cap;
+    decideBoth: (a: { day: number | null; month: number | null; mode: string; expected: number; dayCap: number; monthCap: number }) => Cap;
+    nightlyBudget: (a: { day: number | null; month: number | null; suites: string[]; dayCap: number; monthCap: number }) => { budget: string; msg: string };
     logTotal: (t: string) => number;
   };
   // 8pm Dec 2 in Chicago is 02:00 UTC on Dec 3
   const now = Date.parse("2026-12-03T02:00:00Z");
+  const caps = { dayCap: 5, monthCap: 90 };
   it("a job's measured cost rides in its artifact name and reads back exactly", () => {
     const n = ds.artifactName(ds.logTotal('{"usd":0.27}\n{"usd":0.0315,"stream":true}\n'), 123, 1, "writing-classes");
     expect(n).toBe("ai-cost-301500u-123-1-writing-classes");
@@ -192,49 +198,88 @@ describe("the daily spend guard (tools/daily-spend.cjs)", () => {
     expect(ds.costFromName("router-eval")).toBeNull();
     expect(ds.artifactName(1, "1", "1", "a/b:c")).toBe("ai-cost-1000000u-1-1-a_b_c");
   });
-  it("adds up only today's cost artifacts, by the Chicago calendar day", () => {
-    const list = [
-      { name: "ai-cost-2000000u-1-1-a", created_at: "2026-12-02T15:00:00Z" }, // Dec 2, 9am CT: today
-      { name: "ai-cost-500000u-2-1-b", created_at: "2026-12-03T01:00:00Z" }, // Dec 2, 7pm CT: today
-      { name: "ai-cost-9000000u-3-1-c", created_at: "2026-12-02T05:00:00Z" }, // Dec 1, 11pm CT: yesterday
-      { name: "router-eval", created_at: "2026-12-02T15:00:00Z" },
-    ];
+  const list = [
+    { name: "ai-cost-2000000u-1-1-a", created_at: "2026-12-02T15:00:00Z" }, // Dec 2, 9am CT: today
+    { name: "ai-cost-500000u-2-1-b", created_at: "2026-12-03T01:00:00Z" }, // Dec 2, 7pm CT: today
+    { name: "ai-cost-9000000u-3-1-c", created_at: "2026-12-02T05:00:00Z" }, // Dec 1, 11pm CT: this month
+    { name: "ai-cost-7000000u-4-1-d", created_at: "2026-12-01T03:00:00Z" }, // Nov 30, 9pm CT: last month
+    { name: "router-eval", created_at: "2026-12-02T15:00:00Z" },
+  ];
+  it("adds up today's and this month's cost artifacts by the Chicago calendar", () => {
     expect(ds.todayTotal(list, now)).toBeCloseTo(2.5, 6);
+    expect(ds.monthTotal(list, now)).toBeCloseTo(11.5, 6);
   });
-  it("the cap is MILO_DAILY_MAX_USD, $10 by default; a bad value never means no cap", () => {
-    expect(ds.dailyCap({ MILO_DAILY_MAX_USD: "10" })).toBe(10);
-    expect(ds.dailyCap({ MILO_DAILY_MAX_USD: "4.5" })).toBe(4.5);
-    for (const v of [undefined, "", "0", "-2", "lots"]) expect(ds.dailyCap({ MILO_DAILY_MAX_USD: v })).toBe(10);
+  it("a listing that stopped short (API error, too many pages) can't vouch for the month, or the day", () => {
+    expect(ds.totals({ items: list, from: -Infinity }, now)).toEqual({ day: expect.closeTo(2.5, 6), month: expect.closeTo(11.5, 6) });
+    // got back to Dec 2 morning: today is known (with its margin? no: the margin needs Dec 1), the month isn't
+    const partial = ds.totals({ items: list, from: Date.parse("2026-12-01T00:00:00Z") }, now);
+    expect(partial.month).toBeNull();
+    expect(partial.day).toBeCloseTo(2.5, 6);
+    expect(ds.totals({ items: list, from: Date.parse("2026-12-02T20:00:00Z") }, now)).toEqual({ day: null, month: null });
+    expect(ds.totals(null, now)).toEqual({ day: null, month: null });
   });
-  it("blocks every new real-AI run once today's total reaches the cap, with a clear message", () => {
-    for (const mode of ["full", "pr", "sample"]) {
-      const d = ds.decide({ total: 10.01, mode, expected: 0.02, cap: 10 });
-      expect(d.ok).toBe(false);
-      expect(d.msg).toMatch(/Today's real-AI spend is \$10\.01, at or over the \$10\.00 daily cap \(MILO_DAILY_MAX_USD\)/);
+  it("the caps are MILO_DAILY_MAX_USD ($5) and MILO_MONTH_MAX_USD ($90); a bad value never means no cap", () => {
+    expect(ds.dailyCap({ MILO_DAILY_MAX_USD: "5" })).toBe(5);
+    expect(ds.monthCap({ MILO_MONTH_MAX_USD: "90" })).toBe(90);
+    for (const v of [undefined, "", "0", "-2", "lots"]) {
+      expect(ds.dailyCap({ MILO_DAILY_MAX_USD: v })).toBe(5);
+      expect(ds.monthCap({ MILO_MONTH_MAX_USD: v })).toBe(90);
     }
   });
-  it("blocks a run whose expected cost would take today past the cap; lets it go when it fits", () => {
-    expect(ds.decide({ total: 8, mode: "full", expected: 2.96, cap: 10 }).ok).toBe(false);
-    expect(ds.decide({ total: 6, mode: "full", expected: 2.96, cap: 10 }).ok).toBe(true);
+  it("blocks every new real-AI run once today's total reaches $5, with a clear message", () => {
+    for (const mode of ["full", "pr", "sample"]) {
+      const d = ds.decideBoth({ day: 5.01, month: 10, mode, expected: 0.02, ...caps });
+      expect(d.ok).toBe(false);
+      expect(d.msg).toMatch(/Today's real-AI spend is \$5\.01, at or over the \$5\.00 daily cap \(MILO_DAILY_MAX_USD\)/);
+    }
   });
-  it("fails closed when today's spend can't be read: small runs only, never full", () => {
-    expect(ds.decide({ total: null, mode: "pr", expected: 0.5, cap: 10 }).ok).toBe(true);
-    expect(ds.decide({ total: null, mode: "sample", expected: 0.5, cap: 10 }).ok).toBe(true);
-    expect(ds.decide({ total: null, mode: "full", expected: 0.1, cap: 10 })).toMatchObject({ ok: false });
-    expect(ds.decide({ total: null, mode: "partial", expected: 0.1, cap: 10 }).ok).toBe(false);
+  it("blocks every new real-AI run once this month's total reaches $90, with a clear message", () => {
+    for (const mode of ["full", "pr", "sample"]) {
+      const d = ds.decideBoth({ day: 0, month: 90, mode, expected: 0.02, ...caps });
+      expect(d.ok).toBe(false);
+      expect(d.msg).toMatch(/This month's real-AI spend is \$90\.00, at or over the \$90\.00 monthly cap \(MILO_MONTH_MAX_USD\)/);
+    }
   });
-  it("expected costs: one full PR round of writing-eval about $3, a nightly of samples about $2", () => {
+  it("blocks a run whose expected cost would pass either cap; lets it go when it fits both", () => {
+    expect(ds.decideBoth({ day: 2.5, month: 10, mode: "full", expected: 2.99, ...caps }).ok).toBe(false);
+    expect(ds.decideBoth({ day: 0, month: 88, mode: "full", expected: 2.99, ...caps }).msg).toMatch(/would pass the \$90\.00 monthly cap/);
+    expect(ds.decideBoth({ day: 1, month: 50, mode: "full", expected: 2.99, ...caps }).ok).toBe(true);
+  });
+  it("fails closed when either total can't be read: small runs only, never full", () => {
+    for (const t of [{ day: null, month: 1 }, { day: 1, month: null }, { day: null, month: null }]) {
+      expect(ds.decideBoth({ ...t, mode: "pr", expected: 0.5, ...caps }).ok).toBe(true);
+      expect(ds.decideBoth({ ...t, mode: "sample", expected: 0.5, ...caps }).ok).toBe(true);
+      expect(ds.decideBoth({ ...t, mode: "full", expected: 0.1, ...caps }).ok).toBe(false);
+      expect(ds.decideBoth({ ...t, mode: "partial", expected: 0.1, ...caps }).ok).toBe(false);
+    }
+    // but a known total over a cap still blocks the small run
+    expect(ds.decideBoth({ day: null, month: 95, mode: "pr", expected: 0.5, ...caps }).ok).toBe(false);
+  });
+  it("expected costs: one full PR round of writing-eval about $3, a sample night about $2, a full night about $5.64", () => {
     const writing = ["writing", "doc", "classes", "assignments", "area", "guide"];
     expect(ds.expectedCost("full", writing)).toBeCloseTo(2.99, 2);
     const nightly = ["router", "preflight", "sweep", "writing", "doc", "classes", "assignments", "area", "guide", "student", "crowd"];
-    expect(ds.expectedCost("sample", nightly)).toBeLessThan(2.5);
+    expect(ds.expectedCost("full", nightly)).toBeCloseTo(5.64, 2);
+    expect(ds.expectedCost("sample", nightly)).toBeCloseTo(1.97, 2);
+    // student-eval's job: the fixed scenarios and the crowd
+    expect(ds.expectedCost("full", ["student", "crowd"])).toBeCloseTo(1.75, 2);
     expect(ds.expectedCost("full", ["unknown"])).toBe(1);
+  });
+  it("the nightly prices tonight's actual plan: a Monday with one suite full after a failure fits under $5", () => {
+    const monday = { router: "sample", preflight: "sample", sweep: "sample", writing: "sample", doc: "sample", classes: "sample", assignments: "full", area: "sample", guide: "sample", student: "sample", crowd: "sample" };
+    const n = ds.nightlyBudget({ day: 0, month: 0, modes: monday, ...caps } as never);
+    expect(n.budget).toBe("full");
+    const sunday = Object.fromEntries(Object.keys(monday).map((s) => [s, "full"]));
+    // a full Sunday ($5.64) doesn't fit under $5: samples instead
+    expect(ds.nightlyBudget({ day: 0, month: 0, modes: sunday, ...caps } as never).budget).toBe("sample");
+    const off = Object.fromEntries(Object.keys(monday).map((s) => [s, "off"]));
+    expect(ds.nightlyBudget({ day: 0, month: 0, modes: off, ...caps } as never).budget).toBe("full");
   });
   it("the nightly: full if it fits, samples if only they fit, else nothing; unreadable = samples", () => {
     const suites = ["sweep", "assignments", "student"];
-    expect(ds.nightlyBudget({ total: 0, suites, cap: 10 }).budget).toBe("full");
-    expect(ds.nightlyBudget({ total: 8, suites, cap: 10 }).budget).toBe("sample");
-    expect(ds.nightlyBudget({ total: 9.9, suites, cap: 10 }).budget).toBe("blocked");
-    expect(ds.nightlyBudget({ total: null, suites, cap: 10 }).budget).toBe("sample");
+    expect(ds.nightlyBudget({ day: 0, month: 0, suites, ...caps }).budget).toBe("full");
+    expect(ds.nightlyBudget({ day: 3, month: 0, suites, ...caps }).budget).toBe("sample");
+    expect(ds.nightlyBudget({ day: 0, month: 89.5, suites, ...caps }).budget).toBe("blocked");
+    expect(ds.nightlyBudget({ day: null, month: 0, suites, ...caps }).budget).toBe("sample");
   });
 });
