@@ -45,3 +45,18 @@ describe("nightly report", () => {
     expect(build(dir)).toContain("all green");
   });
 });
+
+describe("nightly report: the week's AI cost line", () => {
+  const { weekLine } = require("../tools/nightly-report.cjs") as { weekLine: (rows: unknown[], history: unknown[], now?: number) => string };
+  const now = Date.parse("2026-12-09T08:40:00Z");
+  const night = (date: string, usd: number, stream = 0) => ({ date, suites: [{ suite: "classes", ok: true, cost_usd: usd, ...(stream ? { stream_usd: stream } : {}) }] });
+  it("adds tonight and the 6 nights before it (streamed calls too), and says what a month at that rate costs", () => {
+    const history = [night("2026-12-01T08:30:00Z", 100), night("2026-12-03T08:30:00Z", 2, 1), night("2026-12-08T08:30:00Z", 4)];
+    const line = weekLine([{ suite: "classes", cost_usd: 3, stream_usd: 0 }], history, now);
+    // Dec 1 is more than 6 days back: not counted. 3 + (2 + 1) + 4 = $10 over 3 nights
+    expect(line).toBe("Last 7 days, nightly only: $10.00 over 3 nights (about $100.00 a month at that rate). PR runs are not counted here.");
+  });
+  it("with no history it is tonight alone", () => {
+    expect(weekLine([{ suite: "router", cost_usd: 0.5 }], [], now)).toMatch(/^Last 7 days, nightly only: \$0\.50 over 1 night \(about \$15\.00 a month/);
+  });
+});

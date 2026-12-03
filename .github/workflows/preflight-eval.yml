@@ -8,6 +8,9 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # today's and this month's real-AI spend (tools/daily-spend.cjs)
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -17,11 +20,40 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Jake's hard budget: no real AI once today's measured spend reaches $5 or this month's $90 (tools/daily-spend.cjs)
+      - name: Real-AI budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "5"
+          MILO_MONTH_MAX_USD: "90"
+        run: node tools/daily-spend.cjs check full '["preflight"]'
       - name: Preflight evals (real AI)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MILO_EVAL_MAX_USD: "3"
+          MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
           # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
           MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
           MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
         run: npm run eval:preflight
+      - name: AI cost vs the cap
+        if: always()
+        run: node tools/cost-cap.cjs cost.jsonl "3"
+      # this job's measured cost, in the name of a small artifact (the budget guards add these up)
+      - name: Record this job's AI cost
+        id: costname
+        if: always()
+        shell: bash
+        run: |
+          # a job whose cost can't be recorded fails visibly: the budget guards would undercount it
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' preflight) || name=""
+          if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.costname.outcome == 'success'
+        with:
+          name: ${{ steps.costname.outputs.name }}
+          path: cost.jsonl
+          retention-days: 40 # the monthly guard adds these up
+          if-no-files-found: ignore
