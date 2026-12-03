@@ -82,7 +82,7 @@ export async function elementAt(x: number, y: number): Promise<AxFacts | null> {
   if (!r?.ok || !r.found) return null;
   const s = (v: unknown) => (typeof v === "string" ? v : "");
   if (/^(app\.milo\.desktop|com\.github\.electron)/i.test(s(r.bundle))) return null; // Milo's own overlay: can't tell what's under it
-  return { role: s(r.role), subrole: s(r.subrole), label: s(r.title) || s(r.desc) || s(r.help), bundle: s(r.bundle), app: s(r.app) };
+  return { role: s(r.role), subrole: s(r.subrole), label: s(r.title) || s(r.desc) || s(r.help), bundle: s(r.bundle), app: s(r.app), press: r.press === true };
 }
 
 // ---- mouse --------------------------------------------------------------------
@@ -405,15 +405,28 @@ export async function ensureBrowser() {
   if (!isBrowser(front)) await openApp("Google Chrome");
 }
 
-/** Open the newest file in ~/Downloads. Returns its name. */
-export async function openLatestDownload(): Promise<string> {
+/** The newest file in ~/Downloads (name and time), or null. */
+export function newestDownload(): { f: string; t: number } | null {
   const dir = app.getPath("downloads");
-  const files = fs
-    .readdirSync(dir)
-    .filter((f) => !f.startsWith(".") && !/\.(crdownload|download|part|tmp)$/i.test(f))
-    .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
-    .sort((a, b) => b.t - a.t);
+  try {
+    return (
+      fs
+        .readdirSync(dir)
+        .filter((f) => !f.startsWith(".") && !/\.(crdownload|download|part|tmp)$/i.test(f))
+        .map((f) => ({ f, t: fs.lstatSync(path.join(dir, f)).mtimeMs }))
+        .sort((a, b) => b.t - a.t)[0] ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+/** Open the newest file in ~/Downloads. Returns its name. expect: the exact file the student said yes to. */
+export async function openLatestDownload(expect?: { f: string; t: number }): Promise<string> {
+  const dir = app.getPath("downloads");
+  const newest = newestDownload();
+  const files = newest ? [newest] : [];
   if (!files.length) throw new Error("Your Downloads folder is empty.");
+  if (expect && (expect.f !== files[0].f || expect.t !== files[0].t)) throw new Error("Your newest download changed, so I didn't open it. Ask me again.");
   // never open a program, script or shortcut from Downloads (checked by what the file is, not just its name)
   const why = whyNotOpen(path.join(dir, files[0].f));
   if (why) throw new Error(why);

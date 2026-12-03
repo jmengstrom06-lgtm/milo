@@ -210,6 +210,8 @@ func elementAt(x: Double, y: Double) -> [String: Any] {
         }
         depth += 1
     }
+    var names: CFArray?
+    let press = AXUIElementCopyActionNames(pick, &names) == .success && ((names as? [String]) ?? []).contains(kAXPressAction as String)
     var pid: pid_t = 0
     AXUIElementGetPid(pick, &pid)
     let app = NSRunningApplication(processIdentifier: pid)
@@ -222,6 +224,7 @@ func elementAt(x: Double, y: Double) -> [String: Any] {
         "help": short(attr(pick, kAXHelpAttribute)),
         "bundle": app?.bundleIdentifier ?? "",
         "app": app?.localizedName ?? "",
+        "press": press,
     ]
 }
 

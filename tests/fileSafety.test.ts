@@ -42,3 +42,7 @@ describe("files Milo won't open", () => {
     expect(runnableBytes(Buffer.from("%PDF"))).toBe(false);
   });
 });
+
+describe("office files with macros", () => {
+  it.each(["a.docm", "b.dotm", "c.xlsm", "d.xlam", "e.pptm", "f.ppam"])("refuses %s", (n) => expect(whyNotOpen(put(n, "PK\x03\x04"))).toMatch(/program|script/));
+});

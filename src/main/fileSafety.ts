@@ -7,9 +7,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const RUNNABLE_EXT = /\.(app|command|sh|bash|zsh|csh|ksh|fish|tool|terminal|pkg|mpkg|dmg|scpt|scptd|applescript|workflow|action|shortcut|jar|py|rb|pl|php|js|mjs|cjs|exe|bin|run|osascript|webloc|inetloc|fileloc|configprofile|mobileconfig|plugin|kext|prefpane|saver|service|bundle|dylib|so|car|xpc|url|desktop|lnk|bat|cmd|ps1|vbs|msi|deb|rpm|appimage)$/i;
+const RUNNABLE_EXT = /\.(app|command|sh|bash|zsh|csh|ksh|fish|tool|terminal|pkg|mpkg|dmg|scpt|scptd|applescript|workflow|action|shortcut|jar|py|rb|pl|php|js|mjs|cjs|exe|bin|run|osascript|webloc|inetloc|fileloc|configprofile|mobileconfig|plugin|kext|prefpane|saver|service|bundle|dylib|so|car|xpc|url|desktop|lnk|bat|cmd|ps1|vbs|msi|deb|rpm|appimage|docm|dotm|xlsm|xltm|xlam|xlsb|pptm|potm|ppam|ppsm|sldm)$/i; // the last ones carry macros
 
-/** Mach-O (32/64-bit, both byte orders, fat binaries), a script's "#!" line, or a zip/xar installer. */
+/** Mach-O (32/64-bit, both byte orders, fat binaries), a script's "#!" line, a xar installer (.pkg), or a
+ *  Windows program. (Zip files are ordinary: .docx is a zip.) */
 export function runnableBytes(head: Uint8Array): boolean {
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) return true; // #!
   if (head.length >= 4) {
