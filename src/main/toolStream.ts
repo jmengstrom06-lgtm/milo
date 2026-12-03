@@ -74,8 +74,11 @@ export function arrayClosed(partial: string, key: string): boolean {
 /** Call a tool with streaming; `onPartial` gets the tool input's JSON text as it grows. Returns the full input. */
 export async function streamTool<T>(body: Record<string, unknown>, toolName: string, onPartial: (json: string) => void, signal?: AbortSignal): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
   let res: Response;
+  // auto, not a forced tool choice: the newest models refuse a forced one with a 400 (Dec 3 2026)
+  const rule = `Always respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
+  const system = Array.isArray(body.system) ? [...(body.system as object[]), { type: "text", text: `\n\n${rule}` }] : `${body.system ?? ""}\n\n${rule}`;
   try {
-    res = await anthropic({ ...body, stream: true, tool_choice: { type: "tool", name: toolName } }, signal);
+    res = await anthropic({ ...body, system, stream: true, tool_choice: { type: "auto" } }, signal);
   } catch (e) {
     return { ok: false, text: (e as Error).message };
   }
@@ -129,6 +132,8 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
       }
     }
   }
+  // answered in plain text without calling the tool: a failure, so the caller's plain call takes over
+  if (idx < 0) return { ok: false, text: "no tool call in the answer" };
   onPartial(json);
   try {
     return { ok: true, data: JSON.parse(json || "{}") as T };

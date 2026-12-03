@@ -99,11 +99,25 @@ export function withCache(body: Body): Body {
   return out;
 }
 
+/**
+ * The newest models refuse a forced tool choice ({type:"tool"} or {type:"any"}) with a 400 (Dec 3 2026: every
+ * streamed doc plan failed this way). Send auto instead, with a system rule to call the tool; callers already
+ * check that the tool was called. Never changes the original request. (pure)
+ */
+export function safeToolChoice(body: Body): Body {
+  const tc = body.tool_choice as { type?: string; name?: string } | undefined;
+  if (!tc || (tc.type !== "tool" && tc.type !== "any")) return body;
+  const rule = tc.type === "tool" && tc.name ? `Always respond by calling the ${tc.name} tool exactly once. Do not reply with plain text.` : "Always respond by calling one of your tools. Do not reply with plain text.";
+  const sys = body.system;
+  const system = Array.isArray(sys) ? [...(sys as Block[]), { type: "text", text: `\n\n${rule}` }] : `${typeof sys === "string" ? sys : ""}\n\n${rule}`.trim();
+  return { ...body, system, tool_choice: { type: "auto" } };
+}
+
 export class NoBrainError extends Error {}
 
 /** POST to Claude's Messages API. Returns the raw Response (works for streaming too). */
 export async function anthropic(body: Body, signal?: AbortSignal): Promise<Response> {
-  const full = withCache({ model: models.smart(), ...body });
+  const full = withCache(safeToolChoice({ model: models.smart(), ...body }));
   let payload = JSON.stringify(full);
   // Cost guardrails: over today's soft budget the small model takes anything without a picture;
   // over the hard budget, no new heavy work today.

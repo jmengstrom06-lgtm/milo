@@ -392,7 +392,7 @@ Keep: classes and majors, goals, upcoming exams, topics they find hard or easy, 
 Skip: one-off requests, small talk, anything about health, money, relationships, religion, politics or other private matters.
 Each fact under 20 words, third person ("Takes STAT 2023 with Dr. Lee"). Never repeat something already known. Usually return 0 to 2 facts.`,
       tools: [FACTS_TOOL],
-      tool_choice: { type: "tool", name: FACTS_TOOL.name },
+      tool_choice: { type: "auto" }, // a forced choice is refused by the newest models; callTool insists and retries
       messages: [{ role: "user", content: `Already known:\n${known.map((k) => "- " + k).join("\n") || "(nothing)"}\n\nChat:\n${chat}` }],
     },
     FACTS_TOOL.name
@@ -1628,7 +1628,7 @@ export async function scanHeadings(jpegBase64: string, size: { width: number; he
       max_tokens: 800,
       system: "You read the structure of a document on a student's screen. Report only the main section headings of the document itself, with exact text and pixel positions.",
       tools: [HEADINGS_TOOL],
-      tool_choice: { type: "tool", name: HEADINGS_TOOL.name },
+      tool_choice: { type: "auto" }, // a forced choice is refused by the newest models; callTool insists and retries
       messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpegBase64 } }, { type: "text", text: `Screenshot is ${size.width}x${size.height} pixels. List the main section headings visible, top to bottom.` }] }],
     },
     HEADINGS_TOOL.name
