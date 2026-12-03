@@ -20,7 +20,7 @@ import { mergeStore } from "./merge";
 import { localTz, type ClassStore } from "./model";
 import { readMoodle } from "./moodleAdapter";
 import { moodleLaunchUrl, moodleTokenFrom, newPassport } from "./moodleToken";
-import { checkSetting, LMS_INFO, lmsUrlOk, type LmsSetting } from "./registry";
+import { checkSetting, LMS_INFO, lmsUrlOk, signInNavOk, type LmsSetting } from "./registry";
 
 const PARTITION = "persist:milo-research"; // the same signed-in session as Milo's D2L sign-in
 
@@ -96,9 +96,23 @@ function loadToken(host: string): string | null {
     return null;
   }
 }
-function saveToken(host: string, token: string) {
-  if (!safeStorage.isEncryptionAvailable()) return; // never written in the clear
-  fs.writeFileSync(tokenFile(), safeStorage.encryptString(JSON.stringify({ host, token })), { mode: 0o600 });
+/** False when it can't be kept safely (no encryption on this Mac): never written in the clear. */
+function saveToken(host: string, token: string): boolean {
+  if (!safeStorage.isEncryptionAvailable()) return false;
+  try {
+    fs.writeFileSync(tokenFile(), safeStorage.encryptString(JSON.stringify({ host, token })), { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** Forget the Moodle token (the school changed, or the student signed out). */
+export function deleteMoodleToken() {
+  try {
+    fs.rmSync(tokenFile(), { force: true });
+  } catch {
+    /* nothing kept */
+  }
 }
 /** The student signs in on their Moodle's own page; Moodle hands Milo an app token for them. */
 export function moodleSignIn(s: LmsSetting): Promise<boolean> {
@@ -114,12 +128,19 @@ export function moodleSignIn(s: LmsSetting): Promise<boolean> {
       bb("lms", "moodle_signin", { ok });
       done(ok);
     };
+    // no pop-ups, and only the school's own pages and its sign-in services
+    w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     const look = (e: { preventDefault: () => void }, url: string) => {
-      if (/^https?:/i.test(url)) return;
+      if (/^https?:/i.test(url)) {
+        if (!signInNavOk(s.host, url)) {
+          e.preventDefault();
+          bb("lms", "moodle_signin_blocked", { host: (() => { try { return new URL(url).hostname; } catch { return "?"; } })() });
+        }
+        return;
+      }
       e.preventDefault();
       const token = moodleTokenFrom(url, site, passport);
-      if (token) saveToken(s.host, token);
-      finish(!!token);
+      finish(!!token && saveToken(s.host, token));
     };
     w.webContents.on("will-redirect", look);
     w.webContents.on("will-navigate", look);
@@ -129,13 +150,22 @@ export function moodleSignIn(s: LmsSetting): Promise<boolean> {
 }
 
 // ---------- the store ----------
-let last: ClassStore | null = null;
+/** The last good store, for one LMS and one school host only (a new setting starts clean). */
+let last: { key: string; store: ClassStore } | null = null;
+const keyOf = (s: LmsSetting) => `${s.kind}:${s.host}`;
+/** The setting changed or the student signed out: drop what was read and the Moodle token. */
+export function forgetLms() {
+  last = null;
+  deleteMoodleToken();
+}
 export type LmsRead = { ok: true; store: ClassStore; stale: boolean } | { ok: false; signin: boolean; store: ClassStore | null };
 /** Read the student's classes from their LMS and merge them over the last read. Never throws; a failure keeps the
  *  last store (stale: true) so nothing the student saw disappears. */
 export async function readLms(setting: unknown, now = Date.now()): Promise<LmsRead> {
   const s = checkSetting(setting);
-  if (!s || s.kind === "d2l") return { ok: false, signin: false, store: last };
+  if (!s || s.kind === "d2l") return { ok: false, signin: false, store: null };
+  if (last && last.key !== keyOf(s)) last = null; // another school or LMS: never mix their classes
+  const prev = last?.store ?? null;
   const t = transportFor(s);
   const base = `https://${s.host}`;
   const o = { now, tz: localTz() };
@@ -146,16 +176,17 @@ export async function readLms(setting: unknown, now = Date.now()): Promise<LmsRe
     else if (s.kind === "blackboard") fresh = await readBlackboard(t, base, o);
     else {
       const token = loadToken(s.host);
-      if (!token) return { ok: false, signin: true, store: last };
+      if (!token) return { ok: false, signin: true, store: prev };
       fresh = await readMoodle(t, base, token, o);
     }
-    last = mergeStore(last, fresh);
+    const merged = mergeStore(prev, fresh);
+    last = { key: keyOf(s), store: merged };
     bb("lms", "read", { lms: s.kind, classes: fresh.courses.length, ms: Date.now() - t0, unread: fresh.courses.flatMap((c) => c.unread.map((u) => `${c.course.short}:${u}`)).slice(0, 10) });
-    return { ok: true, store: last, stale: fresh.courses.some((c) => c.unread.length > 0) };
+    return { ok: true, store: merged, stale: merged.courses.some((c) => c.unread.length > 0) };
   } catch (e) {
     const signin = e instanceof LmsSignIn;
     bb("lms", "read_failed", { lms: s.kind, signin, status: e instanceof LmsFailed ? e.status : null });
-    return { ok: false, signin, store: last };
+    return { ok: false, signin, store: prev };
   }
 }
 export const lmsName = (s: LmsSetting) => LMS_INFO[s.kind].name;

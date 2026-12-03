@@ -26,7 +26,7 @@ export type LmsInfo = {
 export const LMS_INFO: Record<LmsKind, LmsInfo> = {
   d2l: { kind: "d2l", name: "D2L Brightspace", status: "ready", suffixes: [".brightspace.com", ".d2l.com", ".desire2learn.com"], paths: /^\/(d2l|content)\//, hints: /\/d2l\/|brightspace|desire2learn|(^|[./])d2l\./ },
   canvas: { kind: "canvas", name: "Canvas", status: "preview", suffixes: [".instructure.com"], paths: /^\/(api\/v1\/|files\/\d+\/download)/, hints: /instructure|(^|[./])canvas\./ },
-  blackboard: { kind: "blackboard", name: "Blackboard", status: "preview", suffixes: [".blackboard.com"], paths: /^\/(learn\/api\/public\/v[123]\/|bbcswebdav\/)/, hints: /blackboard|\/ultra\/|\/webapps\/(portal|login)|(^|[./])(bb|learn|blackboard)\./ },
+  blackboard: { kind: "blackboard", name: "Blackboard", status: "preview", suffixes: [".blackboard.com"], paths: /^\/(learn\/api\/public\/v[123]\/|bbcswebdav\/)/, hints: /blackboard|\/ultra\/|\/webapps\/(portal|login)/ },
   moodle: { kind: "moodle", name: "Moodle", status: "preview", suffixes: [".moodlecloud.com"], paths: /^\/(webservice\/rest\/server\.php$|webservice\/pluginfile\.php\/)/, hints: /moodle|\/login\/index\.php|\/my\/courses\.php|\/course\/view\.php/ },
 };
 
@@ -67,38 +67,60 @@ export function schoolUrl(raw: string): URL | null {
 
 const suffixOk = (host: string, suffixes: string[]) => suffixes.some((d) => host.endsWith(d) && host.length > d.length);
 
+export type LmsPick = LmsKind | "other";
 export type LmsChoice =
-  /** Milo can read this LMS: save { kind, host } and go to sign-in. */
-  | { ok: true; kind: LmsKind; host: string; name: string }
+  /** Milo can read this LMS: `sure` = the host is on the vendor's own domain; otherwise the student must confirm
+   *  the address (main shows the domain and asks) before it's saved. */
+  | { ok: true; kind: LmsKind; host: string; name: string; sure: boolean }
   /** Not yet: the friendly waitlist. `kind` when we know which LMS it is. */
   | { ok: false; reason: "waitlist"; kind: LmsKind | null; name: string | null; host: string | null }
+  /** Can't tell which system this is: ask the student (one tap). `guess` = what the address hints at. */
+  | { ok: false; reason: "ask"; host: string; guess: LmsKind | null }
+  /** Moodle in a folder of the school's site (school.edu/moodle): not supported yet (waitlist line, no sign-in loop). */
+  | { ok: false; reason: "subpath"; kind: LmsKind; host: string }
   /** That isn't a web address Milo can use (shown as "check the address", never an error). */
   | { ok: false; reason: "address" };
 
-/** What the school address points at, and whether Milo can use it now. `previews` = let preview LMSs through
- *  (for testing with a real account before launch). (pure) */
-export function chooseLms(raw: string, previews = false): LmsChoice {
+/** Which LMS an address is. `sure` only on the vendor's own domain; words in the address are a guess. (pure) */
+export function detectLms(u: URL): { kind: LmsKind | null; sure: boolean } {
+  const host = u.hostname.toLowerCase();
+  for (const k of Object.keys(LMS_INFO) as LmsKind[]) if (suffixOk(host, LMS_INFO[k].suffixes)) return { kind: k, sure: true };
+  if (/canvas\.net$|instructure-uploads|schoology|sakai/.test(host)) return { kind: null, sure: false };
+  const text = `${host}${u.pathname.toLowerCase()}`;
+  for (const k of ["d2l", "canvas", "blackboard", "moodle"] as LmsKind[]) if (LMS_INFO[k].hints.test(text)) return { kind: k, sure: false };
+  return { kind: null, sure: false };
+}
+export const detectKind = (u: URL): LmsKind | null => detectLms(u).kind;
+
+/** Moodle's own top-level folders: a first path folder that isn't one of these means Moodle lives in a subfolder. */
+const MOODLE_ROOT = /^\/(?:$|(?:my|login|course|mod|admin|user|calendar|grade|webservice|blocks|message|index\.php|pluginfile\.php)(?:\/|$))/;
+
+/** The "my school uses D2L" flow (first run): exactly the old behavior, D2L for any usable address, except an
+ *  address on another LMS vendor's own domain (then it's that LMS's waitlist). Never a guess from words. (pure) */
+export function d2lFlowChoice(raw: string): { d2l: true } | { d2l: false; choice: LmsChoice } {
+  const u = schoolUrl(raw);
+  const d = u ? detectLms(u) : { kind: null, sure: false };
+  if (!u || !d.sure || d.kind === "d2l" || !d.kind) return { d2l: true };
+  return { d2l: false, choice: chooseLms(raw, false, d.kind) };
+}
+
+/** What the school address points at, and whether Milo can use it now. `picked` = the system the student tapped
+ *  when we asked. `previews` = let preview LMSs through (testing with a real account before launch). (pure) */
+export function chooseLms(raw: string, previews = false, picked?: LmsPick): LmsChoice {
   const u = schoolUrl(raw);
   if (!u) return { ok: false, reason: "address" };
   const host = u.hostname.toLowerCase();
-  const kind = detectKind(u);
-  if (!kind) {
-    const other = OTHER_LMS.find(([re]) => re.test(u.href.toLowerCase()));
-    return { ok: false, reason: "waitlist", kind: null, name: other?.[1] ?? null, host };
-  }
+  const d = detectLms(u);
+  if (picked === "other") return { ok: false, reason: "waitlist", kind: null, name: null, host };
+  const other = OTHER_LMS.find(([re]) => re.test(u.href.toLowerCase()));
+  if (!picked && !d.sure && other) return { ok: false, reason: "waitlist", kind: null, name: other[1], host };
+  // the vendor's domain decides; otherwise only the student does (a word in the address is just a guess)
+  const kind = d.sure ? d.kind! : picked && picked in LMS_INFO ? (picked as LmsKind) : null;
+  if (!kind) return { ok: false, reason: "ask", host, guess: d.kind };
   const info = LMS_INFO[kind];
-  if (info.status === "ready" || previews) return { ok: true, kind, host, name: info.name };
+  if (kind === "moodle" && !MOODLE_ROOT.test(u.pathname)) return { ok: false, reason: "subpath", kind, host };
+  if (info.status === "ready" || previews) return { ok: true, kind, host, name: info.name, sure: d.sure && d.kind === kind };
   return { ok: false, reason: "waitlist", kind, name: info.name, host };
-}
-
-/** Which LMS an address is: the vendor's own domain first, then words in the address. Null = can't tell. (pure) */
-export function detectKind(u: URL): LmsKind | null {
-  const host = u.hostname.toLowerCase();
-  for (const k of Object.keys(LMS_INFO) as LmsKind[]) if (suffixOk(host, LMS_INFO[k].suffixes)) return k;
-  if (/canvas\.net$|instructure-uploads|schoology|sakai/.test(host)) return null;
-  const text = `${host}${u.pathname.toLowerCase()}`;
-  for (const k of ["d2l", "canvas", "blackboard", "moodle"] as LmsKind[]) if (LMS_INFO[k].hints.test(text)) return k;
-  return null;
 }
 
 // ---------- the per-student setting ----------
@@ -128,9 +150,37 @@ export function lmsUrlOk(setting: LmsSetting, href: unknown): URL | null {
   return LMS_INFO[s.kind].paths.test(u.pathname) ? u : null;
 }
 
-/** The friendly waitlist line (15 words or fewer, like every first-run line). (pure) */
+/** The friendly line for anything but "go ahead" (15 words or fewer, like every first-run line). (pure) */
 export function waitlistLine(c: LmsChoice): string {
   if (c.ok) return "";
   if (c.reason === "address") return "Hmm, that address didn't work. Try your school's class site link.";
+  if (c.reason === "ask") return "Which system does your school use?";
+  if (c.reason === "subpath") return "Moodle in a school subfolder isn't supported yet. You're on the waitlist.";
   return c.name ? `${c.name} support is coming soon. You're on the waitlist.` : "I can't read your school's class site yet. You're on the waitlist.";
+}
+
+/** Saving a setting: the first one on the vendor's own domain needs nothing more; a school's own domain, or any
+ *  change to a saved one, needs the student to confirm the address (main shows it). (pure) */
+export function needsConfirm(existing: LmsSetting | null, next: LmsSetting, sure: boolean): "none" | "domain" | "change" {
+  if (existing && (existing.host !== next.host || existing.kind !== next.kind)) return "change";
+  if (existing) return "none";
+  return sure ? "none" : "domain";
+}
+
+// ---------- sign-in windows ----------
+/** Sign-in pages a school may send the student through (its own domain is allowed separately). */
+const SSO = /(^|\.)(okta\.com|oktapreview\.com|microsoftonline\.com|microsoft\.com|live\.com|duosecurity\.com|google\.com|accounts\.google\.com|shibboleth\.net|incommon\.org|onelogin\.com|pingone\.com|pingidentity\.com|auth0\.com|cas\.[a-z0-9.-]+)$/;
+/** The registrable part of a host, roughly (school.edu for moodle.school.edu): sign-in pages often live there. */
+const siteOf = (h: string) => h.split(".").slice(-2).join(".");
+/** May the Moodle sign-in window go here? The school's host, its own domain, or a known sign-in service. (pure) */
+export function signInNavOk(schoolHost: string, url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:") return false;
+  const h = u.hostname.toLowerCase();
+  return h === schoolHost || h.endsWith(`.${siteOf(schoolHost)}`) || h === siteOf(schoolHost) || SSO.test(h);
 }

@@ -262,7 +262,12 @@ declare global {
       startupCheck: (portal?: string) => Promise<{ problems: { kind: string; text: string }[] }>;
       d2lCheck: (portal: string) => Promise<{ ok: boolean; signin: boolean; text: string; via?: "chrome" | "milo"; chrome: boolean }>;
       d2lOpenChrome: (url: string) => Promise<boolean>;
-      lmsChoose: (url: string) => Promise<{ ok: true; kind: "d2l" | "canvas" | "blackboard" | "moodle"; name: string } | { ok: false; reason: "waitlist" | "address"; kind: string | null; line: string }>;
+      lmsD2lFlow: (url: string) => Promise<{ d2l: true } | { d2l: false; line: string }>;
+      lmsChoose: (
+        url: string,
+        picked?: "d2l" | "canvas" | "blackboard" | "moodle" | "other"
+      ) => Promise<{ ok: true; kind: "d2l" | "canvas" | "blackboard" | "moodle"; name: string; url?: string } | { ok: false; reason: "waitlist" | "address" | "ask" | "subpath" | "cancelled"; kind: string | null; guess: string | null; line: string }>;
+      lmsForget: () => Promise<boolean>;
       lmsRead: () => Promise<{ ok: boolean; signin: boolean; stale?: boolean; text: string }>;
       lmsSignIn: () => Promise<boolean>;
       classesSync: (portal: string) => Promise<{ ok: boolean; changed: boolean; added?: string[]; renamed?: { from: string; to: string }[]; names?: string[]; text?: string }>;

@@ -334,29 +334,52 @@ export default function FirstRun({
     onFinish(choice, item);
   };
 
-  // ---- "my school uses D2L" (a school we don't list yet) ----
+  // ---- "my school uses D2L" (a school we don't list yet), or "something else" ----
   const [ownUrl, setOwnUrl] = useState("");
-  const [askUrl, setAskUrl] = useState(false);
-  // any school address: D2L goes on to sign-in as before; Canvas, Blackboard, Moodle or anything Milo can't read
-  // yet gets the friendly waitlist line (never an error)
+  // which form is open: "d2l" = the old D2L flow; "other" = any other system (asks which one when it's unclear)
+  const [askUrl, setAskUrl] = useState<false | "d2l" | "other">(false);
   const [waitLine, setWaitLine] = useState("");
-  const useOwnD2l = async () => {
-    const u = ownUrl.trim();
-    if (!/^(https?:\/\/)?[\w.-]+\.\w+/.test(u)) return;
-    const url = /^https?:\/\//.test(u) ? u : `https://${u}`;
-    const pick = await window.milo.lmsChoose(url).catch(() => null);
-    if (pick && !(pick.ok && pick.kind === "d2l")) {
-      const line = pick.ok ? `${pick.name} support is coming soon. You're on the waitlist.` : pick.line;
-      setWaitLine(line);
-      log("firstrun_lms", { lms: pick.ok ? pick.kind : pick.kind ?? pick.reason });
-      void talk(line);
-      return;
-    }
+  const [askKind, setAskKind] = useState(false);
+  const sayWait = (line: string, lms: string) => {
+    setWaitLine(line);
+    log("firstrun_lms", { lms });
+    void talk(line);
+  };
+  const goD2l = (url: string) => {
     portalRef.current = url;
     setPortal(url);
     setSchool((s) => (s ? { ...s, d2l: url } : s));
     log("firstrun_own_d2l", {});
     setStep("connect");
+  };
+  const fullUrl = () => {
+    const u = ownUrl.trim();
+    if (!/^(https?:\/\/)?[\w.-]+\.\w+/.test(u)) return null;
+    return /^https?:\/\//.test(u) ? u : `https://${u}`;
+  };
+  // the old D2L flow: any address is D2L, unless it's plainly another vendor's own domain (then the waitlist)
+  const useOwnD2l = async () => {
+    const url = fullUrl();
+    if (!url) return;
+    const r = await window.milo.lmsD2lFlow(url).catch(() => ({ d2l: true as const }));
+    if (!r.d2l) return sayWait(r.line, "other_vendor");
+    goD2l(url);
+  };
+  // another system: Milo works it out from the address, and asks (one tap) when it can't tell
+  const useOther = async (picked?: "d2l" | "canvas" | "blackboard" | "moodle" | "other") => {
+    const url = fullUrl();
+    if (!url) return;
+    const r = await window.milo.lmsChoose(url, picked).catch(() => null);
+    if (!r) return sayWait("I can't read your school's class site yet. You're on the waitlist.", "error");
+    setAskKind(false);
+    if (r.ok && r.kind === "d2l") return goD2l(r.url ?? url);
+    if (r.ok) return sayWait(`${r.name} support is coming soon. You're on the waitlist.`, r.kind); // preview: saved for testing
+    if (r.reason === "cancelled") return;
+    if (r.reason === "ask") {
+      setAskKind(true);
+      return sayWait(r.line, "ask");
+    }
+    sayWait(r.line, r.kind ?? r.reason);
   };
 
   // ---- layout ----
@@ -600,21 +623,40 @@ export default function FirstRun({
               <p className="fr-sub">I don't know {school?.name ?? "your school"}'s class system yet. Open any homework and I'll help with it.</p>
               {askUrl ? (
                 <>
-                  <input className="fr-input" autoFocus value={ownUrl} placeholder="Your class site, like canvas.yourschool.edu" onChange={(e) => (setOwnUrl(e.target.value), setWaitLine(""))} onKeyDown={(e) => e.key === "Enter" && void useOwnD2l()} />
+                  <input
+                    className="fr-input"
+                    autoFocus
+                    value={ownUrl}
+                    placeholder={askUrl === "d2l" ? "Your D2L home page, like d2l.yourschool.edu" : "Your class site, like canvas.yourschool.edu"}
+                    onChange={(e) => (setOwnUrl(e.target.value), setWaitLine(""), setAskKind(false))}
+                    onKeyDown={(e) => e.key === "Enter" && void (askUrl === "d2l" ? useOwnD2l() : useOther())}
+                  />
                   {waitLine && <p className="fr-sub">{waitLine}</p>}
+                  {askKind && (
+                    <div className="fr-actions">
+                      {(["d2l", "canvas", "blackboard", "moodle", "other"] as const).map((k) => (
+                        <button key={k} className="fr-ghost" onClick={() => void useOther(k)}>
+                          {{ d2l: "D2L", canvas: "Canvas", blackboard: "Blackboard", moodle: "Moodle", other: "Something else" }[k]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="fr-actions">
-                    <button className="fr-ghost" onClick={() => setAskUrl(false)}>
+                    <button className="fr-ghost" onClick={() => (setAskUrl(false), setWaitLine(""), setAskKind(false))}>
                       Back
                     </button>
-                    <button className="fr-go" disabled={!ownUrl.trim()} onClick={() => void useOwnD2l()}>
+                    <button className="fr-go" disabled={!ownUrl.trim()} onClick={() => void (askUrl === "d2l" ? useOwnD2l() : useOther())}>
                       Connect
                     </button>
                   </div>
                 </>
               ) : (
                 <>
-                  <button className="fr-link" onClick={() => setAskUrl(true)}>
-                    Add my school's class site
+                  <button className="fr-link" onClick={() => setAskUrl("d2l")}>
+                    My school uses D2L
+                  </button>
+                  <button className="fr-link" onClick={() => setAskUrl("other")}>
+                    My school uses something else
                   </button>
                   <div className="fr-actions">
                     <button className="fr-ghost" onClick={() => void finish("later")}>

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { checkSetting, chooseLms, cleanHost, detectKind, lmsUrlOk, LMS_INFO, waitlistLine, type LmsSetting } from "../src/main/lms/registry";
+import { checkSetting, chooseLms, cleanHost, d2lFlowChoice, detectKind, detectLms, lmsUrlOk, LMS_INFO, needsConfirm, signInNavOk, waitlistLine, type LmsSetting } from "../src/main/lms/registry";
 
 describe("detecting the LMS from the school address", () => {
   it.each([
@@ -13,39 +13,88 @@ describe("detecting the LMS from the school address", () => {
     ["canvas.school.edu", "canvas"],
     ["https://school.blackboard.com/ultra/course", "blackboard"],
     ["https://learn.school.edu/webapps/login/", "blackboard"],
-    ["https://bb.school.edu", "blackboard"],
     ["https://moodle.school.edu/my/", "moodle"],
     ["https://elearn.school.edu/login/index.php", "moodle"],
     ["https://school.moodlecloud.com", "moodle"],
   ])("%s -> %s", (url, kind) => expect(detectKind(new URL(/^https/.test(url) ? url : `https://${url}`))).toBe(kind));
 
-  it("unknown, Schoology, Sakai, Google Classroom: null (waitlist)", () => {
+  it("unknown, Schoology, Sakai, Google Classroom: null", () => {
     for (const u of ["https://portal.school.edu", "https://app.schoology.com", "https://sakai.school.edu", "https://classroom.google.com"]) expect(detectKind(new URL(u))).toBeNull();
+  });
+  it("never guesses Blackboard (or anything) from a learn. / bb. / elearning prefix; only the vendor's domain is sure", () => {
+    for (const u of ["https://learn.uwaterloo.ca", "https://elearning.school.edu", "https://bb.school.edu", "https://learn.school.edu"]) expect(detectKind(new URL(u))).toBeNull();
+    expect(detectLms(new URL("https://school.instructure.com"))).toEqual({ kind: "canvas", sure: true });
+    expect(detectLms(new URL("https://canvas.school.edu"))).toEqual({ kind: "canvas", sure: false });
   });
 });
 
-describe("first-run choice: D2L goes on; everything else is the friendly waitlist until it's ready", () => {
-  it("D2L is ready, unchanged", () => expect(chooseLms("tcu.brightspace.com")).toEqual({ ok: true, kind: "d2l", host: "tcu.brightspace.com", name: "D2L Brightspace" }));
+describe("first run: the 'my school uses D2L' flow keeps the old behavior", () => {
+  it.each(["learn.uwaterloo.ca", "https://elearning.school.edu", "https://learn.school.edu/d2l/home", "tcu.brightspace.com", "canvas.school.edu", "https://bb.school.edu", "http://d2l.school.edu", "https://d2l.school.edu:8443"])("%s stays D2L", (u) => expect(d2lFlowChoice(u)).toEqual({ d2l: true }));
+  it("only another vendor's own domain is the waitlist there", () => {
+    expect(d2lFlowChoice("https://school.instructure.com")).toEqual({ d2l: false, choice: expect.objectContaining({ ok: false, reason: "waitlist", kind: "canvas" }) });
+    expect(d2lFlowChoice("school.blackboard.com")).toEqual({ d2l: false, choice: expect.objectContaining({ reason: "waitlist", kind: "blackboard" }) });
+  });
+});
+
+describe("first run: 'something else' works it out, or asks which system (one tap)", () => {
+  it("D2L by domain is ready, unchanged", () => expect(chooseLms("tcu.brightspace.com")).toEqual({ ok: true, kind: "d2l", host: "tcu.brightspace.com", name: "D2L Brightspace", sure: true }));
+  it("an unclear address asks (with a guess), never guesses for the student", () => {
+    expect(chooseLms("https://learn.uwaterloo.ca")).toEqual({ ok: false, reason: "ask", host: "learn.uwaterloo.ca", guess: null });
+    expect(chooseLms("https://canvas.school.edu", true)).toEqual({ ok: false, reason: "ask", host: "canvas.school.edu", guess: "canvas" });
+    expect(chooseLms("https://elearning.school.edu/d2l/home")).toMatchObject({ reason: "ask", guess: "d2l" });
+  });
+  it("the student's tap decides; 'something else' is the waitlist", () => {
+    expect(chooseLms("https://learn.uwaterloo.ca", false, "d2l")).toMatchObject({ ok: true, kind: "d2l", sure: false });
+    expect(chooseLms("https://canvas.school.edu", true, "canvas")).toMatchObject({ ok: true, kind: "canvas", sure: false });
+    expect(chooseLms("https://canvas.school.edu", false, "canvas")).toMatchObject({ ok: false, reason: "waitlist", kind: "canvas" });
+    expect(chooseLms("https://portal.school.edu", true, "other")).toMatchObject({ ok: false, reason: "waitlist", kind: null });
+    // a tap can't override the vendor's own domain
+    expect(chooseLms("https://school.instructure.com", true, "moodle")).toMatchObject({ ok: true, kind: "canvas", sure: true });
+  });
   it("Canvas, Blackboard, Moodle are previews: waitlist unless previews are on", () => {
     expect(chooseLms("https://school.instructure.com")).toMatchObject({ ok: false, reason: "waitlist", kind: "canvas", host: "school.instructure.com" });
-    expect(chooseLms("https://school.instructure.com", true)).toMatchObject({ ok: true, kind: "canvas" });
-    expect(chooseLms("moodle.school.edu", true)).toMatchObject({ ok: true, kind: "moodle", host: "moodle.school.edu" });
+    expect(chooseLms("https://school.instructure.com", true)).toMatchObject({ ok: true, kind: "canvas", sure: true });
   });
-  it("unknown systems: waitlist, named when we know the name", () => {
-    expect(chooseLms("https://app.schoology.com/home")).toMatchObject({ ok: false, reason: "waitlist", kind: null, name: "Schoology" });
-    expect(chooseLms("portal.school.edu", true)).toMatchObject({ ok: false, reason: "waitlist", kind: null, name: null });
+  it("Moodle in a subfolder: a clear 'not supported yet', never a sign-in loop", () => {
+    expect(chooseLms("https://school.edu/moodle/", true, "moodle")).toMatchObject({ ok: false, reason: "subpath" });
+    expect(chooseLms("https://moodle.school.edu/my/", true, "moodle")).toMatchObject({ ok: true, kind: "moodle" });
+    expect(chooseLms("https://moodle.school.edu/login/index.php", true, "moodle")).toMatchObject({ ok: true });
+    expect(chooseLms("https://school.moodlecloud.com", true)).toMatchObject({ ok: true, sure: true });
   });
+  it("Schoology and friends: named waitlist", () => expect(chooseLms("https://app.schoology.com/home")).toMatchObject({ ok: false, reason: "waitlist", kind: null, name: "Schoology" }));
   it("bad addresses are 'check the address', never an error", () => {
     for (const u of ["", "not a url", "http://canvas.school.edu", "https://user:pw@canvas.school.edu", "https://canvas.school.edu:8443", "https://localhost", "https://10.0.0.1", "javascript:alert(1)", "file:///etc/passwd"]) expect(chooseLms(u)).toEqual({ ok: false, reason: "address" });
   });
-  it("every waitlist line is friendly and 15 words or fewer", () => {
-    for (const u of ["https://school.instructure.com", "https://bb.school.edu", "https://moodle.x.edu", "https://app.schoology.com", "https://portal.school.edu", "nope"]) {
-      const line = waitlistLine(chooseLms(u));
+  it("every line is friendly and 15 words or fewer", () => {
+    for (const c of [chooseLms("https://school.instructure.com"), chooseLms("https://bb.school.edu"), chooseLms("https://school.edu/moodle", true, "moodle"), chooseLms("https://app.schoology.com"), chooseLms("https://portal.school.edu", false, "other"), chooseLms("nope")]) {
+      const line = waitlistLine(c);
       expect(line.length).toBeGreaterThan(0);
       expect(line.split(/\s+/).length).toBeLessThanOrEqual(15);
       expect(line).not.toMatch(/error|fail|—/i);
     }
   });
+  it("saving: a vendor domain the first time needs nothing; a school's own domain or any change needs the student's confirmation", () => {
+    const canvas = { kind: "canvas" as const, host: "school.instructure.com" };
+    expect(needsConfirm(null, canvas, true)).toBe("none");
+    expect(needsConfirm(null, { kind: "canvas", host: "canvas.school.edu" }, false)).toBe("domain");
+    expect(needsConfirm(canvas, canvas, true)).toBe("none");
+    expect(needsConfirm(canvas, { kind: "canvas", host: "other.instructure.com" }, true)).toBe("change");
+    expect(needsConfirm(canvas, { kind: "moodle", host: "school.instructure.com" }, true)).toBe("change");
+  });
+});
+
+describe("the Moodle sign-in window goes only to the school and sign-in services", () => {
+  it.each([
+    ["https://moodle.school.edu/login/index.php", true],
+    ["https://sso.school.edu/idp/profile", true],
+    ["https://school.okta.com/app", true],
+    ["https://login.microsoftonline.com/x", true],
+    ["https://api-123.duosecurity.com/frame", true],
+    ["https://evil.com/phish", false],
+    ["http://moodle.school.edu/", false],
+    ["https://school.edu.evil.com/", false],
+    ["not a url", false],
+  ])("%s -> %s", (u, ok) => expect(signInNavOk("moodle.school.edu", u)).toBe(ok));
 });
 
 describe("the saved setting and Milo's own host check", () => {
