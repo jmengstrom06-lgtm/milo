@@ -84,6 +84,16 @@ describe("closing the on-device voice before Milo exits", () => {
     expect(h.closes).toBe(1);
     expect(h.exit).toHaveBeenCalledWith(0);
   });
+  it("the quit deadline's exitSafely(0, 0) exits at once even when the voice is stuck loading (quit within 3s)", async () => {
+    const m = await import("../src/main/onDevice");
+    h.loadGate = new Promise(() => {}); // a load that never finishes
+    m.localVoice.prepare();
+    await tick();
+    const t0 = Date.now();
+    await m.exitSafely(0, 0);
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(h.exit).toHaveBeenCalledWith(0);
+  });
 });
 
 describe("downloads", () => {

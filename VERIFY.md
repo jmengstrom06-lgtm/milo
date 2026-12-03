@@ -66,10 +66,20 @@ gets the right result. For each area below: run its check, and only call it done
 - **Tests:** `tests/writeResume.test.ts`, `tests/d2lState.test.ts`; bench "stop and finish" and "research down".
 - **Done means:** a stop, quit, crash, Google or D2L sign-out keeps the work and offers to finish it.
 
+### Quitting and the mic (privacy)
+- **Tests:** `tests/quit.test.ts` (every quit path, streams that hang, force-exit at 3s, the name "Milo"),
+  `tests/wakeGate.test.ts` (hands-free sends nothing to the cloud before "Milo" is heard on the Mac),
+  `tests/micPrivacy.test.ts` (no clips unless debug, no one else's words in the log, hands-free off by default).
+- **Done means:** Quit always finishes within 3s; while listening, nothing leaves the Mac until "Milo"; the mic pill
+  shows whenever the mic is on.
+- **Real check:** in the session log, `"ears","wake_check"` lines (result and time, never words), `"main","quit_start"`
+  then `"quit_ready"` within a second or two, and no `"ears","clip"` lines unless `MILO_DEBUG_CLIPS=1`.
+
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,
   Milo's art loads, the math checker's sandbox (real math, nothing reachable, a long run cut off while the app keeps ticking), first run (name, school, done), chat with a reply on screen, Home base, a minute idle,
-  settings, Quit with exit code 0. Runs on PRs that touch `src/` (`.github/workflows/mac-smoke.yml`) and nightly.
+  settings, Quit with exit code 0, then a second launch: hands-free on (Chromium's fake mic), the mic-on pill shows,
+  nothing goes to the cloud, and Cmd+Q quits within 3s. Runs on PRs that touch `src/` (`.github/workflows/mac-smoke.yml`) and nightly.
 - **How:** smoke mode (`MILO_SMOKE=1`, `src/main/smoke.ts`): its own data folder, no prompts, no telemetry or
   updates, and a local stand-in server (`tests-e2e/stubServer.ts`) instead of Milo's. No accounts, keys or network.
 - **Done means:** every `SMOKE PASS` line in the job log, no crash report, no renderer or main-process error.

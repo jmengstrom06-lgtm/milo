@@ -1,0 +1,38 @@
+// When Milo's mic may be on, and the words that always turn it (or Milo) off. Pure, so it's tested.
+// (Dec 3 2026: hands-free was on by default and kept hearing a whole class; the student couldn't make Milo stop.)
+
+/** Hands-free ("Hey Milo") is off until the student turns it on. Older versions stored nothing for "on by
+ *  default": that now means off. */
+export function handsFreeWanted(stored: string | null): boolean {
+  return stored === "on";
+}
+
+/** Hands-free turns itself off after this long without anyone saying "Milo" (a class, a long study session). */
+export const HANDS_FREE_IDLE_MS = 10 * 60_000;
+
+export function shouldAutoPause(s: { handsFree: boolean; mode: string; lastAddressedAt: number; now: number; limitMs?: number }): boolean {
+  return s.handsFree && s.mode === "always" && s.now - s.lastAddressedAt >= (s.limitMs ?? HANDS_FREE_IDLE_MS);
+}
+
+export type Control = "quit" | "mic_off" | "mic_on";
+
+/** "Milo, quit", "close Milo", "stop listening", "mute": answered at once, before anything else, even mid-task.
+ *  (Wake word already removed. "Quit Chrome" is not Milo: it opens that app's own quit.) */
+export function controlWords(raw: string): Control | null {
+  const t = raw
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/^(?:hey |ok(?:ay)? |hi |yo )?(?:milo|mylo|my low)\b[\s,.!?:-]*/, "")
+    .replace(/[.!?,]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^(?:please |can you |could you |will you |just |go ahead and )+/, "")
+    .replace(/ (?:please|now|right now|for now|already)$/, "")
+    .trim();
+  if (!t) return null;
+  if (/^(?:quit|shut down|turn off|shut off|power off)(?: (?:milo|yourself|the milo app|the app))?$/.test(t)) return "quit";
+  if (/^(?:quit|close|exit) (?:out of )?(?:milo|yourself|the milo app)(?: app)?$/.test(t)) return "quit";
+  if (/^(?:stop|quit|end) (?:listening|recording)(?: to (?:me|us|everything|the room))?$|^(?:mute(?: yourself| the mic| your mic| mic)?|mic off|turn (?:off )?(?:the |your )?mic(?: off)?|(?:turn|switch) off (?:hands[- ]?free|listening|hey milo)|hands[- ]?free off|don'?t listen|stop hearing)$/.test(t))
+    return "mic_off";
+  if (/^(?:start listening|listen again|unmute(?: yourself)?|mic on|turn (?:on )?(?:the |your )?mic(?: on)?|(?:turn|switch) on (?:hands[- ]?free|listening|hey milo)|hands[- ]?free on)$/.test(t)) return "mic_on";
+  return null;
+}

@@ -72,8 +72,14 @@ export function log(src: string, ev: string, data: Record<string, unknown> = {})
   }
 }
 
-/** Save what the mic recorded for one utterance. Returns the clip's file name. */
+/** Debug mode for audio clips: off unless MILO_DEBUG_CLIPS=1. Even then, only lines said TO Milo are kept, never
+ *  other people talking in the room (Dec 3 2026: hands-free saved clips of a whole class). */
+export const clipDebug = () => process.env.MILO_DEBUG_CLIPS === "1";
+export const clipsOn = (addressed: boolean) => clipDebug() && addressed;
+
+/** Save what the mic recorded for one utterance (debug mode only). Returns the clip's file name, "" when not saved. */
 export function saveClip(wav: ArrayBuffer | Uint8Array): string {
+  if (!clipDebug()) return "";
   try {
     ensure();
     const name = `clip-${stamp}-${String(++clipN).padStart(3, "0")}.wav`;
@@ -84,6 +90,32 @@ export function saveClip(wav: ArrayBuffer | Uint8Array): string {
   } catch {
     return "";
   }
+}
+
+/** How many saved audio clips are on this Mac (older versions saved them by default). */
+export function clipCount(dir = CLIP_DIR): number {
+  try {
+    return fs.readdirSync(dir).filter((f) => /^clip-.*\.wav$/.test(f)).length;
+  } catch {
+    return 0;
+  }
+}
+/** Delete the saved audio clips. Only ever called from the student's own click. Returns how many were deleted. */
+export function deleteClips(dir = CLIP_DIR): number {
+  let n = 0;
+  try {
+    for (const f of fs.readdirSync(dir).filter((x) => /^clip-.*\.wav$/.test(x))) {
+      try {
+        fs.rmSync(path.join(dir, f), { force: true });
+        n++;
+      } catch {
+        /* keep going */
+      }
+    }
+  } catch {
+    /* no folder: nothing to delete */
+  }
+  return n;
 }
 
 /** Time a step: const done = timer(); ... log("main","x",{ ms: done() }) */

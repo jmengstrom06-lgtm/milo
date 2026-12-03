@@ -1,0 +1,86 @@
+// Quitting Milo always works, and fast: every way to quit (the menu bar's Quit, Cmd+Q, "Quit Milo" buttons,
+// "Milo, quit", the Mac shutting down) ends here. The first request holds the quit once, runs the cleanup steps
+// side by side (free the on-device voice, close the mic and the speech stream), each with its own time limit, then
+// quits for real. Whatever hangs (a stream that never closes, a busy window, a stuck helper), the hard deadline
+// force-exits: Milo is gone within ~3 seconds, every time. (Dec 3 2026: a student could not quit while listening.)
+
+export const QUIT_DEADLINE_MS = 3000; // the student pressed Quit: gone by then, no matter what
+export const QUIT_STEP_MS = 2000; // each cleanup step gets this long; one that runs over is skipped
+
+export type QuitStep = [name: string, run: () => unknown];
+
+export type QuitDeps = {
+  /** Quit for real (app.quit). Called once, when the steps are done or timed out. */
+  proceed: () => void;
+  /** Last resort when even that doesn't finish: exit now (app.exit, through exitSafely). */
+  force: () => void;
+  log: (ev: string, data: Record<string, unknown>) => void;
+  deadlineMs?: number;
+  stepMs?: number;
+  now?: () => number;
+};
+
+export class Quitter {
+  private state: "running" | "closing" | "done" = "running";
+  private startedAt = 0;
+  private hard: ReturnType<typeof setTimeout> | null = null;
+  constructor(private d: QuitDeps) {}
+
+  get closing() {
+    return this.state !== "running";
+  }
+
+  /**
+   * The app wants to quit (before-quit). Returns true when this quit must be held (the caller calls preventDefault):
+   * the first request starts the cleanup and the deadline; a repeat while cleaning up is held too (the deadline
+   * already runs); after the cleanup, the real quit goes through.
+   */
+  request(steps: QuitStep[]): boolean {
+    if (this.state === "done") return false;
+    if (this.state === "closing") return true;
+    this.state = "closing";
+    const now = this.d.now ?? Date.now;
+    this.startedAt = now();
+    const deadline = this.d.deadlineMs ?? QUIT_DEADLINE_MS;
+    const stepMs = this.d.stepMs ?? QUIT_STEP_MS;
+    this.d.log("quit_start", { steps: steps.map(([n]) => n) });
+    this.hard = setTimeout(() => {
+      this.d.log("quit_forced", { ms: now() - this.startedAt });
+      try {
+        this.d.force();
+      } catch {
+        /* nothing left to try */
+      }
+    }, deadline);
+    const slow: string[] = [];
+    const each = steps.map(([name, run]) =>
+      new Promise<void>((resolve) => {
+        const t = setTimeout(() => {
+          slow.push(name);
+          resolve();
+        }, stepMs);
+        let p: Promise<unknown>;
+        try {
+          p = Promise.resolve(run());
+        } catch (e) {
+          p = Promise.reject(e);
+        }
+        p.catch(() => {}).finally(() => {
+          clearTimeout(t);
+          resolve();
+        });
+      })
+    );
+    void Promise.all(each).then(() => {
+      this.state = "done";
+      this.d.log("quit_ready", { ms: now() - this.startedAt, ...(slow.length ? { slow } : {}) });
+      this.d.proceed();
+    });
+    return true;
+  }
+
+  /** will-quit: the hard deadline stays armed until the process is really gone. */
+  willQuit() {
+    this.state = "done";
+  }
+}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
+import { controlWords, handsFreeWanted, HANDS_FREE_IDLE_MS, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
 import * as tts from "./voice";
@@ -351,6 +352,9 @@ export default function App() {
   const quietStop = useRef(false); // stopping a task to restart it with more words: don't say "Stopped!"
   const earStateRef = useRef<string>("off"); // last thing you asked for (so a bare "go" can redo it)
   const restoreHandsFree = useRef(false);
+  const lastAddressedAt = useRef(Date.now()); // last time someone talked TO Milo (hands-free turns itself off after a while without it)
+  const wakeWarned = useRef(false);
+  const [clipsOffer, setClipsOffer] = useState(0); // old saved audio clips on this Mac: offer to delete them, once
   const interrupted = useRef(false); // you talked over Milo / stopped him
   const resumeRef = useRef<(() => void) | null>(null); // how to pick up where he left off
   const researchSpoken = useRef(false);
@@ -3496,6 +3500,11 @@ export default function App() {
   // asks which one. Then the words go on to the rules and the router as before.
   const turnChain = useRef<Promise<unknown>>(Promise.resolve());
   routeRef.current = (raw: string, spoken = true) => {
+    // "quit", "stop listening", "mute": answered at once (typed or said), never queued behind a slow turn
+    {
+      const c = controlWords(raw);
+      if (c) return void controlRef.current(c, spoken);
+    }
     const said = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
     // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
     turnChain.current = turnChain.current.then(() => resolveAndRoute(said, spoken)).catch(() => {});
@@ -4395,6 +4404,18 @@ export default function App() {
     const queued: Heard[] = []; // waiting utterances, in order (never drop any)
     e.onPause = (p) => setPause(p);
     e.onDebug = (ev, d) => window.milo.log("ears", ev, d);
+    // Hands-free privacy gate: "Milo" is checked ON this Mac before anything goes to the cloud (src/renderer/ears.ts).
+    e.wakeCheck = (wav) => window.milo.wakeCheck(wav);
+    // (a card left on screen doesn't count: it can sit there through a whole class)
+    e.isAddressed = () => Date.now() < followUntil.current || (!!answerUntil.current && Date.now() < answerUntil.current);
+    e.onWakeUnavailable = () => {
+      if (wakeWarned.current) return;
+      wakeWarned.current = true;
+      bb("wake_check_unavailable", {});
+      const msg = "My ears are still getting ready on this Mac, so \"Hey Milo\" won't work for a few minutes. Press ⌘⇧Space to talk to me.";
+      setBubble(msg);
+      setTimeout(() => setBubble((b) => (b === msg ? null : b)), 9000);
+    };
     e.onBargeIn = () => {
       bb("interrupted_by_voice", { saying: lastSaid.current.slice(0, 80), working: workingRef.current });
       interrupted.current = true;
@@ -4425,7 +4446,6 @@ export default function App() {
     e.onTranscript = (text, pushToTalk, forced, wav) => {
       setLive(null);
       if (testDeaf.current) return;
-      window.milo.saveClip(wav, text);
       take({ wav, text, pushToTalk, forced });
     };
     // Your words, live, while you're still talking (only when you're clearly talking to Milo).
@@ -4472,14 +4492,19 @@ export default function App() {
         return;
       }
       if (direct && !pushToTalk && !forced && !pendingRef.current && !addressed && !answering && looksLikeBackground(text, Date.now() - wokeAt.current < 15000)) {
-        bb("ignored_background", { text: text.slice(0, 120) });
+        bb("ignored_background", { chars: text.length }); // not for Milo: never what was said
         followUntil.current = 0;
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
         setEarState(e.mode === "off" ? "off" : "waiting");
         return;
       }
       wokeAt.current = 0; // only the first thing said after "Yeah?" gets the pass
-      bb("heard", { text, direct, addressed, pushToTalk, forced, followWindow: Date.now() < followUntil.current, cardUp: !!pendingRef.current }); // you said "Milo" again: that's a NEW command, not more of the last one
+      // the words go in the log only when they were for Milo; anyone else in the room is just a length
+      bb("heard", { ...(direct || addressed ? { text } : { chars: text.length }), direct, addressed, pushToTalk, forced, followWindow: Date.now() < followUntil.current, cardUp: !!pendingRef.current }); // you said "Milo" again: that's a NEW command, not more of the last one
+      if (direct || addressed) {
+        lastAddressedAt.current = Date.now();
+        window.milo.saveClip(wav, true); // debug mode only (off by default); never a line that wasn't for Milo
+      }
       // Did Milo just hear HIMSELF? (Speakers leaking into the mic right after an "interruption".)
       if (Date.now() - e.bargedAt < 20000 && isEcho(text, lastSaid.current)) {
         bb("ignored_own_echo", { heard: text, said: lastSaid.current.slice(0, 80) });
@@ -4503,7 +4528,7 @@ export default function App() {
         // Hands-free: only act when you start with "Milo".
         const w = stripWake(text, true);
         if (!w.woke) {
-          bb("ignored_no_wake_word", { text });
+          bb("ignored_no_wake_word", { chars: text.length }); // ignored, no wake word: never what was said
           setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
           return;
         }
@@ -4536,6 +4561,11 @@ export default function App() {
         if (text) e.learnVoice();
       }
       if (!text) return;
+      // "Milo, quit" / "stop listening": always first, whatever else is going on
+      {
+        const c = controlWords(text);
+        if (c) return void controlRef.current(c, true);
+      }
       // E) "...never mind" / "cancel that" at the end cancels the whole thing.
       if (/(never ?mind|forget it|scratch that|cancel( that| it)?|don'?t do (it|that))[.!]*$/i.test(text.trim())) {
         bb("cancelled_by_speaker", { text });
@@ -4768,11 +4798,11 @@ export default function App() {
     listen(true);
   }, [listen]);
 
-  // "Hey Milo" is on by default (and remembered).
+  // "Hey Milo" is OFF until the student turns it on (then remembered). (micPolicy.ts)
   useEffect(() => {
-    let wanted = true;
+    let wanted = false;
     try {
-      wanted = localStorage.getItem("milo.handsFree") !== "off";
+      wanted = handsFreeWanted(localStorage.getItem("milo.handsFree"));
     } catch {
       /* ignore */
     }
@@ -4800,9 +4830,9 @@ export default function App() {
           window.milo.stopTask();
           setBubble(null);
         } else {
-          let wanted = true;
+          let wanted = false;
           try {
-            wanted = localStorage.getItem("milo.handsFree") !== "off";
+            wanted = handsFreeWanted(localStorage.getItem("milo.handsFree"));
           } catch {
             /* ignore */
           }
@@ -4822,8 +4852,9 @@ export default function App() {
     []
   );
 
-  const toggleHandsFree = async () => {
-    const on = !handsFree;
+  const toggleHandsFree = async () => setHandsFreeOn(!handsFree);
+  /** Hands-free on or off (the settings switch, "stop listening", ⌘⇧0, the menu bar, the mic pill). */
+  const setHandsFreeOn = async (on: boolean) => {
     try {
       localStorage.setItem("milo.handsFree", on ? "on" : "off");
     } catch {
@@ -4834,8 +4865,109 @@ export default function App() {
       return;
     }
     setHandsFree(on);
+    restoreHandsFree.current = false;
+    if (on) lastAddressedAt.current = Date.now();
     await ears.current!.setMode(on ? "always" : "off");
     if (on) say('Hands-free is on. Just say "Hey Milo" and tell me what you need.').then(() => setBubble(null));
+  };
+  /** Every way to turn the mic off ends here: hands-free, push-to-talk and a lecture recording all stop at once. */
+  const micOff = async (why: string) => {
+    bb("mic_off", { why });
+    hush();
+    restoreHandsFree.current = false;
+    try {
+      localStorage.setItem("milo.handsFree", "off");
+    } catch {
+      /* ignore */
+    }
+    setHandsFree(false);
+    await ears.current?.setMode("off").catch(() => {});
+    if (recRef.current) await stopLecture();
+    const msg = "Okay, I stopped listening. My mic is off.";
+    setBubble(msg);
+    setTimeout(() => setBubble((b) => (b === msg ? null : b)), 3000);
+  };
+  const micLiveNow = () => handsFree || (!!ears.current && ears.current.mode !== "off") || !!recRef.current;
+  /** "Milo, quit" / "stop listening" / "listen again": the words that always work. */
+  const controlRef = useRef<(c: Control, spoken: boolean) => void>(() => {});
+  controlRef.current = (c, spoken) => {
+    bb("control", { c, spoken });
+    if (c === "quit") {
+      setBubble("Bye! Quitting now.");
+      window.milo.quit();
+      return;
+    }
+    if (c === "mic_off") return void micOff(spoken ? "voice" : "typed");
+    void setHandsFreeOn(true);
+  };
+  // ⌘⇧0 (push-to-mute) and the menu bar: mic off when it's on, hands-free back on when it's off.
+  const micToggleRef = useRef(() => {});
+  micToggleRef.current = () => void (micLiveNow() ? micOff("key") : setHandsFreeOn(true));
+  useEffect(() => window.milo.onMicToggle(() => micToggleRef.current()), []);
+  // Milo is quitting: close the mic right now (a lecture hands over its last piece first).
+  useEffect(
+    () =>
+      window.milo.onShutdown(async () => {
+        const rec = recRef.current;
+        recRef.current = null;
+        await Promise.all([ears.current?.setMode("off").catch(() => {}), rec?.stop().catch(() => {})]);
+      }),
+    []
+  );
+  // ⌘Q quits from any of Milo's windows (also when the Mac's own menu shortcut doesn't reach him).
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "q") {
+        ev.preventDefault();
+        bb("control", { c: "quit", spoken: false, key: true });
+        window.milo.quit();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  // The menu bar knows when the mic is on.
+  const micLive = handsFree || earState !== "off" || !!lecture;
+  useEffect(() => window.milo.micLive(micLive), [micLive]);
+  // Hands-free with nobody saying "Milo" for a while (a class, a long study session): it turns itself off.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const mode = ears.current?.mode ?? "off";
+      if (!shouldAutoPause({ handsFree, mode, lastAddressedAt: lastAddressedAt.current, now: Date.now() })) return;
+      bb("hands_free_auto_off", { minutes: Math.round(HANDS_FREE_IDLE_MS / 60000) });
+      setHandsFree(false);
+      void ears.current?.setMode("off");
+      const msg = `Nobody said "Milo" for ${Math.round(HANDS_FREE_IDLE_MS / 60000)} minutes, so I stopped listening. Turn hands-free back on in my settings.`;
+      setBubble(msg);
+      setTimeout(() => setBubble((b) => (b === msg ? null : b)), 10000);
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [handsFree]);
+  // Older versions saved audio clips by default (they could hold other people talking). Offer once to delete them;
+  // nothing is deleted without the student's click.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("milo.clipsOffer") === "done") return;
+    } catch {
+      return;
+    }
+    void window.milo
+      .clipsInfo()
+      .then((r) => r.count > 0 && setClipsOffer(r.count))
+      .catch(() => {});
+  }, []);
+  const clipsDone = async (del: boolean) => {
+    try {
+      localStorage.setItem("milo.clipsOffer", "done");
+    } catch {
+      /* ignore */
+    }
+    setClipsOffer(0);
+    if (!del) return;
+    const n = await window.milo.clipsDelete().catch(() => 0);
+    const msg = n ? `Deleted ${n} saved audio clip${n === 1 ? "" : "s"}.` : "There were no clips left to delete.";
+    setBubble(msg);
+    setTimeout(() => setBubble((b) => (b === msg ? null : b)), 3000);
   };
 
   // ---- chat panel -------------------------------------------------------------
@@ -5512,10 +5644,36 @@ export default function App() {
           </button>
         )}
         {answering && !pending && <div className="ears-on ears-on--answer">Listening… {answering}</div>}
-        {handsFree && !answering && !watching && !working && !pending && !sweep && <div className={`ears-on ${earState === "hearing" ? "ears-on--hot" : ""}`}>Say "Hey Milo"</div>}
+        {micLive && !answering && (
+          <button
+            className={`mic-live ${earState === "hearing" ? "mic-live--hot" : ""}`}
+            onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              void micOff("pill");
+            }}
+            title="Milo's mic is on. Click to turn it off (⌘⇧0)"
+            aria-label="Mic is on. Stop listening"
+          >
+            <span className="mic-live__dot" aria-hidden="true" />
+            {lecture ? "Recording class" : handsFree ? "Mic on · say “Hey Milo”" : "Mic on"} · Stop
+          </button>
+        )}
       </div>
 
       {bubble && !setup && <Bubble text={short(bubble)} style={bStyle} />}
+      {clipsOffer > 0 && !setup && (
+        <div className="clips-offer" role="dialog" aria-label="Saved audio clips" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+          <b>Delete saved audio clips?</b>
+          <small>
+            An older version of me saved {clipsOffer} short recording{clipsOffer === 1 ? "" : "s"} of what my mic heard on this Mac. I don't save them anymore.
+          </small>
+          <span>
+            <button className="clips-offer__yes" onClick={() => void clipsDone(true)}>Delete them</button>
+            <button onClick={() => void clipsDone(false)}>Keep them</button>
+          </span>
+        </div>
+      )}
       {menu && !bubble && !pending && (
         <div className="qmenu" style={bStyle} role="menu" aria-label="Milo" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           {(
@@ -5526,6 +5684,7 @@ export default function App() {
               ["⬚", "Pick an area", "Drag a box over what you need (⌘⇧2)", () => setPicking({})],
               ["💬", "Chat", "Ask me anything", () => openChat()],
               ["🏠", "Home base", "Everything in one place", () => void window.milo.home.open()],
+              ["⏻", "Turn Milo off", "Quit Milo (⌘Q)", () => window.milo.quit()],
             ] as const
           ).map(([icon, label, sub, go]) => (
             <button
@@ -5806,6 +5965,9 @@ export default function App() {
             <button className="mc__icon" onClick={() => void window.milo.home.open()} title="Open Home base" aria-label="Open Home base">
               <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M10 2.5 2.5 8.6V17a.8.8 0 0 0 .8.8h4.4v-5h4.6v5h4.4a.8.8 0 0 0 .8-.8V8.6z" /></svg>
             </button>
+            <button className="mc__icon" onClick={() => window.milo.quit()} title="Turn Milo off (⌘Q)" aria-label="Turn Milo off">
+              <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" d="M10 2.8v6.4M6.1 5.2a6 6 0 1 0 7.8 0" /></svg>
+            </button>
             <button className="mc__icon" onClick={closeChat} title="Close" aria-label="Close">
               <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="m5 5 10 10M15 5 5 15" /></svg>
             </button>
@@ -5816,7 +5978,7 @@ export default function App() {
             <div className="mc__more">
               {(
                 [
-                  ["Hands-free", "Always listening for “Milo”", handsFree, () => void toggleHandsFree()],
+                  ["Hands-free", "Listens for “Milo” on this Mac. Off after 10 quiet minutes", handsFree, () => void toggleHandsFree()],
                   ["Voice", "Milo talks out loud", voice, () => setVoice((v) => !v)],
                   ["Natural voice", freeVoice ? "Off: using your Mac's free voice" : "On: the real Milo voice", !freeVoice, () => setFree(!freeVoice)],
                   ["Sounds", "Little clicks and dings", sounds, () => (setSounds(!sounds), setSoundsState(!sounds))],
@@ -5854,7 +6016,7 @@ export default function App() {
                 <button onClick={() => void window.milo.home.open()}>Account &amp; more in Home base</button>
                 <span>
                   <button onClick={() => window.milo.openLogs()}>Logs</button>
-                  <button className="mc__quit" onClick={() => window.milo.quit()}>
+                  <button className="mc__quit" onClick={() => window.milo.quit()} title="⌘Q">
                     Quit Milo
                   </button>
                 </span>

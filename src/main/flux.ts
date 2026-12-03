@@ -16,6 +16,8 @@ export type FluxEvent =
   | { type: "error"; text: string };
 
 let ws: WebSocket | null = null;
+let connecting: WebSocket | null = null; // a stream still being opened (so quitting can cut it too)
+let shutDown = false; // Milo is quitting: no new streams
 let opening: Promise<boolean> | null = null;
 let backlog: Buffer[] = []; // audio that arrived while the connection was opening
 let emit: (e: FluxEvent) => void = () => {};
@@ -66,20 +68,23 @@ function url() {
 
 /** Open the stream (no-op if it's already open). Resolves false if Flux isn't usable. */
 export function openFlux(): Promise<boolean> {
+  if (shutDown) return Promise.resolve(false);
   if (ws && ws.readyState === WebSocket.OPEN) return Promise.resolve(true);
   if (opening) return opening;
   opening = new Promise<boolean>(async (resolve) => {
     const auth = await fluxAuth();
-    if (!auth) {
+    if (!auth || shutDown) {
       opening = null;
       return resolve(false);
     }
     const sock = new WebSocket(url(), { headers: { Authorization: auth } });
+    connecting = sock;
     let settled = false;
     const settle = (ok: boolean) => {
       if (!settled) {
         settled = true;
         opening = null;
+        if (connecting === sock) connecting = null;
         resolve(ok);
       }
     };
@@ -123,7 +128,7 @@ export function openFlux(): Promise<boolean> {
             break;
           case "EndOfTurn":
             lastTurnText = "";
-            bb("flux", "end_of_turn", { turn, text, confidence: m.end_of_turn_confidence, trigger: m.trigger });
+            bb("flux", "end_of_turn", { turn, chars: text.length, confidence: m.end_of_turn_confidence, trigger: m.trigger }); // never the words (the app logs them once it knows they were for Milo)
             emit({ type: "end", turn, text, confidence: Number(m.end_of_turn_confidence ?? 0), trigger: m.trigger });
             break;
         }
@@ -169,9 +174,22 @@ export function forceEndTurn() {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ForceEndTurn" }));
 }
 
-/** Close the stream (stops billing). */
-export function closeFlux() {
+/** Close the stream (stops billing). now = Milo is quitting: cut it (and one still opening) at once, no goodbye. */
+export function closeFlux(now = false) {
   backlog = [];
+  if (now) {
+    shutDown = true;
+    for (const s of [ws, connecting]) {
+      try {
+        s?.terminate();
+      } catch {
+        /* already gone */
+      }
+    }
+    ws = null;
+    connecting = null;
+    return;
+  }
   if (!ws) return;
   try {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "CloseStream" }));

@@ -187,7 +187,13 @@ declare global {
       fluxForce: () => void;
       fluxClose: () => void;
       onFlux: (fn: (e: MiloFluxEvent) => void) => () => void;
-      saveClip: (wav: ArrayBuffer, note?: string) => void;
+      saveClip: (wav: ArrayBuffer, addressed: boolean) => void;
+      wakeCheck: (wav: ArrayBuffer) => Promise<"woke" | "no" | "unavailable">;
+      micLive: (on: boolean) => void;
+      onMicToggle: (fn: () => void) => () => void;
+      onShutdown: (fn: () => Promise<void> | void) => () => void;
+      clipsInfo: () => Promise<{ count: number }>;
+      clipsDelete: () => Promise<number>;
       bridgeStatus: () => Promise<boolean>;
       screenAsk: (q: string) => Promise<{ ok: boolean; text: string }>;
       gameplan: (hint: string, brief?: { text: string; url: string; title: string }) => Promise<{ ok: true; data: GamePlan } | { ok: false; text: string }>;
