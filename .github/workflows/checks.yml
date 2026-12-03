@@ -27,6 +27,8 @@ jobs:
         if: github.actor != 'dependabot[bot]'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # hard spend guard (src/main/evalSpendCap.ts): the router eval costs about $0.02
+          MILO_EVAL_MAX_USD: "0.5"
           # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
           MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}

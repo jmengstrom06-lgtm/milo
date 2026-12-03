@@ -1,56 +1,107 @@
-// The PR bench workflows: a PR slice on each push, the full suite with the "full-evals" label, and a merge
-// gate that only goes green after a full pass on the exact commit. Read from the YAML so they can't drift.
+// The PR bench workflows, read from the YAML so they can't drift from tools/pr-evals.cjs:
+//   - a push runs at most the PR slice (only what that push changed), never the full suites, label or not
+//   - the full suites run only when the "full-evals" label is ADDED, or by hand on the PR's branch
+//   - the merge gates are green only after a full pass on the PR's CURRENT head sha (tools/pr-evals.cjs gate)
+//   - every real-AI job has a dollar cap and fails over it
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
+const require = createRequire(import.meta.url);
+const pe = require("../tools/pr-evals.cjs") as { SUITES: Record<string, string[]>; PATHS: Record<string, string[]>; FULL_NAME: Record<string, (s: string) => string> };
 const wf = (f: string) => fs.readFileSync(path.join(__dirname, "../.github/workflows", f), "utf8");
-const SLICE_EXPR = "(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals'))";
+const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "../package.json"), "utf8")) as { scripts: Record<string, string> };
+const MODE_SLICE = "${{ needs.changes.outputs.mode == 'pr' && 'pr' || '' }}";
+const MODE_NAME = "${{ needs.changes.outputs.mode == 'pr' && 'PR slice' || needs.changes.outputs.mode }}";
 
 describe("PR bench workflows", () => {
-  for (const f of ["writing-eval.yml", "sweep-eval.yml", "student-eval.yml"]) {
+  for (const [f, id] of [["writing-eval.yml", "writing-eval"], ["sweep-eval.yml", "sweep-eval"], ["student-eval.yml", "student-eval"]] as const) {
     const y = wf(f);
-    it(`${f}: a push runs the PR slice, the full-evals label (or a run by hand) runs everything`, () => {
-      expect(y).toContain(`EVAL_SLICE: \${{ ${SLICE_EXPR} && 'pr' || '' }}`);
+    it(`${f}: the slice or the full suite comes only from the planner (tools/pr-evals.cjs), never from a label being ON`, () => {
       expect(y).toMatch(/types: \[opened, synchronize, reopened, labeled\]/);
-      if (f === "student-eval.yml") {
-        // report-only (gates nothing): keeps its paths filter
-        expect(y).toContain("if: github.event.action != 'labeled' || github.event.label.name == 'full-evals'");
-      } else {
-        expect(y).toContain("if: needs.changes.outputs.eval == 'true' && (github.event.action != 'labeled' || github.event.label.name == 'full-evals')");
-        // the gate exists on every PR (no paths filter) so it can be a required check, and fails safe if unsure
-        expect(y).not.toMatch(/pull_request:[\s\S]*?\n\s+paths:/);
-        expect(y).toContain('if [ "$EVAL" = "false" ]; then');
-        expect(y).toContain('if [ "$EVAL" != "true" ]; then echo "::error::Could not tell which files changed; failing safe."; exit 1; fi');
-        expect(y).toMatch(/"src\/main\/gateway\.ts"/);
-        // a renamed bench file counts by its old name too
-        expect(y).toContain(".filename, (.previous_filename // empty)");
-      }
-      expect(y).toContain(`\${{ ${SLICE_EXPR} && 'PR slice' || 'full' }}`);
+      expect(y).toContain(`EVAL_SLICE: ${MODE_SLICE}`);
+      expect(y).toContain(`node tools/pr-evals.cjs plan ${id} "$EVENT" "$ACTION" "$LABEL" "$PARTIAL" "$pr_files" "$push_files"`);
+      // the old rule (label on = full on every push) is gone: a label being on decides nothing but taking it off
+      const uses = y.split("\n").filter((l) => l.includes("contains(github.event.pull_request.labels.*.name, 'full-evals')"));
+      expect(uses.every((l) => /^\s+if: github\.event_name == 'pull_request' && github\.event\.action == 'synchronize'/.test(l))).toBe(true);
+      // a push's own files, only on a plain fast-forward
+      expect(y).toContain('if [ "$cmp" = "ahead" ]; then');
+      expect(y).toContain(".filename, (.previous_filename // empty)");
+      expect(y).toContain(`${MODE_NAME})`);
+      expect(y).toContain("if: needs.changes.outputs.run != '' && needs.changes.outputs.run != '[]'");
     });
-    it(`${f}: a newer push cancels the older run; an unrelated label never cancels a real run`, () => {
+    it(`${f}: a newer push cancels the older run (one run per PR); an unrelated label never cancels a real run`, () => {
       expect(y).toMatch(/cancel-in-progress: true/);
       expect(y).toContain("(github.event.action == 'labeled' && github.event.label.name != 'full-evals') && github.run_id || 'run'");
     });
+    it(`${f}: every real-AI job has a dollar cap, enforced in the run and again at the end of the job`, () => {
+      expect(y).toContain("MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl");
+      expect(y).toMatch(/echo "MILO_EVAL_MAX_USD=\$\(node tools\/pr-evals\.cjs cap '?[\w${}. ]+'? '\$\{\{ needs\.changes\.outputs\.mode \}\}'\)" >> "\$GITHUB_ENV"/);
+      expect(y).toMatch(/- name: AI cost vs the cap\n\s+if: always\(\)\n\s+run: node tools\/cost-cap\.cjs cost\.jsonl "\$MILO_EVAL_MAX_USD"/);
+    });
   }
-  it("writing-eval's gate waits for every bench in its matrix, by the job name the benches get", () => {
+
+  for (const [f, id, gateName] of [["writing-eval.yml", "writing-eval", "full evals passed"], ["sweep-eval.yml", "sweep-eval", "sweep passed in full"]] as const) {
+    const y = wf(f);
+    it(`${f}: the required gate "${gateName}" exists on every PR, keeps its name, and checks the PR's CURRENT head`, () => {
+      // no paths filter: the gate must exist on every PR so it can be a required check
+      expect(y).not.toMatch(/pull_request:[\s\S]*?\n\s+paths:/);
+      expect(y).toMatch(new RegExp(`full-evals:\\n\\s+name: ${gateName}\\n\\s+needs: \\[changes, \\w+\\]\\n\\s+if: always\\(\\)`));
+      expect(y).toContain('head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha) || head=""');
+      expect(y).toContain(`node tools/pr-evals.cjs gate ${id} "$SHA" "$head" "$EVAL" "$NEED" "$RUNNER_TEMP/runs.jsonl" "$has_pr"`);
+      expect(y).toContain("{name, conclusion, head_sha, app: {slug: .app.slug}}");
+    });
+    it(`${f}: a run by hand counts only on the PR's own branch, and benches test the exact head commit`, () => {
+      expect(y).toContain('if [ "$EVENT" = "workflow_dispatch" ] && [ "$head" != "${{ github.sha }}" ]; then');
+      expect(y).toContain("ref: ${{ needs.changes.outputs.sha }}");
+      expect(y).toMatch(/pr:\n\s+description: "PR number/);
+    });
+    it(`${f}: the path map still covers every file it used to (nothing lost by moving it into the planner)`, () => {
+      const old =
+        id === "writing-eval"
+          ? ["src/main/writing.ts", "src/main/docEdit.ts", "src/main/citations.ts", "src/main/discussions.ts", "src/main/reading.ts", "evals/run-writing.ts", "src/main/docAgent.ts", "src/main/docWork.ts", "evals/run-docwork.ts", "src/main/classData.ts", "src/main/classesAsk.ts", "evals/run-classes.ts", "src/main/assignmentWork.ts", "evals/run-assignments.ts", "src/main/assignmentSpec.ts", "src/main/assignmentWriter.ts", "src/main/assignmentOpen.ts", "src/main/brain.ts", "src/renderer/problemQueue.ts", "evals/run-area.ts", "evals/run-guide.ts", "src/main/sweepCore.ts", "evals/fixtures/", "evals/slice.ts", ".github/workflows/writing-eval.yml", "src/main/gateway.ts", "src/main/usage.ts"]
+          : ["src/main/sweepCore.ts", "src/main/brain.ts", "evals/worksheets.ts", "evals/run-sweep.ts", "evals/hardSheets.ts", "evals/slice.ts", ".github/workflows/sweep-eval.yml", "src/main/gateway.ts", "src/main/usage.ts"];
+      for (const p of old) expect(pe.PATHS[id]).toContain(p);
+    });
+  }
+
+  it("writing-eval runs the planner's benches by the job name the gate looks for, and each bench has a script", () => {
     const y = wf("writing-eval.yml");
-    const matrix = y.match(/bench:\s*\[([^\]]+)\]/)![1].split(",").map((x) => x.trim());
-    const want = y.match(/want="([^"]+)"/)![1].split(" ");
-    expect([...want].sort()).toEqual([...matrix].sort());
-    expect(y).toContain("name: bench (${{ matrix.bench }}, ${{");
-    expect(y).toContain("s/^bench (\\(.*\\), full)$/\\1/p");
-    expect(y).toMatch(/full-evals:\n\s+name: full evals passed\n\s+needs: \[changes, writing\]\n\s+if: always\(\)/);
+    expect(y).toContain("bench: ${{ fromJSON(needs.changes.outputs.run) }}");
+    expect(y).toContain(`name: bench (\${{ matrix.bench }}, ${MODE_NAME})`);
+    for (const b of pe.SUITES["writing-eval"]) {
+      expect(pkg.scripts[`eval:${b}`]).toBeTruthy();
+      expect(pe.FULL_NAME["writing-eval"](b)).toBe(`bench (${b}, full)`);
+    }
+    // a push takes the label off, so adding it again is the one way to start a full run
+    expect(y).toContain('gh api -X DELETE "repos/${{ github.repository }}/issues/$PR/labels/full-evals"');
+    // a run by hand that narrows the cases is "partial", never "full"
+    expect(y).toContain("PARTIAL: ${{ github.event.inputs.only != '' || github.event.inputs.doc_only != '' || github.event.inputs.classes_only != '' }}");
   });
-  it("sweep-eval's gate looks for the full sweep job by name", () => {
+  it("sweep-eval's gate name matches its job name", () => {
     const y = wf("sweep-eval.yml");
-    expect(y).toContain("name: sweep (${{");
-    expect(y).toContain('.name == "sweep (full)"');
+    expect(y).toContain(`name: sweep (${MODE_NAME})`);
+    expect(pe.FULL_NAME["sweep-eval"]("sweep")).toBe("sweep (full)");
+    expect(y).toContain("PARTIAL: ${{ github.event.inputs.only != '' }}");
   });
-  it("the nightly never runs a PR slice: full, or a planned sample", () => {
+  it("student-eval stays report-only with its paths filter, but its dollar cap can fail the job", () => {
+    const y = wf("student-eval.yml");
+    expect(y).toMatch(/pull_request:[\s\S]*?\n\s+paths:/);
+    expect(y).toContain(`name: student (${MODE_NAME})`);
+    expect(y.match(/continue-on-error: true/g)?.length).toBe(2);
+    expect(y).not.toMatch(/- name: AI cost vs the cap\n\s+if: always\(\)\n\s+continue-on-error/);
+  });
+  it("the nightly never runs a PR slice: full, or a planned sample; every suite has a dollar cap", () => {
     const y = wf("nightly.yml");
     expect(y).not.toMatch(/EVAL_SLICE:\s*pr|EVAL_SLICE=pr/);
     expect(y).toContain('node tools/suite-plan.cjs "${{ matrix.suite }}"');
     expect(y).toMatch(/export EVAL_SLICE=sample EVAL_SEED/);
+    expect(y).toContain('MILO_EVAL_MAX_USD=$(node tools/pr-evals.cjs cap "${{ matrix.suite }}" full)');
+    expect(y).toContain("export MILO_EVAL_MAX_USD");
+    expect(y).toContain('if [ -n "${MILO_EVAL_MAX_USD:-}" ]; then node tools/cost-cap.cjs "$MILO_COST_LOG" "$MILO_EVAL_MAX_USD" | tee -a run.log || CODE=1; fi');
+  });
+  it("the router eval on every push has a dollar cap", () => {
+    expect(wf("checks.yml")).toMatch(/MILO_EVAL_MAX_USD: "0\.5"/);
   });
 });

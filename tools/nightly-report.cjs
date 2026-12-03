@@ -113,6 +113,20 @@ function lastFullCost(history, suite) {
   return null;
 }
 
+/**
+ * One line: the nightly's AI spend over the last 7 days (tonight plus the history lines of the 6 days before),
+ * streamed calls included, and the month that rate makes. PR runs are not in it (they aren't on the scorecard). (pure)
+ */
+function weekLine(rows, history, now = Date.now()) {
+  const usdOf = (s) => (typeof s.cost_usd === "number" ? s.cost_usd : 0) + (typeof s.stream_usd === "number" ? s.stream_usd : 0);
+  const tonight = rows.reduce((n, r) => n + usdOf(r), 0);
+  const since = now - 6.5 * 864e5;
+  const past = (history || []).filter((c) => c && Array.isArray(c.suites) && Date.parse(c.date) >= since && Date.parse(c.date) < now);
+  const usd = tonight + past.reduce((n, c) => n + c.suites.reduce((m, s) => m + usdOf(s), 0), 0);
+  const nights = past.length + 1;
+  return `Last 7 days, nightly only: ${money(usd)} over ${nights} night${nights === 1 ? "" : "s"} (about ${money((usd / nights) * 30)} a month at that rate). PR runs are not counted here.`;
+}
+
 /** Lines on tonight's AI spend: per suite, what ran (full or sampled) and what sampling saved. (pure) */
 function costLines(rows, history) {
   const ai = rows.filter((r) => typeof r.cost_usd === "number" && (r.cost_usd > 0 || r.mode === "sample"));
@@ -120,6 +134,9 @@ function costLines(rows, history) {
   const total = rows.reduce((n, r) => n + (r.cost_usd || 0), 0);
   const stream = rows.reduce((n, r) => n + (r.stream_usd || 0), 0);
   const out = [`Measured AI cost of Milo's own non-streaming calls: ${money(total)}${stream ? `, plus ${money(stream)} of streamed calls` : ""}. The fake student's harness models count inside "student".`];
+  try {
+    out.push("", weekLine(rows, history));
+  } catch {}
   if (!sampled.length) out.push("", "Every suite ran in full tonight.");
   else {
     let saved = 0;
@@ -195,4 +212,4 @@ if (require.main === module) {
     }
   }
 }
-module.exports = { build, scorecard, compare, passTotal, rowsOf, withMissing, costLines, lastFullCost, cacheShare };
+module.exports = { build, scorecard, compare, passTotal, rowsOf, withMissing, costLines, lastFullCost, cacheShare, weekLine };

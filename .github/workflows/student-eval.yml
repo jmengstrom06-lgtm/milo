@@ -3,15 +3,17 @@
 # It also runs every night as the "student" suite in nightly.yml. Capped at $2 a run (STUDENT_BUDGET).
 # Here it reports and doesn't block: a Milo finding shouldn't hold up a PR about the harness. The scores
 # go to the job summary; the nightly "student" suite is the one that fails on them.
-# Cost: each push to a PR runs the fixed PR slice (6 of the 12 scenarios, every starting point; EVAL_SLICE=pr),
-# then a slice of the fixed PR crowd (evals/student/crowd.ts, PR_CROWD_SEED).
-# The "full-evals" label runs every scenario. By hand = every scenario.
+# Cost (tools/pr-evals.cjs): a push runs the fixed PR slice (EVAL_SLICE=pr), then a slice of the fixed PR crowd
+# (evals/student/crowd.ts, PR_CROWD_SEED), only when THAT push changed the fake student's files. Every scenario
+# runs only when the "full-evals" label is ADDED, or by hand. A push never runs them all, label or not.
+# The job has a dollar cap (MILO_EVAL_MAX_USD, both runs together): over it, the job fails even though the
+# scores themselves only report.
 name: student-eval
 on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Scenario ids, comma separated (empty = all)"
+        description: "Scenario ids, comma separated (empty = all; set = a partial run)"
         default: ""
   pull_request:
     types: [opened, synchronize, reopened, labeled]
@@ -26,15 +28,60 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Slice, full or nothing, and (on a push) whether THIS push changed the fake student's files
+  changes:
+    name: eval paths changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.c.outputs.run }}
+      mode: ${{ steps.c.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          PARTIAL: ${{ github.event.inputs.only != '' }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          pr_files=""; push_files=""
+          if [ -n "$PR" ]; then
+            pr_files="$RUNNER_TEMP/pr-files.txt"
+            gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' > "$pr_files" || pr_files="$RUNNER_TEMP/unreadable-pr-files"
+          fi
+          if [ "$ACTION" = "synchronize" ] && [ -n "$BEFORE" ] && [ -n "$AFTER" ]; then
+            cmp=$(gh api "repos/${{ github.repository }}/compare/$BEFORE...$AFTER" --jq '.status' 2>/dev/null || echo "")
+            if [ "$cmp" = "ahead" ]; then
+              push_files="$RUNNER_TEMP/push-files.txt"
+              gh api "repos/${{ github.repository }}/compare/$BEFORE...$AFTER" --paginate --jq '.files[] | .filename, (.previous_filename // empty)' > "$push_files" || push_files=""
+            fi
+          fi
+          node tools/pr-evals.cjs plan student-eval "$EVENT" "$ACTION" "$LABEL" "$PARTIAL" "$pr_files" "$push_files" >> "$GITHUB_OUTPUT"
+
   student:
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-evals'
-    name: student (${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'PR slice' || 'full' }})
+    needs: changes
+    if: needs.changes.outputs.run != '' && needs.changes.outputs.run != '[]'
+    name: student (${{ needs.changes.outputs.mode == 'pr' && 'PR slice' || needs.changes.outputs.mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       TZ: America/Chicago
-      EVAL_SLICE: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'pr' || '' }}
+      EVAL_SLICE: ${{ needs.changes.outputs.mode == 'pr' && 'pr' || '' }}
+      # both runs (student, then crowd) write here; the cap counts them together
+      MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,6 +90,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Dollar cap for this job
+        shell: bash
+        run: echo "MILO_EVAL_MAX_USD=$(node tools/pr-evals.cjs cap student '${{ needs.changes.outputs.mode }}')" >> "$GITHUB_ENV"
       - name: Fake student (real AI)
         continue-on-error: true
         env:
@@ -75,6 +125,10 @@ jobs:
             grep -E '^(CROWD|PASS|FAIL|MISS|   !!|   ~|Crowd:)' crowd.log || echo "(no results: see the log)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # not report-only: a job over its dollar cap fails
+      - name: AI cost vs the cap
+        if: always()
+        run: node tools/cost-cap.cjs cost.jsonl "$MILO_EVAL_MAX_USD"
       - name: Save results
         if: always()
         uses: actions/upload-artifact@v4

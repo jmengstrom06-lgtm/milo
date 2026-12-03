@@ -13,12 +13,21 @@ a sample only changes WHICH cases run on a given push or night, never what a cas
 
 - `EVAL_SLICE=pr` (evals/slice.ts) runs a fixed subset of each bench: every category, `ceil(n / 3)` of each.
   The exact cases are in [EVAL_SLICES.md](EVAL_SLICES.md) (`npm run eval:slices`; a unit test keeps it current).
-- `writing-eval`, `sweep-eval` and `student-eval` run the slice on each push to a PR, and cancel a run that a
-  newer push made pointless.
-- Add the **`full-evals`** label when the PR is ready to merge: that run, and every push while the label is on,
-  is the full suite. Running a workflow by hand is always full. The nightly is always full or a planned sample.
+- `writing-eval`, `sweep-eval` and `student-eval` run the slice on a push to a PR only for the benches whose
+  inputs THAT push changed (a docs fix or a merge of main runs no AI), and cancel a run that a newer push made
+  pointless. A push never runs the full suites, and it takes the `full-evals` label off.
+- Add the **`full-evals`** label when the PR is final: the full suites run ONCE on that commit, and only the
+  benches whose inputs the PR changes (tools/pr-evals.cjs; untouched benches count as passed). After another push,
+  add the label again. A run by hand with a PR number (on the PR's branch) also counts. The nightly is always full
+  or a planned sample.
 - The checks **`full evals passed`** (writing-eval) and **`sweep passed in full`** (sweep-eval) are green only
-  when every bench passed in FULL on that exact commit. A slice run leaves them red on purpose.
+  when every bench the PR touches passed in FULL on the PR's CURRENT head commit. A slice run leaves them red.
+- Every real-AI job has a hard dollar cap (`MILO_EVAL_MAX_USD`, src/main/evalSpendCap.ts and tools/cost-cap.cjs):
+  over it, the job stops and fails. Caps are in tools/pr-evals.cjs (`CAPS`).
+
+Why (Dec 2 2026): the $200/month test workspace hit its cap two days into the month. Since Nov 30, writing-eval
+ran 115 full bench jobs and 192 slice jobs, sweep-eval 16 full and 15 slice, student-eval 14 full and 38 slice,
+because every push to a labelled PR (fix rounds, merges of main, reruns) re-ran the full suites.
 
 Slice cost per push, weighting each bench by its baseline cost: writing about 55%, doc 37%, classes 38%,
 assignments about 70% (its stop-and-finish, research-down, self-check and problem-set tests are each their own
@@ -100,3 +109,12 @@ the doc bench's checker calls, and the router's accuracy part.
 Nothing to run by hand: the first nightly after this merges shows, per suite, "Cost" next to "Last full" (the old
 nightly lines count as full) and the cache share of input. Sampled suites list what sampling saved. For PRs, the
 `full evals passed` gate and the job names (`bench (doc, PR slice)` / `bench (doc, full)`) show what each push ran.
+
+## The judge model (Dec 2 2026)
+
+The only AI grader in the benches is the fake student's judge (evals/student/judge.ts). It already runs on the
+cheapest tier: `judgeModel()` is `HARNESS_JUDGE_MODEL`, else `HARNESS_MODEL` / `STUDENT_MODEL`, else Milo's fast
+model (Haiku), and no workflow sets those. Every other bench is graded by code. So there is no stronger judge to
+swap out. If a judge is ever moved to a stronger model, any switch back down still needs
+`npm run eval:calibrate-judge -- <model>` with lenient = 0 (it was not run on Dec 2: the API workspace was paused
+at its spend cap).

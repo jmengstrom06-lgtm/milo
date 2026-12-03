@@ -9,7 +9,7 @@ developer, read this, then MILO_CAPABILITY_MATRIX.md and MILO_KNOWN_FAILURES.md.
 |---|---|---|---|
 | `checks` | every push and PR | typecheck, ~1,200 unit tests, real-AI router eval, workflow lint (actionlint + shellcheck) | check run on the commit |
 | `mac-smoke` | PRs touching src/ | builds Milo.app on macOS and runs 10 smoke flows on the real app, then 3 checks for crashes and errors | check run |
-| `writing-eval`, `sweep-eval`, `student-eval` | PRs touching their code (student is report-only) | real-AI benches: the fixed PR slice on each push, the full suite with the `full-evals` label | check runs `bench (<bench>, PR slice / full)`, and the gates `full evals passed` / `sweep passed in full` |
+| `writing-eval`, `sweep-eval`, `student-eval` | PRs touching their code (student is report-only) | real-AI benches: a push runs the PR slice of only the benches that push changed; the full suites run once, when the `full-evals` label is added (only the benches the PR touches) | check runs `bench (<bench>, PR slice / full)`, and the gates `full evals passed` / `sweep passed in full` |
 | `security` | PRs, main, weekly | CodeQL, gitleaks, npm audit, bundle secret scan | check run |
 | `nightly` | 08:13 UTC, backup 09:47 UTC (2:13/3:47am CST) | every suite + Mac build + Mac smoke + fake student + the seeded student crowd (`crowd`); a gate prevents double runs. A real-AI suite unchanged since its last green full night runs in full every 3rd night and as a 20% sample between (never after a failure) | report job log after `===== NIGHTLY REPORT =====` |
 | scorecard | end of each nightly on main | appends one JSON line (numbers only) to branch `reliability-data` / `scorecard.jsonl`; report shows better/worse vs last night | the branch history |
@@ -21,22 +21,45 @@ GitHub's cron is best-effort (it skipped the nightly on Dec 1 2026): that is why
 watchdog. GitHub also disables scheduled workflows in a public repo after 60 days without commits.
 
 ## Budgets
-- AI for tests: the "milo tests" Anthropic workspace key (GitHub secret ANTHROPIC_API_KEY), capped at $100/month.
-  The nightly report shows measured cost per suite (non-streaming and streamed apart), how each suite ran (full or
-  sample), what sampling saved, and the prompt cache's share of input; the fake student caps itself at $2.
-  How the costs are kept down: docs/engineering/AI_TEST_COSTS.md.
+- AI for tests: the "milo tests" Anthropic workspace key (GitHub secret ANTHROPIC_API_KEY), capped at $200/month.
+  It hit that cap on Dec 2 2026, two days into the month: every push to a PR with the `full-evals` label re-ran
+  the full suites (115 full bench jobs and 192 slice jobs in writing-eval alone). The merge rule below fixes that.
+  The nightly report shows measured cost per suite (non-streaming and streamed apart), the last 7 days of nightly
+  spend and the month that rate makes, how each suite ran (full or sample), what sampling saved, and the prompt
+  cache's share of input. How the costs are kept down: docs/engineering/AI_TEST_COSTS.md.
+- **Hard dollar cap per job.** Every real-AI job (PR benches, nightly suites, the router eval in `checks`) runs
+  with `MILO_EVAL_MAX_USD`. Every AI call goes through the gateway, which counts it (streamed calls too, priced
+  exactly like the cost log the nightly reads); past the cap the bench prints `FAIL COST CAP` and exits with an
+  error before its next call (src/main/evalSpendCap.ts). At the end of the job `tools/cost-cap.cjs` adds up the
+  job's whole cost log and fails the job if it is over (it never passes on a cap). Caps (tools/pr-evals.cjs
+  `CAPS`, about 2x the measured cost): $3 per bench full run ($4 for the student job: student + crowd); PR slices
+  $0.50, assignments $1.50 (its slice costs about $1.13), sweep $0.75, student $1.50; router eval $0.50.
+  A cap that is hit is a finding: find out why the run cost that much before raising it.
 
 ## Real-AI benches on a PR (the merge rule)
-1. While the PR is changing, each push runs the fixed PR slice of the benches its files touch (every category, a
-   third of the cases; docs/engineering/EVAL_SLICES.md). A slice failure is a finding: fix it before going on.
-2. When the PR is ready to merge (reviewed, nothing left to push), add the label `full-evals`. That runs the full
-   suites on the head commit.
-3. **Merge only after a green full run on the exact commit that was reviewed**: the `full evals passed` (and, if
-   it ran, `sweep passed in full`) check must be green on the PR's head sha. A push after the full run needs a new
-   full run (the label stays on, so it runs by itself). Never merge on a slice.
-4. GitHub enforces this: `full evals passed` and `sweep passed in full` are required checks on main (with
-   `checks`). Both run on every PR; when a PR touches no bench code they pass at once ("nothing to gate"), and if
-   the changed-file list can't be read they fail (safe side).
+1. While the PR is changing, a push runs the fixed PR slice (every category, a third of the cases;
+   docs/engineering/EVAL_SLICES.md) of only the benches whose inputs THAT push changed. A push that changes no
+   bench input (docs, an unrelated fix, merging main in) runs no real AI at all. A slice failure is a finding:
+   fix it before going on. A newer push cancels the older run.
+2. **A push never runs the full suites**, label or not. A push also takes the `full-evals` label off (the full
+   run it had is for an older commit now).
+3. When the PR is ready to merge (reviewed, nothing left to push), **add the label `full-evals`** on that final
+   commit. That runs the full suites ONCE on the PR's head commit, and only the benches whose inputs the PR
+   changes (the path map in tools/pr-evals.cjs, then each bench's import graph, as tools/suite-plan.cjs hashes
+   it). A changed bench file that no bench's inputs list runs every bench (can't tell, so the safe side).
+   By hand instead: Actions, writing-eval (or sweep-eval), Run workflow **on the PR's branch** with the PR number
+   (`gh workflow run writing-eval.yml --ref <branch> -f pr=<n>`). A run by hand that narrows the cases (`only`,
+   `doc_only`, `classes_only`) is "partial" and never counts as full.
+4. **Push after that? Add the label again** (it was taken off) on the new final commit. Every push needs a new
+   full run before merging, so push fixes first and add the label last.
+5. **Merge only after a green full run on the exact commit that was reviewed**: `full evals passed` (and
+   `sweep passed in full`) must be green on the PR's head sha. GitHub enforces this: both are required checks on
+   main (with `checks`). The gate (`node tools/pr-evals.cjs gate`) reads the PR's head sha at that moment and
+   fails if the run was for an older commit; it counts only green `bench (<bench>, full)` / `sweep (full)` check
+   runs made by GitHub Actions on that sha. Benches the PR doesn't touch count as passed. When a PR touches no
+   bench code the gates pass at once ("nothing to gate"); if the changed files, the PR's head or the plan can't
+   be read, they fail (safe side). The red message says what to do: "Full evals not run for this sha ... add the
+   'full-evals' label".
 - Supabase test copy: free plan project milo-test. Live Supabase is never used by tests.
 - Mac runners: free (public repo).
 
@@ -109,7 +132,7 @@ How the nightly supervisor uses them (after the nightly report):
 
 ## Rules for every fix
 Reproduce, write the failing test, find the root cause (see RC1-RC5 in MILO_KNOWN_FAILURES.md), smallest durable
-fix, run related + full tests, independent review, add `full-evals`, then merge by the rules above. Never weaken, skip or delete a
+fix, run related + full tests, independent review, add `full-evals` on the final commit (again after any push), then merge by the rules above. Never weaken, skip or delete a
 test or lower a bar to make something pass. Never claim success without the check that proves it.
 
 ## Resuming after a context reset

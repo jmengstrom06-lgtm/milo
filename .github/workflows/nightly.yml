@@ -1,7 +1,7 @@
 # Nightly: every test Milo has, against the real AI, while Jake sleeps. 2:13am Central.
 # Each test writes a one-line status; the last job turns them into nightly-report.md, which the
 # nightly supervisor (a Claude scheduled task) reads to fix what broke and write the morning report.
-# Uses the "milo tests" API key (capped at $100/month). Run by hand: Actions → nightly → Run workflow.
+# Uses the "milo tests" API key (capped at $200/month; each suite also has its own dollar cap, tools/pr-evals.cjs). Run by hand: Actions → nightly → Run workflow.
 # Cost: a real-AI suite whose inputs haven't changed since its last green full night runs in full every 3rd
 # night and as a date-seeded 20% sample in between (tools/suite-plan.cjs). A suite that failed last time,
 # or whose code, fixtures or model changed, always runs in full. "full" below forces every suite in full.
@@ -107,6 +107,12 @@ jobs:
         run: |
           set -o pipefail
           : > "$MILO_COST_LOG"
+          # hard spend guard: a real-AI suite over its dollar cap stops spending and fails (src/main/evalSpendCap.ts).
+          # Not the unit tests: they make no AI calls, and their fake usage must not trip a cap.
+          if [ "${{ matrix.suite }}" != "unit" ]; then
+            MILO_EVAL_MAX_USD=$(node tools/pr-evals.cjs cap "${{ matrix.suite }}" full)
+            export MILO_EVAL_MAX_USD
+          fi
           if [ "$SUITE_MODE" = "sample" ]; then
             EVAL_SEED=$(date -u +%F)
             export EVAL_SLICE=sample EVAL_SEED
@@ -121,6 +127,8 @@ jobs:
           set +e
           bash -c "$CMD" 2>&1 | tee run.log
           CODE=$?
+          # the job's whole AI cost vs its cap: over it, the suite fails (it never passes on a cap)
+          if [ -n "${MILO_EVAL_MAX_USD:-}" ]; then node tools/cost-cap.cjs "$MILO_COST_LOG" "$MILO_EVAL_MAX_USD" | tee -a run.log || CODE=1; fi
           set -e
           SECS=$(( $(date +%s) - START ))
           node tools/nightly-status.cjs "${{ matrix.suite }}" "$CODE" "$SECS" run.log "$MILO_COST_LOG"
