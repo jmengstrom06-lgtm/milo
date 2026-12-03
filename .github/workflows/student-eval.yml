@@ -42,8 +42,14 @@ jobs:
       mode: ${{ steps.c.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          sparse-checkout: tools
+          node-version: 22
+          cache: npm
+      # esbuild, for the bench's import graph (which changed files count)
+      - run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - id: c
         env:
           GH_TOKEN: ${{ github.token }}
@@ -155,9 +161,14 @@ jobs:
       - name: Record this job's AI cost
         id: costname
         if: always()
-        run: echo "name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'student')" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          # a job whose cost can't be recorded fails visibly: the budget guards would undercount it
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'student') || name=""
+          if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: always() && steps.costname.outputs.name != ''
+        if: always() && steps.costname.outcome == 'success'
         with:
           name: ${{ steps.costname.outputs.name }}
           path: cost.jsonl

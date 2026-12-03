@@ -44,9 +44,14 @@ jobs:
       - name: Record this job's AI cost
         id: costname
         if: always()
-        run: echo "name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' preflight)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          # a job whose cost can't be recorded fails visibly: the budget guards would undercount it
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' preflight) || name=""
+          if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: always() && steps.costname.outputs.name != ''
+        if: always() && steps.costname.outcome == 'success'
         with:
           name: ${{ steps.costname.outputs.name }}
           path: cost.jsonl

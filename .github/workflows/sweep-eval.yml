@@ -65,7 +65,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.pr.outputs.sha }}
-          sparse-checkout: tools
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # esbuild, for the bench's import graph (which changed files count)
+      - run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - id: c
         env:
           GH_TOKEN: ${{ github.token }}
@@ -159,9 +166,14 @@ jobs:
       - name: Record this job's AI cost
         id: costname
         if: always()
-        run: echo "name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'sweep')" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          # a job whose cost can't be recorded fails visibly: the budget guards would undercount it
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'sweep') || name=""
+          if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: always() && steps.costname.outputs.name != ''
+        if: always() && steps.costname.outcome == 'success'
         with:
           name: ${{ steps.costname.outputs.name }}
           path: cost.jsonl
@@ -191,7 +203,9 @@ jobs:
           sparse-checkout: tools
       - env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.changes.outputs.sha || github.event.pull_request.head.sha || github.sha }}
+          # the commit the plan was made for, and the one this run is about: they must be the same
+          SHA: ${{ needs.changes.outputs.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
           EVAL: ${{ needs.changes.outputs.eval }}
           NEED: ${{ needs.changes.outputs.need }}
@@ -208,4 +222,4 @@ jobs:
           fi
           gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
             --jq '.check_runs[] | {name, conclusion, head_sha, app: {slug: .app.slug}}' > "$RUNNER_TEMP/runs.jsonl" || : > "$RUNNER_TEMP/runs.jsonl"
-          node tools/pr-evals.cjs gate sweep-eval "$SHA" "$head" "$EVAL" "$NEED" "$RUNNER_TEMP/runs.jsonl" "$has_pr"
+          node tools/pr-evals.cjs gate sweep-eval "$SHA" "$head" "$EVAL" "$NEED" "$RUNNER_TEMP/runs.jsonl" "$has_pr" "$EVENT_SHA"

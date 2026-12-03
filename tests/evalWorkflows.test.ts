@@ -49,7 +49,12 @@ describe("PR bench workflows", () => {
       expect(y).not.toMatch(/pull_request:[\s\S]*?\n\s+paths:/);
       expect(y).toMatch(new RegExp(`full-evals:\\n\\s+name: ${gateName}\\n\\s+needs: \\[changes, \\w+\\]\\n\\s+if: always\\(\\)`));
       expect(y).toContain('head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha) || head=""');
-      expect(y).toContain(`node tools/pr-evals.cjs gate ${id} "$SHA" "$head" "$EVAL" "$NEED" "$RUNNER_TEMP/runs.jsonl" "$has_pr"`);
+      expect(y).toContain(`node tools/pr-evals.cjs gate ${id} "$SHA" "$head" "$EVAL" "$NEED" "$RUNNER_TEMP/runs.jsonl" "$has_pr" "$EVENT_SHA"`);
+      // the plan's commit, strictly from the plan job, against the commit the event is about
+      expect(y).toContain("SHA: ${{ needs.changes.outputs.sha }}\n");
+      expect(y).toContain("EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}");
+      // the plan job builds the import graphs (which changed files count)
+      expect(y).toContain("- run: npm ci --ignore-scripts");
       expect(y).toContain("{name, conclusion, head_sha, app: {slug: .app.slug}}");
     });
     it(`${f}: a run by hand counts only on the PR's own branch, and benches test the exact head commit`, () => {
@@ -95,7 +100,7 @@ describe("PR bench workflows", () => {
   it("the nightly never runs a PR slice: full, or a planned sample; every suite has a dollar cap", () => {
     const y = wf("nightly.yml");
     expect(y).not.toMatch(/EVAL_SLICE:\s*pr|EVAL_SLICE=pr/);
-    expect(y).toContain('node tools/suite-plan.cjs "${{ matrix.suite }}"');
+    expect(y).toContain('node tools/suite-plan.cjs --night "$RUNNER_TEMP/history.jsonl" > "$RUNNER_TEMP/plan.json"');
     expect(y).toMatch(/export EVAL_SLICE=sample EVAL_SEED/);
     expect(y).toContain('MILO_EVAL_MAX_USD=$(node tools/pr-evals.cjs cap "${{ matrix.suite }}" full)');
     expect(y).toContain("export MILO_EVAL_MAX_USD");
@@ -115,8 +120,12 @@ describe("PR bench workflows", () => {
       // the per-job check is for re-runs (the first attempt was checked by the plan job)
       expect(y).toMatch(/- name: Daily real-AI budget\n\s+if: github\.run_attempt > 1\n/);
       expect(y).toContain("retention-days: 40");
-      expect(y).toContain("node tools/daily-spend.cjs name cost.jsonl");
+      expect(y).toContain("name=$(node tools/daily-spend.cjs name cost.jsonl");
       expect(y).toContain("name: ${{ steps.costname.outputs.name }}");
+      // a cost record that can't be named or uploaded fails the job visibly
+      expect(y).toContain(`if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi`);
+      expect(y).toContain("if: always() && steps.costname.outcome == 'success'");
+      expect(y).not.toMatch(/upload-artifact@v4\n\s+if: always\(\) && steps\.costname[^\n]*\n\s+continue-on-error/);
       expect(y.match(/actions: read/g)?.length).toBeGreaterThanOrEqual(2);
     }
     for (const f of ["writing-eval.yml", "sweep-eval.yml"]) {
@@ -124,8 +133,15 @@ describe("PR bench workflows", () => {
       expect(wf(f)).toContain('if [ "$CHANGES" != "success" ]; then');
     }
     const checks = wf("checks.yml");
-    expect(checks.indexOf("node tools/daily-spend.cjs check pr '[\"router\"]'")).toBeGreaterThan(-1);
-    expect(checks.indexOf("daily-spend.cjs check")).toBeLessThan(checks.indexOf("run: npm run eval\n"));
+    // the required `checks` job never goes red over the budget: it only skips the router eval
+    expect(checks).toContain("if node tools/daily-spend.cjs check pr '[\"router\"]'; then");
+    expect(checks).toContain('echo "run=false" >> "$GITHUB_OUTPUT"');
+    expect(checks).toContain("if: github.actor != 'dependabot[bot]' && steps.budget.outputs.run == 'true'");
+    const budgetStep = checks.slice(checks.indexOf("- name: Real-AI budget"), checks.indexOf("- name: Router evals"));
+    expect(budgetStep).not.toMatch(/\n\s+run: node tools\/daily-spend\.cjs check/);
+    expect(checks.indexOf("Real-AI budget")).toBeLessThan(checks.indexOf("run: npm run eval\n"));
+    // typecheck and unit tests come first and don't depend on the budget
+    expect(checks.indexOf("run: npm run typecheck")).toBeLessThan(checks.indexOf("Real-AI budget"));
     expect(checks).toMatch(/MILO_DAILY_MAX_USD: "5"\n\s+MILO_MONTH_MAX_USD: "90"/);
     const pre = wf("preflight-eval.yml");
     expect(pre).toContain("node tools/daily-spend.cjs check full '[\"preflight\"]'");
@@ -133,12 +149,17 @@ describe("PR bench workflows", () => {
     const nightly = wf("nightly.yml");
     expect(nightly).toContain("node tools/daily-spend.cjs nightly");
     expect(nightly).toMatch(/MILO_DAILY_MAX_USD: "5"\n\s+MILO_MONTH_MAX_USD: "90"/);
-    // off nights pay for nothing; the budget never turns an off night into a paid one
+    // off nights pay for nothing; the gate's plan within the budget decides each suite's mode
     expect(nightly).toContain('if [ "$SUITE_MODE" = "off" ]; then');
-    expect(nightly).toContain('if [ "$mode" != "off" ] && [ "$BUDGET" = "blocked" ]; then');
-    expect(nightly).toContain('elif [ "$mode" = "full" ] && [ "$BUDGET" = "sample" ]; then');
-    expect(nightly).toContain("BUDGET: ${{ needs.gate.outputs.budget || 'sample' }}");
+    expect(nightly).toContain('node tools/daily-spend.cjs nightly "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"');
+    expect(nightly).toContain("MODES: ${{ needs.gate.outputs.modes }}");
+    // a re-run (or a night with no plan from the gate) checks the budget again for its suite
+    expect(nightly).toContain('[ "$ATTEMPT" -gt 1 ] && recheck=true');
+    expect(nightly).toContain('if [ -z "$mode" ]; then mode=sample; why="no plan from the gate: a sample"; recheck=true; fi');
+    expect(nightly).toMatch(/if \[ "\$mode" = "blocked" \] \|\| ! node tools\/daily-spend\.cjs check "\$mode"/);
     expect(nightly).toContain('if [ "$SUITE_MODE" = "blocked" ]; then');
-    expect(nightly).toContain("'nightly-${{ matrix.suite }}')\" >> \"$GITHUB_OUTPUT\"");
+    // the student-eval plan job builds the import graph too
+    expect(wf("student-eval.yml")).toContain("- run: npm ci --ignore-scripts");
+    expect(nightly).toContain("name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'nightly-${{ matrix.suite }}')");
   });
 });

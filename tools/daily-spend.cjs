@@ -15,8 +15,8 @@
 //   node tools/daily-spend.cjs name <cost.jsonl> <run id> <attempt> <job key>   -> the artifact name
 //   node tools/daily-spend.cjs check <mode> <suites json>   (needs GH_TOKEN, GITHUB_REPOSITORY)
 //        exit 0 = go ahead; 1 = blocked (the ::error:: line says why)
-//   node tools/daily-spend.cjs nightly <plan json>   {suite: full|sample|off} (or a list, all full)
-//        -> budget=full|sample|blocked (for $GITHUB_OUTPUT): "full" = tonight's plan as is
+//   node tools/daily-spend.cjs nightly <plan.json>   (tools/suite-plan.cjs --night)
+//        -> modes={suite: full|sample|off|blocked}, whys={...} (for $GITHUB_OUTPUT)
 const fs = require("fs");
 const { execFileSync } = require("child_process");
 
@@ -66,8 +66,13 @@ function costFromName(name) {
   return m ? Number(m[1]) / 1e6 : null;
 }
 
-/** The calendar day in Chicago, e.g. "2026-12-02". (pure) */
-const chicagoDay = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+/** The calendar day in Chicago, e.g. "2026-12-02". Throws on anything else (a runtime with another date format):
+ *  the caller then treats the totals as unreadable, so no full run. (pure) */
+function chicagoDay(t) {
+  const d = new Date(t).toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error(`unexpected Chicago date "${d}" for ${t}`);
+  return d;
+}
 
 /** The total of the cost artifacts whose Chicago day starts with `prefix` ("2026-12-02" a day, "2026-12" a month). (pure) */
 function totalFor(artifacts, prefix) {
@@ -123,24 +128,53 @@ function decideBoth({ day, month, mode, expected, dayCap, monthCap: mCap }) {
   return { ok: true, msg: `${d.msg} ${m.msg} This ${mode} run is expected to cost about $${expected.toFixed(2)}.` };
 }
 
-/** What tonight's plan is expected to cost: { suite: "full" | "sample" | "off" }. (pure) */
-function planCost(modes) {
-  return Object.entries(modes || {}).reduce((n, [s, m]) => n + (m === "off" ? 0 : expectedCost(m === "sample" ? "sample" : "full", [s])), 0);
-}
-
 /**
- * For the nightly: tonight's plan if it fits, else samples (no full runs) if they fit, else blocked. (pure)
- * modes = each suite's planned mode (tools/suite-plan.cjs); suites = a plain list, priced as all full.
+ * Tonight's final plan within the caps. (pure)
+ * plan = tools/suite-plan.cjs --night: { suite: { mode: full|sample|off, kind, lastFull, why } }.
+ * Every paid suite starts as a sample; if even that doesn't fit, every paid suite is blocked. Then suites asking for
+ * a full run are upgraded one by one while the night still fits both caps: after a failure first, then the one
+ * whose last green full run is oldest. A suite that doesn't fit runs as a sample, and says why. Totals that can't
+ * be read: samples only (a full run never goes ahead on an unknown total).
+ * Returns { modes: { suite: mode }, whys: { suite: why }, msg }.
  */
-function nightlyBudget({ day, month, suites, modes, dayCap, monthCap: mCap }) {
-  const plan = modes || Object.fromEntries((suites || []).map((s) => [s, "full"]));
-  const paid = Object.keys(plan).filter((s) => plan[s] !== "off");
-  const hasFull = paid.some((s) => plan[s] !== "sample");
-  const full = decideBoth({ day, month, mode: hasFull ? "full" : "sample", expected: planCost(plan), dayCap, monthCap: mCap });
-  if (full.ok) return { budget: "full", msg: full.msg };
-  const sample = decideBoth({ day, month, mode: "sample", expected: expectedCost("sample", paid), dayCap, monthCap: mCap });
-  if (sample.ok) return { budget: "sample", msg: `${full.msg} Tonight: samples only. ${sample.msg}` };
-  return { budget: "blocked", msg: sample.msg };
+function nightlyPlan({ day, month, plan, dayCap, monthCap: mCap }) {
+  const modes = {};
+  const whys = {};
+  const paid = [];
+  for (const [s, p] of Object.entries(plan || {})) {
+    if (p.mode === "off") (modes[s] = "off"), (whys[s] = p.why);
+    else paid.push(s);
+  }
+  if (!paid.length) return { modes, whys, msg: "Off night: no paid real-AI runs." };
+  let cost = expectedCost("sample", paid);
+  const base = decideBoth({ day, month, mode: "sample", expected: cost, dayCap, monthCap: mCap });
+  if (!base.ok) {
+    for (const s of paid) (modes[s] = "blocked"), (whys[s] = `blocked by the budget: ${base.msg}`);
+    return { modes, whys, msg: `No real-AI suites tonight. ${base.msg}` };
+  }
+  for (const s of paid) (modes[s] = "sample"), (whys[s] = plan[s].why);
+  const rank = (s) => (plan[s].kind === "failure" ? 0 : 1);
+  const wants = paid.filter((s) => plan[s].mode === "full").sort((a, b) => rank(a) - rank(b) || String(plan[a].lastFull || "").localeCompare(String(plan[b].lastFull || "")) || a.localeCompare(b));
+  const full = [];
+  const down = [];
+  for (const s of wants) {
+    const extra = expectedCost("full", [s]) - expectedCost("sample", [s]);
+    const d = decideBoth({ day, month, mode: "full", expected: cost + extra, dayCap, monthCap: mCap });
+    if (d.ok) {
+      cost += extra;
+      modes[s] = "full";
+      whys[s] = plan[s].why;
+      full.push(s);
+    } else {
+      down.push(s);
+      whys[s] = `${plan[s].why}; DOWNGRADED to a sample: a full run doesn't fit the budget tonight (${d.msg})`;
+    }
+  }
+  const forced = wants.some((s) => plan[s].kind === "forced");
+  const lines = [`Tonight: full ${full.length ? full.join(", ") : "none"}; samples ${paid.filter((s) => modes[s] === "sample").join(", ") || "none"}. Expected cost about $${cost.toFixed(2)}.`];
+  if (down.length) lines.push(`${forced ? "A full run of everything was asked for, but" : "Asked for a full run but"} DOWNGRADED to samples (budget): ${down.join(", ")}.`);
+  lines.push(base.msg);
+  return { modes, whys, msg: lines.join(" ") };
 }
 
 /** The start of this Chicago month, as a time (a day early: a margin for the time zone). (pure) */
@@ -178,6 +212,14 @@ function listMonth(repo, now = Date.now()) {
 /** Today's and this month's totals from a listing (null = that one couldn't be read completely). (pure) */
 function totals(list, now = Date.now()) {
   if (!list) return { day: null, month: null };
+  try {
+    return totalsOf(list, now);
+  } catch (e) {
+    console.error(`Couldn't add up the spend: ${e.message}`);
+    return { day: null, month: null };
+  }
+}
+function totalsOf(list, now) {
   const [y, m, d] = chicagoDay(now).split("-").map(Number);
   const dayStart = Date.UTC(y, m - 1, d) - 864e5; // a day early: the margin for the time zone
   return { day: list.from <= dayStart ? todayTotal(list.items, now) : null, month: list.from <= monthStart(now) ? monthTotal(list.items, now) : null };
@@ -201,10 +243,17 @@ if (require.main === module) {
   } else if (cmd === "check" || cmd === "nightly") {
     let suites = [];
     try {
-      suites = JSON.parse(cmd === "check" ? a[1] : a[0]);
+      const arg = cmd === "check" ? a[1] : a[0];
+      suites = JSON.parse(cmd === "nightly" && arg && fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : arg);
     } catch {}
     const repo = process.env.GITHUB_REPOSITORY || "";
-    const { day, month } = totals(repo ? listMonth(repo) : null);
+    let list = null;
+    try {
+      list = repo ? listMonth(repo) : null;
+    } catch (e) {
+      console.error(`Couldn't list the cost records: ${e.message}`);
+    }
+    const { day, month } = totals(list);
     const caps = { dayCap: dailyCap(), monthCap: monthCap() };
     if (cmd === "check") {
       const d = decideBoth({ day, month, mode: a[0], expected: expectedCost(a[0], suites), ...caps });
@@ -212,15 +261,16 @@ if (require.main === module) {
       summary(d.msg);
       process.exit(d.ok ? 0 : 1);
     }
-    // a list = price every suite as full; an object = tonight's plan per suite
-    const n = Array.isArray(suites) ? nightlyBudget({ day, month, suites, ...caps }) : nightlyBudget({ day, month, modes: suites, ...caps });
+    // suites = tools/suite-plan.cjs --night output (a file path or the JSON itself)
+    const n = nightlyPlan({ day, month, plan: suites, ...caps });
     console.error(n.msg);
     summary(n.msg);
-    process.stdout.write(`budget=${n.budget}\n`);
+    for (const [k, v] of Object.entries(n.whys)) summary(`- ${k}: ${n.modes[k]}. ${v}`);
+    process.stdout.write(`modes=${JSON.stringify(n.modes)}\nwhys=${JSON.stringify(n.whys)}\n`);
   } else {
     console.error("usage: daily-spend.cjs name|check|nightly ...");
     process.exit(2);
   }
 }
 
-module.exports = { planCost, EXPECTED, SAMPLE_SHARE, expectedCost, logTotal, artifactName, costFromName, chicagoDay, todayTotal, monthTotal, totals, monthStart, dailyCap, monthCap, decide, decideBoth, nightlyBudget, PREFIX };
+module.exports = { nightlyPlan, EXPECTED, SAMPLE_SHARE, expectedCost, logTotal, artifactName, costFromName, chicagoDay, todayTotal, monthTotal, totals, monthStart, dailyCap, monthCap, decide, decideBoth, PREFIX };

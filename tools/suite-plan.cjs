@@ -1,16 +1,24 @@
-// Should tonight's nightly run a suite in full, a sample, or nothing paid? Plain Node (+ esbuild from node_modules).
+// What each real-AI suite runs tonight: full, a sample, or nothing paid. Plain Node (+ esbuild from node_modules,
+// only for --hash).
 //
-// Budget schedule (Dec 2 2026, Jake: $90 left for December), by the Chicago day the nightly runs on:
-//   Sunday             FULL
-//   Mon / Wed / Fri    a date-seeded 20% sample (EVAL_SLICE=sample)
-//   Tue / Thu / Sat    off: nothing paid (the suite reports "off"; unit, Mac and on-device checks still run)
-// After a failure (or a missing result), the suite's next paid night is FULL instead of a sample.
-// A change to a suite's inputs never forces a full night by itself: each change passed in full on its PR
-// (tools/pr-evals.cjs). The input hash is still recorded. A forced run (workflow_dispatch "full") or a run off
-// main is full on any day.
+// The schedule (Dec 2 2026, Jake: $90 left for December), by the Chicago day the nightly runs on:
+//   Mon / Wed / Fri    a date-seeded 20% sample of every suite (EVAL_SLICE=sample)
+//   Tue / Thu / Sat    off: nothing paid (real-AI suites report "off night"; unit, Mac and on-device checks run)
+//   Sunday             every suite is a CANDIDATE for a full run. The nightly gate then runs in full as many as fit
+//                      under today's and this month's caps, the suite whose last green full run is oldest first,
+//                      and samples the rest (tools/daily-spend.cjs nightlyPlan). With $5 a day and nothing else spent
+//                      yet that is about 9 of the 11 suites (about $4.65); the ones left out are oldest next Sunday,
+//                      so every suite gets a full run at least every two weeks.
+// After a failure (or a missing result), the suite's next paid night asks for a full run first in line (still
+// within the caps). A change to a suite's inputs never asks for a full night by itself: each change passed in
+// full on its PR (tools/pr-evals.cjs). A run by hand with "full", or a run off main, asks for every suite in full
+// on any day; whatever doesn't fit the caps runs as a sample, and the report says which.
 // The failure rules only read nights run under this schedule (scorecard lines with policy POLICY), so the first
-// night after it starts follows the plain schedule (a sample on Mon/Wed/Fri), even for suites that failed before.
+// night follows the plain schedule (a sample on Mon/Wed/Fri), even for suites that failed before.
 //
+// Usage: node tools/suite-plan.cjs <suite> [history.jsonl]   -> mode=, hash=, why= (one suite)
+//        node tools/suite-plan.cjs --night [history.jsonl]   -> JSON { suite: { mode, kind, lastFull, why } }
+//        node tools/suite-plan.cjs --hash <suite>             -> the hash and the files behind it
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -98,26 +106,53 @@ function parseHistory(text) {
  * Entries without a mode are treated as full runs (the history from before this change).
  */
 function decide({ suite, hash, history, force = false, now = Date.now() }) {
-  if (force) return { mode: "full", why: "full run asked for" };
-  if (!ENTRY[suite]) return { mode: "full", why: "always full" };
+  if (force) return { mode: "full", kind: "forced", why: "full run asked for" };
+  if (!ENTRY[suite]) return { mode: "full", kind: "always", why: "always full" };
   const day = weekday(now);
   const sched = SCHEDULE[day] || "full";
-  const plain = sched === "full" ? `${day}: the weekly full run` : sched === "sample" ? `${day}: a 20% sample (full on Sunday)` : `${day}: off night, nothing paid (samples Mon/Wed/Fri, full Sunday)`;
+  const plain = sched === "full" ? `${day}: a full run if it fits the budget (oldest full run first)` : sched === "sample" ? `${day}: a 20% sample (full runs on Sundays, within the budget)` : `${day}: off night, nothing paid (samples Mon/Wed/Fri, full runs on Sundays)`;
   if (sched === "off") return { mode: "off", why: plain };
   // only nights under this schedule; off and budget-blocked nights are not results
   const nights = history.filter((c) => c && c.policy === POLICY);
-  if (!nights.length) return { mode: sched, why: `${plain}; first night on the budget schedule` };
+  const kind = sched === "full" ? "weekly" : undefined;
+  if (!nights.length) return { mode: sched, kind, why: `${plain}; first night on the budget schedule` };
   const last = nights[nights.length - 1].suites.find((x) => x.suite === suite);
-  if (!last) return { mode: "full", why: `${day}: full, it had no result on the last night` };
+  if (!last) return { mode: "full", kind: "failure", why: `${day}: full, it had no result on the last night` };
   const real = nights.map((c) => c.suites.find((x) => x.suite === suite)).filter((x) => x && x.mode !== "off" && x.mode !== "blocked");
   const prev = real[real.length - 1];
-  if (prev && !prev.ok) return { mode: "full", why: `${day}: full, it failed on its last run` };
+  if (prev && !prev.ok) return { mode: "full", kind: "failure", why: `${day}: full, it failed on its last run` };
   const changed = hash && prev && prev.hash && prev.hash !== hash ? "; its inputs changed, and each change passed in full on its PR" : "";
-  return { mode: sched, why: `${plain}${changed}` };
+  return { mode: sched, kind, why: `${plain}${changed}` };
+}
+
+/** The date of the suite's last green full run in the whole history (any schedule), or "" for never. (pure) */
+function lastFull(history, suite) {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const x = (history[i].suites || []).find((y) => y.suite === suite);
+    if (x && x.ok && (x.mode || "full") === "full") return String(history[i].date || "");
+  }
+  return "";
+}
+
+/** Tonight's plan for every real-AI suite (before the budget). (pure) */
+function night({ history, force = false, now = Date.now() }) {
+  const out = {};
+  for (const suite of Object.keys(ENTRY)) out[suite] = { ...decide({ suite, hash: "", history, force, now }), lastFull: lastFull(history, suite) };
+  return out;
 }
 
 if (require.main === module) {
   const args = process.argv.slice(2);
+  if (args[0] === "--night") {
+    // any doubt about the history: plan from none (the plain schedule); the budget still decides what is full
+    let history = [];
+    try {
+      if (args[1] && fs.existsSync(args[1])) history = parseHistory(fs.readFileSync(args[1], "utf8"));
+    } catch {}
+    const force = process.env.FORCE_FULL === "true" || process.env.FORCE_FULL === "1";
+    process.stdout.write(JSON.stringify(night({ history, force })) + "\n");
+    process.exit(0);
+  }
   if (args[0] === "--hash") {
     const { hash, files } = suiteHash(args[1]);
     console.log(hash);
@@ -144,4 +179,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { decide, parseHistory, suiteHash, importGraph, ENTRY, POLICY, SCHEDULE, weekday };
+module.exports = { decide, night, lastFull, parseHistory, suiteHash, importGraph, ENTRY, POLICY, SCHEDULE, weekday };

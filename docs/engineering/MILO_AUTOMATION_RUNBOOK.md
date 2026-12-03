@@ -36,18 +36,22 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
   run's expected cost would pass either. The red message says which ("Today's real-AI spend is $X, at or over
   the $5.00 daily cap", "This month's ..."). If a total can't be read: slices, samples and the router eval still
   run, full runs don't. A full run blocked by the budget: add the `full-evals` label again the next day.
+  The required `checks` job never goes red over the budget (merges and hotfixes don't freeze): it only skips the
+  router eval, with a warning; typecheck and unit tests still gate it. A job whose cost can't be recorded fails.
   The month counts only runs recorded this way (from this change on), which is why it is set to what was left.
   The measured cost is Milo's price table applied to the token counts, so it can differ a little from the bill.
-- **Nightly schedule** (tools/suite-plan.cjs, by the Chicago day it runs on): **Sunday full**, **Mon/Wed/Fri a
-  20% sample**, **Tue/Thu/Sat nothing paid** (real-AI suites report "off night"; unit, Mac and on-device checks
-  still run). After a failure the next paid night is full. Changed code never forces a full night by itself
+- **Nightly schedule** (tools/suite-plan.cjs, by the Chicago day it runs on): **Mon/Wed/Fri a 20% sample** of
+  every real-AI suite; **Tue/Thu/Sat nothing paid** (real-AI suites report "off night"; unit, Mac and on-device
+  checks still run); **Sunday: full runs for as many suites as fit** under today's $5 and the month's $90, the
+  suite whose last green full run is oldest first, samples for the rest (tools/daily-spend.cjs nightlyPlan).
+  With nothing else spent that is about 9 of the 11 suites (about $4.65); the ones left out go first the next
+  Sunday, so every suite gets a full run at least every two weeks. After a failure the suite's next paid night
+  asks for a full run first in line (still within the caps). Changed code never forces a full night by itself
   (each change passed in full on its PR). The first night on this schedule follows it plainly (a sample on
-  Mon/Wed/Fri), even for suites that failed before. The nightly was disabled on Dec 2 2026 while this was built;
-  Jake re-enables it after the merge.
-  - A full night is expected to cost about $5.64 and a sample night about $1.97. **A full night does not fit
-    under the $5 daily cap**, so on Sundays the budget guard runs samples instead (the report says "samples only
-    tonight"). For a real weekly full run, raise `MILO_DAILY_MAX_USD` in nightly.yml to $6, or take the crowd
-    out of the Sunday full.
+  Mon/Wed/Fri), even for suites that failed before. Run by hand with "full": every suite asks for a full run;
+  whatever doesn't fit runs as a sample, and the gate's summary and each suite's line say DOWNGRADED. A re-run
+  of a nightly job checks the budget again for its suite. The nightly was disabled on Dec 2 2026 while this was
+  built; Jake re-enables it after the merge.
 - **Hard dollar cap per job.** Every real-AI job (PR benches, nightly suites, the router eval in `checks`) runs
   with `MILO_EVAL_MAX_USD`. Every AI call goes through the gateway, which counts it (streamed calls too, priced
   exactly like the cost log the nightly reads); past the cap the bench prints `FAIL COST CAP` and exits with an
@@ -66,8 +70,11 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
    run it had is for an older commit now).
 3. When the PR is ready to merge (reviewed, nothing left to push), **add the label `full-evals`** on that final
    commit. That runs the full suites ONCE on the PR's head commit, and only the benches whose inputs the PR
-   changes (the path map in tools/pr-evals.cjs, then each bench's import graph, as tools/suite-plan.cjs hashes
-   it). A changed bench file that no bench's inputs list runs every bench (can't tell, so the safe side).
+   changes. A changed file counts when it is in the path map (tools/pr-evals.cjs), in any bench's inputs (its
+   import graph, the fixtures, the lockfile: tools/suite-plan.cjs), or is package.json, the lockfile,
+   vitest.config.ts or tsconfig.json; a unit test checks every file of every bench's real import graph. A counted
+   file that no bench's inputs list runs every bench (can't tell, so the safe side), and so does a graph that
+   can't be built. A force push runs no slice; the gate still needs the full run.
    By hand instead: Actions, writing-eval (or sweep-eval), Run workflow **on the PR's branch** with the PR number
    (`gh workflow run writing-eval.yml --ref <branch> -f pr=<n>`). A run by hand that narrows the cases (`only`,
    `doc_only`, `classes_only`) is "partial" and never counts as full.

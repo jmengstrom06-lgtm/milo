@@ -61,12 +61,15 @@ Expected: about $0.10 to $0.20 a night across sweep, guide, area and classes (ca
 become reads), and the same per-call saving for real students on sweeps and chat. Outputs (most of the
 assignments bench) can't be cached. Proof: the report's "Cache share of input" column per suite.
 
-## 3. The nightly: full Sunday, samples Mon/Wed/Fri, off Tue/Thu/Sat
+## 3. The nightly: samples Mon/Wed/Fri, off Tue/Thu/Sat, a rotating full run on Sunday
 
-Budget schedule (Dec 2 2026, Jake: $90 left for December; `tools/suite-plan.cjs`), by the Chicago day the
-nightly runs on: Sunday FULL, Mon/Wed/Fri a date-seeded 20% sample (every category), Tue/Thu/Sat nothing paid
-(the real-AI suites report "off night"). After a failure or a missing result, the suite's next paid night is full.
-A run by hand with "full", or a run off main, is full on any day. A change to a suite's inputs never forces a full
+Budget schedule (Dec 2 2026, Jake: $90 left for December; `tools/suite-plan.cjs`, `tools/daily-spend.cjs`), by the
+Chicago day the nightly runs on: Mon/Wed/Fri a date-seeded 20% sample (every category), Tue/Thu/Sat nothing paid
+(the real-AI suites report "off night"), Sunday full runs for as many suites as fit under today's $5 and the
+month's $90 (oldest green full run first; about 9 of 11), samples for the rest, so every suite gets a full run at
+least every two weeks. After a failure or a missing result, the suite's next paid night asks for a full run first
+in line. A run by hand with "full", or a run off main, asks for every suite in full on any day; what doesn't fit
+runs as a sample and is named DOWNGRADED. A change to a suite's inputs never forces a full
 night by itself: every merged change already passed, on its PR, the full suites it touches. The failure rules only
 read scorecard lines written under this schedule (`policy: "nightly-v2"`), so the first night follows the plain
 schedule. The scorecard line (branch `reliability-data`) stores each suite's `mode`, `hash` and `cases`.
@@ -74,9 +77,8 @@ schedule. The scorecard line (branch `reliability-data`) stores each suite's `mo
 Cost (expected, measured unit costs): a full night about $5.64 (router $0.02, preflight $0.10, sweep $0.78,
 writing $0.11, doc $0.55, classes $0.27, assignments $1.62, area $0.06, guide $0.38, student $0.75, crowd $1.00);
 a sample night about $1.97 (about 35% of full: 20% of each category, at least one case per category).
-A month: 4.3 Sundays x $5.64 + 13 sample nights x $1.97 = $24.40 + $25.60 = about $50.
-But a full night does not fit under the $5 daily cap, so with `MILO_DAILY_MAX_USD` at $5 the guard turns Sunday
-into samples: 4.3 x $1.97 + 13 x $1.97 = about $34 a month, and no weekly full run.
+A Sunday under the $5 cap: about $4.65 (9 suites full, 2 sampled). A month: 4.3 Sundays x $4.65 + 13 sample
+nights x $1.97 = $20.00 + $25.60 = about $46. Failure-triggered full runs add about $0.05 to $1.05 each.
 
 ## 3b. The budget guards ($5 a day, $90 a month, every real-AI run)
 

@@ -9,7 +9,9 @@ const require = createRequire(import.meta.url);
 type S = { suite: string; ok: boolean; mode?: string; hash?: string; cost_usd?: number; cases?: string };
 type Card = { date: string; suites: S[]; policy?: string };
 const plan = require("../tools/suite-plan.cjs") as {
-  decide: (a: { suite: string; hash: string; history: Card[]; force?: boolean; now?: number }) => { mode: "full" | "sample" | "off"; why: string };
+  decide: (a: { suite: string; hash: string; history: Card[]; force?: boolean; now?: number }) => { mode: "full" | "sample" | "off"; kind?: string; why: string };
+  night: (a: { history: Card[]; force?: boolean; now?: number }) => Record<string, { mode: string; kind?: string; lastFull: string; why: string }>;
+  lastFull: (history: Card[], suite: string) => string;
   parseHistory: (t: string) => Card[];
   suiteHash: (suite: string, env?: Record<string, string>) => { hash: string; files: string[] };
   ENTRY: Record<string, string>;
@@ -31,9 +33,9 @@ describe("full, sample or off tonight (tools/suite-plan.cjs)", () => {
   const SUN = at(6), MON = at(7), TUE = at(8), WED = at(9), THU = at(10), FRI = at(11), SAT = at(12);
   const v2 = (d: number, s: Partial<S> = {}): Card => ({ ...night(d, s), policy: plan.POLICY } as Card);
   const plain = (history: Card[], now: number, hash = "H", force = false) => plan.decide({ suite: "classes", hash, history, force, now });
-  it("the schedule: full on Sunday, a 20% sample Mon/Wed/Fri, nothing paid Tue/Thu/Sat", () => {
+  it("the schedule: Sunday asks for a full run (the budget picks which), a 20% sample Mon/Wed/Fri, nothing paid Tue/Thu/Sat", () => {
     const h = [v2(5)];
-    expect(plain(h, SUN).mode).toBe("full");
+    expect(plain(h, SUN)).toMatchObject({ mode: "full", kind: "weekly", why: expect.stringMatching(/a full run if it fits the budget \(oldest full run first\)/) });
     for (const t of [MON, WED, FRI]) expect(plain(h, t).mode).toBe("sample");
     for (const t of [TUE, THU, SAT]) expect(plain(h, t)).toMatchObject({ mode: "off", why: expect.stringMatching(/off night, nothing paid/) });
   });
@@ -47,7 +49,7 @@ describe("full, sample or off tonight (tools/suite-plan.cjs)", () => {
     expect(plain([], TUE).mode).toBe("off");
   });
   it("after a failure (or a missing result) the next paid night is full; off nights stay off", () => {
-    expect(plain([v2(7, { ok: false, mode: "sample" })], WED)).toMatchObject({ mode: "full", why: expect.stringMatching(/failed on its last run/) });
+    expect(plain([v2(7, { ok: false, mode: "sample" })], WED)).toMatchObject({ mode: "full", kind: "failure", why: expect.stringMatching(/failed on its last run/) });
     expect(plain([v2(7, { ok: false, mode: "sample" })], TUE).mode).toBe("off");
     // an off night in between doesn't hide the failure
     expect(plain([v2(7, { ok: false, mode: "sample" }), v2(8, { mode: "off" })], WED).mode).toBe("full");
@@ -63,8 +65,18 @@ describe("full, sample or off tonight (tools/suite-plan.cjs)", () => {
     expect(d.mode).toBe("sample");
     expect(d.why).toMatch(/inputs changed, and each change passed in full on its PR/);
   });
+  it("the whole night: every real-AI suite's plan and the date of its last green full run (any schedule)", () => {
+    const h = [night(1), v2(7, { mode: "sample" }), v2(8, { mode: "off" })];
+    const n = plan.night({ history: h, now: SUN });
+    expect(Object.keys(n).sort()).toEqual(Object.keys(plan.ENTRY).sort());
+    expect(n.classes).toMatchObject({ mode: "full", kind: "weekly", lastFull: "2026-12-01T08:30:00Z" });
+    expect(n.router.lastFull).toBe("");
+    expect(plan.lastFull([night(1), night(2, { ok: false }), night(3, { mode: "sample" })], "classes")).toBe("2026-12-01T08:30:00Z");
+    expect(Object.values(plan.night({ history: h, now: TUE })).every((x) => x.mode === "off")).toBe(true);
+    expect(Object.values(plan.night({ history: h, now: TUE, force: true })).every((x) => x.mode === "full" && x.kind === "forced")).toBe(true);
+  });
   it("a forced run is full on any day; suites without a bench always full", () => {
-    expect(plain([v2(5)], TUE, "H", true)).toMatchObject({ mode: "full", why: "full run asked for" });
+    expect(plain([v2(5)], TUE, "H", true)).toMatchObject({ mode: "full", kind: "forced", why: "full run asked for" });
     expect(plan.decide({ suite: "unit", hash: "H", history: [], now: TUE }).mode).toBe("full");
     expect(plan.decide({ suite: "mac-smoke", hash: "H", history: [], now: TUE }).mode).toBe("full");
   });

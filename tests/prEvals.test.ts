@@ -14,7 +14,9 @@ const pe = require("../tools/pr-evals.cjs") as {
   suitesFor: (a: { workflow: string; changed: string[]; inputs: Record<string, string[] | null> }) => { run: string[]; why: Record<string, string> };
   modeFor: (a: { event: string; action?: string; label?: string; partial?: boolean }) => string;
   plan: (a: { workflow: string; event: string; action?: string; label?: string; partial?: boolean; prFiles: string[] | null | undefined; pushFiles?: string[] | null; inputs: Record<string, string[] | null> }) => Plan;
-  gate: (a: { workflow: string; sha: string; prHead: string | null; evalOut: string; need: string[] | null; checkRuns: Run[]; hasPr?: boolean }) => { ok: boolean; msg: string };
+  gate: (a: { workflow: string; sha: string; eventSha: string; prHead: string | null; evalOut: string; need: string[] | null; checkRuns: Run[]; hasPr?: boolean }) => { ok: boolean; msg: string };
+  inputsOf: (suite: string) => string[] | null;
+  GLOBAL: string[];
   capFor: (suite: string, mode: string) => number;
 };
 const cc = require("../tools/cost-cap.cjs") as { total: (t: string) => number; check: (t: string, cap: string | undefined) => { ok: boolean; usd: number; line: string } };
@@ -69,9 +71,26 @@ describe("which suites a PR needs (suitesFor / plan)", () => {
     expect(r.run).toEqual(["classes", "guide"]);
     expect(r.why.guide).toMatch(/couldn't list/);
   });
-  it("files outside the path map don't count: no bench, gate passes", () => {
-    const p = pe.plan({ workflow: W, event: "pull_request", action: "synchronize", prFiles: ["README.md", "src/renderer/App.tsx"], inputs });
+  it("files no bench reads (in no path map, no suite's inputs, not global) don't count: no bench, gate passes", () => {
+    const p = pe.plan({ workflow: W, event: "pull_request", action: "opened", prFiles: ["README.md", "src/renderer/App.tsx"], inputs });
     expect(p).toMatchObject({ eval: "false", need: [], run: [] });
+    expect(p.why).toContain("needs none: no bench code changed");
+  });
+  it("a file in a suite's import graph counts even when the path map doesn't list it", () => {
+    const withVerify = { ...inputs, doc: [...inputs.doc!, "src/main/verify.ts"] };
+    expect(pe.inMap(W, "src/main/verify.ts")).toBe(false);
+    expect(pe.plan({ workflow: W, event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["src/main/verify.ts"], inputs: withVerify })).toMatchObject({ eval: "true", need: ["doc"] });
+  });
+  it("package.json, the lockfile, vitest.config and tsconfig count, for every suite", () => {
+    for (const f of ["package.json", "package-lock.json", "vitest.config.ts", "tsconfig.json"]) {
+      expect(pe.GLOBAL).toContain(f);
+      expect(pe.plan({ workflow: W, event: "pull_request", action: "labeled", label: "full-evals", prFiles: [f], inputs })).toMatchObject({ eval: "true", need: ALL });
+      expect(pe.plan({ workflow: "sweep-eval", event: "pull_request", action: "labeled", label: "full-evals", prFiles: [f], inputs: { sweep: ["evals/run-sweep.ts"] } })).toMatchObject({ eval: "true", need: ["sweep"] });
+    }
+  });
+  it("if any suite's inputs are unknown, every changed file counts (fails safe)", () => {
+    expect(pe.plan({ workflow: W, event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["README.md"], inputs: { ...inputs, area: null } }).eval).toBe("true");
+    expect(pe.plan({ workflow: "sweep-eval", event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["README.md"], inputs: { sweep: null } }).need).toEqual(["sweep"]);
   });
   it("can't read the PR's files: every suite is needed (fails safe)", () => {
     const p = pe.plan({ workflow: W, event: "pull_request", action: "labeled", label: "full-evals", prFiles: null, inputs });
@@ -81,8 +100,10 @@ describe("which suites a PR needs (suitesFor / plan)", () => {
     expect(pe.plan({ workflow: W, event: "workflow_dispatch", prFiles: undefined, inputs })).toMatchObject({ eval: "true", need: ALL, run: ALL, mode: "full" });
   });
   it("single-suite workflows run their suite on any bench file", () => {
-    expect(pe.plan({ workflow: "sweep-eval", event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["evals/worksheets.ts"], inputs: {} })).toMatchObject({ need: ["sweep"], run: ["sweep"] });
-    expect(pe.plan({ workflow: "sweep-eval", event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["README.md"], inputs: {} })).toMatchObject({ eval: "false", run: [] });
+    const sw = { sweep: ["evals/run-sweep.ts", "evals/fixtures/a.html"] };
+    expect(pe.plan({ workflow: "sweep-eval", event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["evals/worksheets.ts"], inputs: sw })).toMatchObject({ need: ["sweep"], run: ["sweep"] });
+    expect(pe.plan({ workflow: "sweep-eval", event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["README.md"], inputs: sw })).toMatchObject({ eval: "false", run: [] });
+    expect(pe.inMap("sweep-eval", "evals/fixtures/new-sheet.html")).toBe(true);
   });
   it("every path map lists the gateway's cost code except the report-only student bench", () => {
     expect(pe.inMap(W, "src/main/evalSpendCap.ts")).toBe(true);
@@ -107,9 +128,14 @@ describe("the PR slice on a push", () => {
     const p = pe.plan({ workflow: W, event: "pull_request", action: "synchronize", prFiles: ["src/main/classesAsk.ts"], pushFiles: ["src/main/gateway.ts", "src/main/writing.ts"], inputs });
     expect(p.run).toEqual([]);
   });
-  it("push files unknown (force push, compare failed): slice of every needed suite", () => {
+  it("push files unknown (force push, compare failed): no slice; the gate still needs the full run", () => {
     const p = pe.plan({ workflow: W, event: "pull_request", action: "synchronize", prFiles: ["src/main/classesAsk.ts"], pushFiles: null, inputs });
-    expect(p.run).toEqual(["classes"]);
+    expect(p.run).toEqual([]);
+    expect(p.need).toEqual(["classes"]);
+    expect(p.why.join(" ")).toMatch(/no slice. The gate still needs a full run/);
+  });
+  it("a PR just opened: a slice of what it changes", () => {
+    expect(pe.plan({ workflow: W, event: "pull_request", action: "opened", prFiles: ["src/main/classesAsk.ts"], inputs }).run).toEqual(["classes"]);
   });
   it("some other label added: nothing runs", () => {
     expect(pe.plan({ workflow: W, event: "pull_request", action: "labeled", label: "bug", prFiles: ["src/main/gateway.ts"], inputs }).run).toEqual([]);
@@ -117,7 +143,7 @@ describe("the PR slice on a push", () => {
 });
 
 describe("the merge gate (tied to the PR's current head sha)", () => {
-  const g = (o: Partial<Parameters<typeof pe.gate>[0]>) => pe.gate({ workflow: W, sha: SHA, prHead: SHA, evalOut: "true", need: ["classes"], checkRuns: [], ...o });
+  const g = (o: Partial<Parameters<typeof pe.gate>[0]>) => pe.gate({ workflow: W, sha: SHA, eventSha: o.sha ?? SHA, prHead: SHA, evalOut: "true", need: ["classes"], checkRuns: [], ...o });
   it("green when every needed suite passed in full on this exact sha; untouched suites count as passed", () => {
     expect(g({ checkRuns: [run("bench (classes, full)")] }).ok).toBe(true);
   });
@@ -139,7 +165,7 @@ describe("the merge gate (tied to the PR's current head sha)", () => {
     expect(g({ evalOut: "" }).ok).toBe(false);
     expect(g({ need: null }).ok).toBe(false);
     expect(g({ prHead: null }).ok).toBe(false);
-    expect(g({ sha: "abc" }).ok).toBe(false);
+    expect(g({ sha: "abc", eventSha: "abc" }).ok).toBe(false);
     expect(g({ workflow: "nope" }).ok).toBe(false);
   });
   it("passes when no bench code changed, or nothing is needed", () => {
@@ -147,8 +173,16 @@ describe("the merge gate (tied to the PR's current head sha)", () => {
     expect(g({ need: [] }).ok).toBe(true);
   });
   it("sweep's gate looks for 'sweep (full)'; a run by hand without a PR skips the head check", () => {
-    expect(pe.gate({ workflow: "sweep-eval", sha: SHA, prHead: SHA, evalOut: "true", need: ["sweep"], checkRuns: [run("sweep (full)")] }).ok).toBe(true);
-    expect(pe.gate({ workflow: "sweep-eval", sha: SHA, prHead: null, evalOut: "true", need: ["sweep"], checkRuns: [run("sweep (full)")], hasPr: false }).ok).toBe(true);
+    expect(pe.gate({ workflow: "sweep-eval", sha: SHA, eventSha: SHA, prHead: SHA, evalOut: "true", need: ["sweep"], checkRuns: [run("sweep (full)")] }).ok).toBe(true);
+    expect(pe.gate({ workflow: "sweep-eval", sha: SHA, eventSha: SHA, prHead: null, evalOut: "true", need: ["sweep"], checkRuns: [run("sweep (full)")], hasPr: false }).ok).toBe(true);
+  });
+  it("the plan must be for the commit the event is about, before anything else is looked at", () => {
+    const r = g({ sha: SHA, eventSha: NEW, prHead: SHA, checkRuns: [run("bench (classes, full)")] });
+    expect(r.ok).toBe(false);
+    expect(r.msg).toMatch(/plan is for aaaaaaa but this run is for bbbbbbb/);
+    // even "nothing to gate" needs the right commit
+    expect(g({ sha: SHA, eventSha: NEW, evalOut: "false" }).ok).toBe(false);
+    expect(g({ sha: "", eventSha: "", evalOut: "false" }).ok).toBe(false);
   });
 });
 
@@ -185,7 +219,8 @@ describe("the spend guards: $5 a day, $90 a month (tools/daily-spend.cjs)", () =
     monthCap: (env: Record<string, string | undefined>) => number;
     decide: (a: { total: number | null; mode: string; expected: number; cap: number; period?: string }) => Cap;
     decideBoth: (a: { day: number | null; month: number | null; mode: string; expected: number; dayCap: number; monthCap: number }) => Cap;
-    nightlyBudget: (a: { day: number | null; month: number | null; suites: string[]; dayCap: number; monthCap: number }) => { budget: string; msg: string };
+    nightlyPlan: (a: { day: number | null; month: number | null; plan: Record<string, { mode: string; kind?: string; lastFull?: string; why: string }>; dayCap: number; monthCap: number }) => { modes: Record<string, string>; whys: Record<string, string>; msg: string };
+    chicagoDay: (t: number | string) => string;
     logTotal: (t: string) => number;
   };
   // 8pm Dec 2 in Chicago is 02:00 UTC on Dec 3
@@ -265,21 +300,74 @@ describe("the spend guards: $5 a day, $90 a month (tools/daily-spend.cjs)", () =
     expect(ds.expectedCost("full", ["student", "crowd"])).toBeCloseTo(1.75, 2);
     expect(ds.expectedCost("full", ["unknown"])).toBe(1);
   });
-  it("the nightly prices tonight's actual plan: a Monday with one suite full after a failure fits under $5", () => {
-    const monday = { router: "sample", preflight: "sample", sweep: "sample", writing: "sample", doc: "sample", classes: "sample", assignments: "full", area: "sample", guide: "sample", student: "sample", crowd: "sample" };
-    const n = ds.nightlyBudget({ day: 0, month: 0, modes: monday, ...caps } as never);
-    expect(n.budget).toBe("full");
-    const sunday = Object.fromEntries(Object.keys(monday).map((s) => [s, "full"]));
-    // a full Sunday ($5.64) doesn't fit under $5: samples instead
-    expect(ds.nightlyBudget({ day: 0, month: 0, modes: sunday, ...caps } as never).budget).toBe("sample");
-    const off = Object.fromEntries(Object.keys(monday).map((s) => [s, "off"]));
-    expect(ds.nightlyBudget({ day: 0, month: 0, modes: off, ...caps } as never).budget).toBe("full");
+  const ALLN = ["router", "preflight", "sweep", "writing", "doc", "classes", "assignments", "area", "guide", "student", "crowd"];
+  const planOf = (mode: string, extra: Record<string, Partial<{ mode: string; kind: string; lastFull: string }>> = {}) =>
+    Object.fromEntries(ALLN.map((s) => [s, { mode, kind: mode === "full" ? "weekly" : undefined, lastFull: "2026-12-01", why: `${mode} by the schedule`, ...extra[s] }]));
+  it("Sunday: as many suites full as fit under $5, the oldest full run first; the rest are samples and say so", () => {
+    const n = ds.nightlyPlan({ day: 0, month: 0, plan: planOf("full", { sweep: { lastFull: "2026-11-01" }, student: { lastFull: "" } }), ...caps });
+    // never run before / oldest first: student and sweep get their full runs
+    expect(n.modes.student).toBe("full");
+    expect(n.modes.sweep).toBe("full");
+    const full = ALLN.filter((s) => n.modes[s] === "full");
+    const cost = ds.expectedCost("full", full) + ds.expectedCost("sample", ALLN.filter((s) => n.modes[s] === "sample"));
+    expect(cost).toBeLessThanOrEqual(5);
+    expect(full.length).toBeGreaterThanOrEqual(8);
+    const down = ALLN.filter((s) => n.modes[s] === "sample");
+    expect(down.length).toBeGreaterThan(0);
+    for (const s of down) expect(n.whys[s]).toMatch(/DOWNGRADED to a sample: a full run doesn't fit the budget tonight/);
+    expect(n.msg).toMatch(/DOWNGRADED to samples \(budget\)/);
   });
-  it("the nightly: full if it fits, samples if only they fit, else nothing; unreadable = samples", () => {
-    const suites = ["sweep", "assignments", "student"];
-    expect(ds.nightlyBudget({ day: 0, month: 0, suites, ...caps }).budget).toBe("full");
-    expect(ds.nightlyBudget({ day: 3, month: 0, suites, ...caps }).budget).toBe("sample");
-    expect(ds.nightlyBudget({ day: 0, month: 89.5, suites, ...caps }).budget).toBe("blocked");
-    expect(ds.nightlyBudget({ day: null, month: 0, suites, ...caps }).budget).toBe("sample");
+  it("a suite left out this Sunday is first in line next Sunday (rotation)", () => {
+    const first = ds.nightlyPlan({ day: 0, month: 0, plan: planOf("full"), ...caps });
+    const left = ALLN.filter((s) => first.modes[s] === "sample");
+    const next = planOf("full", Object.fromEntries(ALLN.map((s) => [s, { lastFull: left.includes(s) ? "2026-12-01" : "2026-12-06" }])));
+    const second = ds.nightlyPlan({ day: 0, month: 0, plan: next, ...caps });
+    for (const s of left) expect(second.modes[s]).toBe("full");
+  });
+  it("after a failure, that suite's full run comes first", () => {
+    const plan = planOf("sample", { assignments: { mode: "full", kind: "failure" } });
+    expect(ds.nightlyPlan({ day: 0, month: 0, plan, ...caps }).modes.assignments).toBe("full");
+    // but never past the cap: with $2.50 already spent today, samples fit ($4.47) and the full run doesn't
+    const n = ds.nightlyPlan({ day: 2.5, month: 0, plan, ...caps });
+    expect(n.modes.assignments).toBe("sample");
+  });
+  it("a forced full run says clearly what was downgraded", () => {
+    const n = ds.nightlyPlan({ day: 0, month: 0, plan: planOf("full", Object.fromEntries(ALLN.map((s) => [s, { kind: "forced" }]))), ...caps });
+    expect(n.msg).toMatch(/A full run of everything was asked for, but DOWNGRADED to samples \(budget\): /);
+  });
+  it("off nights pay nothing; no room even for samples: every paid suite is blocked; unknown totals: samples only", () => {
+    const off = ds.nightlyPlan({ day: 5, month: 90, plan: planOf("off"), ...caps });
+    expect(Object.values(off.modes).every((m) => m === "off")).toBe(true);
+    const blocked = ds.nightlyPlan({ day: 4.5, month: 0, plan: planOf("sample"), ...caps });
+    expect(Object.values(blocked.modes).every((m) => m === "blocked")).toBe(true);
+    expect(blocked.whys.router).toMatch(/blocked by the budget/);
+    const unknown = ds.nightlyPlan({ day: null, month: 0, plan: planOf("full"), ...caps });
+    expect(Object.values(unknown.modes).every((m) => m === "sample")).toBe(true);
+  });
+  it("a date that doesn't come out as YYYY-MM-DD makes the totals unreadable (no full run)", () => {
+    expect(ds.chicagoDay(Date.parse("2026-12-03T02:00:00Z"))).toBe("2026-12-02");
+    expect(() => ds.chicagoDay("not a date")).toThrow(/unexpected Chicago date/);
+    expect(ds.totals({ items: [{ name: "ai-cost-1u-1-1-a", created_at: "garbage" }], from: -Infinity }, now)).toEqual({ day: null, month: null });
+  });
+});
+
+describe("the planner covers every file each bench reads (real import graphs)", () => {
+  // computed once: esbuild walks each bench's imports, exactly as the PR plan job does
+  const real: Record<string, string[] | null> = {};
+  for (const wf of Object.keys(pe.SUITES)) for (const suite of pe.SUITES[wf]) real[suite] = pe.inputsOf(suite);
+  for (const wf of Object.keys(pe.SUITES)) {
+    it(`${wf}: changing any file in a suite's inputs needs that suite`, () => {
+      const inputs = Object.fromEntries(pe.SUITES[wf].map((s) => [s, real[s]]));
+      for (const suite of pe.SUITES[wf]) {
+        expect(real[suite]?.length).toBeGreaterThan(5);
+        for (const f of real[suite]!) expect(pe.suitesFor({ workflow: wf, changed: [f], inputs }).run, `${wf} ${f}`).toContain(suite);
+      }
+    });
+  }
+  it("the review's example: src/main/verify.ts and the lockfile need the writing benches", () => {
+    const inputs = Object.fromEntries(pe.SUITES["writing-eval"].map((s) => [s, real[s]]));
+    const p = pe.plan({ workflow: "writing-eval", event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["src/main/verify.ts", "package-lock.json"], inputs });
+    expect(p.eval).toBe("true");
+    expect(p.need.length).toBeGreaterThan(0);
   });
 });

@@ -14,7 +14,7 @@
 // Usage:
 //   node tools/pr-evals.cjs plan <workflow> <event> <action> <label> <partial> <pr-files> [push-files]
 //        -> eval=, need=, run=, mode= lines (for $GITHUB_OUTPUT); why on stderr
-//   node tools/pr-evals.cjs gate <workflow> <sha> <pr-head-sha|""> <eval> <need json> <check-runs.jsonl>
+//   node tools/pr-evals.cjs gate <workflow> <sha> <pr-head-sha|""> <eval> <need json> <check-runs.jsonl> <has pr> <event sha>
 //        -> exit 0 = gate passes; 1 = it doesn't (the ::error:: line says why)
 //   node tools/pr-evals.cjs cap <suite> <mode>   -> the dollar cap for one bench job (MILO_EVAL_MAX_USD)
 const fs = require("fs");
@@ -44,10 +44,13 @@ const PATHS = {
     "src/main/brain.ts", "src/renderer/problemQueue.ts", "evals/run-area.ts", "evals/run-guide.ts", "src/main/sweepCore.ts", "evals/fixtures/",
     ".github/workflows/writing-eval.yml", ...PLANNING,
   ],
-  "sweep-eval": ["src/main/sweepCore.ts", "src/main/brain.ts", "evals/worksheets.ts", "evals/run-sweep.ts", "evals/hardSheets.ts", ".github/workflows/sweep-eval.yml", ...PLANNING],
+  "sweep-eval": ["src/main/sweepCore.ts", "src/main/brain.ts", "evals/worksheets.ts", "evals/run-sweep.ts", "evals/hardSheets.ts", "evals/fixtures/", ".github/workflows/sweep-eval.yml", ...PLANNING],
   // report-only, so only its own files (the same list as its paths filter)
   "student-eval": ["evals/student/", "evals/fakeD2L/", "tests/studentAgent.test.ts", ".github/workflows/student-eval.yml"],
 };
+
+/** Files every bench depends on without importing them: a change runs every suite. */
+const GLOBAL = ["package.json", "package-lock.json", "vitest.config.ts", "tsconfig.json"];
 
 const matches = (pattern, file) => (pattern.endsWith("/") ? file.startsWith(pattern) : file === pattern);
 /** Does this file count for the workflow's benches? (pure) */
@@ -66,15 +69,18 @@ function inputsOf(suite) {
 
 /**
  * Which suites a list of changed files needs. (pure; inputs = suite -> its files, or null when unknown)
- * Only files in the workflow's path map count. A counted file no suite's inputs contain, or any suite whose
- * inputs are unknown, means that suite (or every suite) runs: the mapping can't decide, so it fails safe.
+ * A changed file counts when it is in the workflow's path map, in any suite's inputs (its import graph, the
+ * fixtures, the lockfile: tools/suite-plan.cjs), or one of the GLOBAL files. A counted file no suite's inputs
+ * contain means every suite runs. If any suite's inputs are unknown, EVERY changed file counts and that suite
+ * runs: the mapping can't decide, so it fails safe.
  */
 function suitesFor({ workflow, changed, inputs }) {
   const all = SUITES[workflow] || [];
-  const hits = [...new Set(changed)].filter((f) => inMap(workflow, f));
+  const unknown = all.some((s) => !inputs[s]);
+  const counts = (f) => unknown || inMap(workflow, f) || GLOBAL.includes(f) || all.some((s) => inputs[s] && inputs[s].includes(f));
+  const hits = [...new Set(changed)].filter(counts);
   const why = {};
-  if (!hits.length) return { run: [], why: { all: "no bench code changed" }, hits };
-  if (all.length === 1) return { run: all, why: { [all[0]]: `${hits[0]} changed` }, hits };
+  if (!hits.length) return { run: [], why: {}, hits };
   const run = new Set();
   for (const s of all) if (!inputs[s]) (run.add(s), (why[s] = "couldn't list its inputs"));
   for (const f of hits) {
@@ -121,6 +127,7 @@ function plan({ workflow, event, action, label = "", partial = false, prFiles, p
   } else {
     const n = suitesFor({ workflow, changed: prFiles, inputs });
     need = n.run;
+    if (!need.length) lines.push("needs none: no bench code changed");
     for (const [s, w] of Object.entries(n.why)) lines.push(`needs ${s}: ${w}`);
     for (const s of all.filter((x) => !need.includes(x))) lines.push(`skip ${s}: the PR doesn't change its inputs (counts as passed)`);
   }
@@ -134,7 +141,12 @@ function plan({ workflow, event, action, label = "", partial = false, prFiles, p
       const p = suitesFor({ workflow, changed: mine, inputs });
       run = p.run.filter((s) => need.includes(s));
       lines.push(run.length ? `PR slice of: ${run.join(", ")} (changed by this push)` : "This push changed no bench inputs: no slice (the gate still needs a full run on this sha).");
+    } else if (action === "synchronize") {
+      // a force push, or what the push changed couldn't be read: no slice (the gate still needs the full run)
+      run = [];
+      lines.push("Couldn't tell what this push changed (a force push?): no slice. The gate still needs a full run on this sha.");
     } else {
+      // opened / reopened: a slice of what the PR changes
       run = need;
       lines.push(run.length ? `PR slice of: ${run.join(", ")}` : "No bench inputs changed: no slice.");
     }
@@ -147,7 +159,9 @@ function plan({ workflow, event, action, label = "", partial = false, prFiles, p
  * The merge gate. (pure) checkRuns: the check runs on `sha` (GitHub's objects: name, conclusion, head_sha, app.slug).
  * prHead: the PR's head sha read NOW ("" for a run by hand without a PR; null = couldn't read it).
  */
-function gate({ workflow, sha, prHead, evalOut, need, checkRuns, hasPr = true }) {
+function gate({ workflow, sha, eventSha, prHead, evalOut, need, checkRuns, hasPr = true }) {
+  // the plan must be for the commit this run is about (the PR head the event named, or the dispatched commit)
+  if (!sha || sha !== eventSha) return { ok: false, msg: `The plan is for ${String(sha || "no commit").slice(0, 7)} but this run is for ${String(eventSha || "no commit").slice(0, 7)}; failing safe.` };
   if (evalOut === "false") return { ok: true, msg: "No bench code changed in this PR: nothing to gate." };
   if (evalOut !== "true") return { ok: false, msg: "Could not tell which files changed; failing safe." };
   if (!Array.isArray(need)) return { ok: false, msg: "Could not read which suites this PR needs; failing safe." };
@@ -210,18 +224,19 @@ if (require.main === module) {
       const pushFiles = readList(pushFilesArg);
       const all = SUITES[workflow] || [];
       const inputs = {};
-      // only a workflow with several suites needs to know which one a file belongs to
-      if (all.length > 1) for (const s of all) inputs[s] = inputsOf(s);
+      for (const s of all) inputs[s] = inputsOf(s);
       out = plan({ workflow, event, action, label, partial: partial === "true", prFiles, pushFiles, inputs });
     } catch (e) {
-      // any error: everything is needed and the gate stays red until a full run
+      // any error: everything is needed (the gate stays red until a full run). A full run then runs every suite;
+      // a push runs no slice (no paid run on a guess)
       const all = SUITES[workflow] || [];
-      out = { eval: "true", need: all, run: all, mode: modeFor({ event, action, label, partial: partial === "true" }), why: [`planning failed (${e.message}): every suite`] };
+      const mode = modeFor({ event, action, label, partial: partial === "true" });
+      out = { eval: "true", need: all, run: mode === "full" || mode === "partial" ? all : [], mode, why: [`planning failed (${e.message}): every suite is needed${mode === "pr" ? "; no slice" : ""}`] };
     }
     for (const l of out.why) console.error(l);
     process.stdout.write(`eval=${out.eval}\nneed=${JSON.stringify(out.need)}\nrun=${JSON.stringify(out.mode === "none" ? [] : out.run)}\nmode=${out.mode}\n`);
   } else if (cmd === "gate") {
-    const [workflow, sha, prHead, evalOut, needJson, runsFile, hasPr = "true"] = a;
+    const [workflow, sha, prHead, evalOut, needJson, runsFile, hasPr = "true", eventSha = ""] = a;
     let need = null;
     try {
       need = JSON.parse(needJson);
@@ -232,7 +247,7 @@ if (require.main === module) {
         runs.push(JSON.parse(l));
       } catch {}
     }
-    const g = gate({ workflow, sha, prHead: prHead || null, evalOut, need, checkRuns: runs, hasPr: hasPr === "true" });
+    const g = gate({ workflow, sha, eventSha, prHead: prHead || null, evalOut, need, checkRuns: runs, hasPr: hasPr === "true" });
     console.log(g.ok ? g.msg : `::error::${g.msg}`);
     process.exit(g.ok ? 0 : 1);
   } else {
@@ -241,4 +256,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { SUITES, PATHS, FULL_NAME, CAPS, inMap, suitesFor, modeFor, plan, gate, capFor };
+module.exports = { GLOBAL, inputsOf, SUITES, PATHS, FULL_NAME, CAPS, inMap, suitesFor, modeFor, plan, gate, capFor };
