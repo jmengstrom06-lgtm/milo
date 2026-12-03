@@ -13,6 +13,7 @@ const plan = require("../tools/suite-plan.cjs") as {
   parseHistory: (t: string) => Card[];
   suiteHash: (suite: string, env?: Record<string, string>) => { hash: string; files: string[] };
   ENTRY: Record<string, string>;
+  FULL_EVERY: number;
 };
 const rep = require("../tools/nightly-report.cjs") as {
   scorecard: (rows: unknown[], meta?: object) => { suites: S[] };
@@ -25,14 +26,16 @@ const night = (d: number, s: Partial<S> & { suite?: string } = {}): Card => ({ d
 const decide = (history: Card[], hash = "H", force = false) => plan.decide({ suite: "classes", hash, history, force });
 
 describe("full or sample tonight (tools/suite-plan.cjs)", () => {
-  it("unchanged since a green full run: a sample on the next two nights, then full again", () => {
+  const samples = (n: number, from = 2, extra: Partial<S> = {}) => Array.from({ length: n }, (_, k) => night(from + k, { mode: "sample", ...extra }));
+  it("budget rule: a 20% sample every night, full once a week (7 nights after the last green full run)", () => {
+    expect(plan.FULL_EVERY).toBe(7);
     expect(decide([night(1)]).mode).toBe("sample");
-    expect(decide([night(1), night(2, { mode: "sample" })]).mode).toBe("sample");
-    const third = decide([night(1), night(2, { mode: "sample" }), night(3, { mode: "sample" })]);
-    expect(third.mode).toBe("full");
-    expect(third.why).toMatch(/every 3rd night/);
+    expect(decide([night(1), ...samples(5)]).mode).toBe("sample");
+    const seventh = decide([night(1), ...samples(6)]);
+    expect(seventh.mode).toBe("full");
+    expect(seventh.why).toMatch(/full once a week/);
     // and the cycle starts again after that full run
-    expect(decide([night(1), night(2, { mode: "sample" }), night(3, { mode: "sample" }), night(4)]).mode).toBe("sample");
+    expect(decide([night(1), ...samples(6), night(8)]).mode).toBe("sample");
   });
   it("never samples a suite that failed last time (full run or sample night)", () => {
     expect(decide([night(1), night(2, { ok: false })])).toMatchObject({ mode: "full", why: "it failed last time" });
@@ -44,18 +47,19 @@ describe("full or sample tonight (tools/suite-plan.cjs)", () => {
     const missing: Card = { date: "2026-12-02", suites: [{ suite: "unit", ok: true }] };
     expect(decide([night(1), missing])).toMatchObject({ mode: "full", why: "it had no result last night" });
   });
-  it("inputs changed (code, fixtures, model) since the last green full run: full", () => {
-    expect(decide([night(1)], "NEW")).toMatchObject({ mode: "full", why: "its inputs changed since its last green full run" });
-    expect(decide([night(1, { hash: "OLD" }), night(2, { hash: "H", mode: "sample" })], "H").mode).toBe("full");
+  it("changed inputs alone no longer force a full night (each change passed in full on its PR); the why says so", () => {
+    const d = decide([night(1)], "NEW");
+    expect(d.mode).toBe("sample");
+    expect(d.why).toMatch(/inputs changed since, and each change passed in full on its PR/);
+    expect(decide([night(1, { hash: "OLD" }), night(2, { hash: "H", mode: "sample" })], "H").mode).toBe("sample");
   });
-  it("full when there is no history, no hash, or a full run is asked for; unknown suites always full", () => {
+  it("full when there is no history, or a full run is asked for; unknown suites always full", () => {
     expect(decide([]).mode).toBe("full");
-    expect(decide([night(1)], "").mode).toBe("full");
     expect(decide([night(1)], "H", true)).toMatchObject({ mode: "full", why: "full run asked for" });
     expect(plan.decide({ suite: "unit", hash: "H", history: [night(1, { suite: "unit" })] }).mode).toBe("full");
     expect(plan.decide({ suite: "mac-smoke", hash: "H", history: [] }).mode).toBe("full");
   });
-  it("history from before this change (no mode, no hash) never allows a sample", () => {
+  it("history from before the sampling change (no mode, no hash) never allows a sample", () => {
     const old: Card = { date: "2026-11-30", suites: [{ suite: "classes", ok: true }] };
     expect(decide([old]).mode).toBe("full");
   });

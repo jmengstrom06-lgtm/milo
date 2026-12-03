@@ -38,6 +38,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read # today's spend (tools/daily-spend.cjs)
     outputs:
       eval: ${{ steps.c.outputs.eval }}
       need: ${{ steps.c.outputs.need }}
@@ -95,6 +96,14 @@ jobs:
             fi
           fi
           node tools/pr-evals.cjs plan sweep-eval "$EVENT" "$ACTION" "$LABEL" "$PARTIAL" "$pr_files" "$push_files" >> "$GITHUB_OUTPUT"
+      # Jake's hard budget: no new real-AI run once today's measured spend reaches $10, or if this run's expected
+      # cost would pass it. Today's spend unreadable: only a slice may start, never a full run (tools/daily-spend.cjs).
+      - name: Daily real-AI budget
+        if: steps.c.outputs.run != '' && steps.c.outputs.run != '[]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "10"
+        run: node tools/daily-spend.cjs check "${{ steps.c.outputs.mode }}" '${{ steps.c.outputs.run }}'
 
   sweep:
     needs: changes
@@ -102,6 +111,9 @@ jobs:
     name: sweep (${{ needs.changes.outputs.mode == 'pr' && 'PR slice' || needs.changes.outputs.mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # today's spend (tools/daily-spend.cjs)
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       # the PR slice on a push; every sheet when the label was added or by hand (SWEEP_ONLY still wins)
@@ -119,6 +131,12 @@ jobs:
       - name: Dollar cap for this job
         shell: bash
         run: echo "MILO_EVAL_MAX_USD=$(node tools/pr-evals.cjs cap sweep '${{ needs.changes.outputs.mode }}')" >> "$GITHUB_ENV"
+      # the daily budget again for this one job (a re-run of a failed job doesn't go through the plan above)
+      - name: Daily real-AI budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "10"
+        run: node tools/daily-spend.cjs check "${{ needs.changes.outputs.mode }}" '["sweep"]'
       - name: Worksheet bench (real AI)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -134,6 +152,18 @@ jobs:
       - name: AI cost vs the cap
         if: always()
         run: node tools/cost-cap.cjs cost.jsonl "$MILO_EVAL_MAX_USD"
+      # today's spend for the daily guard: this job's measured cost, in the name of a small artifact
+      - name: Record this job's AI cost
+        id: costname
+        if: always()
+        run: echo "name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'sweep')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.costname.outputs.name != ''
+        with:
+          name: ${{ steps.costname.outputs.name }}
+          path: cost.jsonl
+          retention-days: 3
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -162,9 +192,11 @@ jobs:
           PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
           EVAL: ${{ needs.changes.outputs.eval }}
           NEED: ${{ needs.changes.outputs.need }}
+          CHANGES: ${{ needs.changes.result }}
         shell: bash
         run: |
           set -uo pipefail
+          if [ "$CHANGES" != "success" ]; then echo "::error::The 'eval paths changed' job did not succeed ($CHANGES): see it (for example the daily real-AI budget). Failing safe."; exit 1; fi
           head=""; has_pr=false
           if [ -n "$PR" ]; then
             has_pr=true

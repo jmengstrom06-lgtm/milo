@@ -9,6 +9,9 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # today's real-AI spend (tools/daily-spend.cjs)
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
@@ -22,6 +25,13 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
+      # Jake's hard budget: no real AI once today's measured spend reaches $10 (tools/daily-spend.cjs)
+      - name: Daily real-AI budget
+        if: github.actor != 'dependabot[bot]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "10"
+        run: node tools/daily-spend.cjs check pr '["router"]'
       - name: Router evals (real AI)
         # Dependabot PRs get no secrets, so this can't run there; typecheck and unit tests still do.
         if: github.actor != 'dependabot[bot]'
@@ -29,11 +39,24 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # hard spend guard (src/main/evalSpendCap.ts): the router eval costs about $0.02
           MILO_EVAL_MAX_USD: "0.5"
+          MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
           # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
           MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
           MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
         run: npm run eval
+      # today's spend for the daily guard: this job's measured cost, in the name of a small artifact
+      - name: Record this job's AI cost
+        id: costname
+        if: always()
+        run: echo "name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' router)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.costname.outputs.name != ''
+        with:
+          name: ${{ steps.costname.outputs.name }}
+          path: cost.jsonl
+          retention-days: 3
+          if-no-files-found: ignore
       - name: Save eval results
         if: always()
         uses: actions/upload-artifact@v4

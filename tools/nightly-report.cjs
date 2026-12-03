@@ -140,7 +140,7 @@ function costLines(rows, history) {
   if (!sampled.length) out.push("", "Every suite ran in full tonight.");
   else {
     let saved = 0;
-    out.push("", `Sampled tonight (inputs unchanged since their last green full run; 20% of each category, full again within 3 nights):`, "");
+    out.push("", `Sampled tonight (20% of each category; full once a week, and after any failure):`, "");
     for (const r of sampled) {
       const full = lastFullCost(history, r.suite);
       if (full !== null) saved += Math.max(0, full - (r.cost_usd || 0));
@@ -166,7 +166,7 @@ function build(dir, prev, expected = EXPECTED, history = prev ? [prev] : []) {
   const bad = rows.filter((r) => !r.ok);
   const when = new Date().toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" });
   const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : "all green"}`, ``, `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.`, ``, `| Test | Result | Score | Run | Time | AI cost |`, `|---|---|---|---|---|---|`];
-  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
+  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : r.mode === "blocked" ? "blocked (daily budget)" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
   let vs;
   const card = scorecard(rows);
   try { vs = compare(prev, card); } catch (e) { vs = [`Scorecard comparison unavailable (${e.message}).`]; }

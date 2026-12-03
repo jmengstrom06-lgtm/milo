@@ -11,7 +11,7 @@ developer, read this, then MILO_CAPABILITY_MATRIX.md and MILO_KNOWN_FAILURES.md.
 | `mac-smoke` | PRs touching src/ | builds Milo.app on macOS and runs 10 smoke flows on the real app, then 3 checks for crashes and errors | check run |
 | `writing-eval`, `sweep-eval`, `student-eval` | PRs touching their code (student is report-only) | real-AI benches: a push runs the PR slice of only the benches that push changed; the full suites run once, when the `full-evals` label is added (only the benches the PR touches) | check runs `bench (<bench>, PR slice / full)`, and the gates `full evals passed` / `sweep passed in full` |
 | `security` | PRs, main, weekly | CodeQL, gitleaks, npm audit, bundle secret scan | check run |
-| `nightly` | 08:13 UTC, backup 09:47 UTC (2:13/3:47am CST) | every suite + Mac build + Mac smoke + fake student + the seeded student crowd (`crowd`); a gate prevents double runs. A real-AI suite unchanged since its last green full night runs in full every 3rd night and as a 20% sample between (never after a failure) | report job log after `===== NIGHTLY REPORT =====` |
+| `nightly` | 08:13 UTC, backup 09:47 UTC (2:13/3:47am CST) | every suite + Mac build + Mac smoke + fake student + the seeded student crowd (`crowd`); a gate prevents double runs. Each real-AI suite runs a 20% sample most nights and in full once a week (and after any failure), within the $10/day budget | report job log after `===== NIGHTLY REPORT =====` |
 | scorecard | end of each nightly on main | appends one JSON line (numbers only) to branch `reliability-data` / `scorecard.jsonl`; report shows better/worse vs last night | the branch history |
 | scores dashboard | right after the scorecard is saved | `tools/dashboard.cjs` turns the scorecard into one page, `dashboard.html` on `reliability-data` (numbers only, no links or scripts, never published elsewhere): last night, per-area scores and change, trend, cost per night and month to date, what's failing and since when | the branch history |
 | `watchdog` | 15:17 and 21:17 UTC | fails (GitHub emails Jake) if no nightly on main produced a report in 26h, or main's checks are red/missing | its own run |
@@ -27,6 +27,14 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
   The nightly report shows measured cost per suite (non-streaming and streamed apart), the last 7 days of nightly
   spend and the month that rate makes, how each suite ran (full or sample), what sampling saved, and the prompt
   cache's share of input. How the costs are kept down: docs/engineering/AI_TEST_COSTS.md.
+- **Daily budget: $10 a day across every real-AI run** (`MILO_DAILY_MAX_USD`, tools/daily-spend.cjs). Each
+  real-AI job records its measured cost in the name of a small artifact; before a run starts, the guard adds up
+  today's (Chicago day) and blocks it at or over $10, or if the run's expected cost would pass $10. The red
+  message says so ("Today's real-AI spend is $X, at or over the $10.00 daily cap"). If today's spend can't be
+  read: slices, samples and the router eval still run, full runs don't. A full run blocked by the budget: add
+  the `full-evals` label again the next day.
+- **Nightly: a 20% sample most nights, full once a week** per suite (and after any failure), so about $2 a night.
+  The nightly was disabled on Dec 2 2026 while this was built; Jake re-enables it after the merge.
 - **Hard dollar cap per job.** Every real-AI job (PR benches, nightly suites, the router eval in `checks`) runs
   with `MILO_EVAL_MAX_USD`. Every AI call goes through the gateway, which counts it (streamed calls too, priced
   exactly like the cost log the nightly reads); past the cap the bench prints `FAIL COST CAP` and exits with an

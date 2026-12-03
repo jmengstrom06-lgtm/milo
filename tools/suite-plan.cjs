@@ -1,15 +1,14 @@
 // Should tonight's nightly run a suite in full, or only a sample? Plain Node (+ esbuild from node_modules).
 //
-// A real-AI suite whose inputs are unchanged since its last GREEN FULL nightly runs in full every 3rd night;
-// on the nights between it runs a date-seeded 20% sample (EVAL_SLICE=sample) to catch the model drifting.
-// Inputs = the bench file and every local file it imports (esbuild's import graph), the eval fixtures, the
-// lockfile, the eval configs, nightly.yml and the model ids. Any doubt means a full run:
-//   - a suite that failed (or went missing) last time is never sampled
-//   - no history, no hash, a forced run (workflow_dispatch "full"), or not on main: full
-//   - inputs changed since the last green full run: full
+// Budget rule (Dec 2 2026, Jake: hard budget): every real-AI suite runs a date-seeded 20% sample
+// (EVAL_SLICE=sample) on most nights and in FULL once a week (7 nights after its last green full run).
+// A change to a suite's inputs no longer forces a full night by itself: every merged change already passed the
+// full suites it touches on its PR (tools/pr-evals.cjs). Inputs = the bench file and every local file it imports
+// (esbuild's import graph), the eval fixtures, the lockfile, the eval configs, nightly.yml and the model ids;
+// the hash is still recorded and shown. Full, whatever the day:
+//   - a suite that failed (or went missing) last time: a failure is never "confirmed fixed" by a sample
+//   - no history, no green full run yet, a forced run (workflow_dispatch "full"), or not on main
 //
-// Usage: node tools/suite-plan.cjs <suite> [history.jsonl]   -> prints mode=, hash=, why= (for $GITHUB_OUTPUT)
-//        node tools/suite-plan.cjs --hash <suite>             -> prints the hash and the files behind it
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -34,7 +33,7 @@ const ENTRY = {
 const ALWAYS = ["package-lock.json", "extension/background.js", "vitest.config.ts", "evals/student/vite.config.ts", ".github/workflows/nightly.yml", "evals/fixtures"];
 /** Env vars that pick a model (the defaults live in src/main/gateway.ts, which is in every import graph). */
 const MODEL_ENV = ["MILO_MODEL", "MILO_FAST_MODEL", "MILO_ROUTER_MODEL", "MILO_WEB_MODEL", "STUDENT_MODEL", "HARNESS_MODEL", "HARNESS_JUDGE_MODEL"];
-const FULL_EVERY = 3; // nights
+const FULL_EVERY = 7; // nights: full once a week
 const SALT = "suite-plan-v1";
 
 function filesUnder(rel) {
@@ -95,7 +94,6 @@ function parseHistory(text) {
 function decide({ suite, hash, history, force = false }) {
   if (force) return { mode: "full", why: "full run asked for" };
   if (!ENTRY[suite]) return { mode: "full", why: "always full" };
-  if (!hash) return { mode: "full", why: "couldn't hash its inputs" };
   const runs = history.map((c) => ({ date: c.date, s: c.suites.find((x) => x.suite === suite) }));
   const mine = runs.filter((r) => r.s);
   if (!mine.length) return { mode: "full", why: "no history yet" };
@@ -104,12 +102,15 @@ function decide({ suite, hash, history, force = false }) {
   const last = mine[mine.length - 1];
   if (!last.s.ok) return { mode: "full", why: "it failed last time" };
   let i = mine.length - 1;
-  while (i >= 0 && !(mine[i].s.ok && (mine[i].s.mode || "full") === "full" && mine[i].s.hash === hash)) i--;
-  if (i < 0) return { mode: "full", why: "its inputs changed since its last green full run" };
+  while (i >= 0 && !(mine[i].s.ok && (mine[i].s.mode || "full") === "full" && mine[i].s.hash)) i--;
+  if (i < 0) return { mode: "full", why: "no green full run on record yet" };
   const since = mine.slice(i + 1);
-  if (since.some((r) => r.s.hash !== hash || !r.s.ok)) return { mode: "full", why: "its inputs changed since its last green full run" };
-  if (since.length >= FULL_EVERY - 1) return { mode: "full", why: `every ${FULL_EVERY}rd night in full (unchanged since ${String(mine[i].date).slice(0, 10)})` };
-  return { mode: "sample", why: `unchanged since its green full run on ${String(mine[i].date).slice(0, 10)}: a 20% sample tonight, full in ${FULL_EVERY - 1 - since.length} night${FULL_EVERY - 1 - since.length === 1 ? "" : "s"}` };
+  if (since.some((r) => !r.s.ok)) return { mode: "full", why: "it failed since its last green full run" };
+  const day = String(mine[i].date).slice(0, 10);
+  if (since.length >= FULL_EVERY - 1) return { mode: "full", why: `full once a week (last green full run ${day})` };
+  const left = FULL_EVERY - 1 - since.length;
+  const changed = hash && mine[i].s.hash !== hash ? "; its inputs changed since, and each change passed in full on its PR" : "";
+  return { mode: "sample", why: `a 20% sample tonight (last green full run ${day}${changed}); full in ${left} night${left === 1 ? "" : "s"}` };
 }
 
 if (require.main === module) {

@@ -61,19 +61,32 @@ Expected: about $0.10 to $0.20 a night across sweep, guide, area and classes (ca
 become reads), and the same per-call saving for real students on sweeps and chat. Outputs (most of the
 assignments bench) can't be cached. Proof: the report's "Cache share of input" column per suite.
 
-## 3. Unchanged suites sample at night
+## 3. The nightly samples, full once a week
 
-`tools/suite-plan.cjs` hashes each real-AI suite's inputs: the bench, every local file it imports (esbuild's import
-graph), the eval fixtures, the lockfile, the eval configs, nightly.yml and the model ids. If the hash matches the
-suite's last **green full** night, it runs in full every 3rd night and as a date-seeded 20% sample (every category)
-in between. Never sampled: a suite that failed or went missing last time, a changed suite, no history, a run by
-hand with "full", or a run off main. The scorecard line (branch `reliability-data`) stores each suite's `mode`,
-`hash` and `cases`.
+Budget rule (Dec 2 2026, Jake: hard budget). Every real-AI suite runs a date-seeded 20% sample (every category)
+most nights and in FULL once a week: 7 nights after its last green full run (`tools/suite-plan.cjs`,
+`FULL_EVERY = 7`). Always full: a suite that failed or went missing last time, no green full run on record, a run
+by hand with "full", or a run off main. A change to a suite's inputs (the bench, every local file it imports, the
+fixtures, the lockfile, the eval configs, nightly.yml, the model ids) no longer forces a full night by itself:
+every merged change already passed, on its PR, the full suites it touches. The hash is still recorded, and the
+report says when a sampled suite's inputs changed. The scorecard line (branch `reliability-data`) stores each
+suite's `mode`, `hash` and `cases`.
 
-Saving: only on nights a suite's inputs didn't change. `src/main/brain.ts` and `gateway.ts` are in every suite's
-graph, so a night after a Milo change runs nearly everything in full. On quiet stretches a suite costs about
-(1 + 2 x sample) / 3 of its full price: roughly 45% to 55% less for classes, doc, router and sweep, about 30% less
-for assignments (its single-case categories always run).
+Cost: a full night is about $4.60; a night of samples about $1.60 (a sample is about a third of a full run: 20%
+of each category, at least one case per category). So about (6 x $1.60 + $4.60) / 7 = $2.03 a night, $61 a month.
+
+## 3b. The daily budget ($10 a day, every real-AI run)
+
+`tools/daily-spend.cjs`. Every real-AI job (PR benches, nightly suites, the router eval in `checks`) uploads its
+cost log as a small artifact whose NAME holds its measured cost (`ai-cost-<micro-dollars>u-<run>-<attempt>-<job>`,
+kept 3 days). Before any real-AI run starts, the guard lists the repo's artifacts (no downloads), adds up today's
+(Chicago calendar day), and blocks the run if today is at or over `MILO_DAILY_MAX_USD` ($10), or if the run's
+expected cost would take today past it. The message says which. If the artifacts can't be listed it fails closed:
+a PR slice, a nightly sample or the router eval may still run, a full run may not. The nightly asks once for the
+whole night: full plan if it fits, else samples only, else no real AI (each suite then reports "BLOCKED").
+The check runs in the plan job (for the whole run) and again in each bench job (a re-run of a failed job skips the
+plan job). Not covered: two runs that start within the same minute both see the same total; each is still held to
+its own dollar cap.
 
 ## 4. Harness models (the fake student and its judge; never Milo)
 
