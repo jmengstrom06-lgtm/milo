@@ -348,7 +348,9 @@ export default function App() {
   const pendingTask = useRef<string | null>(null);
   // a computer action Milo's safety gate is holding: only a click on the card's Yes lets it happen
   const pendingHold = useRef<{ id: string; kind: string; card: string } | null>(null);
-  const blockedTask = useRef<{ task: string; at: number } | null>(null); // waiting for the student to sign in
+  const pendingSaid = useRef("");
+  const [holdCard, setHoldCard] = useState<{ id: string; card: string } | null>(null);
+  const blockedTask = useRef<{ task: string; at: number; said: string } | null>(null); // waiting for the student to sign in
   const resumeDepth = useRef(0);
   const lastCommand = useRef<string | null>(null);
   const lastCommandAt = useRef(0);
@@ -978,7 +980,8 @@ export default function App() {
   // ---- hands: do things on the computer -------------------------------------------
   /** Do something on the computer. Resolves true if it finished (so a chain can continue). */
   const runTask = useCallback(
-    async (task: string, byVoice = true, partOfChain = false): Promise<boolean> => {
+    // said: the student's own words for this request, passed on their own ("" when Milo composed the task)
+    async (task: string, byVoice = true, partOfChain = false, said = ""): Promise<boolean> => {
       if (!(await window.milo.handsAccess())) {
         await say("I need permission to use your keyboard and mouse. Turn on Terminal in System Settings, Privacy and Security, Accessibility, then restart me.");
         setBubble(null);
@@ -990,6 +993,8 @@ export default function App() {
       hover(false);
       setWorking(true);
       pendingTask.current = null;
+      pendingHold.current = null;
+      setHoldCard(null);
       lastStepSay.current = "";
       lastStepPoint.current = null;
       setMood("looking");
@@ -997,8 +1002,10 @@ export default function App() {
       // You just rephrased: tell the planner the last try failed, so it picks a different, more direct way.
       const hint = retryHint.current && Date.now() - retryHint.current.at < 60000 ? retryHint.current : null;
       retryHint.current = null;
+      const sent = hint ? `${task}\n(The student is repeating themselves: the last try at "${hint.was}" didn't do what they wanted. Do it a different, more direct way this time. For a whole app, quit or open the app itself instead of pressing keys inside a page.)` : task;
       const r = await window.milo.task(
-        hint ? `${task}\n(The student is repeating themselves: the last try at "${hint.was}" didn't do what they wanted. Do it a different, more direct way this time. For a whole app, quit or open the app itself instead of pressing keys inside a page.)` : task
+        sent,
+        said
       );
       setWorking(false);
       // Done working: hop back to his spot first (bottom right by default), THEN say what he did.
@@ -1011,7 +1018,7 @@ export default function App() {
       }
       if (r.status === "blocked") {
         // a sign-in, 2-step code or "are you human" check: his job is to wait, not to fail
-        blockedTask.current = { task, at: Date.now() };
+        blockedTask.current = { task, at: Date.now(), said };
         bb("task_blocked", { task: task.slice(0, 120) });
         setMood("thinking");
         await say(r.text);
@@ -1019,21 +1026,16 @@ export default function App() {
         return false;
       }
       if (r.status === "ask") {
-        pendingTask.current = r.denied ? null : task;
+        // the exact task string that was held: Milo's main process matches the yes to it
+        pendingTask.current = r.denied ? null : r.hold ? sent : task;
+        pendingSaid.current = said;
         pendingHold.current = r.hold ?? null;
         setMood("happy");
         await say(r.text);
         setBubble(null);
         if (r.hold) {
-          // the confirm card: a tap is the only yes that counts here (a voice from a video can't approve it)
-          const hold = r.hold;
-          setOffer({
-            seen: hold.card,
-            options: [
-              { label: "Yes, do it", say: "yes", run: () => { setOffer(null); void confirmHold(hold.id); } },
-              { label: "No", say: "no", run: () => { setOffer(null); declineHold(); } },
-            ],
-          });
+          // the confirm card: its own buttons, never a chip (a spoken "yes" can't pick it), and only a real click counts
+          setHoldCard({ id: r.hold.id, card: r.hold.card });
           return false;
         }
         if (r.denied) return false;
@@ -1062,7 +1064,7 @@ export default function App() {
             look(intent.mode, intent.request, null, byVoice);
             return true;
           }
-          return runTask(`${r.rest}\n(Already done: ${(r.did ?? []).join("; ")})`, byVoice, partOfChain);
+          return runTask(`${r.rest}\n(Already done: ${(r.did ?? []).join("; ")})`, byVoice, partOfChain, said);
         }
         await sleep(partOfChain ? 400 : 1200);
         setBubble(null);
@@ -1086,17 +1088,21 @@ export default function App() {
   );
   const runTaskRef = useRef(runTask);
   runTaskRef.current = runTask;
-  /** The student tapped Yes on a confirm card: tell Milo's main process (the only place a yes counts), then go. */
+  /** The student really clicked Yes on a confirm card: tell Milo's main process (the only place a yes counts), then
+   *  run the same task again: Milo does exactly the action the card showed, first. */
   const confirmHold = async (id: string) => {
     const task = pendingTask.current;
+    const said = pendingSaid.current;
     pendingHold.current = null;
-    const ok = await window.milo.taskConfirm(id).catch(() => false);
+    setHoldCard(null);
+    const ok = await window.milo.taskConfirmClick(id).catch(() => false);
     bb("hold_confirm", { ok });
     if (!ok) return void say("That one timed out. Ask me again and I'll check it fresh.").then(() => setBubble(null));
-    if (task) void runTaskRef.current(`${task}\n(The student tapped Yes on the card for what you asked about.)`);
+    if (task) void runTaskRef.current(task, true, false, said);
   };
   const declineHold = () => {
     pendingHold.current = null;
+    setHoldCard(null);
     pendingTask.current = null;
     void window.milo.taskDecline();
     say("No problem, I won't.").then(() => setBubble(null));
@@ -1333,14 +1339,14 @@ export default function App() {
     []
   );
   /** Do a computer task: a long, multi-part one becomes a job (planned, checked, finished); a quick one just runs. */
-  const work = async (task: string, spoken: boolean) => {
+  const work = async (task: string, spoken: boolean, said = task) => {
     // writing on a document is the doc agent's job, never screen clicks
     const low = task.toLowerCase();
     if (WRITING_WORK.test(low) && WRITING_VERB.test(low) && !/\b(open|go to|close|share|download|print|email|send|submit|upload|rename)\b/.test(low.split(/[.!?]/)[0])) {
       bb("route_instant", { text: task.slice(0, 160), kind: "writing_not_screen" });
       return void startEdit(task);
     }
-    if (!(await window.milo.jobIs(task).catch(() => false))) return runTask(task, spoken);
+    if (!(await window.milo.jobIs(task).catch(() => false))) return runTask(task, spoken, false, said);
     bb("route_job", { task: task.slice(0, 200) });
     hush();
     setChatOpen(false);
@@ -1358,7 +1364,7 @@ export default function App() {
     if (bt && Date.now() - bt.at < 15 * 60e3 && !(j && ["needs_you", "stuck"].includes(j.status)) && /^(keep going|continue|i'?m in|i'?m signed in|signed in|done|ok(ay)?|go( ahead)?|all set|got it|go on|try (it )?again)\b/.test(t)) {
       blockedTask.current = null;
       setBubble("Picking it back up…");
-      void runTask(bt.task, true);
+      void runTask(bt.task, true, false, bt.said);
       return true;
     }
     if (jobActive(j) && /^(stop|cancel|pause|hold on|wait|quit it|stop the job)\b/.test(t)) {
@@ -1378,7 +1384,7 @@ export default function App() {
     }
     if (/^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)\b/.test(t) && j && ["stopped", "paused", "stuck", "needs_you"].includes(j.status)) {
       setBubble("Picking up where I left off…");
-      void window.milo.jobResume(false);
+      void window.milo.jobResume();
       return true;
     }
     if (j && jobActive(j) && /^(what are you (doing|working on)|status|how'?s it going|where are you at)\b/.test(t)) {
@@ -2792,7 +2798,7 @@ export default function App() {
   };
 
   /** "Open chrome, find a worksheet, and complete it": the computer part first, then the screen job on what's open. */
-  const runChain = async (steps: Intent[], spoken: boolean) => {
+  const runChain = async (steps: Intent[], spoken: boolean, said = "") => {
     const last = steps[steps.length - 1];
     const what =
       last.kind === "sweep" ? "do the whole thing" : last.kind === "quiz" ? "quiz you on it" : last.kind === "look" ? "work through it" : "take a look";
@@ -2802,7 +2808,7 @@ export default function App() {
     for (let i = 0; i < steps.length; i++) {
       const st = steps[i];
       if (st.kind === "task") {
-        const ok = await runTask(st.task, spoken, true);
+        const ok = await runTask(st.task, spoken, true, said);
         if (!ok) return; // stopped, failed, or waiting on a yes/no: don't charge ahead
         await sleep(1200); // let the page finish drawing before Milo reads it
         continue;
@@ -3690,7 +3696,8 @@ export default function App() {
     if (offerAnswer(text)) return;
     // Milo's buttons are up ("help me with bio" → three choices): "the first one" / "quiz me" picks one
     const chips = chipsRef.current;
-    if (chips) {
+    // while a confirm card is up, nothing spoken can pick a button (the card itself is never a chip)
+    if (chips && !pendingHold.current) {
       chipsRef.current = null;
       const i = pickSpoken(text, chips.options);
       if (i >= 0) return pickOffer(chips.options[i]);
@@ -3742,7 +3749,7 @@ export default function App() {
           const recent = list.find((e) => e.canUndo && Date.now() - e.at < 3 * 60e3);
           bb("undo_choice", { milo: !!(recent || always) });
           if (recent || always) runUndo();
-          else runTask(text, spoken); // their own undo (⌘Z)
+          else runTask(text, spoken, false, text); // their own undo (⌘Z)
         });
         return;
       }
@@ -3980,7 +3987,7 @@ export default function App() {
         qp.steps.every((st) => (st.kind === "quit" || st.kind === "app") && !own.test(st.app))
       ) {
         bb("route_instant", { text, kind: "quick_app", steps: qp.steps.map((st) => `${st.kind}:${"app" in st ? st.app : ""}`) });
-        void runTask(text, spoken);
+        void runTask(text, spoken, false, text);
         return;
       }
     }
@@ -4019,7 +4026,7 @@ export default function App() {
         setRpSize(f.size);
         return;
       case "shortcut":
-        runTask(text, spoken);
+        runTask(text, spoken, false, text);
         return;
     }
     const inLesson = !!lessonRef.current;
@@ -4062,7 +4069,7 @@ export default function App() {
         setBubble(null);
         return;
       case "task":
-        void work(intent.task, spoken);
+        void work(intent.task, spoken, text);
         return;
       case "research":
         startResearch(intent.question, spoken);
@@ -4089,7 +4096,7 @@ export default function App() {
         else startBrief(spoken);
         return;
       case "chain":
-        runChain(intent.steps, spoken);
+        runChain(intent.steps, spoken, text);
         return;
       case "paper":
         void startPaper(intent.text);
@@ -4176,7 +4183,7 @@ export default function App() {
           say("Tap Yes on the card so I know it's you.").then(() => setBubble(null));
           return;
         }
-        if (pendingTask.current) runTask(`${pendingTask.current}\n(The student said yes, go ahead with what you asked about.)`);
+        if (pendingTask.current) runTask(`${pendingTask.current}\n(The student said yes, go ahead with what you asked about.)`, true, false, pendingSaid.current);
         return;
       case "no":
         endAnswer("no");
@@ -4258,8 +4265,8 @@ export default function App() {
         startResearch(rt.question?.trim() || text, spoken, !!researchQ && rt.followUp === true);
         return;
       case "task":
-        if (local.kind === "chain") runChain(local.steps, spoken);
-        else void work(text, spoken);
+        if (local.kind === "chain") runChain(local.steps, spoken, text);
+        else void work(text, spoken, text);
         return;
       case "look": {
         const m = rt.mode ?? "teach";
@@ -4319,7 +4326,7 @@ export default function App() {
         if (researchTop.current) {
           window.milo.openUrl(researchTop.current);
           say("Opened it in Chrome.").then(() => setBubble(null));
-        } else runTask(text, spoken);
+        } else runTask(text, spoken, false, text);
         return;
       case "sweep":
         if (areaAll(text)) return;
@@ -5857,7 +5864,21 @@ export default function App() {
           </div>
         </div>
       )}
-      {offer && !bubble && !menu && !pending && (
+      {holdCard && !bubble && (
+        <div className="offer offer--hold" style={bStyle} role="alertdialog" aria-label="Milo needs your yes" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+          <div className="offer__seen">{holdCard.card}</div>
+          <div className="offer__row">
+            {/* only a real click counts as a yes: never a spoken word, a chip, or a script */}
+            <button className="offer__chip offer__chip--best" onClick={(e) => e.nativeEvent.isTrusted && void confirmHold(holdCard.id)}>
+              Yes, do it
+            </button>
+            <button className="offer__chip" onClick={() => declineHold()}>
+              No
+            </button>
+          </div>
+        </div>
+      )}
+      {offer && !bubble && !menu && !pending && !holdCard && (
         <div className="offer" style={bStyle} role="dialog" aria-label="What Milo can do" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           {offer.seen && <div className="offer__seen">{offer.seen}</div>}
           <div className="offer__row">
@@ -5952,8 +5973,8 @@ export default function App() {
           style={{ right: 18, top: updateReady ? 56 : 14, width: 330, maxHeight: H - 40 }}
           hover={hover}
           onStop={() => void window.milo.jobStop()}
-          onResume={() => void window.milo.jobResume(false)}
-          onApprove={() => void window.milo.jobResume(true, job.hold?.id, true)}
+          onResume={() => void window.milo.jobResume()}
+          onApprove={() => void window.milo.jobApproveClick(job.hold?.id ?? "")}
           onClose={() => {
             setJob(null);
             hover(false);

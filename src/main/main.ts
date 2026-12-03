@@ -1,4 +1,5 @@
 // First: smoke mode (only when MILO_SMOKE=1) must be set up before anything else reads the environment.
+import { whyNotOpen } from "./fileSafety";
 import { smokeFakeMic, smokeOn } from "./smoke";
 import {
   app,
@@ -93,9 +94,9 @@ import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
 import { planBlocks } from "./focusRules";
 import { backend, rest } from "./account";
 import { activateApp, bundleOf, chromeWindowCount, click, elementAt, frontInfo, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
-import { keyClass, navGate, openAppGate, screenClickGate, screenKeyGate, screenTypeGate, type Gate } from "./actionGate";
-import { consent, settle, type Hold } from "./consent";
-import { plan } from "./quick";
+import { keyClass, navGate, openAppGate, sameAx, screenClickGate, screenKeyGate, screenTypeGate, type AxFacts, type Gate } from "./actionGate";
+import { consent, settle, type HeldAction, type Hold } from "./consent";
+import { plan, type QuickStep } from "./quick";
 import { research } from "./research";
 import { buildTool } from "./builder";
 import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, readAiPolicy, scanHeadings, teachSectionAI } from "./brain";
@@ -655,9 +656,18 @@ ipcMain.on("milo:task-stop", () => {
   taskAbort = true;
 });
 
-ipcMain.handle("milo:task", (_e, task: string) => doTask(String(task ?? ""), { origin: "student" }));
-// The student clicked Yes on a confirm card: only this turns a held action into a grant (never any text).
-ipcMain.handle("milo:task-confirm", (_e, id: string) => {
+// said: the student's own words for this request (what they said or typed), sent on its own. Never read out of
+// the task text, which Milo may have put together.
+ipcMain.handle("milo:task", (_e, task: string, said?: string) => doTask(String(task ?? ""), { origin: "student", studentText: String(said ?? "") }));
+/** Only Milo's own windows, from their top frame, can say the student clicked Yes. */
+function fromMiloWindow(e: Electron.IpcMainInvokeEvent): boolean {
+  const ours = [overlay?.webContents, homeWin()?.webContents].filter(Boolean);
+  return ours.includes(e.sender) && e.senderFrame === e.sender.mainFrame;
+}
+// The student clicked Yes on a confirm card (a real click: the card checks that, and this checks the window).
+// Only this turns a held action into a grant: never any text, never a spoken yes.
+ipcMain.handle("milo:task-confirm-click", (e, id: string) => {
+  if (!fromMiloWindow(e)) return bb("task", "confirm_refused", { why: "sender" }), false;
   const h = consent.grant(String(id ?? ""));
   bb("task", h ? "confirmed" : "confirm_stale", { kind: h?.kind });
   return !!h;
@@ -670,7 +680,7 @@ ipcMain.handle("milo:task-decline", () => {
 // ---------- jobs: long tasks that finish (jobs.ts) ----------
 let jobAbort = false;
 const jobDeps: JobDeps = {
-  doTask: (t, how) => doTask(t, how),
+  doTask: (t, how) => doTask(t, { origin: "job", studentText: how.studentText, tag: how.tag }),
   // What's on screen now. shot:false = just read the page (fast, free); shot:true = also a screenshot.
   look: async (opts = {}) => {
     const front = await frontApp().catch(() => "");
@@ -738,9 +748,15 @@ export const jobs = {
     taskAbort = true;
   },
 };
-ipcMain.handle("milo:job-start", (_e, goal: string, opts?: { approved?: boolean }) => jobs.start(String(goal ?? ""), { approved: !!opts?.approved }));
-// approve counts only as a click on the job card (byClick): a spoken "yes" can come from a video playing nearby.
-ipcMain.handle("milo:job-resume", (_e, approve?: boolean, holdId?: string, byClick?: boolean) => jobs.resume(!!approve && !!byClick, String(holdId ?? "")));
+// a job never starts pre-approved from the window: every held step gets its own card
+ipcMain.handle("milo:job-start", (_e, goal: string) => jobs.start(String(goal ?? "")));
+// "keep going": picks the job back up, approving nothing
+ipcMain.handle("milo:job-resume", () => jobs.resume(false));
+// Yes on the job card's held step: a real click in Milo's own window, for that one step
+ipcMain.handle("milo:job-approve-click", (e, holdId: string) => {
+  if (!fromMiloWindow(e)) return bb("job", "approve_refused", { why: "sender" }), null;
+  return jobs.resume(true, String(holdId ?? ""));
+});
 ipcMain.handle("milo:job-stop", () => jobs.stop());
 // Pause Milo: really stops him (no screen, no listening, nothing running) until it's turned back on.
 ipcMain.handle("milo:pause-get", () => pauseState());
@@ -1490,7 +1506,7 @@ ipcMain.handle("milo:chrome-d2l-state", async (_e, portal: string) => {
 });
 // Grade forecaster: "what do I need on the final for a B in stats?"
 const forecastDeps = {
-  doTask: (t: string) => doTask(t, { origin: "student" }), // Milo's own words, built from the student's saved school site
+  doTask: (t: string) => doTask(t, { origin: "student", studentText: "" }), // Milo's own words (the saved school site), not the student's
   pageText: async () => (bridgeConnected() ? ((await ext("snapshot", {}, 8000).catch(() => null)) as { text?: string } | null)?.text ?? null : null),
 };
 ipcMain.handle("milo:forecast", (_e, q: { course: string; letter: string; exam?: string; portal?: string; fresh?: boolean }) => askForecast(q, forecastDeps));
@@ -1674,9 +1690,11 @@ function lmsHosts(): string[] {
   return out;
 }
 /** Where a task came from: the student's own request (from Milo's window), or a step the job engine planned.
- *  studentText is always the student's own words (a job passes its goal), never the AI's step text. */
-export type TaskOpts = { origin?: "student" | "job"; approved?: boolean; studentText?: string };
+ *  studentText is only ever the student's own words, passed on its own (a job passes its goal): never a line of a
+ *  task string Milo or the AI put together. tag ties a held action to one job step. */
+export type TaskOpts = { origin?: "student" | "job"; studentText?: string; tag?: string };
 type TaskResult = { ok: boolean; status?: string; text: string; hold?: Hold; denied?: boolean; rest?: string | null; did?: string[]; replayed?: boolean; unsure?: boolean };
+type ScreenAct = Pick<Action, "action" | "app" | "url" | "text" | "keys" | "direction" | "x" | "y" | "say">;
 /** One computer task, start to finish (instant commands, then the web helper, then screen mode).
  *  The job engine (jobs.ts) calls this for each step of a long task. */
 async function doTask(task: string, opts: TaskOpts = {}): Promise<TaskResult> {
@@ -1694,128 +1712,227 @@ async function doTask(task: string, opts: TaskOpts = {}): Promise<TaskResult> {
   overlay?.blur();
   globalShortcut.register("Escape", () => (taskAbort = true));
   const history: string[] = [];
-  const fromStudent = opts.origin === "student";
-  const studentText = (opts.studentText ?? task.split("\n")[0]).slice(0, 2000);
-  const gateCtx = { studentText, lmsHosts: lmsHosts(), approved: !!opts.approved };
+  const studentText = String(opts.studentText ?? "").slice(0, 2000);
+  // the instant commands are the student's own words only when the request IS their words, unchanged
+  const ownWords = opts.origin === "student" && !!studentText && task.split("\n")[0].trim() === studentText.trim();
+  const gateCtx = { studentText, lmsHosts: lmsHosts(), task, tag: opts.tag };
+  // the student just tapped Yes for one exact action of this same task (or job step): do that first
+  const resume = consent.resumeFor({ task, tag: opts.tag });
   const release = <T,>(r: T): T => {
     taskRunning = false;
     overlay?.setFocusable(true);
     globalShortcut.unregister("Escape");
     return r;
   };
+  const changed: TaskResult = { ok: true, status: "ask", text: "Things changed after you tapped Yes, so I didn't do it. Ask me again and I'll check it fresh.", denied: true };
   /** Run a gate: null = go ahead; otherwise what to tell the student (a card to click, or a plain no). */
-  const held = (g: Gate, what: string): TaskResult | null => {
-    const v = settle(g, consent);
+  const held = (g: Gate, what: string, act: HeldAction): TaskResult | null => {
+    const v = settle(g, consent, { task, tag: opts.tag, act });
     if (v.go) return null;
     bb("task", v.hold ? "held_for_yes" : "refused", { what, kind: v.hold?.kind });
     return v.hold ? { ok: true, status: "ask", text: v.say, hold: v.hold } : { ok: true, status: "ask", text: v.say, denied: true };
   };
+  /** The granted action must still get the same question about the same thing; then the yes is spent on it. */
+  const spend = (g: Gate, h: Hold) => g.verdict === "confirm" && g.key === h.key && consent.take(h.key);
   const confirmGate = (kind: Hold["kind"], key: string, card: string): Gate => ({ verdict: "confirm", kind, key, card });
 
-  // 1) Instant commands (no AI round trip): open apps, sites, tabs, searches. Only the request itself counts:
+  // ---- 1) Instant commands (no AI round trip): open apps, sites, tabs, searches. Only the request itself counts:
   //    the notes a job adds below it ("the last try didn't work: close the Preview window...") are context for
   //    the AI, never commands (a note once made Milo quit Chrome and open a download).
   const quick = plan(task.split("\n")[0]);
   let newTabJustOpened = false;
+  const quickGate = async (q: QuickStep): Promise<Gate> => {
+    if (q.kind === "keys" && keyClass(q.keys) === "deny") return { verdict: "deny", say: "I don't use that shortcut: it opens things I'm not allowed to drive." };
+    // steps parsed from the student's own words just run (the hands still refuse Terminal & co.); a download
+    // opens only when they said "download"
+    if (ownWords && (q.kind !== "download" || /\bdownload/i.test(studentText))) return { verdict: "allow" };
+    const fi = q.kind === "type" || q.kind === "keys" ? await frontInfo() : { name: "", bundle: "" };
+    return q.kind === "app" ? openAppGate({ name: resolveApp(q.app), bundle: await bundleOf(resolveApp(q.app)), studentText })
+      : q.kind === "url" ? navGate(q.url, { lmsHosts: gateCtx.lmsHosts, studentText })
+      : q.kind === "type" ? screenTypeGate({ text: q.text, frontName: fi.name, frontBundle: fi.bundle })
+      : q.kind === "keys" ? screenKeyGate({ combo: q.keys, frontName: fi.name, frontBundle: fi.bundle })
+      : q.kind === "quit" ? confirmGate("key", `quit|${resolveApp(q.app).toLowerCase()}`, `Want me to quit ${resolveApp(q.app)}?`)
+      : q.kind === "download" ? confirmGate("open_app", "download|newest", "Want me to open your newest download?")
+      : { verdict: "allow" };
+  };
+  const runQuick = async (q: QuickStep) => {
+    sendStep({ say: q.say, action: q.kind === "app" || q.kind === "download" || q.kind === "folder" ? "open_app" : q.kind === "url" ? "open_url" : "key", point: null });
+    if (q.kind === "folder") {
+      await openFolder(q.folder);
+      history.push(`Opened the ${q.folder} folder in Finder`);
+      newTabJustOpened = false;
+    } else if (q.kind === "download") {
+      const name = await openLatestDownload();
+      history.push(`Opened the newest download: ${name}`);
+      newTabJustOpened = false;
+    } else if (q.kind === "app") {
+      const wasOpen = await isRunning(resolveApp(q.app)).catch(() => true); // already open = Undo must not quit it
+      const real = await openApp(q.app);
+      // Check it actually came to the front; if not, bring it forward once more.
+      const same = (f: string) => f.toLowerCase().includes(real.toLowerCase().replace(/^(microsoft|google) /, "").split(" ")[0]);
+      let front = await frontApp().catch(() => "");
+      if (!same(front)) {
+        await activateApp(real);
+        front = await frontApp().catch(() => "");
+      }
+      bb("task", "verify", { kind: "open", app: real, ok: same(front), front });
+      did({ kind: "app", title: `Opened ${real}`, ...(wasOpen ? { noUndo: `${real} was already open.` } : { undo: { type: "app_quit", data: { app: real } } }) });
+      history.push(`Opened the ${q.app} app`);
+      newTabJustOpened = false;
+    } else if (q.kind === "url") {
+      if (newTabJustOpened) {
+        // Use the empty tab we just made instead of opening another one.
+        await pressKeys("cmd+l");
+        await typeText(q.url);
+        await pressKeys("enter");
+        await sleep(1300);
+      } else {
+        await openUrl(q.url);
+      }
+      history.push(`Opened ${q.url} in the browser`);
+      newTabJustOpened = false;
+    } else if (q.kind === "type") {
+      await sleep(250);
+      await typeText(q.text);
+      history.push(`Typed "${q.text.slice(0, 80)}"`);
+      newTabJustOpened = false;
+    } else if (q.kind === "quit") {
+      const real = await quitApp(q.app);
+      const still = await isRunning(real);
+      bb("task", "verify", { kind: "quit", app: real, ok: !still });
+      // Never claim it closed when it didn't (usually a "save changes?" box is holding it open).
+      if (still) throw new Error(`${real.replace(/^Google |^Microsoft /, "")} is still open. It might be asking you to save something.`);
+      history.push(`Closed the ${q.app} app`);
+      newTabJustOpened = false;
+    } else {
+      if (q.browser) await ensureBrowser();
+      // Keys go to the app you mean: make the browser the active app first (not just its window).
+      const fr = await frontApp().catch(() => "");
+      if (q.browser && fr) await activateApp(fr);
+      await pressKeys(q.keys);
+      history.push(`Pressed ${q.keys} (${q.say})`);
+      newTabJustOpened = q.keys === "cmd+t";
+      await sleep(q.keys === "cmd+n" ? 450 : 150);
+    }
+  };
+  // a yes for a later phase (the web helper, screen mode) means the instant steps already ran
+  const skipQuick = !!resume && resume.act?.mode !== "quick";
   try {
-    for (const q of quick.steps) {
+    for (let qi = 0; qi < quick.steps.length && !skipQuick; qi++) {
+      const q = quick.steps[qi];
       if (taskAbort) return release({ ok: true, status: "stopped", text: "Stopped!" });
-      // Instant steps parsed from the student's own words just run (the hands still refuse Terminal & co.).
-      // The same steps parsed from a job's planned step text go through the gates like any AI action.
-      if (q.kind === "keys" && keyClass(q.keys) === "deny") return release({ ok: true, status: "ask", text: "I don't use that shortcut: it opens things I'm not allowed to drive.", denied: true });
-      if (!fromStudent || (q.kind === "download" && !/\bdownload/i.test(studentText))) {
-        const fi = q.kind === "type" || q.kind === "keys" ? await frontInfo() : { name: "", bundle: "" };
-        const g: Gate =
-          q.kind === "app" ? openAppGate({ name: resolveApp(q.app), bundle: await bundleOf(resolveApp(q.app)), studentText })
-          : q.kind === "url" ? navGate(q.url, { lmsHosts: gateCtx.lmsHosts, studentText })
-          : q.kind === "type" ? screenTypeGate({ text: q.text, frontName: fi.name, frontBundle: fi.bundle })
-          : q.kind === "keys" ? screenKeyGate({ combo: q.keys, frontName: fi.name, frontBundle: fi.bundle, approved: gateCtx.approved })
-          : q.kind === "quit" ? confirmGate("key", `quit|${resolveApp(q.app).toLowerCase()}`, `Want me to quit ${resolveApp(q.app)}?`)
-          : q.kind === "download" ? confirmGate("open_app", "download|newest", "Want me to open your newest download?")
-          : { verdict: "allow" };
-        const h = held(g, `quick_${q.kind}`);
+      if (resume?.act?.mode === "quick" && qi < resume.act.index) continue; // done before the card
+      const g = await quickGate(q);
+      if (resume?.act?.mode === "quick" && qi === resume.act.index) {
+        if (!spend(g, resume)) return release(changed);
+      } else {
+        const h = held(g, `quick_${q.kind}`, { mode: "quick", index: qi });
         if (h) return release(h);
       }
-      sendStep({ say: q.say, action: q.kind === "app" || q.kind === "download" || q.kind === "folder" ? "open_app" : q.kind === "url" ? "open_url" : "key", point: null });
-      if (q.kind === "folder") {
-        await openFolder(q.folder);
-        history.push(`Opened the ${q.folder} folder in Finder`);
-        newTabJustOpened = false;
-      } else if (q.kind === "download") {
-        const name = await openLatestDownload();
-        history.push(`Opened the newest download: ${name}`);
-        newTabJustOpened = false;
-      } else if (q.kind === "app") {
-        const wasOpen = await isRunning(resolveApp(q.app)).catch(() => true); // already open = Undo must not quit it
-        const real = await openApp(q.app);
-        // Check it actually came to the front; if not, bring it forward once more.
-        const same = (f: string) => f.toLowerCase().includes(real.toLowerCase().replace(/^(microsoft|google) /, "").split(" ")[0]);
-        let front = await frontApp().catch(() => "");
-        if (!same(front)) {
-          await activateApp(real);
-          front = await frontApp().catch(() => "");
-        }
-        bb("task", "verify", { kind: "open", app: real, ok: same(front), front });
-        did({ kind: "app", title: `Opened ${real}`, ...(wasOpen ? { noUndo: `${real} was already open.` } : { undo: { type: "app_quit", data: { app: real } } }) });
-        history.push(`Opened the ${q.app} app`);
-        newTabJustOpened = false;
-      } else if (q.kind === "url") {
-        if (newTabJustOpened) {
-          // Use the empty tab we just made instead of opening another one.
-          await pressKeys("cmd+l");
-          await typeText(q.url);
-          await pressKeys("enter");
-          await sleep(1300);
-        } else {
-          await openUrl(q.url);
-        }
-        history.push(`Opened ${q.url} in the browser`);
-        newTabJustOpened = false;
-      } else if (q.kind === "type") {
-        await sleep(250);
-        await typeText(q.text);
-        history.push(`Typed "${q.text.slice(0, 80)}"`);
-        newTabJustOpened = false;
-      } else if (q.kind === "quit") {
-        const real = await quitApp(q.app);
-        const still = await isRunning(real);
-        bb("task", "verify", { kind: "quit", app: real, ok: !still });
-        // Never claim it closed when it didn't (usually a "save changes?" box is holding it open).
-        if (still) throw new Error(`${real.replace(/^Google |^Microsoft /, "")} is still open. It might be asking you to save something.`);
-        history.push(`Closed the ${q.app} app`);
-        newTabJustOpened = false;
-      } else {
-        if (q.browser) await ensureBrowser();
-        // Keys go to the app you mean: make the browser the active app first (not just its window).
-        const fr = await frontApp().catch(() => "");
-        if (q.browser && fr) await activateApp(fr);
-        await pressKeys(q.keys);
-        history.push(`Pressed ${q.keys} (${q.say})`);
-        newTabJustOpened = q.keys === "cmd+t";
-        await sleep(q.keys === "cmd+n" ? 450 : 150);
-      }
+      await runQuick(q);
     }
   } catch (err) {
     return release({ ok: false, text: (err as Error).message });
   }
-  if (quick.steps.length) {
+  if (quick.steps.length && !skipQuick) {
     // Hand the rest back to the renderer: it decides if it's homework ("…and solve the problem")
     // or more computer work ("…and write a poem").
-    taskRunning = false;
-    overlay?.setFocusable(true);
-    globalShortcut.unregister("Escape");
-    return { ok: true, status: "quick", text: "", rest: quick.rest, did: history };
+    return release({ ok: true, status: "quick", text: "", rest: quick.rest, did: history });
   }
 
-  let lastClick: { x: number; y: number } | null = null; // screen point of the previous action if it was a click
+  let lastClick = null as { x: number; y: number } | null; // screen point of the previous action if it was a click
   let typeTarget: { x: number; y: number } | null = null; // last place he clicked (to refocus before typing)
   let lastSig = ""; // the previous action, to catch loops ("open Chrome", "open Chrome", "open Chrome"...)
   let stuck = 0;
+
+  /** The gate for one screen-mode step, from facts read on this Mac (the app in front, the accessibility tree). */
+  const screenGate = async (a: ScreenAct, screenPt: { x: number; y: number } | null): Promise<{ g: Gate; ax: AxFacts | null }> => {
+    const fi = await frontInfo();
+    if (a.action === "open_app") {
+      const name = resolveApp(a.app ?? "");
+      return { g: openAppGate({ name, bundle: await bundleOf(name), studentText }), ax: null };
+    }
+    if (a.action === "open_url") return { g: navGate(a.url ?? "", { lmsHosts: gateCtx.lmsHosts, studentText }), ax: null };
+    if (a.action === "click" || a.action === "double_click") {
+      const ax = screenPt ? await elementAt(screenPt.x, screenPt.y) : null;
+      return { g: screenClickGate({ ax, frontName: fi.name, frontBundle: fi.bundle, double: a.action === "double_click", at: screenPt ?? { x: 0, y: 0 } }), ax };
+    }
+    if (a.action === "type") return { g: screenTypeGate({ text: a.text ?? "", frontName: fi.name, frontBundle: fi.bundle }), ax: null };
+    if (a.action === "key") return { g: screenKeyGate({ combo: a.keys ?? "", frontName: fi.name, frontBundle: fi.bundle }), ax: null };
+    return { g: { verdict: "allow" }, ax: null };
+  };
+  /** Do one (already gated) screen-mode step. true = the screen changed. */
+  const runScreen = async (a: ScreenAct, screenPt: { x: number; y: number } | null): Promise<boolean> => {
+    overlay?.setIgnoreMouseEvents(true, { forward: true }); // never click on Milo himself
+    lastClick = a.action === "click" || a.action === "double_click" ? screenPt : null;
+    let changesScreen = false;
+    switch (a.action) {
+      case "open_app":
+        if (!a.app) throw new Error("No app name");
+        history.push(`Opened ${await openApp(a.app)} (it's now in front with a window)`);
+        changesScreen = true;
+        break;
+      case "open_url":
+        if (!a.url || !/^https?:\/\//i.test(a.url)) throw new Error("Bad URL");
+        await openUrl(a.url);
+        history.push(`Opened ${a.url}`);
+        changesScreen = true;
+        break;
+      case "click":
+      case "double_click":
+        if (!screenPt) throw new Error("Click without a point");
+        await click(screenPt.x, screenPt.y, a.action === "double_click" ? 2 : 1);
+        typeTarget = screenPt;
+        history.push(`${a.action === "click" ? "Clicked" : "Double-clicked"} at (${a.x}, ${a.y}): ${a.say}`);
+        await sleep(180);
+        break;
+      case "type": {
+        sendStep({ say: a.say, action: "typing", point: null });
+        // If Milo's own window somehow has the keyboard, click the box again before typing.
+        const front = await frontApp();
+        if (/^(Electron|Milo)$/i.test(front) && typeTarget) {
+          await click(typeTarget.x, typeTarget.y);
+          await sleep(200);
+        }
+        await typeText(a.text ?? "");
+        history.push(`Typed "${(a.text ?? "").slice(0, 80)}"`);
+        break;
+      }
+      case "key":
+        await pressKeys(a.keys ?? "");
+        history.push(`Pressed ${a.keys}`);
+        changesScreen = /^(enter|return|cmd\+(t|n|w|l|tab)|cmd\+shift\+t|ctrl\+tab)$/i.test((a.keys ?? "").trim());
+        await sleep(changesScreen ? 500 : 120);
+        break;
+      case "scroll":
+        await pressKeys(a.direction === "up" ? "pageup" : "pagedown");
+        history.push(`Scrolled ${a.direction ?? "down"}`);
+        changesScreen = true;
+        break;
+      case "wait":
+        await sleep(1000);
+        history.push("Waited");
+        break;
+    }
+    return changesScreen;
+  };
+
   try {
+    // a yes for one screen-mode step: that exact step first, on the same element, or nothing
+    if (resume?.act?.mode === "screen") {
+      const act = resume.act;
+      const a: ScreenAct = { action: act.action, app: act.app, url: act.url, text: act.text, keys: act.keys, say: "Doing what you said yes to" };
+      const { g, ax } = await screenGate(a, act.point ?? null);
+      const sameThing = a.action === "click" || a.action === "double_click" ? (act.ax ? sameAx(ax, act.ax as AxFacts) : !ax) : true;
+      if (!sameThing || !spend(g, resume)) return changed;
+      await runScreen(a, act.point ?? null);
+      history.push("(That was the step the student tapped Yes for. It's done: carry on with the rest, and don't do it again.)");
+    }
+
     // 2) Web tasks with the Chrome extension: read the page and use real elements (fast, no screenshots).
     const front = await frontApp().catch(() => "");
     const webby = /\b(chrome|browser|website|site|tab|search|google|youtube|chatgpt|chat gpt|gmail|amazon|reddit|wikipedia|online|web|internet|d2l|canvas|quizlet|espn)\b|\.(com|org|edu|net|io|ai)\b/i.test(task);
-    if (bridgeConnected() && (/Google Chrome/i.test(front) || webby)) {
+    if (resume?.act?.mode !== "screen" && bridgeConnected() && (/Google Chrome/i.test(front) || webby || resume?.act?.mode === "web")) {
       if (!/Google Chrome/i.test(front)) {
         await openApp("Google Chrome");
         history.push("Opened Google Chrome");
@@ -1828,7 +1945,7 @@ async function doTask(task: string, opts: TaskOpts = {}): Promise<TaskResult> {
         (st) => sendStep({ say: st.say, action: st.action, point: st.screenPt ? { x: st.screenPt.x - wa.x, y: st.screenPt.y - wa.y } : null }),
         () => taskAbort,
         pressKeys,
-        gateCtx
+        { ...gateCtx, resume: resume?.act?.mode === "web" ? resume : null }
       );
       if (w.status === "done" || w.status === "ask" || w.status === "stopped") return { ok: true, status: w.status, text: w.text, replayed: "replayed" in w ? !!w.replayed : false, hold: "hold" in w ? w.hold : undefined, denied: "denied" in w ? w.denied : undefined };
       // a sign-in, 2-step code or "are you human" check: the student's part
@@ -1881,75 +1998,14 @@ async function doTask(task: string, opts: TaskOpts = {}): Promise<TaskResult> {
 
         // The gates, from the action and facts read on this Mac (the app in front, the accessibility tree),
         // never from the AI's words. A held action waits for the student's Yes on the card.
-        if (["open_app", "open_url", "click", "double_click", "type", "key"].includes(a.action)) {
-          const fi = await frontInfo();
-          let g: Gate = { verdict: "allow" };
-          if (a.action === "open_app") {
-            const name = resolveApp(a.app ?? "");
-            g = openAppGate({ name, bundle: await bundleOf(name), studentText });
-          } else if (a.action === "open_url") g = navGate(a.url ?? "", { lmsHosts: gateCtx.lmsHosts, studentText });
-          else if (a.action === "click" || a.action === "double_click")
-            g = screenClickGate({ ax: screenPt ? await elementAt(screenPt.x, screenPt.y) : null, frontName: fi.name, frontBundle: fi.bundle, double: a.action === "double_click", approved: gateCtx.approved, at: screenPt ?? { x: 0, y: 0 } });
-          else if (a.action === "type") g = screenTypeGate({ text: a.text ?? "", frontName: fi.name, frontBundle: fi.bundle });
-          else if (a.action === "key") g = screenKeyGate({ combo: a.keys ?? "", frontName: fi.name, frontBundle: fi.bundle, approved: gateCtx.approved });
-          const h = held(g, a.action);
-          if (h) return h;
-        }
+        const { g, ax } = await screenGate(a, screenPt);
+        const h = held(g, a.action, { mode: "screen", action: a.action as "click", app: a.app, url: a.url, text: a.text, keys: a.keys, point: screenPt ?? undefined, ax });
+        if (h) return h;
         sendStep({ say: a.say, action: a.action, point: overlayPt });
         if (overlayPt) await sleep(260); // a quick hop so you can see where he's about to click
         if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
 
-        overlay?.setIgnoreMouseEvents(true, { forward: true }); // never click on Milo himself
-        lastClick = a.action === "click" || a.action === "double_click" ? screenPt : null;
-        let changesScreen = false;
-        switch (a.action) {
-          case "open_app":
-            if (!a.app) throw new Error("No app name");
-            history.push(`Opened ${await openApp(a.app)} (it's now in front with a window)`);
-            changesScreen = true;
-            break;
-          case "open_url":
-            if (!a.url || !/^https?:\/\//.test(a.url)) throw new Error("Bad URL");
-            await openUrl(a.url);
-            history.push(`Opened ${a.url}`);
-            changesScreen = true;
-            break;
-          case "click":
-          case "double_click":
-            if (!screenPt) throw new Error("Click without a point");
-            await click(screenPt.x, screenPt.y, a.action === "double_click" ? 2 : 1);
-            typeTarget = screenPt;
-            history.push(`${a.action === "click" ? "Clicked" : "Double-clicked"} at (${a.x}, ${a.y}): ${a.say}`);
-            await sleep(180);
-            break;
-          case "type": {
-            sendStep({ say: a.say, action: "typing", point: null });
-            // If Milo's own window somehow has the keyboard, click the box again before typing.
-            const front = await frontApp();
-            if (/^(Electron|Milo)$/i.test(front) && typeTarget) {
-              await click(typeTarget.x, typeTarget.y);
-              await sleep(200);
-            }
-            await typeText(a.text ?? "");
-            history.push(`Typed "${(a.text ?? "").slice(0, 80)}"`);
-            break;
-          }
-          case "key":
-            await pressKeys(a.keys ?? "");
-            history.push(`Pressed ${a.keys}`);
-            changesScreen = /^(enter|return|cmd\+(t|n|w|l|tab)|cmd\+shift\+t|ctrl\+tab)$/i.test((a.keys ?? "").trim());
-            await sleep(changesScreen ? 500 : 120);
-            break;
-          case "scroll":
-            await pressKeys(a.direction === "up" ? "pageup" : "pagedown");
-            history.push(`Scrolled ${a.direction ?? "down"}`);
-            changesScreen = true;
-            break;
-          case "wait":
-            await sleep(1000);
-            history.push("Waited");
-            break;
-        }
+        const changesScreen = await runScreen(a, screenPt);
         if (changesScreen) {
           // Keyboard-only steps after it (type the URL, press enter, cmd+n...) don't depend on where things
           // are on screen, so keep going. Anything that clicks a spot needs a fresh look first.
@@ -2028,28 +2084,42 @@ ipcMain.handle(
     applyClickable();
     try {
       await sleep(60);
+      // the same gates as any computer action: what's really at that spot, which app is in front. A worksheet fill
+      // never presses a button that sends or submits; anything the gate would ask about is left for the student.
+      const fi = await frontInfo();
+      const ax = await elementAt(item.screen.x, item.screen.y);
+      const g = screenClickGate({ ax, frontName: fi.name, frontBundle: fi.bundle, at: item.screen });
+      if (g.verdict !== "allow") return { ok: false, text: g.verdict === "deny" ? g.say : `I left this one for you. ${g.card}` };
+      const answer = String(item.answer ?? "").replace(/[\r\n]+/g, " "); // a line break can send a form
+      const t = screenTypeGate({ text: answer, frontName: fi.name, frontBundle: fi.bundle });
+      if ((item.kind === "type" || item.kind === "select") && t.verdict !== "allow") return { ok: false, text: t.verdict === "deny" ? t.say : `I left this one for you. ${t.card}` };
       await click(item.screen.x, item.screen.y);
       await sleep(item.kind === "type" ? 150 : item.kind === "select" ? 350 : 220); // let a radio/checkbox register before moving on
       if (item.kind === "select") {
         // a real menu jumps to what you type and Return picks it; a custom-drawn list ignores that and stays
         // open, so then find the option on screen and click it
-        await typeText(item.answer);
+        await typeText(answer);
         await sleep(150);
-        await pressKeys("return");
+        // Return picks the option only inside a real menu: never anywhere it could submit
+        if (ax && /^(AXPopUpButton|AXComboBox|AXMenuButton)$/.test(ax.role)) await pressKeys("return");
         await sleep(250);
         const cap = await captureScreen();
         let at: { x: number; y: number } | null = null;
         if (cap.ok) {
           const small = toJpeg(cap.shot.full, 1568);
-          const p = await findOption(small.b64, small.size, item.answer).catch(() => null);
+          const p = await findOption(small.b64, small.size, answer).catch(() => null);
           const k = small.k * cap.shot.pxPerPt;
           if (p) at = { x: cap.shot.bounds.x + p.x / k, y: cap.shot.bounds.y + p.y / k };
         }
-        if (at) await click(at.x, at.y);
+        if (at) {
+          const fi2 = await frontInfo();
+          const g2 = screenClickGate({ ax: await elementAt(at.x, at.y), frontName: fi2.name, frontBundle: fi2.bundle, at });
+          if (g2.verdict === "allow") await click(at.x, at.y);
+        }
       }
       if (item.kind === "type") {
         await pressKeys("cmd+a"); // replace anything already in the box
-        await typeText(item.answer);
+        await typeText(answer);
         await sleep(80);
       }
       return { ok: true };
@@ -2251,12 +2321,23 @@ ipcMain.handle("milo:rules-check", async (_e, act: Act, said: string) => {
 });
 
 /** Something dropped on the frog: open it so Milo can see it (files from Finder, links). */
+// Paths of files the student really dropped on the frog (sent by the preload from the File itself). Only these
+// can be opened, and never a program, script, app or shortcut to one.
+const droppedPaths: string[] = [];
+ipcMain.on("milo:dropped-path", (e, p: string) => {
+  if (!fromMiloWindow(e as unknown as Electron.IpcMainInvokeEvent) || typeof p !== "string" || !path.isAbsolute(p)) return;
+  droppedPaths.unshift(p);
+  droppedPaths.splice(20);
+});
 ipcMain.handle("milo:open-dropped", async (_e, what: { path?: string; url?: string }) => {
   if (what?.url && /^https?:\/\//i.test(what.url)) {
-    await shell.openExternal(what.url);
+    await shell.openExternal(new URL(what.url).href);
     return { ok: true };
   }
   if (what?.path && typeof what.path === "string") {
+    if (!droppedPaths.includes(what.path)) return { ok: false, text: "I can only open a file you dropped on me." };
+    const why = whyNotOpen(what.path);
+    if (why) return { ok: false, text: why };
     const err = await shell.openPath(what.path);
     return err ? { ok: false, text: err } : { ok: true };
   }

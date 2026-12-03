@@ -1820,7 +1820,7 @@ export default function HomeApp() {
           key={`${job.id}:${job.question}`}
           job={job}
           outfit={outfit}
-          onYes={() => void M.jobResume(true, job.hold?.id, true).then((j) => j && setJob(j))}
+          onYes={() => void M.jobApproveClick(job.hold?.id ?? "").then((j) => j && setJob(j))}
           onLook={() => setView("chat")}
           onNo={() => void M.jobStop().then(() => setJob((j) => (j ? { ...j, status: "stopped" } : j)))}
         />
@@ -1911,7 +1911,7 @@ function ApprovalCard({ job, outfit, onYes, onLook, onNo }: { job: MiloJob; outf
           <p className="hb-muted">
             {job.goal.replace(/^In Chrome, /, "").slice(0, 140)} · {done} of {job.steps.length} steps done
           </p>
-          {nextStep && (
+          {nextStep && !job.hold && (
             <div className="hb-approve-what" id="hb-approve-what">
               <span className="hb-kicker">WHAT I'LL DO IF YOU SAY YES</span>
               <p>{nextStep.do.split("\n")[0]}</p>
@@ -1922,7 +1922,8 @@ function ApprovalCard({ job, outfit, onYes, onLook, onNo }: { job: MiloJob; outf
             <button
               className="hb-primary hb-big"
               disabled={busy}
-              onClick={() => {
+              onClick={(e) => {
+                if (!e.nativeEvent.isTrusted) return; // only a real click is a yes
                 setBusy(true);
                 onYes();
               }}

@@ -154,9 +154,10 @@ contextBridge.exposeInMainWorld("milo", {
     onOpen: (cb: () => void) => on("milo:open-activity", cb),
   },
   reportError: (err: { name?: string; message?: string; stack?: string }) => ipcRenderer.send("milo:renderer-error", err),
-  task: (task: string) => ipcRenderer.invoke("milo:task", task),
-  /** The student clicked Yes on a confirm card (the hold's id). Only this lets a held action happen. */
-  taskConfirm: (holdId: string) => ipcRenderer.invoke("milo:task-confirm", holdId),
+  /** said: the student's own words for this request, on their own (never read out of the task text). */
+  task: (task: string, said?: string) => ipcRenderer.invoke("milo:task", task, said),
+  /** The student really clicked Yes on a confirm card (the hold's id). Only this lets a held action happen. */
+  taskConfirmClick: (holdId: string) => ipcRenderer.invoke("milo:task-confirm-click", holdId),
   taskDecline: () => ipcRenderer.invoke("milo:task-decline"),
   stopTask: () => ipcRenderer.send("milo:task-stop"),
   handsAccess: () => ipcRenderer.invoke("milo:hands-access"),
@@ -217,7 +218,10 @@ contextBridge.exposeInMainWorld("milo", {
   /** The real path of a file dropped on the frog (Electron 32+ hides File.path). */
   pathForFile: (f: File) => {
     try {
-      return webUtils.getPathForFile(f);
+      const p = webUtils.getPathForFile(f);
+      // tell Milo's main process this path really came from a dropped file (a page can't make up a File's path)
+      if (p) ipcRenderer.send("milo:dropped-path", p);
+      return p;
     } catch {
       return "";
     }
@@ -337,8 +341,10 @@ contextBridge.exposeInMainWorld("milo", {
   quizPrep: (q: { portal: string; course?: string; quiz?: string }) => ipcRenderer.invoke("milo:quiz-prep", q),
   feedFetch: (url: string) => ipcRenderer.invoke("milo:feed-fetch", url),
   feedConnect: (url?: string) => ipcRenderer.invoke("milo:feed-connect", url),
-  jobStart: (goal: string, opts?: { approved?: boolean }) => ipcRenderer.invoke("milo:job-start", goal, opts),
-  jobResume: (approve?: boolean, holdId?: string, byClick?: boolean) => ipcRenderer.invoke("milo:job-resume", approve, holdId, byClick),
+  jobStart: (goal: string) => ipcRenderer.invoke("milo:job-start", goal),
+  jobResume: () => ipcRenderer.invoke("milo:job-resume"),
+  /** The student really clicked Yes on the job card's held step. */
+  jobApproveClick: (holdId: string) => ipcRenderer.invoke("milo:job-approve-click", holdId),
   jobStop: () => ipcRenderer.invoke("milo:job-stop"),
   jobLast: () => ipcRenderer.invoke("milo:job-last"),
   jobIs: (text: string) => ipcRenderer.invoke("milo:job-is", text),

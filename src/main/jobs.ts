@@ -29,7 +29,7 @@ export type Job = {
   createdAt: number;
   updatedAt: number;
   replans: number;
-  approved: boolean; // the student clicked Yes to submitting / sending / buying for this job
+  approved: boolean; // test bench only: tells the AI not to stop and ask. It approves nothing: every held step gets its own card
   hold?: { id: string; kind: string }; // a gated action waiting for the student's Yes on the card
   question?: string; // what Milo needs from you (needs_you / stuck)
   summary?: string; // what he did (done)
@@ -41,7 +41,7 @@ export type Job = {
 
 /** What the engine needs from the rest of Milo (kept as inputs so it's easy to test). */
 export type JobDeps = {
-  doTask: (task: string, opts: { origin: "job"; approved: boolean; studentText: string }) => Promise<{ ok: boolean; status?: string; text?: string; rest?: string | null; replayed?: boolean; hold?: { id: string; kind: string }; denied?: boolean }>;
+  doTask: (task: string, opts: { origin: "job"; studentText: string; tag: string }) => Promise<{ ok: boolean; status?: string; text?: string; rest?: string | null; replayed?: boolean; hold?: { id: string; kind: string }; denied?: boolean }>;
   look: (opts?: { shot?: boolean }) => Promise<Look>;
   emit: (job: Job) => void;
   aborted: () => boolean;
@@ -188,7 +188,7 @@ Don't write "do not click X yet" in a step; just leave the next action for the n
 function screenContent(v: Look, text: string) {
   const content: unknown[] = [];
   if (v.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: v.jpeg } });
-  const page = v.pageText ? `\n\nThe web page now (${v.title ?? ""} ${v.url ?? ""}):\n${untrusted(`${v.title ?? ""} ${v.url ?? ""}`, v.pageText, 12000)}` : "";
+  const page = v.pageText ? `\n\nThe web page now:\n${untrusted(`${v.title ?? ""} ${v.url ?? ""}`, v.pageText, 12000)}` : "";
   // Page text never includes what's typed in a box or which option is picked: list the form's live state.
   const fields = (v.fields ?? []).slice(0, 60).map((f) => `- "${f.label}": ${f.checked !== undefined ? (f.checked ? "CHECKED/SELECTED" : "not selected") : `"${f.value ?? ""}"`}`);
   const form = fields.length ? `\n\nForm fields right now (live values; this IS proof of what's typed/selected):\n${untrusted("the page's form fields", fields.join("\n"))}` : "";
@@ -231,8 +231,8 @@ let running: string | null = null;
 export const jobRunning = () => running;
 
 /** Steps that can't be undone: the job always waits for a yes before these. */
-const FINAL = /\b(submit|send|post|publish|pay|buy|purchase|place (the |my |an? )?order|check ?out|delete|finish and submit|turn (it )?in)\b/i;
-const RISKY = /\b(submit|send|post|publish|pay|buy|purchase|place (the |my )?order|check ?out|delete|sign up|register|enroll|apply)\b/i;
+// (No regex over the AI's step text decides anything here any more: the safety gates card every action that
+// sends, submits, buys or goes somewhere new, from the page's own facts, one action per Yes.)
 
 export async function startJob(goal: string, deps: JobDeps, opts: { approved?: boolean } = {}): Promise<Job> {
   const j: Job = {
@@ -272,11 +272,10 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
 export async function resumeJob(id: string | null, deps: JobDeps, opts: { approve?: boolean; granted?: { id: string; kind: string } | null } = {}): Promise<Job | null> {
   const j = id ? all().find((x) => x.id === id) : resumable();
   if (!j) return null;
-  if (j.hold) {
-    // a Yes for one held action covers that action; a Yes to sending / submitting covers the job's other sends too
-    if (opts.approve && opts.granted?.id === j.hold.id && j.hold.kind === "commit") j.approved = true;
-    j.hold = undefined;
-  } else if (opts.approve) j.approved = true;
+  // a Yes covers the one held action it was clicked for (main granted it, and the step's re-run does exactly that);
+  // it never approves anything else in the job
+  if (j.hold) bb("job", opts.approve && opts.granted?.id === j.hold.id ? "hold_granted" : "hold_not_granted", { kind: j.hold.kind });
+  j.hold = undefined;
   j.question = undefined;
   bb("job", "resume", { id: j.id, from: j.steps.findIndex((s) => s.status !== "done") + 1, approve: !!opts.approve });
   return runJob(j, deps);
@@ -330,13 +329,6 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           bb("job", "graded_turn_in_left", { step: i + 1 });
           return j;
         }
-        if (!j.approved && FINAL.test(action)) {
-          j.status = "needs_you";
-          j.question = `Everything's ready. Next I'd ${step.do.split("\n")[0].replace(/^./, (c) => c.toLowerCase())}. Want me to go ahead?`;
-          save(j, deps);
-          bb("job", "needs_you", { step: i + 1, guard: true });
-          return j;
-        }
         let ok = false;
         let fix = "";
         if (step.interrupted) {
@@ -377,7 +369,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             attempt > 0
               ? `\n(The last try didn't seem to work: ${fix || step.note || "it didn't happen"}. FIRST look at the page: if part of this step already happened (an item already in the cart, a box already filled), don't do that part again. Only fix what's missing or wrong, a different way this time.)`
               : "";
-          const how = { origin: "job" as const, approved: j.approved, studentText: j.goal };
+          const how = { origin: "job" as const, studentText: j.goal, tag: `${j.id}:${i}` };
           let r = await deps.doTask(`${step.do}\n${context}${permission}${retry}`, how);
           j.actions++;
           if (deps.aborted()) return stopNow();
@@ -407,18 +399,13 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             bb("job", "blocked", { step: i + 1, question: j.question });
             return j;
           }
-          if (r.status === "ask" && !/all filled in/i.test(r.text ?? "") && !RISKY.test(`${r.text ?? ""} ${step.do}`)) {
-            // his hands asked something that isn't about submitting / sending / buying: don't bother the student
+          if (r.status === "ask" && !r.hold && !r.denied) {
+            // his hands asked on their own (not a gate): anything risky is carded by the gates anyway, so don't
+            // bother the student; have them do the step
             r = await deps.doTask(`${step.do}\n${context}\n(Don't ask the student anything: just do this one step exactly as written and nothing more. If there's nothing to click, read what the step asks for and finish with done, putting what you found in the done text.)`, how);
             j.actions++;
             if (r.status === "stopped" || deps.aborted()) return stopNow();
             if (r.status === "ask" && !r.hold && !r.denied) r = { ...r, status: "done" }; // still unsure: let the on-screen check decide
-          }
-          if (r.status === "ask" && j.approved && RISKY.test(r.text ?? "")) {
-            // already approved: his hands asked anyway, so give them the yes and let them do it
-            r = await deps.doTask(`${step.do}\n${context}\n(Yes: the student already approved this. Do it now, don't ask again.)`, how);
-            j.actions++;
-            if (r.status === "stopped" || deps.aborted()) return stopNow();
           }
           if (r.status === "ask") {
             // Milo's hands want a yes (usually before submitting / sending / buying): wait for the student.
