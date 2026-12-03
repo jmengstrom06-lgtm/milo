@@ -3,7 +3,7 @@ import Milo, { Character, CHARACTERS, Mood } from "./Milo";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
-import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
+import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
@@ -3869,6 +3869,16 @@ export default function App() {
           setBubble("Checking D2L…");
           scanRadar((ok) => (ok ? showRadarList(Infinity) : startBrief(true)));
         } else if (rv.do === "start_first") startFromRadar();
+        else if (rv.do === "do_first") {
+          // "do the entire thing for me" with the due list up: that assignment, done for them (never submitted)
+          const item = radarViewRef.current?.rows[0]?.item ?? upcoming(radarRef.current, Date.now())[0];
+          setRadarView(null);
+          if (!item) askRadar(Infinity);
+          else {
+            bb("radar_start", { title: item.title, course: item.course, how: "do" });
+            void doItForMe({ title: item.title, course: item.course, due: item.due });
+          }
+        }
         else {
           setRadarView(null);
           say("Okay. I'll remind you.").then(() => setBubble(null));
@@ -4645,6 +4655,12 @@ export default function App() {
         return;
       }
 
+      // ---- "What?", "wow", "look at that" said to someone else in the follow window: not for Milo (Dec 2: a stray
+      // "What?" was glued onto a finished search and ran it again).
+      if (!addressed && !pushToTalk && !pendingRef.current && !radarViewRef.current && lastRun.current && Date.now() - lastRun.current.at < 15000 && isReaction(text)) {
+        bb("ignored_reaction", { text });
+        return;
+      }
       // ---- You kept talking right after a research question started: add it to the question.
       const R = researchStart.current;
       if (!pendingRef.current && !addressed && R && Date.now() - R.at < 15000 && !isBareGo(text) &&
