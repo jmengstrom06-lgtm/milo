@@ -15,6 +15,8 @@ export type Ctx = {
   kitOpen?: string;
   quizOpen?: boolean;
   lastCommand?: string;
+  /** What's in play in the conversation (src/main/convoState.ts routeLine), as the app sends it. */
+  convo?: string;
 };
 export type Case = { say: string; ctx?: Ctx; expect: { kind: string | string[]; app?: string; after?: boolean }; real?: boolean; note?: string };
 
@@ -25,6 +27,10 @@ const STUDY_DONE: Ctx = { kitOpen: `Milo's Study app, worked mode on "Normal dis
 const NOTES: Ctx = { kitOpen: `Milo's Notes app, note "Bio exam" open` };
 const SKETCH: Ctx = { kitOpen: `Milo's Sketch app, showing "P(X > 78) for N(70, 5)"` };
 const RESEARCH: Ctx = { researchOpen: true, researchTopic: "When does TCU play next for basketball?" };
+// RC1: the conversation state's line about what's in play (what Milo just did, the thing just talked about)
+const SWEPT: Ctx = { convo: "Milo just did: Answered 5 questions on the worksheet, typed 5 into the boxes (just now).", lastCommand: "solve problems 1-5 on this worksheet" };
+const PSYCH: Ctx = { convo: "The student was just talking about General Psychology.", lastCommand: "whats my grade in psych" };
+const LAB4: Ctx = { convo: 'The student was just talking about "Lab 4: Rock Cycle Report" in Understanding the Earth Lab. Milo just showed a list of 8: 1. Lab 4: Rock Cycle Report; 2. Chapter 11 Quiz; 3. Essay 2: Rhetorical Analysis.', lastCommand: "whats due this week" };
 const UFC: Ctx = { researchOpen: true, researchTopic: "Who is Usman Nurmagomedov?" };
 
 export const CASES: Case[] = [
@@ -166,6 +172,10 @@ export const CASES: Case[] = [
   { say: "explain number 3", expect: { kind: "look" } },
   { say: "hey milo how's it going", expect: { kind: "chat" }, note: "greeting: never ask" },
   { say: "make it a box plot", ctx: SHEET, expect: { kind: "in_app" }, note: "an open app explains it: never ask" },
+  // ---- RC1: follow-ups after the conversation state resolved them (what the router really gets) ----------------
+  { say: "wait did you actually fill them in?", ctx: SWEPT, expect: { kind: ["chat", "screen_question"] }, note: "RC1: a question about what Milo did is never a new sweep (the 'nothing was done' failure)" },
+  { say: "whats my grade in Calculus I", ctx: PSYCH, expect: { kind: "classes" }, note: "RC1: 'what about calc?' after the psych grade, resolved" },
+  { say: "and when is it due? (Lab 4: Rock Cycle Report (Understanding the Earth Lab))", ctx: LAB4, expect: { kind: ["classes", "brief"] }, note: "RC1: 'it' resolved to the item just talked about" },
   // reviewed "Milo got this wrong" reports (evals/regressions/router/*.json, approved only)
   ...routerRegressions<Case>(),
 ];

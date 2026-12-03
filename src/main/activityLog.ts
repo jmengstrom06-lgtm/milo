@@ -2,6 +2,7 @@
 import { app, BrowserWindow, ipcMain } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { convo } from "./convoState";
 import { makeActivity, proofOf, sayActivity, type ActEntry } from "./activity";
 import { log as bb } from "./blackbox";
 import { track } from "./telemetry";
@@ -57,6 +58,7 @@ export const activity = makeActivity(
 
 /** Log it, black-box it, count it. */
 export function did(e: Parameters<typeof activity.record>[0]): string {
+  convo.did(e.title); // what Milo did is part of the conversation (RC1)
   bb("activity", "did", { kind: e.kind, undoable: !!e.undo });
   track("value", { kind: e.kind });
   metrics.value(e.kind);
