@@ -539,6 +539,62 @@ body,
 }
 .ears-on--hot { background: #e03131; }
 
+/* The mic is on: always shown while it is (hands-free, push-to-talk, a lecture). Click = mic off. */
+.mic-live {
+  position: absolute;
+  left: 50%;
+  bottom: -16px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  background: #c92a2a;
+  border: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.mic-live:hover { background: #a61e1e; }
+.mic-live--hot { background: #e03131; }
+.mic-live__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fff;
+  animation: earPulse 1.4s ease-in-out infinite;
+}
+
+/* One-time offer: delete audio clips older versions saved. */
+.clips-offer {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #fff;
+  color: #1f2328;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+  font-size: 12.5px;
+  pointer-events: auto;
+  z-index: 60;
+}
+.clips-offer small { color: #57606a; line-height: 1.35; }
+.clips-offer span { display: flex; gap: 8px; justify-content: flex-end; }
+.clips-offer button { border: 1px solid #d0d7de; background: #f6f8fa; border-radius: 8px; padding: 5px 10px; font: inherit; cursor: pointer; }
+.clips-offer .clips-offer__yes { background: #c92a2a; border-color: #c92a2a; color: #fff; }
+
 .bubble-say--heard {
   background: var(--accent);
   color: #fff;

@@ -1,5 +1,6 @@
 {
   "name": "milo",
+  "productName": "Milo",
   "version": "0.1.0",
   "private": true,
   "description": "Milo: an animated AI companion that lives on your screen",
@@ -135,6 +136,8 @@
       "minimumSystemVersion": "12.0",
       "notarize": false,
       "extendInfo": {
+        "CFBundleName": "Milo",
+        "CFBundleDisplayName": "Milo",
         "NSMicrophoneUsageDescription": "Milo listens when you talk to him.",
         "NSAppleEventsUsageDescription": "Milo opens apps, tabs and files for you when you ask.",
         "LSUIElement": true

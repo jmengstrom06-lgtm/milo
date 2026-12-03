@@ -8,7 +8,7 @@ developer, read this, then MILO_CAPABILITY_MATRIX.md and MILO_KNOWN_FAILURES.md.
 | What | When | Does | Proves it ran |
 |---|---|---|---|
 | `checks` | every push and PR | typecheck, ~1,200 unit tests, real-AI router eval, workflow lint (actionlint + shellcheck) | check run on the commit |
-| `mac-smoke` | PRs touching src/ | builds Milo.app on macOS and runs 10 smoke flows on the real app, then 3 checks for crashes and errors | check run |
+| `mac-smoke` | PRs touching src/ | builds Milo.app on macOS and runs 13 smoke flows on the real app (incl. Cmd+Q while listening), then 3 checks for crashes and errors | check run |
 | `writing-eval`, `sweep-eval`, `student-eval` | PRs touching their code (student is report-only) | real-AI benches: the fixed PR slice on each push, the full suite with the `full-evals` label | check runs `bench (<bench>, PR slice / full)`, and the gates `full evals passed` / `sweep passed in full` |
 | `security` | PRs, main, weekly | CodeQL, gitleaks, npm audit, bundle secret scan | check run |
 | `nightly` | 08:13 UTC, backup 09:47 UTC (2:13/3:47am CST) | every suite + Mac build + Mac smoke + fake student + the seeded student crowd (`crowd`); a gate prevents double runs. A real-AI suite unchanged since its last green full night runs in full every 3rd night and as a 20% sample between (never after a failure) | report job log after `===== NIGHTLY REPORT =====` |

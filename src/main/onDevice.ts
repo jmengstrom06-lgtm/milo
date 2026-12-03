@@ -46,9 +46,10 @@ export async function closeLocalVoice(): Promise<void> {
 }
 
 /** app.exit() skips before-quit: every exit path goes through this so the voice session is freed first (6s cap:
- *  a line being made gets up to 5s to stop at its next piece). */
-export async function exitSafely(code = 0): Promise<void> {
-  await Promise.race([closeLocalVoice().catch(() => {}), new Promise((r) => setTimeout(r, 6000))]);
+ *  a line being made gets up to 5s to stop at its next piece). capMs: how long to wait at most (the quit deadline
+ *  passes 0: the voice already had its chance, Milo must be gone now). */
+export async function exitSafely(code = 0, capMs = 6000): Promise<void> {
+  await Promise.race([closeLocalVoice().catch(() => {}), new Promise((r) => setTimeout(r, capMs))]);
   app.exit(code);
 }
 
@@ -138,9 +139,9 @@ export const localEars: LocalEars = {
       })
       .finally(() => (eBusy = false));
   },
-  run(wavFile, seconds) {
+  run(wavFile, seconds, timeoutMs) {
     const bin = whisperBin();
     if (!bin) return Promise.reject(new Error("no whisper tool"));
-    return transcribeLocal(wavFile, { bin, model: filePath(modelsDir(), whisperModel()), threads: threads(), seconds });
+    return transcribeLocal(wavFile, { bin, model: filePath(modelsDir(), whisperModel()), threads: threads(), seconds, timeoutMs });
   },
 };
