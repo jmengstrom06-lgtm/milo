@@ -36,3 +36,25 @@ export function controlWords(raw: string): Control | null {
   if (/^(?:start listening|listen again|unmute(?: yourself)?|mic on|turn (?:on )?(?:the |your )?mic(?: on)?|(?:turn|switch) on (?:hands[- ]?free|listening|hey milo)|hands[- ]?free on)$/.test(t)) return "mic_on";
   return null;
 }
+
+/** Older versions turned hands-free on by default. This version starts everyone with it OFF once (they can turn
+ *  it back on); after that the student's own choice is kept. */
+export const HANDS_FREE_MIGRATION = "2";
+export function migrateHandsFree(s: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }) {
+  if (s.getItem("milo.handsFreeV") === HANDS_FREE_MIGRATION) return false;
+  s.removeItem("milo.handsFree");
+  s.setItem("milo.handsFreeV", HANDS_FREE_MIGRATION);
+  return true;
+}
+
+/** A follow-up window ("no need to say Milo") only counts this long after the last line the student surely aimed
+ *  at Milo (the wake word heard on this Mac, push-to-talk, typed, a click). Lines inside a window can't keep it
+ *  going forever: room talk can never chain windows. */
+export const FOLLOW_CHAIN_MS = 30_000;
+export function followOpen(s: { now: number; until: number; lastTrustedAt: number }): boolean {
+  return s.now < s.until && s.now - s.lastTrustedAt <= FOLLOW_CHAIN_MS;
+}
+/** When a trusted line (re)opens a window: it ends at `ms` from now, never past the chain limit. */
+export function followUntilFor(s: { now: number; ms: number; lastTrustedAt: number }): number {
+  return Math.min(s.now + s.ms, s.lastTrustedAt + FOLLOW_CHAIN_MS);
+}

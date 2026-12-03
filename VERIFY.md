@@ -72,6 +72,8 @@ gets the right result. For each area below: run its check, and only call it done
   `tests/micPrivacy.test.ts` (no clips unless debug, no one else's words in the log, hands-free off by default).
 - **Done means:** Quit always finishes within 3s; while listening, nothing leaves the Mac until "Milo"; the mic pill
   shows whenever the mic is on.
+- **Dev builds:** hands-free needs the on-device whisper tool (`npm run build:whisper`) and its model. A dev build
+  without them can't hear "Hey Milo" at all (fail-closed: nothing is sent); use push-to-talk (⌘⇧Space).
 - **Real check:** in the session log, `"ears","wake_check"` lines (result and time, never words), `"main","quit_start"`
   then `"quit_ready"` within a second or two, and no `"ears","clip"` lines unless `MILO_DEBUG_CLIPS=1`.
 

@@ -72,8 +72,9 @@ describe("the log: never the words of someone not talking to Milo", () => {
     expect(app).not.toMatch(/bb\("ignored_no_wake_word", \{ text/);
     expect(app).toMatch(/bb\("ignored_background", \{ chars: text\.length \}\)/);
   });
-  it('"heard" has the words only when they were for Milo', () => {
-    expect(app).toMatch(/bb\("heard", \{ \.\.\.\(direct \|\| addressed \? \{ text \} : \{ chars: text\.length \}\)/);
+  it('"heard" has the words only for a line surely for Milo (wake word heard on the Mac, or push-to-talk)', () => {
+    expect(app).toMatch(/bb\("heard", \{ \.\.\.\(trusted \? \{ text \} : \{ chars: text\.length \}\)/);
+    expect(app).toMatch(/const trusted = pushToTalk \|\| heardWake;\s*if \(trusted\) trustNow\(\);\s*else \{\s*turnTrusted\.current = false;\s*window\.milo\.quietLog\(60_000\);/);
   });
   it("a clip is asked for only after Milo knows the line was for him", () => {
     expect(app.match(/window\.milo\.saveClip\(/g)).toHaveLength(1);

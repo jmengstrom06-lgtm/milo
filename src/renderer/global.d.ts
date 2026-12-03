@@ -194,7 +194,8 @@ declare global {
       micLive: (on: boolean) => void;
       onMicToggle: (fn: () => void) => () => void;
       onShutdown: (fn: () => Promise<void> | void) => () => void;
-      clipsInfo: () => Promise<{ count: number }>;
+      quietLog: (ms: number) => void;
+      clipsInfo: () => Promise<{ count: number; logs: number }>;
       clipsDelete: () => Promise<number>;
       bridgeStatus: () => Promise<boolean>;
       screenAsk: (q: string) => Promise<{ ok: boolean; text: string }>;

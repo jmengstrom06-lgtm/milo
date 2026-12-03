@@ -188,7 +188,7 @@ describe("every way to stop or close Milo is wired to the capped quit", () => {
   });
 
   it('"Milo, quit" and "stop listening" are answered first, spoken or typed', () => {
-    expect(app).toMatch(/routeRef\.current = \(raw: string, spoken = true\) => \{\s*\/\/[^\n]*\n\s*\{\s*const c = controlWords\(raw\);/);
+    expect(app).toMatch(/routeRef\.current = \(raw: string, spoken = true\) => \{\s*if \(!spoken\) trustNow\(\);[^\n]*\n\s*\/\/[^\n]*\n\s*\{\s*const c = controlWords\(raw\);/);
     expect(app).toMatch(/if \(!text\) return;\s*\/\/[^\n]*\n\s*\{\s*const c = controlWords\(text\);/);
   });
 });

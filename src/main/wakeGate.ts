@@ -10,8 +10,9 @@ import os from "node:os";
 import path from "node:path";
 import type { LocalEars } from "./whisper";
 
-/** "Milo" and the ways it gets mis-heard (same list as the app's wake check), anywhere in the line. (pure) */
-const WAKE = /\b(?:milo|mylo|my low|mila|miilo|myelone|my lone|my lo|mylow|mi lo|meelo|mylo's|milo's)\b/i;
+/** "Milo" as a word, anywhere in the line ("hey Milo", "Milo's"). Strict on purpose: a near miss ("my low",
+ *  "mila") is a "no", so the room's talk is never sent on a guess. (pure) */
+const WAKE = /\bmilo(?:'s)?\b/i;
 export const heardWake = (text: string) => WAKE.test(text.replace(/[’‘]/g, "'"));
 
 export type WakeResult = "woke" | "no" | "unavailable";
@@ -23,6 +24,34 @@ type Deps = {
   tmpDir?: string;
   timeoutMs?: number;
 };
+
+/** Where a line waits (a second or two) while it's checked. Its own folder, so leftovers are easy to sweep. */
+export const WAKE_TMP = path.join(os.tmpdir(), "milo-wake");
+const WAKE_FILE = /^milo-wake-\d+-\d+-[a-z0-9]+\.wav$/;
+
+/** At launch: delete any audio a wake check left behind (Milo crashed or was force-quit mid-check). Only those
+ *  files, only in that folder. */
+export function sweepWakeTemp(dir = WAKE_TMP): number {
+  let n = 0;
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  for (const f of names) {
+    if (!WAKE_FILE.test(f)) continue;
+    try {
+      const p = path.join(dir, f);
+      if (!fs.lstatSync(p).isFile()) continue;
+      fs.rmSync(p, { force: true });
+      n++;
+    } catch {
+      /* gone */
+    }
+  }
+  return n;
+}
 
 let chain: Promise<unknown> = Promise.resolve();
 let waiting = 0;
@@ -46,9 +75,10 @@ export function checkWake(wav: Buffer, d: Deps): Promise<WakeResult> {
 async function once(wav: Buffer, d: Deps): Promise<WakeResult> {
   const t0 = Date.now();
   const secs = Math.max(1, Math.round((wav.length - 44) / 32000));
-  const dir = d.tmpDir ?? os.tmpdir();
+  const dir = d.tmpDir ?? WAKE_TMP;
   const file = path.join(dir, `milo-wake-${process.pid}-${t0}-${Math.random().toString(36).slice(2, 8)}.wav`);
   try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(file, wav, { mode: 0o600 });
     const text = await Promise.race([
       d.local.run(file, secs, d.timeoutMs ?? WAKE_CHECK_MS),

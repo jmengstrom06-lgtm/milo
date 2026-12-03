@@ -105,7 +105,8 @@ export class Ears {
   private warmup = 0;
   private bargeOk = true;
   private bargeRun = 0;
-  onUtterance: (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean) => void = () => {};
+  /** heardWake: this line passed the on-device "Milo" check (hands-free). */
+  onUtterance: (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, heardWake?: boolean) => void = () => {};
   /** Smart ears: a finished turn, already transcribed (plus the audio, for the log). */
   onTranscript: (text: string, pushToTalk: boolean, forced: boolean, wav: ArrayBuffer) => void = () => {};
   /** Smart ears: your words so far, live, while you talk. */
@@ -124,6 +125,7 @@ export class Ears {
   /** The on-device check isn't ready yet (model still downloading): hands-free can't hear "Milo" yet. */
   onWakeUnavailable: () => void = () => {};
   private gate: Gate = "none";
+  private uttAddressed = false; // this line began while the student was talking to Milo (no gate)
   private gateVerdict: Promise<WakeResult> | null = null;
   private uttId = 0;
   /** Hands-free with nobody talking to Milo: the room's audio stays on this Mac. */
@@ -187,7 +189,12 @@ export class Ears {
   handleFlux(ev: MiloFluxEvent) {
     switch (ev.type) {
       case "start":
+        if (!this.muted && !this.speaking && this.streaming && this.gated()) {
+          this.stopStream(); // the follow-up window is over: the room never streams
+          break;
+        }
         if (!this.muted && !this.speaking && this.streaming) {
+          this.uttAddressed = true;
           this.speaking = true;
           this.speech = [...this.ring];
           this.ring = [];
@@ -401,14 +408,22 @@ export class Ears {
         this.bargedAt = Date.now();
         this.bargeRun = 0;
         this.muted = false;
-        this.onBargeIn();
+        this.onBargeIn(); // Milo stops talking right away (on this Mac)
         this.speaking = true;
         this.speech = [...this.ring];
         this.ring = [];
         this.quietRun = 0;
-        if (this.smart) {
-          this.startStream();
-          this.send(this.speech);
+        // Hands-free: someone loud while Milo talks may be anyone in the room. Stopping him is local; the words
+        // only go on if the on-device check hears "Milo" (same gate as any other hands-free line).
+        if (this.mode === "always") {
+          this.uttAddressed = false;
+          this.gate = "pending";
+        } else {
+          this.uttAddressed = true;
+          if (this.smart) {
+            this.startStream();
+            this.send(this.speech);
+          }
         }
         this.onState("hearing");
       }
@@ -448,7 +463,8 @@ export class Ears {
         this.onDebug("start", { mode: this.mode, rms: +rms.toFixed(4), on: +on.toFixed(4), floor: +this.floor.toFixed(4), smart: this.smart, expecting });
         this.speaking = true;
         this.speech = [...this.ring];
-        if (this.gated()) this.gate = "pending"; // held here until "Milo" is heard on this Mac
+        this.uttAddressed = !this.gated();
+        if (!this.uttAddressed) this.gate = "pending"; // held here until "Milo" is heard on this Mac
         else if (this.smart && !this.streaming) {
           this.startStream();
           this.send(this.speech); // the ~0.8 s before you were "loud enough", so first words aren't lost
@@ -468,6 +484,11 @@ export class Ears {
     this.uttPeak = Math.max(this.uttPeak * 0.985, rms);
     this.quietRun = rms < off ? this.quietRun + 1 : 0;
     if (this.gate === "pending" && this.speech.length >= WAKE_HEAD) void this.runGate(this.speech.slice(0, WAKE_HEAD));
+    if (this.smart && this.streaming && !this.uttAddressed) {
+      // (a stream left open by an earlier turn: this line didn't start in a follow-up window, so it never streams)
+      this.stopStream();
+      if (this.gate === "none") this.gate = "pending";
+    }
     if (this.smart && this.streaming) {
       // Flux decides when you're done. We only step in if it goes quiet for a long time or runs too long.
       this.send([data]);
@@ -544,7 +565,7 @@ export class Ears {
       this.gate = "none";
       this.onState("waiting");
       void v.then((r) => {
-        if (r === "woke" && this.mode !== "off") this.onUtterance(wav, false, forced);
+        if (r === "woke" && this.mode !== "off") this.onUtterance(wav, false, forced, true);
         else this.dropUnaddressed(seconds);
       });
       return;
@@ -554,7 +575,7 @@ export class Ears {
     // Push-to-talk: DON'T close the mic yet. Keep it open a few more seconds in case you keep going.
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
     this.onState("waiting");
-    this.onUtterance(wav, once, forced);
+    this.onUtterance(wav, once, forced, gate === "open");
   }
 }
 

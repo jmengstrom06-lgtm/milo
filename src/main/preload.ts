@@ -81,6 +81,8 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:shutdown", l);
     return () => ipcRenderer.removeListener("milo:shutdown", l);
   },
+  /** Keep words out of the log for a while (a line that may not have been for Milo). */
+  quietLog: (ms: number) => ipcRenderer.send("milo:log-quiet", ms),
   clipsInfo: () => ipcRenderer.invoke("milo:clips-info"),
   clipsDelete: () => ipcRenderer.invoke("milo:clips-delete"),
   macSay: (text: string) => ipcRenderer.invoke("milo:mac-say", text),

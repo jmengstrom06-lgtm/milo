@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { controlWords, handsFreeWanted, HANDS_FREE_IDLE_MS, shouldAutoPause, type Control } from "./micPolicy";
+import { controlWords, followOpen, followUntilFor, FOLLOW_CHAIN_MS, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
 import * as tts from "./voice";
@@ -361,8 +361,24 @@ export default function App() {
   const earStateRef = useRef<string>("off"); // last thing you asked for (so a bare "go" can redo it)
   const restoreHandsFree = useRef(false);
   const lastAddressedAt = useRef(Date.now()); // last time someone talked TO Milo (hands-free turns itself off after a while without it)
+  // Trust: a line the student SURELY aimed at Milo ("Milo" heard on this Mac, push-to-talk, typed, a click).
+  // Only such a line opens a "no need to say Milo" window, and every window ends at most FOLLOW_CHAIN_MS after it,
+  // so room talk inside a window can never keep the next one going. Words of other lines are never logged.
+  const lastTrustedAt = useRef(0);
+  const turnTrusted = useRef(false);
+  const trustNow = () => {
+    turnTrusted.current = true;
+    lastTrustedAt.current = Date.now();
+  };
+  const chainOpen = () => Date.now() - lastTrustedAt.current <= FOLLOW_CHAIN_MS;
+  /** Open (or extend) the follow-up window: only for a trusted line, never past the chain limit. */
+  const armFollow = (ms: number) => {
+    if (!turnTrusted.current) return;
+    followUntil.current = Math.max(followUntil.current, followUntilFor({ now: Date.now(), ms, lastTrustedAt: lastTrustedAt.current }));
+  };
+  const inFollow = () => followOpen({ now: Date.now(), until: followUntil.current, lastTrustedAt: lastTrustedAt.current });
   const wakeWarned = useRef(false);
-  const [clipsOffer, setClipsOffer] = useState(0); // old saved audio clips on this Mac: offer to delete them, once
+  const [clipsOffer, setClipsOffer] = useState(0); // old clips and logs on this Mac: offer to delete them, once
   const interrupted = useRef(false); // you talked over Milo / stopped him
   const resumeRef = useRef<(() => void) | null>(null); // how to pick up where he left off
   const researchSpoken = useRef(false);
@@ -529,7 +545,7 @@ export default function App() {
       return;
     }
     if (e.mode === "always") {
-      followUntil.current = Date.now() + 12000;
+      armFollow(12000);
       setEarState("waiting");
       return;
     }
@@ -1113,7 +1129,8 @@ export default function App() {
     setAnswering(hint);
     setMood("listening");
     ears.current?.mute(false); // open the mic now, before the ding, so an instant "yes" is caught
-    ears.current?.expect(ANSWER_MS + 4000);
+    // (hands-free: the answer skips "Milo" only right after a line the student surely aimed at Milo)
+    if (ears.current?.mode !== "always" || chainOpen()) ears.current?.expect(ANSWER_MS + 4000);
     sfx.chime(); // the "I'm listening" sound, like Siri's ding
     bb("answer_window_open", { ms: ANSWER_MS });
     window.clearTimeout(answerTimer.current);
@@ -3525,6 +3542,7 @@ export default function App() {
   // asks which one. Then the words go on to the rules and the router as before.
   const turnChain = useRef<Promise<unknown>>(Promise.resolve());
   routeRef.current = (raw: string, spoken = true) => {
+    if (!spoken) trustNow(); // typed or clicked: surely the student
     // "quit", "stop listening", "mute": answered at once (typed or said), never queued behind a slow turn
     {
       const c = controlWords(raw);
@@ -4440,14 +4458,14 @@ export default function App() {
       }
     };
     let inFlight = false;
-    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean };
+    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean };
     const queued: Heard[] = []; // waiting utterances, in order (never drop any)
     e.onPause = (p) => setPause(p);
     e.onDebug = (ev, d) => window.milo.log("ears", ev, d);
     // Hands-free privacy gate: "Milo" is checked ON this Mac before anything goes to the cloud (src/renderer/ears.ts).
     e.wakeCheck = (wav) => window.milo.wakeCheck(wav);
     // (a card left on screen doesn't count: it can sit there through a whole class)
-    e.isAddressed = () => Date.now() < followUntil.current || (!!answerUntil.current && Date.now() < answerUntil.current);
+    e.isAddressed = () => inFollow() || (!!answerUntil.current && followOpen({ now: Date.now(), until: answerUntil.current, lastTrustedAt: lastTrustedAt.current }));
     e.onWakeUnavailable = () => {
       if (wakeWarned.current) return;
       wakeWarned.current = true;
@@ -4463,7 +4481,8 @@ export default function App() {
       setSpeaking(false);
       setBubble(null);
       setMood("listening");
-      followUntil.current = Date.now() + 12000; // what you say next is for Milo, no "Hey Milo" needed
+      // what you say next is for Milo, no "Hey Milo" needed (push-to-talk only: in hands-free the line must say "Milo")
+      if (e.mode !== "always") armFollow(12000);
     };
     const take = async (h: Heard) => {
       if (inFlight) {
@@ -4472,15 +4491,15 @@ export default function App() {
       }
       inFlight = true;
       try {
-        await handle(h.wav, h.pushToTalk, h.forced, h.text);
+        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake);
       } finally {
         inFlight = false;
         const q = queued.shift();
         if (q) take(q);
       }
     };
-    e.onUtterance = (wav, pushToTalk, forced) => {
-      if (!testDeaf.current) take({ wav, pushToTalk, forced });
+    e.onUtterance = (wav, pushToTalk, forced, heardWake) => {
+      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake });
     };
     // Smart ears: the words are already transcribed (and Flux decided you were done).
     e.onTranscript = (text, pushToTalk, forced, wav) => {
@@ -4490,7 +4509,7 @@ export default function App() {
     };
     // Your words, live, while you're still talking (only when you're clearly talking to Milo).
     e.onPartial = (t) => {
-      const toMilo = e.mode === "once" || !!pendingRef.current || Date.now() < followUntil.current || /\b(milo|mylo|my low)\b/i.test(t);
+      const toMilo = e.mode === "once" || !!pendingRef.current || inFollow() || /\b(milo|mylo|my low)\b/i.test(t);
       if (toMilo && !testDeaf.current) setLive(t.length > 140 ? "…" + t.slice(-140) : t);
     };
     window.milo.fluxAvailable().then((ok) => e.setSmart(ok));
@@ -4498,8 +4517,16 @@ export default function App() {
       e.handleFlux(ev);
       if (ev.type === "end" || ev.type === "closed") setTimeout(() => setLive(null), 400);
     });
-    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string) => {
-      const direct = pushToTalk || !!pendingRef.current || Date.now() < followUntil.current; // you were clearly talking to Milo
+    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false) => {
+      // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
+      // may be someone else in the room: it can't open new windows, and its words stay out of the log.
+      const trusted = pushToTalk || heardWake;
+      if (trusted) trustNow();
+      else {
+        turnTrusted.current = false;
+        window.milo.quietLog(60_000);
+      }
+      const direct = pushToTalk || !!pendingRef.current || inFollow(); // you were clearly talking to Milo
       const longEnough = e.voicedFrames * 1024 > 16000 * 1.0; // over ~1s of real talking
       if (direct) {
         setEarState("thinking");
@@ -4540,7 +4567,7 @@ export default function App() {
       }
       wokeAt.current = 0; // only the first thing said after "Yeah?" gets the pass
       // the words go in the log only when they were for Milo; anyone else in the room is just a length
-      bb("heard", { ...(direct || addressed ? { text } : { chars: text.length }), direct, addressed, pushToTalk, forced, followWindow: Date.now() < followUntil.current, cardUp: !!pendingRef.current }); // you said "Milo" again: that's a NEW command, not more of the last one
+      bb("heard", { ...(trusted ? { text } : { chars: text.length }), direct, addressed, trusted, pushToTalk, forced, followWindow: inFollow(), cardUp: !!pendingRef.current }); // you said "Milo" again: that's a NEW command, not more of the last one
       if (direct || addressed) {
         lastAddressedAt.current = Date.now();
         window.milo.saveClip(wav, true); // debug mode only (off by default); never a line that wasn't for Milo
@@ -4576,7 +4603,7 @@ export default function App() {
         if (!w.rest) {
           // Just "Hey Milo": chime and show "Yeah?" without talking, so his ears stay open for your command.
           setMood("listening");
-          followUntil.current = Date.now() + 15000; // "Milo" ... (pause) ... command: people take a breath
+          armFollow(15000); // "Milo" ... (pause) ... command: people take a breath
           wokeAt.current = Date.now();
           sfx.chime();
           setHeard(null);
@@ -4590,7 +4617,7 @@ export default function App() {
         if (sw.woke && !sw.rest.replace(/[^a-z0-9]/gi, "")) {
           // Just "Milo." — he's listening, wait for the actual command.
           setMood("listening");
-          followUntil.current = Date.now() + 10000;
+          armFollow(10000);
           wokeAt.current = Date.now();
           sfx.chime();
           setBubble("Yeah?");
@@ -4759,7 +4786,7 @@ export default function App() {
     bb("card_run", { text, waitedMs: pendingRef.current ? Date.now() - (pendingRef.current.first ?? pendingRef.current.started) : 0 });
     pendingRef.current = null;
     setPending(null);
-    followUntil.current = Date.now() + 8000; // if you keep talking, the rest still counts (no "Milo" needed)
+    armFollow(8000); // if you keep talking, the rest still counts (no "Milo" needed)
     lastCommand.current = text;
     lastCommandAt.current = Date.now();
     lastRun.current = { text, at: Date.now() };
@@ -4780,7 +4807,7 @@ export default function App() {
     setHeard(null);
     setBubble(null);
     setMood("listening");
-    followUntil.current = Date.now() + 15000; // no need to say "Milo" again while the card is up
+    armFollow(10000); // no need to say "Milo" again while the card is up (only after a line surely for Milo)
     if (ears.current?.mode === "off") listen();
   }
   function confirmPending() {
@@ -4842,6 +4869,7 @@ export default function App() {
   useEffect(() => {
     let wanted = false;
     try {
+      if (migrateHandsFree(localStorage)) bb("hands_free_reset", {}); // once: everyone starts with hands-free off
       wanted = handsFreeWanted(localStorage.getItem("milo.handsFree"));
     } catch {
       /* ignore */
@@ -4993,7 +5021,7 @@ export default function App() {
     }
     void window.milo
       .clipsInfo()
-      .then((r) => r.count > 0 && setClipsOffer(r.count))
+      .then((r) => r.count + (r.logs ?? 0) > 0 && setClipsOffer(r.count + (r.logs ?? 0)))
       .catch(() => {});
   }, []);
   const clipsDone = async (del: boolean) => {
@@ -5005,7 +5033,7 @@ export default function App() {
     setClipsOffer(0);
     if (!del) return;
     const n = await window.milo.clipsDelete().catch(() => 0);
-    const msg = n ? `Deleted ${n} saved audio clip${n === 1 ? "" : "s"}.` : "There were no clips left to delete.";
+    const msg = n ? `Deleted ${n} old file${n === 1 ? "" : "s"}.` : "There was nothing left to delete.";
     setBubble(msg);
     setTimeout(() => setBubble((b) => (b === msg ? null : b)), 3000);
   };
@@ -5709,9 +5737,9 @@ export default function App() {
       {bubble && !setup && <Bubble text={short(bubble)} style={bStyle} />}
       {clipsOffer > 0 && !setup && (
         <div className="clips-offer" role="dialog" aria-label="Saved audio clips" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
-          <b>Delete saved audio clips?</b>
+          <b>Delete old recordings and logs?</b>
           <small>
-            An older version of me saved {clipsOffer} short recording{clipsOffer === 1 ? "" : "s"} of what my mic heard on this Mac. I don't save them anymore.
+            An older version of me kept {clipsOffer} file{clipsOffer === 1 ? "" : "s"} on this Mac with what my mic heard (short recordings and logs). They might include other people talking. I don't keep that anymore.
           </small>
           <span>
             <button className="clips-offer__yes" onClick={() => void clipsDone(true)}>Delete them</button>

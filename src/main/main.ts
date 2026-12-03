@@ -23,9 +23,9 @@ import { execFile } from "node:child_process";
 import dotenv from "dotenv";
 import { speak } from "./voice";
 import { closeLocalVoice, exitSafely } from "./onDevice";
-import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips } from "./blackbox";
+import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips, oldLogCount, deleteOldLogs, quietWords } from "./blackbox";
 import { Quitter } from "./quit";
-import { checkWake } from "./wakeGate";
+import { checkWake, sweepWakeTemp } from "./wakeGate";
 import { localEars } from "./onDevice";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
@@ -2259,6 +2259,8 @@ ipcMain.handle("milo:log-flag", (_e, note?: string) => {
   return { file: LOG_FILE, dir: LOG_DIR };
 });
 ipcMain.on("milo:open-logs", () => shell.showItemInFolder(LOG_FILE));
+// A line that may not have been for Milo just came in: keep words out of the log for a while (blackbox.ts).
+ipcMain.on("milo:log-quiet", (_e, ms: number) => quietWords(Number(ms) || 0));
 
 // ---------- smart ears (Deepgram Flux) + free voice rendered to audio ----------
 onFlux((ev) => overlay?.webContents.send("milo:flux-event", ev));
@@ -2274,12 +2276,14 @@ ipcMain.on("milo:save-clip", (_e, wav: ArrayBuffer, _note?: string, addressed?: 
   if (!(wav instanceof ArrayBuffer) || !clipsOn(addressed === true)) return;
   bb("ears", "clip", { clip: saveClip(wav) });
 });
-// Clips saved by older versions (they could hold other people talking): offered once, deleted only on the student's click.
-ipcMain.handle("milo:clips-info", () => ({ count: clipCount() }));
+// Clips and session logs saved by older versions (they could hold other people talking): offered once, deleted
+// only on the student's click (only those files, in those two folders, nothing else).
+ipcMain.handle("milo:clips-info", () => ({ count: clipCount(), logs: oldLogCount() }));
 ipcMain.handle("milo:clips-delete", () => {
   const n = deleteClips();
-  bb("ears", "clips_deleted", { count: n });
-  return n;
+  const logs = deleteOldLogs();
+  bb("ears", "clips_deleted", { count: n, logs });
+  return n + logs;
 });
 ipcMain.handle("milo:bridge-status", () => bridgeConnected());
 
@@ -2618,7 +2622,7 @@ ipcMain.handle("milo:perm-ask", async (_e, kind: string) => {
 ipcMain.handle("milo:relaunch", async () => {
   bb("setup", "relaunch", {});
   app.relaunch();
-  await exitSafely(0); // app.exit skips before-quit: free the voice session first or onnxruntime aborts
+  app.quit(); // the normal capped quit (quit.ts): mic closed, voice freed, gone within 3s, then the new copy starts
 });
 
 ipcMain.handle("milo:mic-access", async () => {
@@ -2762,6 +2766,7 @@ app.on("web-contents-created", (_e, contents) => {
 });
 
 app.whenReady().then(() => {
+  sweepWakeTemp(); // a wake check cut off by a crash or a forced quit leaves no audio behind
   saveDir(app.getPath("userData"));
   watchBack();
   // the numbers that say if Milo works: a day used, and AI spend so far today (every 3 hours)

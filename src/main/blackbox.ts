@@ -47,6 +47,27 @@ function scrub(v: unknown): unknown {
   return v;
 }
 
+// Quiet words: right after a line that may not have been for Milo (a follow-up window, a barge-in, with no "Milo"
+// heard on this Mac), the log keeps only the shape of what happened: every text becomes its length. Fail-closed:
+// each such line keeps the log quiet for a while, and a later line for Milo doesn't end it early.
+let quietUntil = 0;
+export function quietWords(ms: number) {
+  quietUntil = Math.max(quietUntil, Date.now() + Math.max(0, Math.min(10 * 60_000, ms)));
+}
+export const wordsQuiet = () => Date.now() < quietUntil;
+// short labels that never hold anyone's words
+const SAFE_KEYS = /^(src|ev|kind|why|reason|mode|status|engine|engines|c|keywordGuess|version|platform|arch|electron|node|result|trigger|step|steps|slow|bin|clip|stage|from_engine|voice|state|course_id)$/;
+export function redactWords(v: unknown, key = ""): unknown {
+  if (typeof v === "string") return SAFE_KEYS.test(key) && v.length <= 60 ? v : `(${v.length} chars)`;
+  if (Array.isArray(v)) return v.slice(0, 50).map((x) => redactWords(x, key));
+  if (v && typeof v === "object") {
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) o[k] = redactWords(x, k);
+    return o;
+  }
+  return v;
+}
+
 type Listener = (src: string, ev: string, data: Record<string, unknown>) => void;
 const listeners: Listener[] = [];
 /** Get told about every log line (telemetry uses this to count a few safe events). */
@@ -65,7 +86,8 @@ export function log(src: string, ev: string, data: Record<string, unknown> = {})
   }
   try {
     ensure();
-    const line = { t: new Date().toISOString().slice(11, 23), ms: Date.now() - started, src, ev, ...(scrub(data) as object) };
+    const body = wordsQuiet() ? redactWords(scrub(data)) : scrub(data);
+    const line = { t: new Date().toISOString().slice(11, 23), ms: Date.now() - started, src, ev, ...(body as object) };
     fs.appendFileSync(LOG_FILE, JSON.stringify(line) + "\n");
   } catch {
     /* logging must never break Milo */
@@ -92,30 +114,83 @@ export function saveClip(wav: ArrayBuffer | Uint8Array): string {
   }
 }
 
+/** Files directly in `dir` (no subfolders, no links) whose name matches `re`. Path-safe: plain names only. */
+function plainFiles(dir: string, re: RegExp, skip = ""): string[] {
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const n of names) {
+    if (!re.test(n) || n.includes("/") || n.includes("\\") || n.startsWith(".")) continue;
+    const p = path.join(dir, n);
+    if (path.dirname(p) !== path.resolve(dir) || p === skip) continue;
+    try {
+      if (fs.lstatSync(p).isFile()) out.push(p);
+    } catch {
+      /* gone */
+    }
+  }
+  return out;
+}
+const CLIP_NAME = /^clip-[\w-]+\.wav$/;
+const SESSION_NAME = /^session-[\d-]+\.jsonl$/;
+const remove = (files: string[]) => {
+  let n = 0;
+  for (const f of files) {
+    try {
+      fs.rmSync(f, { force: true });
+      n++;
+    } catch {
+      /* keep going */
+    }
+  }
+  return n;
+};
+
 /** How many saved audio clips are on this Mac (older versions saved them by default). */
 export function clipCount(dir = CLIP_DIR): number {
-  try {
-    return fs.readdirSync(dir).filter((f) => /^clip-.*\.wav$/.test(f)).length;
-  } catch {
-    return 0;
-  }
+  return plainFiles(dir, CLIP_NAME).length;
 }
 /** Delete the saved audio clips. Only ever called from the student's own click. Returns how many were deleted. */
 export function deleteClips(dir = CLIP_DIR): number {
-  let n = 0;
+  return remove(plainFiles(dir, CLIP_NAME));
+}
+/** The app version that wrote a session log (its first line), or "" if unreadable. */
+function logVersion(file: string): string {
   try {
-    for (const f of fs.readdirSync(dir).filter((x) => /^clip-.*\.wav$/.test(x))) {
-      try {
-        fs.rmSync(path.join(dir, f), { force: true });
-        n++;
-      } catch {
-        /* keep going */
-      }
+    const fd = fs.openSync(file, "r");
+    try {
+      const buf = Buffer.alloc(2048);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      const first = buf.subarray(0, n).toString("utf8").split("\n")[0];
+      const v = (JSON.parse(first) as { version?: unknown }).version;
+      return typeof v === "string" ? v : "";
+    } finally {
+      fs.closeSync(fd);
     }
   } catch {
-    /* no folder: nothing to delete */
+    return "";
   }
-  return n;
+}
+const appVersion = () => {
+  try {
+    return require("electron").app.getVersion() as string;
+  } catch {
+    return "?";
+  }
+};
+/** Session logs written by EARLIER versions (they could hold other people's words). Never this launch's, never
+ *  ones this version wrote. */
+export function oldLogs(dir = LOG_DIR, current = LOG_FILE, version = appVersion()): string[] {
+  return plainFiles(dir, SESSION_NAME, current).filter((f) => logVersion(f) !== version);
+}
+export const oldLogCount = (dir?: string, current?: string, version?: string) => oldLogs(dir, current, version).length;
+/** Delete those old session logs. Only ever called from the student's own click. */
+export function deleteOldLogs(dir?: string, current?: string, version?: string): number {
+  return remove(oldLogs(dir, current, version));
 }
 
 /** Time a step: const done = timer(); ... log("main","x",{ ms: done() }) */

@@ -149,7 +149,8 @@ describe("every way Milo exits frees the voice first", () => {
   it("the normal quit holds before-quit to free the voice", () => {
     const main = fs.readFileSync(path.join(src, "main.ts"), "utf8");
     expect(main).toMatch(/app\.on\("before-quit"[\s\S]{0,300}closeLocalVoice\(\)/);
-    expect(main).toMatch(/milo:relaunch[\s\S]{0,200}await exitSafely\(0\)/);
+    // relaunch goes through the same held quit (which frees the voice first: the regex above), capped at 3s
+    expect(main).toMatch(/milo:relaunch[\s\S]{0,200}app\.relaunch\(\);\s*app\.quit\(\)/);
   });
 });
 

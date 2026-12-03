@@ -20,7 +20,7 @@ const store = new Map<string, string>();
 };
 
 import { Ears, WAKE_HEAD } from "../src/renderer/ears";
-import { checkWake, heardWake } from "../src/main/wakeGate";
+import { checkWake, heardWake, sweepWakeTemp } from "../src/main/wakeGate";
 import type { LocalEars } from "../src/main/whisper";
 
 const FRAME = 1024;
@@ -176,6 +176,18 @@ describe("the student is clearly talking to Milo: no gate", () => {
 
 // ---- the on-device check (main process) ----
 describe("checkWake: on this Mac only, never the words in the log", () => {
+  it("leftover audio from a check cut off by a crash is swept at launch (only those files)", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "milo-wake-sweep-"));
+    try {
+      fs.writeFileSync(path.join(d, "milo-wake-123-1700000000000-abc123.wav"), "x");
+      fs.writeFileSync(path.join(d, "notes.txt"), "keep");
+      expect(sweepWakeTemp(d)).toBe(1);
+      expect(fs.readdirSync(d)).toEqual(["notes.txt"]);
+      expect(fs.readFileSync(path.join(__dirname, "../src/main/main.ts"), "utf8")).toMatch(/app\.whenReady\(\)\.then\(\(\) => \{\s*sweepWakeTemp\(\);/);
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
   const wav = Buffer.alloc(44 + 32000 * 2);
   let tmp = "";
   beforeEach(() => (tmp = fs.mkdtempSync(path.join(os.tmpdir(), "milo-wake-test-"))));
@@ -209,7 +221,8 @@ describe("checkWake: on this Mac only, never the words in the log", () => {
     expect(fs.readdirSync(tmp)).toEqual([]);
   });
   it("the wake word and its usual mis-hearings, anywhere in the line", () => {
-    for (const t of ["Milo, open Chrome", "hey mylo", "okay so Milo what's next", "my low, help", "Milo's turn"]) expect(heardWake(t), t).toBe(true);
-    for (const t of ["the professor said", "smile low", "kilo grams", "mile long"]) expect(heardWake(t), t).toBe(false);
+    for (const t of ["Milo, open Chrome", "hey Milo", "okay so Milo what's next", "Milo's turn", "MILO."]) expect(heardWake(t), t).toBe(true);
+    // near misses are a "no" (fail closed): never sent on a guess
+    for (const t of ["the professor said", "smile low", "kilo grams", "mile long", "my low, help", "mila", "my lo", "mi lo", "hey mylo", "milos"]) expect(heardWake(t), t).toBe(false);
   });
 });
