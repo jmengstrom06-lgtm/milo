@@ -1,6 +1,7 @@
 // Web tasks the fast way: read the page through the Chrome extension, act on real elements.
 // Falls back to screen mode (screenshots) for pages that can't be read, like Google Docs.
 
+import { untrusted } from "./untrusted";
 import { COULDNT } from "./verify";
 import { call, bridgeConnected } from "./bridge";
 import { webActions, WebAction } from "./brain";
@@ -154,7 +155,7 @@ export async function runWebTask(
       bb("web", "canvas_page_use_screen", { url: snap.url });
       return { status: "need_screen", text: "canvas page", history: [...history, `(Browser is on ${snap.url}; it's a canvas editor, so use the screen.)`] };
     }
-    const r = await webActions(task, describe(snap, tabs), history);
+    const r = await webActions(task, untrusted("the browser: tabs, the page's elements and its text", describe(snap, tabs), 30000), history);
     if (aborted()) return { status: "stopped", text: "Stopped!" };
     if (!r.ok) return { status: "error", text: r.text };
     bb("web", "plan", { step, url: snap.url, steps: r.data.map((x) => `${x.action}${x.id ? " [" + x.id + "]" : ""}${x.keys ? " " + x.keys : ""}${x.url ? " " + x.url : ""}`) });

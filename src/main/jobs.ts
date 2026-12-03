@@ -3,6 +3,7 @@
 // -> re-plan if stuck -> final check against the goal -> done. Progress is saved after every step, so a
 // crash, a restart or "stop" picks up where it left off. Anything that submits, sends or buys waits for a yes.
 
+import { untrusted, UNTRUSTED_RULE } from "./untrusted";
 import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -187,11 +188,11 @@ Don't write "do not click X yet" in a step; just leave the next action for the n
 function screenContent(v: Look, text: string) {
   const content: unknown[] = [];
   if (v.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: v.jpeg } });
-  const page = v.pageText ? `\n\nThe web page now (${v.title ?? ""} ${v.url ?? ""}):\n${v.pageText.slice(0, 12000)}` : "";
+  const page = v.pageText ? `\n\nThe web page now (${v.title ?? ""} ${v.url ?? ""}):\n${untrusted(`${v.title ?? ""} ${v.url ?? ""}`, v.pageText, 12000)}` : "";
   // Page text never includes what's typed in a box or which option is picked: list the form's live state.
   const fields = (v.fields ?? []).slice(0, 60).map((f) => `- "${f.label}": ${f.checked !== undefined ? (f.checked ? "CHECKED/SELECTED" : "not selected") : `"${f.value ?? ""}"`}`);
-  const form = fields.length ? `\n\nForm fields right now (live values; this IS proof of what's typed/selected):\n${fields.join("\n")}` : "";
-  content.push({ type: "text", text: text + page + form });
+  const form = fields.length ? `\n\nForm fields right now (live values; this IS proof of what's typed/selected):\n${untrusted("the page's form fields", fields.join("\n"))}` : "";
+  content.push({ type: "text", text: text + (page || form ? `\n\n${UNTRUSTED_RULE}` : "") + page + form });
   return content;
 }
 

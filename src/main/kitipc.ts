@@ -1,5 +1,6 @@
 // IPC for Milo's Kit + its storage (notes, pocket, study memory) in the app's data folder.
 
+import { dataBlock } from "./untrusted";
 import { app, clipboard, ipcMain, nativeImage } from "electron";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -197,7 +198,7 @@ export function registerKit(d: Deps) {
     let t = String(text ?? "");
     if (useScreen) {
       const src = await screen(t, true);
-      if (src.pageText) t += `\n\nOn their screen (course list):\n${src.pageText.slice(0, 6000)}`;
+      if (src.pageText) t += `\n\nOn their screen (course list):\n${dataBlock("their screen", src.pageText, 6000)}`;
     }
     return parseClasses(t);
   });

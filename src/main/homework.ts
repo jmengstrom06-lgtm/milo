@@ -1,6 +1,7 @@
 // "Milo, start my stats homework": read the assignment that's open and turn it into a Game Plan.
 // Small concrete steps, each with minutes, and a step 1 so small it's easy to start (the hardest part).
 
+import { dataBlock } from "./untrusted";
 import { callTool, persona } from "./brain";
 
 export type PlanStep = { text: string; minutes: number; kind: "read" | "solve" | "write" | "research" | "review" | "submit"; detail: string };
@@ -59,7 +60,7 @@ Rules:
 - If what's on screen isn't an assignment (a home page, a list of courses, an email), set found to false, no steps, and say what to open.`;
   const content: unknown[] = [];
   if (src.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: src.jpeg } });
-  const page = src.pageText ? `\n\nThe page (${src.title ?? ""} — ${src.url ?? ""}):\n${src.pageText.slice(0, 16000)}` : "";
+  const page = src.pageText ? `\n\nThe page (${src.title ?? ""} — ${src.url ?? ""}):\n${dataBlock(`${src.title ?? ""} ${src.url ?? ""}`, src.pageText, 16000)}` : "";
   content.push({ type: "text", text: `They said: "${src.hint}". Today is ${new Date().toDateString()}.${page}` });
   const r = await callTool<GamePlan>({ max_tokens: 1800, system, tools: [PLAN_TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content }] }, PLAN_TOOL.name);
   if (!r.ok) return r;
