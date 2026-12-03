@@ -85,3 +85,40 @@ export function cutDown(answer: string): boolean {
   const t = norm(answer);
   return /\b(?:doesn'?t|does not|won'?t|will not|can'?t|cannot|wouldn'?t|would not) (?:really )?fit (?:in(?:to)? )?(?:this|the|a|my) (?:format|box|space|answer|card|panel|reply)\b|\btoo (?:long|big|detailed) (?:for|to fit (?:in)?) (?:this|the|a) (?:format|box|answer|card|panel|reply)\b|\b(?:a |this )?compact (?:chapter |section )?(?:map|version|outline|overview) (?:of|because|since)\b|\bbeyond (?:the scope of )?(?:this|the) format\b/.test(t);
 }
+
+/** The student's own class material: a study guide for THAT is Milo's Notes / Study apps or the reading path, never
+ *  the book builder (it researches published works on the web). (pure) */
+const OWN = /\b(?:upload(?:ed|s)?|my (?:own )?(?:[a-z]+ ){0,2}?(?:slides?|notes|lectures?|class(?:es)?|course|syllabus|textbook|readings?|homework|professor'?s?|prof'?s?|teacher'?s?|powerpoints?|handouts?|labs?|study guide)|syllabus|this (?:unit|module|week|class|course|lecture|semester)|unit \d+|module \d+|week \d+|lectures?|(?:for|in|from) (?:my |the |this |our )?(?:[a-z]+ )?(?:class|course)\b|exam|final|midterm|quiz|quizzes|test(?! by)|powerpoint|ppt|textbook|chapter \d+ (?:of|in|from) (?:my|the|our) (?:notes|textbook|slides|reading)|d2l|canvas|blackboard)\b/;
+export function ownMaterial(said: string): boolean {
+  const t = norm(said).replace(/\bpractice (?:tests?|exams?|quiz(?:zes)?|finals?|midterms?)\b/g, " ");
+  return OWN.test(t);
+}
+
+/** Words that make an ordinary subject look like a title: never a book on their own ("Organizational Behavior"). */
+const SUBJECTS = /^(?:intro(?:duction)?|to|biology|bio|chemistry|chem|physics|statistics|stats|statistical|analysis|psychology|psych|calculus|calc|algebra|geometry|history|economics|econ|accounting|finance|marketing|management|organizational|behavior|strategy|geology|earth|understanding|the|criminal|justice|sociology|philosophy|english|writers|american|composition|spanish|french|government|political|science|computer|nursing|anatomy|physiology|art|music|religion|ethics|lab|general|principles|of|and|i|ii|iii|101|exam|final|midterm|chapter|unit|module|week|quiz|test|lecture|notes|study|guide|review|sheet|class|course)$/i;
+/** A title the student typed: in quotes, or two+ Title-Case words after "for / on / of / about" that aren't just a
+ *  subject name. Voice-to-text often loses the capitals: then "the book" / "novel" / "by <author>" decide. (pure) */
+export function workTitle(said: string): string | null {
+  const s = String(said ?? "").replace(/[“”]/g, '"');
+  const q = s.match(/"([^"]{2,80})"/);
+  if (q) return q[1].trim();
+  const by = s.match(/^\s*([A-Z0-9][^,.!?]{1,80}?\sby\s[A-Z][\w.'-]+(?:\s[A-Z][\w.'-]+){0,3})/);
+  if (by) return by[1].trim();
+  const m = s.match(/\b(?:for|on|of|about)\s+((?:[A-Z0-9][\w'’:-]*|of|and|the|a|an|in|to|for|on|at)(?:\s+(?:[A-Z0-9][\w'’:-]*|of|and|the|a|an|in|to|for|on|at)){0,9})/);
+  if (!m) return null;
+  const words = m[1].replace(/\s+(?:of|and|the|a|an|in|to|for|on|at)$/i, "").split(/\s+/);
+  // a title starts with a capital ("The Great Gatsby"); "the French Revolution" is a topic
+  if (!/^[A-Z0-9]/.test(words[0])) return null;
+  const caps = words.filter((w) => /^[A-Z0-9]/.test(w));
+  if (caps.length < 2 && !(caps.length === 1 && /^\d{3,4}$/.test(caps[0]))) return null;
+  if (caps.every((w) => SUBJECTS.test(w.replace(/[^\w]/g, "")))) return null;
+  return words.join(" ");
+}
+
+const WORK = /\b(?:the book|this book|that book|a book|books?|novels?|novella|the play|a play|plays? by|poems?|poetry|poetry collection|collection|memoir|epic|short stor(?:y|ies)|graphic novel|autobiography|biography of)\b|\bby [a-z]+ [a-z]+\b/;
+/** A study guide for a BOOK (a published work), so the builder researches it: a book word, a title, or an author.
+ *  Class material never counts. (pure) */
+export function bookAsk(said: string): boolean {
+  if (ownMaterial(said)) return false;
+  return WORK.test(norm(said)) || workTitle(said) != null;
+}

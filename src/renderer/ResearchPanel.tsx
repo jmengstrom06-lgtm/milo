@@ -52,7 +52,7 @@ export default function ResearchPanel({
   onClose: () => void;
   onDone: (answer: string, top: string | null) => void;
   /** A request to MAKE study material reached the research box: Milo's study-guide builder takes it. */
-  onHandoff?: (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "after" }) => void;
+  onHandoff?: (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "route" | "after" }) => void;
   hover: (on: boolean) => void;
 }) {
   const [status, setStatus] = useState("Thinking about where to look");
@@ -63,6 +63,7 @@ export default function ResearchPanel({
   const [phase, setPhase] = useState<"working" | "done" | "error">("working");
   const [live, setLive] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [short, setShort] = useState(false); // the answer came out cut down: say so, never show it as complete
   const started = useRef(Date.now());
   const [elapsed, setElapsed] = useState(0);
 
@@ -101,6 +102,7 @@ export default function ResearchPanel({
           setPhase("error");
           break;
         case "handoff":
+          if (ev.when === "after") setShort(true);
           onHandoff?.({ what: ev.what, request: ev.request, when: ev.when });
           break;
       }
@@ -131,7 +133,7 @@ export default function ResearchPanel({
           <span className={`rp-orb ${working ? "rp-orb--on" : ""}`} />
           <div className="rp-title">
             <div className="rp-kicker">
-              Research{phase === "done" && <span> · {elapsed}s · {sources.length} sources</span>}
+              Research{short && <span> · short version</span>}{phase === "done" && <span> · {elapsed}s · {sources.length} sources</span>}
             </div>
             <div className="rp-q" title={question}>
               {question}

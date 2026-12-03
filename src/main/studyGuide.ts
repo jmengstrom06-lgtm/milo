@@ -38,7 +38,7 @@ export type GuideResult =
   | { ok: false; text: string; needSubject?: boolean };
 
 /** A quote longer than this is not a "short quote": it's dropped (copyright, and a guide isn't the book). */
-export const MAX_QUOTE_WORDS = 25;
+export const MAX_QUOTE_WORDS = 15;
 const MAX_QUOTES_PER_SECTION = 2;
 export const NOT_FOUND = "Not covered in the public summaries Milo found. Check the book itself for this part.";
 
@@ -54,9 +54,37 @@ CONTEXT: anything a student should know (form, style, reception, historical cont
 Only facts your sources support.
 If you cannot tell which book or topic the student means, reply with exactly NEED_SUBJECT and nothing else.`;
 
+const SECTION_ITEM = {
+  type: "object",
+  properties: {
+    heading: { type: "string", description: "Its real name or number, as the book has it (as listed)." },
+    summary: { type: "string", description: "4 to 8 sentences on what it covers / what happens. Empty if not found." },
+    events: { type: "array", items: { type: "string" }, description: "The key events, episodes or scenes, one line each, in order." },
+    people: { type: "array", items: { type: "string" }, description: "Who appears or speaks, with a few words on their part here." },
+    themes: { type: "array", items: { type: "string" }, description: "Themes this section develops, a few words each." },
+    quotes: { type: "array", items: { type: "object", properties: { text: { type: "string", description: "A line copied exactly from the notes, at most 15 words." }, where: { type: "string", description: "Where it appears / who says it." } }, required: ["text", "where"] }, description: "At most 2, only ones in the notes." },
+    gap: { type: "string", description: "Only if the notes had nothing reliable on this section: say so." },
+  },
+  required: ["heading", "summary", "events", "people", "themes", "quotes"],
+};
+
+/** The sections, a batch at a time (a long book never runs past one answer's max_tokens). */
 const SECTIONS_TOOL = {
-  name: "study_guide",
-  description: "A detailed study guide, section by section, built only from the research notes.",
+  name: "study_guide_sections",
+  description: "The listed sections of the study guide, each one detailed, built only from the research notes.",
+  input_schema: {
+    type: "object",
+    properties: {
+      sections: { type: "array", description: "EVERY section asked for, in order, each one detailed. A section the notes say NOT FOUND gets gap set and nothing made up.", items: SECTION_ITEM },
+    },
+    required: ["sections"],
+  },
+};
+
+/** Everything but the sections: the front of the guide and what follows them. */
+const FRONT_TOOL = {
+  name: "study_guide_front",
+  description: "The front of the study guide and its people, themes, questions, flashcards and quiz, only from the research notes.",
   input_schema: {
     type: "object",
     properties: {
@@ -65,35 +93,7 @@ const SECTIONS_TOOL = {
       basis: { type: "string", description: "One sentence on how this was built, e.g. 'Built from public summaries and analysis (LitCharts, SparkNotes), not the full text of the book.'" },
       overview: { type: "string", description: "5 to 8 sentences: what the work is, what it does, why it matters, like a great TA would explain it." },
       structure: { type: "string", description: "How the work is divided, in its own terms (e.g. 'Seven numbered sections of prose poems, essays and images')." },
-      sections: {
-        type: "array",
-        description: "EVERY part / section / chapter in the book's order, each one detailed. Never skip one: a section the notes say NOT FOUND gets gap set and nothing made up.",
-        items: {
-          type: "object",
-          properties: {
-            heading: { type: "string", description: "Its real name or number, as the book has it." },
-            summary: { type: "string", description: "4 to 8 sentences on what it covers / what happens. Empty if not found." },
-            events: { type: "array", items: { type: "string" }, description: "The key events, episodes or scenes, one line each, in order." },
-            people: { type: "array", items: { type: "string" }, description: "Who appears or speaks, with a few words on their part here." },
-            themes: { type: "array", items: { type: "string" }, description: "Themes this section develops, a few words each." },
-            quotes: { type: "array", items: { type: "object", properties: { text: { type: "string", description: "A short line from the notes, under 15 words." }, where: { type: "string", description: "Where it appears / who says it." } }, required: ["text", "where"] }, description: "At most 2, only ones in the notes." },
-            gap: { type: "string", description: "Only if the notes had nothing reliable on this section: say so." },
-          },
-          required: ["heading", "summary", "events", "people", "themes", "quotes"],
-        },
-      },
       gaps: { type: "array", items: { type: "string" }, description: "Anything the student would expect in the guide that the notes didn't cover." },
-    },
-    required: ["title", "author", "basis", "overview", "structure", "sections", "gaps"],
-  },
-};
-
-const EXTRAS_TOOL = {
-  name: "study_guide_extras",
-  description: "The people, themes, discussion questions, flashcards and a practice quiz for the guide, only from the research notes.",
-  input_schema: {
-    type: "object",
-    properties: {
       people: { type: "array", items: { type: "object", properties: { name: { type: "string" }, role: { type: "string", description: "Who they are and why they matter, 1 to 2 sentences." } }, required: ["name", "role"] } },
       themes: { type: "array", items: { type: "object", properties: { theme: { type: "string" }, explanation: { type: "string", description: "2 to 3 sentences: how the work develops it, with where." } }, required: ["theme", "explanation"] } },
       questions: { type: "array", items: { type: "string" }, description: "8 to 12 discussion questions like a professor would ask in class or on an essay exam." },
@@ -104,14 +104,31 @@ const EXTRAS_TOOL = {
         items: { type: "object", properties: { q: { type: "string" }, choices: { type: "array", items: { type: "string" } }, correct: { type: "number" }, why: { type: "string" } }, required: ["q", "choices", "correct", "why"] },
       },
     },
-    required: ["people", "themes", "questions", "flashcards", "quiz"],
+    required: ["title", "author", "basis", "overview", "structure", "gaps", "people", "themes", "questions", "flashcards", "quiz"],
   },
 };
+
+/** Sections per AI call: about 1,000 output tokens each, well inside one answer's limit. */
+export const SECTIONS_PER_CALL = 8;
+export const UNFINISHED = "Milo couldn't finish this section. Ask him to redo it, or check the book itself.";
+
+/** The "SECTION: <name>" blocks of the research notes, in order: the book's own divisions. (pure) */
+export function noteSections(notes: string): { heading: string; body: string }[] {
+  const out: { heading: string; body: string }[] = [];
+  const parts = notes.split(/^\s*SECTION:\s*/m).slice(1);
+  for (const p of parts) {
+    const [first, ...rest] = p.split("\n");
+    // the next top-level block (PEOPLE:, THEMES:, CONTEXT:) ends the last section
+    const body = rest.join("\n").split(/^\s*(?:PEOPLE|THEMES|CONTEXT):/m)[0].trim();
+    if (first.trim()) out.push({ heading: first.trim().slice(0, 120), body });
+  }
+  return out;
+}
 
 const BUILD_RULES = `You build a study guide for a college student from research notes.
 Use ONLY what the notes say. Never invent a chapter's contents, a character, an event or a quote. When the notes say NOT FOUND (or say nothing) about a section, still list it, leave its content empty and set gap: never fill it from guesswork.
 Be detailed and organized, the way the work itself is organized. Plain words a student understands.
-Quotes: only lines that appear in the notes, each under 15 words, each with where it appears. Never more than two per section. Never reproduce long passages of the book.`;
+Quotes: only lines copied exactly from the notes, each at most 15 words, each with where it appears. Never more than two per section. Never reproduce long passages of the book.`;
 
 const words = (s: string) => String(s ?? "").trim().split(/\s+/).filter(Boolean).length;
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -119,13 +136,18 @@ const strs = (v: unknown, max = 40) => (Array.isArray(v) ? v.map(str).filter(Boo
 
 /** Make a model's guide safe to show: short attributed quotes only, every section real or marked as a gap, the
  *  "built from public summaries" line always there, lists capped. (pure) */
-export function cleanGuide(raw: Partial<Guide> & Record<string, unknown>, sources: { title: string; url: string }[] = [], live = true): Guide {
+/** Letters and digits only, for checking a quote against the notes. */
+const flat = (s: string) => s.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
+
+/** `notes` = the research notes: a quote is kept only if it's really in them (no quote the model asserted on its own). */
+export function cleanGuide(raw: Partial<Guide> & Record<string, unknown>, sources: { title: string; url: string }[] = [], live = true, notes = ""): Guide {
+  const inNotes = flat(notes);
   const sections: GuideSection[] = (Array.isArray(raw.sections) ? raw.sections : [])
     .map((x) => {
       const s = (x ?? {}) as Partial<GuideSection>;
       const quotes = (Array.isArray(s.quotes) ? s.quotes : [])
         .map((q) => ({ text: str(q?.text).replace(/^["“”']+|["“”']+$/g, ""), where: str(q?.where) }))
-        .filter((q) => q.text && q.where && words(q.text) <= MAX_QUOTE_WORDS)
+        .filter((q) => q.text && q.where && words(q.text) <= MAX_QUOTE_WORDS && !!flat(q.text) && inNotes.includes(flat(q.text)))
         .slice(0, MAX_QUOTES_PER_SECTION);
       const sec: GuideSection = { heading: str(s.heading), summary: str(s.summary), events: strs(s.events), people: strs(s.people), themes: strs(s.themes), quotes };
       const empty = !sec.summary && !sec.events.length;
@@ -253,19 +275,64 @@ export async function buildGuide(ask: string, opts: { about?: string; what?: Mak
     return r;
   }
   progress(`Building your guide from ${r.sources.length ? `${new Set(r.sources.map((s) => hostName(s.url))).size} sources` : "what I found"}…`);
-  const built = `${opts.course ? ` The class is ${opts.course}.` : ""}`;
-  const user = `The student's request: "${ask.slice(0, 600)}"\n\nResearch notes (your ONLY source):\n${r.notes.slice(0, 40000)}`;
-  const [a, b] = await Promise.all([
-    callTool<Record<string, unknown>>({ model: models.smart(), max_tokens: 14000, system: `${persona()}\n${BUILD_RULES}${built}`, tools: [SECTIONS_TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content: user }] }, SECTIONS_TOOL.name),
-    callTool<Record<string, unknown>>({ model: models.smart(), max_tokens: 9000, system: `${persona()}\n${BUILD_RULES}${built}`, tools: [EXTRAS_TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content: user }] }, EXTRAS_TOOL.name),
+  const system = `${persona()}\n${BUILD_RULES}${opts.course ? ` The class is ${opts.course}.` : ""}`;
+  const head = r.notes.split(/^\s*SECTION:/m)[0].slice(0, 6000);
+  const listed = noteSections(r.notes);
+  const sectionsCall = (want: { heading: string; body: string }[] | null) =>
+    callTool<{ sections?: unknown[] }>(
+      {
+        model: models.smart(),
+        max_tokens: 12000,
+        system,
+        tools: [SECTIONS_TOOL],
+        tool_choice: { type: "auto" },
+        messages: [
+          {
+            role: "user",
+            content: want
+              ? `The student's request: "${ask.slice(0, 600)}"\n\nWrite exactly these sections, in this order:\n${want.map((w) => `- ${w.heading}`).join("\n")}\n\nResearch notes (your ONLY source):\n${head}\n\n${want.map((w) => `SECTION: ${w.heading}\n${w.body}`).join("\n\n").slice(0, 30000)}`
+              : `The student's request: "${ask.slice(0, 600)}"\n\nWrite every section of the work, in its order.\n\nResearch notes (your ONLY source):\n${r.notes.slice(0, 40000)}`,
+          },
+        ],
+      },
+      SECTIONS_TOOL.name
+    );
+  const asSections = (d: { sections?: unknown[] } | null) => (Array.isArray(d?.sections) ? (d!.sections as Partial<GuideSection>[]) : []);
+  const key = (h: string) => flat(String(h ?? ""));
+  /** One batch: what came back, then one retry for anything it dropped, then a marked gap (never silently lost). */
+  const batch = async (want: { heading: string; body: string }[]): Promise<Partial<GuideSection>[]> => {
+    const got = new Map<string, Partial<GuideSection>>();
+    const take = (list: Partial<GuideSection>[]) => list.forEach((x) => x?.heading && !got.has(key(x.heading)) && got.set(key(x.heading), x));
+    const first = await sectionsCall(want);
+    take(first.ok ? asSections(first.data) : []);
+    const missing = want.filter((w) => !got.has(key(w.heading)));
+    if (missing.length) {
+      const again = await sectionsCall(missing);
+      take(again.ok ? asSections(again.data) : []);
+    }
+    return want.map((w) => {
+      const x = got.get(key(w.heading));
+      return x ? { ...x, heading: w.heading } : { heading: w.heading, summary: "", events: [], people: [], themes: [], quotes: [], gap: UNFINISHED };
+    });
+  };
+  const batches: { heading: string; body: string }[][] = [];
+  for (let i = 0; i < listed.length; i += SECTIONS_PER_CALL) batches.push(listed.slice(i, i + SECTIONS_PER_CALL));
+  const [front, ...parts] = await Promise.all([
+    callTool<Record<string, unknown>>({ model: models.smart(), max_tokens: 9000, system, tools: [FRONT_TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content: `The student's request: "${ask.slice(0, 600)}"\n\nResearch notes (your ONLY source):\n${r.notes.slice(0, 40000)}` }] }, FRONT_TOOL.name),
+    ...(batches.length ? batches.map((b) => batch(b)) : [sectionsCall(null).then((x) => (x.ok ? asSections(x.data) : []))]),
   ]);
-  if (!a.ok) {
-    bb("guide", "build_failed", { why: a.text.slice(0, 120) });
+  const sections = (parts as Partial<GuideSection>[][]).flat();
+  if (!front.ok && !sections.some((x) => x.summary)) {
+    bb("guide", "build_failed", { why: front.ok ? "no sections" : front.text.slice(0, 120) });
     return { ok: false, text: "I couldn't finish building the guide. Try again in a minute." };
   }
-  const guide = cleanGuide({ ...(b.ok ? b.data : {}), ...a.data } as Partial<Guide> & Record<string, unknown>, r.sources, r.live);
+  if (!sections.some((x) => str(x.summary) || (Array.isArray(x.events) && x.events.length))) {
+    bb("guide", "build_failed", { why: "no section content" });
+    return { ok: false, text: "I couldn't finish building the guide. Try again in a minute." };
+  }
+  const guide = cleanGuide({ ...(front.ok ? front.data : {}), sections } as Partial<Guide> & Record<string, unknown>, r.sources, r.live, r.notes);
   if (!guide.sections.length) return { ok: false, text: "I couldn't work out how that book is organized. What's the exact title and author?" };
   const text = guideText(guide);
-  bb("guide", "built", { ms: Date.now() - t0, sections: guide.sections.length, gaps: guide.sections.filter((s) => s.gap).length, chars: text.length, cards: guide.flashcards.length, quiz: guide.quiz.length, sources: guide.sources.length, live: r.live, extras: b.ok });
+  bb("guide", "built", { ms: Date.now() - t0, sections: guide.sections.length, batches: batches.length, gaps: guide.sections.filter((s) => s.gap).length, chars: text.length, cards: guide.flashcards.length, quiz: guide.quiz.length, sources: guide.sources.length, live: r.live, front: front.ok });
   return { ok: true, guide, text, live: r.live };
 }

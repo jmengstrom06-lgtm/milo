@@ -67,13 +67,18 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     await research(question, (e) => ev.push(e), undefined, thread.slice(-4));
     const hand = ev.find((e) => e.type === "handoff") as Extract<ResearchEvent, { type: "handoff" }> | undefined;
     if (hand?.when === "before") return tag("research:handoff", await guide(hand.request, hand.what));
+    // flashcards / notes / a practice test / a class study guide: Milo's Study or Notes app (here, like any kit route: chat)
+    if (hand?.when === "route") {
+      researchBox = null;
+      return chat(hand.request, `research:route>kit:${hand.what === "cards" || hand.what === "test" ? "study" : "notes"}`);
+    }
     const done = ev.find((e) => e.type === "done") as Extract<ResearchEvent, { type: "done" }> | undefined;
     const err = ev.find((e) => e.type === "error") as Extract<ResearchEvent, { type: "error" }> | undefined;
     if (!done) return out("research", err?.text ?? "Research didn't answer.");
     researchBox = { q: researchBox && followUp ? researchBox.q : question, thread: [...thread, { q: question, a: done.answer }].slice(-6) };
     const lead = done.answer.split("\n").map((l) => l.trim()).find(Boolean)?.replace(/^[-•]\s*/, "").replace(/\*\*/g, "") ?? "";
-    const o = out("research", lead, [done.answer]);
-    if (hand?.when === "after") o.shown.push("[Build the full guide]");
+    // a cut-down answer is labelled, never presented as complete (the app's research panel does the same)
+    const o = hand?.when === "after" ? out("research:short", "That's only a short version. Tap the button and I'll build the full study guide.", [`Short version: ${done.answer}`, "[Build the full guide]"]) : out("research", lead, [done.answer]);
     return o;
   }
   /** The app's startGuide: researched, built in full, saved to Notes (here: shown as a guide artifact). */

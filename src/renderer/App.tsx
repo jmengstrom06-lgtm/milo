@@ -22,6 +22,7 @@ import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
+import { workTitle } from "../main/makeAsk";
 import { sweepCore, sweepSummary, wantedRange } from "../main/sweepCore";
 import { followsUpDraft } from "../main/classResolve";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
@@ -1880,12 +1881,22 @@ export default function App() {
     const found = researchThread.current.slice(-2).map((t) => `${t.q}\n${t.a.slice(0, 800)}`).join("\n\n");
     return [researchQ.q, found].filter(Boolean).join("\n\n") || undefined;
   };
-  const onResearchHandoff = (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "after" }) => {
+  /** The research box got a request to make something. `before`: a study guide for the book, built by the book
+   *  builder. `route`: flashcards / notes / a practice test / a study guide for class material go to Milo's Study or
+   *  Notes app. `after`: the answer is a cut-down version: the panel labels it a short version and one tap builds
+   *  the real guide, named by the book Milo identified (not the research question). */
+  const researchShort = useRef(false);
+  const onResearchHandoff = (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "route" | "after" }) => {
     bb("research_handoff", { what: ev.what, when: ev.when });
     if (ev.when === "before") return void startGuide(ev.request, researchAbout(), ev.what);
-    // the answer came out cut down: one tap builds the real thing
     const topic = researchQ?.q ?? "";
-    setOffer({ seen: "Want the full study guide?", options: [{ label: "Build the full guide", say: `make me a detailed study guide for ${topic}`.trim() }] });
+    const title = workTitle(topic) ?? researchThread.current.map((t) => workTitle(t.q)).find(Boolean) ?? null;
+    if (ev.when === "route") {
+      closeResearch();
+      return void openKit(ev.what === "cards" || ev.what === "test" ? "study" : "notes", title ? `${ev.request} (about: ${title})` : ev.request);
+    }
+    researchShort.current = true;
+    setOffer({ seen: "That was only a short version.", options: [{ label: title ? `Full guide: ${title}`.slice(0, 32) : "Build the full guide", say: title ? `make me a detailed study guide for the book ${title}` : `make me a detailed study guide for the book (${topic})` }] });
   };
   const readQuiz = useRef<{ topic: string; questions: QuizQ[] } | null>(null);
   useEffect(
@@ -3469,7 +3480,10 @@ export default function App() {
       researchThread.current = [...researchThread.current, { q, a: answer }].slice(-6);
       researchStart.current = { q, at: 0 }; // finished: later speech is a follow-up, not a correction
     }
-    const lead = answer
+    // a cut-down answer is never read out as if it were the whole thing
+    const short = researchShort.current;
+    researchShort.current = false;
+    const lead = short ? "That's only a short version. Tap the button and I'll build the full study guide." : answer
       .split("\n")
       .map((l) => l.trim())
       .find(Boolean)

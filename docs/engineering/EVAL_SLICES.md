@@ -10,7 +10,7 @@ run on the exact commit that was reviewed (docs/engineering/MILO_AUTOMATION_RUNB
 
 Always full: area (every case is its own category).
 
-## router: 58 of 143
+## router: 60 of 148
 
 Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used only by hand.
 
@@ -93,7 +93,7 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | task | open apple notes {} |
 |  | task | open google docs and write me a story {} |
 | x | kit | teach me z-scores {} |
-| x | kit | make me five practice problems on derivatives {} |
+|  | kit | make me five practice problems on derivatives {} |
 | x | kit | flashcards for bio {} |
 |  | kit | graph y equals x squared minus 3 {} |
 |  | kit | what does a mitochondria look like {} |
@@ -147,11 +147,16 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 | x | guide | create a study guide for Citizen {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia R |
 |  | guide | ok write me a study guide for this book then {"researchOpen":true,"researchTopic":"Citizen: An American Lyric  |
 |  | guide | build me a study guide for The Great Gatsby {} |
-|  | guide | can you make me a study guide on the French Revolution {} |
+|  | kit | can you make me a study guide on the French Revolution {} |
 |  | guide | study guide for Of Mice and Men, every chapter, go {} |
-|  | guide | make me flashcards for the book {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Ra |
-|  | guide | make me a practice test on it {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Rank |
-| x | guide | make detailed notes on the book for me {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Cla |
+|  | kit | make me flashcards for the book {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Ra |
+|  | kit | make me a practice test on it {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Rank |
+| x | kit | make detailed notes on the book for me {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Cla |
+|  | kit | make me a study guide for chapter 3 of my bio notes {} |
+| x | kit | make me a study guide for the final exam in stats {} |
+| x | kit | make me a study guide from my uploaded slides {} |
+| x | kit | make me a study guide for this unit {} |
+|  | kit | make me a study guide for the final exam in stats {"researchOpen":true,"researchTopic":"Citizen: An American L |
 |  | research | who wrote it? {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Rankine, and whether |
 | x | research | what are the main themes of the book? {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Clau |
 | x | research | is there a section about Serena Williams? {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by  |

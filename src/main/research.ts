@@ -1,5 +1,5 @@
 import { anthropic, limitText, models } from "./gateway";
-import { cutDown, makeAsk, type MakeWhat } from "./makeAsk";
+import { bookAsk, cutDown, makeAsk, ownMaterial, type MakeWhat } from "./makeAsk";
 // Milo's research: Claude with the built-in web search tool, streamed so the panel can show
 // each search, each source, and the answer as it's written.
 
@@ -12,10 +12,11 @@ export type ResearchEvent =
   | { type: "cite"; url: string; title: string }
   | { type: "done"; answer: string; top: string | null; live: boolean }
   | { type: "error"; text: string }
-  /** Not a question: "make me a detailed study guide" goes to Milo's study-guide builder. `before` = handed off
-   *  without answering (the app starts the builder); `after` = the answer came out cut down, so the app offers
-   *  the full build with one tap. */
-  | { type: "handoff"; what: MakeWhat; request: string; when: "before" | "after" };
+  /** Not a question. `before` = a study guide for a book: handed to the book builder without answering. `route` =
+   *  any other make-request (flashcards, notes, a practice test, a study guide for class material): back to the app,
+   *  which gives it to Milo's Study / Notes apps. `after` = the answer is coming out cut down: sent just before
+   *  "done", so the app labels it a short version and offers the full build with one tap. */
+  | { type: "handoff"; what: MakeWhat; request: string; when: "before" | "route" | "after" };
 
 const SYSTEM = `You are Milo, a friendly study companion doing live research for a college student.
 Search the web as needed (be quick: 1 to 3 searches is usually enough). Do not write anything before your searches.
@@ -44,7 +45,11 @@ export async function research(question: string, emit: (e: ResearchEvent) => voi
   // answering it in one line and a few bullets (Dec 3 2026: "a compact chapter map, because the full guide doesn't
   // fit this format"). Material on the screen is the reading path's, so that one is left to the router.
   const make = makeAsk(question);
-  if (make && !make.fromScreen) return emit({ type: "handoff", what: make.what, request: question, when: "before" });
+  if (make && !make.fromScreen) {
+    // the book is the one being researched (an earlier question in this box), or named in the request
+    const book = make.what === "guide" && !ownMaterial(question) && (bookAsk(question) || history.some((t) => bookAsk(t.q)));
+    return emit({ type: "handoff", what: make.what, request: question, when: book ? "before" : "route" });
+  }
   emit({ type: "status", text: "Thinking about where to look" });
   const res = await anthropic(
     {
@@ -161,8 +166,8 @@ export async function research(question: string, emit: (e: ResearchEvent) => voi
     return emit({ type: "error", text: `Research stopped: ${(e as Error).message}` });
   }
 
-  emit({ type: "done", answer: answer.trim(), top: top ?? firstSource, live: true });
   if (cutDown(answer)) emit({ type: "handoff", what: "guide", request: question, when: "after" });
+  emit({ type: "done", answer: answer.trim(), top: top ?? firstSource, live: true });
 }
 
 async function fallback(question: string, emit: (e: ResearchEvent) => void, history: Turn[] = []) {
@@ -172,6 +177,6 @@ async function fallback(question: string, emit: (e: ResearchEvent) => void, hist
   const data = (await res.json()) as { content?: { type: string; text?: string }[] };
   const answer = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
   emit({ type: "text", delta: answer });
-  emit({ type: "done", answer, top: `https://www.google.com/search?q=${encodeURIComponent(question)}`, live: false });
   if (cutDown(answer)) emit({ type: "handoff", what: "guide", request: question, when: "after" });
+  emit({ type: "done", answer, top: `https://www.google.com/search?q=${encodeURIComponent(question)}`, live: false });
 }

@@ -16,10 +16,15 @@ vi.mock("../src/main/gateway", () => ({
 vi.mock("../src/main/blackbox", () => ({ log: () => {} }));
 const toolCalls: string[] = [];
 let toolData: Record<string, Record<string, unknown> | null> = {};
+let sectionsFor: ((user: string) => Record<string, unknown> | null) | null = null;
 vi.mock("../src/main/brain", () => ({
   persona: () => "You are Milo.",
-  callTool: async (body: { tools: { name: string }[] }, name: string) => {
+  callTool: async (body: { tools: { name: string }[]; messages: { content: string }[] }, name: string) => {
     toolCalls.push(name);
+    if (name === "study_guide_sections" && sectionsFor) {
+      const d = sectionsFor(String(body.messages[0].content));
+      return d ? { ok: true, data: d } : { ok: false, text: "x" };
+    }
     const d = toolData[name];
     return d ? { ok: true, data: d } : { ok: false, text: "x" };
   },
@@ -36,6 +41,7 @@ beforeEach(() => {
   calls.length = 0;
   toolCalls.length = 0;
   toolData = {};
+  sectionsFor = null;
 });
 
 describe("the research answerer never answers a make-request with a cut-down version", () => {
@@ -61,8 +67,8 @@ describe("the research answerer never answers a make-request with a cut-down ver
     next = () => textStream("Here is a compact chapter map of Citizen, because the full chapter-by-chapter guide doesn't fit this format.\n- Section I: microaggressions.");
     const ev: ResearchEvent[] = [];
     await research("what happens in each section of Citizen?", (e) => ev.push(e));
-    expect(ev.at(-2)).toMatchObject({ type: "done" });
-    expect(ev.at(-1)).toEqual({ type: "handoff", what: "guide", request: "what happens in each section of Citizen?", when: "after" });
+    expect(ev.at(-2)).toEqual({ type: "handoff", what: "guide", request: "what happens in each section of Citizen?", when: "after" });
+    expect(ev.at(-1)).toMatchObject({ type: "done" });
   });
   it("its instructions forbid refusing by format", async () => {
     next = () => textStream("Fine.");
@@ -76,7 +82,7 @@ STRUCTURE: Seven numbered sections (I to VII) of prose poems, essays and images.
 SECTION: I
 Second-person scenes of everyday racist slights ("microaggressions"): a classmate who copies off "you", a friend who calls you by her housekeeper's name.
 SECTION: II
-An essay on Serena Williams and the double standards in how umpires and press treat her; Zora Neale Hurston's line about feeling most colored against a sharp white background.
+An essay on Serena Williams and the double standards in how umpires and press treat her; it quotes Zora Neale Hurston: "I feel most colored when I am thrown against a sharp white background."
 SECTION: III
 More second-person encounters at work and in shops.
 SECTION: IV
@@ -114,6 +120,14 @@ const EXTRAS = {
   flashcards: [{ q: "Who is Section II about?", a: "Serena Williams" }, { q: "How many sections?", a: "Seven" }],
   quiz: [{ q: "What form is Citizen?", choices: ["Novel", "Book-length poem", "Memoir", "Play"], correct: 1, why: "It's a book-length poem." }],
 };
+/** The stubbed AI writes the asked-for sections from SECTIONS (headings in the notes are "I".."VII"). */
+const useSections = () => {
+  toolData = { study_guide_front: { ...SECTIONS, sections: undefined, ...EXTRAS } };
+  sectionsFor = (user) => {
+    const want = [...user.matchAll(/^- (.+)$/gm)].map((m) => m[1]);
+    return { sections: want.map((h) => ({ ...SECTIONS.sections.find((x) => x.heading === `Section ${h}`)!, heading: h })) };
+  };
+};
 const researched = () =>
   new Response(
     JSON.stringify({
@@ -130,7 +144,7 @@ const researched = () =>
 describe("the study-guide builder: a book the student names but hasn't given Milo", () => {
   it("researches it (web search, reputable summaries, no full text), then builds the full guide from those notes only", async () => {
     next = researched;
-    toolData = { study_guide: SECTIONS, study_guide_extras: EXTRAS };
+    useSections();
     const r = await buildGuide("i need a detailed study guide that dives into the book chapter by chapter", { about: "Citizen: An American Lyric by Claudia Rankine" });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -138,9 +152,9 @@ describe("the study-guide builder: a book the student names but hasn't given Mil
     expect(req.tools[0].type).toMatch(/^web_search/);
     expect(req.system).toMatch(/Never look for, open or use pirated copies or the full text/);
     expect(req.messages[0].content).toMatch(/Citizen/); // the subject came from the research box
-    expect(toolCalls.sort()).toEqual(["study_guide", "study_guide_extras"]);
+    expect(toolCalls.sort()).toEqual(["study_guide_front", "study_guide_sections"]); // seven sections: one batch
     const g = r.guide;
-    expect(g.sections.map((s) => s.heading)).toEqual(["Section I", "Section II", "Section III", "Section IV", "Section V", "Section VI", "Section VII"]);
+    expect(g.sections.map((s) => s.heading)).toEqual(["I", "II", "III", "IV", "V", "VI", "VII"]);
     // honest about how it was made
     expect(g.basis).toMatch(/public summaries and analysis \(LitCharts, SparkNotes\), not the full text/);
     expect(r.text.split("\n")[1]).toBe(g.basis);
@@ -148,8 +162,8 @@ describe("the study-guide builder: a book the student names but hasn't given Mil
     const iv = g.sections[3];
     expect(iv.gap).toBe(NOT_FOUND);
     expect(iv.quotes).toEqual([]);
-    expect(r.text).toMatch(/## Section IV\n\[GAP: /);
-    expect(g.gaps.join(" ")).toMatch(/Section IV/);
+    expect(r.text).toMatch(/## IV\n\[GAP: /);
+    expect(g.gaps.join(" ")).toMatch(/\bIV\b/);
     // quotes: short and attributed only
     const ii = g.sections[1].quotes;
     expect(ii).toEqual([{ text: "I feel most colored when I am thrown against a sharp white background", where: "Zora Neale Hurston, quoted in Section II" }]);
@@ -168,14 +182,15 @@ describe("the study-guide builder: a book the student names but hasn't given Mil
   it("without web search it says the guide is from memory, not sources", async () => {
     let n = 0;
     next = () => (n++ === 0 ? new Response("web_search tool not enabled", { status: 400 }) : new Response(JSON.stringify({ content: [{ type: "text", text: NOTES }] }), { status: 200 }));
-    toolData = { study_guide: SECTIONS, study_guide_extras: EXTRAS };
+    useSections();
     const r = await buildGuide("make me a study guide for Citizen");
     expect(r.ok && r.live).toBe(false);
     expect(r.ok && r.guide.basis).toMatch(/not checked against sources/);
   });
   it("a failed build says so (never a cut-down guide)", async () => {
     next = researched;
-    toolData = { study_guide: null, study_guide_extras: EXTRAS };
+    toolData = { study_guide_front: null };
+    sectionsFor = () => null;
     const r = await buildGuide("make me a study guide for Citizen");
     expect(r).toMatchObject({ ok: false });
   });
@@ -192,5 +207,77 @@ describe("cleanGuide / guideText", () => {
     const t = guideText(g);
     expect(t.startsWith("# Book by A\n")).toBe(true);
     expect(t).toContain("## Part 1\n[GAP: ");
+  });
+});
+
+describe("review #142", () => {
+  it("the research panel hands off only a study guide for a book; flashcards / notes / a class study guide go back to the apps", async () => {
+    const ev: ResearchEvent[] = [];
+    await research("make me flashcards for the book", (e) => ev.push(e), undefined, [{ q: "Citizen: An American Lyric by Claudia Rankine", a: "A 2014 book." }]);
+    expect(ev).toEqual([{ type: "handoff", what: "cards", request: "make me flashcards for the book", when: "route" }]);
+    const ev2: ResearchEvent[] = [];
+    await research("make me a study guide for the final exam in stats", (e) => ev2.push(e));
+    expect(ev2).toEqual([{ type: "handoff", what: "guide", request: "make me a study guide for the final exam in stats", when: "route" }]);
+    const ev3: ResearchEvent[] = [];
+    await research("make me a detailed study guide for it", (e) => ev3.push(e), undefined, [{ q: "Citizen: An American Lyric by Claudia Rankine", a: "A 2014 book." }]);
+    expect(ev3[0]).toMatchObject({ type: "handoff", what: "guide", when: "before" });
+    expect(calls).toHaveLength(0);
+  });
+  it("a cut-down answer is flagged BEFORE it's done, so the app labels it a short version instead of reading it as complete", async () => {
+    next = () => textStream("Here is a compact chapter map of Citizen, because the full chapter-by-chapter guide doesn't fit this format.");
+    const ev: ResearchEvent[] = [];
+    await research("what happens in each section of Citizen?", (e) => ev.push(e));
+    expect(ev.at(-2)).toMatchObject({ type: "handoff", when: "after" });
+    expect(ev.at(-1)).toMatchObject({ type: "done" });
+  });
+  it("quotes: 15 words at most (as the prompt says), and only lines that are really in the research notes", () => {
+    const notes = 'Hurston: "I feel most colored when I am thrown against a sharp white background." Also: "you are not the guy and still you fit the description"';
+    const q = (text: string) => ({ heading: "II", summary: "x", events: [], people: [], themes: [], quotes: [{ text, where: "II" }] });
+    const g = cleanGuide({ sections: [q("I feel most colored when I am thrown against a sharp white background"), q("A line the model made up that is nowhere in the notes"), q("you are not the guy and still you fit the description")] }, [], true, notes);
+    expect(g.sections[0].quotes).toHaveLength(1);
+    expect(g.sections[1].quotes).toEqual([]);
+    expect(g.sections[2].quotes).toHaveLength(1);
+    expect(MAX_QUOTE_WORDS).toBe(15);
+    const long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen";
+    expect(cleanGuide({ sections: [q(long)] }, [], true, long).sections[0].quotes).toEqual([]);
+  });
+  it("a long book is built in batches of sections, never cut off at max_tokens", async () => {
+    const many = Array.from({ length: 20 }, (_, i) => `SECTION: Chapter ${i + 1}\nWhat happens in chapter ${i + 1}: events and people.`).join("\n");
+    const notes = `SUBJECT: A Long Novel, Someone, 1900.\nSTRUCTURE: Twenty chapters.\n${many}\nPEOPLE: A, B.\nTHEMES: time.`;
+    next = () => new Response(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: notes }] }), { status: 200 });
+    const batches: string[][] = [];
+    toolData = {
+      study_guide_front: { title: "A Long Novel", author: "Someone", basis: "", overview: "o", structure: "Twenty chapters.", gaps: [], ...EXTRAS },
+    };
+    sectionsFor = (user) => {
+      const hs = [...user.matchAll(/^- (Chapter \d+)$/gm)].map((m) => m[1]);
+      batches.push(hs);
+      return { sections: hs.map((h) => ({ heading: h, summary: `Summary of ${h}.`, events: ["e"], people: ["A"], themes: ["time"], quotes: [] })) };
+    };
+    const r = await buildGuide("make me a detailed chapter by chapter study guide for the book A Long Novel");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(batches.length).toBeGreaterThanOrEqual(3);
+    expect(batches.every((b) => b.length <= 8)).toBe(true);
+    expect(r.guide.sections.map((s) => s.heading)).toEqual(Array.from({ length: 20 }, (_, i) => `Chapter ${i + 1}`));
+    expect(r.guide.sections.every((s) => !s.gap)).toBe(true);
+  });
+  it("a batch that comes back short is retried for the missing sections, then marked (never silently dropped)", async () => {
+    const notes = `SUBJECT: Book.\nSTRUCTURE: Three parts.\nSECTION: Part 1\nA.\nSECTION: Part 2\nB.\nSECTION: Part 3\nC.`;
+    next = () => new Response(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: `${notes}\nCONTEXT: ${"A short book in three parts. ".repeat(10)}` }] }), { status: 200 });
+    toolData = { study_guide_front: { title: "Book", author: "", basis: "", overview: "o", structure: "Three parts.", gaps: [], ...EXTRAS } };
+    const seen: string[][] = [];
+    sectionsFor = (user) => {
+      const hs = [...user.matchAll(/^- (Part \d+)$/gm)].map((m) => m[1]);
+      seen.push(hs);
+      // the first try drops Part 3; the retry never returns it either
+      return { sections: hs.filter((h) => h !== "Part 3").map((h) => ({ heading: h, summary: "s", events: ["e"], people: [], themes: [], quotes: [] })) };
+    };
+    const r = await buildGuide("make me a study guide for the book Book");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(seen).toEqual([["Part 1", "Part 2", "Part 3"], ["Part 3"]]);
+    expect(r.guide.sections.map((s) => s.heading)).toEqual(["Part 1", "Part 2", "Part 3"]);
+    expect(r.guide.sections[2].gap).toMatch(/couldn't finish/i);
   });
 });
