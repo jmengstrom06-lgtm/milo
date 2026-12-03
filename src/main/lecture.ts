@@ -1,6 +1,6 @@
 // The lecture listener. Reliability first:
 //  1. Every few minutes of audio is SAVED TO DISK before anything else (nothing is lost if the internet drops).
-//  2. Each piece is transcribed on its own, with retries; failures are retried at the end and at the next launch.
+//  2. Each piece is transcribed on its own (on this Mac with whisper.cpp when ready, else the cloud), with retries; failures are retried at the end and at the next launch.
 //  3. The Mac is kept awake while recording.
 //  4. After class: one transcript, then notes, key terms, "the professor flagged" and flashcards, filed to the class.
 // Audio is deleted once it's transcribed (unless the student keeps it). Milo never speaks during class.
@@ -18,6 +18,8 @@ import { addNote, removeNote, setNoteCourse } from "./kitipc";
 import { moveItem, saveItem } from "./library";
 import { classById, classNamed } from "./classes";
 import { calendarNow, googleStatus } from "./google";
+import { hearChunk } from "./whisper";
+import { localEars } from "./onDevice";
 import { minutesText, notesText, scheduleMatch, type LectureNotes } from "./lectureNotes";
 
 type Meta = { id: string; course: string; classId: string | null; startedAt: number; endedAt?: number; chunks: number; done?: boolean; noteId?: string; studyId?: string; keepAudio?: boolean; how?: string };
@@ -84,6 +86,7 @@ export async function startLecture(said: string, confirmed = false): Promise<Lec
   writeMeta(current);
   // keep the Mac (and Milo) awake through the whole class
   awake = powerSaveBlocker.start("prevent-app-suspension");
+  if (prefs().localLecture) localEars.prepare(); // first lecture: fetch the on-device model in the background
   bb("lecture", "start", { course: current.course || null, how });
   return current;
 }
@@ -170,7 +173,7 @@ async function transcribeChunk(id: string, n: number): Promise<boolean> {
   const wav = fs.readFileSync(wavFile);
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const text = await hear(wav);
+      const text = await hearChunk(wavFile, wav, { wantLocal: prefs().localLecture, local: localEars, cloud: hear, log: (e, d) => bb("lecture", e, d) });
       fs.writeFileSync(txtFile, text ?? "");
       bb("lecture", "chunk_heard", { n, words: (text ?? "").split(/\s+/).filter(Boolean).length, attempt });
       return true;

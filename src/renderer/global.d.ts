@@ -18,11 +18,13 @@ declare global {
     summary?: string;
     actions: number;
   };
-  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean };
+  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number };
+  type MiloWrongInput = { student: string; milo: string; correction?: string; feature?: string; askedAt?: number | null; answeredAt?: number | null };
+  type MiloWrongSent = import("../main/wrongReport").SentReport;
   type MiloEdit = { find: string; replace: string; why: string; kind?: string; op?: "replace" | "insert" | "delete" | "style"; anchor?: string; styles?: string[]; style?: string; oldStyle?: string };
   type MiloPaperRow = { kind: "same" | "changed" | "added" | "removed" | "restyled"; text: string; segs?: { t: string; op: "=" | "+" | "-" }[]; style: string; align?: string; bold?: boolean; bullet?: string; tags: string[]; groups: number[] };
   type MiloReq = { req: string; met: boolean; note?: string };
-  type MiloPaperView = { id: string; title: string; source: "gdoc" | "text"; file?: string; summary: string; cant: string; missing: string; notes: string[]; rows: MiloPaperRow[]; groups: { id: number; why: string; kind: string }[]; wordsBefore: number; wordsAfter: number; requirements: MiloReq[]; assignment: string; answer: string };
+  type MiloPaperView = { id: string; title: string; source: "gdoc" | "text"; file?: string; summary: string; cant: string; missing: string; unchecked?: string; notes: string[]; rows: MiloPaperRow[]; groups: { id: number; why: string; kind: string }[]; wordsBefore: number; wordsAfter: number; requirements: MiloReq[]; assignment: string; answer: string };
   type MiloPaperResult = { ok: true; view: MiloPaperView | null; answer: string; summary: string; cant: string; requirements: MiloReq[]; assignment: string } | { ok: false; text: string; connect?: boolean; docs?: { id: string; title: string }[] };
   type MiloEditResult =
     | { ok: true; title: string; summary: string; applied: MiloEdit[]; skipped: number; notes: string[]; wordsBefore: number; wordsAfter: number; docId: string; rubric: boolean; answer?: string; cant?: string; missing?: string }
@@ -187,7 +189,14 @@ declare global {
       fluxForce: () => void;
       fluxClose: () => void;
       onFlux: (fn: (e: MiloFluxEvent) => void) => () => void;
-      saveClip: (wav: ArrayBuffer, note?: string) => void;
+      saveClip: (wav: ArrayBuffer, addressed: boolean) => void;
+      wakeCheck: (wav: ArrayBuffer) => Promise<"woke" | "no" | "unavailable">;
+      micLive: (on: boolean) => void;
+      onMicToggle: (fn: () => void) => () => void;
+      onShutdown: (fn: () => Promise<void> | void) => () => void;
+      quietLog: (ms: number) => void;
+      clipsInfo: () => Promise<{ count: number; logs: number }>;
+      clipsDelete: () => Promise<number>;
       bridgeStatus: () => Promise<boolean>;
       screenAsk: (q: string) => Promise<{ ok: boolean; text: string }>;
       gameplan: (hint: string, brief?: { text: string; url: string; title: string }) => Promise<{ ok: true; data: GamePlan } | { ok: false; text: string }>;
@@ -209,13 +218,36 @@ declare global {
         text: string,
         ctx?: { researchOpen?: boolean; researchTopic?: string; inLesson?: boolean; lessonTopic?: string; toolOpen?: string; kitOpen?: string; quizOpen?: boolean; lockinOn?: boolean; lastCommand?: string }
       ) => Promise<MiloRoute>;
+      /** The one conversation state (src/main/convoState.ts): resolve a turn first, and say what was shown or done. */
+      convo: {
+        resolve: (
+          text: string,
+          portal?: string,
+          local?: boolean
+        ) => Promise<
+          | { kind: "none" }
+          | { kind: "rewrite"; text: string; why: string; item?: { title: string; course?: string | null; due?: string | null; kind?: string | null } | null }
+          | { kind: "clarify"; text: string }
+          | { kind: "reply"; text: string }
+        >;
+        note: (
+          n: { portal?: string } & (
+            | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; days?: number | null }
+            | { type: "did"; what: string }
+            | { type: "doc"; kind: "doc" | "worksheet" | "guide" | "paper"; title: string; url?: string }
+            | { type: "item"; title: string; course?: string; due?: string }
+          )
+        ) => void;
+        /** A new discussion ask while a draft is open: the question to ask first, or null. */
+        draftGuard: (ask: string) => Promise<string | null>;
+      };
       look: (mode: MiloMode, request: string, focus?: MiloBox | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; area?: boolean; label?: string } | Err>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;
       check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string } } | Err>;
       practice: (lesson: MiloLesson) => Promise<{ ok: true; data: { problems: { question: string; answer: string }[] } } | Err>;
       stt: (audio: ArrayBuffer) => Promise<{ ok: true; text: string } | Err>;
       micAccess: () => Promise<boolean>;
-      tts: (text: string, urgent?: boolean, around?: { previous?: string; next?: string }) => Promise<{ ok: true; audio: string } | Err>;
+      tts: (text: string, urgent?: boolean, around?: { previous?: string; next?: string }) => Promise<{ ok: true; audio: string; engine?: "kokoro" | "elevenlabs" } | Err>;
       account: () => Promise<{ signedIn: boolean; email: string; guest?: boolean }>;
       accountSend: (email: string) => Promise<{ ok: boolean; text: string }>;
       perms: () => Promise<{ mic: boolean; screen: boolean; hands: boolean }>;
@@ -328,6 +360,13 @@ declare global {
       onJob: (cb: (job: MiloJob) => void) => () => void;
       feedback: (message: string, kind?: string) => Promise<{ ok: boolean; text: string }>;
       onOpenFeedback: (cb: () => void) => () => void;
+      /** "Milo got this wrong" (src/main/wrongReport.ts): consent once, then only the flagged exchange, masked. */
+      wrongReport: {
+        consent: (yes?: boolean) => Promise<{ consented: boolean; text: string[]; version: string }>;
+        send: (input: MiloWrongInput) => Promise<{ ok: boolean; needConsent?: boolean; text: string; id?: string }>;
+        list: () => Promise<{ ok: boolean; reports: MiloWrongSent[]; text?: string }>;
+        remove: (id: string) => Promise<{ ok: boolean; text: string }>;
+      };
       activity: {
         list: () => Promise<MiloActivity[]>;
         undo: (id: string) => Promise<{ ok: boolean; text: string }>;

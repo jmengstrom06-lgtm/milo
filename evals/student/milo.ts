@@ -14,6 +14,7 @@ import { courses, discussionTopics, links, matchCourse, myUserId, SignInNeeded, 
 import { chooseTopic, discussionPlan, draftDiscussion, type DiscPlan, type Draft } from "../../src/main/discussions";
 import { classMem, guessedClassLine, namesOtherClass, pickD2lClass, recentD2lClass, withRecentClass } from "../../src/main/classPick";
 import { draftHolder, followsUpDraft, type OpenDraft } from "../../src/main/classResolve";
+import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, wantsReplace } from "../../src/main/convoState";
 import { readSyllabus } from "../../src/main/gradebook";
 import { makeGamePlan } from "../../src/main/homework";
 import { openAssignment } from "../../src/main/assignmentOpen";
@@ -66,7 +67,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     const list = snap.classes.map((c) => c.course);
     const named = "course" in a.action ? a.action.course : a.course;
     const course = (named && matchCourse(named, list)) || (a.course && matchCourse(a.course, list)) || (list.length === 1 ? list[0] : null);
-    if (course) classMem.note(course.id);
+    if (course) classMem.note(course.id, null, course.short);
     const rows = a.rows.map((x) => `${x.label}: ${x.value}${x.note ? ` (${x.note})` : ""}`);
     const base = out(`classes:${a.action.kind}`, a.answer, rows, [{ kind: "classes", text: [a.answer, ...rows].join("\n") }]);
     if (a.action.kind === "open" && course) {
@@ -94,7 +95,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     const course = hit?.c.course ?? (courseSaid ? matchCourse(courseSaid, snap.classes.map((c) => c.course)) : null);
     if (!course) return out("quiz_prep", courseSaid ? `I couldn't find ${courseSaid} in D2L.` : "Which class is the quiz for?");
     const quiz = hit?.x ?? (quizSaid ? { name: quizSaid, about: "", minutes: null, due: null } : null);
-    classMem.note(course.id, quiz?.name ?? null);
+    classMem.note(course.id, quiz?.name ?? null, course.short);
     const { r, used } = await prepQuiz(env.portal, course, quiz, () => {});
     if (!r.ok) return out("quiz_prep", r.text);
     const qs = (r.data.questions ?? []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4);
@@ -111,7 +112,14 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     const rows = all.slice(0, 8); // the card shows 8; the count is the whole list
     const line = listLine(all, days, now, days <= 7 ? pastDue(r, now) : []);
     const shown = rows.map((r) => `${r.title}${r.course ? ` (${r.course})` : ""}: ${whenText(r.dueAt, now, r.due)}`);
+    await noteList(all, days);
     return out(`radar:${days}`, line, shown, shown.length ? [{ kind: "list", text: shown.join("\n") }] : []);
+  }
+  /** The app's showRadarList tells the conversation what it listed, for which window. */
+  async function noteList(all: { title: string; course: string; due: string; kind?: string }[], days: number | null) {
+    const list = await allCourses().catch(() => [] as Course[]);
+    const id = (name: string) => list.find((c) => c.short === name || c.name === name)?.id ?? null;
+    convo.showed({ kind: "due", items: all.slice(0, 25).map((x) => ({ title: x.title, course: x.course, courseId: id(x.course), due: x.due, kind: x.kind ?? null })), total: all.length, days: days != null && Number.isFinite(days) ? days : null });
   }
   const radarDays = (text: string) => (/\btoday\b/i.test(text) ? 0 : /\btomorrow\b/i.test(text) ? 1 : /\bweek\b/i.test(text) ? 7 : 14);
   /** "what should I work on" / "fix my week": the app opens the week planner in Home base (fixWeek over D2L's
@@ -170,6 +178,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       }
     }
     const rows = items.map((i) => `${i.title} (${i.course}): ${i.due}${i.urgent ? " [soon]" : ""}`);
+    if (items.length) await noteList(items, 7);
     const said = `${greeting} ${spoken || (items.length ? "" : "Nothing due soon. You're all caught up.")}`.trim();
     return out(route, said, rows.length ? rows : ["Nothing due soon. You're all caught up."], rows.length ? [{ kind: "list", text: rows.join("\n") }] : []);
   }
@@ -202,11 +211,19 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     return out(route, p.say, [`${p.title}${p.course ? ` (${p.course})` : ""}${p.due ? `, due ${p.due}` : ""}, about ${p.total_minutes} min`, ...rows], [{ kind: "plan", text: rows.join("\n") }]);
   };
 
-  async function discussion(text: string): Promise<Out> {
+  async function discussion(said: string): Promise<Out> {
+    // like the app: an open, unposted draft is never replaced without asking
+    const w = wantsReplace(said);
+    const open = drafts.get();
+    if (open && !w.replace) return out("discussion:ask_replace", draftReplaceAsk(convo, open.topic.name, w.ask));
+    const text = w.ask;
     const ouInTab = Number(page().url().match(/\/d2l\/(?:le|home)\/(?:[a-z]+\/)?(\d{3,})/)?.[1] ?? page().url().match(/ou=(\d{3,})/)?.[1] ?? 0);
     const pick = await pickD2lClass(env.portal, text, drafts.context(false, Date.now(), { pageCourseId: ouInTab || null, ...classMem.context() }));
     const course = pick.course;
-    if (!course) return out("discussion", pick.ask ?? "Which class is it for?");
+    if (!course) {
+      if (pick.ask && pick.options.length) askedWhichClass(convo, pick.ask, pick.options, text, true);
+      return out("discussion", pick.ask ?? "Which class is it for?");
+    }
     const topics = await discussionTopics(env.portal, course);
     if (!topics.length) return out("discussion", `${course.short} doesn't have any discussion topics I can see.`);
     const me = await myUserId(env.portal);
@@ -228,7 +245,8 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     const r = await draftDiscussion({ course: course.name, topic, posts, me, voice, ask: text, plan });
     if ("error" in r) return out("discussion", "I couldn't write that one. Try again.");
     drafts.set({ course, topic, posts, me, voice, plan, draft: r, courseId: course.id, topicId: topic.topicId, topicName: topic.name });
-    classMem.note(course.id, topic.name);
+    classMem.note(course.id, topic.name, course.short);
+    convo.focusDoc("draft", topic.name);
     const o = draftOut(r, course, topic, "discussion");
     const note = guessedClassLine(pick.how, course.short);
     return note ? { ...o, said: `${o.said} ${note}` } : o;
@@ -316,6 +334,12 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     );
     const rows = res.results.map((r) => `${r.label}: ${r.answer}${fill && !r.filled ? " (not typed in)" : ""}`);
     const said = res.error ? `I hit a snag: ${res.error}` : res.empty ? "I don't see any questions on this page." : sweepSummary(res, fill);
+    if (res.results.length) {
+      // like the app: what Milo did enters the conversation (RC1)
+      const typed = res.results.filter((r) => r.filled).length;
+      convo.did(`Answered ${res.results.length} question${res.results.length === 1 ? "" : "s"} on the worksheet${fill && !res.readOnly ? `, typed ${typed} into the boxes` : ", shown on my card"}${res.missed.length ? ` (missed ${res.missed.join(", ")})` : ""}`);
+      convo.focusDoc("worksheet", "the worksheet on screen");
+    }
     return out(`sweep:${fill ? "fill" : "show"}`, said, rows, rows.length ? [{ kind: "answers", text: rows.join("\n") }] : []);
   }
 
@@ -475,12 +499,17 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       const t0 = Date.now();
       let o: Out;
       try {
-        o = await decide(text);
+        // the app's order: the one conversation state resolves the turn first (src/renderer/App.tsx routeRef)
+        const r = await resolveTurn(convo, text, allCourses, { local: !!pendingAsk || !!pendingTask });
+        if (r.kind === "clarify" || r.kind === "reply") o = out(`convo:${r.kind}`, r.text);
+        else if (r.kind === "rewrite" && r.item && r.why !== "pronoun" && /^(?:let'?s |ok(?:ay)? |can you |help me )?(?:start|begin|do|work on|tackle|open|get started on)\b/i.test(text) && r.item.course != null) o = tag(`convo:${r.why}`, await homework(r.text, r.item.title));
+        else o = r.kind === "rewrite" ? tag(`convo:${r.why}`, await decide(r.text)) : await decide(text);
       } catch (e) {
         if (e instanceof SignInNeeded) o = out("signin", SIGNIN);
         else throw e;
       }
       lastCommand = text;
+      convo.said(o.said || o.shown.join("\n"));
       history.push({ role: "user", content: text }, { role: "assistant", content: o.said || o.shown.join("\n") || "(showed a card)" });
       return { ...o, ms: Date.now() - t0 };
     },

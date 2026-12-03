@@ -26,6 +26,10 @@ category, so they always run), guide about 50%, area 100%. About $1.70 instead o
 pushes went from 4 full rounds ($11.80) to 3 slices + 1 full ($8.10, 31% less), or 4 slices + 1 full if the label
 goes on after the last push. The more a PR is pushed, the more it saves (six pushes: 46%).
 
+The fake student crowd (`crowd`, evals/student/crowd.ts) prints its estimate before it runs: about $0.08 a
+student and $0.05 to $0.08 a trickster (scripted, no student model, no judge). The default night (6 students + 8
+tricksters) is about $1.00, the same as the fixed student suite. `STUDENT_CROWD` / `STUDENT_TRICKS` change it.
+
 ## 2. Prompt caching where it was meant to apply
 
 `withCache` (src/main/gateway.ts) already marked the system prompt. Gaps it now closes:

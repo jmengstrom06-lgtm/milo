@@ -27,6 +27,7 @@ const ENTRY = {
   area: "evals/run-area.ts",
   guide: "evals/run-guide.ts",
   student: "evals/student/run.ts",
+  crowd: "evals/student/run.ts", // the same harness with STUDENT_SET=crowd (evals/student/crowd.ts)
 };
 /** Read by every bench at run time (not imported), or deciding how it runs. (extension/background.js: the student
  * suite's fake bridge runs the real extension's page code) */

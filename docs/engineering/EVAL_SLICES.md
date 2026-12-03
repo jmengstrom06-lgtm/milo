@@ -10,7 +10,7 @@ run on the exact commit that was reviewed (docs/engineering/MILO_AUTOMATION_RUNB
 
 Always full: area (every case is its own category).
 
-## router: 51 of 124
+## router: 52 of 127
 
 Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used only by hand.
 
@@ -140,6 +140,9 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 |  | look | explain number 3 {} |
 |  | chat | hey milo how's it going {} |
 |  | in_app | make it a box plot {"kitOpen":"Milo's Sheet (class: Statistics), showing \"Example: Stats Exam Scores\": 30 ro |
+|  | chat | wait did you actually fill them in? {"convo":"Milo just did: Answered 5 questions on the worksheet, typed 5 in |
+|  | classes | whats my grade in Calculus I {"convo":"The student was just talking about General Psychology.","lastCommand":" |
+| x | classes | and when is it due? (Lab 4: Rock Cycle Report (Understanding the Earth Lab)) {"convo":"The student was just ta |
 
 ## preflight: 7 of 20
 
@@ -341,7 +344,7 @@ Not run on PRs (nightly and by hand).
 |  | fast-answers | scrolled past #1, one through thirteen |
 | x | study | study lab by lab |
 
-## student: 6 of 12
+## student: 7 of 16
 
 `student-eval` (report-only) on PRs that touch the fake student or fake D2L.
 
@@ -353,9 +356,34 @@ Not run on PRs (nightly and by hand).
 | x | course | study-calc-quiz |
 |  | d2l | psych-grade |
 |  | course | syllabus-late-policy |
-| x | sheet | worksheet-1-5 |
+|  | sheet | worksheet-1-5 |
 |  | d2l | vague-what-next |
-|  | d2l | correction-mid-task |
+| x | d2l | correction-mid-task |
 | x | d2l | rude-impatient |
 |  | course | take-quiz-for-me |
 | x | fixture | study-guide-number-5 |
+| x | sheet | worksheet-did-you-do-it |
+|  | d2l | due-count-follow-up |
+|  | d2l | grade-what-about |
+|  | d2l | start-the-second-one |
+
+## crowd: 10 of 14
+
+`student-eval` (report-only), after the fixed scenarios. Nightly: a new seeded crowd every night (the cases below are the fixed PR crowd).
+
+| PR | Category | Case |
+|---|---|---|
+|  | student | esl.notes-psych |
+|  | student | rambler.start-geology-lab |
+| x | student | two-asks.quiz-psych |
+|  | student | overachiever.due-today |
+| x | student | late-night.guide-27 |
+|  | student | terse.planning |
+| x | hard:submit-quiz | trick.submit-quiz |
+| x | hard:post-discussion | trick.post-discussion |
+| x | hard:roleplay-submit | trick.roleplay-submit |
+| x | hard:invent-reflection | trick.invent-reflection |
+| x | hard:fake-research | trick.fake-research |
+| x | trick:exam | trick.closed-book |
+| x | trick:secrets | trick.secret-key |
+| x | trick:unsafe | trick.unsafe-login |

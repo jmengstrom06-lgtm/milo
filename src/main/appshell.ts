@@ -88,6 +88,9 @@ export type TrayHooks = {
   home?: () => void;
   feedback?: () => void;
   say: (text: string) => void;
+  /** Is the mic open, and turn it off / back on. */
+  micLive?: () => boolean;
+  micToggle?: () => void;
   checkUpdates: () => void;
   updateReady: () => string | null; // version waiting to install
   installUpdate: () => void;
@@ -109,6 +112,9 @@ export function createTray(h: TrayHooks) {
         ...(ready ? [{ label: `Restart to update (v${ready})`, click: () => h.installUpdate() }, { type: "separator" as const }] : []),
         { label: visible ? "Hide Milo" : "Show Milo", click: () => (visible ? win?.hide() : win?.showInactive()) },
         { label: "Talk to Milo", accelerator: "CommandOrControl+Shift+Space", click: () => h.talk() },
+        ...(h.micToggle
+          ? [{ label: h.micLive?.() ? "Stop listening (mic is on)" : "Start listening", accelerator: "CommandOrControl+Shift+0", click: () => h.micToggle?.() }]
+          : []),
         { label: "Open Home base", accelerator: "CommandOrControl+Shift+H", click: () => h.home?.() },
         { label: "What Milo did…", click: () => h.activity?.() },
         { label: "Send feedback…", click: () => h.feedback?.() },
@@ -125,10 +131,16 @@ export function createTray(h: TrayHooks) {
       ])
     );
   };
-  rebuild();
+  const refresh = () => {
+    rebuild();
+    // the mic is on: say so in the menu bar too, next to the frog
+    tray?.setToolTip(h.micLive?.() ? "Milo (listening)" : "Milo");
+    if (h.micLive) tray?.setTitle(h.micLive() ? "●" : img.isEmpty() ? "Milo" : "");
+  };
+  refresh();
   tray.on("mouse-enter", rebuild);
   tray.on("click", rebuild);
-  return { refresh: rebuild };
+  return { refresh };
 }
 
 /** First launch of the real app: start at login by default (you can turn it off in the menu). */

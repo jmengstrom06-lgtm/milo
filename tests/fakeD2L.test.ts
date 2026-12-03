@@ -522,6 +522,49 @@ describe("Milo's D2L code reads the fake D2L", () => {
     expect(M.topicUrl(portal, engl.id, t!.topicId)).toBe(`${d2l.url}/d2l/le/118202/discussions/topics/9212/View`);
   });
 
+  it("RC1 counts don't shift: a follow-up to the due list re-asks the same window, so the count is the same", async () => {
+    const { dueList } = await import("../src/main/classData");
+    const { emptyRadar, listDue, mergeScan } = await import("../src/renderer/radar");
+    const { parseRadar } = await import("../src/renderer/decide");
+    const { makeConvo, resolveTurn } = await import("../src/main/convoState");
+    const t = Date.now();
+    const r = mergeScan(emptyRadar(), await dueList(portal, t), t);
+    const week = listDue(r, t, 7);
+    expect(week.length).toBeGreaterThan(8); // more than the card's 8 rows: the old "8 things" then "13" shape
+    const c = makeConvo();
+    c.showed({ kind: "due", items: week.slice(0, 25).map((x) => ({ title: x.title, course: x.course })), total: week.length, days: 7 }, t);
+    for (const ask of ["how many is that", "list them all", "what are the other ones", "what else"]) {
+      const res = await resolveTurn(c, ask, () => M.courses(portal), { at: t + 1000 });
+      expect(res, ask).toMatchObject({ kind: "rewrite", why: "list_again" });
+      const again = parseRadar(res.kind === "rewrite" ? res.text : "", false);
+      expect(again, ask).toEqual({ do: "list", days: 7 });
+      expect(listDue(r, t, 7).length, ask).toBe(week.length);
+    }
+  }, 30000);
+
+  it("RC1 follow-ups against the real reader: 'what about calc', 'no i meant english', 'the second one', 'when is it due'", async () => {
+    const { makeConvo, resolveTurn } = await import("../src/main/convoState");
+    const { readClasses } = await import("../src/main/classData");
+    const list = await M.courses(portal);
+    const c = makeConvo();
+    const turn = (s: string) => resolveTurn(c, s, () => M.courses(portal));
+    await turn("whats my grade in psych");
+    c.focusClass(118204, "General Psychology"); // the classes answer put psych in focus
+    const calc = await turn("what about calc?");
+    expect(calc).toMatchObject({ kind: "rewrite", why: "class_switch", courseId: 118203 });
+    // the rewritten question reads the calc class from the store (not psych)
+    const snap = await readClasses(portal, calc.kind === "rewrite" ? calc.text : "");
+    expect(snap.classes.map((x) => x.course.id)).toEqual([118203]);
+    const eng = await turn("wait no i meant english");
+    expect(eng).toMatchObject({ kind: "rewrite", why: "correction", courseId: 118202 });
+    expect((await readClasses(portal, eng.kind === "rewrite" ? eng.text : "")).classes.map((x) => x.course.id)).toEqual([118202]);
+    // the second one of a list Milo showed, then "when is it due" about it
+    const geo = list.find((x) => x.id === 118201)!;
+    c.showed({ kind: "due", items: [{ title: "Chapter 11 Quiz", courseId: 118204, course: "General Psychology" }, { title: "Lab 4: Rock Cycle Report", courseId: geo.id, course: geo.short }], days: 0 });
+    expect(await turn("open the second one")).toMatchObject({ kind: "rewrite", item: { title: "Lab 4: Rock Cycle Report" } });
+    expect(await turn("when is it due")).toMatchObject({ kind: "rewrite", why: "pronoun", text: `when is it due (Lab 4: Rock Cycle Report (${geo.short}))` });
+  }, 30000);
+
   it("which class, against the real reader: names in sentences, assignments that imply the class, and the open draft", async () => {
     const { pickD2lClass, classMem } = await import("../src/main/classPick");
     classMem.forget();

@@ -11,7 +11,9 @@ import { docsBatch, docsNew } from "./google";
 import { countWords, docRequests, mlaDate, type Para } from "./paperFormat";
 import { getProfile } from "./profile";
 import { scholarly } from "./writing";
-import { checkCitations, markUnknown } from "./citeCheck";
+import { checkCitations } from "./citeCheck";
+import { repairCitations, whoOf, type Checker } from "./citeRepair";
+import { CHECK_MS, COULDNT, settle, within } from "./verify";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
@@ -191,6 +193,8 @@ Never a source about writing itself (APA style, citation accuracy, how to write 
 Low: the same word in another field (economics, medicine, engineering, education of children, etc.); a narrow side case (one small country's one industry, one unusual population) unless the part is about that; commentaries, editorials, book reviews, replies, conference abstracts; anything whose abstract doesn't support the part's point.`;
 /** How long one part's research may take before writing starts anyway (Nov 29: a paper sat at 0 of 7 for 5 minutes). */
 export const RESEARCH_BUDGET_MS = 40_000;
+/** How long the self-check reviewer may take before it counts as "couldn't check". */
+export const REVIEW_MS = 90_000;
 /** A heading that names a section, not a topic ("Background", "Options", "Integrative synthesis"). (pure) */
 export const genericHeading = (h: string) =>
   /^(executive summary|summary|abstract|introduction|background|context|options?|alternatives|recommendations?|conclusions?|discussion|analysis|methods?|methodology|literature review|results|findings|implications|limitations|reflection|integrative synthesis.*|synthesis.*|application plan|overview|next steps)$/i.test(h.replace(/^[^:]*:\s*/, "").replace(/\(.*?\)/g, "").trim());
@@ -286,8 +290,11 @@ export function readReview(raw: unknown, count: number): { n: number; ok: boolea
     })
     .filter((x) => Number.isInteger(x.n) && x.n >= 1 && x.n <= count);
 }
-async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[]) {
-  const parts = plan.parts.map((p, i) => `### Part ${i + 1}: ${p.heading}\nGoal: ${p.goal}\nRequired structure: ${p.components.join(" | ") || "(as the goal says)"}\n${p.experience ? "Needs the student's own experience (a [YOUR EXAMPLE: ...] placeholder is the correct way to leave it for them).\n" : ""}Text:\n${(texts[i] || "(not written)").slice(0, 6000)}`).join("\n\n");
+/** Reviews some of the parts (`which`, 0-based) in one call. Throws when it can't answer, so the caller can tell an
+ *  error (try once more) from a timeout (never call again: it may still be running). */
+async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], which: number[]) {
+  const parts = which.map((i) => { const p = plan.parts[i]; return `### Part ${i + 1}: ${p.heading}\nGoal: ${p.goal}\nRequired structure: ${p.components.join(" | ") || "(as the goal says)"}\n${p.experience ? "Needs the student's own experience (a [YOUR EXAMPLE: ...] placeholder is the correct way to leave it for them).\n" : ""}Text:\n${(texts[i] || "(not written)").slice(0, 6000)}`; }).join("\n\n");
+  const others = plan.parts.map((p, i) => (which.includes(i) ? "" : `${i + 1}. ${p.heading}`)).filter(Boolean).join("; ");
   const r = await callTool<{ parts: unknown }>(
     {
       model: models.smart(),
@@ -297,12 +304,103 @@ Flag only real problems a professor would mark down: a required component missin
 Don't flag length, citation formatting or style preferences. Problems must be short and specific enough to fix.`,
       tools: [REVIEW_TOOL],
       tool_choice: { type: "auto" },
-      messages: [{ role: "user", content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThe draft, part by part:\n\n${parts}` }],
+      messages: [{ role: "user", content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\n${others ? `Other parts of this assignment (checked separately; don't judge them): ${others}\n\n` : ""}The draft, part by part (check each of these):\n\n${parts}` }],
     },
     REVIEW_TOOL.name
-  ).catch(() => null);
-  return r?.ok ? readReview(r.data.parts, plan.parts.length) : null;
+  );
+  if (!r.ok) throw new Error(r.text);
+  const got = readReview(r.data.parts, plan.parts.length);
+  if (!got) throw new Error("unreadable review");
+  return got.filter((x) => which.includes(x.n - 1));
 }
+/** Parts per reviewer call. One call for a whole 8-part journal took longer than REVIEW_MS (Dec 3), so the review
+ *  runs in small batches side by side: each finishes well inside the limit. */
+export const REVIEW_BATCH = 3;
+/** The whole self-check: every written part, in batches. A batch that errors is asked once more; one that times out
+ *  is not (it may still be running). Returns what was reviewed and the parts no batch answered for. */
+async function selfReview(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], aborted?: () => boolean) {
+  const written = plan.parts.map((_, i) => i).filter((i) => texts[i]);
+  const batches = Array.from({ length: Math.ceil(written.length / REVIEW_BATCH) }, (_, b) => written.slice(b * REVIEW_BATCH, b * REVIEW_BATCH + REVIEW_BATCH));
+  const how = { ok: 0, errors: 0, timeouts: 0 };
+  const done = await Promise.all(
+    batches.map(async (which) => {
+      let r = await settle(reviewParts(brief, spec, plan, texts, which), REVIEW_MS);
+      if (r.status === "error" && !aborted?.()) {
+        how.errors++;
+        r = await settle(reviewParts(brief, spec, plan, texts, which), REVIEW_MS);
+      }
+      if (r.status === "ok") how.ok++;
+      else if (r.status === "timeout") how.timeouts++;
+      else how.errors++;
+      return r.status === "ok" ? r.value : null;
+    })
+  );
+  const review = done.flatMap((x) => x ?? []);
+  return { review: done.some((x) => x) ? review : null, missing: written.filter((i) => !review.some((x) => x.n === i + 1)), how };
+}
+
+const SUPPORT_TOOL = {
+  name: "cite_support",
+  description: "Which listed source, if any, supports each sentence.",
+  input_schema: {
+    type: "object",
+    properties: {
+      picks: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            n: { type: "integer", description: "The sentence's number." },
+            source: { type: "integer", description: "The number of the listed source whose abstract directly supports this sentence's claim. 0 if none clearly does." },
+          },
+          required: ["n", "source"],
+        },
+      },
+    },
+    required: ["picks"],
+  },
+};
+/** The checker's picks, one per sentence (0 = none supports it). A sentence it skipped counts as 0 (highlighted,
+ *  never guessed); an unreadable answer is null (nothing repaired). (pure) */
+export function readPicks(raw: unknown, count: number): number[] | null {
+  let v = raw;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return null;
+    }
+  }
+  if (!Array.isArray(v)) return null;
+  const out = Array.from({ length: count }, () => 0);
+  for (const x of v) {
+    const n = Number((x as { n?: unknown })?.n);
+    const src = Number((x as { source?: unknown })?.source);
+    if (Number.isInteger(n) && n >= 1 && n <= count && Number.isInteger(src) && src >= 0) out[n - 1] = src;
+  }
+  return out;
+}
+/** Reads each ghost citation's sentence against the listed abstracts: which real source (if any) supports it. */
+export const supportChecker: Checker = async (asks, cands) => {
+  const list = cands.map((c, i) => `[${i + 1}] ${whoOf(c, "APA")} (${c.year ?? "n.d."}): ${c.title ?? ""}\n    abstract: ${(c.notes ?? "").slice(0, 450)}`).join("\n");
+  const sents = asks.map((a, i) => `${i + 1}. ${a.sentence}\n   (it cites ${a.cite}, which is NOT in the reference list)`).join("\n");
+  const r = await within(
+    callTool<{ picks: unknown }>(
+      {
+        model: models.fast(),
+        max_tokens: 800,
+        system: "You check citations in a college paper. Each numbered sentence cites a work that isn't in the paper's reference list. For each, name the listed source whose abstract directly supports the sentence's claim, or 0 if none clearly does. Never pick a source just because it is on the same topic. When unsure, 0.",
+        tools: [SUPPORT_TOOL],
+        tool_choice: { type: "auto" },
+        messages: [{ role: "user", content: `Listed sources:\n${list}\n\nSentences:\n${sents}` }],
+      },
+      SUPPORT_TOOL.name
+    ),
+    CHECK_MS,
+    null
+  );
+  return r?.ok ? readPicks(r.data.picks, asks.length) : null;
+};
 
 /** Not assignment text: the model talking to the student instead (declining, offering options, asking what
  *  they want). That must never land in their paper. (pure) */
@@ -353,7 +451,7 @@ async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Sr
     system: `${persona()}\nYou write ONE part of a college student's assignment as a draft they asked for, exactly to its instructions. The student was shown their course's AI policy and decides how to use this draft, so never comment on the policy, never address the student, never offer options or ask questions: output only the assignment text itself. Write it at a strong undergraduate level, ${spec.voice || "clear and specific"}. No headings, no bullet points, no filler or clichés. Paragraphs separated by blank lines. ${sofarPart ? `Length of what you add now: about ${left} words (the whole part must reach ${p.words}).` : `Length: ${Math.round(p.words * 0.95)} to ${Math.round(p.words * 1.08)} words. Write the whole part now, at full length.`}
 Required structure for this part (follow it, in this order, with these proportions):
 ${p.components.map((c) => `- ${c}`).join("\n") || "- (as the goal says)"}
-Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers. Name a theory or classic idea without citing its originator unless that work is in your list.${books ? ` The course textbooks below may also be cited, exactly as shown, for what they cover:\n${books}` : ""}
+Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers. Every in-text citation must be one of the "cite as" forms above (or a textbook below): never cite a work from memory, and never cite a study that an abstract only mentions. Name a theory or classic idea without citing its originator unless that work is in your list.${books ? ` The course textbooks below may also be cited, exactly as shown, for what they cover:\n${books}` : ""}
 Never state as fact anything about how the student worked (their research steps, drafts, tools, AI use, what they checked). Only if THIS part's own goal or structure asks for that, write a "[YOUR EXAMPLE: ...]" placeholder telling them what to describe; otherwise leave it out entirely.
 A made-up organization or scenario must be plainly framed as hypothetical ("Consider a hypothetical..."); never present an invented company, person or event as real or as the student's own.
 ${needsMe ? (experience ? `The student's own real experience for this part is below: use it, in first person, faithfully. Don't add events, people or details they didn't give.` : `This part needs the student's own real experience and they haven't given it. NEVER invent one. Where it goes, write a bracketed placeholder paragraph that tells them exactly what to add, starting with "[YOUR EXAMPLE:" and ending with "]", and write everything else around it.`) : "Don't invent personal experiences."}`,
@@ -419,7 +517,7 @@ export class Stopped extends Error {
   }
 }
 
-export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void; search?: Search; researchMs?: number; selfCheck?: boolean; live?: LiveDoc }) {
+export async function writeToSpec(brief: string, spec: Spec, answers: Answers, opts: { course?: string; name?: string; onProgress: (p: SpecProgress) => void; aborted?: () => boolean; makeDoc?: DocMaker; parallel?: number; resume?: WriteState | null; save?: (st: WriteState) => void; search?: Search; researchMs?: number; selfCheck?: boolean; live?: LiveDoc; citeChecker?: Checker | null }) {
   const t0 = Date.now();
   const status: PartStatus[] = spec.parts.map((p) => ({ heading: p.heading, target: p.words, words: 0, status: "waiting" }));
   const tell = (stage: SpecProgress["stage"], text: string, url?: string, more: { live?: string; say?: string } = {}) => opts.onProgress({ stage, text, parts: status.map((x) => ({ ...x })), url, ...more });
@@ -515,11 +613,19 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   // and any part with a real problem is rewritten once with the problems spelled out (Nov 29: the reel lesson,
   // and the made-up research process and invented company Jake found by hand)
   const leftover: string[] = [];
+  const unchecked: string[] = [];
   if (opts.selfCheck !== false) {
     tell("writing", "Checking it against the instructions…", undefined, { say: liveOn ? "Every part's written. Now I'm checking it against the instructions." : undefined });
-    const review = await reviewParts(brief, spec, plan, texts).catch(() => null);
+    // the check itself can fail (an error, a timeout, an answer that can't be read): one more try, then the
+    // student is told plainly which parts weren't checked. Never a silent pass (RC4).
+    // in small batches side by side; a batch that errored is tried once more, one that timed out may still be
+    // running (and billing), so never twice. Parts no batch answered for are named, never passed.
+    const { review, missing, how } = await selfReview(brief, spec, plan, texts, opts.aborted);
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
-    bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n) });
+    const notReviewed = review ? missing.map((i) => plan.parts[i].heading) : [];
+    if (!review) unchecked.push(COULDNT.selfCheck);
+    else if (notReviewed.length) unchecked.push(COULDNT.selfCheckParts(notReviewed));
+    bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n), notReviewed: notReviewed.length, ...how });
     const fixes = new Map<number, string[]>(flagged.map((x) => [x.n - 1, x.problems.map((q) => `- ${q}`)]));
     madeUp.forEach((bad, i) => bad.length && fixes.has(i) && fixes.set(i, [...(fixes.get(i) ?? []), processFix(bad)]));
     await Promise.all(
@@ -553,11 +659,22 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   });
   // the reference list, then the whole doc in one go
   const style = spec.style === "MLA" ? "MLA" : "APA";
-  // in-text citations and the reference list must match: citations to nothing get highlighted, uncited sources dropped
+  // in-text citations and the reference list must match (JAK-11): a citation to nothing is matched to a real
+  // reference, or re-pointed at a listed source that supports the sentence, or highlighted for the student; never a
+  // ghost. Uncited sources are dropped from the list.
   const books = spec.textbooks ?? [];
-  const cc = checkCitations(texts, [...srcs.flat(), ...books.map((b) => ({ authors: b.names, year: b.year }))], style);
+  const bookSrcs = books.map((b) => ({ authors: b.names, year: b.year }));
+  const rep = await repairCitations(texts, srcs, bookSrcs, style, opts.citeChecker === undefined ? supportChecker : opts.citeChecker);
+  rep.texts.forEach((t, i) => (texts[i] = t));
+  if (rep.fixes.length) {
+    bb("assignment", "citations_repaired", { fixes: rep.fixes.slice(0, 8).map((f) => `${f.how}: ${f.was} -> ${f.now}`.slice(0, 120)), checked: rep.checked });
+    save();
+  }
+  const swapped = rep.fixes.filter((f) => f.how === "supported").length;
+  if (swapped) unchecked.push(`Re-pointed ${swapped} citation${swapped > 1 ? "s to sources" : " to a source"} in your list: check the highlighted spot${swapped > 1 ? "s" : ""}`);
+  if (!rep.checked && rep.unknown.length) unchecked.push(`Couldn't check ${rep.unknown.length === 1 ? "a citation" : "some citations"} against your sources (highlighted)`);
+  const cc = checkCitations(texts, [...srcs.flat(), ...bookSrcs], style);
   const bookCited = cc.cited.slice(srcs.flat().length);
-  plan.parts.forEach((_, i) => (texts[i] = markUnknown(texts[i], cc.unknown.filter((u) => u.part === i))));
   let k = 0;
   const kept = srcs.map((list) => list.filter(() => cc.cited[k++]));
   const all = kept.flat();
@@ -585,6 +702,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   bb("assignment", "written", { parts: done.length, words, target: spec.totalWords, sources: all.length, seconds: Math.round((Date.now() - t0) / 1000), met: checks.filter((c) => c.ok).length, of: checks.length });
   tell("done", "Done", doc.url);
   if (leftover.length) checks.push({ ok: false, label: `Check these: ${leftover.join("; ")}` });
+  for (const u of unchecked) checks.push({ ok: false, label: u });
   if (cc.unknown.length) checks.push({ ok: false, label: `${cc.unknown.length} citation${cc.unknown.length > 1 ? "s" : ""} not in the reference list (highlighted to check)` });
   if (notWritten.length) checks.unshift({ ok: false, label: `Not written: ${notWritten.join(", ")} (highlighted in the doc)` });
   const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i])).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));

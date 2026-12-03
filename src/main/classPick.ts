@@ -2,11 +2,17 @@
 // outright) their upcoming assignments, quizzes and discussions, plus what's already in play. Every main-process
 // feature that needs one class goes through here; the logic itself is classResolve.ts (pure, unit tested).
 import { forgetClasses } from "./classData";
-import { classMemory, leansOnContext, namesOtherClassIn, resolveClass, type ClassContext, type ClassResolution, type ItemLike } from "./classResolve";
+import { leansOnContext, namesOtherClassIn, resolveClass, type ClassContext, type ClassId, type ClassResolution, type ItemLike } from "./classResolve";
+import { convo } from "./convoState";
 import { courses, dueSoon, type Course } from "./d2l";
 
-/** The class (and assignment) just talked about, for every feature in this Milo. */
-export const classMem = classMemory();
+/** The class (and assignment) just talked about, for every feature in this Milo: a view of the one conversation
+ *  state (convoState.ts), not a store of its own. */
+export const classMem = {
+  note: (id: ClassId | null | undefined, item: string | null = null, name: string | null = null) => convo.focusClass(id, name, item),
+  context: (): ClassContext => convo.classContext(),
+  forget: () => convo.forget(),
+};
 
 /** D2L's due list as resolver items (the calendar names the class by its short name). (pure) */
 export function itemsFromDue(due: { title: string; course: string; kind?: string; due_iso?: string }[], list: Course[]): ItemLike[] {

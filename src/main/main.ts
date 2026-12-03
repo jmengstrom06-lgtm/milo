@@ -1,5 +1,5 @@
 // First: smoke mode (only when MILO_SMOKE=1) must be set up before anything else reads the environment.
-import { smokeOn } from "./smoke";
+import { smokeFakeMic, smokeOn } from "./smoke";
 import {
   app,
   BrowserWindow,
@@ -15,13 +15,18 @@ import {
   powerMonitor,
   Notification,
   dialog,
+  Menu,
 } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
 import dotenv from "dotenv";
 import { speak } from "./voice";
-import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE } from "./blackbox";
+import { closeLocalVoice, exitSafely } from "./onDevice";
+import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips, oldLogCount, deleteOldLogs, quietWords } from "./blackbox";
+import { Quitter, startQuitWatchdog } from "./quit";
+import { checkWake, sweepWakeTemp } from "./wakeGate";
+import { localEars } from "./onDevice";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
 import { bridgeConnected, call as ext, onExtensionConnected, registerNativeHost, startBridge } from "./bridge";
@@ -51,7 +56,9 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
-import { checkMath, isQuantitative, type MathVerdict } from "./mathcheck";
+import { checkMath, isQuantitative, mathNote, type MathVerdict } from "./mathcheck";
+import { COULDNT } from "./verify";
+import { postProof } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
@@ -62,6 +69,7 @@ import { docIdFrom } from "./docEdit";
 import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, type DiscPlan, type Draft } from "./discussions";
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
+import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
 import { dueRead, forgetClasses, gradeAnswer, readClasses, syllabusFor } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
@@ -83,7 +91,7 @@ import { forget, forgetAll, memories, onRemember, remember, syncMemories } from 
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
 import { planBlocks } from "./focusRules";
-import { rest } from "./account";
+import { backend, rest } from "./account";
 import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
 import { plan } from "./quick";
 import { research } from "./research";
@@ -93,6 +101,7 @@ import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
 import { looksLikeRubric, prefs, setPrefs, type Prefs } from "./prefs";
+import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, type ReportDeps, type ReportInput } from "./wrongReport";
 import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, type Level } from "./classRules";
 import { loadRules, saveRule } from "./classRulesStore";
 import { setStudentContext, type StudentContext } from "./studentContext";
@@ -104,13 +113,16 @@ import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady 
 import { Action, askMilo, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult } from "./brain";
 import { stepsLine } from "./researchProcess";
 
+// Milo's name everywhere macOS shows it (the app menu, Activity Monitor in a dev run): never "Electron".
+app.setName("Milo");
 if (!app.isPackaged) dotenv.config({ path: path.join(app.getAppPath(), ".env") }); // dev keys only; installed Milo uses the student's account
 startTelemetry();
 // One Milo at a time (login item + opening the app = still one frog).
 if (!app.requestSingleInstanceLock()) app.quit();
 
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
-const QUIET = new Set(["milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag"]);
+// (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
+const QUIET = new Set(["milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check"]);
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -389,7 +401,49 @@ setInterval(() => {
 }, 120);
 
 ipcMain.handle("milo:ask", (_e, history: ChatMessage[]) => askMilo(history));
-ipcMain.handle("milo:route", (_e, text: string, ctx?: RouteCtx) => classify(String(text ?? ""), ctx && typeof ctx === "object" ? ctx : {}));
+ipcMain.handle("milo:route", (_e, text: string, ctx?: RouteCtx) => classify(String(text ?? ""), { ...(ctx && typeof ctx === "object" ? ctx : {}), convo: routeLine(convo.snapshot()) || undefined }));
+// The one conversation state (convoState.ts): every turn is resolved here first ("the second one", "what about
+// bio", "yes"), and the renderer tells it what it showed and did. The class list is read only when it can matter,
+// and never for longer than 1.5s (a slow D2L must not hold up a reply).
+ipcMain.handle("milo:convo-resolve", (_e, text: string, portal?: string, local?: boolean) => {
+  const p = String(portal ?? "");
+  const list = async () => {
+    if (!p) return [] as Course[];
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([courses(p), new Promise<never>((_r, no) => (timer = setTimeout(() => no(new Error("slow")), 1500)))]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  return resolveTurn(convo, String(text ?? "").slice(0, 400), list, { local: !!local }).then((r) => {
+    if (r.kind !== "none") bb("convo", "resolved", { kind: r.kind, why: r.kind === "rewrite" ? r.why : undefined, options: r.kind === "clarify" ? r.options.length : undefined });
+    return r;
+  });
+});
+type ConvoNote = { portal?: string } & (
+  | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; days?: number | null }
+  | { type: "did"; what: string }
+  | { type: "doc"; kind: "doc" | "worksheet" | "guide" | "paper"; title: string; url?: string }
+  | { type: "item"; title: string; course?: string; due?: string });
+ipcMain.on("milo:convo-note", async (_e, n: ConvoNote) => {
+  if (!n || typeof n !== "object") return;
+  // the radar knows classes by their short name: match them to the class store's ids (cached, no D2L call when warm)
+  const ids = async (names: (string | undefined)[]) => {
+    const p = String((n as { portal?: string }).portal ?? "") || lastPortal;
+    const list = p && names.some(Boolean) ? await courses(p).catch(() => [] as Course[]) : [];
+    return (name?: string) => list.find((c) => !!name && (c.short === name || c.name === name || c.code === name))?.id ?? null;
+  };
+  if (n.type === "did") convo.did(String(n.what ?? ""));
+  else if (n.type === "doc") convo.focusDoc(n.kind, String(n.title ?? ""), n.url ?? null);
+  else if (n.type === "list" && Array.isArray(n.items)) {
+    const id = await ids(n.items.map((x) => x?.course));
+    convo.showed({ kind: n.kind === "rows" ? "rows" : "due", items: n.items.map((x) => ({ title: String(x.title ?? ""), course: x.course ?? null, courseId: id(x.course), due: x.due ?? null, kind: x.kind ?? null })), total: Number(n.total) || undefined, days: n.days === null || n.days === undefined ? null : Number(n.days) });
+  } else if (n.type === "item") {
+    const id = await ids([n.course]);
+    convo.focusItem({ title: String(n.title ?? ""), course: n.course ?? null, courseId: id(n.course), due: n.due ?? null });
+  }
+});
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -434,8 +488,8 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
   // Math and science checker: work the answer out in code before saying it. Wrong? Redo it with the computed value.
   const L = lesson.data;
   if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
-    const v = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64).catch(() => ({ checked: false, agree: true }) as MathVerdict);
-    if (v.checked && !v.agree && v.computed) {
+    const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64).catch(() => ({ status: "unchecked" as const }));
+    if (v.status === "mismatch" && v.computed) {
       const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${v.computed.join(", ")} for the final answer, which doesn't match "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, {
         pointer,
         focus: focus ? toPx(focus) : undefined,
@@ -443,6 +497,9 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
       });
       if (redo.ok && redo.data.found) lesson = redo;
     }
+    // not confirmed (couldn't check, or the redo still disagrees): he says so, in the lesson itself (RC4)
+    const note = mathNote(v, lesson.data.answer);
+    if (note) lesson = { ...lesson, data: { ...lesson.data, steps: [...lesson.data.steps, note], summary: [lesson.data.summary, note.say].filter(Boolean).join(" ") } };
   }
 
   const t = lesson.data.target;
@@ -947,7 +1004,11 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
   try {
     // a change to the open draft, unless it names another class ("now do the psych one")
     const open = drafts.get();
+    const asked = wantsReplace(String(q.ask ?? ""));
+    q = { ...q, ask: asked.ask };
     const fresh = !q.change || !open || (await namesOtherClass(portal, q.change, open.course.id));
+    // an open draft that isn't posted is never replaced silently: Milo asks, and only that yes replaces it
+    if (fresh && open && !asked.replace) return { ok: false, text: draftReplaceAsk(convo, open.topic.name, String(q.ask)) };
     let classFrom = "";
     if (fresh) {
       // which class: named (in any words), or the draft already open, or the one open in Chrome, or the one just
@@ -959,7 +1020,10 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
       classFrom = pick.how;
       const course = pick.course;
       bb("discussion", "class", { how: pick.how, course: course?.short ?? null, ask: pick.ask ? pick.options.map((c) => c.short) : null });
-      if (!course) return { ok: false, text: pick.ask ?? "Which class is it for?" };
+      if (!course) {
+        if (pick.ask && pick.options.length) askedWhichClass(convo, pick.ask, pick.options, String(q.ask), true); // "the psych one" answers it
+        return { ok: false, text: pick.ask ?? "Which class is it for?" };
+      }
       toOverlay("milo:writing-live", { stage: "reading", text: `Opening ${course.short} discussions…` });
       const topics = await discussionTopics(portal, course);
       if (!topics.length) return { ok: false, text: `${course.short} doesn't have any discussion topics I can see.` };
@@ -989,7 +1053,8 @@ ipcMain.handle("milo:discussion-draft", async (_e, q: { portal: string; ask: str
       if (plan.mode === "done") return { ok: false, done: true, text: `You're already done with “${topic.name}” in ${course.short}: you posted${plan.repliedTo.length ? ` and replied ${plan.repliedTo.length} time${plan.repliedTo.length > 1 ? "s" : ""}` : ""}${requirementsOf(topic.prompt).replies ? `, and it asks for ${requirementsOf(topic.prompt).replies}` : ""}.` };
       if (plan.mode === "replies" && !posts.some((p) => p.userId !== me && !p.parentId && !plan.repliedTo.includes(p.id))) return { ok: false, text: `Nobody else has posted in “${topic.name}” yet${plan.repliedTo.length ? " that you haven't already replied to" : ""}, so there's nothing to reply to. Check back later.` };
       drafts.set({ portal, course, topic, posts, me, voice, plan, courseId: course.id, topicId: topic.topicId, topicName: topic.name });
-      classMem.note(course.id, topic.name);
+      classMem.note(course.id, topic.name, course.short);
+      convo.focusDoc("draft", topic.name);
     }
     const d = drafts.get()!;
     toOverlay("milo:writing-live", { stage: "writing", text: !fresh ? "Rewriting it…" : "Writing your post…" });
@@ -1045,13 +1110,19 @@ ipcMain.handle("milo:discussion-post", async (_e, q: { subject: string; body: st
     detail: String(q.body).slice(0, 400),
     link: topicUrl(d.portal, d.course.id, d.topic.topicId),
     undo: { type: "discussion_delete", data: { portal: d.portal, ou: d.course.id, forumId: d.topic.forumId, topicId: d.topic.topicId, ids: posted } },
-    proof: seen === posted.length ? { level: "confirmed", how: `Read the topic back from D2L: all ${posted.length} post${posted.length > 1 ? "s are" : " is"} there.` } : { level: "checked", how: `D2L saved ${posted.length} post${posted.length > 1 ? "s" : ""}${seen >= 0 ? `, ${seen} showed up when I read it back` : ""}.` },
+    proof: postProof(posted.length, seen),
   });
   track("discussion_post", { posts: posted.length, verified: seen === posted.length });
   // done with this one: the next ask picks the next topic, in the same class
   drafts.clear();
-  classMem.note(d.course.id, null);
+  classMem.note(d.course.id, null, d.course.short);
   return { ok: true, posted: posted.length, verified: seen === posted.length, failed, url: topicUrl(d.portal, d.course.id, d.topic.topicId) };
+});
+/** Before a new draft: if one is open and not posted, the question to ask first (and it's recorded, so only that
+ *  "yes" replaces it). Null when nothing is open. */
+ipcMain.handle("milo:discussion-guard", (_e, ask: string) => {
+  const open = drafts.get();
+  return open && !wantsReplace(String(ask ?? "")).replace ? draftReplaceAsk(convo, open.topic.name, String(ask ?? "")) : null;
 });
 /** The draft card closed without posting: forget it, so the next ask starts fresh. */
 ipcMain.handle("milo:discussion-close", () => void drafts.clear());
@@ -1249,7 +1320,7 @@ ipcMain.handle("milo:assignment-open", async (_e, q: { portal: string; title: st
     const a = await openAssignment(String(q.portal), { title: String(q.title ?? ""), course: String(q.course ?? "") });
     if (!a) return { ok: false, text: `I couldn't find “${q.title}” in your D2L.` };
     if (q.show) openInChrome(a.url);
-    classMem.note(a.course.id, a.name);
+    classMem.note(a.course.id, a.name, a.course.short);
     opened = { key: `${a.course.id}|${a.name}`, a, sorted: sortedFrom(a, null), spec: null, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } };
     return { ok: true, kind: a.kind, name: a.name, course: a.course.short, due: a.due, url: a.url, text: a.text, missing: a.missing ?? [] };
   } catch (e) {
@@ -1445,7 +1516,7 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
         openInChrome(url);
       } else answer = `${answer} Which class should I open?`.trim();
     }
-    if (course) classMem.note(course.id);
+    if (course) classMem.note(course.id, null, course.short);
     bb("classes", "answer", { ms: Date.now() - t0, classes: snap.classes.length, all: snap.all, action: a.action.kind, rows: a.rows.length, course: course?.short ?? null, followUp: asked !== ask });
     track("classes_ask", { action: a.action.kind, all: snap.all, ms: Date.now() - t0 });
     return { ok: true, answer, rows: a.rows, course: course?.short ?? a.course, action: a.action, url };
@@ -1474,7 +1545,7 @@ ipcMain.handle("milo:quiz-prep", async (_e, q: { portal: string; course?: string
     const course = hit?.c.course ?? (q.course ? matchCourse(String(q.course), snap.classes.map((c) => c.course)) : null);
     if (!course) return { ok: false, text: q.course ? `I couldn't find ${q.course} in D2L.` : "Which class is the quiz for?" };
     const quiz = hit?.x ?? (q.quiz ? { name: String(q.quiz), about: "", minutes: null, due: null } : null);
-    classMem.note(course.id, quiz?.name ?? null);
+    classMem.note(course.id, quiz?.name ?? null, course.short);
     const { r, used } = await prepQuiz(portal, course, quiz, () => {});
     if (!r.ok) return { ok: false, text: r.text };
     const questions = (r.data.questions ?? []).filter((x) => x?.q && Array.isArray(x.choices) && x.choices.length === 4);
@@ -1494,7 +1565,7 @@ ipcMain.handle("milo:grade-now", async (_e, course: string, portal?: string) => 
     try {
       const list = await d2lCourses(portal);
       const c = String(course).trim() ? d2lMatch(String(course), list) : list.find((x) => x.id === classMem.context().recentCourseId) ?? null;
-      if (c) classMem.note(c.id);
+      if (c) classMem.note(c.id, null, c.short);
       const line = c ? await gradeAnswer(portal, c) : null; // the class store: D2L's number, or worked out from scored items
       bb("d2l", "grade_now", { course, matched: c?.short ?? null, found: !!line });
       if (line) return { ok: true, text: line };
@@ -1814,7 +1885,7 @@ async function doTask(task: string) {
       }
       await sleep(300); // let the screen settle before the next look
     }
-    return { ok: true, status: "done", text: "I took a bunch of steps. Check if that's what you wanted!" };
+    return { ok: true, status: "done", text: COULDNT.ranOut, unsure: true };
   } catch (err) {
     return { ok: false, text: (err as Error).message };
   } finally {
@@ -2086,13 +2157,19 @@ ipcMain.handle("milo:rules-level", (_e, classId: string, level: Level) => {
 });
 /** Before Milo fills in, writes or checks work: is the class on screen / named one that follows rules that say no? */
 ipcMain.handle("milo:rules-check", async (_e, act: Act, said: string) => {
-  const rules = loadRules();
-  if (!Object.keys(rules).length) return { ok: true };
-  const w = await frontWindow().catch(() => ({ title: "" }));
-  const r = ruleFor(rules, String(said ?? ""), w.title || "");
-  if (!r || ruleAllows(r.level, act)) return { ok: true };
-  track("rules_held", { act, level: r.level });
-  return { ok: false, text: holdBackLine(r, act) };
+  try {
+    const rules = loadRules();
+    if (!Object.keys(rules).length) return { ok: true };
+    const w = await frontWindow().catch(() => ({ title: "" }));
+    const r = ruleFor(rules, String(said ?? ""), w.title || "");
+    if (!r || ruleAllows(r.level, act)) return { ok: true };
+    track("rules_held", { act, level: r.level });
+    return { ok: false, text: holdBackLine(r, act) };
+  } catch (e) {
+    // the student set rules for a class and they couldn't be read: hold back, never wave it through (RC4)
+    bb("rules", "check_failed", { error: (e as Error).message.slice(0, 120) });
+    return { ok: false, text: COULDNT.rules };
+  }
 });
 
 /** Something dropped on the frog: open it so Milo can see it (files from Finder, links). */
@@ -2158,9 +2235,17 @@ ipcMain.on("milo:open-url", (_e, url: string) => {
 ipcMain.handle("milo:check", (_e, lesson: TeachResult, answer: string) => checkAnswer(lesson, answer));
 ipcMain.handle("milo:practice", (_e, lesson: TeachResult) => makePractice(lesson));
 ipcMain.handle("milo:stt", async (_e, audio: ArrayBuffer) => {
-  const clip = saveClip(audio); // so we can hear exactly what Milo heard
+  // Only audio the student aimed at Milo gets here (push-to-talk, a follow-up, or "Milo" heard ON this Mac first).
+  // No clip and no words in the log: the app logs the words once it knows they were for Milo.
   const r = await transcribe(audio);
-  bb("ears", "transcript", { clip, ok: r.ok, text: r.text });
+  bb("ears", "transcript", { ok: r.ok, chars: r.text.length });
+  return r;
+});
+// "Hey Milo" is heard ON this Mac (whisper.cpp): nothing leaves the Mac until it says "Milo".
+ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer) => {
+  if (!(wav instanceof ArrayBuffer)) return "no";
+  const r = await checkWake(Buffer.from(new Uint8Array(wav)), { local: localEars, log: (ev, d) => bb("ears", ev, d) });
+  if (r === "unavailable") localEars.prepare(); // first hands-free use: fetch the on-device model in the background
   return r;
 });
 
@@ -2174,6 +2259,8 @@ ipcMain.handle("milo:log-flag", (_e, note?: string) => {
   return { file: LOG_FILE, dir: LOG_DIR };
 });
 ipcMain.on("milo:open-logs", () => shell.showItemInFolder(LOG_FILE));
+// A line that may not have been for Milo just came in: keep words out of the log for a while (blackbox.ts).
+ipcMain.on("milo:log-quiet", (_e, ms: number) => quietWords(Number(ms) || 0));
 
 // ---------- smart ears (Deepgram Flux) + free voice rendered to audio ----------
 onFlux((ev) => overlay?.webContents.send("milo:flux-event", ev));
@@ -2184,8 +2271,19 @@ ipcMain.on("milo:flux-audio", (_e, pcm: ArrayBuffer) => {
 });
 ipcMain.on("milo:flux-force", () => forceEndTurn());
 ipcMain.on("milo:flux-close", () => closeFlux());
-ipcMain.on("milo:save-clip", (_e, wav: ArrayBuffer, note?: string) => {
-  if (wav instanceof ArrayBuffer) bb("ears", "clip", { clip: saveClip(wav), note: typeof note === "string" ? note.slice(0, 200) : "" });
+// Audio clips: only in debug mode (MILO_DEBUG_CLIPS=1, off by default), only for lines said TO Milo, no words logged.
+ipcMain.on("milo:save-clip", (_e, wav: ArrayBuffer, _note?: string, addressed?: boolean) => {
+  if (!(wav instanceof ArrayBuffer) || !clipsOn(addressed === true)) return;
+  bb("ears", "clip", { clip: saveClip(wav) });
+});
+// Clips and session logs saved by older versions (they could hold other people talking): offered once, deleted
+// only on the student's click (only those files, in those two folders, nothing else).
+ipcMain.handle("milo:clips-info", () => ({ count: clipCount(), logs: oldLogCount() }));
+ipcMain.handle("milo:clips-delete", () => {
+  const n = deleteClips();
+  const logs = deleteOldLogs();
+  bb("ears", "clips_deleted", { count: n, logs });
+  return n + logs;
 });
 ipcMain.handle("milo:bridge-status", () => bridgeConnected());
 
@@ -2198,7 +2296,10 @@ ipcMain.handle("milo:open-home", () => void openHome(isDev));
 ipcMain.on("milo:home-route", (_e, text: string) => overlay?.webContents.send("milo:route-text", String(text ?? "").slice(0, 4000)));
 ipcMain.on("milo:home-action", (_e, a: unknown) => overlay?.webContents.send("milo:home-action", a));
 ipcMain.on("milo:home-talk", () => !isPaused() && overlay?.webContents.send("milo:talk"));
-ipcMain.on("milo:echo", (_e, kind: string, payload: unknown) => toHome("milo:echo", { kind: String(kind), payload }));
+ipcMain.on("milo:echo", (_e, kind: string, payload: unknown) => {
+  if (kind === "said" && typeof payload === "string") convo.said(payload); // every line Milo says is a turn
+  toHome("milo:echo", { kind: String(kind), payload });
+});
 // The class list's grades. The last good ones are kept on disk, so a slow D2L, a sign-in that ran out or Chrome
 // being closed never blanks them: Home shows what it last knew and fills in fresh numbers when D2L answers.
 type HomeGrade = { name: string; grade: number | null };
@@ -2245,6 +2346,32 @@ ipcMain.handle("milo:feedback", async (_e, message: string, kind?: string) => {
   const ok = await sendFeedback(String(message ?? ""), { email: account().email || undefined, kind: kind ? String(kind) : "feedback", recent: recentEvents() });
   bb("feedback", "sent", { ok, kind });
   return { ok, text: ok ? "Thanks! Jake will see that." : "I couldn't send that. Check your internet and try again." };
+});
+// "Milo got this wrong": the flagged exchange only, masked, after the student's one-time yes (src/main/wrongReport.ts).
+const wrongDeps = (): ReportDeps => ({
+  consented: () => prefs().reportConsent > 0,
+  version: app.getVersion(),
+  post: async (route, body) => {
+    const r = await backend(route, { body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }).catch(() => null);
+    if (!r) return null;
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  },
+});
+ipcMain.handle("milo:wrong-consent", (_e, yes?: boolean) => {
+  if (yes === true) setPrefs({ reportConsent: Date.now() });
+  else if (yes === false) setPrefs({ reportConsent: 0 });
+  return { consented: prefs().reportConsent > 0, text: CONSENT_TEXT, version: app.getVersion() };
+});
+ipcMain.handle("milo:wrong-send", async (_e, input: ReportInput) => {
+  const r = await sendWrongReport(input ?? { student: "", milo: "" }, wrongDeps());
+  bb("wrong_report", r.ok ? "sent" : "not_sent", { feature: String(input?.feature ?? "").slice(0, 40), needConsent: !!r.needConsent, withCorrection: !!String(input?.correction ?? "").trim() });
+  return r;
+});
+ipcMain.handle("milo:wrong-list", () => listWrongReports(wrongDeps()));
+ipcMain.handle("milo:wrong-delete", async (_e, id: string) => {
+  const r = await deleteWrongReport(String(id ?? ""), wrongDeps());
+  bb("wrong_report", r.ok ? "deleted" : "delete_failed", {});
+  return r;
 });
 activity.onUndo("calendar_delete", async (d) => calendarDelete(String(d.id)));
 activity.onUndo("calendar_delete_many", async (d) => {
@@ -2492,14 +2619,14 @@ ipcMain.handle("milo:perm-ask", async (_e, kind: string) => {
   return true;
 });
 /** Screen Recording only takes effect after a restart. */
-ipcMain.handle("milo:relaunch", () => {
+ipcMain.handle("milo:relaunch", async () => {
   bb("setup", "relaunch", {});
   app.relaunch();
-  app.exit(0);
+  app.quit(); // the normal capped quit (quit.ts): mic closed, voice freed, gone within 3s, then the new copy starts
 });
 
 ipcMain.handle("milo:mic-access", async () => {
-  if (smokeOn()) return false; // smoke test: never ask macOS for the mic
+  if (smokeOn()) return smokeFakeMic(); // smoke test: never ask macOS; the mic is Chromium's fake device
   if (process.platform !== "darwin") return true;
   if (systemPreferences.getMediaAccessStatus("microphone") === "granted") return true;
   return systemPreferences.askForMediaAccess("microphone");
@@ -2594,6 +2721,16 @@ ipcMain.on("milo:copy", (_e, text: string) => clipboard.writeText(text));
 ipcMain.on("milo:set-character", (_e, desc: string) => setCharacter(desc));
 ipcMain.on("milo:set-name", (_e, name: string) => setUserName(name));
 ipcMain.on("milo:quit", () => app.quit());
+// Is the mic open right now (hands-free, push-to-talk or a lecture)? Shown in the menu bar menu.
+const MIC_KEY = "CommandOrControl+Shift+0";
+let micLive = false;
+let onMicLive = () => {};
+ipcMain.on("milo:mic-live", (_e, on: boolean) => {
+  if (micLive === !!on) return;
+  micLive = !!on;
+  bb("ears", "mic_live", { on: micLive });
+  onMicLive();
+});
 
 // ---------- app lifecycle -----------------------------------------------------
 
@@ -2629,6 +2766,7 @@ app.on("web-contents-created", (_e, contents) => {
 });
 
 app.whenReady().then(() => {
+  sweepWakeTemp(); // a wake check cut off by a crash or a forced quit leaves no audio behind
   saveDir(app.getPath("userData"));
   watchBack();
   // the numbers that say if Milo works: a day used, and AI spend so far today (every 3 hours)
@@ -2693,6 +2831,10 @@ app.whenReady().then(() => {
     if (isPaused()) return void openHome(isDev);
     overlay?.webContents.send("milo:talk");
   });
+  // Mic off / on from anywhere (push-to-mute): stops listening at once, even mid-sentence.
+  globalShortcut.register(MIC_KEY, () => overlay?.webContents.send("milo:mic-toggle"));
+  // Cmd+Q quits Milo whenever one of his windows is in front (he has no Dock icon, so this menu is never shown).
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }]));
   // The magic button: Milo looks at your screen and teaches whatever you're stuck on.
   globalShortcut.register("CommandOrControl+Shift+Y", () => {
     overlay?.webContents.send("milo:teach-screen");
@@ -2713,14 +2855,57 @@ app.whenReady().then(() => {
       overlay?.webContents.send("milo:open-activity");
     },
     say: notify,
+    micLive: () => micLive,
+    micToggle: () => overlay?.webContents.send("milo:mic-toggle"),
     checkUpdates: () => checkForUpdate(true).then(notify),
     updateReady,
     installUpdate,
   });
   startUpdater(() => tray.refresh());
+  onMicLive = () => tray.refresh();
 });
 
+// Quitting always works, within ~3 seconds, whatever is running (listening, a lecture, a stream that hangs).
+// The on-device voice's native session must be freed before Milo exits, or onnxruntime aborts the process at
+// exit (a crash report). So the first quit is held while the voice is freed, the mic is closed (a lecture saves
+// its last piece) and the speech stream is cut, side by side, each capped (src/main/quit.ts); then Milo quits for
+// real. If anything still hangs, the deadline force-exits. Always runs, so the Mac smoke test's Quit flows cover it.
+let shutdownAck: (() => void) | null = null;
+ipcMain.on("milo:shutdown-done", () => shutdownAck?.());
+/** Ask the window to close the mic and save a lecture's last piece; resolves when it says it's done. */
+const stopEarsForQuit = () =>
+  new Promise<void>((resolve) => {
+    if (!overlay || overlay.isDestroyed()) return resolve();
+    shutdownAck = resolve;
+    overlay.webContents.send("milo:shutdown");
+  });
+const quitter = new Quitter({
+  proceed: () => setImmediate(() => app.quit()),
+  // last resort: nothing left that can hold Milo open
+  force: () => {
+    try {
+      globalShortcut.unregisterAll();
+      stopNative();
+      closeFlux(true);
+    } finally {
+      void exitSafely(0, 0);
+    }
+  },
+  log: (ev, d) => bb("main", ev, d),
+  watchdog: (ms) => startQuitWatchdog(process.pid, ms),
+});
+app.on("before-quit", (e) => {
+  const hold = quitter.request([
+    ["voice", () => closeLocalVoice()],
+    ["ears", stopEarsForQuit],
+    ["stream", () => closeFlux(true)],
+    ["focus", () => stopFocus()],
+  ]);
+  if (hold) e.preventDefault();
+});
 app.on("will-quit", () => {
+  bb("main", "quit_will_quit", {});
+  quitter.willQuit();
   globalShortcut.unregisterAll();
   stopFocus();
   stopNative();

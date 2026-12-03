@@ -27,6 +27,8 @@ export type PaperView = {
   summary: string;
   cant: string;
   missing: string;
+  /** The last check couldn't run or decide: the student is told to look the changes over (RC4). */
+  unchecked?: string;
   notes: string[];
   rows: Row[];
   groups: { id: number; why: string; kind: string }[];
@@ -90,6 +92,7 @@ export async function propose(
       summary: r.summary,
       cant: r.cant,
       missing: r.missing,
+      unchecked: r.unchecked || undefined,
       notes: r.notes,
       rows: paperRows(before, copy.full(), r.applied),
       groups,
