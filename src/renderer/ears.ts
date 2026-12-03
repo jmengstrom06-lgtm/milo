@@ -261,6 +261,7 @@ export class Ears {
     if (mode === "off") {
       this.stopStream();
       await this.close(); // fully let go of the mic (a quit waits for this, so the audio isn't torn down mid-flight)
+      if (this.mode !== "off") return; // turned back on while the mic was closing: that call owns the state now
       this.onLevel(0); // a closed mic is silent: never leave the last loud reading behind
       this.onState("off");
       return;
@@ -329,7 +330,10 @@ export class Ears {
     this.stream = null;
     this.ctx = null;
     // wait for the audio engine to stop (capped: closing the mic never hangs anything)
-    if (ctx) await Promise.race([ctx.close().catch(() => {}), new Promise((r) => setTimeout(r, 500))]);
+    if (!ctx) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([ctx.close().catch(() => {}), new Promise((r) => (t = setTimeout(r, 500)))]);
+    clearTimeout(t);
   }
 
   /** Call when an utterance turned out to be the student talking to Milo, so he learns their voice level. */

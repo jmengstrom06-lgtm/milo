@@ -55,13 +55,22 @@ export function quietWords(ms: number) {
   quietUntil = Math.max(quietUntil, Date.now() + Math.max(0, Math.min(10 * 60_000, ms)));
 }
 export const wordsQuiet = () => Date.now() < quietUntil;
-// While quiet, only fixed labels survive ("no_wake_word", "chat", "ask"), under any key; anything with a space or
-// punctuation (a sentence, a typed step, an AI's reason) becomes its length. Keys that hold what someone said are
-// always redacted, even a single word ("yes").
+// While quiet, an ALLOWLIST: a text survives only under a label key, only if it looks like a code-made label, and
+// for keys that sometimes carry free text (why, reason, result, step) only if it's one of Milo's own known labels.
+// Every other string, under any key, at any depth, becomes its length.
 const LABEL = /^[\w.:-]{1,40}$/;
-const WORD_KEYS = /^(text|heard|said|saying|q|question|request|task|was|now|rest|first|note|args|out|transcript|words|answer|title|query|reply)$/i;
+const LABEL_KEYS = new Set(["src", "ev", "kind", "mode", "status", "engine", "engines", "version", "platform", "arch", "electron", "node", "trigger", "keywordGuess", "stage"]);
+const CODE_LABEL_KEYS = new Set(["why", "reason", "result", "step", "control"]);
+const CODE_LABELS = new Set([
+  "no_wake_word", "too_short", "too_quiet_not_you", "no_words", "busy", "timeout", "error", "resting", "not_ready", "empty_text",
+  "unavailable", "woke", "no", "ok", "flux_end_of_turn", "flux_forced", "silence", "your_voice_stopped", "too_long_cap",
+  "push_to_talk_send", "flux_silent_fallback", "pill", "voice", "typed", "key", "smoke", "paused", "quit", "mic_off", "mic_on",
+]);
 export function redactWords(v: unknown, key = ""): unknown {
-  if (typeof v === "string") return LABEL.test(v) && !WORD_KEYS.test(key) ? v : `(${v.length} chars)`;
+  if (typeof v === "string") {
+    const keep = LABEL.test(v) && (LABEL_KEYS.has(key) || (CODE_LABEL_KEYS.has(key) && CODE_LABELS.has(v)));
+    return keep ? v : `(${v.length} chars)`;
+  }
   if (Array.isArray(v)) return v.slice(0, 50).map((x) => redactWords(x, key));
   if (v && typeof v === "object") {
     const o: Record<string, unknown> = {};

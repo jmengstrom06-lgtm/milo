@@ -107,7 +107,9 @@ describe("if the app's own shutdown stalls (audio teardown after will-quit), a w
       return false;
     }
   };
-  const run = (pid: number) => spawnSync("/bin/sh", ["-c", WATCHDOG_SH, "t", String(pid), "0.1"]);
+  // the start time is read the way startQuitWatchdog does, before the wait
+  const started = (pid: number) => spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+  const run = (pid: number, exe: string) => spawnSync("/bin/sh", ["-c", WATCHDOG_SH, "t", String(pid), "0.1", started(pid), exe]);
   it.skipIf(process.platform === "win32")("kills a process that is still Milo", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-wd-"));
     const bin = path.join(dir, "Milo");
@@ -116,7 +118,7 @@ describe("if the app's own shutdown stalls (audio teardown after will-quit), a w
     try {
       await new Promise((r) => setTimeout(r, 100));
       expect(alive(p.pid!)).toBe(true);
-      run(p.pid!);
+      run(p.pid!, bin);
       await new Promise((r) => p.once("exit", r));
       expect(p.signalCode).toBe("SIGKILL");
     } finally {
@@ -124,11 +126,32 @@ describe("if the app's own shutdown stalls (audio teardown after will-quit), a w
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
-  it.skipIf(process.platform === "win32")("never touches another app that got the same pid", async () => {
+  it("uses fixed tool paths and checks the exact executable and start time before killing", () => {
+    expect(WATCHDOG_SH).toContain('/bin/sleep "$2"');
+    expect(WATCHDOG_SH).toContain('/bin/ps -o lstart= -p "$1"');
+    expect(WATCHDOG_SH).not.toMatch(/\*Milo\*/);
+    expect(WATCHDOG_SH).toMatch(/kill -9 "\$1"/);
+  });
+  it.skipIf(process.platform === "win32")("never touches a process that started after Milo (a reused pid)", async () => {
+    // same name, but the start time recorded at quit doesn't match
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-wd2-"));
+    const bin = path.join(dir, "Milo");
+    fs.symlinkSync(process.execPath, bin);
+    const p = spawn(bin, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    try {
+      await new Promise((r) => setTimeout(r, 100));
+      spawnSync("/bin/sh", ["-c", WATCHDOG_SH, "t", String(p.pid), "0.1", "Thu Jan  1 00:00:00 1970", bin]);
+      expect(alive(p.pid!)).toBe(true);
+    } finally {
+      p.kill("SIGKILL");
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it.skipIf(process.platform === "win32")("never touches another program at that pid", async () => {
     const p = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
     try {
       await new Promise((r) => setTimeout(r, 100));
-      run(p.pid!);
+      run(p.pid!, "/Applications/Milo.app/Contents/MacOS/Milo"); // same pid, another program: untouched
       expect(alive(p.pid!)).toBe(true);
     } finally {
       p.kill("SIGKILL");

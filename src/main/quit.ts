@@ -97,14 +97,21 @@ export class Quitter {
   }
 }
 
-/** The watchdog: $1 = pid, $2 = seconds. Kills only a process with that pid that is still Milo (or Electron in a
- *  dev run), so a pid reused by another app is never touched. */
-export const WATCHDOG_SH = 'sleep "$2"; c=$(ps -p "$1" -o comm= 2>/dev/null); case "$c" in *Milo*|*Electron*|*electron*) kill -9 "$1";; esac';
+/** The watchdog. $1 = pid, $2 = seconds, $3 = the process's start time (empty: read it now, while it's surely
+ *  Milo), $4 = Milo's exact executable path. After the wait it kills only if that pid still has the same start
+ *  time (a reused pid never matches) and is still that exact executable. Fixed tool paths only. */
+export const WATCHDOG_SH = [
+  's0=${3:-$(/bin/ps -o lstart= -p "$1" 2>/dev/null)}; s0=$(echo $s0); [ -n "$s0" ] || exit 0',
+  '/bin/sleep "$2"',
+  's1=$(/bin/ps -o lstart= -p "$1" 2>/dev/null); s1=$(echo $s1); [ "$s1" = "$s0" ] || exit 0',
+  'c=$(/bin/ps -o comm= -p "$1" 2>/dev/null); b=${4##*/}; short=$(printf %.15s "$b")',
+  'if [ "$c" = "$4" ] || [ "$c" = "$b" ] || [ "$c" = "$short" ]; then kill -9 "$1"; fi',
+].join("; ");
 
 /** A separate tiny process that ends Milo `ms` from now if he is somehow still running. No-op once he has exited. */
-export function startQuitWatchdog(pid: number, ms: number) {
+export function startQuitWatchdog(pid: number, ms: number, exe = process.execPath) {
   if (process.platform !== "darwin" && process.platform !== "linux") return;
-  const child = spawn("/bin/sh", ["-c", WATCHDOG_SH, "milo-quit-watchdog", String(pid), (ms / 1000).toFixed(1)], { detached: true, stdio: "ignore" });
+  const child = spawn("/bin/sh", ["-c", WATCHDOG_SH, "milo-quit-watchdog", String(pid), (ms / 1000).toFixed(1), "", exe], { detached: true, stdio: "ignore" });
   child.on("error", () => {});
   child.unref();
 }

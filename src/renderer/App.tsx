@@ -4960,7 +4960,7 @@ export default function App() {
   /** "Milo, quit" / "stop listening" / "listen again": the words that always work. */
   const controlRef = useRef<(c: Control, spoken: boolean) => void>(() => {});
   controlRef.current = (c, spoken) => {
-    bb("control", { c, spoken });
+    bb("control", { control: c, spoken });
     if (c === "quit") {
       setBubble("Bye! Quitting now.");
       window.milo.quit();
@@ -4988,7 +4988,7 @@ export default function App() {
     const onKey = (ev: KeyboardEvent) => {
       if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "q") {
         ev.preventDefault();
-        bb("control", { c: "quit", spoken: false, key: true });
+        bb("control", { control: "quit", spoken: false, key: true });
         window.milo.quit();
       }
     };

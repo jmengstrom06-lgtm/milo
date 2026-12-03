@@ -156,6 +156,37 @@ describe("debug clips: only lines surely for Milo", () => {
   });
 });
 
+describe("turning the mic off waits for the audio to stop, without undoing a newer 'on'", () => {
+  it("mic turned back on while closing: no late 'off' afterwards", async () => {
+    const e = new Ears();
+    let done: () => void = () => {};
+    (e as unknown as { ctx: unknown }).ctx = { close: () => new Promise<void>((r) => (done = r)) };
+    const states: string[] = [];
+    e.onState = (st) => void states.push(st);
+    const off = e.setMode("off");
+    e.mode = "always"; // a newer call turned listening back on meanwhile
+    done();
+    await off;
+    expect(states).not.toContain("off");
+  });
+  it("a close that never finishes is given up on after 500ms", async () => {
+    vi.useFakeTimers();
+    try {
+      const e = new Ears();
+      (e as unknown as { ctx: unknown }).ctx = { close: () => new Promise<void>(() => {}) };
+      const states: string[] = [];
+      e.onState = (st) => void states.push(st);
+      const off = e.setMode("off");
+      await vi.advanceTimersByTimeAsync(500);
+      await off;
+      expect(states).toEqual(["off"]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("B3: everyone starts with hands-free off once", () => {
   it("clears the old setting once, then keeps the student's new choice", () => {
     const m = new Map<string, string>([["milo.handsFree", "on"]]);
@@ -205,6 +236,25 @@ describe("the log keeps no words after a line that wasn't surely for Milo; old l
     expect(lines).not.toMatch(/secret|words|mom|asked|click Send|done it/);
     expect(lines).toMatch(/"kind":"chat","status":"ask"/);
     expect(lines).toMatch(/"why":"no_wake_word","seconds":3/);
+  });
+  it("quiet window: an allowlist, not a denylist; single words under any other key, at any depth, are lengths", async () => {
+    const b = await import("../src/main/blackbox");
+    b.quietWords(60_000);
+    b.log("app", "convo_rewrite", { from: "Sarah", to: "yes", why: "mom", kind: "rewrite" });
+    b.log("app", "card_added", { added: "mom", name: "photosynthesis", topic: "chemistry" });
+    b.log("ipc", "route", { out: { say: "Sarah" }, args: [{ value: "mom" }, "biology"] });
+    b.log("brain", "why", { why: "grandma", reason: "Jessica", result: "Tuesday", step: "Hamlet", status: "Sarah's" });
+    b.log("ears", "dropped", { why: "no_wake_word", seconds: 3 });
+    b.log("ears", "wake_check", { result: "no", ms: 900 });
+    const lines = fs.readFileSync(b.LOG_FILE, "utf8");
+    for (const w of ["Sarah", "yes", "mom", "photosynthesis", "chemistry", "biology", "grandma", "Jessica", "Tuesday", "Hamlet"]) expect(lines, w).not.toContain(w);
+    // only code-made labels under label keys survive
+    expect(lines).toContain('"kind":"rewrite"');
+    expect(lines).toContain('"why":"no_wake_word","seconds":3');
+    expect(lines).toMatch(/"ev":"wake_check","result":"no"/);
+    expect(b.redactWords({ a: { b: [{ c: "word" }] } })).toEqual({ a: { b: [{ c: "(4 chars)" }] } });
+    expect(b.redactWords({ c: "word", control: "word", kind: "two words" })).toEqual({ c: "(4 chars)", control: "(4 chars)", kind: "(9 chars)" });
+    expect(b.redactWords({ control: "quit", out: { kind: "chat" } })).toEqual({ control: "quit", out: { kind: "chat" } });
   });
   it("this version's logs say so in their first line (privacy: 2)", async () => {
     const b = await import("../src/main/blackbox");
