@@ -19,6 +19,7 @@ import { fastDecide, looksLikeBackground, parseExam, parseFinalWeight, parseFore
 import { alertLine, dedupe, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
+import { chatRect, intersects, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
@@ -451,9 +452,10 @@ export default function App() {
     });
   }, []);
 
-  // Wander along the bottom when nothing is going on.
+  // Wander along the bottom when nothing is going on (never while a card is open: he'd walk under it).
+  const cardUp = !!(paper || edits || sources || discussion || classes || asking || assign || quiz || tool);
   useEffect(() => {
-    if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn) return; // stay put while a box is open or locked in
+    if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp) return; // stay put while a box is open or locked in
     if (homeSpot() !== "bottom-right") return; // you put him somewhere: he stays there
     const t = window.setInterval(() => {
       if (animRef.current) return;
@@ -464,7 +466,7 @@ export default function App() {
       } else if (r < 0.65) setMood("sitting");
     }, 7000);
     return () => window.clearInterval(t);
-  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn]);
+  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn, cardUp]);
 
   // ---- voice ------------------------------------------------------------------
   // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
@@ -5062,24 +5064,9 @@ export default function App() {
   // ---- layout -----------------------------------------------------------------
   const W = window.innerWidth;
   const H = window.innerHeight;
-  const panelW = 360;
-  const panelLeft = clamp(pos.x + MILO_W / 2 - panelW / 2, MARGIN, W - panelW - MARGIN);
+  const miloBox: Rect = { x: pos.x, y: pos.y, w: MILO_W, h: MILO_H };
   // Chat panel: above Milo if it fits, else below him, else beside him. Always fully on screen.
-  const chatStyle = ((): React.CSSProperties => {
-    const GAP = 16;
-    const FULL = 420; // its normal height
-    const MIN = 260; // smallest that's still comfortable
-    const above = pos.y - GAP - MARGIN;
-    const below = H - (pos.y + MILO_H + GAP) - MARGIN;
-    if (above >= FULL || (above >= MIN && above >= below)) return { left: panelLeft, bottom: H - pos.y + GAP, width: panelW, maxHeight: Math.min(FULL, above) };
-    if (below >= MIN) return { left: panelLeft, top: pos.y + MILO_H + GAP, width: panelW, maxHeight: Math.min(FULL, below) };
-    const h = Math.min(FULL, H - 2 * MARGIN);
-    const top = clamp(pos.y + MILO_H / 2 - h / 2, MARGIN, H - h - MARGIN);
-    const right = W - (pos.x + MILO_W) - GAP - MARGIN;
-    return right >= panelW || pos.x - GAP - MARGIN < panelW
-      ? { left: clamp(pos.x + MILO_W + GAP, MARGIN, W - panelW - MARGIN), top, width: panelW, maxHeight: h }
-      : { left: pos.x - GAP - panelW, top, width: panelW, maxHeight: h };
-  })();
+  const chatStyle = placeChat(W, H, miloBox, MARGIN);
 
   let nbStyle: React.CSSProperties = {};
   if (box) {
@@ -5092,18 +5079,22 @@ export default function App() {
   }
 
   // Research panel: next to Milo (compact), right half, or almost full screen.
+  // Compact: beside Milo AND the open chat, never on either (Dec 2 2026: the paper review covered the chat and
+  // Milo). With no room beside both, the chat steps aside (hidden, not closed) while the panel is up.
+  const chatBox = chatOpen ? chatRect(chatStyle, W, H) : null;
   let rpStyle: React.CSSProperties = {};
+  let rpTucksChat = false;
   if (rpSize === "half") rpStyle = { right: 16, top: 16, width: Math.round(W / 2) - 24, height: H - 32 };
   else if (rpSize === "full") rpStyle = { left: 16, top: 16, width: W - 32, height: H - 32 };
   else {
-    const w = 420;
-    const h = Math.min(580, H - 32);
-    const a = rpAnchor ?? pos; // where Milo was when the box opened: it doesn't chase him around
-    const top = clamp(a.y + MILO_H - h, 16, H - h - 16);
-    rpStyle =
-      a.x > W / 2
-        ? { left: clamp(a.x - w - 12, 16, W - w - 16), top, width: w, height: h }
-        : { left: clamp(a.x + MILO_W + 12, 16, W - w - 16), top, width: w, height: h };
+    const a = rpAnchor ?? pos; // the side it opened on stays its side: it doesn't swap sides as he moves
+    const placed = placeSidePanel({ W, H, milo: miloBox, chat: chatBox, prefer: a.x > W / 2 ? "left" : "right", margin: MARGIN });
+    rpStyle = panelStyleOf(placed.rect);
+    rpTucksChat = placed.tuckChat;
+  }
+  if (rpSize !== "compact" && chatBox) {
+    const r = rectOf(rpStyle, W, H, H);
+    rpTucksChat = !!r && intersects(r, chatBox);
   }
 
   // Game plan card: beside Milo; shrinks to a pill at the top while another panel or his notebook is up.
@@ -5129,6 +5120,10 @@ export default function App() {
 
   // While Milo is using the computer, his own panels get out of the way (they come back when he's done).
   const panelStyle: React.CSSProperties = working ? { ...rpStyle, visibility: "hidden", pointerEvents: "none" } : rpStyle;
+  // a side panel is on screen right now (paper and quiz stay up while he works; the rest step aside)
+  const sidePanelUp = !!paper || !!quiz || (!working && !!(researchQ || tool || kitApp || edits || sources || discussion || classes || asking || assign));
+  // no room for the chat beside it: the chat waits, hidden (its text kept), and comes back when the panel closes
+  const chatTucked = chatOpen && sidePanelUp && rpTucksChat;
 
   // Speech bubble: never on top of Milo. Above him (growing upward) if there's room,
   // otherwise beside him on the side away from the notebook, otherwise below.
@@ -5839,7 +5834,7 @@ export default function App() {
       {picking && <AreaPicker onDone={areaPicked} onCancel={() => (setPicking(null), hover(false))} hover={hover} />}
       {areaFlash && !picking && <AreaFlash key={areaFlash.id} box={areaFlash.box} label={areaFlash.label} />}
       {chatOpen && (
-        <div className="mc" style={chatStyle} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+        <div className="mc" style={chatTucked ? { ...chatStyle, visibility: "hidden", pointerEvents: "none" } : chatStyle} aria-hidden={chatTucked || undefined} data-tucked={chatTucked || undefined} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           {/* header: who, how he's doing, and three quiet buttons */}
           <div className="mc__head">
             <span className="mc__avatar" aria-hidden="true">

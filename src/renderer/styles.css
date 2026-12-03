@@ -2101,8 +2101,15 @@ a.wc__fine:hover { color: #c4b5fd; }
 .wc__warn { color: #fbbf24; }
 
 /* ---- the paper panel: your paper with Milo's changes, like tracked changes ---- */
-.pp { width: 460px; max-height: 640px; }
-.pp__paper { flex: 1; min-height: 120px; overflow-y: auto; margin: 8px 10px 4px; padding: 14px 16px; background: #faf9f7; color: #1f1d24; border-radius: 10px; font: 13px/1.6 Georgia, "Times New Roman", serif; scrollbar-width: thin; scrollbar-color: #cfcbd6 transparent; position: relative; }
+.pp { width: 460px; max-height: 640px; overflow: hidden; }
+/* Header and buttons always keep their own space; the middle (summary, requirements, the paper, notes) scrolls.
+   No part ever shrinks under its own text, so nothing can be drawn over anything else (Dec 2 2026: the paper
+   card covered the requirements line on a short panel). */
+.pp > .wc__head, .pp > .wc__foot { flex: none; }
+.pp__mid { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; padding-bottom: 6px; scrollbar-width: thin; scrollbar-color: #2e2939 transparent; }
+.pp__mid > * { flex: none; }
+.pp__mid > .pp__paper { flex: 1 0 140px; }
+.pp__paper { min-height: 140px; overflow-y: auto; margin: 8px 10px 4px; padding: 14px 16px; background: #faf9f7; color: #1f1d24; border-radius: 10px; font: 13px/1.6 Georgia, "Times New Roman", serif; scrollbar-width: thin; scrollbar-color: #cfcbd6 transparent; position: relative; }
 .pp__paper.is-reading::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(139,92,246,.10) 50%, transparent 70%); background-size: 220% 100%; animation: pp-scan 1.4s linear infinite; pointer-events: none; border-radius: 10px; }
 @keyframes pp-scan { from { background-position: 120% 0; } to { background-position: -120% 0; } }
 .pp__row { position: relative; margin: 0 0 8px; padding: 1px 22px 1px 4px; border-radius: 5px; white-space: pre-wrap; word-break: break-word; }

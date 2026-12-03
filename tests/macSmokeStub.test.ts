@@ -1,12 +1,19 @@
 // The Mac smoke test's stand-in server (tests-e2e/stubServer.ts): it must answer the app's calls the way
 // Milo expects, so a failure in the nightly smoke run means Milo broke, not the stand-in.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { answer, minimal, startStub, STUB_REPLY } from "../tests-e2e/stubServer";
+import { answer, minimal, startStub, STUB_PLAN, STUB_REPLY } from "../tests-e2e/stubServer";
 
 describe("smoke stand-in brain", () => {
   it("routes everything to chat and answers chat with the known reply", () => {
     expect(answer({ tools: [{ name: "route" }], tool_choice: { type: "auto" } })).toEqual([{ type: "tool_use", id: "toolu_smoke_route", name: "route", input: { kind: "chat" } }]);
     expect(answer({})).toEqual([{ type: "text", text: STUB_REPLY }]);
+  });
+
+  it("plans one real change for the doc agent, so a pasted paper opens the review panel", () => {
+    const out = answer({ tools: [{ name: "doc_plan" }] });
+    expect(out[0]).toMatchObject({ type: "tool_use", name: "doc_plan", input: STUB_PLAN });
+    expect(STUB_PLAN.ops).toHaveLength(1);
+    expect(STUB_PLAN.ops[0]).toMatchObject({ op: "rewrite_paragraph", para: 1 });
   });
 
   it("fills a forced tool's required fields with valid empty values", () => {
