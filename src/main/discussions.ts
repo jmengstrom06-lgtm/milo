@@ -1,7 +1,7 @@
 // "Do my discussion post": read the real D2L prompt and classmates' posts, then draft the post (and the replies
 // the prompt asks for) in the student's own voice. Nothing is posted until they say yes. Pure parts are tested.
 
-import { dataBlock, untrusted } from "./untrusted";
+import { dataBlock, untrusted, workBlock } from "./untrusted";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import type { DPost, DTopic } from "./d2l";
@@ -120,7 +120,7 @@ Never invent quotes, page numbers or statistics. Only cite readings the prompt o
       messages: [
         {
           role: "user",
-          content: `Topic: ${o.topic.name}\nPrompt:\n${o.topic.prompt.slice(0, 6000) || "(no prompt text: answer the topic title thoughtfully)"}\n\nClassmates' posts:\n${others.length ? dataBlock("classmates' posts on D2L", others.map((p, i) => `[${i}] ${p.who}: ${p.text.slice(0, 1200)}`).join("\n\n"), 60000) : "(none yet)"}${o.previous ? `\n\nYour last draft:\n${o.previous.body}\n\nChange it: ${o.change}` : o.ask ? `\n\nThe student said: "${o.ask}"` : ""}`,
+          content: `Topic: ${o.topic.name}\nPrompt:\n${o.topic.prompt.trim() ? workBlock("the discussion prompt on D2L", o.topic.prompt, 6000) : "(no prompt text: answer the topic title thoughtfully)"}\n\nClassmates' posts:\n${others.length ? dataBlock("classmates' posts on D2L", others.map((p, i) => `[${i}] ${p.who}: ${p.text.slice(0, 1200)}`).join("\n\n"), 60000) : "(none yet)"}${o.previous ? `\n\nYour last draft:\n${o.previous.body}\n\nChange it: ${o.change}` : o.ask ? `\n\nThe student said: "${o.ask}"` : ""}`,
         },
       ],
     },
