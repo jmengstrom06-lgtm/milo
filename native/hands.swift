@@ -165,6 +165,47 @@ func readElements(limit: Int) -> [[String: Any]] {
     return out
 }
 
+/// What is under a screen point, read from the accessibility tree (not guessed from a screenshot): the nearest
+/// clickable element (a label inside a button counts as the button), and the app it belongs to.
+let ACTIONABLE: Set<String> = [
+    "AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXMenuBarItem", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
+    "AXTextField", "AXTextArea", "AXComboBox", "AXTab", "AXDockItem", "AXCell", "AXDisclosureTriangle", "AXSlider",
+]
+
+func elementAt(x: Double, y: Double) -> [String: Any] {
+    let sys = AXUIElementCreateSystemWide()
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(sys, Float(x), Float(y), &hit) == .success, let start = hit else {
+        return ["ok": true, "found": false]
+    }
+    var pick = start
+    var cur: AXUIElement? = start
+    var depth = 0
+    while let c = cur, depth < 6 {
+        let r = (attr(c, kAXRoleAttribute) as? String) ?? ""
+        if ACTIONABLE.contains(r) { pick = c; break }
+        if let p = attr(c, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() {
+            cur = (p as! AXUIElement)
+        } else {
+            cur = nil
+        }
+        depth += 1
+    }
+    var pid: pid_t = 0
+    AXUIElementGetPid(pick, &pid)
+    let app = NSRunningApplication(processIdentifier: pid)
+    return [
+        "ok": true, "found": true,
+        "role": (attr(pick, kAXRoleAttribute) as? String) ?? "",
+        "subrole": (attr(pick, kAXSubroleAttribute) as? String) ?? "",
+        "title": short(attr(pick, kAXTitleAttribute)),
+        "desc": short(attr(pick, kAXDescriptionAttribute)),
+        "help": short(attr(pick, kAXHelpAttribute)),
+        "bundle": app?.bundleIdentifier ?? "",
+        "app": app?.localizedName ?? "",
+    ]
+}
+
 // ---- requests ----------------------------------------------------------------------------
 
 func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
@@ -173,7 +214,7 @@ func handle(_ m: [String: Any]) {
     let id = m["id"]
     let cmd = (m["cmd"] as? String) ?? ""
     let trusted = AXIsProcessTrusted()
-    let needsTrust: Set<String> = ["click", "move", "key", "type", "elements"]
+    let needsTrust: Set<String> = ["click", "move", "key", "type", "elements", "at"]
     if needsTrust.contains(cmd) && !trusted {
         return reply(id, ["ok": false, "error": "accessibility"])
     }
@@ -209,6 +250,9 @@ func handle(_ m: [String: Any]) {
     case "front":
         let app = NSWorkspace.shared.frontmostApplication
         reply(id, ["ok": true, "name": app?.localizedName ?? "", "bundle": app?.bundleIdentifier ?? ""])
+    case "at":
+        guard let x = num(m["x"]), let y = num(m["y"]) else { return reply(id, ["ok": false, "error": "bad args"]) }
+        reply(id, elementAt(x: x, y: y))
     case "elements":
         reply(id, ["ok": true, "elements": readElements(limit: Int(num(m["limit"]) ?? 250))])
     case "window":

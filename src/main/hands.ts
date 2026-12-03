@@ -8,6 +8,7 @@ import { app, clipboard } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { native } from "./native";
+import { appDenied, DENIED_APP_LINE, type AxFacts } from "./actionGate";
 
 /** Try the native helper. true = done, false = not available (use osascript). Throws on a real error. */
 async function viaNative(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<boolean> {
@@ -38,6 +39,41 @@ function friendly(err: unknown): Error {
   return new Error(msg);
 }
 
+// ---- the app in front (read on this Mac) ---------------------------------------------
+/** The front app's name and bundle id. Empty strings when it can't be read. */
+export async function frontInfo(): Promise<{ name: string; bundle: string }> {
+  const r = await native("front", {}, 1500);
+  if (r?.ok && typeof r.name === "string") return { name: r.name, bundle: typeof r.bundle === "string" ? r.bundle : "" };
+  try {
+    const out = await run("osascript", ["-e", 'tell application "System Events" to set p to first application process whose frontmost is true', "-e", 'tell application "System Events" to return (name of p) & "\n" & (bundle identifier of p)']);
+    const [name = "", bundle = ""] = out.split("\n");
+    return { name: name.trim(), bundle: bundle.trim() };
+  } catch {
+    return { name: "", bundle: "" };
+  }
+}
+/** Milo's hands never click, type or press keys while Terminal, a password manager or the like is in front.
+ *  Fails closed: if the front app can't be read, nothing happens. */
+export async function assertSafeFront() {
+  const f = await frontInfo();
+  if (appDenied(f.name, f.bundle)) throw new Error(f.name || f.bundle ? DENIED_APP_LINE(f.name || f.bundle) : "I couldn't tell which app is in front, so I stopped.");
+}
+/** An app's bundle id, from its name ("" if it isn't installed or can't be read). */
+export async function bundleOf(name: string): Promise<string> {
+  try {
+    return (await run("osascript", ["-e", `id of application "${name.replace(/"/g, "")}"`])).trim();
+  } catch {
+    return "";
+  }
+}
+/** What the accessibility tree says is at this screen point (null when it can't be read). */
+export async function elementAt(x: number, y: number): Promise<AxFacts | null> {
+  const r = await native("at", { x: Math.round(x), y: Math.round(y) }, 1500).catch(() => null);
+  if (!r?.ok || !r.found) return null;
+  const s = (v: unknown) => (typeof v === "string" ? v : "");
+  return { role: s(r.role), subrole: s(r.subrole), label: s(r.title) || s(r.desc) || s(r.help), bundle: s(r.bundle), app: s(r.app) };
+}
+
 // ---- mouse --------------------------------------------------------------------
 // CoreGraphics through JXA. Numbers instead of constant names because the JXA bridge
 // doesn't expose every enum: MouseMoved=5, LeftDown=1, LeftUp=2, button left=0, HID tap=0, clickState field=1.
@@ -60,6 +96,7 @@ function run(argv) {
 }`;
 
 export async function click(x: number, y: number, count = 1) {
+  await assertSafeFront();
   const X = String(Math.round(x));
   const Y = String(Math.round(y));
   if (await viaNative("click", { x: Math.round(x), y: Math.round(y), count })) return;
@@ -103,6 +140,7 @@ export function keyScript(combo: string): string {
 }
 
 export async function pressKeys(combo: string) {
+  await assertSafeFront();
   if (await viaNative("key", { combo })) return;
   try {
     await run("osascript", ["-e", keyScript(combo)]);
@@ -129,6 +167,7 @@ const KEYSTROKE = ["-e", "on run argv", "-e", 'tell application "System Events" 
  * Long or non-English text falls back to a paste.
  */
 export async function typeText(text: string) {
+  await assertSafeFront();
   // Native typing handles any character (accents, math symbols, emoji) and looks smooth on video.
   if (text.length <= 2500 && (await viaNative("type", { text: text.replace(/\r\n?/g, "\n"), delayMs: 10 }, 15000 + text.length * 40))) return;
   const t = plainify(text);
@@ -264,12 +303,18 @@ export async function isRunning(name: string): Promise<boolean> {
 }
 /** Make this app the one in front, so keystrokes go to it (not to whatever was in front before). */
 export async function activateApp(name: string) {
+  const real = resolveApp(name);
+  if (appDenied(real, await bundleOf(real))) return; // never bring Terminal & co. to the front
   await run("osascript", ["-e", `tell application "${resolveApp(name).replace(/"/g, "")}" to activate`]).catch(() => {});
   await sleep(250);
 }
 
 export async function openApp(name: string) {
   const real = resolveApp(name);
+  // checked here, in Milo's own code, by the app's bundle id: never Terminal, settings, password managers...
+  const bundle = await bundleOf(real);
+  if (appDenied(real, bundle)) throw new Error(DENIED_APP_LINE(real));
+  if (!bundle) throw new Error(`I couldn't find an app called "${name}" on your Mac.`);
   if (real === "Google Chrome") {
     await openChrome();
     return real;
@@ -294,6 +339,15 @@ export async function openApp(name: string) {
 }
 
 export async function openUrl(url: string) {
+  // only web addresses: `open` would also run file:, custom app schemes (x-apple.systempreferences:) and the like
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error("That address doesn't look right, so I didn't open it.");
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error(`I don't open ${u.protocol.replace(/:$/, "")}: addresses.`);
+  url = u.href;
   // Prefer Chrome (in your profile, no picker); fall back to the default browser.
   try {
     await openChrome(url);
