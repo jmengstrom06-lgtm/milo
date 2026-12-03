@@ -6,7 +6,7 @@ import { memoryPrompt, noteTurn } from "./memory";
 import { rulesPrompt } from "./classRules";
 import { contextPrompt } from "./studentContext";
 import { loadRules } from "./classRulesStore";
-import { bookAsk, goAhead, makeAsk, ownMaterial, workTitle, type MakeWhat } from "./makeAsk";
+import { bookChoice, bookSignal, goAhead, makeAsk, ownMaterial, workTitle, type MakeWhat } from "./makeAsk";
 // Milo's brain: all Anthropic API calls live in the main process,
 // so the API key never touches the renderer.
 
@@ -717,41 +717,43 @@ export async function classify(text: string, ctx: RouteCtx = {}): Promise<Route>
  * An explicit "make me a study guide / notes / flashcards / practice test" is never a research question (Dec 3 2026:
  * with the research box open on a book, "i need a detailed study guide ... chapter by chapter ... go" went to the
  * research box as a follow-up, which answered with "a compact chapter map, because the full guide doesn't fit this
- * format"). Where it goes:
- * - a study guide for a BOOK (a named work, "the book", an author, or the book in the open research box): the book
- *   builder (studyGuide.ts), which researches it on the web;
- * - anything else (the student's own class material, a topic, flashcards / notes / a practice test, even about the
- *   book): the router's own choice of Milo's apps or the reading path; if the router said research or chat, Milo's
- *   Notes (a guide or notes) or Study (flashcards, a practice test) app makes it.
+ * format"). Where it goes, by how sure Milo is it's a BOOK (makeAsk.ts bookSignal, the same test research.ts uses):
+ * - strong (a book word, "by <a person>", a quoted title, or a research box whose topic is itself a book): the book
+ *   builder (studyGuide.ts), which researches the book on the web;
+ * - weak (a bare title-like phrase: "a study guide for Hamlet"): a one-tap question, "Is Hamlet a book?", that only
+ *   shows buttons; nothing runs until the student taps;
+ * - none (class material, a school subject, a topic, "for it" about a research topic that isn't a book), and every
+ *   flashcards / notes / practice test ask: the router's own choice of Milo's apps or the reading path; if the router
+ *   said research, chat or guide, Milo's Notes (a guide, notes) or Study (flashcards, a practice test) app makes it.
  * Material on the screen ("from this chapter") keeps the router's choice. (pure)
  */
 export function steerMake(rt: Route, text: string, ctx: RouteCtx = {}): Route {
   if (rt.failed) return rt;
-  const about = ctx.researchOpen && ctx.researchTopic ? ctx.researchTopic : undefined;
+  const topic = ctx.researchOpen && ctx.researchTopic ? ctx.researchTopic : undefined;
+  const topicBook = !!topic && bookSignal(topic).level === "strong";
   const m = makeAsk(text);
-  const own = ownMaterial(text);
   const after = rt.after ? { after: rt.after } : {};
   const toApp = (what: MakeWhat, req: string): Route => ({
     kind: "kit",
     app: what === "cards" || what === "test" ? "study" : "notes",
-    request: about && !own ? `${req} (about: ${workTitle(about) ?? about})` : req,
+    request: topicBook && !ownMaterial(text) ? `${req} (about: ${workTitle(topic!) ?? topic})` : req,
     ...after,
   });
   const toBook = (): Route => {
-    const a = rt.about || about;
+    const a = rt.about || topic;
     return { kind: "guide", what: "guide", request: rt.kind === "guide" && rt.request ? rt.request : text, ...after, ...(a ? { about: a } : {}) };
   };
-  const book = (what: MakeWhat) => what === "guide" && !own && (bookAsk(text) || !!about);
+  const toChoice = (title: string): Route => ({ kind: "ask", ...bookChoice(title) });
   // "ok do it" right after Milo offered to build a study guide for the book in the research box
-  if (about && /study guide|chapter[- ]by[- ]chapter/i.test(about) && goAhead(text) && (rt.kind === "research" || rt.kind === "chat")) return toBook();
-  if (rt.kind === "guide") {
-    const what = rt.what ?? m?.what ?? "guide";
-    return book(what) ? toBook() : toApp(what, rt.request || text);
-  }
-  if (!m || m.fromScreen) return rt;
-  if (book(m.what)) return rt.kind === "research" || rt.kind === "chat" || rt.kind === "look" || (rt.kind === "kit" && (!rt.app || rt.app === "study" || rt.app === "notes")) ? toBook() : rt;
-  // not a book: Milo's own apps make it (a make-request is never research or chat)
-  if (rt.kind === "research" || rt.kind === "chat") return toApp(m.what, text);
+  if (topicBook && /study guide|chapter[- ]by[- ]chapter/i.test(topic!) && goAhead(text) && (rt.kind === "research" || rt.kind === "chat")) return toBook();
+  const what: MakeWhat | undefined = rt.kind === "guide" ? rt.what ?? m?.what ?? "guide" : m?.what;
+  if (rt.kind !== "guide" && (!m || m.fromScreen)) return rt;
+  const sig = what === "guide" ? bookSignal(text, topic) : { level: "none" as const, title: null };
+  const steerable = rt.kind === "guide" || rt.kind === "research" || rt.kind === "chat" || rt.kind === "look" || (rt.kind === "kit" && (!rt.app || rt.app === "study" || rt.app === "notes"));
+  if (sig.level === "strong" && steerable) return toBook();
+  if (sig.level === "weak" && sig.title && steerable) return toChoice(sig.title);
+  // not a book: Milo's own apps make it (a make-request is never research or chat, and never the book builder)
+  if (rt.kind === "guide" || rt.kind === "research" || rt.kind === "chat") return toApp(what ?? "guide", (rt.kind === "guide" && rt.request) || text);
   return rt;
 }
 

@@ -84,11 +84,12 @@ describe("steerMake: the router never sends a make-request to the research box",
     expect(rt.request).toBe(JAKE_2);
   });
   it("with no research box open too", () => {
-    expect(steerMake({ kind: "research", question: "study guide for Gatsby" }, "make me a detailed study guide for The Great Gatsby").kind).toBe("guide");
-    expect(steerMake({ kind: "chat" }, "make me a detailed study guide for The Great Gatsby").kind).toBe("guide");
+    // re-review #142: "the novel" makes it a book for sure (a bare title asks first: tests/bookSignal.test.ts)
+    expect(steerMake({ kind: "research", question: "study guide for Gatsby" }, "make me a detailed study guide for the novel The Great Gatsby").kind).toBe("guide");
+    expect(steerMake({ kind: "chat" }, "make me a detailed study guide for the novel The Great Gatsby").kind).toBe("guide");
     // a study guide is not a Study-app problem set or a one-line note
-    expect(steerMake({ kind: "kit", app: "study", request: "study guide for gatsby" }, "make me a study guide for The Great Gatsby").kind).toBe("guide");
-    expect(steerMake({ kind: "look", mode: "do" }, "build me a study guide for The Great Gatsby").kind).toBe("guide");
+    expect(steerMake({ kind: "kit", app: "study", request: "study guide for gatsby" }, "make me a study guide for the novel The Great Gatsby").kind).toBe("guide");
+    expect(steerMake({ kind: "look", mode: "do" }, "build me a study guide for The Great Gatsby by F. Scott Fitzgerald").kind).toBe("guide");
   });
   it("flashcards / a practice test / notes about the book in the research box: never research (review #142: the Study / Notes apps)", () => {
     for (const s of ["can you make flashcards for this book", "make me a practice test on it", "make me detailed notes on the book"]) {
@@ -136,7 +137,7 @@ describe("steerMake: the router never sends a make-request to the research box",
 // Review of #142: the book builder is for a BOOK (a named work, or the one in the research box). A study guide for
 // the student's own class material stays with the router's choice (Milo's Notes / Study apps, the reading path), and
 // flashcards / notes / a practice test go to the Study and Notes apps even when the research box is open.
-import { bookAsk, ownMaterial, workTitle } from "../src/main/makeAsk";
+import { bookSignal, ownMaterial, workTitle } from "../src/main/makeAsk";
 
 const CLASS_ASKS = [
   "make me a study guide for chapter 3 of my bio notes",
@@ -164,15 +165,16 @@ describe("review #142: class material is not a book", () => {
       }
     }
   });
-  it("a topic that isn't a book (no research box) is not the book builder", () => {
-    expect(steerMake({ kind: "chat" }, "can you make me a study guide on the French Revolution").kind).toBe("kit");
-    expect(steerMake({ kind: "guide" }, "build me a review sheet for photosynthesis").kind).toBe("kit");
-    const kit: Route = { kind: "kit", app: "study", request: "study guide for photosynthesis" };
-    expect(steerMake(kit, "make me a study guide for photosynthesis")).toEqual(kit);
+  it("a topic that isn't a book (no research box) is never the book builder (re-review: a bare topic asks first)", () => {
+    expect(steerMake({ kind: "chat" }, "can you make me a study guide on the French Revolution").kind).toBe("ask");
+    expect(steerMake({ kind: "guide" }, "build me a review sheet for photosynthesis").kind).toBe("ask");
+    expect(steerMake({ kind: "chat" }, "make me a study guide for Organic Chemistry")).toMatchObject({ kind: "kit", app: "notes" });
+    const kit: Route = { kind: "kit", app: "study", request: "study guide for cell biology" };
+    expect(steerMake(kit, "make me a study guide for cell biology")).toEqual(kit);
   });
   it("book asks go to the builder: a named work, 'the book', or the book in the research box", () => {
-    for (const s of ["make me a study guide for The Great Gatsby", "study guide for Of Mice and Men, every chapter, go", "make a chapter by chapter study guide for the book 1984", "build me a study guide for Beloved by Toni Morrison", 'write a study guide for "Things Fall Apart"', "make me a study guide for the novel we're reading"]) {
-      expect(bookAsk(s), s).toBe(true);
+    for (const s of ["make a chapter by chapter study guide for the book 1984", "build me a study guide for Beloved by Toni Morrison", 'write a study guide for "Things Fall Apart"', "make me a study guide for the novel we're reading"]) {
+      expect(bookSignal(s).level, s).toBe("strong");
       expect(steerMake({ kind: "kit", app: "study" }, s).kind, s).toBe("guide");
       expect(steerMake({ kind: "research" }, s).kind, s).toBe("guide");
     }

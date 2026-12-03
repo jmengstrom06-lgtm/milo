@@ -52,7 +52,7 @@ export default function ResearchPanel({
   onClose: () => void;
   onDone: (answer: string, top: string | null) => void;
   /** A request to MAKE study material reached the research box: Milo's study-guide builder takes it. */
-  onHandoff?: (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "route" | "after" }) => void;
+  onHandoff?: (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "route" | "after"; ask?: { question: string; choices: { label: string; say: string }[] } }) => void;
   hover: (on: boolean) => void;
 }) {
   const [status, setStatus] = useState("Thinking about where to look");
@@ -103,7 +103,7 @@ export default function ResearchPanel({
           break;
         case "handoff":
           if (ev.when === "after") setShort(true);
-          onHandoff?.({ what: ev.what, request: ev.request, when: ev.when });
+          onHandoff?.({ what: ev.what, request: ev.request, when: ev.when, ask: ev.ask });
           break;
       }
     });

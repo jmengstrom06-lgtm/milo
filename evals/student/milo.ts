@@ -70,6 +70,11 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     // flashcards / notes / a practice test / a class study guide: Milo's Study or Notes app (here, like any kit route: chat)
     if (hand?.when === "route") {
       researchBox = null;
+      // a bare title: the one-tap "is it a book?" question (only shown, like the app)
+      if (hand.ask) {
+        pendingAsk = hand.ask.choices;
+        return out("research:route>ask", hand.ask.question, hand.ask.choices.map((c) => `[${c.label}]`));
+      }
       return chat(hand.request, `research:route>kit:${hand.what === "cards" || hand.what === "test" ? "study" : "notes"}`);
     }
     const done = ev.find((e) => e.type === "done") as Extract<ResearchEvent, { type: "done" }> | undefined;

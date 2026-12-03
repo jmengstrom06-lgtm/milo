@@ -1,5 +1,5 @@
 import { anthropic, limitText, models } from "./gateway";
-import { bookAsk, cutDown, makeAsk, ownMaterial, type MakeWhat } from "./makeAsk";
+import { bookChoice, bookSignal, cutDown, makeAsk, type MakeWhat } from "./makeAsk";
 // Milo's research: Claude with the built-in web search tool, streamed so the panel can show
 // each search, each source, and the answer as it's written.
 
@@ -16,7 +16,7 @@ export type ResearchEvent =
    *  any other make-request (flashcards, notes, a practice test, a study guide for class material): back to the app,
    *  which gives it to Milo's Study / Notes apps. `after` = the answer is coming out cut down: sent just before
    *  "done", so the app labels it a short version and offers the full build with one tap. */
-  | { type: "handoff"; what: MakeWhat; request: string; when: "before" | "route" | "after" };
+  | { type: "handoff"; what: MakeWhat; request: string; when: "before" | "route" | "after"; ask?: { question: string; choices: { label: string; say: string }[] } };
 
 const SYSTEM = `You are Milo, a friendly study companion doing live research for a college student.
 Search the web as needed (be quick: 1 to 3 searches is usually enough). Do not write anything before your searches.
@@ -46,9 +46,12 @@ export async function research(question: string, emit: (e: ResearchEvent) => voi
   // fit this format"). Material on the screen is the reading path's, so that one is left to the router.
   const make = makeAsk(question);
   if (make && !make.fromScreen) {
-    // the book is the one being researched (an earlier question in this box), or named in the request
-    const book = make.what === "guide" && !ownMaterial(question) && (bookAsk(question) || history.some((t) => bookAsk(t.q)));
-    return emit({ type: "handoff", what: make.what, request: question, when: book ? "before" : "route" });
+    // the same book test as the router (makeAsk.ts bookSignal): the box's topic counts only if it's itself a book
+    const topic = history.map((t) => t.q).find((q) => bookSignal(q).level === "strong") ?? history[0]?.q;
+    const sig = make.what === "guide" ? bookSignal(question, topic) : { level: "none" as const, title: null };
+    if (sig.level === "strong") return emit({ type: "handoff", what: make.what, request: question, when: "before" });
+    // a bare title ("for Hamlet"): one tap to say whether it's a book; nothing runs until the student taps
+    return emit({ type: "handoff", what: make.what, request: question, when: "route", ...(sig.level === "weak" && sig.title ? { ask: bookChoice(sig.title) } : {}) });
   }
   emit({ type: "status", text: "Thinking about where to look" });
   const res = await anthropic(

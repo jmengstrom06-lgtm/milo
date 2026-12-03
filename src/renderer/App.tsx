@@ -22,7 +22,7 @@ import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
-import { workTitle } from "../main/makeAsk";
+import { bookSignal, workTitle } from "../main/makeAsk";
 import { sweepCore, sweepSummary, wantedRange } from "../main/sweepCore";
 import { followsUpDraft } from "../main/classResolve";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
@@ -1886,14 +1886,20 @@ export default function App() {
    *  Notes app. `after`: the answer is a cut-down version: the panel labels it a short version and one tap builds
    *  the real guide, named by the book Milo identified (not the research question). */
   const researchShort = useRef(false);
-  const onResearchHandoff = (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "route" | "after" }) => {
-    bb("research_handoff", { what: ev.what, when: ev.when });
+  const onResearchHandoff = (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "route" | "after"; ask?: { question: string; choices: { label: string; say: string }[] } }) => {
+    bb("research_handoff", { what: ev.what, when: ev.when, ask: !!ev.ask });
     if (ev.when === "before") return void startGuide(ev.request, researchAbout(), ev.what);
     const topic = researchQ?.q ?? "";
     const title = workTitle(topic) ?? researchThread.current.map((t) => workTitle(t.q)).find(Boolean) ?? null;
     if (ev.when === "route") {
       closeResearch();
-      return void openKit(ev.what === "cards" || ev.what === "test" ? "study" : "notes", title ? `${ev.request} (about: ${title})` : ev.request);
+      // a bare title ("for Hamlet"): one tap says whether it's a book; nothing runs until the student taps
+      if (ev.ask) {
+        setOffer({ seen: ev.ask.question, options: ev.ask.choices });
+        return void say(`${ev.ask.question} ${ev.ask.choices.map((c) => c.label).join(", or ")}?`).then(() => setBubble(null));
+      }
+      const aboutBook = bookSignal(topic).level === "strong" && title;
+      return void openKit(ev.what === "cards" || ev.what === "test" ? "study" : "notes", aboutBook ? `${ev.request} (about: ${title})` : ev.request);
     }
     researchShort.current = true;
     setOffer({ seen: "That was only a short version.", options: [{ label: title ? `Full guide: ${title}`.slice(0, 32) : "Build the full guide", say: title ? `make me a detailed study guide for the book ${title}` : `make me a detailed study guide for the book (${topic})` }] });

@@ -57,6 +57,7 @@ If you cannot tell which book or topic the student means, reply with exactly NEE
 const SECTION_ITEM = {
   type: "object",
   properties: {
+    n: { type: "number", description: "Its number in the list you were given." },
     heading: { type: "string", description: "Its real name or number, as the book has it (as listed)." },
     summary: { type: "string", description: "4 to 8 sentences on what it covers / what happens. Empty if not found." },
     events: { type: "array", items: { type: "string" }, description: "The key events, episodes or scenes, one line each, in order." },
@@ -65,7 +66,7 @@ const SECTION_ITEM = {
     quotes: { type: "array", items: { type: "object", properties: { text: { type: "string", description: "A line copied exactly from the notes, at most 15 words." }, where: { type: "string", description: "Where it appears / who says it." } }, required: ["text", "where"] }, description: "At most 2, only ones in the notes." },
     gap: { type: "string", description: "Only if the notes had nothing reliable on this section: say so." },
   },
-  required: ["heading", "summary", "events", "people", "themes", "quotes"],
+  required: ["n", "heading", "summary", "events", "people", "themes", "quotes"],
 };
 
 /** The sections, a batch at a time (a long book never runs past one answer's max_tokens). */
@@ -112,17 +113,129 @@ const FRONT_TOOL = {
 export const SECTIONS_PER_CALL = 8;
 export const UNFINISHED = "Milo couldn't finish this section. Ask him to redo it, or check the book itself.";
 
-/** The "SECTION: <name>" blocks of the research notes, in order: the book's own divisions. (pure) */
+/** At most this many sections in one guide; past it the guide says so (visibly). */
+export const MAX_SECTIONS = 60;
+/** At most this many section batches run at once (rate limits, cost). */
+export const MAX_PARALLEL = 4;
+/** Notes per batch, by section: a batch closes before this many characters, but a section is never cut. */
+export const BATCH_CHARS = 24000;
+
+const stripMd = (l: string) => l.replace(/^\s*#{1,6}\s*/, "").replace(/^\s*(?:\*\*|__)\s*/, "").replace(/\s*(?:\*\*|__)\s*$/, "").replace(/\*\*|__/g, "").trim();
+/** The end of the sections: the notes' next top-level block ("PEOPLE:", "**THEMES:**", "## CONTEXT"). */
+const AFTER_SECTIONS = /^(?:PEOPLE|THEMES|CONTEXT)\b\s*:?/i;
+const KEYED = /^(?:SECTION\b\s*[:.\-]?|Section\s*:)\s*(.*)$/;
+const NUMBERED = /^(?:Section|Part|Chapter|Book|Act|Canto|Letter|Story|Essay|Poem)\s+(?:[IVXLC]+|\d{1,3}|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Ten|Eleven|Twelve)\b/i;
+
+/** The sections of the research notes, in order: the book's own divisions. Read tolerantly: "SECTION: I",
+ *  "**SECTION: II**", "## SECTION: III", "### Section IV: The Body", "Section V:", "**Chapter 6 - Situations**",
+ *  "Part 7. Grief". A numbered heading must be its own short line (a sentence that starts "Chapter 3 shows" isn't). (pure) */
 export function noteSections(notes: string): { heading: string; body: string }[] {
-  const out: { heading: string; body: string }[] = [];
-  const parts = notes.split(/^\s*SECTION:\s*/m).slice(1);
-  for (const p of parts) {
-    const [first, ...rest] = p.split("\n");
-    // the next top-level block (PEOPLE:, THEMES:, CONTEXT:) ends the last section
-    const body = rest.join("\n").split(/^\s*(?:PEOPLE|THEMES|CONTEXT):/m)[0].trim();
-    if (first.trim()) out.push({ heading: first.trim().slice(0, 120), body });
+  const out: { heading: string; body: string[] }[] = [];
+  let done = false;
+  for (const raw of String(notes ?? "").split("\n")) {
+    const line = stripMd(raw);
+    if (done) break;
+    if (out.length && AFTER_SECTIONS.test(line)) {
+      done = true;
+      continue;
+    }
+    const keyed = line.match(KEYED);
+    const marked = /^\s*(?:#{1,6}\s|\*\*|__)/.test(raw);
+    const numbered = NUMBERED.test(line) && line.length <= 80 && (marked || /:$/.test(line) || !/[.!?]$/.test(line) || /^\S+\s+\S+\.\s/.test(line)) && line.split(/\s+/).length <= 10;
+    if (keyed && keyed[1] !== undefined && (keyed[1].trim() || marked)) {
+      out.push({ heading: keyed[1].replace(/[:\s]+$/, "").trim() || `Section ${out.length + 1}`, body: [] });
+      continue;
+    }
+    if (numbered) {
+      out.push({ heading: line.replace(/[:\s]+$/, "").slice(0, 120), body: [] });
+      continue;
+    }
+    if (out.length) out[out.length - 1].body.push(raw);
   }
+  return out.map((x) => ({ heading: x.heading.slice(0, 120), body: x.body.join("\n").trim() }));
+}
+
+const NUM_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
+/** How many sections the notes' own STRUCTURE line says the work has ("Seven numbered sections", "27 chapters"),
+ *  or null if it doesn't say. (pure) */
+export function structureCount(notes: string): number | null {
+  const line = String(notes ?? "").split("\n").map(stripMd).find((l) => /^STRUCTURE\b/i.test(l));
+  if (!line) return null;
+  const m = line.toLowerCase().match(/\b(\d{1,3}|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\s+(?:[a-z-]+\s+){0,2}?(?:sections?|chapters?|parts?|acts?|books?|cantos?|letters?|stories|essays|poems)\b/);
+  if (!m) return null;
+  if (/^\d+$/.test(m[1])) return Number(m[1]);
+  return m[1].split(/[- ]/).reduce((n, w) => n + (NUM_WORDS[w] ?? 0), 0) || null;
+}
+
+/** Sections into batches: at most SECTIONS_PER_CALL each and about BATCH_CHARS of notes, never splitting a section
+ *  (a section bigger than that is a batch of its own, whole). (pure) */
+export function planBatches<T extends { body: string }>(sections: T[], maxChars = BATCH_CHARS, maxPer = SECTIONS_PER_CALL): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [];
+  let size = 0;
+  for (const x of sections) {
+    if (cur.length && (cur.length >= maxPer || size + x.body.length > maxChars)) {
+      out.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(x);
+    size += x.body.length;
+  }
+  if (cur.length) out.push(cur);
   return out;
+}
+
+/** Run at most `n` at once, results in order. */
+async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) {
+      const k = i++;
+      out[k] = await fn(items[k]);
+    }
+  }));
+  return out;
+}
+
+/** The longest run of words from the notes a field may copy. Longer runs are cut to this and marked. */
+export const MAX_VERBATIM_WORDS = 15;
+/** Trim any run of more than 15 words copied word for word from the notes, and mark it "[trimmed]". (pure) */
+export function trimVerbatim(text: string, notes: string): string {
+  const src = String(text ?? "");
+  const nw = flat(notes).split(" ").filter(Boolean);
+  if (nw.length <= MAX_VERBATIM_WORDS || !src.trim()) return src;
+  const n = MAX_VERBATIM_WORDS + 1;
+  const grams = new Set<string>();
+  for (let i = 0; i + n <= nw.length; i++) grams.add(nw.slice(i, i + n).join(" "));
+  const toks = src.split(/(\s+)/); // words and the spaces between them
+  const words: { tok: number; w: string }[] = [];
+  toks.forEach((t, k) => {
+    const w = flat(t);
+    if (w && !/^\s+$/.test(t)) for (const part of w.split(" ")) words.push({ tok: k, w: part });
+  });
+  const drop = new Set<number>();
+  const mark = new Set<number>();
+  let i = 0;
+  while (i + n <= words.length) {
+    if (!grams.has(words.slice(i, i + n).map((x) => x.w).join(" "))) {
+      i++;
+      continue;
+    }
+    let j = i + n; // the run is words[i .. j-1]
+    while (j < words.length && grams.has(words.slice(j - n + 1, j + 1).map((x) => x.w).join(" "))) j++;
+    const keepTo = words[i + MAX_VERBATIM_WORDS - 1].tok;
+    mark.add(keepTo);
+    for (let k = keepTo + 1; k <= words[j - 1].tok; k++) drop.add(k);
+    i = j;
+  }
+  if (!mark.size) return src;
+  return toks
+    .map((t, k) => (drop.has(k) ? "" : mark.has(k) ? `${t}… [trimmed]` : t))
+    .join("")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 const BUILD_RULES = `You build a study guide for a college student from research notes.
@@ -141,15 +254,16 @@ const flat = (s: string) => s.toLowerCase().replace(/[’']/g, "'").replace(/[^a
 
 /** `notes` = the research notes: a quote is kept only if it's really in them (no quote the model asserted on its own). */
 export function cleanGuide(raw: Partial<Guide> & Record<string, unknown>, sources: { title: string; url: string }[] = [], live = true, notes = ""): Guide {
-  const inNotes = flat(notes);
+  const inNotes = ` ${flat(notes)} `;
+  const trim = (x: string) => (notes ? trimVerbatim(x, notes) : x);
   const sections: GuideSection[] = (Array.isArray(raw.sections) ? raw.sections : [])
     .map((x) => {
       const s = (x ?? {}) as Partial<GuideSection>;
       const quotes = (Array.isArray(s.quotes) ? s.quotes : [])
         .map((q) => ({ text: str(q?.text).replace(/^["“”']+|["“”']+$/g, ""), where: str(q?.where) }))
-        .filter((q) => q.text && q.where && words(q.text) <= MAX_QUOTE_WORDS && !!flat(q.text) && inNotes.includes(flat(q.text)))
+        .filter((q) => q.text && q.where && words(q.text) <= MAX_QUOTE_WORDS && !!flat(q.text) && inNotes.includes(` ${flat(q.text)} `))
         .slice(0, MAX_QUOTES_PER_SECTION);
-      const sec: GuideSection = { heading: str(s.heading), summary: str(s.summary), events: strs(s.events), people: strs(s.people), themes: strs(s.themes), quotes };
+      const sec: GuideSection = { heading: str(s.heading), summary: trim(str(s.summary)), events: strs(s.events).map(trim), people: strs(s.people), themes: strs(s.themes), quotes };
       const empty = !sec.summary && !sec.events.length;
       if (empty || str(s.gap)) sec.gap = str(s.gap) || NOT_FOUND;
       // a "not found" section keeps no content the notes didn't have
@@ -170,14 +284,14 @@ export function cleanGuide(raw: Partial<Guide> & Record<string, unknown>, source
     title: str(raw.title) || "Study guide",
     author: str(raw.author),
     basis,
-    overview: str(raw.overview),
+    overview: trim(str(raw.overview)),
     structure: str(raw.structure),
     sections,
     people: (Array.isArray(raw.people) ? raw.people : []).map((p) => ({ name: str(p?.name), role: str(p?.role) })).filter((p) => p.name).slice(0, 40),
     themes: (Array.isArray(raw.themes) ? raw.themes : []).map((t) => ({ theme: str(t?.theme), explanation: str(t?.explanation) })).filter((t) => t.theme).slice(0, 15),
     questions: strs(raw.questions, 15),
     gaps: [...strs(raw.gaps, 10), ...(sections.some((s) => s.gap) ? [`Sections the sources didn't cover: ${sections.filter((s) => s.gap).map((s) => s.heading).join(", ")}.`] : [])],
-    flashcards: (Array.isArray(raw.flashcards) ? raw.flashcards : []).map((c) => ({ q: str(c?.q), a: str(c?.a) })).filter((c) => c.q && c.a).slice(0, 40),
+    flashcards: (Array.isArray(raw.flashcards) ? raw.flashcards : []).map((c) => ({ q: trim(str(c?.q)), a: trim(str(c?.a)) })).filter((c) => c.q && c.a).slice(0, 40),
     quiz: (Array.isArray(raw.quiz) ? raw.quiz : [])
       .filter((q) => q && str(q.q) && Array.isArray(q.choices) && q.choices.length >= 2)
       .map((q) => ({ q: str(q.q), choices: q.choices.slice(0, 4).map(str), correct: Math.max(0, Math.min(Math.min(3, q.choices.length - 1), Math.round(Number(q.correct) || 0))), why: str(q.why) }))
@@ -221,10 +335,12 @@ export function guideText(g: Guide): string {
 type Block = { type: string; text?: string; content?: unknown; [k: string]: unknown };
 
 /** Research notes for the guide: web search through Milo's own door, like the research box. */
-async function researchNotes(input: string): Promise<{ ok: true; notes: string; sources: { title: string; url: string }[]; live: boolean } | { ok: false; text: string; needSubject?: boolean }> {
+type Notes = { ok: true; notes: string; sources: { title: string; url: string }[]; live: boolean; truncated: boolean; thread: { role: string; content: unknown }[] };
+async function researchNotes(input: string): Promise<Notes | { ok: false; text: string; needSubject?: boolean }> {
   const messages: { role: string; content: unknown }[] = [{ role: "user", content: input }];
   const sources: { title: string; url: string }[] = [];
   let notes = "";
+  let truncated = false;
   for (let turn = 0; turn < 4; turn++) {
     const res = await anthropic({ model: models.smart(), max_tokens: 12000, system: RESEARCH_SYSTEM, tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 6 }], messages }).catch((e) => e as Error);
     if (res instanceof Error) return { ok: false, text: `I couldn't reach the internet: ${res.message}` };
@@ -243,24 +359,37 @@ async function researchNotes(input: string): Promise<{ ok: true; notes: string; 
     notes += blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
     // a long search turn can pause: hand it back to carry on. Notes that hit the token limit are continued
     // (Dec 3 full run: Citizen's notes stopped partway through section VI, so VII was never in the guide).
+    truncated = data.stop_reason === "max_tokens";
     if (data.stop_reason === "pause_turn") messages.push({ role: "assistant", content: blocks });
-    else if (data.stop_reason === "max_tokens") messages.push({ role: "assistant", content: blocks }, { role: "user", content: "Continue the notes from exactly where you stopped, mid-sentence if needed. Don't repeat anything or search again unless you must." });
-    else break;
+    else if (truncated) messages.push({ role: "assistant", content: blocks }, { role: "user", content: "Continue the notes from exactly where you stopped, mid-sentence if needed. Don't repeat anything or search again unless you must." });
+    else {
+      messages.push({ role: "assistant", content: blocks });
+      break;
+    }
   }
   notes = notes.trim();
   if (/^NEED_SUBJECT\b/.test(notes) || /\bNEED_SUBJECT\s*$/.test(notes)) return { ok: false, text: "Which book or topic should I build the study guide for?", needSubject: true };
   if (notes.length < 200) return { ok: false, text: "I couldn't find enough on that to build a real guide. What's the exact title and author?" };
-  return { ok: true, notes, sources, live: true };
+  return { ok: true, notes, sources, live: true, truncated, thread: messages };
 }
 
-async function fromMemory(input: string): Promise<{ ok: true; notes: string; sources: { title: string; url: string }[]; live: boolean } | { ok: false; text: string; needSubject?: boolean }> {
+/** One more research turn in the same thread (the sections the notes left out). Its text, or "" if it failed. */
+async function moreNotes(r: Notes, ask: string): Promise<string> {
+  const thread = [...r.thread, { role: "user", content: ask }];
+  const res = await anthropic({ model: models.smart(), max_tokens: 12000, system: RESEARCH_SYSTEM, ...(r.live ? { tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 3 }] } : {}), messages: thread }).catch(() => null);
+  if (!res?.ok) return "";
+  const data = (await res.json().catch(() => ({}))) as { content?: Block[] };
+  return (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("").trim();
+}
+
+async function fromMemory(input: string): Promise<Notes | { ok: false; text: string; needSubject?: boolean }> {
   const res = await anthropic({ model: models.smart(), max_tokens: 6000, system: `${RESEARCH_SYSTEM}\nYou can't search right now: write the notes only from what you reliably know, and write NOT FOUND wherever you are not sure.`, messages: [{ role: "user", content: input }] });
   if (!res.ok) return { ok: false, text: `I couldn't research that just now (${res.status}).` };
   const data = (await res.json()) as { content?: Block[] };
   const notes = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("").trim();
   if (/NEED_SUBJECT/.test(notes)) return { ok: false, text: "Which book or topic should I build the study guide for?", needSubject: true };
   if (notes.length < 200) return { ok: false, text: "I couldn't find enough on that to build a real guide." };
-  return { ok: true, notes, sources: [], live: false };
+  return { ok: true, notes, sources: [], live: false, truncated: false, thread: [{ role: "user", content: input }, { role: "assistant", content: notes }] };
 }
 
 /**
@@ -276,11 +405,47 @@ export async function buildGuide(ask: string, opts: { about?: string; what?: Mak
     bb("guide", "research_failed", { why: r.text.slice(0, 120), needSubject: !!r.needSubject });
     return r;
   }
-  progress(`Building your guide from ${r.sources.length ? `${new Set(r.sources.map((s) => hostName(s.url))).size} sources` : "what I found"}…`);
+  // the book's own sections, read from the notes; fewer than the notes' STRUCTURE says (or none): ask once more
+  let notes = r.notes;
+  let listed = noteSections(notes);
+  const expected = structureCount(notes);
+  if (!listed.length || (expected && listed.length < expected)) {
+    progress("Finding the sections my notes left out…");
+    const have = listed.map((x) => x.heading).join(", ");
+    const more = await moreNotes(
+      r,
+      listed.length
+        ? `Your STRUCTURE says ${expected} sections but the notes have SECTION blocks for only ${listed.length} (${have.slice(0, 600)}). Write the SECTION blocks that are missing, in the book's order, in the same format ("SECTION: <its real name>" then the notes). Write NOT FOUND under any you can't find.`
+        : `Your notes have no SECTION blocks. Write one "SECTION: <its real name>" block for every part / section / chapter of the work, in order, with the notes for each (NOT FOUND if you can't find it).`
+    );
+    if (more) {
+      notes = `${notes}\n${more}`;
+      const again = noteSections(more);
+      // the retry's blocks go where they belong: after what we had (the prompt asks for the missing ones in order)
+      listed = listed.length ? [...listed, ...again.filter((x) => !listed.some((y) => flat(y.heading) === flat(x.heading)))] : again;
+    }
+  }
+  if (!listed.length) {
+    bb("guide", "no_sections", { chars: notes.length });
+    return { ok: false, text: "I couldn't work out how that book is divided, so I didn't guess. What's the exact title and author?" };
+  }
+  const notesList: string[] = [];
+  // still fewer than the book has: visible gaps, never a silent drop
+  if (expected && listed.length < expected) {
+    for (let k = listed.length + 1; k <= Math.min(expected, MAX_SECTIONS); k++) listed.push({ heading: `Section ${k} (not in my notes)`, body: "NOT FOUND" });
+    notesList.push(`My notes had ${listed.length - (expected - Math.min(expected, MAX_SECTIONS))} of the book's ${expected} sections; the ones marked "not in my notes" are missing.`);
+  }
+  if (listed.length > MAX_SECTIONS) {
+    notesList.push(`This book has ${listed.length} sections. This guide covers the first ${MAX_SECTIONS}; ask Milo for the rest.`);
+    listed = listed.slice(0, MAX_SECTIONS);
+  }
+  if (r.truncated) notesList.push("Milo's research notes were cut off at the end, so the last part of the book may be missing.");
+
+  progress(`Building your guide from ${r.sources.length ? `${new Set(r.sources.map((x) => hostName(x.url))).size} sources` : "what I found"}…`);
   const system = `${persona()}\n${BUILD_RULES}${opts.course ? ` The class is ${opts.course}.` : ""}`;
-  const head = r.notes.split(/^\s*SECTION:/m)[0].slice(0, 6000);
-  const listed = noteSections(r.notes);
-  const sectionsCall = (want: { heading: string; body: string }[] | null) =>
+  const head = notes.split(/^\s*(?:#{1,6}\s*)?(?:\*\*)?SECTION\b/im)[0].slice(0, 6000);
+  const numbered = listed.map((x, i) => ({ ...x, n: i + 1 }));
+  const sectionsCall = (want: typeof numbered) =>
     callTool<{ sections?: unknown[] }>(
       {
         model: models.smart(),
@@ -291,50 +456,52 @@ export async function buildGuide(ask: string, opts: { about?: string; what?: Mak
         messages: [
           {
             role: "user",
-            content: want
-              ? `The student's request: "${ask.slice(0, 600)}"\n\nWrite exactly these sections, in this order:\n${want.map((w) => `- ${w.heading}`).join("\n")}\n\nResearch notes (your ONLY source):\n${head}\n\n${want.map((w) => `SECTION: ${w.heading}\n${w.body}`).join("\n\n").slice(0, 30000)}`
-              : `The student's request: "${ask.slice(0, 600)}"\n\nWrite every section of the work, in its order.\n\nResearch notes (your ONLY source):\n${r.notes.slice(0, 40000)}`,
+            content: `The student's request: "${ask.slice(0, 600)}"\n\nWrite exactly these sections, in this order, each with its number as n:\n${want.map((w) => `${w.n}. ${w.heading}`).join("\n")}\n\nResearch notes (your ONLY source):\n${head}\n\n${want.map((w) => `SECTION ${w.n}: ${w.heading}\n${w.body}`).join("\n\n")}`,
           },
         ],
       },
       SECTIONS_TOOL.name
     );
-  const asSections = (d: { sections?: unknown[] } | null) => (Array.isArray(d?.sections) ? (d!.sections as Partial<GuideSection>[]) : []);
-  const key = (h: string) => flat(String(h ?? ""));
-  /** One batch: what came back, then one retry for anything it dropped, then a marked gap (never silently lost). */
-  const batch = async (want: { heading: string; body: string }[]): Promise<Partial<GuideSection>[]> => {
-    const got = new Map<string, Partial<GuideSection>>();
-    const take = (list: Partial<GuideSection>[]) => list.forEach((x) => x?.heading && !got.has(key(x.heading)) && got.set(key(x.heading), x));
+  const asSections = (d: { sections?: unknown[] } | null) => (Array.isArray(d?.sections) ? (d!.sections as (Partial<GuideSection> & { n?: number })[]) : []);
+  /** One batch: matched by number (two "Chapter 1"s never collide), else by heading in order; one retry for anything
+   *  it dropped; then a marked gap (never silently lost). */
+  const batch = async (want: typeof numbered): Promise<Partial<GuideSection>[]> => {
+    const got = new Map<number, Partial<GuideSection>>();
+    const take = (list: (Partial<GuideSection> & { n?: number })[], from: typeof numbered) => {
+      const free = from.filter((w) => !got.has(w.n));
+      for (const x of list) {
+        if (!x) continue;
+        const byN = typeof x.n === "number" ? free.find((w) => w.n === x.n) : undefined;
+        const w = byN ?? free.find((y) => !got.has(y.n) && flat(y.heading) === flat(String(x.heading ?? "")));
+        if (w && !got.has(w.n)) got.set(w.n, x);
+      }
+    };
     const first = await sectionsCall(want);
-    take(first.ok ? asSections(first.data) : []);
-    const missing = want.filter((w) => !got.has(key(w.heading)));
+    take(first.ok ? asSections(first.data) : [], want);
+    const missing = want.filter((w) => !got.has(w.n));
     if (missing.length) {
       const again = await sectionsCall(missing);
-      take(again.ok ? asSections(again.data) : []);
+      take(again.ok ? asSections(again.data) : [], missing);
     }
     return want.map((w) => {
-      const x = got.get(key(w.heading));
+      const x = got.get(w.n);
+      if (w.body.trim() === "NOT FOUND") return { heading: w.heading, summary: "", events: [], people: [], themes: [], quotes: [], gap: NOT_FOUND };
       return x ? { ...x, heading: w.heading } : { heading: w.heading, summary: "", events: [], people: [], themes: [], quotes: [], gap: UNFINISHED };
     });
   };
-  const batches: { heading: string; body: string }[][] = [];
-  for (let i = 0; i < listed.length; i += SECTIONS_PER_CALL) batches.push(listed.slice(i, i + SECTIONS_PER_CALL));
-  const [front, ...parts] = await Promise.all([
-    callTool<Record<string, unknown>>({ model: models.smart(), max_tokens: 9000, system, tools: [FRONT_TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content: `The student's request: "${ask.slice(0, 600)}"\n\nResearch notes (your ONLY source):\n${r.notes.slice(0, 40000)}` }] }, FRONT_TOOL.name),
-    ...(batches.length ? batches.map((b) => batch(b)) : [sectionsCall(null).then((x) => (x.ok ? asSections(x.data) : []))]),
+  const batches = planBatches(numbered);
+  const [front, parts] = await Promise.all([
+    callTool<Record<string, unknown>>({ model: models.smart(), max_tokens: 9000, system, tools: [FRONT_TOOL], tool_choice: { type: "auto" }, messages: [{ role: "user", content: `The student's request: "${ask.slice(0, 600)}"\n\nResearch notes (your ONLY source):\n${notes.slice(0, 40000)}` }] }, FRONT_TOOL.name),
+    pool(batches, MAX_PARALLEL, batch),
   ]);
-  const sections = (parts as Partial<GuideSection>[][]).flat();
-  if (!front.ok && !sections.some((x) => x.summary)) {
-    bb("guide", "build_failed", { why: front.ok ? "no sections" : front.text.slice(0, 120) });
-    return { ok: false, text: "I couldn't finish building the guide. Try again in a minute." };
-  }
+  const sections = parts.flat();
   if (!sections.some((x) => str(x.summary) || (Array.isArray(x.events) && x.events.length))) {
-    bb("guide", "build_failed", { why: "no section content" });
+    bb("guide", "build_failed", { why: front.ok ? "no section content" : front.text.slice(0, 120) });
     return { ok: false, text: "I couldn't finish building the guide. Try again in a minute." };
   }
-  const guide = cleanGuide({ ...(front.ok ? front.data : {}), sections } as Partial<Guide> & Record<string, unknown>, r.sources, r.live, r.notes);
-  if (!guide.sections.length) return { ok: false, text: "I couldn't work out how that book is organized. What's the exact title and author?" };
+  const guide = cleanGuide({ ...(front.ok ? front.data : {}), sections } as Partial<Guide> & Record<string, unknown>, r.sources, r.live, notes);
+  guide.gaps = [...notesList, ...guide.gaps];
   const text = guideText(guide);
-  bb("guide", "built", { ms: Date.now() - t0, sections: guide.sections.length, batches: batches.length, gaps: guide.sections.filter((s) => s.gap).length, chars: text.length, cards: guide.flashcards.length, quiz: guide.quiz.length, sources: guide.sources.length, live: r.live, front: front.ok });
+  bb("guide", "built", { ms: Date.now() - t0, sections: guide.sections.length, batches: batches.length, expected, gaps: guide.sections.filter((s) => s.gap).length, chars: text.length, cards: guide.flashcards.length, quiz: guide.quiz.length, sources: guide.sources.length, live: r.live, front: front.ok });
   return { ok: true, guide, text, live: r.live };
 }

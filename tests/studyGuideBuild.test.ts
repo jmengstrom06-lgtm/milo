@@ -124,7 +124,7 @@ const EXTRAS = {
 const useSections = () => {
   toolData = { study_guide_front: { ...SECTIONS, sections: undefined, ...EXTRAS } };
   sectionsFor = (user) => {
-    const want = [...user.matchAll(/^- (.+)$/gm)].map((m) => m[1]);
+    const want = [...user.matchAll(/^\d+\. (.+)$/gm)].map((m) => m[1]);
     return { sections: want.map((h) => ({ ...SECTIONS.sections.find((x) => x.heading === `Section ${h}`)!, heading: h })) };
   };
 };
@@ -250,7 +250,7 @@ describe("review #142", () => {
       study_guide_front: { title: "A Long Novel", author: "Someone", basis: "", overview: "o", structure: "Twenty chapters.", gaps: [], ...EXTRAS },
     };
     sectionsFor = (user) => {
-      const hs = [...user.matchAll(/^- (Chapter \d+)$/gm)].map((m) => m[1]);
+      const hs = [...user.matchAll(/^\d+\. (Chapter \d+)$/gm)].map((m) => m[1]);
       batches.push(hs);
       return { sections: hs.map((h) => ({ heading: h, summary: `Summary of ${h}.`, events: ["e"], people: ["A"], themes: ["time"], quotes: [] })) };
     };
@@ -268,7 +268,7 @@ describe("review #142", () => {
     toolData = { study_guide_front: { title: "Book", author: "", basis: "", overview: "o", structure: "Three parts.", gaps: [], ...EXTRAS } };
     const seen: string[][] = [];
     sectionsFor = (user) => {
-      const hs = [...user.matchAll(/^- (Part \d+)$/gm)].map((m) => m[1]);
+      const hs = [...user.matchAll(/^\d+\. (Part \d+)$/gm)].map((m) => m[1]);
       seen.push(hs);
       // the first try drops Part 3; the retry never returns it either
       return { sections: hs.filter((h) => h !== "Part 3").map((h) => ({ heading: h, summary: "s", events: ["e"], people: [], themes: [], quotes: [] })) };
@@ -293,7 +293,7 @@ describe("Dec 3 full run: research notes cut off at max_tokens", () => {
       return new Response(JSON.stringify(n++ === 0 ? { stop_reason: "max_tokens", content: [{ type: "text", text: part1 }] } : { stop_reason: "end_turn", content: [{ type: "text", text: part2 }] }), { status: 200 });
     };
     toolData = { study_guide_front: { title: "Citizen", author: "Claudia Rankine", basis: "", overview: "o", structure: "Seven sections.", gaps: [], ...EXTRAS } };
-    sectionsFor = (user) => ({ sections: [...user.matchAll(/^- (.+)$/gm)].map((m) => ({ heading: m[1], summary: `About ${m[1]}.`, events: ["e"], people: [], themes: [], quotes: [] })) });
+    sectionsFor = (user) => ({ sections: [...user.matchAll(/^\d+\. (.+)$/gm)].map((m) => ({ heading: m[1], summary: `About ${m[1]}.`, events: ["e"], people: [], themes: [], quotes: [] })) });
     const r = await buildGuide("make me a detailed study guide for the book Citizen");
     expect(r.ok).toBe(true);
     if (!r.ok) return;

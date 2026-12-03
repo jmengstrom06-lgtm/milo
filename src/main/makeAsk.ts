@@ -94,31 +94,88 @@ export function ownMaterial(said: string): boolean {
   return OWN.test(t);
 }
 
-/** Words that make an ordinary subject look like a title: never a book on their own ("Organizational Behavior"). */
-const SUBJECTS = /^(?:intro(?:duction)?|to|biology|bio|chemistry|chem|physics|statistics|stats|statistical|analysis|psychology|psych|calculus|calc|algebra|geometry|history|economics|econ|accounting|finance|marketing|management|organizational|behavior|strategy|geology|earth|understanding|the|criminal|justice|sociology|philosophy|english|writers|american|composition|spanish|french|government|political|science|computer|nursing|anatomy|physiology|art|music|religion|ethics|lab|general|principles|of|and|i|ii|iii|101|exam|final|midterm|chapter|unit|module|week|quiz|test|lecture|notes|study|guide|review|sheet|class|course)$/i;
-/** A title the student typed: in quotes, or two+ Title-Case words after "for / on / of / about" that aren't just a
- *  subject name. Voice-to-text often loses the capitals: then "the book" / "novel" / "by <author>" decide. (pure) */
-export function workTitle(said: string): string | null {
-  const s = String(said ?? "").replace(/[“”]/g, '"');
-  const q = s.match(/"([^"]{2,80})"/);
-  if (q) return q[1].trim();
-  const by = s.match(/^\s*([A-Z0-9][^,.!?]{1,80}?\sby\s[A-Z][\w.'-]+(?:\s[A-Z][\w.'-]+){0,3})/);
-  if (by) return by[1].trim();
-  const m = s.match(/\b(?:for|on|of|about)\s+((?:[A-Z0-9][\w'’:-]*|of|and|the|a|an|in|to|for|on|at)(?:\s+(?:[A-Z0-9][\w'’:-]*|of|and|the|a|an|in|to|for|on|at)){0,9})/);
-  if (!m) return null;
-  const words = m[1].replace(/\s+(?:of|and|the|a|an|in|to|for|on|at)$/i, "").split(/\s+/);
-  // a title starts with a capital ("The Great Gatsby"); "the French Revolution" is a topic
-  if (!/^[A-Z0-9]/.test(words[0])) return null;
-  const caps = words.filter((w) => /^[A-Z0-9]/.test(w));
-  if (caps.length < 2 && !(caps.length === 1 && /^\d{3,4}$/.test(caps[0]))) return null;
-  if (caps.every((w) => SUBJECTS.test(w.replace(/[^\w]/g, "")))) return null;
-  return words.join(" ");
+/** School subjects: a study guide "for Organic Chemistry" is class material, not a book (no question asked). */
+const SUBJECT_WORDS = new Set("intro introduction to biology bio cell cellular molecular organic inorganic chemistry chem physics statistics stats statistical analysis psychology psych social cognitive developmental abnormal calculus calc algebra linear geometry trigonometry precalculus history economics econ micro macro microeconomics macroeconomics accounting finance marketing management organizational behavior strategy geology earth understanding criminal justice sociology philosophy english composition spanish french german government political science computer nursing anatomy physiology art music religion ethics lab general principles of and the i ii iii iv 101 102 201 exam final midterm chapter unit module week quiz test lecture notes study guide review sheet class course genetics ecology evolution microbiology biochemistry".split(" "));
+
+const PRONOUN_OBJ = /^(?:it|this|that|them|these|those|this one|that one|the (?:same|whole) (?:thing|one))$/;
+/** "for my stamp collection", "for our lab": the student's own things, never a title. */
+const MINE = /^(?:my|our|your|his|her|their)\b/;
+/** Where the object phrase of "a study guide for <X>" ends. */
+const OBJ_END = /\s*(?:[,.!?;]|\s-\s|-\s|\s(?:covering|that|which|so (?:that|i)|and (?:whether|tell|then|also|make|go)|chapter[- ]by[- ]chapter|section[- ]by[- ]section|every (?:chapter|section)|each (?:chapter|section)|in detail|please|for me|go$|by (?:next|this|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|the end|end|noon|midnight|\d))).*$/i;
+
+/** "by Toni Morrison", "by toni morrison": a plausible person, not "by next friday", "by tomorrow", "by the end". */
+const NOT_NAME = new Set("next this that the a an tomorrow tonight today now then monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december week weekend month end noon midnight morning afternoon evening night hand myself yourself himself herself email text phone topic chapter section unit class lecture date deadline time default far all heart".split(" "));
+const BY_NAME = /\bby\s+([A-Za-z][a-z'.-]+(?:\s+[A-Za-z][a-z'.-]+){1,3})/g;
+export function byName(said: string): string | null {
+  for (const m of String(said ?? "").matchAll(BY_NAME)) {
+    const words = m[1].split(/\s+/).filter((w) => !/^(?:and|whether|covering|for|to|so|then|please|go)$/i.test(w));
+    const name = [];
+    for (const w of words) {
+      if (/^(?:and|whether|covering|for|to|so|then|please|go|in|on|at|with)$/i.test(w)) break;
+      name.push(w);
+    }
+    if (name.length < 2 || name.length > 4) continue;
+    if (name.some((w) => NOT_NAME.has(w.toLowerCase().replace(/[^a-z]/g, "")) || w.length < 2)) continue;
+    return name.join(" ");
+  }
+  return null;
 }
 
-const WORK = /\b(?:the book|this book|that book|a book|books?|novels?|novella|the play|a play|plays? by|poems?|poetry|poetry collection|collection|memoir|epic|short stor(?:y|ies)|graphic novel|autobiography|biography of)\b|\bby [a-z]+ [a-z]+\b/;
-/** A study guide for a BOOK (a published work), so the builder researches it: a book word, a title, or an author.
- *  Class material never counts. (pure) */
-export function bookAsk(said: string): boolean {
-  if (ownMaterial(said)) return false;
-  return WORK.test(norm(said)) || workTitle(said) != null;
+const QUOTED = /["“]([^"”]{2,80})["”]/;
+const BOOK_WORD = /\b(?:books?|novels?|novella|plays?|poems?|poetry|memoirs?|short stor(?:y|ies)|graphic novel|epic poem)\b/;
+
+/**
+ * The work a request names: a quoted title, "<Title> by <Author>" or "<Title>: <Subtitle>" at the start (how the
+ * router writes a research topic), or the object of "a study guide for <X>". Any capitalization. Null for a pronoun
+ * ("for it"), the student's own stuff ("for my notes"), or nothing. (pure)
+ */
+export function workTitle(said: string): string | null {
+  const s = String(said ?? "").replace(/[“”]/g, '"').trim();
+  const q = s.match(/"([^"]{2,80})"/);
+  if (q) return q[1].trim();
+  const clean = (x: string) => x.replace(OBJ_END, "").replace(/\s+(?:book|novel|play|poem)$/i, "").trim();
+  // "Citizen: An American Lyric by Claudia Rankine, and whether..." / "Citizen: An American Lyric- do some research"
+  const lead = s.match(/^([A-Z0-9][^,;!?]*?)(?=\s*(?:-|,|\band whether\b|\band tell\b|$))/);
+  if (lead && (/:/.test(lead[1]) || byName(lead[1])) && lead[1].split(/\s+/).length <= 14) return lead[1].trim();
+  const after = s.match(/\b(?:study ?guides?|review (?:guides?|sheets?)|study sheets?|cheat ?sheets?|(?:chapter|section)[- ]by[- ](?:chapter|section) (?:guide|breakdown|summary)|breakdown|notes|flash ?cards?|practice (?:tests?|exams?))\s+(?:that \w+ (?:into|through) )?(?:for|on|of|about|covering)\s+(.+)$/i);
+  if (!after) return null;
+  let x = clean(after[1]);
+  // "for the book 1984", "for the novel Beloved": the title after the book word
+  x = x.replace(/^(?:the|a|this)\s+(?:book|novel|play|poem|memoir)\s+(?=\S)/i, "");
+  const low = x.toLowerCase();
+  if (!x || PRONOUN_OBJ.test(low) || MINE.test(low) || x.split(/\s+/).length > 10) return null;
+  return x;
+}
+
+/** How sure Milo is that a study guide is for a BOOK. strong: run the book builder. weak: a bare title-like phrase,
+ *  so ask with one tap ("Is Hamlet a book?"). none: Milo's existing Notes / Study feature. `topic` = the open research
+ *  box's topic: it counts only if it passes the same test as strong. (pure) */
+export type BookSignal = { level: "strong" | "weak" | "none"; title: string | null };
+export function bookSignal(said: string, topic?: string): BookSignal {
+  const none: BookSignal = { level: "none", title: null };
+  if (ownMaterial(said)) return none;
+  const t = norm(said);
+  const title = workTitle(said);
+  if (BOOK_WORD.test(t) || byName(said) || QUOTED.test(String(said ?? ""))) return { level: "strong", title };
+  const topicSig = topic ? bookSignal(topic) : none;
+  const topicTitle = topic ? workTitle(topic) : null;
+  if (!title) return topicSig.level === "strong" ? { level: "strong", title: topicTitle } : none;
+  const words = flatWords(title).filter((w) => !/^(?:the|a|an|of|and)$/.test(w));
+  if (!words.length || words.every((w) => SUBJECT_WORDS.has(w))) return none;
+  // the book in the research box, named again ("a study guide for Citizen" while researching Citizen)
+  if (topicSig.level === "strong" && topicTitle && words.every((w) => flatWords(topicTitle).includes(w))) return { level: "strong", title: topicTitle };
+  return { level: "weak", title };
+}
+const flatWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+
+/** The one-tap question for a weak signal. Only shown: nothing runs until the student taps. The book button's words
+ *  are a strong signal ("the book"); the other is the student's own class material. (pure) */
+export function bookChoice(title: string): { question: string; choices: { label: string; say: string }[] } {
+  return {
+    question: `Is ${title} a book?`,
+    choices: [
+      { label: "Chapter-by-chapter book guide", say: `make me a chapter by chapter study guide for the book ${title}` },
+      { label: "Study guide from my class stuff", say: `make me a study guide for ${title} from my class notes` },
+    ],
+  };
 }

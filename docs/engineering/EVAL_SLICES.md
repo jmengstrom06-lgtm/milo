@@ -10,7 +10,7 @@ run on the exact commit that was reviewed (docs/engineering/MILO_AUTOMATION_RUNB
 
 Always full: area (every case is its own category).
 
-## router: 60 of 148
+## router: 63 of 154
 
 Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used only by hand.
 
@@ -144,15 +144,21 @@ Runs FULL in `checks` on every push (it costs about 2 cents); the slice is used 
 | x | guide | i need a detailed study guide that dives into the book chapter by chapter. this study guide shopuld teach me a |
 | x | guide | i need a detailed study guide that dives into the book chapter by chapter. this study guide should teach me ab |
 |  | guide | make me a detailed chapter by chapter study guide for it {"researchOpen":true,"researchTopic":"Citizen: An Ame |
-| x | guide | create a study guide for Citizen {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia R |
+|  | guide | create a study guide for Citizen {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia R |
 |  | guide | ok write me a study guide for this book then {"researchOpen":true,"researchTopic":"Citizen: An American Lyric  |
-|  | guide | build me a study guide for The Great Gatsby {} |
-|  | kit | can you make me a study guide on the French Revolution {} |
-|  | guide | study guide for Of Mice and Men, every chapter, go {} |
+|  | ask | build me a study guide for The Great Gatsby {} |
+| x | guide | build me a study guide for the novel The Great Gatsby {} |
+|  | guide | make me a study guide for Beloved by Toni Morrison {} |
+|  | ask | make a study guide for Hamlet {} |
+|  | kit | study guide for Organic Chemistry {} |
+|  | kit | make me a study guide by next friday {} |
+|  | kit | make me a study guide for it {"researchOpen":true,"researchTopic":"How does photosynthesis work?"} |
+| x | ask | can you make me a study guide on the French Revolution {} |
+| x | ask | study guide for Of Mice and Men, every chapter, go {} |
 |  | kit | make me flashcards for the book {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Ra |
 |  | kit | make me a practice test on it {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Claudia Rank |
 | x | kit | make detailed notes on the book for me {"researchOpen":true,"researchTopic":"Citizen: An American Lyric by Cla |
-|  | kit | make me a study guide for chapter 3 of my bio notes {} |
+| x | kit | make me a study guide for chapter 3 of my bio notes {} |
 | x | kit | make me a study guide for the final exam in stats {} |
 | x | kit | make me a study guide from my uploaded slides {} |
 | x | kit | make me a study guide for this unit {} |

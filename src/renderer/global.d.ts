@@ -133,7 +133,7 @@ declare global {
     | { type: "cite"; url: string; title: string }
     | { type: "done"; answer: string; top: string | null; live: boolean }
     | { type: "error"; text: string }
-    | { type: "handoff"; what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "route" | "after" };
+    | { type: "handoff"; what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "route" | "after"; ask?: { question: string; choices: { label: string; say: string }[] } };
 
   // Electron <webview> (live web pages inside the research panel)
   namespace JSX {
