@@ -4657,7 +4657,7 @@ export default function App() {
 
       // ---- "What?", "wow", "look at that" said to someone else in the follow window: not for Milo (Dec 2: a stray
       // "What?" was glued onto a finished search and ran it again).
-      if (!addressed && !pendingRef.current && lastRun.current && Date.now() - lastRun.current.at < 15000 && isReaction(text)) {
+      if (!addressed && !pushToTalk && !pendingRef.current && !radarViewRef.current && lastRun.current && Date.now() - lastRun.current.at < 15000 && isReaction(text)) {
         bb("ignored_reaction", { text });
         return;
       }

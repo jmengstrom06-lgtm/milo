@@ -234,3 +234,15 @@ describe("'do the whole thing for me' with the due list up", () => {
   it("no list up: not the radar's", () => expect(parseRadar("do the entire thing for me right now", false)).toBeNull());
   it("the offer hears 'entire' too", () => expect(parseOfferAnswer("do the entire thing for me right now")).toBe("do"));
 });
+
+// Review of #130: with the due list up, these must never start a do-it-for-me job.
+describe("due list: not an ask to do it", () => {
+  it.each(["don't do it for me", "I don't want you to do it for me", "please don't do the whole thing for me", "I'm slammed", "I'm swamped this week", "I'm out of time, what else is due"])(
+    "%s",
+    (said) => expect(parseRadar(said, true)?.do).not.toBe("do_first")
+  );
+  it("a negated offer answer is not a yes", () => expect(parseOfferAnswer("don't do it for me")).not.toBe("do"));
+  it("still do: 'I don't know, just do it for me'", () => expect(parseOfferAnswer("I don't know, just do it for me")).toBe("do"));
+  it("'and turn it in' on the list still means do the first one (never submitted)", () =>
+    expect(parseRadar("do the entire thing for me and turn it in", true)).toEqual({ do: "do_first" }));
+});
