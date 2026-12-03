@@ -281,3 +281,26 @@ describe("review #142", () => {
     expect(r.guide.sections[2].gap).toMatch(/couldn't finish/i);
   });
 });
+
+describe("Dec 3 full run: research notes cut off at max_tokens", () => {
+  it("notes that stop at the token limit are continued, so the last sections (Citizen's VII) are never lost", async () => {
+    const part1 = `SUBJECT: Citizen.\nSTRUCTURE: Seven sections.\n${["I", "II", "III", "IV", "V"].map((n) => `SECTION: ${n}\nWhat section ${n} covers, in detail.`).join("\n")}\nSECTION: VI\nThe Situation videos: Hurricane Katrina, Trayvon`;
+    const part2 = ` Martin.\nSECTION: VII\nThe closing lyric on grief.\nPEOPLE: you.`;
+    const bodies: Record<string, unknown>[] = [];
+    let n = 0;
+    next = (body) => {
+      bodies.push(JSON.parse(JSON.stringify(body)));
+      return new Response(JSON.stringify(n++ === 0 ? { stop_reason: "max_tokens", content: [{ type: "text", text: part1 }] } : { stop_reason: "end_turn", content: [{ type: "text", text: part2 }] }), { status: 200 });
+    };
+    toolData = { study_guide_front: { title: "Citizen", author: "Claudia Rankine", basis: "", overview: "o", structure: "Seven sections.", gaps: [], ...EXTRAS } };
+    sectionsFor = (user) => ({ sections: [...user.matchAll(/^- (.+)$/gm)].map((m) => ({ heading: m[1], summary: `About ${m[1]}.`, events: ["e"], people: [], themes: [], quotes: [] })) });
+    const r = await buildGuide("make me a detailed study guide for the book Citizen");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(bodies).toHaveLength(2);
+    const msgs = bodies[1].messages as { role: string; content: unknown }[];
+    expect(msgs.at(-2)?.role).toBe("assistant");
+    expect(String(msgs.at(-1)?.content)).toMatch(/continue/i);
+    expect(r.guide.sections.map((s) => s.heading)).toEqual(["I", "II", "III", "IV", "V", "VI", "VII"]);
+  });
+});

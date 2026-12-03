@@ -225,8 +225,8 @@ async function researchNotes(input: string): Promise<{ ok: true; notes: string; 
   const messages: { role: string; content: unknown }[] = [{ role: "user", content: input }];
   const sources: { title: string; url: string }[] = [];
   let notes = "";
-  for (let turn = 0; turn < 3; turn++) {
-    const res = await anthropic({ model: models.smart(), max_tokens: 8000, system: RESEARCH_SYSTEM, tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 6 }], messages }).catch((e) => e as Error);
+  for (let turn = 0; turn < 4; turn++) {
+    const res = await anthropic({ model: models.smart(), max_tokens: 12000, system: RESEARCH_SYSTEM, tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 6 }], messages }).catch((e) => e as Error);
     if (res instanceof Error) return { ok: false, text: `I couldn't reach the internet: ${res.message}` };
     if (!res.ok) {
       const detail = await res.text().catch(() => "");
@@ -241,9 +241,11 @@ async function researchNotes(input: string): Promise<{ ok: true; notes: string; 
         for (const r of b.content as { type?: string; url?: string; title?: string }[]) if (r?.type === "web_search_result" && r.url) sources.push({ url: r.url, title: r.title || r.url });
     }
     notes += blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
-    // a long search turn can pause: hand it back to carry on
-    if (data.stop_reason !== "pause_turn") break;
-    messages.push({ role: "assistant", content: blocks });
+    // a long search turn can pause: hand it back to carry on. Notes that hit the token limit are continued
+    // (Dec 3 full run: Citizen's notes stopped partway through section VI, so VII was never in the guide).
+    if (data.stop_reason === "pause_turn") messages.push({ role: "assistant", content: blocks });
+    else if (data.stop_reason === "max_tokens") messages.push({ role: "assistant", content: blocks }, { role: "user", content: "Continue the notes from exactly where you stopped, mid-sentence if needed. Don't repeat anything or search again unless you must." });
+    else break;
   }
   notes = notes.trim();
   if (/^NEED_SUBJECT\b/.test(notes) || /\bNEED_SUBJECT\s*$/.test(notes)) return { ok: false, text: "Which book or topic should I build the study guide for?", needSubject: true };
