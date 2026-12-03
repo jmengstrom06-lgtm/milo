@@ -57,11 +57,11 @@
     "dotenv": "^16.4.5",
     "electron-updater": "^6.3.9",
     "katex": "^0.19.1",
-    "onnxruntime-node": "1.23.2",
+    "onnxruntime-node": "1.31.1",
     "pdf-lib": "^1.17.1",
     "phonemize": "2.0.1",
     "quickjs-emscripten-core": "0.32.0",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/katex": "^0.16.8",
@@ -74,7 +74,7 @@
     "cross-env": "^7.0.3",
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
-    "playwright": "^1.49.1",
+    "playwright": "^1.65.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tsx": "^4.23.15",
