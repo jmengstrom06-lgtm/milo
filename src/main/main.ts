@@ -101,7 +101,7 @@ import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
 import { looksLikeRubric, prefs, setPrefs, type Prefs } from "./prefs";
-import { checkSetting, chooseLms, d2lFlowChoice, needsConfirm, waitlistLine, type LmsPick } from "./lms/registry";
+import { checkSetting, chooseLms, d2lFlowChoice, displayHost, needsConfirm, waitlistLine, type LmsPick } from "./lms/registry";
 import { forgetLms, lmsName as lmsDisplayName, moodleSignIn, readLms } from "./lms/live";
 import { storeText } from "./lms/storeText";
 import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, type ReportDeps, type ReportInput } from "./wrongReport";
@@ -1608,8 +1608,10 @@ ipcMain.handle("milo:lms-choose", async (e, url: string, picked?: string) => {
   const ask = needsConfirm(existing, next, c.sure);
   if (ask !== "none") {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined;
-    const message = ask === "change" ? `Change your class site from ${existing!.host} to ${c.host}?` : `Is ${c.host} your school's ${c.name}?`;
-    const opts = { type: "question" as const, buttons: ["Yes, that's my school", "Cancel"], defaultId: 1, cancelId: 1, message, detail: `Milo will read your classes only from ${c.host}.` };
+    const shown = displayHost(c.host);
+    const message = ask === "change" ? `Change your class site from ${displayHost(existing!.host).text} to ${shown.text}?` : `Is ${shown.text} your school's ${c.name}?`;
+    const detail = `Milo will read your classes only from ${shown.text}.${shown.warn ? `\n\n${shown.warn}` : ""}`;
+    const opts = { type: shown.warn ? ("warning" as const) : ("question" as const), buttons: ["Yes, that's my school", "Cancel"], defaultId: 1, cancelId: 1, message, detail };
     const r = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
     if (r.response !== 0) return { ok: false, reason: "cancelled", kind: c.kind, guess: null, line: "" };
   }

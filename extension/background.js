@@ -171,16 +171,14 @@ async function run(cmd, args) {
       return { version: chrome.runtime.getManifest().version, d2l: true, lms: Object.keys(LMS_PATHS) };
     case "d2l_fetch": {
       // Read the student's D2L with the sign-in they already have in Chrome. Only D2L's own addresses
-      // (https, a /d2l/ or course-file /content/ path), only reading (GET), never following a redirect. Never anything else.
+      // (https, a /d2l/ or course-file /content/ path), only reading (GET). Never anything else, never sending anything.
       const u = d2lUrlOk(args.url);
       if (!u) throw new Error("Only D2L pages");
-      // never follow a redirect with the student's sign-in: Chrome hides where an opaque redirect goes, so any
-      // redirect is answered as "sign in" (Milo then uses its own sign-in) instead of being followed blind
-      const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "manual" });
-      if (r.type === "opaqueredirect" || (r.status >= 300 && r.status < 400)) return { s: 401, t: "", b: null, url: "", redirect: true };
+      const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "follow" });
       const type = r.headers.get("content-type") || "";
-      // sent somewhere else (usually the school's sign-in page): report where, never pass that page back
-      if (!d2lHostOk(new URL(r.url).hostname)) return { s: 401, t: "", b: null, url: r.url };
+      // sent somewhere else (usually the school's sign-in page), or off D2L's own paths: report where, never pass
+      // that page back
+      if (!d2lHostOk(new URL(r.url).hostname) || !/^\/(d2l|content)\//.test(new URL(r.url).pathname)) return { s: 401, t: "", b: null, url: r.url };
       if (!args.binary) return { s: r.status, t: type, b: (await r.text()).slice(0, 4e6), url: r.url };
       if (!r.ok) return { s: r.status, t: type, b: null, url: r.url };
       const buf = new Uint8Array(await r.arrayBuffer());

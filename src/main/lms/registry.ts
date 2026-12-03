@@ -6,6 +6,8 @@
 // - the waitlist: an LMS Milo can't read yet gets a friendly message, never an error.
 // Pure: no Electron here.
 
+import { domainToUnicode } from "node:url";
+
 export type LmsKind = "d2l" | "canvas" | "blackboard" | "moodle";
 /** ready = works today. preview = the adapter is built and passes against the test servers, but hasn't been
  *  checked with a real school account yet: students still see the waitlist unless previews are turned on. */
@@ -168,11 +170,18 @@ export function needsConfirm(existing: LmsSetting | null, next: LmsSetting, sure
 }
 
 // ---------- sign-in windows ----------
-/** Sign-in pages a school may send the student through (its own domain is allowed separately). */
-const SSO = /(^|\.)(okta\.com|oktapreview\.com|microsoftonline\.com|microsoft\.com|live\.com|duosecurity\.com|google\.com|accounts\.google\.com|shibboleth\.net|incommon\.org|onelogin\.com|pingone\.com|pingidentity\.com|auth0\.com|cas\.[a-z0-9.-]+)$/;
-/** The registrable part of a host, roughly (school.edu for moodle.school.edu): sign-in pages often live there. */
-const siteOf = (h: string) => h.split(".").slice(-2).join(".");
-/** May the Moodle sign-in window go here? The school's host, its own domain, or a known sign-in service. (pure) */
+/** Public suffixes a school's domain sits under (school.ac.uk, not ac.uk). Small on purpose: the common school ones. */
+const PUBLIC_2 = new Set(["ac.uk", "co.uk", "org.uk", "edu.au", "com.au", "ac.nz", "co.nz", "ac.za", "edu.sg", "edu.hk", "ac.jp", "ac.kr", "edu.cn", "ac.in", "edu.in", "edu.mx", "edu.br", "com.br", "edu.ar", "edu.co", "edu.tr", "ac.il", "edu.pl", "edu.my", "edu.ph", "edu.pk", "ac.at", "ac.be", "gc.ca", "qc.ca", "on.ca", "k12.ca.us", "ac.ae", "edu.sa", "edu.eg", "ac.th", "edu.vn"]);
+/** The registrable domain of a host (school.edu for moodle.school.edu, school.ac.uk for vle.school.ac.uk). (pure) */
+export function siteOf(host: string): string {
+  const l = host.toLowerCase().split(".");
+  for (const n of [3, 2]) if (l.length > n && PUBLIC_2.has(l.slice(-n).join("."))) return l.slice(-(n + 1)).join(".");
+  return l.slice(-2).join(".");
+}
+/** Sign-in services a school may send the student through (its own domain is allowed separately). */
+const SSO = /(^|\.)(okta\.com|oktapreview\.com|microsoftonline\.com|duosecurity\.com|onelogin\.com|pingone\.com|auth0\.com)$|^(accounts\.google\.com|login\.live\.com|login\.microsoft\.com)$/;
+/** May the Moodle sign-in window go here? The school's host, its own registrable domain (its CAS or IdP lives
+ *  there), or a known sign-in service. (pure) */
 export function signInNavOk(schoolHost: string, url: string): boolean {
   let u: URL;
   try {
@@ -182,5 +191,16 @@ export function signInNavOk(schoolHost: string, url: string): boolean {
   }
   if (u.protocol !== "https:") return false;
   const h = u.hostname.toLowerCase();
-  return h === schoolHost || h.endsWith(`.${siteOf(schoolHost)}`) || h === siteOf(schoolHost) || SSO.test(h);
+  const site = siteOf(schoolHost);
+  return h === schoolHost || h === site || h.endsWith(`.${site}`) || SSO.test(h);
+}
+
+/** The school domain as the confirm dialog shows it: readable letters for an international domain, the raw form
+ *  beside it with a warning (look-alike letters), and the end kept when it's long (the end is what matters). (pure) */
+export function displayHost(host: string, max = 64): { text: string; warn: string | null } {
+  const ascii = host.toLowerCase();
+  const fit = (h: string) => (h.length > max ? `…${h.slice(-(max - 1))}` : h);
+  const uni = ascii.split(".").some((l) => l.startsWith("xn--")) ? domainToUnicode(ascii) : ascii;
+  if (!uni || uni === ascii) return { text: fit(ascii), warn: null };
+  return { text: `${fit(uni)} (${fit(ascii)})`, warn: "This address uses unusual letters. Make sure it's exactly your school's site." };
 }

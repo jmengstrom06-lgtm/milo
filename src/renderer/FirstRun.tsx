@@ -373,7 +373,9 @@ export default function FirstRun({
     if (!r) return sayWait("I can't read your school's class site yet. You're on the waitlist.", "error");
     setAskKind(false);
     if (r.ok && r.kind === "d2l") return goD2l(r.url ?? url);
-    if (r.ok) return sayWait(`${r.name} support is coming soon. You're on the waitlist.`, r.kind); // preview: saved for testing
+    // only with MILO_LMS_PREVIEW=1 (testing): the school is saved, but classes, the radar and answers still read D2L
+    // only, so the student still hears the waitlist line
+    if (r.ok) return sayWait(`${r.name} support is coming soon. You're on the waitlist.`, r.kind);
     if (r.reason === "cancelled") return;
     if (r.reason === "ask") {
       setAskKind(true);

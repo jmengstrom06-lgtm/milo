@@ -25,12 +25,15 @@ import { checkSetting, LMS_INFO, lmsUrlOk, signInNavOk, type LmsSetting } from "
 const PARTITION = "persist:milo-research"; // the same signed-in session as Milo's D2L sign-in
 
 // ---------- transports ----------
-type ExtAnswer = { s: number; t: string; b: string | null; url?: string; h?: Record<string, string> };
+type ExtAnswer = { s: number; t: string; b: string | null; url?: string; h?: Record<string, string>; redirect?: boolean };
 /** Through Chrome's extension (the student's own Chrome sign-in). Null when Chrome can't answer. */
 async function viaChrome(s: LmsSetting, url: string, binary: boolean, maxBytes: number): Promise<LmsResponse | null> {
   if (!bridgeConnected()) return null;
   try {
     const r = await ext<ExtAnswer>("lms_fetch", { kind: s.kind, pin: s.host, url, binary, maxBytes }, binary ? 30000 : 12000);
+    // a redirect isn't "signed out": Chrome just won't follow it with the sign-in. Use Milo's own sign-in for this
+    // one request; nothing global changes (no Chrome wait, no sign-in prompt)
+    if (r.redirect) return null;
     return { status: r.s, headers: { ...(r.h ?? {}), "content-type": r.t }, body: r.b ?? "", url: r.url };
   } catch {
     return null; // an older extension without lms_fetch, or Chrome busy

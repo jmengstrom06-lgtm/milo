@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { checkSetting, chooseLms, cleanHost, d2lFlowChoice, detectKind, detectLms, lmsUrlOk, LMS_INFO, needsConfirm, signInNavOk, waitlistLine, type LmsSetting } from "../src/main/lms/registry";
+import { checkSetting, chooseLms, cleanHost, d2lFlowChoice, detectKind, detectLms, lmsUrlOk, LMS_INFO, needsConfirm, signInNavOk, siteOf, displayHost, waitlistLine, type LmsSetting } from "../src/main/lms/registry";
 
 describe("detecting the LMS from the school address", () => {
   it.each([
@@ -83,11 +83,37 @@ describe("first run: 'something else' works it out, or asks which system (one ta
   });
 });
 
+describe("registrable domains and the confirm dialog's domain", () => {
+  it("knows school domains under two-part public suffixes", () => {
+    expect(siteOf("moodle.school.edu")).toBe("school.edu");
+    expect(siteOf("vle.school.ac.uk")).toBe("school.ac.uk");
+    expect(siteOf("lms.uni.edu.au")).toBe("uni.edu.au");
+    expect(signInNavOk("vle.school.ac.uk", "https://idp.school.ac.uk/x")).toBe(true);
+    expect(signInNavOk("vle.school.ac.uk", "https://evil.ac.uk/x")).toBe(false); // never all of *.ac.uk
+    expect(signInNavOk("vle.school.ac.uk", "https://other.ac.uk/x")).toBe(false);
+  });
+  it("shows look-alike domains readably, with the raw form and a warning; long ones keep their end", () => {
+    expect(displayHost("canvas.school.edu")).toEqual({ text: "canvas.school.edu", warn: null });
+    const idn = displayHost("xn--scool-k2a.edu");
+    expect(idn.text).toContain("xn--scool-k2a.edu");
+    expect(idn.text).not.toBe("xn--scool-k2a.edu");
+    expect(idn.warn).toMatch(/unusual letters/);
+    const long = displayHost(`${"a".repeat(80)}.school.edu`);
+    expect(long.text.length).toBe(64);
+    expect(long.text.endsWith(".school.edu")).toBe(true);
+  });
+});
+
 describe("the Moodle sign-in window goes only to the school and sign-in services", () => {
   it.each([
     ["https://moodle.school.edu/login/index.php", true],
     ["https://sso.school.edu/idp/profile", true],
     ["https://school.okta.com/app", true],
+    ["https://accounts.google.com/o/oauth2", true],
+    ["https://evil.google.com/x", false],
+    ["https://sites.google.com/view/phish", false],
+    ["https://cas.otheruni.edu/login", false],
+    ["https://cas.school.edu/login", true],
     ["https://login.microsoftonline.com/x", true],
     ["https://api-123.duosecurity.com/frame", true],
     ["https://evil.com/phish", false],
