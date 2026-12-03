@@ -145,7 +145,6 @@ export function installWebSecurity() {
   hardenSession(electronSession.defaultSession, "app");
   hardenSession(electronSession.fromPartition(SCHOOL_PARTITION), "school");
   hardenSession(electronSession.fromPartition(WEB_PARTITION), "web");
-  tidySchoolSession();
 }
 
 /** Rules for every page Milo creates. `openInBrowser` opens a plain link in the student's own browser. */
@@ -196,30 +195,66 @@ export function guardContents(contents: WebContents, openInBrowser: (url: string
 }
 
 type CookieLike = { domain?: string; name: string; path?: string; secure?: boolean };
-const hostOf = (domain: string) => domain.replace(/^\./, "");
-/** What the one-time tidy-up does: every cookie that isn't a school host's goes; storage stays only for
- *  the school hosts we know of (from their cookies). School cookies are never touched. */
-export function planSchoolTidy(cookies: CookieLike[]): { remove: { url: string; name: string }[]; keepOrigins: string[] } {
+const hostOf = (domain: string) => domain.replace(/^\./, "").toLowerCase();
+const under = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
+
+/** The school's own domain from its LMS address: "d2l.tcu.edu" -> "tcu.edu", "x.ac.uk" style kept whole. */
+export function registrableDomain(host: string): string {
+  const parts = host.toLowerCase().replace(/\.$/, "").split(".");
+  if (parts.length <= 2) return parts.join(".");
+  const sld = parts[parts.length - 2];
+  const twoLevel = parts[parts.length - 1].length === 2 && /^(ac|edu|co|com|org|net|gov|sch)$/.test(sld);
+  return parts.slice(twoLevel ? -3 : -2).join(".");
+}
+
+/** Sign-in services schools use (and the parent domains their sign-in cookies are set on). */
+export const SSO_DOMAINS = ["okta.com", "oktapreview.com", "okta-emea.com", "duosecurity.com", "duo.com", "microsoftonline.com", "login.live.com", "live.com", "microsoft.com", "accounts.google.com", "google.com"];
+/** Sign-in pages a school runs on its own domain (idp.tcu.edu, shibboleth.x.edu, sso..., login...). */
+const SIGNIN_LABEL = /^(idp|idp\d|shib|shibboleth|sso|adfs|sts|cas|login|logon|signin|auth|mfa|federation|fs)$/;
+
+/** Does this cookie or storage host belong to the school sign-in? When unsure: yes (a leftover research
+ *  cookie is low risk; signing a student out by surprise is worse). */
+export function keepsSignIn(rawHost: string, lmsHost: string | null): boolean {
+  const host = hostOf(rawHost);
+  if (!host) return true;
+  if (SCHOOL_HOSTS.test(host)) return true;
+  if (SSO_DOMAINS.some((d) => under(host, d))) return true;
+  if (/\.edu$|\.edu\.[a-z]{2}$|\.ac\.[a-z]{2}$/.test(host)) return true; // any school's own site
+  if (host.split(".").some((l) => SIGNIN_LABEL.test(l))) return true;
+  if (lmsHost) {
+    const lms = lmsHost.toLowerCase();
+    if (under(lms, host) || under(host, lms)) return true; // the LMS host, its subdomains, its parent cookie domain
+    if (under(host, registrableDomain(lms))) return true; // the school's domain (tcu.edu)
+  }
+  return false;
+}
+
+/** What the one-time tidy-up does: only cookies that clearly aren't the school sign-in go, and page storage
+ *  is cleared only for those same research sites. School and sign-in cookies are never touched. */
+export function planSchoolTidy(cookies: CookieLike[], lmsUrl: string | null = null): { remove: { url: string; name: string }[]; clearOrigins: string[] } {
+  let lms: string | null = null;
+  try {
+    lms = lmsUrl ? new URL(/^https?:\/\//.test(lmsUrl) ? lmsUrl : `https://${lmsUrl}`).hostname : null;
+  } catch {
+    lms = null;
+  }
   const remove: { url: string; name: string }[] = [];
-  const keep = new Set<string>();
+  const clear = new Set<string>();
   for (const c of cookies) {
     const host = hostOf(c.domain ?? "");
-    if (!host) continue;
-    if (SCHOOL_HOSTS.test(host)) {
-      keep.add(`https://${host}`);
-      continue;
-    }
+    if (keepsSignIn(host, lms)) continue;
     remove.push({ url: `${c.secure ? "https" : "http"}://${host}${c.path ?? "/"}`, name: c.name });
+    for (const h of [host, `www.${host}`]) for (const scheme of ["https", "http"]) clear.add(`${scheme}://${h}`);
   }
-  return { remove, keepOrigins: [...keep].sort() };
+  return { remove, clearOrigins: [...clear].sort() };
 }
 
 /** Bump to run the tidy-up again on every Mac. */
 export const TIDY_VERSION = "2";
 
-/** Once per TIDY_VERSION: drop what the old shared jar kept from research browsing (cookies, page storage,
- *  caches, service workers) for everything but the school sign-in, so nobody has to sign in again. */
-function tidySchoolSession() {
+/** Once per TIDY_VERSION: drop what the old shared jar kept from research browsing. `lmsUrl` is the
+ *  student's D2L address (from Milo's settings), so its cookies and the school's domain are kept. */
+export function tidySchoolSession(lmsUrl: string | null) {
   let flag: string;
   try {
     flag = path.join(app.getPath("userData"), "school-session-tidied");
@@ -229,14 +264,12 @@ function tidySchoolSession() {
   }
   const ses = electronSession.fromPartition(SCHOOL_PARTITION);
   void (async () => {
-    const plan = planSchoolTidy(await ses.cookies.get({}));
+    const plan = planSchoolTidy(await ses.cookies.get({}), lmsUrl);
     for (const c of plan.remove) await ses.cookies.remove(c.url, c.name).catch(() => {});
-    await ses.clearData({
-      dataTypes: ["localStorage", "indexedDB", "serviceWorkers", "cache", "fileSystems", "webSQL"],
-      excludeOrigins: plan.keepOrigins,
-    });
+    await ses.clearData({ dataTypes: ["serviceWorkers", "cache"] }); // no sign-in lives in these
+    if (plan.clearOrigins.length) await ses.clearData({ dataTypes: ["localStorage", "indexedDB", "fileSystems", "webSQL"], origins: plan.clearOrigins });
     await ses.cookies.flushStore().catch(() => {});
     fs.writeFileSync(flag, TIDY_VERSION);
-    bb("security", "school_session_tidied", { cookies: plan.remove.length, kept: plan.keepOrigins.length });
+    bb("security", "school_session_tidied", { cookies: plan.remove.length, lms: !!lmsUrl });
   })().catch((e: Error) => bb("security", "school_session_tidy_failed", { error: e.message.slice(0, 80) }));
 }

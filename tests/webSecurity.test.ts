@@ -8,7 +8,9 @@ import {
   APP_INDEX,
   appNavigation,
   mayOpenInBrowser,
+  keepsSignIn,
   planSchoolTidy,
+  registrableDomain,
   allowPermissionCheck,
   allowPermissionRequest,
   guardContents,
@@ -181,30 +183,66 @@ describe("research popups", () => {
   });
 });
 
-describe("one-time tidy of the school jar", () => {
-  it("removes every non-school cookie, never a school one, and keeps storage only for school hosts", () => {
-    const plan = planSchoolTidy([
-      { domain: "tcu.brightspace.com", name: "d2lSessionVal", path: "/", secure: true },
-      { domain: ".okta.com", name: "sid", path: "/", secure: true },
-      { domain: "login.microsoftonline.com", name: "ESTSAUTH", path: "/", secure: true },
-      { domain: ".duosecurity.com", name: "remember", path: "/frame", secure: true },
-      { domain: ".nytimes.com", name: "nyt-a", path: "/", secure: true },
-      { domain: "example.org", name: "pref", path: "/a", secure: false },
-      { domain: "", name: "junk" },
-    ]);
+describe("one-time tidy of the school jar: never signs a student out", () => {
+  const LMS = "https://tcu.brightspace.com";
+  const cookie = (domain: string, name = "c", secure = true, path = "/") => ({ domain, name, secure, path });
+  it("keeps the LMS host, its parent cookie domain and the school's own domain", () => {
+    for (const h of ["tcu.brightspace.com", ".brightspace.com", "brightspace.com"]) expect(keepsSignIn(h, "tcu.brightspace.com"), h).toBe(true);
+    // a school whose LMS sits on its own domain
+    for (const h of ["d2l.tcu.edu", ".tcu.edu", "tcu.edu", "my.tcu.edu", "idp.tcu.edu", "shibboleth.tcu.edu"]) expect(keepsSignIn(h, "d2l.tcu.edu"), h).toBe(true);
+    for (const h of ["learn.school.ac.uk", "idp.school.ac.uk"]) expect(keepsSignIn(h, "learn.school.ac.uk"), h).toBe(true);
+    expect(keepsSignIn("portal.myschool.org", "d2l.myschool.org")).toBe(true); // same school domain, not .edu
+  });
+  it("keeps the common sign-in and MFA hosts", () => {
+    for (const h of ["tcu.okta.com", ".okta.com", "tcu.oktapreview.com", "api-123.duosecurity.com", ".duosecurity.com", "login.microsoftonline.com", "aadcdn.microsoftonline.com", ".microsoftonline.com", "login.live.com", ".live.com", "accounts.google.com", ".google.com", "login.microsoft.com"])
+      expect(keepsSignIn(h, null), h).toBe(true);
+  });
+  it("keeps school-run sign-in pages and any school site, even without knowing the LMS", () => {
+    for (const h of ["idp.someschool.org", "shibboleth.college.net", "sso.uni.example", "adfs.campus.org", "cas.school.org", "login.school.org", "www.tcu.edu", ".utexas.edu", "x.edu.au", "y.ac.jp"])
+      expect(keepsSignIn(h, null), h).toBe(true);
+  });
+  it("only clearly-research cookies go, with their storage", () => {
+    const plan = planSchoolTidy(
+      [
+        cookie("tcu.brightspace.com", "d2lSessionVal"),
+        cookie(".okta.com", "sid"),
+        cookie("login.microsoftonline.com", "ESTSAUTH"),
+        cookie(".duosecurity.com", "remember", true, "/frame"),
+        cookie(".google.com", "SID"),
+        cookie("idp.tcu.edu", "shib"),
+        cookie(".nytimes.com", "nyt-a"),
+        cookie("example.org", "pref", false, "/a"),
+        cookie("", "junk"),
+      ],
+      LMS
+    );
     expect(plan.remove).toEqual([
       { url: "https://nytimes.com/", name: "nyt-a" },
       { url: "http://example.org/a", name: "pref" },
     ]);
-    expect(plan.keepOrigins).toEqual(["https://duosecurity.com", "https://login.microsoftonline.com", "https://okta.com", "https://tcu.brightspace.com"]);
-    for (const r of plan.remove) expect(r.url).not.toMatch(/brightspace|okta|microsoftonline|duo/);
+    expect(plan.clearOrigins).toEqual(["http://example.org", "http://nytimes.com", "http://www.example.org", "http://www.nytimes.com", "https://example.org", "https://nytimes.com", "https://www.example.org", "https://www.nytimes.com"]);
+    for (const o of plan.clearOrigins) expect(o).not.toMatch(/brightspace|okta|microsoft|duo|google|tcu/);
   });
-  it("uses the same school hosts as keep-me-signed-in", () => {
-    const d2l = fs.readFileSync("src/main/d2l.ts", "utf8");
-    expect(d2l).toMatch(/const SCHOOL = SCHOOL_HOSTS;/);
+  it("the LMS address works with or without https://, and a junk one just keeps the rest", () => {
+    const own = [cookie("courses.school.org", "s"), cookie("news.example", "n")];
+    expect(planSchoolTidy(own, "courses.school.org").remove.map((r) => r.name)).toEqual(["n"]);
+    expect(planSchoolTidy(own, "https://courses.school.org/d2l/home").remove.map((r) => r.name)).toEqual(["n"]);
+    expect(planSchoolTidy(own, "::not a url::").remove.map((r) => r.name)).toEqual(["s", "n"]); // unknown LMS: no extra keeps
+    expect(planSchoolTidy(own, null).remove.map((r) => r.name)).toEqual(["s", "n"]);
+  });
+  it("school's own domain from the LMS host", () => {
+    expect(registrableDomain("d2l.tcu.edu")).toBe("tcu.edu");
+    expect(registrableDomain("tcu.brightspace.com")).toBe("brightspace.com");
+    expect(registrableDomain("learn.school.ac.uk")).toBe("school.ac.uk");
+    expect(registrableDomain("tcu.edu")).toBe("tcu.edu");
+  });
+  it("uses the same school hosts as keep-me-signed-in, runs once, and gets the student's LMS address", () => {
+    expect(fs.readFileSync("src/main/d2l.ts", "utf8")).toMatch(/const SCHOOL = SCHOOL_HOSTS;/);
     const ws = fs.readFileSync("src/main/webSecurity.ts", "utf8");
     expect(ws).toMatch(/SCHOOL_HOSTS\.test\(host\)/);
     expect(ws).toMatch(/TIDY_VERSION/);
+    expect(ws).not.toMatch(/excludeOrigins/); // storage is cleared only for known research sites
+    expect(fs.readFileSync("src/main/main.ts", "utf8")).toMatch(/localStorage\.getItem\("milo\.portal"\)[\s\S]{0,80}tidySchoolSession\(/);
   });
 });
 

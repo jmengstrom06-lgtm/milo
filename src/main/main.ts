@@ -85,7 +85,7 @@ import { models } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
 import { binaryPath, stopNative } from "./native";
-import { guardContents, installWebSecurity } from "./webSecurity";
+import { guardContents, installWebSecurity, tidySchoolSession } from "./webSecurity";
 import { account, ensureAccount, onAccountChange, sendCode, signOut, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
@@ -2778,6 +2778,13 @@ app.whenReady().then(() => {
   // Milo's own pages may use the mic; web pages inside Milo get nothing (src/main/webSecurity.ts).
   installWebSecurity();
   createOverlay();
+  // once: tidy the school sign-in jar, keeping the student's own D2L address (saved in the window's settings)
+  overlay?.webContents.once("did-finish-load", () => {
+    void overlay?.webContents
+      .executeJavaScript(`localStorage.getItem("milo.portal")`)
+      .then((p: unknown) => tidySchoolSession(typeof p === "string" && p ? p : null))
+      .catch(() => tidySchoolSession(null));
+  });
   if (overlay) startSync(overlay); // class folders, classes and game plans follow you to any Mac you sign in on
   keepSignedIn(); // D2L / school login survives restarts
   if (overlay) startUpdates(overlay); // every fix reaches students on its own (installed app only)
