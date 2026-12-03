@@ -101,6 +101,9 @@ import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
 import { looksLikeRubric, prefs, setPrefs, type Prefs } from "./prefs";
+import { checkSetting, chooseLms, waitlistLine } from "./lms/registry";
+import { lmsName as lmsDisplayName, moodleSignIn, readLms } from "./lms/live";
+import { storeText } from "./lms/storeText";
 import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, type ReportDeps, type ReportInput } from "./wrongReport";
 import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, type Level } from "./classRules";
 import { loadRules, saveRule } from "./classRulesStore";
@@ -1577,6 +1580,30 @@ ipcMain.handle("milo:grade-now", async (_e, course: string, portal?: string) => 
   return gradeNow(String(course));
 });
 // D2L's calendar, read directly: everything due, every class, in about a second (no AI)
+// Canvas, Blackboard and Moodle (lms/): which LMS the student's school uses, chosen at first run. D2L keeps its own
+// path above. An LMS Milo can't read yet (or one still in preview) is the waitlist: a friendly line, never an error.
+const LMS_PREVIEW = process.env.MILO_LMS_PREVIEW === "1"; // testing with a real account before launch
+ipcMain.handle("milo:lms-choose", (_e, url: string) => {
+  const c = chooseLms(String(url ?? ""), LMS_PREVIEW);
+  if (c.ok) setPrefs({ lms: { kind: c.kind, host: c.host } });
+  else if (c.reason === "waitlist" && c.kind && c.host) setPrefs({ lms: { kind: c.kind, host: c.host } }); // remembered for when it's ready
+  bb("lms", c.ok ? "chosen" : "waitlist", { lms: c.ok ? c.kind : c.reason === "waitlist" ? c.kind ?? c.name ?? "unknown" : "bad_address" });
+  return c.ok ? { ok: true, kind: c.kind, name: c.name } : { ok: false, reason: c.reason, kind: c.reason === "waitlist" ? c.kind : null, line: waitlistLine(c) };
+});
+ipcMain.handle("milo:lms-read", async () => {
+  if (!LMS_PREVIEW) return { ok: false, signin: false, text: "" };
+  const r = await readLms(prefs().lms);
+  return { ok: r.ok, signin: !r.ok && r.signin, stale: r.ok ? r.stale : !!r.store, text: r.store ? storeText(r.store, Date.now()) : "" };
+});
+ipcMain.handle("milo:lms-signin", async () => {
+  const s = checkSetting(prefs().lms);
+  if (!LMS_PREVIEW || !s || s.kind === "d2l") return false;
+  if (s.kind === "moodle") return moodleSignIn(s);
+  // the school's own sign-in page, in the same saved session Milo reads with
+  const w = new BrowserWindow({ width: 900, height: 760, title: `Sign in to ${lmsDisplayName(s)}`, webPreferences: { partition: "persist:milo-research", contextIsolation: true, nodeIntegration: false } });
+  void w.loadURL(`https://${s.host}/`).catch(() => {});
+  return new Promise<boolean>((done) => w.on("closed", () => done(true)));
+});
 // D2L sign-in: Chrome's first (no Milo login), Milo's own second. The renderer uses these to fix a signed-out state.
 ipcMain.handle("milo:d2l-check", (_e, portal: string) => d2lCheck(String(portal ?? "")));
 ipcMain.handle("milo:d2l-feed-url", (_e, portal: string) => calendarFeedUrl(String(portal ?? "")).catch(() => null));

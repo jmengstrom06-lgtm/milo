@@ -337,10 +337,21 @@ export default function FirstRun({
   // ---- "my school uses D2L" (a school we don't list yet) ----
   const [ownUrl, setOwnUrl] = useState("");
   const [askUrl, setAskUrl] = useState(false);
-  const useOwnD2l = () => {
+  // any school address: D2L goes on to sign-in as before; Canvas, Blackboard, Moodle or anything Milo can't read
+  // yet gets the friendly waitlist line (never an error)
+  const [waitLine, setWaitLine] = useState("");
+  const useOwnD2l = async () => {
     const u = ownUrl.trim();
     if (!/^(https?:\/\/)?[\w.-]+\.\w+/.test(u)) return;
     const url = /^https?:\/\//.test(u) ? u : `https://${u}`;
+    const pick = await window.milo.lmsChoose(url).catch(() => null);
+    if (pick && !(pick.ok && pick.kind === "d2l")) {
+      const line = pick.ok ? `${pick.name} support is coming soon. You're on the waitlist.` : pick.line;
+      setWaitLine(line);
+      log("firstrun_lms", { lms: pick.ok ? pick.kind : pick.kind ?? pick.reason });
+      void talk(line);
+      return;
+    }
     portalRef.current = url;
     setPortal(url);
     setSchool((s) => (s ? { ...s, d2l: url } : s));
@@ -589,12 +600,13 @@ export default function FirstRun({
               <p className="fr-sub">I don't know {school?.name ?? "your school"}'s class system yet. Open any homework and I'll help with it.</p>
               {askUrl ? (
                 <>
-                  <input className="fr-input" autoFocus value={ownUrl} placeholder="Your D2L home page, like d2l.yourschool.edu" onChange={(e) => setOwnUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && useOwnD2l()} />
+                  <input className="fr-input" autoFocus value={ownUrl} placeholder="Your class site, like canvas.yourschool.edu" onChange={(e) => (setOwnUrl(e.target.value), setWaitLine(""))} onKeyDown={(e) => e.key === "Enter" && void useOwnD2l()} />
+                  {waitLine && <p className="fr-sub">{waitLine}</p>}
                   <div className="fr-actions">
                     <button className="fr-ghost" onClick={() => setAskUrl(false)}>
                       Back
                     </button>
-                    <button className="fr-go" disabled={!ownUrl.trim()} onClick={useOwnD2l}>
+                    <button className="fr-go" disabled={!ownUrl.trim()} onClick={() => void useOwnD2l()}>
                       Connect
                     </button>
                   </div>
@@ -602,7 +614,7 @@ export default function FirstRun({
               ) : (
                 <>
                   <button className="fr-link" onClick={() => setAskUrl(true)}>
-                    My school uses D2L
+                    Add my school's class site
                   </button>
                   <div className="fr-actions">
                     <button className="fr-ghost" onClick={() => void finish("later")}>

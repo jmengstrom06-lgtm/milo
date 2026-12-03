@@ -5,16 +5,18 @@ import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "./models";
+import { checkSetting, type LmsSetting } from "./lms/registry";
 
-export type Prefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number }; // preflight: "check this" uses the rubric check (beta); autofill: type answers into worksheets (off = show them, the student types) // noRecord: class ids Milo never listens to; okRecord: classes the student said allow recording
-const DEFAULTS: Prefs = { notifyAway: true, quiet: true, quietFrom: 23, quietTo: 8, noRecord: [], okRecord: [], autofill: true, preflight: true, voiceEngine: "kokoro", kokoroVoice: DEFAULT_KOKORO_VOICE, localLecture: true, reportConsent: 0 }; // voiceEngine: who speaks first (on-device Kokoro, cloud as backup); localLecture: transcribe classes on this Mac; reportConsent: when the student said yes to sending "Milo got this wrong" reports (0 = not yet)
+export type Prefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number; lms: LmsSetting | null }; // preflight: "check this" uses the rubric check (beta); autofill: type answers into worksheets (off = show them, the student types) // noRecord: class ids Milo never listens to; okRecord: classes the student said allow recording
+const DEFAULTS: Prefs = { notifyAway: true, quiet: true, quietFrom: 23, quietTo: 8, noRecord: [], okRecord: [], autofill: true, preflight: true, voiceEngine: "kokoro", kokoroVoice: DEFAULT_KOKORO_VOICE, localLecture: true, reportConsent: 0, lms: null }; // voiceEngine: who speaks first (on-device Kokoro, cloud as backup); localLecture: transcribe classes on this Mac; reportConsent: when the student said yes to sending "Milo got this wrong" reports (0 = not yet)
 const file = () => path.join(app.getPath("userData"), "prefs.json");
 let cache: Prefs | null = null;
 
 export function prefs(): Prefs {
   if (cache) return cache;
   try {
-    cache = { ...DEFAULTS, ...(JSON.parse(fs.readFileSync(file(), "utf8")) as Partial<Prefs>) };
+    const saved = JSON.parse(fs.readFileSync(file(), "utf8")) as Partial<Prefs>;
+    cache = { ...DEFAULTS, ...saved, lms: checkSetting(saved.lms) }; // a hand-edited file can't widen what Milo reads
   } catch {
     cache = { ...DEFAULTS };
   }
@@ -28,6 +30,9 @@ export function setPrefs(p: Partial<Prefs>): Prefs {
   if (typeof p.preflight === "boolean") next.preflight = p.preflight;
   if (p.voiceEngine === "kokoro" || p.voiceEngine === "elevenlabs") next.voiceEngine = p.voiceEngine;
   if (typeof p.kokoroVoice === "string" && p.kokoroVoice in KOKORO_VOICES) next.kokoroVoice = p.kokoroVoice;
+  // which LMS and school host the student uses (chosen at first run); checked, never taken as is
+  if (p.lms === null) next.lms = null;
+  else if (p.lms !== undefined) next.lms = checkSetting(p.lms) ?? next.lms;
   if (typeof p.localLecture === "boolean") next.localLecture = p.localLecture;
   if (typeof p.reportConsent === "number" && Number.isFinite(p.reportConsent) && p.reportConsent >= 0) next.reportConsent = p.reportConsent;
   if (Number.isInteger(p.quietFrom) && p.quietFrom! >= 0 && p.quietFrom! < 24) next.quietFrom = p.quietFrom!;
