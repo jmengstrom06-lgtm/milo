@@ -9,7 +9,7 @@
 // - A 401 without WWW-Authenticate is "not allowed to see this part", not "signed out".
 // Mappers are pure (unit-tested); readCanvas does the reading through a Transport.
 
-import { getJson, getWithRetry, LmsFailed, LmsSignIn, pool, sameOrigin, type LmsResponse, type Transport } from "./http";
+import { getJson, getWithRetry, LmsFailed, LmsSignIn, parseLinkHeader, pool, sameOrigin, type LmsResponse, type Transport } from "./http";
 import { examOr, isoMs, MAX_ABOUT, shortOf, type ReadOpts } from "./common";
 import type { Announcement, CalendarEvent, ClassStore, CourseData, GradeCategory, GradeItem, Syllabus, WorkItem, WorkKind } from "./model";
 import { lmsText } from "./safeText";
@@ -129,23 +129,22 @@ export function canvasEvent(e: CvEvent, tz: string): CalendarEvent | null {
 }
 export const canvasAnnouncement = (a: CvAnnouncement): Announcement => ({ title: lmsText(a.title, 200) || "Announcement", body: lmsText(a.message, 8000), at: isoMs(a.posted_at) });
 
-/** The next page from a Link header, only on the same site. (pure) */
+/** The next page from a Link header, only on the same site. Null = this was the last page. A header that can't be
+ *  read, or a next link that can't be used, throws: a list is never taken as complete when it might not be. (pure) */
 export function nextLink(link: string | undefined, base: string): string | null {
   if (!link) return null;
-  for (const part of link.split(",")) {
-    const m = part.match(/<([^>]+)>\s*;\s*rel="?([^";]+)"?/);
-    if (m && m[2].split(/\s+/).includes("next")) {
-      let u: string;
-      try {
-        u = new URL(m[1], base).href;
-      } catch {
-        return null;
-      }
-      if (!sameOrigin(u, base)) throw new LmsFailed(LMS, 0, "a paging link pointed off the school's Canvas");
-      return u;
-    }
+  const links = parseLinkHeader(link);
+  if (!links) throw new LmsFailed(LMS, 0, "a paging header couldn't be read");
+  const next = links.find((l) => l.rel.includes("next"));
+  if (!next) return null;
+  let u: string;
+  try {
+    u = new URL(next.href, base).href;
+  } catch {
+    throw new LmsFailed(LMS, 0, "a paging link couldn't be read");
   }
-  return null;
+  if (!sameOrigin(u, base)) throw new LmsFailed(LMS, 0, "a paging link pointed off the school's Canvas");
+  return u;
 }
 
 // ---------- reading ----------
@@ -159,6 +158,7 @@ export async function canvasList<T>(t: Transport, url: string, o: ReadOpts = {})
     out.push(...data);
     next = nextLink(res.headers["link"], url);
   }
+  if (next) throw new LmsFailed(LMS, 0, "more pages than Milo reads: not a complete list");
   return out;
 }
 

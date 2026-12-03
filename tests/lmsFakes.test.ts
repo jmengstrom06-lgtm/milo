@@ -103,6 +103,12 @@ describe("Canvas adapter against the fake Canvas", () => {
     expect(s.courses.flatMap((c) => c.unread)).toEqual([]);
   });
 
+  it("more pages than the limit: a failed read (never a cut-off list taken as complete)", async () => {
+    await expect(readCanvas(t(), f.url, { ...opts, perPage: 1, maxPages: 2 })).rejects.toBeInstanceOf(LmsFailed);
+    const s = await readCanvas(t(), f.url, { ...opts, perPage: 3, maxPages: 2 }); // courses fit; long lists don't
+    expect(s.courses[0].unread).toEqual(expect.arrayContaining(["work"]));
+  });
+
   it("an empty account is an empty store, not a failure", async () => {
     const empty = await startFakeCanvas({ now: nowD, seed: { ...defaultSeed, courses: [] } });
     try {
@@ -160,6 +166,16 @@ describe("Blackboard adapter against the fake Blackboard (Ultra)", () => {
     expect(mergeStore(good, bad).courses[0].events).toEqual(good.courses[0].events);
   });
 
+  it("a content folder that can't be read: syllabus unread, not 'no syllabus'", async () => {
+    const s = await readBlackboard(failing(t(), (u) => /\/children/.test(u), e500), f.url, opts);
+    expect(s.courses.filter((c) => !c.syllabus).every((c) => c.unread.includes("syllabus") || !c.unread.length)).toBe(true);
+    expect(s.courses.some((c) => c.unread.includes("syllabus"))).toBe(true);
+  });
+
+  it("more pages than the limit: a failed read", async () => {
+    await expect(readBlackboard(t(), f.url, { ...opts, perPage: 1, maxPages: 2 })).rejects.toBeInstanceOf(LmsFailed);
+  });
+
   it("signed out and failed course lists throw; an empty account is empty", async () => {
     await expect(readBlackboard(transport("Bearer wrong"), f.url, opts)).rejects.toBeInstanceOf(LmsSignIn);
     await expect(readBlackboard(failing(t(), (u) => /users\/me\/courses/.test(u), e500), f.url, opts)).rejects.toBeInstanceOf(LmsFailed);
@@ -200,6 +216,19 @@ describe("Moodle adapter against the fake Moodle", () => {
 
   it("a bad token is an HTTP 200 error body: read as 'sign in again', never as data", async () => {
     await expect(readMoodle(transport(null), f.url, "wrong", opts)).rejects.toBeInstanceOf(LmsSignIn);
+  });
+
+  it("accessexception / requireloginerror on one part: that part unread, not 'sign in again'", async () => {
+    for (const code of ["accessexception", "requireloginerror"]) {
+      const err: LmsResponse = { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ exception: "moodle_exception", errorcode: code, message: "x" }) };
+      const s = await readMoodle(failing(transport(null), (u) => u.includes("wsfunction=gradereport_user_get_grade_items"), err), f.url, MOODLE_TOKEN, opts);
+      expect(s.courses[0].unread, code).toEqual(["grades"]);
+    }
+  });
+
+  it("calendar paging that runs past the page limit: calendar unread, never cut short", async () => {
+    const s = await readMoodle(transport(null), f.url, MOODLE_TOKEN, { ...opts, perPage: 1, maxPages: 2 });
+    expect(s.courses.every((c) => c.unread.includes("calendar"))).toBe(true);
   });
 
   it("calendar paging by aftereventid gives the same dates as one page", async () => {

@@ -81,7 +81,7 @@ export function bbWork(courseId: string, cols: BbColumn[], contents: Map<string,
       const kind = bbKind(c, content, ultra);
       const about = lmsText(content?.body, MAX_ABOUT);
       return {
-        id: `${kind}:${c.id}`,
+        id: `column:${c.id}`, // stable: the kind comes from the name in Ultra and may change
         courseId,
         kind,
         title: c.name?.trim() || content?.title?.trim() || "Untitled",
@@ -147,25 +147,41 @@ export async function bbList<T>(t: Transport, origin: string, path: string, o: R
     out.push(...data.results);
     const np: string | undefined = data.paging?.nextPage;
     if (!np) break;
-    const u: string = new URL(np, origin).href;
+    let u: string;
+    try {
+      u = new URL(np, origin).href;
+    } catch {
+      throw new LmsFailed(LMS, 0, "a paging link couldn't be read");
+    }
     if (!sameOrigin(u, origin)) throw new LmsFailed(LMS, 0, "a paging link pointed off the school's Blackboard");
     next = u;
+    if (i === (o.maxPages ?? 20) - 1) throw new LmsFailed(LMS, 0, "more pages than Milo reads: not a complete list");
   }
   return out;
 }
 
-/** The course's content tree (folders opened a few levels deep, bounded so a huge course can't flood it). */
-async function bbContents(t: Transport, origin: string, id: string, o: ReadOpts): Promise<BbContent[]> {
+/** The course's content tree (folders opened a few levels deep, bounded so a huge course can't flood it).
+ *  `partial` = a folder couldn't be read (so a missing syllabus may just be unread). */
+async function bbContents(t: Transport, origin: string, id: string, o: ReadOpts): Promise<{ items: BbContent[]; partial: boolean }> {
   const all: BbContent[] = [];
+  let partial = false;
   let level = await bbList<BbContent>(t, origin, `/v1/courses/${id}/contents`, o);
   let opened = 0;
   for (let depth = 0; depth < 4 && level.length; depth++) {
     all.push(...level);
     const folders = level.filter((c) => c.hasChildren && visible(c.availability)).slice(0, Math.max(0, 40 - opened));
     opened += folders.length;
-    level = (await pool(folders, o.parallel ?? 3, (f) => bbList<BbContent>(t, origin, `/v1/courses/${id}/contents/${f.id}/children`, o).catch(() => [] as BbContent[]))).flat();
+    level = (
+      await pool(folders, o.parallel ?? 3, (f) =>
+        bbList<BbContent>(t, origin, `/v1/courses/${id}/contents/${f.id}/children`, o).catch((e) => {
+          if (e instanceof LmsSignIn) throw e;
+          partial = true;
+          return [] as BbContent[];
+        })
+      )
+    ).flat();
   }
-  return all;
+  return { items: all, partial };
 }
 
 /** A syllabus written as a page in the course (a file attachment's words are never guessed). (pure) */
@@ -189,14 +205,17 @@ export async function readBlackboardCourse(t: Transport, origin: string, c: BbCo
       return fallback;
     }
   };
-  const [cols, gradeRows, cats, contents, anns] = await Promise.all([
+  const [cols, gradeRows, cats, tree, anns] = await Promise.all([
     safe(["work", "grades"], bbList<BbColumn>(t, origin, `/v2/courses/${c.id}/gradebook/columns`, o), [] as BbColumn[]),
     safe(["grades", "turn-in status"], bbList<BbGrade>(t, origin, `/v2/courses/${c.id}/gradebook/users/${encodeURIComponent(me)}`, o), [] as BbGrade[]),
     safe(["grades"], bbList<BbCategory>(t, origin, `/v1/courses/${c.id}/gradebook/categories`, o), [] as BbCategory[]),
-    safe(["syllabus"], bbContents(t, origin, c.id, o), [] as BbContent[]),
+    safe(["syllabus"], bbContents(t, origin, c.id, o), { items: [] as BbContent[], partial: false }),
     safe(["announcements"], bbList<BbAnnouncement>(t, origin, `/v1/courses/${c.id}/announcements`, o), [] as BbAnnouncement[]),
   ]);
   if (signIn && unread.includes("work") && unread.includes("grades")) throw signIn;
+  const contents = tree.items;
+  const syllabus = bbSyllabus(contents);
+  if (tree.partial && !syllabus && !unread.includes("syllabus")) unread.push("syllabus"); // a folder wasn't read
   const grades = new Map(gradeRows.map((g) => [g.columnId, g]));
   const contentById = new Map(contents.map((x) => [x.id, x]));
   // turn-in status for work due around now with no grade record yet (bounded)
@@ -230,7 +249,7 @@ export async function readBlackboardCourse(t: Transport, origin: string, c: BbCo
     categories: g.categories,
     grades: g.grades,
     work,
-    syllabus: bbSyllabus(contents),
+    syllabus,
     announcements: anns.map(bbAnnouncement),
     events,
     unread,

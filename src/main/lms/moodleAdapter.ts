@@ -41,7 +41,9 @@ export function moodleError(data: unknown): { errorcode: string; message: string
   if (d.exception || (typeof d.errorcode === "string" && (d.message || d.error))) return { errorcode: String(d.errorcode ?? "unknown"), message: String(d.message ?? d.error ?? "") };
   return null;
 }
-const SIGN_IN_CODES = new Set(["invalidtoken", "accessexception", "requireloginerror", "servicerequireslogin", "usernotfullysetup", "sitemaintenance"]);
+/** Only a bad or expired token means "sign in again"; accessexception, requireloginerror and the rest are one part
+ *  that couldn't be read (a course the student can't open, a module turned off). */
+const SIGN_IN_CODES = new Set(["invalidtoken"]);
 
 /** Turned in? From mod_assign_get_submission_status (undefined = not checked). (pure) */
 export function moodleAssignDone(s: MdSubStatus | undefined, a: MdAssign): boolean | null {
@@ -167,10 +169,11 @@ async function moodleActionEvents(s: MoodleSession, from: number, to: number, o:
     const r = await moodleCall<{ events?: MdEvent[]; lastid?: number | null }>(s, "core_calendar_get_action_events_by_timesort", { timesortfrom: Math.floor(from / 1000), timesortto: Math.floor(to / 1000), limitnum: o.perPage ?? 50, ...(after ? { aftereventid: after } : {}) });
     const evs = r.events ?? [];
     out.push(...evs);
-    if (evs.length < (o.perPage ?? 50) || !r.lastid || r.lastid === after) break;
+    if (evs.length < (o.perPage ?? 50)) return out;
+    if (!r.lastid || r.lastid === after) throw new LmsFailed(LMS, 200, "calendar paging couldn't continue");
     after = r.lastid;
   }
-  return out;
+  throw new LmsFailed(LMS, 200, "more calendar pages than Milo reads: not a complete list");
 }
 
 /** The whole store. Throws LmsSignIn / LmsFailed only when the site or course list can't be read. */

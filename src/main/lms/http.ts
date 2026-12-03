@@ -109,3 +109,65 @@ export async function pool<T, R>(items: T[], n: number, f: (x: T) => Promise<R>)
   );
   return out;
 }
+
+export type LinkValue = { href: string; rel: string[] };
+/** An HTTP Link header (RFC 8288): `<uri>; rel="next"; title="a, b", <uri2>; rel=last`. Commas and semicolons
+ *  inside <...> or quoted values are part of them. Null when the header isn't well formed. (pure) */
+export function parseLinkHeader(h: string): LinkValue[] | null {
+  const out: LinkValue[] = [];
+  const n = h.length;
+  let i = 0;
+  const ws = () => {
+    while (i < n && /[ \t]/.test(h[i])) i++;
+  };
+  while (i < n) {
+    while (i < n && /[ \t,]/.test(h[i])) i++;
+    if (i >= n) break;
+    if (h[i] !== "<") return null;
+    const end = h.indexOf(">", i + 1);
+    if (end < 0) return null;
+    const href = h.slice(i + 1, end).trim();
+    i = end + 1;
+    const rel: string[] = [];
+    for (;;) {
+      ws();
+      if (h[i] !== ";") break;
+      i++;
+      ws();
+      const m = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\*?/.exec(h.slice(i));
+      if (!m) return null;
+      const name = m[0].toLowerCase();
+      i += m[0].length;
+      ws();
+      let value = "";
+      if (h[i] === "=") {
+        i++;
+        ws();
+        if (h[i] === '"') {
+          i++;
+          let closed = false;
+          while (i < n) {
+            if (h[i] === "\\" && i + 1 < n) {
+              value += h[i + 1];
+              i += 2;
+            } else if (h[i] === '"') {
+              i++;
+              closed = true;
+              break;
+            } else value += h[i++];
+          }
+          if (!closed) return null;
+        } else {
+          const t = /^[^;,\s]*/.exec(h.slice(i))![0];
+          value = t;
+          i += t.length;
+        }
+      }
+      if (name === "rel") rel.push(...value.toLowerCase().split(/\s+/).filter(Boolean));
+    }
+    ws();
+    if (i < n && h[i] !== ",") return null;
+    out.push({ href, rel });
+  }
+  return out;
+}

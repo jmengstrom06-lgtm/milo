@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { canvasDone, canvasEvent, canvasGrades, canvasWork, canvasQuizWork, nextLink, type CvAssignment } from "../src/main/lms/canvasAdapter";
 import { bbDone, bbGrades, bbKind, bbUltra, bbWork, type BbColumn, type BbContent } from "../src/main/lms/blackboardAdapter";
 import { moodleAssignDone, moodleAssignWork, moodleError, moodleEvent, moodleGrades, moodleQuizWork, moodleForumWork, moodleCurrent } from "../src/main/lms/moodleAdapter";
-import { retryAfterMs, getWithRetry, getJson, LmsSignIn, LmsFailed } from "../src/main/lms/http";
+import { retryAfterMs, getWithRetry, getJson, LmsSignIn, LmsFailed, parseLinkHeader } from "../src/main/lms/http";
 import { runningGrade } from "../src/main/lms/compute";
 
 const TZ = "America/Chicago";
@@ -57,6 +57,15 @@ describe("Canvas mapper", () => {
     expect(nextLink(undefined, base)).toBeNull();
     expect(() => nextLink(`<https://evil.example.com/api/v1/x>; rel="next"`, base)).toThrow(LmsFailed);
   });
+  it("Link headers parsed per RFC 8288: commas inside <> and quoted values, several rels, odd spacing", () => {
+    expect(parseLinkHeader(`<${base}/a?x=1,2>; rel="next"; title="a, b; c", <${base}/z>;rel=last`)).toEqual([{ href: `${base}/a?x=1,2`, rel: ["next"] }, { href: `${base}/z`, rel: ["last"] }]);
+    expect(parseLinkHeader(`<${base}/p2>; rel="prev next"`)).toEqual([{ href: `${base}/p2`, rel: ["prev", "next"] }]);
+    expect(nextLink(`<${base}/api/v1/courses?ids=1,2&page=2>; rel="next"`, base)).toBe(`${base}/api/v1/courses?ids=1,2&page=2`);
+  });
+  it("a paging header that can't be read is a failed read, never 'that was the last page'", () => {
+    for (const bad of [`${base}/p2; rel="next"`, `<${base}/p2; rel="next"`, `<${base}/p2>; rel="next`, `<${base}/p2> garbage`]) expect(() => nextLink(bad, base), bad).toThrow(LmsFailed);
+    expect(() => nextLink(`<http://[bad>; rel="next"`, base)).toThrow(LmsFailed);
+  });
 });
 
 describe("Blackboard mapper", () => {
@@ -76,6 +85,7 @@ describe("Blackboard mapper", () => {
   });
   it("due date is the column's due; availability end closes, start opens (never mixed up)", () => {
     const [w] = bbWork("c1", [col()], new Map([["_9_1", content("resource/x-bb-assignment")]]), new Map(), new Map(), false, "https://x.blackboard.com");
+    expect(w.id).toBe("column:_1_1"); // stable whatever kind the name suggests
     expect(w).toMatchObject({ due: Date.parse("2026-12-01T05:59:00Z"), closes: Date.parse("2026-12-03T05:59:00Z"), opens: Date.parse("2026-11-20T06:00:00Z"), done: null, about: "Do the lab" });
     const [closeOnly] = bbWork("c1", [col({ grading: { type: "Attempts", due: null } })], new Map([["_9_1", content("resource/x-bb-assignment")]]), new Map(), new Map(), false, "");
     expect(closeOnly).toMatchObject({ due: null, closes: Date.parse("2026-12-03T05:59:00Z") });
