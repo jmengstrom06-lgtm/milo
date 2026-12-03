@@ -34,6 +34,8 @@ import FirstRun, { type FirstRunChoice } from "./FirstRun";
 import { setupDone } from "./firstRunCore";
 import ActivityPanel from "./ActivityPanel";
 import FeedbackPanel from "./FeedbackPanel";
+import WrongReportPanel, { type WrongExchange } from "./WrongReportPanel";
+import { exchangeToReport, noteAsk, noteReply, wrongPhrase, type Turn } from "../main/wrongReport";
 import JobCard from "./JobCard";
 import { parseProfileFact, profileLabel } from "../main/profileFacts";
 import { detectLms, LMS, parseIcs } from "../main/school";
@@ -46,7 +48,7 @@ import { LectureRecorder } from "./lectureRecorder";
 import { plan as quickPlan } from "../main/quick";
 import { stripMath } from "./MathText";
 
-type Msg = { role: "user" | "assistant"; content: string };
+type Msg = { role: "user" | "assistant"; content: string; at?: number; feature?: string }; // at/feature: for "Milo got this wrong"
 type Pos = { x: number; y: number };
 
 const MILO_W = 120;
@@ -270,6 +272,7 @@ export default function App() {
   const offerRef = useRef<{ item: { title: string; course: string; due: string }; at: number; mode: "full" | "do_only" } | null>(null);
   const firstBrief = useRef(false); // the brief right after setup ends with the offer
   const [feedback, setFeedback] = useState<string | null>(null); // the feedback panel (null = closed), with any words they already said
+  const [wrong, setWrong] = useState<{ exchange: WrongExchange | null; correction?: string; list?: boolean } | null>(null); // "Milo got this wrong"
   const [briefRun, setBriefRun] = useState(0); // bump to (re)load the portal
   const [signIn, setSignIn] = useState(false);
   // First run: Milo sets himself up with the student (name, account, classes, permissions, D2L).
@@ -314,6 +317,10 @@ export default function App() {
   const boxRef = useRef<MiloBox | null>(null);
   const finishedRef = useRef(false);
   const lastSaid = useRef("");
+  // "Milo got this wrong": the last few requests with Milo's answer to each (src/main/wrongReport.ts noteAsk /
+  // noteReply), and which feature answered last, so "that's wrong" reports the right exchange
+  const turns = useRef<Turn[]>([]);
+  const lastFeature = useRef("chat");
   const researchStart = useRef<{ q: string; at: number } | null>(null); // so a second half can be added
   const startResearchRef = useRef<(q: string, spoken?: boolean, followUp?: boolean) => void>(() => {});
   const researchThread = useRef<{ q: string; a: string }[]>([]); // earlier questions in this research box
@@ -460,7 +467,9 @@ export default function App() {
   }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn]);
 
   // ---- voice ------------------------------------------------------------------
-  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean } = {}) => {
+  // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
+  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean } = {}) => {
+    turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
     try {
       window.milo.home.echo("said", text);
@@ -3441,17 +3450,31 @@ export default function App() {
     if (researchSpoken.current) listen();
   };
 
+  // ---- "Milo got this wrong" ---------------------------------------------------------
+  /** Milo's answer to the student's last real request (not a report, an aside or a heads-up). null = none yet. */
+  const lastExchange = (): WrongExchange | null => exchangeToReport(turns.current);
+  /** The small "Not right?" on a reply in the chat: that reply and the student message just before it. */
+  const openWrongAt = (i: number) => {
+    const m = messages[i];
+    let j = i - 1;
+    while (j >= 0 && messages[j].role !== "user") j--;
+    if (!m || m.role !== "assistant" || j < 0) return;
+    bb("wrong_report_open", { via: "button", feature: m.feature ?? "" });
+    setWrong({ exchange: { student: messages[j].content, milo: m.content, feature: m.feature ?? lastFeature.current, askedAt: messages[j].at ?? null, answeredAt: m.at ?? null } });
+  };
+
   // ---- chat (typed or spoken) ---------------------------------------------------
   const chat = async (text: string, spoken = false) => {
     const L = lessonRef.current;
     const content = L ? `(We're working on "${L.topic}" on my screen.) ${text}` : text;
     const next: Msg[] = [...messages, { role: "user", content }];
-    if (spoken) setMessages((m) => [...m, { role: "user", content: text }]);
+    if (spoken) setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
     setBusy(true);
     setMood("thinking");
-    const history = next[0]?.role === "assistant" ? next.slice(1) : next;
+    const history = (next[0]?.role === "assistant" ? next.slice(1) : next).map((m) => ({ role: m.role, content: m.content }));
     const reply = await window.milo.ask(history);
-    setMessages((m) => [...m, { role: "assistant", content: reply.text }]);
+    lastFeature.current = "chat";
+    setMessages((m) => [...m, { role: "assistant", content: reply.text, at: Date.now(), feature: "chat" }]);
     setBusy(false);
     setMood("happy");
     await say(reply.text);
@@ -3521,6 +3544,7 @@ export default function App() {
       });
   const routeNow = (text: string, spoken = true) => {
     lastAsk.current = text;
+    turns.current = noteAsk(turns.current, text, Date.now());
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
     {
       const q = problemQ.current;
@@ -3628,6 +3652,18 @@ export default function App() {
       flagNow(text);
       setFeedback(text.replace(/^\W*(flag (that|this|it)|that was (wrong|bad|weird|a bug|broken)|log (that|this)|report (a |that |this )?bug|bug report|that'?s a bug)\b[\s:,.-]*(that )?/i, "").trim());
       return;
+    }
+    // "That's wrong" / "you got that wrong, it's 42": report Milo's last reply (the card asks before anything is sent)
+    {
+      const w = wrongPhrase(text);
+      if (w) {
+        const ex = lastExchange();
+        bb("wrong_report_open", { via: spoken ? "voice" : "typed", found: !!ex, withCorrection: !!w.correction });
+        if (!ex) return void say("I haven't answered anything yet to report.", { aside: true }).then(() => setBubble(null));
+        setWrong({ exchange: ex, correction: w.correction });
+        say(w.correction ? "Sorry about that. Check it and hit send." : "Sorry about that. Want to add what it should be? Then hit send.", { aside: true }).then(() => setBubble(null));
+        return;
+      }
     }
 
     // "Undo that": Milo's own undo when he just did something undoable (3 min); otherwise ⌘Z in the app in front.
@@ -3950,6 +3986,7 @@ export default function App() {
     bb("route_instant", { text, kind: intent.kind });
     runIntent(intent);
     function runIntent(intent: Intent) {
+    lastFeature.current = intent.kind;
     switch (intent.kind) {
       case "hush":
         problemQ.current = null;
@@ -4308,7 +4345,8 @@ export default function App() {
     setBubble("Reading your screen…");
     const r = await window.milo.screenAsk(question);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle");
-    setMessages((m) => [...m, { role: "user", content: question }, { role: "assistant", content: r.text }]);
+    const asked = Date.now();
+    setMessages((m) => [...m, { role: "user", content: question, at: asked }, { role: "assistant", content: r.text, at: Date.now(), feature: "screen_question" }]);
     setMood(r.ok ? "happy" : "thinking");
     await say(r.text);
     setBubble(null);
@@ -4952,7 +4990,7 @@ export default function App() {
     const text = input.trim();
     if (!text || busy) return;
     setInput("");
-    setMessages((m) => [...m, { role: "user", content: text }]);
+    setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
 
     routeRef.current(text, false);
   };
@@ -5135,7 +5173,7 @@ export default function App() {
     bb("nudge", { id: n.id.split("-")[0] });
     sfx.chime();
     setMood("happy");
-    say(n.text).then(() => setBubble(null));
+    say(n.text, { aside: true }).then(() => setBubble(null)); // a heads-up, not an answer ("that's wrong" skips it)
   };
   // welcome back after class / time away
   useEffect(
@@ -5298,6 +5336,20 @@ export default function App() {
           onSay={(t) => void say(t).then(() => setBubble(null))}
           onClose={() => {
             setFeedback(null);
+            hover(false);
+          }}
+        />
+      )}
+      {wrong && (
+        <WrongReportPanel
+          exchange={wrong.exchange}
+          correction={wrong.correction}
+          startOn={wrong.list ? "list" : undefined}
+          style={{ right: 18, top: activityOpen || feedback !== null ? 300 : 14, width: 340 }}
+          hover={hover}
+          onSay={(t) => void say(t, { aside: true }).then(() => setBubble(null))}
+          onClose={() => {
+            setWrong(null);
             hover(false);
           }}
         />
@@ -5852,6 +5904,7 @@ export default function App() {
               </label>
               <div className="mc__foot">
                 <button onClick={() => void window.milo.home.open()}>Account &amp; more in Home base</button>
+                <button onClick={() => setWrong({ exchange: null, list: true })}>My “got it wrong” reports</button>
                 <span>
                   <button onClick={() => window.milo.openLogs()}>Logs</button>
                   <button className="mc__quit" onClick={() => window.milo.quit()}>
@@ -5895,6 +5948,11 @@ export default function App() {
                 {messages.map((m, i) => (
                   <div key={i} className={`mc__msg mc__msg--${m.role}`}>
                     {m.content}
+                    {m.role === "assistant" && messages.slice(0, i).some((x) => x.role === "user") && (
+                      <button className="mc__wrong" title="Milo got this wrong" aria-label="Milo got this wrong" onClick={() => openWrongAt(i)}>
+                        Not right?
+                      </button>
+                    )}
                   </div>
                 ))}
                 {busy && (

@@ -1,7 +1,9 @@
 // Milo's backend door. The app never holds AI keys: it signs in, then every paid call comes through here.
-// Routes: /milo/claude, /milo/tts, /milo/stt, /milo/deepgram-token, /milo/usage, /milo/health
+// Routes: /milo/claude, /milo/tts, /milo/stt, /milo/deepgram-token, /milo/usage, /milo/health,
+//         /milo/report, /milo/reports, /milo/report-delete ("Milo got this wrong", table wrong_reports)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { rateDecision, readCapped, REPORT_MAX_BYTES, validateReportBody } from "./reportCore.ts";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false },
@@ -107,6 +109,54 @@ async function deepgramToken(uid: string) {
   return json(200, { access_token: d.access_token, expires_in: d.expires_in ?? 600 });
 }
 
+// ---- "Milo got this wrong" reports -----------------------------------------------------------------------------
+// Every report call runs as the STUDENT (their token, row-level security on), never the service role: the table's
+// policies keep each student to their own rows even if this code had a bug. The table also has its own size checks
+// and rate-limit trigger (supabase/migrations/20261202000000_wrong_reports.sql).
+const asStudent = (token: string) =>
+  createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    auth: { persistSession: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function report(req: Request, token: string) {
+  if (Number(req.headers.get("content-length") ?? 0) > REPORT_MAX_BYTES) return json(413, { error: "too_big" });
+  // hard cap while reading, even for a chunked body with no (or a false) content-length
+  const raw = await readCapped(req.body, REPORT_MAX_BYTES);
+  if (raw === null) return json(413, { error: "too_big" });
+  const v = validateReportBody(raw); // size limits, masking again, unknown fields dropped
+  if (!v.ok) return json(v.status, { error: v.error });
+  const db = asStudent(token);
+  // the student's report times from the append-only log (deleting reports doesn't reset them)
+  const { data: recent, error: readErr } = await db.rpc("wrong_report_times");
+  if (readErr) return json(500, { error: "server_error" });
+  const rate = rateDecision(((recent ?? []) as string[]).map((t) => Date.parse(t)), Date.now());
+  if (!rate.ok) return json(429, { error: "rate_limited", text: `That's a lot of reports. Try again in ${rate.retryMinutes} minute${rate.retryMinutes === 1 ? "" : "s"}.` });
+  const { data, error } = await db.from("wrong_reports").insert(v.payload).select("id").single();
+  if (error) return json(error.message.includes("rate_limited") ? 429 : 400, { error: error.message.includes("rate_limited") ? "rate_limited" : "rejected" });
+  return json(200, { ok: true, id: data?.id });
+}
+
+async function reports(token: string) {
+  const { data, error } = await asStudent(token)
+    .from("wrong_reports")
+    .select("id, created_at, student_text, milo_text, correction, feature")
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (error) return json(500, { error: "server_error" });
+  return json(200, { reports: data ?? [] });
+}
+
+async function reportDelete(req: Request, token: string) {
+  const b = await req.json().catch(() => null);
+  const id = typeof b?.id === "string" ? b.id : "";
+  if (!UUID.test(id)) return json(400, { error: "bad_id" });
+  const { error } = await asStudent(token).from("wrong_reports").delete().eq("id", id);
+  if (error) return json(500, { error: "server_error" });
+  return json(200, { ok: true });
+}
+
 async function usage(uid: string) {
   const { data } = await admin.from("usage").select("kind, amount").eq("user_id", uid).eq("day", new Date().toISOString().slice(0, 10));
   return json(200, { usage: data ?? [] });
@@ -129,6 +179,9 @@ Deno.serve(async (req: Request) => {
       case "stt": return await stt(req, user.id);
       case "deepgram-token": return await deepgramToken(user.id);
       case "usage": return await usage(user.id);
+      case "report": return await report(req, token);
+      case "reports": return await reports(token);
+      case "report-delete": return await reportDelete(req, token);
       default: return json(404, { error: "no_route" });
     }
   } catch (e) {

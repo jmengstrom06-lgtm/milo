@@ -48,7 +48,8 @@
     "fake-d2l": "vite-node --config vitest.config.ts evals/fakeD2L/run.ts",
     "fake-canvas": "vite-node --config vitest.config.ts evals/fakeCanvas/run.ts",
     "supabase:test:reset": "vite-node --config vitest.config.ts tools/supabase-test-reset.ts",
-    "build:whisper": "node scripts/build-whisper.js"
+    "build:whisper": "node scripts/build-whisper.js",
+    "reports:tests": "vite-node --config vitest.config.ts tools/reports-to-tests.ts --"
   },
   "dependencies": {
     "@fontsource/caveat": "^5.3.0",

@@ -115,6 +115,12 @@ contextBridge.exposeInMainWorld("milo", {
   forgetAll: () => ipcRenderer.invoke("milo:forget-all"),
   feedback: (message: string, kind?: string) => ipcRenderer.invoke("milo:feedback", message, kind),
   onOpenFeedback: (cb: () => void) => on("milo:open-feedback", cb),
+  wrongReport: {
+    consent: (yes?: boolean) => ipcRenderer.invoke("milo:wrong-consent", yes),
+    send: (input: unknown) => ipcRenderer.invoke("milo:wrong-send", input),
+    list: () => ipcRenderer.invoke("milo:wrong-list"),
+    remove: (id: string) => ipcRenderer.invoke("milo:wrong-delete", id),
+  },
   activity: {
     list: () => ipcRenderer.invoke("milo:activity-list"),
     undo: (id: string) => ipcRenderer.invoke("milo:activity-undo", id),
