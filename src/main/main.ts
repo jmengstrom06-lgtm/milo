@@ -2871,6 +2871,7 @@ app.on("before-quit", (e) => {
   if (hold) e.preventDefault();
 });
 app.on("will-quit", () => {
+  bb("main", "quit_will_quit", {});
   quitter.willQuit();
   globalShortcut.unregisterAll();
   stopFocus();

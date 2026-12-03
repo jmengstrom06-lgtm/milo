@@ -154,6 +154,33 @@ function blackBoxProblems(): string[] {
   return out;
 }
 
+/** What the app's own log says about the last quit, in ms after the key press (so a slow quit says where it waited). */
+function quitTimeline(pressedAt: number): string {
+  const dir = path.join(dataDir, "Milo Logs");
+  let files: string[] = [];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.startsWith("session-")).sort();
+  } catch {
+    return "no log";
+  }
+  const f = files.at(-1);
+  if (!f) return "no log";
+  const day = new Date(pressedAt).toISOString().slice(0, 11);
+  const out: string[] = [];
+  for (const line of fs.readFileSync(path.join(dir, f), "utf8").split("\n")) {
+    try {
+      const e = JSON.parse(line) as { t: string; src: string; ev: string; slow?: string[] };
+      if (!/^(quit_|control$|mic_live$|shutdown)/.test(e.ev)) continue;
+      const at = Date.parse(`${day}${e.t}Z`) - pressedAt;
+      if (at < -2000) continue;
+      out.push(`${e.ev}${e.slow ? `(slow: ${e.slow.join("+")})` : ""}@${at}ms`);
+    } catch {
+      /* partial line */
+    }
+  }
+  return out.join(", ") || "nothing logged";
+}
+
 async function main() {
   if (process.platform !== "darwin" && process.env.MILO_SMOKE_ANY_OS !== "1") {
     console.log("SMOKE FAIL setup: the Mac smoke test runs on macOS only");
@@ -400,8 +427,9 @@ async function main() {
     const ms = Date.now() - start;
     if (!exit) throw new Error("Cmd+Q did not quit Milo while listening (still running after 10s)");
     if (exit.code !== 0 || exit.signal) throw new Error(`Milo quit with code ${exit.code}, signal ${exit.signal}`);
-    if (ms > 3000) throw new Error(`Cmd+Q while listening took ${secs(ms)} (must be under 3s)`);
-    return `exit code 0 in ${secs(ms)}`;
+    const steps = quitTimeline(start);
+    if (ms > 3000) throw new Error(`Cmd+Q while listening took ${secs(ms)} (must be under 3s): ${steps}`);
+    return `exit code 0 in ${secs(ms)}: ${steps}`;
   });
 
   // Always: make sure it's gone, then look for anything that went wrong along the way.
