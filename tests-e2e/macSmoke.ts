@@ -274,7 +274,7 @@ async function main() {
   });
 
   // 2c. Web pages inside Milo: research pages and the school sign-in keep separate cookies, research keeps
-  // nothing on disk, and a web page gets no location, notifications, camera or mic.
+  // nothing on disk, a web page gets no location, notifications, camera or mic, and Milo's own window keeps the mic.
   await flow("web-safety", 20000, async () => {
     const r = await app!.evaluate(async ({ BrowserWindow, session }) => {
       const req = (process as unknown as { mainModule: { require: (p: string) => any } }).mainModule.require;
@@ -308,7 +308,13 @@ async function main() {
     if (r.leaked) throw new Error("research pages can see the school sign-in's cookies");
     const granted = [...r.web, ...r.school].filter((s) => !/=(denied|error)$/.test(s));
     if (granted.length) throw new Error(`web pages were allowed: ${granted.join(", ")}`);
-    return `separate cookies, research in memory only, web pages denied (${r.web.join(" ")})`;
+    // ...while Milo's own window still gets the mic (and never the camera)
+    const own = await overlay!.evaluate(() =>
+      Promise.all(["microphone", "camera"].map((n) => navigator.permissions.query({ name: n as PermissionName }).then((s) => s.state).catch(() => "error")))
+    );
+    if (own[0] !== "granted") throw new Error(`Milo's own window can't use the mic (${own[0]})`);
+    if (own[1] === "granted") throw new Error("Milo's own window was allowed the camera");
+    return `separate cookies, research in memory only, web pages denied (${r.web.join(" ")}), Milo's mic ${own[0]}, camera ${own[1]}`;
   });
 
   // 3. First run: name, school (one we don't list), the "homework help is ready" page, done.

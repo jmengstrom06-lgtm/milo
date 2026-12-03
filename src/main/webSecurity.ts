@@ -6,24 +6,34 @@
 import { app, session as electronSession, type Session, type WebContents, type WebPreferences } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { log as bb } from "./blackbox";
-import { SCHOOL_PARTITION, WEB_PARTITION, WEBVIEW_PARTITIONS } from "./partitions";
+import { SCHOOL_HOSTS, SCHOOL_PARTITION, WEB_PARTITION, WEBVIEW_PARTITIONS } from "./partitions";
 
 /** app = Milo's own windows; school = the school sign-in; web = research pages (and any unknown session). */
 export type SessionKind = "app" | "school" | "web";
 
 const DEV_ORIGIN = "http://127.0.0.1:5173";
+/** Milo's bundled page (the overlay and Home base load this file; dist/main -> dist/renderer). */
+export const APP_INDEX = path.resolve(__dirname, "../renderer/index.html");
 
-/** Milo's own page: the bundled UI (file:), or the dev server while developing. */
-export function isAppUrl(url: string | null | undefined, dev: boolean): boolean {
+/** Milo's own page: his bundled index.html (any #view), or the dev server while developing. */
+export function isAppUrl(url: string | null | undefined, dev: boolean, index = APP_INDEX): boolean {
   if (!url) return false;
-  if (url.startsWith("file:")) return true;
-  if (!dev) return false;
+  let u: URL;
   try {
-    return new URL(url).origin === DEV_ORIGIN;
+    u = new URL(url);
   } catch {
     return false;
   }
+  if (u.protocol === "file:") {
+    try {
+      return path.resolve(fileURLToPath(u)) === path.resolve(index);
+    } catch {
+      return false;
+    }
+  }
+  return dev && u.origin === DEV_ORIGIN;
 }
 
 /** A permission prompt (camera, mic, location, notifications...). Web sessions: always no. */
@@ -34,8 +44,8 @@ export function allowPermissionRequest(kind: SessionKind, permission: string, ct
 }
 
 /** A quiet permission check (a page asking "may I?" without prompting). Same rules. */
-export function allowPermissionCheck(kind: SessionKind, permission: string, ctx: { origin?: string | null; mediaType?: string; dev: boolean }): boolean {
-  if (kind !== "app" || !isAppUrl(ctx.origin, ctx.dev)) return false;
+export function allowPermissionCheck(kind: SessionKind, permission: string, ctx: { url?: string | null; mediaType?: string; dev: boolean }): boolean {
+  if (kind !== "app" || !isAppUrl(ctx.url, ctx.dev)) return false;
   if (permission === "media") return ctx.mediaType !== "video";
   return permission === "clipboard-sanitized-write";
 }
@@ -56,6 +66,20 @@ export function allowedNavigation(url: string, isMainFrame = true): boolean {
 
 /** A new window from a web page: never inside Milo. Plain web links may open in the student's browser. */
 export const opensInBrowser = (url: string) => /^https?:\/\//i.test(url);
+
+/** A research page may send the student to their browser only right after they clicked or typed in it,
+ *  and at most once every 3 seconds (so a page can't flood the browser with tabs). */
+export const GESTURE_MS = 2000;
+export const OPEN_EVERY_MS = 3000;
+export const mayOpenInBrowser = (t: { now: number; lastGesture: number; lastOpen: number }) =>
+  t.now - t.lastGesture <= GESTURE_MS && t.now - t.lastOpen >= OPEN_EVERY_MS;
+const GESTURES = new Set(["mouseDown", "mouseUp", "keyDown", "rawKeyDown", "char", "gestureTap", "touchStart"]);
+
+/** Where Milo's own window may go: only his own page. A web address opens in the browser instead. */
+export function appNavigation(url: string, dev: boolean): "stay" | "browser" | "block" {
+  if (isAppUrl(url, dev)) return "stay";
+  return opensInBrowser(url) ? "browser" : "block";
+}
 
 /** A <webview> about to attach: lock its settings and say whether it may load at all.
  *  Only Milo's own windows may embed one, only in the two known partitions, only for a web address. */
@@ -103,9 +127,10 @@ export function hardenSession(ses: Session, kind: SessionKind) {
     if (!ok) bb("security", "permission_denied", { kind, permission });
     cb(ok);
   });
-  ses.setPermissionCheckHandler((_wc, permission, origin, details) =>
-    allowPermissionCheck(kind, permission, { origin, mediaType: (details as { mediaType?: string } | undefined)?.mediaType, dev: dev() })
-  );
+  ses.setPermissionCheckHandler((wc, permission, origin, details) => {
+    const d = details as { mediaType?: string; requestingUrl?: string } | undefined;
+    return allowPermissionCheck(kind, permission, { url: d?.requestingUrl ?? wc?.getURL() ?? origin, mediaType: d?.mediaType, dev: dev() });
+  });
   ses.setDevicePermissionHandler(() => false); // USB, HID, serial, Bluetooth: never
   if (kind !== "app") {
     ses.on("will-download", (e) => {
@@ -134,9 +159,31 @@ export function guardContents(contents: WebContents, openInBrowser: (url: string
     }
   });
   const isWebview = contents.getType() === "webview";
-  if (!isWebview && kind === "app") return; // Milo's own windows set their own rules
+  if (!isWebview && kind === "app") {
+    // Milo's own windows (overlay, Home base): they only ever show his own page.
+    const stay = (e: { url: string; isMainFrame: boolean; preventDefault: () => void }) => {
+      if (!e.isMainFrame) return; // his own frames are his business; the page itself never leaves
+      const where = appNavigation(e.url, dev());
+      if (where === "stay") return;
+      e.preventDefault();
+      if (where === "browser") openInBrowser(e.url);
+      bb("security", "app_navigation_blocked", { to: where, scheme: e.url.split(":")[0].slice(0, 20) });
+    };
+    contents.on("will-frame-navigate", stay);
+    contents.on("will-redirect", stay);
+    return;
+  }
+  let lastGesture = 0;
+  let lastOpen = 0;
+  contents.on("input-event", (_e, input) => {
+    if (GESTURES.has(input.type)) lastGesture = Date.now();
+  });
   contents.setWindowOpenHandler(({ url }) => {
-    if (isWebview && opensInBrowser(url)) openInBrowser(url);
+    const now = Date.now();
+    if (isWebview && opensInBrowser(url) && mayOpenInBrowser({ now, lastGesture, lastOpen })) {
+      lastOpen = now;
+      openInBrowser(url);
+    } else bb("security", "popup_blocked", { kind });
     return { action: "deny" };
   });
   const guard = (e: { url: string; isMainFrame: boolean; preventDefault: () => void }) => {
@@ -148,21 +195,48 @@ export function guardContents(contents: WebContents, openInBrowser: (url: string
   contents.on("will-redirect", guard);
 }
 
-/** Once: drop what the old shared jar kept from research browsing (caches, service workers). The school
- *  sign-in's cookies stay, so nobody has to sign in again. */
+type CookieLike = { domain?: string; name: string; path?: string; secure?: boolean };
+const hostOf = (domain: string) => domain.replace(/^\./, "");
+/** What the one-time tidy-up does: every cookie that isn't a school host's goes; storage stays only for
+ *  the school hosts we know of (from their cookies). School cookies are never touched. */
+export function planSchoolTidy(cookies: CookieLike[]): { remove: { url: string; name: string }[]; keepOrigins: string[] } {
+  const remove: { url: string; name: string }[] = [];
+  const keep = new Set<string>();
+  for (const c of cookies) {
+    const host = hostOf(c.domain ?? "");
+    if (!host) continue;
+    if (SCHOOL_HOSTS.test(host)) {
+      keep.add(`https://${host}`);
+      continue;
+    }
+    remove.push({ url: `${c.secure ? "https" : "http"}://${host}${c.path ?? "/"}`, name: c.name });
+  }
+  return { remove, keepOrigins: [...keep].sort() };
+}
+
+/** Bump to run the tidy-up again on every Mac. */
+export const TIDY_VERSION = "2";
+
+/** Once per TIDY_VERSION: drop what the old shared jar kept from research browsing (cookies, page storage,
+ *  caches, service workers) for everything but the school sign-in, so nobody has to sign in again. */
 function tidySchoolSession() {
   let flag: string;
   try {
     flag = path.join(app.getPath("userData"), "school-session-tidied");
-    if (fs.existsSync(flag)) return;
+    if (fs.existsSync(flag) && fs.readFileSync(flag, "utf8").trim() === TIDY_VERSION) return;
   } catch {
     return;
   }
   const ses = electronSession.fromPartition(SCHOOL_PARTITION);
-  void Promise.all([ses.clearCache(), ses.clearStorageData({ storages: ["serviceworkers", "cachestorage", "shadercache"] })])
-    .then(() => {
-      fs.writeFileSync(flag, new Date().toISOString());
-      bb("security", "school_session_tidied", {});
-    })
-    .catch((e: Error) => bb("security", "school_session_tidy_failed", { error: e.message.slice(0, 80) }));
+  void (async () => {
+    const plan = planSchoolTidy(await ses.cookies.get({}));
+    for (const c of plan.remove) await ses.cookies.remove(c.url, c.name).catch(() => {});
+    await ses.clearData({
+      dataTypes: ["localStorage", "indexedDB", "serviceWorkers", "cache", "fileSystems", "webSQL"],
+      excludeOrigins: plan.keepOrigins,
+    });
+    await ses.cookies.flushStore().catch(() => {});
+    fs.writeFileSync(flag, TIDY_VERSION);
+    bb("security", "school_session_tidied", { cookies: plan.remove.length, kept: plan.keepOrigins.length });
+  })().catch((e: Error) => bb("security", "school_session_tidy_failed", { error: e.message.slice(0, 80) }));
 }

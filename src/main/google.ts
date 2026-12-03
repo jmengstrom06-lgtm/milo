@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { googleBackend } from "./account";
-import { startCallback } from "./loopback";
+import { latestAttempt, startCallback } from "./loopback";
 
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -96,24 +96,31 @@ export const googleStatus = () => {
 export const googleDisconnect = () => store(null);
 
 // ---------- sign in (in the student's own browser, back to Milo on this Mac) ----------
-let signingIn: Promise<{ ok: boolean; text: string }> | null = null;
+// Saying "connect Google" again starts fresh and cancels an abandoned try (closed tab) instead of waiting on it.
+const attempts = latestAttempt();
 export function googleConnect(): Promise<{ ok: boolean; text: string }> {
-  if (signingIn) return signingIn;
-  signingIn = new Promise<{ ok: boolean; text: string }>(async (resolve) => {
-    if (!googleReady() && !(await refreshGoogleConfig())) return resolve({ ok: false, text: "Google sign-in isn't set up on Milo's server yet. (Make sure you're signed in to Milo first.)" });
+  return new Promise<{ ok: boolean; text: string }>(async (resolve) => {
+    let cancelled = false;
+    let close = () => {};
+    const over = attempts.begin(() => {
+      cancelled = true;
+      close();
+      resolve({ ok: false, text: "Started a new Google sign-in instead." });
+    });
+    if (!googleReady() && !(await refreshGoogleConfig())) return (over(), resolve({ ok: false, text: "Google sign-in isn't set up on Milo's server yet. (Make sure you're signed in to Milo first.)" }));
     const verifier = crypto.randomBytes(48).toString("base64url");
     const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
     const page = (ok: boolean, text: string) =>
       `<!doctype html><meta charset="utf-8"><title>Milo</title><body style="font:18px -apple-system,sans-serif;text-align:center;padding:80px"><h2>${ok ? "You're connected" : "That didn't work"}</h2><p>${esc(text)}</p><p>You can close this tab.</p></body>`;
     let redirectUri = "";
-    // One return address for this one sign-in (random port, one-time state, 10 minutes, then it closes).
+    // One return address for this one sign-in (random port, one-time state, 5 minutes, then it closes).
     const cb = await startCallback({
       path: "/google",
       trusted: (o) => /^https:\/\/([a-z0-9-]+\.)*google\.com$/.test(o),
       onReject: (why) => bb("google", "callback_rejected", { why }),
-      onTimeout: () => resolve({ ok: false, text: "The Google sign-in timed out. Say connect Google to try again." }),
+      onTimeout: () => (over(), resolve({ ok: false, text: "The Google sign-in timed out. Say connect Google to try again." })),
       onAnswer: async (q) => {
-        const finish = (ok: boolean, text: string) => (resolve({ ok, text }), page(ok, text));
+        const finish = (ok: boolean, text: string) => (over(), resolve({ ok, text }), page(ok, text));
         const code = q.get("code");
         if (!code) return finish(false, q.get("error") === "access_denied" ? "No problem, nothing was connected." : "Google didn't send a code.");
         try {
@@ -128,7 +135,9 @@ export function googleConnect(): Promise<{ ok: boolean; text: string }> {
         }
       },
     }).catch(() => null);
-    if (!cb) return resolve({ ok: false, text: "Milo couldn't start the Google sign-in. Try again." });
+    if (!cb) return (over(), resolve({ ok: false, text: "Milo couldn't start the Google sign-in. Try again." }));
+    if (cancelled) return cb.close();
+    close = cb.close;
     redirectUri = cb.redirectUri;
     const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     url.search = new URLSearchParams({
@@ -143,8 +152,7 @@ export function googleConnect(): Promise<{ ok: boolean; text: string }> {
       state: cb.state,
     }).toString();
     void shell.openExternal(url.toString());
-  }).finally(() => (signingIn = null));
-  return signingIn;
+  });
 }
 
 // ---------- calling Google ----------

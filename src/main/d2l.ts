@@ -11,7 +11,7 @@ import { bridgeConnected, call as ext } from "./bridge";
 import type { GradeSheet } from "./gradeMath";
 import type { Assignment } from "./school";
 import { resolveClass } from "./classResolve";
-import { SCHOOL_PARTITION } from "./partitions";
+import { SCHOOL_HOSTS, SCHOOL_PARTITION } from "./partitions";
 
 const LP = "1.64"; // platform API version (falls back below if a school runs an older one)
 const LE = "1.100"; // learning environment API version
@@ -512,7 +512,7 @@ export async function d2lCheck(portal: string): Promise<{ ok: boolean; signin: b
  *  only in Milo's own storage on this Mac. */
 export function keepSignedIn() {
   const ses = session.fromPartition(PARTITION);
-  const SCHOOL = /brightspace|d2l|desire2learn|okta|microsoftonline|login\.live|duosecurity/i;
+  const SCHOOL = SCHOOL_HOSTS;
   ses.cookies.on("changed", (_e, c, _cause, removed) => {
     if (removed || !c.session || !SCHOOL.test(c.domain ?? "")) return;
     const host = (c.domain ?? "").replace(/^\./, "");

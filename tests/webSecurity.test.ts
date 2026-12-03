@@ -1,8 +1,14 @@
 import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { SCHOOL_PARTITION, WEB_PARTITION, WEBVIEW_PARTITIONS } from "../src/main/partitions";
 import {
   allowedNavigation,
+  APP_INDEX,
+  appNavigation,
+  mayOpenInBrowser,
+  planSchoolTidy,
   allowPermissionCheck,
   allowPermissionRequest,
   guardContents,
@@ -13,7 +19,7 @@ import {
   type SessionKind,
 } from "../src/main/webSecurity";
 
-const APP = "file:///Applications/Milo.app/Contents/Resources/app.asar/dist/renderer/index.html";
+const APP = pathToFileURL(APP_INDEX).href;
 const ALL = ["media", "geolocation", "notifications", "midi", "midiSysex", "clipboard-read", "clipboard-sanitized-write", "display-capture", "fullscreen", "pointerLock", "keyboardLock", "openExternal", "idle-detection", "storage-access", "top-level-storage-access", "window-management", "fileSystem", "mediaKeySystem", "speaker-selection", "usb", "hid", "serial", "unknown"];
 
 describe("partitions", () => {
@@ -45,27 +51,40 @@ describe("permissions", () => {
       for (const p of ALL) {
         expect(allowPermissionRequest(kind, p, { url: "https://example.com/", mediaTypes: ["audio"], dev: true }), `${kind} ${p}`).toBe(false);
         expect(allowPermissionRequest(kind, p, { url: APP, mediaTypes: ["audio"], dev: true }), `${kind} ${p} app url`).toBe(false);
-        expect(allowPermissionCheck(kind, p, { origin: "https://example.com", mediaType: "audio", dev: true }), `${kind} ${p} check`).toBe(false);
+        expect(allowPermissionCheck(kind, p, { url: "https://example.com/", mediaType: "audio", dev: true }), `${kind} ${p} check`).toBe(false);
       }
   });
   it("Milo's own pages get the mic and copy, nothing else", () => {
     expect(allowPermissionRequest("app", "media", { url: APP, mediaTypes: ["audio"], dev: false })).toBe(true);
     expect(allowPermissionRequest("app", "clipboard-sanitized-write", { url: APP, dev: false })).toBe(true);
-    expect(allowPermissionCheck("app", "media", { origin: "file:///", mediaType: "audio", dev: false })).toBe(true);
+    expect(allowPermissionCheck("app", "media", { url: `${APP}#home`, mediaType: "audio", dev: false })).toBe(true);
     for (const p of ALL.filter((x) => x !== "media" && x !== "clipboard-sanitized-write")) {
       expect(allowPermissionRequest("app", p, { url: APP, dev: false }), p).toBe(false);
-      expect(allowPermissionCheck("app", p, { origin: "file:///", dev: false }), p).toBe(false);
+      expect(allowPermissionCheck("app", p, { url: APP, dev: false }), p).toBe(false);
     }
   });
   it("never the camera, even for Milo", () => {
     expect(allowPermissionRequest("app", "media", { url: APP, mediaTypes: ["audio", "video"], dev: false })).toBe(false);
     expect(allowPermissionRequest("app", "media", { url: APP, mediaTypes: ["video"], dev: false })).toBe(false);
-    expect(allowPermissionCheck("app", "media", { origin: "file:///", mediaType: "video", dev: false })).toBe(false);
+    expect(allowPermissionCheck("app", "media", { url: APP, mediaType: "video", dev: false })).toBe(false);
   });
   it("a web page in Milo's own session gets nothing", () => {
     expect(allowPermissionRequest("app", "media", { url: "https://evil.example/", mediaTypes: ["audio"], dev: true })).toBe(false);
     expect(allowPermissionRequest("app", "media", { url: undefined, mediaTypes: ["audio"], dev: true })).toBe(false);
-    expect(allowPermissionCheck("app", "media", { origin: "", dev: true })).toBe(false);
+    expect(allowPermissionCheck("app", "media", { url: "", dev: true })).toBe(false);
+  });
+  it("only Milo's own bundled page counts as Milo (any view), not any file", () => {
+    expect(APP_INDEX.endsWith(path.join("renderer", "index.html"))).toBe(true);
+    expect(isAppUrl(APP, false)).toBe(true);
+    expect(isAppUrl(`${APP}#home`, false)).toBe(true);
+    expect(isAppUrl(`${APP}?x=1`, false)).toBe(true);
+    expect(isAppUrl("file:///", false)).toBe(false);
+    expect(isAppUrl("file:///etc/passwd", false)).toBe(false);
+    expect(isAppUrl("file:///tmp/index.html", true)).toBe(false);
+    expect(isAppUrl(pathToFileURL(`${APP_INDEX}.evil.html`).href, false)).toBe(false);
+    expect(isAppUrl(APP.replace("index.html", "other.html"), false)).toBe(false);
+    expect(allowPermissionCheck("app", "media", { url: "file:///", mediaType: "audio", dev: false })).toBe(false);
+    expect(allowPermissionRequest("app", "media", { url: "file:///Users/x/Downloads/page.html", mediaTypes: ["audio"], dev: false })).toBe(false);
   });
   it("the dev server counts as Milo only in dev", () => {
     expect(isAppUrl("http://127.0.0.1:5173/#home", true)).toBe(true);
@@ -133,8 +152,61 @@ function fakeContents(ses: unknown, type: string) {
   const h: Record<string, any> = {};
   return { h, session: ses, getType: () => type, getURL: () => "", on: (ev: string, f: unknown) => (h[ev] = f), setWindowOpenHandler: (f: unknown) => (h.open = f) };
 }
+const click = (c: { h: Record<string, any> }) => c.h["input-event"]({}, { type: "mouseDown" });
+function nav(c: { h: Record<string, any> }, ev: string, url: string, isMainFrame = true) {
+  const e = { url, isMainFrame, preventDefault: vi.fn() };
+  c.h[ev](e);
+  return e.preventDefault.mock.calls.length > 0;
+}
 const ask = (s: ReturnType<typeof fakeSession>, permission: string, details: object) =>
   new Promise<boolean>((r) => s.h.request({ getURL: () => "" }, permission, r, details));
+
+describe("Milo's own windows", () => {
+  it("stay on his page; web addresses go to the browser; anything else is blocked", () => {
+    expect(appNavigation(`${APP}#home`, false)).toBe("stay");
+    expect(appNavigation("http://127.0.0.1:5173/#home", true)).toBe("stay");
+    expect(appNavigation("http://127.0.0.1:5173/#home", false)).toBe("browser");
+    expect(appNavigation("https://evil.example/", false)).toBe("browser");
+    for (const u of ["file:///etc/passwd", "file:///Users/x/Downloads/a.html", "javascript:1", "zoommtg://x", "data:text/html,x", "about:blank"]) expect(appNavigation(u, false), u).toBe("block");
+  });
+});
+
+describe("research popups", () => {
+  it("only right after a click or key, at most once every 3 seconds", () => {
+    expect(mayOpenInBrowser({ now: 10_000, lastGesture: 9_500, lastOpen: 0 })).toBe(true);
+    expect(mayOpenInBrowser({ now: 10_000, lastGesture: 0, lastOpen: 0 })).toBe(false); // no gesture
+    expect(mayOpenInBrowser({ now: 10_000, lastGesture: 7_000, lastOpen: 0 })).toBe(false); // gesture too old
+    expect(mayOpenInBrowser({ now: 10_000, lastGesture: 9_900, lastOpen: 8_000 })).toBe(false); // too soon
+    expect(mayOpenInBrowser({ now: 11_000, lastGesture: 10_900, lastOpen: 8_000 })).toBe(true);
+  });
+});
+
+describe("one-time tidy of the school jar", () => {
+  it("removes every non-school cookie, never a school one, and keeps storage only for school hosts", () => {
+    const plan = planSchoolTidy([
+      { domain: "tcu.brightspace.com", name: "d2lSessionVal", path: "/", secure: true },
+      { domain: ".okta.com", name: "sid", path: "/", secure: true },
+      { domain: "login.microsoftonline.com", name: "ESTSAUTH", path: "/", secure: true },
+      { domain: ".duosecurity.com", name: "remember", path: "/frame", secure: true },
+      { domain: ".nytimes.com", name: "nyt-a", path: "/", secure: true },
+      { domain: "example.org", name: "pref", path: "/a", secure: false },
+      { domain: "", name: "junk" },
+    ]);
+    expect(plan.remove).toEqual([
+      { url: "https://nytimes.com/", name: "nyt-a" },
+      { url: "http://example.org/a", name: "pref" },
+    ]);
+    expect(plan.keepOrigins).toEqual(["https://duosecurity.com", "https://login.microsoftonline.com", "https://okta.com", "https://tcu.brightspace.com"]);
+    for (const r of plan.remove) expect(r.url).not.toMatch(/brightspace|okta|microsoftonline|duo/);
+  });
+  it("uses the same school hosts as keep-me-signed-in", () => {
+    const d2l = fs.readFileSync("src/main/d2l.ts", "utf8");
+    expect(d2l).toMatch(/const SCHOOL = SCHOOL_HOSTS;/);
+    const ws = fs.readFileSync("src/main/webSecurity.ts", "utf8");
+    expect(ws).toMatch(/SCHOOL_HOSTS\.test\(host\)/);
+    expect(ws).toMatch(/TIDY_VERSION/);
+  });
+});
 
 describe("wiring", () => {
   it("a web session denies every prompt, check, device and download", async () => {
@@ -163,26 +235,58 @@ describe("wiring", () => {
     expect(await ask(s, "media", { requestingUrl: APP, mediaTypes: ["audio"] })).toBe(false);
     expect(c.h.open({ url: "https://x.com" })).toEqual({ action: "deny" });
   });
-  it("a webview: popups go to the browser (web links only), bad navigation is stopped", () => {
-    const s = fakeSession();
-    hardenSession(s as never, "web");
-    const c = fakeContents(s, "webview");
-    const opened: string[] = [];
-    guardContents(c as never, (u) => opened.push(u));
-    expect(c.h.open({ url: "https://example.com/a" })).toEqual({ action: "deny" });
-    expect(c.h.open({ url: "file:///etc/passwd" })).toEqual({ action: "deny" });
-    expect(c.h.open({ url: "zoommtg://x" })).toEqual({ action: "deny" });
-    expect(opened).toEqual(["https://example.com/a"]);
+  it("a webview: popups go to the browser only after a click, once per 3 seconds; bad navigation is stopped", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(100_000);
+      const s = fakeSession();
+      hardenSession(s as never, "web");
+      const c = fakeContents(s, "webview");
+      const opened: string[] = [];
+      guardContents(c as never, (u) => opened.push(u));
+      expect(c.h.open({ url: "https://example.com/nogesture" })).toEqual({ action: "deny" }); // no click yet
+      c.h["input-event"]({}, { type: "mouseMove" }); // moving isn't a click
+      expect(c.h.open({ url: "https://example.com/move" })).toEqual({ action: "deny" });
+      click(c);
+      expect(c.h.open({ url: "file:///etc/passwd" })).toEqual({ action: "deny" });
+      expect(c.h.open({ url: "zoommtg://x" })).toEqual({ action: "deny" });
+      expect(c.h.open({ url: "https://example.com/a" })).toEqual({ action: "deny" });
+      click(c);
+      expect(c.h.open({ url: "https://example.com/flood" })).toEqual({ action: "deny" }); // too soon
+      vi.setSystemTime(103_500);
+      expect(c.h.open({ url: "https://example.com/stale" })).toEqual({ action: "deny" }); // click too old
+      click(c);
+      c.h.open({ url: "https://example.com/b" });
+      expect(opened).toEqual(["https://example.com/a", "https://example.com/b"]);
+    } finally {
+      vi.useRealTimers();
+    }
+    const s2 = fakeSession();
+    hardenSession(s2 as never, "web");
+    const c2 = fakeContents(s2, "webview");
+    guardContents(c2 as never, () => {});
     for (const ev of ["will-frame-navigate", "will-redirect"]) {
-      const bad = { url: "file:///etc/passwd", isMainFrame: true, preventDefault: vi.fn() };
-      c.h[ev](bad);
-      expect(bad.preventDefault, ev).toHaveBeenCalled();
-      const good = { url: "https://example.com", isMainFrame: true, preventDefault: vi.fn() };
-      c.h[ev](good);
-      expect(good.preventDefault, ev).not.toHaveBeenCalled();
+      expect(nav(c2, ev, "file:///etc/passwd"), ev).toBe(true);
+      expect(nav(c2, ev, "javascript:alert(1)"), ev).toBe(true);
+      expect(nav(c2, ev, "https://example.com"), ev).toBe(false);
     }
   });
-  it("Milo's own window: webviews are vetted, no popup or navigation rules forced on it", () => {
+  it("Milo's own window never leaves his page", () => {
+    const s = fakeSession();
+    hardenSession(s as never, "app");
+    const c = fakeContents(s, "window");
+    const opened: string[] = [];
+    guardContents(c as never, (u) => opened.push(u));
+    for (const ev of ["will-frame-navigate", "will-redirect"]) {
+      expect(nav(c, ev, `${APP}#home`), ev).toBe(false);
+      expect(nav(c, ev, "https://evil.example/x"), ev).toBe(true);
+      expect(nav(c, ev, "file:///Users/x/Downloads/a.html"), ev).toBe(true);
+      expect(nav(c, ev, "zoommtg://x"), ev).toBe(true);
+      expect(nav(c, ev, "https://inner.example/frame", false), ev).toBe(false); // his own inner frames: untouched
+    }
+    expect(opened).toEqual(["https://evil.example/x", "https://evil.example/x"]);
+  });
+  it("Milo's own window: webviews are vetted, his own popup rules stay", () => {
     const s = fakeSession();
     hardenSession(s as never, "app");
     const c = fakeContents(s, "window");

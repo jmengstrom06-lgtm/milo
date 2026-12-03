@@ -1,15 +1,15 @@
 import fs from "node:fs";
 import http from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkState, newState, sameState, startCallback, trustedSender, type Callback } from "../src/main/loopback";
+import { checkState, latestAttempt, newState, PAGE_HEADERS, rightHost, sameState, startCallback, STATE_TTL_MS, trustedSender, type Callback } from "../src/main/loopback";
 
-type Reply = { status: number; body: string };
-function hit(port: number, path: string, o: { method?: string; headers?: Record<string, string>; body?: string; host?: string } = {}): Promise<Reply> {
+type Reply = { status: number; body: string; headers?: http.IncomingHttpHeaders };
+function hit(port: number, path: string, o: { method?: string; headers?: Record<string, string>; body?: string; host?: string; withHeaders?: boolean } = {}): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: o.host ?? "127.0.0.1", port, path, method: o.method ?? "GET", headers: { connection: "close", ...(o.headers ?? {}) } }, (res) => {
       let body = "";
       res.on("data", (c) => (body += c));
-      res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body, ...(o.withHeaders ? { headers: res.headers } : {}) }));
     });
     req.on("error", reject);
     req.end(o.body);
@@ -153,6 +153,57 @@ describe("the return address", () => {
   });
 });
 
+describe("hardening", () => {
+  it("lasts 5 minutes", () => {
+    expect(STATE_TTL_MS).toBe(5 * 60e3);
+    const s = newState();
+    expect(checkState(s, s, { createdAt: Date.now() - 5 * 60e3 - 1000, used: false })).toBe("expired");
+  });
+  it("the Host header must be exactly 127.0.0.1:<port>", async () => {
+    expect(rightHost("127.0.0.1:4000", 4000)).toBe(true);
+    for (const h of [undefined, "localhost:4000", "127.0.0.1", "127.0.0.1:4001", "evil.example:4000", "127.0.0.1:4000.evil.example"]) expect(rightHost(h, 4000), String(h)).toBe(false);
+    const { cb, answers, rejects } = await start();
+    for (const host of ["localhost:" + cb.port, "evil.example", `127.0.0.1:${cb.port + 1}`])
+      expect(await hit(cb.port, `/google?state=${cb.state}&code=x`, { headers: { host } })).toEqual({ status: 403, body: "Not allowed." });
+    expect(answers).toEqual([]);
+    expect(rejects).toEqual(["host", "host", "host"]);
+    expect((await hit(cb.port, `/google?state=${cb.state}&code=x`)).status).toBe(200);
+  });
+  it("answer pages can't load or run anything and aren't sniffed", async () => {
+    expect(PAGE_HEADERS["content-security-policy"]).toMatch(/^default-src 'none'/);
+    expect(PAGE_HEADERS["content-security-policy"]).not.toMatch(/script-src|unsafe-eval/);
+    const { cb } = await start();
+    const bad = await hit(cb.port, `/google?state=${newState()}`, { withHeaders: true });
+    const good = await hit(cb.port, `/google?state=${cb.state}&code=x`, { withHeaders: true });
+    for (const r of [bad, good]) {
+      expect(r.headers?.["content-security-policy"]).toMatch(/default-src 'none'/);
+      expect(r.headers?.["x-content-type-options"]).toBe("nosniff");
+      expect(r.headers?.["cache-control"]).toBe("no-store");
+    }
+  });
+  it("a new sign-in attempt cancels the abandoned one", () => {
+    const a = latestAttempt();
+    const first = vi.fn();
+    const second = vi.fn();
+    const doneFirst = a.begin(first);
+    a.begin(second);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    doneFirst(); // the old one finishing late doesn't clear the new one
+    const third = vi.fn();
+    a.begin(third);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(third).not.toHaveBeenCalled();
+  });
+  it("a finished attempt is not cancelled later", () => {
+    const a = latestAttempt();
+    const first = vi.fn();
+    a.begin(first)();
+    a.begin(() => {});
+    expect(first).not.toHaveBeenCalled();
+  });
+});
+
 describe("Milo's sign-ins", () => {
   it("no always-open sign-in address is left in the app", () => {
     const account = fs.readFileSync("src/main/account.ts", "utf8");
@@ -166,5 +217,7 @@ describe("Milo's sign-ins", () => {
     expect(g).not.toMatch(/createServer/);
     expect(g).toMatch(/code_challenge_method: "S256"/);
     expect(g).toMatch(/state: cb\.state/);
+    expect(g).toMatch(/attempts\.begin\(/); // a new try cancels an abandoned one
+    expect(g).not.toMatch(/if \(signingIn\) return signingIn/);
   });
 });

@@ -11,3 +11,7 @@ export const WEB_PARTITION = "milo-web";
 
 /** The only partitions a <webview> may use. */
 export const WEBVIEW_PARTITIONS: readonly string[] = [SCHOOL_PARTITION, WEB_PARTITION];
+
+/** Hosts that belong to the school sign-in (D2L and the login services schools use). Their cookies are the
+ *  sign-in: kept for 14 days and never cleared by Milo's tidy-up. */
+export const SCHOOL_HOSTS = /brightspace|d2l|desire2learn|okta|microsoftonline|login\.live|duosecurity/i;

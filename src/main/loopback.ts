@@ -1,12 +1,23 @@
 // A one-time sign-in return address on this Mac (127.0.0.1, a random port). It accepts exactly one answer,
-// for exactly one sign-in attempt: the right path and method, the random one-time "state" Milo made for
-// that attempt, from no other website, within 10 minutes. Anything else gets a bare "no". It shuts itself
+// for exactly one sign-in attempt: the right path and method, sent to 127.0.0.1 by that name, the random
+// one-time "state" Milo made for that attempt, from no other website, within 5 minutes. Anything else gets a bare "no". It shuts itself
 // after the answer or after the time runs out. Tested in tests/loopback.test.ts.
 
 import crypto from "node:crypto";
 import http from "node:http";
 
-export const STATE_TTL_MS = 10 * 60e3;
+export const STATE_TTL_MS = 5 * 60e3;
+
+/** Every answer page: nothing on it may load or run anything, and the browser must not guess its type. */
+export const PAGE_HEADERS = {
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "cache-control": "no-store",
+} as const;
+
+/** The Host header must name this server exactly (stops a renamed address from reaching it). */
+export const rightHost = (host: string | undefined, port: number) => host === `127.0.0.1:${port}`;
 
 /** A fresh one-time state: 32 random bytes. */
 export const newState = () => crypto.randomBytes(32).toString("base64url");
@@ -75,13 +86,15 @@ export function startCallback(o: CallbackOptions): Promise<Callback> {
   let closed = false;
   let timer: NodeJS.Timeout | null = null;
   let self = "";
+  let port = 0;
 
   const srv = http.createServer((req, res) => {
     const no = (status: number, why: string) => {
       o.onReject?.(why);
-      res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      res.writeHead(status, { ...PAGE_HEADERS, "content-type": "text/plain; charset=utf-8" });
       res.end(status === 404 ? "Not found." : "Not allowed.");
     };
+    if (!rightHost(req.headers.host, port)) return no(403, "host");
     let url: URL;
     try {
       url = new URL(req.url ?? "/", self);
@@ -122,7 +135,7 @@ export function startCallback(o: CallbackOptions): Promise<Callback> {
         .onAnswer(url.searchParams, body)
         .catch(() => "<!doctype html><title>Milo</title><p>That didn't work. Try again from Milo.</p>")
         .then((html) => {
-          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+          res.writeHead(200, { ...PAGE_HEADERS, "content-type": "text/html; charset=utf-8" });
           res.on("finish", close);
           res.end(html);
         });
@@ -140,7 +153,7 @@ export function startCallback(o: CallbackOptions): Promise<Callback> {
   return new Promise((resolve, reject) => {
     srv.once("error", reject);
     srv.listen(0, "127.0.0.1", () => {
-      const port = (srv.address() as { port: number }).port;
+      port = (srv.address() as { port: number }).port;
       self = `http://127.0.0.1:${port}`;
       timer = setTimeout(() => {
         if (closed) return;
@@ -151,4 +164,21 @@ export function startCallback(o: CallbackOptions): Promise<Callback> {
       resolve({ port, state, redirectUri: `${self}${o.path}`, close });
     });
   });
+}
+
+/** One sign-in attempt at a time: starting a new one cancels the one before (an abandoned tab, a closed
+ *  browser), instead of waiting for it to time out. */
+export function latestAttempt() {
+  let cur: (() => void) | null = null;
+  return {
+    /** Start an attempt; `cancel` runs if a newer one starts. Returns "this attempt is over". */
+    begin(cancel: () => void): () => void {
+      const prev = cur;
+      cur = cancel;
+      prev?.();
+      return () => {
+        if (cur === cancel) cur = null;
+      };
+    },
+  };
 }
