@@ -74,7 +74,8 @@ function scorecard(rows, meta = {}) {
     ...(r.groups && typeof r.groups === "object" ? { groups: r.groups } : {}),
   }));
   const cost = suites.reduce((n, x) => n + (x.cost_usd || 0), 0);
-  return { date: meta.date || new Date().toISOString(), sha: meta.sha || "", run: meta.run || "", suites_passed: suites.filter((x) => x.ok).length, suites_total: suites.length, cost_usd: Math.round(cost * 1e4) / 1e4, suites };
+  // policy: the nightly schedule this night ran under (tools/suite-plan.cjs POLICY reads only these lines)
+  return { date: meta.date || new Date().toISOString(), policy: "nightly-v2", sha: meta.sha || "", run: meta.run || "", suites_passed: suites.filter((x) => x.ok).length, suites_total: suites.length, cost_usd: Math.round(cost * 1e4) / 1e4, suites };
 }
 
 /** Better / worse vs the previous night, per suite. Plain lines for the report. */
@@ -113,6 +114,20 @@ function lastFullCost(history, suite) {
   return null;
 }
 
+/**
+ * One line: the nightly's AI spend over the last 7 days (tonight plus the history lines of the 6 days before),
+ * streamed calls included, and the month that rate makes. PR runs are not in it (they aren't on the scorecard). (pure)
+ */
+function weekLine(rows, history, now = Date.now()) {
+  const usdOf = (s) => (typeof s.cost_usd === "number" ? s.cost_usd : 0) + (typeof s.stream_usd === "number" ? s.stream_usd : 0);
+  const tonight = rows.reduce((n, r) => n + usdOf(r), 0);
+  const since = now - 6.5 * 864e5;
+  const past = (history || []).filter((c) => c && Array.isArray(c.suites) && Date.parse(c.date) >= since && Date.parse(c.date) < now);
+  const usd = tonight + past.reduce((n, c) => n + c.suites.reduce((m, s) => m + usdOf(s), 0), 0);
+  const nights = past.length + 1;
+  return `Last 7 days, nightly only: ${money(usd)} over ${nights} night${nights === 1 ? "" : "s"} (about ${money((usd / nights) * 30)} a month at that rate). PR runs are not counted here.`;
+}
+
 /** Lines on tonight's AI spend: per suite, what ran (full or sampled) and what sampling saved. (pure) */
 function costLines(rows, history) {
   const ai = rows.filter((r) => typeof r.cost_usd === "number" && (r.cost_usd > 0 || r.mode === "sample"));
@@ -120,10 +135,13 @@ function costLines(rows, history) {
   const total = rows.reduce((n, r) => n + (r.cost_usd || 0), 0);
   const stream = rows.reduce((n, r) => n + (r.stream_usd || 0), 0);
   const out = [`Measured AI cost of Milo's own non-streaming calls: ${money(total)}${stream ? `, plus ${money(stream)} of streamed calls` : ""}. The fake student's harness models count inside "student".`];
+  try {
+    out.push("", weekLine(rows, history));
+  } catch {}
   if (!sampled.length) out.push("", "Every suite ran in full tonight.");
   else {
     let saved = 0;
-    out.push("", `Sampled tonight (inputs unchanged since their last green full run; 20% of each category, full again within 3 nights):`, "");
+    out.push("", `Sampled tonight (20% of each category; samples Mon/Wed/Fri, full on Sunday and after any failure):`, "");
     for (const r of sampled) {
       const full = lastFullCost(history, r.suite);
       if (full !== null) saved += Math.max(0, full - (r.cost_usd || 0));
@@ -149,7 +167,7 @@ function build(dir, prev, expected = EXPECTED, history = prev ? [prev] : []) {
   const bad = rows.filter((r) => !r.ok);
   const when = new Date().toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" });
   const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : "all green"}`, ``, `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.`, ``, `| Test | Result | Score | Run | Time | AI cost |`, `|---|---|---|---|---|---|`];
-  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
+  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : r.mode === "blocked" ? "blocked (budget)" : r.mode === "off" ? "off night" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
   let vs;
   const card = scorecard(rows);
   try { vs = compare(prev, card); } catch (e) { vs = [`Scorecard comparison unavailable (${e.message}).`]; }
@@ -195,4 +213,4 @@ if (require.main === module) {
     }
   }
 }
-module.exports = { build, scorecard, compare, passTotal, rowsOf, withMissing, costLines, lastFullCost, cacheShare };
+module.exports = { build, scorecard, compare, passTotal, rowsOf, withMissing, costLines, lastFullCost, cacheShare, weekLine };

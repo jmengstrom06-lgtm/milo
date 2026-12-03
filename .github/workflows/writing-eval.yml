@@ -1,17 +1,22 @@
 # The writing bench: edit my paper, real sources, discussion posts, readings. Real AI, checked automatically.
-# Fails under 90%. Runs on any change to the writing code, and by hand (Actions → writing-eval → Run workflow).
+# Fails under 90%. Runs on PRs that touch the writing code, and by hand (Actions → writing-eval → Run workflow).
 #
-# Cost: while a PR is still changing, each push runs the fixed PR slice of every bench (EVAL_SLICE=pr: every
-# category, a third of the cases, same checks and bars; docs/engineering/EVAL_SLICES.md). Add the label
-# "full-evals" when the PR is ready to merge: that run (and every push while the label is on) is the full suite.
-# The "full evals passed" check is green only when every bench has passed in FULL on this exact commit:
-# merge only then (docs/engineering/MILO_AUTOMATION_RUNBOOK.md). Run by hand = full.
+# Cost (the rules are in tools/pr-evals.cjs; docs/engineering/MILO_AUTOMATION_RUNBOOK.md):
+#   - A push runs the PR slice (EVAL_SLICE=pr) only of the benches whose inputs THAT push changed. A push never
+#     runs the full suites, label or not, and it takes the "full-evals" label off.
+#   - The full suites run once, on the final reviewed commit: when the "full-evals" label is ADDED, or by hand
+#     with a PR number (Run workflow on the PR's branch). Only the benches whose inputs the PR changes run.
+#   - "full evals passed" is green only when each of those benches passed in FULL on the PR's CURRENT head sha.
+#   - Every bench job has a dollar cap (MILO_EVAL_MAX_USD): over it, the job stops and fails.
 name: writing-eval
 on:
   workflow_dispatch:
     inputs:
+      pr:
+        description: "PR number (run this on the PR's branch): the full run counts for its merge gate"
+        default: ""
       only:
-        description: "edit,sources,discussion,reading (empty = all)"
+        description: "edit,sources,discussion,reading (empty = all; set = a partial run that never counts as full)"
         default: ""
       doc_only:
         description: "Doc bench case numbers, comma separated (empty = all)"
@@ -20,60 +25,150 @@ on:
         description: "Classes bench case numbers, comma separated (empty = all)"
         default: ""
   # no paths filter: the merge gate below must exist on EVERY PR so it can be a required check;
-  # the "eval paths changed" job decides whether the real-AI bench runs at all
+  # the "eval paths changed" job decides which benches (if any) run
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
-# A newer push makes an older run pointless: cancel it (it was paying for a commit nobody will merge).
-# Adding some other label starts a run that does nothing: it gets its own group so it never cancels a real one.
+# One run per PR at a time: a newer push or label cancels the older run (it was paying for a commit nobody will
+# merge). Adding some other label starts a run that does nothing: it gets its own group so it never cancels a real one.
 concurrency:
-  group: writing-eval-${{ github.event.pull_request.number || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-evals') && github.run_id || 'run' }}
+  group: writing-eval-${{ github.event.pull_request.number || github.event.inputs.pr || github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-evals') && github.run_id || 'run' }}
   cancel-in-progress: true
 
 jobs:
-  # Does this PR touch anything the bench tests? If not, the bench is skipped and the gate passes.
+  # What this run does: which benches the PR needs in full (need), which run now (run), and how (mode).
   changes:
     name: eval paths changed
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
+      contents: read
       pull-requests: read
+      checks: read # which suites already passed in full on this commit
+      actions: read # today's spend (tools/daily-spend.cjs)
     outputs:
       eval: ${{ steps.c.outputs.eval }}
+      need: ${{ steps.c.outputs.need }}
+      run: ${{ steps.c.outputs.run }}
+      mode: ${{ steps.c.outputs.mode }}
+      sha: ${{ steps.c.outputs.sha }}
     steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$PR" ]; then echo "sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha)
+          # by hand: only on the PR's own branch, so this run's check runs land on the PR's head commit
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$head" != "${{ github.sha }}" ]; then
+            echo "::error::PR #$PR's head is $head but this run is on ${{ github.sha }}. Run it on the PR's branch: gh workflow run writing-eval.yml --ref <branch> -f pr=$PR"
+            exit 1
+          fi
+          echo "sha=$head" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # esbuild, for each bench's import graph (which benches a changed file affects)
+      - run: npm ci --ignore-scripts
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - id: c
         env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          PARTIAL: ${{ github.event.inputs.only != '' || github.event.inputs.doc_only != '' || github.event.inputs.classes_only != '' }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          SHA: ${{ steps.pr.outputs.sha }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          pr_files=""; push_files=""
+          if [ -n "$PR" ]; then
+            pr_files="$RUNNER_TEMP/pr-files.txt"
+            # a renamed bench file counts by its old name too; unreadable = every bench is needed
+            gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' > "$pr_files" || pr_files="$RUNNER_TEMP/unreadable-pr-files"
+          fi
+          if [ "$ACTION" = "synchronize" ] && [ -n "$BEFORE" ] && [ -n "$AFTER" ]; then
+            # what this push changed (only a plain fast-forward; a force push or an error = the whole PR)
+            cmp=$(gh api "repos/${{ github.repository }}/compare/$BEFORE...$AFTER" --jq '.status' 2>/dev/null || echo "")
+            if [ "$cmp" = "ahead" ]; then
+              push_files="$RUNNER_TEMP/push-files.txt"
+              gh api "repos/${{ github.repository }}/compare/$BEFORE...$AFTER" --paginate --jq '.files[] | .filename, (.previous_filename // empty)' > "$push_files" || push_files=""
+            fi
+          fi
+          # (a file that doesn't exist = the PR's files are unknown = every bench is needed)
+          # a full run: the suites already green in full on this exact commit aren't run (or paid for) again
+          runs_file=""
+          if [ "$EVENT" = "workflow_dispatch" ] || [ "$ACTION" = "labeled" ]; then
+            runs_file="$RUNNER_TEMP/green.jsonl"
+            gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
+              --jq '.check_runs[] | {name, conclusion, head_sha, app: {slug: .app.slug}}' > "$runs_file" || : > "$runs_file"
+          fi
+          node tools/pr-evals.cjs plan writing-eval "$EVENT" "$ACTION" "$LABEL" "$PARTIAL" "$pr_files" "$push_files" "$runs_file" "$SHA" >> "$GITHUB_OUTPUT"
+      # Jake's hard budget: no new real-AI run once today's measured spend reaches $5 or this month's $90, or if this
+      # run's expected cost would pass either. Today's spend unreadable: only a slice may start, never a full run (tools/daily-spend.cjs).
+      - name: Daily real-AI budget
+        if: steps.c.outputs.run != '' && steps.c.outputs.run != '[]'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "5"
+          MILO_MONTH_MAX_USD: "90"
+        run: node tools/daily-spend.cjs check "${{ steps.c.outputs.mode }}" '${{ steps.c.outputs.run }}'
+
+  # A push makes any earlier full run stale: take the label off, so adding it again is the one way to run full.
+  unlabel:
+    name: full-evals label off after a push
+    if: github.event_name == 'pull_request' && github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'full-evals')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: write
+    steps:
+      - env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "eval=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          files=$(gh api "repos/${{ github.repository }}/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
-          hit=""
-          while IFS= read -r f; do
-            case "$f" in
-              "src/main/writing.ts" | "src/main/docEdit.ts" | "src/main/citations.ts" | "src/main/discussions.ts" | "src/main/reading.ts" | "evals/run-writing.ts" | "src/main/docAgent.ts" | "src/main/docWork.ts" | "evals/run-docwork.ts" | "src/main/classData.ts" | "src/main/classesAsk.ts" | "evals/run-classes.ts" | "src/main/assignmentWork.ts" | "evals/run-assignments.ts" | "src/main/assignmentSpec.ts" | "src/main/assignmentWriter.ts" | "src/main/assignmentOpen.ts" | "src/main/brain.ts" | "src/renderer/problemQueue.ts" | "evals/run-area.ts" | "evals/run-guide.ts" | "src/main/sweepCore.ts" | "evals/fixtures/"* | "evals/slice.ts" | ".github/workflows/writing-eval.yml" | "src/main/gateway.ts" | "src/main/usage.ts") hit="$f"; break ;;
-            esac
-          done <<< "$files"
-          if [ -n "$hit" ]; then echo "eval=true" >> "$GITHUB_OUTPUT"; echo "Bench needed: $hit changed."; else echo "eval=false" >> "$GITHUB_OUTPUT"; echo "No bench code changed."; fi
+          gh api -X DELETE "repos/${{ github.repository }}/issues/$PR/labels/full-evals" >/dev/null 2>&1 \
+            && echo "Took 'full-evals' off: add it again on the final commit to run the full suites." \
+            || echo "Couldn't take the label off (already gone, or no permission): the gate still needs a full run on the new commit."
 
-  # the four real-AI benches run side by side (they used to run one after another: about 20 minutes a round)
+  # the benches run side by side, one job each, only the ones this run needs
   writing:
     needs: changes
-    if: needs.changes.outputs.eval == 'true' && (github.event.action != 'labeled' || github.event.label.name == 'full-evals')
-    name: bench (${{ matrix.bench }}, ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'PR slice' || 'full' }})
+    if: needs.changes.outputs.run != '' && needs.changes.outputs.run != '[]'
+    name: bench (${{ matrix.bench }}, ${{ needs.changes.outputs.mode == 'pr' && 'PR slice' || needs.changes.outputs.mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # today's spend (tools/daily-spend.cjs)
     strategy:
       fail-fast: false
       matrix:
-        bench: [writing, doc, classes, assignments, area, guide]
+        bench: ${{ fromJSON(needs.changes.outputs.run) }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      # the PR slice on a PR without the full-evals label; the full suite otherwise
-      EVAL_SLICE: ${{ (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-evals')) && 'pr' || '' }}
+      # the PR slice on a push; the full suite when the label was added or by hand
+      EVAL_SLICE: ${{ needs.changes.outputs.mode == 'pr' && 'pr' || '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.changes.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -81,9 +176,21 @@ jobs:
       - run: npm ci
       - if: matrix.bench == 'area' || matrix.bench == 'guide'
         run: npx playwright install --with-deps chromium
+      - name: Dollar cap for this job
+        shell: bash
+        run: echo "MILO_EVAL_MAX_USD=$(node tools/pr-evals.cjs cap '${{ matrix.bench }}' '${{ needs.changes.outputs.mode }}')" >> "$GITHUB_ENV"
+      # the budget again for a re-run (re-running a failed job skips the plan job above, which checked the first run)
+      - name: Daily real-AI budget
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MILO_DAILY_MAX_USD: "5"
+          MILO_MONTH_MAX_USD: "90"
+        run: node tools/daily-spend.cjs check "${{ needs.changes.outputs.mode }}" '["${{ matrix.bench }}"]'
       - name: Run the ${{ matrix.bench }} bench (real AI)
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
           # Supabase TEST copy only (docs/supabase-test-copy.md); never live.
           MILO_SUPABASE_URL: ${{ secrets.MILO_SUPABASE_TEST_URL }}
           MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
@@ -93,9 +200,30 @@ jobs:
           CLASSES_ONLY: ${{ github.event.inputs.classes_only }}
           TZ: America/Chicago
         run: npm run eval:${{ matrix.bench }}
+      # the end-of-job half of the cap: the whole job's AI cost, failing if it went over
+      - name: AI cost vs the cap
+        if: always()
+        run: node tools/cost-cap.cjs cost.jsonl "$MILO_EVAL_MAX_USD"
+      # today's spend for the daily guard: this job's measured cost, in the name of a small artifact
+      - name: Record this job's AI cost
+        id: costname
+        if: always()
+        shell: bash
+        run: |
+          # a job whose cost can't be recorded fails visibly: the budget guards would undercount it
+          name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'writing-${{ matrix.bench }}') || name=""
+          if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.costname.outcome == 'success'
+        with:
+          name: ${{ steps.costname.outputs.name }}
+          path: cost.jsonl
+          retention-days: 40 # the monthly guard adds these up
+          if-no-files-found: ignore
 
-  # The merge gate: green only when all six benches passed in FULL on this exact commit (in this run or an
-  # earlier one, e.g. before an unrelated label was added). A PR-slice run leaves it red on purpose.
+  # The merge gate: green only when every bench this PR touches passed in FULL on the PR's current head sha
+  # (in this run or an earlier one). Benches the PR doesn't touch count as passed.
   full-evals:
     name: full evals passed
     needs: [changes, writing]
@@ -103,23 +231,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       checks: read
+      pull-requests: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
       - env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # the commit the plan was made for, and the one this run is about: they must be the same
+          SHA: ${{ needs.changes.outputs.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
           EVAL: ${{ needs.changes.outputs.eval }}
+          NEED: ${{ needs.changes.outputs.need }}
+          CHANGES: ${{ needs.changes.result }}
         shell: bash
         run: |
-          if [ "$EVAL" = "false" ]; then echo "No bench code changed in this PR: nothing to gate."; exit 0; fi
-          if [ "$EVAL" != "true" ]; then echo "::error::Could not tell which files changed; failing safe."; exit 1; fi
-          want="writing doc classes assignments area guide"
-          got=$(gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
-            --jq '.check_runs[] | select(.conclusion == "success") | .name' | sed -n 's/^bench (\(.*\), full)$/\1/p' | sort -u | tr '\n' ' ')
-          missing=""
-          for b in $want; do case " $got " in *" $b "*) ;; *) missing="$missing $b" ;; esac; done
-          if [ -n "$missing" ]; then
-            echo "::error::Not yet passed in full on $SHA:$missing. Add the 'full-evals' label when the PR is ready to merge (each push without it runs only the PR slice)."
-            exit 1
+          set -uo pipefail
+          if [ "$CHANGES" != "success" ]; then echo "::error::The 'eval paths changed' job did not succeed ($CHANGES): see it (for example the daily real-AI budget). Failing safe."; exit 1; fi
+          head=""; has_pr=false
+          if [ -n "$PR" ]; then
+            has_pr=true
+            # the PR's head NOW: a run for an older commit can never turn the gate green
+            head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha) || head=""
           fi
-          echo "Every bench passed in full on $SHA."
+          gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
+            --jq '.check_runs[] | {name, conclusion, head_sha, app: {slug: .app.slug}}' > "$RUNNER_TEMP/runs.jsonl" || : > "$RUNNER_TEMP/runs.jsonl"
+          node tools/pr-evals.cjs gate writing-eval "$SHA" "$head" "$EVAL" "$NEED" "$RUNNER_TEMP/runs.jsonl" "$has_pr" "$EVENT_SHA"

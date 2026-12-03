@@ -13,12 +13,21 @@ a sample only changes WHICH cases run on a given push or night, never what a cas
 
 - `EVAL_SLICE=pr` (evals/slice.ts) runs a fixed subset of each bench: every category, `ceil(n / 3)` of each.
   The exact cases are in [EVAL_SLICES.md](EVAL_SLICES.md) (`npm run eval:slices`; a unit test keeps it current).
-- `writing-eval`, `sweep-eval` and `student-eval` run the slice on each push to a PR, and cancel a run that a
-  newer push made pointless.
-- Add the **`full-evals`** label when the PR is ready to merge: that run, and every push while the label is on,
-  is the full suite. Running a workflow by hand is always full. The nightly is always full or a planned sample.
+- `writing-eval`, `sweep-eval` and `student-eval` run the slice on a push to a PR only for the benches whose
+  inputs THAT push changed (a docs fix or a merge of main runs no AI), and cancel a run that a newer push made
+  pointless. A push never runs the full suites, and it takes the `full-evals` label off.
+- Add the **`full-evals`** label when the PR is final: the full suites run ONCE on that commit, and only the
+  benches whose inputs the PR changes (tools/pr-evals.cjs; untouched benches count as passed). After another push,
+  add the label again. A run by hand with a PR number (on the PR's branch) also counts. The nightly is always full
+  or a planned sample.
 - The checks **`full evals passed`** (writing-eval) and **`sweep passed in full`** (sweep-eval) are green only
-  when every bench passed in FULL on that exact commit. A slice run leaves them red on purpose.
+  when every bench the PR touches passed in FULL on the PR's CURRENT head commit. A slice run leaves them red.
+- Every real-AI job has a hard dollar cap (`MILO_EVAL_MAX_USD`, src/main/evalSpendCap.ts and tools/cost-cap.cjs):
+  over it, the job stops and fails. Caps are in tools/pr-evals.cjs (`CAPS`).
+
+Why (Dec 2 2026): the $200/month test workspace hit its cap two days into the month. Since Nov 30, writing-eval
+ran 115 full bench jobs and 192 slice jobs, sweep-eval 16 full and 15 slice, student-eval 14 full and 38 slice,
+because every push to a labelled PR (fix rounds, merges of main, reruns) re-ran the full suites.
 
 Slice cost per push, weighting each bench by its baseline cost: writing about 55%, doc 37%, classes 38%,
 assignments about 70% (its stop-and-finish, research-down, self-check and problem-set tests are each their own
@@ -52,19 +61,52 @@ Expected: about $0.10 to $0.20 a night across sweep, guide, area and classes (ca
 become reads), and the same per-call saving for real students on sweeps and chat. Outputs (most of the
 assignments bench) can't be cached. Proof: the report's "Cache share of input" column per suite.
 
-## 3. Unchanged suites sample at night
+## 3. The nightly: samples Mon/Wed/Fri, off Tue/Thu/Sat, a rotating full run on Sunday
 
-`tools/suite-plan.cjs` hashes each real-AI suite's inputs: the bench, every local file it imports (esbuild's import
-graph), the eval fixtures, the lockfile, the eval configs, nightly.yml and the model ids. If the hash matches the
-suite's last **green full** night, it runs in full every 3rd night and as a date-seeded 20% sample (every category)
-in between. Never sampled: a suite that failed or went missing last time, a changed suite, no history, a run by
-hand with "full", or a run off main. The scorecard line (branch `reliability-data`) stores each suite's `mode`,
-`hash` and `cases`.
+Budget schedule (Dec 2 2026, Jake: $90 left for December; `tools/suite-plan.cjs`, `tools/daily-spend.cjs`), by the
+Chicago day the nightly runs on: Mon/Wed/Fri a date-seeded 20% sample (every category), Tue/Thu/Sat nothing paid
+(the real-AI suites report "off night"), Sunday full runs for as many suites as fit under today's $5 and the
+month's $90 (oldest green full run first; about 9 of 11), samples for the rest, so every suite gets a full run at
+least every two weeks. After a failure or a missing result, the suite's next paid night asks for a full run first
+in line. A run by hand with "full", or a run off main, asks for every suite in full on any day; what doesn't fit
+runs as a sample and is named DOWNGRADED. A change to a suite's inputs never forces a full
+night by itself: every merged change already passed, on its PR, the full suites it touches. The failure rules only
+read scorecard lines written under this schedule (`policy: "nightly-v2"`), so the first night follows the plain
+schedule. The scorecard line (branch `reliability-data`) stores each suite's `mode`, `hash` and `cases`.
 
-Saving: only on nights a suite's inputs didn't change. `src/main/brain.ts` and `gateway.ts` are in every suite's
-graph, so a night after a Milo change runs nearly everything in full. On quiet stretches a suite costs about
-(1 + 2 x sample) / 3 of its full price: roughly 45% to 55% less for classes, doc, router and sweep, about 30% less
-for assignments (its single-case categories always run).
+Cost (expected, measured unit costs): a full night about $5.64 (router $0.02, preflight $0.10, sweep $0.78,
+writing $0.11, doc $0.55, classes $0.27, assignments $1.62, area $0.06, guide $0.38, student $0.75, crowd $1.00);
+a sample night about $1.97 (about 35% of full: 20% of each category, at least one case per category).
+A Sunday under the $5 cap: about $4.65 (9 suites full, 2 sampled). A month: 4.3 Sundays x $4.65 + 13 sample
+nights x $1.97 = $20.00 + $25.60 = about $46. Failure-triggered full runs add about $0.05 to $1.05 each.
+
+## 3b. The budget guards ($5 a day, $90 a month, every real-AI run)
+
+`tools/daily-spend.cjs`. Every real-AI job (PR benches, nightly suites, the router eval in `checks`, preflight)
+uploads its cost log as a small artifact whose NAME holds its measured cost
+(`ai-cost-<micro-dollars>u-<run>-<attempt>-<job>`, kept 40 days). Before any real-AI run starts, the guard lists
+the repo's artifacts back to the start of the month (no downloads), adds up today's and this month's (Chicago
+calendar), and blocks the run if either is at or over its cap (`MILO_DAILY_MAX_USD` $5, `MILO_MONTH_MAX_USD` $90),
+or if the run's expected cost would pass either. The message says which. If a total can't be read (API error, the
+listing stopped short) it fails closed: a PR slice, a nightly sample or the router eval may still run, a full run
+may not. The nightly asks once for the whole night: full plan if it fits, else samples only, else no real AI (each
+suite then reports "BLOCKED"). The check runs in the plan job (for the whole run) and again in a bench job that is
+re-run (re-running a failed job skips the plan job). The month counts only runs recorded this way, from this
+change on: $90 is what was left of December's $300 workspace cap.
+
+Runs still going: a job's record is uploaded when it ends, so the guard also lists the real-AI runs still queued
+or running (not the one asking; every page) and reserves what they can still spend:
+- a job from its name and the price table (a nightly suite's job counts as full: its name doesn't say); a job on
+  the free list (plan, gate, report, unit, Mac build, on-device, label) costs $0; any other name at least $1;
+- a run whose paid jobs don't exist yet (queued, planning, or planned but not started): its workflow's worst case.
+  A PR bench workflow: the full price if its PR has the `full-evals` label now or it was run by hand (labels
+  unknown: full), else the slice price. The nightly: every suite in full, except a scheduled off night ($0).
+If that listing fails, the totals count as unreadable (no full run). This closed the gap that let Dec 2 reach
+$5.84 against the $5 cap. Each job also keeps its own dollar cap.
+
+A full run can finish over two days: when the label is added (or a run by hand), suites that already have a green
+full check run by GitHub Actions on the exact head commit aren't run again. The gate still needs every needed
+suite green on that commit. Re-add the label the next day to run only what's missing.
 
 ## 4. Harness models (the fake student and its judge; never Milo)
 
@@ -100,3 +142,12 @@ the doc bench's checker calls, and the router's accuracy part.
 Nothing to run by hand: the first nightly after this merges shows, per suite, "Cost" next to "Last full" (the old
 nightly lines count as full) and the cache share of input. Sampled suites list what sampling saved. For PRs, the
 `full evals passed` gate and the job names (`bench (doc, PR slice)` / `bench (doc, full)`) show what each push ran.
+
+## The judge model (Dec 2 2026)
+
+The only AI grader in the benches is the fake student's judge (evals/student/judge.ts). It already runs on the
+cheapest tier: `judgeModel()` is `HARNESS_JUDGE_MODEL`, else `HARNESS_MODEL` / `STUDENT_MODEL`, else Milo's fast
+model (Haiku), and no workflow sets those. Every other bench is graded by code. So there is no stronger judge to
+swap out. If a judge is ever moved to a stronger model, any switch back down still needs
+`npm run eval:calibrate-judge -- <model>` with lenient = 0 (it was not run on Dec 2: the API workspace was paused
+at its spend cap).
