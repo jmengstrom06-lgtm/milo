@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Milo nightly scores</title>
+<style>
+:root{--plane:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--ring:rgba(11,11,11,.1);--good:#0aac23;--good-ink:#006c10;--bad:#dc3c3d;--bad-ink:#b3261e;--accent:#257de0;--wash-good:#e8f6ea;--wash-bad:#fdeceb}
+@media (prefers-color-scheme:dark){:root{--plane:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--ring:rgba(255,255,255,.1);--good:#0aac23;--good-ink:#53c556;--bad:#dc3c3d;--bad-ink:#ff8a80;--accent:#338ced;--wash-good:#12301a;--wash-bad:#3a1716}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--plane);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1060px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:15px;font-weight:600;color:var(--ink2);margin:0 0 12px}
+h2{font-size:17px;margin:0 0 12px}
+.card{background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:18px 20px;margin:0 0 16px}
+.hero{display:flex;gap:18px;align-items:center;border-width:2px}
+.hero.good{border-color:var(--good);background:var(--wash-good)}.hero.bad{border-color:var(--bad);background:var(--wash-bad)}
+.hero .icon{flex:none;width:64px;height:64px;border-radius:50%;display:grid;place-items:center;font-size:36px;font-weight:700;color:#fff}
+.hero.good .icon{background:var(--good)}.hero.bad .icon{background:var(--bad)}
+.hero .big{font-size:40px;font-weight:700;line-height:1.1}
+.hero.good .big{color:var(--good-ink)}.hero.bad .big{color:var(--bad-ink)}
+.muted,.what,.tick,.meta{color:var(--ink2)}
+.meta{font-size:13px;margin-top:4px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.grid .card{margin:0}
+.tiles{display:flex;gap:28px;flex-wrap:wrap;margin-bottom:10px}
+.tile .label{font-size:13px;color:var(--ink2)}.tile .value{font-size:24px;font-weight:600}
+.meter{height:8px;border-radius:4px;background:var(--grid);overflow:hidden;margin:4px 0 2px}
+.meter span{display:block;height:100%;border-radius:4px;background:var(--accent)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 8px;border-top:1px solid var(--grid);vertical-align:middle}
+thead th{border-top:0;font-size:12px;font-weight:600;color:var(--ink2);text-transform:uppercase;letter-spacing:.03em}
+tbody th{font-weight:400}
+.name{display:block;font-weight:600}.what{display:block;font-size:12.5px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:13px;font-weight:600;white-space:nowrap}
+.pill.good{background:var(--wash-good);color:var(--good-ink)}.pill.bad{background:var(--wash-bad);color:var(--bad-ink)}
+.chg{white-space:nowrap;font-size:13.5px}.chg.good{color:var(--good-ink)}.chg.bad{color:var(--bad-ink);font-weight:600}.chg.same,.chg.new{color:var(--ink2)}
+.tag{font-size:11px;color:var(--ink2);border:1px solid var(--grid);border-radius:4px;padding:0 4px}
+.spark{display:block}.spark .base{stroke:var(--grid);stroke-width:1}
+.spark .line{fill:none;stroke:var(--ink2);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.spark .dot{fill:var(--ink2);stroke:var(--surface);stroke-width:1}.spark .dot.last{fill:var(--accent)}.spark .dot.bad{fill:var(--bad)}
+.bars{display:block;width:100%;height:auto}.bars .axis{stroke:var(--axis);stroke-width:1}.bars .hit{fill:transparent}
+.bars g:hover .hit{fill:var(--grid);opacity:.6}
+.bar.good{fill:var(--good)}.bar.bad{fill:var(--bad)}.bar.cost{fill:var(--accent)}
+.tick{font-size:11px;fill:var(--ink2)}
+.failing{list-style:none;margin:0;padding:0}.failing li{padding:8px 0;border-top:1px solid var(--grid)}.failing li:first-child{border-top:0}
+.since{color:var(--ink2);font-size:13.5px}
+.wrap{overflow-x:auto}
+footer{font-size:12.5px;color:var(--ink2);margin-top:8px}
+@media (max-width:600px){.hero .big{font-size:28px}.hero .icon{width:44px;height:44px;font-size:24px}}
+</style>
+</head>
+<body>
+<main>
+<h1>Milo nightly scores</h1>
+
+<section class="card hero good" aria-label="Last night">
+<div class="icon" aria-hidden="true">&#10003;</div>
+<div>
+<div class="big">All passed</div>
+<div>All 15 areas passed on Thu, Dec 3.</div>
+<div class="meta">Last saved night: Dec 3, 11:21 AM CT, commit 16b2159. Longest test took 4 min. AI cost $0.00.</div>
+</div>
+</section>
+
+<section class="card" aria-label="Failing now">
+<h2>Failing now</h2>
+<p class="muted">Nothing is failing.</p>
+</section>
+
+<section class="card" aria-label="Scores by area">
+<h2>Scores by area</h2>
+<div class="wrap"><table>
+<thead><tr><th scope="col">Area</th><th scope="col">Last night</th><th scope="col">Score</th><th scope="col">Pass rate</th><th scope="col">vs night before</th><th scope="col">Trend (0 to 100%)</th><th scope="col">Time</th><th scope="col">AI cost</th></tr></thead>
+<tbody>
+<tr>
+<th scope="row"><span class="name">Understanding requests</span><span class="what">Picks the right kind of help for what the student asked</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 4.2L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: 124 of 124</title></circle><circle class="dot" cx="60.0" cy="4.2" r="2"><title>Dec 1, 11:55 PM CT: 123 of 124</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Class questions</span><span class="what">Grades, due dates, quizzes and turn-ins, from D2L data</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 4.0L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: 40 of 40</title></circle><circle class="dot" cx="60.0" cy="4.0" r="2"><title>Dec 1, 11:55 PM CT: passed</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Writing papers</span><span class="what">Whole papers, start to finish, with real sources</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg good">Fixed</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 6.9L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: 7 of 7</title></circle><circle class="dot bad" cx="60.0" cy="6.9" r="3"><title>Dec 1, 11:55 PM CT: 6 of 7 (failed)</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Writing help</span><span class="what">Editing, sources, discussion posts and readings</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.6L60.0 4.6L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.6" r="2"><title>Dec 1, 11:58 AM CT: 33 of 34</title></circle><circle class="dot" cx="60.0" cy="4.6" r="2"><title>Dec 1, 11:55 PM CT: 33 of 34</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Worksheets</span><span class="what">Filling in whole worksheet pages</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 4.0L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: 100 of 100</title></circle><circle class="dot" cx="60.0" cy="4.0" r="2"><title>Dec 1, 11:55 PM CT: 100 of 100</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Problems in a picked area</span><span class="what">Only the problems inside the part the student picked</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 4.0L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: 4 of 4</title></circle><circle class="dot" cx="60.0" cy="4.0" r="2"><title>Dec 1, 11:55 PM CT: 4 of 4</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Real study guide</span><span class="what">The Geology study guide asks that once failed</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 4.0L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: 11 of 11</title></circle><circle class="dot" cx="60.0" cy="4.0" r="2"><title>Dec 1, 11:55 PM CT: 11 of 11</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Google Docs changes</span><span class="what">Edits to the student&#39;s paper land the way they asked</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 4.0L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: 105 of 105</title></circle><circle class="dot" cx="60.0" cy="4.0" r="2"><title>Dec 1, 11:55 PM CT: 105 of 105</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Assignment check</span><span class="what">Catches real gaps without false alarms</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 4.0L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: passed</title></circle><circle class="dot" cx="60.0" cy="4.0" r="2"><title>Dec 1, 11:55 PM CT: passed</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Fake student</span><span class="what">An AI student uses Milo for real tasks</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg good">Fixed</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 17.3L60.0 17.3L116.0 4.0"/><circle class="dot bad" cx="4.0" cy="17.3" r="3"><title>Dec 1, 11:58 AM CT: 4 of 12 (failed)</title></circle><circle class="dot bad" cx="60.0" cy="17.3" r="3"><title>Dec 1, 11:55 PM CT: 4 of 12 (failed)</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Student crowd</span><span class="what">A new mix of students every night, plus tricksters who try to make Milo break his rules</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg new">New</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M116.0 4.0"/><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Basic code checks</span><span class="what">Type checks and about 1,200 unit tests</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 4.0L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: passed</title></circle><circle class="dot" cx="60.0" cy="4.0" r="2"><title>Dec 1, 11:55 PM CT: passed</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">1 min</td>
+<td class="num">$0.00</td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Mac app builds</span><span class="what">Milo.app builds on a Mac</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">passed</td>
+<td class="num"></td>
+<td><span class="chg same">Same</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 4.0L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: passed</title></circle><circle class="dot" cx="60.0" cy="4.0" r="2"><title>Dec 1, 11:55 PM CT: passed</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: passed</title></circle></svg></td>
+<td class="num">2 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Mac app smoke test</span><span class="what">The built app launches, chats and quits cleanly</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">16 of 16</td>
+<td class="num">100%</td>
+<td><span class="chg good">Fixed</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M4.0 4.0L60.0 15.7L116.0 4.0"/><circle class="dot" cx="4.0" cy="4.0" r="2"><title>Dec 1, 11:58 AM CT: 11 of 11</title></circle><circle class="dot bad" cx="60.0" cy="15.7" r="3"><title>Dec 1, 11:55 PM CT: 5 of 12 (failed)</title></circle><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: 16 of 16</title></circle></svg></td>
+<td class="num">2 min</td>
+<td class="num"></td>
+</tr>
+<tr>
+<th scope="row"><span class="name">Free voice and lecture notes</span><span class="what">Milo&#39;s on-Mac voice and lecture transcription work with the real models</span></th>
+<td><span class="pill good">&#10003; Pass</span></td>
+<td class="num">13 of 13</td>
+<td class="num">100%</td>
+<td><span class="chg new">New</span></td>
+<td><svg class="spark" viewBox="0 0 120 28" width="120" height="28" role="img" aria-label="Pass rate, last 3 nights"><line class="base" x1="4" y1="4" x2="116" y2="4"/><path class="line" d="M116.0 4.0"/><circle class="dot last" cx="116.0" cy="4.0" r="3"><title>Dec 3, 11:21 AM CT: 13 of 13</title></circle></svg></td>
+<td class="num">4 min</td>
+<td class="num"></td>
+</tr>
+</tbody>
+</table></div>
+</section>
+
+<div class="grid">
+<section class="card" aria-label="Trend">
+<h2>Areas passing each night</h2>
+<p class="muted">Green: every area passed. Red: at least one failed. Point at a bar for the count.</p>
+<svg class="bars" viewBox="0 0 560 96" role="img" aria-label="Areas passing each night"><line class="axis" x1="6" y1="78" x2="554" y2="78"/><g><title>Dec 1, 11:58 AM CT: 12 of 13 areas passed</title><rect class="hit" x="6.0" y="0" width="182.7" height="78"/><path class="bar bad" d="M88.3 78V15.5Q88.3 11.5 92.3 11.5H102.3Q106.3 11.5 106.3 15.5V78Z"/></g><g><title>Dec 1, 11:55 PM CT: 10 of 13 areas passed</title><rect class="hit" x="188.7" y="0" width="182.7" height="78"/><path class="bar bad" d="M271.0 78V26.6Q271.0 22.6 275.0 22.6H285.0Q289.0 22.6 289.0 26.6V78Z"/></g><g><title>Dec 3, 11:21 AM CT: 15 of 15 areas passed</title><rect class="hit" x="371.3" y="0" width="182.7" height="78"/><path class="bar good" d="M453.7 78V10.0Q453.7 6.0 457.7 6.0H467.7Q471.7 6.0 471.7 10.0V78Z"/></g><text class="tick" x="6" y="92">Tue, Dec 1</text><text class="tick" x="554" y="92" text-anchor="end">Thu, Dec 3</text></svg>
+</section>
+<section class="card" aria-label="Cost">
+<h2>What it costs</h2>
+<div class="tiles">
+<div class="tile"><div class="label">Last night</div><div class="value">$0.00</div></div>
+<div class="tile"><div class="label">December so far</div><div class="value">$8.94</div></div>
+<div class="tile"><div class="label">Monthly cap</div><div class="value">$100.00</div></div>
+</div>
+<div class="meter" role="img" aria-label="9% of the monthly cap used"><span style="width:8.9%"></span></div>
+<p class="muted">9% of the monthly cap used by the nightly tests (PR checks also use it).</p>
+<svg class="bars" viewBox="0 0 560 96" role="img" aria-label="AI cost each night"><line class="axis" x1="6" y1="78" x2="554" y2="78"/><g><title>Dec 1, 11:58 AM CT: $4.60</title><rect class="hit" x="6.0" y="0" width="182.7" height="78"/><path class="bar cost" d="M88.3 78V10.0Q88.3 6.0 92.3 6.0H102.3Q106.3 6.0 106.3 10.0V78Z"/></g><g><title>Dec 1, 11:55 PM CT: $4.34</title><rect class="hit" x="188.7" y="0" width="182.7" height="78"/><path class="bar cost" d="M271.0 78V14.1Q271.0 10.1 275.0 10.1H285.0Q289.0 10.1 289.0 14.1V78Z"/></g><g><title>Dec 3, 11:21 AM CT: $0.00</title><rect class="hit" x="371.3" y="0" width="182.7" height="78"/><path class="bar cost" d="M453.7 78V78.0Q453.7 76.0 455.7 76.0H469.7Q471.7 76.0 471.7 78.0V78Z"/></g><text class="tick" x="6" y="92">Tue, Dec 1</text><text class="tick" x="554" y="92" text-anchor="end">Thu, Dec 3</text></svg>
+</section>
+</div>
+
+<footer>Made Dec 3, 11:21 AM CT from 3 saved nights (one per complete nightly run on main). Numbers only. Trends show the last 30 nights.</footer>
+</main>
+</body>
+</html>
