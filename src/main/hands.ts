@@ -71,6 +71,7 @@ export async function elementAt(x: number, y: number): Promise<AxFacts | null> {
   const r = await native("at", { x: Math.round(x), y: Math.round(y) }, 1500).catch(() => null);
   if (!r?.ok || !r.found) return null;
   const s = (v: unknown) => (typeof v === "string" ? v : "");
+  if (/^(app\.milo\.desktop|com\.github\.electron)/i.test(s(r.bundle))) return null; // Milo's own overlay: can't tell what's under it
   return { role: s(r.role), subrole: s(r.subrole), label: s(r.title) || s(r.desc) || s(r.help), bundle: s(r.bundle), app: s(r.app) };
 }
 
@@ -383,6 +384,9 @@ export async function openLatestDownload(): Promise<string> {
     .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
     .sort((a, b) => b.t - a.t);
   if (!files.length) throw new Error("Your Downloads folder is empty.");
+  // never run a program or script from Downloads: those open in Terminal or install things
+  if (/\.(app|command|sh|bash|zsh|tool|terminal|pkg|mpkg|dmg|scpt|scptd|applescript|workflow|shortcut|jar|py|rb|pl|js|exe|bin|run|osascript|webloc|inetloc|fileloc|configprofile|mobileconfig)$/i.test(files[0].f))
+    throw new Error(`The newest download, ${files[0].f}, is a program or script. I don't open those: open it yourself if you trust it.`);
   await run("open", [path.join(dir, files[0].f)]);
   await sleep(1800); // give Preview / Word / the browser a moment to show it
   return files[0].f;

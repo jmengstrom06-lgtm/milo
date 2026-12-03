@@ -28,7 +28,8 @@ export type Job = {
   createdAt: number;
   updatedAt: number;
   replans: number;
-  approved: boolean; // the student already said yes to submitting / sending / buying
+  approved: boolean; // the student clicked Yes to submitting / sending / buying for this job
+  hold?: { id: string; kind: string }; // a gated action waiting for the student's Yes on the card
   question?: string; // what Milo needs from you (needs_you / stuck)
   summary?: string; // what he did (done)
   actions: number; // how many task runs it took (for the test bench)
@@ -39,7 +40,7 @@ export type Job = {
 
 /** What the engine needs from the rest of Milo (kept as inputs so it's easy to test). */
 export type JobDeps = {
-  doTask: (task: string) => Promise<{ ok: boolean; status?: string; text?: string; rest?: string | null; replayed?: boolean }>;
+  doTask: (task: string, opts: { origin: "job"; approved: boolean; studentText: string }) => Promise<{ ok: boolean; status?: string; text?: string; rest?: string | null; replayed?: boolean; hold?: { id: string; kind: string }; denied?: boolean }>;
   look: (opts?: { shot?: boolean }) => Promise<Look>;
   emit: (job: Job) => void;
   aborted: () => boolean;
@@ -265,11 +266,16 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
   return runJob(j, deps);
 }
 
-/** Pick a job back up (after stop, a crash, or your yes). */
-export async function resumeJob(id: string | null, deps: JobDeps, opts: { approve?: boolean } = {}): Promise<Job | null> {
+/** Pick a job back up (after stop, a crash, or your yes).
+ *  approve: the student clicked Yes. granted: the held action that Yes was for (main checked the card's id). */
+export async function resumeJob(id: string | null, deps: JobDeps, opts: { approve?: boolean; granted?: { id: string; kind: string } | null } = {}): Promise<Job | null> {
   const j = id ? all().find((x) => x.id === id) : resumable();
   if (!j) return null;
-  if (opts.approve) j.approved = true;
+  if (j.hold) {
+    // a Yes for one held action covers that action; a Yes to sending / submitting covers the job's other sends too
+    if (opts.approve && opts.granted?.id === j.hold.id && j.hold.kind === "commit") j.approved = true;
+    j.hold = undefined;
+  } else if (opts.approve) j.approved = true;
   j.question = undefined;
   bb("job", "resume", { id: j.id, from: j.steps.findIndex((s) => s.status !== "done") + 1, approve: !!opts.approve });
   return runJob(j, deps);
@@ -370,14 +376,26 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             attempt > 0
               ? `\n(The last try didn't seem to work: ${fix || step.note || "it didn't happen"}. FIRST look at the page: if part of this step already happened (an item already in the cart, a box already filled), don't do that part again. Only fix what's missing or wrong, a different way this time.)`
               : "";
-          let r = await deps.doTask(`${step.do}\n${context}${permission}${retry}`);
+          const how = { origin: "job" as const, approved: j.approved, studentText: j.goal };
+          let r = await deps.doTask(`${step.do}\n${context}${permission}${retry}`, how);
           j.actions++;
           if (deps.aborted()) return stopNow();
           if (r.status === "quick" && r.rest) {
-            r = await deps.doTask(`${r.rest}\n${context}${permission}`);
+            r = await deps.doTask(`${r.rest}\n${context}${permission}`, how);
             j.actions++;
           }
           if (r.status === "stopped") return stopNow();
+          if (r.status === "ask" && (r.hold || r.denied)) {
+            // a safety gate held this action (only the student's Yes on the card lets it happen) or refused it
+            step.status = "todo";
+            step.tries = attempt;
+            j.status = r.hold ? "needs_you" : "stuck";
+            j.hold = r.hold ? { id: r.hold.id, kind: r.hold.kind } : undefined;
+            j.question = r.text ?? "Should I go ahead?";
+            save(j, deps);
+            bb("job", r.hold ? "held_for_yes" : "refused", { step: i + 1, kind: r.hold?.kind });
+            return j;
+          }
           if (r.status === "blocked") {
             // a sign-in / 2-step code / "are you human": the student's part, and it doesn't count as a failed try
             step.status = "todo";
@@ -390,14 +408,14 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           }
           if (r.status === "ask" && !/all filled in/i.test(r.text ?? "") && !RISKY.test(`${r.text ?? ""} ${step.do}`)) {
             // his hands asked something that isn't about submitting / sending / buying: don't bother the student
-            r = await deps.doTask(`${step.do}\n${context}\n(Don't ask the student anything: just do this one step exactly as written and nothing more. If there's nothing to click, read what the step asks for and finish with done, putting what you found in the done text.)`);
+            r = await deps.doTask(`${step.do}\n${context}\n(Don't ask the student anything: just do this one step exactly as written and nothing more. If there's nothing to click, read what the step asks for and finish with done, putting what you found in the done text.)`, how);
             j.actions++;
             if (r.status === "stopped" || deps.aborted()) return stopNow();
-            if (r.status === "ask") r = { ...r, status: "done" }; // still unsure: let the on-screen check decide
+            if (r.status === "ask" && !r.hold && !r.denied) r = { ...r, status: "done" }; // still unsure: let the on-screen check decide
           }
           if (r.status === "ask" && j.approved && RISKY.test(r.text ?? "")) {
             // already approved: his hands asked anyway, so give them the yes and let them do it
-            r = await deps.doTask(`${step.do}\n${context}\n(Yes: the student already approved this. Do it now, don't ask again.)`);
+            r = await deps.doTask(`${step.do}\n${context}\n(Yes: the student already approved this. Do it now, don't ask again.)`, how);
             j.actions++;
             if (r.status === "stopped" || deps.aborted()) return stopNow();
           }
@@ -406,7 +424,8 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             {
               step.status = "todo";
               step.tries = attempt;
-              j.status = "needs_you";
+              j.status = r.denied ? "stuck" : "needs_you";
+              j.hold = r.hold ? { id: r.hold.id, kind: r.hold.kind } : undefined;
               j.question = r.text ?? "Should I go ahead?";
               save(j, deps);
               bb("job", "needs_you", { step: i + 1, question: j.question });

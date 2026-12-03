@@ -346,6 +346,8 @@ export default function App() {
     return p;
   };
   const pendingTask = useRef<string | null>(null);
+  // a computer action Milo's safety gate is holding: only a click on the card's Yes lets it happen
+  const pendingHold = useRef<{ id: string; kind: string; card: string } | null>(null);
   const blockedTask = useRef<{ task: string; at: number } | null>(null); // waiting for the student to sign in
   const resumeDepth = useRef(0);
   const lastCommand = useRef<string | null>(null);
@@ -1017,10 +1019,24 @@ export default function App() {
         return false;
       }
       if (r.status === "ask") {
-        pendingTask.current = task;
+        pendingTask.current = r.denied ? null : task;
+        pendingHold.current = r.hold ?? null;
         setMood("happy");
         await say(r.text);
         setBubble(null);
+        if (r.hold) {
+          // the confirm card: a tap is the only yes that counts here (a voice from a video can't approve it)
+          const hold = r.hold;
+          setOffer({
+            seen: hold.card,
+            options: [
+              { label: "Yes, do it", say: "yes", run: () => { setOffer(null); void confirmHold(hold.id); } },
+              { label: "No", say: "no", run: () => { setOffer(null); declineHold(); } },
+            ],
+          });
+          return false;
+        }
+        if (r.denied) return false;
         if (/\?\s*$/.test(r.text)) waitForAnswer(); // a yes/no question: ding, then just say yes
         else listen();
         return false;
@@ -1068,6 +1084,23 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [say, hover, listen, look]
   );
+  const runTaskRef = useRef(runTask);
+  runTaskRef.current = runTask;
+  /** The student tapped Yes on a confirm card: tell Milo's main process (the only place a yes counts), then go. */
+  const confirmHold = async (id: string) => {
+    const task = pendingTask.current;
+    pendingHold.current = null;
+    const ok = await window.milo.taskConfirm(id).catch(() => false);
+    bb("hold_confirm", { ok });
+    if (!ok) return void say("That one timed out. Ask me again and I'll check it fresh.").then(() => setBubble(null));
+    if (task) void runTaskRef.current(`${task}\n(The student tapped Yes on the card for what you asked about.)`);
+  };
+  const declineHold = () => {
+    pendingHold.current = null;
+    pendingTask.current = null;
+    void window.milo.taskDecline();
+    say("No problem, I won't.").then(() => setBubble(null));
+  };
 
   // ---- Startup check: anything broken (permissions, D2L sign-in) is said once, up front ----
   const startupChecked = useRef(false);
@@ -1339,8 +1372,8 @@ export default function App() {
       return true;
     }
     if (j?.status === "needs_you" && /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/.test(t)) {
-      setBubble("Going!");
-      void window.milo.jobResume(true);
+      // a yes that lets Milo submit, send or act on a held step is a tap on the job card, never a voice
+      say("Tap Yes on the job card so I know it's you.").then(() => setBubble(null));
       return true;
     }
     if (/^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)\b/.test(t) && j && ["stopped", "paused", "stuck", "needs_you"].includes(j.status)) {
@@ -4138,10 +4171,16 @@ export default function App() {
       }
       case "yes":
         endAnswer("yes");
+        if (pendingHold.current) {
+          // a held action needs the tap on the card, not a spoken yes
+          say("Tap Yes on the card so I know it's you.").then(() => setBubble(null));
+          return;
+        }
         if (pendingTask.current) runTask(`${pendingTask.current}\n(The student said yes, go ahead with what you asked about.)`);
         return;
       case "no":
         endAnswer("no");
+        if (pendingHold.current) return declineHold();
         pendingTask.current = null;
         say("No problem, I won't.").then(() => setBubble(null));
         return;
@@ -5914,7 +5953,7 @@ export default function App() {
           hover={hover}
           onStop={() => void window.milo.jobStop()}
           onResume={() => void window.milo.jobResume(false)}
-          onApprove={() => void window.milo.jobResume(true)}
+          onApprove={() => void window.milo.jobResume(true, job.hold?.id, true)}
           onClose={() => {
             setJob(null);
             hover(false);

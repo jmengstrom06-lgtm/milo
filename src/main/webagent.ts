@@ -8,21 +8,24 @@ import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
 import { TURN_IN_LINE, turnsInGradedWork } from "./commit";
-import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
+import { describeEl, fill, findEl, recipeFor, RStep, saveRecipe } from "./recipes";
+import { clickGate, navGate, webKeyGate, webTypeGate, type ElFacts, type Gate, type WebCtx } from "./actionGate";
+import { consent, settle, type Hold } from "./consent";
 
 type El = {
   id: string; tag: string; role?: string; type?: string; label: string; inView: boolean;
   rect: { x: number; y: number; w: number; h: number };
   value?: string; placeholder?: string; checked?: boolean; editable?: boolean; href?: string; disabled?: boolean;
+  hrefAbs?: string; submit?: boolean; formAction?: string; formMethod?: string; search?: boolean;
 };
 type Snap = {
   tabId: number; url: string; title: string; elements: El[]; total: number; text: string; canvasHeavy: boolean;
-  restricted?: boolean; focused: string | null; scroll: { y: number; max: number };
+  restricted?: boolean; focused: string | null; facts?: number; scroll: { y: number; max: number };
   frame: { screenX: number; screenY: number; top: number; zoom: number };
 };
 export type WebStep = { say: string; action: string; screenPt: { x: number; y: number } | null };
 export type WebResult =
-  | { status: "done" | "ask" | "stopped"; text: string; replayed?: boolean; unsure?: boolean }
+  | { status: "done" | "ask" | "stopped"; text: string; replayed?: boolean; unsure?: boolean; hold?: Hold; denied?: boolean }
   | { status: "blocked"; text: string; blocker: string }
   | { status: "need_screen"; text: string; history: string[] }
   | { status: "error"; text: string };
@@ -58,18 +61,61 @@ function describe(raw: Snap, tabs: { id: number; title: string; url: string; act
   ].join("\n\n");
 }
 
+/** What the page itself says about an element, for the safety gates (never the AI's description of it). */
+export function factsOf(e: El | undefined, s: Pick<Snap, "url" | "facts">): ElFacts | undefined {
+  if (!e) return undefined;
+  let href = e.hrefAbs || e.href;
+  if (href) {
+    try {
+      href = new URL(href, s.url).href;
+    } catch {
+      /* leave it: the gate refuses what it can't read */
+    }
+  }
+  const tag = (e.tag ?? "").toLowerCase();
+  const type = (e.type ?? "").toLowerCase();
+  // an older extension doesn't say which buttons send forms: assume a plain button might (fail closed)
+  const submit = s.facts === 2 ? !!e.submit : tag === "button" || (tag === "input" && /^(submit|image)$/.test(type));
+  return { tag, role: e.role, type: e.type, label: e.label ?? "", href, submit, formAction: e.formAction, formMethod: e.formMethod, search: !!e.search || type === "search" || e.role === "searchbox", editable: e.editable };
+}
+/** The gate for one planned step on this page. */
+export function webStepGate(a: Pick<WebAction, "action" | "id" | "url" | "keys">, snap: Pick<Snap, "url" | "facts" | "elements" | "focused">, ctx: Omit<WebCtx, "url">): Gate {
+  const el = a.id ? snap.elements.find((e) => e.id === a.id) : undefined;
+  const c: WebCtx = { ...ctx, url: snap.url };
+  switch (a.action) {
+    case "click":
+      return clickGate(factsOf(el, snap), c);
+    case "type":
+      return webTypeGate(factsOf(el, snap));
+    case "key": {
+      const foc = snap.elements.find((e) => e.id === (snap.focused ?? a.id));
+      return webKeyGate(a.keys ?? "enter", factsOf(foc, snap), c);
+    }
+    case "navigate":
+      return navGate(a.url ?? "", { from: snap.url, lmsHosts: ctx.lmsHosts, studentText: ctx.studentText });
+    case "new_tab":
+      return a.url ? navGate(a.url, { from: snap.url, lmsHosts: ctx.lmsHosts, studentText: ctx.studentText }) : { verdict: "allow" };
+    default:
+      return { verdict: "allow" };
+  }
+}
+
 /** Screen point (in macOS points) of an element, so Milo can hop next to it. Approximate. */
 function screenPoint(s: Snap, r: El["rect"] | undefined) {
   if (!r || !s.frame) return null;
   return { x: s.frame.screenX + r.x + r.w / 2, y: s.frame.screenY + s.frame.top + r.y + r.h / 2 };
 }
 
+/** Facts the gates need that don't come from the page: the student's own words, the class site, a job's yes. */
+export type GateCtx = { studentText: string; lmsHosts: string[]; approved?: boolean };
+
 export async function runWebTask(
   task: string,
   history: string[],
   onStep: (s: WebStep) => void,
   aborted: () => boolean,
-  pressKeys: (keys: string) => Promise<void>
+  pressKeys: (keys: string) => Promise<void>,
+  gate: GateCtx
 ): Promise<WebResult> {
   if (!bridgeConnected()) return { status: "need_screen", text: "extension not connected", history };
   let lastSig = "";
@@ -81,7 +127,7 @@ export async function runWebTask(
   // Muscle memory: done this exact kind of task before and it worked? Just do it again, no AI.
   const mem = recipeFor(task);
   if (mem) {
-    const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys);
+    const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys, gate);
     bb("web", "recipe_replay", { task: task.split("\n")[0].slice(0, 120), ok: r.ok, steps: mem.recipe.steps.length, stoppedAt: r.ok ? null : r.at, why: r.ok ? "" : r.why });
     if (r.ok) return { status: "done", text: "Done.", replayed: true };
     if (r.why === "stopped") return { status: "stopped", text: "Stopped!" };
@@ -116,8 +162,8 @@ export async function runWebTask(
     for (const a of r.data) {
       if (aborted()) return { status: "stopped", text: "Stopped!" };
       if (a.action === "done") {
-        const risky = trace.some((t) => RISKY.test(t.el?.label ?? ""));
-        if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
+        // a replay re-checks every step against the gates, so any trace that worked can be kept
+        if (traceOk && trace.length) saveRecipe(task, trace);
         return { status: "done", text: a.text || a.say || "Done." };
       }
       if (a.action === "ask") return { status: "ask", text: a.text || a.say || "Should I go ahead?" };
@@ -136,12 +182,12 @@ export async function runWebTask(
         bb("web", "graded_turn_in_held", { label: el.label.slice(0, 40), url: snap.url.slice(0, 80) });
         return { status: "ask", text: TURN_IN_LINE };
       }
-      // Hard stop before anything that can't be taken back (Save on a calendar, Send, Submit, Buy...).
-      const commit = a.action === "click" && el && !APPROVED.test(task) ? needsYes(el.label, snap.url) : null;
-      if (commit) {
-        bb("web", "held_for_yes", { label: el!.label, url: snap.url });
-        const what = commit === "send" ? "send it" : commit === "save" || commit === "add" || commit === "create" || commit === "schedule" ? "save it" : `click "${el!.label.slice(0, 30)}"`;
-        return { status: "ask", text: `It's all filled in. Want me to ${what}?` };
+      // The gates: decided from this action and the page's own facts, never from the AI's words. A held step
+      // waits for the student's Yes on the card; a refused one never happens.
+      const verdict = settle(webStepGate(a, snap, gate), consent);
+      if (!verdict.go) {
+        bb("web", verdict.hold ? "held_for_yes" : "refused", { action: a.action, kind: verdict.hold?.kind, label: el?.label?.slice(0, 40), url: snap.url.slice(0, 80) });
+        return verdict.hold ? { status: "ask", text: verdict.say, hold: verdict.hold } : { status: "ask", text: verdict.say, denied: true };
       }
       onStep({ say: a.say, action: a.action === "type" ? "typing" : a.action, screenPt: screenPoint(snap, el?.rect) });
 
@@ -164,17 +210,7 @@ export async function runWebTask(
             break;
           }
           case "key":
-            // Enter inside a form submits it. Never do that by accident (it sent J1's form half-filled, without asking).
-            if (/^(enter|return)$/i.test((a.keys ?? "enter").trim()) && !APPROVED.test(task)) {
-              const foc = snap.elements.find((e) => e.id === (snap.focused ?? a.id));
-              const isSearch = !!foc && (foc.type === "search" || /search|find|ask|message|chat|prompt|query/i.test(`${foc.label} ${foc.placeholder ?? ""}`));
-              const formy = snap.elements.some((e) => /^(submit|sign ?up|register|join|send|save|place order|apply|enroll|finish)$/i.test((e.label ?? "").trim()));
-              if (foc && !isSearch && formy) {
-                history.push(`(Did NOT press Enter in "${foc.label}": on this form Enter would submit it. Pick options and click buttons instead; submitting needs the student's yes.)`);
-                bb("web", "enter_blocked", { field: foc.label });
-                break;
-              }
-            }
+            // (Enter that could submit was checked by the gate above, from the focused box's own facts.)
             // Quitting the browser isn't something a page can do: quit it natively (instant, and checked).
             if (/^cmd\+q$/i.test((a.keys ?? "").trim())) {
               await quitApp("Google Chrome");
@@ -194,7 +230,7 @@ export async function runWebTask(
             await sleep(newPage ? 800 : 150);
             break;
           case "navigate":
-            if (!a.url || !/^https?:\/\//.test(a.url)) throw new Error("Bad URL");
+            if (!a.url || !/^https?:\/\//i.test(a.url)) throw new Error("Bad URL");
             await call("navigate", { tabId: snap.tabId, url: a.url }, 15000);
             history.push(`Went to ${a.url}`);
             trace.push({ action: "navigate", url: a.url });
@@ -271,25 +307,24 @@ async function replay(
   history: string[],
   onStep: (s: WebStep) => void,
   aborted: () => boolean,
-  pressKeys: (keys: string) => Promise<void>
+  pressKeys: (keys: string) => Promise<void>,
+  gate: GateCtx
 ): Promise<Replay> {
-  const approved = APPROVED.test(task);
+  // Every remembered step goes through the same gates as a fresh one, on the live page. Anything that would
+  // need a yes stops the replay: the AI takes over and the student gets the card.
+  const passes = (a: Pick<WebAction, "action" | "id" | "url" | "keys">, snap: Snap) => webStepGate(a, snap, gate).verdict === "allow";
   for (let i = 0; i < steps.length; i++) {
     if (aborted()) return { ok: false, at: i, why: "stopped" };
     const st = steps[i];
-    // never submit / send / buy from memory without the student's yes
-    if (st.el && RISKY.test(st.el.label) && !approved) return { ok: false, at: i, why: "risky" };
     try {
       if (st.action === "navigate" || st.action === "new_tab") {
         const url = fill(st.url ?? "", values);
-        if (!/^https?:\/\//.test(url)) return { ok: false, at: i, why: "error" };
+        if (!/^https?:\/\//i.test(url)) return { ok: false, at: i, why: "error" };
+        const s0 = await snapNow();
+        if (!s0 || !passes({ action: st.action, url }, s0)) return { ok: false, at: i, why: "risky" };
         onStep({ say: "Opening it", action: st.action, screenPt: null });
         if (st.action === "new_tab") await call("new_tab", { url }, 15000);
-        else {
-          const s0 = await snapNow();
-          if (!s0) return { ok: false, at: i, why: "error" };
-          await call("navigate", { tabId: s0.tabId, url }, 15000);
-        }
+        else await call("navigate", { tabId: s0.tabId, url }, 15000);
         history.push(`Went to ${url} (from memory)`);
         await sleep(500);
         continue;
@@ -308,6 +343,8 @@ async function replay(
         continue;
       }
       if (st.action === "key" && !st.el) {
+        const s0 = await snapNow();
+        if (!s0 || !passes({ action: "key", keys: st.keys ?? "enter" }, s0)) return { ok: false, at: i, why: "risky" };
         await activateApp("Google Chrome");
         await pressKeys(st.keys ?? "enter");
         history.push(`Pressed ${st.keys} (from memory)`);
@@ -320,6 +357,7 @@ async function replay(
       const blk = detectBlocker(found.snap);
       if (blk) return { ok: false, at: i, why: "blocked", text: blk.text };
       const { snap, el } = found;
+      if (!passes({ action: st.action, id: el.id, keys: st.keys }, { ...snap, focused: st.action === "key" ? el.id : snap.focused })) return { ok: false, at: i, why: "risky" };
       onStep({ say: st.action === "type" ? "Typing" : "Clicking", action: st.action === "type" ? "typing" : st.action, screenPt: screenPoint(snap, el.rect) });
       if (st.action === "click") {
         await call("click", { tabId: snap.tabId, id: el.id }, 12000);

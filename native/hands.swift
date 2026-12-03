@@ -172,10 +172,29 @@ let ACTIONABLE: Set<String> = [
     "AXTextField", "AXTextArea", "AXComboBox", "AXTab", "AXDockItem", "AXCell", "AXDisclosureTriangle", "AXSlider",
 ]
 
+/// The app whose window is under the point, front to back, skipping Milo's own see-through overlay (owned by
+/// Milo, this helper's parent) so the answer is what the click will really land on.
+func pidAt(x: Double, y: Double) -> pid_t? {
+    let me = getppid()
+    let p = CGPoint(x: x, y: y)
+    if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+        for w in list {
+            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != me, pid != getpid() else { continue }
+            if let a = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, a < 0.05 { continue }
+            guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+            if !r.contains(p) { continue }
+            if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == nil { continue } // the window server itself
+            return pid
+        }
+    }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier
+}
+
 func elementAt(x: Double, y: Double) -> [String: Any] {
-    let sys = AXUIElementCreateSystemWide()
+    guard let owner = pidAt(x: x, y: y) else { return ["ok": true, "found": false] }
+    let axApp = AXUIElementCreateApplication(owner)
     var hit: AXUIElement?
-    guard AXUIElementCopyElementAtPosition(sys, Float(x), Float(y), &hit) == .success, let start = hit else {
+    guard AXUIElementCopyElementAtPosition(axApp, Float(x), Float(y), &hit) == .success, let start = hit else {
         return ["ok": true, "found": false]
     }
     var pick = start

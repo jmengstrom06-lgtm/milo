@@ -155,6 +155,9 @@ contextBridge.exposeInMainWorld("milo", {
   },
   reportError: (err: { name?: string; message?: string; stack?: string }) => ipcRenderer.send("milo:renderer-error", err),
   task: (task: string) => ipcRenderer.invoke("milo:task", task),
+  /** The student clicked Yes on a confirm card (the hold's id). Only this lets a held action happen. */
+  taskConfirm: (holdId: string) => ipcRenderer.invoke("milo:task-confirm", holdId),
+  taskDecline: () => ipcRenderer.invoke("milo:task-decline"),
   stopTask: () => ipcRenderer.send("milo:task-stop"),
   handsAccess: () => ipcRenderer.invoke("milo:hands-access"),
   perms: () => ipcRenderer.invoke("milo:perms"),
@@ -335,7 +338,7 @@ contextBridge.exposeInMainWorld("milo", {
   feedFetch: (url: string) => ipcRenderer.invoke("milo:feed-fetch", url),
   feedConnect: (url?: string) => ipcRenderer.invoke("milo:feed-connect", url),
   jobStart: (goal: string, opts?: { approved?: boolean }) => ipcRenderer.invoke("milo:job-start", goal, opts),
-  jobResume: (approve?: boolean) => ipcRenderer.invoke("milo:job-resume", approve),
+  jobResume: (approve?: boolean, holdId?: string, byClick?: boolean) => ipcRenderer.invoke("milo:job-resume", approve, holdId, byClick),
   jobStop: () => ipcRenderer.invoke("milo:job-stop"),
   jobLast: () => ipcRenderer.invoke("milo:job-last"),
   jobIs: (text: string) => ipcRenderer.invoke("milo:job-is", text),

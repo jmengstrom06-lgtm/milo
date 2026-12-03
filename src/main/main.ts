@@ -92,7 +92,9 @@ import { captureError, identify, recentEvents, sendFeedback, startTelemetry, tra
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
 import { planBlocks } from "./focusRules";
 import { backend, rest } from "./account";
-import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
+import { activateApp, bundleOf, chromeWindowCount, click, elementAt, frontInfo, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
+import { keyClass, navGate, openAppGate, screenClickGate, screenKeyGate, screenTypeGate, type Gate } from "./actionGate";
+import { consent, settle, type Hold } from "./consent";
 import { plan } from "./quick";
 import { research } from "./research";
 import { buildTool } from "./builder";
@@ -653,12 +655,22 @@ ipcMain.on("milo:task-stop", () => {
   taskAbort = true;
 });
 
-ipcMain.handle("milo:task", (_e, task: string) => doTask(String(task ?? "")));
+ipcMain.handle("milo:task", (_e, task: string) => doTask(String(task ?? ""), { origin: "student" }));
+// The student clicked Yes on a confirm card: only this turns a held action into a grant (never any text).
+ipcMain.handle("milo:task-confirm", (_e, id: string) => {
+  const h = consent.grant(String(id ?? ""));
+  bb("task", h ? "confirmed" : "confirm_stale", { kind: h?.kind });
+  return !!h;
+});
+ipcMain.handle("milo:task-decline", () => {
+  consent.clear();
+  return true;
+});
 
 // ---------- jobs: long tasks that finish (jobs.ts) ----------
 let jobAbort = false;
 const jobDeps: JobDeps = {
-  doTask: (t) => doTask(t),
+  doTask: (t, how) => doTask(t, how),
   // What's on screen now. shot:false = just read the page (fast, free); shot:true = also a screenshot.
   look: async (opts = {}) => {
     const front = await frontApp().catch(() => "");
@@ -715,9 +727,11 @@ export const jobs = {
     await waitIdle();
     return startJob(goal, jobDeps, opts);
   },
-  resume: async (approve = false) => {
+  /** approve: the student's Yes (the job card's button, or the test bench). holdId: the card it was clicked on. */
+  resume: async (approve = false, holdId = "") => {
     await waitIdle();
-    return resumeJob(null, jobDeps, { approve });
+    const granted = approve && holdId ? consent.grant(holdId) : null;
+    return resumeJob(null, jobDeps, { approve, granted });
   },
   stop: () => {
     jobAbort = true;
@@ -725,7 +739,8 @@ export const jobs = {
   },
 };
 ipcMain.handle("milo:job-start", (_e, goal: string, opts?: { approved?: boolean }) => jobs.start(String(goal ?? ""), { approved: !!opts?.approved }));
-ipcMain.handle("milo:job-resume", (_e, approve?: boolean) => jobs.resume(!!approve));
+// approve counts only as a click on the job card (byClick): a spoken "yes" can come from a video playing nearby.
+ipcMain.handle("milo:job-resume", (_e, approve?: boolean, holdId?: string, byClick?: boolean) => jobs.resume(!!approve && !!byClick, String(holdId ?? "")));
 ipcMain.handle("milo:job-stop", () => jobs.stop());
 // Pause Milo: really stops him (no screen, no listening, nothing running) until it's turned back on.
 ipcMain.handle("milo:pause-get", () => pauseState());
@@ -1475,7 +1490,7 @@ ipcMain.handle("milo:chrome-d2l-state", async (_e, portal: string) => {
 });
 // Grade forecaster: "what do I need on the final for a B in stats?"
 const forecastDeps = {
-  doTask: (t: string) => doTask(t),
+  doTask: (t: string) => doTask(t, { origin: "student" }), // Milo's own words, built from the student's saved school site
   pageText: async () => (bridgeConnected() ? ((await ext("snapshot", {}, 8000).catch(() => null)) as { text?: string } | null)?.text ?? null : null),
 };
 ipcMain.handle("milo:forecast", (_e, q: { course: string; letter: string; exam?: string; portal?: string; fresh?: boolean }) => askForecast(q, forecastDeps));
@@ -1646,9 +1661,25 @@ ipcMain.handle("milo:feed-connect", async (_e, given?: string) => {
   const r = await fetchFeed(url);
   return r.ok ? { ok: true as const, url, text: r.text } : { ok: false as const, reason: "bad_feed" as const, text: r.text };
 });
+/** The class site's hosts, for the navigation gate (the student's configured portal, and D2L's page). */
+function lmsHosts(): string[] {
+  const out: string[] = [];
+  for (const u of [lastPortal, lastPortal ? d2lOrigin(lastPortal) : ""]) {
+    try {
+      if (u) out.push(new URL(/^https?:/.test(u) ? u : `https://${u}`).hostname);
+    } catch {
+      /* not a URL */
+    }
+  }
+  return out;
+}
+/** Where a task came from: the student's own request (from Milo's window), or a step the job engine planned.
+ *  studentText is always the student's own words (a job passes its goal), never the AI's step text. */
+export type TaskOpts = { origin?: "student" | "job"; approved?: boolean; studentText?: string };
+type TaskResult = { ok: boolean; status?: string; text: string; hold?: Hold; denied?: boolean; rest?: string | null; did?: string[]; replayed?: boolean; unsure?: boolean };
 /** One computer task, start to finish (instant commands, then the web helper, then screen mode).
  *  The job engine (jobs.ts) calls this for each step of a long task. */
-async function doTask(task: string) {
+async function doTask(task: string, opts: TaskOpts = {}): Promise<TaskResult> {
   if (taskRunning) {
     // A new command replaces the old one (like a person would): stop it, then do this.
     taskAbort = true;
@@ -1663,6 +1694,23 @@ async function doTask(task: string) {
   overlay?.blur();
   globalShortcut.register("Escape", () => (taskAbort = true));
   const history: string[] = [];
+  const fromStudent = opts.origin === "student";
+  const studentText = (opts.studentText ?? task.split("\n")[0]).slice(0, 2000);
+  const gateCtx = { studentText, lmsHosts: lmsHosts(), approved: !!opts.approved };
+  const release = <T,>(r: T): T => {
+    taskRunning = false;
+    overlay?.setFocusable(true);
+    globalShortcut.unregister("Escape");
+    return r;
+  };
+  /** Run a gate: null = go ahead; otherwise what to tell the student (a card to click, or a plain no). */
+  const held = (g: Gate, what: string): TaskResult | null => {
+    const v = settle(g, consent);
+    if (v.go) return null;
+    bb("task", v.hold ? "held_for_yes" : "refused", { what, kind: v.hold?.kind });
+    return v.hold ? { ok: true, status: "ask", text: v.say, hold: v.hold } : { ok: true, status: "ask", text: v.say, denied: true };
+  };
+  const confirmGate = (kind: Hold["kind"], key: string, card: string): Gate => ({ verdict: "confirm", kind, key, card });
 
   // 1) Instant commands (no AI round trip): open apps, sites, tabs, searches. Only the request itself counts:
   //    the notes a job adds below it ("the last try didn't work: close the Preview window...") are context for
@@ -1671,7 +1719,23 @@ async function doTask(task: string) {
   let newTabJustOpened = false;
   try {
     for (const q of quick.steps) {
-      if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
+      if (taskAbort) return release({ ok: true, status: "stopped", text: "Stopped!" });
+      // Instant steps parsed from the student's own words just run (the hands still refuse Terminal & co.).
+      // The same steps parsed from a job's planned step text go through the gates like any AI action.
+      if (q.kind === "keys" && keyClass(q.keys) === "deny") return release({ ok: true, status: "ask", text: "I don't use that shortcut: it opens things I'm not allowed to drive.", denied: true });
+      if (!fromStudent || (q.kind === "download" && !/\bdownload/i.test(studentText))) {
+        const fi = q.kind === "type" || q.kind === "keys" ? await frontInfo() : { name: "", bundle: "" };
+        const g: Gate =
+          q.kind === "app" ? openAppGate({ name: resolveApp(q.app), bundle: await bundleOf(resolveApp(q.app)), studentText })
+          : q.kind === "url" ? navGate(q.url, { lmsHosts: gateCtx.lmsHosts, studentText })
+          : q.kind === "type" ? screenTypeGate({ text: q.text, frontName: fi.name, frontBundle: fi.bundle })
+          : q.kind === "keys" ? screenKeyGate({ combo: q.keys, frontName: fi.name, frontBundle: fi.bundle, approved: gateCtx.approved })
+          : q.kind === "quit" ? confirmGate("key", `quit|${resolveApp(q.app).toLowerCase()}`, `Want me to quit ${resolveApp(q.app)}?`)
+          : q.kind === "download" ? confirmGate("open_app", "download|newest", "Want me to open your newest download?")
+          : { verdict: "allow" };
+        const h = held(g, `quick_${q.kind}`);
+        if (h) return release(h);
+      }
       sendStep({ say: q.say, action: q.kind === "app" || q.kind === "download" || q.kind === "folder" ? "open_app" : q.kind === "url" ? "open_url" : "key", point: null });
       if (q.kind === "folder") {
         await openFolder(q.folder);
@@ -1732,10 +1796,7 @@ async function doTask(task: string) {
       }
     }
   } catch (err) {
-    taskRunning = false;
-    overlay?.setFocusable(true);
-    globalShortcut.unregister("Escape");
-    return { ok: false, text: (err as Error).message };
+    return release({ ok: false, text: (err as Error).message });
   }
   if (quick.steps.length) {
     // Hand the rest back to the renderer: it decides if it's homework ("…and solve the problem")
@@ -1766,9 +1827,10 @@ async function doTask(task: string) {
         history,
         (st) => sendStep({ say: st.say, action: st.action, point: st.screenPt ? { x: st.screenPt.x - wa.x, y: st.screenPt.y - wa.y } : null }),
         () => taskAbort,
-        pressKeys
+        pressKeys,
+        gateCtx
       );
-      if (w.status === "done" || w.status === "ask" || w.status === "stopped") return { ok: true, status: w.status, text: w.text, replayed: "replayed" in w ? !!w.replayed : false };
+      if (w.status === "done" || w.status === "ask" || w.status === "stopped") return { ok: true, status: w.status, text: w.text, replayed: "replayed" in w ? !!w.replayed : false, hold: "hold" in w ? w.hold : undefined, denied: "denied" in w ? w.denied : undefined };
       // a sign-in, 2-step code or "are you human" check: the student's part
       if (w.status === "blocked") return { ok: true, status: "blocked", text: w.text };
       if (w.status === "error") return { ok: false, text: w.text };
@@ -1817,6 +1879,22 @@ async function doTask(task: string) {
           continue;
         }
 
+        // The gates, from the action and facts read on this Mac (the app in front, the accessibility tree),
+        // never from the AI's words. A held action waits for the student's Yes on the card.
+        if (["open_app", "open_url", "click", "double_click", "type", "key"].includes(a.action)) {
+          const fi = await frontInfo();
+          let g: Gate = { verdict: "allow" };
+          if (a.action === "open_app") {
+            const name = resolveApp(a.app ?? "");
+            g = openAppGate({ name, bundle: await bundleOf(name), studentText });
+          } else if (a.action === "open_url") g = navGate(a.url ?? "", { lmsHosts: gateCtx.lmsHosts, studentText });
+          else if (a.action === "click" || a.action === "double_click")
+            g = screenClickGate({ ax: screenPt ? await elementAt(screenPt.x, screenPt.y) : null, frontName: fi.name, frontBundle: fi.bundle, double: a.action === "double_click", approved: gateCtx.approved, at: screenPt ?? { x: 0, y: 0 } });
+          else if (a.action === "type") g = screenTypeGate({ text: a.text ?? "", frontName: fi.name, frontBundle: fi.bundle });
+          else if (a.action === "key") g = screenKeyGate({ combo: a.keys ?? "", frontName: fi.name, frontBundle: fi.bundle, approved: gateCtx.approved });
+          const h = held(g, a.action);
+          if (h) return h;
+        }
         sendStep({ say: a.say, action: a.action, point: overlayPt });
         if (overlayPt) await sleep(260); // a quick hop so you can see where he's about to click
         if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };

@@ -1820,7 +1820,7 @@ export default function HomeApp() {
           key={`${job.id}:${job.question}`}
           job={job}
           outfit={outfit}
-          onYes={() => void M.jobResume(true).then((j) => j && setJob(j))}
+          onYes={() => void M.jobResume(true, job.hold?.id, true).then((j) => j && setJob(j))}
           onLook={() => setView("chat")}
           onNo={() => void M.jobStop().then(() => setJob((j) => (j ? { ...j, status: "stopped" } : j)))}
         />

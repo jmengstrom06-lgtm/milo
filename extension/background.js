@@ -187,12 +187,14 @@ async function run(cmd, args) {
       return exec(tab.id, focusEl, [String(args.id)]);
     }
     case "navigate": {
+      if (!/^https?:\/\//i.test(String(args.url || ""))) throw new Error("Only web addresses");
       const tab = await tabFor(args);
       await chrome.tabs.update(tab.id, { url: args.url, active: true });
       await waitForLoad(tab.id);
       return { ok: true };
     }
     case "new_tab": {
+      if (args.url && !/^https?:\/\//i.test(String(args.url))) throw new Error("Only web addresses");
       const tab = await chrome.tabs.create({ url: args.url || "chrome://newtab", active: true });
       if (args.url) await waitForLoad(tab.id);
       return { ok: true, tabId: tab.id };
@@ -286,7 +288,20 @@ function snapshotPage(max) {
       item.editable = true;
       item.value = (el.innerText || "").slice(0, 120);
     }
-    if (tag === "a") item.href = (el.getAttribute("href") || "").slice(0, 120);
+    if (tag === "a") {
+      item.href = (el.getAttribute("href") || "").slice(0, 120);
+      item.hrefAbs = String(el.href || "").slice(0, 4096); // where it really goes (Milo checks this before clicking)
+    }
+    // Facts Milo's safety checks use (read from the page itself, never from the AI): does clicking this send a
+    // form, and where to; is this a real search box?
+    const form = el.form || null;
+    const btype = String(el.type || "").toLowerCase();
+    if (form && ((tag === "button" && (btype === "" || btype === "submit")) || (tag === "input" && (btype === "submit" || btype === "image")))) {
+      item.submit = true;
+      item.formAction = String(el.formAction || form.action || "").slice(0, 4096);
+      item.formMethod = String(el.formMethod || form.method || "get").toLowerCase();
+    }
+    if ((tag === "input" && btype === "search") || el.getAttribute("role") === "searchbox" || !!el.closest("[role=search]")) item.search = true;
     if (el.disabled || el.getAttribute("aria-disabled") === "true") item.disabled = true;
     out.push(item);
   }
@@ -305,6 +320,7 @@ function snapshotPage(max) {
     total: out.length,
     text,
     canvasHeavy,
+    facts: 2,
     focused: document.activeElement?.dataset?.miloId || null,
     scroll: { y: Math.round(window.scrollY), max: Math.round(document.documentElement.scrollHeight - vh) },
     // Where the page sits on screen (so Milo can hop next to what he's about to click).
