@@ -8,6 +8,7 @@ import dotenv from "dotenv";
 import { docWork } from "../src/main/docWork";
 import { redoChanges, undoChanges } from "../src/main/docAgent";
 import { SimDoc } from "../src/main/docSim";
+import { onLog } from "../src/main/blackbox";
 import { runsAsBench, sliceCases } from "./slice";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
@@ -158,6 +159,12 @@ async function main() {
   const only = (process.env.DOC_ONLY ?? "").split(",").map(Number).filter(Boolean);
   let pass = 0;
   let total = 0;
+  // Dec 3 2026 real use: every streamed plan got a 400 and fell back silently (slow, no live edits).
+  // A fallback is a failure of the case, so the bench can see it.
+  let fellBack = "";
+  onLog((src, ev, d) => {
+    if (src === "docwork" && ev === "stream_fallback") fellBack = String((d as { why?: unknown }).why ?? "");
+  });
   // DOC_ONLY wins; otherwise the PR slice / nightly sample (evals/slice.ts) picks, full by default
   const run = new Set(only.length ? [] : sliceCases("doc", CASES, (c) => c.ask, (c) => c.cat ?? "other"));
   for (let i = 0; i < CASES.length; i++) {
@@ -168,10 +175,11 @@ async function main() {
     let line = "";
     try {
       const t0 = Date.now();
+      fellBack = "";
       const r = await docWork(d.io(), c.ask, c.assignment ? { assignment: ASSIGNMENT } : {});
       const secs = ((Date.now() - t0) / 1000).toFixed(0);
       const after = d.paras();
-      const ok = r.ok ? c.check(after, r, d) : `failed: ${r.text}`;
+      const ok = fellBack ? `streaming failed and fell back: ${fellBack}` : r.ok ? c.check(after, r, d) : `failed: ${r.text}`;
       // what the panel previewed must be exactly what gets written to the real doc
       let sameOk = true;
       if (r.ok && r.applied.length) {
