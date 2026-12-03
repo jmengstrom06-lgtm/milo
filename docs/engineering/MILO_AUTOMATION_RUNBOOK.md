@@ -36,6 +36,9 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
   run's expected cost would pass either. The red message says which ("Today's real-AI spend is $X, at or over
   the $5.00 daily cap", "This month's ..."). If a total can't be read: slices, samples and the router eval still
   run, full runs don't. A full run blocked by the budget: add the `full-evals` label again the next day.
+  Runs still queued or running count at their expected cost until they record their real cost (if they can't be
+  listed: no full runs). A full PR run blocked partway: add the label again the next day; benches already green
+  in full on that commit are not run again.
   The required `checks` job never goes red over the budget (merges and hotfixes don't freeze): it only skips the
   router eval, with a warning; typecheck and unit tests still gate it. A job whose cost can't be recorded fails.
   The month counts only runs recorded this way (from this change on), which is why it is set to what was left.
@@ -72,7 +75,8 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
    commit. That runs the full suites ONCE on the PR's head commit, and only the benches whose inputs the PR
    changes. A changed file counts when it is in the path map (tools/pr-evals.cjs), in any bench's inputs (its
    import graph, the fixtures, the lockfile: tools/suite-plan.cjs), or is package.json, the lockfile,
-   vitest.config.ts or tsconfig.json; a unit test checks every file of every bench's real import graph. A counted
+   vitest.config.ts or tsconfig.json; a unit test checks every file of every bench's real import graph.
+   Nightly-only files (nightly.yml) don't count: editing the nightly needs no PR eval. A counted
    file that no bench's inputs list runs every bench (can't tell, so the safe side), and so does a graph that
    can't be built. A force push runs no slice; the gate still needs the full run.
    By hand instead: Actions, writing-eval (or sweep-eval), Run workflow **on the PR's branch** with the PR number

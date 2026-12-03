@@ -21,7 +21,10 @@ describe("PR bench workflows", () => {
     it(`${f}: the slice or the full suite comes only from the planner (tools/pr-evals.cjs), never from a label being ON`, () => {
       expect(y).toMatch(/types: \[opened, synchronize, reopened, labeled\]/);
       expect(y).toContain(`EVAL_SLICE: ${MODE_SLICE}`);
-      expect(y).toContain(`node tools/pr-evals.cjs plan ${id} "$EVENT" "$ACTION" "$LABEL" "$PARTIAL" "$pr_files" "$push_files"`);
+      expect(y).toContain(`node tools/pr-evals.cjs plan ${id} "$EVENT" "$ACTION" "$LABEL" "$PARTIAL" "$pr_files" "$push_files" "$runs_file" "$SHA" >> "$GITHUB_OUTPUT"`);
+      // a full run reads the check runs already on the commit (suites green in full aren't run again)
+      expect(y).toContain('if [ "$EVENT" = "workflow_dispatch" ] || [ "$ACTION" = "labeled" ]; then');
+      expect(y).toContain("checks: read # which suites already passed in full on this commit");
       // the old rule (label on = full on every push) is gone: a label being on decides nothing but taking it off
       const uses = y.split("\n").filter((l) => l.includes("contains(github.event.pull_request.labels.*.name, 'full-evals')"));
       expect(uses.every((l) => /^\s+if: github\.event_name == 'pull_request' && github\.event\.action == 'synchronize'/.test(l))).toBe(true);

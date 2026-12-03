@@ -12,7 +12,7 @@
 //     green FULL check run on the PR's CURRENT head sha. Untouched suites count as passed. Anything unsure fails.
 //
 // Usage:
-//   node tools/pr-evals.cjs plan <workflow> <event> <action> <label> <partial> <pr-files> [push-files]
+//   node tools/pr-evals.cjs plan <workflow> <event> <action> <label> <partial> <pr-files> [push-files] [check-runs.jsonl <sha>]
 //        -> eval=, need=, run=, mode= lines (for $GITHUB_OUTPUT); why on stderr
 //   node tools/pr-evals.cjs gate <workflow> <sha> <pr-head-sha|""> <eval> <need json> <check-runs.jsonl> <has pr> <event sha>
 //        -> exit 0 = gate passes; 1 = it doesn't (the ::error:: line says why)
@@ -56,11 +56,15 @@ const matches = (pattern, file) => (pattern.endsWith("/") ? file.startsWith(patt
 /** Does this file count for the workflow's benches? (pure) */
 const inMap = (workflow, file) => (PATHS[workflow] || []).some((p) => matches(p, file));
 
-/** Every file a suite reads: its import graph and the files every bench reads (suite-plan.cjs). null = unknown. */
+/** Files only the nightly reads: changing them doesn't change what a PR bench does. */
+const NIGHTLY_ONLY = [".github/workflows/nightly.yml"];
+
+/** Every file a suite reads on a PR: its import graph and the files every bench reads (suite-plan.cjs), without the
+ *  nightly-only ones. null = unknown. */
 function inputsOf(suite) {
   try {
     const plan = require("./suite-plan.cjs");
-    return plan.suiteHash(suite).files;
+    return plan.suiteHash(suite).files.filter((f) => !NIGHTLY_ONLY.includes(f));
   } catch (e) {
     console.error(`Couldn't list ${suite}'s inputs (${e.message}): it runs.`);
     return null;
@@ -110,7 +114,7 @@ function modeFor({ event, action, label, partial }) {
  * Returns eval ("true"/"false"; "true" whenever unsure), need (suites that must pass in full on this sha),
  * run (suites this run runs), mode.
  */
-function plan({ workflow, event, action, label = "", partial = false, prFiles, pushFiles = null, inputs }) {
+function plan({ workflow, event, action, label = "", partial = false, prFiles, pushFiles = null, inputs, greenFull = [] }) {
   const all = SUITES[workflow] || [];
   const mode = modeFor({ event, action, label, partial });
   const lines = [];
@@ -132,7 +136,12 @@ function plan({ workflow, event, action, label = "", partial = false, prFiles, p
     for (const s of all.filter((x) => !need.includes(x))) lines.push(`skip ${s}: the PR doesn't change its inputs (counts as passed)`);
   }
   let run = [];
-  if (mode === "full" || mode === "partial") run = need;
+  if (mode === "full") {
+    // a full run already green on this exact commit isn't paid for again (a PR can finish over two days)
+    const done = need.filter((s) => greenFull.includes(s));
+    run = need.filter((s) => !done.includes(s));
+    if (done.length) lines.push(`already passed in full on this commit, not run again: ${done.join(", ")}`);
+  } else if (mode === "partial") run = need;
   else if (mode === "pr") {
     if (pushFiles && prFiles) {
       // this push's own changes that are part of the PR (a merge of main brings in main's files: already tested there)
@@ -155,6 +164,14 @@ function plan({ workflow, event, action, label = "", partial = false, prFiles, p
   return { eval: evalOut, need, run, mode, why: lines };
 }
 
+/** The suites with a green FULL check run on `sha`, made by GitHub Actions. (pure) */
+function greenSuites({ workflow, sha, checkRuns }) {
+  const name = FULL_NAME[workflow];
+  if (!name || !sha) return [];
+  const green = new Set((checkRuns || []).filter((c) => c && c.conclusion === "success" && c.head_sha === sha && c.app && c.app.slug === "github-actions").map((c) => c.name));
+  return (SUITES[workflow] || []).filter((s) => green.has(name(s)));
+}
+
 /**
  * The merge gate. (pure) checkRuns: the check runs on `sha` (GitHub's objects: name, conclusion, head_sha, app.slug).
  * prHead: the PR's head sha read NOW ("" for a run by hand without a PR; null = couldn't read it).
@@ -171,14 +188,9 @@ function gate({ workflow, sha, eventSha, prHead, evalOut, need, checkRuns, hasPr
     if (prHead !== sha) return { ok: false, msg: `This run is for ${sha.slice(0, 7)} but the PR's head is now ${prHead.slice(0, 7)}: full evals not run for that sha. Add the 'full-evals' label again (remove it first if it is still on).` };
   }
   if (!need.length) return { ok: true, msg: "The PR changes no suite's inputs: nothing to gate." };
-  const name = FULL_NAME[workflow];
-  if (!name) return { ok: false, msg: `Unknown workflow ${workflow}; failing safe.` };
-  const green = new Set(
-    (checkRuns || [])
-      .filter((c) => c && c.conclusion === "success" && c.head_sha === sha && c.app && c.app.slug === "github-actions")
-      .map((c) => c.name)
-  );
-  const missing = need.filter((s) => !green.has(name(s)));
+  if (!FULL_NAME[workflow]) return { ok: false, msg: `Unknown workflow ${workflow}; failing safe.` };
+  const green = greenSuites({ workflow, sha, checkRuns });
+  const missing = need.filter((s) => !green.includes(s));
   if (missing.length)
     return {
       ok: false,
@@ -217,7 +229,7 @@ if (require.main === module) {
   if (cmd === "cap") {
     process.stdout.write(`${capFor(a[0], a[1])}\n`);
   } else if (cmd === "plan") {
-    const [workflow, event, action, label, partial, prFilesArg, pushFilesArg] = a;
+    const [workflow, event, action, label, partial, prFilesArg, pushFilesArg, runsArg, shaArg] = a;
     let out;
     try {
       const prFiles = prFilesArg ? readList(prFilesArg) : event === "workflow_dispatch" ? undefined : null;
@@ -225,7 +237,14 @@ if (require.main === module) {
       const all = SUITES[workflow] || [];
       const inputs = {};
       for (const s of all) inputs[s] = inputsOf(s);
-      out = plan({ workflow, event, action, label, partial: partial === "true", prFiles, pushFiles, inputs });
+      const runs = [];
+      for (const l of readList(runsArg) || []) {
+        try {
+          runs.push(JSON.parse(l));
+        } catch {}
+      }
+      const greenFull = greenSuites({ workflow, sha: shaArg, checkRuns: runs });
+      out = plan({ workflow, event, action, label, partial: partial === "true", prFiles, pushFiles, inputs, greenFull });
     } catch (e) {
       // any error: everything is needed (the gate stays red until a full run). A full run then runs every suite;
       // a push runs no slice (no paid run on a guess)
@@ -256,4 +275,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { GLOBAL, inputsOf, SUITES, PATHS, FULL_NAME, CAPS, inMap, suitesFor, modeFor, plan, gate, capFor };
+module.exports = { NIGHTLY_ONLY, greenSuites, GLOBAL, inputsOf, SUITES, PATHS, FULL_NAME, CAPS, inMap, suitesFor, modeFor, plan, gate, capFor };

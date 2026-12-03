@@ -8,7 +8,10 @@
 // repo's artifacts (no downloads) adds up today's and this month's (America/Chicago calendar). The cost is the same measurement the nightly
 // report uses (the MILO_COST_LOG lines; streamed calls count too).
 //
-// Fail closed: if the artifacts can't be listed, only small runs go ahead (a PR slice, a nightly sample, the
+// Runs still queued or running (other than the one asking) haven't uploaded their record yet: their real-AI jobs
+// are reserved at their expected cost (jobCost), so overlapping pushes can't spend the same headroom.
+//
+// Fail closed: if the artifacts or the runs still going can't be listed, only small runs go ahead (a PR slice, a nightly sample, the
 // router eval); a full run never does.
 //
 // Usage:
@@ -177,6 +180,63 @@ function nightlyPlan({ day, month, plan, dayCap, monthCap: mCap }) {
   return { modes, whys, msg: lines.join(" ") };
 }
 
+// ---------- runs still going: their expected cost is reserved ----------
+// A job's cost record is uploaded when it ends, so a run still going isn't in the totals yet. Its real-AI jobs that
+// are queued or running count at their expected cost (the same table), so two overlapping pushes can't both
+// spend the same headroom. The run asking is left out (it prices its own plan).
+
+/** The workflows that make real-AI calls. */
+const AI_WORKFLOWS = ["writing-eval", "sweep-eval", "student-eval", "nightly", "checks", "preflight-eval"];
+
+/** What one queued or running job is expected to cost, from its workflow and job name. 0 = no real AI. (pure) */
+function jobCost(workflow, name) {
+  const n = String(name || "");
+  let m;
+  if (workflow === "writing-eval" && (m = n.match(/^bench \((\w+), (PR slice|full|partial)\)$/))) return expectedCost(m[2] === "PR slice" ? "pr" : "full", [m[1]]);
+  if (workflow === "sweep-eval" && (m = n.match(/^sweep \((PR slice|full|partial)\)$/))) return expectedCost(m[1] === "PR slice" ? "pr" : "full", ["sweep"]);
+  if (workflow === "student-eval" && (m = n.match(/^student \((PR slice|full|partial)\)$/))) return expectedCost(m[1] === "PR slice" ? "pr" : "full", ["student", "crowd"]);
+  // a nightly suite's job is named after the suite; its mode isn't in the name, so it counts as full (the safe side)
+  if (workflow === "nightly" && Object.prototype.hasOwnProperty.call(EXPECTED.full, n)) return expectedCost("full", [n]);
+  if (workflow === "checks" && n === "checks") return expectedCost("pr", ["router"]);
+  if (workflow === "preflight-eval" && n === "preflight") return expectedCost("full", ["preflight"]);
+  return 0;
+}
+
+/** The reserve for runs still going: runs = [{ id, name, jobs: [{ name, status }] }]. (pure) */
+function inflightCost(runs, currentRunId = "") {
+  let usd = 0;
+  for (const r of runs || []) {
+    if (!r || String(r.id) === String(currentRunId) || !AI_WORKFLOWS.includes(r.name)) continue;
+    for (const j of r.jobs || []) if (j && j.status !== "completed") usd += jobCost(r.name, j.name);
+  }
+  return usd;
+}
+
+/** The repo's queued and running real-AI runs with their jobs, from the API. Throws when they can't be listed. */
+function listInflight(repo, currentRunId = "") {
+  const gh = (path, jq) => execFileSync("gh", ["api", path, "--jq", jq], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60e3 });
+  const runs = [];
+  for (const status of ["in_progress", "queued", "waiting", "pending", "requested"]) {
+    const txt = gh(`repos/${repo}/actions/runs?status=${status}&per_page=100`, ".workflow_runs[] | {id, name}");
+    for (const l of txt.split("\n")) if (l.trim()) runs.push(JSON.parse(l));
+  }
+  const seen = new Set();
+  const out = [];
+  for (const r of runs) {
+    if (seen.has(r.id) || String(r.id) === String(currentRunId) || !AI_WORKFLOWS.includes(r.name)) continue;
+    seen.add(r.id);
+    const jobs = gh(`repos/${repo}/actions/runs/${r.id}/jobs?per_page=100`, ".jobs[] | {name, status}").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+    out.push({ ...r, jobs });
+  }
+  return out;
+}
+
+/** Totals with the reserve added; a reserve that couldn't be read makes both unreadable. (pure) */
+function withReserve({ day, month }, reserve) {
+  if (reserve === null || reserve === undefined || !isFinite(reserve)) return { day: null, month: null };
+  return { day: day === null ? null : day + reserve, month: month === null ? null : month + reserve };
+}
+
 /** The start of this Chicago month, as a time (a day early: a margin for the time zone). (pure) */
 function monthStart(now = Date.now()) {
   const [y, m] = chicagoDay(now).split("-").map(Number);
@@ -253,7 +313,15 @@ if (require.main === module) {
     } catch (e) {
       console.error(`Couldn't list the cost records: ${e.message}`);
     }
-    const { day, month } = totals(list);
+    // runs still going (not this one): their expected cost, reserved. Can't list them: totals unreadable
+    let reserve = null;
+    try {
+      reserve = repo ? inflightCost(listInflight(repo, process.env.GITHUB_RUN_ID || ""), process.env.GITHUB_RUN_ID || "") : null;
+      if (reserve) console.error(`Reserved for real-AI jobs still running or queued: $${reserve.toFixed(2)}`);
+    } catch (e) {
+      console.error(`Couldn't list the runs still going: ${String(e.message || e).slice(0, 200)}`);
+    }
+    const { day, month } = withReserve(totals(list), reserve);
     const caps = { dayCap: dailyCap(), monthCap: monthCap() };
     if (cmd === "check") {
       const d = decideBoth({ day, month, mode: a[0], expected: expectedCost(a[0], suites), ...caps });
@@ -273,4 +341,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { nightlyPlan, EXPECTED, SAMPLE_SHARE, expectedCost, logTotal, artifactName, costFromName, chicagoDay, todayTotal, monthTotal, totals, monthStart, dailyCap, monthCap, decide, decideBoth, PREFIX };
+module.exports = { jobCost, inflightCost, withReserve, AI_WORKFLOWS, nightlyPlan, EXPECTED, SAMPLE_SHARE, expectedCost, logTotal, artifactName, costFromName, chicagoDay, todayTotal, monthTotal, totals, monthStart, dailyCap, monthCap, decide, decideBoth, PREFIX };

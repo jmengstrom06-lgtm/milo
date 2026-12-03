@@ -13,10 +13,12 @@ const pe = require("../tools/pr-evals.cjs") as {
   inMap: (wf: string, f: string) => boolean;
   suitesFor: (a: { workflow: string; changed: string[]; inputs: Record<string, string[] | null> }) => { run: string[]; why: Record<string, string> };
   modeFor: (a: { event: string; action?: string; label?: string; partial?: boolean }) => string;
-  plan: (a: { workflow: string; event: string; action?: string; label?: string; partial?: boolean; prFiles: string[] | null | undefined; pushFiles?: string[] | null; inputs: Record<string, string[] | null> }) => Plan;
+  plan: (a: { workflow: string; event: string; action?: string; label?: string; partial?: boolean; prFiles: string[] | null | undefined; pushFiles?: string[] | null; inputs: Record<string, string[] | null>; greenFull?: string[] }) => Plan;
   gate: (a: { workflow: string; sha: string; eventSha: string; prHead: string | null; evalOut: string; need: string[] | null; checkRuns: Run[]; hasPr?: boolean }) => { ok: boolean; msg: string };
   inputsOf: (suite: string) => string[] | null;
   GLOBAL: string[];
+  NIGHTLY_ONLY: string[];
+  greenSuites: (a: { workflow: string; sha: string; checkRuns: Run[] }) => string[];
   capFor: (suite: string, mode: string) => number;
 };
 const cc = require("../tools/cost-cap.cjs") as { total: (t: string) => number; check: (t: string, cap: string | undefined) => { ok: boolean; usd: number; line: string } };
@@ -186,6 +188,33 @@ describe("the merge gate (tied to the PR's current head sha)", () => {
   });
 });
 
+describe("a full run can finish over two days (suites already green on this sha aren't re-run)", () => {
+  const labeled = { workflow: W, event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["src/main/gateway.ts"], inputs };
+  it("only the missing suites run; the gate still needs every one green on the sha", () => {
+    // day 1: five benches passed in full, assignments was blocked by the budget
+    const day1 = ["writing", "doc", "classes", "area", "guide"].map((b) => run(`bench (${b}, full)`));
+    const green = pe.greenSuites({ workflow: W, sha: SHA, checkRuns: day1 });
+    expect(green).toEqual(["writing", "doc", "classes", "area", "guide"]);
+    const p = pe.plan({ ...labeled, greenFull: green });
+    expect(p.need).toEqual(ALL);
+    expect(p.run).toEqual(["assignments"]);
+    expect(p.why.join("\n")).toMatch(/already passed in full on this commit, not run again: writing, doc, classes, area, guide/);
+    // the gate: red until assignments is green too, then green
+    expect(pe.gate({ workflow: W, sha: SHA, eventSha: SHA, prHead: SHA, evalOut: "true", need: p.need, checkRuns: day1 }).ok).toBe(false);
+    expect(pe.gate({ workflow: W, sha: SHA, eventSha: SHA, prHead: SHA, evalOut: "true", need: p.need, checkRuns: [...day1, run("bench (assignments, full)")] }).ok).toBe(true);
+  });
+  it("only green full runs by GitHub Actions on THIS sha count; slices, failures, other commits and other apps don't", () => {
+    const bad = [run("bench (classes, PR slice)"), run("bench (doc, full)", { conclusion: "failure" }), run("bench (area, full)", { head_sha: NEW }), run("bench (guide, full)", { app: { slug: "some-bot" } }), run("bench (writing, partial)")];
+    expect(pe.greenSuites({ workflow: W, sha: SHA, checkRuns: bad })).toEqual([]);
+    expect(pe.greenSuites({ workflow: "sweep-eval", sha: SHA, checkRuns: [run("sweep (full)")] })).toEqual(["sweep"]);
+    expect(pe.greenSuites({ workflow: W, sha: "", checkRuns: [run("bench (doc, full)")] })).toEqual([]);
+  });
+  it("a slice or a partial run by hand never skips anything", () => {
+    expect(pe.plan({ ...labeled, action: "opened", label: "", greenFull: ALL }).run).toEqual(ALL);
+    expect(pe.plan({ ...labeled, event: "workflow_dispatch", partial: true, greenFull: ALL }).run).toEqual(ALL);
+  });
+});
+
 describe("dollar caps per bench job", () => {
   it("about $3 a full run, $0.50 a slice, more where the measured cost needs it", () => {
     expect(pe.capFor("classes", "full")).toBe(3);
@@ -344,6 +373,38 @@ describe("the spend guards: $5 a day, $90 a month (tools/daily-spend.cjs)", () =
     const unknown = ds.nightlyPlan({ day: null, month: 0, plan: planOf("full"), ...caps });
     expect(Object.values(unknown.modes).every((m) => m === "sample")).toBe(true);
   });
+  it("runs still going reserve their expected cost: two overlapping pushes can't spend the same headroom", () => {
+    const dsx = ds as unknown as {
+      jobCost: (wf: string, name: string) => number;
+      inflightCost: (runs: { id: number; name: string; jobs: { name: string; status: string }[] }[], current?: string | number) => number;
+      withReserve: (t: { day: number | null; month: number | null }, r: number | null) => { day: number | null; month: number | null };
+    };
+    expect(dsx.jobCost("writing-eval", "bench (assignments, PR slice)")).toBeCloseTo(1.13, 6);
+    expect(dsx.jobCost("writing-eval", "bench (assignments, full)")).toBeCloseTo(1.62, 6);
+    expect(dsx.jobCost("sweep-eval", "sweep (full)")).toBeCloseTo(0.78, 6);
+    expect(dsx.jobCost("student-eval", "student (PR slice)")).toBeCloseTo(1.0, 6);
+    expect(dsx.jobCost("nightly", "assignments")).toBeCloseTo(1.62, 6); // mode not in the name: priced full
+    expect(dsx.jobCost("nightly", "unit")).toBe(0);
+    expect(dsx.jobCost("writing-eval", "eval paths changed")).toBe(0);
+    // push 1 is still running its slices when push 2 plans: $1.30 recorded so far today
+    const push1 = { id: 1, name: "writing-eval", jobs: [{ name: "bench (assignments, PR slice)", status: "in_progress" }, { name: "bench (doc, PR slice)", status: "queued" }, { name: "bench (classes, PR slice)", status: "completed" }] };
+    const student1 = { id: 2, name: "student-eval", jobs: [{ name: "student (PR slice)", status: "in_progress" }] };
+    const push2 = { id: 3, name: "writing-eval", jobs: [{ name: "bench (guide, PR slice)", status: "queued" }] };
+    const other = { id: 4, name: "security", jobs: [{ name: "codeql", status: "in_progress" }] };
+    const reserve = dsx.inflightCost([push1, student1, push2, other], 3); // push 2 asks: its own run is left out
+    expect(reserve).toBeCloseTo(1.13 + 0.2 + 1.0, 6);
+    const totals = dsx.withReserve({ day: 1.3, month: 1.3 }, reserve);
+    expect(totals.day).toBeCloseTo(3.63, 6);
+    // push 2's slices (about $1.74) no longer fit under $5: without the reserve they would have
+    expect(ds.decideBoth({ day: 1.3, month: 1.3, mode: "pr", expected: 1.74, ...caps }).ok).toBe(true);
+    expect(ds.decideBoth({ ...totals, mode: "pr", expected: 1.74, ...caps }).ok).toBe(false);
+  });
+  it("if the runs still going can't be listed, the totals are unreadable (no full run)", () => {
+    const dsx = ds as unknown as { withReserve: (t: { day: number | null; month: number | null }, r: number | null) => { day: number | null; month: number | null } };
+    expect(dsx.withReserve({ day: 1, month: 2 }, null)).toEqual({ day: null, month: null });
+    expect(ds.decideBoth({ ...dsx.withReserve({ day: 1, month: 2 }, null), mode: "full", expected: 0.1, ...caps }).ok).toBe(false);
+    expect(dsx.withReserve({ day: 1, month: 2 }, 0)).toEqual({ day: 1, month: 2 });
+  });
   it("a date that doesn't come out as YYYY-MM-DD makes the totals unreadable (no full run)", () => {
     expect(ds.chicagoDay(Date.parse("2026-12-03T02:00:00Z"))).toBe("2026-12-02");
     expect(() => ds.chicagoDay("not a date")).toThrow(/unexpected Chicago date/);
@@ -364,6 +425,16 @@ describe("the planner covers every file each bench reads (real import graphs)", 
       }
     });
   }
+  it("nightly-only files are not PR inputs: editing nightly.yml needs no PR eval", () => {
+    expect(pe.NIGHTLY_ONLY).toContain(".github/workflows/nightly.yml");
+    for (const s of Object.keys(real)) expect(real[s]).not.toContain(".github/workflows/nightly.yml");
+    // but real source and the extension's page code stay in
+    expect(real.student).toContain("extension/background.js");
+    for (const wf of Object.keys(pe.SUITES)) {
+      const inputs = Object.fromEntries(pe.SUITES[wf].map((s) => [s, real[s]]));
+      expect(pe.plan({ workflow: wf, event: "pull_request", action: "labeled", label: "full-evals", prFiles: [".github/workflows/nightly.yml"], inputs }).eval).toBe("false");
+    }
+  });
   it("the review's example: src/main/verify.ts and the lockfile need the writing benches", () => {
     const inputs = Object.fromEntries(pe.SUITES["writing-eval"].map((s) => [s, real[s]]));
     const p = pe.plan({ workflow: "writing-eval", event: "pull_request", action: "labeled", label: "full-evals", prFiles: ["src/main/verify.ts", "package-lock.json"], inputs });

@@ -92,8 +92,18 @@ listing stopped short) it fails closed: a PR slice, a nightly sample or the rout
 may not. The nightly asks once for the whole night: full plan if it fits, else samples only, else no real AI (each
 suite then reports "BLOCKED"). The check runs in the plan job (for the whole run) and again in a bench job that is
 re-run (re-running a failed job skips the plan job). The month counts only runs recorded this way, from this
-change on: $90 is what was left of December's $300 workspace cap. Not covered: two runs that start within the same
-minute both see the same total; each is still held to its own dollar cap.
+change on: $90 is what was left of December's $300 workspace cap.
+
+Runs still going: a job's record is uploaded when it ends, so the guard also lists the real-AI runs still queued
+or running (not the one asking) and reserves each of their real-AI jobs at its expected cost (a nightly suite's
+job counts as full: its name doesn't say). If that listing fails, the totals count as unreadable (no full run).
+This closed the gap that let Dec 2 reach $5.84 against the $5 cap. Left: a run whose plan job hasn't made its
+bench jobs yet isn't seen, so two plan jobs in the very same moment can still both go; each job keeps its own
+dollar cap.
+
+A full run can finish over two days: when the label is added (or a run by hand), suites that already have a green
+full check run by GitHub Actions on the exact head commit aren't run again. The gate still needs every needed
+suite green on that commit. Re-add the label the next day to run only what's missing.
 
 ## 4. Harness models (the fake student and its judge; never Milo)
 

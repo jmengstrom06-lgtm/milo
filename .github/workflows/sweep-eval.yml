@@ -38,6 +38,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      checks: read # which suites already passed in full on this commit
       actions: read # today's spend (tools/daily-spend.cjs)
     outputs:
       eval: ${{ steps.c.outputs.eval }}
@@ -102,7 +103,14 @@ jobs:
               gh api "repos/${{ github.repository }}/compare/$BEFORE...$AFTER" --paginate --jq '.files[] | .filename, (.previous_filename // empty)' > "$push_files" || push_files=""
             fi
           fi
-          node tools/pr-evals.cjs plan sweep-eval "$EVENT" "$ACTION" "$LABEL" "$PARTIAL" "$pr_files" "$push_files" >> "$GITHUB_OUTPUT"
+          # a full run: the suites already green in full on this exact commit aren't run (or paid for) again
+          runs_file=""
+          if [ "$EVENT" = "workflow_dispatch" ] || [ "$ACTION" = "labeled" ]; then
+            runs_file="$RUNNER_TEMP/green.jsonl"
+            gh api "repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100" --paginate \
+              --jq '.check_runs[] | {name, conclusion, head_sha, app: {slug: .app.slug}}' > "$runs_file" || : > "$runs_file"
+          fi
+          node tools/pr-evals.cjs plan sweep-eval "$EVENT" "$ACTION" "$LABEL" "$PARTIAL" "$pr_files" "$push_files" "$runs_file" "$SHA" >> "$GITHUB_OUTPUT"
       # Jake's hard budget: no new real-AI run once today's measured spend reaches $5 or this month's $90, or if this
       # run's expected cost would pass either. Today's spend unreadable: only a slice may start, never a full run (tools/daily-spend.cjs).
       - name: Daily real-AI budget
