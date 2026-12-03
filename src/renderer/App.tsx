@@ -20,6 +20,7 @@ import { fastDecide, looksLikeBackground, parseExam, parseFinalWeight, parseFore
 import { alertLine, dedupe, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
+import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
@@ -35,6 +36,8 @@ import FirstRun, { type FirstRunChoice } from "./FirstRun";
 import { setupDone } from "./firstRunCore";
 import ActivityPanel from "./ActivityPanel";
 import FeedbackPanel from "./FeedbackPanel";
+import WrongReportPanel, { type WrongExchange } from "./WrongReportPanel";
+import { exchangeToReport, noteAsk, noteReply, wrongPhrase, type Turn } from "../main/wrongReport";
 import JobCard from "./JobCard";
 import { parseProfileFact, profileLabel } from "../main/profileFacts";
 import { detectLms, LMS, parseIcs } from "../main/school";
@@ -47,7 +50,7 @@ import { LectureRecorder } from "./lectureRecorder";
 import { plan as quickPlan } from "../main/quick";
 import { stripMath } from "./MathText";
 
-type Msg = { role: "user" | "assistant"; content: string };
+type Msg = { role: "user" | "assistant"; content: string; at?: number; feature?: string }; // at/feature: for "Milo got this wrong"
 type Pos = { x: number; y: number };
 
 const MILO_W = 120;
@@ -271,6 +274,7 @@ export default function App() {
   const offerRef = useRef<{ item: { title: string; course: string; due: string }; at: number; mode: "full" | "do_only" } | null>(null);
   const firstBrief = useRef(false); // the brief right after setup ends with the offer
   const [feedback, setFeedback] = useState<string | null>(null); // the feedback panel (null = closed), with any words they already said
+  const [wrong, setWrong] = useState<{ exchange: WrongExchange | null; correction?: string; list?: boolean } | null>(null); // "Milo got this wrong"
   const [briefRun, setBriefRun] = useState(0); // bump to (re)load the portal
   const [signIn, setSignIn] = useState(false);
   // First run: Milo sets himself up with the student (name, account, classes, permissions, D2L).
@@ -315,6 +319,10 @@ export default function App() {
   const boxRef = useRef<MiloBox | null>(null);
   const finishedRef = useRef(false);
   const lastSaid = useRef("");
+  // "Milo got this wrong": the last few requests with Milo's answer to each (src/main/wrongReport.ts noteAsk /
+  // noteReply), and which feature answered last, so "that's wrong" reports the right exchange
+  const turns = useRef<Turn[]>([]);
+  const lastFeature = useRef("chat");
   const researchStart = useRef<{ q: string; at: number } | null>(null); // so a second half can be added
   const startResearchRef = useRef<(q: string, spoken?: boolean, followUp?: boolean) => void>(() => {});
   const researchThread = useRef<{ q: string; a: string }[]>([]); // earlier questions in this research box
@@ -448,9 +456,10 @@ export default function App() {
     });
   }, []);
 
-  // Wander along the bottom when nothing is going on.
+  // Wander along the bottom when nothing is going on (never while a card is open: he'd walk under it).
+  const cardUp = !!(paper || edits || sources || discussion || classes || asking || assign || quiz || tool);
   useEffect(() => {
-    if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn) return; // stay put while a box is open or locked in
+    if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp) return; // stay put while a box is open or locked in
     if (homeSpot() !== "bottom-right") return; // you put him somewhere: he stays there
     const t = window.setInterval(() => {
       if (animRef.current) return;
@@ -461,10 +470,12 @@ export default function App() {
       } else if (r < 0.65) setMood("sitting");
     }, 7000);
     return () => window.clearInterval(t);
-  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn]);
+  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn, cardUp]);
 
   // ---- voice ------------------------------------------------------------------
-  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean } = {}) => {
+  // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
+  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean } = {}) => {
+    turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
     try {
       window.milo.home.echo("said", text);
@@ -3445,17 +3456,31 @@ export default function App() {
     if (researchSpoken.current) listen();
   };
 
+  // ---- "Milo got this wrong" ---------------------------------------------------------
+  /** Milo's answer to the student's last real request (not a report, an aside or a heads-up). null = none yet. */
+  const lastExchange = (): WrongExchange | null => exchangeToReport(turns.current);
+  /** The small "Not right?" on a reply in the chat: that reply and the student message just before it. */
+  const openWrongAt = (i: number) => {
+    const m = messages[i];
+    let j = i - 1;
+    while (j >= 0 && messages[j].role !== "user") j--;
+    if (!m || m.role !== "assistant" || j < 0) return;
+    bb("wrong_report_open", { via: "button", feature: m.feature ?? "" });
+    setWrong({ exchange: { student: messages[j].content, milo: m.content, feature: m.feature ?? lastFeature.current, askedAt: messages[j].at ?? null, answeredAt: m.at ?? null } });
+  };
+
   // ---- chat (typed or spoken) ---------------------------------------------------
   const chat = async (text: string, spoken = false) => {
     const L = lessonRef.current;
     const content = L ? `(We're working on "${L.topic}" on my screen.) ${text}` : text;
     const next: Msg[] = [...messages, { role: "user", content }];
-    if (spoken) setMessages((m) => [...m, { role: "user", content: text }]);
+    if (spoken) setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
     setBusy(true);
     setMood("thinking");
-    const history = next[0]?.role === "assistant" ? next.slice(1) : next;
+    const history = (next[0]?.role === "assistant" ? next.slice(1) : next).map((m) => ({ role: m.role, content: m.content }));
     const reply = await window.milo.ask(history);
-    setMessages((m) => [...m, { role: "assistant", content: reply.text }]);
+    lastFeature.current = "chat";
+    setMessages((m) => [...m, { role: "assistant", content: reply.text, at: Date.now(), feature: "chat" }]);
     setBusy(false);
     setMood("happy");
     await say(reply.text);
@@ -3530,6 +3555,7 @@ export default function App() {
       });
   const routeNow = (text: string, spoken = true) => {
     lastAsk.current = text;
+    turns.current = noteAsk(turns.current, text, Date.now());
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
     {
       const q = problemQ.current;
@@ -3637,6 +3663,18 @@ export default function App() {
       flagNow(text);
       setFeedback(text.replace(/^\W*(flag (that|this|it)|that was (wrong|bad|weird|a bug|broken)|log (that|this)|report (a |that |this )?bug|bug report|that'?s a bug)\b[\s:,.-]*(that )?/i, "").trim());
       return;
+    }
+    // "That's wrong" / "you got that wrong, it's 42": report Milo's last reply (the card asks before anything is sent)
+    {
+      const w = wrongPhrase(text);
+      if (w) {
+        const ex = lastExchange();
+        bb("wrong_report_open", { via: spoken ? "voice" : "typed", found: !!ex, withCorrection: !!w.correction });
+        if (!ex) return void say("I haven't answered anything yet to report.", { aside: true }).then(() => setBubble(null));
+        setWrong({ exchange: ex, correction: w.correction });
+        say(w.correction ? "Sorry about that. Check it and hit send." : "Sorry about that. Want to add what it should be? Then hit send.", { aside: true }).then(() => setBubble(null));
+        return;
+      }
     }
 
     // "Undo that": Milo's own undo when he just did something undoable (3 min); otherwise ⌘Z in the app in front.
@@ -3959,6 +3997,7 @@ export default function App() {
     bb("route_instant", { text, kind: intent.kind });
     runIntent(intent);
     function runIntent(intent: Intent) {
+    lastFeature.current = intent.kind;
     switch (intent.kind) {
       case "hush":
         problemQ.current = null;
@@ -4317,7 +4356,8 @@ export default function App() {
     setBubble("Reading your screen…");
     const r = await window.milo.screenAsk(question);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle");
-    setMessages((m) => [...m, { role: "user", content: question }, { role: "assistant", content: r.text }]);
+    const asked = Date.now();
+    setMessages((m) => [...m, { role: "user", content: question, at: asked }, { role: "assistant", content: r.text, at: Date.now(), feature: "screen_question" }]);
     setMood(r.ok ? "happy" : "thinking");
     await say(r.text);
     setBubble(null);
@@ -4971,13 +5011,17 @@ export default function App() {
   };
 
   // ---- chat panel -------------------------------------------------------------
+  const chatTuckRef = useRef<string | null>(null); // set at layout: what to say if the chat has no room right now
   const openChat = useCallback(() => {
     setChatOpen(true);
+    setMessages((m) => (m.length ? m : [{ role: "assistant", content: "Hey! I'm Milo. Stuck on something? Hit Look at my screen, or just ask." }]));
+    // a panel leaves the chat no room (small screen): say so instead of opening a chat nobody can see
+    const tucked = chatTuckRef.current;
+    if (tucked) return void say(tucked).then(() => setBubble(null));
     setMood("happy");
     hover(true);
     setTimeout(() => inputRef.current?.focus(), 50);
-    setMessages((m) => (m.length ? m : [{ role: "assistant", content: "Hey! I'm Milo. Stuck on something? Hit Look at my screen, or just ask." }]));
-  }, [hover]);
+  }, [hover, say]);
 
   // ---- "which part of the screen": named-thing outline, "Which one?" buttons, the picker shortcut ----
   useEffect(() => window.milo.onAreaFlash((a) => setAreaFlash({ ...a, id: Date.now() })), []);
@@ -5084,7 +5128,7 @@ export default function App() {
     const text = input.trim();
     if (!text || busy) return;
     setInput("");
-    setMessages((m) => [...m, { role: "user", content: text }]);
+    setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
 
     routeRef.current(text, false);
   };
@@ -5156,24 +5200,9 @@ export default function App() {
   // ---- layout -----------------------------------------------------------------
   const W = window.innerWidth;
   const H = window.innerHeight;
-  const panelW = 360;
-  const panelLeft = clamp(pos.x + MILO_W / 2 - panelW / 2, MARGIN, W - panelW - MARGIN);
+  const miloBox: Rect = { x: pos.x, y: pos.y, w: MILO_W, h: MILO_H };
   // Chat panel: above Milo if it fits, else below him, else beside him. Always fully on screen.
-  const chatStyle = ((): React.CSSProperties => {
-    const GAP = 16;
-    const FULL = 420; // its normal height
-    const MIN = 260; // smallest that's still comfortable
-    const above = pos.y - GAP - MARGIN;
-    const below = H - (pos.y + MILO_H + GAP) - MARGIN;
-    if (above >= FULL || (above >= MIN && above >= below)) return { left: panelLeft, bottom: H - pos.y + GAP, width: panelW, maxHeight: Math.min(FULL, above) };
-    if (below >= MIN) return { left: panelLeft, top: pos.y + MILO_H + GAP, width: panelW, maxHeight: Math.min(FULL, below) };
-    const h = Math.min(FULL, H - 2 * MARGIN);
-    const top = clamp(pos.y + MILO_H / 2 - h / 2, MARGIN, H - h - MARGIN);
-    const right = W - (pos.x + MILO_W) - GAP - MARGIN;
-    return right >= panelW || pos.x - GAP - MARGIN < panelW
-      ? { left: clamp(pos.x + MILO_W + GAP, MARGIN, W - panelW - MARGIN), top, width: panelW, maxHeight: h }
-      : { left: pos.x - GAP - panelW, top, width: panelW, maxHeight: h };
-  })();
+  const chatStyle = placeChat(W, H, miloBox, MARGIN);
 
   let nbStyle: React.CSSProperties = {};
   if (box) {
@@ -5186,19 +5215,15 @@ export default function App() {
   }
 
   // Research panel: next to Milo (compact), right half, or almost full screen.
+  // Compact: beside Milo AND the open chat, never on either (Dec 2 2026: the paper review covered the chat and
+  // Milo). With no room beside both, the chat steps aside (hidden, not closed) while the panel is up.
+  const chatSpot = chatRect(chatStyle, W, H); // where the chat is (or would be, if it opened now)
+  const chatBox = chatOpen ? chatSpot : null;
+  const rpPrefer = (rpAnchor ?? pos).x > W / 2 ? "left" : "right"; // the side it opened on stays its side
   let rpStyle: React.CSSProperties = {};
   if (rpSize === "half") rpStyle = { right: 16, top: 16, width: Math.round(W / 2) - 24, height: H - 32 };
   else if (rpSize === "full") rpStyle = { left: 16, top: 16, width: W - 32, height: H - 32 };
-  else {
-    const w = 420;
-    const h = Math.min(580, H - 32);
-    const a = rpAnchor ?? pos; // where Milo was when the box opened: it doesn't chase him around
-    const top = clamp(a.y + MILO_H - h, 16, H - h - 16);
-    rpStyle =
-      a.x > W / 2
-        ? { left: clamp(a.x - w - 12, 16, W - w - 16), top, width: w, height: h }
-        : { left: clamp(a.x + MILO_W + 12, 16, W - w - 16), top, width: w, height: h };
-  }
+  else rpStyle = panelStyleOf(placeSidePanel({ W, H, milo: miloBox, chat: chatBox, prefer: rpPrefer, margin: MARGIN }).rect);
 
   // Game plan card: beside Milo; shrinks to a pill at the top while another panel or his notebook is up.
   const gpMini = !!box || !!lesson || !!kitApp || !!researchQ || !!tool || !!quiz || chatOpen || !!radarView;
@@ -5223,6 +5248,12 @@ export default function App() {
 
   // While Milo is using the computer, his own panels get out of the way (they come back when he's done).
   const panelStyle: React.CSSProperties = working ? { ...rpStyle, visibility: "hidden", pointerEvents: "none" } : rpStyle;
+  // a side panel is on screen right now (paper and quiz stay up while he works; the rest step aside)
+  const sidePanelUp = !!paper || !!quiz || (!working && !!(researchQ || tool || kitApp || edits || sources || discussion || classes || asking || assign));
+  // no room for the chat beside it: the chat waits, hidden (its text kept), and comes back when the panel closes
+  const chatMustTuck = chatWouldTuck({ W, H, milo: miloBox, chat: chatSpot, panelUp: sidePanelUp, size: rpSize, panel: rectOf(rpStyle, W, H, H), prefer: rpPrefer, margin: MARGIN });
+  const chatTucked = chatOpen && chatMustTuck;
+  chatTuckRef.current = chatTuckedLine(chatMustTuck, !!paper);
 
   // Speech bubble: never on top of Milo. Above him (growing upward) if there's room,
   // otherwise beside him on the side away from the notebook, otherwise below.
@@ -5267,7 +5298,7 @@ export default function App() {
     bb("nudge", { id: n.id.split("-")[0] });
     sfx.chime();
     setMood("happy");
-    say(n.text).then(() => setBubble(null));
+    say(n.text, { aside: true }).then(() => setBubble(null)); // a heads-up, not an answer ("that's wrong" skips it)
   };
   // welcome back after class / time away
   useEffect(
@@ -5430,6 +5461,20 @@ export default function App() {
           onSay={(t) => void say(t).then(() => setBubble(null))}
           onClose={() => {
             setFeedback(null);
+            hover(false);
+          }}
+        />
+      )}
+      {wrong && (
+        <WrongReportPanel
+          exchange={wrong.exchange}
+          correction={wrong.correction}
+          startOn={wrong.list ? "list" : undefined}
+          style={{ right: 18, top: activityOpen || feedback !== null ? 300 : 14, width: 340 }}
+          hover={hover}
+          onSay={(t) => void say(t, { aside: true }).then(() => setBubble(null))}
+          onClose={() => {
+            setWrong(null);
             hover(false);
           }}
         />
@@ -5946,7 +5991,7 @@ export default function App() {
       {picking && <AreaPicker onDone={areaPicked} onCancel={() => (setPicking(null), hover(false))} hover={hover} />}
       {areaFlash && !picking && <AreaFlash key={areaFlash.id} box={areaFlash.box} label={areaFlash.label} />}
       {chatOpen && (
-        <div className="mc" style={chatStyle} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+        <div className="mc" style={chatTucked ? { ...chatStyle, visibility: "hidden", pointerEvents: "none" } : chatStyle} aria-hidden={chatTucked || undefined} data-tucked={chatTucked || undefined} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           {/* header: who, how he's doing, and three quiet buttons */}
           <div className="mc__head">
             <span className="mc__avatar" aria-hidden="true">
@@ -6014,6 +6059,7 @@ export default function App() {
               </label>
               <div className="mc__foot">
                 <button onClick={() => void window.milo.home.open()}>Account &amp; more in Home base</button>
+                <button onClick={() => setWrong({ exchange: null, list: true })}>My “got it wrong” reports</button>
                 <span>
                   <button onClick={() => window.milo.openLogs()}>Logs</button>
                   <button className="mc__quit" onClick={() => window.milo.quit()} title="⌘Q">
@@ -6057,6 +6103,11 @@ export default function App() {
                 {messages.map((m, i) => (
                   <div key={i} className={`mc__msg mc__msg--${m.role}`}>
                     {m.content}
+                    {m.role === "assistant" && messages.slice(0, i).some((x) => x.role === "user") && (
+                      <button className="mc__wrong" title="Milo got this wrong" aria-label="Milo got this wrong" onClick={() => openWrongAt(i)}>
+                        Not right?
+                      </button>
+                    )}
                   </div>
                 ))}
                 {busy && (

@@ -91,7 +91,7 @@ import { forget, forgetAll, memories, onRemember, remember, syncMemories } from 
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
 import { allowForSession, backToWork, startFocus, stopFocus } from "./focus";
 import { planBlocks } from "./focusRules";
-import { rest } from "./account";
+import { backend, rest } from "./account";
 import { activateApp, chromeWindowCount, click, scrollAt, ensureBrowser, resolveApp, frontApp, isRunning, openApp, openFolder, openLatestDownload, openUrl, pressKeys, quitApp, typeText } from "./hands";
 import { plan } from "./quick";
 import { research } from "./research";
@@ -101,6 +101,7 @@ import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
 import { looksLikeRubric, prefs, setPrefs, type Prefs } from "./prefs";
+import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, type ReportDeps, type ReportInput } from "./wrongReport";
 import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, type Level } from "./classRules";
 import { loadRules, saveRule } from "./classRulesStore";
 import { setStudentContext, type StudentContext } from "./studentContext";
@@ -2341,6 +2342,32 @@ ipcMain.handle("milo:feedback", async (_e, message: string, kind?: string) => {
   const ok = await sendFeedback(String(message ?? ""), { email: account().email || undefined, kind: kind ? String(kind) : "feedback", recent: recentEvents() });
   bb("feedback", "sent", { ok, kind });
   return { ok, text: ok ? "Thanks! Jake will see that." : "I couldn't send that. Check your internet and try again." };
+});
+// "Milo got this wrong": the flagged exchange only, masked, after the student's one-time yes (src/main/wrongReport.ts).
+const wrongDeps = (): ReportDeps => ({
+  consented: () => prefs().reportConsent > 0,
+  version: app.getVersion(),
+  post: async (route, body) => {
+    const r = await backend(route, { body: JSON.stringify(body), signal: AbortSignal.timeout(15000) }).catch(() => null);
+    if (!r) return null;
+    return { status: r.status, data: await r.json().catch(() => ({})) };
+  },
+});
+ipcMain.handle("milo:wrong-consent", (_e, yes?: boolean) => {
+  if (yes === true) setPrefs({ reportConsent: Date.now() });
+  else if (yes === false) setPrefs({ reportConsent: 0 });
+  return { consented: prefs().reportConsent > 0, text: CONSENT_TEXT, version: app.getVersion() };
+});
+ipcMain.handle("milo:wrong-send", async (_e, input: ReportInput) => {
+  const r = await sendWrongReport(input ?? { student: "", milo: "" }, wrongDeps());
+  bb("wrong_report", r.ok ? "sent" : "not_sent", { feature: String(input?.feature ?? "").slice(0, 40), needConsent: !!r.needConsent, withCorrection: !!String(input?.correction ?? "").trim() });
+  return r;
+});
+ipcMain.handle("milo:wrong-list", () => listWrongReports(wrongDeps()));
+ipcMain.handle("milo:wrong-delete", async (_e, id: string) => {
+  const r = await deleteWrongReport(String(id ?? ""), wrongDeps());
+  bb("wrong_report", r.ok ? "deleted" : "delete_failed", {});
+  return r;
 });
 activity.onUndo("calendar_delete", async (d) => calendarDelete(String(d.id)));
 activity.onUndo("calendar_delete_many", async (d) => {

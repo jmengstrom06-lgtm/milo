@@ -13,6 +13,9 @@ import os from "node:os";
 import path from "node:path";
 import { startStub, STUB_REPLY } from "./stubServer";
 
+/** A short paper to paste into the chat (over 150 words, so Milo treats it as a whole paper). */
+const SMOKE_PAPER = Array.from({ length: 12 }, (_, i) => `Sentence ${i + 1} of the smoke paper says that intrinsic motivation comes from the satisfaction of the work itself.`).join(" ");
+
 const APP = path.resolve(process.env.MILO_SMOKE_APP || "release/mac-arm64/Milo.app/Contents/MacOS/Milo");
 const OUT = path.resolve(process.env.MILO_SMOKE_OUT || "test-results/mac-smoke");
 // For working on this test away from a Mac: MILO_SMOKE_APP=node_modules/.bin/electron MILO_SMOKE_APP_ARGS=. MILO_SMOKE_ANY_OS=1
@@ -320,6 +323,63 @@ async function main() {
     if (!calls.some((h) => h.tool === "text")) throw new Error(`reply showed but the stand-in brain got no chat call: ${JSON.stringify(calls)}`);
     await shot("chat");
     return `reply on screen in ${secs(replyMs)}, AI calls: ${calls.map((h) => h.tool).join(", ")}`;
+  });
+
+  // 4b. The paper review panel beside the chat (Jake's Dec 2 screen: the review covered the chat and Milo, and its
+  // paper card covered its own requirements line). A pasted paper opens the review; the chat is opened again on
+  // top of it, like he did. Milo, the chat and the review never overlap; the review is fully on screen; its
+  // header, middle and buttons each have their own space. Closing the review brings the chat back.
+  await flow("review-panel", 60000, async () => {
+    const o = overlay!;
+    const openChat = async () => {
+      for (let i = 0; i < 4 && !(await o.locator(".mc").isVisible()); i++) {
+        await o.locator(".milo-wrap").click({ timeout: 5000 }).catch(() => {});
+        const item = o.locator(".qmenu__item", { hasText: "Chat" });
+        if (await item.waitFor({ timeout: 3000 }).then(() => true).catch(() => false)) await item.click();
+        else await sleep(1500);
+      }
+    };
+    await openChat();
+    const input = o.getByPlaceholder("Ask Milo anything…");
+    await input.fill(`Fix the grammar in my paper: ${SMOKE_PAPER}`);
+    await input.press("Enter");
+    const panel = o.locator(".pp");
+    await panel.locator(".wc__foot .wc__go").waitFor({ state: "visible", timeout: 45000 }); // the review is ready
+    await openChat(); // the paper run closed the chat: open it again while the review is up
+    await sleep(400); // let the pop-in animations settle
+    const box = async (sel: string) => {
+      const b = await o.locator(sel).first().boundingBox({ timeout: 3000 }).catch(() => null);
+      if (!b) throw new Error(`${sel} has no box on screen`);
+      return b;
+    };
+    type B = { x: number; y: number; width: number; height: number };
+    const hits = (a: B, b: B) => a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5 && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5;
+    const view = await o.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
+    const pp = await box(".pp");
+    const milo = await box(".milo-wrap");
+    const problems: string[] = [];
+    if (hits(pp, milo)) problems.push(`review ${JSON.stringify(pp)} covers Milo ${JSON.stringify(milo)}`);
+    const chatShown = await o.locator(".mc").isVisible();
+    const tucked = (await o.locator(".mc[data-tucked]").count()) > 0;
+    if (chatShown) {
+      const mc = await box(".mc");
+      if (hits(pp, mc)) problems.push(`review ${JSON.stringify(pp)} covers the chat ${JSON.stringify(mc)}`);
+      if (hits(mc, milo)) problems.push(`chat ${JSON.stringify(mc)} covers Milo`);
+    } else if (!tucked) problems.push("the chat didn't open");
+    if (pp.x < 0 || pp.y < 0 || pp.x + pp.width > view.w + 0.5 || pp.y + pp.height > view.h + 0.5) problems.push(`review is off screen: ${JSON.stringify(pp)} in ${view.w}x${view.h}`);
+    // inside the review: header, middle, buttons stacked with no overlap, all inside the panel
+    await shot("review-panel");
+    const parts = await Promise.all([".pp > .wc__head", ".pp > .pp__mid", ".pp > .wc__foot"].map((sel) => box(sel).catch((e: Error) => (problems.push(e.message), null))));
+    const [head, mid, foot] = parts;
+    if (head && mid && foot) {
+      if (hits(head, mid) || hits(mid, foot) || hits(head, foot)) problems.push(`review parts overlap: head ${JSON.stringify(head)} middle ${JSON.stringify(mid)} buttons ${JSON.stringify(foot)}`);
+      if (foot.y + foot.height > pp.y + pp.height + 1) problems.push("the review's buttons are cut off");
+    }
+    if (problems.length) throw new Error(problems.join("; "));
+    await panel.locator(".wc__x").click();
+    await panel.waitFor({ state: "detached", timeout: 5000 });
+    if (tucked) await o.locator(".mc").waitFor({ state: "visible", timeout: 5000 }); // it comes back
+    return `${view.w}x${view.h}: review at ${Math.round(pp.x)},${Math.round(pp.y)} ${Math.round(pp.width)}x${Math.round(pp.height)}, Milo at ${Math.round(milo.x)},${Math.round(milo.y)}, chat ${chatShown ? "beside it" : "tucked away"}; nothing overlaps`;
   });
 
   // 5. Home base: its window opens and draws.

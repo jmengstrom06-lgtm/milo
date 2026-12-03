@@ -26,6 +26,8 @@ Tests and nightly runs use a separate free Supabase project, never live.
    (SQL editor, or `apply_migration` with project `vtzzoadknvgwgqbnwxkm`). Then fill its TODOs:
    RLS policies, column grants, triggers/functions, `plan_limits` config rows. The read-only queries to get
    them from live are at the top of the file (or `supabase db dump --schema-only`, which Jake runs).
+   Later migrations go in order the same way, test copy first: `20261202000000_wrong_reports.sql`
+   ("Milo got this wrong" reports). Live gets them only when Jake applies them.
 3. Auth settings on `milo-test`, to match live: anonymous sign-ins ON (Milo makes a quiet account at launch),
    email sign-in ON, and add `https://vtzzoadknvgwgqbnwxkm.supabase.co/functions/v1/milo-auth` to redirect URLs.
 4. Edge functions on `milo-test`:

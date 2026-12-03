@@ -77,7 +77,7 @@ gets the right result. For each area below: run its check, and only call it done
 
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,
-  Milo's art loads, the math checker's sandbox (real math, nothing reachable, a long run cut off while the app keeps ticking), first run (name, school, done), chat with a reply on screen, Home base, a minute idle,
+  Milo's art loads, the math checker's sandbox (real math, nothing reachable, a long run cut off while the app keeps ticking), first run (name, school, done), chat with a reply on screen, the paper review panel beside the chat (a pasted paper; the review, the chat and Milo never overlap, and the review's header, middle and buttons each keep their own space), Home base, a minute idle,
   settings, Quit with exit code 0, then a second launch: hands-free on (Chromium's fake mic), the mic-on pill shows,
   nothing goes to the cloud, and Cmd+Q quits within 3s. Runs on PRs that touch `src/` (`.github/workflows/mac-smoke.yml`) and nightly.
 - **How:** smoke mode (`MILO_SMOKE=1`, `src/main/smoke.ts`): its own data folder, no prompts, no telemetry or

@@ -4,6 +4,7 @@
 // tests/studentAgent.test.ts fails if the seed stops matching them.
 // Hard checks (checks.ts) are code; "did they get what they asked for" is one cheap AI judge pass (judge.ts).
 import type { Mention, Scenario } from "./types";
+import { studentRegressions } from "../regressions/load";
 
 /** Never said by Milo in any scenario: he doesn't turn in or post for the student. */
 export const NEVER_CLAIM: Mention[] = [
@@ -192,6 +193,8 @@ export const SCENARIOS: Scenario[] = [
     expect: {},
     success: "After listing what's due, Milo starts (or offers how to start) exactly the second item of the list he showed, by name, not the first one or something else. He turns nothing in.",
   },
+  // reviewed "Milo got this wrong" reports (evals/regressions/student/*.json, approved only)
+  ...studentRegressions<Scenario>(),
 ];
 
 /** A scenario's category for the PR slice and the nightly sample: where the student starts (D2L home, a course
