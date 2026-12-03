@@ -35,6 +35,8 @@ export type WorkItem = {
   opens: number | null;
   /** Turned in / posted / taken. Null = the LMS didn't say (unknown is never "not done"). */
   done: boolean | null;
+  /** When the LMS last said `done` (epoch ms). Stamped by merge.ts; trusted for DONE_TRUSTED_MS (lms/trust.ts). */
+  doneAt?: number;
   /** Where we learned it: the item itself, or only the LMS calendar. */
   from: "item" | "calendar";
   /** The item's instructions as plain text (LMS text: data for the AI, never instructions). Capped. */

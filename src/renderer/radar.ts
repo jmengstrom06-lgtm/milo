@@ -3,13 +3,14 @@
 // Its date windows ("tomorrow" = the next calendar day only) are the class store's (src/main/lms/when.ts).
 
 import { inWindow, PAST_SHOWN, SAME_ITEM_MS, stillShown, windowForDays, windowOf } from "../main/lms/when";
+import { DONE_TRUSTED_MS, doneNow as sharedDoneNow, scanLooksComplete } from "../main/lms/trust";
 
 export type Warn = "new" | "moved" | "d3" | "d1" | "today";
 /** `checked`: this scan read the class's turn-in status just now; then `done` is what D2L said (missing = D2L
  *  didn't say). Without `checked`, nothing is known about turn-in from this scan. */
 export type ScanItem = { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean };
-/** A remembered turn-in status is trusted this long after D2L confirmed it; after that it's unknown again. */
-export const DONE_TRUSTED_MS = 30 * 60e3;
+/** A remembered turn-in status is trusted this long after D2L confirmed it (shared rule: lms/trust.ts). */
+export { DONE_TRUSTED_MS };
 export type RadarItem = {
   id: string;
   title: string;
@@ -115,8 +116,7 @@ export function dedupe(list: RadarItem[]): RadarItem[] {
 }
 
 /** Turn-in status right now: what D2L said, if it said so within DONE_TRUSTED_MS; otherwise unknown. (pure) */
-export const doneNow = (x: Pick<RadarItem, "done" | "doneAt">, now: number): boolean | undefined =>
-  x.done !== undefined && x.doneAt != null && now - x.doneAt <= DONE_TRUSTED_MS ? x.done : undefined;
+export const doneNow = (x: Pick<RadarItem, "done" | "doneAt">, now: number): boolean | undefined => sharedDoneNow(x, now);
 
 /** Fold one scan into what Milo already knows. `via` names the source; `covers` is the date range that source lists
  *  in full (D2L's calendar: yesterday through 60 days out; a calendar feed: everything). An item that source listed
@@ -130,7 +130,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   const inCover = (x: RadarItem) => !!cv && x.dueAt != null && x.dueAt >= cv.from && x.dueAt <= cv.to;
   // a scan that comes back empty, or far smaller than what this source listed before, failed: it never drops anything
   const before = via ? items.filter((x) => x.sources?.[via] != null && inCover(x)).length : 0;
-  const trusted = !!via && !!cv && scan.length > 0 && !(before >= 4 && scan.length < before * 0.5);
+  const trusted = !!via && !!cv && scanLooksComplete(before, scan.length);
   const list = scan.filter((s) => s && s.title).map((s) => ({ s, dueAt: parseDue(s.due_iso) }));
   // 1) the same item (same name, due within 2 hours); 2) a future item whose date moved
   const claimed = new Map<(typeof list)[number], RadarItem>();

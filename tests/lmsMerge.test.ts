@@ -34,21 +34,60 @@ describe("a failed scan never drops items", () => {
     expect(m.courses[1].readAt?.work).toBe(2);
   });
 
-  it("only the failed source keeps its old items; a source that was read and no longer lists an item drops it", () => {
-    const next = store(2, [course("1", { unread: ["quizzes"], work: [w("assignment:a", { done: true })] }), course("2")]);
+  it("only the failed source keeps its old items; the others were read in full and still list theirs", () => {
+    const next = store(2, [course("1", { unread: ["quizzes"], work: [w("assignment:a", { done: true }), w("discussion:d", { kind: "discussion" }), w("cal:x", { from: "calendar" })] }), course("2", { work: [w("assignment:b")] })]);
     const m = mergeStore(prev, next);
-    expect(m.courses[0].work.map((x) => x.id).sort()).toEqual(["assignment:a", "quiz:q"]); // discussion and calendar sources were read: gone
-    expect(m.courses[1].work).toEqual([]); // read fine, lists nothing: really gone
+    expect(m.courses[0].work.map((x) => x.id).sort()).toEqual(["assignment:a", "cal:x", "discussion:d", "quiz:q"]);
   });
 
-  it("turn-in status that couldn't be checked keeps the known status; a fresh status wins", () => {
-    const n1 = mergeStore(prev, store(2, [course("1", { unread: ["turn-in status"], work: [w("assignment:a")] }), course("2")]));
-    expect(n1.courses[0].work[0].done).toBe(true);
-    const n2 = mergeStore(prev, store(2, [course("1", { work: [w("assignment:a", { done: false })] }), course("2")]));
-    expect(n2.courses[0].work[0].done).toBe(false);
+  it("the guard: a source that comes back empty failed (its items stay, marked unread), even if the read 'worked'", () => {
+    const next = store(2, [course("1", { work: [w("assignment:a", { done: true })] }), course("2")]);
+    const m = mergeStore(prev, next);
+    expect(m.courses[0].work.map((x) => x.id).sort()).toEqual(["assignment:a", "cal:x", "discussion:d", "quiz:q"]);
+    expect(m.courses[0].unread).toEqual(expect.arrayContaining(["quizzes", "discussions", "calendar"]));
+    expect(m.courses[1].work.map((x) => x.id)).toEqual(["assignment:b"]); // 1 -> 0: kept, never "really gone"
+    expect(m.courses[1].unread).toEqual(["assignments"]);
   });
 
-  it("a class the (successful) course list doesn't show any more is gone; a new class is added", () => {
+  it("the guard: under half of 4 or more failed; a complete read that passes the guard really drops what's gone", () => {
+    const four = store(1, [course("1", { work: ["a", "b", "c", "d"].map((x) => w(`assignment:${x}`)) })]);
+    const shrunk = mergeStore(four, store(2, [course("1", { work: [w("assignment:a")] })]));
+    expect(shrunk.courses[0].work).toHaveLength(4);
+    expect(shrunk.courses[0].unread).toEqual(["assignments"]);
+    const fine = mergeStore(four, store(2, [course("1", { work: ["a", "b", "c"].map((x) => w(`assignment:${x}`)) })]));
+    expect(fine.courses[0].work.map((x) => x.id)).toEqual(["assignment:a", "assignment:b", "assignment:c"]); // d is really gone
+    expect(fine.courses[0].unread).toEqual([]);
+  });
+
+  it("identity: the same title due within 2 hours is the same item (status carried), further apart is a repeat", () => {
+    const p = store(1, [course("1", { work: ["a", "b", "c"].map((x) => w(`assignment:${x}`)).concat(w("assignment:old-id", { title: "Weekly Quiz", due: 10 * 3600e3, done: true, doneAt: 1 })) })]);
+    const n = mergeStore(p, store(2, [course("1", { work: ["a", "b", "c"].map((x) => w(`assignment:${x}`)).concat(w("assignment:new-id", { title: "weekly quiz", due: 11 * 3600e3 })) })]));
+    expect(n.courses[0].work.find((x) => x.id === "assignment:new-id")!.done).toBe(true);
+    expect(n.courses[0].work.some((x) => x.id === "assignment:old-id")).toBe(false);
+  });
+
+  it("the course list: empty, or under half of 4 or more, keeps the missing classes (marked unread)", () => {
+    const many = store(1, ["1", "2", "3", "4"].map((id) => course(id, { work: [w(`assignment:${id}`)] })));
+    expect(mergeStore(many, store(2, [course("1", { work: [w("assignment:1")] })])).courses.map((c) => [c.course.id, c.unread.includes("class list")])).toEqual([["1", false], ["2", true], ["3", true], ["4", true]]);
+    expect(mergeStore(many, store(2, [])).courses).toHaveLength(4);
+    expect(mergeStore(many, store(2, ["1", "2", "3"].map((id) => course(id, { work: [w(`assignment:${id}`)] })))).courses).toHaveLength(3);
+  });
+
+  it("turn-in status: a fresh answer wins and is stamped; unread status keeps the last known while trusted (30 min); 'turned in' sticks", () => {
+    const first = mergeStore(null, prev); // stamped at 1
+    expect(first.courses[0].work[0].doneAt).toBe(1);
+    const n1 = mergeStore(first, store(2, [course("1", { unread: ["turn-in status"], work: prev.courses[0].work.map((x) => ({ ...x, done: null })) }), course("2", { work: [w("assignment:b")] })]));
+    expect(n1.courses[0].work[0]).toMatchObject({ done: true, doneAt: 1 });
+    const n2 = mergeStore(first, store(2, [course("1", { work: [w("assignment:a", { done: false })].concat(prev.courses[0].work.slice(1)) }), course("2", { work: [w("assignment:b")] })]));
+    expect(n2.courses[0].work[0]).toMatchObject({ done: false, doneAt: 2 });
+    // "not turned in", last said over 30 minutes ago and not re-read: unknown again
+    const stale = mergeStore(store(1, [course("1", { work: [w("assignment:z", { done: false, doneAt: 0 })] })]), store(31 * 60e3, [course("1", { work: [w("assignment:z")] })]));
+    expect(stale.courses[0].work[0].done).toBeNull();
+    const sticky = mergeStore(store(1, [course("1", { work: [w("assignment:z", { done: true, doneAt: 0 })] })]), store(5 * 3600e3, [course("1", { work: [w("assignment:z")] })]));
+    expect(sticky.courses[0].work[0].done).toBe(true);
+  });
+
+  it("a class the (successful, complete) course list doesn't show any more is gone; a new class is added", () => {
     const m = mergeStore(prev, store(2, [course("1"), course("3", { work: [w("assignment:c")] })]));
     expect(m.courses.map((c) => c.course.id)).toEqual(["1", "3"]);
   });
