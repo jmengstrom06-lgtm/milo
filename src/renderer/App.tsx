@@ -19,7 +19,7 @@ import { fastDecide, looksLikeBackground, parseExam, parseFinalWeight, parseFore
 import { alertLine, dedupe, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
-import { chatRect, intersects, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
+import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
@@ -4879,13 +4879,17 @@ export default function App() {
   };
 
   // ---- chat panel -------------------------------------------------------------
+  const chatTuckRef = useRef<string | null>(null); // set at layout: what to say if the chat has no room right now
   const openChat = useCallback(() => {
     setChatOpen(true);
+    setMessages((m) => (m.length ? m : [{ role: "assistant", content: "Hey! I'm Milo. Stuck on something? Hit Look at my screen, or just ask." }]));
+    // a panel leaves the chat no room (small screen): say so instead of opening a chat nobody can see
+    const tucked = chatTuckRef.current;
+    if (tucked) return void say(tucked).then(() => setBubble(null));
     setMood("happy");
     hover(true);
     setTimeout(() => inputRef.current?.focus(), 50);
-    setMessages((m) => (m.length ? m : [{ role: "assistant", content: "Hey! I'm Milo. Stuck on something? Hit Look at my screen, or just ask." }]));
-  }, [hover]);
+  }, [hover, say]);
 
   // ---- "which part of the screen": named-thing outline, "Which one?" buttons, the picker shortcut ----
   useEffect(() => window.milo.onAreaFlash((a) => setAreaFlash({ ...a, id: Date.now() })), []);
@@ -5081,21 +5085,13 @@ export default function App() {
   // Research panel: next to Milo (compact), right half, or almost full screen.
   // Compact: beside Milo AND the open chat, never on either (Dec 2 2026: the paper review covered the chat and
   // Milo). With no room beside both, the chat steps aside (hidden, not closed) while the panel is up.
-  const chatBox = chatOpen ? chatRect(chatStyle, W, H) : null;
+  const chatSpot = chatRect(chatStyle, W, H); // where the chat is (or would be, if it opened now)
+  const chatBox = chatOpen ? chatSpot : null;
+  const rpPrefer = (rpAnchor ?? pos).x > W / 2 ? "left" : "right"; // the side it opened on stays its side
   let rpStyle: React.CSSProperties = {};
-  let rpTucksChat = false;
   if (rpSize === "half") rpStyle = { right: 16, top: 16, width: Math.round(W / 2) - 24, height: H - 32 };
   else if (rpSize === "full") rpStyle = { left: 16, top: 16, width: W - 32, height: H - 32 };
-  else {
-    const a = rpAnchor ?? pos; // the side it opened on stays its side: it doesn't swap sides as he moves
-    const placed = placeSidePanel({ W, H, milo: miloBox, chat: chatBox, prefer: a.x > W / 2 ? "left" : "right", margin: MARGIN });
-    rpStyle = panelStyleOf(placed.rect);
-    rpTucksChat = placed.tuckChat;
-  }
-  if (rpSize !== "compact" && chatBox) {
-    const r = rectOf(rpStyle, W, H, H);
-    rpTucksChat = !!r && intersects(r, chatBox);
-  }
+  else rpStyle = panelStyleOf(placeSidePanel({ W, H, milo: miloBox, chat: chatBox, prefer: rpPrefer, margin: MARGIN }).rect);
 
   // Game plan card: beside Milo; shrinks to a pill at the top while another panel or his notebook is up.
   const gpMini = !!box || !!lesson || !!kitApp || !!researchQ || !!tool || !!quiz || chatOpen || !!radarView;
@@ -5123,7 +5119,9 @@ export default function App() {
   // a side panel is on screen right now (paper and quiz stay up while he works; the rest step aside)
   const sidePanelUp = !!paper || !!quiz || (!working && !!(researchQ || tool || kitApp || edits || sources || discussion || classes || asking || assign));
   // no room for the chat beside it: the chat waits, hidden (its text kept), and comes back when the panel closes
-  const chatTucked = chatOpen && sidePanelUp && rpTucksChat;
+  const chatMustTuck = chatWouldTuck({ W, H, milo: miloBox, chat: chatSpot, panelUp: sidePanelUp, size: rpSize, panel: rectOf(rpStyle, W, H, H), prefer: rpPrefer, margin: MARGIN });
+  const chatTucked = chatOpen && chatMustTuck;
+  chatTuckRef.current = chatTuckedLine(chatMustTuck, !!paper);
 
   // Speech bubble: never on top of Milo. Above him (growing upward) if there's room,
   // otherwise beside him on the side away from the notebook, otherwise below.
