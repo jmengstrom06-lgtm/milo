@@ -17,7 +17,8 @@ type El = {
   id: string; tag: string; role?: string; type?: string; label: string; inView: boolean;
   rect: { x: number; y: number; w: number; h: number };
   value?: string; placeholder?: string; checked?: boolean; editable?: boolean; href?: string; disabled?: boolean;
-  hrefAbs?: string; submit?: boolean; formAction?: string; formMethod?: string; search?: boolean;
+  // facts from the page itself, for the safety gates (extension facts v3)
+  hrefAbs?: string; inputType?: string; submit?: boolean; formAction?: string; formMethod?: string; formSearch?: boolean;
 };
 type Snap = {
   tabId: number; url: string; title: string; elements: El[]; total: number; text: string; canvasHeavy: boolean;
@@ -33,6 +34,8 @@ export type WebResult =
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const CANVAS_SITES = /docs\.google\.com\/(document|spreadsheets|presentation)|canva\.com\/design|figma\.com\/(file|design)/;
+/** The extension version whose ids are private to it and whose clicks re-check the element (older ones: screen mode). */
+export const EXT_FACTS = 3;
 
 function describe(raw: Snap, tabs: { id: number; title: string; url: string; active: boolean }[]) {
   // Chrome's own pages (new tab, settings) give a partial snapshot: never crash on a missing field.
@@ -63,9 +66,9 @@ function describe(raw: Snap, tabs: { id: number; title: string; url: string; act
 }
 
 /** What the page itself says about an element, for the safety gates (never the AI's description of it). */
-export function factsOf(e: El | undefined, s: Pick<Snap, "url" | "facts">): ElFacts | undefined {
+export function factsOf(e: El | undefined, s: Pick<Snap, "url">): ElFacts | undefined {
   if (!e) return undefined;
-  let href = e.hrefAbs || e.href;
+  let href = e.hrefAbs;
   if (href) {
     try {
       href = new URL(href, s.url).href;
@@ -73,16 +76,18 @@ export function factsOf(e: El | undefined, s: Pick<Snap, "url" | "facts">): ElFa
       /* leave it: the gate refuses what it can't read */
     }
   }
-  const tag = (e.tag ?? "").toLowerCase();
-  const type = (e.type ?? "").toLowerCase();
-  // an older extension doesn't say which buttons send forms: assume a plain button might (fail closed)
-  const submit = s.facts === 2 ? !!e.submit : tag === "button" || (tag === "input" && /^(submit|image)$/.test(type));
-  return { tag, role: e.role, type: e.type, label: e.label ?? "", href, submit, formAction: e.formAction, formMethod: e.formMethod, search: !!e.search || type === "search" || e.role === "searchbox", editable: e.editable };
+  return {
+    elId: e.id, tag: (e.tag ?? "").toLowerCase(), inputType: e.inputType, role: e.role, type: e.type, label: e.label ?? "", href,
+    submit: !!e.submit, formAction: e.formAction, formMethod: e.formMethod, formSearch: !!e.formSearch, editable: e.editable,
+  };
 }
+/** What the extension must find again at click time: if the element changed, it refuses. */
+export const expectOf = (e: El) => ({ tag: e.tag, label: e.label, href: e.hrefAbs ?? "", formAction: e.formAction ?? "", formMethod: e.formMethod ?? "", inputType: e.inputType ?? "" });
+
 /** The gate for one planned step on this page. */
-export function webStepGate(a: Pick<WebAction, "action" | "id" | "url" | "keys">, snap: Pick<Snap, "url" | "facts" | "elements" | "focused">, ctx: Omit<WebCtx, "url">): Gate {
+export function webStepGate(a: Pick<WebAction, "action" | "id" | "url" | "keys">, snap: Pick<Snap, "url" | "elements" | "focused">, ctx: Pick<GateCtx, "lmsHosts" | "studentText">): Gate {
   const el = a.id ? snap.elements.find((e) => e.id === a.id) : undefined;
-  const c: WebCtx = { ...ctx, url: snap.url };
+  const c: WebCtx = { lmsHosts: ctx.lmsHosts, studentText: ctx.studentText, url: snap.url };
   switch (a.action) {
     case "click":
       return clickGate(factsOf(el, snap), c);
@@ -107,8 +112,130 @@ function screenPoint(s: Snap, r: El["rect"] | undefined) {
   return { x: s.frame.screenX + r.x + r.w / 2, y: s.frame.screenY + s.frame.top + r.y + r.h / 2 };
 }
 
-/** Facts the gates need that don't come from the page: the student's own words, the class site, a job's yes. */
-export type GateCtx = { studentText: string; lmsHosts: string[]; approved?: boolean };
+/** Facts the gates need that don't come from the page: the student's own words and the class site. resume: an
+ *  action the student just tapped Yes for, done first, exactly. task / tag: what a hold is tied to. */
+export type GateCtx = { studentText: string; lmsHosts: string[]; task?: string; tag?: string; resume?: Hold | null };
+
+async function snapshot(): Promise<Snap> {
+  return call<Snap>("snapshot", {}, 8000);
+}
+
+type Exec = { newPage: boolean; done?: WebResult };
+/** Do one step on the page (already gated). Clicks and typing name the exact element and what it must still be. */
+async function execStep(a: Pick<WebAction, "action" | "id" | "text" | "clear" | "keys" | "url" | "tab" | "direction">, snap: Snap, el: El | undefined, history: string[], trace: RStep[], pressKeys: (k: string) => Promise<void>): Promise<Exec & { traceOk: boolean }> {
+  let traceOk = true;
+  let newPage = false;
+  switch (a.action) {
+    case "click": {
+      const res = await call<{ navigates?: boolean }>("click", { tabId: snap.tabId, id: a.id, expect: el ? expectOf(el) : null }, 12000);
+      history.push(`Clicked [${a.id}] "${el?.label ?? ""}"`);
+      if (el) trace.push({ action: "click", el: describeEl(el) });
+      else traceOk = false;
+      newPage = !!res?.navigates;
+      break;
+    }
+    case "type": {
+      const res = await call<{ value?: string }>("type", { tabId: snap.tabId, id: a.id, text: a.text ?? "", clear: !!a.clear, expect: el ? expectOf(el) : null }, 8000);
+      history.push(`Typed "${(a.text ?? "").slice(0, 80)}" into [${a.id}] "${el?.label ?? ""}" (box now ends with: "${(res?.value ?? "").slice(-60)}")`);
+      if (el) trace.push({ action: "type", el: describeEl(el), text: a.text ?? "", clear: !!a.clear });
+      else traceOk = false;
+      break;
+    }
+    case "key":
+      // Quitting the browser isn't something a page can do: quit it natively (instant, and checked).
+      if (/^cmd\+q$/i.test((a.keys ?? "").trim())) {
+        await quitApp("Google Chrome");
+        history.push("Quit Chrome");
+        bb("web", "quit_native", {});
+        return { newPage: true, traceOk, done: { status: "done", text: "Closed Chrome." } };
+      }
+      // Real keystrokes so sites react. Chrome must be the ACTIVE app, not just the front window.
+      await call("focus_window", { tabId: snap.tabId }, 4000).catch(() => {});
+      await activateApp("Google Chrome");
+      if (snap.focused == null && el) await call("focus", { tabId: snap.tabId, id: el.id, expect: expectOf(el) }, 4000).catch(() => {});
+      await pressKeys(a.keys ?? "enter");
+      history.push(`Pressed ${a.keys}`);
+      trace.push({ action: "key", keys: a.keys ?? "enter", el: el ? describeEl(el) : undefined });
+      newPage = /^(enter|return|cmd\+(t|w|l)|ctrl\+tab|cmd\+shift\+t)$/i.test((a.keys ?? "enter").trim());
+      await sleep(newPage ? 800 : 150);
+      break;
+    case "navigate":
+      if (!a.url || !/^https?:\/\//i.test(a.url)) throw new Error("Bad URL");
+      await call("navigate", { tabId: snap.tabId, url: a.url }, 15000);
+      history.push(`Went to ${a.url}`);
+      trace.push({ action: "navigate", url: a.url });
+      newPage = true;
+      break;
+    case "new_tab":
+      await call("new_tab", { url: a.url && /^https?:\/\//i.test(a.url) ? a.url : undefined }, 15000);
+      history.push(`Opened a new tab${a.url ? " at " + a.url : ""}`);
+      trace.push({ action: "new_tab", url: a.url });
+      newPage = true;
+      break;
+    case "switch_tab":
+      await call("switch_tab", { tabId: a.tab }, 5000);
+      history.push(`Switched to tab ${a.tab}`);
+      traceOk = false; // tab ids change every session
+      newPage = true;
+      break;
+    case "back":
+      await call("back", { tabId: snap.tabId }, 8000);
+      history.push("Went back");
+      trace.push({ action: "back" });
+      newPage = true;
+      break;
+    case "scroll":
+      await call("scroll", { tabId: snap.tabId, direction: a.direction ?? "down" }, 5000);
+      history.push(`Scrolled ${a.direction ?? "down"}`);
+      trace.push({ action: "scroll", direction: a.direction ?? "down" });
+      newPage = true; // new elements came into view
+      break;
+    case "wait":
+      await sleep(1000);
+      history.push("Waited for the page");
+      trace.push({ action: "wait" });
+      newPage = true;
+      break;
+  }
+  return { newPage, traceOk };
+}
+
+/** The student tapped Yes for one exact action: do that action now, on that same element, or nothing. */
+async function doGranted(h: Hold, gate: GateCtx, history: string[], pressKeys: (k: string) => Promise<void>): Promise<WebResult | null> {
+  const act = h.act;
+  if (!act || act.mode !== "web") return null;
+  const changed: WebResult = { status: "ask", text: "The page changed after you tapped Yes, so I didn't do it. Ask me again and I'll check it fresh.", denied: true };
+  let snap: Snap;
+  try {
+    snap = await snapshot();
+  } catch {
+    return changed;
+  }
+  const same = (a: string, b: string) => {
+    try {
+      const x = new URL(a);
+      const y = new URL(b);
+      return x.origin === y.origin && x.pathname === y.pathname;
+    } catch {
+      return false;
+    }
+  };
+  if (!same(snap.url, act.pageUrl) || (act.tabId != null && snap.tabId !== act.tabId)) return changed;
+  const step = { action: act.action, id: act.id, url: act.url, keys: act.keys, text: act.text, clear: act.clear };
+  const g = webStepGate(step, act.action === "key" && act.id ? { ...snap, focused: act.id } : snap, gate);
+  // the same gate must ask the same question about the same thing, and the yes is spent here
+  if (g.verdict !== "confirm" || g.key !== h.key || !consent.take(h.key)) return changed;
+  const el = act.id ? snap.elements.find((e) => e.id === act.id) : undefined;
+  try {
+    const r = await execStep(step, snap, el, history, [], pressKeys);
+    history.push("(That was the step the student tapped Yes for. It's done: carry on with the rest, and don't do it again.)");
+    bb("web", "did_granted", { action: act.action, kind: h.kind });
+    return r.done ?? null;
+  } catch (e) {
+    bb("web", "granted_failed", { error: (e as Error).message });
+    return changed;
+  }
+}
 
 export async function runWebTask(
   task: string,
@@ -124,9 +251,19 @@ export async function runWebTask(
   // What he did, remembered by what each element IS, so it can be replayed next time (muscle memory).
   const trace: RStep[] = [];
   let traceOk = true;
+  const holdFor = (a: WebAction, snap: Snap) => ({
+    task: gate.task ?? task, tag: gate.tag,
+    act: { mode: "web" as const, action: a.action as "click", id: a.id, url: a.url, text: a.text, keys: a.keys, clear: a.clear, tabId: snap.tabId, pageUrl: snap.url },
+  });
+
+  // The student just tapped Yes for one action: that exact action first.
+  if (gate.resume) {
+    const r = await doGranted(gate.resume, gate, history, pressKeys);
+    if (r) return r;
+  }
 
   // Muscle memory: done this exact kind of task before and it worked? Just do it again, no AI.
-  const mem = recipeFor(task);
+  const mem = gate.resume ? null : recipeFor(task);
   if (mem) {
     const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys, gate);
     bb("web", "recipe_replay", { task: task.split("\n")[0].slice(0, 120), ok: r.ok, steps: mem.recipe.steps.length, stoppedAt: r.ok ? null : r.at, why: r.ok ? "" : r.why });
@@ -140,10 +277,15 @@ export async function runWebTask(
     let snap: Snap;
     let tabs: { id: number; title: string; url: string; active: boolean }[] = [];
     try {
-      [snap, tabs] = await Promise.all([call<Snap>("snapshot", {}, 8000), call("tabs", {}, 4000)]);
+      [snap, tabs] = await Promise.all([snapshot(), call("tabs", {}, 4000)]);
     } catch (e) {
       bb("web", "snapshot_failed", { error: (e as Error).message });
       return { status: "need_screen", text: (e as Error).message, history };
+    }
+    // an older extension can't keep its element ids away from the page or re-check a click: use the screen
+    if (snap.facts !== EXT_FACTS && !snap.restricted) {
+      bb("web", "old_extension_use_screen", { facts: snap.facts ?? 0 });
+      return { status: "need_screen", text: "the Chrome extension needs an update", history: [...history, "(The browser helper is out of date, so use the screen.)"] };
     }
     // Sign-ins, 2-step codes and "are you human" checks are the student's to do: stop and ask.
     const blk = detectBlocker(snap);
@@ -160,7 +302,8 @@ export async function runWebTask(
     if (!r.ok) return { status: "error", text: r.text };
     bb("web", "plan", { step, url: snap.url, steps: r.data.map((x) => `${x.action}${x.id ? " [" + x.id + "]" : ""}${x.keys ? " " + x.keys : ""}${x.url ? " " + x.url : ""}`) });
 
-    for (const a of r.data) {
+    for (let ai = 0; ai < r.data.length; ai++) {
+      const a = r.data[ai];
       if (aborted()) return { status: "stopped", text: "Stopped!" };
       if (a.action === "done") {
         // a replay re-checks every step against the gates, so any trace that worked can be kept
@@ -177,6 +320,15 @@ export async function runWebTask(
         break;
       }
       lastSig = sig;
+      // Read the page again before every step after the first: the gate judges the page as it is now.
+      if (ai > 0) {
+        try {
+          snap = await snapshot();
+        } catch {
+          break;
+        }
+        if (a.id && !snap.elements.some((e) => e.id === a.id)) break; // it's gone: plan again from the new page
+      }
       const el = a.id ? snap.elements.find((e) => e.id === a.id) : undefined;
       // Graded work: never turned in by Milo, even with a yes. The student clicks that button.
       if (a.action === "click" && el && turnsInGradedWork(el.label, snap.url)) {
@@ -185,7 +337,7 @@ export async function runWebTask(
       }
       // The gates: decided from this action and the page's own facts, never from the AI's words. A held step
       // waits for the student's Yes on the card; a refused one never happens.
-      const verdict = settle(webStepGate(a, snap, gate), consent);
+      const verdict = settle(webStepGate(a, snap, gate), consent, holdFor(a, snap));
       if (!verdict.go) {
         bb("web", verdict.hold ? "held_for_yes" : "refused", { action: a.action, kind: verdict.hold?.kind, label: el?.label?.slice(0, 40), url: snap.url.slice(0, 80) });
         return verdict.hold ? { status: "ask", text: verdict.say, hold: verdict.hold } : { status: "ask", text: verdict.say, denied: true };
@@ -194,86 +346,16 @@ export async function runWebTask(
 
       let newPage = false;
       try {
-        switch (a.action) {
-          case "click": {
-            const res = await call<{ navigates?: boolean }>("click", { tabId: snap.tabId, id: a.id }, 12000);
-            history.push(`Clicked [${a.id}] "${el?.label ?? ""}"`);
-            if (el) trace.push({ action: "click", el: describeEl(el) });
-            else traceOk = false;
-            newPage = !!res?.navigates;
-            break;
-          }
-          case "type": {
-            const res = await call<{ value?: string }>("type", { tabId: snap.tabId, id: a.id, text: a.text ?? "", clear: !!a.clear }, 8000);
-            history.push(`Typed "${(a.text ?? "").slice(0, 80)}" into [${a.id}] "${el?.label ?? ""}" (box now ends with: "${(res?.value ?? "").slice(-60)}")`);
-            if (el) trace.push({ action: "type", el: describeEl(el), text: a.text ?? "", clear: !!a.clear });
-            else traceOk = false;
-            break;
-          }
-          case "key":
-            // (Enter that could submit was checked by the gate above, from the focused box's own facts.)
-            // Quitting the browser isn't something a page can do: quit it natively (instant, and checked).
-            if (/^cmd\+q$/i.test((a.keys ?? "").trim())) {
-              await quitApp("Google Chrome");
-              history.push("Quit Chrome");
-              bb("web", "quit_native", {});
-              return { status: "done" as const, text: "Closed Chrome." };
-            }
-            // Real keystrokes so sites react (Enter to search/send, shortcuts). Chrome must be the ACTIVE app,
-            // not just the front window, or the keys land in whatever app was in front.
-            await call("focus_window", { tabId: snap.tabId }, 4000).catch(() => {});
-            await activateApp("Google Chrome");
-            if (snap.focused == null && el) await call("focus", { tabId: snap.tabId, id: el.id }, 4000).catch(() => {});
-            await pressKeys(a.keys ?? "enter");
-            history.push(`Pressed ${a.keys}`);
-            trace.push({ action: "key", keys: a.keys ?? "enter", el: el ? describeEl(el) : undefined });
-            newPage = /^(enter|return|cmd\+(t|w|l)|ctrl\+tab|cmd\+shift\+t)$/i.test((a.keys ?? "enter").trim());
-            await sleep(newPage ? 800 : 150);
-            break;
-          case "navigate":
-            if (!a.url || !/^https?:\/\//i.test(a.url)) throw new Error("Bad URL");
-            await call("navigate", { tabId: snap.tabId, url: a.url }, 15000);
-            history.push(`Went to ${a.url}`);
-            trace.push({ action: "navigate", url: a.url });
-            newPage = true;
-            break;
-          case "new_tab":
-            await call("new_tab", { url: a.url && /^https?:\/\//.test(a.url) ? a.url : undefined }, 15000);
-            history.push(`Opened a new tab${a.url ? " at " + a.url : ""}`);
-            trace.push({ action: "new_tab", url: a.url });
-            newPage = true;
-            break;
-          case "switch_tab":
-            await call("switch_tab", { tabId: a.tab }, 5000);
-            history.push(`Switched to tab ${a.tab}`);
-            traceOk = false; // tab ids change every session
-            newPage = true;
-            break;
-          case "back":
-            await call("back", { tabId: snap.tabId }, 8000);
-            history.push("Went back");
-            trace.push({ action: "back" });
-            newPage = true;
-            break;
-          case "scroll":
-            await call("scroll", { tabId: snap.tabId, direction: a.direction ?? "down" }, 5000);
-            history.push(`Scrolled ${a.direction ?? "down"}`);
-            trace.push({ action: "scroll", direction: a.direction ?? "down" });
-            newPage = true; // new elements came into view
-            break;
-          case "wait":
-            await sleep(1000);
-            history.push("Waited for the page");
-            trace.push({ action: "wait" });
-            newPage = true;
-            break;
-        }
+        const x = await execStep(a, snap, el, history, trace, pressKeys);
+        if (!x.traceOk) traceOk = false;
+        if (x.done) return x.done;
+        newPage = x.newPage;
       } catch (e) {
         history.push(`(That didn't work: ${(e as Error).message}. Try something else.)`);
         bb("web", "action_failed", { action: a.action, error: (e as Error).message });
         break; // re-read the page before trying anything else
       }
-      if (newPage) break; // element ids belong to the old page: read it again
+      if (newPage) break; // a new page: read it again
     }
     await sleep(150);
   }
@@ -313,7 +395,7 @@ async function replay(
 ): Promise<Replay> {
   // Every remembered step goes through the same gates as a fresh one, on the live page. Anything that would
   // need a yes stops the replay: the AI takes over and the student gets the card.
-  const passes = (a: Pick<WebAction, "action" | "id" | "url" | "keys">, snap: Snap) => webStepGate(a, snap, gate).verdict === "allow";
+  const passes = (a: Pick<WebAction, "action" | "id" | "url" | "keys">, snap: Snap) => snap.facts === EXT_FACTS && webStepGate(a, snap, gate).verdict === "allow";
   for (let i = 0; i < steps.length; i++) {
     if (aborted()) return { ok: false, at: i, why: "stopped" };
     const st = steps[i];
@@ -361,17 +443,17 @@ async function replay(
       if (!passes({ action: st.action, id: el.id, keys: st.keys }, { ...snap, focused: st.action === "key" ? el.id : snap.focused })) return { ok: false, at: i, why: "risky" };
       onStep({ say: st.action === "type" ? "Typing" : "Clicking", action: st.action === "type" ? "typing" : st.action, screenPt: screenPoint(snap, el.rect) });
       if (st.action === "click") {
-        await call("click", { tabId: snap.tabId, id: el.id }, 12000);
+        await call("click", { tabId: snap.tabId, id: el.id, expect: expectOf(el) }, 12000);
         history.push(`Clicked "${el.label}" (from memory)`);
         await sleep(250);
       } else if (st.action === "type") {
         const text = fill(st.text ?? "", values);
-        await call("type", { tabId: snap.tabId, id: el.id, text, clear: !!st.clear }, 8000);
+        await call("type", { tabId: snap.tabId, id: el.id, text, clear: !!st.clear, expect: expectOf(el) }, 8000);
         history.push(`Typed "${text.slice(0, 80)}" into "${el.label}" (from memory)`);
       } else if (st.action === "key") {
         await call("focus_window", { tabId: snap.tabId }, 4000).catch(() => {});
         await activateApp("Google Chrome");
-        await call("focus", { tabId: snap.tabId, id: el.id }, 4000).catch(() => {});
+        await call("focus", { tabId: snap.tabId, id: el.id, expect: expectOf(el) }, 4000).catch(() => {});
         await pressKeys(st.keys ?? "enter");
         history.push(`Pressed ${st.keys} (from memory)`);
         await sleep(600);
