@@ -63,7 +63,7 @@ jobs:
             exit 1
           fi
           echo "sha=$head" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.pr.outputs.sha }}
       - uses: actions/setup-node@v4
@@ -135,7 +135,7 @@ jobs:
       # the PR slice on a push; every sheet when the label was added or by hand (SWEEP_ONLY still wins)
       EVAL_SLICE: ${{ needs.changes.outputs.mode == 'pr' && 'pr' || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.changes.outputs.sha }}
       - uses: actions/setup-node@v4
@@ -206,7 +206,7 @@ jobs:
       checks: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: tools
       - env:
