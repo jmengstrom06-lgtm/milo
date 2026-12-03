@@ -3,6 +3,8 @@
 // Chrome, and it works even when Chrome isn't signed in to D2L (Milo reads with whichever sign-in works).
 // Matching is pure (tested).
 
+import { unmark, untrusted, workBlock, WORK_RULE } from "./untrusted";
+const PDF_RULE = WORK_RULE.replace("Text inside <untrusted_data> blocks", "The attached file");
 import { log as bb } from "./blackbox";
 import { attachmentText } from "./assignmentMatch";
 import { callClaude } from "./brain";
@@ -49,13 +51,13 @@ async function getSyllabus(portal: string, c: Course): Promise<StoredSyllabus | 
 /** Everything the syllabus says about this one assignment, so it can be followed exactly. "" if nothing. */
 async function fromSyllabus(syl: StoredSyllabus, name: string): Promise<string> {
   const ask = `Copy out EVERYTHING this syllabus says about the assignment "${name}" (and anything clearly the same thing, e.g. "journal" for "Journaling"), close to word for word: the deliverable, how many parts/entries/topics and how long each, required structure and percentages, what counts as strong work, source rules (how many, what kind, what doesn't count), format and citation style, voice, privacy rules, due date, points, late policy. Also copy any list the student has to choose from for it (e.g. the topics or readings in the course calendar) and the course's AI policy. If it says nothing about this assignment, answer exactly: nothing.`;
-  const content: unknown[] = syl.pdf ? [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: syl.pdf } }, { type: "text", text: ask }] : [{ type: "text", text: `${ask}\n\nSyllabus:\n${syl.text.slice(0, 120000)}` }];
+  const content: unknown[] = syl.pdf ? [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: syl.pdf } }, { type: "text", text: `${PDF_RULE}\n${ask}` }] : [{ type: "text", text: `${ask}\n\nSyllabus:\n${workBlock("the class syllabus", syl.text, 120000)}` }];
   const r = await callClaude({ model: models.smart(), max_tokens: 6000, messages: [{ role: "user", content }] }).catch(() => null);
   const out = r?.ok ? r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim() : "";
   return /^nothing\.?$/i.test(out) ? "" : out.slice(0, 14000);
 }
 async function pdfSummary(pdf: string, name: string, title: string): Promise<string> {
-  const r = await callClaude({ model: models.fast(), max_tokens: 3000, messages: [{ role: "user", content: [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf } }, { type: "text", text: `Copy out everything this file says about completing "${name}", close to word for word.` }] }] }).catch(() => null);
+  const r = await callClaude({ model: models.fast(), max_tokens: 3000, messages: [{ role: "user", content: [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: pdf } }, { type: "text", text: `${PDF_RULE}\nCopy out everything this file says about completing "${unmark(name)}", close to word for word.` }] }] }).catch(() => null);
   const t = r?.ok ? r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim() : "";
   return t ? `From "${title}" in Content:\n${t.slice(0, 8000)}` : "";
 }
@@ -92,7 +94,7 @@ export async function openAssignment(portal: string, want: { title: string; cour
       const refText: string[] = [];
       for (const t of refs) {
         const g = await readTopic(portal, t).catch(() => null);
-        if (g?.text) refText.push(`From "${t.Title}" in Content:\n${g.text.slice(0, 12000)}`);
+        if (g?.text) refText.push(`From a file in Content:\n${untrusted(`"${t.Title}" in Content`, g.text, 12000)}`);
         else if (g?.pdf) refText.push(await pdfSummary(g.pdf, asg.name, t.Title));
       }
       const missing: string[] = [];

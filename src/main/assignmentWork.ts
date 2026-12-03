@@ -6,6 +6,7 @@
 //   other (a presentation, a site outside D2L) -> the step-by-step plan, honestly labeled
 // Turning it in is always the student's click. The routing is pure (tested).
 
+import { workBlock } from "./untrusted";
 import { log as bb } from "./blackbox";
 import { callClaude, callTool, persona } from "./brain";
 import { fileBase64 } from "./d2l";
@@ -85,7 +86,7 @@ export async function sortAssignment(a: OpenedAssignment): Promise<Sorted> {
       system: "You sort a college assignment by the kind of work it needs. Read what it asks for, not just its title.",
       tools: [SORT_TOOL],
       tool_choice: { type: "auto" },
-      messages: [{ role: "user", content: a.text.slice(0, 10000) }],
+      messages: [{ role: "user", content: workBlock("the assignment", a.text, 10000) }],
     },
     SORT_TOOL.name
   ).catch(() => null);
@@ -119,7 +120,7 @@ export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown
     model: models.smart(),
     max_tokens: 12000,
     system: `${persona()}\nYou complete a college student's problem set / worksheet. Answer EVERY question in order, numbered exactly like the assignment. For each: the answer first, then the work or reasoning a professor expects (formulas, steps, units). Plain text, no markdown symbols; math written out plainly (x^2, sqrt(…)). If a question needs something you don't have (a dataset, a figure, a lab measurement), say exactly what's needed instead of making it up.`,
-    messages: [{ role: "user", content: [...docs, { type: "text", text: `${a.text.slice(0, 12000)}\n\nComplete it.` }] }],
+    messages: [{ role: "user", content: [...docs, { type: "text", text: `${workBlock("the assignment", a.text, 12000)}\n\nComplete it.` }] }],
   });
   if (!r.ok) return { ok: false, text: r.text };
   const body = r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim();

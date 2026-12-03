@@ -1,4 +1,5 @@
 import { log as bb } from "./blackbox";
+import { workBlock, WORK_RULE } from "./untrusted";
 import { dataBlock, UNTRUSTED_RULE } from "./untrusted";
 import { convo, convoPrompt } from "./convoState";
 import { anthropic, CACHE_BREAK, limitText, models, NoBrainError } from "./gateway";
@@ -1096,7 +1097,7 @@ export async function askScreen(question: string, src: { pageText?: string; url?
 The student asked a question about what's on their screen right now. Answer it from what you're given in ONE short spoken sentence, under 25 words (no lists, no symbols, no links). Use exact dates, times, names and numbers from the screen. If the answer isn't there, say what you'd need them to open (for example "open your calendar or the course page with the exam schedule").`;
   const content: unknown[] = [];
   if (src.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: src.jpeg } });
-  const pageBit = src.pageText ? `\n\nThe page (${src.title ?? ""} — ${src.url ?? ""}):\n${dataBlock(`${src.title ?? ""} ${src.url ?? ""}`, src.pageText, 14000)}` : "";
+  const pageBit = src.pageText ? `\n\nThe page:\n${dataBlock(`${src.title ?? ""} ${src.url ?? ""}`, src.pageText, 14000)}` : "";
   content.push({ type: "text", text: `Question: "${question}"\nToday is ${new Date().toDateString()}.${pageBit}` });
   const r = await callClaude({ max_tokens: 400, system, messages: [{ role: "user", content }] });
   if (!r.ok) return r;
@@ -1294,7 +1295,7 @@ export async function readAiPolicy(src: { text?: string; pdf?: string; jpeg?: st
   const content: unknown[] = [];
   if (src.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: src.jpeg } });
   if (src.pdf) content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: src.pdf } });
-  content.push({ type: "text", text: `${src.text ? `SYLLABUS:\n"""${src.text.slice(0, 60000)}"""\n\n` : ""}What is this class's rule on students using AI tools (ChatGPT etc.)? Quote it exactly. Look for sections like "AI", "Artificial Intelligence", "ChatGPT", "generative", "academic integrity", "technology use". If there's nothing specific about AI, the level is unclear.` });
+  content.push({ type: "text", text: `${src.text ? `SYLLABUS:\n${workBlock("the syllabus", src.text, 60000)}\n\n` : src.pdf || src.jpeg ? `${WORK_RULE.replace("Text inside <untrusted_data> blocks", "The attached syllabus")}\n\n` : ""}What is this class's rule on students using AI tools (ChatGPT etc.)? Quote it exactly. Look for sections like "AI", "Artificial Intelligence", "ChatGPT", "generative", "academic integrity", "technology use". If there's nothing specific about AI, the level is unclear.` });
   return callTool<{ level: string; quote: string }>(
     {
       max_tokens: 400,

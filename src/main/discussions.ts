@@ -1,7 +1,7 @@
 // "Do my discussion post": read the real D2L prompt and classmates' posts, then draft the post (and the replies
 // the prompt asks for) in the student's own voice. Nothing is posted until they say yes. Pure parts are tested.
 
-import { dataBlock } from "./untrusted";
+import { dataBlock, untrusted } from "./untrusted";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import type { DPost, DTopic } from "./d2l";
@@ -113,7 +113,7 @@ export async function draftDiscussion(o: { course: string; topic: DTopic; posts:
       max_tokens: 5000,
       system: `${persona()}
 You draft a college student's discussion post for ${o.course}, in THEIR voice: first person, natural, specific, like a real student who did the reading. Not stiff, not AI-sounding (no "delve", "tapestry", "in today's world", no bullet lists unless the prompt wants them).
-${onlyReplies ? `They already handled the main post (or only asked for replies): leave body EMPTY ("") and write exactly ${req.replies} repl${req.replies > 1 ? "ies" : "y"}${plan.target ? ` to ${plan.target}` : " to different classmates"}: each responds to something specific they said, adds a thought or a question, ~80-150 words.${own ? ` Their own post, so replies stay consistent with it:\n---\n${own.text.slice(0, 1500)}\n---` : ""}` : `Answer every part of the prompt.${req.minWords ? ` The main post must be at least ${req.minWords} words (aim ~10% over).` : ""}${req.replies ? ` Write exactly ${req.replies} replies to different classmates: each responds to something specific they said, adds a thought or a question, ~80-150 words.` : " Write no replies unless the prompt asks."}`}
+${onlyReplies ? `They already handled the main post (or only asked for replies): leave body EMPTY ("") and write exactly ${req.replies} repl${req.replies > 1 ? "ies" : "y"}${plan.target ? ` to ${plan.target}` : " to different classmates"}: each responds to something specific they said, adds a thought or a question, ~80-150 words.${own ? ` Their own post, so replies stay consistent with it:\n${untrusted("their own earlier post on D2L", own.text, 1500)}` : ""}` : `Answer every part of the prompt.${req.minWords ? ` The main post must be at least ${req.minWords} words (aim ~10% over).` : ""}${req.replies ? ` Write exactly ${req.replies} replies to different classmates: each responds to something specific they said, adds a thought or a question, ~80-150 words.` : " Write no replies unless the prompt asks."}`}
 Never invent quotes, page numbers or statistics. Only cite readings the prompt or posts name, and only generally.${o.voice.length ? `\nHow this student writes (their past posts, match the voice, not the content):\n${o.voice.map((v) => `---\n${v.slice(0, 900)}`).join("\n")}` : ""}${o.name ? `\nThe student's name is ${o.name}.` : ""}`,
       tools: [DRAFT_TOOL],
       tool_choice: { type: "auto" },
