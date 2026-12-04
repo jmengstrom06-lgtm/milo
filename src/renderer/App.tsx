@@ -9,6 +9,10 @@ import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, WakeFlow, type
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
+import { LiveLesson, livePlan, locateLine } from "../main/lessonParts";
+import { Stopwatch } from "../main/latency";
+import { localRoute, likelyScreen } from "./localRoute";
+import { firstSentence, ProgressWatch, progressText, spokenPart } from "./progressLine";
 import { acceptRefine, bindArrowKeys, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
@@ -98,8 +102,56 @@ function shortLine(t: string) {
   const first = all.match(/^.{0,14}?[.!?]\s+.*?[.!?](?=\s|$)/)?.[0] ?? all.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? all;
   return first.length > 140 ? first.slice(0, 137).replace(/[ ,;:]+\S*$/, "") + "…" : first;
 }
+/** Timing marks for each request (src/main/latency.ts): labels and milliseconds only, never words. */
+const sw = new Stopwatch((mark, d) => window.milo?.log("lat", mark, d));
 /** Black-box log (what Milo decided and why). Lands in ~/Milo Logs on the Mac. */
-const bb = (ev: string, data: Record<string, unknown> = {}) => window.milo.log("app", ev, data);
+const bb = (ev: string, data: Record<string, unknown> = {}) => {
+  if (ev === "route_instant") sw.mark("route_done", { how: "local", kind: String(data.kind ?? "") });
+  window.milo.log("app", ev, data);
+};
+/** The fast look taught the lesson itself (look() has nothing left to do). */
+const LIVE_DONE = Symbol("live_done");
+type LookResultR = Awaited<ReturnType<Window["milo"]["look"]>>;
+
+/** A chat answer arriving a piece at a time: first = its first complete sentence (his voice starts on it). */
+type ChatStream = { id: string; first: Promise<string | null>; done: Promise<{ ok: boolean; text: string }> };
+let chatN = 0;
+const chatPieces = new Map<string, (piece: string) => void>();
+let chatHooked = false;
+function startChatStream(history: { role: "user" | "assistant"; content: string }[], remember: boolean): ChatStream {
+  if (!chatHooked && typeof window.milo?.onAskChunk === "function") {
+    chatHooked = true;
+    window.milo.onAskChunk((c) => chatPieces.get(c.id)?.(c.text));
+  }
+  const id = `c${++chatN}`;
+  let text = "";
+  let firstOut = false;
+  let gotFirst: (s: string | null) => void = () => {};
+  const first = new Promise<string | null>((r) => (gotFirst = r));
+  chatPieces.set(id, (piece) => {
+    text += piece;
+    if (firstOut) return;
+    const f = firstSentence(text);
+    if (f) {
+      firstOut = true;
+      gotFirst(f);
+    }
+  });
+  const done = window.milo
+    .askStream(id, history, remember)
+    .catch(() => ({ ok: false, text: "" }))
+    .then((r) => {
+      chatPieces.delete(id);
+      if (!firstOut) {
+        firstOut = true;
+        gotFirst(r.ok ? firstSentence(r.text, true) : null);
+      }
+      return r;
+    });
+  return { id, first, done };
+}
+/** Does this sound like a quick question for chat (worth starting the answer while the card counts down)? */
+const QUICK_Q = /^(?:what|who|whom|whose|why|how|when|where|which|is|are|was|were|can|could|does|do|did|should|would|will|tell me|explain|define|give me)\b|\?$/i;
 /** Is this transcript just Milo's own line coming back through the mic? */
 function isEcho(heard: string, said: string) {
   const words = (t: string) => t.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
@@ -337,6 +389,13 @@ export default function App() {
   // noteReply), and which feature answered last, so "that's wrong" reports the right exchange
   const turns = useRef<Turn[]>([]);
   const lastFeature = useRef("chat");
+  // Never dead air: one short "Reading problem 37" line when a request runs past 1.5 s with nothing said or shown
+  // (src/renderer/progressLine.ts). Started when work begins, settled by anything he says or shows.
+  const progressSay = useRef<(line: string) => void>(() => {});
+  const progress = useRef(new ProgressWatch({ setTimer: (fn, ms) => window.setTimeout(fn, ms), clearTimer: (t) => window.clearTimeout(t as number), show: (line) => progressSay.current(line) }));
+  const messagesRef = useRef<Msg[]>([]);
+  // A chat answer started early (while the card counted down), used if the router agrees it's chat.
+  const earlyChat = useRef<{ key: string; history: string; s: ChatStream; at: number } | null>(null);
   const researchStart = useRef<{ q: string; at: number } | null>(null); // so a second half can be added
   const startResearchRef = useRef<(q: string, spoken?: boolean, followUp?: boolean) => void>(() => {});
   const researchThread = useRef<{ q: string; a: string }[]>([]); // earlier questions in this research box
@@ -352,9 +411,21 @@ export default function App() {
     const key = text.trim().toLowerCase();
     let p = routeCache.current.get(key);
     if (!p) {
-      p = window.milo.route(text, routeCtxRef.current()).catch(() => ({ kind: "chat", failed: true }) as MiloRoute);
+      sw.mark("route_start");
+      // The commands students say most route on the Mac in a few ms (src/renderer/localRoute.ts); only when it
+      // isn't sure does the AI router decide. Either way the answer is known the moment it is back.
+      const ctx = routeCtxRef.current();
+      const local = localRoute(text, ctx as Parameters<typeof localRoute>[1]);
+      p = local
+        ? Promise.resolve({ kind: local.kind, ...(local.where ? { where: local.where } : {}), ...(local.mode ? { mode: local.mode } : {}) } as MiloRoute)
+        : window.milo.route(text, ctx).catch(() => ({ kind: "chat", failed: true }) as MiloRoute);
+      if (local) {
+        bb("route_local", { text, kind: local.kind, why: local.why, ...(local.where ? { where: local.where } : {}), ...(local.mode ? { mode: local.mode } : {}) });
+        routeKnown.current.set(key, { kind: local.kind, mode: local.mode }); // (now, not a tick later: the card's pause reads it)
+      }
       routeCache.current.set(key, p);
       void p.then((r) => {
+        sw.mark("route_done", { how: local ? "local" : "ai", kind: String(r.kind ?? "") });
         if (routeCache.current.get(key) === p) routeKnown.current.set(key, r);
       });
       setTimeout(() => routeKnown.current.delete(key), 20000);
@@ -416,7 +487,12 @@ export default function App() {
   const voiceRef = useRef(voice);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  // the Thinking pose (or looking) is on screen: the "think_pose" mark of the request going on
+  useEffect(() => {
+    if (mood === "thinking" || mood === "looking") sw.mark("think_pose");
+  }, [mood]);
   posRef.current = pos;
+  messagesRef.current = messages;
   voiceRef.current = voice;
   lessonRef.current = lesson;
   lessonModeRef.current = lessonMode;
@@ -550,8 +626,11 @@ export default function App() {
 
   // ---- voice ------------------------------------------------------------------
   // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
-  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void } = {}) => {
-    turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
+  // progress: the one "Reading problem 37" line (not an answer). full: say all of it (default: a long answer is
+  // cut to its first 2 or 3 sentences out loud, about 15 s, and the whole of it stays on screen).
+  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void; progress?: boolean; full?: boolean } = {}) => {
+    if (!opts.progress) progress.current.answered();
+    if (!opts.progress) turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
     try {
       window.milo.home.echo("said", text);
@@ -567,7 +646,7 @@ export default function App() {
     }
     setBubble(text);
     setHeard(null);
-    lastSaid.current = text;
+    if (!opts.progress) lastSaid.current = text; // ("say that again" never repeats "Reading problem 37")
     const t0 = Date.now();
     bb("say", { text, voiceOn: voiceRef.current, bargeIn: !opts.noBarge });
     ears.current?.mute(true, !opts.noBarge && !testDeaf.current); // don't let Milo hear himself
@@ -578,9 +657,17 @@ export default function App() {
         await sleep(Math.max(opts.minMs ?? 1400, text.split(/\s+/).length * 300));
         return;
       }
-      await tts.play(text, () => {
+      const sp = opts.full || opts.onChunk ? { say: text, cut: false } : spokenPart(text);
+      if (sp.cut) {
+        // the whole answer stays on screen (the chat), only the start is said
+        bb("say_short", { chars: text.length, spoken: sp.say.length });
+        setMessages((ms) => (ms.length && ms[ms.length - 1].content === text ? ms : [...ms, { role: "assistant", content: text, at: Date.now(), feature: lastFeature.current }]));
+        if (!lessonRef.current) setChatOpen(true); // (in a lesson the notebook has it)
+      }
+      await tts.play(sp.say, () => {
         setSpeaking(true);
         ears.current?.started();
+        if (!opts.progress) sw.mark("first_audio");
       }, opts.onChunk);
     } finally {
       bb("say_done", { ms: Date.now() - t0, text: text.slice(0, 60) });
@@ -678,7 +765,11 @@ export default function App() {
       setMood("looking");
       setBubble(m === "do" ? "On it. Let me see…" : "Ooh, let me look…");
 
-      const r = opts.preset ?? (await window.milo.look(m, request, focus));
+      // A plain ask for one problem: the fast look (the box as soon as the problem is found, part A spoken while
+      // the rest is written). Sets, picked areas, retries and hovered boxes go the usual way.
+      const streamable = !opts.preset && !opts.inQueue && !opts.all && !opts.retry && !focus && !areaOn.current && !wantsAll(request) && !wantedRange(request);
+      const r = opts.preset ?? (streamable ? await lookLive(id, m, request, byVoice) : await window.milo.look(m, request, focus));
+      if (r === LIVE_DONE) return; // the fast look showed and taught it
       if (id !== runId.current) return;
       setBusy(false);
       if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle"); // "Which one?" buttons are up
@@ -790,8 +881,31 @@ export default function App() {
       // 3) Open the notebook and go through it part by part. The box moves to a part at the moment his voice
       //    starts that part's first line (the voice engine's chunk-start event), and stays until the next one starts.
       const whole = rb ?? b;
-      wholeBox.current = whole;
       const plan: MiloPlan = parted ? plan0 : { ...plan0, parts: [{ ...plan0.parts[0], box: whole }] };
+      await speakLesson(id, m, request, byVoice, opts, L, plan, whole, perch);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [moveTo, say, listen]
+  );
+  lookRef.current = look;
+
+  /** Speak a lesson part by part (the notebook, the box that follows his voice, next / back / repeat, the wrap-up).
+   *  more: a lesson still being written (the fast look): waits for lines that aren't there yet. */
+  const speakLesson = async (
+    id: number,
+    m: MiloMode,
+    request: string,
+    byVoice: boolean,
+    opts: { inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number },
+    L: MiloLesson,
+    plan: MiloPlan,
+    whole: MiloBox,
+    perch: Pos,
+    more?: (part: number, k: number) => Promise<boolean>
+  ) => {
+      const multi = isMulti(plan);
+      const parted = hasParts(plan);
+      wholeBox.current = whole;
       planRef.current = plan;
       setPlan(plan);
       setLesson(L);
@@ -828,6 +942,7 @@ export default function App() {
       // The moves live in PartSession (src/main/lessonParts.ts, tested there); this wires it to the screen.
       const heard = () => voiceRef.current && !inClassRef.current && Date.now() >= homeQuietUntil.current;
       const session = new PartSession(plan, L.steps, whole, m, {
+        more,
         say: (t, onChunk) => sayLine(say, heard(), t, onChunk),
         sleep: (ms) => sleep(ms).then(() => undefined),
         alive: () => id === runId.current,
@@ -862,6 +977,7 @@ export default function App() {
         interrupted.current = false;
         resumeRef.current = null;
         const end = await session.go(part, only, fromStep);
+        if (end.end !== "cancelled") sw.mark("done");
         if (end.end === "cancelled" || !mine()) return;
         if (end.end === "interrupted") {
           // You interrupted: remember the spot so "keep going" continues from here.
@@ -903,11 +1019,109 @@ export default function App() {
       const wp = opts.startPart === undefined && multi ? wantedPart(request) : null;
       const wpAt = wp ? partIndex(plan, wp.label) : -1;
       await go(opts.startPart !== undefined ? Math.min(Math.max(0, opts.startPart), plan.parts.length - 1) : Math.max(0, wpAt), wpAt >= 0 && !!wp?.only);
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [moveTo, say, listen]
-  );
-  lookRef.current = look;
+  };
+
+  /**
+   * The fast look (src/main/lookFast.ts). The box goes up the moment the problem is found, with one short line
+   * ("Problem 37, three parts."), and he starts part A as soon as its first line is written, while B and C are
+   * still being written. The box still moves to a part only when his voice starts it. If anything can't stand
+   * (the two calls disagree on the problem, the stream fails), what was shown is dropped and the finished result
+   * is shown the usual way. Returns LIVE_DONE when it taught the lesson itself, else the result for look().
+   */
+  const lookLive = async (id: number, m: MiloMode, request: string, byVoice: boolean): Promise<LookResultR | typeof LIVE_DONE> => {
+    let live: LiveLesson | null = null;
+    let liveL: MiloLesson | null = null;
+    let dropped = false;
+    let firstStep: () => void = () => {};
+    const firstStepP = new Promise<void>((res) => (firstStep = res));
+    let shown: Promise<void> | null = null;
+    const drop = () => {
+      if (dropped) return;
+      dropped = true;
+      live?.finish();
+      firstStep();
+      partRun.current++;
+      partCtl.current?.cancel();
+      hush();
+    };
+    const present = async (lv: LiveLesson, box: MiloBox) => {
+      // 1) the box on the problem, Milo over to it, one short line right away
+      wholeBox.current = box;
+      setBox(box);
+      sw.mark("box_shown");
+      progress.current.answered();
+      setOthers([]);
+      setLocked(false);
+      setLessonMode(m);
+      setBusy(false);
+      const perch = { x: box.x + box.width - MILO_W * 0.55, y: box.y - MILO_H + 22 >= MARGIN ? box.y - MILO_H + 22 : box.y + box.height - 30 };
+      const line = locateLine(lv.plan);
+      if (voiceRef.current) tts.prefetch(line, true);
+      await moveTo(perch, "jump");
+      if (id !== runId.current || dropped) return;
+      setFacing(box.x + box.width + NB_W + 40 < window.innerWidth ? "right" : "left");
+      setMood("pointing");
+      const said = say(line);
+      await Promise.all([said, firstStepP]);
+      if (id !== runId.current || dropped || !lv.steps.length) return;
+      // 2) the notebook and the parts, while the rest is still being written
+      liveL = { found: true, target: null, topic: liveL?.topic ?? "", intro: line, steps: lv.steps, answer: "", check_question: "", summary: "", ...(liveL ?? {}) } as MiloLesson;
+      liveL.steps = lv.steps;
+      await speakLesson(id, m, request, byVoice, {}, liveL, lv.plan, box, perch, (p, k) => lv.waitFor(p, k));
+    };
+    const off = window.milo.onLookProgress((ev) => {
+      if (id !== runId.current) return;
+      if (ev.kind === "captured") sw.mark("capture_done");
+      else if (ev.kind === "located" && !live && !dropped) {
+        sw.mark("locate_done", { how: ev.from });
+        live = new LiveLesson(livePlan(ev.problemText, ev.box, ev.parts, ev.label));
+        bb("look_live", { from: ev.from, parts: live.plan.parts.length, why: live.plan.why });
+        shown = present(live, ev.box);
+      } else if (ev.kind === "step" && live && !dropped) {
+        live.add(ev.step);
+        if (voiceRef.current) tts.prefetch(ev.step.say);
+        if (live.steps.length === 1) {
+          sw.mark("first_step_ready");
+          firstStep();
+        }
+      } else if (ev.kind === "restart") {
+        bb("look_live_dropped", { why: ev.why });
+        drop();
+      } else if (ev.kind === "done") live?.finish();
+    });
+    let r: LookResultR;
+    try {
+      r = await window.milo.look(m, request, null, null, { stream: true });
+    } catch {
+      r = { ok: false, text: "I couldn't look at that one. Try again?" };
+    } finally {
+      off();
+    }
+    if (id !== runId.current) {
+      drop();
+      return LIVE_DONE;
+    }
+    const lv = live as LiveLesson | null;
+    if (lv && !dropped && r.ok && r.streamed && lv.steps.length) {
+      // the whole lesson is in: the notebook's answer, check question, wrap-up and the other problems on the page
+      const fin = r.lesson;
+      lv.finish();
+      const cur = liveL as MiloLesson | null;
+      const merged: MiloLesson = { ...fin, intro: cur?.intro || fin.intro, steps: lv.steps };
+      if (cur) Object.assign(cur, merged);
+      else liveL = merged;
+      const now = (cur ?? merged) as MiloLesson;
+      setOthers(r.others ?? []);
+      setLesson((l) => (l ? { ...now, steps: [...lv.steps] } : l));
+      await shown;
+      return LIVE_DONE;
+    }
+    // nothing live was shown, or it couldn't stand: the finished result, the usual way
+    drop();
+    await (shown as Promise<void> | null)?.catch(() => {});
+    if (id !== runId.current) return LIVE_DONE;
+    return r;
+  };
 
   // ---- studying a document section by section: "teach me lab 1", "move on", "lab 3", "go back" ----
   const studyRef = useRef<StudyThread | null>(null);
@@ -3586,6 +3800,7 @@ export default function App() {
 
   // ---- research panel -------------------------------------------------------------
   const startResearch = (q: string, spoken = true, followUp = false) => {
+    progress.current.answered(); // (something shows right away: no progress line)
     kitRef.current?.close();
     if (!followUp || !researchQ) {
       researchThread.current = [];
@@ -3657,20 +3872,50 @@ export default function App() {
   };
 
   // ---- chat (typed or spoken) ---------------------------------------------------
-  const chat = async (text: string, spoken = false) => {
+  /** The history chat() would send for these words (also used to start an answer early). */
+  const chatHistory = (text: string, msgs: Msg[]) => {
     const L = lessonRef.current;
     const content = L ? `(We're working on "${L.topic}" on my screen.) ${text}` : text;
-    const next: Msg[] = [...messages, { role: "user", content }];
+    const next: Msg[] = [...msgs, { role: "user", content }];
+    return (next[0]?.role === "assistant" ? next.slice(1) : next).map((m) => ({ role: m.role, content: m.content }));
+  };
+  const chat = async (text: string, spoken = false) => {
+    const history = chatHistory(text, messages);
     if (spoken) setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
     setBusy(true);
     setMood("thinking");
-    const history = (next[0]?.role === "assistant" ? next.slice(1) : next).map((m) => ({ role: m.role, content: m.content }));
-    const reply = await window.milo.ask(history);
+    interrupted.current = false;
+    // Streamed: his voice starts on the first sentence while the rest is still being written. An answer started
+    // while the card counted down is used if it was for exactly these words and this conversation.
+    const e = earlyChat.current;
+    earlyChat.current = null;
+    let s: ChatStream;
+    if (e && e.history === JSON.stringify(history) && Date.now() - e.at < 30_000) {
+      s = e.s;
+      window.milo.askUsed(s.id);
+      bb("chat_early_used", {});
+    } else s = startChatStream(history, true);
+    const first = await s.first;
+    let firstSaid: Promise<void> = Promise.resolve();
+    if (first) {
+      setBusy(false);
+      setMood("happy");
+      firstSaid = say(first, { full: true });
+    }
+    let reply = await s.done;
+    if (!reply.ok || !reply.text) reply = await window.milo.ask(history); // the stream failed: today's way
     lastFeature.current = "chat";
     setMessages((m) => [...m, { role: "assistant", content: reply.text, at: Date.now(), feature: "chat" }]);
     setBusy(false);
     setMood("happy");
-    await say(reply.text);
+    // out loud: the first 2 or 3 sentences (about 15 s); the whole answer is in the chat
+    const sp = spokenPart(reply.text);
+    const rest = first && sp.say.startsWith(first) ? sp.say.slice(first.length).trim() : first ? "" : sp.say;
+    if (rest && voiceRef.current) tts.prefetch(rest);
+    await firstSaid;
+    if (rest && !interrupted.current) await say(rest, { full: true });
+    if (sp.cut) setChatOpen(true);
+    sw.mark("done");
     setBubble(null);
     if (spoken) listen();
   };
@@ -3717,6 +3962,12 @@ export default function App() {
     {
       const c = controlWords(raw);
       if (c) return void controlRef.current(c, spoken);
+    }
+    if (!spoken) {
+      // typed: the request (and its timing marks, and its progress watch) starts here
+      progress.current.stop();
+      sw.begin({ how: "typed" });
+      startProgress(raw);
     }
     const said = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
     // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
@@ -3782,6 +4033,7 @@ export default function App() {
     const req = lastRequest.current;
     const previous = previousExplanation(L.steps, plan, part);
     bb("reexplain", { part: label, tries, worked, previousChars: previous.length });
+    window.milo.lookForget?.(); // a reused lesson for this problem would be the one they didn't get
     partCtl.current?.cancel();
     hush();
     setOffer(null);
@@ -4679,6 +4931,7 @@ export default function App() {
 
   /** Open one of Milo's own apps (Study, Sketch, Notes, Sheet, Planner, Pocket). */
   const openKit = (app: KitApp, request = "") => {
+    progress.current.answered(); // (something shows right away: no progress line)
     // a follow-up about the section just taught ("sketch it from memory", "quiz me on this lab"): the app gets
     // the section itself (kept apart from the request), so it never says "I don't have your handout"
     const th = studyNow();
@@ -4699,6 +4952,7 @@ export default function App() {
 
   /** "Milo, move to the bottom left": go there and make it his new spot. */
   const moveMilo = (where: string) => {
+    progress.current.answered(); // (something shows right away: no progress line)
     let w = where;
     if (w === "away") w = posRef.current.x > window.innerWidth / 2 ? "bottom-left" : "bottom-right";
     try {
@@ -4708,6 +4962,7 @@ export default function App() {
     }
     setMood("happy");
     moveTo(spot(w)).then(() => {
+      sw.mark("done");
       setBubble("Got it, I'll hang out here.");
       setTimeout(() => setBubble((b) => (b === "Got it, I'll hang out here." ? null : b)), 2200);
       setMood("sitting");
@@ -4919,6 +5174,8 @@ export default function App() {
       wokeAt.current = 0; // only the first thing said after "Yeah?" gets the pass
       // the words go in the log only when they were for Milo; anyone else in the room is just a length
       bb("heard", { ...(trusted ? { text } : { chars: text.length }), direct, addressed, trusted, pushToTalk, forced, followWindow: inFollow(), cardUp: !!pendingRef.current }); // you said "Milo" again: that's a NEW command, not more of the last one
+      progress.current.stop(); // a new line: the last request's progress line is moot
+      sw.begin(); // the timing marks of this request start here (src/main/latency.ts)
       if (direct || addressed) {
         lastAddressedAt.current = Date.now();
         if (trusted) window.milo.saveClip(wav, true); // debug mode only (off by default); only a line surely for Milo
@@ -5111,8 +5368,10 @@ export default function App() {
       const cleaned = stripGo(text);
       const sure = fastDecide(cleaned, { kitOpen: null, researchOpen: false, toolOpen: false, lessonOpen: false, hasLastAnswer: false });
       const planWords = !!gpRef.current && !!parsePlanVoice(cleaned, !!lessonRef.current);
-      if (!goAhead && ((answerUntil.current && Date.now() < answerUntil.current && parseAnswer(cleaned)) || (sure && ["kit_menu", "open_kit", "hold", "flag"].includes(sure.do)) || parseHomework(cleaned) || planWords || parseRadar(cleaned, !!radarViewRef.current))) {
-        bb("card_skipped", { text: cleaned, do: sure?.do ?? (planWords ? "plan_voice" : parseRadar(cleaned, !!radarViewRef.current) ? "radar" : "homework") });
+      // (and the instant local routes about Milo himself: "move to the top left" just goes)
+      const loc = localRoute(cleaned, routeCtxRef.current() as Parameters<typeof localRoute>[1]);
+      if (!goAhead && ((answerUntil.current && Date.now() < answerUntil.current && parseAnswer(cleaned)) || (sure && ["kit_menu", "open_kit", "hold", "flag"].includes(sure.do)) || parseHomework(cleaned) || planWords || parseRadar(cleaned, !!radarViewRef.current) || !!loc?.skipCard)) {
+        bb("card_skipped", { text: cleaned, do: sure?.do ?? (planWords ? "plan_voice" : parseRadar(cleaned, !!radarViewRef.current) ? "radar" : loc?.skipCard ? `local_${loc.kind}` : "homework") });
         return runPending(cleaned);
       }
       setPendingCmd(cleaned, cleaned !== text.trim());
@@ -5144,6 +5403,19 @@ export default function App() {
     a.forEach((w) => b.has(w) && both++);
     return both / Math.min(a.size, b.size) >= 0.6; // mostly the same words again
   };
+  /** The request's work begins: if 1.5 s pass with nothing said or shown, one short line matched to what he's doing. */
+  const startProgress = (text: string) => {
+    progress.current.start(() => {
+      const known = routeKnown.current.get(text.trim().toLowerCase()) as (MiloRoute & { app?: string }) | undefined;
+      const guess = parse(stripFiller(text), { inLesson: !!lessonRef.current, awaitingAnswer: false, pendingAsk: false }).kind;
+      return progressText(known && !known.failed ? known.kind : guess, { text, app: known?.app });
+    });
+  };
+  progressSay.current = (line: string) => {
+    sw.mark("progress_line", { line: line.toLowerCase().replace(/\d+/g, "n").replace(/[^a-z]+/g, "_").slice(0, 40) });
+    bb("progress_line", { line });
+    void say(line, { progress: true, aside: true });
+  };
   const runPending = (text: string) => {
     if (isFrustrated(text)) {
       bb("frustration", { was: lastTry.current?.text, now: text, secondsLater: Math.round((Date.now() - (lastTry.current?.at ?? Date.now())) / 1000) });
@@ -5152,6 +5424,7 @@ export default function App() {
     }
     lastTry.current = { text, at: Date.now() };
     bb("card_run", { text, waitedMs: pendingRef.current ? Date.now() - (pendingRef.current.first ?? pendingRef.current.started) : 0 });
+    startProgress(text);
     pendingRef.current = null;
     setPending(null);
     armFollow(8000); // if you keep talking, the rest still counts (no "Milo" needed)
@@ -5178,7 +5451,24 @@ export default function App() {
     setBubble(null);
     setMood(unfinished ? "listening" : "thinking"); // you stopped: he's on it (still listening only for the rest of a sentence)
     armFollow(10000); // no need to say "Milo" again while the card is up (only after a line surely for Milo)
+    if (!unfinished) startEarly(text); // the screenshot (or a quick answer) while the card counts down
     if (ears.current?.mode === "off") listen();
+  }
+  /** While the card counts down: take the screenshot if the request will need it, and start a quick question's
+   *  answer if it is surely one (both are only used if the request turns out to be that; nothing else changes). */
+  function startEarly(text: string) {
+    const ctx = routeCtxRef.current() as Parameters<typeof localRoute>[1];
+    const open = !!(ctx?.kitOpen || ctx?.researchOpen || ctx?.quizOpen || ctx?.toolOpen || ctx?.lockinOn || lessonRef.current);
+    if (likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
+    else if (!open && turnTrusted.current && !localRoute(text, ctx)) {
+      const said = stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
+      const kind = parse(said, { inLesson: false, awaitingAnswer: false, pendingAsk: !!pendingTask.current }).kind;
+      if (kind === "chat" && QUICK_Q.test(said.trim()) && !isFinishPaper(said)) {
+        const history = chatHistory(said, messagesRef.current);
+        earlyChat.current = { key: said, history: JSON.stringify(history), s: startChatStream(history, false), at: Date.now() };
+        bb("chat_early", {});
+      }
+    }
   }
   function confirmPending() {
     const P = pendingRef.current;
