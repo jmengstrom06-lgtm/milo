@@ -18,7 +18,7 @@ declare global {
     summary?: string;
     actions: number;
   };
-  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number };
+  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number; newMilo?: boolean };
   type MiloWrongInput = { student: string; milo: string; correction?: string; feature?: string; askedAt?: number | null; answeredAt?: number | null };
   type MiloWrongSent = import("../main/wrongReport").SentReport;
   type MiloEdit = { find: string; replace: string; why: string; kind?: string; op?: "replace" | "insert" | "delete" | "style"; anchor?: string; styles?: string[]; style?: string; oldStyle?: string };
@@ -387,6 +387,7 @@ declare global {
       prefs: {
         get: () => Promise<MiloPrefs>;
         set: (p: Partial<MiloPrefs>) => Promise<MiloPrefs>;
+        onChange?: (cb: (p: MiloPrefs) => void) => () => void;
       };
       googleDisconnect: () => Promise<{ ready: boolean; connected: boolean; email: string | null }>;
       pause: {

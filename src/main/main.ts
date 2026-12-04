@@ -100,7 +100,7 @@ import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, re
 import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
-import { looksLikeRubric, prefs, setPrefs, type Prefs } from "./prefs";
+import { looksLikeRubric, prefs, setPrefs, withEnv, type Prefs } from "./prefs";
 import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, type ReportDeps, type ReportInput } from "./wrongReport";
 import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, type Level } from "./classRules";
 import { loadRules, saveRule } from "./classRulesStore";
@@ -755,8 +755,13 @@ ipcMain.handle("milo:google-disconnect", () => {
   googleDisconnect();
   return googleStatus();
 });
-ipcMain.handle("milo:prefs-get", () => prefs());
-ipcMain.handle("milo:prefs-set", (_e, p: Partial<Prefs>) => setPrefs(p ?? {}));
+ipcMain.handle("milo:prefs-get", () => withEnv(prefs()));
+ipcMain.handle("milo:prefs-set", (_e, p: Partial<Prefs>) => {
+  const next = withEnv(setPrefs(p ?? {}));
+  // every window keeps up (the new look's switch lives in the overlay's settings, its hero on Home base)
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("milo:prefs", next);
+  return next;
+});
 ipcMain.handle("milo:google-calendar", async (_e, days: number, range: string) => {
   try {
     return { ok: true, text: sayCalendar(await calendarUpcoming(Number(days) || 7), String(range || "this week")) };

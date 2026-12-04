@@ -193,6 +193,7 @@ async function playBytes(bytes: Uint8Array, onStart: () => void): Promise<boolea
     const src = c.createBufferSource();
     src.buffer = buf;
     src.connect(c.destination);
+    tapLevel(c, src);
     current = src;
     let done = false;
     const finish = () => {
@@ -273,6 +274,30 @@ async function playLine(text: string, onStart: () => void, t: { engines: string[
   if (clip.ok && (await playBytes(clip.bytes, onStart))) return void t.engines.push(clip.engine);
   t.engines.push("chromium_speech");
   await systemSpeak(text, onStart); // last resort
+}
+
+// Milo's own voice level (the new look's Resonance): a side tap on what plays, never in the path to the speaker.
+let analyser: AnalyserNode | null = null;
+let levelBuf: Float32Array<ArrayBuffer> | null = null;
+function tapLevel(c: AudioContext, src: AudioNode) {
+  try {
+    if (!analyser || analyser.context !== c) {
+      analyser = c.createAnalyser();
+      analyser.fftSize = 512;
+      levelBuf = new Float32Array(analyser.fftSize);
+    }
+    src.connect(analyser);
+  } catch {
+    analyser = null; // the level is only for looks
+  }
+}
+/** How loud Milo is right now (0..1), or null when no level is known (the system voice, or silence). */
+export function speechLevel(): number | null {
+  if (!current || !analyser || !levelBuf) return null;
+  analyser.getFloatTimeDomainData(levelBuf);
+  let sum = 0;
+  for (let i = 0; i < levelBuf.length; i++) sum += levelBuf[i] * levelBuf[i];
+  return Math.min(1, Math.sqrt(sum / levelBuf.length) * 4.5);
 }
 
 export function stop() {
