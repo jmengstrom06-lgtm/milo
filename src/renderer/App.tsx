@@ -8,7 +8,8 @@ import { Ears, EarState } from "./ears";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
-import { Bubble, Confetti, Highlight } from "./Effects";
+import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
+import { acceptRefine, bindArrowKeys, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
 import KitHost, { type KitHandle } from "./kit/KitHost";
@@ -117,13 +118,6 @@ function detectMode(text: string, fallback: MiloMode): MiloMode {
   if (/(teach|explain|how do|walk me|show me how)/.test(t)) return "teach";
   return fallback;
 }
-// Accept the lock-on result only if it overlaps the first guess (guards against jumping to a different question).
-function closeEnough(a: MiloBox, b: MiloBox) {
-  const ix = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
-  const iy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
-  const inter = ix * iy;
-  return inter > 0.3 * Math.min(a.width * a.height, b.width * b.height);
-}
 const wantsScreen = (text: string) =>
   /\b(this|screen|on here|look at|this question|this problem|number \d+|question \d+|#\d+)\b/i.test(text);
 
@@ -227,6 +221,21 @@ export default function App() {
   const [finished, setFinished] = useState(false);
   const [confetti, setConfetti] = useState<{ x: number; y: number; seed: number } | null>(null);
   const [others, setOthers] = useState<MiloOther[]>([]);
+  // ---- a problem's parts (A, B, C): the box follows Milo's voice (src/main/lessonParts.ts) ----
+  const [plan, setPlan] = useState<MiloPlan | null>(null);
+  const [partIdx, setPartIdx] = useState(-1); // the part he is speaking (-1 = not started: the box is on the whole problem)
+  const planRef = useRef<MiloPlan | null>(null);
+  const partNow = useRef(-1);
+  const wholeBox = useRef<MiloBox | null>(null); // the whole problem (the box itself may be on one part)
+  const partRun = useRef(0); // bumps to cancel the part being spoken ("next", "go back", a new lesson)
+  const partCtl = useRef<{ multi: boolean; waiting: () => boolean; nav: (n: Nav) => void; cancel: () => void } | null>(null);
+  const [boxStale, setBoxStale] = useState(false); // the page moved since he looked: no box rather than a box in the wrong place
+  /** What a spoken line means to the lesson that is up. Nothing at all when no lesson is up. */
+  const lessonSays = (text: string) => lessonRoute(text, { lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
+  const retries = useRef(new RetryCount());
+  const lessonKey = useRef(0); // one per problem looked at (a retry of the same problem keeps it)
+  const opening = useRef(new OpeningAsk()); // "Want me to teach it, or do it and show my work?"
+  const workedAsk = useRef<{ at: number } | null>(null); // "Want me to show it with a fully worked example?"
 
   // ears
   const [earState, setEarState] = useState<EarState | "thinking">("off");
@@ -541,7 +550,7 @@ export default function App() {
 
   // ---- voice ------------------------------------------------------------------
   // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
-  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean } = {}) => {
+  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void } = {}) => {
     turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
     try {
@@ -572,7 +581,7 @@ export default function App() {
       await tts.play(text, () => {
         setSpeaking(true);
         ears.current?.started();
-      });
+      }, opts.onChunk);
     } finally {
       bb("say_done", { ms: Date.now() - t0, text: text.slice(0, 60) });
       setSpeaking(false);
@@ -615,7 +624,17 @@ export default function App() {
 
   // ---- the magic: look at the screen and teach --------------------------------
   const closeLesson = useCallback(() => {
+    opening.current.clear();
     runId.current++;
+    partRun.current++;
+    partCtl.current = null;
+    workedAsk.current = null;
+    planRef.current = null;
+    partNow.current = -1;
+    wholeBox.current = null;
+    setPlan(null);
+    setPartIdx(-1);
+    setBoxStale(false);
     problemQ.current = null;
     hush();
     setLesson(null);
@@ -629,13 +648,23 @@ export default function App() {
     moveTo(home(), "jump").then(() => setMood("sitting"));
   }, [hover, moveTo]);
 
-  const lookRef = useRef<(m: MiloMode, request: string, focus?: MiloBox | null, byVoice?: boolean, opts?: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean }) => Promise<void>>(async () => {});
+  const lookRef = useRef<(m: MiloMode, request: string, focus?: MiloBox | null, byVoice?: boolean, opts?: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; retry?: boolean }) => Promise<void>>(async () => {});
   const areaOn = useRef(false); // an area is picked right now (main clears it when they move to another app)
-  useEffect(() => window.milo.onAreaCleared(() => void (areaOn.current = false)), []);
+  useEffect(() => window.milo.onAreaCleared(() => void ((areaOn.current = false), opening.current.clear())), []); // (they moved to another app: his question is over too)
   const look = useCallback(
-    async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean } = {}) => {
+    async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; retry?: boolean } = {}) => {
       if (!opts.inQueue) problemQ.current = null; // a new ask ends any set in progress
       const id = ++runId.current;
+      partRun.current++;
+      partCtl.current = null;
+      setBoxStale(false);
+      workedAsk.current = null;
+      opening.current.clear();
+      if (!opts.retry) lessonKey.current++;
+      planRef.current = null;
+      partNow.current = -1;
+      setPlan(null);
+      setPartIdx(-1);
       lastRequest.current = request;
       voiceSession.current = byVoice;
       hush();
@@ -668,9 +697,12 @@ export default function App() {
       if (voiceRef.current) [L.intro, ...L.steps.map((s) => s.say), m === "do" ? L.summary : ""].forEach((t) => t && tts.prefetch(t));
       if (!L.found || !b) {
         setMood("happy");
-        await say(opts.inQueue ? "I couldn't read that one. Moving on." : L.intro || "I don't see a question on your screen. Open one up and try again!");
+        // nothing found: never a shrug and never silence. He asks which one, and listens for the answer.
+        bb("look_nothing_found", { inQueue: !!opts.inQueue });
+        await say(opts.inQueue ? "I couldn't read that one. Moving on." : WHICH_PROBLEM);
         if (id === runId.current) setBubble(null);
         if (opts.inQueue && problemQ.current && id === runId.current) void problemsAfter();
+        else if (id === runId.current && (byVoice || ears.current?.mode === "always")) listen();
         return;
       }
 
@@ -702,6 +734,12 @@ export default function App() {
         }
       }
 
+      // The problem's parts (A, B, C), kept only when they're really in the problem. Otherwise it is one problem.
+      const plan0: MiloPlan = r.plan && r.plan.parts.length ? r.plan : planLesson(L, b);
+      const multi = isMulti(plan0);
+      const parted = hasParts(plan0); // printed parts with their own regions (even if only one is being taught)
+      wholeBox.current = b;
+
       // 1) Spotlight the problem and fly over to it.
       setBox(b);
       setOthers(r.others ?? []);
@@ -714,10 +752,14 @@ export default function App() {
       let perch = perchFor(b);
 
       // Lock-on runs in the background while Milo flies over and talks.
-      const refined = window.milo
-        .refine(b, L.topic)
-        .then((rr) => (rr.ok && closeEnough(rr.box, b) ? rr.box : null))
-        .catch(() => null);
+      // (A problem with parts keeps the whole-problem box until he speaks part A: no lock-on to one line of it.)
+      const refined: Promise<MiloBox | null> =
+        parted || opts.retry
+          ? Promise.resolve(null)
+          : window.milo
+              .refine(b, L.topic)
+              .then((rr) => (rr.ok && acceptRefine(rr.box, b) ? rr.box : null))
+              .catch(() => null);
 
       setBubble(null);
       await moveTo(perch, "jump");
@@ -745,66 +787,122 @@ export default function App() {
       }
       if (id !== runId.current) return;
 
-      // 3) Open the notebook and write each step while explaining it.
+      // 3) Open the notebook and go through it part by part. The box moves to a part at the moment his voice
+      //    starts that part's first line (the voice engine's chunk-start event), and stays until the next one starts.
+      const whole = rb ?? b;
+      wholeBox.current = whole;
+      const plan: MiloPlan = parted ? plan0 : { ...plan0, parts: [{ ...plan0.parts[0], box: whole }] };
+      planRef.current = plan;
+      setPlan(plan);
       setLesson(L);
       if (sectionRef(L.topic)) softAnchor.current = { topic: L.topic, at: Date.now() }; // "move on" knows where they were
       interrupted.current = false;
       resumeRef.current = null;
-      let stoppedAt = -1;
-      const teachFrom = async (start: number) => {
-        for (let i = start; i < L.steps.length; i++) {
-          if (id !== runId.current) return false;
-          setRevealed(i + 1);
-          setMood("writing");
-          await Promise.all([say(L.steps[i].say), sleep(900)]);
-          if (interrupted.current) {
-            stoppedAt = i + 1;
-            return false;
-          }
-        }
-        return true;
+      const hearMe = () => {
+        if (byVoice || ears.current?.mode === "always") listen();
       };
-      if (!(await teachFrom(0))) {
-        if (stoppedAt >= 0 && id === runId.current) {
+
+      // 4) Wrap up (after the last part).
+      const finish = async (tok: number) => {
+        const mine = () => id === runId.current && tok === partRun.current;
+        setFinished(true);
+        if (m === "do") {
+          setMood("celebrating");
+          setConfetti({ x: perch.x + MILO_W / 2, y: perch.y + 40, seed: Date.now() });
+          await say(L.summary || "Done! Check it over and you're good.");
+        } else if (opts.outro) {
+          // a whole section taught: the takeaways, then what's next by name
+          setMood("happy");
+          if (opts.summary && L.summary) await say(L.summary);
+          if (mine()) await say(opts.outro);
+        } else {
+          setMood("happy");
+          await say(L.check_question ? (byVoice ? "Your turn. What do you get?" : "Your turn. Give the last part a shot.") : "That's the move!");
+        }
+        if (!mine()) return;
+        setBubble(null);
+        if (opts.inQueue && problemQ.current) return void problemsAfter();
+        // Keep the conversation going: listen for an answer or a follow-up without needing a key.
+        hearMe();
+      };
+      // The moves live in PartSession (src/main/lessonParts.ts, tested there); this wires it to the screen.
+      const heard = () => voiceRef.current && !inClassRef.current && Date.now() >= homeQuietUntil.current;
+      const session = new PartSession(plan, L.steps, whole, m, {
+        say: (t, onChunk) => sayLine(say, heard(), t, onChunk),
+        sleep: (ms) => sleep(ms).then(() => undefined),
+        alive: () => id === runId.current,
+        interrupted: () => interrupted.current,
+        hush,
+        flow: () => !!(opts.inQueue && problemQ.current?.nonstop),
+        onStep: (i) => {
+          setRevealed(plan.order.indexOf(i) + 1);
+          setMood("writing");
+          // did the page move since he looked (a scroll, another window)? A local look, no AI. Stale = no box.
+          void window.milo
+            .regionCheck()
+            .then((rc) => {
+              if (id !== runId.current || session.stale === rc.moved) return;
+              session.stale = rc.moved;
+              setBoxStale(rc.moved);
+              bb("lesson_box", { stale: rc.moved });
+            })
+            .catch(() => {});
+        },
+        onPart: (pi, bx) => {
+          partNow.current = pi;
+          setPartIdx(pi);
+          setBox(bx);
+          if (parted) bb("lesson_part", { part: plan.parts[pi].label, of: plan.total });
+        },
+      });
+      /** Speak from a part on. Every "next" / "go back" / "repeat" / arrow key / strip button lands here. */
+      const go = async (part: number, only = false, fromStep?: number): Promise<void> => {
+        const tok = ++partRun.current;
+        const mine = () => id === runId.current && tok === partRun.current;
+        interrupted.current = false;
+        resumeRef.current = null;
+        const end = await session.go(part, only, fromStep);
+        if (end.end === "cancelled" || !mine()) return;
+        if (end.end === "interrupted") {
           // You interrupted: remember the spot so "keep going" continues from here.
-          resumeRef.current = async () => {
-            interrupted.current = false;
-            if (await teachFrom(stoppedAt)) {
-              setFinished(true);
-              setMood("happy");
-              if (opts.inQueue && problemQ.current) return void problemsAfter(); // part of a set: on to the next
-              await say(L.check_question ? "Your turn. What do you get?" : "That's the move!");
-              setBubble(null);
-              listen();
-            }
-          };
+          const at = end.step;
+          resumeRef.current = async () => (at >= 0 ? go(plan.parts.findIndex((p) => p.steps.includes(at)), only, at) : finish(++partRun.current));
           // part of a set: "next" still moves on (a set never just stalls)
           if (opts.inQueue && problemQ.current) problemQ.current.waiting = true;
+          return;
         }
-        return;
-      }
-      if (id !== runId.current) return;
-      setFinished(true);
-
-      // 4) Wrap up.
-      if (m === "do") {
-        setMood("celebrating");
-        setConfetti({ x: perch.x + MILO_W / 2, y: perch.y + 40, seed: Date.now() });
-        await say(L.summary || "Done! Check it over and you're good.");
-      } else if (opts.outro) {
-        // a whole section taught: the takeaways, then what's next by name
-        setMood("happy");
-        if (opts.summary && L.summary) await say(L.summary);
-        if (id === runId.current) await say(opts.outro);
-      } else {
-        setMood("happy");
-        await say(L.check_question ? (byVoice ? "Your turn. What do you get?" : "Your turn. Give the last part a shot.") : "That's the move!");
-      }
-      if (id !== runId.current) return;
-      setBubble(null);
-      if (opts.inQueue && problemQ.current) return void problemsAfter();
-      // Keep the conversation going: listen for an answer or a follow-up without needing a key.
-      if (byVoice || ears.current?.mode === "always") listen();
+        if (end.end === "waiting") {
+          // teach: "Ready for part B?" was asked. The box stays on this part until he speaks the next one.
+          setMood("happy");
+          setBubble(null);
+          return hearMe();
+        }
+        if (only && part < plan.parts.length - 1) {
+          // "just part B": that part, then he waits
+          setMood("happy");
+          setBubble(null);
+          return hearMe();
+        }
+        await finish(tok);
+      };
+      partCtl.current = {
+        multi,
+        waiting: () => session.waiting !== null,
+        cancel: () => session.cancel(),
+        nav: (nav) => {
+          const mv = session.move(nav);
+          bb("lesson_nav", { nav: nav.kind, from: session.part, ...("go" in mv ? { to: mv.go } : "edge" in mv ? { edge: mv.edge } : { missing: mv.missing }) });
+          if ("go" in mv) return void go(mv.go, mv.only);
+          partRun.current++; // stop what he was saying, say why he can't move
+          session.cancel();
+          hush();
+          void say(mv.say).then(() => setBubble(null));
+        },
+      };
+      // Problem order (A, B, C) unless they asked for one part.
+      const wp = opts.startPart === undefined && multi ? wantedPart(request) : null;
+      const wpAt = wp ? partIndex(plan, wp.label) : -1;
+      await go(opts.startPart !== undefined ? Math.min(Math.max(0, opts.startPart), plan.parts.length - 1) : Math.max(0, wpAt), wpAt >= 0 && !!wp?.only);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [moveTo, say, listen]
@@ -2003,6 +2101,7 @@ export default function App() {
     setMenu(false);
     setChatOpen(false);
     setOffer(null);
+    const ticket = opening.current.ticket();
     setMood("looking");
     say("Let me look.").then(() => undefined);
     const r = await window.milo.suggest(said || "handle this");
@@ -2019,13 +2118,30 @@ export default function App() {
       say("Here's what I can do with this.").then(() => setBubble(null));
       return;
     }
-    // nothing specific came back: still offer the moves that work on almost any screen
-    if (!r.options.length)
-      r.options = [
-        { label: "Explain this", say: "explain this" },
-        { label: "Quiz me on this", say: "quiz me on this" },
-        { label: "Start this", say: "start this" },
-      ];
+    const open = helpOpening(r);
+    if (open.kind === "homework") {
+      // homework on screen and no "teach" / "do" in the ask: one line, two choices, then he waits
+      bb("homework_opening", { problem: r.problem ?? "", parts: r.parts?.length ?? 0 });
+      opening.current.set(said, open.say, Date.now(), ticket);
+      const pick = (m: MiloMode) => () => {
+        opening.current.clear();
+        setMode(m);
+        void lookRef.current(m, said, null, false);
+      };
+      setOffer({ seen: "", options: [{ label: "Teach it", say: "", run: pick("teach") }, { label: "Do it and show my work", say: "", run: pick("do") }] });
+      await say(open.say);
+      setBubble(null);
+      if (ears.current?.mode === "always") listen();
+      return;
+    }
+    if (open.kind === "ask") {
+      // nothing found on screen: never silence, never a guess. He asks which problem and listens.
+      bb("help_nothing_found", { seen: (r.seen || "").slice(0, 60) });
+      await say(open.say);
+      setBubble(null);
+      if (ears.current?.mode === "always") listen();
+      return;
+    }
     setBubble(null);
     setOffer({ seen: r.seen, options: r.options });
     bb("offer_shown", { n: r.options.length });
@@ -3625,7 +3741,117 @@ export default function App() {
         }
         routeNow(r.kind === "rewrite" ? r.text : said, spoken);
       });
+  /** "Explain it differently" / "I don't get it" / "simpler": the same problem and part, a NEW approach. The old
+   *  explanation goes to the model with "don't reuse this". The third ask on a part offers a worked example. */
+  const reexplain = async (spoken: boolean, worked = false) => {
+    const L = lessonRef.current;
+    const whole = wholeBox.current;
+    if (!L || !whole) return;
+    const plan = planRef.current ?? planLesson(L, whole);
+    const multi = isMulti(plan);
+    const part = Math.min(Math.max(0, partNow.current), plan.parts.length - 1);
+    const label = plan.parts[part].label;
+    const key = `${lessonKey.current}|${label}`;
+    let tries = 3;
+    workedAsk.current = null;
+    if (!worked) {
+      const c = retries.current.ask(key);
+      tries = c.tries;
+      if (c.offer) {
+        // two retries didn't land: offer the worked example instead of a third lap
+        bb("reexplain_offer", { part: label, tries });
+        partRun.current++;
+        partCtl.current?.cancel();
+        hush();
+        workedAsk.current = { at: Date.now() };
+        setOffer({
+          seen: "",
+          options: [
+            { label: "Show a worked example", say: "", run: () => void reexplain(spoken, true) },
+            { label: "No thanks", say: "", run: () => void (workedAsk.current = null) },
+          ],
+        });
+        await say(WORKED_EXAMPLE_OFFER);
+        setBubble(null);
+        if (spoken || ears.current?.mode === "always") listen();
+        return;
+      }
+    }
+    const tok = ++partRun.current;
+    const m: MiloMode = lessonModeRef.current === "do" ? "teach" : lessonModeRef.current;
+    const req = lastRequest.current;
+    const previous = previousExplanation(L.steps, plan, part);
+    bb("reexplain", { part: label, tries, worked, previousChars: previous.length });
+    partCtl.current?.cancel();
+    hush();
+    setOffer(null);
+    setBusy(true);
+    setMood("thinking");
+    void say(worked ? "Okay, a full worked example." : "Okay, let me try it a different way.");
+    const r = await window.milo.look(m, req, whole, { previous, part: label || undefined, tries, worked }).catch(() => ({ ok: false as const, text: "error" }));
+    if (tok !== partRun.current) return; // they moved on meanwhile
+    setBusy(false);
+    if (!r.ok || !r.lesson.found || !r.lesson.steps.length) {
+      setMood("idle");
+      bb("reexplain_failed", { why: r.ok ? "empty" : r.text.slice(0, 60) });
+      return void say("I couldn't get a new angle on that one. Tell me the exact spot that's confusing.").then(() => setBubble(null));
+    }
+    const fresh = r.lesson.steps;
+    const L2: MiloLesson = { ...(multi ? { ...L, intro: r.lesson.intro } : r.lesson), steps: spliceRetry(L.steps, plan, part, fresh) };
+    const plan2 = replanAfterRetry(plan, part, fresh.length);
+    await lookRef.current(m, req, null, spoken, { preset: { ok: true, lesson: L2, box: whole, others: [], plan: plan2, area: false, label: "" }, startPart: multi ? part : 0, retry: true, inQueue: !!problemQ.current });
+  };
+  /** Homework steering said out loud: the answer to "teach it, or do it?", "explain it differently", and
+   *  "next" / "go back" / "repeat that" / "just do part B". True when it was one of those. */
+  const homeworkRoute = (text: string, spoken: boolean, oa: ReturnType<OpeningAsk["route"]>): boolean => {
+    // "teach it" / "do it for me" answers his question. Saying the same ask again just gets the question again:
+    // do mode starts only from an explicit do phrase or the "Do it and show my work" button.
+    if (oa?.kind === "mode") {
+      bb("route_instant", { text, kind: "homework_open_answer", mode: oa.mode });
+      chipsRef.current = null;
+      setOffer(null);
+      setMode(oa.mode);
+      void lookRef.current(oa.mode, oa.said, null, spoken);
+      return true;
+    }
+    if (oa?.kind === "repeat") {
+      bb("route_instant", { text, kind: "homework_open_repeat" });
+      void say(oa.say).then(() => setBubble(null));
+      return true;
+    }
+    if (!lessonRef.current) return false;
+    const wa = workedAsk.current;
+    if (wa && Date.now() - wa.at < 90e3) {
+      const a = text.toLowerCase().replace(/[^a-z' ]+/g, " ").trim();
+      const yes = /^(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|do it|show me|go for it|worked example|show (me )?(a |the )?worked example)\b/.test(a);
+      const no = /^(no|nope|nah|never ?mind|i'?m good|no thanks)\b/.test(a);
+      if (yes || no) {
+        bb("route_instant", { text, kind: "worked_example", yes });
+        workedAsk.current = null;
+        chipsRef.current = null;
+        setOffer(null);
+        if (yes) void reexplain(spoken, true);
+        else void say("Okay. Tell me which bit is confusing and I'll take just that.").then(() => setBubble(null));
+        return true;
+      }
+    }
+    // only while a lesson is up: with none, "next" and "what do you mean" are ordinary words (and start no look)
+    const ls = lessonSays(text);
+    if (ls?.kind === "reexplain") {
+      bb("route_instant", { text, kind: "reexplain" });
+      void reexplain(spoken);
+      return true;
+    }
+    if (ls?.kind === "nav" && partCtl.current) {
+      bb("route_instant", { text, kind: "lesson_nav", nav: ls.nav.kind });
+      partCtl.current.nav(ls.nav);
+      return true;
+    }
+    return false;
+  };
   const routeNow = (text: string, spoken = true) => {
+    // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
+    const openAnswer = opening.current.route(text, Date.now());
     lastAsk.current = text;
     turns.current = noteAsk(turns.current, text, Date.now());
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
@@ -3643,6 +3869,8 @@ export default function App() {
         }
       }
     }
+    // a homework lesson is up (or he just asked "teach it, or do it?"): next / go back / repeat / part B / explain it differently
+    if (homeworkRoute(text, spoken, openAnswer)) return;
     // the paper panel is waiting: "accept" / "keep it" writes it, "cancel" closes it
     if (paperRef.current?.phase === "review") {
       const a = text.trim().toLowerCase().replace(/^(?:hey |ok |okay )?milo[,.!]?\s*/, "");
@@ -4217,9 +4445,11 @@ export default function App() {
         return;
       case "mode":
         setMode(intent.mode);
-        look(intent.mode, lastRequest.current, boxRef.current, spoken);
+        look(intent.mode, lastRequest.current, wholeBox.current ?? boxRef.current, spoken);
         return;
       case "look":
+        // homework, but they didn't say how to help: one line first ("teach it, or do it and show my work?")
+        if (!modeIsClear(text)) return void handleThis(text);
         setMode(intent.mode);
         look(intent.mode, intent.request, null, spoken);
         return;
@@ -4290,6 +4520,7 @@ export default function App() {
         // a whole section of what's open ("go through lab one ... teach me everything"): the section teacher
         const sec = m !== "do" ? sectionAsk(text) : null;
         if (sec) return void studyGo({ name: sec }, text);
+        if (!modeIsClear(text) && !lessonRef.current && !problemQ.current) return void handleThis(text);
         setMode(m);
         look(m, text, null, spoken);
         return;
@@ -4846,6 +5077,7 @@ export default function App() {
       }
 
       followUntil.current = 0;
+      if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
         if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {
@@ -4863,7 +5095,7 @@ export default function App() {
       const inLesson = !!lessonRef.current;
       const awaitingAnswer = inLesson && finishedRef.current && lessonModeRef.current !== "do" && !!lessonRef.current?.check_question;
       const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current }).kind;
-      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "mode", "goto", "fill"].includes(kind);
+      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "mode", "goto", "fill"].includes(kind) || !!lessonSays(stripGo(text));
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
         lastCommand.current = t;
@@ -5277,6 +5509,12 @@ export default function App() {
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages, busy]);
+
+  // Right Arrow = next part, Left Arrow = back, while a lesson with parts is up (same moves as the voice controls)
+  useEffect(() => {
+    if (!lesson) return; // no lesson: no listener (the returned function takes it off when the lesson closes)
+    return bindArrowKeys(window, () => partCtl.current, (nav) => partCtl.current?.nav(nav));
+  }, [lesson]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -5802,7 +6040,24 @@ export default function App() {
       )}
 
       {flag && <Highlight key={`flag-${flag.box.x}-${flag.box.y}`} box={flag.box} dim={false} locked warn />}
-      {box && <Highlight key={locked ? "locked" : "guess"} box={box} dim={!lesson && !sweep} locked={locked} />}
+      {box && !(lesson && boxStale) && <Highlight key={locked ? "locked" : "guess"} box={box} dim={!lesson && !sweep} locked={locked} label={lesson ? partLabel(plan, partIdx) : ""} />}
+      {lesson && box && !boxStale && plan && isMulti(plan) && partIdx >= 0 && (
+        <PartStrip
+          box={box}
+          label={partLabel(plan, partIdx)}
+          mode={lessonMode}
+          canNext={partIdx < plan.parts.length - 1}
+          canBack={partIdx > 0}
+          hover={hover}
+          onNext={() => partCtl.current?.nav({ kind: "next" })}
+          onBack={() => partCtl.current?.nav({ kind: "back" })}
+          onDoIt={() => {
+            // Milo works every part and shows the work in his notebook, then waits. Nothing is typed in or turned in.
+            setMode("do");
+            look("do", lastRequest.current, wholeBox.current ?? box);
+          }}
+        />
+      )}
 
       {box &&
         others.map((o, i) => (
@@ -5831,9 +6086,10 @@ export default function App() {
           hover={hover}
           onSkip={skipAhead}
           onClose={closeLesson}
+          plan={plan}
           onSwitchMode={(m) => {
             setMode(m);
-            look(m, lastRequest.current, box);
+            look(m, lastRequest.current, wholeBox.current ?? box);
           }}
           onFeedback={onFeedback}
           onMic={talk}

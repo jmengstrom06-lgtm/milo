@@ -87,7 +87,7 @@ export function pickSpoken(raw: string, options: { label: string; say: string }[
   const exact = options.findIndex((op) => norm(op.label) === t || norm(op.say) === t);
   if (exact >= 0) return exact;
   // "the quiz one" / "homework": a word that's in exactly one label
-  const words = t.replace(/\b(one|option|choice|please|that)\b/g, " ").split(" ").filter((w) => w.length > 3);
+  const words = t.replace(/\b(one|option|choice|please|that|this|these|those|them|with|what|here|there)\b/g, " ").split(" ").filter((w) => w.length > 3);
   const hits = options.map((op, i) => ({ i, n: words.filter((w) => norm(op.label).split(" ").includes(w)).length })).filter((h) => h.n > 0);
   return hits.length === 1 ? hits[0].i : -1;
 }
