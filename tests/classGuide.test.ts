@@ -2,7 +2,7 @@
 // Dec 4 2026 (log 18:35:53): "make me a study guide for my next exam in stats" read nothing from the class and
 // was kept only in Milo's notes.
 import { describe, it, expect } from "vitest";
-import { buildClassGuide, coverage, dateIn, docRequests, examLine, findNextExam, guideBody, GUIDE_FOLDER, pickFiles, unitsLabel, wantsClassGuide, type GuideDeps, type GuideMaterial, type Topic } from "../src/main/classGuide";
+import { buildClassGuide, coverage, dateIn, docRequests, examLine, findNextExam, guideBody, GUIDE_FOLDER, isExam, TEXT_BUDGET, pickFiles, unitsLabel, wantsClassGuide, type GuideDeps, type GuideMaterial, type Topic } from "../src/main/classGuide";
 
 const NOW = new Date(2026, 11, 4, 12, 0, 0).getTime(); // Dec 4 2026, the day of the log
 const STAT = { id: "cmwmii5lb1", name: "Statistical Analysis", code: "INSC 20153" };
@@ -114,7 +114,7 @@ describe("the whole build, against a fake D2L with files for chapters 6 to 8", (
     expect(f.docs[0].body).toContain("Not from your Statistical Analysis class files");
   });
   it("files that can't be read are never cited", async () => {
-    const f = fake({ readTopic: async (t) => (t.Title.startsWith("CH07") ? { text: "Standard error." } : null), syllabus: async () => ({ title: "Syllabus", text: "Exam 2: Dec 10, Chapters 6-8" }) });
+    const f = fake({ readTopic: async (t) => (t.Title.startsWith("CH07") ? { text: "Standard error of the mean is sigma over root n." } : null), syllabus: async () => ({ title: "Syllabus", text: "Exam 2: Dec 10, Chapters 6-8" }) });
     const r = await buildClassGuide(ASK, STAT, f.deps);
     if (!r.ok || r.kind !== "built") throw new Error("not built");
     expect(r.sources).toEqual(["CH07 Sampling Distributions slides", "Syllabus"]);
@@ -178,6 +178,72 @@ describe("the whole build, against a fake D2L with files for chapters 6 to 8", (
     const f = fake({ quizzes: async () => Promise.reject(new Error("403")), homework: async () => Promise.reject(new Error("slow")) });
     const r = await buildClassGuide(ASK, STAT, f.deps);
     expect(r).toMatchObject({ ok: true, kind: "built" });
+  });
+});
+
+describe("review fixes: only real material, only real exams, one bounded call", () => {
+  it("a file that is not real words (a spreadsheet or picture read as text) is never sent or cited", async () => {
+    const junk = "PK\u0003\u0004\u0014\u0000\u0006\u0000\b\u0000\u0000\u0000!\u0000\ufffd\ufffd\ufffd\ufffd xl/workbook.xml \ufffd\ufffd\u0001\u0002\ufffd\ufffd\ufffd".repeat(20);
+    const f = fake({ readTopic: async (t) => (t.Title.startsWith("CH07") ? { text: junk } : t.Title.startsWith("CH08") ? { text: "p-hat plus or minus z times the standard error." } : null) });
+    const r = await buildClassGuide(ASK, STAT, f.deps);
+    if (!r.ok || r.kind !== "built") throw new Error("not built");
+    expect(r.sources).toEqual(["CH08 Confidence Intervals slides", "Syllabus INSC 20153"]);
+    expect(f.written[0].material.files.map((x) => x.name)).toEqual(["CH08 Confidence Intervals slides"]);
+  });
+  it("calendar items that only sound like exams are not exams", () => {
+    const none = { quizzes: [], syllabus: "", announcements: [], now: NOW };
+    expect(findNextExam({ ...none, calendar: [{ title: "Final Paper due", end: iso(12, 9) }] })).toBeNull();
+    expect(findNextExam({ ...none, calendar: [{ title: "Lab 9: paired t test", end: iso(12, 8) }] })).toBeNull();
+    for (const t of ["Final Project", "Exam 2 review session", "Homework 8: hypothesis tests", "Test statistic worksheet", "Practice Exam 2", "Quiz 9"]) expect(isExam(t), t).toBe(false);
+    for (const t of ["Exam 2", "Midterm", "Final Exam", "Test 3", "Unit Test", "Chapter 6-8 Exam"]) expect(isExam(t), t).toBe(true);
+    expect(isExam("Quiz 9", true)).toBe(true);
+    // and the real exam is still found behind them
+    expect(findNextExam({ ...none, calendar: [{ title: "Final Paper due", end: iso(12, 9) }, { title: "Exam 2", end: iso(12, 10) }] })?.name).toBe("Exam 2");
+  });
+  it("a paper due next week never becomes 'your next exam': Milo asks", async () => {
+    const f = fake({ calendar: async () => [{ title: "Final Paper due", end: iso(12, 9) }, { title: "Lab 9: paired t test", end: iso(12, 8) }], syllabus: async () => null });
+    const r = await buildClassGuide(ASK, STAT, f.deps);
+    expect(r).toMatchObject({ ok: true, kind: "ask", exam: null });
+  });
+  it("PDFs: at most 2, 40 pages in all; one left out is not cited; the size sent is logged", async () => {
+    const { PDFDocument } = await import("pdf-lib");
+    const pdf = async (pages: number) => {
+      const d = await PDFDocument.create();
+      for (let i = 0; i < pages; i++) d.addPage([200, 200]);
+      return Buffer.from(await d.save()).toString("base64");
+    };
+    const big = await pdf(30);
+    const f = fake({ readTopic: async () => ({ pdf: big }) });
+    const r = await buildClassGuide(ASK, STAT, f.deps);
+    if (!r.ok || r.kind !== "built") throw new Error("not built");
+    const sent = f.written[0].material.pdfs;
+    expect(sent.map((p) => p.name)).toEqual(["CH06 Normal Distribution slides", "CH07 Sampling Distributions slides"]);
+    let pages = 0;
+    for (const p of sent) pages += (await PDFDocument.load(Buffer.from(p.b64, "base64"))).getPageCount();
+    expect(pages).toBe(40);
+    expect(r.sources).not.toContain("CH08 Confidence Intervals slides");
+    expect(f.logs.find((l) => l.ev === "sent")!.data).toMatchObject({ pdfs: 2, pdfPages: 40, pdfsLeftOut: 1 });
+  });
+  it("all the file text together stays under the budget", async () => {
+    const many: Topic[] = Array.from({ length: 8 }, (_, i) => ({ Title: `CH06 part ${i + 1}`, Url: `/c/${i}.html`, path: "Unit 3" }));
+    const f = fake({ topics: async () => many, readTopic: async () => ({ text: "The normal distribution is symmetric. ".repeat(600) }) });
+    await buildClassGuide(ASK, STAT, f.deps);
+    const chars = f.written[0].material.files.reduce((n, x) => n + x.text.length, 0);
+    expect(chars).toBeLessThanOrEqual(TEXT_BUDGET);
+    expect(f.logs.find((l) => l.ev === "sent")!.data.textChars).toBe(chars);
+  });
+  it("in Docs but not in its folder (an older Google sign-in): saved anyway, with a reconnect to offer", async () => {
+    const f = fake();
+    f.deps.google.create = async () => ({ url: "https://docs.google.com/document/d/FAKE/edit", filed: false });
+    const r = await buildClassGuide(ASK, STAT, f.deps);
+    if (!r.ok || r.kind !== "built") throw new Error("not built");
+    expect([r.reconnect, r.connect, r.docUrl]).toEqual([true, false, "https://docs.google.com/document/d/FAKE/edit"]);
+    expect(f.notes[0].doc).toBe(r.docUrl);
+    expect(r.say).toContain("Connect Google again");
+  });
+  it("a book guide tagged by the book router never reaches the class builder", () => {
+    expect(wantsClassGuide("make me a study guide (about: Citizen: An American Lyric)")).toBe(false);
+    expect(wantsClassGuide("make a study guide for chapters 6 to 8 (about: Hamlet)")).toBe(false);
   });
 });
 

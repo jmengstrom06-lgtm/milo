@@ -366,6 +366,15 @@ export async function docsCreateIn(folders: string[], title: string, text: strin
   bb("google", "doc_made", { chars: text.length, filed });
   return { id, url: `https://docs.google.com/document/d/${id}/edit`, filed };
 }
+/** Move a Doc Milo made into a folder path (after a sign-in that can make folders). */
+export async function docsFile(docId: string, folders: string[]): Promise<boolean> {
+  if (!canFile()) return false;
+  let parent: string | undefined;
+  for (const f of folders) parent = await driveFolder(f, parent);
+  if (!parent) return false;
+  await g(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(docId)}?addParents=${parent}&removeParents=root&fields=id`, { method: "PATCH", body: "{}" });
+  return true;
+}
 export async function driveSearch(words: string, max = 8) {
   const q = `name contains '${words.replace(/['\\]/g, " ")}' and trashed = false`;
   const r = await g<{ files?: { id: string; name: string; webViewLink?: string; mimeType: string; modifiedTime: string }[] }>(

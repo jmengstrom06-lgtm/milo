@@ -27,6 +27,8 @@ export type Decision = {
   /** 0..1. Under SAVE_MIN it is never used for saving: `ask` is set instead. */
   confidence: number;
   ask: ClassAsk | null;
+  /** A soft task left unfiled: the classes for its one-tap "File it under..." chip, likeliest first. */
+  suggest?: TaskClass[];
   /** What decided it, for the log (names only). */
   why: string;
 };
@@ -103,19 +105,30 @@ export function decideClass(q: { said: string; classes: TaskClass[]; screen?: Sc
   const said = String(q.said ?? "");
   const byId = (id: string | null | undefined) => (id ? classes.find((c) => c.id === id) ?? null : null);
   const ofSubject = (s: TaskSubject | null) => (s ? classes.filter((c) => c.subject === s) : []);
-  const got = (c: TaskClass, how: How, confidence: number, why: string): Decision => ({ classId: c.id, how, confidence, ask: null, why });
-  const ask = (options: TaskClass[], why: string): Decision => {
-    // a soft task (a plan across classes, a follow-up on a lesson) is never held up by a question: it stays unfiled
-    if (q.soft) return { classId: null, how: "none", confidence: 0, ask: null, why };
+  const ask = (options: TaskClass[], why: string, question?: string): Decision => {
     const rest = classes.filter((c) => !options.includes(c));
     const opts = [...options, ...rest].slice(0, 3);
-    return { classId: null, how: "none", confidence: 0, ask: { question: classQuestion(opts), options: opts }, why };
+    // a soft task (a drawing, a table, a plan, a follow-up on a lesson) is never held up by a question: it stays
+    // unfiled, with the likeliest classes for a one-tap chip
+    if (q.soft) return { classId: null, how: "none", confidence: 0, ask: null, suggest: opts, why };
+    return { classId: null, how: "none", confidence: 0, ask: { question: question ?? classQuestion(opts), options: opts }, why };
   };
+  // a guess under SAVE_MIN is never used for saving: it only puts that class first on the card
+  const got = (c: TaskClass, how: How, confidence: number, why: string): Decision => (confidence < SAVE_MIN ? ask([c], `${why} (too weak to save on)`) : { classId: c.id, how, confidence, ask: null, why });
+  const s = q.screen ?? {};
+  const screenSubject = subjectIn((s.titles ?? []).join(" . ")) ?? subjectIn(s.text ?? "", true);
   if (!classes.length) return { classId: null, how: "none", confidence: 0, ask: null, why: "no classes" };
 
   // 1. a class the student named
   const named = resolveClass(said, classes.map(asResolvable));
-  if (named.course) return got(named.course.k, "named", named.confidence, `named (${named.match})`);
+  if (named.course) {
+    const k = named.course.k;
+    // "make flashcards for English on this" with statistics on screen: confirm once. Only when the words point at
+    // the screen and the screen is clearly another subject; otherwise the named class wins, no question.
+    const clash = screenSubject && k.subject !== "other" && screenSubject !== k.subject && !KIN[k.subject]?.includes(screenSubject) && /\b(this|that|these|those)\b/i.test(said) && !q.soft;
+    if (clash) return ask([k, ...ofSubject(screenSubject)].slice(0, 3), `named ${k.name}, screen is ${screenSubject}`, `This looks like ${screenSubject === "cs" ? "computer science" : screenSubject}. File it under ${label(k)} anyway?`);
+    return got(k, "named", named.confidence, `named (${named.match})`);
+  }
   if (named.ambiguous) return ask(named.options.map((o) => o.k), "two named");
   const saidSubject = subjectIn(said);
   if (saidSubject && /\b(class|course)\b/i.test(said) && SUBJECT_NAMES[saidSubject].test(said)) {
@@ -132,17 +145,19 @@ export function decideClass(q: { said: string; classes: TaskClass[]; screen?: Sc
   }
   const votes: { c: TaskClass; w: number; how: How; why: string }[] = [];
   const several: TaskClass[] = [];
-  const s = q.screen ?? {};
   const onCourse = byId(s.courseClassId);
   if (onCourse) votes.push({ c: onCourse, w: 0.9, how: "screen-course", why: "course open" });
   for (const title of (s.titles ?? []).filter(Boolean)) {
     const r = resolveClass(title, classes.map(asResolvable));
-    if (r.course) votes.push({ c: r.course.k, w: 0.85, how: "screen-title", why: `title names it (${r.match})` });
+    // the class's code or whole name saves; one word of it ("statistics" in a psychology chapter's title) is a hint
+    if (r.course) votes.push({ c: r.course.k, w: r.strong ? 0.85 : 0.5, how: "screen-title", why: `title names it (${r.match})` });
   }
-  const screenSubject = subjectIn((s.titles ?? []).join(" . ")) ?? subjectIn(s.text ?? "", true);
+  // The subject of what's on screen is only a hint: a psychology research-methods PDF is full of statistics words,
+  // an English essay can be about inflation. It never saves by itself (0.5 < SAVE_MIN); it picks who is first on
+  // the card. A D2L course id, or the class's name or code in the title, is what saves.
   if (screenSubject) {
     const hits = ofSubject(screenSubject);
-    if (hits.length === 1) votes.push({ c: hits[0], w: 0.7, how: "screen-topic", why: `screen is ${screenSubject}` });
+    if (hits.length === 1) votes.push({ c: hits[0], w: 0.5, how: "screen-topic", why: `screen is ${screenSubject}` });
     else several.push(...hits);
   }
   const voted = [...new Set(votes.sort((a, b) => b.w - a.w).map((v) => v.c))];

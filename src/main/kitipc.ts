@@ -12,7 +12,7 @@ import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { buildClassGuide, docRequests, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
-import { docsCreateIn, googleConnect } from "./google";
+import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
 type Deps = {
@@ -68,6 +68,9 @@ export function removeNote(id: string) {
 export type PocketItem = { id: string; text: string; from: string; at: number };
 type Memory = { skills: Record<string, { right: number; wrong: number; last: number; classId?: string | null }> };
 
+/** A drawing, a table or a plan is the same whatever the class: never held up by "which class?". Made first, saved
+ *  unfiled when the class isn't clear, with a one-tap "File it under..." chip. */
+const SOFT_APPS = new Set(["sketch", "sheet", "planner"]);
 /** The Kit task in play and its class (taskClass.ts). One per Milo. */
 export const kitTask = taskPin();
 const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
@@ -249,7 +252,7 @@ export function registerKit(d: Deps) {
   ipcMain.handle("kit:class-for", (_e, text: string) => classNamed(String(text ?? "")));
   /** A Kit task starts: decide its class ONCE (taskClass.ts) and pin it for every step that follows. `classId`:
    *  the student tapped it on Milo's "which class?" card. `soft`: never hold this one up with a question. */
-  ipcMain.handle("kit:task-class", async (_e, q: { request?: string; app?: string; portal?: string; classId?: string | null; soft?: boolean }) => {
+  ipcMain.handle("kit:task-class", async (_e, q: { request?: string; app?: string; portal?: string; classId?: string | null; soft?: boolean; followUp?: boolean }) => {
     const s = loadClasses();
     const request = String(q?.request ?? "").slice(0, 400);
     const done = (classId: string | null, how: How, confidence: number, why: string) => {
@@ -257,19 +260,27 @@ export function registerKit(d: Deps) {
       asked = 0;
       const c = classById(classId);
       bb("kit", "task_class", { task: t.task, app: q?.app ?? "", class: c?.name ?? null, how, confidence, why });
-      return { task: t.task, classId: c?.id ?? null, how, class: c, ask: null };
+      return { task: t.task, classId: c?.id ?? null, how, class: c, ask: null, suggest };
     };
+    let suggest: { id: string; label: string }[] = [];
+    // a follow-up inside the task in play (a quiz on the section just taught): the same class, never a new guess
+    const cur = kitTask.current();
+    if (q?.followUp && cur && !(q && "classId" in q && q.classId !== undefined)) {
+      const c = classById(cur.classId);
+      return { task: cur.task, classId: c?.id ?? null, how: cur.how, class: c, ask: null, suggest: [] };
+    }
     if (q && "classId" in q && q.classId !== undefined) return done(q.classId && classById(q.classId) ? q.classId : null, "card", 1, "picked on the card");
     const said = answered();
     if (said) return done(said, "named", 0.9, "answered which class");
     const screen = await screenHints(String(q?.portal ?? "")).catch((): ScreenHints => ({}));
-    const dec = decideClass({ said: request, classes: s.classes, screen, recentClassId: kitTask.recent(), soft: !!q?.soft });
+    const dec = decideClass({ said: request, classes: s.classes, screen, recentClassId: kitTask.recent(), soft: !!q?.soft || SOFT_APPS.has(String(q?.app ?? "")) });
+    suggest = (dec.suggest ?? []).map((c) => ({ id: c.id, label: c.name }));
     if (dec.ask) {
       asked = Date.now();
       // "the stats one" answers it by voice (any of their classes, not only the ones on the card)
       askedWhichClass(convo, dec.ask.question, [...dec.ask.options, ...s.classes.filter((c) => !dec.ask!.options.includes(c))], `${request} for my {ref} class`, true);
       bb("kit", "task_class_ask", { app: q?.app ?? "", why: dec.why, options: dec.ask.options.map((c) => c.name) });
-      return { task: 0, classId: null, how: dec.how, class: null, ask: { question: dec.ask.question, options: dec.ask.options.map((c) => ({ id: c.id, label: c.name })) } };
+      return { task: 0, classId: null, how: dec.how, class: null, suggest: [], ask: { question: dec.ask.question, options: dec.ask.options.map((c) => ({ id: c.id, label: c.name })) } };
     }
     return done(dec.classId, dec.how, dec.confidence, dec.why);
   });
@@ -278,6 +289,9 @@ export function registerKit(d: Deps) {
     const t = kitTask.current();
     const clash = fileClash(String(q?.content ?? "").slice(0, 600), q?.classId ?? null, loadClasses().classes, t && t.classId === (q?.classId ?? null) ? t.how : "none");
     if (!clash) return { ok: true as const };
+    // the set is saved unfiled until the student picks: the task has no class either, so the quiz that follows
+    // records nothing under the class it clashed with
+    kitTask.start(null, "none");
     bb("kit", "file_clash", { class: classById(q?.classId ?? null)?.name ?? null, options: clash.options.map((c) => c.name) });
     askedWhichClass(convo, clash.question, clash.options, "save this to {ref}", true);
     return { ok: false as const, question: clash.question, options: clash.options.map((c) => ({ id: c.id, label: c.name })) };
@@ -367,6 +381,10 @@ export function registerKit(d: Deps) {
     const signed = await googleConnect();
     if (!signed.ok) return { ok: false as const, text: signed.text };
     try {
+      // already in Docs, just not in its folder (an older sign-in): move that Doc, don't make a second one
+      const docId = n.doc?.match(/\/document\/d\/([^/]+)/)?.[1];
+      if (docId && (await docsFile(docId, [GUIDE_FOLDER, n.course]).catch(() => false))) return { ok: true as const, url: n.doc!, text: `Done. It's in ${GUIDE_FOLDER}, ${n.course}.` };
+      if (docId) return { ok: false as const, text: "I couldn't move it. It's still in your Google Docs." };
       const d = docRequests(n.title, n.body);
       const made = await docsCreateIn([GUIDE_FOLDER, n.course], n.title, d.text, d.requests);
       linkNote(n.id, made.url);

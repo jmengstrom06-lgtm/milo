@@ -158,7 +158,7 @@ const KitHost = forwardRef<KitHandle, {
   };
   /** The task in play and its class: decided ONCE when the task starts (main/taskClass.ts: named, then the
    *  screen, then the last task, else Milo asks). Saving and every later step use this, never a new guess. */
-  const task = useRef<{ classId: string | null; how: string } | null>(null);
+  const task = useRef<{ classId: string | null; how: string; suggest?: { id: string; label: string }[] } | null>(null);
   const portalNow = () => {
     try {
       return localStorage.getItem("milo.portal") || "";
@@ -167,15 +167,17 @@ const KitHost = forwardRef<KitHandle, {
     }
   };
   /** Decide the class for a new task. False: Milo asked which class, and the task waits for the answer. */
-  const startTask = async (a: KitApp, request: string, again: (classId: string | null) => void, o: { soft?: boolean; classId?: string | null } = {}): Promise<boolean> => {
-    const d = await window.milo.kit.taskClass({ request, app: a, portal: portalNow(), soft: o.soft, ...(o.classId !== undefined ? { classId: o.classId } : {}) }).catch(() => null);
+  const startTask = async (a: KitApp, request: string, again: (classId: string | null) => void, o: { soft?: boolean; classId?: string | null; followUp?: boolean } = {}): Promise<boolean> => {
+    // a follow-up on the lesson in play keeps the task's class: no new decision at all
+    if (o.followUp && task.current && o.classId === undefined) return true;
+    const d = await window.milo.kit.taskClass({ request, app: a, portal: portalNow(), soft: o.soft, followUp: o.followUp, ...(o.classId !== undefined ? { classId: o.classId } : {}) }).catch(() => null);
     if (!d) return true;
     if (d.ask) {
       p.ask?.(d.ask.question, [...d.ask.options.slice(0, 2).map((c) => ({ label: c.label.slice(0, 32), run: () => again(c.id) })), { label: "No class", run: () => again(null) }]);
       void p.say(d.ask.question);
       return false;
     }
-    task.current = { classId: d.classId, how: d.how };
+    task.current = { classId: d.classId, how: d.how, suggest: d.suggest };
     if (d.classId && d.classId !== activeRef.current) {
       void pickClass(d.classId);
       void restoreTab(d.classId, true);
@@ -201,14 +203,24 @@ const KitHost = forwardRef<KitHandle, {
     if (clash && !clash.ok) classId = null;
     const saved = await window.milo.lib.save({ app: a, title, data, classId });
     if (!saved) return;
+    const move = (id: string | null) => {
+      void window.milo.lib.move(saved.id, id);
+      task.current = { classId: id, how: "card" };
+      void window.milo.kit.taskClass({ request, classId: id });
+      if (id && id !== activeRef.current) void pickClass(id);
+      remember(id, a, saved.id);
+      setItem({ id: saved.id, app: a, classId: id, fresh: true });
+    };
+    // a drawing or a table made with no clear class: saved unfiled, with a one-tap chip (never a question first)
+    const chip = !classId && !clash && (a === "sketch" || a === "sheet") ? task.current?.suggest ?? [] : [];
+    if (chip.length) {
+      remember(null, a, saved.id);
+      setItem({ id: saved.id, app: a, classId: null, fresh: true });
+      p.ask?.("File it under...", chip.slice(0, 3).map((c) => ({ label: c.label.slice(0, 32), run: () => move(c.id) })));
+      return;
+    }
     if (clash && !clash.ok) {
-      const move = (id: string | null) => {
-        void window.milo.lib.move(saved.id, id);
-        task.current = { classId: id, how: "card" };
-        if (id) void window.milo.kit.taskClass({ request, classId: id });
-        remember(id, a, saved.id);
-        setItem({ id: saved.id, app: a, classId: id, fresh: true });
-      };
+      task.current = { classId: null, how: "none" }; // main unpinned it too: nothing more goes under that class
       remember(null, a, saved.id);
       setItem({ id: saved.id, app: a, classId: null, fresh: true });
       p.ask?.(clash.question, clash.options.map((c) => ({ label: c.label.slice(0, 32), run: () => move(c.id) })));
@@ -390,6 +402,7 @@ const KitHost = forwardRef<KitHandle, {
     }
     guideWait.current = null;
     setNotesFocus(r.noteId);
+    if (r.reconnect) p.ask?.("File it in Milo Study Guides", [{ label: "Connect Google again", run: () => void window.milo.kit.guideToDocs(r.noteId).then((x) => p.say(x.text)) }]);
     if (r.connect) p.ask?.("Google isn't connected", [{ label: "Connect Google", run: () => void window.milo.kit.guideToDocs(r.noteId).then((x) => p.say(x.text)) }]);
     p.say(r.say);
   };
@@ -450,7 +463,7 @@ const KitHost = forwardRef<KitHandle, {
     // the class is decided once, before anything is made: a plan (every class) or a follow-up on a lesson is
     // never held up by "which class?"
     const go = (classId?: string | null) =>
-      void startTask(a, r, (id) => go(id), { soft: a === "planner" || !!context, classId }).then((ok) => {
+      void startTask(a, r, (id) => go(id), { soft: !!context, followUp: !!context, classId }).then((ok) => {
         if (!ok) return;
         if (a === "study") loadStudy(r, undefined, context);
         else if (a === "sketch") loadSketch(r, context);

@@ -15,10 +15,29 @@ const SEEN = "A D2L stats homework: CH08 confidence intervals, problem 37 on vot
 
 describe("the class is decided once, in order", () => {
   it("a stats homework on screen + 'make flashcards on this' is Statistical Analysis (not the tab that was on)", () => {
-    const d = decideClass({ said: "make flashcards on this", classes, screen: { titles: [SEEN] }, recentClassId: ENGL.id });
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { courseClassId: STAT.id, titles: [SEEN] }, recentClassId: ENGL.id });
     expect(d.classId).toBe(STAT.id);
     expect(d.ask).toBeNull();
     expect(d.confidence).toBeGreaterThanOrEqual(SAVE_MIN);
+  });
+  it("only Milo's description of the screen (no course, no class name in the title): asks, stats first, never English", () => {
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { titles: [SEEN] }, recentClassId: ENGL.id });
+    expect(d.classId).toBeNull();
+    expect(d.ask?.options[0].id).toBe(STAT.id);
+  });
+  it("a subject on screen is a hint, never enough to save on (review, Dec 4)", () => {
+    // a psychology research-methods PDF is full of statistics words
+    const psych: TaskClass = { id: "p", name: "General Psychology", code: "PSYC 10213", subject: "science" };
+    const a = decideClass({ said: "make flashcards on this", classes: [psych, STAT, ENGL], screen: { titles: ["Research Methods in Psychology, ch 4: statistics.pdf"], text: "Correlation, standard deviation, hypothesis testing, p-values and regression in psychological research." } });
+    expect(a.classId).toBeNull();
+    expect(a.ask?.options[0].id).toBe(STAT.id); // pre-selected on the card, not saved
+    // an English essay about inflation is not Microeconomics
+    const econ: TaskClass = { id: "e", name: "Microeconomics", code: "ECON 10223", subject: "business" };
+    const b = decideClass({ said: "make notes on this", classes: [econ, ENGL, STAT], screen: { titles: ["Essay 3 draft - Google Docs"], text: "In this essay I argue that inflation and opportunity cost shape the choices of the characters. Elasticity of hope. GDP." } });
+    expect(b.classId).toBeNull();
+    expect(b.ask?.options[0].id).toBe("e");
+    // every decision that files is at or over SAVE_MIN
+    for (const d of [a, b]) expect(d.confidence).toBe(0);
   });
   it("the D2L course open in the browser decides it", () => {
     const d = decideClass({ said: "make flashcards on this", classes, screen: { courseClassId: STAT.id, titles: ["CH08 Homework"] } });
@@ -28,14 +47,31 @@ describe("the class is decided once, in order", () => {
     expect(decideClass({ said: "quiz me on this", classes, screen: { titles: ["CH08 Homework - Statistical Analysis (INSC-20153-080)"] } }).classId).toBe(STAT.id);
     expect(decideClass({ said: "make notes on this", classes, screen: { titles: ["Week 12 reading - ENGL 20503"] } }).classId).toBe(ENGL.id);
   });
-  it("the page's own text decides it when it is clearly one subject", () => {
+  it("the page's own text only pre-selects the card", () => {
     const text = "Construct a 95% confidence interval for the population proportion. Find the margin of error and the critical value. State the point estimate. Standard error of the sample proportion.";
-    expect(decideClass({ said: "make flashcards on this", classes, screen: { text } }).classId).toBe(STAT.id);
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { text } });
+    expect([d.classId, d.ask?.options[0].id]).toEqual([null, STAT.id]); // a hint: first on the card
   });
   it("a class the student named wins over what's on screen", () => {
-    const d = decideClass({ said: "make flashcards on this for American Writers", classes, screen: { courseClassId: STAT.id, titles: [SEEN] } });
+    const d = decideClass({ said: "make flashcards on the reading for American Writers", classes, screen: { courseClassId: STAT.id, titles: [SEEN] } });
     expect([d.classId, d.how]).toEqual([ENGL.id, "named"]);
     expect(decideClass({ said: "make a study guide for my next stats exam", classes, screen: { titles: ["American Writers - ENGL 20503"] } }).classId).toBe(STAT.id);
+  });
+  it("a named class + 'this' + a screen that is clearly another subject: confirm once", () => {
+    const d = decideClass({ said: "make flashcards for English on this", classes, screen: { titles: [SEEN] } });
+    expect(d.classId).toBeNull();
+    expect(d.ask?.question).toBe("This looks like stats. File it under American Writers anyway?");
+    expect(d.ask?.options.slice(0, 2).map((c) => c.id)).toEqual([ENGL.id, STAT.id]);
+    // no "this", or no clash: the named class wins, no question
+    expect(decideClass({ said: "make flashcards for English on chapter 3", classes, screen: { titles: [SEEN] } }).classId).toBe(ENGL.id);
+    expect(decideClass({ said: "make flashcards for stats on this", classes, screen: { titles: [SEEN] } }).classId).toBe(STAT.id);
+    expect(decideClass({ said: "make flashcards for English on this", classes, screen: { titles: ["Untitled document"] } }).classId).toBe(ENGL.id);
+  });
+  it("a soft task (a drawing, a table) is never asked about: unfiled, with classes for a one-tap chip", () => {
+    const d = decideClass({ said: "draw this", classes, screen: { titles: [SEEN] }, soft: true });
+    expect([d.classId, d.ask]).toEqual([null, null]);
+    expect(d.suggest?.[0].id).toBe(STAT.id);
+    expect(decideClass({ said: "draw this", classes, screen: { courseClassId: STAT.id }, soft: true }).classId).toBe(STAT.id); // sure: filed
   });
   it("the request's own topic wins over the page ('quiz me on z-scores' with English open)", () => {
     expect(decideClass({ said: "quiz me on z-scores", classes, screen: { courseClassId: ENGL.id } }).classId).toBe(STAT.id);

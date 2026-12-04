@@ -32,6 +32,8 @@ const SEEN = "A D2L stats homework: CH08 confidence intervals, problem 37 on vot
 // the five marks from the log, in order
 const MARKS = ["Point estimate of proportion", "Confidence interval formula", "Margin of error formula", "Standard error of proportion", "Critical z values"];
 
+const PORTAL = "https://tcu.brightspace.com/d2l/home";
+const D2L_TAB = { url: "https://tcu.brightspace.com/d2l/le/content/111111/viewContent/5/View", title: "CH08 Homework" };
 const lines: { ch: string; class: string; task: number }[] = [];
 onLog((src: string, ev: string, l: any) => void (src === "kit" && ev === "class" && lines.push({ ch: l.ch, class: l.class, task: l.task })));
 const screen = { front: "Google Chrome", tab: { url: "", title: "" } };
@@ -74,7 +76,8 @@ describe("a step never works out a class from its own argument (the kit:mark fli
 describe("the Dec 4 run, replayed", () => {
   it("stats homework on screen + 'make flashcards on this': Statistical Analysis, and a 5-step quiz keeps that one class", async () => {
     screenSeen.note(SEEN); // Milo's "handle this" card had just described the screen
-    const t = await call("kit:task-class", { request: "make flashcards on this", app: "study", portal: "" });
+    screen.tab = D2L_TAB; // and the homework's D2L page was the tab in front
+    const t = await call("kit:task-class", { request: "make flashcards on this", app: "study", portal: PORTAL });
     expect(t.ask).toBeNull();
     expect(t.classId).toBe(STAT);
     await call("kit:study", "make flashcards on this", "cards", 10);
@@ -89,14 +92,52 @@ describe("the Dec 4 run, replayed", () => {
     expect(await call("kit:file-check", { content: `${SET.title}. ${SET.subject}`, classId: STAT })).toEqual({ ok: true });
   });
   it("the D2L course open in Chrome decides it too", async () => {
-    screen.tab = { url: "https://tcu.brightspace.com/d2l/le/content/111111/viewContent/5/View", title: "CH08 Homework" };
+    screen.tab = D2L_TAB;
     const t = await call("kit:task-class", { request: "make flashcards on this", app: "study", portal: "https://tcu.brightspace.com/d2l/home" });
     expect([t.classId, t.how]).toEqual([STAT, "screen-course"]);
   });
   it("a named class wins over the screen", async () => {
-    screenSeen.note(SEEN);
-    const t = await call("kit:task-class", { request: "make flashcards on this for American Writers", app: "study" });
+    screen.tab = D2L_TAB;
+    const t = await call("kit:task-class", { request: "make flashcards on the reading for American Writers", app: "study", portal: PORTAL });
     expect([t.classId, t.how]).toEqual([ENGL, "named"]);
+  });
+  it("only a subject on screen: Milo asks with that class first, he doesn't save on it", async () => {
+    screenSeen.note(SEEN);
+    const t = await call("kit:task-class", { request: "make flashcards on this", app: "study" });
+    expect(t.classId).toBeNull();
+    expect(t.ask.options[0].id).toBe(STAT);
+  });
+  it("blocker 1: a follow-up on the lesson in play keeps the task's class (no new decision, no new task)", async () => {
+    screen.tab = D2L_TAB;
+    const t = await call("kit:task-class", { request: "make flashcards on this", app: "study", portal: PORTAL });
+    screen.tab = { url: "", title: "American Writers - ENGL 20503" }; // the student has since switched tabs
+    const f = await call("kit:task-class", { request: "quiz me on symbolism in this section", app: "study", portal: PORTAL, soft: true, followUp: true });
+    expect([f.classId, f.task]).toEqual([STAT, t.task]);
+    expect(kitTask.current()?.task).toBe(t.task);
+    await call("kit:mark", "Symbolism", true);
+    expect(lines.at(-1)).toMatchObject({ class: "Statistical Analysis", task: t.task });
+  });
+  it("blocker 2: after a clash the task has no class, so the quiz records nothing under the wrong one", async () => {
+    await call("kit:class-active", ENGL);
+    const r = await call("kit:file-check", { content: `${SET.title}. ${SET.subject}`, classId: ENGL });
+    expect(r.ok).toBe(false);
+    expect(kitTask.current()?.classId).toBeNull();
+    for (const skill of MARKS) await call("kit:mark", skill, true);
+    expect(Object.values(memory()).map((s) => s.classId)).toEqual(Array(5).fill(null));
+    expect(lines.filter((l) => l.ch === "kit:mark" && l.class === "American Writers")).toEqual([]);
+    // the student picks Statistical Analysis on the card: from then on, that class
+    await call("kit:task-class", { request: "make flashcards on this", classId: STAT });
+    await call("kit:mark", MARKS[0], true);
+    expect(memory()[MARKS[0]].classId).toBe(STAT);
+  });
+  it("a drawing or a table is never held up by 'which class?': unfiled, with classes for the chip", async () => {
+    screenSeen.note(SEEN);
+    for (const app of ["sketch", "sheet"]) {
+      const t = await call("kit:task-class", { request: "draw this", app });
+      expect([app, t.ask, t.classId]).toEqual([app, null, null]);
+      expect(t.suggest[0].id).toBe(STAT);
+    }
+    expect((await call("kit:task-class", { request: "make flashcards on this", app: "study" })).ask).not.toBeNull(); // content depends on the class: asked first
   });
   it("nothing on screen, nothing named, no recent task: Milo asks (2 or 3 choices) and pins nothing", async () => {
     const t = await call("kit:task-class", { request: "make flashcards on this", app: "study" });
@@ -119,9 +160,9 @@ describe("the Dec 4 run, replayed", () => {
     expect(t.classId).toBe(STAT);
   });
   it("the last task's class carries to a follow-up task for 20 minutes", async () => {
-    screenSeen.note(SEEN);
-    await call("kit:task-class", { request: "make flashcards on this", app: "study" });
-    screenSeen.clear();
+    screen.tab = D2L_TAB;
+    await call("kit:task-class", { request: "make flashcards on this", app: "study", portal: PORTAL });
+    screen.tab = { url: "", title: "" };
     const t = await call("kit:task-class", { request: "now make a practice test", app: "study" });
     expect([t.classId, t.how]).toEqual([STAT, "recent"]);
   });
@@ -132,8 +173,8 @@ describe("the Dec 4 run, replayed", () => {
     expect(r.options.map((o: { id: string }) => o.id)).toEqual([STAT, ENGL]);
   });
   it("a note goes under the task's class, not one the writer guessed", async () => {
-    screenSeen.note(SEEN);
-    await call("kit:task-class", { request: "make notes on this", app: "notes" });
+    screen.tab = D2L_TAB;
+    await call("kit:task-class", { request: "make notes on this", app: "notes", portal: PORTAL });
     const r = await call("kit:note-make", "make notes on this");
     expect(r.data.course).toBe("Statistical Analysis");
   });

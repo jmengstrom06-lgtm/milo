@@ -2,7 +2,7 @@
 import { log as bb } from "./blackbox";
 import { quizzesOf, syllabusOf } from "./classData";
 import { docRequests, type GuideDeps, type Topic } from "./classGuide";
-import { assignmentsFor, calendarDue, contentTopics, courses, D2L_LE, d2lGet, d2lStrip, type Course } from "./d2l";
+import { assignmentsFor, calendarDue, contentTopics, courses, D2L_LE, d2lGet, d2lOptional, d2lStrip, type Course } from "./d2l";
 import { docsCreateIn, googleStatus, GoogleNotConnected } from "./google";
 import { writeClassGuide } from "./kit";
 import { readTopic } from "./syllabus";
@@ -27,7 +27,7 @@ export async function guideDeps(portal: string, k: TaskClass, store: Store, prog
       const s = await within(syllabusOf(portal, c!), 20000);
       return s?.text ? { title: s.title || "Syllabus", text: s.text } : null;
     },
-    announcements: async () => (await within(d2lGet<News[]>(portal, `${L}/news/`), 12000)).slice(0, 15).map((n) => ({ title: String(n.Title ?? ""), text: n.Body?.Text || d2lStrip(n.Body?.Html ?? "") })),
+    announcements: async () => ((await within(d2lOptional<News[]>(portal, `${L}/news/`), 12000)) ?? []).slice(0, 15).map((n) => ({ title: String(n.Title ?? ""), text: n.Body?.Text || d2lStrip(n.Body?.Html ?? "") })),
     topics: async () => (await within(contentTopics(portal, c!), 15000)) as Topic[],
     readTopic: async (t) => {
       const got = await within(readTopic(portal, t), 25000);
