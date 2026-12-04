@@ -22,6 +22,8 @@ export const MOMENTS: Moment[] = ["rest", "sleep", "listen", "think", "signature
 export type MomentSignals = CharSignals & {
   /** he is relocating on screen (App's moveTo: mood walking or jumping) */
   moving?: boolean;
+  /** the student turned the mic off on purpose (App.tsx micOff: ⌘⇧0, the mic pill, "stop listening", "mute") */
+  muted?: boolean;
 };
 
 const ACTIVE: JobStatusLike[] = ["planning", "running", "checking"];
@@ -31,7 +33,8 @@ const READING = ["looking", "pointing", "knocking"];
  *  Sleeping (paused) wins over everything; a move shows the Signature while he travels; otherwise the
  *  character state decides. Working is the Weave while a job runs (its steps become stitches) and the Read when
  *  he looks at the screen. Unsure, celebrating and error have no moment of their own yet: celebrating is the
- *  Ink (done), a stuck or failed job falls to whatever the mood shows (thinking or rest). */
+ *  Ink (done), a stuck or failed job falls to whatever the mood shows (thinking or rest). Mic off is the Eclipse
+ *  only after an explicit mute; with hands-free just off he is at rest. */
 export function momentFor(s: MomentSignals): Moment {
   const st = characterState(s);
   if (st === "sleeping") return "sleep";
@@ -51,7 +54,9 @@ export function momentFor(s: MomentSignals): Moment {
     case "done":
       return "ink";
     case "mic_off":
-      return "eclipse";
+      // the new look's own rule (characterState.ts stays the shared file): only an explicit mute is the Eclipse.
+      // Hands-free merely being off (the default) is rest, the perched J.
+      return s.muted ? "eclipse" : "rest";
     default:
       return "rest";
   }

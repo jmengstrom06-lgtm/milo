@@ -152,7 +152,14 @@ describe("which moment the real signals show", () => {
     [{ mood: "pointing" }, "read"],
     [{ mood: "happy" }, "ink"],
     [{ mood: "celebrating", job: "done" }, "ink"],
-    [{ mood: "idle", micLive: false }, "eclipse"],
+    // mic off is the Eclipse only after an explicit mute; hands-free just being off (the default) is rest
+    [{ mood: "idle", micLive: false }, "rest"],
+    [{ mood: "sitting", micLive: false }, "rest"],
+    [{ mood: "idle", micLive: false, muted: true }, "eclipse"],
+    [{ mood: "sitting", micLive: false, muted: true }, "eclipse"],
+    [{ mood: "thinking", micLive: false, muted: true }, "think"],
+    [{ speaking: true, micLive: false, muted: true }, "resonance"],
+    [{ paused: true, muted: true }, "sleep"],
     [{ mood: "thinking", job: "failed" }, "think"],
   ])("%j -> %s", (p, want) => expect(momentFor(S(p))).toBe(want));
 

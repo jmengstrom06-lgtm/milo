@@ -4961,9 +4961,13 @@ export default function App() {
     await ears.current!.setMode(on ? "always" : "off");
     if (on) say('Hands-free is on. Just say "Hey Milo" and tell me what you need.').then(() => setBubble(null));
   };
+  /** The student turned the mic off on purpose (⌘⇧0, the "Mic on · Stop" pill, "stop listening", "Milo, mute"):
+   *  the new look shows the Eclipse until the mic is on again. Hands-free simply being off is not this. */
+  const mutedRef = useRef(false);
   /** Every way to turn the mic off ends here: hands-free, push-to-talk and a lecture recording all stop at once. */
   const micOff = async (why: string) => {
     bb("mic_off", { why });
+    mutedRef.current = true;
     hush();
     restoreHandsFree.current = false;
     try {
@@ -4998,7 +5002,9 @@ export default function App() {
   // The new look reads the real signals every frame (src/renderer/newmilo/live.ts): no extra renders, no effect.
   if (newLook) {
     const st = stitchCount(job?.steps);
-    setNewMiloLive({ mood, speaking, working, job: job?.status ?? null, micLive: micLiveNow(), paused: homePaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
+    const micLive = micLiveNow();
+    if (micLive) mutedRef.current = false; // the mic is on again: no longer muted
+    setNewMiloLive({ mood, speaking, working, job: job?.status ?? null, micLive, muted: mutedRef.current, paused: homePaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
   }
   // Milo is quitting: close the mic right now (a lecture hands over its last piece first).
   useEffect(
