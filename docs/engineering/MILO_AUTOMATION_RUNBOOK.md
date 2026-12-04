@@ -43,6 +43,9 @@ watchdog. GitHub also disables scheduled workflows in a public repo after 60 day
   router eval, with a warning; typecheck and unit tests still gate it. A job whose cost can't be recorded fails.
   The month counts only runs recorded this way (from this change on), which is why it is set to what was left.
   The measured cost is Milo's price table applied to the token counts, so it can differ a little from the bill.
+- **December 2026 override (PR #152, in nightly.yml's gate):** paid samples on **Mon and Thu only**; Wed and Fri
+  are off nights too; Sunday unchanged. A run by hand with "full" is left alone. The report lists off-night suites
+  as "not run" (never as passes) and counts only the suites that ran in its headline.
 - **Nightly schedule** (tools/suite-plan.cjs, by the Chicago day it runs on): **Mon/Wed/Fri a 20% sample** of
   every real-AI suite; **Tue/Thu/Sat nothing paid** (real-AI suites report "off night"; unit, Mac and on-device
   checks still run); **Sunday: full runs for as many suites as fit** under today's $5 and the month's $90, the
