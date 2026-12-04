@@ -1,0 +1,309 @@
+// "Make me a study guide for my next exam in stats": a guide built from the CLASS's own material, not from memory.
+// Pure: D2L, Google and the writer are handed in (kitipc.ts wires the real ones), so tests/classGuide.test.ts runs
+// the whole thing against a fake D2L and a fake Google for $0.
+//
+// Dec 4 2026: that ask ran the plain note writer. In 11 seconds, with no D2L file, syllabus or saved note read, it
+// wrote a from-memory guide and kept it only in Milo's notes, as if it were the class's.
+//
+// The steps:
+//   1. find the exam in D2L (calendar, quizzes, syllabus, announcements) and say which. Not found: say so and ask
+//      what it covers. Never a made-up date or chapter.
+//   2. gather the class's material for that range: content files, syllabus topics, homework titles, saved notes.
+//   3. write the guide from it, by exam topic. The "Sources" line is made here from the files really read, never
+//      by the writer.
+//   4. save to Google Docs in "Milo Study Guides/<Class>", and keep a copy in Milo's notes linked to the Doc.
+//   5. nothing found: say so plainly. A from-memory guide is never passed off as the class's.
+
+export type GuideClass = { id: string; name: string; code?: string };
+export type ExamFound = { name: string; date: string | null; unitWord: string; units: number[]; from: "calendar" | "quiz" | "syllabus" | "announcement" };
+export type Topic = { Title: string; Url: string; path: string };
+export type GuideMaterial = {
+  files: { name: string; text: string }[];
+  pdfs: { name: string; b64: string }[];
+  syllabus: string;
+  homework: string[];
+  notes: { title: string; body: string }[];
+};
+export type GuideSection = { topic: string; points: string[] };
+export type GuideDeps = {
+  now: () => number;
+  /** false: no D2L course could be matched or reached (signed out, no portal). */
+  d2l: boolean;
+  calendar: () => Promise<{ title: string; end: string }[]>;
+  quizzes: () => Promise<{ name: string; due: string | null; about?: string }[]>;
+  syllabus: () => Promise<{ title: string; text: string } | null>;
+  announcements: () => Promise<{ title: string; text: string }[]>;
+  topics: () => Promise<Topic[]>;
+  readTopic: (t: Topic) => Promise<{ text?: string; pdf?: string } | null>;
+  homework: () => Promise<string[]>;
+  /** Milo's saved notes for this class (never his own earlier guides). */
+  notes: () => { title: string; body: string }[];
+  /** The writer (an AI call in the app, a recorded answer in tests). `fromClass` false = general textbook topics. */
+  write: (q: { className: string; exam: ExamFound | null; covers: string; material: GuideMaterial; fromClass: boolean }) => Promise<{ ok: true; title: string; sections: GuideSection[] } | { ok: false; text: string }>;
+  saveNote: (n: { title: string; course: string; body: string }) => { id: string };
+  linkNote: (id: string, url: string) => void;
+  google: { connected: () => boolean; create: (folders: string[], title: string, body: string) => Promise<{ url: string; filed: boolean }> };
+  log: (ev: string, data: Record<string, unknown>) => void;
+  progress?: (t: string) => void;
+};
+/** What the writer is handed. */
+export type Parameters0 = Parameters<GuideDeps["write"]>[0];
+export type GuideResult =
+  | { ok: true; kind: "built"; say: string; noteId: string; docUrl: string | null; connect: boolean; sources: string[]; fromClass: boolean; exam: ExamFound | null; title: string }
+  | { ok: true; kind: "ask"; say: string; exam: ExamFound | null }
+  | { ok: false; text: string };
+
+export const GUIDE_FOLDER = "Milo Study Guides";
+const EXAM = /\b(final exam|final|midterm|mid-term|exam|test)\b/i;
+const UNIT = /\b(chapter|chapters|ch|chs|module|modules|unit|units|week|weeks|lecture|lectures|section|sections)\.?\s*(\d{1,2})(?:\s*(?:-|–|—|to|through|thru)\s*(\d{1,2}))?((?:\s*(?:,|and|&)\s*\d{1,2})*)/gi;
+const WORD: Record<string, string> = { ch: "chapter", chs: "chapter", chapters: "chapter", modules: "module", units: "unit", weeks: "week", lectures: "lecture", sections: "section" };
+
+/** A request to build a study guide for a class or an exam (not one for what's on screen, a book, or a question
+ *  about a guide that exists). (pure) */
+export function wantsClassGuide(said: string): boolean {
+  const t = String(said ?? "").toLowerCase().replace(/[’‘]/g, "'");
+  if (!/\b(?:study|review|exam|test|midterm|final)[- ]?(?:guides?|sheets?)\b|\bcheat ?sheets?\b/.test(t)) return false;
+  if (/^(?:what|when|where|which|who|why|did|does|is|are|was|were|open|show|pull up|find|read|fill|finish|answer|teach|quiz)\b/.test(t.trim())) return false;
+  if (/\b(?:this|these|that) (?:page|pdf|doc|document|chapter|reading|article|slides?|lecture|file|video|screen)\b|\bon (?:my|the) screen\b|\b(?:from|on|of) (?:this|here)\b/.test(t)) return false;
+  if (/\b(?:book|novel|play|poem|memoir)\b/.test(t)) return false; // a book's guide is the book builder's job
+  return true;
+}
+
+/** "chapters 6 to 8", "ch. 6, 7 and 8", "modules 3-4": the unit word and the numbers. (pure) */
+export function coverage(text: string): { word: string; units: number[] } | null {
+  const out = new Set<number>();
+  let word = "";
+  for (const m of String(text ?? "").matchAll(UNIT)) {
+    const a = Number(m[2]);
+    const b = m[3] ? Number(m[3]) : a;
+    if (b < a || b - a > 12) continue;
+    for (let i = a; i <= b; i++) out.add(i);
+    for (const x of (m[4] ?? "").match(/\d{1,2}/g) ?? []) out.add(Number(x));
+    word ||= WORD[m[1].toLowerCase()] ?? m[1].toLowerCase();
+  }
+  return out.size ? { word, units: [...out].sort((x, y) => x - y) } : null;
+}
+/** "chapters 6 to 8", "chapters 6 and 8", "chapter 7". (pure) */
+export function unitsLabel(word: string, units: number[]): string {
+  if (!units.length) return "";
+  const w = word || "chapter";
+  if (units.length === 1) return `${w} ${units[0]}`;
+  const run = units.every((u, i) => i === 0 || u === units[i - 1] + 1);
+  return `${w}s ${run ? `${units[0]} to ${units[units.length - 1]}` : `${units.slice(0, -1).join(", ")} and ${units[units.length - 1]}`}`;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** A date written in a syllabus line ("Dec 10", "December 10th", "12/10"), as the next such day on or after
+ *  `now` and within five months (at noon, so no time zone moves it). Null when the line has none, or it is past. (pure) */
+export function dateIn(line: string, now: number): number | null {
+  const t = line.toLowerCase();
+  let mo = -1;
+  let day = 0;
+  const a = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/);
+  const b = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+  if (a) (mo = MONTHS.indexOf(a[1].slice(0, 3))), (day = Number(a[2]));
+  else if (b) (mo = Number(b[1]) - 1), (day = Number(b[2]));
+  if (mo < 0 || mo > 11 || day < 1 || day > 31) return null;
+  const base = new Date(now);
+  for (const y of [base.getFullYear(), base.getFullYear() + 1]) {
+    const d = new Date(y, mo, day, 12, 0, 0).getTime();
+    if (d >= now - 12 * 3600e3) return d - now < 150 * 86400e3 ? d : null; // this term: "Oct 8" read in December is last October, not next
+  }
+  return null;
+}
+const examName = (s: string) => {
+  const m = s.match(/\b(final exam|midterm(?: exam)?(?: \d)?|(?:exam|test)\s*#?\s*\d{1,2}|final|exam|test)\b/i);
+  return m ? m[1].replace(/\s+/g, " ").replace(/#\s*/, "").replace(/\b[a-z]/g, (c) => c.toUpperCase()) : "";
+};
+const same = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]/g, "") === b.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** The class's next exam, from what D2L has. The date and the chapters each come from a real line; when D2L says
+ *  nothing about chapters, `units` is empty (never guessed). Null: no upcoming exam was found. (pure) */
+export function findNextExam(src: { calendar: { title: string; end: string }[]; quizzes: { name: string; due: string | null; about?: string }[]; syllabus: string; announcements: { title: string; text: string }[]; now: number }): ExamFound | null {
+  type Cand = { name: string; at: number; text: string; from: ExamFound["from"] };
+  const cands: Cand[] = [];
+  const lines = src.syllabus.split(/\n|(?<=\.)\s{2,}/).map((l) => l.trim()).filter(Boolean);
+  for (const e of src.calendar) {
+    const at = Date.parse(e.end);
+    if (EXAM.test(e.title) && !/\bquiz\b/i.test(e.title) && at >= src.now) cands.push({ name: examName(e.title) || e.title, at, text: e.title, from: "calendar" });
+  }
+  for (const qz of src.quizzes) {
+    const at = qz.due ? Date.parse(qz.due) : NaN;
+    if (EXAM.test(qz.name) && !/\b(quiz|practice)\b/i.test(qz.name) && at >= src.now) cands.push({ name: examName(qz.name) || qz.name, at, text: `${qz.name} ${qz.about ?? ""}`, from: "quiz" });
+  }
+  for (const l of lines) {
+    if (!EXAM.test(l) || l.length > 300 || /\bquiz\b/i.test(l)) continue;
+    const at = dateIn(l, src.now);
+    if (at != null && at >= src.now - 12 * 3600e3) cands.push({ name: examName(l), at, text: l, from: "syllabus" });
+  }
+  for (const a of src.announcements) {
+    const line = `${a.title}. ${a.text}`.split(/(?<=[.!?])\s+/).find((x) => EXAM.test(x) && dateIn(x, src.now) != null);
+    if (line) cands.push({ name: examName(line), at: dateIn(line, src.now)!, text: `${a.title}. ${a.text}`.slice(0, 600), from: "announcement" });
+  }
+  if (!cands.length) return null;
+  cands.sort((a, b) => a.at - b.at);
+  const first = cands[0];
+  // the same exam in the other places (same name, or the same day): one of them may say what it covers
+  const twins = cands.filter((c) => (first.name && same(c.name, first.name)) || Math.abs(c.at - first.at) < 36 * 3600e3);
+  const named = [...twins.map((t) => t.text), ...lines.filter((l) => first.name && /\d/.test(first.name) && new RegExp(`\\b${first.name.replace(/\s+/g, "\\s*#?\\s*")}\\b`, "i").test(l)), ...src.announcements.filter((a) => first.name && `${a.title} ${a.text}`.toLowerCase().includes(first.name.toLowerCase())).map((a) => `${a.title}. ${a.text}`)];
+  const cov = named.map((t) => coverage(t)).find(Boolean) ?? null;
+  return { name: first.name || "your next exam", date: new Date(first.at).toISOString(), unitWord: cov?.word ?? "", units: cov?.units ?? [], from: first.from };
+}
+
+const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+/** "Your next Statistical Analysis exam is Exam 2 on Dec 10, chapters 6 to 8." Only what was found. (pure) */
+export function examLine(className: string, e: ExamFound): string {
+  const cov = unitsLabel(e.unitWord, e.units);
+  return `Your next ${className} exam is ${e.name}${e.date ? ` on ${dayOf(e.date)}` : ""}${cov ? `, ${cov}` : ""}.`;
+}
+
+const ADMIN = /syllabus|rubric|schedule|calendar|welcome|course policies|start here|getting started|orientation/i;
+/** The course files for those units, in unit order (at most `n`). `all`: everything that isn't housekeeping. (pure) */
+export function pickFiles(topics: Topic[], units: number[], all = false, n = 8): Topic[] {
+  const real = topics.filter((t) => !ADMIN.test(`${t.path} ${t.Title}`));
+  if (all) return real.slice(0, n);
+  const scored = real
+    .map((t) => {
+      const own = coverage(t.Title)?.units ?? [];
+      const folder = coverage(t.path)?.units ?? [];
+      const hit = own.length ? own.find((u) => units.includes(u)) : folder.find((u) => units.includes(u));
+      return { t, hit };
+    })
+    .filter((x): x is { t: Topic; hit: number } => x.hit !== undefined)
+    .sort((a, b) => a.hit - b.hit);
+  return scored.slice(0, n).map((x) => x.t);
+}
+/** The syllabus lines about those units. (pure) */
+export function syllabusTopics(text: string, units: number[]): string {
+  return text
+    .split("\n")
+    .filter((l) => l.length < 300 && (coverage(l)?.units ?? []).some((u) => units.includes(u)))
+    .join("\n")
+    .slice(0, 2000);
+}
+const clean = (s: string) => String(s ?? "").replace(/\s+/g, " ").trim();
+/** The note's (and the Doc's) text: the exam line, the sections, then where it came from. `sources` are the names
+ *  of what was really read. With none, the guide says so at the top and has no Sources line. (pure) */
+export function guideBody(q: { examLine: string; sections: GuideSection[]; sources: string[]; className: string }): string {
+  const out: string[] = [];
+  if (q.examLine) out.push(q.examLine, "");
+  if (!q.sources.length) out.push(`Not from your ${q.className} class files: this one is general textbook topics.`, "");
+  for (const s of q.sections) {
+    out.push(`## ${clean(s.topic)}`);
+    for (const p of s.points) if (clean(p) && !/^sources?\s*:/i.test(clean(p))) out.push(`- ${clean(p)}`);
+    out.push("");
+  }
+  if (q.sources.length) out.push(`Sources: ${q.sources.join("; ")}`);
+  return out.join("\n").trim();
+}
+
+/** Build the guide for one class. `ask` is what the student said (it may say what the exam covers). */
+export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps): Promise<GuideResult> {
+  const now = d.now();
+  const say = d.progress ?? (() => {});
+  const safe = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
+  // 1. the exam
+  say(`Finding your next ${k.name} exam…`);
+  const [calendar, quizzes, syl, announcements] = d.d2l ? await Promise.all([safe(d.calendar(), []), safe(d.quizzes(), []), safe(d.syllabus(), null), safe(d.announcements(), [])]) : [[], [], null, []];
+  const exam = findNextExam({ calendar, quizzes, syllabus: syl?.text ?? "", announcements, now });
+  const told = coverage(ask);
+  const everything = /\b(everything|all of it|the whole (?:class|course|semester)|all (?:the )?(?:chapters|units|material)|cumulative)\b/i.test(ask);
+  const units = told?.units ?? exam?.units ?? [];
+  const unitWord = told?.word ?? exam?.unitWord ?? "";
+  d.log("exam", { class: k.name, found: !!exam, name: exam?.name ?? null, date: exam?.date ?? null, units: exam?.units ?? [], from: exam?.from ?? null, told: told?.units ?? null });
+  if (!units.length && !everything) {
+    // never a made-up date or chapter: say what was found and ask
+    const text = exam ? `${examLine(k.name, exam)} I couldn't find what it covers. Which chapters?` : `I couldn't find your next ${k.name} exam in D2L. What does it cover?`;
+    return { ok: true, kind: "ask", say: text, exam };
+  }
+  const covers = everything && !units.length ? "everything so far" : unitsLabel(unitWord, units);
+
+  // 2. the class's own material
+  say(`Getting your ${k.name} files for ${covers}…`);
+  const topics = d.d2l ? await safe(d.topics(), []) : [];
+  const picks = pickFiles(topics, units, everything && !units.length);
+  const material: GuideMaterial = { files: [], pdfs: [], syllabus: "", homework: [], notes: [] };
+  for (const t of picks) {
+    const got = await safe(d.readTopic(t), null);
+    if (got?.pdf && material.pdfs.length < 4) material.pdfs.push({ name: t.Title, b64: got.pdf });
+    else if (got?.text?.trim()) material.files.push({ name: t.Title, text: got.text.slice(0, 14000) });
+  }
+  material.syllabus = syl ? (units.length ? syllabusTopics(syl.text, units) : syl.text.slice(0, 2000)) : "";
+  const hw = d.d2l ? await safe(d.homework(), []) : [];
+  material.homework = [...new Set(hw.filter((h) => (units.length ? (coverage(h)?.units ?? []).some((u) => units.includes(u)) : true)))].slice(0, 12);
+  const notes = d.notes();
+  material.notes = (units.length ? notes.filter((n) => (coverage(`${n.title} ${n.body.slice(0, 400)}`)?.units ?? []).some((u) => units.includes(u))) : notes).slice(0, 6).map((n) => ({ title: n.title, body: n.body.slice(0, 6000) }));
+  const sources = [...material.files.map((f) => f.name), ...material.pdfs.map((f) => f.name), ...(material.syllabus && syl ? [syl.title || "Syllabus"] : []), ...material.notes.map((n) => `your note "${n.title}"`)];
+  const fromD2l = material.files.length + material.pdfs.length > 0;
+  const fromClass = sources.length > 0;
+  d.log("material", { class: k.name, covers, files: [...material.files, ...material.pdfs].map((f) => f.name.slice(0, 60)), syllabus: !!material.syllabus, homework: material.homework.map((h) => h.slice(0, 60)), notes: material.notes.map((n) => n.title.slice(0, 60)), topics: topics.length });
+
+  // 3. write it
+  say("Writing your study guide…");
+  const w = await d.write({ className: k.name, exam, covers, material, fromClass });
+  if (!w.ok) return { ok: false, text: w.text };
+  const line = exam ? examLine(k.name, told ? { ...exam, units: [], unitWord: "" } : exam) : "";
+  const title = `${k.name}: ${exam?.name && exam.name !== "your next exam" ? exam.name : "exam"} study guide`;
+  const body = guideBody({ examLine: line, sections: w.sections, sources, className: k.name });
+
+  // 4. Milo's own copy always; Google Docs when it's connected
+  const note = d.saveNote({ title, course: k.name, body });
+  let docUrl: string | null = null;
+  let connect = false;
+  let filed = false;
+  let docFailed = false;
+  if (!d.google.connected()) connect = true;
+  else {
+    try {
+      const doc = await d.google.create([GUIDE_FOLDER, k.name.replace(/[\\/]+/g, " ").trim()], title, body);
+      docUrl = doc.url;
+      filed = doc.filed;
+      d.linkNote(note.id, doc.url);
+    } catch (e) {
+      if (/connect google/i.test((e as Error).message)) connect = true;
+      else docFailed = true;
+      d.log("doc_failed", { error: (e as Error).message.slice(0, 120) });
+    }
+  }
+  d.log("built", { class: k.name, sections: w.sections.length, sources: sources.length, fromClass, doc: !!docUrl, filed, connect, chars: body.length });
+
+  // 5. say what it is, plainly
+  const where = docUrl ? (filed ? `It's in Google Docs, in ${GUIDE_FOLDER}, ${k.name}.` : "It's in Google Docs. Connect Google again and I'll file guides in a Milo Study Guides folder.") : connect ? "Google isn't connected, so it's only in Milo's notes. Want to connect?" : docFailed ? "I couldn't save it to Google Docs, so it's in Milo's notes." : "";
+  const n = material.files.length + material.pdfs.length;
+  const from = fromD2l
+    ? `I built it from ${n} class file${n === 1 ? "" : "s"}.`
+    : fromClass
+      ? `I couldn't find your ${k.name} files in D2L, so this one is from ${material.notes.length ? "your saved notes" : "your syllabus"}.`
+      : `I couldn't find your ${k.name} files in D2L, so this one is from general textbook topics. Want me to use something else?`;
+  return { ok: true, kind: "built", say: [line, from, where].filter(Boolean).join(" "), noteId: note.id, docUrl, connect, sources, fromClass, exam, title };
+}
+
+// ---------- the Google Doc ----------
+/** The guide as plain text plus the Docs requests that style it (title, headings, bullets), last to first so
+ *  earlier ranges don't move. (pure) */
+export function docRequests(title: string, body: string): { text: string; requests: unknown[] } {
+  const lines = [`# ${title}`, ...body.split("\n")];
+  let text = "";
+  const marks: { start: number; end: number; kind: "h1" | "h2" | "bullet" }[] = [];
+  for (const raw of lines) {
+    const kind = /^#\s/.test(raw) ? "h1" : /^##\s/.test(raw) ? "h2" : /^\s*[-•*]\s/.test(raw) ? "bullet" : null;
+    const l = raw.replace(/^#{1,2}\s*/, "").replace(/^\s*[-•*]\s*/, "");
+    const start = 1 + text.length; // a Doc's body starts at index 1
+    text += `${l}\n`;
+    if (kind && l) marks.push({ start, end: start + l.length + 1, kind });
+  }
+  const requests: unknown[] = [];
+  for (const m of marks) {
+    if (m.kind === "bullet") continue;
+    requests.push({ updateParagraphStyle: { range: { startIndex: m.start, endIndex: m.end }, paragraphStyle: { namedStyleType: m.kind === "h1" ? "TITLE" : "HEADING_2" }, fields: "namedStyleType" } });
+  }
+  // bullets: one request per run, from the end (making bullets removes no characters here, but keep it safe)
+  const runs: { start: number; end: number }[] = [];
+  for (const m of marks.filter((x) => x.kind === "bullet")) {
+    const last = runs[runs.length - 1];
+    if (last && last.end === m.start) last.end = m.end;
+    else runs.push({ start: m.start, end: m.end });
+  }
+  for (const r of runs.reverse()) requests.push({ createParagraphBullets: { range: { startIndex: r.start, endIndex: r.end }, bulletPreset: "BULLET_DISC_CIRCLE_SQUARE" } });
+  return { text, requests };
+}
