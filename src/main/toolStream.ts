@@ -103,3 +103,51 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
     return { ok: false, text: "the answer came back cut off" };
   }
 }
+
+/** Read a plain text answer as it streams (SSE): onText gets each new piece. Returns the whole text. */
+export async function streamText(body: Record<string, unknown>, onText: (piece: string) => void): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
+  let res: Response;
+  try {
+    res = await anthropic({ ...body, stream: true });
+  } catch (e) {
+    return { ok: false, text: (e as Error).message };
+  }
+  if (!res.ok || !res.body) {
+    const limit = await limitText(res).catch(() => null);
+    return { ok: false, text: limit ?? `stream failed (${res.status})` };
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let text = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const data = chunk
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trim())
+        .join("");
+      if (!data) continue;
+      let evt: { type: string; delta?: { type: string; text?: string }; error?: { message?: string } };
+      try {
+        evt = JSON.parse(data);
+      } catch {
+        continue;
+      }
+      if (evt.type === "content_block_delta" && evt.delta?.type === "text_delta" && evt.delta.text) {
+        text += evt.delta.text;
+        onText(evt.delta.text);
+      } else if (evt.type === "error") {
+        bb("stream", "error", { message: evt.error?.message?.slice(0, 160) });
+        return { ok: false, text: evt.error?.message ?? "stream error" };
+      }
+    }
+  }
+  return { ok: true, text };
+}

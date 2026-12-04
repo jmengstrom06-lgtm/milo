@@ -7,6 +7,7 @@ import { rulesPrompt } from "./classRules";
 import { contextPrompt } from "./studentContext";
 import { loadRules } from "./classRulesStore";
 import { reexplainPrompt, type Again } from "./lessonParts";
+import { streamText, streamTool } from "./toolStream";
 // Milo's brain: all Anthropic API calls live in the main process,
 // so the API key never touches the renderer.
 
@@ -353,6 +354,22 @@ export async function askMilo(history: ChatMessage[]): Promise<{ ok: boolean; te
   return { ok: true, text: text || "Hmm, I blanked on that one. Try again?" };
 }
 
+/** The same answer as askMilo, streamed: onText gets each piece as it arrives, so his voice can start on the
+ *  first sentence. remember=false (a reply started early, before the router confirmed it's chat): nothing is
+ *  noted until the app uses it (noteChat). */
+export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, stream = streamText): Promise<{ ok: boolean; text: string }> {
+  const tier = chatTier(history);
+  const r = await stream({ model: models[tier](), max_tokens: 600, system: chatPrompt(), messages: history.slice(-20) }, onText);
+  if (!r.ok) return remember ? askMilo(history) : { ok: false, text: r.text }; // the stream failed: today's way (an early one: the page asks again)
+  const text = r.text.trim();
+  if (text && remember) noteTurn([...history, { role: "assistant", content: text }], extractFacts);
+  return { ok: true, text: text || "Hmm, I blanked on that one. Try again?" };
+}
+/** A reply that was started early was used after all: note it like any other. */
+export function noteChat(history: ChatMessage[], text: string) {
+  if (text) noteTurn([...history, { role: "assistant", content: text }], extractFacts);
+}
+
 const FACTS_TOOL = {
   name: "save_facts",
   description: "Save lasting facts about the student.",
@@ -447,6 +464,152 @@ If there is nothing to help with, set found=false and use intro to say so playfu
   out.intro = noSetTalk(out.intro ?? "");
   out.summary = noSetTalk(out.summary ?? "");
   out.target = out.target ?? null;
+  return { ok: true, data: out };
+}
+
+// ---- the fast look (src/main/lookFast.ts): find the problem first, stream the lesson at the same time ----------
+
+const LOCATE_PROBLEM_TOOL = {
+  name: "locate_problem",
+  description: "Find the one problem the student means on their screen, and its printed parts. No lesson.",
+  input_schema: {
+    type: "object",
+    properties: {
+      found: { type: "boolean", description: "True if the problem they mean is on screen." },
+      target_label: { type: "string", description: "The problem's number or letter as printed ('37', 'Q5'), or empty if it has none." },
+      target: {
+        type: "object",
+        description: "Pixel box of that whole problem block (its card/box if it has one), x,y = top-left.",
+        properties: { x: { type: "number" }, y: { type: "number" }, width: { type: "number" }, height: { type: "number" } },
+        required: ["x", "y", "width", "height"],
+      },
+      problem_text: { type: "string", description: "The problem's text exactly as printed, part labels included. Up to 120 words." },
+      parts: {
+        type: "array",
+        description: "ONLY sub-parts PRINTED with their own labels, like (a), (b), (c), in printed order. Empty when none are printed. Never invent parts.",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string", description: "Just the letter or numeral as printed: 'a'." },
+            starts: { type: "string", description: "The first few words printed right after the label." },
+            x: { type: "number" },
+            y: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
+          },
+          required: ["label", "starts", "x", "y", "width", "height"],
+        },
+      },
+    },
+    required: ["found", "target_label", "target", "problem_text", "parts"],
+  },
+};
+export type ProblemFound = { found: boolean; target_label?: string; target?: { x: number; y: number; width: number; height: number } | null; problem_text?: string; parts?: TeachPart[] };
+
+/** The small fast call: where the problem is and its printed parts (pixels of the screenshot). No lesson text. */
+export async function locateProblem(
+  jpegBase64: string,
+  size: { width: number; height: number },
+  request: string,
+  hints: { pointer?: { x: number; y: number } } = {}
+): Promise<ApiOk<ProblemFound> | ApiErr> {
+  return callTool<ProblemFound>(
+    {
+      model: models.fast(),
+      max_tokens: 900,
+      system: `You find homework problems on a student's screen. Ignore Milo (a small animated character), menus, docks and browser chrome.
+Pick the problem they mean: a number they say ("37", "number four"; spoken numbers may be words) or words from it; "this one" = the problem under or nearest the POINTER if given; else the most prominent unanswered problem.
+Return its pixel box, its printed label, its text, and its parts ONLY if sub-parts are printed with their own labels like (a), (b), (c). Each part's box covers just that part's own lines. Never invent parts.`,
+      tools: [LOCATE_PROBLEM_TOOL],
+      tool_choice: { type: "tool", name: LOCATE_PROBLEM_TOOL.name },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpegBase64 } },
+            {
+              type: "text",
+              text:
+                `The screenshot is ${size.width}x${size.height} pixels.\n` +
+                (hints.pointer ? `POINTER (student's mouse) is at x=${Math.round(hints.pointer.x)}, y=${Math.round(hints.pointer.y)}.\n` : "") +
+                `Student says: "${String(request ?? "").trim().slice(0, 300) || "help me with this"}"`,
+            },
+          ],
+        },
+      ],
+    },
+    LOCATE_PROBLEM_TOOL.name
+  );
+}
+
+/** The lesson tool with its fields in speaking order (the problem's label and box first, then the lines), so the
+ *  stream hands over part A's lines while the rest is still being written. Milo already named the problem out
+ *  loud, so there is no intro to wait for. */
+export const STREAM_TEACH_TOOL = (() => {
+  const p = TEACH_TOOL.input_schema.properties;
+  const { found, target_label, target, topic, steps, parts, problem_text, answer, check_question, summary, others } = p;
+  return {
+    ...TEACH_TOOL,
+    input_schema: {
+      ...TEACH_TOOL.input_schema,
+      properties: { found, target_label, target, topic, steps, parts, problem_text, answer, check_question, summary, others, intro: { type: "string", description: "Leave empty: Milo already said which problem it is." } },
+      required: ["found", "target_label", "topic", "steps", "answer", "check_question", "summary"],
+    },
+  };
+})();
+
+/** The lesson, streamed: onPartial gets the tool input's JSON as it grows (lookFast.StepReader reads it). */
+export async function streamLesson(
+  jpegBase64: string,
+  size: { width: number; height: number },
+  mode: Mode,
+  request: string,
+  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number } },
+  onPartial: (json: string) => void,
+  stream: typeof streamTool = streamTool
+): Promise<ApiOk<TeachResult> | ApiErr> {
+  const system = `${persona()}
+You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome.
+Never say you can't type, click or fill things in: Milo can. This view explains ONE problem: if they asked for several, do the FIRST one, and never promise to go on or wait.
+Choosing the target question: a FOCUS box if given; else the one they name (a number like "4" or "number four", a letter, a topic); "this one" = under or nearest the POINTER; else the most prominent unanswered question.
+${MODE_RULES[mode]}
+${PARTS_RULES}
+Write the fields in this order: found, target_label, target, topic, then the steps one by one in speaking order (part a's steps first), then the rest. Milo already said which problem it is: leave "intro" empty and start right in on the first step.
+Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols, say numbers in words if needed).
+If there is nothing to help with, set found=false.`;
+  const r = await stream<TeachResult>(
+    {
+      max_tokens: 4000,
+      system,
+      tools: [STREAM_TEACH_TOOL],
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpegBase64 } },
+            {
+              type: "text",
+              text:
+                `The screenshot is ${size.width}x${size.height} pixels.\n` +
+                (hints.focus ? `FOCUS box: x=${Math.round(hints.focus.x)}, y=${Math.round(hints.focus.y)}, width=${Math.round(hints.focus.width)}, height=${Math.round(hints.focus.height)}.\n` : "") +
+                (hints.pointer ? `POINTER (student's mouse) is at x=${Math.round(hints.pointer.x)}, y=${Math.round(hints.pointer.y)}.\n` : "") +
+                `Student says: "${String(request ?? "").trim() || "Milo, help me with this."}"`,
+            },
+          ],
+        },
+      ],
+    },
+    STREAM_TEACH_TOOL.name,
+    onPartial
+  );
+  if (!r.ok) return r;
+  const out = unwrapJsonFields(r.data ?? ({} as TeachResult), STREAM_TEACH_TOOL.input_schema);
+  out.steps = (Array.isArray(out.steps) ? out.steps : []).filter((s) => s && typeof s.say === "string" && s.say.trim());
+  out.intro = noSetTalk(out.intro ?? "");
+  out.summary = noSetTalk(out.summary ?? "");
+  out.target = out.target ?? null;
+  out.found = out.found !== false;
+  if (out.found && !out.steps.length) return { ok: false, text: "the lesson came back empty" };
   return { ok: true, data: out };
 }
 

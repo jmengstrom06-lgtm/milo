@@ -112,7 +112,21 @@ contextBridge.exposeInMainWorld("milo", {
     note: (n: Record<string, unknown>) => ipcRenderer.send("milo:convo-note", n),
     draftGuard: (ask: string) => ipcRenderer.invoke("milo:discussion-guard", ask),
   },
-  look: (mode: string, request: string, focus?: unknown, again?: unknown) => ipcRenderer.invoke("milo:look", mode, request, focus ?? null, again ?? null),
+  look: (mode: string, request: string, focus?: unknown, again?: unknown, opts?: unknown) => ipcRenderer.invoke("milo:look", mode, request, focus ?? null, again ?? null, opts ?? null),
+  precapture: () => ipcRenderer.invoke("milo:precapture"),
+  lookForget: () => ipcRenderer.send("milo:look-forget"),
+  onLookProgress: (fn: (ev: Record<string, unknown>) => void) => {
+    const h = (_e: unknown, ev: Record<string, unknown>) => fn(ev);
+    ipcRenderer.on("milo:look-progress", h);
+    return () => ipcRenderer.removeListener("milo:look-progress", h);
+  },
+  askStream: (id: string, history: unknown, remember?: boolean) => ipcRenderer.invoke("milo:ask-stream", id, history, remember !== false),
+  askUsed: (id: string) => ipcRenderer.send("milo:ask-used", id),
+  onAskChunk: (fn: (c: { id: string; text: string }) => void) => {
+    const h = (_e: unknown, c: { id: string; text: string }) => fn(c);
+    ipcRenderer.on("milo:ask-chunk", h);
+    return () => ipcRenderer.removeListener("milo:ask-chunk", h);
+  },
   regionCheck: () => ipcRenderer.invoke("milo:region-check"),
   refine: (box: unknown, topic: string) => ipcRenderer.invoke("milo:refine", box, topic),
   check: (lesson: unknown, answer: string) => ipcRenderer.invoke("milo:check", lesson, answer),
