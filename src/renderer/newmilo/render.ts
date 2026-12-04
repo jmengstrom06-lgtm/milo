@@ -64,6 +64,7 @@ uniform vec4 uRipple; uniform float uLen;
 ${EDGE}
 out vec4 o;
 void main(){
+  vec2 nrm = normalize(vN); // per pixel: the edge and its light follow the curve, not the segments
   float d = abs(vAcross);
   float a = vA * uAlpha * edgeFade();
   float cov = clamp(vHw - d + 0.5, 0.0, 1.0) * clamp(vHw * 1.6, 0.0, 1.0);
@@ -76,15 +77,15 @@ void main(){
   if (uMode == 1) { float al = cov * a; o = vec4(vec3(0.012, 0.008, 0.02) * al, al); return; }
   // rim light: a thin band just inside the up-facing edge
   float bw = 1.1 * uDpr;
-  float b1 = clamp(1.0 - (vHw - vAcross) / bw, 0.0, 1.0) * smoothstep(0.05, 0.55, -vN.y);
-  float b2 = clamp(1.0 - (vHw + vAcross) / bw, 0.0, 1.0) * smoothstep(0.05, 0.55, vN.y);
+  float b1 = clamp(1.0 - (vHw - vAcross) / bw, 0.0, 1.0) * smoothstep(0.05, 0.55, -nrm.y);
+  float b2 = clamp(1.0 - (vHw + vAcross) / bw, 0.0, 1.0) * smoothstep(0.05, 0.55, nrm.y);
   float rim = max(b1, b2) * cov;
   float dist = length(gl_FragCoord.xy - uOrb) / uDpr;
   float near = exp(-dist * dist / (uRimSigma * uRimSigma));
   // the corona (mic off): on the edge that faces away from him, all along the lid
   vec2 away = gl_FragCoord.xy - uOrb; away.y = -away.y; away /= max(length(away), 1e-3);
-  float out1 = smoothstep(0.0, 0.35, dot(vN, away));
-  float out2 = smoothstep(0.0, 0.35, -dot(vN, away));
+  float out1 = smoothstep(0.0, 0.35, dot(nrm, away));
+  float out2 = smoothstep(0.0, 0.35, -dot(nrm, away));
   float corona = max(clamp(1.0 - (vHw - vAcross) / bw, 0.0, 1.0) * out1, clamp(1.0 - (vHw + vAcross) / bw, 0.0, 1.0) * out2) * cov;
   float I = rim * (uRimBase + uRimGain * near * 1.7) + corona * uCorona * 0.85;
   float rr = abs(abs(vS - uRipple.x) - uRipple.y);
@@ -192,7 +193,7 @@ function miterAt(P: V[], i: number): { x: number; y: number; s: number } {
  *  ribbon into spikes. The glow is soft anyway, so the rounder path doesn't show. */
 function softLine(line: LineDraw): LineDraw {
   let P = line.P;
-  for (let pass = 0; pass < 24; pass++) P = P.map((p, i) => (i === 0 || i === P.length - 1 ? p : { x: (P[i - 1].x + 2 * p.x + P[i + 1].x) / 4, y: (P[i - 1].y + 2 * p.y + P[i + 1].y) / 4 }));
+  for (let pass = 0; pass < 80; pass++) P = P.map((p, i) => (i === 0 || i === P.length - 1 ? p : { x: (P[i - 1].x + 2 * p.x + P[i + 1].x) / 4, y: (P[i - 1].y + 2 * p.y + P[i + 1].y) / 4 }));
   return { ...line, P };
 }
 /** The line's length (for fading the glow out toward its ends). */

@@ -4,6 +4,9 @@
 // tests can step it frame by frame.
 import {
   arcLengths,
+  blendCurves,
+  centripetal,
+  fair,
   CHECK,
   CHECK_DROP_DIR,
   CHECK_REST,
@@ -128,6 +131,7 @@ function keep<T>(a: T[], ok: (x: T) => boolean) {
   a.length = j;
 }
 const ease = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const smooth01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
 
@@ -159,7 +163,9 @@ export class MiloMotion {
   private prev: Moment;
   private since = 0;
   private facing: 1 | -1 = 1;
-  private lineOff: Spring[] = [];
+  /** the line on screen when the moment changed, and how much of it still shows (a spring from 1 to 0) */
+  private morphFrom: V[] | null = null;
+  private morphW: Spring = { x: 0, v: 0 };
   private orbOff: Spring[] = [{ x: 0, v: 0 }, { x: 0, v: 0 }];
   private omega = MORPH_OMEGA;
   private shown: V[] = [];
@@ -189,7 +195,6 @@ export class MiloMotion {
     const p = this.pose(start, 0, { moment: start, micLevel: 0, speechLevel: null, stepsDone: 0, stepsTotal: 0, origin: v(0, 0), reduced: false });
     this.shown = p.P.map((q) => v(q.x, q.y));
     this.orbShown = v(p.M.x, p.M.y);
-    for (let i = 0; i < 2 * N; i++) this.lineOff.push({ x: 0, v: 0 });
   }
 
   /** The target pose of a moment (before springs), facing applied. */
@@ -214,7 +219,7 @@ export class MiloMotion {
         return weavePose(this.t, inp.reduced);
       case "read": {
         const r = readPose(ts);
-        const alpha = r.P.map((_, i) => (i >= r.k ? 1 : Math.exp(-(r.k - i) / 24)));
+        const alpha = r.P.map((_, i) => (i >= r.k ? 1 : Math.exp(-((r.k - i) * 128) / (N * 24))));
         return { ...r, alpha, orbAlpha: r.fadeIn };
       }
       case "ink":
@@ -226,7 +231,7 @@ export class MiloMotion {
 
   private inkPose(ts: number, reduced: boolean): Pose & { alpha: number[] } {
     const p = reduced ? 1 : ease(ts / INK_DRAW);
-    const edge = 3; // soft pen tip, in points
+    const edge = N / 40; // soft pen tip, in points
     const alpha = CHECK.map((_, i) => clamp01((p * (N - 1) + edge - i) / edge));
     let M: V;
     if (reduced || ts >= INK_SETTLE) M = CHECK_REST;
@@ -248,7 +253,9 @@ export class MiloMotion {
   }
 
   /** Where the orb is during the Signature (with the loop flourish), and "up" relative to his travel. */
-  private sigOrb(ts: number, reduced: boolean): { M: V; u: V; lift: number } {
+  /** (`pen`: where the pen touches the line. The loop is the orb's flourish only: the line he writes is his
+   *  travel, so it is one smooth stroke with no cusp where the loop and the travel would cancel.) */
+  private sigOrb(ts: number, reduced: boolean): { M: V; u: V; lift: number; pen: V } {
     const d = this.dir;
     // "up" relative to the way he travels, always toward the top of the screen
     let u = v(d.y, -d.x);
@@ -260,13 +267,12 @@ export class MiloMotion {
       off = v(d.x * FLOURISH_R * Math.sin(th) + u.x * FLOURISH_R * (1 - Math.cos(th)), d.y * FLOURISH_R * Math.sin(th) + u.y * FLOURISH_R * (1 - Math.cos(th)));
       lift = 5 * Math.sin((Math.PI * ts) / FLOURISH);
     }
-    return { M: v(off.x, 4 + off.y - lift), u, lift };
+    return { M: v(off.x, 4 + off.y - lift), u, lift, pen: v(-u.x * REST_OFFSET, 4 - lift - u.y * REST_OFFSET) };
   }
 
   private signaturePose(ts: number, inp: MotionInput): Pose & { alpha: number[] } {
     const d = this.dir;
-    const { M, u, lift } = this.sigOrb(ts, inp.reduced);
-    const tip = v(M.x - u.x * REST_OFFSET, M.y - u.y * REST_OFFSET);
+    const { M, lift, pen: tip } = this.sigOrb(ts, inp.reduced);
     // the line: what he has written behind him (in the world, so it stays put as he travels), then a little ahead
     const o = inp.origin;
     const raw: V[] = [];
@@ -285,13 +291,27 @@ export class MiloMotion {
     // a pen line is smooth: take the frame-to-frame wobble out of what was laid down
     for (let pass = 0; pass < 3; pass++)
       for (let i = 1; i < raw.length - 1; i++) raw[i] = v((raw[i - 1].x + 2 * raw[i].x + raw[i + 1].x) / 4, (raw[i - 1].y + 2 * raw[i].y + raw[i + 1].y) / 4);
-    for (let s = 2; s <= AHEAD; s += 2) {
-      const w = 1.2 * Math.sin((Math.PI * s) / AHEAD); // a cursive lilt
-      raw.push(v(tip.x + d.x * s + u.x * w, tip.y + d.y * s + u.y * w));
+    // just ahead of him: the pen leaves the tip the way the ink was already going and eases round to his
+    // heading, so the stroke never turns a corner where old ink meets new
+    const before = raw.length > 1 ? raw[raw.length - 2] : null;
+    const bl = before ? Math.hypot(tip.x - before.x, tip.y - before.y) : 0;
+    const t0 = before && bl > 0.3 ? v((tip.x - before.x) / bl, (tip.y - before.y) / bl) : d;
+    let pen = v(tip.x, tip.y);
+    for (let s = 1; s <= AHEAD; s += 1) {
+      const f = smooth01(s / AHEAD);
+      let hx = t0.x + (d.x - t0.x) * f;
+      let hy = t0.y + (d.y - t0.y) * f;
+      const hl = Math.hypot(hx, hy);
+      if (hl < 1e-3) (hx = d.x), (hy = d.y);
+      else (hx /= hl), (hy /= hl);
+      pen = v(pen.x + hx, pen.y + hy);
+      raw.push(pen);
       vals.push(1 - 0.75 * (s / AHEAD) ** 2);
     }
-    const r = resampleWith(raw, vals);
-    return { P: r.P, M, k: -1, lift, alpha: r.a };
+    // one flowing stroke through it all: a centripetal curve, evenly resampled, then faired
+    const c = centripetal(raw, 8, vals);
+    const r = resampleWith(c.P, c.a);
+    return { P: fair(r.P, 30), M, k: -1, lift, alpha: r.a };
   }
 
   private enter(m: Moment, inp: MotionInput) {
@@ -306,7 +326,8 @@ export class MiloMotion {
     if (inp.reduced || m === "ink") {
       // reduced motion: a simple cross-fade (the Ink always draws itself fresh in one stroke)
       this.ghost = { line: { P: this.shown.map((p) => v(p.x, p.y)), alpha: this.shownAlpha.slice(), width: this.shownWidth }, t0: this.t, dur: inp.reduced ? CROSSFADE : 0.25 };
-      for (const s of this.lineOff) (s.x = 0), (s.v = 0);
+      this.morphFrom = null;
+      this.morphW = { x: 0, v: 0 };
       if (inp.reduced) {
         this.fadeIn = 0;
         this.orbOff = [{ x: 0, v: 0 }, { x: 0, v: 0 }];
@@ -316,10 +337,8 @@ export class MiloMotion {
     }
     // morph: start from what is on screen now, spring to the new pose
     this.omega = m === "signature" ? SIG_OMEGA : MORPH_OMEGA;
-    for (let i = 0; i < N; i++) {
-      this.lineOff[2 * i].x = this.shown[i].x - target.P[i].x;
-      this.lineOff[2 * i + 1].x = this.shown[i].y - target.P[i].y;
-    }
+    this.morphFrom = this.shown.map((p) => v(p.x, p.y));
+    this.morphW = { x: 1, v: 0 };
     this.orbOff[0].x = this.orbShown.x - target.M.x;
     this.orbOff[1].x = this.orbShown.y - target.M.y;
   }
@@ -337,10 +356,11 @@ export class MiloMotion {
     const m = this.moment;
     const tgt = this.pose(m, ts, inp);
 
-    // springs settle every offset to zero
-    for (let i = 0; i < 2 * N; i++) this.lineOff[i] = springStep(this.lineOff[i], this.omega, dt);
+    // springs settle the old shape away and the orb onto his new spot
+    this.morphW = springStep(this.morphW, this.omega, dt);
     this.orbOff = [springStep(this.orbOff[0], ORB_OMEGA, dt), springStep(this.orbOff[1], ORB_OMEGA, dt)];
-    const P = tgt.P.map((p, i) => v(p.x + this.lineOff[2 * i].x, p.y + this.lineOff[2 * i + 1].x));
+    if (this.morphFrom && this.morphW.x < 1e-4) this.morphFrom = null;
+    const P = this.morphFrom ? blendCurves(this.morphFrom, tgt.P, this.morphW.x) : tgt.P;
     const orb = v(tgt.M.x + this.orbOff[0].x, tgt.M.y + this.orbOff[1].x);
 
     // scalar looks ease toward the moment's own
@@ -438,8 +458,8 @@ export class MiloMotion {
     // the pen: while he travels, his ink is laid down in the world
     if (this.moment === "signature") {
       const ts = this.t - this.since;
-      const { M, u } = this.sigOrb(ts, inp.reduced);
-      const w = v(o.x + M.x - u.x * REST_OFFSET, o.y + M.y - u.y * REST_OFFSET);
+      const { pen } = this.sigOrb(ts, inp.reduced);
+      const w = v(o.x + pen.x, o.y + pen.y);
       const last = this.ink[this.ink.length - 1];
       if (!last || Math.hypot(w.x - last.x, w.y - last.y) > 0.75) this.ink.push({ x: w.x, y: w.y, t: this.t, dusted: false });
     }
@@ -478,7 +498,12 @@ export class MiloMotion {
     const out: Sprite[] = [];
     const o = inp.origin;
     // trail: soft gaussians along the recent path, only when he moves fast enough to leave one
-    const tr = this.trail;
+    // the path is a smooth curve through where he has been (frames can be far apart on a fast move)
+    let tr = this.trail;
+    if (tr.length > 2) {
+      const c = centripetal(tr.map((q) => v(q.x, q.y)), 4, tr.map((q) => q.t));
+      tr = c.P.map((p, i) => ({ x: p.x, y: p.y, t: c.a[i] }));
+    }
     if (tr.length > 1) {
       let made = 0;
       const step = 2.5;

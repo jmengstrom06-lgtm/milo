@@ -12,6 +12,15 @@ import {
   ECLIPSE_BASE_Y,
   eclipsePose,
   INK_OFFSET,
+  MAX_SEG,
+  taper,
+  blendCurves,
+  LISTEN,
+  REST,
+  SLEEP,
+  SPEAK,
+  OFFER,
+  READ,
   INK_ORB_SCALE,
   ORB_R,
   FLAT_Y,
@@ -34,6 +43,7 @@ import { homeMoment, momentFor, MOMENTS, stitchCount, type Moment, type MomentSi
 import { CROSSFADE, FLOURISH, INK_SETTLE, MiloMotion, MORPH_OMEGA, type Frame, type MotionInput } from "../src/renderer/newmilo/motion";
 import { settleTime, springStep } from "../src/renderer/newmilo/spring";
 import { START } from "../src/renderer/characterState";
+import { mirror as mirrorPose } from "../src/renderer/newmilo/geometry";
 
 const finite = (P: V[]) => P.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
 const input = (moment: Moment, p: Partial<MotionInput> = {}): MotionInput => ({ moment, micLevel: 0, speechLevel: null, stepsDone: 0, stepsTotal: 0, origin: { x: 500, y: 500 }, reduced: false, ...p });
@@ -356,5 +366,96 @@ describe("with the new look off, it does nothing", () => {
     expect(readLookMirror({ getItem: () => "0" })).toBe(false);
     expect(readLookMirror({ getItem: () => null })).toBe(false);
     expect(readLookMirror(null)).toBe(false);
+  });
+});
+
+describe("sleek curves: the bend only ever changes gradually", () => {
+  /** each segment's turn from the one before (radians) */
+  const turns = (P: V[]) => {
+    const out: number[] = [];
+    for (let i = 1; i < P.length - 1; i++) {
+      let d = Math.atan2(P[i + 1].y - P[i].y, P[i + 1].x - P[i].x) - Math.atan2(P[i].y - P[i - 1].y, P[i].x - P[i - 1].x);
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      out.push(d);
+    }
+    return out;
+  };
+  /** the biggest change in turning between neighbouring segments (a kink or a flat spot shows up here) */
+  const roughness = (P: V[], skip: number[] = []) => {
+    const t = turns(P);
+    let worst = 0;
+    for (let i = 1; i < t.length; i++) if (!skip.some((k) => Math.abs(i - k) < 4)) worst = Math.max(worst, Math.abs(t[i] - t[i - 1]));
+    return worst;
+  };
+  const longest = (P: V[]) => Math.max(...P.slice(1).map((p, i) => Math.hypot(p.x - P[i].x, p.y - P[i].y)));
+  // a perfect circle of radius r sampled every 0.75px turns by 0.75/r per segment and that never changes; these
+  // limits allow only a tiny change per segment (well under a tenth of a degree)
+  const SMOOTH = 0.0015;
+  const SMOOTH_MORPH = 0.004;
+
+  const poses: [string, V[]][] = [
+    ["rest", REST],
+    ["sleep", SLEEP],
+    ["listen", LISTEN],
+    ["speaking (still)", SPEAK],
+    ["speaking (loud)", speakPose(0.137, 1).P],
+    ["needs OK", OFFER],
+    ["mic off", ECLIPSE],
+    ["read", READ],
+    ["think", thinkPose(0.7).P],
+    ["weave", weavePose(1).P],
+  ];
+  it.each(poses)("%s: smooth everywhere, no segment over 1.5 device px at 2x", (_n, P) => {
+    expect(P.length).toBe(N);
+    expect(roughness(P)).toBeLessThan(SMOOTH);
+    expect(longest(P)).toBeLessThanOrEqual(MAX_SEG);
+  });
+  it("the check: straight strokes, smooth apart from its one real corner", () => {
+    expect(roughness(CHECK, [CHECK_VERTEX_INDEX])).toBeLessThan(1e-9);
+    expect(longest(CHECK)).toBeLessThanOrEqual(MAX_SEG);
+    const t = turns(CHECK);
+    expect(Math.abs(t[CHECK_VERTEX_INDEX - 1]) * (180 / Math.PI)).toBeGreaterThan(90); // still a sharp corner
+  });
+
+  const MORPHABLE: Moment[] = ["rest", "sleep", "listen", "think", "weave", "read", "ink", "resonance", "offering", "eclipse"];
+  it("every morph between two moments stays smooth in every frame (no flat spots, no folds)", () => {
+    for (const a of MORPHABLE)
+      for (const b of MORPHABLE) {
+        if (a === b) continue;
+        const m = new MiloMotion(a);
+        run(m, a, 1);
+        for (let i = 0; i < 48; i++) {
+          const f = m.update(1 / 60, input(b));
+          if (i % 4) continue;
+          const skip = a === "ink" || b === "ink" ? [CHECK_VERTEX_INDEX] : [];
+          expect(roughness(f.line.P, skip), `${a} -> ${b}, frame ${i}`).toBeLessThan(SMOOTH_MORPH);
+          expect(longest(f.line.P), `${a} -> ${b}, frame ${i}`).toBeLessThanOrEqual(MAX_SEG);
+        }
+      }
+  });
+  it("blending two shapes bends one into the other: even the halfway shape is smooth", () => {
+    for (const [A, B] of [[REST, LISTEN], [SLEEP, LISTEN], [READ, LISTEN], [ECLIPSE, REST], [REST, mirrorPose(REST)]] as [V[], V[]][])
+      for (const w of [0.25, 0.5, 0.75]) expect(roughness(blendCurves(A, B, w))).toBeLessThan(SMOOTH_MORPH);
+  });
+  it("the Signature's written line is one smooth stroke while he travels and as it curls into his J", () => {
+    const m = new MiloMotion("rest");
+    run(m, "rest", 1);
+    let x = 500;
+    for (let i = 0; i < 90; i++) {
+      x += 6 * Math.sin((Math.PI * i) / 90) + 1;
+      const f = m.update(1 / 60, input("signature", { origin: { x, y: 500 } }));
+      expect(roughness(f.line.P), `travel frame ${i}`).toBeLessThan(SMOOTH_MORPH);
+    }
+    for (let i = 0; i < 50; i++) expect(roughness(m.update(1 / 60, input("rest", { origin: { x, y: 500 } })).line.P), `settle frame ${i}`).toBeLessThan(SMOOTH_MORPH);
+  });
+  it("the tips taper to a fine, rounded point (no blunt end)", () => {
+    expect(taper(0)).toBe(0);
+    expect(taper(N - 1)).toBeCloseTo(0, 6);
+    expect(taper((N - 1) / 2)).toBeCloseTo(1, 6);
+    for (let i = 1; i < 12; i++) {
+      expect(taper(i)).toBeGreaterThan(taper(i - 1)); // closes smoothly toward the tip
+      expect(taper(i)).toBeLessThan(0.35);
+    }
   });
 });
