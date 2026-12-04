@@ -167,10 +167,11 @@ const KitHost = forwardRef<KitHandle, {
     }
   };
   /** Decide the class for a new task. False: Milo asked which class, and the task waits for the answer. */
-  const startTask = async (a: KitApp, request: string, again: (classId: string | null) => void, o: { soft?: boolean; classId?: string | null; followUp?: boolean } = {}): Promise<boolean> => {
-    // a follow-up on the lesson in play keeps the task's class: no new decision at all
-    if (o.followUp && task.current && o.classId === undefined) return true;
-    const d = await window.milo.kit.taskClass({ request, app: a, portal: portalNow(), soft: o.soft, followUp: o.followUp, ...(o.classId !== undefined ? { classId: o.classId } : {}) }).catch(() => null);
+  const startTask = async (a: KitApp, request: string, again: (classId: string | null) => void, o: { soft?: boolean; classId?: string | null; context?: string } = {}): Promise<boolean> => {
+    // a follow-up on a study-guide lesson: main reuses the pin only when it was made for this same lesson, under
+    // 20 minutes ago. Otherwise the class comes from the lesson itself, never from an older Kit task.
+    const lesson = o.context ? o.context.split("\n")[0].slice(0, 200) : undefined;
+    const d = await window.milo.kit.taskClass({ request, app: a, portal: portalNow(), soft: o.soft, followUp: !!o.context, lesson, context: o.context?.slice(0, 4000), ...(o.classId !== undefined ? { classId: o.classId } : {}) }).catch(() => null);
     if (!d) return true;
     if (d.ask) {
       p.ask?.(d.ask.question, [...d.ask.options.slice(0, 2).map((c) => ({ label: c.label.slice(0, 32), run: () => again(c.id) })), { label: "No class", run: () => again(null) }]);
@@ -463,7 +464,7 @@ const KitHost = forwardRef<KitHandle, {
     // the class is decided once, before anything is made: a plan (every class) or a follow-up on a lesson is
     // never held up by "which class?"
     const go = (classId?: string | null) =>
-      void startTask(a, r, (id) => go(id), { soft: !!context, followUp: !!context, classId }).then((ok) => {
+      void startTask(a, r, (id) => go(id), { soft: !!context, context, classId }).then((ok) => {
         if (!ok) return;
         if (a === "study") loadStudy(r, undefined, context);
         else if (a === "sketch") loadSketch(r, context);

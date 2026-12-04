@@ -21,7 +21,7 @@ export async function guideDeps(portal: string, k: TaskClass, store: Store, prog
   return {
     now: () => Date.now(),
     d2l: !!c,
-    calendar: async () => (await within(calendarDue(portal, 120), 12000)).filter((e) => e.courseId === c!.id).map((e) => ({ title: e.title, end: e.end })),
+    calendar: async () => (await within(calendarDue(portal, 120), 12000)).filter((e) => e.courseId === c!.id).map((e) => ({ title: e.title, end: e.end, kind: e.kind })),
     quizzes: async () => quizzesOf(await within(d2lGet<unknown>(portal, `${L}/quizzes/`), 12000)).map((q) => ({ name: q.name, due: q.due ?? q.end, about: q.about })),
     syllabus: async () => {
       const s = await within(syllabusOf(portal, c!), 20000);

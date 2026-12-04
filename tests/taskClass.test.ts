@@ -76,6 +76,18 @@ describe("the class is decided once, in order", () => {
   it("the request's own topic wins over the page ('quiz me on z-scores' with English open)", () => {
     expect(decideClass({ said: "quiz me on z-scores", classes, screen: { courseClassId: ENGL.id } }).classId).toBe(STAT.id);
   });
+  it("a topic in the student's own words saves only with one class of that subject and every subject known", () => {
+    expect(decideClass({ said: "quiz me on z-scores", classes }).classId).toBe(STAT.id);
+    // a class Milo can't place might be the one it's for: ask, best guess first
+    const odd: TaskClass = { id: "o", name: "Research Methods", code: "PSYC 30333", subject: "other" };
+    const a = decideClass({ said: "quiz me on z-scores", classes: [...classes, odd] });
+    expect([a.classId, a.ask?.options[0].id]).toEqual([null, STAT.id]);
+    // two stats classes: ask between them
+    const two = decideClass({ said: "quiz me on z-scores", classes: [...classes, { id: "x", name: "Business Statistics", code: "INSC 30313", subject: "stats" }] });
+    expect(two.classId).toBeNull();
+    // naming the class still wins, whatever the others are
+    expect(decideClass({ said: "quiz me on z-scores for my stats class", classes: [...classes, odd] }).classId).toBe(STAT.id);
+  });
   it("nothing named, nothing on screen: the last task's class, while it is fresh", () => {
     const d = decideClass({ said: "make me five more", classes, recentClassId: STAT.id });
     expect([d.classId, d.how, d.confidence]).toEqual([STAT.id, "recent", SAVE_MIN]);
@@ -151,6 +163,26 @@ describe("the pin and the helpers", () => {
     expect(p.recent(1000 + 21 * 60e3)).toBeNull();
     p.start(null, "none", 2000); // an unfiled task doesn't erase the last real class
     expect(p.recent(3000)).toBe(STAT.id);
+  });
+  it("a clash unpin: no class now, and that class is not 'the last task' for the next one", () => {
+    const p = taskPin();
+    p.start(ENGL.id, "tab", 1000);
+    const t = p.unpin(2000);
+    expect([t.classId, p.current()?.classId, p.recent(3000)]).toEqual([null, null, null]);
+    // an older, different class is still remembered
+    p.start(STAT.id, "named", 4000);
+    p.start(ENGL.id, "recent", 5000);
+    p.start(null, "none", 6000);
+    expect(p.recent(7000)).toBe(ENGL.id);
+  });
+  it("a lesson's pin is reused only inside that lesson, for 20 minutes", () => {
+    const p = taskPin();
+    p.start(STAT.id, "screen-course", 0);
+    expect(p.forLesson("bio guide", 1000)).toBeNull(); // a Kit task's pin is not the lesson's
+    const t = p.start(GEOL.id, "screen-course", 1000, "geology guide");
+    expect(p.forLesson("geology guide", 2000)?.task).toBe(t.task);
+    expect(p.forLesson("another guide", 2000)).toBeNull();
+    expect(p.forLesson("geology guide", 1000 + 21 * 60e3)).toBeNull();
   });
   it("Milo's description of the screen is kept for three minutes", () => {
     const s = seenHolder();

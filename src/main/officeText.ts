@@ -4,9 +4,11 @@
 import zlib from "node:zlib";
 import { PDFDocument } from "pdf-lib";
 
-/** The files inside a zip, from its central directory (sizes there are right even when the writer streamed). */
-export function zipEntries(buf: Buffer): Map<string, () => Buffer> {
-  const out = new Map<string, () => Buffer>();
+type Entry = { method: number; data: () => Buffer };
+/** The files inside a zip, from its central directory (sizes there are right even when the writer streamed).
+ *  Nothing is inflated here. */
+export function zipEntries(buf: Buffer): Map<string, Entry> {
+  const out = new Map<string, Entry>();
   let end = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) if (buf.readUInt32LE(i) === 0x06054b50) { end = i; break; }
   if (end < 0) return out;
@@ -20,43 +22,87 @@ export function zipEntries(buf: Buffer): Map<string, () => Buffer> {
     const clen = buf.readUInt16LE(p + 32);
     const local = buf.readUInt32LE(p + 42);
     const name = buf.toString("utf8", p + 46, p + 46 + nlen);
-    out.set(name, () => {
-      const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
-      const data = buf.subarray(start, start + size);
-      return method === 0 ? Buffer.from(data) : zlib.inflateRawSync(data, { maxOutputLength: 30e6 });
+    out.set(name, {
+      method,
+      data: () => {
+        const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+        return buf.subarray(start, start + size);
+      },
     });
     p += 46 + nlen + xlen + clen;
   }
   return out;
 }
-const unxml = (s: string) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_m, d: string) => String.fromCodePoint(Number(d)));
+const inflate = (data: Buffer, max: number) => new Promise<Buffer>((ok, no) => zlib.inflateRaw(data, { maxOutputLength: max }, (e, b) => (e ? no(e) : ok(b))));
+const unxml = (s: string) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(x[0-9a-f]{1,8}|\d{1,10});/gi, (_m, d: string) => codePoint(/^x/i.test(d) ? parseInt(d.slice(1), 16) : Number(d)));
+/** A character from its number, or nothing when the number isn't one ("&#99999999;" on a broken page). */
+const codePoint = (n: number) => (Number.isInteger(n) && n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : "");
 
-/** The words on a PowerPoint's slides, in slide order ("Slide 3: ..."), with the speaker notes. "" if it has none. */
-export function pptxText(buf: Buffer): string {
-  let files: Map<string, () => Buffer>;
+export const PPTX_LIMITS = { inflate: 60e6, slides: 300, chars: 80000 };
+/** The paragraphs of one slide's XML, one line each. A plain forward scan (no backtracking): an unclosed tag in a
+ *  broken file costs one pass, not a quadratic one. (pure) */
+export function slideWords(xml: string): string {
+  const lines: string[] = [];
+  let at = 0;
+  while (at < xml.length) {
+    const end = xml.indexOf("</a:p>", at);
+    const stop = end < 0 ? xml.length : end;
+    let line = "";
+    let i = at;
+    for (;;) {
+      const open = xml.indexOf("<a:t", i);
+      if (open < 0 || open >= stop) break;
+      const gt = xml.indexOf(">", open);
+      if (gt < 0 || gt >= stop) break;
+      const tag = xml.slice(open, gt + 1);
+      if (tag !== "<a:t>" && !tag.startsWith("<a:t ")) { i = gt + 1; continue; } // <a:tbl>, <a:tc>...
+      const close = xml.indexOf("</a:t>", gt);
+      if (close < 0 || close > stop) break;
+      line += xml.slice(gt + 1, close);
+      i = close + 6;
+    }
+    line = unxml(line).trim();
+    if (line) lines.push(line);
+    at = stop + 6;
+  }
+  return lines.join("\n");
+}
+/** The words on a PowerPoint's slides, in slide order ("Slide 3: ..."), with the speaker notes. "" if it has none.
+ *  Bounded: at most 300 slides, 60 MB inflated in all, and it stops once it has enough text. Inflating is async and
+ *  it yields between slides, so a huge deck never freezes Milo. */
+export async function pptxText(buf: Buffer, lim = PPTX_LIMITS): Promise<string> {
+  let files: Map<string, Entry>;
   try {
     files = zipEntries(buf);
   } catch {
     return "";
   }
   const num = (n: string) => Number(n.match(/(\d+)\.xml$/)?.[1] ?? 0);
-  const words = (name: string) => {
+  let left = lim.inflate;
+  const words = async (name: string) => {
+    const f = files.get(name);
+    if (!f || left <= 0) return "";
     try {
-      const xml = files.get(name)!().toString("utf8");
-      // one line per paragraph, the runs of a paragraph joined
-      return [...xml.matchAll(/<a:p\b[\s\S]*?<\/a:p>/g)].map((p) => unxml([...p[0].matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((t) => t[1]).join("")).trim()).filter(Boolean).join("\n");
-    } catch {
-      return "";
+      const raw = f.method === 0 ? f.data() : await inflate(f.data(), Math.min(20e6, left));
+      left -= raw.length;
+      return slideWords(raw.toString("utf8"));
+    } catch (e) {
+      if ((e as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") left = 0; // over the cap: stop reading this deck
+      return ""; // a broken slide: skipped
     }
   };
-  const slides = [...files.keys()].filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => num(a) - num(b));
+  const slides = [...files.keys()].filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a, b) => num(a) - num(b)).slice(0, lim.slides);
   const out: string[] = [];
+  let chars = 0;
   for (const s of slides) {
-    const body = words(s);
-    const note = files.has(`ppt/notesSlides/notesSlide${num(s)}.xml`) ? words(`ppt/notesSlides/notesSlide${num(s)}.xml`).replace(/^\d+$/gm, "").trim() : "";
+    if (chars >= lim.chars || left <= 0) break;
+    const body = await words(s);
+    const note = files.has(`ppt/notesSlides/notesSlide${num(s)}.xml`) ? (await words(`ppt/notesSlides/notesSlide${num(s)}.xml`)).replace(/^\d+$/gm, "").trim() : "";
     if (body || note) out.push(`Slide ${num(s)}: ${body}${note ? `\nNotes: ${note}` : ""}`);
+    chars += body.length + note.length;
+    await new Promise<void>((r) => setImmediate(r));
   }
-  return out.join("\n\n");
+  return out.join("\n\n").slice(0, lim.chars);
 }
 
 /** Real words, not a binary file read as if it were text: almost every character printable, and some letters. */
@@ -91,8 +137,12 @@ export function fileKind(buf: Buffer, ext = ""): FileKind {
 }
 /** A web page or text file as plain words; "" when it isn't really text. */
 export function plainText(buf: Buffer): string {
-  const t = buf.toString("utf8").replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
-  return looksLikeText(t) ? unxml(t) : "";
+  try {
+    const t = buf.subarray(0, 3e6).toString("utf8").replace(/<(script|style)\b[^>]*>[^]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+    return looksLikeText(t) ? unxml(t) : "";
+  } catch {
+    return "";
+  }
 }
 
 export type CappedPdf = { name: string; b64: string; pages: number; bytes: number };

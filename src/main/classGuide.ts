@@ -31,7 +31,7 @@ export type GuideDeps = {
   now: () => number;
   /** false: no D2L course could be matched or reached (signed out, no portal). */
   d2l: boolean;
-  calendar: () => Promise<{ title: string; end: string }[]>;
+  calendar: () => Promise<{ title: string; end: string; kind?: string }[]>;
   quizzes: () => Promise<{ name: string; due: string | null; about?: string }[]>;
   syllabus: () => Promise<{ title: string; text: string } | null>;
   announcements: () => Promise<{ title: string; text: string }[]>;
@@ -59,15 +59,23 @@ export const GUIDE_FOLDER = "Milo Study Guides";
 /** All the class text one guide may send (one bounded AI call). */
 export const TEXT_BUDGET = 70000;
 // An exam, by its own name. "Final Paper due" is a paper and "Lab 9: paired t test" is a lab: neither is an exam.
-const EXAM_WORD = /\b(final exam|final examination|midterm|mid-term|exam|examination)\b|\b(?:unit|chapter|module) test\b|\btest\s*#?\s*\d{1,2}\b/i;
+const EXAM_WORD = /\b(final exam|final examination|midterm|mid-term|exam|examination)\b|\b(?:unit|chapter|module)s?(?:\s*\d{1,2}(?:\s*(?:-|–|to|and|&)\s*\d{1,2})?)?\s+test\b|\btest\s*#?\s*\d{1,2}\b/i;
+/** A lab practical is an exam, though a lab is not. */
+const PRACTICAL = /\b(?:lab(?:oratory)? (?:practical|exam|final|midterm)|practical exam|practicals?)\b/i;
+/** "FINAL", "Midterm": the whole title. */
+const BARE = /^\s*(?:the\s+)?(?:final|finals|midterm|mid-term)\s*$/i;
 const QUIZ_WORD = /\bquiz\s*#?\s*\d{1,2}\b/i;
 const NOT_EXAM = /\b(papers?|projects?|essays?|labs?|homework|hw|discussions?|presentations?|worksheets?|practice|review|study guide|corrections?|t[- ]?tests?|z[- ]?tests?|f[- ]?tests?|test statistics?|hypothesis tests?|significance tests?|chi[- ]?squared? tests?|pre-?tests?|post-?tests?|test bank|reading|reflection|journal|survey|sign[- ]?up)\b/i;
 /** Is this title (a calendar item, a quiz, a syllabus line) an exam? `quizOk`: the student asked about a quiz. (pure) */
-export function isExam(title: string, quizOk = false): boolean {
+export function isExam(title: string, quizOk = false, typed = false): boolean {
   const t = String(title ?? "");
+  if (PRACTICAL.test(t) && !/\b(practice|review|report|write-?up)\b/i.test(t)) return true;
   if (NOT_EXAM.test(t)) return false;
-  return EXAM_WORD.test(t) || (quizOk && QUIZ_WORD.test(t));
+  // `typed`: D2L itself files it as an exam or a quiz, so "Final" or "Midterm" in its name is enough
+  return EXAM_WORD.test(t) || BARE.test(t) || (typed && /\b(final|midterm|mid-term)\b/i.test(t)) || (quizOk && QUIZ_WORD.test(t));
 }
+/** The Drive folder for a class: one spelling everywhere, so a class with "/" in its name can't get two. (pure) */
+export const folderName = (className: string) => String(className ?? "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "General";
 const UNIT = /\b(chapter|chapters|ch|chs|module|modules|unit|units|week|weeks|lecture|lectures|section|sections)\.?\s*(\d{1,2})(?:\s*(?:-|–|—|to|through|thru)\s*(\d{1,2}))?((?:\s*(?:,|and|&)\s*\d{1,2})*)/gi;
 const WORD: Record<string, string> = { ch: "chapter", chs: "chapter", chapters: "chapter", modules: "module", units: "unit", weeks: "week", lectures: "lecture", sections: "section" };
 
@@ -125,25 +133,25 @@ export function dateIn(line: string, now: number): number | null {
   return null;
 }
 const examName = (s: string) => {
-  const m = s.match(/\b(final exam|midterm(?: exam)?(?: \d)?|(?:exam|test|quiz)\s*#?\s*\d{1,2}|(?:unit|chapter|module) test|exam)\b/i);
-  return m ? m[1].replace(/\s+/g, " ").replace(/#\s*/, "").replace(/\b[a-z]/g, (c) => c.toUpperCase()) : "";
+  const m = s.match(/\b(lab(?:oratory)? practical(?: exam)?|lab exam|practical exam|final exam|midterm(?: exam)?(?: \d)?|(?:exam|test|quiz)\s*#?\s*\d{1,2}|(?:unit|chapter|module)s?(?:\s*\d{1,2}(?:\s*(?:-|–|to|and|&)\s*\d{1,2})?)?\s+test|exam|final|midterm|practical)\b/i);
+  return m ? m[1].toLowerCase().replace(/\s+/g, " ").replace(/#\s*/, "").replace(/\b[a-z]/g, (c) => c.toUpperCase()) : "";
 };
 const same = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]/g, "") === b.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** The class's next exam, from what D2L has. The date and the chapters each come from a real line; when D2L says
  *  nothing about chapters, `units` is empty (never guessed). Null: no upcoming exam was found. (pure) */
-export function findNextExam(src: { calendar: { title: string; end: string }[]; quizzes: { name: string; due: string | null; about?: string }[]; syllabus: string; announcements: { title: string; text: string }[]; now: number; quizOk?: boolean }): ExamFound | null {
-  const EXAM = { test: (t: string) => isExam(t, !!src.quizOk) };
+export function findNextExam(src: { calendar: { title: string; end: string; kind?: string }[]; quizzes: { name: string; due: string | null; about?: string }[]; syllabus: string; announcements: { title: string; text: string }[]; now: number; quizOk?: boolean }): ExamFound | null {
+  const EXAM = { test: (t: string, typed = false) => isExam(t, !!src.quizOk, typed) };
   type Cand = { name: string; at: number; text: string; from: ExamFound["from"] };
   const cands: Cand[] = [];
   const lines = src.syllabus.split(/\n|(?<=\.)\s{2,}/).map((l) => l.trim()).filter(Boolean);
   for (const e of src.calendar) {
     const at = Date.parse(e.end);
-    if (EXAM.test(e.title) && at >= src.now) cands.push({ name: examName(e.title) || e.title, at, text: e.title, from: "calendar" });
+    if (EXAM.test(e.title, e.kind === "exam" || e.kind === "quiz") && at >= src.now) cands.push({ name: examName(e.title) || e.title, at, text: e.title, from: "calendar" });
   }
   for (const qz of src.quizzes) {
     const at = qz.due ? Date.parse(qz.due) : NaN;
-    if (EXAM.test(qz.name) && at >= src.now) cands.push({ name: examName(qz.name) || qz.name, at, text: `${qz.name} ${qz.about ?? ""}`, from: "quiz" });
+    if (EXAM.test(qz.name, true) && at >= src.now) cands.push({ name: examName(qz.name) || qz.name, at, text: `${qz.name} ${qz.about ?? ""}`, from: "quiz" });
   }
   for (const l of lines) {
     if (!EXAM.test(l) || l.length > 300) continue;
@@ -281,7 +289,7 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
   if (!d.google.connected()) connect = true;
   else {
     try {
-      const doc = await d.google.create([GUIDE_FOLDER, k.name.replace(/[\\/]+/g, " ").trim()], title, body);
+      const doc = await d.google.create([GUIDE_FOLDER, folderName(k.name)], title, body);
       docUrl = doc.url;
       filed = doc.filed;
       d.linkNote(note.id, doc.url);

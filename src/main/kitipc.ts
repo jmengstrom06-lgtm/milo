@@ -10,7 +10,7 @@ import { classById, classLine, classNamed, loadClasses, parseClasses, saveClasse
 import { unfileMissing } from "./library";
 import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
-import { buildClassGuide, docRequests, GUIDE_FOLDER } from "./classGuide";
+import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
@@ -252,28 +252,35 @@ export function registerKit(d: Deps) {
   ipcMain.handle("kit:class-for", (_e, text: string) => classNamed(String(text ?? "")));
   /** A Kit task starts: decide its class ONCE (taskClass.ts) and pin it for every step that follows. `classId`:
    *  the student tapped it on Milo's "which class?" card. `soft`: never hold this one up with a question. */
-  ipcMain.handle("kit:task-class", async (_e, q: { request?: string; app?: string; portal?: string; classId?: string | null; soft?: boolean; followUp?: boolean }) => {
+  ipcMain.handle("kit:task-class", async (_e, q: { request?: string; app?: string; portal?: string; classId?: string | null; soft?: boolean; followUp?: boolean; lesson?: string; context?: string }) => {
     const s = loadClasses();
     const request = String(q?.request ?? "").slice(0, 400);
     const done = (classId: string | null, how: How, confidence: number, why: string) => {
-      const t = kitTask.start(classId, how);
+      const t = kitTask.start(classId, how, Date.now(), lesson || undefined);
       asked = 0;
       const c = classById(classId);
       bb("kit", "task_class", { task: t.task, app: q?.app ?? "", class: c?.name ?? null, how, confidence, why });
       return { task: t.task, classId: c?.id ?? null, how, class: c, ask: null, suggest };
     };
     let suggest: { id: string; label: string }[] = [];
-    // a follow-up inside the task in play (a quiz on the section just taught): the same class, never a new guess
-    const cur = kitTask.current();
-    if (q?.followUp && cur && !(q && "classId" in q && q.classId !== undefined)) {
-      const c = classById(cur.classId);
-      return { task: cur.task, classId: c?.id ?? null, how: cur.how, class: c, ask: null, suggest: [] };
+    // A follow-up on a study-guide lesson ("quiz me on this section"). The lesson is not a Kit task, so the pin
+    // is reused only when it was made for this same lesson, under 20 minutes ago. A pin from some other task
+    // (stats flashcards hours ago, then a Bio lesson) is never reused: the class is worked out from the lesson.
+    const lesson = q?.followUp ? String(q.lesson ?? "").slice(0, 200) : "";
+    const picked = !!q && "classId" in q && q.classId !== undefined;
+    const mine = lesson && !picked ? kitTask.forLesson(lesson) : null;
+    if (mine) {
+      const c = classById(mine.classId);
+      return { task: mine.task, classId: c?.id ?? null, how: mine.how, class: c, ask: null, suggest: [] };
     }
     if (q && "classId" in q && q.classId !== undefined) return done(q.classId && classById(q.classId) ? q.classId : null, "card", 1, "picked on the card");
     const said = answered();
     if (said) return done(said, "named", 0.9, "answered which class");
     const screen = await screenHints(String(q?.portal ?? "")).catch((): ScreenHints => ({}));
-    const dec = decideClass({ said: request, classes: s.classes, screen, recentClassId: kitTask.recent(), soft: !!q?.soft || SOFT_APPS.has(String(q?.app ?? "")) });
+    // a lesson is about its own guide: the section's words count as what's on screen, and the class of whatever
+    // Kit task came before it does not count at all
+    if (q?.followUp) screen.text = `${String(q.context ?? "").slice(0, 4000)}\n${screen.text ?? ""}`;
+    const dec = decideClass({ said: request, classes: s.classes, screen, recentClassId: q?.followUp ? null : kitTask.recent(), soft: !!q?.soft || SOFT_APPS.has(String(q?.app ?? "")) });
     suggest = (dec.suggest ?? []).map((c) => ({ id: c.id, label: c.name }));
     if (dec.ask) {
       asked = Date.now();
@@ -291,7 +298,7 @@ export function registerKit(d: Deps) {
     if (!clash) return { ok: true as const };
     // the set is saved unfiled until the student picks: the task has no class either, so the quiz that follows
     // records nothing under the class it clashed with
-    kitTask.start(null, "none");
+    kitTask.unpin();
     bb("kit", "file_clash", { class: classById(q?.classId ?? null)?.name ?? null, options: clash.options.map((c) => c.name) });
     askedWhichClass(convo, clash.question, clash.options, "save this to {ref}", true);
     return { ok: false as const, question: clash.question, options: clash.options.map((c) => ({ id: c.id, label: c.name })) };
@@ -383,10 +390,10 @@ export function registerKit(d: Deps) {
     try {
       // already in Docs, just not in its folder (an older sign-in): move that Doc, don't make a second one
       const docId = n.doc?.match(/\/document\/d\/([^/]+)/)?.[1];
-      if (docId && (await docsFile(docId, [GUIDE_FOLDER, n.course]).catch(() => false))) return { ok: true as const, url: n.doc!, text: `Done. It's in ${GUIDE_FOLDER}, ${n.course}.` };
+      if (docId && (await docsFile(docId, [GUIDE_FOLDER, folderName(n.course)]).catch(() => false))) return { ok: true as const, url: n.doc!, text: `Done. It's in ${GUIDE_FOLDER}, ${n.course}.` };
       if (docId) return { ok: false as const, text: "I couldn't move it. It's still in your Google Docs." };
       const d = docRequests(n.title, n.body);
-      const made = await docsCreateIn([GUIDE_FOLDER, n.course], n.title, d.text, d.requests);
+      const made = await docsCreateIn([GUIDE_FOLDER, folderName(n.course)], n.title, d.text, d.requests);
       linkNote(n.id, made.url);
       return { ok: true as const, url: made.url, text: `Done. It's in Google Docs, in ${GUIDE_FOLDER}, ${n.course}.` };
     } catch (err) {

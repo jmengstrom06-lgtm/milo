@@ -44,7 +44,7 @@ registerKit({
   setOverlayFocusable: () => {},
   activeTab: async () => screen.tab,
   windowTitle: async () => "",
-  courses: async () => [{ id: 111111, name: "Statistical Analysis", short: "Statistical Analysis", code: "INSC-20153-080" }],
+  courses: async () => [{ id: 111111, name: "Statistical Analysis", short: "Statistical Analysis", code: "INSC-20153-080" }, { id: 222222, name: "Understanding the Earth", short: "Understanding the Earth", code: "GEOL-10113-020" }],
 });
 const call = (ch: string, ...a: unknown[]) => Promise.resolve(h.handlers.get(ch)!({ sender: { send: () => {} } }, ...a));
 const memory = () => JSON.parse(fs.readFileSync(path.join(h.dir, "study-memory.json"), "utf8")).skills as Record<string, { classId?: string }>;
@@ -107,15 +107,44 @@ describe("the Dec 4 run, replayed", () => {
     expect(t.classId).toBeNull();
     expect(t.ask.options[0].id).toBe(STAT);
   });
-  it("blocker 1: a follow-up on the lesson in play keeps the task's class (no new decision, no new task)", async () => {
-    screen.tab = D2L_TAB;
-    const t = await call("kit:task-class", { request: "make flashcards on this", app: "study", portal: PORTAL });
+  it("a follow-up inside the same lesson keeps that lesson's class (no new decision, no new task)", async () => {
+    screen.tab = D2L_TAB; // the guide being taught is open in the stats course
+    const LESSON = { followUp: true, soft: true, lesson: 'From the student\'s study guide, the section "Chapter 8":', context: "Chapter 8 notes" };
+    const t = await call("kit:task-class", { request: "quiz me on this section", app: "study", portal: PORTAL, ...LESSON });
+    expect(t.classId).toBe(STAT);
     screen.tab = { url: "", title: "American Writers - ENGL 20503" }; // the student has since switched tabs
-    const f = await call("kit:task-class", { request: "quiz me on symbolism in this section", app: "study", portal: PORTAL, soft: true, followUp: true });
+    const f = await call("kit:task-class", { request: "now flashcards on it", app: "study", portal: PORTAL, ...LESSON });
     expect([f.classId, f.task]).toEqual([STAT, t.task]);
-    expect(kitTask.current()?.task).toBe(t.task);
-    await call("kit:mark", "Symbolism", true);
+    await call("kit:mark", "Margin of error", true);
     expect(lines.at(-1)).toMatchObject({ class: "Statistical Analysis", task: t.task });
+  });
+  it("re-review 1: a stats Kit task hours ago, then a Bio lesson: 'quiz me on this' is never recorded under Stats", async () => {
+    kitTask.start(STAT, "screen-course", Date.now() - 3 * 3600e3); // stats flashcards, hours ago
+    const BIO = { followUp: true, soft: true, lesson: 'From the student\'s study guide, the section "Lab 2: The Cell":', context: "Lab 2: The Cell. Organelles, mitosis and meiosis, DNA and RNA, enzymes, photosynthesis." };
+    const t = await call("kit:task-class", { request: "quiz me on this", app: "study", ...BIO });
+    expect(t.classId).not.toBe(STAT);
+    expect(t.classId).toBeNull(); // the lesson's subject is only a hint: unfiled, the science class first on the chip
+    expect(t.suggest[0].id).toBe("cmwmii5lb2");
+    await call("kit:mark", "Mitosis", true);
+    expect(memory()["Mitosis"].classId).toBeNull();
+    expect(lines.filter((l) => l.class === "Statistical Analysis")).toEqual([]);
+    // even a stats task one minute ago does not leak into the lesson
+    kitTask.forget();
+    kitTask.start(STAT, "screen-course", Date.now() - 60e3);
+    expect((await call("kit:task-class", { request: "quiz me on this", app: "study", ...BIO })).classId).toBeNull();
+    // with the Bio guide's own course open, the lesson files under that class
+    const GEO_TAB = { url: "https://tcu.brightspace.com/d2l/le/content/222222/viewContent/9/View", title: "Lab Final study guide" };
+    screen.tab = GEO_TAB;
+    kitTask.forget();
+    kitTask.start(STAT, "screen-course", Date.now() - 60e3);
+    expect((await call("kit:task-class", { request: "quiz me on this", app: "study", portal: PORTAL, ...BIO })).classId).toBe("cmwmii5lb2");
+  });
+  it("re-review 5: after a clash, the clashed class is not 'the last task' for the next request", async () => {
+    await call("kit:class-active", ENGL);
+    await call("kit:file-check", { content: `${SET.title}. ${SET.subject}`, classId: ENGL });
+    const t = await call("kit:task-class", { request: "now make a practice test", app: "study" });
+    expect(t.classId).toBeNull();
+    expect(t.ask).not.toBeNull();
   });
   it("blocker 2: after a clash the task has no class, so the quiz records nothing under the wrong one", async () => {
     await call("kit:class-active", ENGL);

@@ -102,7 +102,7 @@ export async function readTopic(portal: string, t: { Title: string; Url: string 
   // by what the file really is: a spreadsheet or a picture read as text is junk, never material (Dec 4 review)
   const kind = fileKind(buf, ext);
   if (kind === "docx") text = docxText(buf); // a .docx, even behind a link with no extension
-  else if (kind === "pptx") text = pptxText(buf);
+  else if (kind === "pptx") text = await pptxText(buf);
   else if (kind === "pdf") pdf = b64;
   else if (kind === "text") text = plainText(buf);
   return text || pdf ? { text, pdf, title: t.Title, ext } : null;
@@ -124,7 +124,7 @@ export async function syllabusSource(
     .slice(0, opts.wantAi ? 4 : 1);
   let first: Awaited<ReturnType<typeof readTopic>> = null;
   for (const { t } of ranked) {
-    const got = await readTopic(portal, t);
+    const got = await readTopic(portal, t).catch(() => null); // one unreadable page never fails the whole read
     if (!got) continue;
     first ??= got;
     if (!opts.wantAi || got.pdf || AI_WORDS.test(got.text)) return got; // PDFs: the AI reads them; text: must mention AI

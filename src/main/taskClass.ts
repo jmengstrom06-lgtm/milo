@@ -138,10 +138,13 @@ export function decideClass(q: { said: string; classes: TaskClass[]; screen?: Sc
   }
 
   // 2. the request's own topic, then what's on screen
+  // "quiz me on z-scores" saves by its topic only when exactly one class is that subject AND every class's
+  // subject is known (a class Milo can't place might be the one it's for). Otherwise ask, best guess first.
   if (saidSubject) {
     const hits = ofSubject(saidSubject);
-    if (hits.length === 1) return got(hits[0], "topic", 0.75, `topic ${saidSubject}`);
-    if (hits.length > 1) return ask(hits, `two ${saidSubject} classes`);
+    const allKnown = classes.every((c) => !!c.subject && c.subject !== "other");
+    if (hits.length === 1 && allKnown) return got(hits[0], "topic", 0.75, `topic ${saidSubject}`);
+    if (hits.length) return ask(hits, hits.length > 1 ? `two ${saidSubject} classes` : `topic ${saidSubject}, but a class has no known subject`);
   }
   const votes: { c: TaskClass; w: number; how: How; why: string }[] = [];
   const several: TaskClass[] = [];
@@ -192,16 +195,28 @@ export function fileClash(content: string, chosenId: string | null, classes: Tas
 
 /** The one task in play: its class is pinned when the task starts, and every step reads it from here. */
 export function taskPin() {
-  let cur: { task: number; classId: string | null; how: How; at: number } | null = null;
+  let cur: { task: number; classId: string | null; how: How; at: number; lesson?: string } | null = null;
   let n = 0;
   let last: { classId: string; at: number } | null = null;
   return {
-    start(classId: string | null, how: How, at = Date.now()) {
-      cur = { task: ++n, classId, how, at };
+    /** `lesson`: the study-guide lesson this task belongs to (a follow-up reuses the pin only inside it). */
+    start(classId: string | null, how: How, at = Date.now(), lesson?: string) {
+      cur = { task: ++n, classId, how, at, ...(lesson ? { lesson } : {}) };
       if (classId) last = { classId, at };
       return cur;
     },
     current: () => cur,
+    /** What Milo made clashed with the pinned class: the task has no class until the student picks, and that
+     *  class is not "the last task's class" for the next one either. */
+    unpin(at = Date.now()) {
+      if (cur?.classId && last?.classId === cur.classId) last = null;
+      cur = { task: ++n, classId: null, how: "none", at };
+      return cur;
+    },
+    /** The pin a lesson follow-up may reuse: same lesson, under 20 minutes old. */
+    forLesson(lesson: string, at = Date.now(), ttl = RECENT_MS) {
+      return cur && !!lesson && cur.lesson === lesson && at - cur.at <= ttl ? cur : null;
+    },
     /** The last task's class, while it is under 20 minutes old. */
     recent(at = Date.now(), ttl = RECENT_MS): string | null {
       return last && at - last.at <= ttl ? last.classId : null;

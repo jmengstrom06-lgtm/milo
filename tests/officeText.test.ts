@@ -2,7 +2,7 @@
 // zips are made here with node's zlib.
 import { describe, it, expect } from "vitest";
 import zlib from "node:zlib";
-import { capPdfs, fileKind, looksLikeText, plainText, pptxText, zipEntries } from "../src/main/officeText";
+import { capPdfs, fileKind, looksLikeText, plainText, pptxText, PPTX_LIMITS, slideWords, zipEntries } from "../src/main/officeText";
 
 /** A real zip (deflated entries + central directory). `streamed`: sizes only in the central directory, as some
  *  writers do. */
@@ -51,18 +51,58 @@ const PPTX = {
 };
 
 describe("PowerPoint slides are read as words", () => {
-  it("the slide text, in slide order, with the speaker notes", () => {
-    const t = pptxText(zip(PPTX));
+  it("the slide text, in slide order, with the speaker notes", async () => {
+    const t = await pptxText(zip(PPTX));
     expect(t).toBe(["Slide 1: CH08 Confidence Intervals\nProportions", "Slide 2: Margin of error\nME = z * sqrt(p-hat(1 - p-hat) / n)\nNotes: Remind them: z is 1.96 for 95%", "Slide 10: Summary & review"].join("\n\n"));
     expect(looksLikeText(t)).toBe(true);
   });
-  it("a zip whose sizes are only in the central directory still reads", () => {
-    expect(pptxText(zip(PPTX, true))).toContain("Slide 2: Margin of error");
+  it("a zip whose sizes are only in the central directory still reads", async () => {
+    expect(await pptxText(zip(PPTX, true))).toContain("Slide 2: Margin of error");
   });
-  it("not a pptx, or a broken one: empty, never junk", () => {
-    expect(pptxText(Buffer.from("not a zip at all"))).toBe("");
-    expect(pptxText(zip({ "xl/workbook.xml": "<workbook/>" }))).toBe("");
+  it("not a pptx, or a broken one: empty, never junk", async () => {
+    expect(await pptxText(Buffer.from("not a zip at all"))).toBe("");
+    expect(await pptxText(zip({ "xl/workbook.xml": "<workbook/>" }))).toBe("");
     expect(zipEntries(Buffer.alloc(10)).size).toBe(0);
+  });
+});
+
+describe("hardening (re-review)", () => {
+  it("a bad character code never throws: on a slide, or on a web page", async () => {
+    const t = await pptxText(zip({ "ppt/slides/slide1.xml": slide("Mean &#99999999; median &#55357; mode &#x1F600; &#181;") }));
+    expect(t).toBe("Slide 1: Mean  median  mode \u{1F600} \u00b5");
+    expect(plainText(Buffer.from("<p>The syllabus for this class &#99999999; lists three exams &#0; and a final.</p>"))).toBe("The syllabus for this class  lists three exams  and a final.");
+  });
+  it("at most 300 slides, and it stops once it has enough text", async () => {
+    const many: Record<string, string> = {};
+    for (let i = 1; i <= 320; i++) many[`ppt/slides/slide${i}.xml`] = slide(`Slide number ${i} talks about the normal distribution`);
+    const t = await pptxText(zip(many));
+    expect(t).toContain("Slide 300:");
+    expect(t).not.toContain("Slide 301:");
+    const short = await pptxText(zip(many), { ...PPTX_LIMITS, chars: 500 });
+    expect(short.length).toBeLessThanOrEqual(500);
+    expect(short).not.toContain("Slide 40:");
+  });
+  it("a total inflate cap: a zip bomb is cut off, what was read before it is kept", async () => {
+    const bomb = { "ppt/slides/slide1.xml": slide("Real slide about confidence intervals"), "ppt/slides/slide2.xml": `<a:p><a:r><a:t>${"A".repeat(3e6)}</a:t></a:r></a:p>`, "ppt/slides/slide3.xml": slide("After the big one") };
+    const t = await pptxText(zip(bomb), { ...PPTX_LIMITS, inflate: 1e6 });
+    expect(t).toContain("Slide 1: Real slide about confidence intervals");
+    expect(t).not.toContain("AAAA");
+    expect(t).not.toContain("Slide 3");
+  });
+  it("thousands of unclosed tags scan in one pass (no quadratic regex)", () => {
+    const t0 = Date.now();
+    expect(slideWords("<a:p><a:r><a:t>never closed ".repeat(60000))).toBe("");
+    expect(slideWords("<a:p><a:tbl><a:t>cell</a:t></a:tbl></a:p><a:p><a:t xml:space=\"preserve\">two </a:t><a:t>runs</a:t></a:p>")).toBe("cell\ntwo runs");
+    expect(Date.now() - t0).toBeLessThan(1500);
+  });
+  it("reading slides yields to the app between slides", async () => {
+    const many: Record<string, string> = {};
+    for (let i = 1; i <= 50; i++) many[`ppt/slides/slide${i}.xml`] = slide(`Slide ${i}`);
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 0);
+    await pptxText(zip(many));
+    clearInterval(timer);
+    expect(ticks).toBeGreaterThan(5);
   });
 });
 

@@ -179,7 +179,7 @@ declare global {
         setActiveClass: (id: string | null) => Promise<import("./kit/types").ClassStore>;
         classFor: (text: string) => Promise<import("./kit/types").Klass | null>;
         /** A Kit task starts: its class, decided once (or Milo's "which class?" question). */
-        taskClass: (q: { request: string; app?: string; portal?: string; classId?: string | null; soft?: boolean; followUp?: boolean }) => Promise<{ task: number; classId: string | null; how: string; class: import("./kit/types").Klass | null; suggest: { id: string; label: string }[]; ask: { question: string; options: { id: string; label: string }[] } | null }>;
+        taskClass: (q: { request: string; app?: string; portal?: string; classId?: string | null; soft?: boolean; followUp?: boolean; lesson?: string; context?: string }) => Promise<{ task: number; classId: string | null; how: string; class: import("./kit/types").Klass | null; suggest: { id: string; label: string }[]; ask: { question: string; options: { id: string; label: string }[] } | null }>;
         fileCheck: (q: { content: string; classId: string | null }) => Promise<{ ok: true } | { ok: false; question: string; options: { id: string; label: string }[] }>;
         guide: (request: string, portal?: string) => Promise<
           | { ok: true; kind: "built"; say: string; noteId: string; docUrl: string | null; connect: boolean; reconnect: boolean; sources: string[]; fromClass: boolean; title: string }

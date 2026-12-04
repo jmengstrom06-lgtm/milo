@@ -2,7 +2,7 @@
 // Dec 4 2026 (log 18:35:53): "make me a study guide for my next exam in stats" read nothing from the class and
 // was kept only in Milo's notes.
 import { describe, it, expect } from "vitest";
-import { buildClassGuide, coverage, dateIn, docRequests, examLine, findNextExam, guideBody, GUIDE_FOLDER, isExam, TEXT_BUDGET, pickFiles, unitsLabel, wantsClassGuide, type GuideDeps, type GuideMaterial, type Topic } from "../src/main/classGuide";
+import { buildClassGuide, coverage, dateIn, docRequests, examLine, findNextExam, folderName, guideBody, GUIDE_FOLDER, isExam, TEXT_BUDGET, pickFiles, unitsLabel, wantsClassGuide, type GuideDeps, type GuideMaterial, type Topic } from "../src/main/classGuide";
 
 const NOW = new Date(2026, 11, 4, 12, 0, 0).getTime(); // Dec 4 2026, the day of the log
 const STAT = { id: "cmwmii5lb1", name: "Statistical Analysis", code: "INSC 20153" };
@@ -199,6 +199,28 @@ describe("review fixes: only real material, only real exams, one bounded call", 
     expect(isExam("Quiz 9", true)).toBe(true);
     // and the real exam is still found behind them
     expect(findNextExam({ ...none, calendar: [{ title: "Final Paper due", end: iso(12, 9) }, { title: "Exam 2", end: iso(12, 10) }] })?.name).toBe("Exam 2");
+  });
+  it("re-review 7: more real exam names, and still no papers, labs or t tests", () => {
+    for (const t of ["Chapter 6 test", "Unit 3 Test", "Chapters 6-8 test", "Lab Practical Exam", "Lab exam", "Lab Practical", "Practical", "FINAL", "Midterm", "final"]) expect(isExam(t), t).toBe(true);
+    for (const t of ["Final Paper due", "Final Project", "Final Essay", "Lab 9: paired t test", "Lab 4", "Lab report: practical write-up", "Practice final", "One-sample t test homework", "Finalize group topic", "Midterm reflection essay"]) expect(isExam(t), t).toBe(false);
+    // "Final" or "Midterm" inside a longer name only when D2L itself files the item as an exam or quiz
+    expect(isExam("Final - Part 1 (online)")).toBe(false);
+    expect(isExam("Final - Part 1 (online)", false, true)).toBe(true);
+    expect(isExam("Final Paper due", false, true)).toBe(false);
+    const none = { syllabus: "", announcements: [], now: NOW };
+    expect(findNextExam({ ...none, calendar: [], quizzes: [{ name: "Midterm - Part 1", due: iso(12, 9) }] })?.name).toBe("Midterm");
+    expect(findNextExam({ ...none, quizzes: [], calendar: [{ title: "FINAL", end: iso(12, 17) }] })?.name).toBe("Final");
+    expect(findNextExam({ ...none, quizzes: [], calendar: [{ title: "Lab Practical Exam", end: iso(12, 11) }] })?.name).toBe("Lab Practical Exam");
+    expect(findNextExam({ ...none, quizzes: [], calendar: [{ title: "Chapter 6 test", end: iso(12, 11) }] })).toMatchObject({ name: "Chapter 6 Test", units: [6] });
+    expect(findNextExam({ ...none, quizzes: [], calendar: [{ title: "Lab 9: paired t test", end: iso(12, 8), kind: "exam" }] })).toBeNull();
+  });
+  it("re-review 6: one folder name for a class everywhere, even with a slash in it", async () => {
+    expect(folderName("Calculus I/II: Honors")).toBe("Calculus I II Honors");
+    expect(folderName("  Statistical   Analysis ")).toBe("Statistical Analysis");
+    expect(folderName("")).toBe("General");
+    const f = fake();
+    await buildClassGuide(ASK, { id: "c", name: "Calculus I/II: Honors" }, f.deps);
+    expect(f.docs[0].folders).toEqual([GUIDE_FOLDER, folderName("Calculus I/II: Honors")]);
   });
   it("a paper due next week never becomes 'your next exam': Milo asks", async () => {
     const f = fake({ calendar: async () => [{ title: "Final Paper due", end: iso(12, 9) }, { title: "Lab 9: paired t test", end: iso(12, 8) }], syllabus: async () => null });
