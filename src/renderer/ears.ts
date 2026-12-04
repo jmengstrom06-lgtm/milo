@@ -165,6 +165,8 @@ export class Ears {
   onWake: (alone: boolean, fuzzy?: boolean, unproven?: boolean) => void = () => {};
   /** The unproven wake just before (a strict engine hit) was the exact name: whisper on this Mac heard it too. */
   onWakeProven: () => void = () => {};
+  /** ...or whisper listened and heard no name at all: a false wake. The app closes the window it opened. */
+  onWakeRefused: () => void = () => {};
   /** A card is waiting for the student's own OK: even a line inside a window is checked ON this Mac for the exact
    *  wake word when it ends, so "Milo, go" can confirm it (and "go" from anyone else can't). */
   needCheck: () => boolean = () => false;
@@ -753,6 +755,7 @@ export class Ears {
       if (r === "no" || r === "woke_fuzzy") this.rejectedAt = Date.now(); // (it listened and disagreed)
       // the exact name, and the mic hasn't been paused, muted or switched since: now the wake counts as the student's
       if ((r === "woke" || r === "woke_alone") && gen === this.micGen && this.mode === "always" && !this.muted) this.onWakeProven();
+      if (r === "no" && gen === this.micGen) this.onWakeRefused();
       return r;
     });
   }

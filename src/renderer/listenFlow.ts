@@ -155,6 +155,7 @@ export class WakeFlow {
   private timer: unknown = null;
   private fuzzyAt = 0;
   private unproven = false;
+  private refused = false;
   constructor(private d: WakeDeps) {}
 
   /** alone = only "(hey) Milo" was said. Otherwise the rest of the line is the request and is already on its way. */
@@ -179,6 +180,7 @@ export class WakeFlow {
     this.timer = null;
     this.lineAt = 0;
     this.unproven = false;
+    this.refused = false;
     if (!alone) {
       this.until = 0;
       return;
@@ -198,6 +200,17 @@ export class WakeFlow {
     this.d.trust();
     if (left > 0) this.d.openWindow(left);
     this.d.log?.("wake_proven", {});
+  }
+  /** Whisper on this Mac listened to the unproven wake and heard no name at all (a false wake: the TV, a lecture).
+   *  The window it opened closes now, unless a line is being said in it: that one line finishes (untrusted), and
+   *  if it turns out to be nothing the window closes then. So a false wake that nobody answers lets about a second
+   *  of sound out, not the whole 8 s. */
+  refuse() {
+    if (!this.unproven || !this.until) return;
+    this.refused = true;
+    if (this.lineAt) return;
+    this.d.log?.("wake_refused", {});
+    this.cancel();
   }
   /** Is the go-ahead window open right now? */
   open() {
@@ -227,6 +240,10 @@ export class WakeFlow {
    *  can't stand in for a later line. If the 8 s ran out while it was being said, he relaxes now. */
   lineDropped() {
     this.lineAt = 0;
+    if (this.refused && this.until) {
+      this.d.log?.("wake_refused", {});
+      return this.cancel();
+    }
     if (!this.until || this.open()) return;
     this.d.clearTimer(this.timer);
     this.expire();
@@ -241,6 +258,7 @@ export class WakeFlow {
     this.until = 0;
     this.lineAt = 0;
     this.unproven = false;
+    this.refused = false;
     this.d.clearTimer(this.timer);
     this.timer = null;
   }

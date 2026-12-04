@@ -51,7 +51,7 @@ function makeEars(o: { check?: (w: ArrayBuffer) => Promise<Wake>; smart?: boolea
   const e = new Ears();
   e.setSmart(o.smart ?? true);
   e.mode = "always";
-  const got = { wakes: [] as [boolean, boolean][], utterances: [] as { frames: number; woke: boolean }[], transcripts: [] as { text: string; woke: boolean }[], drops: [] as string[], debug: [] as { ev: string; d: Record<string, unknown> }[], resets: 0, unproven: 0, proven: 0 };
+  const got = { wakes: [] as [boolean, boolean][], utterances: [] as { frames: number; woke: boolean }[], transcripts: [] as { text: string; woke: boolean }[], drops: [] as string[], debug: [] as { ev: string; d: Record<string, unknown> }[], resets: 0, unproven: 0, proven: 0, refused: 0 };
   let addressed = false;
   e.isAddressed = () => addressed;
   e.onDebug = (ev, d) => void got.debug.push({ ev, d });
@@ -63,6 +63,7 @@ function makeEars(o: { check?: (w: ArrayBuffer) => Promise<Wake>; smart?: boolea
     if (!fuzzy) addressed = true; // the app opens its go-ahead window (WakeFlow)
   };
   e.onWakeProven = () => void got.proven++;
+  e.onWakeRefused = () => void got.refused++;
   e.onDropped = (d) => void got.drops.push(d.why);
   const check = vi.fn(o.check ?? (async () => "no" as Wake));
   e.wakeCheck = check as Ears["wakeCheck"];
@@ -458,8 +459,34 @@ describe("7. the engine's word alone is never trust (review, Dec 4 2026)", () =>
       await flush();
       expect(got.unproven).toBe(1);
       expect(got.proven).toBe(0);
+      expect(got.refused).toBe(r === "no" ? 1 : 0); // only when whisper listened and heard no name at all
     });
   }
+  it("WakeFlow: whisper heard no name at all behind an unproven wake: the window closes at once (not 8 s of the room)", () => {
+    const { wf, tick } = flow();
+    wf.wake(true, false, true);
+    tick(1200);
+    wf.refuse();
+    expect(wf.open()).toBe(false);
+    expect(wf.takeLine()).toBe(false);
+  });
+  it("WakeFlow: ...unless a line is being said in it: that line finishes; a line that was nothing closes it", () => {
+    const a = flow();
+    a.wf.wake(true, false, true);
+    a.wf.lineStarted();
+    a.wf.refuse();
+    expect(a.wf.takeLine()).toBe(true); // the request still goes through once (untrusted)
+    const b = flow();
+    b.wf.wake(true, false, true);
+    b.wf.lineStarted(); // (the tail of the false wake itself)
+    b.wf.refuse();
+    b.wf.lineDropped();
+    expect(b.wf.open()).toBe(false);
+    const c = flow();
+    c.wf.wake(true); // a proven wake is never refused
+    c.wf.refuse();
+    expect(c.wf.open()).toBe(true);
+  });
   it("an unsure hit that whisper confirmed first is a proven wake from the start", async () => {
     const { e, got } = makeEars({ check: async () => "woke", plan: { at: sampleOf(14) + 10, kind: "unsure" } });
     feed(e, 4, quiet);

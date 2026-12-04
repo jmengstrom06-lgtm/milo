@@ -4810,6 +4810,8 @@ export default function App() {
     e.onWakeProven = () => {
       if (!testDeaf.current) wf.proven();
     };
+    // ...or it heard no name at all (a false wake): the window that wake opened closes
+    e.onWakeRefused = () => wf.refuse();
     // a card waiting for the student's OK: lines are checked on this Mac for the exact wake word ("Milo, go")
     e.needCheck = () => !!pendingRef.current?.needsOk;
     e.onDropped = (d) => {
