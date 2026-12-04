@@ -1,0 +1,138 @@
+// Which class a Kit task is for: decided once, in order (named, screen, last task, ask). Pure.
+// Dec 4 2026: a CH08 statistics homework on screen, "make flashcards on this" -> filed under American Writers.
+import { describe, it, expect } from "vitest";
+import { classForCourse, classQuestion, courseForClass, courseIdInUrl, decideClass, fileClash, SAVE_MIN, seenHolder, subjectIn, taskPin, type TaskClass } from "../src/main/taskClass";
+
+// the owner's real class list (session log, 18:36:00)
+const CRJU: TaskClass = { id: "cmwmii5lb4", name: "Introduction to Criminal Justice", code: "CRJU 20413", subject: "history" };
+const ENGL: TaskClass = { id: "cmwmii5lb0", name: "American Writers", code: "ENGL 20503", subject: "english" };
+const GEOL: TaskClass = { id: "cmwmii5lb2", name: "Understanding the Earth", code: "GEOL 10113", subject: "science" };
+const STAT: TaskClass = { id: "cmwmii5lb1", name: "Statistical Analysis", code: "INSC 20153", subject: "stats" };
+const MANA: TaskClass = { id: "cmwmii5lb3", name: "Organizational Behavior and Management", code: "MANA 30253", subject: "business" };
+const classes = [CRJU, ENGL, GEOL, STAT, MANA];
+// what Milo had said about the screen 25 seconds before (log 18:07:25)
+const SEEN = "A D2L stats homework: CH08 confidence intervals, problem 37 on voter sentiment.";
+
+describe("the class is decided once, in order", () => {
+  it("a stats homework on screen + 'make flashcards on this' is Statistical Analysis (not the tab that was on)", () => {
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { titles: [SEEN] }, recentClassId: ENGL.id });
+    expect(d.classId).toBe(STAT.id);
+    expect(d.ask).toBeNull();
+    expect(d.confidence).toBeGreaterThanOrEqual(SAVE_MIN);
+  });
+  it("the D2L course open in the browser decides it", () => {
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { courseClassId: STAT.id, titles: ["CH08 Homework"] } });
+    expect([d.classId, d.how]).toEqual([STAT.id, "screen-course"]);
+  });
+  it("a tab or file title that names the class or its code decides it", () => {
+    expect(decideClass({ said: "quiz me on this", classes, screen: { titles: ["CH08 Homework - Statistical Analysis (INSC-20153-080)"] } }).classId).toBe(STAT.id);
+    expect(decideClass({ said: "make notes on this", classes, screen: { titles: ["Week 12 reading - ENGL 20503"] } }).classId).toBe(ENGL.id);
+  });
+  it("the page's own text decides it when it is clearly one subject", () => {
+    const text = "Construct a 95% confidence interval for the population proportion. Find the margin of error and the critical value. State the point estimate. Standard error of the sample proportion.";
+    expect(decideClass({ said: "make flashcards on this", classes, screen: { text } }).classId).toBe(STAT.id);
+  });
+  it("a class the student named wins over what's on screen", () => {
+    const d = decideClass({ said: "make flashcards on this for American Writers", classes, screen: { courseClassId: STAT.id, titles: [SEEN] } });
+    expect([d.classId, d.how]).toEqual([ENGL.id, "named"]);
+    expect(decideClass({ said: "make a study guide for my next stats exam", classes, screen: { titles: ["American Writers - ENGL 20503"] } }).classId).toBe(STAT.id);
+  });
+  it("the request's own topic wins over the page ('quiz me on z-scores' with English open)", () => {
+    expect(decideClass({ said: "quiz me on z-scores", classes, screen: { courseClassId: ENGL.id } }).classId).toBe(STAT.id);
+  });
+  it("nothing named, nothing on screen: the last task's class, while it is fresh", () => {
+    const d = decideClass({ said: "make me five more", classes, recentClassId: STAT.id });
+    expect([d.classId, d.how, d.confidence]).toEqual([STAT.id, "recent", SAVE_MIN]);
+  });
+  it("an ambiguous request with nothing on screen and no recent task asks, naming two or three", () => {
+    const d = decideClass({ said: "make flashcards on this", classes });
+    expect(d.classId).toBeNull();
+    expect(d.ask?.options.length).toBeGreaterThanOrEqual(2);
+    expect(d.ask?.options.length).toBeLessThanOrEqual(3);
+    expect(d.ask?.question).toMatch(/^Which class is this for: .+ or .+\?$/);
+  });
+  it("the screen pointing at two classes asks between those two (never a coin flip)", () => {
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { courseClassId: ENGL.id, titles: [SEEN] } });
+    expect(d.classId).toBeNull();
+    expect(d.ask?.options.slice(0, 2).map((c) => c.id).sort()).toEqual([ENGL.id, STAT.id].sort());
+  });
+  it("two classes of the subject on screen: asks between them", () => {
+    const two = [...classes, { id: "x", name: "Business Statistics", code: "INSC 30313", subject: "stats" } as TaskClass];
+    const d = decideClass({ said: "make flashcards on this", classes: two, screen: { titles: ["CH08 confidence intervals homework"] } });
+    expect(d.classId).toBeNull();
+    expect(d.ask?.options.slice(0, 2).map((c) => c.id).sort()).toEqual([STAT.id, "x"].sort());
+  });
+  it("a soft task (a plan across classes) is never held up: it stays unfiled", () => {
+    const d = decideClass({ said: "plan my week", classes, soft: true });
+    expect([d.classId, d.ask]).toEqual([null, null]);
+  });
+  it("no classes set up: nothing to ask, nothing to file under", () => {
+    expect(decideClass({ said: "make flashcards on this", classes: [] })).toMatchObject({ classId: null, ask: null });
+  });
+  it("classQuestion reads like the card", () => {
+    expect(classQuestion([STAT, ENGL])).toBe("Which class is this for: Statistical Analysis or American Writers?");
+  });
+});
+
+describe("subjectIn", () => {
+  it("one clear subject, or nothing", () => {
+    expect(subjectIn(SEEN)).toBe("stats");
+    expect(subjectIn("CH08 Confidence Intervals: proportions. Statistics")).toBe("stats");
+    expect(subjectIn("make flashcards on this")).toBeNull();
+    expect(subjectIn("Symbolism in the Civil War novel")).toBe("english"); // two english words to one history
+    expect(subjectIn("the constitution as a poem")).toBeNull(); // one each: no claim
+  });
+});
+
+describe("what Milo made contradicts the class: ask, never file silently", () => {
+  it("a statistics set headed for American Writers asks (stats first)", () => {
+    const c = fileClash("CH08 Confidence Intervals: proportions. Statistics", ENGL.id, classes, "recent");
+    expect(c?.options.map((o) => o.id)).toEqual([STAT.id, ENGL.id]);
+    expect(c?.question).toMatch(/looks like stats, not American Writers/);
+  });
+  it("the same set under Statistical Analysis is fine", () => {
+    expect(fileClash("CH08 Confidence Intervals: proportions. Statistics", STAT.id, classes, "screen-topic")).toBeNull();
+  });
+  it("no clear subject, an unfiled item, or a class the student named or tapped: no question", () => {
+    expect(fileClash("Week 12 review", ENGL.id, classes)).toBeNull();
+    expect(fileClash("Confidence intervals", null, classes)).toBeNull();
+    expect(fileClash("Confidence intervals", ENGL.id, classes, "named")).toBeNull();
+    expect(fileClash("Confidence intervals", ENGL.id, classes, "card")).toBeNull();
+  });
+  it("math and stats are close enough", () => {
+    const math: TaskClass = { id: "m", name: "Calculus I", code: "MATH 10524", subject: "math" };
+    expect(fileClash("Standard deviation practice", "m", [math, ENGL])).toBeNull();
+  });
+});
+
+describe("the pin and the helpers", () => {
+  it("one task, one class; the last class is 'recent' for 20 minutes", () => {
+    const p = taskPin();
+    expect(p.current()).toBeNull();
+    const t = p.start(STAT.id, "screen-topic", 1000);
+    expect(p.current()).toEqual({ task: t.task, classId: STAT.id, how: "screen-topic", at: 1000 });
+    expect(p.recent(1000 + 19 * 60e3)).toBe(STAT.id);
+    expect(p.recent(1000 + 21 * 60e3)).toBeNull();
+    p.start(null, "none", 2000); // an unfiled task doesn't erase the last real class
+    expect(p.recent(3000)).toBe(STAT.id);
+  });
+  it("Milo's description of the screen is kept for three minutes", () => {
+    const s = seenHolder();
+    s.note(SEEN, 0);
+    expect(s.recent(2 * 60e3)).toBe(SEEN);
+    expect(s.recent(4 * 60e3)).toBe("");
+  });
+  it("D2L course <-> the student's class, and the course id in an address", () => {
+    const d2l = [
+      { id: 111, name: "Statistical Analysis INSC-20153-080", short: "Statistical Analysis", code: "INSC-20153-080" },
+      { id: 222, name: "American Writers", short: "American Writers", code: "ENGL-20503-015" },
+    ];
+    expect(classForCourse(d2l[0], classes)?.id).toBe(STAT.id);
+    expect(courseForClass(ENGL, d2l)?.id).toBe(222);
+    expect(classForCourse({ name: "Tutorial for students", code: "TUT-1" }, classes)).toBeNull();
+    expect(courseIdInUrl("https://tcu.brightspace.com/d2l/le/content/123456/viewContent/9/View")).toBe(123456);
+    expect(courseIdInUrl("https://tcu.brightspace.com/d2l/home/123456")).toBe(123456);
+    expect(courseIdInUrl("https://tcu.brightspace.com/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1&ou=123456")).toBe(123456);
+    expect(courseIdInUrl("https://tcu.brightspace.com/d2l/home")).toBe(0);
+  });
+});
