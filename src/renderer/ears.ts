@@ -50,14 +50,15 @@ export const WAKE_HEAD = Math.round((3 * RATE) / FRAME); // a hands-free line is
 export const WAKE_STEP = WAKE_HEAD; // ...then again after every ~3 s more of it, so "Milo" later in the line is heard too
 export const WAKE_OVERLAP = Math.round((1 * RATE) / FRAME); // each later check starts ~1 s back, so "Milo" is never cut in half
 const PAUSE_CHECK = 5; // ~0.3 s of quiet after some voice: check now ("Hey Milo" ... is answered sooner)
-/** "woke": the audio said "Milo" (strict spelling) with a request. "woke_alone": it said only "(hey) Milo", or a
- *  common mishearing of just that: he wakes, and that audio is never sent anywhere. "busy": not checked (the
- *  checker had a backlog, or the ration ran out): the same as "no", but that audio still counts as unchecked. */
-export type WakeResult = "woke" | "woke_alone" | "no" | "unavailable" | "busy";
-const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone";
+/** "woke": the audio said "Milo" (exact) with a request. "woke_alone": it said only "(hey) Milo", exact.
+ *  "woke_fuzzy": only the name, misheard ("My low."): a guess. He wakes, but that line is never sent anywhere, not
+ *  even what was said after the name, and it earns no trust. "busy": not checked (a backlog, or the ration ran
+ *  out): the same as "no", but that audio still counts as unchecked. */
+export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy";
+const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone" || r === "woke_fuzzy";
 /** gated: a hands-free line held for the wake word (the "missed my name" hint only counts these). */
-export type DropInfo = { why: "too_short" | "too_quiet_not_you" | "no_wake_word" | "no_words" | "mic_closed"; level: number; userLevel: number; gated: boolean };
-type Gate = "none" | "pending" | "open";
+export type DropInfo = { why: "too_short" | "too_quiet_not_you" | "no_wake_word" | "no_words" | "mic_closed" | "after_name"; level: number; userLevel: number; gated: boolean };
+type Gate = "none" | "pending" | "open" | "discard"; // discard: the rest of this line is thrown away on this Mac
 
 export class Ears {
   mode: EarMode = "off";
@@ -131,7 +132,11 @@ export class Ears {
   onTranscript: (text: string, pushToTalk: boolean, forced: boolean, wav: ArrayBuffer, heardWake?: boolean) => void = () => {};
   /** Hands-free: "Milo" was just heard ON this Mac. alone = only "(hey) Milo" was said: nothing goes to the cloud,
    *  the app chimes and waits for the request. Otherwise the line goes on (onUtterance / onTranscript follow). */
-  onWake: (alone: boolean) => void = () => {};
+  onWake: (alone: boolean, fuzzy?: boolean) => void = () => {};
+  /** A card is waiting for the student's own OK: even a line inside a window is checked ON this Mac for the exact
+   *  wake word when it ends, so "Milo, go" can confirm it (and "go" from anyone else can't). */
+  needCheck: () => boolean = () => false;
+  private confirmLine = false;
   /** Hands-free: a line was dropped (never its words): why, and how loud it was next to the student's own level. */
   onDropped: (d: DropInfo) => void = () => {};
   /** Smart ears: your words so far, live, while you talk. */
@@ -212,7 +217,8 @@ export class Ears {
   /** "Milo" heard while the line is still going. */
   private wokeMidLine(r: WakeResult, from: number, to: number) {
     if (this.mode === "off" || this.muted) return;
-    if (r === "woke_alone") {
+    if (r === "woke_alone" || r === "woke_fuzzy") {
+      const fuzzy = r === "woke_fuzzy";
       // That window was only "(hey) Milo" (or a mishearing of just that): he wakes. It is never sent anywhere,
       // and neither is anything said before it.
       if (this.speech.length - to <= this.quietRun + 1) {
@@ -221,15 +227,20 @@ export class Ears {
         this.resetUtterance();
         this.onDebug("end", { reason: "wake_only", seconds, mode: this.mode });
         this.onState("waiting");
-        this.onWake(true);
+        this.onWake(true, fuzzy);
         return;
       }
-      // ...and they kept talking: what follows is the request, said inside the window the wake just opened
-      // (the same as a new line there: no gate, trusted only as far as that window is).
+      // ...and they kept talking.
+      this.onWake(true, fuzzy);
+      // A mishearing ("My low... score was a 40") is only a guess: the rest of THIS line is thrown away here.
+      // The exact name: the rest is the request, but only if the app really opened its window for it.
+      if (fuzzy || !this.isAddressed()) {
+        this.gate = "discard";
+        return;
+      }
       this.speech = this.speech.slice(to);
       this.gate = "none";
       this.uttAddressed = true;
-      this.onWake(true);
       this.onState("hearing");
     } else {
       // "Milo" with a request: the line goes on from the window that heard it. Earlier audio is let go here.
@@ -335,6 +346,8 @@ export class Ears {
     const energy = this.uttEnergy.filter((e) => e > 0.011).sort((a, b) => a - b);
     const seconds = +((frames.length * FRAME) / RATE).toFixed(2);
     const woke = this.gate === "open"; // "Milo" was heard on this Mac earlier in this line
+    const confirm = this.confirmLine;
+    this.confirmLine = false;
     this.resetUtterance();
     this.streamIdle = 0; // keep the stream open a bit: you might keep going
     const voiced = energy.length;
@@ -354,6 +367,13 @@ export class Ears {
     const once = this.mode === "once";
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
     this.onState("waiting");
+    if (confirm && !woke) {
+      // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac)
+      void this.ask(frames).then((r) => {
+        if (this.mode !== "off") this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), r === "woke" || r === "woke_alone");
+      });
+      return;
+    }
     this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), woke);
   }
 
@@ -579,6 +599,7 @@ export class Ears {
         this.speaking = true;
         this.speech = [...this.ring];
         this.uttAddressed = !this.gated();
+        this.confirmLine = this.uttAddressed && this.mode === "always" && this.needCheck();
         if (!this.uttAddressed) this.gate = "pending"; // held here until "Milo" is heard on this Mac
         else if (this.smart && !this.streaming) {
           this.startStream();
@@ -656,6 +677,8 @@ export class Ears {
 
   private finish(forced = false, reason = "silence") {
     const gate = this.gate;
+    const confirm = this.confirmLine;
+    this.confirmLine = false;
     const scan = this.scan;
     const scanFrom = this.scanFrom;
     const scanTo = this.scanTo;
@@ -681,6 +704,12 @@ export class Ears {
     const userLevel = this.userLevel;
     this.onDebug("end", { reason, seconds, voicedS: +((voiced * FRAME) / RATE).toFixed(2), level: +level.toFixed(4), peak, userLevel: +userLevel.toFixed(4), floor: +this.floor.toFixed(4), mode: this.mode });
     this.onState("waiting");
+    if (gate === "discard") {
+      // what came after a misheard name: gone, here
+      this.onDebug("dropped", { why: "after_name", seconds });
+      this.onDropped({ why: "after_name", level, userLevel, gated: false });
+      return;
+    }
     if (gate === "pending") {
       // Hands-free, and "Milo" hasn't been heard in this line yet. It is decided ON this Mac, by the wake word
       // alone: a short "Hey Milo" or a quiet one still counts; a line without it is dropped whatever its length.
@@ -700,11 +729,12 @@ export class Ears {
         // (the mic was turned off, or Milo started talking, while it was being checked: nothing goes on)
         if (this.mode === "off" || this.muted) return drop("mic_closed");
         if (!isWoke(r)) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
-        if (r === "woke_alone") {
+        if (r === "woke_alone" || r === "woke_fuzzy") {
           // That window was only "(hey) Milo": he wakes. It, and everything before it, never leaves this Mac.
-          this.onWake(true);
-          // Anything said after it is the request, inside the window the wake just opened.
-          if (frames.length - to > quietAtEnd + 1) this.onUtterance(encodeWav(frames.slice(to), RATE), false, forced, false);
+          this.onWake(true, r === "woke_fuzzy");
+          // Said after the exact name: the request, if the app really opened its window. After a mishearing
+          // (a guess): nothing of this line goes anywhere.
+          if (r === "woke_alone" && frames.length - to > quietAtEnd + 1 && this.isAddressed()) this.onUtterance(encodeWav(frames.slice(to), RATE), false, forced, false);
           return;
         }
         // "Milo" with a request: handed on from the window that heard it. Earlier audio stays here.
@@ -724,6 +754,13 @@ export class Ears {
     const once = this.mode === "once";
     // Push-to-talk: DON'T close the mic yet. Keep it open a few more seconds in case you keep going.
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
+    if (confirm && gate !== "open") {
+      // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac)
+      void this.ask(frames).then((r) => {
+        if (this.mode !== "off") this.onUtterance(wav, once, forced, r === "woke" || r === "woke_alone");
+      });
+      return;
+    }
     this.onUtterance(wav, once, forced, gate === "open");
   }
 }

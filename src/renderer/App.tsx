@@ -4532,7 +4532,7 @@ export default function App() {
     // Hands-free privacy gate: "Milo" is checked ON this Mac before anything goes to the cloud (src/renderer/ears.ts).
     e.wakeCheck = (wav) => window.milo.wakeCheck(wav);
     // (a card left on screen doesn't count: it can sit there through a whole class)
-    e.isAddressed = () => inFollow() || (!!answerUntil.current && followOpen({ now: Date.now(), until: answerUntil.current, lastTrustedAt: lastTrustedAt.current }));
+    e.isAddressed = () => inFollow() || (!!answerUntil.current && followOpen({ now: Date.now(), until: answerUntil.current, lastTrustedAt: lastTrustedAt.current })) || !!wakeFlow.current?.open();
     // "Milo" heard on this Mac: chime and the listening state at once (both looks follow the mood: the old look's
     // listening pose, the new look's "listen" moment with the rim on the mic level). Said alone: 8 s to go ahead.
     const wf = (wakeFlow.current = new WakeFlow({
@@ -4559,13 +4559,15 @@ export default function App() {
       clearTimer: (t) => window.clearTimeout(t as number),
       log: bb,
     }));
-    e.onWake = (alone) => {
+    e.onWake = (alone, fuzzy) => {
       if (testDeaf.current) return;
       missHint.current.heard();
       wakeLine.current = !alone;
-      if (alone) e.learnVoice(); // that was you, so remember how loud you are
-      wf.wake(alone);
+      if (alone && !fuzzy) e.learnVoice(); // that was you, so remember how loud you are
+      wf.wake(alone, fuzzy); // (a misheard name: chime and one go-ahead line, but no trust and no follow window)
     };
+    // a card waiting for the student's OK: lines are checked on this Mac for the exact wake word ("Milo, go")
+    e.needCheck = () => !!pendingRef.current?.needsOk;
     e.onDropped = (d) => {
       wf.lineDropped();
       if (testDeaf.current || !missHint.current.dropped({ now: Date.now(), level: d.level, userLevel: d.userLevel, gated: d.gated })) return;

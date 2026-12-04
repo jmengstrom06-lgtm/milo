@@ -25,7 +25,7 @@ import { checkWake } from "../src/main/wakeGate";
 import { transcribe } from "../src/main/ears";
 import type { LocalEars } from "../src/main/whisper";
 
-type Wake = "woke" | "woke_alone" | "no" | "unavailable" | "busy";
+type Wake = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy";
 const FRAME = 1024;
 const tone = (amp: number) => () => {
   const f = new Float32Array(FRAME);
@@ -44,11 +44,11 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
-function makeEars(check: (wav: ArrayBuffer) => Promise<Wake>, o: { smart?: boolean } = {}) {
+function makeEars(check: (wav: ArrayBuffer) => Promise<Wake>, o: { smart?: boolean; onWake?: () => void } = {}) {
   const e = new Ears();
   e.setSmart(o.smart ?? true);
   e.mode = "always";
-  const got = { wavs: [] as number[], utterances: [] as boolean[], transcripts: [] as { text: string; woke: boolean }[], wakes: [] as boolean[], drops: [] as string[], debug: [] as { ev: string; d: Record<string, unknown> }[] };
+  const got = { fuzzy: [] as boolean[], wavs: [] as number[], utterances: [] as boolean[], transcripts: [] as { text: string; woke: boolean }[], wakes: [] as boolean[], drops: [] as string[], debug: [] as { ev: string; d: Record<string, unknown> }[] };
   let addressed = false;
   e.isAddressed = () => addressed;
   e.onDebug = (ev, d) => void got.debug.push({ ev, d });
@@ -61,7 +61,11 @@ function makeEars(check: (wav: ArrayBuffer) => Promise<Wake>, o: { smart?: boole
     got.wavs.push(frames(w));
     got.transcripts.push({ text: t, woke: !!heardWake });
   }) as Ears["onTranscript"];
-  (e as unknown as { onWake: (alone: boolean) => void }).onWake = (alone) => void got.wakes.push(alone);
+  (e as unknown as { onWake: (alone: boolean, fuzzy?: boolean) => void }).onWake = (alone, fuzzy) => {
+    got.wakes.push(alone);
+    got.fuzzy.push(!!fuzzy);
+    if (o.onWake) o.onWake();
+  };
   (e as unknown as { onDropped: (d: { why: string }) => void }).onDropped = (d) => void got.drops.push(d.why);
   e.wakeCheck = check as Ears["wakeCheck"];
   return { e, got, address: (on: boolean) => (addressed = on) };
@@ -267,7 +271,8 @@ describe("privacy: without the wake word nothing goes to the cloud, on the new p
     const local = (text: string): LocalEars => ({ ready: () => true, prepare: () => {}, run: async () => text });
     const wav = Buffer.alloc(44 + 16000);
     try {
-      for (const t of ["Hey Milo.", "Milo", "hey, mylo!", "Okay my lo", "Milo? Milo!", " Hey, my low."]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("woke_alone");
+      for (const t of ["Hey Milo.", "Milo", "Milo? Milo!"]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("woke_alone");
+      for (const t of ["hey, mylo!", "Okay my lo", " Hey, my low."]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("woke_fuzzy");
       for (const t of ["Milo, stop.", "Hey Milo what's due", "so Milo can you look"]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("woke");
       for (const t of ["(coughing)", "", "my low grade", "we went a mile or so", "Hey Mila.", "so mylo can you look"]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("no");
       expect(JSON.stringify(log.mock.calls)).not.toMatch(/due|stop|grade|mile|look/i);
@@ -363,20 +368,101 @@ describe("privacy: a late wake hands on only the audio from the window that hear
     expect(got.wavs).toEqual([total - tailStart]);
     nothingLeftTheMac(); // (no stream at all here; the recording goes to the app, which sends it to be transcribed)
   });
-  it("a name-alone hit never sends its own window: only what was said after it goes on, as a go-ahead line", async () => {
-    const check = vi.fn(async () => "woke_alone" as Wake); // e.g. "My low." (a mishearing counts only alone)
-    const { e, got, address } = makeEars(check);
-    feed(e, 8, voice);
-    feed(e, 6, quiet); // the pause: checked now
-    expect(sizes(check)).toEqual([8 + 5]); // checked at the 5th quiet frame
-    feed(e, 10, voice); // they keep talking before the answer is back
-    address(true); // (the app opens the go-ahead window on the wake)
+  const nameThenMore = async (answer: Wake, appOpensWindow: boolean) => {
+    const check = vi.fn(async () => answer);
+    const x = makeEars(check, { onWake: () => x.address(appOpensWindow) }); // the app opens its window on the wake (or doesn't)
+    feed(x.e, 8, voice); // "My low" / "Hey Milo"
+    feed(x.e, 6, quiet); // the pause: checked now (13 frames)
+    feed(x.e, 10, voice); // "...score was a 40" / "...what's due": they keep talking before the answer is back
     await flush();
+    feed(x.e, 20, voice);
+    return { ...x, check };
+  };
+  it("a MISHEARD name then more talk ('My low... score was a 40'): he may chime, but nothing of that line is sent", async () => {
+    const { e, got, check } = await nameThenMore("woke_fuzzy", true);
+    expect(sizes(check)).toEqual([13]);
     expect(got.wakes).toEqual([true]);
-    expect(cloud.audio).toHaveBeenCalledTimes(11); // only the part after the checked window
+    expect(got.fuzzy).toEqual([true]); // the app is told it was only a guess (no trust: tests/listenFlow.test.ts)
+    feed(e, 40, quiet);
+    await flush();
+    nothingLeftTheMac(); // zero cloud audio for that line, even though the window is open
+    expect(got.utterances).toHaveLength(0);
+    expect(got.transcripts).toHaveLength(0);
+    expect(got.drops).toEqual(["after_name"]);
+    expect(check).toHaveBeenCalledTimes(1); // and no more checks on it either
+    // the NEXT line is the go-ahead line
+    feed(e, 10, voice);
+    expect(cloud.open).toHaveBeenCalledTimes(1);
+    expect(cloud.audio).toHaveBeenCalledTimes(8 + 10); // its own frames plus the quiet just before it (pre-roll), none of the dropped line
+  });
+  it("a misheard name at the end of the check (the line ended first): the rest is not handed on either", async () => {
+    let say: (r: Wake) => void = () => {};
+    const check = vi.fn(() => new Promise<Wake>((r) => (say = r)));
+    const x = makeEars(check, { smart: false, onWake: () => x.address(true) });
+    feed(x.e, 8, voice);
+    feed(x.e, 6, quiet);
+    feed(x.e, 12, voice);
+    feed(x.e, 40, quiet); // the line ends while the first check is still running
+    say("woke_fuzzy");
+    await flush();
+    expect(x.got.wakes).toEqual([true]);
+    expect(x.got.utterances).toHaveLength(0);
+    nothingLeftTheMac();
+  });
+  it("the EXACT name then more talk ('Hey Milo... what's due'): the rest is kept, from after the name's window", async () => {
+    const { e, got } = await nameThenMore("woke_alone", true);
+    expect(got.fuzzy).toEqual([false]);
+    expect(cloud.audio).toHaveBeenCalledTimes(1 + 10 + 20); // only the part after the checked window
     flux(e, { type: "end", text: "what's due tomorrow" });
-    expect(got.transcripts).toEqual([{ text: "what's due tomorrow", woke: false }]); // not a wake-word line: no words in the log
-    expect(got.wavs).toEqual([11]);
+    expect(got.transcripts).toEqual([{ text: "what's due tomorrow", woke: false }]);
+    expect(got.wavs).toEqual([31]);
+  });
+  it("...but only if the app really opened the window: otherwise the rest stays on the Mac", async () => {
+    const { e, got } = await nameThenMore("woke_alone", false);
+    expect(got.wakes).toEqual([true]);
+    feed(e, 40, quiet);
+    await flush();
+    nothingLeftTheMac();
+    expect(got.utterances).toHaveLength(0);
+    expect(got.drops).toEqual(["after_name"]);
+  });
+});
+
+describe("a card waiting for the student's OK: 'Milo, go' inside an open window confirms, nothing else does", () => {
+  const lineInWindow = async (answer: Wake, text: string, smart = true) => {
+    const check = vi.fn(async () => answer);
+    const x = makeEars(check, { smart });
+    x.address(true); // a window is open: the line isn't gated
+    (x.e as unknown as { needCheck: () => boolean }).needCheck = () => true; // the card needs an OK
+    feed(x.e, 12, voice);
+    if (smart) flux(x.e, { type: "end", text });
+    else feed(x.e, 40, quiet);
+    await flush();
+    return { ...x, check };
+  };
+  it("'Milo, go': checked on this Mac, comes through as a wake-word line", async () => {
+    const a = await lineInWindow("woke", "Milo, go");
+    expect(a.check).toHaveBeenCalledTimes(1);
+    expect(a.got.transcripts).toEqual([{ text: "Milo, go", woke: true }]);
+    const b = await lineInWindow("woke", "", false);
+    expect(b.got.utterances).toEqual([true]);
+  });
+  it("'go' alone, or a misheard 'my low, go': comes through as an ordinary line (the app refuses it as an OK)", async () => {
+    for (const r of ["no", "woke_fuzzy", "busy", "unavailable"] as Wake[]) {
+      const a = await lineInWindow(r, "go");
+      expect(a.got.transcripts, r).toEqual([{ text: "go", woke: false }]);
+      const b = await lineInWindow(r, "", false);
+      expect(b.got.utterances, r).toEqual([false]);
+    }
+  });
+  it("no card waiting: lines in a window are not checked (no delay)", async () => {
+    const check = vi.fn(async () => "woke" as Wake);
+    const x = makeEars(check);
+    x.address(true);
+    feed(x.e, 12, voice);
+    flux(x.e, { type: "end", text: "what's due" });
+    expect(check).not.toHaveBeenCalled();
+    expect(x.got.transcripts).toEqual([{ text: "what's due", woke: false }]);
   });
 });
 

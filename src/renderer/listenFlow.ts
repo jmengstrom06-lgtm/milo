@@ -145,12 +145,14 @@ export class WakeFlow {
   constructor(private d: WakeDeps) {}
 
   /** alone = only "(hey) Milo" was said. Otherwise the rest of the line is the request and is already on its way. */
-  wake(alone: boolean) {
+  /** fuzzy = the name was only a mishearing ("My low."): a guess. He still chimes and holds the window for one
+   *  line, but nothing is trusted: lastTrustedAt doesn't move and no follow window is opened or extended. */
+  wake(alone: boolean, fuzzy = false) {
     const now = this.d.now();
-    const trustedAt = this.d.trust();
+    const trustedAt = fuzzy ? 0 : this.d.trust();
     this.d.chime();
     this.d.listening();
-    this.d.log?.("wake", { alone });
+    this.d.log?.("wake", { alone, fuzzy });
     this.d.clearTimer(this.timer);
     this.timer = null;
     this.lineAt = 0;
@@ -158,8 +160,8 @@ export class WakeFlow {
       this.until = 0;
       return;
     }
-    this.until = followUntilFor({ now, ms: GO_AHEAD_MS, lastTrustedAt: trustedAt });
-    this.d.openWindow(GO_AHEAD_MS);
+    this.until = fuzzy ? now + GO_AHEAD_MS : followUntilFor({ now, ms: GO_AHEAD_MS, lastTrustedAt: trustedAt });
+    if (!fuzzy) this.d.openWindow(GO_AHEAD_MS);
     this.timer = this.d.setTimer(() => this.expire(), this.until - now);
   }
   /** Is the go-ahead window open right now? */

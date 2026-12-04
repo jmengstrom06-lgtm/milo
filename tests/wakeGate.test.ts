@@ -254,9 +254,9 @@ describe("checkWake: on this Mac only, never the words in the log", () => {
     for (const t of ["Hey Mylo.", "My low.", "Milo", "hey, milo!", "Okay my lo", "mi lo?", "Myelo.", "Milo? Milo!", " Hey, my low."]) expect(wakeAlone(t), t).toBe(true);
     for (const t of ["Hey Mylo, what's due", "My low grade", "so mylo can you look", "Hey Mila.", "milos", "hey", "my love", "my lot.", "Milo, stop"]) expect(wakeAlone(t), t).toBe(false);
     const said = async (t: string) => checkWake(wav, { local: local(t), tmpDir: tmp });
-    expect(await said("Hey Mylo.")).toBe("woke_alone");
-    expect(await said("My low.")).toBe("woke_alone");
-    expect(await said("Hey Milo.")).toBe("woke_alone");
+    // a mishearing alone is its own answer (a guess: no trust, nothing of that line sent); the exact name is not
+    for (const t of ["Hey Mylo.", "My low.", "Okay my lo", "mi lo?", "Myelo.", "milow", "Milo, my low."]) expect(await said(t), t).toBe("woke_fuzzy");
+    for (const t of ["Hey Milo.", "Milo", "Milo? Milo!", "ok, milo."]) expect(await said(t), t).toBe("woke_alone");
     expect(await said("Milo, stop.")).toBe("woke");
     for (const t of ["Hey Mylo, what's due", "so mylo can you look", "Okay, my low score was a 60", "my lo mein is cold", "Mylo is a brand"]) expect(await said(t), t).toBe("no");
   });

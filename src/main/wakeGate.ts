@@ -24,8 +24,12 @@ export const heardWake = (text: string) => WAKE.test(tidy(text));
 const NAME = "(?:milo|mylo|mylow|milow|miloh|myelo|mielo|meelo|my[- ]lo|mi[- ]lo|my[- ]low)";
 const ALONE = new RegExp(`^(?:(?:hey|hi|ok|okay|yo)[,.!]? )?${NAME}(?:[ ,.!?]+${NAME}){0,2}[ .!?]*$`, "i");
 export const wakeAlone = (text: string) => ALONE.test(tidy(text).replace(/^[\s"'.,!?-]+/, ""));
+/** The name alone, spelled exactly ("Milo.", "Hey Milo."): as sure as a wake word gets. A mishearing alone
+ *  ("My low.") is only a guess: it may wake him, but it earns no trust and nothing of that line is sent. (pure) */
+export const wakeAloneStrict = (text: string) => wakeAlone(text) && !new RegExp(`\\b(?!milo\\b)${NAME}(?![\\w'-])`, "i").test(tidy(text));
 
-export type WakeResult = "woke" | "woke_alone" | "no" | "unavailable" | "busy";
+/** woke: "Milo" (exact) with a request. woke_alone: just "(hey) Milo", exact. woke_fuzzy: just the name, misheard. */
+export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy";
 export const WAKE_CHECK_MS = 8000; // a wake check that takes longer than this counts as "no"
 
 type Deps = {
@@ -99,7 +103,7 @@ async function once(wav: Buffer, d: Deps): Promise<WakeResult> {
       d.local.run(file, secs, d.timeoutMs ?? WAKE_CHECK_MS),
       new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), d.timeoutMs ?? WAKE_CHECK_MS)),
     ]);
-    const r: WakeResult = wakeAlone(text) ? "woke_alone" : heardWake(text) ? "woke" : "no";
+    const r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : "no";
     d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0 }); // never the words
     return r;
   } catch (e) {

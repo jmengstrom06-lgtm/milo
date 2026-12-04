@@ -48,7 +48,7 @@ function rig(o: { checkMs?: number; routeMs?: number; route?: RouteHint } = {}) 
   const e = new Ears();
   e.setSmart(true);
   e.mode = "always";
-  let say: "woke" | "woke_alone" | "no" = "no";
+  let say: "woke" | "woke_alone" | "woke_fuzzy" | "no" = "no";
   e.wakeCheck = (async () => {
     await new Promise((r) => setTimeout(r, o.checkMs ?? 2200)); // the Dec 4 logs: ~2.2 s per check
     mark(`verdict:${say}`);
@@ -70,12 +70,12 @@ function rig(o: { checkMs?: number; routeMs?: number; route?: RouteHint } = {}) 
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
   });
-  e.isAddressed = () => followOpen({ now: Date.now(), until: followUntil, lastTrustedAt });
+  e.isAddressed = () => followOpen({ now: Date.now(), until: followUntil, lastTrustedAt }) || wf.open();
   e.onState = (st) => {
     if (st === "off") wf.cancel();
     if (st === "hearing") wf.lineStarted();
   };
-  e.onWake = (alone) => wf.wake(alone);
+  e.onWake = (alone, fuzzy) => wf.wake(alone, fuzzy);
   e.onDropped = () => wf.lineDropped();
   e.onPartial = (t) => mark(`live:${t}`);
   const heard = (text: string, heardWake: boolean) => {
@@ -108,7 +108,7 @@ function rig(o: { checkMs?: number; routeMs?: number; route?: RouteHint } = {}) 
     }
   };
   const flux = (x: Record<string, unknown>) => (e as unknown as { handleFlux: (ev: unknown) => void }).handleFlux({ turn: 0, confidence: 1, ...x });
-  return { e, wf, ev, at, mark, when, feed, flux, sentToCloud, mood: () => mood, wake: (r: typeof say) => (say = r), stop: () => clearInterval(tick) };
+  return { e, wf, ev, at, mark, when, feed, flux, sentToCloud, trustedAt: () => lastTrustedAt, followUntil: () => followUntil, mood: () => mood, wake: (r: typeof say) => (say = r), stop: () => clearInterval(tick) };
 }
 
 beforeEach(() => {
@@ -343,7 +343,7 @@ describe("the go-ahead window", () => {
     expect(GO_AHEAD_MS).toBeLessThan(FOLLOW_CHAIN_MS);
     const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
     expect(app).toMatch(/openWindow: \(ms\) => \{\s*armFollow\(ms\);/);
-    expect(app).toMatch(/e\.onWake = \(alone\) => \{[\s\S]{0,300}wf\.wake\(alone\);/);
+    expect(app).toMatch(/e\.onWake = \(alone, fuzzy\) => \{[\s\S]{0,400}wf\.wake\(alone, fuzzy\);/);
     // the request said in the window goes through once, but is NOT a trusted line: no words in the log, no clip,
     // no new windows (a plain follow-window line)
     expect(app).toMatch(/const goAhead = !pushToTalk && !heardWake && !!wakeFlow\.current\?\.takeLine\(\);/);
@@ -512,5 +512,67 @@ describe("review fixes: drops reach the flow through the real mic path; the wind
     expect(chimeAllowed({ sounds: true, voice: true, quiet: true, quietFrom: 9, quietTo: 17, hour: 12 })).toBe(false);
     const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
     expect(app).toMatch(/if \(chimeAllowed\(\{ sounds: soundsOn\(\), voice: voiceRef\.current, \.\.\.quietPrefs\.current, hour: new Date\(\)\.getHours\(\) \}\)\) sfx\.chime\(\);/);
+  });
+});
+
+describe("a misheard name alone ('My low.') is only a guess", () => {
+  it("chime, listening and one go-ahead line; lastTrustedAt doesn't move and no follow window opens", async () => {
+    const r = rig({ routeMs: 600 });
+    r.wake("woke_fuzzy");
+    await r.feed(8, voice);
+    await r.feed(60, quiet);
+    expect(r.when("chime") - r.when("verdict:woke_fuzzy")).toBeLessThan(300);
+    expect(r.mood()).toBe("listening");
+    expect(r.trustedAt()).toBe(0); // never trusted
+    expect(r.followUntil()).toBe(0); // no follow chain opened or extended
+    expect(r.wf.open()).toBe(true);
+    expect(cloud.open).not.toHaveBeenCalled();
+    r.wake("no");
+    await r.feed(20, voice); // the request
+    r.flux({ type: "end", text: "what's due tomorrow" });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(r.ev.some((x) => x.what === "heard:go-ahead")).toBe(true);
+    expect(r.trustedAt()).toBe(0);
+    expect(r.wf.open()).toBe(false); // one line only
+    r.stop();
+  });
+  it("'My low... score was a 40' in one line: zero cloud audio for it, nothing reaches the app, no trust", async () => {
+    const r = rig({ checkMs: 300 });
+    r.wake("woke_fuzzy");
+    await r.feed(8, voice);
+    await r.feed(6, quiet); // the pause: the name alone is checked
+    await r.feed(40, voice); // ...and they go on talking
+    await r.feed(60, quiet);
+    expect(r.when("chime")).toBeGreaterThan(0);
+    expect(cloud.open).not.toHaveBeenCalled();
+    expect(cloud.audio).not.toHaveBeenCalled();
+    expect(r.sentToCloud).toEqual([]);
+    expect(r.ev.some((x) => x.what.startsWith("heard:"))).toBe(false);
+    expect(r.trustedAt()).toBe(0);
+    r.stop();
+  });
+  it("the flow itself: fuzzy never calls trust or opens the app's follow window; the exact name does both", () => {
+    const calls: string[] = [];
+    const mk = () =>
+      new WakeFlow({
+        now: () => 5000,
+        chime: () => void calls.push("chime"),
+        listening: () => void calls.push("listening"),
+        relax: () => {},
+        trust: () => (calls.push("trust"), 5000),
+        openWindow: () => void calls.push("window"),
+        setTimer: () => 1,
+        clearTimer: () => {},
+      });
+    const f = mk();
+    f.wake(true, true);
+    expect(calls).toEqual(["chime", "listening"]);
+    expect(f.open()).toBe(true);
+    calls.length = 0;
+    mk().wake(true, false);
+    expect(calls).toEqual(["trust", "chime", "listening", "window"]);
+    const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
+    expect(app).toMatch(/e\.onWake = \(alone, fuzzy\) => \{[\s\S]{0,400}wf\.wake\(alone, fuzzy\);/);
+    expect(app).toMatch(/e\.needCheck = \(\) => !!pendingRef\.current\?\.needsOk;/);
   });
 });
