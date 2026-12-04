@@ -9,7 +9,7 @@ import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, WakeFlow, type
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
-import { LiveLesson, livePlan, locateLine } from "../main/lessonParts";
+import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { Stopwatch } from "../main/latency";
 import { localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, ProgressWatch, progressText, spokenPart } from "./progressLine";
@@ -111,6 +111,8 @@ const bb = (ev: string, data: Record<string, unknown> = {}) => {
 };
 /** The fast look taught the lesson itself (look() has nothing left to do). */
 const LIVE_DONE = Symbol("live_done");
+/** The bare ask's question, said at once (the problem's number follows when the box lands). */
+const TEACH_OR_DO = "Want me to teach it, or do it and show my work?";
 type LookResultR = Awaited<ReturnType<Window["milo"]["look"]>>;
 
 /** A chat answer arriving a piece at a time: first = its first complete sentence (his voice starts on it). */
@@ -394,6 +396,8 @@ export default function App() {
   const progressSay = useRef<(line: string) => void>(() => {});
   const progress = useRef(new ProgressWatch({ setTimer: (fn, ms) => window.setTimeout(fn, ms), clearTimer: (t) => window.clearTimeout(t as number), show: (line) => progressSay.current(line) }));
   const messagesRef = useRef<Msg[]>([]);
+  const sayTok = useRef(0); // the newest say(): only it may unmute the mic when it ends
+  const hushRun = useRef(0); // bumped by "stop" / hush()
   // A chat answer started early (while the card counted down), used if the router agrees it's chat.
   const earlyChat = useRef<{ key: string; history: string; s: ChatStream; at: number } | null>(null);
   const researchStart = useRef<{ q: string; at: number } | null>(null); // so a second half can be added
@@ -426,6 +430,11 @@ export default function App() {
       routeCache.current.set(key, p);
       void p.then((r) => {
         sw.mark("route_done", { how: local ? "local" : "ai", kind: String(r.kind ?? "") });
+        const e = earlyChat.current;
+        if (e && e.key === stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"')) && r.kind !== "chat") {
+          earlyChat.current = null;
+          dropEarlyChat(e, "not_chat");
+        }
         if (routeCache.current.get(key) === p) routeKnown.current.set(key, r);
       });
       setTimeout(() => routeKnown.current.delete(key), 20000);
@@ -648,6 +657,7 @@ export default function App() {
     setHeard(null);
     if (!opts.progress) lastSaid.current = text; // ("say that again" never repeats "Reading problem 37")
     const t0 = Date.now();
+    const myTok = ++sayTok.current; // (a line cut off by the next one must not unmute the mic while that one plays)
     bb("say", { text, voiceOn: voiceRef.current, bargeIn: !opts.noBarge });
     ears.current?.mute(true, !opts.noBarge && !testDeaf.current); // don't let Milo hear himself
     wakeFlow.current?.cancel(); // (he's talking: the go-ahead window doesn't outlive a muted mic)
@@ -671,12 +681,15 @@ export default function App() {
       }, opts.onChunk);
     } finally {
       bb("say_done", { ms: Date.now() - t0, text: text.slice(0, 60) });
-      setSpeaking(false);
-      setTimeout(() => ears.current?.mute(false), 250);
+      if (sayTok.current === myTok) {
+        setSpeaking(false);
+        setTimeout(() => sayTok.current === myTok && ears.current?.mute(false), 250);
+      }
     }
   }, []);
 
   const hush = () => {
+    hushRun.current++; // (a streamed answer waiting for its first sentence sees this and stops)
     tts.stop();
     setSpeaking(false);
   };
@@ -1035,7 +1048,8 @@ export default function App() {
     let firstStep: () => void = () => {};
     const firstStepP = new Promise<void>((res) => (firstStep = res));
     let shown: Promise<void> | null = null;
-    const drop = () => {
+    let spoke = false; // he already said something for this look (the "Problem 37." line, or a step)
+    const drop = (announce = false) => {
       if (dropped) return;
       dropped = true;
       live?.finish();
@@ -1043,6 +1057,13 @@ export default function App() {
       partRun.current++;
       partCtl.current?.cancel();
       hush();
+      if (announce && spoke && id === runId.current) {
+        // he was already talking: never 10 to 20 s of silence while the finished lesson comes in
+        setPlan(null);
+        setLesson(null);
+        void say("Let me look again.");
+        startProgress(request);
+      }
     };
     const present = async (lv: LiveLesson, box: MiloBox) => {
       // 1) the box on the problem, Milo over to it, one short line right away
@@ -1061,6 +1082,7 @@ export default function App() {
       if (id !== runId.current || dropped) return;
       setFacing(box.x + box.width + NB_W + 40 < window.innerWidth ? "right" : "left");
       setMood("pointing");
+      spoke = true;
       const said = say(line);
       await Promise.all([said, firstStepP]);
       if (id !== runId.current || dropped || !lv.steps.length) return;
@@ -1074,7 +1096,7 @@ export default function App() {
       if (ev.kind === "captured") sw.mark("capture_done");
       else if (ev.kind === "located" && !live && !dropped) {
         sw.mark("locate_done", { how: ev.from });
-        live = new LiveLesson(livePlan(ev.problemText, ev.box, ev.parts, ev.label));
+        live = new LiveLesson(livePlan(ev.problemText, ev.box, ev.parts, ev.label), ev.box);
         bb("look_live", { from: ev.from, parts: live.plan.parts.length, why: live.plan.why });
         shown = present(live, ev.box);
       } else if (ev.kind === "step" && live && !dropped) {
@@ -1086,7 +1108,7 @@ export default function App() {
         }
       } else if (ev.kind === "restart") {
         bb("look_live_dropped", { why: ev.why });
-        drop();
+        drop(true);
       } else if (ev.kind === "done") live?.finish();
     });
     let r: LookResultR;
@@ -1117,7 +1139,7 @@ export default function App() {
       return LIVE_DONE;
     }
     // nothing live was shown, or it couldn't stand: the finished result, the usual way
-    drop();
+    drop(true);
     await (shown as Promise<void> | null)?.catch(() => {});
     if (id !== runId.current) return LIVE_DONE;
     return r;
@@ -2311,11 +2333,45 @@ export default function App() {
   };
   // "Not in this class": stop now and delete everything recorded. No notes. Milo remembers the class.
   /** "Milo, handle this": look, then offer 2-3 things instead of guessing. Tapping one runs it like a command. */
+  /** "Teach it, or do it?" at once, the box when the locate call lands, then the lesson once they choose. */
+  const askTeachOrDo = async (said: string, num: string, ticket: number) => {
+    const line = TEACH_OR_DO;
+    bb("homework_opening", { problem: num, quick: true });
+    opening.current.set(said, line, Date.now(), ticket);
+    const pick = (m: MiloMode) => () => {
+      opening.current.clear();
+      setMode(m);
+      void lookRef.current(m, said, null, false);
+    };
+    setOffer({ seen: "", options: [{ label: "Teach it", say: "", run: pick("teach") }, { label: "Do it and show my work", say: "", run: pick("do") }] });
+    setMood("pointing");
+    const asked = say(line);
+    const run = runId.current;
+    const r = await window.milo.lookPrepare(said).catch(() => ({ ok: false as const }));
+    if (run !== runId.current) return; // they answered (the lesson took it from here) or asked something else
+    if (r.ok) {
+      setBox(r.box);
+      sw.mark("box_shown");
+      progress.current.answered();
+      const shown = r.box;
+      window.setTimeout(() => setBox((b) => (b === shown && !lessonRef.current ? null : b)), OPENING_WAIT_MS); // unanswered: the box goes
+      await asked;
+      if (run === runId.current && opening.current.pending(Date.now())) await say(`That's problem ${r.label || num}.`);
+    } else await asked;
+    if (run !== runId.current) return;
+    setBubble(null);
+    if (ears.current?.mode === "always") listen();
+  };
   const handleThis = async (said: string) => {
     setMenu(false);
     setChatOpen(false);
     setOffer(null);
     const ticket = opening.current.ticket();
+    // "Look at problem 37" (a problem by its number, no teach / do): the question right away, no screen call for
+    // it. The picture and the small locate call run meanwhile; the box goes up when they land, with the number.
+    // The lesson (the expensive call) starts only once they answer (src/main/main.ts milo:look-prepare).
+    const num = said.match(/\b(?:problem|question|number|exercise|#|q)\s*#?\s*(\d{1,3}[a-z]?)\b/i)?.[1];
+    if (num) return void askTeachOrDo(said, num, ticket);
     setMood("looking");
     say("Let me look.").then(() => undefined);
     const r = await window.milo.suggest(said || "handle this");
@@ -3872,6 +3928,11 @@ export default function App() {
   };
 
   // ---- chat (typed or spoken) ---------------------------------------------------
+  /** An answer started early that nobody will use: stop it (and log it, so the cost can be measured). */
+  const dropEarlyChat = (e: { s: ChatStream }, why: string) => {
+    window.milo.askAbort(e.s.id);
+    bb("cost_extra_call", { why: `early_chat_unused_${why}` });
+  };
   /** The history chat() would send for these words (also used to start an answer early). */
   const chatHistory = (text: string, msgs: Msg[]) => {
     const L = lessonRef.current;
@@ -3894,8 +3955,20 @@ export default function App() {
       s = e.s;
       window.milo.askUsed(s.id);
       bb("chat_early_used", {});
-    } else s = startChatStream(history, true);
+    } else {
+      if (e) dropEarlyChat(e, "other_words");
+      s = startChatStream(history, true);
+    }
+    const run = hushRun.current;
     const first = await s.first;
+    if (hushRun.current !== run) {
+      // "stop" before he said a word: stop the answer (and stop paying for it)
+      window.milo.askAbort(s.id);
+      bb("chat_stopped", {});
+      setBusy(false);
+      setMood("idle");
+      return;
+    }
     let firstSaid: Promise<void> = Promise.resolve();
     if (first) {
       setBusy(false);
@@ -3903,17 +3976,24 @@ export default function App() {
       firstSaid = say(first, { full: true });
     }
     let reply = await s.done;
-    if (!reply.ok || !reply.text) reply = await window.milo.ask(history); // the stream failed: today's way
+    let restart = false;
+    if (!reply.ok || !reply.text) {
+      // the stream failed: one fallback call (never two). If he already said its first sentence, he says he's
+      // trying again and gives the new answer whole, so the chat and his voice tell one story.
+      bb("cost_extra_call", { why: "chat_stream_failed" });
+      reply = await window.milo.ask(history);
+      restart = !!first;
+    }
     lastFeature.current = "chat";
     setMessages((m) => [...m, { role: "assistant", content: reply.text, at: Date.now(), feature: "chat" }]);
     setBusy(false);
     setMood("happy");
     // out loud: the first 2 or 3 sentences (about 15 s); the whole answer is in the chat
     const sp = spokenPart(reply.text);
-    const rest = first && sp.say.startsWith(first) ? sp.say.slice(first.length).trim() : first ? "" : sp.say;
+    const rest = restart ? `Let me try that again. ${sp.say}` : first && sp.say.startsWith(first) ? sp.say.slice(first.length).trim() : first ? "" : sp.say;
     if (rest && voiceRef.current) tts.prefetch(rest);
     await firstSaid;
-    if (rest && !interrupted.current) await say(rest, { full: true });
+    if (rest && !interrupted.current && hushRun.current === run) await say(rest, { full: true });
     if (sp.cut) setChatOpen(true);
     sw.mark("done");
     setBubble(null);
@@ -5459,7 +5539,12 @@ export default function App() {
   function startEarly(text: string) {
     const ctx = routeCtxRef.current() as Parameters<typeof localRoute>[1];
     const open = !!(ctx?.kitOpen || ctx?.researchOpen || ctx?.quizOpen || ctx?.toolOpen || ctx?.lockinOn || lessonRef.current);
-    if (likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
+    const loc = localRoute(text, ctx);
+    if (loc?.kind === "look" && loc.mode === "do") {
+      // "do number 5 for me": the card keeps its long pause (a misheard "do" would show answers). Meanwhile only
+      // the picture and the small locate call run; nothing shows until the card ends, and cancel throws both away.
+      void window.milo.lookPrepare?.(stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'))).catch(() => {});
+    } else if (likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
     else if (!open && turnTrusted.current && !localRoute(text, ctx)) {
       const said = stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
       const kind = parse(said, { inLesson: false, awaitingAnswer: false, pendingAsk: !!pendingTask.current }).kind;
@@ -5476,6 +5561,10 @@ export default function App() {
   }
   function cancelPending() {
     bb("card_cancel", { text: pendingRef.current?.text });
+    // nothing started for the card survives it: the early answer, the do-mode picture and locate call
+    if (earlyChat.current) dropEarlyChat(earlyChat.current, "cancelled");
+    earlyChat.current = null;
+    window.milo.lookPrepareDrop?.();
     pendingRef.current = null;
     setPending(null);
     followUntil.current = 0;

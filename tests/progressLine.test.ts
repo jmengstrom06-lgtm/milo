@@ -129,6 +129,6 @@ describe("spoken answers stay short (2 or 3 sentences, about 15 s); the whole an
     expect(app).toMatch(/const sp = opts\.full \|\| opts\.onChunk \? \{ say: text, cut: false \} : spokenPart\(text\);/);
     expect(app).toMatch(/await tts\.play\(sp\.say,/);
     // chat: his voice starts on the first sentence of the streamed answer
-    expect(app).toMatch(/const first = await s\.first;[\s\S]{0,200}firstSaid = say\(first, \{ full: true \}\);/);
+    expect(app).toMatch(/const first = await s\.first;[\s\S]{0,700}firstSaid = say\(first, \{ full: true \}\);/);
   });
 });
