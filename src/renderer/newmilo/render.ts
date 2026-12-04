@@ -81,7 +81,12 @@ void main(){
   float rim = max(b1, b2) * cov;
   float dist = length(gl_FragCoord.xy - uOrb) / uDpr;
   float near = exp(-dist * dist / (uRimSigma * uRimSigma));
-  float I = rim * (uRimBase + uRimGain * near * 1.7 + uCorona * 0.85);
+  // the corona (mic off): on the edge that faces away from him, all along the lid
+  vec2 away = gl_FragCoord.xy - uOrb; away.y = -away.y; away /= max(length(away), 1e-3);
+  float out1 = smoothstep(0.0, 0.35, dot(vN, away));
+  float out2 = smoothstep(0.0, 0.35, -dot(vN, away));
+  float corona = max(clamp(1.0 - (vHw - vAcross) / bw, 0.0, 1.0) * out1, clamp(1.0 - (vHw + vAcross) / bw, 0.0, 1.0) * out2) * cov;
+  float I = rim * (uRimBase + uRimGain * near * 1.7) + corona * uCorona * 0.85;
   float rr = abs(abs(vS - uRipple.x) - uRipple.y);
   I += exp(-rr * rr / 36.0) * uRipple.z * (rim * 1.6 + cov * 0.35);
   vec3 col = mix(vec3(1.0), vec3(1.0, 0.84, 0.62), near * 0.6 * (1.0 - uCorona));
@@ -161,37 +166,75 @@ function compile(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgr
 
 type Target = { fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number };
 const STRIDE = 8; // pos2 across hw n2 s alpha
-const MAX_SPRITES = 320;
+const MAX_SPRITES = 600;
 
-/** The normal from a slightly wider tangent, so a tight wiggle can't fling the ribbon's edge outward. */
-function smoothNormal(P: V[], i: number): V {
-  const a = P[Math.max(i - 2, 0)];
-  const b = P[Math.min(i + 2, P.length - 1)];
-  const tx = b.x - a.x;
-  const ty = b.y - a.y;
-  const l = Math.hypot(tx, ty);
-  return l > 1e-6 ? { x: -ty / l, y: tx / l } : normalAt(P, i);
+/** The ribbon's side direction at point i: a miter between the two segments, so a real corner (the check's V)
+ *  stays a sharp point and the ribbon never folds over itself into spikes. `s` stretches the miter (capped). */
+function miterAt(P: V[], i: number): { x: number; y: number; s: number } {
+  const seg = (a: V, b: V): V | null => {
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    return l > 1e-6 ? { x: -(b.y - a.y) / l, y: (b.x - a.x) / l } : null;
+  };
+  const a = i > 0 ? seg(P[i - 1], P[i]) : null;
+  const b = i < P.length - 1 ? seg(P[i], P[i + 1]) : null;
+  if (!a || !b) {
+    const n = a ?? b ?? normalAt(P, i);
+    return { x: n.x, y: n.y, s: 1 };
+  }
+  const mx = a.x + b.x;
+  const my = a.y + b.y;
+  const ml = Math.hypot(mx, my);
+  if (ml < 1e-3) return { x: a.x, y: a.y, s: 1 }; // the line turns right back on itself
+  const m = { x: mx / ml, y: my / ml };
+  return { x: m.x, y: m.y, s: Math.min(2.5, 1 / Math.max(0.4, m.x * a.x + m.y * a.y)) };
+}
+/** A softened copy of the line for the glow behind it: a sharp corner (the check's V) can't fold the wide glow
+ *  ribbon into spikes. The glow is soft anyway, so the rounder path doesn't show. */
+function softLine(line: LineDraw): LineDraw {
+  let P = line.P;
+  for (let pass = 0; pass < 24; pass++) P = P.map((p, i) => (i === 0 || i === P.length - 1 ? p : { x: (P[i - 1].x + 2 * p.x + P[i + 1].x) / 4, y: (P[i - 1].y + 2 * p.y + P[i + 1].y) / 4 }));
+  return { ...line, P };
 }
 /** The line's length (for fading the glow out toward its ends). */
 const lengthOf = (P: V[]) => P.reduce((s, p, i) => (i ? s + Math.hypot(p.x - P[i - 1].x, p.y - P[i - 1].y) : 0), 0);
 
 /** Ribbon vertices (device px, GL y up) for one line. */
-export function ribbon(out: Float32Array, line: LineDraw, ox: number, oy: number, dpr: number, hDev: number, pad: number, alphaK: number): number {
+export function ribbon(out: Float32Array, line: LineDraw, ox: number, oy: number, dpr: number, hDev: number, pad: number, alphaK: number, clampInner = false): number {
   const P = line.P;
   let s = 0;
   for (let i = 0; i < N; i++) {
     if (i > 0) s += Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y);
-    const n = smoothNormal(P, i);
+    const n = miterAt(P, i);
     const hw = LINE_HALF * taper(i) * line.width * dpr;
     const e = hw + pad;
+    const em = e * n.s;
+    // the wide glow: on the inside of a bend, never reach past the bend's centre (it would fold over and
+    // poke out the far side as spikes)
+    let inPlus = em;
+    let inMinus = em;
+    if (clampInner && i > 0 && i < N - 1) {
+      const A = P[i - 1];
+      const B = P[i];
+      const C = P[i + 1];
+      const cross = (B.x - A.x) * (C.y - B.y) - (B.y - A.y) * (C.x - B.x);
+      const ab = Math.hypot(B.x - A.x, B.y - A.y);
+      const bc = Math.hypot(C.x - B.x, C.y - B.y);
+      const ca = Math.hypot(A.x - C.x, A.y - C.y);
+      const R = Math.abs(cross) > 1e-9 ? ((ab * bc * ca) / (2 * Math.abs(cross))) * dpr : Infinity;
+      // the side the line turns toward is the inside: + side when the turn agrees with the normal
+      const turn = Math.sign(n.x * (B.x - (A.x + C.x) / 2) + n.y * (B.y - (A.y + C.y) / 2)); // + side bulges out: > 0
+      if (turn < 0) inPlus = Math.min(em, 0.9 * R);
+      else if (turn > 0) inMinus = Math.min(em, 0.9 * R);
+    }
     const px = (P[i].x + ox) * dpr;
     const py = (P[i].y + oy) * dpr;
     const a = (line.alpha[i] ?? 1) * alphaK;
     for (let side = 0; side < 2; side++) {
       const sg = side ? -1 : 1;
       const o = (i * 2 + side) * STRIDE;
-      out[o] = px + n.x * e * sg;
-      out[o + 1] = hDev - (py + n.y * e * sg);
+      const reach = sg > 0 ? inPlus : inMinus;
+      out[o] = px + n.x * reach * sg;
+      out[o + 1] = hDev - (py + n.y * reach * sg);
       out[o + 2] = e * sg;
       out[o + 3] = hw;
       out[o + 4] = n.x;
@@ -289,8 +332,8 @@ export function createWebGL(canvas: HTMLCanvasElement): MiloRenderer | null {
   };
 
   const drawRibbon = (line: LineDraw, view: View, mode: number, alphaK: number, f: Frame) => {
-    const pad = mode === 0 ? 10 * dpr : 1.5;
-    const n = ribbon(ribbonData, line, view.ox, view.oy, dpr, H, pad, 1);
+    const pad = mode === 0 ? 8 * dpr : 1.5;
+    const n = ribbon(ribbonData, mode === 0 ? softLine(line) : line, view.ox, view.oy, dpr, H, pad, 1, mode === 0);
     gl.useProgram(progs.ribbon);
     gl.uniform2f(u("ribbon", "uRes"), W, H);
     gl.uniform1f(u("ribbon", "uDpr"), dpr);
@@ -347,7 +390,7 @@ export function createWebGL(canvas: HTMLCanvasElement): MiloRenderer | null {
         quadData[o + 4] = c[0];
         quadData[o + 5] = c[1];
         quadData[o + 6] = c[2];
-        quadData[o + 7] = Math.max(0, s.a) * (dark ? 1 : 1.3);
+        quadData[o + 7] = Math.max(0, s.a) * (dark ? 1 : s.kind === "reflect" ? 0.45 : 1.3); // warm light on white turns muddy: keep it faint
       });
       gl.useProgram(progs.sprite);
       gl.uniform2f(u("sprite", "uRes"), W, H);

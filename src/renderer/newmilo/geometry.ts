@@ -129,8 +129,10 @@ export const LISTEN = spline([v(-56, 58), v(-24, 54), v(6, 36), v(21, 6), v(19, 
 export const SPEAK = spline([v(-56, 6), v(-29, 20), v(0, 25), v(29, 20), v(56, 6)]);
 /** Needs OK: an open, cupped curve, lifted up toward the viewer. */
 export const OFFER = spline([v(-42, -16), v(-36, 8), v(-20, 21), v(0, 25), v(20, 21), v(36, 8), v(42, -16)]);
-/** Mic off: the line arcs over him like a lid; its end curls under him so he still rests on it. */
-export const ECLIPSE = spline([v(-44, 42), v(-45, 14), v(-32, -10), v(0, -20), v(32, -10), v(45, 14), v(38, 34), v(17, 45), v(-8, 45), v(-24, 39)]);
+/** Mic off: the line arcs over him like a lid, a dome whose two ends rest low on either side (never a loop).
+ *  He sits under it on a short invisible baseline level with the ends, dimmed to an ember. */
+export const ECLIPSE_BASE_Y = 40;
+export const ECLIPSE = spline([v(-46, ECLIPSE_BASE_Y), v(-41, 18), v(-26, 0), v(0, -8), v(26, 0), v(41, 18), v(46, ECLIPSE_BASE_Y)]);
 
 /** Flat line for Thinking and the Weave (y of the line). */
 export const FLAT_Y = 26;
@@ -145,9 +147,14 @@ export const READ = flat(READ_Y, READ_HALF);
 // ---- the check (Task done, "the Ink") ----
 // From the approved still: a short, sharp left stroke and a long right one. Never a swoosh: both strokes are
 // straight, the corner is a real corner, and the left stroke is about 0.41 of the right one.
-export const CHECK_LEFT_START = v(-30, -9);
+// (1.25x the first cut, about the corner, so he sits clearly inside the V with the line showing below him)
+export const CHECK_LEFT_START = v(-35.25, -15.5);
 export const CHECK_VERTEX = v(-9, 17);
-export const CHECK_RIGHT_END = v(45, -44);
+export const CHECK_RIGHT_END = v(58.5, -59.25);
+/** In the Ink he is 20% smaller, so the V reads around him. */
+export const INK_ORB_SCALE = 0.8;
+/** His seat in the V: the smaller core plus the line plus a hair of air, from each stroke's centre. */
+export const INK_OFFSET = ORB_R * INK_ORB_SCALE + LINE_HALF + 1.4;
 /** The point index that is exactly the check's corner. */
 export const CHECK_VERTEX_INDEX = (() => {
   const l = Math.hypot(CHECK_VERTEX.x - CHECK_LEFT_START.x, CHECK_VERTEX.y - CHECK_LEFT_START.y);
@@ -170,7 +177,7 @@ export const CHECK_REST: V = (() => {
   const b = norm(sub(CHECK_RIGHT_END, CHECK_VERTEX));
   const bis = norm(v(a.x + b.x, a.y + b.y));
   const half = Math.acos(Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y))) / 2;
-  const d = REST_OFFSET / Math.sin(half);
+  const d = INK_OFFSET / Math.sin(half);
   return v(CHECK_VERTEX.x + bis.x * d, CHECK_VERTEX.y + bis.y * d);
 })();
 /** The direction he drops along into the V (down the bisector). */
@@ -267,10 +274,8 @@ export function offerPose(): Pose {
 }
 
 export function eclipsePose(): Pose {
-  // he rests on the curl under the lid (the lowest point of its last third)
-  let k = Math.floor(N * 0.66);
-  for (let i = k; i < N - 6; i++) if (ECLIPSE[i].y > ECLIPSE[k].y) k = i;
-  return { P: ECLIPSE, M: restOn(ECLIPSE, k), k, lift: 0 };
+  // under the dome's crown, resting on the invisible baseline between its ends
+  return { P: ECLIPSE, M: v(0, ECLIPSE_BASE_Y - REST_OFFSET), k: -1, lift: 0 };
 }
 
 /** The Weave: a flat line; he slowly threads soft figure-eights above it. */

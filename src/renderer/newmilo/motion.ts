@@ -9,6 +9,7 @@ import {
   CHECK_REST,
   CHECK_VERTEX_INDEX,
   eclipsePose,
+  INK_ORB_SCALE,
   listenPose,
   mirror,
   N,
@@ -80,7 +81,7 @@ export const RIPPLE_TIME = 1.0;
 export const CROSSFADE = 0.3;
 const TRAIL_KEEP = 0.45;
 const MAX_TRAIL = 110;
-const MAX_DUST = 160;
+const MAX_DUST = 420;
 const STITCH_FLY = 0.45;
 const MIRRORED: Moment[] = ["rest", "sleep", "listen", "offering", "eclipse"];
 
@@ -93,7 +94,7 @@ const BASE: Record<Moment, Params> = {
   signature: { bright: 1.1, scale: 1, warmth: 0, ember: 0, rimGain: 1.15, rimSigma: 30, corona: 0, glowBehind: 0.8, width: 0.85 },
   weave: { bright: 0.95, scale: 0.95, warmth: 0, ember: 0, rimGain: 0.9, rimSigma: 26, corona: 0, glowBehind: 1, width: 1 },
   read: { bright: 1, scale: 0.92, warmth: 0.15, ember: 0, rimGain: 1, rimSigma: 24, corona: 0, glowBehind: 0.7, width: 0.45 },
-  ink: { bright: 1.05, scale: 1, warmth: 0, ember: 0, rimGain: 1.1, rimSigma: 28, corona: 0, glowBehind: 1, width: 1 },
+  ink: { bright: 0.95, scale: INK_ORB_SCALE, warmth: 0, ember: 0, rimGain: 1.1, rimSigma: 28, corona: 0, glowBehind: 1, width: 1 },
   resonance: { bright: 0.92, scale: 1, warmth: 0, ember: 0, rimGain: 1, rimSigma: 28, corona: 0, glowBehind: 1, width: 1 },
   offering: { bright: 1.05, scale: 1.1, warmth: 1, ember: 0, rimGain: 1, rimSigma: 28, corona: 0, glowBehind: 1, width: 1 },
   eclipse: { bright: 0.14, scale: 0.74, warmth: 0.6, ember: 1, rimGain: 0, rimSigma: 20, corona: 1, glowBehind: 0.45, width: 1 },
@@ -437,12 +438,20 @@ export class MiloMotion {
       if (!last || Math.hypot(w.x - last.x, w.y - last.y) > 0.75) this.ink.push({ x: w.x, y: w.y, t: this.t, dusted: false });
     }
     // the line behind him dissolves into soft light dust
-    for (const q of this.ink)
-      if (!q.dusted && this.t - q.t > DUST_AFTER) {
-        q.dusted = true;
-        if (!inp.reduced && this.dust.length < MAX_DUST && this.rand() < 0.85)
-          this.dust.push({ x: q.x, y: q.y, vx: (this.rand() - 0.5) * 16, vy: -6 - this.rand() * 16, born: this.t, life: 0.6 + this.rand() * 0.5, r: 0.7 + this.rand() * 1.1 });
+    this.ink.forEach((q, i) => {
+      if (q.dusted || this.t - q.t <= DUST_AFTER) return;
+      q.dusted = true;
+      if (inp.reduced) return;
+      // a soft haze, not beads: faint, wide motes laid evenly along the stretch since the last bit (however far
+      // he went in one frame), scattered a little along and across it
+      const p = this.ink[i - 1] ?? q;
+      const seg = Math.hypot(q.x - p.x, q.y - p.y);
+      const n = Math.min(16, Math.max(2, Math.ceil(seg)));
+      for (let k = 0; k < n && this.dust.length < MAX_DUST; k++) {
+        const f = (k + this.rand()) / n;
+        this.dust.push({ x: lerp(p.x, q.x, f) + (this.rand() - 0.5) * 8, y: lerp(p.y, q.y, f) + (this.rand() - 0.5) * 5, vx: (this.rand() - 0.5) * 14, vy: -3 - this.rand() * 12, born: this.t - this.rand() * 0.15, life: 0.45 + this.rand() * 0.55, r: 4 + this.rand() * 4 });
       }
+    });
     this.ink = this.ink.filter((q) => this.t - q.t < 1.2);
     this.dust = this.dust.filter((p) => this.t - p.born < p.life);
     for (const p of this.dust) {
@@ -484,7 +493,7 @@ export class MiloMotion {
     }
     for (const p of this.dust) {
       const f = (this.t - p.born) / p.life;
-      out.push({ kind: "dust", x: p.x - o.x, y: p.y - o.y, r: p.r * (1 + f), a: 0.4 * Math.sin(Math.PI * Math.min(1, f * 1.4 + 0.15)) * (1 - f) });
+      out.push({ kind: "dust", x: p.x - o.x, y: p.y - o.y, r: p.r * (1 + 0.8 * f), a: 0.032 * Math.sin(Math.PI * Math.min(1, f * 1.4 + 0.15)) * (1 - f) });
     }
     if (m === "weave") {
       const count = Math.max(this.stitches.length, Math.min(12, inp.stepsTotal));

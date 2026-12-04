@@ -8,7 +8,12 @@ import {
   CHECK_VERTEX_INDEX,
   checkShape,
   distToLine,
+  ECLIPSE,
+  ECLIPSE_BASE_Y,
   eclipsePose,
+  INK_OFFSET,
+  INK_ORB_SCALE,
+  ORB_R,
   FLAT_Y,
   listenPose,
   N,
@@ -59,7 +64,6 @@ describe("pose math", () => {
     ["think (surfing every ripple)", (t) => thinkPose(t)],
     ["speaking (quiet and loud)", (t) => speakPose(t, t % 1)],
     ["needs OK", () => offerPose()],
-    ["mic off (under the lid, on the curl)", () => eclipsePose()],
     ["read (gliding on the underline)", (t) => readPose(t)],
   ];
   it.each(stationary)("%s: Milo rests on the line", (_n, pose) => {
@@ -81,7 +85,29 @@ describe("pose math", () => {
   it("the Weave never dips into the line", () => {
     for (let t = 0; t < 12; t += 0.01) expect(distToLine(weavePose(t).M, weavePose(t).P)).toBeGreaterThanOrEqual(REST_OFFSET - 1e-6);
   });
-  it("done: he settles in the V touching both strokes", () => expect(distToLine(CHECK_REST, CHECK)).toBeCloseTo(REST_OFFSET, 6));
+  it("done: he settles in the V touching both strokes, 20% smaller, clearly above the corner", () => {
+    expect(INK_ORB_SCALE).toBeCloseTo(0.8, 5);
+    expect(distToLine(CHECK_REST, CHECK)).toBeCloseTo(INK_OFFSET, 6);
+    // the line shows below him: a clear gap between the bottom of his core and the corner
+    expect(CHECK_VERTEX.y - (CHECK_REST.y + ORB_R * INK_ORB_SCALE)).toBeGreaterThan(10);
+    expect(Math.abs(CHECK_REST.x - CHECK_VERTEX.x)).toBeLessThan(6); // above it, not off to a side
+    const m = new MiloMotion("rest");
+    expect(run(m, "ink", 2).orb.scale).toBeCloseTo(INK_ORB_SCALE, 2);
+  });
+  it("mic off: a lid, not a ring. The line domes over him, both ends low on either side, he rests under it", () => {
+    const p = eclipsePose();
+    const [a, b] = [ECLIPSE[0], ECLIPSE[N - 1]];
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(80); // open: the ends are far apart (no loop)
+    expect(a.x).toBeLessThan(p.M.x - 30);
+    expect(b.x).toBeGreaterThan(p.M.x + 30);
+    expect(Math.min(a.y, b.y)).toBeGreaterThanOrEqual(ECLIPSE_BASE_Y - 0.01); // both ends rest low
+    const crown = ECLIPSE.reduce((k, q, i) => (q.y < ECLIPSE[k].y ? i : k), 0);
+    expect(ECLIPSE[crown].y).toBeLessThan(p.M.y - REST_OFFSET); // the dome is over him
+    expect(Math.abs(ECLIPSE[crown].x - p.M.x)).toBeLessThan(1);
+    for (let i = 1; i < N - 1; i++) expect(ECLIPSE[i].y).toBeLessThan(ECLIPSE_BASE_Y); // nothing passes under him
+    expect(p.M.y).toBeCloseTo(ECLIPSE_BASE_Y - REST_OFFSET, 9); // seated on the baseline between the ends
+    expect(distToLine(p.M, ECLIPSE)).toBeGreaterThan(REST_OFFSET); // the lid never touches him
+  });
 
   it("springs are critically damped and calm (300 to 900ms), never overshoot", () => {
     const t = settleTime(MORPH_OMEGA);
@@ -111,7 +137,7 @@ describe("pose math", () => {
     }
   });
 
-  it.each<Moment>(["rest", "sleep", "listen", "think", "resonance", "offering", "eclipse"])("after the morph into %s, Milo sits on the line", (mo) => {
+  it.each<Moment>(["rest", "sleep", "listen", "think", "resonance", "offering"])("after the morph into %s, Milo sits on the line", (mo) => {
     const m = new MiloMotion("weave");
     run(m, "weave", 0.5);
     const f = run(m, mo, 1.6);
