@@ -139,6 +139,14 @@ describe("the Dec 4 run, replayed", () => {
     kitTask.start(STAT, "screen-course", Date.now() - 60e3);
     expect((await call("kit:task-class", { request: "quiz me on this", app: "study", portal: PORTAL, ...BIO })).classId).toBe("cmwmii5lb2");
   });
+  it("final check: Milo's screen note or the doc he last talked about never confirm a class; a real tab title does", async () => {
+    screenSeen.note("A Statistical Analysis homework (INSC 20153) on confidence intervals.");
+    convo.focusDoc("guide", "Statistical Analysis Exam Study Guide", null);
+    const t = await call("kit:task-class", { request: "make flashcards on this", app: "study" });
+    expect([t.classId, t.ask?.options[0].id]).toEqual([null, STAT]);
+    screen.tab = { url: "https://docs.google.com/document/d/x/edit", title: "INSC 20153 notes - Google Docs" };
+    expect((await call("kit:task-class", { request: "make flashcards on this", app: "study" })).classId).toBe(STAT);
+  });
   it("re-review 5: after a clash, the clashed class is not 'the last task' for the next request", async () => {
     await call("kit:class-active", ENGL);
     await call("kit:file-check", { content: `${SET.title}. ${SET.subject}`, classId: ENGL });

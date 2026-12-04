@@ -95,6 +95,19 @@ describe("hardening (re-review)", () => {
     expect(slideWords("<a:p><a:tbl><a:t>cell</a:t></a:tbl></a:p><a:p><a:t xml:space=\"preserve\">two </a:t><a:t>runs</a:t></a:p>")).toBe("cell\ntwo runs");
     expect(Date.now() - t0).toBeLessThan(1500);
   });
+  it("final check: a slide with 200k paragraphs is one linear pass (it took over 120 s)", () => {
+    let t0 = Date.now();
+    expect(slideWords("</a:p>".repeat(200000))).toBe("");
+    expect(Date.now() - t0).toBeLessThan(1000);
+    t0 = Date.now();
+    expect(slideWords("<a:p>".repeat(200000))).toBe("");
+    expect(Date.now() - t0).toBeLessThan(1000);
+    t0 = Date.now();
+    expect(slideWords("<a:p><a:r><a:t>x</a:t></a:r></a:p>".repeat(200000) + "<a:p><a:t>last</a:t></a:p>").endsWith("x\nlast")).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    // text that starts in one paragraph and never closes there is not stitched to the next
+    expect(slideWords("<a:p><a:t>open</a:p><a:p><a:t>ok</a:t></a:p>")).toBe("ok");
+  });
   it("reading slides yields to the app between slides", async () => {
     const many: Record<string, string> = {};
     for (let i = 1; i <= 50; i++) many[`ppt/slides/slide${i}.xml`] = slide(`Slide ${i}`);

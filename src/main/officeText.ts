@@ -47,23 +47,26 @@ export function slideWords(xml: string): string {
   while (at < xml.length) {
     const end = xml.indexOf("</a:p>", at);
     const stop = end < 0 ? xml.length : end;
+    // only this paragraph's own text is searched, so the whole slide is one pass however many paragraphs it has
+    const para = xml.slice(at, stop);
+    at = stop + 6;
+    if (para.length < 12) continue; // too short to hold "<a:t>x</a:t>"
     let line = "";
-    let i = at;
+    let i = 0;
     for (;;) {
-      const open = xml.indexOf("<a:t", i);
-      if (open < 0 || open >= stop) break;
-      const gt = xml.indexOf(">", open);
-      if (gt < 0 || gt >= stop) break;
-      const tag = xml.slice(open, gt + 1);
+      const open = para.indexOf("<a:t", i);
+      if (open < 0) break;
+      const gt = para.indexOf(">", open);
+      if (gt < 0) break;
+      const tag = para.slice(open, gt + 1);
       if (tag !== "<a:t>" && !tag.startsWith("<a:t ")) { i = gt + 1; continue; } // <a:tbl>, <a:tc>...
-      const close = xml.indexOf("</a:t>", gt);
-      if (close < 0 || close > stop) break;
-      line += xml.slice(gt + 1, close);
+      const close = para.indexOf("</a:t>", gt);
+      if (close < 0) break;
+      line += para.slice(gt + 1, close);
       i = close + 6;
     }
     line = unxml(line).trim();
     if (line) lines.push(line);
-    at = stop + 6;
   }
   return lines.join("\n");
 }

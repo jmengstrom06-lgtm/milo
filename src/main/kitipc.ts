@@ -113,7 +113,9 @@ export function registerKit(d: Deps) {
       if (snap?.text && !snap.canvasHeavy) text = snap.text.slice(0, 6000);
     }
     const doc = convo.snapshot().doc;
-    return { courseClassId, titles: [tab.title, win, screenSeen.recent(), doc && Date.now() - doc.at < 5 * 60e3 ? doc.title : ""].filter(Boolean), text };
+    // real titles (the browser tab, the front window) can confirm a class; Milo's own words about the screen
+    // (his description, the doc he last talked about) only pre-select the card
+    return { courseClassId, titles: [tab.title, win].filter(Boolean), hints: [screenSeen.recent(), doc && Date.now() - doc.at < 5 * 60e3 ? doc.title : ""].filter(Boolean), text };
   }
   /** The class the student just picked by voice for Milo's "which class?" ("the stats one"). */
   let asked = 0;

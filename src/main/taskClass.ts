@@ -35,8 +35,12 @@ export type Decision = {
 export type ScreenHints = {
   /** The class whose D2L course (or assignment) is open, already matched to one of the student's classes. */
   courseClassId?: string | null;
-  /** Short strings: the tab or window title, the open doc's name, Milo's one-line description of the screen. */
+  /** Real titles only: the browser tab's, or the front window's (a PDF or Word file's name). A class's code or
+   *  whole name in one of these confirms the class. */
   titles?: string[];
+  /** Milo's own words about the screen (his one-line description, the doc he last talked about). Never enough to
+   *  save on: they only pick who is first on the card. */
+  hints?: string[];
   /** The page's own text, when the app already has it. */
   text?: string;
 };
@@ -116,7 +120,7 @@ export function decideClass(q: { said: string; classes: TaskClass[]; screen?: Sc
   // a guess under SAVE_MIN is never used for saving: it only puts that class first on the card
   const got = (c: TaskClass, how: How, confidence: number, why: string): Decision => (confidence < SAVE_MIN ? ask([c], `${why} (too weak to save on)`) : { classId: c.id, how, confidence, ask: null, why });
   const s = q.screen ?? {};
-  const screenSubject = subjectIn((s.titles ?? []).join(" . ")) ?? subjectIn(s.text ?? "", true);
+  const screenSubject = subjectIn([...(s.titles ?? []), ...(s.hints ?? [])].join(" . ")) ?? subjectIn(s.text ?? "", true);
   if (!classes.length) return { classId: null, how: "none", confidence: 0, ask: null, why: "no classes" };
 
   // 1. a class the student named
@@ -154,6 +158,11 @@ export function decideClass(q: { said: string; classes: TaskClass[]; screen?: Sc
     const r = resolveClass(title, classes.map(asResolvable));
     // the class's code or whole name saves; one word of it ("statistics" in a psychology chapter's title) is a hint
     if (r.course) votes.push({ c: r.course.k, w: r.strong ? 0.85 : 0.5, how: "screen-title", why: `title names it (${r.match})` });
+  }
+  // Milo's own description of the screen is not the screen: a class it seems to name is a hint, whatever the words
+  for (const hint of (s.hints ?? []).filter(Boolean)) {
+    const r = resolveClass(hint, classes.map(asResolvable));
+    if (r.course) votes.push({ c: r.course.k, w: 0.5, how: "screen-topic", why: "Milo's description of the screen" });
   }
   // The subject of what's on screen is only a hint: a psychology research-methods PDF is full of statistics words,
   // an English essay can be about inflation. It never saves by itself (0.5 < SAVE_MIN); it picks who is first on

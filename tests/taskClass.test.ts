@@ -15,15 +15,25 @@ const SEEN = "A D2L stats homework: CH08 confidence intervals, problem 37 on vot
 
 describe("the class is decided once, in order", () => {
   it("a stats homework on screen + 'make flashcards on this' is Statistical Analysis (not the tab that was on)", () => {
-    const d = decideClass({ said: "make flashcards on this", classes, screen: { courseClassId: STAT.id, titles: [SEEN] }, recentClassId: ENGL.id });
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { courseClassId: STAT.id, hints: [SEEN] }, recentClassId: ENGL.id });
     expect(d.classId).toBe(STAT.id);
     expect(d.ask).toBeNull();
     expect(d.confidence).toBeGreaterThanOrEqual(SAVE_MIN);
   });
   it("only Milo's description of the screen (no course, no class name in the title): asks, stats first, never English", () => {
-    const d = decideClass({ said: "make flashcards on this", classes, screen: { titles: [SEEN] }, recentClassId: ENGL.id });
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { hints: [SEEN] }, recentClassId: ENGL.id });
     expect(d.classId).toBeNull();
     expect(d.ask?.options[0].id).toBe(STAT.id);
+  });
+  it("final check: Milo's own words about the screen never confirm a class, even when they spell out its name or code", () => {
+    for (const hint of ["A Statistical Analysis homework on confidence intervals.", "INSC 20153 CH08 homework", "Statistical Analysis Exam Study Guide"]) {
+      const d = decideClass({ said: "make flashcards on this", classes, screen: { hints: [hint] }, recentClassId: ENGL.id });
+      expect([hint, d.classId, d.ask?.options[0].id]).toEqual([hint, null, STAT.id]);
+    }
+    // the same words in a real tab or file title do confirm
+    expect(decideClass({ said: "make flashcards on this", classes, screen: { titles: ["INSC 20153 CH08 homework"] } }).classId).toBe(STAT.id);
+    // and a hint never outvotes or blocks a real title
+    expect(decideClass({ said: "make flashcards on this", classes, screen: { titles: ["CH08 Homework - Statistical Analysis"], hints: ["A stats homework."] } }).classId).toBe(STAT.id);
   });
   it("a subject on screen is a hint, never enough to save on (review, Dec 4)", () => {
     // a psychology research-methods PDF is full of statistics words
@@ -53,22 +63,22 @@ describe("the class is decided once, in order", () => {
     expect([d.classId, d.ask?.options[0].id]).toEqual([null, STAT.id]); // a hint: first on the card
   });
   it("a class the student named wins over what's on screen", () => {
-    const d = decideClass({ said: "make flashcards on the reading for American Writers", classes, screen: { courseClassId: STAT.id, titles: [SEEN] } });
+    const d = decideClass({ said: "make flashcards on the reading for American Writers", classes, screen: { courseClassId: STAT.id, hints: [SEEN] } });
     expect([d.classId, d.how]).toEqual([ENGL.id, "named"]);
     expect(decideClass({ said: "make a study guide for my next stats exam", classes, screen: { titles: ["American Writers - ENGL 20503"] } }).classId).toBe(STAT.id);
   });
   it("a named class + 'this' + a screen that is clearly another subject: confirm once", () => {
-    const d = decideClass({ said: "make flashcards for English on this", classes, screen: { titles: [SEEN] } });
+    const d = decideClass({ said: "make flashcards for English on this", classes, screen: { hints: [SEEN] } });
     expect(d.classId).toBeNull();
     expect(d.ask?.question).toBe("This looks like stats. File it under American Writers anyway?");
     expect(d.ask?.options.slice(0, 2).map((c) => c.id)).toEqual([ENGL.id, STAT.id]);
     // no "this", or no clash: the named class wins, no question
-    expect(decideClass({ said: "make flashcards for English on chapter 3", classes, screen: { titles: [SEEN] } }).classId).toBe(ENGL.id);
-    expect(decideClass({ said: "make flashcards for stats on this", classes, screen: { titles: [SEEN] } }).classId).toBe(STAT.id);
+    expect(decideClass({ said: "make flashcards for English on chapter 3", classes, screen: { hints: [SEEN] } }).classId).toBe(ENGL.id);
+    expect(decideClass({ said: "make flashcards for stats on this", classes, screen: { hints: [SEEN] } }).classId).toBe(STAT.id);
     expect(decideClass({ said: "make flashcards for English on this", classes, screen: { titles: ["Untitled document"] } }).classId).toBe(ENGL.id);
   });
   it("a soft task (a drawing, a table) is never asked about: unfiled, with classes for a one-tap chip", () => {
-    const d = decideClass({ said: "draw this", classes, screen: { titles: [SEEN] }, soft: true });
+    const d = decideClass({ said: "draw this", classes, screen: { hints: [SEEN] }, soft: true });
     expect([d.classId, d.ask]).toEqual([null, null]);
     expect(d.suggest?.[0].id).toBe(STAT.id);
     expect(decideClass({ said: "draw this", classes, screen: { courseClassId: STAT.id }, soft: true }).classId).toBe(STAT.id); // sure: filed
@@ -100,7 +110,7 @@ describe("the class is decided once, in order", () => {
     expect(d.ask?.question).toMatch(/^Which class is this for: .+ or .+\?$/);
   });
   it("the screen pointing at two classes asks between those two (never a coin flip)", () => {
-    const d = decideClass({ said: "make flashcards on this", classes, screen: { courseClassId: ENGL.id, titles: [SEEN] } });
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { courseClassId: ENGL.id, hints: [SEEN] } });
     expect(d.classId).toBeNull();
     expect(d.ask?.options.slice(0, 2).map((c) => c.id).sort()).toEqual([ENGL.id, STAT.id].sort());
   });
