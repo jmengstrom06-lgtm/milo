@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
+import { lookRow, setLive as setNewMiloLive, useNewLook } from "./newmilo/live";
+import { stitchCount } from "./newmilo/moments";
+import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
@@ -213,6 +216,7 @@ export default function App() {
     }
   });
   const [mode, setMode] = useState<MiloMode>("teach");
+  const [newLook, setNewLook] = useNewLook(); // Settings: "New Milo look (preview)" (src/renderer/newmilo)
 
   const [lesson, setLesson] = useState<MiloLesson | null>(null);
   const [lessonMode, setLessonMode] = useState<MiloMode>("teach");
@@ -430,6 +434,11 @@ export default function App() {
   }, []);
 
   // ---- movement ---------------------------------------------------------------
+  // The new look moves by the Dive (src/renderer/newmilo/dive.ts): the box follows the plan the renderer draws.
+  const newLookRef = useRef(false);
+  newLookRef.current = newLook;
+  const diveRef = useRef<{ plan: DivePlan; t0: number } | null>(null);
+  const diveIds = useRef(0);
   const moveTo = useCallback((target: Pos, styleIn: "walk" | "jump" | "zip" = "walk") => {
     // While he's working, he zips (fast and snappy) instead of strolling.
     const style = workingRef.current ? "zip" : styleIn;
@@ -440,6 +449,32 @@ export default function App() {
       const start = { ...posRef.current };
       const dist = Math.hypot(tx - start.x, ty - start.y);
       if (dist < 2) return resolve();
+      if (newLookRef.current) {
+        const t0 = performance.now();
+        const prev = diveRef.current;
+        const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const plan = divePlan(start, { x: tx, y: ty }, { id: ++diveIds.current, reduced, prev: prev ? { plan: prev.plan, elapsed: (t0 - prev.t0) / 1000 } : null });
+        diveRef.current = { plan, t0 };
+        setNewMiloLive({ dive: diveRef.current });
+        setFacing(tx < start.x ? "left" : "right");
+        setMood("walking");
+        const end = moveTime(plan);
+        const step = (now: number) => {
+          const el = (now - t0) / 1000;
+          const next = diveBoxAt(plan, Math.min(el, end));
+          posRef.current = next;
+          setPos(next);
+          if (el >= end) {
+            animRef.current = null;
+            setMood("idle"); // the renderer finishes the Dive (the line drains back into his J)
+            resolve();
+            return;
+          }
+          animRef.current = requestAnimationFrame(step);
+        };
+        animRef.current = requestAnimationFrame(step);
+        return;
+      }
 
       setFacing(tx < start.x ? "left" : "right");
       setMood(style === "walk" ? "walking" : "jumping");
@@ -4955,9 +4990,13 @@ export default function App() {
     await ears.current!.setMode(on ? "always" : "off");
     if (on) say('Hands-free is on. Just say "Hey Milo" and tell me what you need.').then(() => setBubble(null));
   };
+  /** The student turned the mic off on purpose (⌘⇧0, the "Mic on · Stop" pill, "stop listening", "Milo, mute"):
+   *  the new look shows the Eclipse until the mic is on again. Hands-free simply being off is not this. */
+  const mutedRef = useRef(false);
   /** Every way to turn the mic off ends here: hands-free, push-to-talk and a lecture recording all stop at once. */
   const micOff = async (why: string) => {
     bb("mic_off", { why });
+    mutedRef.current = true;
     hush();
     restoreHandsFree.current = false;
     try {
@@ -4989,6 +5028,41 @@ export default function App() {
   const micToggleRef = useRef(() => {});
   micToggleRef.current = () => void (micLiveNow() ? micOff("key") : setHandsFreeOn(true));
   useEffect(() => window.milo.onMicToggle(() => micToggleRef.current()), []);
+  // ---- the new look (src/renderer/newmilo): with it off, none of this does anything ----
+  // Paused in Home base shows him asleep: only asked for and followed while the new look is on.
+  const [newLookPaused, setNewLookPaused] = useState(false);
+  useEffect(() => {
+    if (!newLook) return;
+    let alive = true;
+    void window.milo.pause
+      .get()
+      .then((p) => alive && setNewLookPaused(!!p?.on))
+      .catch(() => {});
+    const off = window.milo.pause.onChange((p) => setNewLookPaused(!!p.on));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [newLook]);
+  // Milo's voice level is tapped only for the new look
+  useEffect(() => tts.setLevelTap(newLook), [newLook]);
+  // a mute ends when the mic is live again; turning the new look on never opens on a stale Eclipse
+  const micLiveForLook = micLiveNow();
+  useEffect(() => {
+    if (!micLiveForLook) return;
+    mutedRef.current = false;
+    setNewMiloLive({ muted: false });
+  }, [micLiveForLook]);
+  useEffect(() => {
+    if (!newLook) return;
+    mutedRef.current = false;
+    setNewMiloLive({ muted: false });
+  }, [newLook]);
+  // The new look reads the real signals every frame (src/renderer/newmilo/live.ts): no extra renders.
+  if (newLook) {
+    const st = stitchCount(job?.steps);
+    setNewMiloLive({ mood, speaking, working, job: job?.status ?? null, micLive: micLiveForLook, muted: mutedRef.current, paused: newLookPaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
+  }
   // Milo is quitting: close the mic right now (a lecture hands over its last piece first).
   useEffect(
     () =>
@@ -6072,6 +6146,7 @@ export default function App() {
                   ["Voice", "Milo talks out loud", voice, () => setVoice((v) => !v)],
                   ["Natural voice", freeVoice ? "Off: using your Mac's free voice" : "On: the real Milo voice", !freeVoice, () => setFree(!freeVoice)],
                   ["Sounds", "Little clicks and dings", sounds, () => (setSounds(!sounds), setSoundsState(!sounds))],
+                  ...[lookRow(newLook, setNewLook)].filter((r) => r !== null),
                 ] as [string, string, boolean, () => void][]
               ).map(([label, sub, on, flip]) => (
                 <button key={label} className="mc__row" role="switch" aria-checked={on} onClick={flip}>

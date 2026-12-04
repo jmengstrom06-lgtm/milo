@@ -100,7 +100,7 @@ import { askScreen, findOption, locateTarget, suggestActions, preflightCheck, re
 import { teachSection, type Want } from "./studySection";
 import { createTray, extensionDirs, firstRunDefaults, loadKeys } from "./appshell";
 import { isPaused, PAUSED_TEXT, pauseState, setPause } from "./pause";
-import { looksLikeRubric, prefs, setPrefs, type Prefs } from "./prefs";
+import { looksLikeRubric, NEW_LOOK_KEY, newLookToggle, prefs, setPrefs, withEnv, type Prefs } from "./prefs";
 import { CONSENT_TEXT, deleteWrongReport, listWrongReports, sendWrongReport, type ReportDeps, type ReportInput } from "./wrongReport";
 import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, type Level } from "./classRules";
 import { loadRules, saveRule } from "./classRulesStore";
@@ -755,8 +755,14 @@ ipcMain.handle("milo:google-disconnect", () => {
   googleDisconnect();
   return googleStatus();
 });
-ipcMain.handle("milo:prefs-get", () => prefs());
-ipcMain.handle("milo:prefs-set", (_e, p: Partial<Prefs>) => setPrefs(p ?? {}));
+ipcMain.handle("milo:prefs-get", () => withEnv(prefs()));
+/** Save prefs and tell every window (the new look's switch lives in the overlay's settings, its hero on Home base). */
+function applyPrefs(p: Partial<Prefs>): Prefs {
+  const next = withEnv(setPrefs(p ?? {}));
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("milo:prefs", next);
+  return next;
+}
+ipcMain.handle("milo:prefs-set", (_e, p: Partial<Prefs>) => applyPrefs(p));
 ipcMain.handle("milo:google-calendar", async (_e, days: number, range: string) => {
   try {
     return { ok: true, text: sayCalendar(await calendarUpcoming(Number(days) || 7), String(range || "this week")) };
@@ -2838,6 +2844,13 @@ app.whenReady().then(() => {
   // The magic button: Milo looks at your screen and teaches whatever you're stuck on.
   globalShortcut.register("CommandOrControl+Shift+Y", () => {
     overlay?.webContents.send("milo:teach-screen");
+  });
+  // Hidden unlock for the new Milo look (Jake only; students never see the switch until it's on). Saved like the
+  // settings row, so it persists and every window switches live. Unregistered with the rest on quit.
+  globalShortcut.register(NEW_LOOK_KEY, () => {
+    const t = newLookToggle(prefs());
+    applyPrefs(t.patch);
+    new Notification({ title: "Milo", body: t.line }).show();
   });
 
   // The frog in the menu bar: show/hide, keys, logs, start at login, updates, quit.

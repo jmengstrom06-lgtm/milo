@@ -161,6 +161,11 @@ contextBridge.exposeInMainWorld("milo", {
   prefs: {
     get: () => ipcRenderer.invoke("milo:prefs-get"),
     set: (p: unknown) => ipcRenderer.invoke("milo:prefs-set", p),
+    onChange: (cb: (p: unknown) => void) => {
+      const h = (_e: unknown, p: unknown) => cb(p);
+      ipcRenderer.on("milo:prefs", h);
+      return () => ipcRenderer.removeListener("milo:prefs", h);
+    },
   },
   googleDisconnect: () => ipcRenderer.invoke("milo:google-disconnect"),
   pause: {
