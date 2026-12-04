@@ -121,4 +121,27 @@ describe("nightly report: off nights are not passes", () => {
     const cur = { suites: [{ suite: "classes", ok: true, mode: "off" }] };
     expect(compare(prev, cur)).toEqual(["No change in any suite."]);
   });
+
+  it("all suites off is never 'all green'", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightly-"));
+    write(dir, { suite: "classes", ok: true, seconds: 0, score: "", fails: [], tail: "", mode: "off", cost_usd: 0 });
+    const md = buildWith(dir, null, [], []);
+    expect(md).toContain("# Milo nightly: nothing ran (all off)");
+    expect(md).not.toContain("all green");
+  });
+
+  it("a failure after an off night never says 'was passing'", () => {
+    const prev = { suites: [{ suite: "classes", ok: true, mode: "off" }] };
+    const cur = { suites: [{ suite: "classes", ok: false, pass: 30, total: 40, mode: "sample" }] };
+    expect(compare(prev, cur)).toEqual(["- classes: FAILING (last night was an off night)"]);
+  });
+
+  it("an off row that says it failed is still a failure, not 'off'", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightly-"));
+    write(dir, { suite: "unit", ok: true, seconds: 1, score: "", fails: [], tail: "", mode: "full", cost_usd: 0 });
+    write(dir, { suite: "classes", ok: false, seconds: 0, score: "", fails: ["boom"], tail: "", mode: "off", cost_usd: 0 });
+    const md = buildWith(dir, null, [], []);
+    expect(md).toContain("# Milo nightly: 1 failing");
+    expect(md).toContain("1 of 2 passed.");
+  });
 });

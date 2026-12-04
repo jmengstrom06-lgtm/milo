@@ -82,7 +82,7 @@ function scorecard(rows, meta = {}) {
  * A suite that did not run tonight by plan (an off night). Its "ok" is not a result. A budget-blocked suite is
  * different: it fails on purpose, so it stays a failure everywhere. (pure)
  */
-const notRun = (r) => !!r && r.mode === "off";
+const notRun = (r) => !!r && r.mode === "off" && !!r.ok;
 
 /** Better / worse vs the previous night, per suite. Plain lines for the report. */
 function compare(prev, cur) {
@@ -95,6 +95,7 @@ function compare(prev, cur) {
     // an off night ran nothing: it is never better or worse, but a failure from its last run stays visible
     if (notRun(x)) { if (!b.ok) out.push(`- ${x.suite}: not run tonight (off night); still failing from its last run`); continue; }
     const tag = x.mode === "sample" ? " (tonight: a sample)" : "";
+    if (notRun(b)) { if (!x.ok) out.push(`- ${x.suite}: FAILING (last night was an off night)`); continue; }
     if (b.ok && !x.ok) out.push(`- ${x.suite}: WORSE (was passing)`);
     else if (!b.ok && x.ok) out.push(`- ${x.suite}: better (now passing)`);
     else if (x.total && b.total && x.pass / x.total < b.pass / b.total - 1e-9) out.push(`- ${x.suite}: worse ${b.pass}/${b.total} -> ${x.pass}/${x.total}${tag}`);
@@ -179,7 +180,7 @@ function build(dir, prev, expected = EXPECTED, history = prev ? [prev] : []) {
   const bad = rows.filter((r) => !r.ok);
   const ran = rows.filter((r) => !notRun(r));
   const when = new Date().toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" });
-  const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : "all green"}`, ``, ran.length === rows.length ? `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.` : `${when} CT. ${ran.length - bad.length} of ${ran.length} run passed; ${rows.length - ran.length} off tonight (not run).`, ``, `| Test | Result | Score | Run | Time | AI cost |`, `|---|---|---|---|---|---|`];
+  const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : ran.length ? "all green" : "nothing ran (all off)"}`, ``, ran.length === rows.length ? `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.` : `${when} CT. ${ran.length - bad.length} of ${ran.length} run passed; ${rows.length - ran.length} off tonight (not run).`, ``, `| Test | Result | Score | Run | Time | AI cost |`, `|---|---|---|---|---|---|`];
   for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : r.mode === "blocked" ? "blocked (budget)" : r.mode === "off" ? "off night" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
   let vs;
   const card = scorecard(rows);
