@@ -45,10 +45,10 @@ export function completedItems<T = unknown>(partial: string, key: string): T[] {
 }
 
 /** Call a tool with streaming; `onPartial` gets the tool input's JSON text as it grows. Returns the full input. */
-export async function streamTool<T>(body: Record<string, unknown>, toolName: string, onPartial: (json: string) => void): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
+export async function streamTool<T>(body: Record<string, unknown>, toolName: string, onPartial: (json: string) => void, signal?: AbortSignal): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
   let res: Response;
   try {
-    res = await anthropic({ ...body, stream: true, tool_choice: { type: "tool", name: toolName } });
+    res = await anthropic({ ...body, stream: true, tool_choice: { type: "tool", name: toolName } }, signal);
   } catch (e) {
     return { ok: false, text: (e as Error).message };
   }
@@ -63,7 +63,13 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
   let idx = -1;
   let lastSent = 0;
   for (;;) {
-    const { value, done } = await reader.read();
+    let value: Uint8Array | undefined;
+    let done = false;
+    try {
+      ({ value, done } = await reader.read());
+    } catch (e) {
+      return { ok: false, text: signal?.aborted ? "stopped" : (e as Error).message }; // (stopped on purpose, or the connection dropped)
+    }
     if (done) break;
     buf += decoder.decode(value, { stream: true });
     let i: number;
@@ -105,10 +111,10 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
 }
 
 /** Read a plain text answer as it streams (SSE): onText gets each new piece. Returns the whole text. */
-export async function streamText(body: Record<string, unknown>, onText: (piece: string) => void): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
+export async function streamText(body: Record<string, unknown>, onText: (piece: string) => void, signal?: AbortSignal): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
   let res: Response;
   try {
-    res = await anthropic({ ...body, stream: true });
+    res = await anthropic({ ...body, stream: true }, signal);
   } catch (e) {
     return { ok: false, text: (e as Error).message };
   }
@@ -121,7 +127,13 @@ export async function streamText(body: Record<string, unknown>, onText: (piece: 
   let buf = "";
   let text = "";
   for (;;) {
-    const { value, done } = await reader.read();
+    let value: Uint8Array | undefined;
+    let done = false;
+    try {
+      ({ value, done } = await reader.read());
+    } catch (e) {
+      return { ok: false, text: signal?.aborted ? "stopped" : (e as Error).message };
+    }
     if (done) break;
     buf += decoder.decode(value, { stream: true });
     let i: number;

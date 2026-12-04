@@ -357,10 +357,11 @@ export async function askMilo(history: ChatMessage[]): Promise<{ ok: boolean; te
 /** The same answer as askMilo, streamed: onText gets each piece as it arrives, so his voice can start on the
  *  first sentence. remember=false (a reply started early, before the router confirmed it's chat): nothing is
  *  noted until the app uses it (noteChat). */
-export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, stream = streamText): Promise<{ ok: boolean; text: string }> {
+export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText): Promise<{ ok: boolean; text: string }> {
   const tier = chatTier(history);
-  const r = await stream({ model: models[tier](), max_tokens: 600, system: chatPrompt(), messages: history.slice(-20) }, onText);
-  if (!r.ok) return remember ? askMilo(history) : { ok: false, text: r.text }; // the stream failed: today's way (an early one: the page asks again)
+  const r = await stream({ model: models[tier](), max_tokens: 600, system: chatPrompt(), messages: history.slice(-20) }, onText, signal);
+  // the stream failed or was stopped: no second call here (the page makes the one fallback call, if any)
+  if (!r.ok) return { ok: false, text: r.text };
   const text = r.text.trim();
   if (text && remember) noteTurn([...history, { role: "assistant", content: text }], extractFacts);
   return { ok: true, text: text || "Hmm, I blanked on that one. Try again?" };
@@ -566,6 +567,7 @@ export async function streamLesson(
   request: string,
   hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number } },
   onPartial: (json: string) => void,
+  signal?: AbortSignal,
   stream: typeof streamTool = streamTool
 ): Promise<ApiOk<TeachResult> | ApiErr> {
   const system = `${persona()}
@@ -600,7 +602,8 @@ If there is nothing to help with, set found=false.`;
       ],
     },
     STREAM_TEACH_TOOL.name,
-    onPartial
+    onPartial,
+    signal
   );
   if (!r.ok) return r;
   const out = unwrapJsonFields(r.data ?? ({} as TeachResult), STREAM_TEACH_TOOL.input_schema);

@@ -64,7 +64,7 @@ function fakeDeps(o: { locateMs?: number; located?: Located | null; headMs?: num
       await sleep(20000);
       return o.full ? o.full() : { full: true };
     },
-    finish: async (lesson) => ({ result: { streamed: true, lesson }, extra: [] }),
+    finish: async (lesson) => ({ result: { streamed: true, lesson }, extra: [], agree: true }),
   };
   return { d, events, fullCalls: () => fullCalls };
 }
@@ -134,7 +134,7 @@ describe("the fast look", () => {
     const p = runFastLook(f.d);
     await vi.runAllTimersAsync();
     const r = await p;
-    expect(r).toEqual({ result: { today: true }, how: "full" });
+    expect(r).toEqual({ result: { today: true }, how: "full", live: false });
     expect(f.fullCalls()).toBe(1);
     expect(f.events.map((e) => e.ev.kind)).toContain("restart");
   });
@@ -181,7 +181,7 @@ describe("the fast look", () => {
 
   it("extra lines from the checks (the calculator note) go out after the lesson's own", async () => {
     const f = fakeDeps({});
-    f.d.finish = async () => ({ result: {}, extra: [{ say: "Heads up: check this one.", write: "check" }] });
+    f.d.finish = async () => ({ result: {}, extra: [{ say: "Heads up: check this one.", write: "check" }], agree: true });
     const p = runFastLook(f.d);
     await vi.runAllTimersAsync();
     await p;
@@ -266,7 +266,8 @@ describe("a lesson still being written", () => {
     const plan = livePlan(TEXT, BOX, PARTS, "37");
     expect(plan.parts.map((p) => p.label)).toEqual(["A", "B", "C"]);
     expect(plan.total).toBe(3);
-    expect(locateLine(plan)).toBe("Problem 37, three parts.");
+    expect(locateLine(plan)).toBe("Problem 37."); // (parts are promised only once the lesson's own lines confirm them)
+    expect(locateLine(plan, true)).toBe("Problem 37, three parts.");
     // claimed parts that aren't printed in the problem: one problem, quietly
     const one = livePlan("37. Find the 95% interval for the proportion.", BOX, PARTS, "37");
     expect(one.parts).toHaveLength(1);

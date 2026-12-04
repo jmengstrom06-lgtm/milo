@@ -248,11 +248,11 @@ export async function runParts(
   d: RunDeps
 ): Promise<RunEnd> {
   for (let p = Math.max(0, o.fromPart); p < plan.parts.length; p++) {
-    const part = plan.parts[p];
-    // (a lesson still being written: the next line of this part may not exist yet; wait for it, or for the part to end)
-    for (let k = 0; k < part.steps.length || (d.more && (await d.more(p, k))); k++) {
+    // (a lesson still being written: the next line of this part may not exist yet; wait for it, or for the part to
+    // end. The part is read afresh each time: a live plan can drop parts the lesson never tagged.)
+    for (let k = 0; k < (plan.parts[p]?.steps.length ?? 0) || (d.more && (await d.more(p, k))); k++) {
       if (!d.alive()) return { end: "cancelled" };
-      const i = part.steps[k];
+      const i = plan.parts[p]?.steps[k];
       if (i === undefined) break;
       if (o.fromStep !== undefined && p === o.fromPart && i < o.fromStep) continue;
       d.onStep(i);
@@ -265,10 +265,15 @@ export async function runParts(
       if (!d.alive()) return { end: "cancelled" };
       if (d.interrupted()) return { end: "interrupted", step: nextStep(plan, i) };
     }
+    const part = plan.parts[p];
+    if (!part) break;
     if (o.only) return { end: "done" };
     if (!part.steps.length) continue; // (a live part that got no lines: nothing was said, so no "Ready for…?")
     const next = plan.parts[p + 1];
     if (next && o.mode !== "do" && !o.flow) {
+      // a lesson still being written: ask about part B only once part B really has a line (never about nothing)
+      if (d.more && !(await d.more(p + 1, 0))) continue;
+      if (!d.alive()) return { end: "cancelled" };
       await d.sleep(PART_PAUSE_MS);
       if (!d.alive()) return { end: "cancelled" };
       await d.say(readyLine(next.label), () => {}); // the box stays on this part until the next one is spoken
@@ -665,46 +670,62 @@ export function livePlan(problemText: string, box: PBox, rawParts: RawPart[] = [
 }
 
 const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
-/** The one short line he says the moment the box lands: "Problem 37, three parts." (pure) */
-export function locateLine(plan: Pick<LessonPlan, "problem" | "total" | "parts">): string {
+/** The one short line he says the moment the box lands: "Problem 37." It promises no parts: the locate call's
+ *  parts are only confirmed when the lesson's own lines name them (then "three parts" may be said). (pure) */
+export function locateLine(plan: Pick<LessonPlan, "problem" | "total" | "parts">, confirmed = false): string {
   const n = Math.max(plan.total ?? 0, plan.parts.length);
-  const parts = n > 1 && plan.parts[0]?.label ? `${COUNT[n] ?? n} parts` : "";
+  const parts = confirmed && n > 1 && plan.parts[0]?.label ? `${COUNT[n] ?? n} parts` : "";
   if (plan.problem) return `Problem ${plan.problem}${parts ? `, ${parts}` : ""}.`;
   return parts ? `This one has ${parts}.` : "Found it.";
 }
 
 /**
- * A lesson whose lines arrive one at a time (streamed). Each line joins its part (its own tag, else the part of
- * the line before it), and runParts waits on waitFor() for lines that aren't written yet. A part is complete when
- * a later part's line arrives or the lesson ends. The arrays are shared: plan.parts[i].steps and steps grow in place.
+ * A lesson whose lines arrive one at a time (streamed). Each line joins its part (its own tag, else the latest part
+ * that has started). A part is complete when the lesson ends, or when it has lines and a later part has started:
+ * a part with no lines yet keeps waiting (a part B line arriving first never makes part A skipped for good).
+ * If the lesson's first line names no part the locate call found, the parts are dropped: one problem, one box.
+ * The arrays are shared: plan.parts[i].steps and steps grow in place.
  */
 export class LiveLesson {
   readonly steps: PStep[] = [];
   done = false;
   private cur = -1;
   private waiters: (() => void)[] = [];
-  constructor(readonly plan: LessonPlan) {}
+  constructor(readonly plan: LessonPlan, private whole?: PBox) {}
   /** A complete line arrived. Returns its index. */
   add(step: PStep): number {
     const i = this.steps.length;
     this.steps.push(step);
     const l = core(step?.part);
-    const at = l ? this.plan.parts.findIndex((p) => p.label === l.toUpperCase()) : -1;
-    if (at >= 0) this.cur = at;
-    const part = this.plan.parts[Math.max(0, this.cur)];
-    part.steps.push(i);
+    let at = l ? this.plan.parts.findIndex((p) => p.label === l.toUpperCase()) : -1;
+    if (i === 0 && this.plan.parts.length > 1 && at < 0) {
+      // the lesson doesn't tag the parts the locate call found: never "Ready for part B?" about nothing
+      const box = this.whole ?? this.plan.parts[0].box;
+      this.plan.parts = [{ label: "", box, steps: [], answer: "" }];
+      this.plan.total = 1;
+      this.plan.why = "lesson_untagged";
+    }
+    if (this.plan.parts.length === 1) at = 0;
+    if (at < 0) at = Math.max(0, this.cur); // untagged: the part being written
+    this.cur = Math.max(this.cur, at); // (never backward: a late part A line joins part A, the next untagged one stays put)
+    this.plan.parts[at].steps.push(i);
     this.plan.order = this.plan.parts.flatMap((p) => p.steps);
     this.wake();
     return i;
+  }
+  /** The lesson's own lines name the parts (so "three parts" is true). */
+  get confirmed() {
+    return this.plan.parts.length > 1 && this.plan.parts.filter((p) => p.steps.length).length > 0;
   }
   /** No more lines are coming (the lesson is finished, or it failed). */
   finish() {
     this.done = true;
     this.wake();
   }
-  /** Is part p complete: the lesson ended, or a later part already has lines? */
+  /** Is part p complete: the lesson ended, or it has lines and a later part already has lines? */
   partDone(p: number) {
-    return this.done || this.plan.parts.slice(p + 1).some((q) => q.steps.length > 0);
+    const part = this.plan.parts[p];
+    return this.done || (!!part && part.steps.length > 0 && this.plan.parts.slice(p + 1).some((q) => q.steps.length > 0));
   }
   /** Resolves true once line k of part p exists, false when that part has no more lines coming. */
   async waitFor(p: number, k: number): Promise<boolean> {

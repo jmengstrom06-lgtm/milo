@@ -51,7 +51,8 @@ const clean = (raw: string) =>
 const MOVE_VERB = /^(?:move|scoot|hop|slide|go sit|go hang out|walk|fly)(?: yourself| over| on over)?(?: to| into| over to| up to| down to)?\b/;
 // Every other word must be one of these: "move to the very top left corner of my screen". Anything else ("move on",
 // "move to the next question", "move it to my stats folder", "move the second paragraph") is not Milo moving.
-const MOVE_FILLER = new Set(["the", "my", "of", "very", "direct", "far", "hand", "edge", "corner", "side", "screen", "a", "bit", "little", "up", "down", "over", "there", "please", "now", "monitor", "display", "spot", "area", "part", "in", "on", "to", "right-hand", "left-hand", "upper", "lower", "top", "bottom", "left", "right", "middle", "center", "centre", "dead", "exact", "exactly", "just", "all", "way", "back"]);
+// ("monitor" / "display" are not here: "move to my other monitor" is a window move, not Milo's corner)
+const MOVE_FILLER = new Set(["the", "my", "of", "very", "direct", "far", "hand", "edge", "corner", "side", "screen", "a", "bit", "little", "up", "down", "over", "there", "please", "now", "spot", "area", "part", "in", "on", "to", "right-hand", "left-hand", "upper", "lower", "top", "bottom", "left", "right", "middle", "center", "centre", "dead", "exact", "exactly", "just", "all", "way", "back"]);
 function moveWhere(rest: string): Where | null {
   const words = rest.split(/\s+/).filter(Boolean);
   if (!words.length || words.some((w) => !MOVE_FILLER.has(w))) return null;
@@ -80,7 +81,8 @@ const NUM = "(?:\\d{1,3}[a-z]?|one|two|three|four|five|six|seven|eight|nine|ten|
 const PROBLEM = `(?:problem|question|number|exercise|#|q) ?${NUM}(?: part [a-f])?`;
 const WHERE_TAIL = "(?: (?:on|in) (?:my|the) (?:screen|page|homework|worksheet))?(?: in the background)?";
 // "look at problem 37", "look at number 4 and teach me it", "teach me problem 37", "do question 3 for me"
-const LOOK_AT = new RegExp(`^(?:look at|check out|check|read|go to|jump to|pull up|find) ${PROBLEM}${WHERE_TAIL}(?:[ ,.]+(?:and |then )?(teach me(?: how to do)?(?: it| this| that| this one)?|explain it|walk me through it|help me(?: with it| with this one)?|give me a hint|do (?:it|this|that|this one)(?: one)? for me|solve it(?: for me)?))?${WHERE_TAIL}$`);
+// (never "check number 4": that means check MY answer; never "read number 2": reading it out is not a lesson)
+const LOOK_AT = new RegExp(`^(?:look at|go to|jump to|pull up|find) ${PROBLEM}${WHERE_TAIL}(?:[ ,.]+(?:and |then )?(teach me(?: how to do)?(?: it| this| that| this one)?|explain it|walk me through it|help me(?: with it| with this one)?|give me a hint|do (?:it|this|that|this one)(?: one)? for me|solve it(?: for me)?))?${WHERE_TAIL}$`);
 const VERB_FIRST = new RegExp(`^(teach me(?: how to do)?|explain|walk me through|help me with|give me a hint (?:on|for)|do|solve)(?: the)? ${PROBLEM}(?: for me)?${WHERE_TAIL}$`);
 // "teach me this page", "explain this worksheet", "help me understand this problem"
 const THIS_PAGE = /^(teach me|explain|walk me through|help me understand)(?: what'?s on)? (?:this|the) (page|worksheet|problem|question|screen)$/;

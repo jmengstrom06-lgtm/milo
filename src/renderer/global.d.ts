@@ -254,6 +254,11 @@ declare global {
       askStream: (id: string, history: { role: "user" | "assistant"; content: string }[], remember?: boolean) => Promise<{ ok: boolean; text: string }>;
       /** An answer started early (remember=false) was used: let Milo note it like any other. */
       askUsed: (id: string) => void;
+      /** Stop a streamed answer (and stop paying for it). */
+      askAbort: (id: string) => void;
+      /** The picture and the small locate call only, for an ask that is about to be decided (no lesson yet). */
+      lookPrepare: (request: string) => Promise<{ ok: true; box: MiloBox; label: string } | { ok: false; which?: boolean }>;
+      lookPrepareDrop: () => void;
       onAskChunk: (fn: (c: { id: string; text: string }) => void) => () => void;
       regionCheck: () => Promise<{ ok: true; moved: boolean }>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;

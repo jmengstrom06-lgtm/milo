@@ -122,6 +122,9 @@ contextBridge.exposeInMainWorld("milo", {
   },
   askStream: (id: string, history: unknown, remember?: boolean) => ipcRenderer.invoke("milo:ask-stream", id, history, remember !== false),
   askUsed: (id: string) => ipcRenderer.send("milo:ask-used", id),
+  askAbort: (id: string) => ipcRenderer.send("milo:ask-abort", id),
+  lookPrepare: (request: string) => ipcRenderer.invoke("milo:look-prepare", request),
+  lookPrepareDrop: () => ipcRenderer.send("milo:look-prepare-drop"),
   onAskChunk: (fn: (c: { id: string; text: string }) => void) => {
     const h = (_e: unknown, c: { id: string; text: string }) => fn(c);
     ipcRenderer.on("milo:ask-chunk", h);

@@ -8,9 +8,10 @@
 import { completedItems } from "./toolStream";
 import type { PBox, PStep, RawPart } from "./lessonParts";
 
-/** What the fast locate call found (boxes in overlay points). */
-export type Located = { found: boolean; box: PBox | null; label: string; problemText: string; parts: RawPart[] };
-/** The first fields of the streamed lesson, as soon as they are complete. */
+/** What the fast locate call found (boxes in overlay points). which = the "Which one?" question (two windows
+ *  could hold the problem): nothing is shown, the student picks. */
+export type Located = { found: boolean; box: PBox | null; label: string; problemText: string; parts: RawPart[]; which?: unknown };
+/** The first fields of the streamed lesson, as soon as the lines begin. */
 export type Head = { found?: boolean; target?: PBox | null; label?: string };
 
 export type LookEvent =
@@ -19,17 +20,25 @@ export type LookEvent =
   | { kind: "restart"; why: string } // what was shown can't stand: the final answer replaces it (today's way)
   | { kind: "done" };
 
+/** Why a lesson call beyond the first one was made (logged, so the cost can be measured). */
+export type ExtraWhy = "stream_failed" | "not_found";
+
 export type FastDeps<R> = {
   emit: (ev: LookEvent) => void;
   /** the small fast call: the problem's box and its printed parts only (null = the call failed) */
   locate: () => Promise<Located | null>;
-  /** the lesson, streamed: onHead once its first fields are complete, onStep for each complete line.
+  /** the lesson, streamed: onHead once its lines begin, onStep for each complete line.
    *  Resolves to the whole lesson (null = the stream failed). */
   stream: (onHead: (h: Head) => void, onStep: (s: PStep) => void) => Promise<unknown | null>;
-  /** today's whole lesson, the slow way (the fallback) */
-  full: () => Promise<R>;
-  /** turn the streamed lesson into the result (checks, plan, boxes); extra lines it adds are sent as steps */
-  finish: (lesson: unknown, located: Located | null) => Promise<{ result: R; extra: PStep[] }>;
+  /** stop the lesson stream (nothing more is paid for once it is no longer wanted) */
+  abort?: () => void;
+  /** today's whole lesson, the slow way (the fallback): one extra lesson call at most */
+  full: (why: ExtraWhy) => Promise<R>;
+  /** "Which one?": the student picks (nothing else runs) */
+  whichOne?: (which: unknown) => Promise<R>;
+  /** turn the streamed lesson into the result (checks, plan, boxes); extra lines it adds are sent as steps.
+   *  agree = the lesson is about the problem the box is on. */
+  finish: (lesson: unknown, located: Located | null) => Promise<{ result: R; extra: PStep[]; agree: boolean }>;
   log?: (ev: string, data: Record<string, unknown>) => void;
 };
 
@@ -40,16 +49,35 @@ export const normLabel = (s: unknown) =>
     .replace(/^(?:#|no\.?|number|problem|question|exercise|q)\s*/, "")
     .replace(/[^a-z0-9]/g, "");
 
-/** Run the fast look. Resolves to the result (fast or fallback). */
-export async function runFastLook<R>(d: FastDeps<R>): Promise<{ result: R; how: "stream" | "full" }> {
+const goodBox = (b: PBox | null | undefined): b is PBox =>
+  !!b && [b.x, b.y, b.width, b.height].every((n) => typeof n === "number" && Number.isFinite(n)) && b.width > 4 && b.height > 4;
+/** How much two boxes are the same place: their overlap over the smaller one (0..1). (pure) */
+export function overlapRatio(a: PBox | null | undefined, b: PBox | null | undefined): number {
+  if (!goodBox(a) || !goodBox(b)) return 0;
+  const ix = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+  const iy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  return (ix * iy) / Math.min(a.width * a.height, b.width * b.height);
+}
+export const SAME_PLACE = 0.5;
+/** Are the lesson and the box about the same problem? Both printed labels when both have one; otherwise the
+ *  lesson's own box must sit on the located box. Can't tell = no. (pure) */
+export function sameProblem(lesson: { label?: string; target?: PBox | null }, located: { label?: string; box: PBox | null }): boolean {
+  if (lesson.label && located.label) return normLabel(lesson.label) === normLabel(located.label);
+  return overlapRatio(lesson.target ?? null, located.box) >= SAME_PLACE;
+}
+
+/** Run the fast look. live = the box and lines that went out stand (the lesson is about that problem). */
+export async function runFastLook<R>(d: FastDeps<R>): Promise<{ result: R; how: "stream" | "full"; live: boolean }> {
   let located: Located | null = null;
+  let locateDone = false;
   let shown = false; // the "located" event went out
+  let checked = false; // the lesson's first fields were checked against the box (no line is sent before)
   let restarted = false;
   let head: Head | null = null;
-  const pending: PStep[] = []; // lines that arrived before the box
+  const pending: PStep[] = []; // lines held until the box is up and the check has run
   let sent = 0;
   const flush = () => {
-    if (!shown || restarted) return;
+    if (!shown || !checked || restarted) return;
     while (pending.length) d.emit({ kind: "step", index: sent++, step: pending.shift()! });
   };
   const show = (ev: Extract<LookEvent, { kind: "located" }>) => {
@@ -61,59 +89,64 @@ export async function runFastLook<R>(d: FastDeps<R>): Promise<{ result: R; how: 
   const restart = (why: string) => {
     if (restarted) return;
     restarted = true;
+    pending.length = 0;
     d.log?.("fast_restart", { why });
     if (shown) d.emit({ kind: "restart", why });
   };
-
-  let locateDone = false;
-  const headBox = () => (head?.found !== false && head?.target ? head.target : null);
+  // the box and the lesson must be about the SAME problem before a single line is spoken
+  const verify = () => {
+    if (checked || restarted || !head || !locateDone) return;
+    if (located?.box) {
+      if (!sameProblem(head, located)) return restart(head.label && located.label ? "label_mismatch" : "box_mismatch");
+      checked = true;
+      return flush();
+    }
+    // the locate call failed: today's whole-problem box, from the lesson itself
+    if (head.found !== false && goodBox(head.target)) {
+      checked = true;
+      show({ kind: "located", box: head.target, label: head.label ?? "", problemText: "", parts: [], from: "lesson" });
+    }
+  };
   const onHead = (h: Head) => {
     head = { ...head, ...h };
-    // the two calls must agree on WHICH problem: a different printed label means one of them is wrong
-    if (located?.found && head.label && located.label && normLabel(head.label) !== normLabel(located.label)) restart("label_mismatch");
-    // the locate call failed: today's whole-problem box, from the lesson itself
-    const hb = headBox();
-    if (locateDone && !located && hb) show({ kind: "located", box: hb, label: head.label ?? "", problemText: "", parts: [], from: "lesson" });
+    verify();
   };
   const onStep = (s: PStep) => {
-    if (!s || typeof s.say !== "string" || !s.say.trim()) return; // (a broken line is skipped, never spoken)
+    if (!s || typeof s.say !== "string" || !s.say.trim() || restarted) return; // (a broken line is skipped, never spoken)
     pending.push({ say: s.say, write: typeof s.write === "string" ? s.write : "", ...(typeof s.part === "string" && s.part ? { part: s.part } : {}) });
     flush();
   };
 
   const streamP = d.stream(onHead, onStep).catch(() => null);
-  const locP = d.locate().catch(() => null);
-  located = await locP;
+  located = await d.locate().catch(() => null);
   locateDone = true;
+  if (located?.which && d.whichOne) {
+    // two windows could hold it: ask which, and don't pay for a lesson on a guess
+    d.abort?.();
+    restart("which_one");
+    return { result: await d.whichOne(located.which), how: "full", live: false };
+  }
   if (located && (!located.found || !located.box)) {
     // nothing found where the student pointed: today's way (it may ask "which one?")
-    d.log?.("fast_not_found", {});
+    d.abort?.();
     restart("not_found");
-    return { result: await d.full(), how: "full" };
+    return { result: await d.full("not_found"), how: "full", live: false };
   }
-  if (located?.box) {
-    const h = head as Head | null;
-    if (h?.label && located.label && normLabel(h.label) !== normLabel(located.label)) restart("label_mismatch");
-    else show({ kind: "located", box: located.box, label: located.label, problemText: located.problemText, parts: located.parts, from: "locate" });
-  } else {
-    const hb = headBox();
-    if (hb) show({ kind: "located", box: hb, label: (head as Head | null)?.label ?? "", problemText: "", parts: [], from: "lesson" });
-  }
+  verify(); // (the lesson's first fields may be in already: a mismatch then shows nothing at all)
+  if (located?.box) show({ kind: "located", box: located.box, label: located.label, problemText: located.problemText, parts: located.parts, from: "locate" });
 
   const lesson = await streamP;
   if (!lesson) {
     restart("stream_failed");
-    return { result: await d.full(), how: "full" };
+    return { result: await d.full("stream_failed"), how: "full", live: false };
   }
-  const { result, extra } = await d.finish(lesson, located);
-  if (!shown && !restarted) {
-    // neither call gave a box in time (or nothing was found): the result is shown the usual way
-    restart("no_box");
-  }
+  const { result, extra, agree } = await d.finish(lesson, located);
+  if (!agree) restart("finish_disagree"); // the finished lesson is about another problem: shown the usual way
+  if (!shown || !checked) restart("no_box"); // neither call gave a box that could be checked
   for (const s of extra) onStep(s);
   flush();
   if (!restarted) d.emit({ kind: "done" });
-  return { result, how: "stream" };
+  return { result, how: "stream", live: !restarted };
 }
 
 // ---- reading the streamed lesson ------------------------------------------------------------------------------
@@ -176,14 +209,14 @@ export class StepReader {
 
 export const CACHE_MS = 10 * 60_000;
 
-/** What a request is about, for reuse: the problem's number when one is said ("problem 37", "number thirty
- *  seven" stays words), else the words. (pure) */
+/** What a request is about, for reuse: only a problem said by its number ("problem 37", "question 4 part b").
+ *  "This one" could be any problem on the page, so it is never reused (""). (pure) */
 export function problemKey(mode: string, request: string): string {
   const t = String(request ?? "").toLowerCase();
   const n = t.match(/\b(?:problem|question|number|exercise|#|q)\s*#?\s*(\d{1,3}[a-z]?)\b/);
+  if (!n) return "";
   const part = t.match(/\bpart\s+([a-z]|\d)\b/);
-  const what = n ? `p${n[1]}${part ? `-${part[1]}` : ""}` : t.replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
-  return `${mode}|${what}`;
+  return `${mode}|p${n[1]}${part ? `-${part[1]}` : ""}`;
 }
 
 export type CacheEntry<R> = { key: string; at: number; box: PBox; print: Uint8Array | null; result: R };
@@ -194,6 +227,7 @@ export class LessonCache<R> {
   constructor(private now: () => number = () => Date.now(), private ttl = CACHE_MS, private max = 6) {}
   /** A lesson for this key whose problem's patch still looks the same (same(print, box) says so), or null. */
   get(key: string, same: (print: Uint8Array | null, box: PBox) => boolean): R | null {
+    if (!key) return null;
     const t = this.now();
     this.list = this.list.filter((e) => t - e.at < this.ttl);
     const e = this.list.find((x) => x.key === key);
@@ -205,6 +239,7 @@ export class LessonCache<R> {
     return e.result;
   }
   put(key: string, box: PBox, print: Uint8Array | null, result: R) {
+    if (!key) return;
     this.list = [{ key, at: this.now(), box, print, result }, ...this.list.filter((x) => x.key !== key)].slice(0, this.max);
   }
   clear() {
