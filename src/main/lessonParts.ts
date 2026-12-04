@@ -21,7 +21,9 @@ export type LessonPlan = {
   order: number[];
   /** the problem's number as printed ("37"), or "" */
   problem: string;
-  /** said once when the model claimed parts that could not be found in the problem: one problem, said plainly */
+  /** how many parts are printed in the problem (3 for "just do part B" of a, b, c: the label reads "Part B of 3") */
+  total: number;
+  /** always "" now: when parts can't be found it is quietly one problem (kept so older callers still read it) */
   note: string;
   /** why the parts were kept or dropped (for the log, never spoken) */
   why: string;
@@ -31,24 +33,42 @@ export type LessonPlan = {
 export const BOX_PURPLE = "#A77BFF";
 /** Teach mode: the breath after a part before "Ready for part B?" */
 export const PART_PAUSE_MS = 600;
-export const ONE_PROBLEM_NOTE = "I can't pick out separate parts on this one, so I'll treat it as one problem.";
 export const WHICH_PROBLEM = "Which problem? Point me to it or say its number.";
 export const WORKED_EXAMPLE_OFFER = "Want me to show it with a fully worked example?";
 
-const letter = (s: unknown) => {
-  const m = String(s ?? "").toLowerCase().match(/^\s*(?:part\s+)?\(?([a-z])\)?[.:)]?\s*$/);
+// ---- part labels: a/b/c, A)/B), (a), i/ii/iii, 1/2/3 --------------------------------------------------------
+const ROMAN = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"];
+type Family = "letter" | "roman" | "number";
+/** A label as the model (or a step tag) wrote it, stripped to its core: "(a)" -> "a", "Part II." -> "ii", "3)" -> "3". */
+const core = (s: unknown) => {
+  const m = String(s ?? "").toLowerCase().match(/^\s*(?:part\s+)?\(?([a-z]{1,4}|\d{1,2})\)?[.:)]?\s*$/);
   return m ? m[1] : "";
 };
-
-/** The part labels really printed in the problem's text: "(a)", "a.", "a)", "a:" at the start of a line or after a space. */
-export function printedParts(text: string): string[] {
+/** Which style a set of labels is in: every one a roman numeral in the i, ii, iii run; or single letters; or numbers. */
+function familyOf(labels: string[]): Family | null {
+  if (labels.length < 1 || labels.some((l) => !l)) return null;
+  if (labels.every((l) => /^\d{1,2}$/.test(l))) return "number";
+  // "i" on its own could be a letter (h, i, j): roman only when a label is unmistakably roman (ii, iv…)
+  if (labels.every((l) => ROMAN.includes(l)) && labels.some((l) => l.length > 1)) return "roman";
+  if (labels.every((l) => /^[a-z]$/.test(l))) return "letter";
+  return null;
+}
+/** Where a label sits in its run: a=0, b=1 / i=0, ii=1 / 1=0, 2=1. */
+const rank = (l: string, f: Family) => (f === "letter" ? l.charCodeAt(0) - 97 : f === "roman" ? ROMAN.indexOf(l) : Number(l) - 1);
+const MARK: Record<Family, RegExp> = {
+  letter: /(?:^|[\s;])\(?([a-z])[.):](?=\s)/gi,
+  roman: /(?:^|[\s;])\(?(x?i{1,3}|i?[vx]|vi{1,3}|xi{1,2})[.):](?=\s)/gi,
+  number: /(?:^|[\s;])\(?(\d{1,2})[.)](?=\s)/g,
+};
+/** The part labels really printed in the problem's text, in one style, as a run that starts at the first one
+ *  (a, b, c / i, ii, iii / 1, 2, 3) and climbs one at a time. A stray "e." mid-sentence is not a part. */
+export function printedParts(text: string, family: Family = "letter"): string[] {
   const out: string[] = [];
-  const re = /(?:^|[\s;])\(?([a-z])[.):](?=\s)/gi;
+  const re = new RegExp(MARK[family].source, MARK[family].flags);
   let m: RegExpExecArray | null;
   while ((m = re.exec(` ${text ?? ""} `))) {
     const l = m[1].toLowerCase();
-    // a run that starts at "a" and climbs one letter at a time: "a. b. c." (a stray "e." mid-sentence is not a part)
-    if (l === String.fromCharCode(97 + out.length)) out.push(l);
+    if (rank(l, family) === out.length) out.push(l);
   }
   return out.length >= 2 ? out : [];
 }
@@ -80,17 +100,19 @@ export function planLesson(lesson: LessonLike, box: PBox, rawParts: RawPart[] = 
   const steps = Array.isArray(lesson.steps) ? lesson.steps : [];
   const all = steps.map((_, i) => i);
   const problem = String(lesson.target_label ?? "").replace(/^(?:#|no\.?|number|problem|question|q)\s*/i, "").trim().slice(0, 8);
-  const single = (why: string, note = ""): LessonPlan => ({ parts: [{ label: "", box, steps: all, answer: "" }], order: all, problem, note, why });
+  const single = (why: string): LessonPlan => ({ parts: [{ label: "", box, steps: all, answer: "" }], order: all, problem, total: 1, note: "", why });
 
   const claimed = (Array.isArray(rawParts) ? rawParts : []).filter(Boolean);
   if (claimed.length < 2) return single(claimed.length ? "one_part" : "no_parts");
-  const fail = (why: string) => single(why, ONE_PROBLEM_NOTE);
+  // parts that can't be found are never shown and never announced: it is simply one problem
+  const fail = (why: string) => single(why);
 
-  const labels = claimed.map((p) => letter(p.label));
-  if (labels.some((l) => !l)) return fail("bad_label");
+  const labels = claimed.map((p) => core(p.label));
+  const family = familyOf(labels);
+  if (!family) return fail("bad_label");
   if (new Set(labels).size !== labels.length) return fail("repeated_label");
   // really in the problem: each label is printed in the problem's own text
-  const printed = printedParts(String(lesson.problem_text ?? ""));
+  const printed = printedParts(String(lesson.problem_text ?? ""), family);
   if (!printed.length) return fail("no_markers_in_text");
   if (labels.some((l) => !printed.includes(l))) return fail("label_not_in_text");
   // problem order (A, B, C), whatever order the model listed them in
@@ -112,22 +134,26 @@ export function planLesson(lesson: LessonLike, box: PBox, rawParts: RawPart[] = 
   const parts: PlanPart[] = sorted.map(({ p, l }) => ({ label: l.toUpperCase(), box: p.box!, steps: [], answer: String(p.answer ?? "").trim() }));
   let cur = -1;
   let tagged = 0;
+  let first = -1;
   steps.forEach((s, i) => {
-    const l = letter(s?.part);
+    const l = core(s?.part);
     const at = l ? parts.findIndex((p) => p.label === l.toUpperCase()) : -1;
     if (at >= 0) {
       cur = at;
       tagged++;
+      if (first < 0) first = at;
     }
+    // lines before the first tag go with the first part that IS tagged ("just do part B": everything is part B)
     parts[Math.max(0, cur)].steps.push(i);
   });
   if (!tagged) return fail("steps_not_tagged");
-  const taught = parts.filter((p) => p.steps.length);
-  if (taught.length < 2) {
-    // they asked for one part ("just do part b"): that part, with its label, but never "of 1"
-    return { parts: taught, order: taught.flatMap((p) => p.steps), problem, note: "", why: "one_part_taught" };
+  if (first > 0 && parts[0].steps.length && !steps.some((s) => core(s?.part).toUpperCase() === parts[0].label)) {
+    parts[first].steps = [...parts[0].steps, ...parts[first].steps];
+    parts[0].steps = [];
   }
-  return { parts: taught, order: taught.flatMap((p) => p.steps), problem, note: "", why: "ok" };
+  const taught = parts.filter((p) => p.steps.length);
+  // one part taught ("just do part b"): the box sits on that part and still reads "Part B of 3"
+  return { parts: taught, order: taught.flatMap((p) => p.steps), problem, total: parts.length, note: "", why: taught.length < 2 ? "one_part_taught" : "ok" };
 }
 
 export const isMulti = (plan: LessonPlan | null | undefined) => !!plan && plan.parts.length > 1;
@@ -136,10 +162,13 @@ export const partOfStep = (plan: LessonPlan, step: number) => Math.max(0, plan.p
 
 /** The small label on the box: "Part A of 3". Nothing for a single-part problem. */
 export function partLabel(plan: LessonPlan | null | undefined, i: number): string {
-  if (!plan || plan.parts.length < 2) return "";
+  const total = plan ? Math.max(plan.total ?? 0, plan.parts.length) : 0;
+  if (!plan || total < 2) return "";
   const p = plan.parts[i];
-  return p?.label ? `Part ${p.label} of ${plan.parts.length}` : "";
+  return p?.label ? `Part ${p.label} of ${total}` : "";
 }
+/** The problem has printed parts, each with its own region (even when only one of them is being taught). */
+export const hasParts = (plan: LessonPlan | null | undefined) => !!plan && Math.max(plan.total ?? 0, plan.parts.length) > 1 && !!plan.parts[0]?.label;
 
 /** "parts A to C" / "parts A and B" / "" */
 export function partsSpan(labels: string[]): string {
@@ -263,7 +292,7 @@ export function parseLessonNav(raw: string, ctx: { waiting?: boolean } = {}): Na
   if (ctx.waiting && /^(?:yes|yeah|yep|yup|sure|ready|i'?m ready|ok|okay|go|do it|let'?s go|go for it|i am ready)$/.test(raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim())) return { kind: "next" };
   if (/^(?:go back|back|back up|go back one|go back a part|previous|previous (?:part|one)|the (?:part|one) before|last part again|go to the previous (?:part|one))$/.test(t)) return { kind: "back" };
   if (/^(?:repeat|repeat that|repeat (?:it|this|this part|that part)|say (?:that|it) again|again|one more time|come again|what was that|what did you say|can you repeat that|do that (?:part )?again|that part again)$/.test(t)) return { kind: "repeat" };
-  const m = t.match(/^(just |only )?(?:(?:do|teach|explain|show|solve|go to|skip to|jump to|take me to|go back to|start (?:with|at|on)|let'?s do|i want|what about|how about) )?(just |only )?(?:me )?(?:the )?part ([a-z]|\d|one|two|three|four|five|six|be|bee|see|sea|dee|ay|eh)(?: only| alone)?$/) ?? t.match(/^(just |only )?()(?:do|teach|explain|show|solve|go to|skip to|jump to) (?:the )?(first|second|third|fourth|fifth) (?:part|one)$/);
+  const m = t.match(/^(just |only )?(?:(?:do|teach|explain|show|solve|go to|skip to|jump to|take me to|go back to|start (?:with|at|on)|let'?s do|i want|what about|how about) )?(just |only )?(?:me )?(?:the )?part (ii|iii|iv|vi|vii|viii|[a-z]|\d|one|two|three|four|five|six|be|bee|see|sea|dee|ay|eh)(?: only| alone)?$/) ?? t.match(/^(just |only )?()(?:do|teach|explain|show|solve|go to|skip to|jump to) (?:the )?(first|second|third|fourth|fifth) (?:part|one)$/);
   if (m) {
     const w = m[3];
     const label = (PART_WORD[w] ?? w).toUpperCase();
@@ -275,9 +304,9 @@ export function parseLessonNav(raw: string, ctx: { waiting?: boolean } = {}): Na
 /** A specific part named in the first ask ("teach me part b of 37", "just do part c"). */
 export function wantedPart(request: string): { label: string; only: boolean } | null {
   const t = clean(request);
-  const m = t.match(/\bpart ([a-z])\b(?! (?:of the|one|two)\b)/);
+  const m = t.match(/\bpart (ii|iii|iv|vi|vii|viii|[a-z]|\d|one|two|three|four|five|six)\b(?! (?:of the|one|two)\b)/);
   if (!m || /\bparts\b/.test(t)) return null;
-  return { label: m[1].toUpperCase(), only: /\b(?:just|only)\b/.test(t) };
+  return { label: (PART_WORD[m[1]] ?? m[1]).toUpperCase(), only: /\b(?:just|only)\b/.test(t) };
 }
 
 export type NavMove =
@@ -294,9 +323,18 @@ export function navMove(plan: LessonPlan, cur: number, nav: Nav): NavMove {
     return at + 1 < n ? { go: at + 1, only: false } : { edge: "last", say: n > 1 ? "That was the last part." : "That's all of it." };
   }
   if (nav.kind === "back") return at > 0 ? { go: at - 1, only: false } : { edge: "first", say: n > 1 ? "This is the first part." : "This is the start." };
-  const i = plan.parts.findIndex((p) => p.label === nav.label);
+  const i = partIndex(plan, nav.label);
   if (i < 0) return { missing: nav.label, say: n > 1 ? `I only see ${partsSpan(plan.parts.map((p) => p.label))} here.` : "I don't see separate parts on this one." };
   return { go: i, only: nav.only };
+}
+/** Which part a spoken label means. "Part B" / "part two" is the second part on a problem labeled i, ii, iii or 1, 2, 3. */
+export function partIndex(plan: LessonPlan, label: string): number {
+  const exact = plan.parts.findIndex((p) => p.label === label);
+  if (exact >= 0 || !/^[A-Z]$/.test(label) || plan.parts.every((p) => /^[A-Z]$/.test(p.label))) return exact;
+  // the plan isn't lettered: a spoken letter/number is a position (B = the second printed part)
+  const pos = label.charCodeAt(0) - 65;
+  const f = familyOf(plan.parts.map((p) => p.label.toLowerCase()));
+  return f ? plan.parts.findIndex((p) => rank(p.label.toLowerCase(), f) === pos) : -1;
 }
 /** Right Arrow = next, Left Arrow = back, while a lesson is up. */
 export function keyNav(key: string): Nav | null {
@@ -316,8 +354,10 @@ export type HomeworkSeen = { homework?: boolean; problem?: string; parts?: { lab
 export function seenParts(parts: HomeworkSeen["parts"]): string[] {
   const list = (Array.isArray(parts) ? parts : []).filter(Boolean);
   if (list.length < 2) return [];
-  const ok = list.every((p, i) => letter(p.label) === String.fromCharCode(97 + i) && String(p.starts ?? "").trim().split(/\s+/).filter(Boolean).length >= 1);
-  return ok ? list.map((p) => letter(p.label).toUpperCase()) : [];
+  const labels = list.map((p) => core(p.label));
+  const f = familyOf(labels);
+  const ok = !!f && list.every((p, i) => rank(labels[i], f) === i && String(p.starts ?? "").trim().split(/\s+/).filter(Boolean).length >= 1);
+  return ok ? labels.map((l) => l.toUpperCase()) : [];
 }
 /** Homework is on screen and they didn't say how to help: one line, then they choose. (pure) */
 export function openingLine(seen: HomeworkSeen): string {
@@ -403,7 +443,7 @@ export class RetryCount {
 /** Put a retry's new lines in place of the current part's lines; every other part stays as it was. (pure) */
 export function spliceRetry<S extends PStep>(steps: S[], plan: LessonPlan, part: number, fresh: S[]): S[] {
   const p = plan.parts[part];
-  if (!p || plan.parts.length < 2 || !fresh.length) return fresh.length ? fresh : steps;
+  if (!p || plan.parts.length < 2 || !fresh.length) return fresh.length ? (p?.label ? fresh.map((s) => ({ ...s, part: p.label.toLowerCase() })) : fresh) : steps;
   const tag = p.label.toLowerCase();
   const out: S[] = [];
   plan.parts.forEach((q, qi) => {
@@ -416,7 +456,7 @@ export function spliceRetry<S extends PStep>(steps: S[], plan: LessonPlan, part:
 export function replanAfterRetry(plan: LessonPlan, part: number, freshCount: number): LessonPlan {
   if (plan.parts.length < 2) {
     const all = Array.from({ length: freshCount }, (_, i) => i);
-    return { ...plan, parts: [{ ...plan.parts[0], steps: all }], order: all, note: "" };
+    return { ...plan, parts: [{ ...plan.parts[0], steps: all }], order: all, note: "" }; // (a single taught part keeps its label, box and total)
   }
   let at = 0;
   const parts = plan.parts.map((q, qi) => {
@@ -426,4 +466,124 @@ export function replanAfterRetry(plan: LessonPlan, part: number, freshCount: num
     return { ...q, steps };
   });
   return { ...plan, parts, order: parts.flatMap((p) => p.steps), note: "" };
+}
+
+// ---- one lesson being spoken: the wiring the app runs (App.tsx owns the React state, this owns the moves) ------
+
+export type SessionHooks = Omit<RunDeps, "alive"> & {
+  /** false = the lesson was closed or replaced */
+  alive: () => boolean;
+  /** stop whatever line is playing */
+  hush: () => void;
+  /** a nonstop set of problems flows on with no "Ready for part B?" */
+  flow?: () => boolean;
+};
+/** A lesson's parts being spoken: where he is, whether he is waiting on "Ready for part B?", and each move. */
+export class PartSession {
+  readonly director: BoxDirector;
+  /** the part he asked "Ready for…?" about, while he waits for "next" */
+  waiting: number | null = null;
+  /** the page moved since he looked (scrolled, another window): the regions are stale, so no box is shown */
+  stale = false;
+  private run = 0;
+  constructor(readonly plan: LessonPlan, readonly steps: PStep[], whole: PBox, readonly mode: "teach" | "help" | "do", private h: SessionHooks) {
+    this.director = new BoxDirector(plan, whole);
+  }
+  get multi() {
+    return this.plan.parts.length > 1;
+  }
+  get part() {
+    return this.director.part;
+  }
+  /** The box to draw right now: nothing when the page moved since the capture (never a box in the wrong place). */
+  get box(): PBox | null {
+    return this.stale ? null : this.director.box;
+  }
+  get label() {
+    return this.stale ? "" : this.director.label();
+  }
+  /** Speak from a part on. A newer go() (or cancel) ends this one quietly. */
+  async go(part: number, only = false, fromStep?: number): Promise<RunEnd> {
+    const tok = ++this.run;
+    this.waiting = null;
+    this.h.hush();
+    const end = await runParts(this.plan, this.steps, this.director, { mode: this.mode, fromPart: part, fromStep, only, flow: this.h.flow?.() }, { ...this.h, alive: () => this.h.alive() && tok === this.run });
+    if (tok !== this.run || !this.h.alive()) return { end: "cancelled" };
+    if (end.end === "waiting") this.waiting = end.next;
+    return end;
+  }
+  /** Where a control lands from where he is now (bounds included). */
+  move(nav: Nav): NavMove {
+    return navMove(this.plan, this.director.part, nav);
+  }
+  cancel() {
+    this.run++;
+    this.waiting = null;
+  }
+}
+
+export type LessonGate = { lesson: boolean; multi: boolean; waiting: boolean };
+/**
+ * What a spoken line means to the lesson that is up: a part control, "explain it differently", or nothing.
+ * With no lesson up it is ALWAYS nothing: "next" and "what do you mean" go wherever they normally go, and
+ * no new look is started. (pure)
+ */
+export function lessonRoute(text: string, g: LessonGate): { kind: "reexplain" } | { kind: "nav"; nav: Nav } | null {
+  if (!g.lesson) return null;
+  if (isReexplain(text)) return { kind: "reexplain" };
+  const nav = g.multi ? parseLessonNav(text, { waiting: g.waiting }) : null;
+  return nav ? { kind: "nav", nav } : null;
+}
+
+/** He asked "teach it, or do it?". What their next line means. Do mode starts ONLY from an explicit do phrase:
+ *  saying the same ask again (they repeat themselves when he is slow) just gets the question again. (pure) */
+export function afterOpening(text: string, ask: { at: number; said: string; line: string } | null, now: number): { kind: "mode"; mode: "teach" | "do" } | { kind: "repeat"; say: string } | null {
+  if (!ask || now - ask.at > 120e3) return null;
+  const mode = openingAnswer(text);
+  if (mode) return { kind: "mode", mode };
+  const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  return norm(text) === norm(ask.said) ? { kind: "repeat", say: ask.line } : null;
+}
+
+type KeyTarget = { addEventListener: (t: "keydown", fn: (e: KeyLike) => void) => void; removeEventListener: (t: "keydown", fn: (e: KeyLike) => void) => void };
+type KeyLike = { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; target?: unknown; preventDefault?: () => void };
+/** Is the student typing somewhere (an input, a text box, anything contentEditable)? Arrow keys are theirs then. */
+export function isTyping(target: unknown): boolean {
+  const el = target as { tagName?: string; isContentEditable?: boolean; closest?: (sel: string) => unknown; getAttribute?: (n: string) => string | null } | null;
+  if (!el || typeof el !== "object") return false;
+  if (/^(INPUT|TEXTAREA|SELECT)$/i.test(String(el.tagName ?? ""))) return true;
+  if (el.isContentEditable === true) return true;
+  const ce = el.getAttribute?.("contenteditable");
+  if (ce !== null && ce !== undefined && ce !== "false") return true;
+  return !!el.closest?.('[contenteditable]:not([contenteditable="false"])');
+}
+/** Right / Left Arrow steer the lesson while it is up. Returns the function that takes the listener off again
+ *  (call it when the lesson closes: after that the arrows do nothing). */
+export function bindArrowKeys(target: KeyTarget, session: () => { multi: boolean } | null, onNav: (nav: Nav) => void): () => void {
+  const onKey = (e: KeyLike) => {
+    const nav = keyNav(e.key);
+    if (!nav || e.metaKey || e.ctrlKey || e.altKey || !session()?.multi || isTyping(e.target)) return;
+    e.preventDefault?.();
+    onNav(nav);
+  };
+  target.addEventListener("keydown", onKey);
+  return () => target.removeEventListener("keydown", onKey);
+}
+
+/** Speak one lesson line. When nothing will be heard (voice off, or quiet in class) the line counts as started the
+ *  moment it shows; otherwise only the voice engine's chunk-start event says so. (pure) */
+export function sayLine(say: (text: string, opts?: { onChunk?: (chunk: number) => void }) => Promise<void>, heard: boolean, text: string, onChunk: (chunk: number) => void): Promise<void> {
+  if (heard) return say(text, { onChunk });
+  onChunk(0);
+  return say(text);
+}
+
+/** Did the problem's patch of screen change since he looked (the page scrolled, another window came up)? Two tiny
+ *  RGBA fingerprints of the same rectangle. Typing an answer or a blinking caret is not a move. (pure) */
+export function regionMoved(before: Uint8Array | null, after: Uint8Array | null): boolean {
+  if (!before || !after) return false; // can't tell: leave the box alone
+  if (before.length !== after.length) return true;
+  let diff = 0;
+  for (let i = 0; i < after.length; i += 4) diff += Math.abs(before[i] - after[i]) + Math.abs(before[i + 1] - after[i + 1]) + Math.abs(before[i + 2] - after[i + 2]);
+  return diff / (after.length / 4) > 6; // average change per pixel, all three channels
 }

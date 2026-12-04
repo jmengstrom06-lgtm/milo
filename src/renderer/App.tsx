@@ -8,7 +8,7 @@ import { Ears, EarState } from "./ears";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
-import { acceptRefine, BoxDirector, helpOpening, isMulti, isReexplain, keyNav, modeIsClear, navMove, openingAnswer, parseLessonNav, partLabel, planLesson, previousExplanation, replanAfterRetry, RetryCount, runParts, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
+import { acceptRefine, afterOpening, bindArrowKeys, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
 import KitHost, { type KitHandle } from "./kit/KitHost";
@@ -227,11 +227,13 @@ export default function App() {
   const partNow = useRef(-1);
   const wholeBox = useRef<MiloBox | null>(null); // the whole problem (the box itself may be on one part)
   const partRun = useRef(0); // bumps to cancel the part being spoken ("next", "go back", a new lesson)
-  const partWait = useRef<number | null>(null); // he asked "Ready for part B?" and is waiting
-  const partCtl = useRef<{ multi: boolean; nav: (n: Nav) => void } | null>(null);
+  const partCtl = useRef<{ multi: boolean; waiting: () => boolean; nav: (n: Nav) => void; cancel: () => void } | null>(null);
+  const [boxStale, setBoxStale] = useState(false); // the page moved since he looked: no box rather than a box in the wrong place
+  /** What a spoken line means to the lesson that is up. Nothing at all when no lesson is up. */
+  const lessonSays = (text: string) => lessonRoute(text, { lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
   const retries = useRef(new RetryCount());
   const lessonKey = useRef(0); // one per problem looked at (a retry of the same problem keeps it)
-  const openAsk = useRef<{ at: number; said: string } | null>(null); // "Want me to teach it, or do it and show my work?"
+  const openAsk = useRef<{ at: number; said: string; line: string } | null>(null); // "Want me to teach it, or do it and show my work?"
   const workedAsk = useRef<{ at: number } | null>(null); // "Want me to show it with a fully worked example?"
 
   // ears
@@ -542,7 +544,6 @@ export default function App() {
     // In class, or answering something typed in Home base: on screen only.
     if ((inClassRef.current && !opts.loud) || Date.now() < homeQuietUntil.current) {
       setBubble(text);
-      opts.onChunk?.(0); // on screen only: the line is "said" the moment it shows
       bb("say_quiet", { text: text.slice(0, 80) });
       await sleep(Math.max(opts.minMs ?? 1400, text.split(/\s+/).length * 300));
       return;
@@ -556,18 +557,13 @@ export default function App() {
     try {
       if (!voiceRef.current) {
         setSpeaking(true);
-        opts.onChunk?.(0); // voice off: the line is "said" the moment it shows
         await sleep(Math.max(opts.minMs ?? 1400, text.split(/\s+/).length * 300));
         return;
       }
-      await tts.play(
-        text,
-        () => {
-          setSpeaking(true);
-          ears.current?.started();
-        },
-        opts.onChunk // the voice engine's chunk-start event (the lesson's box moves on it)
-      );
+      await tts.play(text, () => {
+        setSpeaking(true);
+        ears.current?.started();
+      }, opts.onChunk);
     } finally {
       bb("say_done", { ms: Date.now() - t0, text: text.slice(0, 60) });
       setSpeaking(false);
@@ -613,13 +609,13 @@ export default function App() {
     runId.current++;
     partRun.current++;
     partCtl.current = null;
-    partWait.current = null;
     workedAsk.current = null;
     planRef.current = null;
     partNow.current = -1;
     wholeBox.current = null;
     setPlan(null);
     setPartIdx(-1);
+    setBoxStale(false);
     problemQ.current = null;
     hush();
     setLesson(null);
@@ -642,7 +638,7 @@ export default function App() {
       const id = ++runId.current;
       partRun.current++;
       partCtl.current = null;
-      partWait.current = null;
+      setBoxStale(false);
       workedAsk.current = null;
       openAsk.current = null;
       if (!opts.retry) lessonKey.current++;
@@ -722,6 +718,7 @@ export default function App() {
       // The problem's parts (A, B, C), kept only when they're really in the problem. Otherwise it is one problem.
       const plan0: MiloPlan = r.plan && r.plan.parts.length ? r.plan : planLesson(L, b);
       const multi = isMulti(plan0);
+      const parted = hasParts(plan0); // printed parts with their own regions (even if only one is being taught)
       wholeBox.current = b;
 
       // 1) Spotlight the problem and fly over to it.
@@ -738,7 +735,7 @@ export default function App() {
       // Lock-on runs in the background while Milo flies over and talks.
       // (A problem with parts keeps the whole-problem box until he speaks part A: no lock-on to one line of it.)
       const refined: Promise<MiloBox | null> =
-        multi || opts.retry
+        parted || opts.retry
           ? Promise.resolve(null)
           : window.milo
               .refine(b, L.topic)
@@ -775,16 +772,10 @@ export default function App() {
       //    starts that part's first line (the voice engine's chunk-start event), and stays until the next one starts.
       const whole = rb ?? b;
       wholeBox.current = whole;
-      const plan: MiloPlan = multi ? plan0 : { ...plan0, parts: [{ ...plan0.parts[0], box: whole }] };
-      const director = new BoxDirector(plan, whole);
+      const plan: MiloPlan = parted ? plan0 : { ...plan0, parts: [{ ...plan0.parts[0], box: whole }] };
       planRef.current = plan;
       setPlan(plan);
       setLesson(L);
-      if (plan.note) {
-        // the parts couldn't be found in the problem: one problem, said plainly (never made-up parts)
-        await say(plan.note);
-        if (id !== runId.current) return;
-      }
       if (sectionRef(L.topic)) softAnchor.current = { topic: L.topic, at: Date.now() }; // "move on" knows where they were
       interrupted.current = false;
       resumeRef.current = null;
@@ -815,36 +806,43 @@ export default function App() {
         // Keep the conversation going: listen for an answer or a follow-up without needing a key.
         hearMe();
       };
+      // The moves live in PartSession (src/main/lessonParts.ts, tested there); this wires it to the screen.
+      const heard = () => voiceRef.current && !inClassRef.current && Date.now() >= homeQuietUntil.current;
+      const session = new PartSession(plan, L.steps, whole, m, {
+        say: (t, onChunk) => sayLine(say, heard(), t, onChunk),
+        sleep: (ms) => sleep(ms).then(() => undefined),
+        alive: () => id === runId.current,
+        interrupted: () => interrupted.current,
+        hush,
+        flow: () => !!(opts.inQueue && problemQ.current?.nonstop),
+        onStep: (i) => {
+          setRevealed(plan.order.indexOf(i) + 1);
+          setMood("writing");
+          // did the page move since he looked (a scroll, another window)? A local look, no AI. Stale = no box.
+          void window.milo
+            .regionCheck()
+            .then((rc) => {
+              if (id !== runId.current || session.stale === rc.moved) return;
+              session.stale = rc.moved;
+              setBoxStale(rc.moved);
+              bb("lesson_box", { stale: rc.moved });
+            })
+            .catch(() => {});
+        },
+        onPart: (pi, bx) => {
+          partNow.current = pi;
+          setPartIdx(pi);
+          setBox(bx);
+          if (parted) bb("lesson_part", { part: plan.parts[pi].label, of: plan.total });
+        },
+      });
       /** Speak from a part on. Every "next" / "go back" / "repeat" / arrow key / strip button lands here. */
       const go = async (part: number, only = false, fromStep?: number): Promise<void> => {
         const tok = ++partRun.current;
         const mine = () => id === runId.current && tok === partRun.current;
-        partWait.current = null;
         interrupted.current = false;
         resumeRef.current = null;
-        hush();
-        const end = await runParts(
-          plan,
-          L.steps,
-          director,
-          { mode: m, fromPart: part, fromStep, only, flow: !!(opts.inQueue && problemQ.current?.nonstop) },
-          {
-            say: (t, onChunk) => say(t, { onChunk }),
-            sleep: (ms) => sleep(ms).then(() => undefined),
-            alive: mine,
-            interrupted: () => interrupted.current,
-            onStep: (i) => {
-              setRevealed(plan.order.indexOf(i) + 1);
-              setMood("writing");
-            },
-            onPart: (pi, bx) => {
-              partNow.current = pi;
-              setPartIdx(pi);
-              setBox(bx);
-              if (multi) bb("lesson_part", { part: plan.parts[pi].label, of: plan.parts.length });
-            },
-          }
-        );
+        const end = await session.go(part, only, fromStep);
         if (end.end === "cancelled" || !mine()) return;
         if (end.end === "interrupted") {
           // You interrupted: remember the spot so "keep going" continues from here.
@@ -856,7 +854,6 @@ export default function App() {
         }
         if (end.end === "waiting") {
           // teach: "Ready for part B?" was asked. The box stays on this part until he speaks the next one.
-          partWait.current = end.next;
           setMood("happy");
           setBubble(null);
           return hearMe();
@@ -871,18 +868,21 @@ export default function App() {
       };
       partCtl.current = {
         multi,
+        waiting: () => session.waiting !== null,
+        cancel: () => session.cancel(),
         nav: (nav) => {
-          const mv = navMove(plan, director.part, nav);
-          bb("lesson_nav", { nav: nav.kind, from: director.part, ...("go" in mv ? { to: mv.go } : "edge" in mv ? { edge: mv.edge } : { missing: mv.missing }) });
+          const mv = session.move(nav);
+          bb("lesson_nav", { nav: nav.kind, from: session.part, ...("go" in mv ? { to: mv.go } : "edge" in mv ? { edge: mv.edge } : { missing: mv.missing }) });
           if ("go" in mv) return void go(mv.go, mv.only);
           partRun.current++; // stop what he was saying, say why he can't move
+          session.cancel();
           hush();
           void say(mv.say).then(() => setBubble(null));
         },
       };
       // Problem order (A, B, C) unless they asked for one part.
       const wp = opts.startPart === undefined && multi ? wantedPart(request) : null;
-      const wpAt = wp ? plan.parts.findIndex((p) => p.label === wp.label) : -1;
+      const wpAt = wp ? partIndex(plan, wp.label) : -1;
       await go(opts.startPart !== undefined ? Math.min(Math.max(0, opts.startPart), plan.parts.length - 1) : Math.max(0, wpAt), wpAt >= 0 && !!wp?.only);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2082,14 +2082,6 @@ export default function App() {
     setMenu(false);
     setChatOpen(false);
     setOffer(null);
-    // He just asked "teach it, or do it?" and this same ask came straight back: that was "do it" / "go" (a bare go
-    // re-sends the last command). Do it and show the work: nothing is typed in or turned in.
-    if (openAsk.current && Date.now() - openAsk.current.at < 30e3 && said === openAsk.current.said) {
-      bb("homework_open_answer", { mode: "do", how: "go" });
-      openAsk.current = null;
-      setMode("do");
-      return void lookRef.current("do", said, null, true);
-    }
     openAsk.current = null;
     setMood("looking");
     say("Let me look.").then(() => undefined);
@@ -2111,7 +2103,7 @@ export default function App() {
     if (open.kind === "homework") {
       // homework on screen and no "teach" / "do" in the ask: one line, two choices, then he waits
       bb("homework_opening", { problem: r.problem ?? "", parts: r.parts?.length ?? 0 });
-      openAsk.current = { at: Date.now(), said };
+      openAsk.current = { at: Date.now(), said, line: open.say };
       const pick = (m: MiloMode) => () => {
         openAsk.current = null;
         setMode(m);
@@ -3739,7 +3731,7 @@ export default function App() {
     const plan = planRef.current ?? planLesson(L, whole);
     const multi = isMulti(plan);
     const part = Math.min(Math.max(0, partNow.current), plan.parts.length - 1);
-    const label = multi ? plan.parts[part].label : "";
+    const label = plan.parts[part].label;
     const key = `${lessonKey.current}|${label}`;
     let tries = 3;
     workedAsk.current = null;
@@ -3750,6 +3742,7 @@ export default function App() {
         // two retries didn't land: offer the worked example instead of a third lap
         bb("reexplain_offer", { part: label, tries });
         partRun.current++;
+        partCtl.current?.cancel();
         hush();
         workedAsk.current = { at: Date.now() };
         setOffer({
@@ -3770,6 +3763,7 @@ export default function App() {
     const req = lastRequest.current;
     const previous = previousExplanation(L.steps, plan, part);
     bb("reexplain", { part: label, tries, worked, previousChars: previous.length });
+    partCtl.current?.cancel();
     hush();
     setOffer(null);
     setBusy(true);
@@ -3784,25 +3778,31 @@ export default function App() {
       return void say("I couldn't get a new angle on that one. Tell me the exact spot that's confusing.").then(() => setBubble(null));
     }
     const fresh = r.lesson.steps;
-    const L2: MiloLesson = multi ? { ...L, intro: r.lesson.intro, steps: spliceRetry(L.steps, plan, part, fresh) } : { ...r.lesson, steps: fresh };
+    const L2: MiloLesson = { ...(multi ? { ...L, intro: r.lesson.intro } : r.lesson), steps: spliceRetry(L.steps, plan, part, fresh) };
     const plan2 = replanAfterRetry(plan, part, fresh.length);
     await lookRef.current(m, req, null, spoken, { preset: { ok: true, lesson: L2, box: whole, others: [], plan: plan2, area: false, label: "" }, startPart: multi ? part : 0, retry: true, inQueue: !!problemQ.current });
   };
   /** Homework steering said out loud: the answer to "teach it, or do it?", "explain it differently", and
    *  "next" / "go back" / "repeat that" / "just do part B". True when it was one of those. */
   const homeworkRoute = (text: string, spoken: boolean): boolean => {
-    const oa = openAsk.current;
-    if (oa && Date.now() - oa.at < 120e3) {
-      const m = openingAnswer(text);
-      if (m) {
-        bb("route_instant", { text, kind: "homework_open_answer", mode: m });
-        openAsk.current = null;
-        chipsRef.current = null;
-        setOffer(null);
-        setMode(m);
-        void lookRef.current(m, oa.said, null, spoken);
-        return true;
-      }
+    // "teach it" / "do it for me" answers his question. Saying the same ask again just gets the question again:
+    // do mode starts only from an explicit do phrase or the "Do it and show my work" button.
+    const oa = afterOpening(text, openAsk.current, Date.now());
+    if (oa?.kind === "mode") {
+      bb("route_instant", { text, kind: "homework_open_answer", mode: oa.mode });
+      const said = openAsk.current!.said;
+      openAsk.current = null;
+      chipsRef.current = null;
+      setOffer(null);
+      setMode(oa.mode);
+      void lookRef.current(oa.mode, said, null, spoken);
+      return true;
+    }
+    if (oa?.kind === "repeat") {
+      bb("route_instant", { text, kind: "homework_open_repeat" });
+      openAsk.current = { ...openAsk.current!, at: Date.now() };
+      void say(oa.say).then(() => setBubble(null));
+      return true;
     }
     if (!lessonRef.current) return false;
     const wa = workedAsk.current;
@@ -3820,16 +3820,16 @@ export default function App() {
         return true;
       }
     }
-    if (isReexplain(text)) {
+    // only while a lesson is up: with none, "next" and "what do you mean" are ordinary words (and start no look)
+    const ls = lessonSays(text);
+    if (ls?.kind === "reexplain") {
       bb("route_instant", { text, kind: "reexplain" });
       void reexplain(spoken);
       return true;
     }
-    const ctl = partCtl.current;
-    const nav = ctl?.multi ? parseLessonNav(text, { waiting: partWait.current !== null }) : null;
-    if (ctl && nav) {
-      bb("route_instant", { text, kind: "lesson_nav", nav: nav.kind });
-      ctl.nav(nav);
+    if (ls?.kind === "nav" && partCtl.current) {
+      bb("route_instant", { text, kind: "lesson_nav", nav: ls.nav.kind });
+      partCtl.current.nav(ls.nav);
       return true;
     }
     return false;
@@ -5012,7 +5012,7 @@ export default function App() {
       const inLesson = !!lessonRef.current;
       const awaitingAnswer = inLesson && finishedRef.current && lessonModeRef.current !== "do" && !!lessonRef.current?.check_question;
       const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current }).kind;
-      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "mode", "goto", "fill"].includes(kind) || (!!partCtl.current?.multi && !!parseLessonNav(stripGo(text), { waiting: partWait.current !== null })) || (inLesson && isReexplain(text));
+      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "mode", "goto", "fill"].includes(kind) || !!lessonSays(stripGo(text));
       if (forced || instant) {
         const t = stripGo(text);
         lastCommand.current = t;
@@ -5435,16 +5435,8 @@ export default function App() {
 
   // Right Arrow = next part, Left Arrow = back, while a lesson with parts is up (same moves as the voice controls)
   useEffect(() => {
-    if (!lesson) return;
-    const onKey = (e: KeyboardEvent) => {
-      const nav = keyNav(e.key);
-      if (!nav || !partCtl.current?.multi || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement | null)?.tagName ?? "")) return; // typing an answer
-      e.preventDefault();
-      partCtl.current.nav(nav);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    if (!lesson) return; // no lesson: no listener (the returned function takes it off when the lesson closes)
+    return bindArrowKeys(window, () => partCtl.current, (nav) => partCtl.current?.nav(nav));
   }, [lesson]);
 
   useEffect(() => {
@@ -5971,8 +5963,8 @@ export default function App() {
       )}
 
       {flag && <Highlight key={`flag-${flag.box.x}-${flag.box.y}`} box={flag.box} dim={false} locked warn />}
-      {box && <Highlight key={locked ? "locked" : "guess"} box={box} dim={!lesson && !sweep} locked={locked} label={lesson ? partLabel(plan, partIdx) : ""} />}
-      {lesson && box && plan && isMulti(plan) && partIdx >= 0 && (
+      {box && !(lesson && boxStale) && <Highlight key={locked ? "locked" : "guess"} box={box} dim={!lesson && !sweep} locked={locked} label={lesson ? partLabel(plan, partIdx) : ""} />}
+      {lesson && box && !boxStale && plan && isMulti(plan) && partIdx >= 0 && (
         <PartStrip
           box={box}
           label={partLabel(plan, partIdx)}

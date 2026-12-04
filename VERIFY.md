@@ -45,11 +45,12 @@ gets the right result. For each area below: run its check, and only call it done
   jump to the top of the doc, answers checked against the guide's own key), and a picked area with the fast
   answers (no scrolling).
 
-- **A problem with parts (a, b, c):** `tests/lessonParts.test.ts` (no AI: a recorded 3-part lesson, a fake voice and
+- **A problem with parts (a, b, c):** `tests/lessonParts.test.ts`, `tests/lessonWiring.test.ts`,
+  `tests/voiceChunks.test.ts` (every voice path, the fallback voice too) (no AI: a recorded 3-part lesson, a fake voice and
   a fake audio device). Done means the purple box sits on the whole problem until he speaks, moves to a part only
   when the voice starts that part's first chunk, never on a timer; "Part A of 3" on the box; next / go back /
   repeat that / just do part B and the arrow keys stop at the first and last part; parts that are not printed in
-  the problem are never shown (one problem, and he says so); "explain it differently" sends the old explanation
+  the problem are never shown (quietly one problem); the box is hidden if the page moved since he looked; "explain it differently" sends the old explanation
   with "don't reuse this" and the third ask offers a worked example. **Real check:** `"lesson","parts"` (claimed,
   kept, why) and `"app","lesson_part"` lines in the session log, next to the `"voice","play"` lines.
 

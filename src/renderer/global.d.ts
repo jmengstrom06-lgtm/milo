@@ -244,6 +244,7 @@ declare global {
         draftGuard: (ask: string) => Promise<string | null>;
       };
       look: (mode: MiloMode, request: string, focus?: MiloBox | null, again?: MiloAgain | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; plan?: MiloPlan | null; area?: boolean; label?: string } | Err>;
+      regionCheck: () => Promise<{ ok: true; moved: boolean }>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;
       check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string } } | Err>;
       practice: (lesson: MiloLesson) => Promise<{ ok: true; data: { problems: { question: string; answer: string }[] } } | Err>;

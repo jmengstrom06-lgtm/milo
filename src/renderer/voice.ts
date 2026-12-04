@@ -259,9 +259,11 @@ async function playLine(text: string, onStart: () => void, t: { engines: string[
     const chunkBegan = (i: number) => {
       let fired = false;
       return () => {
+        // (No token check here: the fallback voice bumps the token itself when it starts, and its lines must
+        // move the box too. A piece that never starts playing never calls this.)
         if (!fired) {
           fired = true;
-          if (token === speakToken) onChunk?.(i, parts.length);
+          onChunk?.(i, parts.length);
         }
         begin();
       };
@@ -275,6 +277,7 @@ async function playLine(text: string, onStart: () => void, t: { engines: string[
       if (!clip.ok || !(await playBytes(clip.bytes, began))) {
         t.engines.push("chromium_speech");
         await systemSpeak(parts.slice(i).join(" "), began);
+        began(); // no voice at all on this machine: the line was only shown, and it counts as said
         return;
       }
       t.engines.push(clip.engine);
@@ -290,13 +293,14 @@ async function playLine(text: string, onStart: () => void, t: { engines: string[
   const began = () => {
     if (!one) {
       one = true;
-      if (token === speakToken) onChunk?.(0, 1);
+      onChunk?.(0, 1); // whichever engine speaks it (natural, on-device, the Mac's, Chromium's fallback)
     }
     onStart();
   };
   if (clip.ok && (await playBytes(clip.bytes, began))) return void t.engines.push(clip.engine);
   t.engines.push("chromium_speech");
   await systemSpeak(text, began); // last resort
+  began(); // no voice at all on this machine: the line was only shown, and it counts as said
 }
 
 // Milo's own voice level (the new look's Resonance): a side tap on what plays, never in the path to the speaker.

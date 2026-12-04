@@ -82,7 +82,7 @@ import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
 import { callTool } from "./brain";
-import { planLesson, type Again } from "./lessonParts";
+import { planLesson, regionMoved, type Again } from "./lessonParts";
 import { models } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
@@ -123,7 +123,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
-const QUIET = new Set(["milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check"]);
+const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check"]);
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -218,7 +218,7 @@ type Shot = {
 };
 let lastShot: Shot | null = null;
 
-async function captureScreen(): Promise<{ ok: true; shot: Shot } | { ok: false; text: string }> {
+async function captureScreen(quiet = false): Promise<{ ok: true; shot: Shot } | { ok: false; text: string }> {
   if (isPaused()) return { ok: false, text: PAUSED_TEXT };
   if (smokeOn()) return { ok: false, text: SCREEN_PERMISSION_HELP }; // smoke test: never ask macOS for screen recording
   const display = screen.getPrimaryDisplay();
@@ -230,8 +230,11 @@ async function captureScreen(): Promise<{ ok: true; shot: Shot } | { ok: false; 
   }
 
   // Content protection should hide Milo already; fade him out for the shot as a backup.
-  overlay?.setOpacity(0);
-  await sleep(70);
+  // (quiet: a background look at the page while he is talking. No fade, so his box never blinks; content protection hides him.)
+  if (!quiet) {
+    overlay?.setOpacity(0);
+    await sleep(70);
+  }
   try {
     const sources = await desktopCapturer.getSources({
       types: ["screen"],
@@ -244,7 +247,7 @@ async function captureScreen(): Promise<{ ok: true; shot: Shot } | { ok: false; 
     }
     const full = src.thumbnail;
     const shot: Shot = { full, pxPerPt: full.getSize().width / bounds.width, bounds, workArea };
-    lastShot = shot;
+    if (!quiet) lastShot = shot;
     return { ok: true, shot };
   } catch (err) {
     return { ok: false, text: `I couldn't see your screen: ${(err as Error).message}` };
@@ -448,6 +451,33 @@ ipcMain.on("milo:convo-note", async (_e, n: ConvoNote) => {
 
 type Box = { x: number; y: number; width: number; height: number };
 
+// The problem's patch of screen as it looked when he read it. If the page scrolls (or another window comes up) the
+// regions are stale: the renderer hides the box instead of drawing it in the wrong place.
+let lessonRegion: { box: Box; print: Buffer | null } | null = null;
+function regionPrint(shot: Shot, box: Box): Buffer | null {
+  try {
+    const img = shot.full.getSize();
+    const x = Math.max(0, Math.round((box.x + shot.workArea.x - shot.bounds.x) * shot.pxPerPt));
+    const y = Math.max(0, Math.round((box.y + shot.workArea.y - shot.bounds.y) * shot.pxPerPt));
+    const width = Math.min(img.width - x, Math.round(box.width * shot.pxPerPt));
+    const height = Math.min(img.height - y, Math.round(box.height * shot.pxPerPt));
+    if (width < 20 || height < 20) return null;
+    return shot.full.crop({ x, y, width, height }).resize({ width: 64, height: 40, quality: "good" }).toBitmap();
+  } catch {
+    return null;
+  }
+}
+/** Has the problem's region moved since the lesson's capture? A local screenshot only: no AI, nothing leaves the Mac. */
+ipcMain.handle("milo:region-check", async () => {
+  const was = lessonRegion;
+  if (!was?.print) return { ok: true, moved: false };
+  const cap = await captureScreen(true);
+  if (!cap.ok) return { ok: true, moved: false }; // can't see (paused, no permission): leave the box as it is
+  const moved = regionMoved(was.print, regionPrint(cap.shot, was.box));
+  if (moved) bb("lesson", "region_moved", {});
+  return { ok: true, moved };
+});
+
 ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null) => {
   // Where the mouse is right now (so "this one" means the question you're hovering).
   const cursor = screen.getCursorScreenPoint();
@@ -520,6 +550,7 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
     lesson = { ...lesson, data: { ...lesson.data, steps: plan.order.map((i) => steps[i]) } };
     plan = planLesson(lesson.data, box, (lesson.data.parts ?? []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })));
   }
+  lessonRegion = box ? { box, print: regionPrint(shot, box) } : null;
   if (plan) bb("lesson", "parts", { claimed: lesson.data.parts?.length ?? 0, kept: plan.parts.length, why: plan.why, again: !!again });
   return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12), plan };
 });

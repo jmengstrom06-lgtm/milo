@@ -113,6 +113,7 @@ contextBridge.exposeInMainWorld("milo", {
     draftGuard: (ask: string) => ipcRenderer.invoke("milo:discussion-guard", ask),
   },
   look: (mode: string, request: string, focus?: unknown, again?: unknown) => ipcRenderer.invoke("milo:look", mode, request, focus ?? null, again ?? null),
+  regionCheck: () => ipcRenderer.invoke("milo:region-check"),
   refine: (box: unknown, topic: string) => ipcRenderer.invoke("milo:refine", box, topic),
   check: (lesson: unknown, answer: string) => ipcRenderer.invoke("milo:check", lesson, answer),
   practice: (lesson: unknown) => ipcRenderer.invoke("milo:practice", lesson),

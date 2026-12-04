@@ -17,7 +17,6 @@ import {
   keyNav,
   modeIsClear,
   navMove,
-  ONE_PROBLEM_NOTE,
   openingAnswer,
   openingLine,
   parseLessonNav,
@@ -125,20 +124,21 @@ describe("the plan: parts really printed in the problem, or one problem", () => 
     expect(p.note).toBe("");
     expect(partLabel(p, 0)).toBe("");
   });
-  it("parts the problem's text does not have are never faked: one problem, and he says so", () => {
+  it("parts the problem's text does not have are never faked: quietly one problem (no announcement)", () => {
     const L = { ...lesson3(), problem_text: "37. A poll of 1007 adults asked whether the country is headed in the right direction. Find the interval." };
     const p = planLesson(L, WHOLE, parts3());
     expect(p.parts).toHaveLength(1);
     expect(p.parts[0].box).toEqual(WHOLE);
     expect(p.parts[0].steps).toEqual([0, 1, 2, 3]);
-    expect(p.note).toBe(ONE_PROBLEM_NOTE);
+    expect(p.note).toBe(""); // nothing is said about it
+    expect(p.why).toBe("no_markers_in_text"); // (the log still knows why)
     expect(partLabel(p, 0)).toBe("");
     // no problem text at all, a label that isn't printed, regions on top of each other, a region off the problem
     expect(planLesson({ ...lesson3(), problem_text: undefined }, WHOLE, parts3()).parts).toHaveLength(1);
     expect(planLesson(lesson3(), WHOLE, [...parts3(), { label: "d", starts: "Repeat for No", box: { x: 170, y: 700, width: 440, height: 30 } }]).parts).toHaveLength(1);
     expect(planLesson(lesson3(), WHOLE, parts3().map((x) => ({ ...x, box: A }))).parts).toHaveLength(1);
     expect(planLesson(lesson3(), WHOLE, [parts3()[0], parts3()[1], { ...parts3()[2], box: { x: 900, y: 40, width: 200, height: 40 } }]).parts).toHaveLength(1);
-    expect(planLesson({ ...lesson3(), steps: lesson3().steps.map(({ say, write }) => ({ say, write })) }, WHOLE, parts3()).note).toBe(ONE_PROBLEM_NOTE);
+    expect(planLesson({ ...lesson3(), steps: lesson3().steps.map(({ say, write }) => ({ say, write })) }, WHOLE, parts3()).parts).toHaveLength(1);
   });
   it("reads only real part markers out of the problem's text", () => {
     expect(printedParts(TEXT)).toEqual(["a", "b", "c"]);
