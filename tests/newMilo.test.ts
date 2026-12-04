@@ -329,3 +329,32 @@ describe("the switch", () => {
     expect(newLookOn(null)).toBe(false);
   });
 });
+
+describe("with the new look off, it does nothing", () => {
+  it("no analyser is made for Milo's voice unless the new look turned the tap on", async () => {
+    vi.stubGlobal("window", {}); // voice.ts looks for the system voice when it loads
+    const { setLevelTap, tapLevel, speechLevel } = await import("../src/renderer/voice");
+    vi.unstubAllGlobals();
+    const ctx = { createAnalyser: vi.fn(() => ({ fftSize: 0, context: ctx, disconnect: vi.fn() })) } as unknown as Parameters<typeof tapLevel>[0];
+    const src = { connect: vi.fn() } as unknown as Parameters<typeof tapLevel>[1];
+    setLevelTap(false);
+    tapLevel(ctx, src);
+    expect(ctx.createAnalyser).not.toHaveBeenCalled();
+    expect(src.connect).not.toHaveBeenCalled();
+    expect(speechLevel()).toBeNull();
+    setLevelTap(true);
+    tapLevel(ctx, src);
+    expect(ctx.createAnalyser).toHaveBeenCalledTimes(1);
+    expect(src.connect).toHaveBeenCalledTimes(1);
+    setLevelTap(false); // turning it off lets the analyser go
+    tapLevel(ctx, src);
+    expect(ctx.createAnalyser).toHaveBeenCalledTimes(1);
+  });
+  it("the first frame already knows the switch (a local copy, read at once)", async () => {
+    const { readLookMirror } = await import("../src/renderer/newmilo/live");
+    expect(readLookMirror({ getItem: () => "1" })).toBe(true);
+    expect(readLookMirror({ getItem: () => "0" })).toBe(false);
+    expect(readLookMirror({ getItem: () => null })).toBe(false);
+    expect(readLookMirror(null)).toBe(false);
+  });
+});

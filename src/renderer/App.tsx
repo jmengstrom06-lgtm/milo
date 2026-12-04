@@ -240,8 +240,6 @@ export default function App() {
   }, [heard]);
   const [pause, setPause] = useState(0); // "sending…" bar while you finish talking
   const [working, setWorking] = useState(false); // Milo is using the computer
-  const [homePaused, setHomePaused] = useState(false); // paused in Home base (characterState: sleeping)
-  useEffect(() => void window.milo.pause.get().then((p) => setHomePaused(!!p?.on)).catch(() => {}), []);
   // Lecture listener: in class, Milo records quietly and makes notes after.
   const inClassRef = useRef(false);
   const homeQuietUntil = useRef(0); // typed in Home base: answer there, quietly
@@ -4913,7 +4911,6 @@ export default function App() {
   useEffect(
     () =>
       window.milo.pause.onChange((p) => {
-        setHomePaused(!!p.on);
         if (p.on) {
           void ears.current?.setMode("off").catch(() => {});
           setHandsFree(false);
@@ -4999,12 +4996,40 @@ export default function App() {
   const micToggleRef = useRef(() => {});
   micToggleRef.current = () => void (micLiveNow() ? micOff("key") : setHandsFreeOn(true));
   useEffect(() => window.milo.onMicToggle(() => micToggleRef.current()), []);
-  // The new look reads the real signals every frame (src/renderer/newmilo/live.ts): no extra renders, no effect.
+  // ---- the new look (src/renderer/newmilo): with it off, none of this does anything ----
+  // Paused in Home base shows him asleep: only asked for and followed while the new look is on.
+  const [newLookPaused, setNewLookPaused] = useState(false);
+  useEffect(() => {
+    if (!newLook) return;
+    let alive = true;
+    void window.milo.pause
+      .get()
+      .then((p) => alive && setNewLookPaused(!!p?.on))
+      .catch(() => {});
+    const off = window.milo.pause.onChange((p) => setNewLookPaused(!!p.on));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [newLook]);
+  // Milo's voice level is tapped only for the new look
+  useEffect(() => tts.setLevelTap(newLook), [newLook]);
+  // a mute ends when the mic is live again; turning the new look on never opens on a stale Eclipse
+  const micLiveForLook = micLiveNow();
+  useEffect(() => {
+    if (!micLiveForLook) return;
+    mutedRef.current = false;
+    setNewMiloLive({ muted: false });
+  }, [micLiveForLook]);
+  useEffect(() => {
+    if (!newLook) return;
+    mutedRef.current = false;
+    setNewMiloLive({ muted: false });
+  }, [newLook]);
+  // The new look reads the real signals every frame (src/renderer/newmilo/live.ts): no extra renders.
   if (newLook) {
     const st = stitchCount(job?.steps);
-    const micLive = micLiveNow();
-    if (micLive) mutedRef.current = false; // the mic is on again: no longer muted
-    setNewMiloLive({ mood, speaking, working, job: job?.status ?? null, micLive, muted: mutedRef.current, paused: homePaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
+    setNewMiloLive({ mood, speaking, working, job: job?.status ?? null, micLive: micLiveForLook, muted: mutedRef.current, paused: newLookPaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
   }
   // Milo is quitting: close the mic right now (a lecture hands over its last piece first).
   useEffect(

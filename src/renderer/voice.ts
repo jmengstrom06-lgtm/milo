@@ -279,14 +279,30 @@ async function playLine(text: string, onStart: () => void, t: { engines: string[
 // Milo's own voice level (the new look's Resonance): a side tap on what plays, never in the path to the speaker.
 let analyser: AnalyserNode | null = null;
 let levelBuf: Float32Array<ArrayBuffer> | null = null;
-function tapLevel(c: AudioContext, src: AudioNode) {
+let levelTap = false;
+/** Only the new look needs Milo's voice level: with it off, nothing is tapped and no analyser exists. */
+export function setLevelTap(on: boolean) {
+  levelTap = on;
+  if (!on) {
+    try {
+      analyser?.disconnect();
+    } catch {
+      /* already gone */
+    }
+    analyser = null;
+    levelBuf = null;
+  }
+}
+/** (exported for tests) */
+export function tapLevel(c: Pick<AudioContext, "createAnalyser">, src: Pick<AudioNode, "connect">) {
+  if (!levelTap) return;
   try {
     if (!analyser || analyser.context !== c) {
       analyser = c.createAnalyser();
       analyser.fftSize = 512;
       levelBuf = new Float32Array(analyser.fftSize);
     }
-    src.connect(analyser);
+    src.connect(analyser!);
   } catch {
     analyser = null; // the level is only for looks
   }
