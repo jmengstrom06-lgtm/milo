@@ -5,7 +5,7 @@
 // Fallbacks: the stream fails -> today's full lesson; the locate call fails -> the lesson's own whole-problem box.
 // Never worse than today. Pure: every call and the clock are passed in (tests/lookFast.test.ts).
 
-import { completedItems } from "./toolStream";
+import { arrayClosed, completedItems } from "./toolStream";
 import type { PBox, PStep, RawPart } from "./lessonParts";
 
 /** What the fast locate call found (boxes in overlay points). which = the "Which one?" question (two windows
@@ -17,6 +17,7 @@ export type Head = { found?: boolean; target?: PBox | null; label?: string };
 export type LookEvent =
   | { kind: "located"; box: PBox; label: string; problemText: string; parts: RawPart[]; from: "locate" | "lesson" }
   | { kind: "step"; index: number; step: PStep }
+  | { kind: "steps_done" } // the lesson has written all its lines (only checks may add one more)
   | { kind: "restart"; why: string } // what was shown can't stand: the final answer replaces it (today's way)
   | { kind: "done" };
 
@@ -29,7 +30,7 @@ export type FastDeps<R> = {
   locate: () => Promise<Located | null>;
   /** the lesson, streamed: onHead once its lines begin, onStep for each complete line.
    *  Resolves to the whole lesson (null = the stream failed). */
-  stream: (onHead: (h: Head) => void, onStep: (s: PStep) => void) => Promise<unknown | null>;
+  stream: (onHead: (h: Head) => void, onStep: (s: PStep) => void, onStepsEnd?: () => void) => Promise<unknown | null>;
   /** stop the lesson stream (nothing more is paid for once it is no longer wanted) */
   abort?: () => void;
   /** today's whole lesson, the slow way (the fallback): one extra lesson call at most */
@@ -76,9 +77,15 @@ export async function runFastLook<R>(d: FastDeps<R>): Promise<{ result: R; how: 
   let head: Head | null = null;
   const pending: PStep[] = []; // lines held until the box is up and the check has run
   let sent = 0;
+  let stepsEnded = false;
+  let endSent = false;
   const flush = () => {
     if (!shown || !checked || restarted) return;
     while (pending.length) d.emit({ kind: "step", index: sent++, step: pending.shift()! });
+    if (stepsEnded && !endSent) {
+      endSent = true;
+      d.emit({ kind: "steps_done" });
+    }
   };
   const show = (ev: Extract<LookEvent, { kind: "located" }>) => {
     if (shown || restarted) return;
@@ -117,7 +124,11 @@ export async function runFastLook<R>(d: FastDeps<R>): Promise<{ result: R; how: 
     flush();
   };
 
-  const streamP = d.stream(onHead, onStep).catch(() => null);
+  const onStepsEnd = () => {
+    stepsEnded = true;
+    flush();
+  };
+  const streamP = d.stream(onHead, onStep, onStepsEnd).catch(() => null);
   located = await d.locate().catch(() => null);
   locateDone = true;
   if (located?.which && d.whichOne) {
@@ -178,7 +189,8 @@ function objField(partial: string, key: string): PBox | undefined {
 export class StepReader {
   private seen = 0;
   private headSent = false;
-  constructor(private onHead: (h: Head) => void, private onStep: (s: PStep) => void) {}
+  private ended = false;
+  constructor(private onHead: (h: Head) => void, private onStep: (s: PStep) => void, private onEnd?: () => void) {}
   feed(partial: string) {
     if (typeof partial !== "string") return;
     if (!this.headSent) {
@@ -199,6 +211,10 @@ export class StepReader {
       return;
     }
     while (this.seen < items.length) this.onStep(items[this.seen++]);
+    if (!this.ended && this.seen > 0 && arrayClosed(partial, "steps")) {
+      this.ended = true;
+      this.onEnd?.();
+    }
   }
   get count() {
     return this.seen;

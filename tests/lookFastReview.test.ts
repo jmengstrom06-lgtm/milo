@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LessonCache, overlapRatio, problemKey, runFastLook, sameProblem, type FastDeps, type Head, type LookEvent, type Located } from "../src/main/lookFast";
 import { BoxDirector, LiveLesson, livePlan, runParts, type PStep } from "../src/main/lessonParts";
 import { localRoute } from "../src/renderer/localRoute";
+import { needsWhichCheck } from "../src/main/areaRules";
 import { AUTO_GO_CHANGE_MS } from "../src/renderer/listenFlow";
 
 const BOX = { x: 150, y: 320, width: 490, height: 470 };
@@ -170,8 +171,31 @@ describe('"Which one?" is back (two windows could hold the problem)', () => {
     expect(x.calls.abort).toBe(1);
     expect(x.events).toEqual([]);
   });
-  it("main runs the same check as the full look beside the locate call (unless an area is picked)", () => {
-    expect(main).toMatch(/pickedArea \? Promise\.resolve\(null\) : focusFor\(shot, toJpeg\(shot\.full, 1568\), request, true\)/);
+  it("main runs it quietly (nothing flashes), only when two windows are plausible, and the locate call looks where it picked", () => {
+    expect(main).toMatch(/if \(!quiet\) overlay\?\.webContents\.send\("milo:area-flash"/);
+    const start = main.slice(main.indexOf("async function startLocate("), main.indexOf('ipcMain.handle("milo:look-prepare"'));
+    expect(start).toMatch(/const plausible = needsWhichCheck\(/);
+    expect(start).toMatch(/if \(plausible\) \{\s*const which = await focusFor\(shot, toJpeg\(shot\.full, 1568\), request, true, true\)/);
+    expect(start).toMatch(/dimOutside\(resized, which\.box\)[\s\S]{0,200}locateProblem\(small\.b64/);
+    expect(start.match(/focusFor\(/g)).toHaveLength(1);
+  });
+  it("the local check: a picked area or a front window that fills the screen never pays for it", () => {
+    const screen = { x: 0, y: 0, width: 1440, height: 900 };
+    expect(needsWhichCheck({ picked: true, front: null, screen })).toBe(false);
+    expect(needsWhichCheck({ picked: false, front: { x: 0, y: 25, width: 1440, height: 875 }, screen })).toBe(false);
+    expect(needsWhichCheck({ picked: false, front: { x: 0, y: 25, width: 720, height: 875 }, screen })).toBe(true); // room for a second window
+    expect(needsWhichCheck({ picked: false, front: null, screen })).toBe(true);
+  });
+  it("the do-mode card's answer is reused at look time (no second check): kept even when it was 'Which one?'", () => {
+    const prep = main.slice(main.indexOf('ipcMain.handle("milo:look-prepare"'), main.indexOf('ipcMain.on("milo:look-prepare-drop"'));
+    expect(prep).toMatch(/if \(loc\?\.which\) return \{ ok: false, which: true \};/);
+    expect(prep).not.toMatch(/prepared = null;\s*return \{ ok: false, which/);
+    // the same problem by its number counts as the same ask (the card's words and the routed words can differ)
+    expect(main).toMatch(/problemKey\("", p\.request\) !== problemKey\("", request\)/);
+  });
+  it("a prepared picture is ALWAYS checked against the screen before use (moved or unknown: a fresh one)", () => {
+    const take = main.slice(main.indexOf("async function takePrepared("), main.indexOf("async function freshShot("));
+    expect(take).toMatch(/const patch = loc\?\.box \?\? \{ x: 0, y: 0, width: wa\.width, height: wa\.height \};\s*const now = await captureScreen\(true\);\s*if \(!now\.ok \|\| regionMoved\(/);
   });
 });
 
@@ -242,6 +266,20 @@ describe("live parts never promise what the lesson doesn't have", () => {
     expect(said).toEqual(["Part a starts.", "Part b, late.", "Part c."]);
   });
 
+  it("one stray part B line doesn't close part A: a later A line is still said before B", async () => {
+    const live = new LiveLesson(livePlan(TEXT, BOX, PARTS, "37"), BOX);
+    const { said, p } = run(live, "do");
+    live.add({ part: "a", say: "a1", write: "" });
+    setTimeout(() => live.add({ part: "b", say: "b1", write: "" }), 100);
+    setTimeout(() => live.add({ part: "a", say: "a2", write: "" }), 200);
+    setTimeout(() => live.add({ part: "b", say: "b2", write: "" }), 300);
+    setTimeout(() => live.add({ part: "c", say: "c1", write: "" }), 400);
+    setTimeout(() => live.finish(), 500);
+    await vi.runAllTimersAsync();
+    await p;
+    expect(said).toEqual(["a1", "a2", "b1", "b2", "c1"]);
+  });
+
   it("the opening line names the problem only ('Problem 37.'), never a count the lesson hasn't confirmed", () => {
     expect(app).toMatch(/const line = locateLine\(lv\.plan\);/);
     expect(app).toMatch(/new LiveLesson\(livePlan\(ev\.problemText, ev\.box, ev\.parts, ev\.label\), ev\.box\)/);
@@ -255,6 +293,13 @@ describe("local routes that skipped the card wrongly", () => {
 });
 
 describe("the early screenshot, the bare ask, the do-mode card, stop, and restarts", () => {
+  it("only an explicit 'stop' (or a new request) drops a chat answer; mute or push-to-talk keep it on screen, quietly", () => {
+    expect(app).toMatch(/case "hush":\s*stopRun\.current\+\+;/);
+    expect(app).toMatch(/bb\("card_run"[^\n]*\n\s*stopRun\.current\+\+;/);
+    expect(app).toMatch(/if \(!voiced\(\)\) \{\s*setChatOpen\(true\);/);
+    const chat = app.slice(app.indexOf("const chat = async"), app.indexOf("// ---- voice commands"));
+    expect(chat).not.toMatch(/hushRun\.current !== run\) \{\s*\/\/[^\n]*\n\s*window\.milo\.askAbort/);
+  });
   it("an unused early screenshot is dropped, and it lives longer than the card's longest pause", () => {
     const ms = Number(main.match(/const PRESHOT_MS = (\d+);/)![1]);
     expect(ms).toBeGreaterThan(AUTO_GO_CHANGE_MS);
@@ -280,7 +325,7 @@ describe("the early screenshot, the bare ask, the do-mode card, stop, and restar
   });
   it("'stop' before the first sentence stops the streamed answer and its request; a failed stream gives one coherent answer", () => {
     expect(app).toMatch(/hushRun\.current\+\+;/);
-    expect(app).toMatch(/if \(hushRun\.current !== run\) \{\s*\/\/[^\n]*\n\s*window\.milo\.askAbort\(s\.id\);/);
+    expect(app).toMatch(/if \(stopRun\.current !== stop\) \{\s*\/\/[^\n]*\n\s*window\.milo\.askAbort\(s\.id\);/);
     expect(app).toMatch(/restart \? `Let me try that again\. \$\{sp\.say\}`/);
     expect(main).toMatch(/ipcMain\.on\("milo:ask-abort"[\s\S]{0,120}askStops\.get\(String\(id \?\? ""\)\)\?\.abort\(\)/);
   });

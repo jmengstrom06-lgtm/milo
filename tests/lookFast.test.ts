@@ -200,6 +200,29 @@ describe("reading the streamed lesson", () => {
     expect(heads[0]).toMatchObject({ found: true, label: "37", target: BOX });
     expect(steps).toEqual(STEPS);
   });
+  it("says when all the lines are written (the steps array closed), once", () => {
+    let ends = 0;
+    const r = new StepReader(() => {}, () => {}, () => ends++);
+    const pieces = jsonPieces(LESSON);
+    for (const piece of pieces) r.feed(piece);
+    expect(ends).toBe(1);
+    const r2 = new StepReader(() => {}, () => {}, () => ends++);
+    r2.feed('{"steps":[{"say":"a ] tricky [ one","write":"x"}');
+    expect(ends).toBe(1); // a bracket inside words is not the end
+  });
+  it("the fast look passes it on after the last held line", async () => {
+    vi.useFakeTimers();
+    const f = fakeDeps({});
+    const stream = f.d.stream;
+    f.d.stream = (onHead, onStep, onEnd) => stream(onHead, onStep).then((x) => (onEnd?.(), x));
+    const p = runFastLook(f.d);
+    await vi.runAllTimersAsync();
+    await p;
+    vi.useRealTimers();
+    const kinds = f.events.map((e) => e.ev.kind);
+    expect(kinds.lastIndexOf("step")).toBeLessThan(kinds.indexOf("steps_done"));
+    expect(kinds.filter((k) => k === "steps_done")).toHaveLength(1);
+  });
   it("a line is handed out only when its closing brace has arrived", () => {
     const steps: PStep[] = [];
     const r = new StepReader(() => {}, (s) => steps.push(s));
@@ -285,6 +308,7 @@ describe("a lesson still being written", () => {
     // the lesson arrives: A at 2.5 s, B at 6 s and 9 s, C at 12 s, the end at 15 s
     const arrivals: [number, PStep | null][] = [[2500, STEPS[0]], [6000, STEPS[1]], [9000, STEPS[2]], [12000, STEPS[3]], [15000, null]];
     for (const [at, s] of arrivals) setTimeout(() => (s ? live.add(s) : live.finish()), at);
+    setTimeout(() => live.endLines(), 12100); // the steps array closed (the rest of the lesson is still being written)
     const run = runParts(live.plan, live.steps, director, { mode: "do", fromPart: 0 }, {
       more: (p, k) => live.waitFor(p, k),
       say: async (text, onChunk) => {
@@ -304,10 +328,11 @@ describe("a lesson still being written", () => {
     expect(said.map((s) => s.text)).toEqual(STEPS.map((s) => s.say));
     expect(said[0].at).toBe(2500); // first audio right after the first step, not after the whole lesson (15 s)
     // the box moved to A, B, C exactly when he started each one, never before
+    // (part A stays open until the lesson has clearly moved on: two later lines, so a stray B line never cuts A short)
     expect(boxes).toEqual([
       { at: 2500, label: "A" },
-      { at: 6000, label: "B" },
-      { at: 12000, label: "C" },
+      { at: 9000, label: "B" },
+      { at: 12100, label: "C" }, // (not the lesson's end at 15 s: all its lines were in)
     ]);
   });
 
@@ -315,6 +340,7 @@ describe("a lesson still being written", () => {
     const live = new LiveLesson(livePlan(TEXT, BOX, PARTS, "37"));
     live.add(STEPS[0]);
     setTimeout(() => live.add(STEPS[1]), 500);
+    setTimeout(() => live.finish(), 1000);
     const said: string[] = [];
     const run = runParts(live.plan, live.steps, new BoxDirector(live.plan, BOX), { mode: "teach", fromPart: 0 }, {
       more: (p, k) => live.waitFor(p, k),

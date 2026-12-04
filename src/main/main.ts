@@ -108,7 +108,7 @@ import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, ty
 import { loadRules, saveRule } from "./classRulesStore";
 import { setStudentContext, type StudentContext } from "./studentContext";
 import { checklist, problems, type FixKind, type Probe } from "./checkup";
-import { clampRect, decideTarget, namesATarget, worthFocusing } from "./areaRules";
+import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
@@ -310,7 +310,8 @@ async function focusFor(
   shot: Shot,
   small: { b64: string; size: { width: number; height: number }; k: number },
   said = "",
-  named = true
+  named = true,
+  quiet = false // (a check before anything is shown: never flash the area)
 ): Promise<{ box: ScreenRect | null; how: string; label?: string } | { ask: { question: string; options: { label: string; box: ScreenRect }[]; redo: string } }> {
   const k = small.k * shot.pxPerPt;
   const toPx = (b: ScreenRect) => clampRect({ x: (b.x - shot.bounds.x) * k, y: (b.y - shot.bounds.y) * k, width: b.width * k, height: b.height * k }, small.size.width, small.size.height);
@@ -323,7 +324,7 @@ async function focusFor(
     const d = decideTarget(r && r.ok ? r.data : null);
     bb("area", "named", { said: said.slice(0, 80), named: namesATarget(said), kind: d.kind, regions: r && r.ok ? r.data.regions?.length ?? 0 : -1, pick: r && r.ok ? r.data.pick : null, label: d.kind === "one" ? d.label : undefined });
     if (d.kind === "one") {
-      overlay?.webContents.send("milo:area-flash", { box: screenToOverlay(toScreen(d.box)), label: d.label });
+      if (!quiet) overlay?.webContents.send("milo:area-flash", { box: screenToOverlay(toScreen(d.box)), label: d.label });
       return { box: clampRect(d.box, small.size.width, small.size.height), how: "named", label: d.label };
     }
     if (d.kind === "ask") return { ask: { question: "Which one?", options: d.options.map((o) => ({ label: o.label, box: screenToOverlay(toScreen(o.box)) })), redo: said } };
@@ -528,21 +529,33 @@ const askKey = (t: string) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/
 async function startLocate(shot: Shot, cursor: { x: number; y: number }, request: string): Promise<Prep> {
   // the window they're working in (or the picked area), no AI: the locate call finds the problem itself
   const fj = await focusedJpeg(shot, 1568, request, false);
-  const small = fj.small;
-  const m = pxMap(shot, small.k);
+  const m = pxMap(shot, fj.small.k);
   const pointer = m.pointer(cursor);
-  const locP = (async (): Promise<Located | null> => {
-    // two windows that could both hold it: "Which one?" (the same check as the full look, run beside the locate call)
-    const whichP = pickedArea ? Promise.resolve(null) : focusFor(shot, toJpeg(shot.full, 1568), request, true).catch(() => null);
-    const [r, which] = await Promise.all([locateProblem(small.b64, small.size, request, { pointer }), whichP]);
-    if (which && "ask" in which) return { found: false, box: null, label: "", problemText: "", parts: [], which: which.ask };
+  // "Which one?" only when two windows could plausibly hold it (a local check first: the front window leaves
+  // room for others). Quiet: nothing flashes. Its pick is what the locate call then looks at.
+  const plausible = needsWhichCheck({ picked: !!pickedArea, front: workWindow?.box ?? null, screen: shot.bounds });
+  const prep: Prep = { request, shot, small: fj.small, m, pointer, locP: Promise.resolve(null), at: Date.now() };
+  prep.locP = (async (): Promise<Located | null> => {
+    let small = fj.small;
+    if (plausible) {
+      const which = await focusFor(shot, toJpeg(shot.full, 1568), request, true, true).catch(() => null);
+      if (which && "ask" in which) return { found: false, box: null, label: "", problemText: "", parts: [], which: which.ask };
+      if (which && which.box && which.how === "named") {
+        // the one region it picked: everything else dimmed, so the locate call looks there
+        const resized = small.k < 1 ? shot.full.resize({ width: small.size.width, height: small.size.height, quality: "best" }) : shot.full;
+        small = { ...small, b64: dimOutside(resized, which.box).toJPEG(85).toString("base64") };
+        prep.small = small;
+      }
+    }
+    const r = await locateProblem(small.b64, small.size, request, { pointer });
     if (!r.ok) return null;
     const d = r.data ?? ({ found: false } as ProblemFound);
     const box = d.found !== false && goodBox(d.target) ? m.toPt(d.target) : null;
     const parts = (Array.isArray(d.parts) ? d.parts : []).filter((p) => p && goodBox(p)).map((p) => ({ label: String(p.label ?? ""), starts: String(p.starts ?? ""), box: m.toPt(p) }));
     return { found: !!box, box, label: String(d.target_label ?? "").slice(0, 12), problemText: String(d.problem_text ?? "").slice(0, 1500), parts };
   })();
-  return { request, shot, small, m, pointer, locP, at: Date.now() };
+  bb("lesson", "locate_start", { which: plausible });
+  return prep;
 }
 ipcMain.handle("milo:look-prepare", async (_e, request: string) => {
   const c = await captureScreen(true);
@@ -552,10 +565,7 @@ ipcMain.handle("milo:look-prepare", async (_e, request: string) => {
   setTimeout(() => prepared === p && (prepared = null), PREP_MS);
   const loc = await p.locP;
   if (prepared !== p) return { ok: false }; // dropped meanwhile (cancelled, or another ask)
-  if (loc?.which) {
-    prepared = null;
-    return { ok: false, which: true };
-  }
+  if (loc?.which) return { ok: false, which: true }; // (kept: the look asks "Which one?" from it, no second check)
   return loc?.box ? { ok: true, box: loc.box, label: loc.label } : { ok: false };
 });
 ipcMain.on("milo:look-prepare-drop", () => void (prepared = null));
@@ -563,15 +573,22 @@ ipcMain.on("milo:look-prepare-drop", () => void (prepared = null));
 async function takePrepared(request: string): Promise<Prep | null> {
   const p = prepared;
   prepared = null;
-  if (!p || askKey(p.request) !== askKey(request) || Date.now() - p.at > PREP_MS) return null;
-  // the page may have moved while they decided: compare the problem's patch now (a local look, no AI)
+  if (!p || Date.now() - p.at > PREP_MS) return null;
+  // the same ask: the same words, or the same problem by its number ("do number 5 for me" / "do number 5")
+  if (askKey(p.request) !== askKey(request) && (!problemKey("", p.request) || problemKey("", p.request) !== problemKey("", request))) return null;
+  // ALWAYS: has the page moved since that picture? (the problem's patch if it's known, else the whole screen; a
+  // local look, no AI). Moved, or can't tell: a fresh picture instead.
   const loc = await Promise.race([p.locP, sleep(0).then(() => undefined)]);
-  if (loc?.box) {
-    const now = await captureScreen(true);
-    if (now.ok && regionMoved(regionPrint(p.shot, loc.box), regionPrint(now.shot, loc.box))) return null;
+  const wa = p.shot.workArea;
+  const patch = loc?.box ?? { x: 0, y: 0, width: wa.width, height: wa.height };
+  const now = await captureScreen(true);
+  if (!now.ok || regionMoved(regionPrint(p.shot, patch), regionPrint(now.shot, patch))) {
+    bb("lesson", "prepared_stale", {});
+    return null;
   }
   return p;
 }
+
 async function freshShot(): Promise<{ ok: true; shot: Shot; early: boolean } | { ok: false; text: string }> {
   const p = preShot;
   preShot = null;
@@ -711,8 +728,8 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
   const { result, live } = await runFastLook<LookResult>({
     emit: (ev) => send(ev),
     locate: () => prep.locP,
-    stream: async (onHead, onStep) => {
-      const reader = new StepReader((h) => onHead({ ...h, target: goodBox(h.target) ? m.toPt(h.target) : null }), onStep);
+    stream: async (onHead, onStep, onStepsEnd) => {
+      const reader = new StepReader((h) => onHead({ ...h, target: goodBox(h.target) ? m.toPt(h.target) : null }), onStep, onStepsEnd);
       const r = await streamLesson(small.b64, small.size, mode, request, { pointer }, (json) => reader.feed(json), ctl.signal);
       if (!r.ok) bb("lesson", "stream_failed", { why: ctl.signal.aborted ? "stopped" : r.text.slice(0, 80) });
       return r.ok ? r.data : null;

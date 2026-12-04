@@ -44,6 +44,33 @@ export function completedItems<T = unknown>(partial: string, key: string): T[] {
   return out;
 }
 
+/** Has the top-level array `key` been closed in this partial JSON text (every item written)? (pure) */
+export function arrayClosed(partial: string, key: string): boolean {
+  const k = partial.indexOf(`"${key}"`);
+  if (k < 0) return false;
+  const open = partial.indexOf("[", k);
+  if (open < 0) return false;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = open + 1; i < partial.length; i++) {
+    const c = partial[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") {
+      if (depth === 0 && c === "]") return true;
+      depth--;
+    }
+  }
+  return false;
+}
+
 /** Call a tool with streaming; `onPartial` gets the tool input's JSON text as it grows. Returns the full input. */
 export async function streamTool<T>(body: Record<string, unknown>, toolName: string, onPartial: (json: string) => void, signal?: AbortSignal): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
   let res: Response;

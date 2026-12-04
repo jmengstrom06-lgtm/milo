@@ -717,15 +717,29 @@ export class LiveLesson {
   get confirmed() {
     return this.plan.parts.length > 1 && this.plan.parts.filter((p) => p.steps.length).length > 0;
   }
+  private linesEnded = false;
+  /** The lesson has written all its lines (only a check's note may still come). */
+  endLines() {
+    this.linesEnded = true;
+    this.wake();
+  }
   /** No more lines are coming (the lesson is finished, or it failed). */
   finish() {
     this.done = true;
     this.wake();
   }
-  /** Is part p complete: the lesson ended, or it has lines and a later part already has lines? */
+  /** Is part p complete? The lesson ended, or the lesson has clearly moved on: since part p's last line, two
+   *  lines for later parts have arrived (one stray part B line doesn't close part A: a later A line is still said
+   *  before B). A part with no lines yet stays open until the lesson ends (never skipped for good). */
   partDone(p: number) {
+    if (this.done) return true;
     const part = this.plan.parts[p];
-    return this.done || (!!part && part.steps.length > 0 && this.plan.parts.slice(p + 1).some((q) => q.steps.length > 0));
+    if (!part || !part.steps.length) return false;
+    // all lines are written: every part but the last one with lines is complete (the last waits for the checks)
+    if (this.linesEnded && this.plan.parts.slice(p + 1).some((q) => q.steps.length)) return true;
+    const last = part.steps[part.steps.length - 1];
+    const later = this.plan.parts.slice(p + 1).reduce((n, q) => n + q.steps.filter((i) => i > last).length, 0);
+    return later >= 2;
   }
   /** Resolves true once line k of part p exists, false when that part has no more lines coming. */
   async waitFor(p: number, k: number): Promise<boolean> {

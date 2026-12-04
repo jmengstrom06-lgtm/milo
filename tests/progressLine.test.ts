@@ -70,7 +70,7 @@ describe("never dead air", () => {
   });
   it("the app wires it: started when the work begins, settled by anything he says (not by the line itself)", () => {
     const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
-    expect(app).toMatch(/bb\("card_run"[^\n]*\n\s*startProgress\(text\);/);
+    expect(app).toMatch(/bb\("card_run"[^\n]*\n[^\n]*\n\s*startProgress\(text\);/);
     expect(app).toMatch(/if \(!opts\.progress\) progress\.current\.answered\(\);/);
     expect(app).toMatch(/void say\(line, \{ progress: true, aside: true \}\)/);
     expect(app).toMatch(/sw\.mark\("box_shown"\);\s*progress\.current\.answered\(\);/);

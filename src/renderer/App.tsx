@@ -397,7 +397,8 @@ export default function App() {
   const progress = useRef(new ProgressWatch({ setTimer: (fn, ms) => window.setTimeout(fn, ms), clearTimer: (t) => window.clearTimeout(t as number), show: (line) => progressSay.current(line) }));
   const messagesRef = useRef<Msg[]>([]);
   const sayTok = useRef(0); // the newest say(): only it may unmute the mic when it ends
-  const hushRun = useRef(0); // bumped by "stop" / hush()
+  const hushRun = useRef(0); // bumped by any hush() (mute, push-to-talk, closing an app): his voice stays quiet
+  const stopRun = useRef(0); // bumped only by an explicit "stop" or a new request: an answer still being written is dropped
   // A chat answer started early (while the card counted down), used if the router agrees it's chat.
   const earlyChat = useRef<{ key: string; history: string; s: ChatStream; at: number } | null>(null);
   const researchStart = useRef<{ q: string; at: number } | null>(null); // so a second half can be added
@@ -1109,7 +1110,8 @@ export default function App() {
       } else if (ev.kind === "restart") {
         bb("look_live_dropped", { why: ev.why });
         drop(true);
-      } else if (ev.kind === "done") live?.finish();
+      } else if (ev.kind === "steps_done") live?.endLines();
+      else if (ev.kind === "done") live?.finish();
     });
     let r: LookResultR;
     try {
@@ -3960,17 +3962,20 @@ export default function App() {
       s = startChatStream(history, true);
     }
     const run = hushRun.current;
+    const stop = stopRun.current;
     const first = await s.first;
-    if (hushRun.current !== run) {
-      // "stop" before he said a word: stop the answer (and stop paying for it)
+    if (stopRun.current !== stop) {
+      // "stop" (or a new request) before he said a word: drop the answer (and stop paying for it)
       window.milo.askAbort(s.id);
       bb("chat_stopped", {});
       setBusy(false);
       setMood("idle");
       return;
     }
+    // hushed some other way (mute, push-to-talk, closing an app): the answer still comes, on screen, without the voice
+    const voiced = () => hushRun.current === run && stopRun.current === stop;
     let firstSaid: Promise<void> = Promise.resolve();
-    if (first) {
+    if (first && voiced()) {
       setBusy(false);
       setMood("happy");
       firstSaid = say(first, { full: true });
@@ -3982,18 +3987,25 @@ export default function App() {
       // trying again and gives the new answer whole, so the chat and his voice tell one story.
       bb("cost_extra_call", { why: "chat_stream_failed" });
       reply = await window.milo.ask(history);
-      restart = !!first;
+      restart = !!first && voiced();
     }
+    if (stopRun.current !== stop) return void (setBusy(false), setMood("idle"));
     lastFeature.current = "chat";
     setMessages((m) => [...m, { role: "assistant", content: reply.text, at: Date.now(), feature: "chat" }]);
     setBusy(false);
     setMood("happy");
     // out loud: the first 2 or 3 sentences (about 15 s); the whole answer is in the chat
     const sp = spokenPart(reply.text);
-    const rest = restart ? `Let me try that again. ${sp.say}` : first && sp.say.startsWith(first) ? sp.say.slice(first.length).trim() : first ? "" : sp.say;
+    const spokeFirst = !!first && hushRun.current === run;
+    const rest = restart ? `Let me try that again. ${sp.say}` : spokeFirst && sp.say.startsWith(first!) ? sp.say.slice(first!.length).trim() : spokeFirst ? "" : sp.say;
     if (rest && voiceRef.current) tts.prefetch(rest);
     await firstSaid;
-    if (rest && !interrupted.current && hushRun.current === run) await say(rest, { full: true });
+    if (!voiced()) {
+      setChatOpen(true); // quiet: the whole answer on screen
+      setBubble(null);
+      return;
+    }
+    if (rest && !interrupted.current) await say(rest, { full: true });
     if (sp.cut) setChatOpen(true);
     sw.mark("done");
     setBubble(null);
@@ -4046,6 +4058,7 @@ export default function App() {
     if (!spoken) {
       // typed: the request (and its timing marks, and its progress watch) starts here
       progress.current.stop();
+      stopRun.current++;
       sw.begin({ how: "typed" });
       startProgress(raw);
     }
@@ -4642,6 +4655,7 @@ export default function App() {
     lastFeature.current = intent.kind;
     switch (intent.kind) {
       case "hush":
+        stopRun.current++; // an explicit "stop": an answer still being written is dropped
         problemQ.current = null;
         studyRun.current++;
         void window.milo.studyStop();
@@ -5504,6 +5518,7 @@ export default function App() {
     }
     lastTry.current = { text, at: Date.now() };
     bb("card_run", { text, waitedMs: pendingRef.current ? Date.now() - (pendingRef.current.first ?? pendingRef.current.started) : 0 });
+    stopRun.current++; // a new request: the last answer still being written is dropped
     startProgress(text);
     pendingRef.current = null;
     setPending(null);
