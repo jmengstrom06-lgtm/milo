@@ -99,6 +99,19 @@ async function main() {
   await nm("set", "think", "dark");
   await sleep(150);
   await shoot("reduced-crossfade-mid", "dark");
+  // close-ups at 4x: is every curve one smooth stroke (no flat stretches, no kinks, round tips)?
+  const close = await browser.newPage({ viewport: { width: 480, height: 340 }, deviceScaleFactor: 4 });
+  close.on("pageerror", (e) => errors.push(e.message));
+  await close.goto("file://" + path.join(dir, "index.html"));
+  await close.waitForFunction(() => !!(window as any).__nm?.renderer());
+  for (const m of ["rest", "listen", "eclipse"]) {
+    await close.evaluate((mo) => (window as any).__nm.set(mo, "dark"), m);
+    await sleep(1400);
+    const lit = (await close.evaluate(() => (window as any).__nm.probe())) as number;
+    await close.screenshot({ path: path.join(OUT, `closeup-${m}-4x-dark.png`), clip: { x: 0, y: 0, width: 480, height: 340 } });
+    results.push(`closeup-${m}-4x-dark: ${lit} lit pixels`);
+    if (!(lit > 800)) throw new Error(`close-up ${m} drew an empty canvas`);
+  }
   await browser.close();
   fs.writeFileSync(path.join(OUT, "results.txt"), [`renderer: ${renderer}`, ...results, ...errors.map((e) => "ERROR " + e)].join("\n") + "\n");
   console.log(`renderer: ${renderer}\n${results.join("\n")}`);
