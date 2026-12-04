@@ -98,11 +98,14 @@ describe("hardening (re-review)", () => {
   it("reading slides yields to the app between slides", async () => {
     const many: Record<string, string> = {};
     for (let i = 1; i <= 50; i++) many[`ppt/slides/slide${i}.xml`] = slide(`Slide ${i}`);
+    // other work queued on the event loop gets a turn after every slide
     let ticks = 0;
-    const timer = setInterval(() => ticks++, 0);
+    let on = true;
+    const spin = () => void (on && (ticks++, setImmediate(spin)));
+    setImmediate(spin);
     await pptxText(zip(many));
-    clearInterval(timer);
-    expect(ticks).toBeGreaterThan(5);
+    on = false;
+    expect(ticks).toBeGreaterThanOrEqual(40);
   });
 });
 
