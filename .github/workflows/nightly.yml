@@ -3,7 +3,7 @@
 # nightly supervisor (a Claude scheduled task) reads to fix what broke and write the morning report.
 # Uses the "milo tests" API key (workspace cap $300 for December 2026; the repo guards it at $5 a day and $90 a month, tools/daily-spend.cjs; each suite also has its own dollar cap). Run by hand: Actions → nightly → Run workflow.
 # Cost (Jake's hard budget, Dec 2 2026; tools/suite-plan.cjs and tools/daily-spend.cjs):
-#   Mon/Wed/Fri  a 20% sample of every real-AI suite
+#   Mon/Thu      a sample of every real-AI suite (December 2026 budget; the planner's Mon/Wed/Fri is remapped in the gate)
 #   Tue/Thu/Sat  nothing paid ("off night"; unit, Mac and on-device checks still run)
 #   Sunday       full runs for as many suites as fit under today's $5 and the month's $90 (oldest full run first;
 #                about 9 of 11), samples for the rest
@@ -86,6 +86,20 @@ jobs:
           fi
           # if planning breaks, the gate still passes (the free suites must run); each suite then checks the budget itself
           if node tools/suite-plan.cjs --night "$RUNNER_TEMP/history.jsonl" > "$RUNNER_TEMP/plan.json"; then
+            # December 2026 budget: paid samples on Mon and Thu only (not Mon/Wed/Fri), full runs Sunday as before.
+            # Wed/Fri become off nights (a suite owed a full run gets it on the next paid night); Thu becomes a sample.
+            # A forced full run (Run workflow with full) is left alone.
+            if [ "$FORCE_FULL" != "true" ]; then
+              node -e '
+                const fs=require("fs"),f=process.argv[1],p=JSON.parse(fs.readFileSync(f,"utf8"));
+                const day=new Date().toLocaleDateString("en-US",{timeZone:"America/Chicago",weekday:"short"});
+                for (const s of Object.keys(p)) {
+                  const x=p[s]; if (!x || x.kind==="always" || x.kind==="forced") continue;
+                  if ((day==="Wed"||day==="Fri") && x.mode!=="off") { x.mode="off"; x.kind=undefined; x.why=day+": off night, nothing paid (December schedule: samples Mon and Thu, full runs on Sundays)"; }
+                  else if (day==="Thu" && x.mode==="off") { x.mode="sample"; x.why="Thu: a sample (December schedule: samples Mon and Thu, full runs on Sundays)"; }
+                }
+                fs.writeFileSync(f,JSON.stringify(p)+"\n");' "$RUNNER_TEMP/plan.json" || echo "::warning::Two-night schedule remap failed: using the plain schedule."
+            fi
             echo "Tonight's plan before the budget: $(cat "$RUNNER_TEMP/plan.json")"
             node tools/daily-spend.cjs nightly "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT" || echo "::warning::Budget planning failed: each suite checks the budget itself."
           else
