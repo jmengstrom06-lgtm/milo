@@ -5,6 +5,7 @@
 import zlib from "node:zlib";
 import { log as bb } from "./blackbox";
 import { contentTopics, d2lOrigin, fileBase64, type Course } from "./d2l";
+import { fileKind, plainText, pptxText } from "./officeText";
 import { findBook, readSyllabus, setScheme } from "./gradebook";
 
 export type Scale = { letter: string; min: number }[];
@@ -98,9 +99,12 @@ export async function readTopic(portal: string, t: { Title: string; Url: string 
   const buf = Buffer.from(b64, "base64");
   let text = "";
   let pdf: string | undefined;
-  if (ext === "docx" || (buf.subarray(0, 2).toString() === "PK" && buf.includes("word/"))) text = docxText(buf); // a .docx, even behind a link with no extension
-  else if (ext === "pdf" || buf.subarray(0, 4).toString() === "%PDF") pdf = b64;
-  else text = buf.toString("utf8").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
+  // by what the file really is: a spreadsheet or a picture read as text is junk, never material (Dec 4 review)
+  const kind = fileKind(buf, ext);
+  if (kind === "docx") text = docxText(buf); // a .docx, even behind a link with no extension
+  else if (kind === "pptx") text = pptxText(buf);
+  else if (kind === "pdf") pdf = b64;
+  else if (kind === "text") text = plainText(buf);
   return text || pdf ? { text, pdf, title: t.Title, ext } : null;
 }
 
