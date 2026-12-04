@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { WEB_PARTITION } from "../main/partitions";
 
 export type PanelSize = "compact" | "half" | "full";
 type Source = { url: string; title: string; age?: string };
@@ -207,7 +208,7 @@ export default function ResearchPanel({
                 </div>
               </div>
               <div className="rp-page__view">
-                <webview key={top} src={top} partition="persist:milo-research" className="rp-webview" />
+                <webview key={top} src={top} partition={WEB_PARTITION} className="rp-webview" />
               </div>
             </div>
           )}
