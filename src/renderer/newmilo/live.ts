@@ -25,9 +25,31 @@ export function setLive(p: Partial<LiveSignals>) {
  *  process folds that into the prefs it hands out). Off by default. (pure) */
 export const newLookOn = (p: { newMilo?: boolean } | null | undefined): boolean => !!p?.newMilo;
 
+/** A copy of the switch this window can read at once, so the first frame already shows the right look (the
+ *  real pref comes over IPC a moment later and wins). Written every time the pref is read or changed. */
+const MIRROR = "milo.newLook";
+export function readLookMirror(store: Pick<Storage, "getItem"> | null = typeof localStorage !== "undefined" ? localStorage : null): boolean {
+  try {
+    return store?.getItem(MIRROR) === "1";
+  } catch {
+    return false;
+  }
+}
+function writeLookMirror(on: boolean) {
+  try {
+    localStorage.setItem(MIRROR, on ? "1" : "0");
+  } catch {
+    /* only a head start */
+  }
+}
+
 /** The switch, kept in step across windows (Settings in the overlay, the hero on Home base). */
 export function useNewLook(): [boolean, (on: boolean) => void] {
-  const [on, setOn] = useState(false);
+  const [on, setOnState] = useState(() => readLookMirror());
+  const setOn = (v: boolean) => {
+    writeLookMirror(v);
+    setOnState(v);
+  };
   useEffect(() => {
     const m = typeof window !== "undefined" ? window.milo : undefined;
     if (!m?.prefs) return;
@@ -41,6 +63,7 @@ export function useNewLook(): [boolean, (on: boolean) => void] {
       alive = false;
       off?.();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const set = (v: boolean) => {
     setOn(v);
