@@ -306,6 +306,7 @@ export class Ears {
         }
         if (!this.muted && !this.speaking && this.streaming) {
           this.uttAddressed = true;
+          this.confirmLine = this.mode === "always" && this.needCheck(); // (as for a line the mic starts itself)
           this.speaking = true;
           this.speech = [...this.ring];
           this.ring = [];

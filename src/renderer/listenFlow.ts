@@ -8,6 +8,8 @@ import { followUntilFor } from "./micPolicy";
 
 /** After "Hey Milo" on its own: this long to say the request, no "Milo" needed. Then he relaxes, quietly. */
 export const GO_AHEAD_MS = 8000;
+/** A misheard name ("My low.") opens a go-ahead window at most this often. */
+export const FUZZY_EVERY_MS = 30_000;
 /** A line that STARTED inside the go-ahead window may finish after it (the hands-free cap is 20 s). */
 export const GO_AHEAD_LINE_MS = 30_000;
 
@@ -142,6 +144,7 @@ export class WakeFlow {
   private until = 0;
   private lineAt = 0;
   private timer: unknown = null;
+  private fuzzyAt = 0;
   constructor(private d: WakeDeps) {}
 
   /** alone = only "(hey) Milo" was said. Otherwise the rest of the line is the request and is already on its way. */
@@ -149,6 +152,11 @@ export class WakeFlow {
    *  line, but nothing is trusted: lastTrustedAt doesn't move and no follow window is opened or extended. */
   wake(alone: boolean, fuzzy = false) {
     const now = this.d.now();
+    if (fuzzy) {
+      // room talk that keeps sounding like the name can't open windows back to back: one guess per 30 s
+      if (this.fuzzyAt && now - this.fuzzyAt < FUZZY_EVERY_MS) return void this.d.log?.("wake_guess_skipped", {});
+      this.fuzzyAt = now;
+    }
     const trustedAt = fuzzy ? 0 : this.d.trust();
     this.d.chime();
     this.d.listening();

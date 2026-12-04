@@ -576,3 +576,45 @@ describe("a misheard name alone ('My low.') is only a guess", () => {
     expect(app).toMatch(/e\.needCheck = \(\) => !!pendingRef\.current\?\.needsOk;/);
   });
 });
+
+describe("last nits", () => {
+  it("misheard names can't open windows back to back: at most one per 30 s (the exact name always can)", () => {
+    const calls: string[] = [];
+    const now = { t: 100_000 };
+    const f = new WakeFlow({
+      now: () => now.t,
+      chime: () => void calls.push("chime"),
+      listening: () => {},
+      relax: () => {},
+      trust: () => now.t,
+      openWindow: () => {},
+      setTimer: () => 1,
+      clearTimer: () => {},
+    });
+    f.wake(true, true);
+    expect(f.takeLine()).toBe(true); // the one go-ahead line
+    now.t += 10_000;
+    f.wake(true, true); // another mishearing 10 s later: nothing
+    expect(calls).toEqual(["chime"]);
+    expect(f.open()).toBe(false);
+    now.t += 5000;
+    f.wake(true, false); // "Hey Milo", exact: always
+    expect(f.open()).toBe(true);
+    expect(calls).toEqual(["chime", "chime"]);
+    f.close();
+    now.t += 15_001; // 30 s after the first guess
+    f.wake(true, true);
+    expect(f.open()).toBe(true);
+  });
+  it("the wake gate's new answers show as labels in a quiet log; speech never does", async () => {
+    const { redactWords } = await import("../src/main/blackbox");
+    for (const v of ["woke_alone", "woke_fuzzy", "busy", "after_name", "mic_closed"]) {
+      expect(redactWords({ result: v }), v).toEqual({ result: v });
+      expect(redactWords({ why: v }), v).toEqual({ why: v });
+    }
+    expect(redactWords({ reason: "wake_only" })).toEqual({ reason: "wake_only" });
+    expect(redactWords({ why: "my_low_score" })).toEqual({ why: "(12 chars)" });
+    expect(redactWords({ result: "what's due tomorrow" })).toEqual({ result: "(19 chars)" });
+    expect(redactWords({ text: "woke_fuzzy" })).toEqual({ text: "(10 chars)" });
+  });
+});

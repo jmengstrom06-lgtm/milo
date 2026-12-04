@@ -455,6 +455,23 @@ describe("a card waiting for the student's OK: 'Milo, go' inside an open window 
       expect(b.got.utterances, r).toEqual([false]);
     }
   });
+  it("a line that Flux itself starts (the stream was already open): 'Milo, go' confirms there too", async () => {
+    for (const [answer, woke] of [["woke", true], ["no", false], ["woke_fuzzy", false]] as [Wake, boolean][]) {
+      const check = vi.fn(async () => answer);
+      const x = makeEars(check);
+      x.address(true);
+      feed(x.e, 12, voice); // an earlier line in the window opens the stream
+      flux(x.e, { type: "end", text: "look at question 4" });
+      (x.e as unknown as { needCheck: () => boolean }).needCheck = () => true; // its card now needs an OK
+      feed(x.e, 3, quiet);
+      flux(x.e, { type: "start" }); // Flux hears the next line before the mic's own detector does
+      feed(x.e, 6, tone(0.02));
+      flux(x.e, { type: "end", text: "Milo, go" });
+      await flush();
+      expect(check, answer).toHaveBeenCalledTimes(1);
+      expect(x.got.transcripts.at(-1), answer).toEqual({ text: "Milo, go", woke });
+    }
+  });
   it("no card waiting: lines in a window are not checked (no delay)", async () => {
     const check = vi.fn(async () => "woke" as Wake);
     const x = makeEars(check);
