@@ -11,25 +11,26 @@ export const GO_AHEAD_MS = 8000;
 /** A line that STARTED inside the go-ahead window may finish after it (the hands-free cap is 20 s). */
 export const GO_AHEAD_LINE_MS = 30_000;
 
-/** The card's pause before it runs on its own. Clear and harmless (a question, look, teach, research, move, quiz):
- *  one short beat. Anything that changes something (edits a doc, fills answers, sends or submits): the long pause
- *  with a countdown, so there is time to say "cancel". */
+/** The card's pause before it runs on its own. Only the ROUTER decides a request is harmless (a question, look,
+ *  teach, research, move, quiz): then one short beat, counted from when the card appeared. Until the router has
+ *  answered, and for anything that changes something (edits a doc, fills answers, sends or submits): the long
+ *  pause with a countdown, so there is time to say "cancel". The words alone never shorten it: "look at
+ *  question 4" may come back as look/do, which fills answers. */
 export const AUTO_GO_MS = 1000;
 export const AUTO_GO_CHANGE_MS = 4000;
+/** A card that needs the student's OK (below) is put away after this long without one. */
+export const CONFIRM_WAIT_MS = 30_000;
 
-// Words that mean something will be changed, filled in or sent. Checked first: any of these = the long pause.
+// Words that mean something will be changed, filled in or sent: the long pause whatever the router says.
 const CHANGES =
   /\b(?:submit|turn(?:ing)? (?:it|this|that|them|my \w+) in|turn in|hand (?:it |this |that )?in|send|post|publish|e-?mail|reply|respond to|message|share|upload|delete|remove|erase|clear|pay|buy|order|purchase|book|sign up|enroll|register|drop (?:the|my) class|edit|rewrite|re-?word|revise|proofread|shorten|lengthen|fix|change|replace|correct|add|insert|paste|type|write|draft|fill|autofill|complete|finish|answer (?:it|this|that|them|these|those|all|every|the|number|question|problem)|solve (?:it|this|that|them|these|all|every|the|number|question|problem)|do (?:it|this|that|them|these|those|all|the|my|number|question|problem)|for me|save|rename|create|make|build|open|close|quit|click|press|download|install|cite|undo|redo)\b/i;
-// Clearly just asking, looking, learning, looking something up, moving Milo or quizzing. Only these skip the wait
-// before the router has answered.
-const HARMLESS =
-  /^(?:(?:can|could|would|will) you (?:please )?|please |i need you to |i want you to )?(?:what|what's|whats|when|when's|where|where's|who|who's|why|how|which|is|are|am|do|does|did|was|were|should|tell me|explain|teach|walk me through|show me how|help me (?:with|understand|out)|help|give me a hint|hint|look at|look up|look|read|research|search|find out|quiz me|test me|move|go to the|come|hang out|what about|how about|define|summarize|summarise)\b/i;
 /** What the router can answer that changes nothing on its own. ("look" in "do" mode fills answers: not here.) */
 const HARMLESS_KINDS = new Set(["chat", "look", "research", "move", "quiz", "screen_question", "classes", "brief", "reading", "ask", "kit_menu", "open_result", "checkwork"]);
 
 export type RouteHint = { kind: string; mode?: string; failed?: boolean } | null | undefined;
 
-/** Does this request change, fill in or send something? (pure) */
+/** Does this request change, fill in or send something? Without the router's answer, only the words can say
+ *  yes; they can never say no. (pure) */
 export function changesSomething(text: string, route?: RouteHint): boolean {
   // "teach me how to do this", "how do I submit it?" ask HOW: nothing is done yet
   const t = text.replace(/\bhow (?:to|do i|do you|do we|would i|would you|can i|should i)\s+\w+/gi, " ");
@@ -37,16 +38,21 @@ export function changesSomething(text: string, route?: RouteHint): boolean {
   if (!route || route.failed) return false;
   return !HARMLESS_KINDS.has(route.kind) || (route.kind === "look" && route.mode === "do");
 }
+/** The router has answered, and its answer is on the harmless list. (pure) */
+export function knownHarmless(text: string, route?: RouteHint): boolean {
+  return !!route && !route.failed && !changesSomething(text, route);
+}
 
 /** How long the card waits before running on its own. `route` = the router's answer, once it is back. (pure) */
 export function autoGoMs(text: string, route?: RouteHint): number {
-  if (changesSomething(text, route)) return AUTO_GO_CHANGE_MS;
-  if (route && !route.failed) return AUTO_GO_MS; // the router says it's harmless
-  return HARMLESS.test(text.trim()) ? AUTO_GO_MS : AUTO_GO_CHANGE_MS; // not sure yet: wait (shortens when the router answers)
+  return knownHarmless(text, route) ? AUTO_GO_MS : AUTO_GO_CHANGE_MS;
 }
 
-export type Card = { text: string; started: number; unfinished: boolean; first?: number; smart?: boolean };
-export type CardStep = { do: "hold" | "wait" | "cancel" | "run" | "count"; progress: number; secondsLeft: number; slow: boolean };
+/** needsOk: the request came in the go-ahead window (no "Milo" in it, so it could be anyone near the mic). It
+ *  runs on its own only if the router says it's harmless; anything else waits for a click on Go, or for "go"
+ *  in a line with the wake word. */
+export type Card = { text: string; started: number; unfinished: boolean; first?: number; smart?: boolean; needsOk?: boolean };
+export type CardStep = { do: "hold" | "wait" | "confirm" | "cancel" | "run" | "count"; progress: number; secondsLeft: number; slow: boolean };
 
 /** One tick of the card's countdown (every 80 ms). Holds while the student is still talking (not forever: a TV
  *  must never stall a command), waits on an unfinished sentence, otherwise counts down and runs. Mutates
@@ -61,8 +67,27 @@ export function cardStep(card: Card, o: { now: number; stillTalking: boolean; ro
   }
   if (card.unfinished) return { do: o.now - card.started > 15000 ? "cancel" : "wait", progress: 0, secondsLeft: 0, slow };
   const waited = o.now - card.started;
+  if (card.needsOk && !knownHarmless(card.text, o.route)) {
+    // the router hasn't answered yet (it may still say harmless), or it's a changing request: no countdown
+    const asking = !!o.route || CHANGES.test(card.text);
+    return { do: waited > CONFIRM_WAIT_MS ? "cancel" : asking ? "confirm" : "wait", progress: 0, secondsLeft: 0, slow: true };
+  }
   if (waited >= total) return { do: "run", progress: 1, secondsLeft: 0, slow };
   return { do: "count", progress: waited / total, secondsLeft: Math.ceil((total - waited) / 1000), slow };
+}
+/** May this spoken "go" / "yes" run the card? A card that needs the student's OK only takes it from a line that
+ *  is surely theirs: the wake word heard on this Mac, or push-to-talk. (pure) */
+export function mayConfirm(card: Pick<Card, "needsOk">, line: { heardWake: boolean; pushToTalk: boolean }): boolean {
+  return !card.needsOk || line.heardWake || line.pushToTalk;
+}
+
+/** The soft chime plays only when sounds are on, Milo's voice is on, and it isn't quiet hours. Otherwise the
+ *  listening state alone shows he woke. (pure) */
+export function chimeAllowed(s: { sounds: boolean; voice: boolean; quiet?: boolean; quietFrom?: number; quietTo?: number; hour: number }): boolean {
+  if (!s.sounds || !s.voice) return false;
+  if (!s.quiet || s.quietFrom == null || s.quietTo == null || s.quietFrom === s.quietTo) return true;
+  const inQuiet = s.quietFrom < s.quietTo ? s.hour >= s.quietFrom && s.hour < s.quietTo : s.hour >= s.quietFrom || s.hour < s.quietTo;
+  return !inQuiet;
 }
 
 /** The hint when he keeps missing his name: 3 lines in a row dropped within a minute while the student's own
@@ -73,8 +98,9 @@ export const MISS_WINDOW_MS = 60_000;
 export class MissHint {
   private at: number[] = [];
   private shown = false;
-  /** A hands-free line was dropped. True = show the hint now. */
-  dropped(d: { now: number; level: number; userLevel: number }): boolean {
+  /** A hands-free line held for the wake word was dropped. True = show the hint now. */
+  dropped(d: { now: number; level: number; userLevel: number; gated?: boolean }): boolean {
+    if (d.gated === false) return false; // (a line inside a window he opened: not a missed name)
     // "Your voice level": about as loud as the student is when they talk to Milo (not the TV, not the next table).
     // Before Milo has learned that level, a clearly spoken line counts.
     const yours = d.userLevel > 0 ? d.level >= d.userLevel * 0.45 : d.level >= 0.03;
@@ -149,14 +175,26 @@ export class WakeFlow {
   takeLine(): boolean {
     const now = this.d.now();
     const ok = this.open() || (this.lineAt > 0 && now - this.lineAt < GO_AHEAD_LINE_MS);
-    if (!ok) return false;
+    if (!ok) {
+      this.lineAt = 0;
+      return false;
+    }
     this.close();
     return true;
   }
-  /** That line turned out to be nothing (a cough, too quiet): the window goes on as if it never started. */
+  /** That line turned out to be nothing (a cough, too quiet, no words): it doesn't use the window up, and it
+   *  can't stand in for a later line. If the 8 s ran out while it was being said, he relaxes now. */
   lineDropped() {
     this.lineAt = 0;
-    if (this.until && !this.open() && !this.timer) this.expire();
+    if (!this.until || this.open()) return;
+    this.d.clearTimer(this.timer);
+    this.expire();
+  }
+  /** The mic went off, was muted, hands-free ended or Milo is quitting: no window survives that. */
+  cancel() {
+    const was = this.until > 0 || this.lineAt > 0;
+    this.close();
+    if (was) this.d.relax();
   }
   close() {
     this.until = 0;
@@ -166,7 +204,15 @@ export class WakeFlow {
   }
   private expire() {
     this.timer = null;
-    if (this.lineAt) return; // the request is being said right now: let it finish
+    if (this.lineAt) {
+      // the request is being said right now: let it finish (but never wait on a line that went nowhere)
+      const left = this.lineAt + GO_AHEAD_LINE_MS - this.d.now();
+      if (left > 0) {
+        this.timer = this.d.setTimer(() => this.expire(), left);
+        return;
+      }
+      this.lineAt = 0;
+    }
     if (!this.until) return;
     this.until = 0;
     this.d.log?.("wake_relaxed", {});

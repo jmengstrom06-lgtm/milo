@@ -18,7 +18,7 @@ const store = new Map<string, string>();
 };
 
 import { Ears } from "../src/renderer/ears";
-import { AUTO_GO_CHANGE_MS, AUTO_GO_MS, autoGoMs, cardStep, changesSomething, GO_AHEAD_MS, MISS_HINT, MissHint, WakeFlow, type Card, type RouteHint } from "../src/renderer/listenFlow";
+import { AUTO_GO_CHANGE_MS, AUTO_GO_MS, autoGoMs, cardStep, changesSomething, chimeAllowed, CONFIRM_WAIT_MS, GO_AHEAD_LINE_MS, GO_AHEAD_MS, mayConfirm, MISS_HINT, MissHint, WakeFlow, type Card, type RouteHint } from "../src/renderer/listenFlow";
 import { stripWake } from "../src/renderer/commands";
 import { FOLLOW_CHAIN_MS, followOpen, followUntilFor } from "../src/renderer/micPolicy";
 
@@ -72,6 +72,7 @@ function rig(o: { checkMs?: number; routeMs?: number; route?: RouteHint } = {}) 
   });
   e.isAddressed = () => followOpen({ now: Date.now(), until: followUntil, lastTrustedAt });
   e.onState = (st) => {
+    if (st === "off") wf.cancel();
     if (st === "hearing") wf.lineStarted();
   };
   e.onWake = (alone) => wf.wake(alone);
@@ -84,7 +85,7 @@ function rig(o: { checkMs?: number; routeMs?: number; route?: RouteHint } = {}) 
     mood = "thinking"; // setPendingCmd (finished-sounding) / handle (direct)
     mark("thinking");
     sentToCloud.push(text);
-    card = { text: stripWake(text).rest || text, started: Date.now(), unfinished: false, smart: true }; // the card never holds "Milo,"
+    card = { text: stripWake(text).rest || text, started: Date.now(), unfinished: false, smart: true, needsOk: goAhead }; // the card never holds "Milo,"
     setTimeout(() => (route = o.route ?? { kind: "look", mode: "teach" }), o.routeMs ?? 1600); // getRoute starts with the card
   };
   e.onTranscript = (text, _p, _f, _w, heardWake) => heard(text, !!heardWake);
@@ -93,6 +94,7 @@ function rig(o: { checkMs?: number; routeMs?: number; route?: RouteHint } = {}) 
     if (!card) return;
     const st = cardStep(card, { now: Date.now(), stillTalking: false, route });
     if (st.do === "count") mark(`count:${st.slow ? st.secondsLeft : "-"}`);
+    if (st.do === "confirm") mark("needs-ok");
     if (st.do === "run") {
       mark("action");
       card = null;
@@ -135,7 +137,7 @@ describe("timing, on a fake clock", () => {
   });
 
   it("the request after it: live words while talking, thinking within 300 ms of stopping, acting within 1.5 s", async () => {
-    const r = rig({ routeMs: 1600 }); // the router is slower than the pause: a clear request doesn't wait for it
+    const r = rig({ routeMs: 600 }); // only the router's answer (harmless) shortens the pause; the 1 s counts from the card
     r.wake("woke_alone");
     await r.feed(8, voice);
     await r.feed(60, quiet);
@@ -152,18 +154,51 @@ describe("timing, on a fake clock", () => {
     expect(r.when("thinking") - stopped).toBeLessThan(300);
     expect(r.when("action") - stopped).toBeGreaterThanOrEqual(AUTO_GO_MS);
     expect(r.when("action") - stopped).toBeLessThan(1500);
-    expect(r.ev.some((x) => /^count:\d/.test(x.what))).toBe(false); // no countdown for a harmless request
+    r.stop();
+  });
+
+  it("a slow router: he waits for its answer (the words alone never shorten the pause), then goes at once", async () => {
+    const r = rig({ routeMs: 2000 });
+    r.wake("woke");
+    await r.feed(100, voice);
+    const stopped = r.at();
+    r.flux({ type: "end", text: "Milo, look at question 4" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(r.when("action") - stopped).toBeGreaterThanOrEqual(2000);
+    expect(r.when("action") - stopped).toBeLessThan(2200);
+    r.stop();
+  });
+
+  it("'look at question 4' that the router sends to look/do (fills answers): the long pause, never 1 s", async () => {
+    const r = rig({ routeMs: 600, route: { kind: "look", mode: "do" } });
+    r.wake("woke");
+    await r.feed(100, voice);
+    const stopped = r.at();
+    r.flux({ type: "end", text: "Milo, look at question 4" });
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(r.when("action") - stopped).toBeGreaterThanOrEqual(AUTO_GO_CHANGE_MS);
+    r.stop();
+  });
+
+  it("a go-ahead request the router calls changing never runs on its own: it waits for the student's OK", async () => {
+    const r = rig({ routeMs: 600, route: { kind: "look", mode: "do" } });
+    r.wake("woke_alone");
+    await r.feed(8, voice);
+    await r.feed(60, quiet);
+    await r.feed(20, voice);
+    r.flux({ type: "end", text: "look at question 4" });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(r.when("action")).toBe(-1);
+    expect(r.ev.some((x) => x.what === "needs-ok")).toBe(true);
     r.stop();
   });
 
   it("a request that changes something: the long pause, with a visible countdown", async () => {
     const r = rig({ route: { kind: "edit_paper" } });
-    r.wake("woke_alone");
-    await r.feed(8, voice);
-    await r.feed(60, quiet);
-    await r.feed(20, voice);
+    r.wake("woke");
+    await r.feed(100, voice);
     const stopped = r.at();
-    r.flux({ type: "end", text: "fix the grammar in my essay" });
+    r.flux({ type: "end", text: "Milo, fix the grammar in my essay" });
     await vi.advanceTimersByTimeAsync(6000);
     expect(r.when("thinking") - stopped).toBeLessThan(300);
     expect(r.when("action") - stopped).toBeGreaterThanOrEqual(AUTO_GO_CHANGE_MS);
@@ -174,7 +209,7 @@ describe("timing, on a fake clock", () => {
   });
 
   it('"Milo, ..." in one breath: chime the moment the wake word is confirmed, then the line streams (live words)', async () => {
-    const r = rig();
+    const r = rig({ routeMs: 600 });
     r.wake("woke");
     await r.feed(100, voice); // a long request: the head is checked while they talk
     expect(r.when("chime") - r.when("verdict:woke")).toBeLessThan(300);
@@ -274,17 +309,29 @@ describe("the go-ahead window", () => {
     f.wf.lineStarted();
     expect(f.wf.takeLine()).toBe(false);
   });
-  it("a cough inside the window doesn't use it up, and he still relaxes on time", () => {
+  it("a line that never arrives and is never reported can't hold him forever, or promote a later line", () => {
     const f = flow();
     f.wf.wake(true);
     f.now.t += 7500;
     f.wf.lineStarted();
     f.now.t += 600;
-    f.fire();
+    f.fire(); // 8 s are up mid-line: he waits for that line...
     expect(f.calls).not.toContain("relax");
-    f.wf.lineDropped(); // it was nothing
+    f.now.t += GO_AHEAD_LINE_MS;
+    f.fire(); // ...but not past the longest a line can be
     expect(f.calls.at(-1)).toBe("relax");
     expect(f.wf.takeLine()).toBe(false);
+  });
+  it("cancel (mic off, mute, hands-free off, auto-pause, quit): the window is shut and he relaxes", () => {
+    const f = flow();
+    f.wf.wake(true);
+    f.wf.lineStarted();
+    f.wf.cancel();
+    expect(f.calls.at(-1)).toBe("relax");
+    expect(f.wf.open()).toBe(false);
+    expect(f.wf.takeLine()).toBe(false);
+    f.wf.cancel(); // nothing open: nothing to do
+    expect(f.calls.filter((c) => c === "relax")).toHaveLength(1);
   });
   it("'Milo, do X' in one breath opens no go-ahead window (the request is already on its way)", () => {
     const f = flow();
@@ -297,36 +344,69 @@ describe("the go-ahead window", () => {
     const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
     expect(app).toMatch(/openWindow: \(ms\) => \{\s*armFollow\(ms\);/);
     expect(app).toMatch(/e\.onWake = \(alone\) => \{[\s\S]{0,300}wf\.wake\(alone\);/);
-    // the request said in the window is trusted once, without moving the chain's start
-    expect(app).toMatch(/if \(goAhead\) turnTrusted\.current = true;\s*else if \(trusted\) trustNow\(\);/);
+    // the request said in the window goes through once, but is NOT a trusted line: no words in the log, no clip,
+    // no new windows (a plain follow-window line)
+    expect(app).toMatch(/const goAhead = !pushToTalk && !heardWake && !!wakeFlow\.current\?\.takeLine\(\);/);
+    expect(app).toMatch(/const trusted = pushToTalk \|\| heardWake;\s*if \(trusted\) trustNow\(\);\s*else \{\s*turnTrusted\.current = false;\s*window\.milo\.quietLog\(60_000\);/);
+    expect(app).toMatch(/bb\("heard", \{ \.\.\.\(trusted \? \{ text \} : \{ chars: text\.length \}\)/);
+    expect(app).toMatch(/if \(trusted\) window\.milo\.saveClip\(wav, true\)/);
+    // and every way the mic goes quiet shuts the window
+    expect(app).toMatch(/if \(st === "off"\) wakeFlow\.current\?\.cancel\(\);/);
+    expect(app).toMatch(/ears\.current\?\.mute\(true, [^\n]*\n\s*wakeFlow\.current\?\.cancel\(\);/);
   });
 });
 
 describe("the card's pause", () => {
-  it("clear, harmless requests: 1 s", () => {
-    for (const t of ["what's due tomorrow", "teach me how to do this.", "help me with this.", "look at problem 37", "look up the causes of the dust bowl", "research photosynthesis", "move to the bottom left", "quiz me on chapter 8", "how do I solve this problem", "can you explain confidence intervals", "when is my next exam"])
-      expect(autoGoMs(t), t).toBe(AUTO_GO_MS);
-    expect(autoGoMs("problem 37", { kind: "look", mode: "teach" })).toBe(AUTO_GO_MS); // unclear words, but the router says look
+  const clear = ["what's due tomorrow", "teach me how to do this.", "help me with this.", "look at problem 37", "look at question 4", "research photosynthesis", "move to the bottom left", "quiz me on chapter 8", "how do I solve this problem"];
+  it("before the router answers: always the long pause, however harmless the words sound", () => {
+    for (const t of clear) expect(autoGoMs(t), t).toBe(AUTO_GO_CHANGE_MS);
+    for (const t of clear) expect(autoGoMs(t, { kind: "chat", failed: true }), t).toBe(AUTO_GO_CHANGE_MS); // the router failed: not an answer
   });
-  it("anything that changes, fills in or sends something: the long pause", () => {
+  it("1 s only when the router's answer is on the harmless list", () => {
+    for (const k of ["chat", "look", "research", "move", "quiz", "classes"]) expect(autoGoMs("look at question 4", { kind: k, mode: "teach" }), k).toBe(AUTO_GO_MS);
+    for (const k of ["task", "sweep", "edit_paper", "discussion", "build", "in_app", "cite", "undo", "kit", "close"]) expect(autoGoMs("look at question 4", { kind: k }), k).toBe(AUTO_GO_CHANGE_MS);
+    expect(autoGoMs("look at question 4", { kind: "look", mode: "do" })).toBe(AUTO_GO_CHANGE_MS); // fills answers
+  });
+  it("anything that changes, fills in or sends something: the long pause, whatever the router says", () => {
     for (const t of ["fix the grammar in my essay", "fill in the answers", "do this one for me in the background", "submit it", "send this to my professor", "turn it in", "answer all the questions", "email my advisor", "rewrite the intro", "post my reply to the discussion", "type the answer in", "delete that paragraph", "look at problem 37. Do this one for me"])
-      expect(autoGoMs(t), t).toBe(AUTO_GO_CHANGE_MS);
-    expect(changesSomething("what's due tomorrow", { kind: "task" })).toBe(true); // the router says it will operate something
-    expect(autoGoMs("this one", { kind: "look", mode: "do" })).toBe(AUTO_GO_CHANGE_MS);
-    expect(autoGoMs("what about this one", { kind: "sweep" })).toBe(AUTO_GO_CHANGE_MS);
+      expect(autoGoMs(t, { kind: "chat" }), t).toBe(AUTO_GO_CHANGE_MS);
+    expect(changesSomething("what's due tomorrow", { kind: "task" })).toBe(true);
   });
-  it("not clear yet: waits, and shortens as soon as the router says it's harmless", () => {
-    expect(autoGoMs("chapter eight confidence intervals")).toBe(AUTO_GO_CHANGE_MS);
-    const card: Card = { text: "chapter eight confidence intervals", started: 0, unfinished: false };
-    expect(cardStep(card, { now: 1700, stillTalking: false }).do).toBe("count");
+  it("the 1 s counts from when the card appeared: a fast router feels fast, a slow one runs the moment it answers", () => {
+    const card: Card = { text: "look at question 4", started: 0, unfinished: false };
+    expect(cardStep(card, { now: 400, stillTalking: false, route: { kind: "look", mode: "teach" } }).do).toBe("count");
+    expect(cardStep(card, { now: 1000, stillTalking: false, route: { kind: "look", mode: "teach" } }).do).toBe("run");
+    expect(cardStep(card, { now: 1700, stillTalking: false }).do).toBe("count"); // no answer yet
     expect(cardStep(card, { now: 1700, stillTalking: false, route: { kind: "research" } }).do).toBe("run");
+    expect(cardStep(card, { now: 3999, stillTalking: false }).do).toBe("count");
+    expect(cardStep(card, { now: 4000, stillTalking: false }).do).toBe("run"); // the router never answered: the long pause
+  });
+  it("a go-ahead card: runs on its own only when the router says harmless; otherwise a click or 'Milo, go'", () => {
+    const card: Card = { text: "look at question 4", started: 0, unfinished: false, needsOk: true };
+    expect(cardStep(card, { now: 5000, stillTalking: false }).do).toBe("wait"); // no answer yet: no countdown either
+    expect(cardStep(card, { now: 1000, stillTalking: false, route: { kind: "look", mode: "teach" } }).do).toBe("run");
+    for (const route of [{ kind: "look", mode: "do" }, { kind: "task" }, { kind: "edit_paper" }]) {
+      expect(cardStep(card, { now: 10_000, stillTalking: false, route }).do, route.kind).toBe("confirm");
+      expect(cardStep(card, { now: CONFIRM_WAIT_MS + 1, stillTalking: false, route }).do).toBe("cancel"); // put away, never run
+    }
+    expect(cardStep({ ...card, text: "submit it" }, { now: 9000, stillTalking: false }).do).toBe("confirm");
+    expect(mayConfirm(card, { heardWake: false, pushToTalk: false })).toBe(false); // "go" from the room: no
+    expect(mayConfirm(card, { heardWake: true, pushToTalk: false })).toBe(true); // "Milo, go"
+    expect(mayConfirm(card, { heardWake: false, pushToTalk: true })).toBe(true);
+    expect(mayConfirm({ needsOk: false }, { heardWake: false, pushToTalk: false })).toBe(true); // an ordinary card: as before
+    const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
+    expect(app).toMatch(/if \(!mayConfirm\(P, \{ heardWake, pushToTalk \}\)\) \{/);
+    expect(app).toMatch(/const needsOk = goAheadTurn\.current \|\|/);
+    expect(app).toMatch(/if \(goNow && !needsOk && !soundsUnfinished\(text\)\) return runPending\(text\);/);
+    expect(app).toMatch(/if \(!goAhead && \(\(answerUntil\.current/); // no skipping the card from the go-ahead window
   });
   it("still holds while they keep talking, and waits on an unfinished sentence", () => {
     const card: Card = { text: "what's due", started: 0, unfinished: false };
-    expect(cardStep(card, { now: 2000, stillTalking: true }).do).toBe("hold");
+    const route = { kind: "classes" };
+    expect(cardStep(card, { now: 2000, stillTalking: true, route }).do).toBe("hold");
     expect(card.started).toBe(2000);
-    expect(cardStep(card, { now: 2900, stillTalking: false }).do).toBe("count");
-    expect(cardStep(card, { now: 3000, stillTalking: false }).do).toBe("run");
+    expect(cardStep(card, { now: 2900, stillTalking: false, route }).do).toBe("count");
+    expect(cardStep(card, { now: 3000, stillTalking: false, route }).do).toBe("run");
     const half: Card = { text: "look up the", started: 0, unfinished: true };
     expect(cardStep(half, { now: 5000, stillTalking: false }).do).toBe("wait");
     expect(cardStep(half, { now: 15001, stillTalking: false }).do).toBe("cancel");
@@ -342,6 +422,10 @@ describe("the 'didn't catch my name' hint", () => {
     expect(h.dropped({ now: 20_000, ...mine })).toBe(true);
     for (let i = 0; i < 20; i++) expect(h.dropped({ now: 21_000 + i * 2000, ...mine })).toBe(false); // ONE hint, however long it goes on
     expect(MISS_HINT).toBe("Didn't catch my name. Try again or press ⌘⇧Space.");
+  });
+  it("only lines held for the wake word count (not a dropped line inside a window he opened)", () => {
+    const h = new MissHint();
+    for (let i = 0; i < 6; i++) expect(h.dropped({ now: i * 1000, ...mine, gated: false })).toBe(false);
   });
   it("not for quieter voices (the TV, the next table), and not when the drops are spread out", () => {
     const h = new MissHint();
@@ -378,5 +462,55 @@ describe("both looks get the states", () => {
     expect(app).toMatch(/listening: \(\) => \{\s*setHeard\(null\);\s*setMood\("listening"\);/);
     expect(app).toMatch(/setMood\(unfinished \? "listening" : "thinking"\)/);
     expect(app).toMatch(/setNewMiloLive\(\{ mood,[^}]*micLevel: level/); // the new look's rim follows the mic level
+  });
+});
+
+describe("review fixes: drops reach the flow through the real mic path; the window dies with the mic; the chime has manners", () => {
+  it("a cough inside the go-ahead window (dropped by the mic itself) doesn't use the window up or hold him awake", async () => {
+    const r = rig();
+    r.wake("woke_alone");
+    await r.feed(8, voice);
+    await r.feed(60, quiet);
+    const chimed = r.when("chime");
+    expect(r.wf.open()).toBe(true);
+    r.e.setSmart(false); // (the built-in pause detection, so the mic itself ends and drops the sound)
+    const left = GO_AHEAD_MS - (r.at() - chimed);
+    await r.feed(Math.floor(left / FRAME_MS) - 12, quiet);
+    await r.feed(5, voice); // a cough ~0.7 s before the window ends: the mic starts a line
+    await r.feed(45, quiet); // ...and drops it as too short, after the 8 s are up
+    expect(r.ev.some((x) => x.what.startsWith("heard:"))).toBe(false);
+    expect(r.when("relax")).toBeGreaterThan(0); // he relaxed (it used to hang: lineAt stayed set)
+    expect(r.mood()).toBe("idle");
+    // and a later line can't ride on that cough's slot: it is gated again
+    r.wake("no");
+    await r.feed(30, voice);
+    await r.feed(60, quiet);
+    expect(r.sentToCloud).toEqual([]);
+    expect(r.wf.takeLine()).toBe(false);
+    r.stop();
+  });
+  it("the mic goes off inside the window (mic off, hands-free off, auto-pause, quit all end there): window shut", async () => {
+    const r = rig();
+    r.wake("woke_alone");
+    await r.feed(8, voice);
+    await r.feed(60, quiet);
+    expect(r.wf.open()).toBe(true);
+    await r.e.setMode("off");
+    expect(r.wf.open()).toBe(false);
+    expect(r.mood()).toBe("idle");
+    expect(r.wf.takeLine()).toBe(false);
+    r.stop();
+  });
+  it("the chime: not with sounds off, Milo's voice off, or in quiet hours", () => {
+    const on = { sounds: true, voice: true, quiet: true, quietFrom: 23, quietTo: 8 };
+    expect(chimeAllowed({ ...on, hour: 14 })).toBe(true);
+    expect(chimeAllowed({ ...on, sounds: false, hour: 14 })).toBe(false);
+    expect(chimeAllowed({ ...on, voice: false, hour: 14 })).toBe(false);
+    for (const hour of [23, 0, 3, 7]) expect(chimeAllowed({ ...on, hour }), String(hour)).toBe(false);
+    expect(chimeAllowed({ ...on, hour: 8 })).toBe(true);
+    expect(chimeAllowed({ ...on, quiet: false, hour: 3 })).toBe(true); // quiet hours turned off
+    expect(chimeAllowed({ sounds: true, voice: true, quiet: true, quietFrom: 9, quietTo: 17, hour: 12 })).toBe(false);
+    const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
+    expect(app).toMatch(/if \(chimeAllowed\(\{ sounds: soundsOn\(\), voice: voiceRef\.current, \.\.\.quietPrefs\.current, hour: new Date\(\)\.getHours\(\) \}\)\) sfx\.chime\(\);/);
   });
 });

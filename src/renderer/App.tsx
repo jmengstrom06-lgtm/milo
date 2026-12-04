@@ -5,7 +5,7 @@ import { stitchCount } from "./newmilo/moments";
 import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { cardStep, MISS_HINT, MissHint, WakeFlow, type RouteHint } from "./listenFlow";
+import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
@@ -361,8 +361,8 @@ export default function App() {
   const lastCommandAt = useRef(0);
   const wokeAt = useRef(0); // when a bare "Hey Milo" got the chime and "Yeah?"
   // The "Got it" card: what Milo heard, waiting for go / cancel / more.
-  const [pending, setPending] = useState<{ text: string; progress: number; unfinished: boolean; secondsLeft?: number } | null>(null);
-  const pendingRef = useRef<{ text: string; started: number; unfinished: boolean; first?: number; smart?: boolean } | null>(null);
+  const [pending, setPending] = useState<{ text: string; progress: number; unfinished: boolean; secondsLeft?: number; needsOk?: boolean } | null>(null);
+  const pendingRef = useRef<{ text: string; started: number; unfinished: boolean; first?: number; smart?: boolean; needsOk?: boolean } | null>(null);
   const smartTurn = useRef(false); // the last thing you said was ended by smart ears (Flux), not a pause timer
   const levelRef = useRef(0); // live mic loudness (0..1)
   const lastRun = useRef<{ text: string; at: number } | null>(null); // the command that just started
@@ -388,6 +388,14 @@ export default function App() {
   const wakeWarned = useRef(false);
   const wakeFlow = useRef<WakeFlow | null>(null); // "Hey Milo": the chime, the listening state, the go-ahead window
   const missHint = useRef(new MissHint()); // 3 missed lines in a row: one small hint
+  const goAheadTurn = useRef(false); // this line came in the go-ahead window (no "Milo" in it): it can't start a changing action on its own
+  const quietPrefs = useRef<{ quiet?: boolean; quietFrom?: number; quietTo?: number }>({}); // quiet hours (for the chime)
+  useEffect(() => {
+    const p = window.milo?.prefs;
+    if (!p) return;
+    void p.get().then((v) => v && (quietPrefs.current = v)).catch(() => {});
+    return typeof p.onChange === "function" ? p.onChange((v) => (quietPrefs.current = v)) : undefined;
+  }, []);
   const wakeLine = useRef(false); // the line being said right now already said "Milo" (heard on this Mac)
   const routeKnown = useRef(new Map<string, RouteHint>()); // the router's answers that are back (for the card's pause)
   const [clipsOffer, setClipsOffer] = useState(0); // old clips and logs on this Mac: offer to delete them, once
@@ -554,6 +562,7 @@ export default function App() {
     const t0 = Date.now();
     bb("say", { text, voiceOn: voiceRef.current, bargeIn: !opts.noBarge });
     ears.current?.mute(true, !opts.noBarge && !testDeaf.current); // don't let Milo hear himself
+    wakeFlow.current?.cancel(); // (he's talking: the go-ahead window doesn't outlive a muted mic)
     try {
       if (!voiceRef.current) {
         setSpeaking(true);
@@ -4495,6 +4504,8 @@ export default function App() {
       setLevel(l);
     };
     e.onState = (st) => {
+      // mic off, hands-free off, auto-pause, quit: all end in "off", and no go-ahead window survives that
+      if (st === "off") wakeFlow.current?.cancel();
       // A push-to-talk turn just ended: switch hands-free back on.
       if (st === "off" && restoreHandsFree.current) {
         restoreHandsFree.current = false;
@@ -4526,7 +4537,10 @@ export default function App() {
     // listening pose, the new look's "listen" moment with the rim on the mic level). Said alone: 8 s to go ahead.
     const wf = (wakeFlow.current = new WakeFlow({
       now: () => Date.now(),
-      chime: () => sfx.chime(),
+      // (sounds off, Milo's voice off, or quiet hours: no chime, the listening state alone shows he woke)
+      chime: () => {
+        if (chimeAllowed({ sounds: soundsOn(), voice: voiceRef.current, ...quietPrefs.current, hour: new Date().getHours() })) sfx.chime();
+      },
       listening: () => {
         setHeard(null);
         setMood("listening");
@@ -4554,7 +4568,7 @@ export default function App() {
     };
     e.onDropped = (d) => {
       wf.lineDropped();
-      if (testDeaf.current || !missHint.current.dropped({ now: Date.now(), level: d.level, userLevel: d.userLevel })) return;
+      if (testDeaf.current || !missHint.current.dropped({ now: Date.now(), level: d.level, userLevel: d.userLevel, gated: d.gated })) return;
       bb("miss_hint", {});
       setBubble(MISS_HINT);
       setTimeout(() => setBubble((b) => (b === MISS_HINT ? null : b)), 7000);
@@ -4587,6 +4601,7 @@ export default function App() {
         await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake);
       } finally {
         inFlight = false;
+        goAheadTurn.current = false;
         const q = queued.shift();
         if (q) take(q);
       }
@@ -4615,14 +4630,15 @@ export default function App() {
       // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
       // may be someone else in the room: it can't open new windows, and its words stay out of the log.
       wakeLine.current = false;
-      // The request said right after "Hey Milo" (the go-ahead window): as trusted as the "Hey Milo" itself, once.
-      // It doesn't move lastTrustedAt, so the chain limit still counts from the wake word.
+      // The request said right after "Hey Milo" (the go-ahead window): it goes straight through, once. It has no
+      // "Milo" in it, so it could be anyone near the mic: like any follow-window line it isn't "trusted" (its words
+      // stay out of the log, no clip, it can't open new windows), and it can't start a changing action on its own.
       const goAhead = !pushToTalk && !heardWake && !!wakeFlow.current?.takeLine();
-      const trusted = pushToTalk || heardWake || goAhead;
-      if (heardWake || goAhead) wakeFlow.current?.close();
+      goAheadTurn.current = goAhead;
+      if (heardWake) wakeFlow.current?.close();
       if (pushToTalk) missHint.current.heard();
-      if (goAhead) turnTrusted.current = true;
-      else if (trusted) trustNow();
+      const trusted = pushToTalk || heardWake;
+      if (trusted) trustNow();
       else {
         turnTrusted.current = false;
         window.milo.quietLog(60_000);
@@ -4798,6 +4814,14 @@ export default function App() {
       const P = pendingRef.current;
       if (P) {
         if (isBareGo(text) || /^(yes|yeah|yep|do it|send it|run it|start|okay|ok)\b[.!]*$/i.test(text.trim())) {
+          // a card that came in the go-ahead window takes its "go" only from a line surely the student's
+          if (!mayConfirm(P, { heardWake, pushToTalk })) {
+            bb("card_needs_ok", {});
+            const msg = "Click Go, or say “Milo, go”.";
+            setBubble(msg);
+            setTimeout(() => setBubble((b) => (b === msg ? null : b)), 4000);
+            return;
+          }
           confirmPending();
           return;
         }
@@ -4823,6 +4847,7 @@ export default function App() {
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
         if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {
+          if (goAhead) return void setPendingCmd(lastCommand.current); // (through the card: it may need the student's OK)
           routeRef.current(lastCommand.current);
         } else {
           setBubble("Tell me what to do first, then say go.");
@@ -4837,7 +4862,7 @@ export default function App() {
       const awaitingAnswer = inLesson && finishedRef.current && lessonModeRef.current !== "do" && !!lessonRef.current?.check_question;
       const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current }).kind;
       const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "mode", "goto", "fill"].includes(kind);
-      if (forced || instant) {
+      if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
         lastCommand.current = t;
         lastCommandAt.current = Date.now();
@@ -4852,7 +4877,7 @@ export default function App() {
       const cleaned = stripGo(text);
       const sure = fastDecide(cleaned, { kitOpen: null, researchOpen: false, toolOpen: false, lessonOpen: false, hasLastAnswer: false });
       const planWords = !!gpRef.current && !!parsePlanVoice(cleaned, !!lessonRef.current);
-      if ((answerUntil.current && Date.now() < answerUntil.current && parseAnswer(cleaned)) || (sure && ["kit_menu", "open_kit", "hold", "flag"].includes(sure.do)) || parseHomework(cleaned) || planWords || parseRadar(cleaned, !!radarViewRef.current)) {
+      if (!goAhead && ((answerUntil.current && Date.now() < answerUntil.current && parseAnswer(cleaned)) || (sure && ["kit_menu", "open_kit", "hold", "flag"].includes(sure.do)) || parseHomework(cleaned) || planWords || parseRadar(cleaned, !!radarViewRef.current))) {
         bb("card_skipped", { text: cleaned, do: sure?.do ?? (planWords ? "plan_voice" : parseRadar(cleaned, !!radarViewRef.current) ? "radar" : "homework") });
         return runPending(cleaned);
       }
@@ -4905,13 +4930,15 @@ export default function App() {
   };
   function setPendingCmd(text: string, goNow = false) {
     if (!text) return;
-    if (goNow && !soundsUnfinished(text)) return runPending(text);
+    // From the go-ahead window (or added to a card that was): it runs on its own only if the router says harmless.
+    const needsOk = goAheadTurn.current || (!!pendingRef.current?.needsOk && !turnTrusted.current);
+    if (goNow && !needsOk && !soundsUnfinished(text)) return runPending(text);
     // Smart ears already judged that you finished; only an obvious dangling word ("…and", "…then") holds the card.
     // ("…right now. Um," = still thinking: hold the card for the rest)
     const unfinished = smartTurn.current ? /(?:\b(and|and then|then|to|the|a|an|my|or|with|for|of|um+|uh+|uhm|er|like|so)[.,!?]*|,)$/i.test(text.trim()) : soundsUnfinished(text);
     if (!unfinished) getRoute(text); // think about it now, so it's ready when the card runs
     bb("card_shown", { text, unfinished, goNow });
-    pendingRef.current = { text, started: Date.now(), unfinished, smart: smartTurn.current };
+    pendingRef.current = { text, started: Date.now(), unfinished, smart: smartTurn.current, needsOk };
     setPending({ text, progress: 0, unfinished });
     setHeard(null);
     setBubble(null);
@@ -4943,6 +4970,7 @@ export default function App() {
       const st = cardStep(P, { now: Date.now(), stillTalking, route: routeKnown.current.get(P.text.trim().toLowerCase()) });
       if (st.do === "cancel") cancelPending(); // gave up waiting for the rest
       else if (st.do === "run") runPending(P.text);
+      else if (st.do === "confirm") setPending((p) => (p && !p.needsOk ? { ...p, progress: 0, secondsLeft: undefined, needsOk: true } : p)); // waits for the student's OK
       else if (st.do !== "wait") setPending((p) => (p ? { ...p, progress: st.progress, secondsLeft: st.slow ? st.secondsLeft : undefined } : p));
     }, 80);
     return () => window.clearInterval(t);
@@ -6000,7 +6028,7 @@ export default function App() {
               Cancel
             </button>
           </div>
-          <div className="got-it__hint">{!pending.unfinished && pending.secondsLeft ? `Starting in ${pending.secondsLeft}… say “cancel” to stop` : "Say “go”, keep talking to add, or “cancel”"}</div>
+          <div className="got-it__hint">{pending.needsOk ? "Click Go, or say “Milo, go”" : !pending.unfinished && pending.secondsLeft ? `Starting in ${pending.secondsLeft}… say “cancel” to stop` : "Say “go”, keep talking to add, or “cancel”"}</div>
         </div>
       )}
       {working && (
