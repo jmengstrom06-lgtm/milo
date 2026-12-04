@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 
 // Glowing marker ring that draws itself around the target, plus a soft spotlight.
-export function Highlight({ box, dim, locked, warn }: { box: MiloBox; dim: boolean; locked?: boolean; warn?: boolean }) {
+// label: "Part A of 3" on the box while a problem with parts is being taught (nothing for a single part).
+export function Highlight({ box, dim, locked, warn, label }: { box: MiloBox; dim: boolean; locked?: boolean; warn?: boolean; label?: string }) {
   const pad = locked ? 6 : 10;
   const w = box.width + pad * 2;
   const h = box.height + pad * 2;
@@ -22,6 +23,50 @@ export function Highlight({ box, dim, locked, warn }: { box: MiloBox; dim: boole
           style={{ strokeDasharray: perim, strokeDashoffset: perim }}
         />
       </svg>
+      {label ? <span className="hl__label">{label}</span> : null}
+    </div>
+  );
+}
+
+/** The tiny control strip under the box: "Part A of 3 · Next · Back · Do it for me". Same moves as the voice controls. */
+export function PartStrip(p: {
+  box: MiloBox;
+  label: string;
+  mode: MiloMode;
+  canNext: boolean;
+  canBack: boolean;
+  hover: (on: boolean) => void;
+  onNext: () => void;
+  onBack: () => void;
+  onDoIt: () => void;
+}) {
+  const below = p.box.y + p.box.height + 14;
+  const top = typeof window !== "undefined" && below + 34 > window.innerHeight ? Math.max(4, p.box.y - 44) : below;
+  return (
+    <div
+      className="part-strip"
+      style={{ left: Math.max(4, p.box.x - 6), top }}
+      onMouseEnter={() => p.hover(true)}
+      onMouseMove={() => p.hover(true)}
+      onMouseLeave={() => p.hover(false)}
+    >
+      <span className="part-strip__label">{p.label}</span>
+      <span className="part-strip__dot">·</span>
+      <button className="part-strip__btn" onClick={p.onNext} disabled={!p.canNext} title="Next part (say “next”, or Right Arrow)">
+        Next
+      </button>
+      <span className="part-strip__dot">·</span>
+      <button className="part-strip__btn" onClick={p.onBack} disabled={!p.canBack} title="Go back a part (say “go back”, or Left Arrow)">
+        Back
+      </button>
+      {p.mode !== "do" && (
+        <>
+          <span className="part-strip__dot">·</span>
+          <button className="part-strip__btn" onClick={p.onDoIt} title="Milo works every part and shows the work. Nothing is turned in.">
+            Do it for me
+          </button>
+        </>
+      )}
     </div>
   );
 }

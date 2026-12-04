@@ -3,6 +3,8 @@ import MathText, { stripMath } from "./MathText";
 
 type Props = {
   lesson: MiloLesson;
+  /** the problem's parts (A, B, C): a heading per part, and in do mode each part's answer under its work */
+  plan?: MiloPlan | null;
   mode: MiloMode;
   revealed: number;
   finished: boolean;
@@ -107,12 +109,25 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
       </div>
 
       <div className="notebook__page">
-        {lesson.steps.slice(0, revealed).map((s, i) => (
-          <div key={i} className="nb-step">
-            <span className="nb-num">{i + 1}</span>
-            <MathText className="nb-write" text={s.write} />
-          </div>
-        ))}
+        {lesson.steps.slice(0, revealed).map((s, i) => {
+          const multi = !!p.plan && p.plan.parts.length > 1;
+          const part = multi ? p.plan!.parts.find((q) => q.steps[0] === i) : undefined;
+          const ends = multi ? p.plan!.parts.find((q) => q.steps[q.steps.length - 1] === i) : undefined;
+          return (
+            <div key={i}>
+              {part && <div className="nb-part">Part {part.label}</div>}
+              <div className="nb-step">
+                <span className="nb-num">{i + 1}</span>
+                <MathText className="nb-write" text={s.write} />
+              </div>
+              {mode === "do" && ends?.answer && (
+                <div className="nb-part-answer">
+                  <span>Part {ends.label} answer:</span> <MathText text={ends.answer} />
+                </div>
+              )}
+            </div>
+          );
+        })}
 
         {!finished && (
           <button className="nb-link" onClick={p.onSkip}>

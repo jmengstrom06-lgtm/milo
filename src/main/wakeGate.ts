@@ -11,11 +11,25 @@ import path from "node:path";
 import type { LocalEars } from "./whisper";
 
 /** "Milo" as a word, anywhere in the line ("hey Milo", "Milo's"). Strict on purpose: a near miss ("my low",
- *  "mila") is a "no", so the room's talk is never sent on a guess. (pure) */
+ *  "mylo", "mila") is a "no", so the room's talk is never sent on a guess. Any line that carries a request needs
+ *  this exact match. (pure) */
 const WAKE = /\bmilo(?:'s)?\b/i;
-export const heardWake = (text: string) => WAKE.test(text.replace(/[’‘]/g, "'"));
+const tidy = (text: string) => text.replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();
+export const heardWake = (text: string) => WAKE.test(tidy(text));
 
-export type WakeResult = "woke" | "no" | "unavailable";
+/** The name said ALONE: the whole (short) utterance is just "Milo", optionally after hey/ok/hi/yo. Only here are
+ *  the common mishearings accepted too (mylo, mylow, milow, miloh, myelo, mielo, meelo, "my lo", "mi lo",
+ *  "my low"): "Hey Mylo." and "My low." wake him, while "my low score was a 60", "my lo mein is cold" or "Mylo is
+ *  a brand" never do. A name said alone sends nothing anywhere: he chimes and waits for the request. (pure) */
+const NAME = "(?:milo|mylo|mylow|milow|miloh|myelo|mielo|meelo|my[- ]lo|mi[- ]lo|my[- ]low)";
+const ALONE = new RegExp(`^(?:(?:hey|hi|ok|okay|yo)[,.!]? )?${NAME}(?:[ ,.!?]+${NAME}){0,2}[ .!?]*$`, "i");
+export const wakeAlone = (text: string) => ALONE.test(tidy(text).replace(/^[\s"'.,!?-]+/, ""));
+/** The name alone, spelled exactly ("Milo.", "Hey Milo."): as sure as a wake word gets. A mishearing alone
+ *  ("My low.") is only a guess: it may wake him, but it earns no trust and nothing of that line is sent. (pure) */
+export const wakeAloneStrict = (text: string) => wakeAlone(text) && !new RegExp(`\\b(?!milo\\b)${NAME}(?![\\w'-])`, "i").test(tidy(text));
+
+/** woke: "Milo" (exact) with a request. woke_alone: just "(hey) Milo", exact. woke_fuzzy: just the name, misheard. */
+export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy";
 export const WAKE_CHECK_MS = 8000; // a wake check that takes longer than this counts as "no"
 
 type Deps = {
@@ -59,15 +73,17 @@ export function sweepWakeTemp(dir = WAKE_TMP, legacyDir = os.tmpdir()): number {
 let chain: Promise<unknown> = Promise.resolve();
 let waiting = 0;
 
-/** Did this short WAV say "Milo"? On-device only. One check at a time; a backlog over 2 is dropped as "no". */
+/** Did this short WAV say "Milo"? On-device only. One check at a time; a backlog over 3 is not checked at all
+ *  ("busy": the mic treats it as a "no", and knows that audio is still unchecked).
+ *  (The mic sends one check at a time per line; the room is for the tail of the last line and the next one.) */
 export function checkWake(wav: Buffer, d: Deps): Promise<WakeResult> {
   if (!d.local.ready()) {
     d.log?.("wake_check", { result: "unavailable" });
     return Promise.resolve("unavailable");
   }
-  if (waiting >= 2) {
+  if (waiting >= 3) {
     d.log?.("wake_check", { result: "no", why: "busy" });
-    return Promise.resolve("no");
+    return Promise.resolve("busy");
   }
   waiting++;
   const run = chain.then(() => once(wav, d)).finally(() => waiting--);
@@ -87,7 +103,7 @@ async function once(wav: Buffer, d: Deps): Promise<WakeResult> {
       d.local.run(file, secs, d.timeoutMs ?? WAKE_CHECK_MS),
       new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), d.timeoutMs ?? WAKE_CHECK_MS)),
     ]);
-    const r: WakeResult = heardWake(text) ? "woke" : "no";
+    const r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : "no";
     d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0 }); // never the words
     return r;
   } catch (e) {

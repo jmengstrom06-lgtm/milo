@@ -273,23 +273,24 @@ body,
   z-index: 10;
   pointer-events: none;
   border-radius: 14px;
-  transition: box-shadow 0.4s ease;
+  transition: box-shadow 0.4s ease, left 0.2s ease, top 0.2s ease, width 0.2s ease, height 0.2s ease;
   animation: hlPulse 1.6s ease-in-out infinite;
 }
 .hl--dim { box-shadow: 0 0 0 9999px rgba(15, 10, 5, 0.28); }
 .hl__svg { position: absolute; inset: 0; overflow: visible; }
 .hl__ring {
   fill: none;
-  stroke: #ffcf3f;
-  stroke-width: 5;
+  /* Milo purple (BOX_PURPLE in src/main/lessonParts.ts): a thin line with a soft glow, clear on dark and light pages */
+  stroke: #A77BFF;
+  stroke-width: 2;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 6px rgba(255, 207, 63, 0.9));
+  filter: drop-shadow(0 0 4px rgba(167, 123, 255, 0.95)) drop-shadow(0 0 10px rgba(167, 123, 255, 0.45));
   animation: draw 0.7s ease-out forwards;
 }
 @keyframes draw { to { stroke-dashoffset: 0; } }
 @keyframes hlPulse {
-  0%, 100% { filter: drop-shadow(0 0 0 rgba(255, 207, 63, 0)); }
-  50% { filter: drop-shadow(0 0 10px rgba(255, 207, 63, 0.6)); }
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(167, 123, 255, 0)); }
+  50% { filter: drop-shadow(0 0 10px rgba(167, 123, 255, 0.55)); }
 }
 
 /* ---------- notebook ---------- */
@@ -492,7 +493,46 @@ body,
 
 /* lock-on: ring snaps tight onto the exact edges */
 .hl--locked { animation: lockIn 0.35s cubic-bezier(0.2, 1.4, 0.4, 1), hlPulse 1.6s ease-in-out 0.35s infinite; }
-.hl--locked .hl__ring { animation: none; stroke-dashoffset: 0 !important; stroke: #ffd400; }
+.hl--locked .hl__ring { animation: none; stroke-dashoffset: 0 !important; stroke: #A77BFF; }
+/* "Part A of 3" on the box, and the control strip under it */
+.hl__label {
+  position: absolute;
+  left: 10px;
+  top: -11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #fff;
+  background: #7c4dff;
+  border: 1px solid #A77BFF;
+  box-shadow: 0 0 8px rgba(167, 123, 255, 0.6);
+  white-space: nowrap;
+}
+.part-strip {
+  position: fixed;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f4eeff;
+  background: rgba(28, 20, 48, 0.94);
+  border: 1px solid #A77BFF;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), 0 0 8px rgba(167, 123, 255, 0.45);
+  white-space: nowrap;
+}
+.part-strip__label { color: #d9c8ff; }
+.part-strip__dot { opacity: 0.5; }
+.part-strip__btn { border: 0; background: none; padding: 2px 2px; font: inherit; color: #fff; cursor: pointer; }
+.part-strip__btn:hover:not(:disabled) { color: #A77BFF; text-decoration: underline; }
+.part-strip__btn:disabled { opacity: 0.35; cursor: default; }
+.nb-part { margin: 10px 0 2px; font-size: 12px; font-weight: 800; letter-spacing: 0.04em; color: #7c4dff; text-transform: uppercase; }
+.nb-part-answer { margin: 2px 0 6px 30px; font-weight: 700; }
 @keyframes lockIn {
   from { transform: scale(1.12); opacity: 0.4; }
   to { transform: scale(1); opacity: 1; }

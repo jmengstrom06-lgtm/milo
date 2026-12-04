@@ -64,6 +64,7 @@ const CODE_LABEL_KEYS = new Set(["why", "reason", "result", "step", "control"]);
 const CODE_LABELS = new Set([
   "no_wake_word", "too_short", "too_quiet_not_you", "no_words", "busy", "timeout", "error", "resting", "not_ready", "empty_text",
   "unavailable", "woke", "no", "ok", "flux_end_of_turn", "flux_forced", "silence", "your_voice_stopped", "too_long_cap",
+  "woke_alone", "woke_fuzzy", "after_name", "mic_closed", "wake_only", // (Dec 4: the wake gate's newer answers; labels, never speech)
   "push_to_talk_send", "flux_silent_fallback", "pill", "voice", "typed", "key", "smoke", "paused", "quit", "mic_off", "mic_on",
 ]);
 export function redactWords(v: unknown, key = ""): unknown {
