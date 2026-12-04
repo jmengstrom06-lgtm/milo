@@ -74,8 +74,15 @@ function scorecard(rows, meta = {}) {
     ...(r.groups && typeof r.groups === "object" ? { groups: r.groups } : {}),
   }));
   const cost = suites.reduce((n, x) => n + (x.cost_usd || 0), 0);
-  return { date: meta.date || new Date().toISOString(), sha: meta.sha || "", run: meta.run || "", suites_passed: suites.filter((x) => x.ok).length, suites_total: suites.length, cost_usd: Math.round(cost * 1e4) / 1e4, suites };
+  // policy: the nightly schedule this night ran under (tools/suite-plan.cjs POLICY reads only these lines)
+  return { date: meta.date || new Date().toISOString(), policy: "nightly-v2", sha: meta.sha || "", run: meta.run || "", suites_passed: suites.filter((x) => x.ok).length, suites_total: suites.length, cost_usd: Math.round(cost * 1e4) / 1e4, suites };
 }
+
+/**
+ * A suite that did not run tonight by plan (an off night). Its "ok" is not a result. A budget-blocked suite is
+ * different: it fails on purpose, so it stays a failure everywhere. (pure)
+ */
+const notRun = (r) => !!r && r.mode === "off" && !!r.ok;
 
 /** Better / worse vs the previous night, per suite. Plain lines for the report. */
 function compare(prev, cur) {
@@ -85,7 +92,10 @@ function compare(prev, cur) {
   for (const x of cur.suites) {
     const b = before.get(x.suite);
     if (!b) { out.push(`- ${x.suite}: new`); continue; }
+    // an off night ran nothing: it is never better or worse, but a failure from its last run stays visible
+    if (notRun(x)) { if (!b.ok) out.push(`- ${x.suite}: not run tonight (off night); still failing from its last run`); continue; }
     const tag = x.mode === "sample" ? " (tonight: a sample)" : "";
+    if (notRun(b)) { if (!x.ok) out.push(`- ${x.suite}: FAILING (last night was an off night)`); continue; }
     if (b.ok && !x.ok) out.push(`- ${x.suite}: WORSE (was passing)`);
     else if (!b.ok && x.ok) out.push(`- ${x.suite}: better (now passing)`);
     else if (x.total && b.total && x.pass / x.total < b.pass / b.total - 1e-9) out.push(`- ${x.suite}: worse ${b.pass}/${b.total} -> ${x.pass}/${x.total}${tag}`);
@@ -95,7 +105,7 @@ function compare(prev, cur) {
   // groups (the crowd's personas, tasks and tricks): one that passed last time it ran and fails tonight
   for (const x of cur.suites) {
     const b = before.get(x.suite);
-    if (!x.groups || !b || !b.groups) continue;
+    if (!x.groups || !b || !b.groups || notRun(x)) continue;
     for (const [g, [p, t]] of Object.entries(x.groups)) {
       const w = b.groups[g];
       if (w && w[1] > 0 && w[0] === w[1] && p < t) out.push(`- ${x.suite} ${g}: WORSE (passed last night)`);
@@ -113,6 +123,20 @@ function lastFullCost(history, suite) {
   return null;
 }
 
+/**
+ * One line: the nightly's AI spend over the last 7 days (tonight plus the history lines of the 6 days before),
+ * streamed calls included, and the month that rate makes. PR runs are not in it (they aren't on the scorecard). (pure)
+ */
+function weekLine(rows, history, now = Date.now()) {
+  const usdOf = (s) => (typeof s.cost_usd === "number" ? s.cost_usd : 0) + (typeof s.stream_usd === "number" ? s.stream_usd : 0);
+  const tonight = rows.reduce((n, r) => n + usdOf(r), 0);
+  const since = now - 6.5 * 864e5;
+  const past = (history || []).filter((c) => c && Array.isArray(c.suites) && Date.parse(c.date) >= since && Date.parse(c.date) < now);
+  const usd = tonight + past.reduce((n, c) => n + c.suites.reduce((m, s) => m + usdOf(s), 0), 0);
+  const nights = past.length + 1;
+  return `Last 7 days, nightly only: ${money(usd)} over ${nights} night${nights === 1 ? "" : "s"} (about ${money((usd / nights) * 30)} a month at that rate). PR runs are not counted here.`;
+}
+
 /** Lines on tonight's AI spend: per suite, what ran (full or sampled) and what sampling saved. (pure) */
 function costLines(rows, history) {
   const ai = rows.filter((r) => typeof r.cost_usd === "number" && (r.cost_usd > 0 || r.mode === "sample"));
@@ -120,10 +144,17 @@ function costLines(rows, history) {
   const total = rows.reduce((n, r) => n + (r.cost_usd || 0), 0);
   const stream = rows.reduce((n, r) => n + (r.stream_usd || 0), 0);
   const out = [`Measured AI cost of Milo's own non-streaming calls: ${money(total)}${stream ? `, plus ${money(stream)} of streamed calls` : ""}. The fake student's harness models count inside "student".`];
-  if (!sampled.length) out.push("", "Every suite ran in full tonight.");
-  else {
+  try {
+    out.push("", weekLine(rows, history));
+  } catch {}
+  const skipped = rows.filter(notRun);
+  const blocked = rows.filter((r) => r.mode === "blocked");
+  if (skipped.length) out.push("", `Off night, not run (nothing paid): ${skipped.map((r) => r.suite).join(", ")}.`);
+  if (blocked.length) out.push("", `Blocked by the budget (counted as failing): ${blocked.map((r) => r.suite).join(", ")}.`);
+  if (!sampled.length && !skipped.length && !blocked.length) out.push("", "Every suite ran in full tonight.");
+  else if (sampled.length) {
     let saved = 0;
-    out.push("", `Sampled tonight (inputs unchanged since their last green full run; 20% of each category, full again within 3 nights):`, "");
+    out.push("", `Sampled tonight (20% of each category; full runs on Sunday and after any failure):`, "");
     for (const r of sampled) {
       const full = lastFullCost(history, r.suite);
       if (full !== null) saved += Math.max(0, full - (r.cost_usd || 0));
@@ -147,9 +178,10 @@ function build(dir, prev, expected = EXPECTED, history = prev ? [prev] : []) {
   const rows = withMissing(rowsOf(dir), expected);
   if (!rows.length) return "# Milo nightly: NO RESULTS\n\nNo suite wrote a status file. The nightly itself is broken: check the run's job logs.\n";
   const bad = rows.filter((r) => !r.ok);
+  const ran = rows.filter((r) => !notRun(r));
   const when = new Date().toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" });
-  const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : "all green"}`, ``, `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.`, ``, `| Test | Result | Score | Run | Time | AI cost |`, `|---|---|---|---|---|---|`];
-  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
+  const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : ran.length ? "all green" : "nothing ran (all off)"}`, ``, ran.length === rows.length ? `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.` : `${when} CT. ${ran.length - bad.length} of ${ran.length} run passed; ${rows.length - ran.length} off tonight (not run).`, ``, `| Test | Result | Score | Run | Time | AI cost |`, `|---|---|---|---|---|---|`];
+  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : r.mode === "blocked" ? "blocked (budget)" : r.mode === "off" ? "off night" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
   let vs;
   const card = scorecard(rows);
   try { vs = compare(prev, card); } catch (e) { vs = [`Scorecard comparison unavailable (${e.message}).`]; }
@@ -195,4 +227,4 @@ if (require.main === module) {
     }
   }
 }
-module.exports = { build, scorecard, compare, passTotal, rowsOf, withMissing, costLines, lastFullCost, cacheShare };
+module.exports = { build, scorecard, compare, passTotal, rowsOf, withMissing, costLines, lastFullCost, cacheShare, weekLine };

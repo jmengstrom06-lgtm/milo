@@ -7,10 +7,14 @@ gets the right result. For each area below: run its check, and only call it done
 
 1. `npm run typecheck` and `npx vitest run` (pure logic, about 1,000 tests).
 2. Push the branch. CI runs the real-AI benches in parallel (`.github/workflows/writing-eval.yml`):
-   `eval:writing`, `eval:doc`, `eval:classes`, `eval:assignments`, `eval:area`, `eval:guide`. Each push runs the
-   fixed PR slice (`EVAL_SLICE=pr`, every category; docs/engineering/EVAL_SLICES.md). When the PR is ready, add the
-   `full-evals` label: merge only when every check is green, including `full evals passed` (a full pass on the
-   exact commit). Locally, `EVAL_SLICE=pr npm run eval:classes` runs the slice; no variable = the full bench.
+   `eval:writing`, `eval:doc`, `eval:classes`, `eval:assignments`, `eval:area`, `eval:guide`. A push runs the
+   fixed PR slice (`EVAL_SLICE=pr`, every category; docs/engineering/EVAL_SLICES.md) of only the benches that push
+   changed, never the full suites. When the PR is final (reviewed, nothing left to push), add the `full-evals`
+   label: that runs the full suites once on that commit (only the benches the PR touches). A push after that takes
+   the label off: add it again on the new final commit. Merge only when every check is green, including
+   `full evals passed` (a full pass on the PR's current head commit). Every real-AI job has a dollar cap
+   (`MILO_EVAL_MAX_USD`) and fails over it. Locally, `EVAL_SLICE=pr npm run eval:classes` runs the slice; no
+   variable = the full bench.
 3. A bench that fails is a finding, not noise: read its `!!` line, fix the cause, push again. Never loosen a
    bench to make it pass unless the bench itself was wrong (say so in the commit).
 4. After it ships, read the student's next real log (below) and confirm the change did what it should.
@@ -78,10 +82,38 @@ gets the right result. For each area below: run its check, and only call it done
 - **Tests:** `tests/writeResume.test.ts`, `tests/d2lState.test.ts`; bench "stop and finish" and "research down".
 - **Done means:** a stop, quit, crash, Google or D2L sign-out keeps the work and offers to finish it.
 
+### Quitting and the mic (privacy)
+- **Tests:** `tests/quit.test.ts` (every quit path, streams that hang, force-exit at 3s, the name "Milo"),
+  `tests/wakeGate.test.ts` (hands-free sends nothing to the cloud before "Milo" is heard on the Mac),
+  `tests/micPrivacy.test.ts` (no clips unless debug, no one else's words in the log, hands-free off by default).
+- **Done means:** Quit always finishes within 3s; while listening, nothing leaves the Mac until "Milo"; the mic pill
+  shows whenever the mic is on.
+- **Dev builds:** hands-free needs the on-device whisper tool (`npm run build:whisper`) and its model. A dev build
+  without them can't hear "Hey Milo" at all (fail-closed: nothing is sent); use push-to-talk (⌘⇧Space).
+- **Real check:** in the session log, `"ears","wake_check"` lines (result and time, never words), `"main","quit_start"`
+  then `"quit_ready"` within a second or two, and no `"ears","clip"` lines unless `MILO_DEBUG_CLIPS=1`.
+
+### The new Milo look (preview: the light and the line)
+- **Switch:** pref `newMilo`, off by default. Jake turns it on with the hidden shortcut Cmd+Option+Shift+M (a
+  notice says "New Milo look on" / "off") or `MILO_NEW_LOOK=1`. The Settings row "New Milo look (preview)" shows only
+  while it is on, so students never see it. Off means the app is exactly as before.
+- **Tests:** `tests/newMilo.test.ts` (every pose is N points, morphs stay finite, he rests on the line in every
+  stationary pose, the moment for each real signal, reduced motion, stitches follow job steps, the check is never
+  a swoosh, every pose and morph frame turns smoothly, and the Dive: hidden while under, surfaces at the
+  destination, ends in his J, short hops glide, reduced motion fades, a retarget mid-dive) and
+  `tests/characterState.test.ts`.
+- **Render check:** `MILO_CHROMIUM=<chrome> npx tsx tools/newmilo-shots/shots.ts <dir>`: headless Chromium (WebGL2
+  through SwiftShader) acts out every moment on a dark and a white screen and saves 2x screenshots (the Dive frame by
+  frame on a stepped clock: settle, under, surfacing, resolved; and 4x close-ups of the curves). It fails on an
+  empty canvas, a page error or a renderer that isn't WebGL2. Look at the pictures, not just the exit code.
+- **Done means:** nothing pixelated or banded at 2x, the line razor sharp, he always rests on the line when still,
+  60fps on Jake's Mac with the GPU mostly idle at rest, and clicks and file drops on Milo still work.
+
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,
-  Milo's art loads, the math checker's sandbox (real math, nothing reachable, a long run cut off while the app keeps ticking), first run (name, school, done), chat with a reply on screen, Home base, a minute idle,
-  settings, Quit with exit code 0. Runs on PRs that touch `src/` (`.github/workflows/mac-smoke.yml`) and nightly.
+  Milo's art loads, the math checker's sandbox (real math, nothing reachable, a long run cut off while the app keeps ticking), first run (name, school, done), chat with a reply on screen, the paper review panel beside the chat (a pasted paper; the review, the chat and Milo never overlap, and the review's header, middle and buttons each keep their own space), Home base, a minute idle,
+  settings, the new look (no switch for students while off; turned on, his canvas draws; its switch turns it off), Quit with exit code 0, then a second launch: hands-free on (Chromium's fake mic), the mic-on pill shows,
+  nothing goes to the cloud, and Cmd+Q quits within 3s. Runs on PRs that touch `src/` (`.github/workflows/mac-smoke.yml`) and nightly.
 - **How:** smoke mode (`MILO_SMOKE=1`, `src/main/smoke.ts`): its own data folder, no prompts, no telemetry or
   updates, and a local stand-in server (`tests-e2e/stubServer.ts`) instead of Milo's. No accounts, keys or network.
 - **Done means:** every `SMOKE PASS` line in the job log, no crash report, no renderer or main-process error.

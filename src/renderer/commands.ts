@@ -303,12 +303,21 @@ export const isBareGo = (text: string) =>
     text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim()
   );
 
+/** Just a reaction ("What?", "huh", "wow", "look at that"), not something for Milo to do. (pure) */
+export function isReaction(text: string): boolean {
+  const t = text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+  return /^(what|huh|wow|whoa|woah|oh|ooh|oh wow|oh my god|omg|no way|lol|haha|ha|dang|damn|nice|cool|look at that|look at this|that'?s crazy|that'?s insane|bro|dude|wait what)$/.test(t);
+}
+
 /** Does this sound like the student stopped mid-sentence? ("go", "open the", "go to chrome and") */
 export function soundsUnfinished(text: string): boolean {
   const t = text.trim().toLowerCase().replace(/[.!?,]+$/, "");
   if (!t) return true;
   if (/^(stop|wait|thanks|thank you|yes|yeah|yep|no|nope|refresh|reload|go back|new tab|next tab|close (this )?tab|scroll (up|down)|never ?mind|hint|copy( it)?|skip|repeat)$/.test(t)) return false;
   if (/\d/.test(t) && t.split(/\s+/).length <= 4) return false; // spoken answers like "0.69"
+  // "look up who Justin Jefferson is", "what time it is": a question word, two or more words, then is/are is a whole
+  // question, not a dangling "is" (Dec 2: a stray "What?" was glued onto one and the search ran again).
+  if (/\b(who|what|where|when|how|which|why|whose)( [a-z']+){2,} (is|are)$/.test(t)) return false;
   if (/\b(to|the|a|an|and|or|but|in|on|at|with|for|of|my|your|then|so|open|type|write|search|about|into|onto|from|like|um|uh|is|are|can you|could you|please|go|go to|and then|some)$/.test(t)) return true;
   return t.split(/\s+/).length === 1 && !/^(hi|hello|hey|help|chrome|notes|spotify)$/.test(t);
 }

@@ -7,6 +7,7 @@ import dotenv from "dotenv";
 import { answerClasses, type ClassAnswer } from "../src/main/classesAsk";
 import type { ClassInfo, Snapshot } from "../src/main/classData";
 import { runsAsBench, sliceCases } from "./slice";
+import { classesRegressions } from "./regressions/load";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const BAR = 0.9;
@@ -161,6 +162,11 @@ export const CASES: Case[] = [
   { ask: "what's my grade in bio", snap: ONLY_STATS, check: (a) => a.needMore || `need_more not set: "${a.answer}"` },
   { ask: "what's my stats grade", snap: ONLY_STATS, check: all(spoken(/86\.4/), (a) => !a.needMore || "asked for more") },
   ]),
+  // reviewed "Milo got this wrong" reports (evals/regressions/classes/*.json, approved only)
+  ...tag(
+    "regression",
+    classesRegressions().map((r) => ({ ask: r.ask, snap: r.snap === "ONLY_STATS" ? ONLY_STATS : ALL, check: all(...r.says.map((x) => spoken(x)), ...r.never.map((x) => not(x))) }))
+  ),
 ];
 
 async function main() {

@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
+import { lookRow, setLive as setNewMiloLive, useNewLook } from "./newmilo/live";
+import { stitchCount } from "./newmilo/moments";
+import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
+import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
+import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
@@ -19,6 +23,7 @@ import { fastDecide, looksLikeBackground, parseExam, parseFinalWeight, parseFore
 import { alertLine, dedupe, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
+import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
@@ -35,6 +40,8 @@ import FirstRun, { type FirstRunChoice } from "./FirstRun";
 import { setupDone } from "./firstRunCore";
 import ActivityPanel from "./ActivityPanel";
 import FeedbackPanel from "./FeedbackPanel";
+import WrongReportPanel, { type WrongExchange } from "./WrongReportPanel";
+import { exchangeToReport, noteAsk, noteReply, wrongPhrase, type Turn } from "../main/wrongReport";
 import JobCard from "./JobCard";
 import { parseProfileFact, profileLabel } from "../main/profileFacts";
 import { detectLms, LMS, parseIcs } from "../main/school";
@@ -47,7 +54,7 @@ import { LectureRecorder } from "./lectureRecorder";
 import { plan as quickPlan } from "../main/quick";
 import { stripMath } from "./MathText";
 
-type Msg = { role: "user" | "assistant"; content: string };
+type Msg = { role: "user" | "assistant"; content: string; at?: number; feature?: string }; // at/feature: for "Milo got this wrong"
 type Pos = { x: number; y: number };
 
 const MILO_W = 120;
@@ -210,6 +217,7 @@ export default function App() {
     }
   });
   const [mode, setMode] = useState<MiloMode>("teach");
+  const [newLook, setNewLook] = useNewLook(); // Settings: "New Milo look (preview)" (src/renderer/newmilo)
 
   const [lesson, setLesson] = useState<MiloLesson | null>(null);
   const [lessonMode, setLessonMode] = useState<MiloMode>("teach");
@@ -271,6 +279,7 @@ export default function App() {
   const offerRef = useRef<{ item: { title: string; course: string; due: string }; at: number; mode: "full" | "do_only" } | null>(null);
   const firstBrief = useRef(false); // the brief right after setup ends with the offer
   const [feedback, setFeedback] = useState<string | null>(null); // the feedback panel (null = closed), with any words they already said
+  const [wrong, setWrong] = useState<{ exchange: WrongExchange | null; correction?: string; list?: boolean } | null>(null); // "Milo got this wrong"
   const [briefRun, setBriefRun] = useState(0); // bump to (re)load the portal
   const [signIn, setSignIn] = useState(false);
   // First run: Milo sets himself up with the student (name, account, classes, permissions, D2L).
@@ -315,6 +324,10 @@ export default function App() {
   const boxRef = useRef<MiloBox | null>(null);
   const finishedRef = useRef(false);
   const lastSaid = useRef("");
+  // "Milo got this wrong": the last few requests with Milo's answer to each (src/main/wrongReport.ts noteAsk /
+  // noteReply), and which feature answered last, so "that's wrong" reports the right exchange
+  const turns = useRef<Turn[]>([]);
+  const lastFeature = useRef("chat");
   const researchStart = useRef<{ q: string; at: number } | null>(null); // so a second half can be added
   const startResearchRef = useRef<(q: string, spoken?: boolean, followUp?: boolean) => void>(() => {});
   const researchThread = useRef<{ q: string; a: string }[]>([]); // earlier questions in this research box
@@ -352,6 +365,24 @@ export default function App() {
   const quietStop = useRef(false); // stopping a task to restart it with more words: don't say "Stopped!"
   const earStateRef = useRef<string>("off"); // last thing you asked for (so a bare "go" can redo it)
   const restoreHandsFree = useRef(false);
+  const lastAddressedAt = useRef(Date.now()); // last time someone talked TO Milo (hands-free turns itself off after a while without it)
+  // Trust: a line the student SURELY aimed at Milo ("Milo" heard on this Mac, push-to-talk, typed, a click).
+  // Only such a line opens a "no need to say Milo" window, and every window ends at most FOLLOW_CHAIN_MS after it,
+  // so room talk inside a window can never keep the next one going. Words of other lines are never logged.
+  const lastTrustedAt = useRef(0);
+  const turnTrusted = useRef(false);
+  const trustNow = () => {
+    turnTrusted.current = true;
+    lastTrustedAt.current = Date.now();
+  };
+  /** Open (or extend) the follow-up window: only for a trusted line, never past the chain limit. */
+  const armFollow = (ms: number) => {
+    if (!turnTrusted.current) return;
+    followUntil.current = Math.max(followUntil.current, followUntilFor({ now: Date.now(), ms, lastTrustedAt: lastTrustedAt.current }));
+  };
+  const inFollow = () => followOpen({ now: Date.now(), until: followUntil.current, lastTrustedAt: lastTrustedAt.current });
+  const wakeWarned = useRef(false);
+  const [clipsOffer, setClipsOffer] = useState(0); // old clips and logs on this Mac: offer to delete them, once
   const interrupted = useRef(false); // you talked over Milo / stopped him
   const resumeRef = useRef<(() => void) | null>(null); // how to pick up where he left off
   const researchSpoken = useRef(false);
@@ -404,6 +435,11 @@ export default function App() {
   }, []);
 
   // ---- movement ---------------------------------------------------------------
+  // The new look moves by the Dive (src/renderer/newmilo/dive.ts): the box follows the plan the renderer draws.
+  const newLookRef = useRef(false);
+  newLookRef.current = newLook;
+  const diveRef = useRef<{ plan: DivePlan; t0: number } | null>(null);
+  const diveIds = useRef(0);
   const moveTo = useCallback((target: Pos, styleIn: "walk" | "jump" | "zip" = "walk") => {
     // While he's working, he zips (fast and snappy) instead of strolling.
     const style = workingRef.current ? "zip" : styleIn;
@@ -414,6 +450,32 @@ export default function App() {
       const start = { ...posRef.current };
       const dist = Math.hypot(tx - start.x, ty - start.y);
       if (dist < 2) return resolve();
+      if (newLookRef.current) {
+        const t0 = performance.now();
+        const prev = diveRef.current;
+        const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const plan = divePlan(start, { x: tx, y: ty }, { id: ++diveIds.current, reduced, prev: prev ? { plan: prev.plan, elapsed: (t0 - prev.t0) / 1000 } : null });
+        diveRef.current = { plan, t0 };
+        setNewMiloLive({ dive: diveRef.current });
+        setFacing(tx < start.x ? "left" : "right");
+        setMood("walking");
+        const end = moveTime(plan);
+        const step = (now: number) => {
+          const el = (now - t0) / 1000;
+          const next = diveBoxAt(plan, Math.min(el, end));
+          posRef.current = next;
+          setPos(next);
+          if (el >= end) {
+            animRef.current = null;
+            setMood("idle"); // the renderer finishes the Dive (the line drains back into his J)
+            resolve();
+            return;
+          }
+          animRef.current = requestAnimationFrame(step);
+        };
+        animRef.current = requestAnimationFrame(step);
+        return;
+      }
 
       setFacing(tx < start.x ? "left" : "right");
       setMood(style === "walk" ? "walking" : "jumping");
@@ -445,9 +507,10 @@ export default function App() {
     });
   }, []);
 
-  // Wander along the bottom when nothing is going on.
+  // Wander along the bottom when nothing is going on (never while a card is open: he'd walk under it).
+  const cardUp = !!(paper || edits || sources || discussion || classes || asking || assign || quiz || tool);
   useEffect(() => {
-    if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn) return; // stay put while a box is open or locked in
+    if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp) return; // stay put while a box is open or locked in
     if (homeSpot() !== "bottom-right") return; // you put him somewhere: he stays there
     const t = window.setInterval(() => {
       if (animRef.current) return;
@@ -458,10 +521,12 @@ export default function App() {
       } else if (r < 0.65) setMood("sitting");
     }, 7000);
     return () => window.clearInterval(t);
-  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn]);
+  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn, cardUp]);
 
   // ---- voice ------------------------------------------------------------------
-  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean } = {}) => {
+  // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
+  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean } = {}) => {
+    turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
     try {
       window.milo.home.echo("said", text);
@@ -515,7 +580,7 @@ export default function App() {
       return;
     }
     if (e.mode === "always") {
-      followUntil.current = Date.now() + 12000;
+      armFollow(12000);
       setEarState("waiting");
       return;
     }
@@ -1099,7 +1164,10 @@ export default function App() {
     setAnswering(hint);
     setMood("listening");
     ears.current?.mute(false); // open the mic now, before the ding, so an instant "yes" is caught
-    ears.current?.expect(ANSWER_MS + 4000);
+    // (hands-free: the answer skips "Milo" only right after a line the student surely aimed at Milo, and never
+    // past the chain limit)
+    const exp = expectMsFor({ now: Date.now(), ms: ANSWER_MS + 4000, lastTrustedAt: lastTrustedAt.current, mode: ears.current?.mode ?? "off" });
+    if (exp > 0) ears.current?.expect(exp);
     sfx.chime(); // the "I'm listening" sound, like Siri's ding
     bb("answer_window_open", { ms: ANSWER_MS });
     window.clearTimeout(answerTimer.current);
@@ -3503,17 +3571,31 @@ export default function App() {
     if (researchSpoken.current) listen();
   };
 
+  // ---- "Milo got this wrong" ---------------------------------------------------------
+  /** Milo's answer to the student's last real request (not a report, an aside or a heads-up). null = none yet. */
+  const lastExchange = (): WrongExchange | null => exchangeToReport(turns.current);
+  /** The small "Not right?" on a reply in the chat: that reply and the student message just before it. */
+  const openWrongAt = (i: number) => {
+    const m = messages[i];
+    let j = i - 1;
+    while (j >= 0 && messages[j].role !== "user") j--;
+    if (!m || m.role !== "assistant" || j < 0) return;
+    bb("wrong_report_open", { via: "button", feature: m.feature ?? "" });
+    setWrong({ exchange: { student: messages[j].content, milo: m.content, feature: m.feature ?? lastFeature.current, askedAt: messages[j].at ?? null, answeredAt: m.at ?? null } });
+  };
+
   // ---- chat (typed or spoken) ---------------------------------------------------
   const chat = async (text: string, spoken = false) => {
     const L = lessonRef.current;
     const content = L ? `(We're working on "${L.topic}" on my screen.) ${text}` : text;
     const next: Msg[] = [...messages, { role: "user", content }];
-    if (spoken) setMessages((m) => [...m, { role: "user", content: text }]);
+    if (spoken) setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
     setBusy(true);
     setMood("thinking");
-    const history = next[0]?.role === "assistant" ? next.slice(1) : next;
+    const history = (next[0]?.role === "assistant" ? next.slice(1) : next).map((m) => ({ role: m.role, content: m.content }));
     const reply = await window.milo.ask(history);
-    setMessages((m) => [...m, { role: "assistant", content: reply.text }]);
+    lastFeature.current = "chat";
+    setMessages((m) => [...m, { role: "assistant", content: reply.text, at: Date.now(), feature: "chat" }]);
     setBusy(false);
     setMood("happy");
     await say(reply.text);
@@ -3558,6 +3640,12 @@ export default function App() {
   // asks which one. Then the words go on to the rules and the router as before.
   const turnChain = useRef<Promise<unknown>>(Promise.resolve());
   routeRef.current = (raw: string, spoken = true) => {
+    if (!spoken) trustNow(); // typed or clicked: surely the student
+    // "quit", "stop listening", "mute": answered at once (typed or said), never queued behind a slow turn
+    {
+      const c = controlWords(raw);
+      if (c) return void controlRef.current(c, spoken);
+    }
     const said = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
     // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
     turnChain.current = turnChain.current.then(() => resolveAndRoute(said, spoken)).catch(() => {});
@@ -3583,6 +3671,7 @@ export default function App() {
       });
   const routeNow = (text: string, spoken = true) => {
     lastAsk.current = text;
+    turns.current = noteAsk(turns.current, text, Date.now());
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
     {
       const q = problemQ.current;
@@ -3690,6 +3779,18 @@ export default function App() {
       flagNow(text);
       setFeedback(text.replace(/^\W*(flag (that|this|it)|that was (wrong|bad|weird|a bug|broken)|log (that|this)|report (a |that |this )?bug|bug report|that'?s a bug)\b[\s:,.-]*(that )?/i, "").trim());
       return;
+    }
+    // "That's wrong" / "you got that wrong, it's 42": report Milo's last reply (the card asks before anything is sent)
+    {
+      const w = wrongPhrase(text);
+      if (w) {
+        const ex = lastExchange();
+        bb("wrong_report_open", { via: spoken ? "voice" : "typed", found: !!ex, withCorrection: !!w.correction });
+        if (!ex) return void say("I haven't answered anything yet to report.", { aside: true }).then(() => setBubble(null));
+        setWrong({ exchange: ex, correction: w.correction });
+        say(w.correction ? "Sorry about that. Check it and hit send." : "Sorry about that. Want to add what it should be? Then hit send.", { aside: true }).then(() => setBubble(null));
+        return;
+      }
     }
 
     // "Undo that": Milo's own undo when he just did something undoable (3 min); otherwise ⌘Z in the app in front.
@@ -3865,6 +3966,16 @@ export default function App() {
           setBubble("Checking D2L…");
           scanRadar((ok) => (ok ? showRadarList(Infinity) : startBrief(true)));
         } else if (rv.do === "start_first") startFromRadar();
+        else if (rv.do === "do_first") {
+          // "do the entire thing for me" with the due list up: that assignment, done for them (never submitted)
+          const item = radarViewRef.current?.rows[0]?.item ?? upcoming(radarRef.current, Date.now())[0];
+          setRadarView(null);
+          if (!item) askRadar(Infinity);
+          else {
+            bb("radar_start", { title: item.title, course: item.course, how: "do" });
+            void doItForMe({ title: item.title, course: item.course, due: item.due });
+          }
+        }
         else {
           setRadarView(null);
           say("Okay. I'll remind you.").then(() => setBubble(null));
@@ -4012,6 +4123,7 @@ export default function App() {
     bb("route_instant", { text, kind: intent.kind });
     runIntent(intent);
     function runIntent(intent: Intent) {
+    lastFeature.current = intent.kind;
     switch (intent.kind) {
       case "hush":
         problemQ.current = null;
@@ -4373,7 +4485,8 @@ export default function App() {
     setBubble("Reading your screen…");
     const r = await window.milo.screenAsk(question);
     if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle");
-    setMessages((m) => [...m, { role: "user", content: question }, { role: "assistant", content: r.text }]);
+    const asked = Date.now();
+    setMessages((m) => [...m, { role: "user", content: question, at: asked }, { role: "assistant", content: r.text, at: Date.now(), feature: "screen_question" }]);
     setMood(r.ok ? "happy" : "thinking");
     await say(r.text);
     setBubble(null);
@@ -4456,10 +4569,22 @@ export default function App() {
       }
     };
     let inFlight = false;
-    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean };
+    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean };
     const queued: Heard[] = []; // waiting utterances, in order (never drop any)
     e.onPause = (p) => setPause(p);
     e.onDebug = (ev, d) => window.milo.log("ears", ev, d);
+    // Hands-free privacy gate: "Milo" is checked ON this Mac before anything goes to the cloud (src/renderer/ears.ts).
+    e.wakeCheck = (wav) => window.milo.wakeCheck(wav);
+    // (a card left on screen doesn't count: it can sit there through a whole class)
+    e.isAddressed = () => inFollow() || (!!answerUntil.current && followOpen({ now: Date.now(), until: answerUntil.current, lastTrustedAt: lastTrustedAt.current }));
+    e.onWakeUnavailable = () => {
+      if (wakeWarned.current) return;
+      wakeWarned.current = true;
+      bb("wake_check_unavailable", {});
+      const msg = "My ears are still getting ready on this Mac, so \"Hey Milo\" won't work for a few minutes. Press ⌘⇧Space to talk to me.";
+      setBubble(msg);
+      setTimeout(() => setBubble((b) => (b === msg ? null : b)), 9000);
+    };
     e.onBargeIn = () => {
       bb("interrupted_by_voice", { saying: lastSaid.current.slice(0, 80), working: workingRef.current });
       interrupted.current = true;
@@ -4467,7 +4592,8 @@ export default function App() {
       setSpeaking(false);
       setBubble(null);
       setMood("listening");
-      followUntil.current = Date.now() + 12000; // what you say next is for Milo, no "Hey Milo" needed
+      // what you say next is for Milo, no "Hey Milo" needed (push-to-talk only: in hands-free the line must say "Milo")
+      if (e.mode !== "always") armFollow(12000);
     };
     const take = async (h: Heard) => {
       if (inFlight) {
@@ -4476,26 +4602,25 @@ export default function App() {
       }
       inFlight = true;
       try {
-        await handle(h.wav, h.pushToTalk, h.forced, h.text);
+        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake);
       } finally {
         inFlight = false;
         const q = queued.shift();
         if (q) take(q);
       }
     };
-    e.onUtterance = (wav, pushToTalk, forced) => {
-      if (!testDeaf.current) take({ wav, pushToTalk, forced });
+    e.onUtterance = (wav, pushToTalk, forced, heardWake) => {
+      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake });
     };
     // Smart ears: the words are already transcribed (and Flux decided you were done).
     e.onTranscript = (text, pushToTalk, forced, wav) => {
       setLive(null);
       if (testDeaf.current) return;
-      window.milo.saveClip(wav, text);
       take({ wav, text, pushToTalk, forced });
     };
     // Your words, live, while you're still talking (only when you're clearly talking to Milo).
     e.onPartial = (t) => {
-      const toMilo = e.mode === "once" || !!pendingRef.current || Date.now() < followUntil.current || /\b(milo|mylo|my low)\b/i.test(t);
+      const toMilo = e.mode === "once" || !!pendingRef.current || inFollow() || /\b(milo|mylo|my low)\b/i.test(t);
       if (toMilo && !testDeaf.current) setLive(t.length > 140 ? "…" + t.slice(-140) : t);
     };
     window.milo.fluxAvailable().then((ok) => e.setSmart(ok));
@@ -4503,8 +4628,16 @@ export default function App() {
       e.handleFlux(ev);
       if (ev.type === "end" || ev.type === "closed") setTimeout(() => setLive(null), 400);
     });
-    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string) => {
-      const direct = pushToTalk || !!pendingRef.current || Date.now() < followUntil.current; // you were clearly talking to Milo
+    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false) => {
+      // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
+      // may be someone else in the room: it can't open new windows, and its words stay out of the log.
+      const trusted = pushToTalk || heardWake;
+      if (trusted) trustNow();
+      else {
+        turnTrusted.current = false;
+        window.milo.quietLog(60_000);
+      }
+      const direct = pushToTalk || !!pendingRef.current || inFollow(); // you were clearly talking to Milo
       const longEnough = e.voicedFrames * 1024 > 16000 * 1.0; // over ~1s of real talking
       if (direct) {
         setEarState("thinking");
@@ -4537,14 +4670,19 @@ export default function App() {
         return;
       }
       if (direct && !pushToTalk && !forced && !pendingRef.current && !addressed && !answering && looksLikeBackground(text, Date.now() - wokeAt.current < 15000)) {
-        bb("ignored_background", { text: text.slice(0, 120) });
+        bb("ignored_background", { chars: text.length }); // not for Milo: never what was said
         followUntil.current = 0;
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
         setEarState(e.mode === "off" ? "off" : "waiting");
         return;
       }
       wokeAt.current = 0; // only the first thing said after "Yeah?" gets the pass
-      bb("heard", { text, direct, addressed, pushToTalk, forced, followWindow: Date.now() < followUntil.current, cardUp: !!pendingRef.current }); // you said "Milo" again: that's a NEW command, not more of the last one
+      // the words go in the log only when they were for Milo; anyone else in the room is just a length
+      bb("heard", { ...(trusted ? { text } : { chars: text.length }), direct, addressed, trusted, pushToTalk, forced, followWindow: inFollow(), cardUp: !!pendingRef.current }); // you said "Milo" again: that's a NEW command, not more of the last one
+      if (direct || addressed) {
+        lastAddressedAt.current = Date.now();
+        if (trusted) window.milo.saveClip(wav, true); // debug mode only (off by default); only a line surely for Milo
+      }
       // Did Milo just hear HIMSELF? (Speakers leaking into the mic right after an "interruption".)
       if (Date.now() - e.bargedAt < 20000 && isEcho(text, lastSaid.current)) {
         bb("ignored_own_echo", { heard: text, said: lastSaid.current.slice(0, 80) });
@@ -4568,7 +4706,7 @@ export default function App() {
         // Hands-free: only act when you start with "Milo".
         const w = stripWake(text, true);
         if (!w.woke) {
-          bb("ignored_no_wake_word", { text });
+          bb("ignored_no_wake_word", { chars: text.length }); // ignored, no wake word: never what was said
           setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
           return;
         }
@@ -4576,7 +4714,7 @@ export default function App() {
         if (!w.rest) {
           // Just "Hey Milo": chime and show "Yeah?" without talking, so his ears stay open for your command.
           setMood("listening");
-          followUntil.current = Date.now() + 15000; // "Milo" ... (pause) ... command: people take a breath
+          armFollow(15000); // "Milo" ... (pause) ... command: people take a breath
           wokeAt.current = Date.now();
           sfx.chime();
           setHeard(null);
@@ -4590,7 +4728,7 @@ export default function App() {
         if (sw.woke && !sw.rest.replace(/[^a-z0-9]/gi, "")) {
           // Just "Milo." — he's listening, wait for the actual command.
           setMood("listening");
-          followUntil.current = Date.now() + 10000;
+          armFollow(10000);
           wokeAt.current = Date.now();
           sfx.chime();
           setBubble("Yeah?");
@@ -4601,6 +4739,11 @@ export default function App() {
         if (text) e.learnVoice();
       }
       if (!text) return;
+      // "Milo, quit" / "stop listening": always first, whatever else is going on
+      {
+        const c = controlWords(text);
+        if (c) return void controlRef.current(c, true);
+      }
       // E) "...never mind" / "cancel that" at the end cancels the whole thing.
       if (/(never ?mind|forget it|scratch that|cancel( that| it)?|don'?t do (it|that))[.!]*$/i.test(text.trim())) {
         bb("cancelled_by_speaker", { text });
@@ -4612,6 +4755,12 @@ export default function App() {
         return;
       }
 
+      // ---- "What?", "wow", "look at that" said to someone else in the follow window: not for Milo (Dec 2: a stray
+      // "What?" was glued onto a finished search and ran it again).
+      if (!addressed && !pushToTalk && !pendingRef.current && !radarViewRef.current && lastRun.current && Date.now() - lastRun.current.at < 15000 && isReaction(text)) {
+        bb("ignored_reaction", { text });
+        return;
+      }
       // ---- You kept talking right after a research question started: add it to the question.
       const R = researchStart.current;
       if (!pendingRef.current && !addressed && R && Date.now() - R.at < 15000 && !isBareGo(text) &&
@@ -4754,7 +4903,7 @@ export default function App() {
     bb("card_run", { text, waitedMs: pendingRef.current ? Date.now() - (pendingRef.current.first ?? pendingRef.current.started) : 0 });
     pendingRef.current = null;
     setPending(null);
-    followUntil.current = Date.now() + 8000; // if you keep talking, the rest still counts (no "Milo" needed)
+    armFollow(8000); // if you keep talking, the rest still counts (no "Milo" needed)
     lastCommand.current = text;
     lastCommandAt.current = Date.now();
     lastRun.current = { text, at: Date.now() };
@@ -4775,7 +4924,7 @@ export default function App() {
     setHeard(null);
     setBubble(null);
     setMood("listening");
-    followUntil.current = Date.now() + 15000; // no need to say "Milo" again while the card is up
+    armFollow(10000); // no need to say "Milo" again while the card is up (only after a line surely for Milo)
     if (ears.current?.mode === "off") listen();
   }
   function confirmPending() {
@@ -4833,11 +4982,12 @@ export default function App() {
     listen(true);
   }, [listen]);
 
-  // "Hey Milo" is on by default (and remembered).
+  // "Hey Milo" is OFF until the student turns it on (then remembered). (micPolicy.ts)
   useEffect(() => {
-    let wanted = true;
+    let wanted = false;
     try {
-      wanted = localStorage.getItem("milo.handsFree") !== "off";
+      if (migrateHandsFree(localStorage)) bb("hands_free_reset", {}); // once: everyone starts with hands-free off
+      wanted = handsFreeWanted(localStorage.getItem("milo.handsFree"));
     } catch {
       /* ignore */
     }
@@ -4865,9 +5015,9 @@ export default function App() {
           window.milo.stopTask();
           setBubble(null);
         } else {
-          let wanted = true;
+          let wanted = false;
           try {
-            wanted = localStorage.getItem("milo.handsFree") !== "off";
+            wanted = handsFreeWanted(localStorage.getItem("milo.handsFree"));
           } catch {
             /* ignore */
           }
@@ -4887,8 +5037,9 @@ export default function App() {
     []
   );
 
-  const toggleHandsFree = async () => {
-    const on = !handsFree;
+  const toggleHandsFree = async () => setHandsFreeOn(!handsFree);
+  /** Hands-free on or off (the settings switch, "stop listening", ⌘⇧0, the menu bar, the mic pill). */
+  const setHandsFreeOn = async (on: boolean) => {
     try {
       localStorage.setItem("milo.handsFree", on ? "on" : "off");
     } catch {
@@ -4899,18 +5050,162 @@ export default function App() {
       return;
     }
     setHandsFree(on);
+    restoreHandsFree.current = false;
+    if (on) lastAddressedAt.current = Date.now();
     await ears.current!.setMode(on ? "always" : "off");
     if (on) say('Hands-free is on. Just say "Hey Milo" and tell me what you need.').then(() => setBubble(null));
   };
+  /** The student turned the mic off on purpose (⌘⇧0, the "Mic on · Stop" pill, "stop listening", "Milo, mute"):
+   *  the new look shows the Eclipse until the mic is on again. Hands-free simply being off is not this. */
+  const mutedRef = useRef(false);
+  /** Every way to turn the mic off ends here: hands-free, push-to-talk and a lecture recording all stop at once. */
+  const micOff = async (why: string) => {
+    bb("mic_off", { why });
+    mutedRef.current = true;
+    hush();
+    restoreHandsFree.current = false;
+    try {
+      localStorage.setItem("milo.handsFree", "off");
+    } catch {
+      /* ignore */
+    }
+    setHandsFree(false);
+    await ears.current?.setMode("off").catch(() => {});
+    if (recRef.current) await stopLecture();
+    const msg = "Okay, I stopped listening. My mic is off.";
+    setBubble(msg);
+    setTimeout(() => setBubble((b) => (b === msg ? null : b)), 3000);
+  };
+  const micLiveNow = () => handsFree || (!!ears.current && ears.current.mode !== "off") || !!recRef.current;
+  /** "Milo, quit" / "stop listening" / "listen again": the words that always work. */
+  const controlRef = useRef<(c: Control, spoken: boolean) => void>(() => {});
+  controlRef.current = (c, spoken) => {
+    bb("control", { control: c, spoken });
+    if (c === "quit") {
+      setBubble("Bye! Quitting now.");
+      window.milo.quit();
+      return;
+    }
+    if (c === "mic_off") return void micOff(spoken ? "voice" : "typed");
+    void setHandsFreeOn(true);
+  };
+  // ⌘⇧0 (push-to-mute) and the menu bar: mic off when it's on, hands-free back on when it's off.
+  const micToggleRef = useRef(() => {});
+  micToggleRef.current = () => void (micLiveNow() ? micOff("key") : setHandsFreeOn(true));
+  useEffect(() => window.milo.onMicToggle(() => micToggleRef.current()), []);
+  // ---- the new look (src/renderer/newmilo): with it off, none of this does anything ----
+  // Paused in Home base shows him asleep: only asked for and followed while the new look is on.
+  const [newLookPaused, setNewLookPaused] = useState(false);
+  useEffect(() => {
+    if (!newLook) return;
+    let alive = true;
+    void window.milo.pause
+      .get()
+      .then((p) => alive && setNewLookPaused(!!p?.on))
+      .catch(() => {});
+    const off = window.milo.pause.onChange((p) => setNewLookPaused(!!p.on));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [newLook]);
+  // Milo's voice level is tapped only for the new look
+  useEffect(() => tts.setLevelTap(newLook), [newLook]);
+  // a mute ends when the mic is live again; turning the new look on never opens on a stale Eclipse
+  const micLiveForLook = micLiveNow();
+  useEffect(() => {
+    if (!micLiveForLook) return;
+    mutedRef.current = false;
+    setNewMiloLive({ muted: false });
+  }, [micLiveForLook]);
+  useEffect(() => {
+    if (!newLook) return;
+    mutedRef.current = false;
+    setNewMiloLive({ muted: false });
+  }, [newLook]);
+  // The new look reads the real signals every frame (src/renderer/newmilo/live.ts): no extra renders.
+  if (newLook) {
+    const st = stitchCount(job?.steps);
+    setNewMiloLive({ mood, speaking, working, job: job?.status ?? null, micLive: micLiveForLook, muted: mutedRef.current, paused: newLookPaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
+  }
+  // Milo is quitting: close the mic right now (a lecture hands over its last piece first).
+  useEffect(
+    () =>
+      window.milo.onShutdown(async () => {
+        const rec = recRef.current;
+        recRef.current = null;
+        await Promise.all([ears.current?.setMode("off").catch(() => {}), rec?.stop().catch(() => {})]);
+      }),
+    []
+  );
+  // ⌘Q quits from any of Milo's windows (also when the Mac's own menu shortcut doesn't reach him).
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "q") {
+        ev.preventDefault();
+        bb("control", { control: "quit", spoken: false, key: true });
+        window.milo.quit();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  // The menu bar knows when the mic is on.
+  const micLive = handsFree || earState !== "off" || !!lecture;
+  useEffect(() => window.milo.micLive(micLive), [micLive]);
+  // Hands-free with nobody saying "Milo" for a while (a class, a long study session): it turns itself off.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const mode = ears.current?.mode ?? "off";
+      if (!shouldAutoPause({ handsFree, mode, lastAddressedAt: lastAddressedAt.current, now: Date.now() })) return;
+      bb("hands_free_auto_off", { minutes: Math.round(HANDS_FREE_IDLE_MS / 60000) });
+      setHandsFree(false);
+      void ears.current?.setMode("off");
+      const msg = `Nobody said "Milo" for ${Math.round(HANDS_FREE_IDLE_MS / 60000)} minutes, so I stopped listening. Turn hands-free back on in my settings.`;
+      setBubble(msg);
+      setTimeout(() => setBubble((b) => (b === msg ? null : b)), 10000);
+    }, 30_000);
+    return () => clearInterval(t);
+  }, [handsFree]);
+  // Older versions saved audio clips by default (they could hold other people talking). Offer once to delete them;
+  // nothing is deleted without the student's click.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem("milo.clipsOffer") === "done") return;
+    } catch {
+      return;
+    }
+    void window.milo
+      .clipsInfo()
+      .then((r) => r.count + (r.logs ?? 0) > 0 && setClipsOffer(r.count + (r.logs ?? 0)))
+      .catch(() => {});
+  }, []);
+  const clipsDone = async (del: boolean) => {
+    try {
+      localStorage.setItem("milo.clipsOffer", "done");
+    } catch {
+      /* ignore */
+    }
+    setClipsOffer(0);
+    if (!del) return;
+    const n = await window.milo.clipsDelete().catch(() => 0);
+    const msg = n ? `Deleted ${n} old file${n === 1 ? "" : "s"}.` : "There was nothing left to delete.";
+    setBubble(msg);
+    setTimeout(() => setBubble((b) => (b === msg ? null : b)), 3000);
+  };
 
   // ---- chat panel -------------------------------------------------------------
+  const chatTuckRef = useRef<string | null>(null); // set at layout: what to say if the chat has no room right now
   const openChat = useCallback(() => {
     setChatOpen(true);
+    setMessages((m) => (m.length ? m : [{ role: "assistant", content: "Hey! I'm Milo. Stuck on something? Hit Look at my screen, or just ask." }]));
+    // a panel leaves the chat no room (small screen): say so instead of opening a chat nobody can see
+    const tucked = chatTuckRef.current;
+    if (tucked) return void say(tucked).then(() => setBubble(null));
     setMood("happy");
     hover(true);
     setTimeout(() => inputRef.current?.focus(), 50);
-    setMessages((m) => (m.length ? m : [{ role: "assistant", content: "Hey! I'm Milo. Stuck on something? Hit Look at my screen, or just ask." }]));
-  }, [hover]);
+  }, [hover, say]);
 
   // ---- "which part of the screen": named-thing outline, "Which one?" buttons, the picker shortcut ----
   useEffect(() => window.milo.onAreaFlash((a) => setAreaFlash({ ...a, id: Date.now() })), []);
@@ -5017,7 +5312,7 @@ export default function App() {
     const text = input.trim();
     if (!text || busy) return;
     setInput("");
-    setMessages((m) => [...m, { role: "user", content: text }]);
+    setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
 
     routeRef.current(text, false);
   };
@@ -5089,24 +5384,9 @@ export default function App() {
   // ---- layout -----------------------------------------------------------------
   const W = window.innerWidth;
   const H = window.innerHeight;
-  const panelW = 360;
-  const panelLeft = clamp(pos.x + MILO_W / 2 - panelW / 2, MARGIN, W - panelW - MARGIN);
+  const miloBox: Rect = { x: pos.x, y: pos.y, w: MILO_W, h: MILO_H };
   // Chat panel: above Milo if it fits, else below him, else beside him. Always fully on screen.
-  const chatStyle = ((): React.CSSProperties => {
-    const GAP = 16;
-    const FULL = 420; // its normal height
-    const MIN = 260; // smallest that's still comfortable
-    const above = pos.y - GAP - MARGIN;
-    const below = H - (pos.y + MILO_H + GAP) - MARGIN;
-    if (above >= FULL || (above >= MIN && above >= below)) return { left: panelLeft, bottom: H - pos.y + GAP, width: panelW, maxHeight: Math.min(FULL, above) };
-    if (below >= MIN) return { left: panelLeft, top: pos.y + MILO_H + GAP, width: panelW, maxHeight: Math.min(FULL, below) };
-    const h = Math.min(FULL, H - 2 * MARGIN);
-    const top = clamp(pos.y + MILO_H / 2 - h / 2, MARGIN, H - h - MARGIN);
-    const right = W - (pos.x + MILO_W) - GAP - MARGIN;
-    return right >= panelW || pos.x - GAP - MARGIN < panelW
-      ? { left: clamp(pos.x + MILO_W + GAP, MARGIN, W - panelW - MARGIN), top, width: panelW, maxHeight: h }
-      : { left: pos.x - GAP - panelW, top, width: panelW, maxHeight: h };
-  })();
+  const chatStyle = placeChat(W, H, miloBox, MARGIN);
 
   let nbStyle: React.CSSProperties = {};
   if (box) {
@@ -5119,19 +5399,15 @@ export default function App() {
   }
 
   // Research panel: next to Milo (compact), right half, or almost full screen.
+  // Compact: beside Milo AND the open chat, never on either (Dec 2 2026: the paper review covered the chat and
+  // Milo). With no room beside both, the chat steps aside (hidden, not closed) while the panel is up.
+  const chatSpot = chatRect(chatStyle, W, H); // where the chat is (or would be, if it opened now)
+  const chatBox = chatOpen ? chatSpot : null;
+  const rpPrefer = (rpAnchor ?? pos).x > W / 2 ? "left" : "right"; // the side it opened on stays its side
   let rpStyle: React.CSSProperties = {};
   if (rpSize === "half") rpStyle = { right: 16, top: 16, width: Math.round(W / 2) - 24, height: H - 32 };
   else if (rpSize === "full") rpStyle = { left: 16, top: 16, width: W - 32, height: H - 32 };
-  else {
-    const w = 420;
-    const h = Math.min(580, H - 32);
-    const a = rpAnchor ?? pos; // where Milo was when the box opened: it doesn't chase him around
-    const top = clamp(a.y + MILO_H - h, 16, H - h - 16);
-    rpStyle =
-      a.x > W / 2
-        ? { left: clamp(a.x - w - 12, 16, W - w - 16), top, width: w, height: h }
-        : { left: clamp(a.x + MILO_W + 12, 16, W - w - 16), top, width: w, height: h };
-  }
+  else rpStyle = panelStyleOf(placeSidePanel({ W, H, milo: miloBox, chat: chatBox, prefer: rpPrefer, margin: MARGIN }).rect);
 
   // Game plan card: beside Milo; shrinks to a pill at the top while another panel or his notebook is up.
   const gpMini = !!box || !!lesson || !!kitApp || !!researchQ || !!tool || !!quiz || chatOpen || !!radarView;
@@ -5156,6 +5432,12 @@ export default function App() {
 
   // While Milo is using the computer, his own panels get out of the way (they come back when he's done).
   const panelStyle: React.CSSProperties = working ? { ...rpStyle, visibility: "hidden", pointerEvents: "none" } : rpStyle;
+  // a side panel is on screen right now (paper and quiz stay up while he works; the rest step aside)
+  const sidePanelUp = !!paper || !!quiz || (!working && !!(researchQ || tool || kitApp || edits || sources || discussion || classes || asking || assign));
+  // no room for the chat beside it: the chat waits, hidden (its text kept), and comes back when the panel closes
+  const chatMustTuck = chatWouldTuck({ W, H, milo: miloBox, chat: chatSpot, panelUp: sidePanelUp, size: rpSize, panel: rectOf(rpStyle, W, H, H), prefer: rpPrefer, margin: MARGIN });
+  const chatTucked = chatOpen && chatMustTuck;
+  chatTuckRef.current = chatTuckedLine(chatMustTuck, !!paper);
 
   // Speech bubble: never on top of Milo. Above him (growing upward) if there's room,
   // otherwise beside him on the side away from the notebook, otherwise below.
@@ -5200,7 +5482,7 @@ export default function App() {
     bb("nudge", { id: n.id.split("-")[0] });
     sfx.chime();
     setMood("happy");
-    say(n.text).then(() => setBubble(null));
+    say(n.text, { aside: true }).then(() => setBubble(null)); // a heads-up, not an answer ("that's wrong" skips it)
   };
   // welcome back after class / time away
   useEffect(
@@ -5363,6 +5645,20 @@ export default function App() {
           onSay={(t) => void say(t).then(() => setBubble(null))}
           onClose={() => {
             setFeedback(null);
+            hover(false);
+          }}
+        />
+      )}
+      {wrong && (
+        <WrongReportPanel
+          exchange={wrong.exchange}
+          correction={wrong.correction}
+          startOn={wrong.list ? "list" : undefined}
+          style={{ right: 18, top: activityOpen || feedback !== null ? 300 : 14, width: 340 }}
+          hover={hover}
+          onSay={(t) => void say(t, { aside: true }).then(() => setBubble(null))}
+          onClose={() => {
+            setWrong(null);
             hover(false);
           }}
         />
@@ -5578,10 +5874,36 @@ export default function App() {
           </button>
         )}
         {answering && !pending && <div className="ears-on ears-on--answer">Listening… {answering}</div>}
-        {handsFree && !answering && !watching && !working && !pending && !sweep && <div className={`ears-on ${earState === "hearing" ? "ears-on--hot" : ""}`}>Say "Hey Milo"</div>}
+        {micLive && !answering && (
+          <button
+            className={`mic-live ${earState === "hearing" ? "mic-live--hot" : ""}`}
+            onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              void micOff("pill");
+            }}
+            title="Milo's mic is on. Click to turn it off (⌘⇧0)"
+            aria-label="Mic is on. Stop listening"
+          >
+            <span className="mic-live__dot" aria-hidden="true" />
+            {lecture ? "Recording class" : handsFree ? "Mic on · say “Hey Milo”" : "Mic on"} · Stop
+          </button>
+        )}
       </div>
 
       {bubble && !setup && <Bubble text={short(bubble)} style={bStyle} />}
+      {clipsOffer > 0 && !setup && (
+        <div className="clips-offer" role="dialog" aria-label="Saved audio clips" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+          <b>Delete old recordings and logs?</b>
+          <small>
+            An older version of me kept {clipsOffer} file{clipsOffer === 1 ? "" : "s"} on this Mac with what my mic heard (short recordings and logs). They might include other people talking. I don't keep that anymore.
+          </small>
+          <span>
+            <button className="clips-offer__yes" onClick={() => void clipsDone(true)}>Delete them</button>
+            <button onClick={() => void clipsDone(false)}>Keep them</button>
+          </span>
+        </div>
+      )}
       {menu && !bubble && !pending && (
         <div className="qmenu" style={bStyle} role="menu" aria-label="Milo" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           {(
@@ -5592,6 +5914,7 @@ export default function App() {
               ["⬚", "Pick an area", "Drag a box over what you need (⌘⇧2)", () => setPicking({})],
               ["💬", "Chat", "Ask me anything", () => openChat()],
               ["🏠", "Home base", "Everything in one place", () => void window.milo.home.open()],
+              ["⏻", "Turn Milo off", "Quit Milo (⌘Q)", () => window.milo.quit()],
             ] as const
           ).map(([icon, label, sub, go]) => (
             <button
@@ -5853,7 +6176,7 @@ export default function App() {
       {picking && <AreaPicker onDone={areaPicked} onCancel={() => (setPicking(null), hover(false))} hover={hover} />}
       {areaFlash && !picking && <AreaFlash key={areaFlash.id} box={areaFlash.box} label={areaFlash.label} />}
       {chatOpen && (
-        <div className="mc" style={chatStyle} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+        <div className="mc" style={chatTucked ? { ...chatStyle, visibility: "hidden", pointerEvents: "none" } : chatStyle} aria-hidden={chatTucked || undefined} data-tucked={chatTucked || undefined} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           {/* header: who, how he's doing, and three quiet buttons */}
           <div className="mc__head">
             <span className="mc__avatar" aria-hidden="true">
@@ -5872,6 +6195,9 @@ export default function App() {
             <button className="mc__icon" onClick={() => void window.milo.home.open()} title="Open Home base" aria-label="Open Home base">
               <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M10 2.5 2.5 8.6V17a.8.8 0 0 0 .8.8h4.4v-5h4.6v5h4.4a.8.8 0 0 0 .8-.8V8.6z" /></svg>
             </button>
+            <button className="mc__icon" onClick={() => window.milo.quit()} title="Turn Milo off (⌘Q)" aria-label="Turn Milo off">
+              <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" d="M10 2.8v6.4M6.1 5.2a6 6 0 1 0 7.8 0" /></svg>
+            </button>
             <button className="mc__icon" onClick={closeChat} title="Close" aria-label="Close">
               <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="m5 5 10 10M15 5 5 15" /></svg>
             </button>
@@ -5882,10 +6208,11 @@ export default function App() {
             <div className="mc__more">
               {(
                 [
-                  ["Hands-free", "Always listening for “Milo”", handsFree, () => void toggleHandsFree()],
+                  ["Hands-free", "Listens for “Milo” on this Mac. Off after 10 quiet minutes", handsFree, () => void toggleHandsFree()],
                   ["Voice", "Milo talks out loud", voice, () => setVoice((v) => !v)],
                   ["Natural voice", freeVoice ? "Off: using your Mac's free voice" : "On: the real Milo voice", !freeVoice, () => setFree(!freeVoice)],
                   ["Sounds", "Little clicks and dings", sounds, () => (setSounds(!sounds), setSoundsState(!sounds))],
+                  ...[lookRow(newLook, setNewLook)].filter((r) => r !== null),
                 ] as [string, string, boolean, () => void][]
               ).map(([label, sub, on, flip]) => (
                 <button key={label} className="mc__row" role="switch" aria-checked={on} onClick={flip}>
@@ -5918,9 +6245,10 @@ export default function App() {
               </label>
               <div className="mc__foot">
                 <button onClick={() => void window.milo.home.open()}>Account &amp; more in Home base</button>
+                <button onClick={() => setWrong({ exchange: null, list: true })}>My “got it wrong” reports</button>
                 <span>
                   <button onClick={() => window.milo.openLogs()}>Logs</button>
-                  <button className="mc__quit" onClick={() => window.milo.quit()}>
+                  <button className="mc__quit" onClick={() => window.milo.quit()} title="⌘Q">
                     Quit Milo
                   </button>
                 </span>
@@ -5961,6 +6289,11 @@ export default function App() {
                 {messages.map((m, i) => (
                   <div key={i} className={`mc__msg mc__msg--${m.role}`}>
                     {m.content}
+                    {m.role === "assistant" && messages.slice(0, i).some((x) => x.role === "user") && (
+                      <button className="mc__wrong" title="Milo got this wrong" aria-label="Milo got this wrong" onClick={() => openWrongAt(i)}>
+                        Not right?
+                      </button>
+                    )}
                   </div>
                 ))}
                 {busy && (

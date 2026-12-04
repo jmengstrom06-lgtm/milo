@@ -801,7 +801,7 @@ export default function HomeApp() {
               <div className="hb-hello">
                 <div className="hb-hellome">
                   <button className="hb-frogbtn" aria-label="Open Milo's room" onClick={() => setView("milo")}>
-                    <MiloFrog size={108} mood={heroMood} outfit={outfit} />
+                    <MiloFrog size={108} mood={heroMood} outfit={outfit} live />
                   </button>
                   <div>
                     <h1>{greeting}</h1>

@@ -45,3 +45,103 @@ describe("nightly report", () => {
     expect(build(dir)).toContain("all green");
   });
 });
+
+describe("nightly report: the week's AI cost line", () => {
+  const { weekLine } = require("../tools/nightly-report.cjs") as { weekLine: (rows: unknown[], history: unknown[], now?: number) => string };
+  const now = Date.parse("2026-12-09T08:40:00Z");
+  const night = (date: string, usd: number, stream = 0) => ({ date, suites: [{ suite: "classes", ok: true, cost_usd: usd, ...(stream ? { stream_usd: stream } : {}) }] });
+  it("adds tonight and the 6 nights before it (streamed calls too), and says what a month at that rate costs", () => {
+    const history = [night("2026-12-01T08:30:00Z", 100), night("2026-12-03T08:30:00Z", 2, 1), night("2026-12-08T08:30:00Z", 4)];
+    const line = weekLine([{ suite: "classes", cost_usd: 3, stream_usd: 0 }], history, now);
+    // Dec 1 is more than 6 days back: not counted. 3 + (2 + 1) + 4 = $10 over 3 nights
+    expect(line).toBe("Last 7 days, nightly only: $10.00 over 3 nights (about $100.00 a month at that rate). PR runs are not counted here.");
+  });
+  it("with no history it is tonight alone", () => {
+    expect(weekLine([{ suite: "router", cost_usd: 0.5 }], [], now)).toMatch(/^Last 7 days, nightly only: \$0\.50 over 1 night \(about \$15\.00 a month/);
+  });
+});
+
+describe("nightly report: off nights are not passes", () => {
+  const { build: buildWith, compare } = require("../tools/nightly-report.cjs") as {
+    build: (dir: string, prev?: unknown, expected?: string[], history?: unknown[]) => string;
+    compare: (prev: unknown, cur: unknown) => string[];
+  };
+  const write = (dir: string, s: Record<string, unknown>) => {
+    fs.mkdirSync(path.join(dir, `nightly-${s.suite}`, "status"), { recursive: true });
+    fs.writeFileSync(path.join(dir, `nightly-${s.suite}`, "status", `${s.suite}.json`), JSON.stringify(s));
+  };
+  const offNight = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightly-"));
+    write(dir, { suite: "unit", ok: true, seconds: 60, score: "Tests 2966 passed", fails: [], tail: "", mode: "full", cost_usd: 0 });
+    write(dir, { suite: "classes", ok: true, seconds: 0, score: "", fails: [], tail: "", mode: "off", cost_usd: 0 });
+    write(dir, { suite: "router", ok: true, seconds: 0, score: "", fails: [], tail: "", mode: "off", cost_usd: 0 });
+    write(dir, { suite: "doc", ok: false, seconds: 0, score: "", fails: ["FAIL BLOCKED"], tail: "", mode: "blocked", cost_usd: 0 });
+    return dir;
+  };
+
+  it("never says every suite ran in full when some were off or blocked (Dec 4: 11 suites off, report said all ran in full)", () => {
+    const md = buildWith(offNight(), null, [], []);
+    expect(md).not.toContain("Every suite ran in full tonight.");
+    expect(md).toContain("Off night, not run (nothing paid): classes, router.");
+    expect(md).toContain("Blocked by the budget (counted as failing): doc.");
+  });
+
+  it("the headline counts only suites that ran; a budget-blocked suite still counts as failing", () => {
+    const md = buildWith(offNight(), null, [], []);
+    expect(md).toContain("# Milo nightly: 1 failing");
+    expect(md).toContain("1 of 2 run passed; 2 off tonight (not run).");
+    expect(md).not.toContain("of 4 passed");
+  });
+
+  it("a budget-blocked suite after a pass is still WORSE (it fails on purpose)", () => {
+    const prev = { suites: [{ suite: "doc", ok: true, pass: 39, total: 39, mode: "full" }] };
+    const cur = { suites: [{ suite: "doc", ok: false, mode: "blocked" }] };
+    expect(compare(prev, cur)).toEqual(["- doc: WORSE (was passing)"]);
+  });
+
+  it("still says every suite ran in full on a full night", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightly-"));
+    write(dir, { suite: "unit", ok: true, seconds: 60, score: "", fails: [], tail: "", mode: "full", cost_usd: 0 });
+    write(dir, { suite: "classes", ok: true, seconds: 60, score: "40/40", fails: [], tail: "", mode: "full", cost_usd: 1 });
+    const md = buildWith(dir, null, [], []);
+    expect(md).toContain("Every suite ran in full tonight.");
+    expect(md).toContain("2 of 2 passed.");
+  });
+
+  it("an off night is never 'better (now passing)' after a failure", () => {
+    const prev = { suites: [{ suite: "classes", ok: false, pass: 30, total: 40, mode: "full" }, { suite: "unit", ok: true, mode: "full" }] };
+    const cur = { suites: [{ suite: "classes", ok: true, mode: "off" }, { suite: "unit", ok: true, mode: "full" }] };
+    const lines = compare(prev, cur);
+    expect(lines.join("\n")).not.toContain("classes: better");
+    expect(lines).toContain("- classes: not run tonight (off night); still failing from its last run");
+  });
+
+  it("an off night that follows a pass is not a change", () => {
+    const prev = { suites: [{ suite: "classes", ok: true, pass: 40, total: 40, mode: "full" }] };
+    const cur = { suites: [{ suite: "classes", ok: true, mode: "off" }] };
+    expect(compare(prev, cur)).toEqual(["No change in any suite."]);
+  });
+
+  it("all suites off is never 'all green'", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightly-"));
+    write(dir, { suite: "classes", ok: true, seconds: 0, score: "", fails: [], tail: "", mode: "off", cost_usd: 0 });
+    const md = buildWith(dir, null, [], []);
+    expect(md).toContain("# Milo nightly: nothing ran (all off)");
+    expect(md).not.toContain("all green");
+  });
+
+  it("a failure after an off night never says 'was passing'", () => {
+    const prev = { suites: [{ suite: "classes", ok: true, mode: "off" }] };
+    const cur = { suites: [{ suite: "classes", ok: false, pass: 30, total: 40, mode: "sample" }] };
+    expect(compare(prev, cur)).toEqual(["- classes: FAILING (last night was an off night)"]);
+  });
+
+  it("an off row that says it failed is still a failure, not 'off'", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightly-"));
+    write(dir, { suite: "unit", ok: true, seconds: 1, score: "", fails: [], tail: "", mode: "full", cost_usd: 0 });
+    write(dir, { suite: "classes", ok: false, seconds: 0, score: "", fails: ["boom"], tail: "", mode: "off", cost_usd: 0 });
+    const md = buildWith(dir, null, [], []);
+    expect(md).toContain("# Milo nightly: 1 failing");
+    expect(md).toContain("1 of 2 passed.");
+  });
+});

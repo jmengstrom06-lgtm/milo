@@ -37,10 +37,10 @@ const realExec: Exec = (cmd, args, opts) =>
 /** A 16 kHz mono WAV -> text. Throws on any failure. Time limit: a slow Mac gets 3x real time, plus a minute. */
 export async function transcribeLocal(
   wavFile: string,
-  o: { bin: string; model: string; threads: number; seconds: number; exec?: Exec }
+  o: { bin: string; model: string; threads: number; seconds: number; exec?: Exec; timeoutMs?: number }
 ): Promise<string> {
   const args = ["-n", "10", o.bin, "-m", o.model, "-f", wavFile, "-l", "en", "-t", String(o.threads), "-nt", "-np"];
-  const out = await (o.exec ?? realExec)("nice", args, { timeout: 60_000 + o.seconds * 3000 });
+  const out = await (o.exec ?? realExec)("nice", args, { timeout: o.timeoutMs ?? 60_000 + o.seconds * 3000 });
   return cleanTranscript(out);
 }
 
@@ -49,7 +49,8 @@ export type LocalEars = {
   ready(): boolean;
   /** Start the model download in the background (no-op if under way or paused). */
   prepare(): void;
-  run(wavFile: string, seconds: number): Promise<string>;
+  /** timeoutMs: kill the tool after this long (default: 3x real time plus a minute). */
+  run(wavFile: string, seconds: number, timeoutMs?: number): Promise<string>;
 };
 
 /** After 3 on-device failures in a row, rest 10 minutes (straight to the cloud), like the voice. */

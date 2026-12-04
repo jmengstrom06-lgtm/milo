@@ -18,7 +18,9 @@ declare global {
     summary?: string;
     actions: number;
   };
-  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean };
+  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number; newMilo?: boolean };
+  type MiloWrongInput = { student: string; milo: string; correction?: string; feature?: string; askedAt?: number | null; answeredAt?: number | null };
+  type MiloWrongSent = import("../main/wrongReport").SentReport;
   type MiloEdit = { find: string; replace: string; why: string; kind?: string; op?: "replace" | "insert" | "delete" | "style"; anchor?: string; styles?: string[]; style?: string; oldStyle?: string };
   type MiloPaperRow = { kind: "same" | "changed" | "added" | "removed" | "restyled"; text: string; segs?: { t: string; op: "=" | "+" | "-" }[]; style: string; align?: string; bold?: boolean; bullet?: string; tags: string[]; groups: number[] };
   type MiloReq = { req: string; met: boolean; note?: string };
@@ -193,7 +195,14 @@ declare global {
       fluxForce: () => void;
       fluxClose: () => void;
       onFlux: (fn: (e: MiloFluxEvent) => void) => () => void;
-      saveClip: (wav: ArrayBuffer, note?: string) => void;
+      saveClip: (wav: ArrayBuffer, addressed: boolean) => void;
+      wakeCheck: (wav: ArrayBuffer) => Promise<"woke" | "no" | "unavailable">;
+      micLive: (on: boolean) => void;
+      onMicToggle: (fn: () => void) => () => void;
+      onShutdown: (fn: () => Promise<void> | void) => () => void;
+      quietLog: (ms: number) => void;
+      clipsInfo: () => Promise<{ count: number; logs: number }>;
+      clipsDelete: () => Promise<number>;
       bridgeStatus: () => Promise<boolean>;
       screenAsk: (q: string) => Promise<{ ok: boolean; text: string }>;
       gameplan: (hint: string, brief?: { text: string; url: string; title: string }) => Promise<{ ok: true; data: GamePlan } | { ok: false; text: string }>;
@@ -358,6 +367,13 @@ declare global {
       onJob: (cb: (job: MiloJob) => void) => () => void;
       feedback: (message: string, kind?: string) => Promise<{ ok: boolean; text: string }>;
       onOpenFeedback: (cb: () => void) => () => void;
+      /** "Milo got this wrong" (src/main/wrongReport.ts): consent once, then only the flagged exchange, masked. */
+      wrongReport: {
+        consent: (yes?: boolean) => Promise<{ consented: boolean; text: string[]; version: string }>;
+        send: (input: MiloWrongInput) => Promise<{ ok: boolean; needConsent?: boolean; text: string; id?: string }>;
+        list: () => Promise<{ ok: boolean; reports: MiloWrongSent[]; text?: string }>;
+        remove: (id: string) => Promise<{ ok: boolean; text: string }>;
+      };
       activity: {
         list: () => Promise<MiloActivity[]>;
         undo: (id: string) => Promise<{ ok: boolean; text: string }>;
@@ -378,6 +394,7 @@ declare global {
       prefs: {
         get: () => Promise<MiloPrefs>;
         set: (p: Partial<MiloPrefs>) => Promise<MiloPrefs>;
+        onChange?: (cb: (p: MiloPrefs) => void) => () => void;
       };
       googleDisconnect: () => Promise<{ ready: boolean; connected: boolean; email: string | null }>;
       pause: {

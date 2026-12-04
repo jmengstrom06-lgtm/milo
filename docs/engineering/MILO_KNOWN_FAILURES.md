@@ -34,6 +34,8 @@ explains several failures. Linear: team JAK, project Milo. Source: audits + nigh
 | Math check timed out on a cold start: the 900 ms limit counted engine start-up (Mac smoke, Dec 2 and once before) | nightly mac-smoke | sandbox timing | JAK-18 | FIXED (PR #127) |
 | "List everything due tomorrow" answered with today's list; past-due item called "due today" | fake student | RC3 | JAK-16 | FIXED (PR #126: "tomorrow" is exactly the next local day; past-due kept separate) |
 | Router asked "write it or help?" for a plain essay request (1 of 124, flaky) | router bench | RC5? | JAK-19 | watch |
+| Nightly report on an off night said "all green, 15 of 15 passed" and "Every suite ran in full tonight" when 11 suites did not run; an off night after a failure would read "better (now passing)" | Dec 4 supervisor | report wording | | FIX IN PR (off-night suites listed as not run, headline counts only suites that ran; tests/nightlyReport.test.ts "off nights") |
+| GitHub skipped the 08:13 UTC nightly again (Dec 4); started by hand at 09:08 UTC | Dec 4 supervisor | best-effort cron | | watch (backup 09:47 cron + gate) |
 | Mac nightly job got no runner, cancelled after 15 min | baseline nightly | GitHub macOS capacity | | watch for recurrence |
 
 ## Inferred risks (not yet reproduced: reproduce before fixing)

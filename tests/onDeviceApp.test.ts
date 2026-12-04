@@ -84,6 +84,16 @@ describe("closing the on-device voice before Milo exits", () => {
     expect(h.closes).toBe(1);
     expect(h.exit).toHaveBeenCalledWith(0);
   });
+  it("the quit deadline's exitSafely(0, 0) exits at once even when the voice is stuck loading (quit within 3s)", async () => {
+    const m = await import("../src/main/onDevice");
+    h.loadGate = new Promise(() => {}); // a load that never finishes
+    m.localVoice.prepare();
+    await tick();
+    const t0 = Date.now();
+    await m.exitSafely(0, 0);
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(h.exit).toHaveBeenCalledWith(0);
+  });
 });
 
 describe("downloads", () => {
@@ -139,7 +149,8 @@ describe("every way Milo exits frees the voice first", () => {
   it("the normal quit holds before-quit to free the voice", () => {
     const main = fs.readFileSync(path.join(src, "main.ts"), "utf8");
     expect(main).toMatch(/app\.on\("before-quit"[\s\S]{0,300}closeLocalVoice\(\)/);
-    expect(main).toMatch(/milo:relaunch[\s\S]{0,200}await exitSafely\(0\)/);
+    // relaunch goes through the same held quit (which frees the voice first: the regex above), capped at 3s
+    expect(main).toMatch(/milo:relaunch[\s\S]{0,200}app\.relaunch\(\);\s*app\.quit\(\)/);
   });
 });
 
