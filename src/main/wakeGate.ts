@@ -10,22 +10,22 @@ import os from "node:os";
 import path from "node:path";
 import type { LocalEars } from "./whisper";
 
-/** "Milo" as a word, anywhere in the line ("hey Milo", "Milo's"), and the ways the on-device model commonly
- *  spells it when it mishears the name: mylo, mylow, milow, miloh, myelo, mielo, meelo, "my lo", "mi lo", "my-lo".
- *  "my low" is ordinary talk ("my low grade"), so it only counts right after a greeting ("hey my low").
- *  Still strict: other near misses ("mila", "milos", "smile low", "kilo", "mile long", "my lot") are a "no", so the
- *  room's talk is never sent on a guess. (pure) */
-const NAME = "(?:milo|mylo|mylow|milow|miloh|myelo|mielo|meelo|my[- ]lo|mi[- ]lo)(?:'s)?";
-const GREET = "(?:hey|hi|ok|okay|yo)";
-const END = "(?![\\w'-])";
-const WAKE = new RegExp(`\\b${NAME}${END}|\\b${GREET}[,.!]? my low${END}`, "i");
-const ALONE = new RegExp(`^(?:${GREET}[,.!]? )?(?:(?:${NAME}|my low)[ ,.!?]*){1,3}$`, "i");
+/** "Milo" as a word, anywhere in the line ("hey Milo", "Milo's"). Strict on purpose: a near miss ("my low",
+ *  "mylo", "mila") is a "no", so the room's talk is never sent on a guess. Any line that carries a request needs
+ *  this exact match. (pure) */
+const WAKE = /\bmilo(?:'s)?\b/i;
 const tidy = (text: string) => text.replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();
 export const heardWake = (text: string) => WAKE.test(tidy(text));
-/** Only "(hey) Milo" and nothing else: he wakes and waits; no request to send anywhere. (pure) */
-export const wakeAlone = (text: string) => heardWake(text) && ALONE.test(tidy(text).replace(/^[\s"'.,!?-]+/, ""));
 
-export type WakeResult = "woke" | "woke_alone" | "no" | "unavailable";
+/** The name said ALONE: the whole (short) utterance is just "Milo", optionally after hey/ok/hi/yo. Only here are
+ *  the common mishearings accepted too (mylo, mylow, milow, miloh, myelo, mielo, meelo, "my lo", "mi lo",
+ *  "my low"): "Hey Mylo." and "My low." wake him, while "my low score was a 60", "my lo mein is cold" or "Mylo is
+ *  a brand" never do. A name said alone sends nothing anywhere: he chimes and waits for the request. (pure) */
+const NAME = "(?:milo|mylo|mylow|milow|miloh|myelo|mielo|meelo|my[- ]lo|mi[- ]lo|my[- ]low)";
+const ALONE = new RegExp(`^(?:(?:hey|hi|ok|okay|yo)[,.!]? )?${NAME}(?:[ ,.!?]+${NAME}){0,2}[ .!?]*$`, "i");
+export const wakeAlone = (text: string) => ALONE.test(tidy(text).replace(/^[\s"'.,!?-]+/, ""));
+
+export type WakeResult = "woke" | "woke_alone" | "no" | "unavailable" | "busy";
 export const WAKE_CHECK_MS = 8000; // a wake check that takes longer than this counts as "no"
 
 type Deps = {
@@ -69,7 +69,8 @@ export function sweepWakeTemp(dir = WAKE_TMP, legacyDir = os.tmpdir()): number {
 let chain: Promise<unknown> = Promise.resolve();
 let waiting = 0;
 
-/** Did this short WAV say "Milo"? On-device only. One check at a time; a backlog over 3 is dropped as "no".
+/** Did this short WAV say "Milo"? On-device only. One check at a time; a backlog over 3 is not checked at all
+ *  ("busy": the mic treats it as a "no", and knows that audio is still unchecked).
  *  (The mic sends one check at a time per line; the room is for the tail of the last line and the next one.) */
 export function checkWake(wav: Buffer, d: Deps): Promise<WakeResult> {
   if (!d.local.ready()) {
@@ -78,7 +79,7 @@ export function checkWake(wav: Buffer, d: Deps): Promise<WakeResult> {
   }
   if (waiting >= 3) {
     d.log?.("wake_check", { result: "no", why: "busy" });
-    return Promise.resolve("no");
+    return Promise.resolve("busy");
   }
   waiting++;
   const run = chain.then(() => once(wav, d)).finally(() => waiting--);
@@ -98,7 +99,7 @@ async function once(wav: Buffer, d: Deps): Promise<WakeResult> {
       d.local.run(file, secs, d.timeoutMs ?? WAKE_CHECK_MS),
       new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), d.timeoutMs ?? WAKE_CHECK_MS)),
     ]);
-    const r: WakeResult = !heardWake(text) ? "no" : wakeAlone(text) ? "woke_alone" : "woke";
+    const r: WakeResult = wakeAlone(text) ? "woke_alone" : heardWake(text) ? "woke" : "no";
     d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0 }); // never the words
     return r;
   } catch (e) {

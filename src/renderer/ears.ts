@@ -9,8 +9,10 @@
 // Hands-free privacy gate: in "always" mode, when nobody is talking to Milo yet, NOTHING goes to the cloud. Each
 // line is held here and checked for "Milo" ON this Mac (wakeCheck: whisper.cpp in the main process): at the first
 // short pause or ~3 s in, then every further ~3 s while it goes on, then whatever is left when it ends. Only a
-// line that said "Milo" is handed on (streamed or transcribed in the cloud). "Hey Milo" said alone never leaves
-// the Mac at all: it just wakes him (onWake). Every other line is dropped, unheard, unsaved, unlogged. Push-to-talk, a follow-up and an answer Milo asked for skip the gate:
+// line that said "Milo" is handed on (streamed or transcribed in the cloud), and only FROM the check window that
+// heard it: whatever was said before that window (other people, up to ~18 s of it) never leaves the Mac.
+// "Hey Milo" said alone never leaves the Mac at all: it just wakes him (onWake). Every other line is dropped,
+// unheard, unsaved, unlogged. Push-to-talk, a follow-up and an answer Milo asked for skip the gate:
 // the student is clearly talking to him. (Dec 3 2026: hands-free streamed a whole class to the cloud.)
 
 export type EarMode = "off" | "once" | "always";
@@ -27,7 +29,11 @@ const MIN_VOICED_S = 0.5; // shorter than this is a cough/click, not words (unle
 // Hands-free: "Hey Milo" on its own is short (the log's voiced time: 0.06 to 0.26 s, on top of the ~0.26 s that
 // started the recording). Anything with at least this much voice after the start is checked for "Milo" on this
 // Mac before it's dropped. Less than this (a cough, a click, a door) is dropped without a check.
-export const SHORT_MIN_S = 0.12;
+export const SHORT_MIN_S = 0.15;
+/** On-device checks are rationed: at most this many per line (a 20 s line needs 7 plus the tail)... */
+export const MAX_CHECKS_LINE = 8;
+/** ...and this many per minute overall (a noisy room can't keep whisper running flat out). Over it = "no". */
+export const MAX_CHECKS_MIN = 24;
 const VOICE_RATIO = 0.45; // share of energy that must sit in the human-voice band (300-3400 Hz)
 const END_SILENCE = 28; // ~1.8 s of quiet ends the utterance (plain quiet room)
 const END_NO_VOICE = 38; // ~2.4 s without YOUR voice ends it, even if other people keep talking
@@ -44,10 +50,13 @@ export const WAKE_HEAD = Math.round((3 * RATE) / FRAME); // a hands-free line is
 export const WAKE_STEP = WAKE_HEAD; // ...then again after every ~3 s more of it, so "Milo" later in the line is heard too
 export const WAKE_OVERLAP = Math.round((1 * RATE) / FRAME); // each later check starts ~1 s back, so "Milo" is never cut in half
 const PAUSE_CHECK = 5; // ~0.3 s of quiet after some voice: check now ("Hey Milo" ... is answered sooner)
-/** "woke_alone": the audio said only "(hey) Milo", nothing else. */
-export type WakeResult = "woke" | "woke_alone" | "no" | "unavailable";
+/** "woke": the audio said "Milo" (strict spelling) with a request. "woke_alone": it said only "(hey) Milo", or a
+ *  common mishearing of just that: he wakes, and that audio is never sent anywhere. "busy": not checked (the
+ *  checker had a backlog, or the ration ran out): the same as "no", but that audio still counts as unchecked. */
+export type WakeResult = "woke" | "woke_alone" | "no" | "unavailable" | "busy";
 const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone";
-export type DropInfo = { why: "too_short" | "too_quiet_not_you" | "no_wake_word"; level: number; userLevel: number };
+/** gated: a hands-free line held for the wake word (the "missed my name" hint only counts these). */
+export type DropInfo = { why: "too_short" | "too_quiet_not_you" | "no_wake_word" | "no_words" | "mic_closed"; level: number; userLevel: number; gated: boolean };
 type Gate = "none" | "pending" | "open";
 
 export class Ears {
@@ -145,6 +154,7 @@ export class Ears {
   private scan: Promise<WakeResult> | null = null; // the on-device check under way (one at a time)
   private scanFrom = 0;
   private scanTo = 0;
+  private scanBefore = 0; // checkedTo before the check under way (restored if that check never ran)
   private checkedTo = 0; // frames of this line already checked (or being checked)
   private checks = 0;
   private uttId = 0;
@@ -152,47 +162,83 @@ export class Ears {
   private gated() {
     return this.mode === "always" && !this.expecting && !this.isAddressed();
   }
-  /** Ask this Mac whether these frames said "Milo". Never throws; no checker = "unavailable". */
+  private checkTimes: number[] = [];
+  private retryAt = 0;
+  /** Ask this Mac whether these frames said "Milo". Never throws; no checker = "unavailable"; over the
+   *  per-minute ration = "busy" (not checked, nothing sent anywhere). */
   private ask(frames: Float32Array[]): Promise<WakeResult> {
     const check = this.wakeCheck;
-    return (check ? check(encodeWav(frames, RATE)).catch(() => "no" as const) : Promise.resolve("unavailable" as const)).then((r) => {
-      if (r === "unavailable") this.onWakeUnavailable();
-      return r;
-    });
+    if (!check) {
+      this.onWakeUnavailable();
+      return Promise.resolve("unavailable");
+    }
+    const now = Date.now();
+    this.checkTimes = this.checkTimes.filter((t) => now - t < 60_000);
+    if (this.checkTimes.length >= MAX_CHECKS_MIN) {
+      this.onDebug("wake_check_rationed", { perMinute: MAX_CHECKS_MIN });
+      return Promise.resolve("busy");
+    }
+    this.checkTimes.push(now);
+    return check(encodeWav(frames, RATE))
+      .catch(() => "no" as const)
+      .then((r) => {
+        if (r === "unavailable") this.onWakeUnavailable();
+        return r;
+      });
   }
   /** Check the part of the line not checked yet (from ~1 s before it, so a word on the seam isn't lost). */
   private startCheck() {
     const id = this.uttId;
-    const from = Math.max(0, this.checkedTo - WAKE_OVERLAP);
+    const before = this.checkedTo;
+    const from = Math.max(0, before - WAKE_OVERLAP);
     const to = this.speech.length;
     this.checkedTo = to;
     this.scanFrom = from;
     this.scanTo = to;
+    this.scanBefore = before;
     this.checks++;
     const p: Promise<WakeResult> = this.ask(this.speech.slice(from, to)).then((r) => {
       if (id !== this.uttId) return r; // the line already ended: finish() reads the answer itself
       this.scan = null;
-      if (isWoke(r) && this.gate === "pending") this.wokeMidLine(r === "woke_alone" && from === 0, to);
+      if (r === "busy") {
+        // not actually checked: that audio is still unchecked (a later check, or the last one, covers it)
+        this.checkedTo = before;
+        this.retryAt = this.speech.length + PAUSE_CHECK * 3;
+      } else if (isWoke(r) && this.gate === "pending") this.wokeMidLine(r, from, to);
       return r;
     });
     this.scan = p;
   }
   /** "Milo" heard while the line is still going. */
-  private wokeMidLine(alone: boolean, to: number) {
-    if (this.mode === "off") return;
-    // Only "(hey) Milo" and quiet ever since: that's the whole line. Wake now, don't wait out the pause.
-    if (alone && this.speech.length - to <= this.quietRun + 1) {
-      const seconds = +((this.speech.length * FRAME) / RATE).toFixed(2);
-      this.resetUtterance();
-      this.onDebug("end", { reason: "wake_only", seconds, mode: this.mode });
-      this.onState("waiting");
+  private wokeMidLine(r: WakeResult, from: number, to: number) {
+    if (this.mode === "off" || this.muted) return;
+    if (r === "woke_alone") {
+      // That window was only "(hey) Milo" (or a mishearing of just that): he wakes. It is never sent anywhere,
+      // and neither is anything said before it.
+      if (this.speech.length - to <= this.quietRun + 1) {
+        // ...and quiet ever since: that's the whole line. Wake now, don't wait out the pause.
+        const seconds = +((this.speech.length * FRAME) / RATE).toFixed(2);
+        this.resetUtterance();
+        this.onDebug("end", { reason: "wake_only", seconds, mode: this.mode });
+        this.onState("waiting");
+        this.onWake(true);
+        return;
+      }
+      // ...and they kept talking: what follows is the request, said inside the window the wake just opened
+      // (the same as a new line there: no gate, trusted only as far as that window is).
+      this.speech = this.speech.slice(to);
+      this.gate = "none";
+      this.uttAddressed = true;
       this.onWake(true);
-      return;
+      this.onState("hearing");
+    } else {
+      // "Milo" with a request: the line goes on from the window that heard it. Earlier audio is let go here.
+      this.speech = this.speech.slice(from);
+      this.gate = "open";
+      this.uttAddressed = true;
+      this.onWake(false);
     }
-    this.gate = "open";
-    this.uttAddressed = true;
-    this.onWake(false);
-    // The gate is open: from here the line may stream (live words, and Flux hears when you're done).
+    // From here the line may stream (live words, and Flux hears when you're done).
     if (this.smart && !this.streaming && !this.muted) {
       this.startStream();
       this.send(this.speech);
@@ -302,6 +348,7 @@ export class Ears {
     if (!text.trim() || tooFar) {
       this.onDebug("dropped", { why: !text.trim() ? "no_words" : "too_quiet_not_you", seconds });
       this.onState("waiting");
+      this.onDropped({ why: !text.trim() ? "no_words" : "too_quiet_not_you", level, userLevel: this.userLevel, gated: false });
       return;
     }
     const once = this.mode === "once";
@@ -421,8 +468,10 @@ export class Ears {
     this.scan = null;
     this.scanFrom = 0;
     this.scanTo = 0;
+    this.scanBefore = 0;
     this.checkedTo = 0;
     this.checks = 0;
+    this.retryAt = 0;
     this.forcing = false;
     this.noVoiceRun = 0;
     this.onPause(0);
@@ -549,9 +598,10 @@ export class Ears {
     this.uttEnergy.push(rms);
     this.uttPeak = Math.max(this.uttPeak * 0.985, rms);
     this.quietRun = rms < off ? this.quietRun + 1 : 0;
-    if (this.gate === "pending" && !this.scan) {
+    if (this.gate === "pending" && !this.scan && this.checks < MAX_CHECKS_LINE - 1 && this.speech.length >= this.retryAt) {
       // On-device wake checks, one at a time: the first at ~3 s or the first short pause (whichever comes first),
-      // then one per ~3 s of new audio. A 20 s line (the hands-free cap) is at most 7 checks, never two at once.
+      // then one per ~3 s of new audio. Never two at once; at most MAX_CHECKS_LINE per line counting the last one
+      // when it ends, and MAX_CHECKS_MIN a minute overall (see ask()).
       const first = this.checks === 0;
       const paused = this.quietRun >= PAUSE_CHECK && this.uttEnergy.filter((x) => x > 0.011).length * FRAME >= RATE * SHORT_MIN_S;
       if (first ? this.speech.length >= WAKE_HEAD || paused : this.speech.length - this.checkedTo >= WAKE_STEP) this.startCheck();
@@ -609,6 +659,8 @@ export class Ears {
     const scan = this.scan;
     const scanFrom = this.scanFrom;
     const scanTo = this.scanTo;
+    const scanBefore = this.scanBefore;
+    const checks = this.checks;
     const checkedTo = this.checkedTo;
     const quietAtEnd = this.quietRun;
     const frames = this.speech;
@@ -632,29 +684,40 @@ export class Ears {
     if (gate === "pending") {
       // Hands-free, and "Milo" hasn't been heard in this line yet. It is decided ON this Mac, by the wake word
       // alone: a short "Hey Milo" or a quiet one still counts; a line without it is dropped whatever its length.
-      if (voiced * FRAME < RATE * SHORT_MIN_S) return this.dropUnaddressed(seconds, { why: "too_short", level, userLevel }); // a cough, a click: not even checked
+      const drop = (why: DropInfo["why"]) => this.dropUnaddressed(seconds, { why, level, userLevel, gated: true });
+      if (voiced * FRAME < RATE * SHORT_MIN_S) return drop("too_short"); // a cough, a click: not even checked
       void (async () => {
         let r: WakeResult = scan ? await scan : "no";
         let from = scanFrom;
         let to = scan ? scanTo : 0;
+        const covered = r === "busy" ? scanBefore : checkedTo; // a check that never ran covered nothing
         // What the checks so far haven't covered (more than just the quiet at the end): one last check.
-        if (!isWoke(r) && r !== "unavailable" && frames.length - checkedTo > quietAtEnd) {
-          from = Math.max(0, checkedTo - WAKE_OVERLAP);
+        if (!isWoke(r) && r !== "unavailable" && checks < MAX_CHECKS_LINE && frames.length - covered > quietAtEnd) {
+          from = Math.max(0, covered - WAKE_OVERLAP);
           to = frames.length;
           r = await this.ask(frames.slice(from));
         }
-        if (this.mode === "off") return;
-        if (!isWoke(r)) return this.dropUnaddressed(seconds, { why: tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word", level, userLevel });
-        // Only "(hey) Milo", start to finish: he wakes; the audio never leaves this Mac.
-        const alone = r === "woke_alone" && from === 0 && frames.length - to <= quietAtEnd + 1;
-        this.onWake(alone);
-        if (!alone) this.onUtterance(encodeWav(frames, RATE), false, forced, true);
+        // (the mic was turned off, or Milo started talking, while it was being checked: nothing goes on)
+        if (this.mode === "off" || this.muted) return drop("mic_closed");
+        if (!isWoke(r)) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
+        if (r === "woke_alone") {
+          // That window was only "(hey) Milo": he wakes. It, and everything before it, never leaves this Mac.
+          this.onWake(true);
+          // Anything said after it is the request, inside the window the wake just opened.
+          if (frames.length - to > quietAtEnd + 1) this.onUtterance(encodeWav(frames.slice(to), RATE), false, forced, false);
+          return;
+        }
+        // "Milo" with a request: handed on from the window that heard it. Earlier audio stays here.
+        this.onWake(false);
+        this.onUtterance(encodeWav(frames.slice(from), RATE), false, forced, true);
       })();
       return;
     }
     // (a line that said "Milo" is never dropped for being short or quiet)
     if (gate !== "open" && (tooShort || tooFar)) {
-      this.onDebug("dropped", { why: tooShort ? "too_short" : "too_quiet_not_you", seconds });
+      const why = tooShort ? "too_short" : "too_quiet_not_you";
+      this.onDebug("dropped", { why, seconds });
+      this.onDropped({ why, level, userLevel, gated: false });
       return; // too short to be words; keep listening
     }
     const wav = encodeWav(frames, RATE);

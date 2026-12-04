@@ -25,7 +25,7 @@ import { checkWake } from "../src/main/wakeGate";
 import { transcribe } from "../src/main/ears";
 import type { LocalEars } from "../src/main/whisper";
 
-type Wake = "woke" | "woke_alone" | "no" | "unavailable";
+type Wake = "woke" | "woke_alone" | "no" | "unavailable" | "busy";
 const FRAME = 1024;
 const tone = (amp: number) => () => {
   const f = new Float32Array(FRAME);
@@ -48,12 +48,19 @@ function makeEars(check: (wav: ArrayBuffer) => Promise<Wake>, o: { smart?: boole
   const e = new Ears();
   e.setSmart(o.smart ?? true);
   e.mode = "always";
-  const got = { utterances: [] as boolean[], transcripts: [] as { text: string; woke: boolean }[], wakes: [] as boolean[], drops: [] as string[], debug: [] as { ev: string; d: Record<string, unknown> }[] };
+  const got = { wavs: [] as number[], utterances: [] as boolean[], transcripts: [] as { text: string; woke: boolean }[], wakes: [] as boolean[], drops: [] as string[], debug: [] as { ev: string; d: Record<string, unknown> }[] };
   let addressed = false;
   e.isAddressed = () => addressed;
   e.onDebug = (ev, d) => void got.debug.push({ ev, d });
-  e.onUtterance = (_w, _p, _f, heardWake) => void got.utterances.push(!!heardWake);
-  e.onTranscript = ((t: string, _p: boolean, _f: boolean, _w: ArrayBuffer, heardWake?: boolean) => void got.transcripts.push({ text: t, woke: !!heardWake })) as Ears["onTranscript"];
+  const frames = (w: ArrayBuffer) => (w.byteLength - 44) / (FRAME * 2);
+  e.onUtterance = (w, _p, _f, heardWake) => {
+    got.wavs.push(frames(w));
+    got.utterances.push(!!heardWake);
+  };
+  e.onTranscript = ((t: string, _p: boolean, _f: boolean, w: ArrayBuffer, heardWake?: boolean) => {
+    got.wavs.push(frames(w));
+    got.transcripts.push({ text: t, woke: !!heardWake });
+  }) as Ears["onTranscript"];
   (e as unknown as { onWake: (alone: boolean) => void }).onWake = (alone) => void got.wakes.push(alone);
   (e as unknown as { onDropped: (d: { why: string }) => void }).onDropped = (d) => void got.drops.push(d.why);
   e.wakeCheck = check as Ears["wakeCheck"];
@@ -261,8 +268,8 @@ describe("privacy: without the wake word nothing goes to the cloud, on the new p
     const wav = Buffer.alloc(44 + 16000);
     try {
       for (const t of ["Hey Milo.", "Milo", "hey, mylo!", "Okay my lo", "Milo? Milo!", " Hey, my low."]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("woke_alone");
-      for (const t of ["Milo, stop.", "Hey Milo what's due", "so mylo can you look"]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("woke");
-      for (const t of ["(coughing)", "", "my low grade", "we went a mile or so", "Hey Mila."]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("no");
+      for (const t of ["Milo, stop.", "Hey Milo what's due", "so Milo can you look"]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("woke");
+      for (const t of ["(coughing)", "", "my low grade", "we went a mile or so", "Hey Mila.", "so mylo can you look"]) expect(await checkWake(wav, { local: local(t), tmpDir: tmp, log }), t).toBe("no");
       expect(JSON.stringify(log.mock.calls)).not.toMatch(/due|stop|grade|mile|look/i);
       expect(fs.readdirSync(tmp)).toEqual([]);
     } finally {
@@ -300,5 +307,149 @@ describe("3. transcribe_timeout: only when a transcription really takes 12 s", (
     await vi.advanceTimersByTimeAsync(12_000);
     expect(await p).toEqual({ ok: false, text: "busy" });
     expect(timeouts()).toHaveLength(1);
+  });
+});
+
+// ---- review fixes (Dec 4) ----
+// (in these tests a line starts on the first frame fed, so the line's frame count = the frames fed)
+const OVERLAP = 16; // WAKE_OVERLAP
+const sizes = (check: { mock: { calls: unknown[][] } }) => check.mock.calls.map((c) => ((c[0] as ArrayBuffer).byteLength - 44) / (FRAME * 2));
+const flux = (e: Ears, x: Record<string, unknown>) => (e as unknown as { handleFlux: (ev: unknown) => void }).handleFlux({ turn: 0, confidence: 1, ...x });
+
+describe("privacy: a late wake hands on only the audio from the window that heard it", () => {
+  it("wake in window 1: the line from its start (nothing came before it)", async () => {
+    const check = vi.fn(async () => "woke" as Wake);
+    const { e, got } = makeEars(check);
+    feed(e, 50, voice); // head check at WAKE_HEAD frames
+    await flush();
+    expect(cloud.audio).toHaveBeenCalledTimes(50); // every frame of the line so far, once
+    flux(e, { type: "end", text: "Milo what's due" });
+    expect(got.wavs).toEqual([50]);
+  });
+  it("wake in window 3 (~8 s in): the cloud gets window 3 onward, never the ~6 s of talk before it", async () => {
+    let n = 0;
+    const check = vi.fn(async () => (++n >= 3 ? "woke" : "no") as Wake);
+    const { e, got } = makeEars(check);
+    let fed = 0;
+    while (n < 3) {
+      feed(e, 1, voice);
+      fed++;
+      await flush();
+    }
+    const total = fed; // frames in the line when the wake word was confirmed
+    const [w1, w2, w3] = sizes(check);
+    expect(w1).toBe(WAKE_HEAD);
+    const window3Start = w1 + (w2 - OVERLAP) - OVERLAP;
+    expect(window3Start).toBeGreaterThan(70); // ~4.5 s+ of earlier talk exists...
+    expect(w3).toBe(total - window3Start);
+    expect(cloud.audio).toHaveBeenCalledTimes(total - window3Start); // ...and none of it was streamed
+    feed(e, 10, voice);
+    flux(e, { type: "end", text: "Milo what's due" });
+    expect(got.wavs).toEqual([total - window3Start + 10]); // nor handed on as a recording (the debug clip, the log)
+  });
+  it("wake in the tail (found by the last check): the recording handed on starts at the tail", async () => {
+    let n = 0;
+    const check = vi.fn(async () => (++n >= 2 ? "woke" : "no") as Wake);
+    const { e, got } = makeEars(check, { smart: false });
+    feed(e, WAKE_HEAD + 5, voice);
+    await flush();
+    feed(e, 10, voice);
+    feed(e, 40, quiet);
+    await flush();
+    const total = WAKE_HEAD + 5 + 10 + 28; // the line ends after 28 quiet frames
+    const tailStart = WAKE_HEAD - OVERLAP;
+    expect(sizes(check)).toEqual([WAKE_HEAD, total - tailStart]);
+    expect(got.utterances).toEqual([true]);
+    expect(got.wavs).toEqual([total - tailStart]);
+    nothingLeftTheMac(); // (no stream at all here; the recording goes to the app, which sends it to be transcribed)
+  });
+  it("a name-alone hit never sends its own window: only what was said after it goes on, as a go-ahead line", async () => {
+    const check = vi.fn(async () => "woke_alone" as Wake); // e.g. "My low." (a mishearing counts only alone)
+    const { e, got, address } = makeEars(check);
+    feed(e, 8, voice);
+    feed(e, 6, quiet); // the pause: checked now
+    expect(sizes(check)).toEqual([8 + 5]); // checked at the 5th quiet frame
+    feed(e, 10, voice); // they keep talking before the answer is back
+    address(true); // (the app opens the go-ahead window on the wake)
+    await flush();
+    expect(got.wakes).toEqual([true]);
+    expect(cloud.audio).toHaveBeenCalledTimes(11); // only the part after the checked window
+    flux(e, { type: "end", text: "what's due tomorrow" });
+    expect(got.transcripts).toEqual([{ text: "what's due tomorrow", woke: false }]); // not a wake-word line: no words in the log
+    expect(got.wavs).toEqual([11]);
+  });
+});
+
+describe("the on-device checks are rationed, and a check that never ran covers nothing", () => {
+  it("a busy check doesn't advance what counts as checked: the next check still covers that audio", async () => {
+    const answers: Wake[] = ["busy", "woke"];
+    const check = vi.fn(async () => answers.shift() ?? ("no" as Wake));
+    const { e, got } = makeEars(check, { smart: false });
+    feed(e, WAKE_HEAD + 30, voice);
+    await flush();
+    feed(e, 40, voice);
+    feed(e, 40, quiet);
+    await flush();
+    const s = sizes(check);
+    expect(s[0]).toBe(WAKE_HEAD);
+    expect(s[1]).toBeGreaterThan(WAKE_HEAD); // starts at frame 0 again: the head was never really checked
+    expect(got.utterances).toEqual([true]);
+    expect(got.wavs[0]).toBeGreaterThanOrEqual(s[1]); // handed on from frame 0
+  });
+  it("per minute: after the ration, sounds are dropped without a check (fail closed)", async () => {
+    const check = vi.fn(async () => "no" as Wake);
+    const { e, got } = makeEars(check);
+    for (let i = 0; i < 40; i++) {
+      feed(e, 8, voice);
+      feed(e, 40, quiet);
+      await flush();
+    }
+    expect(check).toHaveBeenCalledTimes(24); // MAX_CHECKS_MIN
+    expect(got.wakes).toHaveLength(0);
+    expect(got.utterances).toHaveLength(0);
+    expect(got.drops).toHaveLength(40);
+    nothingLeftTheMac();
+  });
+  it("under ~0.15 s of voice after the start: not checked at all", async () => {
+    const check = vi.fn(async () => "woke_alone" as Wake);
+    const { e, got } = makeEars(check);
+    feed(e, 6, voice); // 2 voiced frames (0.13 s)
+    feed(e, 40, quiet);
+    await flush();
+    expect(check).not.toHaveBeenCalled();
+    expect(got.wakes).toHaveLength(0);
+  });
+});
+
+describe("a late answer respects a mic that was muted or turned off meanwhile", () => {
+  for (const how of ["mute", "off"] as const)
+    it(`${how} while the line is being checked: no wake, nothing handed on, the drop is reported`, async () => {
+      let say: (r: Wake) => void = () => {};
+      const check = vi.fn(() => new Promise<Wake>((r) => (say = r)));
+      const { e, got } = makeEars(check, { smart: false });
+      feed(e, 20, voice);
+      feed(e, 40, quiet);
+      if (how === "mute") e.mute(true); // Milo started talking
+      else e.mode = "off";
+      say("woke");
+      await flush();
+      expect(got.wakes).toHaveLength(0);
+      expect(got.utterances).toHaveLength(0);
+      expect(got.drops).toEqual(["mic_closed"]);
+    });
+});
+
+describe("every dropped line is reported (so a go-ahead window is never left hanging)", () => {
+  it("an ungated line (inside a window) that is too short, or has no words, reports its drop", async () => {
+    const { e, got, address } = makeEars(async () => "no");
+    address(true);
+    e.setSmart(false);
+    feed(e, 6, voice);
+    feed(e, 40, quiet);
+    expect(got.drops).toEqual(["too_short"]);
+    e.setSmart(true);
+    feed(e, 20, voice);
+    flux(e, { type: "end", text: "  " });
+    expect(got.drops).toEqual(["too_short", "no_words"]);
   });
 });

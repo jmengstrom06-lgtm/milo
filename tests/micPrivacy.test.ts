@@ -74,9 +74,7 @@ describe("the log: never the words of someone not talking to Milo", () => {
   });
   it('"heard" has the words only for a line surely for Milo (wake word heard on the Mac, or push-to-talk)', () => {
     expect(app).toMatch(/bb\("heard", \{ \.\.\.\(trusted \? \{ text \} : \{ chars: text\.length \}\)/);
-    // (Dec 4: plus the one request said right after "Hey Milo" was heard on this Mac: WakeFlow.takeLine, once)
-    expect(app).toMatch(/const goAhead = !pushToTalk && !heardWake && !!wakeFlow\.current\?\.takeLine\(\);\s*const trusted = pushToTalk \|\| heardWake \|\| goAhead;/);
-    expect(app).toMatch(/if \(goAhead\) turnTrusted\.current = true;\s*else if \(trusted\) trustNow\(\);\s*else \{\s*turnTrusted\.current = false;\s*window\.milo\.quietLog\(60_000\);/);
+    expect(app).toMatch(/const trusted = pushToTalk \|\| heardWake;\s*if \(trusted\) trustNow\(\);\s*else \{\s*turnTrusted\.current = false;\s*window\.milo\.quietLog\(60_000\);/);
   });
   it("a clip is asked for only after Milo knows the line was for him", () => {
     expect(app.match(/window\.milo\.saveClip\(/g)).toHaveLength(1);

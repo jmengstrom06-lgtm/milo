@@ -20,7 +20,7 @@ const store = new Map<string, string>();
 };
 
 import { Ears, WAKE_HEAD } from "../src/renderer/ears";
-import { checkWake, heardWake, sweepWakeTemp } from "../src/main/wakeGate";
+import { checkWake, heardWake, sweepWakeTemp, wakeAlone } from "../src/main/wakeGate";
 import type { LocalEars } from "../src/main/whisper";
 
 const FRAME = 1024;
@@ -242,9 +242,28 @@ describe("checkWake: on this Mac only, never the words in the log", () => {
   });
   it("the wake word and its usual mis-hearings, anywhere in the line", () => {
     for (const t of ["Milo, open Chrome", "hey Milo", "okay so Milo what's next", "Milo's turn", "MILO."]) expect(heardWake(t), t).toBe(true);
-    // how the on-device model commonly spells the name when it mishears it (Dec 4: ~25 checks in a row said "no")
-    for (const t of ["hey mylo", "Mylo, what's due", "my lo, help", "hey mi lo", "Myelo can you look", "mylo's", "Hey, my low. What's next", "ok my-lo", "Meelo, teach me", "so milow what is this"]) expect(heardWake(t), t).toBe(true);
-    // near misses and ordinary room talk are still a "no" (fail closed): never sent on a guess
-    for (const t of ["the professor said", "smile low", "kilo grams", "mile long", "my low, help", "my low grade in stats", "mila", "hey mila", "milos", "camilo said", "my lot", "my lo-fi playlist", "mellow", "my love", "a mile or so", "me low on cash", "semi lo-res", "below"]) expect(heardWake(t), t).toBe(false);
+    // near misses are a "no" (fail closed): never sent on a guess
+    for (const t of ["the professor said", "smile low", "kilo grams", "mile long", "my low, help", "mila", "my lo", "mi lo", "hey mylo", "milos"]) expect(heardWake(t), t).toBe(false);
+    // ordinary speech that a looser match would wake on (review, Dec 4): a line with a request needs the exact name
+    for (const t of ["Okay, my low score was a 60", "ok my low back hurts", "my lo mein is cold", "a mi lo que me gusta es", "Mi lo traes", "the myelo cells", "Mylo is a brand", "yo my low key love it"]) {
+      expect(heardWake(t), t).toBe(false);
+      expect(wakeAlone(t), t).toBe(false);
+    }
+  });
+  it("the name said alone: common mishearings wake him too (nothing is sent for a name alone); anything more needs 'Milo'", async () => {
+    for (const t of ["Hey Mylo.", "My low.", "Milo", "hey, milo!", "Okay my lo", "mi lo?", "Myelo.", "Milo? Milo!", " Hey, my low."]) expect(wakeAlone(t), t).toBe(true);
+    for (const t of ["Hey Mylo, what's due", "My low grade", "so mylo can you look", "Hey Mila.", "milos", "hey", "my love", "my lot.", "Milo, stop"]) expect(wakeAlone(t), t).toBe(false);
+    const said = async (t: string) => checkWake(wav, { local: local(t), tmpDir: tmp });
+    expect(await said("Hey Mylo.")).toBe("woke_alone");
+    expect(await said("My low.")).toBe("woke_alone");
+    expect(await said("Hey Milo.")).toBe("woke_alone");
+    expect(await said("Milo, stop.")).toBe("woke");
+    for (const t of ["Hey Mylo, what's due", "so mylo can you look", "Okay, my low score was a 60", "my lo mein is cold", "Mylo is a brand"]) expect(await said(t), t).toBe("no");
+  });
+  it("a check that can't run (backlog) says so: 'busy', never a silent 'no' for audio that wasn't checked", async () => {
+    const slow = local(null);
+    const first = [0, 1, 2].map(() => checkWake(wav, { local: slow, tmpDir: tmp, timeoutMs: 30 }));
+    expect(await checkWake(wav, { local: slow, tmpDir: tmp, timeoutMs: 30 })).toBe("busy");
+    expect(await Promise.all(first)).toEqual(["no", "no", "no"]);
   });
 });
