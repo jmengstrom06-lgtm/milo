@@ -73,6 +73,8 @@ export type EngineReply = { ok: true; hit: { kind: "strict" | "unsure"; score: n
 const HIST = Math.round((2.6 * RATE) / FRAME); // ~2.6 s of recent frames, for the unsure-hit check
 const CONFIRM_BACK = 2 * RATE; // the unsure-hit check hears the 2 s before the hit
 const ENGINE_LATE_MS = 2000; // an engine answer this late: it's stuck, use the whisper gate
+/** A strict hit's second opinion (whisper on this Mac) gets this long; no answer = the line isn't trusted. */
+export const SECOND_OPINION_MS = 2500;
 const frameRms = (f: Float32Array) => {
   let s = 0;
   for (let i = 0; i < f.length; i++) s += f[i] * f[i];
@@ -192,6 +194,8 @@ export class Ears {
   private lineWoke = false; // this line was opened by "Milo" heard on this Mac (live words may show)
   private engineHeard = false; // a strict engine hit in a line already for Milo ("Milo, go" for a card)
   private confirmP: Promise<WakeResult> | null = null;
+  private secondP: Promise<WakeResult> | null = null; // a strict hit's second opinion (whisper on this Mac)
+  secondOpinionMs = SECOND_OPINION_MS;
   private confirmAt = 0;
   private uttAfterWake = false;
   private lastPartial = "";
@@ -394,6 +398,7 @@ export class Ears {
     const seconds = +((frames.length * FRAME) / RATE).toFixed(2);
     const woke = this.gate === "open"; // "Milo" was heard on this Mac earlier in this line
     const heard = this.engineHeard;
+    const second = this.secondP;
     const confirm = this.confirmLine;
     this.confirmLine = false;
     this.resetUtterance();
@@ -419,6 +424,12 @@ export class Ears {
       // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac)
       void this.ask(frames).then((r) => {
         if (this.mode !== "off") this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), r === "woke" || r === "woke_alone");
+      });
+      return;
+    }
+    if (second) {
+      void this.trusted(second, woke).then((ok) => {
+        if (this.mode !== "off") this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), ok);
       });
       return;
     }
@@ -546,6 +557,7 @@ export class Ears {
     this.lineWoke = false;
     this.engineHeard = false;
     this.confirmP = null;
+    this.secondP = null;
     this.uttAfterWake = false;
     this.lastPartial = "";
     this.scan = null;
@@ -632,8 +644,10 @@ export class Ears {
     }
     if (this.speaking && this.gate !== "pending" && this.gate !== "none") return; // this line is decided (or being checked)
     if (!this.speaking) this.openLineAt(h.at);
-    if (h.kind === "strict") this.engineWake(h.at);
-    else this.engineConfirm(h.at, h.firedAt ?? h.at);
+    if (h.kind === "strict") {
+      this.engineWake(h.at);
+      this.secondOpinion(h.at, h.firedAt ?? h.at);
+    } else this.engineConfirm(h.at, h.firedAt ?? h.at);
   }
   /** The name was heard before the mic thought anyone was talking (a soft "Milo"): the line starts at the hit. */
   private openLineAt(at: number) {
@@ -669,6 +683,27 @@ export class Ears {
       this.startStream();
       this.send(this.speech);
     }
+  }
+  /** A strict hit already woke him and the line streams. Whisper on this Mac also listens to the name, in the
+   *  background: the line's words are TRUSTED (they may start a changing action, they go in the log) only if it
+   *  hears the exact name too. Otherwise the line still runs, but like a go-ahead line: anything that changes
+   *  something waits for a click. Until the engine is proven on real voices, a false wake can't act on its own.
+   *  Logged (never words): what each said, so real false-wake numbers come from real use. */
+  private secondOpinion(at: number, firedAt: number) {
+    const clip = this.hist.filter((x) => x.at + FRAME > at - CONFIRM_BACK && x.at < firedAt).map((x) => x.f);
+    if (!this.wakeCheck) return void (this.secondP = Promise.resolve<WakeResult>("unavailable")); // (no "getting ready" bubble for this)
+    this.secondP = this.ask(clip).then((r) => {
+      this.onDebug("wake_engine_second", { whisper: r });
+      return r;
+    });
+  }
+  /** Is this engine-opened line trusted? Waits (capped) for the second opinion. Lines without one: as given. */
+  private async trusted(p: Promise<WakeResult> | null, given: boolean): Promise<boolean> {
+    if (!p) return given;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const r = await Promise.race([p, new Promise<WakeResult>((res) => (t = setTimeout(() => res("busy"), this.secondOpinionMs)))]);
+    clearTimeout(t);
+    return given && (r === "woke" || r === "woke_alone");
   }
   /** Unsure: the whisper check on this Mac hears the 2 s up to the hit first. Meanwhile the line is held here. */
   private engineConfirm(at: number, firedAt: number) {
@@ -887,6 +922,7 @@ export class Ears {
     const heard = this.engineHeard;
     const confirmP = this.confirmP;
     const confirmAt = this.confirmAt;
+    const second = this.secondP;
     const startAt = this.sampleAt - this.speech.length * FRAME; // (the line runs up to the frame just heard)
     const confirm = this.confirmLine;
     this.confirmLine = false;
@@ -994,6 +1030,7 @@ export class Ears {
       });
       return;
     }
+    if (second) return void this.trusted(second, gate === "open").then((ok) => this.mode !== "off" && this.onUtterance(wav, once, forced, ok));
     this.onUtterance(wav, once, forced, gate === "open");
   }
 }

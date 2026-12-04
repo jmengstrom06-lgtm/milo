@@ -12,6 +12,7 @@ import { NMEL } from "../../src/main/wakeFeatures";
 const SR = 16000;
 const FRAME = 1024;
 type PosMeta = { end: number; form: string; text: string; voice: string; speed: number };
+type NegSeg = { from: number; to: number; kind: string; text: string; voice: string };
 
 export function readWav(file: string): Float32Array {
   const b = fs.readFileSync(file);
@@ -72,7 +73,7 @@ async function main() {
   const cfgFile = path.join(modelDir, "milo-wake.json");
   const cfg = fs.existsSync(cfgFile) ? readWakeConfig(modelDir) : { strict: 0.9, unsure: 0.5, model: path.join(modelDir, "milo-wake.onnx") };
   const { score: sc, release } = await scorerFor(cfg.model);
-  const data: Record<string, { pos: { s: number; at: number }[]; neg: { s: number; at: number }[]; ends: number[]; meta: PosMeta[]; negS: number; cpuMs: number; audioS: number }> = {};
+  const data: Record<string, { pos: { s: number; at: number }[]; neg: { s: number; at: number }[]; ends: number[]; meta: PosMeta[]; negS: number; segs: NegSeg[]; cpuMs: number; audioS: number }> = {};
   for (const cond of ["quiet", "noisy"]) {
     if (!fs.existsSync(path.join(dir, `${cond}_pos.wav`))) continue;
     const meta = JSON.parse(fs.readFileSync(path.join(dir, `${cond}_pos.json`), "utf8")) as PosMeta[];
@@ -80,7 +81,9 @@ async function main() {
     const nx = readWav(path.join(dir, `${cond}_neg.wav`));
     const p = await trace(px, sc);
     const n = await trace(nx, sc);
-    data[cond] = { pos: p.steps, neg: n.steps, ends: meta.map((m) => m.end), meta, negS: nx.length / SR, cpuMs: p.cpuMs + n.cpuMs, audioS: (px.length + nx.length) / SR };
+    const segFile = path.join(dir, `${cond}_neg.json`);
+    const segs = fs.existsSync(segFile) ? (JSON.parse(fs.readFileSync(segFile, "utf8")) as NegSeg[]) : [];
+    data[cond] = { pos: p.steps, neg: n.steps, ends: meta.map((m) => m.end), meta, negS: nx.length / SR, segs, cpuMs: p.cpuMs + n.cpuMs, audioS: (px.length + nx.length) / SR };
     console.log(`${cond}: ${meta.length} names, ${(nx.length / SR / 60).toFixed(1)} min without the name`);
   }
   await release();
@@ -137,6 +140,27 @@ async function main() {
   console.log(`latency, end of "Milo" to hit:  p50 ${all.p50} ms, p90 ${all.p90} ms, max ${all.max} ms (+ up to 64 ms mic frame + IPC)`);
   console.log(`CPU: ${(cpu * 100).toFixed(2)}% of one core on this machine (features + model)`);
   for (const [f, [a, b]] of Object.entries(all.byForm)) console.log(`  ${f.padEnd(18)} ${a}/${b}`);
+  // where the hits without the name came from: ordinary talk, or the sound-alike phrases
+  const byKind: Record<string, { strict: number; unsure: number; s: number; texts: Record<string, number> }> = {};
+  for (const c of conds) {
+    const d = data[c];
+    for (const g of d.segs) {
+      byKind[g.kind] = byKind[g.kind] ?? { strict: 0, unsure: 0, s: 0, texts: {} };
+      byKind[g.kind].s += (g.to - g.from) / SR;
+    }
+    for (const h of replay(d.neg, th)) {
+      const g = d.segs.find((x) => h.firedAt >= x.from && h.firedAt <= x.to + 0.6 * SR) ?? { kind: "gap", text: "" };
+      byKind[g.kind] = byKind[g.kind] ?? { strict: 0, unsure: 0, s: 0, texts: {} };
+      byKind[g.kind][h.kind]++;
+      const k = `${h.kind}: ${g.text.slice(0, 40)}`;
+      byKind[g.kind].texts[k] = (byKind[g.kind].texts[k] ?? 0) + 1;
+    }
+  }
+  for (const [k, v] of Object.entries(byKind)) {
+    const h = v.s / 3600;
+    console.log(`  without the name, ${k}: ${(h * 60).toFixed(1)} min of speech, strict ${v.strict} (${(v.strict / Math.max(h, 1e-9)).toFixed(2)}/h), unsure ${v.unsure} (${(v.unsure / Math.max(h, 1e-9)).toFixed(1)}/h)`);
+    if (args.includes("--why")) for (const [t, n] of Object.entries(v.texts).sort((a, b) => b[1] - a[1]).slice(0, 25)) console.log(`      ${n}x ${t}`);
+  }
 }
 
 if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module) {

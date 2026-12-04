@@ -1,0 +1,6 @@
+{
+  "model": "milo-wake.onnx",
+  "strict": 0.999,
+  "unsure": 0.5,
+  "note": "strict: opens the line at once. unsure: whisper on this Mac confirms first. Strict is set at the top of the scale on purpose (privacy first) until real voices are measured on Jake's Mac."
+}

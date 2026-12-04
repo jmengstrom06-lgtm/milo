@@ -81,12 +81,16 @@ def main():
         sf.write(os.path.join(out, f"{cond}_pos.wav"), np.concatenate(pieces), SR, subtype="PCM_16")
         json.dump(meta, open(os.path.join(out, f"{cond}_pos.json"), "w"), indent=0)
         # negatives
-        pieces, kinds = [], {}
+        pieces, kinds, segs, t = [], {}, [], 0
         for r in [r for r in recs if not r["kind"].startswith("pos")]:
             x = wav(a.data, split, r)
-            seg = np.concatenate([np.zeros(int(crng.uniform(0.15, 0.8) * SR), np.float32), x])
+            gap = int(crng.uniform(0.15, 0.8) * SR)
+            seg = np.concatenate([np.zeros(gap, np.float32), x])
             pieces.append(room(seg))
+            segs.append({"from": t + gap, "to": t + len(seg), "kind": r["kind"], "text": r["text"][:80], "voice": r["voice"]})
+            t += len(seg)
             kinds[r["kind"]] = kinds.get(r["kind"], 0) + len(x) / SR
+        json.dump(segs, open(os.path.join(out, f"{cond}_neg.json"), "w"))
         neg = np.concatenate(pieces) if pieces else np.zeros(SR, np.float32)
         sf.write(os.path.join(out, f"{cond}_neg.wav"), neg, SR, subtype="PCM_16")
         print(cond, "positives", len(meta), "negative minutes", round(len(neg) / SR / 60, 1), {k: round(v / 60, 1) for k, v in kinds.items()})

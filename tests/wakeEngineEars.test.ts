@@ -88,7 +88,7 @@ beforeEach(() => {
 
 describe("1. a strict hit: he wakes at once, and only audio from the hit on may leave the Mac", () => {
   it("'so I told my friend ... Hey Milo, what's due': chime now, the cloud's first frame is the hit frame", async () => {
-    const { e, got, check } = makeEars({ plan: { at: sampleOf(30) + 500, kind: "strict" } }); // "Milo" ends in frame 31 (n=31)
+    const { e, got, check } = makeEars({ check: async () => "woke_alone", plan: { at: sampleOf(30) + 500, kind: "strict" } }); // "Milo" ends in frame 31 (n=31)
     feed(e, 4, quiet); // frames 1-4: a warm-up answer, so the engine counts as ready
     await flush();
     feed(e, 26, voice); // frames 5-30: someone else talking, then "Hey Milo"
@@ -101,8 +101,30 @@ describe("1. a strict hit: he wakes at once, and only audio from the hit on may 
     feed(e, 10, voice); // "what's due tomorrow" streams live
     expect(sentFrames()).toEqual([31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
     flux(e, { type: "end", turn: 0, text: "what's due tomorrow", confidence: 1 });
-    expect(got.transcripts).toEqual([{ text: "what's due tomorrow", woke: true }]); // trusted: "Milo" was heard on this Mac
-    expect(check).not.toHaveBeenCalled(); // no slow whisper check at all
+    await flush();
+    expect(got.transcripts).toEqual([{ text: "what's due tomorrow", woke: true }]); // trusted: whisper heard the name too
+    // whisper ran once, in the background, on the ~2 s up to the name (never before the chime, never the line)
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(((check.mock.calls[0][0] as ArrayBuffer).byteLength - 44) / (FRAME * 2)).toBeLessThanOrEqual(33);
+    expect(got.debug.find((x) => x.ev === "wake_engine_second")?.d).toEqual({ whisper: "woke_alone" });
+  });
+  it("whisper doesn't hear the name (a sound-alike, 'my low score...'): the line runs untrusted, so nothing changing can start without a click", async () => {
+    const { e, got } = makeEars({ check: async () => "no", plan: { at: sampleOf(8) + 500 } });
+    feed(e, 12, voice);
+    await flush();
+    expect(got.wakes).toEqual([[true, false]]); // (he still woke at once)
+    flux(e, { type: "end", turn: 0, text: "score was a forty", confidence: 1 });
+    await flush();
+    expect(got.transcripts).toEqual([{ text: "score was a forty", woke: false }]);
+  });
+  it("whisper too slow (over 2.5 s): untrusted, never held forever", async () => {
+    const { e, got } = makeEars({ check: () => new Promise(() => {}), plan: { at: sampleOf(8) + 500 } });
+    e.secondOpinionMs = 30;
+    feed(e, 12, voice);
+    await flush();
+    flux(e, { type: "end", turn: 0, text: "open my notes", confidence: 1 });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(got.transcripts).toEqual([{ text: "open my notes", woke: false }]);
   });
   it("the hit is answered within one frame of the name ending (well under 300 ms)", async () => {
     const { e, got } = makeEars({ plan: { at: sampleOf(12) + 100 } });
@@ -323,15 +345,17 @@ describe("5. end of turn after a wake: 700 ms, or longer mid-thought", () => {
     expect(ms).toBeGreaterThan(3000);
   });
   it("built-in pause detection after a wake: ~700 ms of quiet ends the line (it was ~1.8 s)", async () => {
-    const { e, got } = makeEars({ smart: false, plan: { at: sampleOf(6) + 10 } });
+    const { e, got } = makeEars({ smart: false, check: async () => "woke", plan: { at: sampleOf(6) + 10 } });
     feed(e, 7, voice);
     await flush();
     feed(e, 20, voice);
     let i = 0;
-    while (!got.utterances.length && i < 60) {
+    while (!got.debug.some((x) => x.ev === "end") && i < 60) {
       tick(e, quiet);
       i++;
     }
+    await flush();
+    expect(got.debug.find((x) => x.ev === "end")?.d.reason).toBe("silence_after_wake");
     expect(i * 64).toBeGreaterThanOrEqual(700);
     expect(i * 64).toBeLessThan(800);
     expect(got.utterances[0].woke).toBe(true);

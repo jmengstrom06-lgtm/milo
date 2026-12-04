@@ -56,6 +56,7 @@ def main():
     ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--shard", default="0/1", help="i/n: make only every n-th voice starting at i (run in parallel)")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--speech-only", action="store_true", help="only more ordinary speech (no names, no near misses)")
     ap.add_argument("--voices", default="", help="only these voices (comma list; blends are skipped)")
     a = ap.parse_args()
     shard_i, shard_n = (int(s) for s in a.shard.split("/"))
@@ -117,7 +118,9 @@ def main():
 
     for vi, (name, v1, v2, w) in enumerate(voices):
         vr = random.Random(f"{a.seed}-{a.split}-{name}")
-        if a.split == "train":
+        if a.speech_only:
+            pass
+        elif a.split == "train":
             pos = [(t, "pos_alone") for t in T.ALONE] + [(t, "pos_prefix") for t in T.PREFIX]
             for j, (t, kind) in enumerate(pos):
                 for r in range(2 if kind == "pos_alone" else 1):  # the name alone twice (two speeds)
@@ -131,9 +134,9 @@ def main():
                         say(f"{name}-p{j}-{sp}", name, v1, v2, w, t, sp, "pos_alone" if form in ("alone", "end") else "pos_prefix")
                     j += 1
             near = T.DEC4 + T.SOUNDALIKE
-        for j, t in enumerate(near):
+        for j, t in enumerate([] if a.speech_only else near):
             say(f"{name}-n{j}", name, v1, v2, w, t, vr.uniform(0.8, 1.25), "neg_near")
-        if v1[0] == "e" or vr.random() < 0.15:
+        if not a.speech_only and (v1[0] == "e" or vr.random() < 0.15):
             for j, t in enumerate(T.SPANISH):
                 say(f"{name}-s{j}", name, v1, v2, w, t, vr.uniform(0.85, 1.2), "neg_near", lang="es")
         # ordinary speech: everyday talk, lectures, TV, and book sentences (about per_voice_s seconds)

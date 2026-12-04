@@ -140,13 +140,39 @@ class Net(nn.Module):
         return torch.sigmoid(self.head(self.body(x)).squeeze(-1))
 
 
-def batches(streams, rng, bs, steps):
+def window_lists(streams):
     pos = [(i, k) for i, s in enumerate(streams) for k, l in zip(s.ends, s.labels) if l == 1]
     neg = [(i, k) for i, s in enumerate(streams) for k, l in zip(s.ends, s.labels) if l == 0]
     print(f"  windows: {len(pos)} positive, {len(neg)} negative", flush=True)
+    return pos, neg
+
+
+def stack(streams, pick):
+    return np.stack([streams[i].mel[k - F.CTX + 1 : k + 1] for i, k in pick]).astype(np.float32)
+
+
+def mine(net, streams, neg, rng, n=60000, keep=6000):
+    """The negatives the model likes most right now (hard negatives), from a random sample."""
+    net.eval()
+    sample = [neg[j] for j in rng.integers(len(neg), size=n)]
+    scores = []
+    with torch.no_grad():
+        for b in range(0, n, 1024):
+            scores.append(net(torch.from_numpy(stack(streams, sample[b : b + 1024]))).numpy())
+    sc = np.concatenate(scores)
+    top = np.argsort(-sc)[:keep]
+    net.train()
+    print(f"  mined {keep} hard negatives (score >= {sc[top[-1]]:.3f}; {int((sc > 0.5).sum())} of {n} over 0.5)", flush=True)
+    return [sample[j] for j in top]
+
+
+def batches(streams, rng, bs, steps, pos, neg, hard):
     for _ in range(steps):
-        pick = [pos[j] for j in rng.integers(len(pos), size=bs // 4)] + [neg[j] for j in rng.integers(len(neg), size=bs - bs // 4)]
-        x = np.stack([streams[i].mel[k - F.CTX + 1 : k + 1] for i, k in pick]).astype(np.float32)
+        nh = (bs - bs // 4) // 3 if hard else 0
+        pick = [pos[j] for j in rng.integers(len(pos), size=bs // 4)] + [neg[j] for j in rng.integers(len(neg), size=bs - bs // 4 - nh)]
+        if nh:
+            pick += [hard[j] for j in rng.integers(len(hard), size=nh)]
+        x = stack(streams, pick)
         y = np.array([1.0] * (bs // 4) + [0.0] * (bs - bs // 4), np.float32)
         # SpecAugment-lite: a few masked mel bands
         for b in range(bs):
@@ -166,6 +192,7 @@ def main():
     ap.add_argument("--neg-var", type=int, default=4)
     ap.add_argument("--noise-minutes", type=float, default=15)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--neg-weight", type=float, default=2.0)
     ap.add_argument("--threads", type=int, default=1, help="more threads is slower on a busy 2-core box")
     ap.add_argument("--cache", default="", help="save/load the augmented features here (fast reruns)")
     a = ap.parse_args()
@@ -189,13 +216,17 @@ def main():
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-3)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=3e-3, total_steps=a.epochs * a.steps)
     lossf = nn.BCELoss()
+    pos, neg = window_lists(streams)
+    hard = []
     for ep in range(a.epochs):
         net.train()
+        if ep >= 3 and ep % 3 == 0:
+            hard = mine(net, streams, neg, rng)
         tot, t0 = 0.0, time.time()
-        for x, y in batches(streams, rng, 256, a.steps):
+        for x, y in batches(streams, rng, 256, a.steps, pos, neg, hard):
             p = net(x)
-            # misses and false wakes both matter; false wakes a bit more (privacy)
-            w = torch.where(y > 0.5, torch.tensor(1.0), torch.tensor(1.5))
+            # misses and false wakes both matter; false wakes more (privacy)
+            w = torch.where(y > 0.5, torch.tensor(1.0), torch.tensor(a.neg_weight))
             loss = (nn.functional.binary_cross_entropy(p.clamp(1e-6, 1 - 1e-6), y, reduction="none") * w).mean()
             opt.zero_grad()
             loss.backward()
