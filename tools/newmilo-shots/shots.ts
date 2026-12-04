@@ -73,22 +73,21 @@ async function main() {
     await sleep(1200);
     await shoot("ink-3-calm", theme);
     await nm("live", { stepsDone: 0, stepsTotal: 0 });
-    // the Signature: rest, then a move across the stage
+    // the Dive, frame by frame on a hand-stepped clock: settle, under (crest mid-travel), surfacing, resolved
     await set("rest");
-    await nm("place", -40);
+    await nm("place", 0);
     await sleep(1000);
-    await set("signature");
-    const moving = nm("move", -40, 160, 1100);
-    await sleep(200);
-    await shoot("signature-1-flourish", theme);
-    await sleep(500);
-    await shoot("signature-2-writing", theme);
-    await moving;
-    await set("rest");
-    await sleep(250);
-    await shoot("signature-3-curling-into-J", theme);
-    await sleep(900);
-    await shoot("signature-4-settled", theme);
+    await nm("manual", true);
+    await nm("dive", 220);
+    await nm("advance", 0.17);
+    await shoot("dive-1-settle", theme);
+    await nm("advance", 0.38);
+    await shoot("dive-2-under", theme);
+    await nm("advance", 0.22);
+    await shoot("dive-3-surfacing", theme);
+    await nm("advance", 1.6);
+    await shoot("dive-4-resolved", theme);
+    await nm("manual", false);
     await nm("place", 120);
   };
   for (const theme of ["dark", "light"] as const) await act(page, theme);
