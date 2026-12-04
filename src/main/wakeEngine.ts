@@ -16,11 +16,15 @@ export const STEP = 8; // frames per step (80 ms)
 export const STEP_SAMPLES = STEP * HOP; // 1280
 /** After a hit, the same name can't fire again for this long. */
 export const REFRACTORY_MS = 1500;
+/** The model fires up to ~300 ms after the name ends (that is what it was trained on). The line opens this far
+ *  before the moment it fired, so the first word of the request isn't clipped; at most that is the end of the name
+ *  itself, never what was said before it. */
+export const OPEN_BACK = 3200; // 200 ms
 
 export type WakeHitKind = "strict" | "unsure";
-/** at = the absolute sample (counted from the mic's first sample) the wake word ended by: audio from here on is
- *  the only audio that may leave the Mac. */
-export type WakeHit = { kind: WakeHitKind; score: number; at: number };
+/** at = the absolute sample (counted from the mic's first sample) where the line opens: about where the name ended.
+ *  Audio from here on is the only audio that may leave the Mac. firedAt = the newest sample when it fired. */
+export type WakeHit = { kind: WakeHitKind; score: number; at: number; firedAt: number };
 export type Thresholds = { strict: number; unsure: number };
 /** Scores the last 1.0 s of log-mel ([CTX * NMEL], oldest frame first). */
 export type Scorer = (mel: Float32Array) => Promise<number>;
@@ -99,7 +103,7 @@ export class Decider {
     if (at < this.quietUntil) return null;
     const fire = (kind: WakeHitKind, score: number, a: number): WakeHit => {
       this.quietUntil = at + (REFRACTORY_MS * 16000) / 1000;
-      return { kind, score: +score.toFixed(3), at: a };
+      return { kind, score: +score.toFixed(3), at: Math.max(0, a - OPEN_BACK), firedAt: a };
     };
     if (s >= this.th.strict) return fire("strict", s, at);
     if (waiting) return fire("unsure", Math.max(waiting.score, s), waiting.at); // one step later, still not sure

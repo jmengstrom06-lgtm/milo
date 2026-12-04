@@ -1,59 +1,62 @@
-# Wake word options: is openWakeWord worth adding?
+# Wake word: Milo's own engine
 
-Investigation only (Dec 4 2026), nothing added. Facts from the openWakeWord README; (check) = from memory.
+Dec 4 2026. Was an investigation ("is openWakeWord worth adding?"); now built. "Milo" is heard by Milo's own small
+model on the Mac in a fraction of a second, with the whisper check as backup.
 
-## Today
+## License gate (checked Dec 4 2026)
 
-- "Milo" is heard by whisper.cpp on the Mac (`src/main/wakeGate.ts`): a short clip is transcribed and the text
-  is matched against the name and its common misspellings.
-- Cost: about 2.2 s per check (Dec 4 logs). That is the floor on how fast the chime can come.
-- It transcribes, it does not detect: it guesses spellings ("my low"), so we keep a list.
+| Piece | License | Verdict |
+|---|---|---|
+| openWakeWord code | Apache 2.0 | Fine, but we don't ship it. We copied the design (80 ms steps, a small classifier), not the code. |
+| openWakeWord `melspectrogram.onnx`, `embedding_model.onnx` | Unclear. README: "All of the included pre-trained models are licensed under CC BY-NC-SA 4.0" (non-commercial). The embedding is a re-implementation of Google's Apache 2.0 model, but the repo never carves it out. Five GitHub issues ask exactly this (#313, #338, #346, #348, #357); none has a maintainer answer. | **Blocked.** Not shipped, not used. |
+| Google's original `speech_embedding` (TF Hub / Kaggle) | Apache 2.0 per openWakeWord's README (not confirmed: the Kaggle page doesn't show a license to our fetcher) | Would be the clean substitute, but this build box's network refuses tfhub.dev, kaggle.com and storage.googleapis.com. Not used. |
+| **What we ship:** our own log-mel features + a small CNN trained from scratch | Ours (Milo's license) | **Clean.** No third-party weights inside. |
+| onnxruntime-node 1.23.2 | MIT | Already shipped (Kokoro). No new dependency. |
+| Kokoro-82M (the voices that made the training audio) | Apache 2.0, "deployed in numerous projects and commercial APIs" (model card). Voices are in the same Apache repo. | Fine. Only used to make data; nothing of it is in the model. Downloaded via kokoro-onnx's GitHub release (kokoro-onnx: MIT). |
+| espeak-ng (turns text into phonemes for Kokoro, at data time only) | GPL-3 | Fine: a tool we run, not shipped. Its output isn't covered. |
+| Text | Our own sentences + Project Gutenberg (public domain, NLTK's selection) | Fine. |
+| Noise, music, rooms | Made from numbers (`tools/wakeword/augment.py`) | Fine. |
+| Ruled out | Porcupine (paid). Piper voices (each voice has its dataset's license, some non-commercial; their host was blocked anyway). Real speech corpora such as LibriSpeech (CC BY 4.0 would be fine, but openslr.org, Hugging Face and archive.org are blocked here). | |
 
-## What openWakeWord is
+Verdict: clean path found and used. If Jake wants the stronger Google embedding later: allow kaggle.com (or
+tfhub.dev) on the network, convert Google's model ourselves, confirm its Apache 2.0 page, retrain the classifier.
 
-- A wake word detector that runs all the time on 80 ms frames of 16 kHz audio. Fully on-device, free.
-- Three small models in a row: a mel spectrogram, a shared speech embedding (Google's, re-implemented), then a
-  tiny classifier per wake word. Only the classifier is trained for a new phrase.
-- Light: one Raspberry Pi 3 core runs 15 to 20 models in real time (README).
-- Stated goal: under 5% missed wakes, under 0.5 false wakes per hour after tuning (README: small samples).
+## How it works
 
-## Could it run in Milo (Electron, macOS arm64)?
+- `src/main/wakeFeatures.ts`: 16 kHz audio, 25 ms windows every 10 ms, 40 log-mel bands. Same numbers as the
+  training side (`tools/wakeword/features.py`); a test checks they match.
+- `src/main/wakeEngine.ts`: every 80 ms, the model scores the last 1.0 s. `strict` hit = open the line now.
+  `unsure` hit = the whisper check on the Mac confirms first. 1.5 s refractory. Runs in the main process on
+  onnxruntime-node, 1 thread. The line opens ~200 ms before the moment it fired (about where the name ended), so the
+  first word of the request isn't clipped; nothing said before the name is ever sent.
+- `src/renderer/ears.ts`: the mic sends every frame (hands-free, mic on, Milo not talking, not quiet hours). Strict
+  hit: chime and listening at once, the go-ahead window opens, the line streams from the hit. While the engine hears a
+  whole line, the slow whisper checks are skipped for it. Engine not loaded, failed, stuck (2 s) or paused: the
+  whisper gate, exactly as before. A failure is logged once as a label (`"ears","wake_engine_off"` /
+  `"wake_engine_fallback"`), never words.
+- Quiet hours pause the engine (as asked); the whisper gate covers those hours, so hands-free still works then,
+  just slower. If Jake would rather keep the fast engine on in quiet hours, delete one line in App.tsx
+  (`e.enginePaused`).
+- After a wake: Flux decides the end of turn, with a 700 ms local backstop (was 1.8 to 3.2 s); words that stop
+  mid-thought ("and", "so", "the", "of", "to", "um", "uh", "like") get up to 1.5 s more. Before a wake: unchanged.
+- Live words under Milo only for a line after a wake (or push-to-talk); faded while arriving, solid when final.
 
-- Yes, but it is a port, not a drop-in. The project is Python. The README says browser JavaScript is not on its
-  roadmap; the models are ONNX, so the runtime is fine, but the audio plumbing around them must be rewritten.
-- Likely shape: `onnxruntime-node` in the main process (has darwin-arm64 builds) (check), fed 80 ms frames from
-  the renderer over the existing audio path. Roughly 200 to 300 lines of TypeScript for buffering, the mel and
-  embedding windows, and the score smoothing. A native addon means one more thing to sign and notarize.
-- Or `onnxruntime-web` (WASM) in the renderer: no native addon, a bit slower, still fast enough.
-- Size: the ONNX files are a few MB together (check); onnxruntime-node adds tens of MB (check).
+## Retrain
 
-## Training a "hey milo" model
+```
+pip install --break-system-packages torch onnx onnxscript kokoro-onnx soundfile scipy
+# kokoro-v1.0.onnx and voices-v1.0.bin from github.com/thewh1teagle/kokoro-onnx/releases (model-files-v1.0)
+# gutenberg.zip from raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/, unzipped
+python3 tools/wakeword/gen_tts.py --split train --out $DATA --kokoro $KOKORO --shard 0/2   # and 1/2, in parallel
+python3 tools/wakeword/gen_tts.py --split test  --out $DATA --kokoro $KOKORO --shard 0/2   # and 1/2
+python3 tools/wakeword/train.py --data $DATA --out assets/wake/milo-wake.onnx
+python3 tools/wakeword/make_clipset.py --data $DATA --set val && npm run eval:wake -- $DATA/clipset_val --pick
+python3 tools/wakeword/make_clipset.py --data $DATA --set test && npm run eval:wake -- $DATA/clipset_test
+```
 
-- Trained on synthetic speech (text-to-speech voices saying the phrase), plus lots of "not the phrase" audio.
-  A Colab notebook makes a basic model in under an hour; the README says to use several thousand examples and
-  that the simple notebook is not meant for production quality.
-- "Milo" is short and sounds like "my low", "mellow", "Mila". Short names false-wake more. "Hey Milo" as the
-  trained phrase is safer than "Milo" alone, which changes what students may say.
-- Needs a real-voice test before shipping (20+ people, a classroom recording). That is the real work.
+The clip audio is not committed (hundreds of MB). `tests/fixtures/wake/` holds a small fixed sample that vitest runs
+through the real model.
 
-## License
+## Results
 
-- Code: Apache 2.0. Fine for Milo.
-- The ready-made models: CC BY-NC-SA 4.0 (non-commercial). We would not ship those anyway.
-- Our own "hey milo" classifier: the README does not say. It sits on the shared embedding model (Google's
-  original is Apache 2.0) (check), and the training negatives may carry their own terms. Needs a real check
-  before a paid launch.
-
-## How it would fit the privacy gate
-
-- Same rule, stronger: nothing leaves the Mac until the detector fires. It would replace "cut a line, then
-  transcribe it" with "fire the instant the name is said", so the chime comes in about 0.1 to 0.3 s, not 2 to 4 s.
-- Keep whisper as a second check for a while: wake fires, whisper confirms on the same audio, log disagreements
-  (never the words). That gives real false-wake numbers before trusting it alone.
-
-## Verdict
-
-- Feasible, and the only way to get an instant chime. Not a quick win: a JS port, a new native dependency, a
-  custom model, and a real-voice test set. About 1 to 2 weeks to do properly.
-- Do it if the pilot shows the fixed whisper gate is still too slow or deaf. Cheaper first: whisper's
-  `--prompt "Milo"` and a smaller audio context for short clips (both need real audio on Jake's Mac).
+See "Measured" below (filled in by the run that produced the shipped model).

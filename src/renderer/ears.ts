@@ -69,7 +69,7 @@ const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone" || r === "w
 export type DropInfo = { why: "too_short" | "too_quiet_not_you" | "no_wake_word" | "no_words" | "mic_closed" | "after_name"; level: number; userLevel: number; gated: boolean };
 type Gate = "none" | "pending" | "open" | "discard" | "confirm"; // discard: the rest of this line is thrown away on this Mac; confirm: an unsure engine hit is being checked on this Mac (nothing sent)
 /** The wake engine's answer for one frame (src/main/wakeEngine.ts FeedReply). */
-export type EngineReply = { ok: true; hit: { kind: "strict" | "unsure"; score: number; at: number } | null } | { ok: false; why: string };
+export type EngineReply = { ok: true; hit: { kind: "strict" | "unsure"; score: number; at: number; firedAt?: number } | null } | { ok: false; why: string };
 const HIST = Math.round((2.6 * RATE) / FRAME); // ~2.6 s of recent frames, for the unsure-hit check
 const CONFIRM_BACK = 2 * RATE; // the unsure-hit check hears the 2 s before the hit
 const ENGINE_LATE_MS = 2000; // an engine answer this late: it's stuck, use the whisper gate
@@ -185,6 +185,7 @@ export class Ears {
   private engineReady = false; // its last answer was a real one (loaded and running)
   private engineFed = false; // it heard the frame before this one
   private engineSent: number[] = []; // when each unanswered frame was sent
+  private slowLogged = false;
   private sampleAt = 0; // absolute sample of the next frame (the engine's clock)
   private hist: { at: number; f: Float32Array }[] = [];
   private lineCovered = false; // the engine heard this whole line (no whisper checks needed for it)
@@ -585,7 +586,14 @@ export class Ears {
       return;
     }
     const now = Date.now();
-    if (this.engineSent.length && now - this.engineSent[0] > ENGINE_LATE_MS) return this.engineFailed("late");
+    if (this.engineSent.length && now - this.engineSent[0] > ENGINE_LATE_MS) {
+      // behind (the main process was busy, or it hangs): the whisper gate covers until it answers again
+      this.engineSent = [];
+      this.engineReady = false;
+      this.lineCovered = false;
+      if (!this.slowLogged) this.onDebug("wake_engine_slow", {});
+      this.slowLogged = true;
+    }
     if (!this.engineFed) this.engineReady = false; // (a fresh start: covered again once it answers)
     this.engineFed = true;
     this.engineSent.push(now);
@@ -606,7 +614,7 @@ export class Ears {
     this.onDebug("wake_engine_fallback", { why });
   }
   private onEngine(r: EngineReply) {
-    this.engineSent.shift();
+    this.engineSent.shift(); // (after a slow spell the list was cleared: an extra shift is harmless)
     if (!this.engineOk) return;
     if (!r || !r.ok) {
       if (r?.why === "failed") return this.engineFailed("failed");
@@ -617,7 +625,7 @@ export class Ears {
     this.engineReady = true;
     const h = r.hit;
     if (!h || this.mode !== "always" || this.muted || !this.engineOn()) return;
-    this.onDebug("wake_engine", { kind: h.kind, score: h.score, lagMs: Math.round(((this.sampleAt - h.at) / RATE) * 1000) }); // never words
+    this.onDebug("wake_engine", { kind: h.kind, score: h.score, lagMs: Math.round(((this.sampleAt - (h.firedAt ?? h.at)) / RATE) * 1000) }); // never words
     if (this.speaking && this.uttAddressed) {
       if (h.kind === "strict") this.engineHeard = true; // ("Milo, go" for a card that waits for the student's OK)
       return;
@@ -625,7 +633,7 @@ export class Ears {
     if (this.speaking && this.gate !== "pending" && this.gate !== "none") return; // this line is decided (or being checked)
     if (!this.speaking) this.openLineAt(h.at);
     if (h.kind === "strict") this.engineWake(h.at);
-    else this.engineConfirm(h.at);
+    else this.engineConfirm(h.at, h.firedAt ?? h.at);
   }
   /** The name was heard before the mic thought anyone was talking (a soft "Milo"): the line starts at the hit. */
   private openLineAt(at: number) {
@@ -663,8 +671,8 @@ export class Ears {
     }
   }
   /** Unsure: the whisper check on this Mac hears the 2 s up to the hit first. Meanwhile the line is held here. */
-  private engineConfirm(at: number) {
-    const clip = this.hist.filter((x) => x.at + FRAME > at - CONFIRM_BACK && x.at < at + FRAME).map((x) => x.f);
+  private engineConfirm(at: number, firedAt: number) {
+    const clip = this.hist.filter((x) => x.at + FRAME > at - CONFIRM_BACK && x.at < firedAt).map((x) => x.f); // (all of the name)
     const id = this.uttId;
     this.gate = "confirm";
     this.confirmAt = at;

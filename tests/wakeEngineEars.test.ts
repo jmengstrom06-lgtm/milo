@@ -248,7 +248,7 @@ describe("4. the engine fails or is paused: the whisper gate, exactly as before 
     expect(check).toHaveBeenCalled();
     expect(got.wakes).toEqual([[false, false]]);
   });
-  it("an engine that stops answering (stuck) is dropped after 2 s: whisper covers it, nothing sent", async () => {
+  it("an engine that stops answering (stuck) is passed over after 2 s: whisper covers it, nothing sent", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const { e, got, check } = makeEars({ plan: { reply: "hang" } });
@@ -256,7 +256,7 @@ describe("4. the engine fails or is paused: the whisper gate, exactly as before 
       vi.setSystemTime(Date.now() + 2500);
       feed(e, 50, voice);
       await flush();
-      expect(got.debug.some((x) => x.ev === "wake_engine_fallback" && x.d.why === "late")).toBe(true);
+      expect(got.debug.filter((x) => x.ev === "wake_engine_slow")).toHaveLength(1);
       expect(check).toHaveBeenCalled();
       expect(cloud.audio).not.toHaveBeenCalled();
     } finally {

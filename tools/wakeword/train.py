@@ -1,0 +1,214 @@
+"""Train Milo's wake word model ("Milo" / "Hey Milo") from the clips gen_tts.py made, and export it to ONNX.
+
+  python3 tools/wakeword/train.py --data $WAKE_DATA --out src/main/assets/wake/milo-wake.onnx [--epochs 12]
+
+A small CNN, trained end to end on our own log-mel features (features.py): no third-party model inside.
+Input  "mel": [batch, 100, 40] float32 (1.0 s of log-mel, newest frame last).
+Output "p":   [batch] float32, the chance that "Milo" just ended at the newest frame.
+"""
+
+import argparse
+import glob
+import json
+import os
+import random
+import sys
+import time
+
+import numpy as np
+import soundfile as sf
+import torch
+import torch.nn as nn
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import augment as A  # noqa: E402
+import features as F  # noqa: E402
+
+SR = 16000
+# Voices kept out of training: their clips are the validation set the thresholds are picked on (make_clipset.py).
+HOLDOUT = ["am_michael", "bf_emma", "hf_alpha", "im_nicola"]
+# Where the window's newest sample may sit, relative to the end of "Milo" (samples).
+POS = (-800, 4800)  # 50 ms before the end to 300 ms after: "he just said it"
+NEG_BEFORE = -3200  # more than 200 ms before the end: the name isn't finished ("my lo...")
+NEG_AFTER = 12000  # 750 ms after: the name has mostly left the window
+
+
+def load(data, split):
+    recs = []
+    for m in glob.glob(os.path.join(data, split, "manifest*.jsonl")):
+        for line in open(m):
+            r = json.loads(line)
+            p = os.path.join(data, split, r["id"] + ".wav")
+            if os.path.exists(p):
+                recs.append(r)
+    return recs
+
+
+def wav(data, split, r):
+    x, _ = sf.read(os.path.join(data, split, r["id"] + ".wav"), dtype="float32")
+    return x
+
+
+class Stream:
+    """One augmented stretch of audio as log-mel, and its labelled window ends."""
+
+    def __init__(self, mel, ends, labels):
+        self.mel, self.ends, self.labels = mel, ends, labels
+
+
+def label_ends(n_frames, word_end):
+    ks = np.arange(F.CTX - 1, n_frames)
+    t = ks * F.HOP + F.WIN  # newest sample in the window
+    if word_end is None:
+        return ks, np.zeros(len(ks), np.int8)
+    d = t - word_end
+    lab = np.full(len(ks), -1, np.int8)
+    lab[(d >= POS[0]) & (d <= POS[1])] = 1
+    lab[(d < NEG_BEFORE) | (d > NEG_AFTER)] = 0
+    keep = lab >= 0
+    return ks[keep], lab[keep]
+
+
+def build(data, split, recs, rng, pos_var, neg_var, pool, noise_minutes):
+    by_voice = {}
+    for r in recs:
+        by_voice.setdefault(r["voice"], []).append(r)
+    streams = []
+    speech = [r for r in recs if r["kind"] == "neg_speech"]
+    t0 = time.time()
+    for i, r in enumerate(recs):
+        x = wav(data, split, r)
+        if r["kind"].startswith("pos"):
+            for _ in range(pos_var):
+                s = rng.uniform(0.9, 1.1)
+                y = A.stretch(x, s)
+                end = int(r["end"] * len(y) / len(x))
+                y = y[: end + int(rng.uniform(0, 0.08) * SR)]
+                if r["kind"] == "pos_prefix" or rng.random() < 0.3:
+                    same = [c for c in by_voice[r["voice"]] if c["kind"] == "neg_speech"] or speech
+                    cont = wav(data, split, same[rng.integers(len(same))])
+                    gap = np.zeros(int(rng.uniform(0.0, 0.3) * SR), np.float32)
+                    y = np.concatenate([y, gap, A.stretch(cont, s)[: int(rng.uniform(0.6, 2.0) * SR)]])
+                pre_n = int(rng.uniform(0.3, 1.2) * SR)
+                pre = np.zeros(pre_n, np.float32)
+                if rng.random() < 0.4:  # talking just before the name
+                    c = wav(data, split, speech[rng.integers(len(speech))])[-pre_n:]
+                    pre[-len(c):] = c * rng.uniform(0.3, 1.0)
+                z = np.concatenate([pre, y, np.zeros(int(0.5 * SR), np.float32)])
+                z = A.mix(z, rng, pool)
+                mel = F.logmel(z)
+                ks, lab = label_ends(len(mel), pre_n + end)
+                streams.append(Stream(mel.astype(np.float16), ks, lab))
+        else:
+            for _ in range(neg_var if r["kind"] == "neg_near" else 3):
+                z = np.concatenate([np.zeros(int(rng.uniform(0.2, 1.0) * SR), np.float32), A.stretch(x, rng.uniform(0.9, 1.1)), np.zeros(int(0.4 * SR), np.float32)])
+                z = A.mix(z, rng, pool)
+                mel = F.logmel(z)
+                ks, lab = label_ends(len(mel), None)
+                streams.append(Stream(mel.astype(np.float16), ks[::2], lab[::2]))
+        if i % 500 == 0:
+            print(f"  {split}: {i}/{len(recs)} clips ({time.time() - t0:.0f}s)", flush=True)
+    # backgrounds alone: noise, music, babble, quiet rooms
+    for _ in range(int(noise_minutes * 6)):
+        n = 10 * SR
+        z = A.noise(n, rng, pool) * 10 ** (rng.uniform(-40, -5) / 20)
+        z = A.mic(z, rng).astype(np.float32)
+        mel = F.logmel(z)
+        ks, lab = label_ends(len(mel), None)
+        streams.append(Stream(mel.astype(np.float16), ks[::4], lab[::4]))
+    return streams
+
+
+class Net(nn.Module):
+    def __init__(self, mean, std):
+        super().__init__()
+        self.register_buffer("mean", torch.tensor(mean, dtype=torch.float32).view(1, 1, 1, -1))
+        self.register_buffer("std", torch.tensor(std, dtype=torch.float32).view(1, 1, 1, -1))
+
+        def c(cin, cout, k, stride, pad):
+            return nn.Sequential(nn.Conv2d(cin, cout, k, stride, pad, bias=False), nn.BatchNorm2d(cout), nn.ReLU())
+
+        # 1.0 s x 40 mel -> 7 x 5 x 48 (time keeps its order, so it knows the name JUST ended) -> one score.
+        # About 5.7 M multiply-adds per step (every 80 ms).
+        self.body = nn.Sequential(
+            c(1, 16, (5, 3), (1, 2), (2, 1)), c(16, 32, 3, 2, 1), c(32, 32, 3, 2, 1), c(32, 48, 3, (2, 1), 1), c(48, 48, 3, (2, 1), 1),
+        )
+        self.head = nn.Sequential(nn.Flatten(), nn.Dropout(0.3), nn.Linear(48 * 7 * 5, 64), nn.ReLU(), nn.Linear(64, 1))
+
+    def forward(self, mel):  # [B, 100, 40]
+        x = (mel.unsqueeze(1) - self.mean) / self.std
+        return torch.sigmoid(self.head(self.body(x)).squeeze(-1))
+
+
+def batches(streams, rng, bs, steps):
+    pos = [(i, k) for i, s in enumerate(streams) for k, l in zip(s.ends, s.labels) if l == 1]
+    neg = [(i, k) for i, s in enumerate(streams) for k, l in zip(s.ends, s.labels) if l == 0]
+    print(f"  windows: {len(pos)} positive, {len(neg)} negative", flush=True)
+    for _ in range(steps):
+        pick = [pos[j] for j in rng.integers(len(pos), size=bs // 4)] + [neg[j] for j in rng.integers(len(neg), size=bs - bs // 4)]
+        x = np.stack([streams[i].mel[k - F.CTX + 1 : k + 1] for i, k in pick]).astype(np.float32)
+        y = np.array([1.0] * (bs // 4) + [0.0] * (bs - bs // 4), np.float32)
+        # SpecAugment-lite: a few masked mel bands
+        for b in range(bs):
+            if rng.random() < 0.3:
+                f0 = rng.integers(0, F.NMEL - 6)
+                x[b, :, f0 : f0 + rng.integers(1, 6)] = x[b].mean()
+        yield torch.from_numpy(x), torch.from_numpy(y)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--epochs", type=int, default=12)
+    ap.add_argument("--steps", type=int, default=400, help="batches per epoch")
+    ap.add_argument("--pos-var", type=int, default=6)
+    ap.add_argument("--neg-var", type=int, default=4)
+    ap.add_argument("--noise-minutes", type=float, default=15)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--threads", type=int, default=1, help="more threads is slower on a busy 2-core box")
+    ap.add_argument("--cache", default="", help="save/load the augmented features here (fast reruns)")
+    a = ap.parse_args()
+    torch.manual_seed(a.seed)
+    torch.set_num_threads(a.threads)
+    rng = np.random.default_rng(a.seed)
+    recs = [r for r in load(a.data, "train") if r["voice"] not in HOLDOUT]
+    print(f"{len(recs)} train clips", flush=True)
+    sp = [r for r in recs if r["kind"] == "neg_speech"]
+    pool = [wav(a.data, "train", r) for r in random.Random(a.seed).sample(sp, min(150, len(sp)))]
+    import pickle
+    if a.cache and os.path.exists(a.cache):
+        streams = pickle.load(open(a.cache, "rb"))
+    else:
+        streams = build(a.data, "train", recs, rng, a.pos_var, a.neg_var, pool, a.noise_minutes)
+        if a.cache:
+            pickle.dump(streams, open(a.cache, "wb"), protocol=4)
+    allmel = np.concatenate([s.mel[::5] for s in streams]).astype(np.float32)
+    mean, std = allmel.mean(0), allmel.std(0) + 1e-3
+    net = Net(mean, std)
+    opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-3)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=3e-3, total_steps=a.epochs * a.steps)
+    lossf = nn.BCELoss()
+    for ep in range(a.epochs):
+        net.train()
+        tot, t0 = 0.0, time.time()
+        for x, y in batches(streams, rng, 256, a.steps):
+            p = net(x)
+            # misses and false wakes both matter; false wakes a bit more (privacy)
+            w = torch.where(y > 0.5, torch.tensor(1.0), torch.tensor(1.5))
+            loss = (nn.functional.binary_cross_entropy(p.clamp(1e-6, 1 - 1e-6), y, reduction="none") * w).mean()
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            sched.step()
+            tot += loss.item()
+        print(f"epoch {ep + 1}/{a.epochs} loss {tot / a.steps:.4f} ({time.time() - t0:.0f}s)", flush=True)
+    net.eval()
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    torch.onnx.export(net, (torch.zeros(1, F.CTX, F.NMEL),), a.out, input_names=["mel"], output_names=["p"],
+                      dynamic_axes={"mel": {0: "batch"}, "p": {0: "batch"}}, opset_version=17, dynamo=False)
+    print("wrote", a.out, os.path.getsize(a.out), "bytes")
+
+
+if __name__ == "__main__":
+    main()
