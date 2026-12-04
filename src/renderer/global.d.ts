@@ -14,6 +14,7 @@ declare global {
     updatedAt: number;
     replans: number;
     approved: boolean;
+    hold?: { id: string; kind: string };
     question?: string;
     summary?: string;
     actions: number;
@@ -352,8 +353,9 @@ declare global {
         eventAdd: (ev: { title: string; start: string; end?: string; where?: string }) => Promise<GoogleReply>;
       };
       usage: () => Promise<{ calls: number; cost: number; smart: number; fast: number; images: number; soft: number; hard: number }>;
-      jobStart: (goal: string, opts?: { approved?: boolean }) => Promise<MiloJob>;
-      jobResume: (approve?: boolean) => Promise<MiloJob | null>;
+      jobStart: (goal: string, said: string) => Promise<MiloJob>;
+      jobResume: () => Promise<MiloJob | null>;
+      jobApproveClick: (holdId: string) => Promise<MiloJob | null>;
       jobStop: () => Promise<void>;
       jobLast: () => Promise<MiloJob | null>;
       jobIs: (text: string) => Promise<boolean>;
@@ -413,7 +415,9 @@ declare global {
       onFocusState: (cb: (s: MiloFocusState) => void) => () => void;
       forgetAll: () => Promise<boolean>;
       reportError: (err: { name?: string; message?: string; stack?: string }) => void;
-      task: (task: string) => Promise<{ ok: true; status: "done" | "ask" | "stopped" | "quick" | "blocked"; text: string; rest?: string | null; did?: string[]; replayed?: boolean } | Err>;
+      task: (task: string, said?: string) => Promise<{ ok: true; status: "done" | "ask" | "stopped" | "quick" | "blocked"; text: string; rest?: string | null; did?: string[]; replayed?: boolean; hold?: { id: string; kind: string; card: string }; denied?: boolean } | Err>;
+      taskConfirmClick: (holdId: string) => Promise<boolean>;
+      taskDecline: () => Promise<boolean>;
       stopTask: () => void;
       handsAccess: () => Promise<boolean>;
       onTaskStep: (cb: (step: { say: string; action: string; point?: { x: number; y: number } | null }) => void) => () => void;

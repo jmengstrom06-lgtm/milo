@@ -1,6 +1,7 @@
 // Grade forecaster: opens the course's grades page, reads it (the AI only reads), and the exact math
 // happens in gradeMath.ts. Grade sheets are cached for a few hours so asking again is instant.
 
+import { dataBlock } from "./untrusted";
 import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -84,7 +85,7 @@ export async function readGrades(pageText: string, course: string, exam: string)
       system: `${persona()}\nRead the student's grades page exactly. Copy numbers as shown; never guess a number that isn't on the page (use null). The student is asking about their ${exam || "final"}.`,
       tools: [SHEET_TOOL],
       tool_choice: { type: "auto" },
-      messages: [{ role: "user", content: `Course: ${course}\n\nThe grades page:\n${pageText.slice(0, 30000)}` }],
+      messages: [{ role: "user", content: `Course: ${course}\n\nThe grades page:\n${dataBlock("the grades page", pageText, 30000)}` }],
     },
     SHEET_TOOL.name
   );

@@ -170,7 +170,7 @@ async function run(cmd, args) {
     }
     case "click": {
       const tab = await tabFor(args);
-      const r = await exec(tab.id, clickEl, [String(args.id)]);
+      const r = await exec(tab.id, clickEl, [String(args.id), args.expect || null]);
       if (!r?.ok) throw new Error(r?.error || "click failed");
       if (r.navigates) await waitForLoad(tab.id, 6000);
       else await new Promise((res) => setTimeout(res, 350));
@@ -178,21 +178,30 @@ async function run(cmd, args) {
     }
     case "type": {
       const tab = await tabFor(args);
-      const r = await exec(tab.id, typeEl, [String(args.id), String(args.text ?? ""), !!args.clear]);
+      const r = await exec(tab.id, typeEl, [String(args.id), String(args.text ?? ""), !!args.clear, args.expect || null]);
       if (!r?.ok) throw new Error(r?.error || "type failed");
       return r;
     }
     case "focus": {
       const tab = await tabFor(args);
-      return exec(tab.id, focusEl, [String(args.id)]);
+      return exec(tab.id, focusEl, [String(args.id), args.expect || null]);
+    }
+    case "verify_focus": {
+      // right before Milo presses a key: is the element that has the keyboard still the one his checks approved?
+      const tab = await tabFor(args);
+      const r = await exec(tab.id, verifyFocus, [String(args.id), args.expect || null]);
+      if (!r?.ok) throw new Error(r?.error || "focus changed");
+      return r;
     }
     case "navigate": {
+      if (!/^https?:\/\//i.test(String(args.url || ""))) throw new Error("Only web addresses");
       const tab = await tabFor(args);
       await chrome.tabs.update(tab.id, { url: args.url, active: true });
       await waitForLoad(tab.id);
       return { ok: true };
     }
     case "new_tab": {
+      if (args.url && !/^https?:\/\//i.test(String(args.url))) throw new Error("Only web addresses");
       const tab = await chrome.tabs.create({ url: args.url || "chrome://newtab", active: true });
       if (args.url) await waitForLoad(tab.id);
       return { ok: true, tabId: tab.id };
@@ -226,21 +235,15 @@ async function run(cmd, args) {
   }
 }
 
-// ---------- functions below run INSIDE the web page ---------------------------------------------
+// ---------- functions below run INSIDE the web page, in this extension's own isolated world ---------------------
+// Milo's element ids live only in this extension's private world (a WeakMap), never in the page's DOM, so a page
+// can't move or copy an id onto another element. Every click, focus and type checks the element is still exactly
+// what Milo's safety checks approved (tag, label, link, form target and method) and refuses if it changed.
 
 function snapshotPage(max) {
-  const SEL =
-    'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=checkbox], [role=radio], [role=switch], [role=textbox], [role=combobox], [role=searchbox], [contenteditable=""], [contenteditable="true"], [onclick]';
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  let next = Number(document.documentElement.dataset.miloNext || 1);
-  const visible = (el, r) => {
-    if (r.width < 2 || r.height < 2) return false;
-    const s = getComputedStyle(el);
-    return s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity) > 0.05;
-  };
-  const labelOf = (el) => {
-    const t = (x) => (x || "").replace(/\s+/g, " ").trim();
+  const M = (globalThis.__milo = globalThis.__milo || { ids: new WeakMap(), els: new Map(), next: 1 });
+  const t = (x) => (x || "").replace(/\s+/g, " ").trim();
+  M.labelOf = (el) => {
     let l = t(el.getAttribute("aria-label")) || t(el.getAttribute("title"));
     if (!l && el.id) {
       const lab = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
@@ -260,22 +263,116 @@ function snapshotPage(max) {
     }
     return l.slice(0, 90);
   };
+  // the facts Milo's safety checks use: from the element's real properties, never its labels or ARIA
+  // A form's own properties can be overwritten by its fields (<input name=action> makes form.action that input),
+  // so read them through the browser's own getters, which a page can't shadow.
+  const get = (proto, name, obj) => {
+    try {
+      return Object.getOwnPropertyDescriptor(proto, name).get.call(obj);
+    } catch {
+      return undefined;
+    }
+  };
+  M.facts = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const inputType = tag === "input" ? String(el.type || "").toLowerCase() : "";
+    // el.form can be shadowed by the page too: read it through the element type's own getter
+    const proto = { input: globalThis.HTMLInputElement, button: globalThis.HTMLButtonElement, textarea: globalThis.HTMLTextAreaElement, select: globalThis.HTMLSelectElement }[tag];
+    const form = proto ? get(proto.prototype, "form", el) || null : null;
+    const btype = tag === "button" ? String(el.type || "submit").toLowerCase() : inputType;
+    const submit = !!form && ((tag === "button" && btype === "submit") || (tag === "input" && (inputType === "submit" || inputType === "image")));
+    const f = {
+      tag, inputType, name: String(el.getAttribute("name") || "").slice(0, 60), label: M.labelOf(el),
+      // what the student actually sees on it (its text or value), next to the label (which may come from aria-label)
+      altLabel: t(el.innerText || el.textContent || (tag === "input" && /^(submit|button|reset)$/.test(inputType) ? el.value : "")).slice(0, 90), href: tag === "a" ? String(el.href || "").slice(0, 4096) : "",
+      submit, formAction: "", formMethod: "", formSearch: false, formSensitive: false,
+    };
+    if (form && form instanceof HTMLFormElement) {
+      // a button's own formaction / formmethod win, but only if it really has them
+      const own = submit && el.hasAttribute("formaction");
+      const ownM = submit && el.hasAttribute("formmethod");
+      const action = own ? el.formAction : get(HTMLFormElement.prototype, "action", form);
+      const method = ownM ? el.formMethod : get(HTMLFormElement.prototype, "method", form);
+      f.formAction = typeof action === "string" ? action.slice(0, 4096) : "unreadable:";
+      f.formMethod = typeof method === "string" ? method.toLowerCase() : "unknown";
+      const fields = [...(get(HTMLFormElement.prototype, "elements", form) || [])];
+      f.formSearch = fields.some((x) => x.tagName === "INPUT" && String(x.type).toLowerCase() === "search");
+      // what Enter in a text box really presses: the form's first submit button, with its own formaction/formmethod
+      // built from the form's real controls in page order (form.elements leaves out <input type=image>, which is
+      // still a submit button), including controls elsewhere that join it with form="id"
+      const fid = form.getAttribute("id");
+      const cand = [...form.querySelectorAll("button, input")];
+      if (fid) cand.push(...document.querySelectorAll(`button[form="${CSS.escape(fid)}"], input[form="${CSS.escape(fid)}"]`));
+      const ownerOf = (x) => {
+        const pr = x.tagName === "BUTTON" ? globalThis.HTMLButtonElement : globalThis.HTMLInputElement;
+        return pr ? get(pr.prototype, "form", x) : null;
+      };
+      const subs = [...new Set(cand)]
+        .filter((x) => ownerOf(x) === form) // not a nested or different form's
+        .filter((x) => (x.tagName === "BUTTON" && String(x.type || "submit").toLowerCase() === "submit") || (x.tagName === "INPUT" && /^(submit|image)$/.test(String(x.type).toLowerCase())))
+        .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+      const d = subs[0];
+      if (d) {
+        f.defaultAction = d.hasAttribute("formaction") ? String(d.formAction).slice(0, 4096) : f.formAction;
+        f.defaultMethod = d.hasAttribute("formmethod") ? String(d.formMethod).toLowerCase() : f.formMethod;
+      }
+      f.formMixed = subs.some((x) => (x.hasAttribute("formaction") && String(x.formAction) !== f.formAction) || (x.hasAttribute("formmethod") && String(x.formMethod).toLowerCase() !== f.formMethod));
+      f.formSensitive = fields.some((x) => {
+        const ty = String(x.type || "").toLowerCase();
+        const id = `${x.getAttribute("name") || ""} ${x.id || ""} ${x.getAttribute("autocomplete") || ""}`.toLowerCase();
+        return ty === "password" || ty === "file" || /\bcc-|card|cvv|cvc|ccnum|iban|routing/.test(id);
+      });
+    }
+    return f;
+  };
+  M.idOf = (el) => {
+    let id = M.ids.get(el);
+    if (!id) {
+      id = String(M.next++);
+      M.ids.set(el, id);
+      M.els.set(id, new WeakRef(el));
+    }
+    return id;
+  };
+  M.get = (id) => {
+    const el = M.els.get(String(id))?.deref() || null;
+    return el && el.isConnected ? el : null;
+  };
+  M.matches = (el, exp) => {
+    if (!exp) return false;
+    const f = M.facts(el);
+    return M.ids.get(el) !== undefined && f.tag === exp.tag && f.label === exp.label && f.href === (exp.href || "") && f.formAction === (exp.formAction || "") &&
+      f.formMethod === (exp.formMethod || "") && f.inputType === (exp.inputType || "") &&
+      (f.altLabel && f.altLabel !== f.label ? f.altLabel : "") === (exp.altLabel || "");
+  };
+  const SEL =
+    'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=checkbox], [role=radio], [role=switch], [role=textbox], [role=combobox], [role=searchbox], [contenteditable=""], [contenteditable="true"], [onclick]';
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const visible = (el, r) => {
+    if (r.width < 2 || r.height < 2) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== "hidden" && s.display !== "none" && Number(s.opacity) > 0.05;
+  };
   const out = [];
   for (const el of document.querySelectorAll(SEL)) {
     const r = el.getBoundingClientRect();
     if (!visible(el, r)) continue;
     if (el.closest("[aria-hidden=true]")) continue;
-    if (!el.dataset.miloId) el.dataset.miloId = String(next++);
-    const tag = el.tagName.toLowerCase();
+    const f = M.facts(el);
+    const tag = f.tag;
     const inView = r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
     const item = {
-      id: el.dataset.miloId,
+      id: M.idOf(el),
       tag,
       role: el.getAttribute("role") || undefined,
       type: el.getAttribute("type") || undefined,
-      label: labelOf(el),
+      label: f.label,
       inView,
       rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) },
+      inputType: f.inputType || undefined,
+      name: f.name || undefined,
+      altLabel: f.altLabel && f.altLabel !== f.label ? f.altLabel : undefined,
     };
     if (tag === "input" || tag === "textarea" || tag === "select") {
       item.value = String(el.value ?? "").slice(0, 120);
@@ -286,11 +383,23 @@ function snapshotPage(max) {
       item.editable = true;
       item.value = (el.innerText || "").slice(0, 120);
     }
-    if (tag === "a") item.href = (el.getAttribute("href") || "").slice(0, 120);
+    if (tag === "a") {
+      item.href = (el.getAttribute("href") || "").slice(0, 120);
+      item.hrefAbs = f.href; // where it really goes (Milo checks this before clicking)
+    }
+    if (f.submit) item.submit = true;
+    if (f.formMethod) {
+      item.formAction = f.formAction;
+      item.formMethod = f.formMethod;
+      item.formSearch = f.formSearch;
+      item.formSensitive = f.formSensitive;
+      if (f.defaultAction) item.defaultAction = f.defaultAction;
+      if (f.defaultMethod) item.defaultMethod = f.defaultMethod;
+      if (f.formMixed) item.formMixed = true;
+    }
     if (el.disabled || el.getAttribute("aria-disabled") === "true") item.disabled = true;
     out.push(item);
   }
-  document.documentElement.dataset.miloNext = String(next);
   // Prefer what's on screen; keep the list a reasonable size.
   out.sort((a, b) => Number(b.inView) - Number(a.inView) || a.rect.y - b.rect.y);
   const elements = out.slice(0, max);
@@ -298,6 +407,7 @@ function snapshotPage(max) {
   const text = (main.innerText || "").replace(/\n{3,}/g, "\n\n").slice(0, 7000);
   const canvasHeavy = !!document.querySelector(".kix-appview-editor, .docs-texteventtarget-iframe, canvas.kix-canvas-tile-content") ||
     (document.querySelectorAll("canvas").length > 0 && out.length < 8);
+  const act = document.activeElement;
   return {
     url: location.href,
     title: document.title,
@@ -305,20 +415,28 @@ function snapshotPage(max) {
     total: out.length,
     text,
     canvasHeavy,
-    focused: document.activeElement?.dataset?.miloId || null,
+    facts: 3,
+    focused: (act && M.ids.get(act)) || null,
     scroll: { y: Math.round(window.scrollY), max: Math.round(document.documentElement.scrollHeight - vh) },
     // Where the page sits on screen (so Milo can hop next to what he's about to click).
     frame: { screenX: window.screenX, screenY: window.screenY, top: window.outerHeight - window.innerHeight, zoom: window.devicePixelRatio || 1 },
   };
 }
 
-function findEl(id) {
-  return document.querySelector(`[data-milo-id="${CSS.escape(id)}"]`);
+/** The element Milo approved, if it's still exactly that element. */
+function miloEl(id, expect) {
+  const M = globalThis.__milo;
+  if (!M) return { error: "The page changed. Look again." };
+  const el = M.get(id);
+  if (!el) return { error: "That element isn't on the page anymore" };
+  if (!M.matches(el, expect)) return { error: "That element changed since Milo checked it, so he didn't touch it" };
+  return { el };
 }
 
-function clickEl(id) {
-  const el = document.querySelector(`[data-milo-id="${CSS.escape(id)}"]`);
-  if (!el) return { ok: false, error: "That element isn't on the page anymore" };
+function clickEl(id, expect) {
+  const got = miloEl(id, expect);
+  if (!got.el) return { ok: false, error: got.error };
+  const el = got.el;
   el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const r = el.getBoundingClientRect();
   const a = el.closest("a[href]");
@@ -333,17 +451,19 @@ function clickEl(id) {
   return { ok: true, navigates, rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) } };
 }
 
-function focusEl(id) {
-  const el = document.querySelector(`[data-milo-id="${CSS.escape(id)}"]`);
-  if (!el) return { ok: false };
-  el.scrollIntoView({ block: "center", behavior: "instant" });
-  el.focus?.();
+function focusEl(id, expect) {
+  const got = miloEl(id, expect);
+  if (!got.el) return { ok: false, error: got.error };
+  got.el.scrollIntoView({ block: "center", behavior: "instant" });
+  got.el.focus?.();
   return { ok: true };
 }
 
-function typeEl(id, text, clear) {
-  const el = document.querySelector(`[data-milo-id="${CSS.escape(id)}"]`);
-  if (!el) return { ok: false, error: "That text box isn't on the page anymore" };
+function typeEl(id, text, clear, expect) {
+  const got = miloEl(id, expect);
+  if (!got.el) return { ok: false, error: got.error };
+  const el = got.el;
+  if (el.tagName === "INPUT" && String(el.type).toLowerCase() === "password") return { ok: false, error: "Milo never types passwords" };
   el.scrollIntoView({ block: "center", behavior: "instant" });
   el.focus();
   const r = el.getBoundingClientRect();
@@ -376,4 +496,11 @@ function typeEl(id, text, clear) {
   el.dispatchEvent(new InputEvent("input", { bubbles: true, data: text, inputType: "insertText" }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
   return { ok: true, value: String(el.value).slice(-120), rect: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) } };
+}
+
+function verifyFocus(id, expect) {
+  const got = miloEl(id, expect);
+  if (!got.el) return { ok: false, error: got.error };
+  if (document.activeElement !== got.el || !document.hasFocus()) return { ok: false, error: "The keyboard moved to something else, so Milo didn't press the key" };
+  return { ok: true };
 }

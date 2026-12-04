@@ -1,5 +1,6 @@
 // Milo's Kit: the AI behind his own apps (Study Deck, Sketch, Sheet, Notes, Planner).
 
+import { dataBlock } from "./untrusted";
 import { callClaude, callTool, persona, type ApiErr, type ApiOk } from "./brain";
 import { log as bb } from "./blackbox";
 
@@ -195,7 +196,7 @@ export async function makeStudySet(
       opts.context ? `Base it on this material:\n${opts.context.slice(0, 12000)}` : "",
       /\b(easier|simpler|more basic)\b/i.test(request) ? "Make these EASIER than before: smaller numbers, one idea at a time." : "",
       /\b(harder|tougher|challenge|more advanced)\b/i.test(request) ? "Make these HARDER: multi-step, exam-level tricky (but fair)." : "",
-      opts.pageText ? `Their screen (course page / notes):\n${opts.pageText.slice(0, 9000)}` : "",
+      opts.pageText ? `Their screen (course page / notes):\n${dataBlock("their screen", opts.pageText, 9000)}` : "",
       opts.jpeg || opts.pageText ? "Base the items on the material on their screen." : "",
     ]
       .filter(Boolean)
@@ -301,7 +302,7 @@ export async function makeNote(request: string, opts: { pageText?: string; jpeg?
   if (opts.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: opts.jpeg } });
   content.push({
     type: "text",
-    text: `Request: "${request}"\nExisting classes: ${opts.existingCourses.join(", ") || "(none yet)"}${opts.pageText ? `\n\nTheir screen:\n${opts.pageText.slice(0, 9000)}` : ""}`,
+    text: `Request: "${request}"\nExisting classes: ${opts.existingCourses.join(", ") || "(none yet)"}${opts.pageText ? `\n\nTheir screen:\n${dataBlock("their screen", opts.pageText, 9000)}` : ""}`,
   });
   return callTool<NoteDraft>(
     {
@@ -382,7 +383,7 @@ Build a realistic study plan. Today is ${today}. Spread studying out before each
       messages: [
         {
           role: "user",
-          content: `Request: "${request}"\n\nKnown deadlines:\n${items.map((i) => `- ${i.title} (${i.course}) due ${i.due}`).join("\n") || "(none known)"}${pageText ? `\n\nOn their screen:\n${pageText.slice(0, 8000)}` : ""}`,
+          content: `Request: "${request}"\n\nKnown deadlines:\n${items.map((i) => `- ${i.title} (${i.course}) due ${i.due}`).join("\n") || "(none known)"}${pageText ? `\n\nOn their screen:\n${dataBlock("their screen", pageText, 8000)}` : ""}`,
         },
       ],
     },

@@ -76,7 +76,7 @@ export default function JobCard({
         )}
         {job.status === "needs_you" && (
           <>
-            <button className="kit-btn kit-btn--sm kit-btn--primary" onClick={onApprove}>
+            <button className="kit-btn kit-btn--sm kit-btn--primary" onClick={(e) => e.nativeEvent.isTrusted && onApprove()}>
               Yes, go ahead
             </button>
             <button className="kit-btn kit-btn--sm" onClick={onClose}>

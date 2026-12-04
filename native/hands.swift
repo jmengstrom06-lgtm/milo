@@ -165,6 +165,69 @@ func readElements(limit: Int) -> [[String: Any]] {
     return out
 }
 
+/// What is under a screen point, read from the accessibility tree (not guessed from a screenshot): the nearest
+/// clickable element (a label inside a button counts as the button), and the app it belongs to.
+let ACTIONABLE: Set<String> = [
+    "AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXMenuBarItem", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
+    "AXTextField", "AXTextArea", "AXComboBox", "AXTab", "AXDockItem", "AXCell", "AXDisclosureTriangle", "AXSlider",
+]
+
+/// The app whose window is under the point, front to back, skipping Milo's own see-through overlay (owned by
+/// Milo, this helper's parent) so the answer is what the click will really land on.
+func pidAt(x: Double, y: Double) -> pid_t? {
+    let me = getppid()
+    let p = CGPoint(x: x, y: y)
+    if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+        for w in list {
+            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != me, pid != getpid() else { continue }
+            if let a = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, a < 0.05 { continue }
+            guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+            if !r.contains(p) { continue }
+            if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == nil { continue } // the window server itself
+            return pid
+        }
+    }
+    return NSWorkspace.shared.frontmostApplication?.processIdentifier
+}
+
+func elementAt(x: Double, y: Double) -> [String: Any] {
+    guard let owner = pidAt(x: x, y: y) else { return ["ok": true, "found": false] }
+    let axApp = AXUIElementCreateApplication(owner)
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(axApp, Float(x), Float(y), &hit) == .success, let start = hit else {
+        return ["ok": true, "found": false]
+    }
+    var pick = start
+    var cur: AXUIElement? = start
+    var depth = 0
+    while let c = cur, depth < 6 {
+        let r = (attr(c, kAXRoleAttribute) as? String) ?? ""
+        if ACTIONABLE.contains(r) { pick = c; break }
+        if let p = attr(c, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() {
+            cur = (p as! AXUIElement)
+        } else {
+            cur = nil
+        }
+        depth += 1
+    }
+    var names: CFArray?
+    let press = AXUIElementCopyActionNames(pick, &names) == .success && ((names as? [String]) ?? []).contains(kAXPressAction as String)
+    var pid: pid_t = 0
+    AXUIElementGetPid(pick, &pid)
+    let app = NSRunningApplication(processIdentifier: pid)
+    return [
+        "ok": true, "found": true,
+        "role": (attr(pick, kAXRoleAttribute) as? String) ?? "",
+        "subrole": (attr(pick, kAXSubroleAttribute) as? String) ?? "",
+        "title": short(attr(pick, kAXTitleAttribute)),
+        "desc": short(attr(pick, kAXDescriptionAttribute)),
+        "help": short(attr(pick, kAXHelpAttribute)),
+        "bundle": app?.bundleIdentifier ?? "",
+        "app": app?.localizedName ?? "",
+        "press": press,
+    ]
+}
+
 // ---- requests ----------------------------------------------------------------------------
 
 func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
@@ -173,7 +236,7 @@ func handle(_ m: [String: Any]) {
     let id = m["id"]
     let cmd = (m["cmd"] as? String) ?? ""
     let trusted = AXIsProcessTrusted()
-    let needsTrust: Set<String> = ["click", "move", "key", "type", "elements"]
+    let needsTrust: Set<String> = ["click", "move", "key", "type", "elements", "at"]
     if needsTrust.contains(cmd) && !trusted {
         return reply(id, ["ok": false, "error": "accessibility"])
     }
@@ -209,6 +272,9 @@ func handle(_ m: [String: Any]) {
     case "front":
         let app = NSWorkspace.shared.frontmostApplication
         reply(id, ["ok": true, "name": app?.localizedName ?? "", "bundle": app?.bundleIdentifier ?? ""])
+    case "at":
+        guard let x = num(m["x"]), let y = num(m["y"]) else { return reply(id, ["ok": false, "error": "bad args"]) }
+        reply(id, elementAt(x: x, y: y))
     case "elements":
         reply(id, ["ok": true, "elements": readElements(limit: Int(num(m["limit"]) ?? 250))])
     case "window":
