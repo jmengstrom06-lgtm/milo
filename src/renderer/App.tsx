@@ -8,7 +8,7 @@ import { Ears, EarState } from "./ears";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
-import { acceptRefine, afterOpening, answersOpening, bindArrowKeys, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
+import { acceptRefine, bindArrowKeys, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
 import KitHost, { type KitHandle } from "./kit/KitHost";
@@ -233,7 +233,7 @@ export default function App() {
   const lessonSays = (text: string) => lessonRoute(text, { lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
   const retries = useRef(new RetryCount());
   const lessonKey = useRef(0); // one per problem looked at (a retry of the same problem keeps it)
-  const openAsk = useRef<{ at: number; said: string; line: string } | null>(null); // "Want me to teach it, or do it and show my work?"
+  const opening = useRef(new OpeningAsk()); // "Want me to teach it, or do it and show my work?"
   const workedAsk = useRef<{ at: number } | null>(null); // "Want me to show it with a fully worked example?"
 
   // ears
@@ -606,6 +606,7 @@ export default function App() {
 
   // ---- the magic: look at the screen and teach --------------------------------
   const closeLesson = useCallback(() => {
+    opening.current.clear();
     runId.current++;
     partRun.current++;
     partCtl.current = null;
@@ -631,7 +632,7 @@ export default function App() {
 
   const lookRef = useRef<(m: MiloMode, request: string, focus?: MiloBox | null, byVoice?: boolean, opts?: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; retry?: boolean }) => Promise<void>>(async () => {});
   const areaOn = useRef(false); // an area is picked right now (main clears it when they move to another app)
-  useEffect(() => window.milo.onAreaCleared(() => void (areaOn.current = false)), []);
+  useEffect(() => window.milo.onAreaCleared(() => void ((areaOn.current = false), opening.current.clear())), []); // (they moved to another app: his question is over too)
   const look = useCallback(
     async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; retry?: boolean } = {}) => {
       if (!opts.inQueue) problemQ.current = null; // a new ask ends any set in progress
@@ -640,7 +641,7 @@ export default function App() {
       partCtl.current = null;
       setBoxStale(false);
       workedAsk.current = null;
-      openAsk.current = null;
+      opening.current.clear();
       if (!opts.retry) lessonKey.current++;
       planRef.current = null;
       partNow.current = -1;
@@ -2082,7 +2083,7 @@ export default function App() {
     setMenu(false);
     setChatOpen(false);
     setOffer(null);
-    openAsk.current = null;
+    const ticket = opening.current.ticket();
     setMood("looking");
     say("Let me look.").then(() => undefined);
     const r = await window.milo.suggest(said || "handle this");
@@ -2103,9 +2104,9 @@ export default function App() {
     if (open.kind === "homework") {
       // homework on screen and no "teach" / "do" in the ask: one line, two choices, then he waits
       bb("homework_opening", { problem: r.problem ?? "", parts: r.parts?.length ?? 0 });
-      openAsk.current = { at: Date.now(), said, line: open.say };
+      opening.current.set(said, open.say, Date.now(), ticket);
       const pick = (m: MiloMode) => () => {
-        openAsk.current = null;
+        opening.current.clear();
         setMode(m);
         void lookRef.current(m, said, null, false);
       };
@@ -3784,23 +3785,19 @@ export default function App() {
   };
   /** Homework steering said out loud: the answer to "teach it, or do it?", "explain it differently", and
    *  "next" / "go back" / "repeat that" / "just do part B". True when it was one of those. */
-  const homeworkRoute = (text: string, spoken: boolean): boolean => {
+  const homeworkRoute = (text: string, spoken: boolean, oa: ReturnType<OpeningAsk["route"]>): boolean => {
     // "teach it" / "do it for me" answers his question. Saying the same ask again just gets the question again:
     // do mode starts only from an explicit do phrase or the "Do it and show my work" button.
-    const oa = afterOpening(text, openAsk.current, Date.now());
     if (oa?.kind === "mode") {
       bb("route_instant", { text, kind: "homework_open_answer", mode: oa.mode });
-      const said = openAsk.current!.said;
-      openAsk.current = null;
       chipsRef.current = null;
       setOffer(null);
       setMode(oa.mode);
-      void lookRef.current(oa.mode, said, null, spoken);
+      void lookRef.current(oa.mode, oa.said, null, spoken);
       return true;
     }
     if (oa?.kind === "repeat") {
       bb("route_instant", { text, kind: "homework_open_repeat" });
-      openAsk.current = { ...openAsk.current!, at: Date.now() };
       void say(oa.say).then(() => setBubble(null));
       return true;
     }
@@ -3835,6 +3832,8 @@ export default function App() {
     return false;
   };
   const routeNow = (text: string, spoken = true) => {
+    // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
+    const openAnswer = opening.current.route(text, Date.now());
     lastAsk.current = text;
     turns.current = noteAsk(turns.current, text, Date.now());
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
@@ -3853,7 +3852,7 @@ export default function App() {
       }
     }
     // a homework lesson is up (or he just asked "teach it, or do it?"): next / go back / repeat / part B / explain it differently
-    if (homeworkRoute(text, spoken)) return;
+    if (homeworkRoute(text, spoken, openAnswer)) return;
     // the paper panel is waiting: "accept" / "keep it" writes it, "cancel" closes it
     if (paperRef.current?.phase === "review") {
       const a = text.trim().toLowerCase().replace(/^(?:hey |ok |okay )?milo[,.!]?\s*/, "");
@@ -4996,7 +4995,7 @@ export default function App() {
       }
 
       followUntil.current = 0;
-      if (answersOpening(text, openAsk.current, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
+      if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
         if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {

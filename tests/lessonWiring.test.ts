@@ -11,6 +11,7 @@ import {
   isTyping,
   lessonRoute,
   navMove,
+  OpeningAsk,
   openingLine,
   parseLessonNav,
   partIndex,
@@ -101,9 +102,46 @@ describe("short answers to the opening question", () => {
     expect(answersOpening("help me with this", ask, 5000)).toBe(false);
     for (const t of ["go", "yes", "okay"]) expect(answersOpening(t, ask, 5000), t).toBe(false);
   });
+  it("an unrelated request ends the question: 'help me with this', 'quiz me on ch 3', then 'do it' is NOT homework do mode", () => {
+    const o = new OpeningAsk();
+    // "help me with this": routed (nothing pending yet), he looks, then asks his question
+    expect(o.route("help me with this", 1000)).toBeNull();
+    expect(o.set("help me with this", ask.line, 8000, o.ticket())).toBe(true);
+    expect(o.pending(9000)).toBe(true);
+    expect(o.answers("do it", 9000)).toBe(true);
+    // "quiz me on ch 3": not an answer, so the question is over
+    expect(o.answers("quiz me on ch 3", 12000)).toBe(false);
+    expect(o.route("quiz me on ch 3", 12000)).toBeNull();
+    expect(o.pending(13000)).toBe(false);
+    // "do it" 20 seconds later: an ordinary "do it" again (the app's bare-go), never homework do mode
+    expect(o.answers("do it", 28000)).toBe(false);
+    expect(o.route("do it", 28000)).toBeNull();
+  });
+  it("answered once, closed, or the screen changed: the question is over", () => {
+    const o = new OpeningAsk();
+    o.set("help me with this", ask.line, 1000);
+    expect(o.route("do it", 2000)).toEqual({ kind: "mode", mode: "do", said: "help me with this" });
+    expect(o.answers("do it", 3000)).toBe(false); // a second "do it" is not a second answer
+    o.set("help me with this", ask.line, 4000);
+    o.clear(); // the lesson closed / they moved to another app
+    expect(o.answers("teach me", 5000)).toBe(false);
+    // a repeat keeps it open (and gets the line again); the wait starts over
+    o.set("help me with this", ask.line, 10000);
+    expect(o.route("help me with this", 60000)).toEqual({ kind: "repeat", say: ask.line });
+    expect(o.answers("teach me", 110000)).toBe(true);
+    expect(o.answers("teach me", 60000 + 60e3 + 1)).toBe(false);
+  });
+  it("a request made while he was still looking voids the question he was about to ask", () => {
+    const o = new OpeningAsk();
+    o.route("help me with this", 1000);
+    const ticket = o.ticket();
+    o.route("quiz me on ch 3", 3000); // said while the look was running
+    expect(o.set("help me with this", ask.line, 8000, ticket)).toBe(false);
+    expect(o.answers("do it", 9000)).toBe(false);
+  });
   it("the app asks this before a bare 'do it' can replay the last command", () => {
     const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
-    const hook = app.indexOf("if (answersOpening(text, openAsk.current, Date.now())) return void routeRef.current(text);");
+    const hook = app.indexOf("if (opening.current.answers(text, Date.now())) return void routeRef.current(text);");
     const bareGo = app.indexOf("if (isBareGo(text)) {");
     expect(hook).toBeGreaterThan(0);
     expect(hook).toBeLessThan(bareGo);

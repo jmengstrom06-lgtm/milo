@@ -159,9 +159,10 @@ function speakOne(text: string, token: number, onStart: () => void): Promise<voi
   });
 }
 
-async function systemSpeak(text: string, onStart: () => void): Promise<void> {
+/** "spoke" = said to the end; "stopped" = cut off (stop(), a newer line); "none" = this machine has no system voice. */
+async function systemSpeak(text: string, onStart: () => void): Promise<"spoke" | "stopped" | "none"> {
   const synth = window.speechSynthesis;
-  if (!synth) return;
+  if (!synth) return "none";
   const token = ++speakToken;
   if (synth.speaking || synth.pending) {
     synth.cancel();
@@ -169,14 +170,16 @@ async function systemSpeak(text: string, onStart: () => void): Promise<void> {
   }
   let first = true;
   for (const part of splitSentences(text)) {
-    if (token !== speakToken) return;
+    if (token !== speakToken) return "stopped";
     await speakOne(part, token, () => {
-      if (first) {
+      // (a line that was stopped before its first word never "starts")
+      if (first && token === speakToken) {
         first = false;
         onStart();
       }
     });
   }
+  return token === speakToken ? "spoke" : "stopped";
 }
 
 /** Play rendered audio through this page (so echo cancelling knows about it). */
@@ -276,8 +279,8 @@ async function playLine(text: string, onStart: () => void, t: { engines: string[
       const began = chunkBegan(i);
       if (!clip.ok || !(await playBytes(clip.bytes, began))) {
         t.engines.push("chromium_speech");
-        await systemSpeak(parts.slice(i).join(" "), began);
-        began(); // no voice at all on this machine: the line was only shown, and it counts as said
+        // no system voice at all on this machine: the line was only shown, and it counts as said (unless it was stopped)
+        if ((await systemSpeak(parts.slice(i).join(" "), began)) === "none" && token === speakToken) began();
         return;
       }
       t.engines.push(clip.engine);
@@ -291,16 +294,15 @@ async function playLine(text: string, onStart: () => void, t: { engines: string[
   window.milo.log("voice", "play", { engine: clip.ok ? clip.engine : "chromium_speech", free: freeVoice, chars: text.length });
   let one = false;
   const began = () => {
-    if (!one) {
-      one = true;
-      onChunk?.(0, 1); // whichever engine speaks it (natural, on-device, the Mac's, Chromium's fallback)
-    }
+    if (one) return; // once per line: never a second onStart
+    one = true;
+    onChunk?.(0, 1); // whichever engine speaks it (natural, on-device, the Mac's, Chromium's fallback)
     onStart();
   };
   if (clip.ok && (await playBytes(clip.bytes, began))) return void t.engines.push(clip.engine);
   t.engines.push("chromium_speech");
-  await systemSpeak(text, began); // last resort
-  began(); // no voice at all on this machine: the line was only shown, and it counts as said
+  // last resort. No system voice at all: the line was only shown, and it counts as said (unless it was stopped)
+  if ((await systemSpeak(text, began)) === "none" && token === speakToken) began();
 }
 
 // Milo's own voice level (the new look's Resonance): a side tap on what plays, never in the path to the speaker.

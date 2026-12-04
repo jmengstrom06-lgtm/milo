@@ -8,23 +8,38 @@ type Src = { onended: null | (() => void); start: () => void; stop: () => void; 
 let sources: Src[] = [];
 let spoken: string[] = [];
 let decodeOk = true;
+let holdSpeech = false; // the system voice has been asked to speak, but has not made a sound yet
 let ttsReply: () => unknown = () => ({ ok: true, audio: "AAAA", engine: "kokoro" });
 const flush = async () => {
   for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r));
 };
 /** Chromium's speech, faked: each utterance starts on the next tick and ends the tick after. */
 function fakeSynth() {
+  type U = { text: string; onstart?: () => void; onend?: () => void; onerror?: () => void; dead?: boolean };
+  let live: U[] = [];
   const synth = {
     speaking: false,
     pending: false,
-    cancel: () => void (synth.speaking = false),
+    // like the real one: cancelling ends what was queued, and a cancelled utterance never starts
+    cancel: () => {
+      synth.speaking = false;
+      for (const u of live) {
+        u.dead = true;
+        u.onerror?.();
+      }
+      live = [];
+    },
     getVoices: () => [],
-    speak: (u: { text: string; onstart?: () => void; onend?: () => void }) => {
-      synth.speaking = true;
+    speak: (u: U) => {
       spoken.push(u.text);
+      live.push(u);
+      if (holdSpeech) return;
       setImmediate(() => {
+        if (u.dead) return;
+        synth.speaking = true;
         u.onstart?.();
         setImmediate(() => {
+          if (u.dead) return;
           synth.speaking = false;
           u.onend?.();
         });
@@ -56,6 +71,7 @@ beforeEach(() => {
   sources = [];
   spoken = [];
   decodeOk = true;
+  holdSpeech = false;
   ttsReply = () => ({ ok: true, audio: "AAAA", engine: "kokoro" });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -167,4 +183,71 @@ describe("the box still follows A, B, C when every line falls back to the system
       expect(director.box).toEqual(C);
     });
   }
+});
+
+describe("a line that is stopped before its first word never moves the box", () => {
+  const WHOLE: PBox = { x: 153, y: 347, width: 483, height: 437 };
+  const B: PBox = { x: 170, y: 520, width: 440, height: 60 };
+  it("barge-in on the fallback voice: no chunk event, no start, for a one-piece and a cut-up line", async () => {
+    world();
+    decodeOk = false;
+    holdSpeech = true;
+    const { play, stop } = await import("../src/renderer/voice");
+    for (const line of [SHORT, LONG]) {
+      const events: string[] = [];
+      const before = spoken.length;
+      const done = play(line, () => events.push("start"), (i) => events.push(`chunk ${i}`));
+      await flush();
+      expect(spoken.length).toBeGreaterThan(before); // the system voice was asked to speak…
+      stop(); // …and the student talks over it before the first word
+      await done;
+      expect(events, line).toEqual([]);
+    }
+  });
+  it("stopped while the clip was still being made: nothing fires either", async () => {
+    world();
+    let release: (v: unknown) => void = () => {};
+    ttsReply = () => new Promise((r) => (release = r));
+    const { play, stop } = await import("../src/renderer/voice");
+    const events: string[] = [];
+    const done = play(SHORT, () => events.push("start"), (i) => events.push(`chunk ${i}`));
+    await flush();
+    stop();
+    release({ ok: true, audio: "AAAA", engine: "kokoro" });
+    await done;
+    expect(events).toEqual([]);
+  });
+  it("through the lesson: barge-in before part B's first word leaves the box where it was", async () => {
+    world();
+    decodeOk = false;
+    holdSpeech = true;
+    const { play, stop } = await import("../src/renderer/voice");
+    const steps = [{ part: "a", say: "Part a is the point estimate.", write: "" }, { part: "b", say: "Part b is the margin of error.", write: "" }];
+    const plan = planLesson({ steps, problem_text: "37. A poll.\na. Find the estimate.\nb. Find the margin." }, WHOLE, [{ label: "a", box: { x: 170, y: 470, width: 440, height: 40 } }, { label: "b", box: B }]);
+    const director = new BoxDirector(plan, WHOLE);
+    let interrupted = false;
+    const moves: number[] = [];
+    const run = runParts(plan, steps, director, { mode: "do", fromPart: 1 }, { say: (t, onChunk) => play(t, () => {}, onChunk), sleep: async () => {}, alive: () => true, interrupted: () => interrupted, onStep: () => {}, onPart: (pi) => moves.push(pi) });
+    await flush();
+    interrupted = true;
+    stop();
+    expect(await run).toEqual({ end: "interrupted", step: -1 });
+    expect(director.box).toEqual(WHOLE);
+    expect(moves).toEqual([]);
+  });
+  it("a line starts once: onStart is never run a second time on any path", async () => {
+    for (const setup of [() => {}, () => void (decodeOk = false), () => void (ttsReply = () => ({ ok: false, text: "no-key" }))]) {
+      vi.resetModules();
+      decodeOk = true;
+      ttsReply = () => ({ ok: true, audio: "AAAA", engine: "kokoro" });
+      world();
+      setup();
+      const { play } = await import("../src/renderer/voice");
+      for (const line of [SHORT, LONG]) {
+        let starts = 0;
+        await play(line, () => starts++, () => {});
+        expect(starts, line).toBe(1);
+      }
+    }
+  });
 });

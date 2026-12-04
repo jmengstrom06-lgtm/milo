@@ -594,3 +594,43 @@ export function regionMoved(before: Uint8Array | null, after: Uint8Array | null)
   for (let i = 0; i < after.length; i += 4) diff += Math.abs(before[i] - after[i]) + Math.abs(before[i + 1] - after[i + 1]) + Math.abs(before[i + 2] - after[i + 2]);
   return diff / (after.length / 4) > 6; // average change per pixel, all three channels
 }
+
+/**
+ * The pending "teach it, or do it?" question. Every line the student says passes through route(): an answer
+ * picks the mode, a repeat of their ask gets the question again, and ANYTHING else ends the question, so a
+ * later "do it" means what it normally means. Closing the lesson or the screen changing ends it too (clear()).
+ */
+export class OpeningAsk {
+  private ask: { at: number; said: string; line: string } | null = null;
+  private gen = 0;
+  /** Take a ticket before looking at the screen; set() needs it (a request made meanwhile voids it). */
+  ticket() {
+    return this.gen;
+  }
+  set(said: string, line: string, now: number, ticket = this.gen): boolean {
+    if (ticket !== this.gen) return false; // they asked for something else while he was looking
+    this.ask = { at: now, said, line };
+    return true;
+  }
+  clear() {
+    this.gen++;
+    this.ask = null;
+  }
+  pending(now: number) {
+    return !!this.ask && now - this.ask.at <= OPENING_WAIT_MS;
+  }
+  /** Would this line answer the question? (a look, nothing changes) */
+  answers(text: string, now: number) {
+    return answersOpening(text, this.ask, now);
+  }
+  route(text: string, now: number): { kind: "mode"; mode: "teach" | "do"; said: string } | { kind: "repeat"; say: string } | null {
+    const a = afterOpening(text, this.ask, now);
+    const said = this.ask?.said ?? "";
+    if (a?.kind === "repeat") {
+      this.ask = { ...this.ask!, at: now };
+      return a;
+    }
+    this.clear(); // answered, or an unrelated request: either way the question is over
+    return a ? { ...a, said } : null;
+  }
+}
