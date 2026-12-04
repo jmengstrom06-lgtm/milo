@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   afterOpening,
+  answersOpening,
   bindArrowKeys,
   hasParts,
   isMulti,
@@ -65,7 +66,7 @@ describe("2. do mode never starts from a repeated ask", () => {
     expect(afterOpening("teach it", ask, 9000)).toEqual({ kind: "mode", mode: "teach" });
     for (const t of ["yes", "okay", "go", "sure", "what's the weather"]) expect(afterOpening(t, ask, 9000), t).toBeNull();
     expect(afterOpening("do it for me", null, 9000)).toBeNull();
-    expect(afterOpening("do it for me", ask, 1000 + 121e3)).toBeNull(); // the question is long gone
+    expect(afterOpening("do it for me", ask, 1000 + 61e3)).toBeNull(); // the question is long gone
   });
   it("the app has no path from a repeated ask to do mode", () => {
     const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
@@ -73,6 +74,40 @@ describe("2. do mode never starts from a repeated ask", () => {
     expect(handle).not.toMatch(/said === openAsk/);
     expect(handle.match(/lookRef\.current\(/g)).toHaveLength(1); // only the two buttons' shared pick(m)
     expect(handle).toContain('run: pick("do")');
+  });
+});
+
+describe("short answers to the opening question", () => {
+  const ask = { at: 1000, said: "help me with this", line: "This is problem 37, parts A to C. Want me to teach it, or do it and show my work?" };
+  it("while it is pending: do it / teach me and friends pick the mode", () => {
+    for (const t of ["do it", "Do it.", "do it for me", "just do it", "show your work", "the second one"]) {
+      expect(afterOpening(t, ask, 5000), t).toEqual({ kind: "mode", mode: "do" });
+      expect(answersOpening(t, ask, 5000), t).toBe(true);
+    }
+    for (const t of ["teach it", "teach me", "Teach me.", "walk me through it", "the first one", "explain it"]) {
+      expect(afterOpening(t, ask, 5000), t).toEqual({ kind: "mode", mode: "teach" });
+      expect(answersOpening(t, ask, 5000), t).toBe(true);
+    }
+  });
+  it("with no question pending (or after 60s) 'do it' does NOT start do mode: it keeps its normal meaning", () => {
+    for (const t of ["do it", "teach me", "the second one", "just do it"]) {
+      expect(afterOpening(t, null, 5000), t).toBeNull();
+      expect(answersOpening(t, null, 5000), t).toBe(false);
+      expect(answersOpening(t, ask, 1000 + 60e3 + 1), t).toBe(false);
+    }
+  });
+  it("a repeat of the original ask still only re-says the opening line", () => {
+    expect(afterOpening("help me with this", ask, 5000)).toEqual({ kind: "repeat", say: ask.line });
+    expect(answersOpening("help me with this", ask, 5000)).toBe(false);
+    for (const t of ["go", "yes", "okay"]) expect(answersOpening(t, ask, 5000), t).toBe(false);
+  });
+  it("the app asks this before a bare 'do it' can replay the last command", () => {
+    const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
+    const hook = app.indexOf("if (answersOpening(text, openAsk.current, Date.now())) return void routeRef.current(text);");
+    const bareGo = app.indexOf("if (isBareGo(text)) {");
+    expect(hook).toBeGreaterThan(0);
+    expect(hook).toBeLessThan(bareGo);
+    expect(bareGo - hook).toBeLessThan(400); // right in front of it
   });
 });
 

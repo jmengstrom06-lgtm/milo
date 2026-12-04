@@ -8,7 +8,7 @@ import { Ears, EarState } from "./ears";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
-import { acceptRefine, afterOpening, bindArrowKeys, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
+import { acceptRefine, afterOpening, answersOpening, bindArrowKeys, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
 import KitHost, { type KitHandle } from "./kit/KitHost";
@@ -4996,6 +4996,7 @@ export default function App() {
       }
 
       followUntil.current = 0;
+      if (answersOpening(text, openAsk.current, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
         if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {

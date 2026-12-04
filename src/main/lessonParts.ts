@@ -370,6 +370,8 @@ export function openingLine(seen: HomeworkSeen): string {
 export function openingAnswer(raw: string): "teach" | "do" | null {
   const t = raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t || t.split(" ").length > 10) return null;
+  if (/^(?:the )?(?:first|top|left) (?:one|option|choice)$|^(?:option )?one$/.test(t)) return "teach"; // the buttons, in order
+  if (/^(?:the )?(?:second|last|other|bottom|right) (?:one|option|choice)$|^(?:option )?two$/.test(t)) return "do";
   if (/\b(teach|explain|walk me|show me how|learn)\b/.test(t)) return "teach";
   if (/\b(do (?:it|this|that|them)|do the (?:problem|work)|for me|show (?:me )?(?:your|the) work|solve (?:it|this)|just the answers?)\b/.test(t)) return "do";
   return null;
@@ -535,10 +537,15 @@ export function lessonRoute(text: string, g: LessonGate): { kind: "reexplain" } 
   return nav ? { kind: "nav", nav } : null;
 }
 
+/** How long the opening question stays open for a short answer. */
+export const OPENING_WAIT_MS = 60e3;
+/** While the opening question is pending, a short "do it" / "teach me" answers IT, ahead of what those words
+ *  normally mean (a bare "do it" otherwise re-sends the last command). With no question pending: false. (pure) */
+export const answersOpening = (text: string, ask: { at: number; said: string; line: string } | null, now: number) => afterOpening(text, ask, now)?.kind === "mode";
 /** He asked "teach it, or do it?". What their next line means. Do mode starts ONLY from an explicit do phrase:
  *  saying the same ask again (they repeat themselves when he is slow) just gets the question again. (pure) */
 export function afterOpening(text: string, ask: { at: number; said: string; line: string } | null, now: number): { kind: "mode"; mode: "teach" | "do" } | { kind: "repeat"; say: string } | null {
-  if (!ask || now - ask.at > 120e3) return null;
+  if (!ask || now - ask.at > OPENING_WAIT_MS) return null;
   const mode = openingAnswer(text);
   if (mode) return { kind: "mode", mode };
   const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
