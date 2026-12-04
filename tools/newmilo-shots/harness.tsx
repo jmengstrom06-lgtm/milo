@@ -8,7 +8,11 @@ import type { Moment } from "../../src/renderer/newmilo/moments";
 
 type S = { moment: Moment; theme: "dark" | "light" };
 let setS: (s: S) => void = () => {};
-const box = { x: 180, y: 120 };
+/** Shots only: drawn 2x bigger (at full resolution, not stretched) so Milo fills most of the frame. */
+const ZOOM = 2;
+const box = { x: 120, y: 48 };
+/** The live signals' "where the box is", in Milo's own units (what App.tsx's pos is at zoom 1). */
+const origin = () => ({ x: box.x / ZOOM, y: box.y / ZOOM });
 
 function Stage() {
   const [s, set] = useState<S>({ moment: "rest", theme: "dark" });
@@ -16,8 +20,8 @@ function Stage() {
   document.body.style.background = s.theme === "dark" ? "#120d1b" : "#ffffff";
   return (
     <div id="stage" style={{ position: "relative", width: 480, height: 340, overflow: "hidden" }}>
-      <div id="box" style={{ position: "absolute", left: box.x, top: box.y, width: 120, height: 140 }}>
-        <NewMilo moment={s.moment} theme={s.theme} />
+      <div id="box" style={{ position: "absolute", left: box.x, top: box.y, width: 120 * ZOOM, height: 140 * ZOOM }}>
+        <NewMilo moment={s.moment} theme={s.theme} scale={ZOOM} />
       </div>
     </div>
   );
@@ -38,7 +42,7 @@ w.__nm = {
         const e = 1 - Math.pow(1 - k, 3);
         box.x = x0 + (x1 - x0) * e;
         el.style.left = box.x + "px";
-        setLive({ origin: { x: box.x, y: box.y } });
+        setLive({ origin: origin() });
         if (k < 1) requestAnimationFrame(tick);
         else done();
       };
@@ -47,10 +51,10 @@ w.__nm = {
   place: (x: number) => {
     box.x = x;
     document.getElementById("box")!.style.left = x + "px";
-    setLive({ origin: { x: box.x, y: box.y } });
+    setLive({ origin: origin() });
   },
   probe: () => (document.querySelector(".newmilo canvas") as HTMLCanvasElement & { __miloProbe?: () => number })?.__miloProbe?.() ?? -1,
   renderer: () => (document.querySelector(".newmilo") as HTMLElement)?.dataset.renderer,
 };
-setLive({ origin: { x: box.x, y: box.y } });
+setLive({ origin: origin() });
 createRoot(document.getElementById("root")!).render(<Stage />);

@@ -34,12 +34,12 @@ async function main() {
     const file = path.join(OUT, `${name}-${theme}.png`);
     await page.screenshot({ path: file, clip: { x: 0, y: 0, width: 480, height: 340 } });
     results.push(`${name}-${theme}: ${lit} lit pixels`);
-    if (!(lit > 200)) throw new Error(`${name} on ${theme} drew an empty canvas (${lit} pixels)`);
+    if (!(lit > 800)) throw new Error(`${name} on ${theme} drew an empty canvas (${lit} pixels)`);
   };
   const act = async (page2: Page, theme: "dark" | "light") => {
     void page2;
     const set = (m: string) => nm("set", m, theme);
-    await nm("place", 180);
+    await nm("place", 120);
     await nm("live", { micLevel: 0, stepsDone: 0, stepsTotal: 0 });
     for (const [m, ms] of [["rest", 1200], ["sleep", 1400], ["think", 1300], ["resonance", 900], ["offering", 1300], ["eclipse", 1300]] as const) {
       await set(m);
@@ -75,10 +75,10 @@ async function main() {
     await nm("live", { stepsDone: 0, stepsTotal: 0 });
     // the Signature: rest, then a move across the stage
     await set("rest");
-    await nm("place", 40);
+    await nm("place", -40);
     await sleep(1000);
     await set("signature");
-    const moving = nm("move", 40, 330, 1100);
+    const moving = nm("move", -40, 160, 1100);
     await sleep(200);
     await shoot("signature-1-flourish", theme);
     await sleep(500);
@@ -89,7 +89,7 @@ async function main() {
     await shoot("signature-3-curling-into-J", theme);
     await sleep(900);
     await shoot("signature-4-settled", theme);
-    await nm("place", 180);
+    await nm("place", 120);
   };
   for (const theme of ["dark", "light"] as const) await act(page, theme);
   // reduced motion: a cross-fade, no loop
