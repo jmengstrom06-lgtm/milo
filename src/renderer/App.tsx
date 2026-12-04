@@ -27,6 +27,7 @@ import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, sty
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
+import { bookSignal, workTitle } from "../main/makeAsk";
 import { sweepCore, sweepSummary, wantedRange } from "../main/sweepCore";
 import { followsUpDraft } from "../main/classResolve";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
@@ -1913,6 +1914,64 @@ export default function App() {
     await say(`Done. ${r.terms} key terms, ${r.cards} flashcards${r.alerts ? `, and ${r.alerts} things that look like test material` : ""}. Saved to your ${r.course || "General"} notes. Want a quick quiz?`);
     setBubble(null);
   };
+  /** "Make me a detailed study guide for <book>": Milo researches it and builds the whole guide (main/studyGuide.ts),
+   *  saved to Notes with flashcards and a quiz. `about` = what's in play when the words don't name it (the research
+   *  box's topic and what Milo found there). */
+  const startGuide = async (text: string, about?: string, what: "guide" | "notes" | "cards" | "test" = "guide") => {
+    if (researchQ) closeResearch();
+    writingStart("Researching it from summaries and analysis…");
+    const r = await window.milo.studyGuide({ ask: text, about, what }).catch(() => ({ ok: false as const, text: "Something went wrong. Try again." }));
+    writingEnd();
+    if (!r.ok) {
+      setMood("idle");
+      await say(r.text);
+      return setBubble(null);
+    }
+    setBubble(null);
+    setMood("celebrating");
+    sfx.success();
+    kitRef.current?.showNote(r.noteId);
+    window.milo.convo.note({ type: "did", what: `Built a study guide for ${r.title} (${r.sections} sections), saved in Notes` });
+    window.milo.convo.note({ type: "doc", kind: "guide", title: `${r.title}: study guide` });
+    const quizQs = r.quiz.map((q) => ({ q: q.q, choices: q.choices, correct: q.correct, explain: q.why }));
+    const cards = r.cards ? [{ label: `${r.cards} flashcards`, say: `open my ${r.course || ""} flashcards`.replace(/\s+/g, " ") }] : [];
+    const quizBtn = quizQs.length ? [{ label: what === "test" ? "Practice test" : "Quiz me now", say: "__readquiz" }] : [];
+    setOffer({ seen: `${r.title} · ${r.sections} sections`, options: what === "cards" ? [...cards, ...quizBtn] : [...quizBtn, ...cards] });
+    readQuiz.current = quizQs.length ? { topic: r.title, questions: quizQs } : null;
+    await say(
+      `Your study guide for ${r.title} is in your notes: ${r.sections} sections${r.cards ? `, ${r.cards} flashcards` : ""}. ${r.live ? "It's built from public summaries, not the full book" : "It's from what I know, not checked against sources"}${r.gaps ? `, and I marked ${r.gaps} part${r.gaps === 1 ? "" : "s"} I couldn't find` : ""}.`
+    );
+    setBubble(null);
+  };
+  /** What the research box is on, and what Milo found there: the subject of "a study guide for it". */
+  const researchAbout = () => {
+    if (!researchQ) return undefined;
+    const found = researchThread.current.slice(-2).map((t) => `${t.q}\n${t.a.slice(0, 800)}`).join("\n\n");
+    return [researchQ.q, found].filter(Boolean).join("\n\n") || undefined;
+  };
+  /** The research box got a request to make something. `before`: a study guide for the book, built by the book
+   *  builder. `route`: flashcards / notes / a practice test / a study guide for class material go to Milo's Study or
+   *  Notes app. `after`: the answer is a cut-down version: the panel labels it a short version and one tap builds
+   *  the real guide, named by the book Milo identified (not the research question). */
+  const researchShort = useRef(false);
+  const onResearchHandoff = (ev: { what: "guide" | "notes" | "cards" | "test"; request: string; when: "before" | "route" | "after"; ask?: { question: string; choices: { label: string; say: string }[] } }) => {
+    bb("research_handoff", { what: ev.what, when: ev.when, ask: !!ev.ask });
+    if (ev.when === "before") return void startGuide(ev.request, researchAbout(), ev.what);
+    const topic = researchQ?.q ?? "";
+    const title = workTitle(topic) ?? researchThread.current.map((t) => workTitle(t.q)).find(Boolean) ?? null;
+    if (ev.when === "route") {
+      closeResearch();
+      // a bare title ("for Hamlet"): one tap says whether it's a book; nothing runs until the student taps
+      if (ev.ask) {
+        setOffer({ seen: ev.ask.question, options: ev.ask.choices });
+        return void say(`${ev.ask.question} ${ev.ask.choices.map((c) => c.label).join(", or ")}?`).then(() => setBubble(null));
+      }
+      const aboutBook = bookSignal(topic).level === "strong" && title;
+      return void openKit(ev.what === "cards" || ev.what === "test" ? "study" : "notes", aboutBook ? `${ev.request} (about: ${title})` : ev.request);
+    }
+    researchShort.current = true;
+    setOffer({ seen: "That was only a short version.", options: [{ label: title ? `Full guide: ${title}`.slice(0, 32) : "Build the full guide", say: title ? `make me a detailed study guide for the book ${title}` : `make me a detailed study guide for the book (${topic})` }] });
+  };
   const readQuiz = useRef<{ topic: string; questions: QuizQ[] } | null>(null);
   useEffect(
     () =>
@@ -3495,7 +3554,10 @@ export default function App() {
       researchThread.current = [...researchThread.current, { q, a: answer }].slice(-6);
       researchStart.current = { q, at: 0 }; // finished: later speech is a follow-up, not a correction
     }
-    const lead = answer
+    // a cut-down answer is never read out as if it were the whole thing
+    const short = researchShort.current;
+    researchShort.current = false;
+    const lead = short ? "That's only a short version. Tap the button and I'll build the full study guide." : answer
       .split("\n")
       .map((l) => l.trim())
       .find(Boolean)
@@ -4247,6 +4309,9 @@ export default function App() {
         return void askClasses(text, spoken);
       case "reading":
         return void startReading(text);
+      case "guide":
+        // a request to MAKE a study guide / notes / flashcards / a practice test: never a research follow-up
+        return void startGuide(rt.request?.trim() || text, researchAbout() ?? rt.about, rt.what ?? "guide");
       case "undo":
         return void runUndo();
       case "ask": {
@@ -5720,6 +5785,7 @@ export default function App() {
           onSize={setRpSize}
           onClose={closeResearch}
           onDone={onResearchDone}
+          onHandoff={onResearchHandoff}
           hover={hover}
         />
       )}

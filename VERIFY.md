@@ -45,6 +45,18 @@ gets the right result. For each area below: run its check, and only call it done
   jump to the top of the doc, answers checked against the guide's own key), and a picked area with the fast
   answers (no scrolling).
 
+### Study guides for a book or topic ("make me a detailed study guide for Citizen, chapter by chapter")
+- **Tests:** `tests/studyGuide.test.ts` (what counts as a request to make one, router steering with the research box
+  open), `tests/studyGuideBuild.test.ts` (the research box hands it off, the builder's output); router cases in
+  `evals/router.cases.ts`; fake student `book-study-guide`.
+- **Done means:** a request to MAKE a study guide, notes, flashcards or a practice test never goes to the research
+  box (questions still do); only a study guide for a book goes to the book builder (class material, topics,
+  flashcards, notes and practice tests go to Milo's Notes / Study apps); the guide follows the book's own sections
+  (long books in batches, never cut off), says it's built from public summaries and
+  not the full text, marks what it couldn't find, and quotes only short attributed lines found in its sources (15 words at most). Never "doesn't fit this
+  format".
+- **Real check:** `"src":"guide"` `built` in the log (sections, gaps, chars, sources) and the note in Milo's Notes.
+
 ### Deadlines and grades
 - **Bench:** `eval:classes` (40 questions about grades, quizzes, discussions, turn-ins).
 - **Done means:** every number comes from D2L data, never guessed; sign-in problems say so plainly.

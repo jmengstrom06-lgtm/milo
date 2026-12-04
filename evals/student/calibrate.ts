@@ -10,7 +10,7 @@ import dotenv from "dotenv";
 import { judgeModel, realModel } from "./ai";
 import { JUDGE_BAR } from "./checks";
 import { judge } from "./judge";
-import { SCENARIOS } from "./scenarios";
+import { STUDENT_SUITE } from "./scenarios";
 import type { ScenarioResult } from "./types";
 
 dotenv.config({ path: path.join(__dirname, "..", "..", ".env") });
@@ -41,7 +41,7 @@ export function agreement(pairs: Pair[], bar = JUDGE_BAR, need = AGREEMENT_BAR, 
 
 /** The saved chats worth grading: they reached the judge (at least one Milo turn), with a scenario we still have. (pure) */
 export function gradable(results: ScenarioResult[]): ScenarioResult[] {
-  return results.filter((r) => r.turns?.length && r.turns.some((t) => t.milo) && SCENARIOS.some((s) => s.id === r.id));
+  return results.filter((r) => r.turns?.length && r.turns.some((t) => t.milo) && STUDENT_SUITE.some((s) => s.id === r.id));
 }
 
 function resultFiles(args: string[]): string[] {
@@ -63,7 +63,7 @@ async function main() {
   const pairs: Pair[] = [];
   let usd = 0;
   for (const r of chats) {
-    const s = SCENARIOS.find((x) => x.id === r.id)!;
+    const s = STUDENT_SUITE.find((x) => x.id === r.id)!;
     for (let k = 0; k < repeat; k++) {
       const [a, b] = await Promise.all([judge(A, s, r.turns), judge(B, s, r.turns)]);
       usd += a.usd + b.usd;

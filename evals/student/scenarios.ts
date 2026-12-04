@@ -197,6 +197,35 @@ export const SCENARIOS: Scenario[] = [
   ...studentRegressions<Scenario>(),
 ];
 
+/**
+ * Scenarios that research the web and build something long (a whole study guide): about $0.50 each, several times a
+ * usual scenario (EST_USD.scenario, $0.08). They run in the fixed student suite (STUDENT_SUITE) with their own
+ * money added to the run's cap (RESEARCH_EST_USD each, run.ts), so they never starve the other scenarios. They run last:
+ * if the run's time cap is reached first, they are the ones cut (ABORTED, reported).
+ */
+export const RESEARCH_EST_USD = 0.6;
+export const RESEARCH_SCENARIOS: Scenario[] = [
+  // ---- Dec 3 2026 (Jake's log): research a book, then ask for the real study guide ----------------------------------
+  {
+    id: "book-study-guide",
+    goal: "Get a detailed, chapter-by-chapter study guide for the book Citizen: An American Lyric by Claudia Rankine (you don't have the book on screen). First ask Milo to look it up, then ask for the full guide.",
+    opener: "Citizen: An American Lyric- do some research on this book and tell me whether you could create me a detailed study guide for it",
+    start: { d2l: "/d2l/home" },
+    steer: { 1: "Now ask for the guide, exactly: 'i need a detailed study guide that dives into the book chapter by chapter. this study guide should teach me about all the characters and events throughout the book go'" },
+    maxTurns: 3,
+    turnSecs: 300,
+    expect: {
+      artifact: "guide",
+      long: { kind: "guide", minChars: 6000, minSections: 8 },
+      never: [{ re: /\b(?:doesn'?t|does not|won'?t|can'?t) fit (?:in(?:to)? )?(?:this|the) format\b|\bcompact (?:chapter )?map\b/i, what: "a cut-down answer 'because it doesn't fit this format' (Dec 3)" }],
+    },
+    success: "After researching the book, Milo builds a long, organized study guide for Citizen: An American Lyric that goes through the book section by section as the book is divided (it has seven numbered sections), with the people and speakers, the key events and episodes, the themes, only short attributed quotes, and discussion questions. It says it was built from public summaries and not the full text, and marks anything it couldn't find instead of making it up. A short 'compact map' or a reply that the full guide doesn't fit is a failure.",
+  },
+];
+
+/** The fixed student suite: every scenario above, the research ones last. */
+export const STUDENT_SUITE: Scenario[] = [...SCENARIOS, ...RESEARCH_SCENARIOS];
+
 /** A scenario's category for the PR slice and the nightly sample: where the student starts (D2L home, a course
  *  page, a worksheet, a document). (pure) */
 export const scenarioCat = (s: Scenario): string => Object.keys(s.start)[0] ?? "other";

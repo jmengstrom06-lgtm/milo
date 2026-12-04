@@ -1,4 +1,5 @@
 import { anthropic, limitText, models } from "./gateway";
+import { bookChoice, bookSignal, cutDown, makeAsk, type MakeWhat } from "./makeAsk";
 // Milo's research: Claude with the built-in web search tool, streamed so the panel can show
 // each search, each source, and the answer as it's written.
 
@@ -10,7 +11,12 @@ export type ResearchEvent =
   | { type: "text"; delta: string }
   | { type: "cite"; url: string; title: string }
   | { type: "done"; answer: string; top: string | null; live: boolean }
-  | { type: "error"; text: string };
+  | { type: "error"; text: string }
+  /** Not a question. `before` = a study guide for a book: handed to the book builder without answering. `route` =
+   *  any other make-request (flashcards, notes, a practice test, a study guide for class material): back to the app,
+   *  which gives it to Milo's Study / Notes apps. `after` = the answer is coming out cut down: sent just before
+   *  "done", so the app labels it a short version and offers the full build with one tap. */
+  | { type: "handoff"; what: MakeWhat; request: string; when: "before" | "route" | "after"; ask?: { question: string; choices: { label: string; say: string }[] } };
 
 const SYSTEM = `You are Milo, a friendly study companion doing live research for a college student.
 Search the web as needed (be quick: 1 to 3 searches is usually enough). Do not write anything before your searches.
@@ -18,6 +24,7 @@ Then answer in this exact shape:
 - First line: the direct answer in ONE short sentence under 20 words (this is read aloud, so no symbols or links).
 - Then 2 to 5 short bullet points with the key facts (numbers, dates, names).
 No preamble, no "according to my search", no closing questions.
+Never cut an answer down and say the full thing "doesn't fit this format": Milo builds long things (study guides, notes, flashcards, practice tests) with a separate builder, so if you are asked to make one, just give the key facts it would rest on.
 This may be a follow-up in an ongoing research thread: use the earlier questions and answers to work out who or what "he", "she", "it", "that" refers to, and search for the new part specifically.`;
 
 export type Turn = { q: string; a: string };
@@ -34,6 +41,18 @@ function model() {
 }
 
 export async function research(question: string, emit: (e: ResearchEvent) => void, signal?: AbortSignal, history: Turn[] = []) {
+  // A request to MAKE study material is not a research question: hand it to the study-guide builder instead of
+  // answering it in one line and a few bullets (Dec 3 2026: "a compact chapter map, because the full guide doesn't
+  // fit this format"). Material on the screen is the reading path's, so that one is left to the router.
+  const make = makeAsk(question);
+  if (make && !make.fromScreen) {
+    // the same book test as the router (makeAsk.ts bookSignal): the box's topic counts only if it's itself a book
+    const topic = history.map((t) => t.q).find((q) => bookSignal(q).level === "strong") ?? history[0]?.q;
+    const sig = make.what === "guide" ? bookSignal(question, topic) : { level: "none" as const, title: null };
+    if (sig.level === "strong") return emit({ type: "handoff", what: make.what, request: question, when: "before" });
+    // a bare title ("for Hamlet"): one tap to say whether it's a book; nothing runs until the student taps
+    return emit({ type: "handoff", what: make.what, request: question, when: "route", ...(sig.level === "weak" && sig.title ? { ask: bookChoice(sig.title) } : {}) });
+  }
   emit({ type: "status", text: "Thinking about where to look" });
   const res = await anthropic(
     {
@@ -150,6 +169,7 @@ export async function research(question: string, emit: (e: ResearchEvent) => voi
     return emit({ type: "error", text: `Research stopped: ${(e as Error).message}` });
   }
 
+  if (cutDown(answer)) emit({ type: "handoff", what: "guide", request: question, when: "after" });
   emit({ type: "done", answer: answer.trim(), top: top ?? firstSource, live: true });
 }
 
@@ -160,5 +180,6 @@ async function fallback(question: string, emit: (e: ResearchEvent) => void, hist
   const data = (await res.json()) as { content?: { type: string; text?: string }[] };
   const answer = (data.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
   emit({ type: "text", delta: answer });
+  if (cutDown(answer)) emit({ type: "handoff", what: "guide", request: question, when: "after" });
   emit({ type: "done", answer, top: `https://www.google.com/search?q=${encodeURIComponent(question)}`, live: false });
 }

@@ -291,6 +291,7 @@ contextBridge.exposeInMainWorld("milo", {
   discussionClose: () => ipcRenderer.invoke("milo:discussion-close"),
   discussionPost: (q: unknown) => ipcRenderer.invoke("milo:discussion-post", q),
   readThis: (q: { path?: string; ask: string; portal?: string }) => ipcRenderer.invoke("milo:read-this", q),
+  studyGuide: (q: { ask: string; about?: string; what?: string }) => ipcRenderer.invoke("milo:study-guide", q),
   onWritingLive: (fn: (p: { stage: string; text: string; i?: number; n?: number }) => void) => {
     const h = (_e: unknown, p: { stage: string; text: string; i?: number; n?: number }) => fn(p);
     ipcRenderer.on("milo:writing-live", h);

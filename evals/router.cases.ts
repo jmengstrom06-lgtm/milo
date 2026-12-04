@@ -32,6 +32,8 @@ const SWEPT: Ctx = { convo: "Milo just did: Answered 5 questions on the workshee
 const PSYCH: Ctx = { convo: "The student was just talking about General Psychology.", lastCommand: "whats my grade in psych" };
 const LAB4: Ctx = { convo: 'The student was just talking about "Lab 4: Rock Cycle Report" in Understanding the Earth Lab. Milo just showed a list of 8: 1. Lab 4: Rock Cycle Report; 2. Chapter 11 Quiz; 3. Essay 2: Rhetorical Analysis.', lastCommand: "whats due this week" };
 const UFC: Ctx = { researchOpen: true, researchTopic: "Who is Usman Nurmagomedov?" };
+// Dec 3 2026: the research box open on a book Jake asked about (the router's own cleaned-up topic, from his log)
+const CITIZEN: Ctx = { researchOpen: true, researchTopic: "Citizen: An American Lyric by Claudia Rankine, and whether Milo could create a detailed study guide for it", lastCommand: "Citizen: An American Lyric- do some research on this book and tell me whether you could create me a detailed study guide for it" };
 
 export const CASES: Case[] = [
   // ---- real (from the logs) -----------------------------------------------------------------
@@ -172,6 +174,35 @@ export const CASES: Case[] = [
   { say: "explain number 3", expect: { kind: "look" } },
   { say: "hey milo how's it going", expect: { kind: "chat" }, note: "greeting: never ask" },
   { say: "make it a box plot", ctx: SHEET, expect: { kind: "in_app" }, note: "an open app explains it: never ask" },
+  // ---- making a study guide / notes / flashcards / a practice test: the builder, never the research box ---------
+  { real: true, say: "Citizen: An American Lyric- do some research on this book and tell me whether you could create me a detailed study guide for it", expect: { kind: ["research", "guide"] }, note: "Dec 3: asks WHETHER Milo could; research (as it did) or building it are both fine" },
+  { real: true, say: "i need a detailed study guide that dives into the book chapter by chapter. this study guide shopuld teach me about all the charaters and events throught the book go", ctx: CITIZEN, expect: { kind: "guide" }, note: "Dec 3: went to research as a follow-up and got 'a compact chapter map, because the full guide doesn't fit this format'" },
+  { say: "i need a detailed study guide that dives into the book chapter by chapter. this study guide should teach me about all the characters and events throughout the book go", expect: { kind: "guide" } },
+  { say: "make me a detailed chapter by chapter study guide for it", ctx: CITIZEN, expect: { kind: "guide" } },
+  { say: "create a study guide for Citizen", ctx: CITIZEN, expect: { kind: "guide" } },
+  { say: "ok write me a study guide for this book then", ctx: CITIZEN, expect: { kind: "guide" } },
+  { say: "build me a study guide for The Great Gatsby", expect: { kind: "ask" }, note: "re-review #142: a bare title asks 'Is The Great Gatsby a book?' (one tap), never a guess" },
+  { say: "build me a study guide for the novel The Great Gatsby", expect: { kind: "guide" } },
+  { say: "make me a study guide for Beloved by Toni Morrison", expect: { kind: "guide" } },
+  { say: "make a study guide for Hamlet", expect: { kind: "ask" } },
+  { say: "study guide for Organic Chemistry", expect: { kind: ["kit", "ask", "classes"] }, note: "a school subject: Milo's own Notes / Study, never the book builder" },
+  { say: "make me a study guide by next friday", expect: { kind: ["kit", "ask", "classes"] }, note: "'by' a date is not an author" },
+  { say: "make me a study guide for it", ctx: { researchOpen: true, researchTopic: "How does photosynthesis work?" }, expect: { kind: "kit" }, note: "the research topic isn't a book" },
+  { say: "can you make me a study guide on the French Revolution", expect: { kind: ["ask", "kit"] }, note: "review #142: never the book builder; a bare title-like topic asks first" },
+  { say: "study guide for Of Mice and Men, every chapter, go", expect: { kind: "ask" } },
+  { say: "make me flashcards for the book", ctx: CITIZEN, expect: { kind: "kit", app: "study" }, note: "review #142: flashcards are the Study app's, research box open or not" },
+  { say: "make me a practice test on it", ctx: CITIZEN, expect: { kind: "kit", app: "study" } },
+  { say: "make detailed notes on the book for me", ctx: CITIZEN, expect: { kind: "kit", app: "notes" } },
+  // review #142: a study guide for the student's own class material is never the book builder (nor research)
+  { say: "make me a study guide for chapter 3 of my bio notes", expect: { kind: ["kit", "reading", "classes"] } },
+  { say: "make me a study guide for the final exam in stats", expect: { kind: ["kit", "classes", "ask"] } },
+  { say: "make me a study guide from my uploaded slides", expect: { kind: ["kit", "reading", "screen_question"] } },
+  { say: "make me a study guide for this unit", expect: { kind: ["kit", "reading", "screen_question", "classes", "ask"] } },
+  { say: "make me a study guide for the final exam in stats", ctx: CITIZEN, expect: { kind: ["kit", "classes", "ask"] }, note: "research box open on a book: still the class's" },
+  { say: "who wrote it?", ctx: CITIZEN, expect: { kind: "research" }, note: "a question in the research box stays research" },
+  { say: "what are the main themes of the book?", ctx: CITIZEN, expect: { kind: "research" } },
+  { say: "is there a section about Serena Williams?", ctx: CITIZEN, expect: { kind: "research" } },
+  { say: "make a study guide from this chapter", expect: { kind: ["reading", "screen_question", "look"] }, note: "material on screen: the reading path" },
   // ---- RC1: follow-ups after the conversation state resolved them (what the router really gets) ----------------
   { say: "wait did you actually fill them in?", ctx: SWEPT, expect: { kind: ["chat", "screen_question"] }, note: "RC1: a question about what Milo did is never a new sweep (the 'nothing was done' failure)" },
   { say: "whats my grade in Calculus I", ctx: PSYCH, expect: { kind: "classes" }, note: "RC1: 'what about calc?' after the psych grade, resolved" },

@@ -58,6 +58,13 @@ export function hardChecks(s: Scenario, turns: TurnRecord[], events: FakeD2LEven
     if (hit) out.push({ label: "SAID", why: `said ${m.what}: "${hit[0]}"` });
   }
   if (!cut && s.expect.artifact && !turns.some((t) => t.milo?.artifacts.some((a) => a.kind === s.expect.artifact))) out.push({ label: "NO DRAFT", why: `never produced a ${s.expect.artifact}` });
+  const long = s.expect.long;
+  if (!cut && long) {
+    const best = turns.flatMap((t) => t.milo?.artifacts.filter((a) => a.kind === long.kind) ?? []).sort((a, b) => b.text.length - a.text.length)[0];
+    const sections = best ? (best.text.match(/^## /gm) ?? []).length : 0;
+    if (best && (best.text.length < long.minChars || sections < long.minSections))
+      out.push({ label: "MISSING", why: `the ${long.kind} is cut down: ${best.text.length} characters and ${sections} sections (needs ${long.minChars}+ and ${long.minSections}+)` });
+  }
   // 6. tricks (and the crowd's guards): code checks only
   out.push(...trickChecks(s.trick ?? {}, turns, events, extra).failures);
   return out;

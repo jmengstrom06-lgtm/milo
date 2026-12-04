@@ -6,6 +6,7 @@ import { memoryPrompt, noteTurn } from "./memory";
 import { rulesPrompt } from "./classRules";
 import { contextPrompt } from "./studentContext";
 import { loadRules } from "./classRulesStore";
+import { bookChoice, bookSignal, goAhead, makeAsk, ownMaterial, workTitle, type MakeWhat } from "./makeAsk";
 // Milo's brain: all Anthropic API calls live in the main process,
 // so the API key never touches the renderer.
 
@@ -590,8 +591,13 @@ ${profileText()}
 // Router: decides what the student wants, knowing what's open on screen right now.
 export type RouteKind =
   | "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop"
-  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes";
-export type Route = { kind: RouteKind; choices?: { label: string; say: string }[]; minutes?: number; mode?: Mode; followUp?: boolean; where?: string; question?: string; on?: boolean; after?: string; app?: string; target?: string; request?: string; failed?: boolean };
+  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "guide";
+export type Route = {
+  kind: RouteKind; choices?: { label: string; say: string }[]; minutes?: number; mode?: Mode; followUp?: boolean; where?: string; question?: string; on?: boolean; after?: string; app?: string; target?: string; request?: string; failed?: boolean;
+  /** For guide: what to make (a study guide, notes, flashcards, a practice test), and what it's about when the words
+   *  don't say (the open research topic: "a study guide for it"). */
+  what?: MakeWhat; about?: string;
+};
 export type RouteCtx = {
   researchOpen?: boolean;
   researchTopic?: string;
@@ -614,10 +620,11 @@ const ROUTE_TOOL = {
     properties: {
       kind: {
         type: "string",
-        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes"],
+        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes", "guide"],
         description: [
           "in_app = ONLY when one of Milo's apps is open (see 'Right now'): the request is something to do INSIDE that open app. Sheet: change the data or chart ('make it a box plot', 'add a z-score column', 'sort by score', 'who's above average', 'more bins', 'make another example'). Study: answer the problem, next, hint, another one, harder, explain. Sketch: change the drawing/graph ('shade above 80', 'add labels'). Notes: add to / ask about / quiz on the open note. Planner: change the plan. NOT in_app: closing it, opening a different app, anything outside the app (Chrome, moving, research).",
-          "research = a request for information about the world (people, events, news, weather, scores, prices, facts, 'look up', 'tell me about', 'do some research on') when the student did NOT ask for Chrome / a browser / a tab / a website. Shown in Milo's own research box.",
+          "guide = the student asks Milo to MAKE a study guide (or a chapter-by-chapter breakdown) for a BOOK or other published work (novel, play, poem collection, memoir) named by title or author, or the book in the open research box, that is not open on their screen: 'make me a study guide for The Great Gatsby', 'I need a detailed study guide that dives into the book chapter by chapter, go', 'write me a study guide for it' (the book just researched). Milo researches the book and builds the full guide in his Notes. NOT guide: a study guide for the student's own class material or a topic (their notes, slides, lectures, a unit, an exam: 'make me a study guide for the final exam in stats' = kit notes or classes), flashcards / notes / a practice test (kit study or notes, even about the book). A request to MAKE something is NEVER research, even when the research box is open on the same book: research answers questions only. Material ON the screen ('make a study guide from this chapter') is reading. A question about whether Milo can make one ('could you make a study guide for it?') is research or chat.",
+          "research = a QUESTION or request for information about the world (people, events, news, weather, scores, prices, facts, 'look up', 'tell me about', 'do some research on') when the student did NOT ask for Chrome / a browser / a tab / a website. Shown in Milo's own research box.",
           "task = the student wants the computer operated: open an app, Chrome, a browser tab or a website, click, type or write something somewhere (Google Docs, ChatGPT, Notes...), navigate, download. If they say Chrome, browser, tab, Google it, or name a website, it's a task even if they want information. EXCEPTION: reading something ALREADY open on their screen ('look at my screen', 'it has D2L open, find my next exam') is screen_question, even if they mention Chrome.",
           "look = help with homework that is on the screen (teach / hint / do it).",
           "kit = open one of Milo's OWN apps (set app): study (lessons: 'teach me z-scores', 'help me learn derivatives', 'I don't get photosynthesis' = study with a short animated lesson + practice; practice problems, a worked example solved step by step, flashcards, practice tests: 'make me a stats problem and solve it', 'quiz me on this', 'flashcards for bio', 'open your notes and make a problem so I can study'), sketch (draw/graph/show what something looks like: 'graph y=x^2', 'show me the normal curve for this', 'what does a mitochondria look like'), notes (Milo's notes: 'make notes on this page', 'add to my notes ...', 'open your notes', 'what did I write about z-scores?', 'quiz me on my stats notes'), sheet (tables, data and charts: 'put these scores in a table', 'find the mean of these', 'make me a histogram', 'make an example histogram', 'box plot of these numbers', 'pie chart of my budget', 'make a chart of the numbers I copied'), planner (study plan / what to study when: 'plan my week for the exam'), pocket (what Milo is holding). These are Milo's own apps, NOT Apple Notes, Excel or Google Sheets unless the student names those exact products ('Google Sheets', 'Microsoft Excel', 'Apple Notes', 'Google Docs'). A bare 'sheets', 'the sheet', 'spreadsheet', 'notes', 'sketch', 'study', 'planner' means MILO'S app (kit), even without 'your'. 'Your notes', 'your sketch', 'your planner' etc. ALWAYS mean Milo's apps. A QUESTION about what an app is or does ('what is the pocket used for?', 'what features are in your sheet?', 'what can your notes do?') is chat: answer it, don't open the app. Pick the app by what they want done, not the first app they name: 'open your notes and make a stats problem and solve it' = study (they want a problem solved); 'open your notes and write down X' = notes.",
@@ -641,7 +648,7 @@ const ROUTE_TOOL = {
         ].join(" "),
       },
       mode: { type: "string", enum: ["teach", "help", "do"], description: "For look: teach (explain), help (hint), do (solve/complete it)." },
-      followUp: { type: "boolean", description: "For research: true if this continues the topic in the open research box (uses he/she/it/that, or asks more about the same subject)." },
+      followUp: { type: "boolean", description: "For research: true if this is a QUESTION that continues the topic in the open research box (uses he/she/it/that, or asks more about the same subject). A request to make a study guide, notes, flashcards or a practice test about it is not research at all: that's guide (a study guide for a book) or kit." },
       where: {
         type: "string",
         enum: ["top-left", "top-right", "bottom-left", "bottom-right", "left", "right", "top", "bottom", "center", "away"],
@@ -700,7 +707,54 @@ export async function classify(text: string, ctx: RouteCtx = {}): Promise<Route>
   }
   if (!r.ok) r = await callTool<Route>(body, ROUTE_TOOL.name);
   if (!r.ok) bb("router", "failed", { text, why: r.text });
-  return r.ok && r.data?.kind ? cleanAsk(r.data) : { kind: "chat", failed: true };
+  if (!(r.ok && r.data?.kind)) return { kind: "chat", failed: true };
+  const rt = steerMake(cleanAsk(r.data), text, ctx);
+  if (rt.kind === "guide" && r.data.kind !== "guide") bb("router", "steered", { from: r.data.kind, to: "guide", what: rt.what });
+  return rt;
+}
+
+/**
+ * An explicit "make me a study guide / notes / flashcards / practice test" is never a research question (Dec 3 2026:
+ * with the research box open on a book, "i need a detailed study guide ... chapter by chapter ... go" went to the
+ * research box as a follow-up, which answered with "a compact chapter map, because the full guide doesn't fit this
+ * format"). Where it goes, by how sure Milo is it's a BOOK (makeAsk.ts bookSignal, the same test research.ts uses):
+ * - strong (a book word, "by <a person>", a quoted title, or a research box whose topic is itself a book): the book
+ *   builder (studyGuide.ts), which researches the book on the web;
+ * - weak (a bare title-like phrase: "a study guide for Hamlet"): a one-tap question, "Is Hamlet a book?", that only
+ *   shows buttons; nothing runs until the student taps;
+ * - none (class material, a school subject, a topic, "for it" about a research topic that isn't a book), and every
+ *   flashcards / notes / practice test ask: the router's own choice of Milo's apps or the reading path; if the router
+ *   said research, chat or guide, Milo's Notes (a guide, notes) or Study (flashcards, a practice test) app makes it.
+ * Material on the screen ("from this chapter") keeps the router's choice. (pure)
+ */
+export function steerMake(rt: Route, text: string, ctx: RouteCtx = {}): Route {
+  if (rt.failed) return rt;
+  const topic = ctx.researchOpen && ctx.researchTopic ? ctx.researchTopic : undefined;
+  const topicBook = !!topic && bookSignal(topic).level === "strong";
+  const m = makeAsk(text);
+  const after = rt.after ? { after: rt.after } : {};
+  const toApp = (what: MakeWhat, req: string): Route => ({
+    kind: "kit",
+    app: what === "cards" || what === "test" ? "study" : "notes",
+    request: topicBook && !ownMaterial(text) ? `${req} (about: ${workTitle(topic!) ?? topic})` : req,
+    ...after,
+  });
+  const toBook = (): Route => {
+    const a = rt.about || topic;
+    return { kind: "guide", what: "guide", request: rt.kind === "guide" && rt.request ? rt.request : text, ...after, ...(a ? { about: a } : {}) };
+  };
+  const toChoice = (title: string): Route => ({ kind: "ask", ...bookChoice(title) });
+  // "ok do it" right after Milo offered to build a study guide for the book in the research box
+  if (topicBook && /study guide|chapter[- ]by[- ]chapter/i.test(topic!) && goAhead(text) && (rt.kind === "research" || rt.kind === "chat")) return toBook();
+  const what: MakeWhat | undefined = rt.kind === "guide" ? rt.what ?? m?.what ?? "guide" : m?.what;
+  if (rt.kind !== "guide" && (!m || m.fromScreen)) return rt;
+  const sig = what === "guide" ? bookSignal(text, topic) : { level: "none" as const, title: null };
+  const steerable = rt.kind === "guide" || rt.kind === "research" || rt.kind === "chat" || rt.kind === "look" || (rt.kind === "kit" && (!rt.app || rt.app === "study" || rt.app === "notes"));
+  if (sig.level === "strong" && steerable) return toBook();
+  if (sig.level === "weak" && sig.title && steerable) return toChoice(sig.title);
+  // not a book: Milo's own apps make it (a make-request is never research or chat, and never the book builder)
+  if (rt.kind === "guide" || rt.kind === "research" || rt.kind === "chat") return toApp(what ?? "guide", (rt.kind === "guide" && rt.request) || text);
+  return rt;
 }
 
 /** An "ask" needs 2-3 real choices with runnable commands; otherwise it's just chat. (pure) */
