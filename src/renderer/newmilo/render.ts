@@ -250,10 +250,11 @@ export function createWebGL(canvas: HTMLCanvasElement): MiloRenderer | null {
   const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: "low-power" }) as WebGL2RenderingContext | null;
   if (!gl) return null;
   let isLost = false;
-  canvas.addEventListener("webglcontextlost", (e) => {
+  const onLost = (e: Event) => {
     e.preventDefault();
     isLost = true;
-  });
+  };
+  canvas.addEventListener("webglcontextlost", onLost);
   const float = !!gl.getExtension("EXT_color_buffer_float");
   gl.getExtension("OES_texture_float_linear");
   let progs: Record<string, WebGLProgram>;
@@ -477,6 +478,7 @@ export function createWebGL(canvas: HTMLCanvasElement): MiloRenderer | null {
       return n;
     },
     dispose() {
+      canvas.removeEventListener("webglcontextlost", onLost);
       free(light);
       free(bloomA);
       free(bloomB);

@@ -7,6 +7,12 @@ import { MiloMotion, type Frame } from "./motion";
 import { createCanvas2D, createWebGL, type MiloRenderer, type Theme, type View } from "./render";
 import { live, type LiveSignals } from "./live";
 
+/** Calm moments draw at about 30fps (and everything does with reduced motion); the rest at 60. */
+const CALM: Moment[] = ["rest", "sleep", "eclipse"];
+const CALM_MS = 1000 / 30 - 2;
+/** After a change, keep 60fps this long so the morph into a calm pose stays smooth. */
+const MORPH_MS = 1000;
+
 /** The canvas around the Milo box (CSS px at scale 1), and where the box centre sits in it. Room for the glow,
  *  the Signature's trail and the Read's underline. */
 export const CANVAS_W = 300;
@@ -41,6 +47,7 @@ export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, ov
   const root = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<"gl" | "2d">("gl");
+  const resize = useRef<() => void>(() => {});
   const props = useRef({ signals, override, moment, theme, scale });
   props.current = { signals, override, moment, theme, scale };
   const reduced = usePrefersReduced();
@@ -70,6 +77,10 @@ export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, ov
       r!.resize(CANVAS_W, CANVAS_H, dpr * s);
     };
     size();
+    resize.current = size;
+    const s = { ...live } as LiveSignals; // one scratch object, refilled every frame
+    let changedAt = 0;
+    let lastM = "";
     const step = (now: number) => {
       raf = requestAnimationFrame(step);
       // pause when the window is hidden or occluded, or the box itself is hidden (first run)
@@ -78,11 +89,17 @@ export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, ov
         last = now;
         return;
       }
+      const p = props.current;
+      Object.assign(s, p.signals?.() ?? live, p.override);
+      const m = p.moment ?? momentFor(s);
+      if (m !== lastM) {
+        lastM = m;
+        changedAt = now;
+      }
+      // cap GPU work: calm moments (and reduced motion) at about 30fps, the rest at 60
+      if ((reduced() || (CALM.includes(m) && now - changedAt > MORPH_MS)) && now - last < CALM_MS) return;
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      const p = props.current;
-      const s = { ...(p.signals?.() ?? live), ...p.override };
-      const m = p.moment ?? momentFor(s);
       frame = motion.update(dt, { moment: m, micLevel: s.micLevel, speechLevel: s.speechLevel(), stepsDone: s.stepsDone, stepsTotal: s.stepsTotal, origin: s.origin, reduced: reduced() });
       r!.draw(frame, view());
       if (frame.moment !== lastMoment && root.current) root.current.dataset.moment = lastMoment = frame.moment;
@@ -100,19 +117,22 @@ export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, ov
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", onDpr);
+      resize.current = () => {};
       r?.dispose();
       r = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
+  // a new scale re-sizes the canvas's pixels now, not at the next window resize
+  useEffect(() => resize.current(), [scale]);
   // keep the canvas's CSS size in step with the scale (its pixels are set by the renderer)
   const s = scale;
   return (
     <div
       ref={root}
       className="milo milo--newlook newmilo"
-      role={title ? "img" : undefined}
+      role="img"
       aria-label={title ?? "Milo"}
       style={{ position: "relative", width: boxW * s, height: boxH * s, flex: "none" }}
     >

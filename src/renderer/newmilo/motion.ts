@@ -121,6 +121,12 @@ function mulberry(seed: number) {
   };
 }
 
+/** Drop items in place (no new array every frame). */
+function keep<T>(a: T[], ok: (x: T) => boolean) {
+  let j = 0;
+  for (let i = 0; i < a.length; i++) if (ok(a[i])) a[j++] = a[i];
+  a.length = j;
+}
 const ease = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
@@ -452,8 +458,8 @@ export class MiloMotion {
         this.dust.push({ x: lerp(p.x, q.x, f) + (this.rand() - 0.5) * 8, y: lerp(p.y, q.y, f) + (this.rand() - 0.5) * 5, vx: (this.rand() - 0.5) * 14, vy: -3 - this.rand() * 12, born: this.t - this.rand() * 0.15, life: 0.45 + this.rand() * 0.55, r: 4 + this.rand() * 4 });
       }
     });
-    this.ink = this.ink.filter((q) => this.t - q.t < 1.2);
-    this.dust = this.dust.filter((p) => this.t - p.born < p.life);
+    keep(this.ink, (q) => this.t - q.t < 1.2);
+    keep(this.dust, (p) => this.t - p.born < p.life);
     for (const p of this.dust) {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -461,7 +467,7 @@ export class MiloMotion {
     }
     // trail: where the orb has been in the world
     this.trail.push({ x: o.x + this.orbShown.x, y: o.y + this.orbShown.y, t: this.t });
-    this.trail = this.trail.filter((q) => this.t - q.t < TRAIL_KEEP);
+    keep(this.trail, (q) => this.t - q.t < TRAIL_KEEP);
     // stitches follow the job's finished steps
     const want = Math.max(0, Math.min(12, Math.floor(inp.stepsDone)));
     if (want < this.stitches.length) this.stitches = this.stitches.slice(0, want);
