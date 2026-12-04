@@ -40,7 +40,8 @@ import {
   type V,
 } from "../src/renderer/newmilo/geometry";
 import { homeMoment, momentFor, MOMENTS, stitchCount, type Moment, type MomentSignals } from "../src/renderer/newmilo/moments";
-import { CROSSFADE, FLOURISH, INK_SETTLE, MiloMotion, MORPH_OMEGA, type Frame, type MotionInput } from "../src/renderer/newmilo/motion";
+import { CROSSFADE, DIVE_Y, INK_SETTLE, MiloMotion, MORPH_OMEGA, type Frame, type MotionInput } from "../src/renderer/newmilo/motion";
+import { divePlan, diveBoxAt, isUnder, moveTime, phaseAt, totalTime, type DivePlan } from "../src/renderer/newmilo/dive";
 import { settleTime, springStep } from "../src/renderer/newmilo/spring";
 import { START } from "../src/renderer/characterState";
 import { mirror as mirrorPose } from "../src/renderer/newmilo/geometry";
@@ -138,7 +139,7 @@ describe("pose math", () => {
     for (let i = 0; i < 1500; i++) {
       const mo = MOMENTS[Math.floor(rnd() * MOMENTS.length)];
       const dt = [0, 1 / 120, 1 / 60, 1 / 30, 0.1, 0.5][Math.floor(rnd() * 6)];
-      if (mo === "signature") x += (rnd() - 0.3) * 40;
+      if (mo === "dive") x += (rnd() - 0.3) * 40;
       const f = m.update(dt, input(mo, { origin: { x, y: 400 }, stepsDone: Math.floor(rnd() * 14), stepsTotal: 12, micLevel: rnd(), speechLevel: rnd() < 0.5 ? null : rnd(), reduced: rnd() < 0.2 }));
       expect(f.line.P.length).toBe(N);
       expect(finite(f.line.P) && finite([f.orb])).toBe(true);
@@ -172,9 +173,9 @@ describe("which moment the real signals show", () => {
     [{ mood: "sitting" }, "rest"],
     [{ paused: true, speaking: true }, "sleep"],
     [{ paused: true, mood: "walking" }, "sleep"],
-    [{ mood: "walking" }, "signature"],
-    [{ mood: "jumping", speaking: true }, "signature"],
-    [{ moving: true }, "signature"],
+    [{ mood: "walking" }, "dive"],
+    [{ mood: "jumping", speaking: true }, "dive"],
+    [{ moving: true }, "dive"],
     [{ mood: "listening" }, "listen"],
     [{ mood: "thinking" }, "think"],
     [{ speaking: true }, "resonance"],
@@ -279,22 +280,6 @@ describe("the Ink: the check never looks like a swoosh", () => {
 });
 
 describe("reduced motion", () => {
-  it("no loop-de-loop when he moves: the orb stays put on his line", () => {
-    const path = (reduced: boolean) => {
-      const m = new MiloMotion("rest");
-      run(m, "rest", 1, { reduced });
-      const ys: number[] = [];
-      let x = 500;
-      for (let t = 0; t < FLOURISH + 0.1; t += 1 / 60) {
-        x += 5;
-        ys.push(m.update(1 / 60, input("signature", { origin: { x, y: 500 }, reduced })).orb.y);
-      }
-      return ys.slice(20); // after the morph into the pen stroke
-    };
-    const spread = (a: number[]) => Math.max(...a) - Math.min(...a);
-    expect(spread(path(false))).toBeGreaterThan(8); // the flourish
-    expect(spread(path(true))).toBeLessThan(0.5);
-  });
   it("ripples are minimal", () => {
     for (let t = 0; t < 4; t += 0.05) for (const p of thinkPose(t, true).P) expect(Math.abs(p.y - FLAT_Y)).toBeLessThanOrEqual(THINK_AMP * 0.2 + 1e-9);
     const loud = Math.max(...speakPose(0.03, 1, false).P.map((p, i) => Math.abs(p.y - speakPose(0, 0).P[i].y)));
@@ -438,17 +423,6 @@ describe("sleek curves: the bend only ever changes gradually", () => {
     for (const [A, B] of [[REST, LISTEN], [SLEEP, LISTEN], [READ, LISTEN], [ECLIPSE, REST], [REST, mirrorPose(REST)]] as [V[], V[]][])
       for (const w of [0.25, 0.5, 0.75]) expect(roughness(blendCurves(A, B, w))).toBeLessThan(SMOOTH_MORPH);
   });
-  it("the Signature's written line is one smooth stroke while he travels and as it curls into his J", () => {
-    const m = new MiloMotion("rest");
-    run(m, "rest", 1);
-    let x = 500;
-    for (let i = 0; i < 90; i++) {
-      x += 6 * Math.sin((Math.PI * i) / 90) + 1;
-      const f = m.update(1 / 60, input("signature", { origin: { x, y: 500 } }));
-      expect(roughness(f.line.P), `travel frame ${i}`).toBeLessThan(SMOOTH_MORPH);
-    }
-    for (let i = 0; i < 50; i++) expect(roughness(m.update(1 / 60, input("rest", { origin: { x, y: 500 } })).line.P), `settle frame ${i}`).toBeLessThan(SMOOTH_MORPH);
-  });
   it("the tips taper to a fine, rounded point (no blunt end)", () => {
     expect(taper(0)).toBe(0);
     expect(taper(N - 1)).toBeCloseTo(0, 6);
@@ -457,5 +431,161 @@ describe("sleek curves: the bend only ever changes gradually", () => {
       expect(taper(i)).toBeGreaterThan(taper(i - 1)); // closes smoothly toward the tip
       expect(taper(i)).toBeLessThan(0.35);
     }
+  });
+});
+
+describe("the Dive: how he moves", () => {
+  const roughness = (P: V[]) => {
+    let worst = 0;
+    let prev = NaN;
+    for (let i = 1; i < P.length - 1; i++) {
+      let d = Math.atan2(P[i + 1].y - P[i].y, P[i + 1].x - P[i].x) - Math.atan2(P[i].y - P[i - 1].y, P[i].x - P[i - 1].x);
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      if (!Number.isNaN(prev)) worst = Math.max(worst, Math.abs(d - prev));
+      prev = d;
+    }
+    return worst;
+  };
+  const longest = (P: V[]) => Math.max(...P.slice(1).map((p, i) => Math.hypot(p.x - P[i].x, p.y - P[i].y)));
+  type Step = { t: number; f: Frame; box: V; plan: DivePlan; elapsed: number };
+  /** Play a move the way App.tsx does it: the box follows the plan, the moment is "dive" until he has surfaced. */
+  function play(m: MiloMotion, plan: DivePlan, secs: number, p: Partial<MotionInput> = {}, startElapsed = 0): Step[] {
+    const out: Step[] = [];
+    for (let t = startElapsed; t < startElapsed + secs; t += 1 / 60) {
+      const box = diveBoxAt(plan, Math.min(t, moveTime(plan)));
+      const f = m.update(1 / 60, input(t < moveTime(plan) ? "dive" : "rest", { origin: box, dive: { plan, elapsed: t }, ...p }));
+      out.push({ t, f, box, plan, elapsed: t });
+    }
+    return out;
+  }
+  const settled = (p: Partial<MotionInput> = {}) => {
+    const m = new MiloMotion("rest");
+    run(m, "rest", 1, { origin: { x: 100, y: 300 }, ...p });
+    return m;
+  };
+  const world = (s: Step) => ({ x: s.box.x + s.f.orb.x, y: s.box.y + s.f.orb.y });
+
+  it("takes 1.2 to 1.6s, longer for longer moves but capped", () => {
+    const t = (d: number) => totalTime(divePlan({ x: 0, y: 0 }, { x: d, y: 0 }, { id: 1 }));
+    expect(t(60)).toBeGreaterThanOrEqual(1.2);
+    expect(t(400)).toBeGreaterThan(t(60));
+    expect(t(3000)).toBeLessThanOrEqual(1.6);
+  });
+  it("no dust, no particles: only the soft glow under the crest, which travels with him", () => {
+    const m = settled();
+    const plan = divePlan({ x: 100, y: 300 }, { x: 420, y: 300 }, { id: 1 });
+    for (const s of play(m, plan, totalTime(plan) + 1)) {
+      expect(s.f.sprites.every((x) => x.kind === "trail")).toBe(true); // no dust, ever
+      if (phaseAt(plan, s.elapsed).phase === "done") continue;
+      expect(s.f.sprites.length).toBeLessThanOrEqual(2);
+      for (const g of s.f.sprites) expect(Math.abs(g.x)).toBeLessThan(30); // under him, not left behind
+    }
+  });
+  it("settles, dives (hidden the whole time he is under), travels, surfaces at the destination", () => {
+    const m = settled();
+    const plan = divePlan({ x: 100, y: 300 }, { x: 420, y: 300 }, { id: 1 });
+    expect(plan.kind).toBe("dive");
+    const steps = play(m, plan, totalTime(plan) + 0.05);
+    const under = steps.filter((s) => isUnder(plan, s.elapsed));
+    expect(under.length).toBeGreaterThan(10);
+    for (const s of under) expect(s.f.orb.alpha).toBe(0);
+    for (const s of steps.filter((s) => phaseAt(plan, s.elapsed).phase === "settle")) expect(s.f.orb.alpha).toBe(1);
+    const up = steps.find((s) => phaseAt(plan, s.elapsed).phase === "drain")!;
+    expect(up.f.orb.alpha).toBeCloseTo(1, 3);
+    expect(Math.abs(world(up).x - (420 + 0))).toBeLessThan(1); // surfaced right above the destination
+    expect(up.box).toEqual({ x: 420, y: 300 });
+    // the entry and the exit each flare the rim once and send one ring along the surface
+    let starts = 0;
+    steps.forEach((s, i) => {
+      const r = s.f.ripple?.r ?? -1;
+      const before = i ? (steps[i - 1].f.ripple?.r ?? -1) : -1;
+      if (r >= 0 && (before < 0 || r < before)) starts++;
+    });
+    expect(starts).toBe(2);
+  });
+  it("ends in his Rest J, sitting on it", () => {
+    const m = settled();
+    const plan = divePlan({ x: 100, y: 300 }, { x: 420, y: 300 }, { id: 1 });
+    play(m, plan, totalTime(plan) + 0.1);
+    const f = run(m, "rest", 1.5, { origin: { x: 420, y: 300 }, dive: { plan, elapsed: 99 } });
+    expect(Math.max(...f.line.P.map((p, i) => Math.hypot(p.x - REST[i].x, p.y - REST[i].y)))).toBeLessThan(0.05);
+    expect(distToLine(f.orb, f.line.P)).toBeCloseTo(REST_OFFSET + restPose(m.t).lift, 1);
+  });
+  it.each([
+    ["right", { x: 420, y: 300 }],
+    ["left", { x: -300, y: 300 }],
+    ["up and across", { x: 360, y: 80 }],
+    ["a long way", { x: 1700, y: 300 }],
+  ])("every frame is smooth (going %s): no kinks, no flat spots, no long segments", (_n, to) => {
+    const m = settled();
+    const plan = divePlan({ x: 100, y: 300 }, to, { id: 1 });
+    for (const s of play(m, plan, totalTime(plan) + 1)) {
+      expect(roughness(s.f.line.P), `at ${s.t.toFixed(2)}s`).toBeLessThan(0.004);
+      expect(longest(s.f.line.P), `at ${s.t.toFixed(2)}s`).toBeLessThanOrEqual(0.75);
+      expect(s.f.line.P.every((p) => Number.isFinite(p.x + p.y))).toBe(true);
+    }
+  });
+  it("under the surface the line is the Think line's surface, with one crest riding under the box", () => {
+    const m = settled();
+    const plan = divePlan({ x: 100, y: 300 }, { x: 420, y: 300 }, { id: 1 });
+    const mid = play(m, plan, 0.7).find((s) => phaseAt(plan, s.elapsed).phase === "travel" && phaseAt(plan, s.elapsed).u > 0.4)!;
+    const top = mid.f.line.P.reduce((a, p) => (p.y < a.y ? p : a));
+    expect(Math.abs(top.x)).toBeLessThan(2); // the crest is under him
+    expect(DIVE_Y - top.y).toBeGreaterThan(4); // and it stands up out of the surface
+  });
+  it("a short hop (under 40px) glides, his J leaning the way he goes", () => {
+    const m = settled();
+    const plan = divePlan({ x: 100, y: 300 }, { x: 130, y: 300 }, { id: 1 });
+    expect(plan.kind).toBe("glide");
+    const steps = play(m, plan, totalTime(plan) + 0.1);
+    for (const s of steps) {
+      expect(s.f.orb.alpha).toBe(1);
+      expect(roughness(s.f.line.P)).toBeLessThan(0.004);
+    }
+    const midway = steps[Math.floor(steps.length / 2)];
+    expect(midway.f.orb.x).toBeGreaterThan(restPose(0).M.x + 2); // leaning right
+  });
+  it("reduced motion: a quick cross-fade from start to destination, no travel", () => {
+    const m = settled({ reduced: true });
+    const plan = divePlan({ x: 100, y: 300 }, { x: 600, y: 300 }, { id: 1, reduced: true });
+    expect(plan.kind).toBe("fade");
+    const steps = play(m, plan, totalTime(plan) + 0.05, { reduced: true });
+    expect(totalTime(plan)).toBeLessThanOrEqual(0.35);
+    for (const s of steps) expect(s.box.x === 100 || s.box.x === 600).toBe(true); // never in between
+    const lows = steps.map((s) => Math.max(...s.f.line.alpha));
+    expect(Math.min(...lows)).toBeLessThan(0.15); // faded out
+    expect(lows[lows.length - 1]).toBeCloseTo(1, 5); // and back in
+  });
+  it("a move retargeted mid-dive: the crest just turns for the new spot, he stays under, then surfaces there", () => {
+    const m = settled();
+    const first = divePlan({ x: 100, y: 300 }, { x: 600, y: 300 }, { id: 1 });
+    const a = play(m, first, 0.55);
+    const at = a[a.length - 1];
+    expect(isUnder(first, at.elapsed)).toBe(true);
+    const second = divePlan(at.box, { x: 300, y: 120 }, { id: 2, prev: { plan: first, elapsed: at.elapsed } });
+    expect(second.kind).toBe("dive");
+    expect(second.dive).toBe(0); // no second dive
+    const b = play(m, second, totalTime(second) + 0.05);
+    expect(b[0].f.orb.alpha).toBe(0);
+    const heading = (P: V[]) => Math.atan2(P[N - 1].y - P[0].y, P[N - 1].x - P[0].x);
+    let prev = heading(at.f.line.P);
+    for (const s of b) {
+      expect(roughness(s.f.line.P)).toBeLessThan(0.004);
+      // the surface swings round to the new spot smoothly, a little each frame
+      const h = heading(s.f.line.P);
+      expect(Math.abs(h - prev) * (180 / Math.PI), `at ${s.t.toFixed(2)}s`).toBeLessThan(8);
+      prev = h;
+      if (isUnder(second, s.elapsed)) expect(s.f.orb.alpha).toBe(0);
+    }
+    const up = b.find((s) => phaseAt(second, s.elapsed).phase === "drain")!;
+    expect(up.box).toEqual({ x: 300, y: 120 });
+    expect(up.f.orb.alpha).toBeCloseTo(1, 3);
+  });
+  it("a retarget before he went under carries on without starting over", () => {
+    const first = divePlan({ x: 100, y: 300 }, { x: 600, y: 300 }, { id: 1 });
+    const second = divePlan({ x: 100, y: 300 }, { x: 400, y: 300 }, { id: 2, prev: { plan: first, elapsed: 0.15 } });
+    expect(second.skip).toBeCloseTo(0.15, 6);
+    expect(phaseAt(second, 0).phase).toBe("settle");
   });
 });

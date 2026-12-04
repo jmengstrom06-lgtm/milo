@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
 import { setLive as setNewMiloLive, useNewLook } from "./newmilo/live";
 import { stitchCount } from "./newmilo/moments";
+import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
@@ -433,6 +434,11 @@ export default function App() {
   }, []);
 
   // ---- movement ---------------------------------------------------------------
+  // The new look moves by the Dive (src/renderer/newmilo/dive.ts): the box follows the plan the renderer draws.
+  const newLookRef = useRef(false);
+  newLookRef.current = newLook;
+  const diveRef = useRef<{ plan: DivePlan; t0: number } | null>(null);
+  const diveIds = useRef(0);
   const moveTo = useCallback((target: Pos, styleIn: "walk" | "jump" | "zip" = "walk") => {
     // While he's working, he zips (fast and snappy) instead of strolling.
     const style = workingRef.current ? "zip" : styleIn;
@@ -443,6 +449,32 @@ export default function App() {
       const start = { ...posRef.current };
       const dist = Math.hypot(tx - start.x, ty - start.y);
       if (dist < 2) return resolve();
+      if (newLookRef.current) {
+        const t0 = performance.now();
+        const prev = diveRef.current;
+        const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const plan = divePlan(start, { x: tx, y: ty }, { id: ++diveIds.current, reduced, prev: prev ? { plan: prev.plan, elapsed: (t0 - prev.t0) / 1000 } : null });
+        diveRef.current = { plan, t0 };
+        setNewMiloLive({ dive: diveRef.current });
+        setFacing(tx < start.x ? "left" : "right");
+        setMood("walking");
+        const end = moveTime(plan);
+        const step = (now: number) => {
+          const el = (now - t0) / 1000;
+          const next = diveBoxAt(plan, Math.min(el, end));
+          posRef.current = next;
+          setPos(next);
+          if (el >= end) {
+            animRef.current = null;
+            setMood("idle"); // the renderer finishes the Dive (the line drains back into his J)
+            resolve();
+            return;
+          }
+          animRef.current = requestAnimationFrame(step);
+        };
+        animRef.current = requestAnimationFrame(step);
+        return;
+      }
 
       setFacing(tx < start.x ? "left" : "right");
       setMood(style === "walk" ? "walking" : "jumping");

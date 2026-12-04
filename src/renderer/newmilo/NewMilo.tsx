@@ -6,6 +6,7 @@ import { momentFor, type Moment } from "./moments";
 import { MiloMotion, type Frame } from "./motion";
 import { createCanvas2D, createWebGL, type MiloRenderer, type Theme, type View } from "./render";
 import { live, type LiveSignals } from "./live";
+import { totalTime } from "./dive";
 
 /** Calm moments draw at about 30fps (and everything does with reduced motion); the rest at 60. */
 const CALM: Moment[] = ["rest", "sleep", "eclipse"];
@@ -14,7 +15,7 @@ const CALM_MS = 1000 / 30 - 2;
 const MORPH_MS = 1000;
 
 /** The canvas around the Milo box (CSS px at scale 1), and where the box centre sits in it. Room for the glow,
- *  the Signature's trail and the Read's underline. */
+ *  the Dive's surface line and the Read's underline. */
 export const CANVAS_W = 300;
 export const CANVAS_H = 300;
 const OX = 150;
@@ -35,6 +36,8 @@ type Props = {
   /** the screen behind him: dark or light. "auto" follows the Mac's appearance (the overlay can't see the desktop) */
   theme?: Theme | "auto";
   title?: string;
+  /** the time in ms (default performance.now): the render check steps it frame by frame */
+  clock?: () => number;
 };
 
 function usePrefersReduced(): () => boolean {
@@ -43,13 +46,13 @@ function usePrefersReduced(): () => boolean {
   return () => !!q.current?.matches;
 }
 
-export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, override, moment, theme = "auto", title }: Props) {
+export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, override, moment, theme = "auto", title, clock }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<"gl" | "2d">("gl");
   const resize = useRef<() => void>(() => {});
-  const props = useRef({ signals, override, moment, theme, scale });
-  props.current = { signals, override, moment, theme, scale };
+  const props = useRef({ signals, override, moment, theme, scale, clock });
+  props.current = { signals, override, moment, theme, scale, clock };
   const reduced = usePrefersReduced();
 
   useEffect(() => {
@@ -63,7 +66,7 @@ export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, ov
     const motion = new MiloMotion(first);
     let frame: Frame | null = null;
     let raf = 0;
-    let last = performance.now();
+    let last = props.current.clock ? props.current.clock() : performance.now();
     let n = 0;
     let shown = true;
     let lastMoment = "";
@@ -81,8 +84,9 @@ export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, ov
     const s = { ...live } as LiveSignals; // one scratch object, refilled every frame
     let changedAt = 0;
     let lastM = "";
-    const step = (now: number) => {
+    const step = (real: number) => {
       raf = requestAnimationFrame(step);
+      const now = props.current.clock ? props.current.clock() : real;
       // pause when the window is hidden or occluded, or the box itself is hidden (first run)
       if (n++ % 30 === 0) shown = canvas.checkVisibility ? canvas.checkVisibility({ visibilityProperty: true } as CheckVisibilityOptions) : true;
       if (document.visibilityState === "hidden" || !shown) {
@@ -97,10 +101,11 @@ export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, ov
         changedAt = now;
       }
       // cap GPU work: calm moments (and reduced motion) at about 30fps, the rest at 60
-      if ((reduced() || (CALM.includes(m) && now - changedAt > MORPH_MS)) && now - last < CALM_MS) return;
+      const moving = !!s.dive && now - s.dive.t0 < totalTime(s.dive.plan) * 1000 + MORPH_MS;
+      if ((reduced() || (CALM.includes(m) && now - changedAt > MORPH_MS && !moving)) && now - last < CALM_MS) return;
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      frame = motion.update(dt, { moment: m, micLevel: s.micLevel, speechLevel: s.speechLevel(), stepsDone: s.stepsDone, stepsTotal: s.stepsTotal, origin: s.origin, reduced: reduced() });
+      frame = motion.update(dt, { moment: m, micLevel: s.micLevel, speechLevel: s.speechLevel(), stepsDone: s.stepsDone, stepsTotal: s.stepsTotal, origin: s.origin, reduced: reduced(), dive: s.dive ? { plan: s.dive.plan, elapsed: (now - s.dive.t0) / 1000 } : null });
       r!.draw(frame, view());
       if (frame.moment !== lastMoment && root.current) root.current.dataset.moment = lastMoment = frame.moment;
       if (r!.lost()) {

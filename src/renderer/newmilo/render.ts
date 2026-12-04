@@ -38,7 +38,6 @@ export function orbColors(f: Frame["orb"], theme: Theme) {
 }
 const SPRITE_COLOR: Record<Sprite["kind"], { dark: C3; light: C3 }> = {
   trail: { dark: [0.55, 0.42, 1], light: [0.26, 0.1, 0.8] },
-  dust: { dark: [1, 0.9, 0.82], light: [0.36, 0.18, 0.85] },
   stitch: { dark: [1, 0.97, 0.9], light: [0.45, 0.25, 0.95] },
   reflect: { dark: [1, 0.78, 0.5], light: [0.9, 0.55, 0.2] },
 };
@@ -379,7 +378,7 @@ export function createWebGL(canvas: HTMLCanvasElement): MiloRenderer | null {
     gl.blendFunc(gl.ONE, gl.ONE);
     if (f.ghost) drawRibbon(f.ghost, view, 2, f.ghost.a, f);
     drawRibbon(f.line, view, 2, 1, f);
-    // sprites: trail, dust, stitches, the warm reflection
+    // sprites: his glow trail, stitches, the warm reflection
     const sp = f.sprites.slice(0, MAX_SPRITES);
     if (sp.length) {
       sp.forEach((s, i) => {

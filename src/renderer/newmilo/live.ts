@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { START } from "../characterState";
 import type { MomentSignals } from "./moments";
 import type { V } from "./geometry";
+import type { DivePlan } from "./dive";
 
 export type LiveSignals = MomentSignals & {
   micLevel: number;
@@ -13,9 +14,11 @@ export type LiveSignals = MomentSignals & {
   stepsDone: number;
   stepsTotal: number;
   origin: V;
+  /** the move in progress (App.tsx moveTo) and when it started (performance.now() ms) */
+  dive: { plan: DivePlan; t0: number } | null;
 };
 
-export const live: LiveSignals = { ...START, moving: false, micLevel: 0, speechLevel: () => null, stepsDone: 0, stepsTotal: 0, origin: { x: 0, y: 0 } };
+export const live: LiveSignals = { ...START, moving: false, micLevel: 0, speechLevel: () => null, stepsDone: 0, stepsTotal: 0, origin: { x: 0, y: 0 }, dive: null };
 
 export function setLive(p: Partial<LiveSignals>) {
   Object.assign(live, p);

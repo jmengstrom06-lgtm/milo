@@ -86,9 +86,12 @@ gets the right result. For each area below: run its check, and only call it done
   the app is exactly as before.
 - **Tests:** `tests/newMilo.test.ts` (every pose is N points, morphs stay finite, he rests on the line in every
   stationary pose, the moment for each real signal, reduced motion, stitches follow job steps, the check is never
-  a swoosh) and `tests/characterState.test.ts`.
+  a swoosh, every pose and morph frame turns smoothly, and the Dive: hidden while under, surfaces at the
+  destination, ends in his J, short hops glide, reduced motion fades, a retarget mid-dive) and
+  `tests/characterState.test.ts`.
 - **Render check:** `MILO_CHROMIUM=<chrome> npx tsx tools/newmilo-shots/shots.ts <dir>`: headless Chromium (WebGL2
-  through SwiftShader) acts out every moment on a dark and a white screen and saves 2x screenshots. It fails on an
+  through SwiftShader) acts out every moment on a dark and a white screen and saves 2x screenshots (the Dive frame by
+  frame on a stepped clock: settle, under, surfacing, resolved; and 4x close-ups of the curves). It fails on an
   empty canvas, a page error or a renderer that isn't WebGL2. Look at the pictures, not just the exit code.
 - **Done means:** nothing pixelated or banded at 2x, the line razor sharp, he always rests on the line when still,
   60fps on Jake's Mac with the GPU mostly idle at rest, and clicks and file drops on Milo still work.
