@@ -18,9 +18,14 @@
 // The wake engine (Dec 2026): Milo's own wake word model in the main process (src/main/wakeEngine.ts) hears every
 // frame while hands-free waits, and answers in a fraction of a second. A "strict" hit wakes him at once (chime,
 // listening) and the line opens FROM THE HIT: only audio after the name may stream. An "unsure" hit is confirmed by
-// the whisper check on this Mac first; until then nothing leaves the Mac. While the engine hears a whole line, the
-// slow whisper checks above are skipped for it. Engine not loaded, failed, paused or behind: the whisper gate,
+// the whisper check on this Mac first; until then nothing leaves the Mac. The whisper checks above still run for
+// every line the engine did not wake on (engineSoleEar is off): the engine only makes waking faster, it never makes
+// him deaf to a voice it hasn't learned. Engine not loaded, failed, paused or behind: the whisper gate alone,
 // exactly as before (fail closed, never open).
+// A strict hit is UNPROVEN until whisper on this Mac also hears the exact name (a second or two later, in the
+// background): he chimes and listens at once and one line may be said, but no trust is given (no follow-up window,
+// nothing learned, the line can't start a changing action or confirm a card) until then. An engine answer from
+// before a pause, a mute or a mode change never acts, and neither does one that arrives seconds late.
 
 import { afterWakeQuietMs } from "./endOfTurn";
 
@@ -75,6 +80,10 @@ const CONFIRM_BACK = 2 * RATE; // the unsure-hit check hears the 2 s before the 
 const ENGINE_LATE_MS = 2000; // an engine answer this late: it's stuck, use the whisper gate
 /** A strict hit's second opinion (whisper on this Mac) gets this long; no answer = the line isn't trusted. */
 export const SECOND_OPINION_MS = 2500;
+/** Whisper just disagreed with a strict hit (a sound-alike fooled the engine): for this long, strict hits are
+ *  checked by whisper BEFORE he wakes (like unsure ones), so a room that keeps saying "my low" gets at most one
+ *  unproven window per 30 s, and nothing more is sent on the engine's word alone. Never deaf: only slower. */
+export const REJECT_HOLD_MS = 30_000;
 const frameRms = (f: Float32Array) => {
   let s = 0;
   for (let i = 0; i < f.length; i++) s += f[i] * f[i];
@@ -153,7 +162,9 @@ export class Ears {
   onTranscript: (text: string, pushToTalk: boolean, forced: boolean, wav: ArrayBuffer, heardWake?: boolean) => void = () => {};
   /** Hands-free: "Milo" was just heard ON this Mac. alone = only "(hey) Milo" was said: nothing goes to the cloud,
    *  the app chimes and waits for the request. Otherwise the line goes on (onUtterance / onTranscript follow). */
-  onWake: (alone: boolean, fuzzy?: boolean) => void = () => {};
+  onWake: (alone: boolean, fuzzy?: boolean, unproven?: boolean) => void = () => {};
+  /** The unproven wake just before (a strict engine hit) was the exact name: whisper on this Mac heard it too. */
+  onWakeProven: () => void = () => {};
   /** A card is waiting for the student's own OK: even a line inside a window is checked ON this Mac for the exact
    *  wake word when it ends, so "Milo, go" can confirm it (and "go" from anyone else can't). */
   needCheck: () => boolean = () => false;
@@ -183,6 +194,11 @@ export class Ears {
   enginePaused: () => boolean = () => false;
   /** The go-ahead window "Hey Milo" opened is open (the next line is the request): quicker end of turn. */
   afterWake: () => boolean = () => false;
+  /** May the engine's silence alone drop a line (no whisper check for it)? OFF: the engine only makes waking
+   *  FASTER. Every line it didn't wake on is still checked by whisper on this Mac, exactly as before the engine
+   *  existed, so a voice the engine can't hear yet is never ignored. (Dec 4 2026: on voices it never trained on,
+   *  the first model missed about half the names. Turn this on only once real voices show it misses almost none.) */
+  engineSoleEar = false;
   private engineOk = true; // false once it failed this launch
   private engineReady = false; // its last answer was a real one (loaded and running)
   private engineFed = false; // it heard the frame before this one
@@ -192,7 +208,11 @@ export class Ears {
   private hist: { at: number; f: Float32Array }[] = [];
   private lineCovered = false; // the engine heard this whole line (no whisper checks needed for it)
   private lineWoke = false; // this line was opened by "Milo" heard on this Mac (live words may show)
-  private engineHeard = false; // a strict engine hit in a line already for Milo ("Milo, go" for a card)
+  private engineLine = false; // ...by the wake engine (the line starts at the end of the name)
+  private engineSince = Infinity; // absolute sample the engine has heard everything from (Infinity: not hearing)
+  private micGen = 0; // goes up on every pause, mute and mode change: answers from before it never act
+  private lateLogged = false;
+  private rejectedAt = -Infinity; // when whisper last disagreed with a strict hit
   private confirmP: Promise<WakeResult> | null = null;
   private secondP: Promise<WakeResult> | null = null; // a strict hit's second opinion (whisper on this Mac)
   secondOpinionMs = SECOND_OPINION_MS;
@@ -290,12 +310,14 @@ export class Ears {
       this.speech = this.speech.slice(to);
       this.gate = "none";
       this.uttAddressed = true;
+      this.lineWoke = true; // (the whisper gate's wake counts like the engine's: live words may show)
       this.onState("hearing");
     } else {
       // "Milo" with a request: the line goes on from the window that heard it. Earlier audio is let go here.
       this.speech = this.speech.slice(from);
       this.gate = "open";
       this.uttAddressed = true;
+      this.lineWoke = true;
       this.onWake(false);
     }
     // From here the line may stream (live words, and Flux hears when you're done).
@@ -397,8 +419,8 @@ export class Ears {
     const energy = this.uttEnergy.filter((e) => e > 0.011).sort((a, b) => a - b);
     const seconds = +((frames.length * FRAME) / RATE).toFixed(2);
     const woke = this.gate === "open"; // "Milo" was heard on this Mac earlier in this line
-    const heard = this.engineHeard;
     const second = this.secondP;
+    const gen = this.micGen;
     const confirm = this.confirmLine;
     this.confirmLine = false;
     this.resetUtterance();
@@ -420,20 +442,22 @@ export class Ears {
     const once = this.mode === "once";
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
     this.onState("waiting");
-    if (confirm && !woke && !heard) {
-      // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac)
+    if (confirm && !woke) {
+      // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac; the wake
+      // engine's own opinion is never enough for this)
       void this.ask(frames).then((r) => {
         if (this.mode !== "off") this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), r === "woke" || r === "woke_alone");
       });
       return;
     }
     if (second) {
+      // (trust can lag the chime: the words wait here, on this Mac's own check, never the other way round)
       void this.trusted(second, woke).then((ok) => {
-        if (this.mode !== "off") this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), ok);
+        if (this.mode !== "off" && gen === this.micGen) this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), ok);
       });
       return;
     }
-    this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), woke || (confirm && heard));
+    this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), woke);
   }
 
   async setMode(mode: EarMode) {
@@ -443,12 +467,7 @@ export class Ears {
     // the engine starts over: a gap in its clock, so no second of old audio is joined to new audio
     this.sampleAt += RATE;
     this.hist = [];
-    if (this.engineFed) {
-      this.engineFed = false;
-      this.engineReady = false;
-      this.engineSent = [];
-      this.wakeEngineReset();
-    }
+    this.pauseEngine();
     if (mode === "off") {
       this.stopStream();
       await this.close(); // fully let go of the mic (a quit waits for this, so the audio isn't torn down mid-flight)
@@ -470,6 +489,7 @@ export class Ears {
     this.bargeRun = 0;
     this.bargeOk = allowBargeIn;
     if (on) {
+      this.pauseEngine(); // (an answer still on its way from before he spoke never acts)
       this.stopStream();
       this.echo = 0.01;
       this.warmup = 1e9; // no interrupting until his voice actually starts (see started())
@@ -555,7 +575,7 @@ export class Ears {
     this.gate = "none";
     this.lineCovered = false;
     this.lineWoke = false;
-    this.engineHeard = false;
+    this.engineLine = false;
     this.confirmP = null;
     this.secondP = null;
     this.uttAfterWake = false;
@@ -587,14 +607,25 @@ export class Ears {
   private engineCovering() {
     return this.engineOn() && this.engineReady && this.engineFed;
   }
+  /** The engine stops hearing (mic off, muted, quiet hours, hands-free off, a mode change): it forgets its last
+   *  second, and whatever it still answers about audio from before this moment never acts. */
+  private pauseEngine() {
+    this.micGen++;
+    this.engineSince = Infinity;
+    if (!this.engineFed) return;
+    this.engineFed = false;
+    this.engineReady = false;
+    this.engineSent = [];
+    this.wakeEngineReset();
+  }
+  /** ...and has been since before this line's first frame (it needs its full second of sound before the name:
+   *  a line that began while it was still starting up is checked by whisper as well). */
+  private engineCovers(lineStart: number) {
+    return this.engineSoleEar && this.engineCovering() && this.engineSince <= lineStart;
+  }
   private engineFrame(data: Float32Array, at: number) {
     if (!this.engineOn()) {
-      if (this.engineFed) {
-        this.engineFed = false;
-        this.engineReady = false;
-        this.engineSent = [];
-        this.wakeEngineReset(); // paused: it forgets what it heard
-      }
+      if (this.engineFed) this.pauseEngine();
       return;
     }
     const now = Date.now();
@@ -603,6 +634,7 @@ export class Ears {
       this.engineSent = [];
       this.engineReady = false;
       this.lineCovered = false;
+      this.engineSince = Infinity;
       if (!this.slowLogged) this.onDebug("wake_engine_slow", {});
       this.slowLogged = true;
     }
@@ -610,8 +642,9 @@ export class Ears {
     this.engineFed = true;
     this.engineSent.push(now);
     const send = this.wakeEngine!;
+    const gen = this.micGen;
     send(data.buffer as ArrayBuffer, at).then(
-      (r) => this.onEngine(r),
+      (r) => this.onEngine(r, gen, at),
       () => this.engineFailed("error"),
     );
   }
@@ -623,29 +656,40 @@ export class Ears {
     this.engineFed = false;
     this.engineSent = [];
     this.lineCovered = false;
+    this.engineSince = Infinity;
     this.onDebug("wake_engine_fallback", { why });
   }
-  private onEngine(r: EngineReply) {
-    this.engineSent.shift(); // (after a slow spell the list was cleared: an extra shift is harmless)
+  private onEngine(r: EngineReply, gen: number, sentAt: number) {
     if (!this.engineOk) return;
     if (!r || !r.ok) {
       if (r?.why === "failed") return this.engineFailed("failed");
+      if (gen !== this.micGen) return;
+      this.engineSent.shift();
       this.engineReady = false; // still loading: the whisper gate meanwhile
       this.lineCovered = false;
+      this.engineSince = Infinity;
       return;
     }
+    if (gen !== this.micGen) return; // from before a pause, a mute or a mode change: it never acts
+    this.engineSent.shift(); // (after a slow spell the list was cleared: an extra shift is harmless)
     this.engineReady = true;
+    if (this.engineSince === Infinity) this.engineSince = sentAt; // it has heard everything from this frame on
     const h = r.hit;
     if (!h || this.mode !== "always" || this.muted || !this.engineOn()) return;
-    this.onDebug("wake_engine", { kind: h.kind, score: h.score, lagMs: Math.round(((this.sampleAt - (h.firedAt ?? h.at)) / RATE) * 1000) }); // never words
-    if (this.speaking && this.uttAddressed) {
-      if (h.kind === "strict") this.engineHeard = true; // ("Milo, go" for a card that waits for the student's OK)
+    const lagMs = Math.round(((this.sampleAt - (h.firedAt ?? h.at)) / RATE) * 1000);
+    if (lagMs > ENGINE_LATE_MS) {
+      // an answer seconds late is about a moment that has passed: he doesn't wake out of nowhere (whisper covered it)
+      if (!this.lateLogged) this.onDebug("wake_engine_late", { lagMs });
+      this.lateLogged = true;
       return;
     }
+    const held = h.kind === "strict" && Date.now() - this.rejectedAt < REJECT_HOLD_MS;
+    this.onDebug("wake_engine", { kind: h.kind, score: h.score, lagMs, ...(held ? { held: true } : {}) }); // never words
+    if (this.speaking && this.uttAddressed) return; // already a line for Milo (its own checks decide what it may do)
     if (this.speaking && this.gate !== "pending" && this.gate !== "none") return; // this line is decided (or being checked)
     if (!this.speaking) this.openLineAt(h.at);
-    if (h.kind === "strict") {
-      this.engineWake(h.at);
+    if (h.kind === "strict" && !held) {
+      this.engineWake(h.at, true);
       this.secondOpinion(h.at, h.firedAt ?? h.at);
     } else this.engineConfirm(h.at, h.firedAt ?? h.at);
   }
@@ -658,7 +702,7 @@ export class Ears {
     this.ring = [];
     this.uttAddressed = false;
     this.gate = "pending";
-    this.lineCovered = this.engineCovering();
+    this.lineCovered = this.engineCovers(this.sampleAt - this.speech.length * FRAME);
     this.onDebug("start", { mode: this.mode, reason: "wake_engine" });
   }
   /** Index in this.speech of the frame holding absolute sample `at` (the line runs up to the frame just heard). */
@@ -666,18 +710,28 @@ export class Ears {
     const start = this.sampleAt - this.speech.length * FRAME;
     return Math.max(0, Math.min(this.speech.length, Math.floor((at - start) / FRAME)));
   }
-  /** Sure: he wakes now (chime, listening, the go-ahead window), and the line goes on FROM THE HIT. Everything
-   *  said before the name stays on this Mac. */
-  private engineWake(at: number) {
-    this.speech = this.speech.slice(this.frameAt(at));
-    this.uttEnergy = this.uttEnergy.slice(-this.speech.length);
+  /** He wakes now (chime, listening, the go-ahead window), and the line goes on FROM THE HIT. Everything said
+   *  before the name stays on this Mac: earlier frames are dropped, and in the frame that holds the hit the samples
+   *  before it are blanked. unproven: a strict hit whisper hasn't backed yet (no trust until onWakeProven). */
+  private engineWake(at: number, unproven = false) {
+    const start = this.sampleAt - this.speech.length * FRAME;
+    const k = this.frameAt(at);
+    this.speech = this.speech.slice(k);
+    const cut = at - (start + k * FRAME); // samples of the first frame that came before the hit
+    if (this.speech.length && cut > 0) {
+      const f = new Float32Array(this.speech[0]);
+      f.fill(0, 0, Math.min(f.length, cut));
+      this.speech[0] = f;
+    }
+    this.uttEnergy = this.speech.length ? this.uttEnergy.slice(-this.speech.length) : [];
     this.gate = "open";
     this.uttAddressed = true;
     this.lineWoke = true;
+    this.engineLine = true;
     this.uttAfterWake = true;
     this.quietRun = 0;
     this.noVoiceRun = 0;
-    this.onWake(true);
+    this.onWake(true, false, unproven);
     this.onState("hearing");
     if (this.smart && !this.streaming && !this.muted) {
       this.startStream();
@@ -687,13 +741,18 @@ export class Ears {
   /** A strict hit already woke him and the line streams. Whisper on this Mac also listens to the name, in the
    *  background: the line's words are TRUSTED (they may start a changing action, they go in the log) only if it
    *  hears the exact name too. Otherwise the line still runs, but like a go-ahead line: anything that changes
-   *  something waits for a click. Until the engine is proven on real voices, a false wake can't act on its own.
+   *  something waits for a click, no follow-up window opens and nothing is learned from it. Until the engine is
+   *  proven on real voices, a false wake can't act on its own. The chime never waits for this.
    *  Logged (never words): what each said, so real false-wake numbers come from real use. */
   private secondOpinion(at: number, firedAt: number) {
     const clip = this.hist.filter((x) => x.at + FRAME > at - CONFIRM_BACK && x.at < firedAt).map((x) => x.f);
     if (!this.wakeCheck) return void (this.secondP = Promise.resolve<WakeResult>("unavailable")); // (no "getting ready" bubble for this)
+    const gen = this.micGen;
     this.secondP = this.ask(clip).then((r) => {
       this.onDebug("wake_engine_second", { whisper: r });
+      if (r === "no" || r === "woke_fuzzy") this.rejectedAt = Date.now(); // (it listened and disagreed)
+      // the exact name, and the mic hasn't been paused, muted or switched since: now the wake counts as the student's
+      if ((r === "woke" || r === "woke_alone") && gen === this.micGen && this.mode === "always" && !this.muted) this.onWakeProven();
       return r;
     });
   }
@@ -833,7 +892,7 @@ export class Ears {
         this.speaking = true;
         this.speech = [...this.ring];
         this.uttAddressed = !this.gated();
-        this.lineCovered = this.engineCovering();
+        this.lineCovered = this.engineCovers(this.sampleAt - this.speech.length * FRAME);
         this.uttAfterWake = this.uttAddressed && this.mode === "always" && this.afterWake();
         this.confirmLine = this.uttAddressed && this.mode === "always" && this.needCheck();
         if (!this.uttAddressed) this.gate = "pending"; // held here until "Milo" is heard on this Mac
@@ -918,8 +977,8 @@ export class Ears {
   private finish(forced = false, reason = "silence") {
     const gate = this.gate;
     const covered = this.lineCovered;
-    const engineWoke = this.lineWoke;
-    const heard = this.engineHeard;
+    const engineWoke = this.engineLine;
+    const gen = this.micGen;
     const confirmP = this.confirmP;
     const confirmAt = this.confirmAt;
     const second = this.secondP;
@@ -955,7 +1014,7 @@ export class Ears {
       // An unsure engine hit, still being checked on this Mac when the line ended. Only audio from the hit on may
       // ever leave, and only if the check heard the exact name.
       void confirmP.then((r) => {
-        if (this.mode === "off" || this.muted) return this.dropUnaddressed(seconds, { why: "mic_closed", level, userLevel, gated: true });
+        if (this.mode === "off" || this.muted || gen !== this.micGen) return this.dropUnaddressed(seconds, { why: "mic_closed", level, userLevel, gated: true });
         if (r === "woke_fuzzy") return this.onWake(true, true); // a guess: chime only, nothing sent
         if (r !== "woke" && r !== "woke_alone") return this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
         this.onWake(true);
@@ -995,7 +1054,7 @@ export class Ears {
           r = await this.ask(frames.slice(from));
         }
         // (the mic was turned off, or Milo started talking, while it was being checked: nothing goes on)
-        if (this.mode === "off" || this.muted) return drop("mic_closed");
+        if (this.mode === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");
         if (!isWoke(r)) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
         if (r === "woke_alone" || r === "woke_fuzzy") {
           // That window was only "(hey) Milo": he wakes. It, and everything before it, never leaves this Mac.
@@ -1022,15 +1081,15 @@ export class Ears {
     const once = this.mode === "once";
     // Push-to-talk: DON'T close the mic yet. Keep it open a few more seconds in case you keep going.
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
-    if (confirm && gate !== "open" && heard) return this.onUtterance(wav, once, forced, true); // the engine heard "Milo" in it
     if (confirm && gate !== "open") {
-      // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac)
+      // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac; the wake
+      // engine's own opinion is never enough for this)
       void this.ask(frames).then((r) => {
         if (this.mode !== "off") this.onUtterance(wav, once, forced, r === "woke" || r === "woke_alone");
       });
       return;
     }
-    if (second) return void this.trusted(second, gate === "open").then((ok) => this.mode !== "off" && this.onUtterance(wav, once, forced, ok));
+    if (second) return void this.trusted(second, gate === "open").then((ok) => this.mode !== "off" && gen === this.micGen && this.onUtterance(wav, once, forced, ok));
     this.onUtterance(wav, once, forced, gate === "open");
   }
 }

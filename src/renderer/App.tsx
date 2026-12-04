@@ -4798,11 +4798,17 @@ export default function App() {
       clearTimer: (t) => window.clearTimeout(t as number),
       log: bb,
     }));
-    e.onWake = (alone, fuzzy) => {
+    e.onWake = (alone, fuzzy, unproven) => {
       if (testDeaf.current) return;
       missHint.current.heard();
-      if (alone && !fuzzy) e.learnVoice(); // that was you, so remember how loud you are
-      wf.wake(alone, fuzzy); // (a misheard name: chime and one go-ahead line, but no trust and no follow window)
+      if (alone && !fuzzy && !unproven) e.learnVoice(); // that was you, so remember how loud you are
+      // (a misheard name, or a wake-engine hit whisper hasn't backed yet: chime and one go-ahead line, but no trust
+      // and no follow window)
+      wf.wake(alone, fuzzy, unproven);
+    };
+    // whisper on this Mac heard the exact name behind the engine's wake: now it counts as the student's
+    e.onWakeProven = () => {
+      if (!testDeaf.current) wf.proven();
     };
     // a card waiting for the student's OK: lines are checked on this Mac for the exact wake word ("Milo, go")
     e.needCheck = () => !!pendingRef.current?.needsOk;

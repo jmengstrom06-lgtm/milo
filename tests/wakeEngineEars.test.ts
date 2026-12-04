@@ -21,11 +21,12 @@ import { inQuietHours, showLiveWords, WakeFlow } from "../src/renderer/listenFlo
 
 type Wake = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy";
 const FRAME = 1024;
-let n = 0; // frame counter: each voiced frame carries its number in sample 0, so we can see which frames left
+let n = 0; // frame counter: each voiced frame carries its number in its first and last sample, so we can see which frames left
 const voice = () => {
   const f = new Float32Array(FRAME);
   for (let i = 0; i < FRAME; i++) f[i] = 0.2 * Math.sin((2 * Math.PI * 440 * i) / 16000);
   f[0] = (++n % 1000) / 1000;
+  f[FRAME - 1] = f[0]; // (the frame that holds the hit has its samples before the hit blanked: the last one stays)
   return f;
 };
 const quiet = () => {
@@ -43,23 +44,25 @@ const flush = async () => {
   for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
 };
 /** The frame numbers the cloud received, in order. */
-const sentFrames = () => cloud.audio.mock.calls.map((c) => Math.round((new Int16Array(c[0] as ArrayBuffer)[0] / 0x7fff) * 1000));
+const sentFrames = () => cloud.audio.mock.calls.map((c) => Math.round((new Int16Array(c[0] as ArrayBuffer)[FRAME - 1] / 0x7fff) * 1000));
 
 type Plan = { at?: number; kind?: "strict" | "unsure"; reply?: EngineReply | "reject" | "hang" };
 function makeEars(o: { check?: (w: ArrayBuffer) => Promise<Wake>; smart?: boolean; plan?: Plan } = {}) {
   const e = new Ears();
   e.setSmart(o.smart ?? true);
   e.mode = "always";
-  const got = { wakes: [] as [boolean, boolean][], utterances: [] as { frames: number; woke: boolean }[], transcripts: [] as { text: string; woke: boolean }[], drops: [] as string[], debug: [] as { ev: string; d: Record<string, unknown> }[], resets: 0 };
+  const got = { wakes: [] as [boolean, boolean][], utterances: [] as { frames: number; woke: boolean }[], transcripts: [] as { text: string; woke: boolean }[], drops: [] as string[], debug: [] as { ev: string; d: Record<string, unknown> }[], resets: 0, unproven: 0, proven: 0 };
   let addressed = false;
   e.isAddressed = () => addressed;
   e.onDebug = (ev, d) => void got.debug.push({ ev, d });
   e.onUtterance = (w, _p, _f, heardWake) => void got.utterances.push({ frames: (w.byteLength - 44) / (FRAME * 2), woke: !!heardWake });
   e.onTranscript = ((t: string, _p: boolean, _f: boolean, _w: ArrayBuffer, heardWake?: boolean) => void got.transcripts.push({ text: t, woke: !!heardWake })) as Ears["onTranscript"];
-  e.onWake = (alone, fuzzy) => {
+  e.onWake = (alone, fuzzy, unproven) => {
     got.wakes.push([alone, !!fuzzy]);
+    if (unproven) got.unproven++;
     if (!fuzzy) addressed = true; // the app opens its go-ahead window (WakeFlow)
   };
+  e.onWakeProven = () => void got.proven++;
   e.onDropped = (d) => void got.drops.push(d.why);
   const check = vi.fn(o.check ?? (async () => "no" as Wake));
   e.wakeCheck = check as Ears["wakeCheck"];
@@ -140,7 +143,7 @@ describe("1. a strict hit: he wakes at once, and only audio from the hit on may 
     const { e, got } = makeEars({ plan: { at: sampleOf(20) + 10 } });
     feed(e, 25, () => {
       const f = voice();
-      for (let i = 1; i < FRAME; i++) f[i] *= 0.05; // too quiet to start a hands-free line
+      for (let i = 1; i < FRAME - 1; i++) f[i] *= 0.05; // too quiet to start a hands-free line
       return f;
     });
     await flush();
@@ -159,9 +162,35 @@ describe("1. a strict hit: he wakes at once, and only audio from the hit on may 
   });
 });
 
-describe("2. no wake: nothing leaves the Mac, and no whisper check runs while the engine hears it all", () => {
-  it("20 s of a lecture: dropped on this Mac, no cloud, no whisper", async () => {
+describe("2. no wake: nothing leaves the Mac", () => {
+  it("a name the engine did not hear (a voice it hasn't learned) is still caught by whisper: the engine never makes him deaf", async () => {
+    const { e, got, check } = makeEars({ check: async () => "woke" }); // the engine answers every frame, never a hit
+    feed(e, 4, quiet);
+    await flush();
+    feed(e, 50, voice);
+    await flush();
+    expect(check).toHaveBeenCalled();
+    expect(got.wakes).toEqual([[false, false]]);
+  });
+  it("20 s of a lecture, engine silent, whisper says no: dropped on this Mac, no cloud", async () => {
     const { e, got, check } = makeEars();
+    feed(e, 4, quiet);
+    await flush();
+    for (let i = 0; i < 30; i++) {
+      feed(e, 10, voice);
+      await flush();
+    }
+    feed(e, 40, quiet);
+    await flush();
+    expect(check).toHaveBeenCalled();
+    expect(cloud.open).not.toHaveBeenCalled();
+    expect(cloud.audio).not.toHaveBeenCalled();
+    expect(got.utterances).toEqual([]);
+    expect(got.drops.length).toBeGreaterThan(0);
+  });
+  it("(engineSoleEar on, for later) 20 s of a lecture: dropped on this Mac, no cloud, no whisper", async () => {
+    const { e, got, check } = makeEars();
+    e.engineSoleEar = true;
     feed(e, 4, quiet);
     await flush();
     for (let i = 0; i < 30; i++) {
@@ -207,7 +236,7 @@ describe("3. an unsure hit is confirmed ON this Mac first", () => {
     await flush();
     feed(e, 40, quiet);
     await flush();
-    expect(check).toHaveBeenCalledTimes(1);
+    expect(check).toHaveBeenCalled(); // (the hit's own check, then the ordinary check of the rest of the line)
     expect(got.wakes).toEqual([]);
     expect(cloud.audio).not.toHaveBeenCalled();
     expect(got.utterances).toEqual([]);
@@ -400,5 +429,221 @@ describe("6. live words only after a wake", () => {
     expect(inQuietHours({ quiet: true, quietFrom: 23, quietTo: 8, hour: 2 })).toBe(true);
     expect(inQuietHours({ quiet: true, quietFrom: 23, quietTo: 8, hour: 12 })).toBe(false);
     expect(inQuietHours({ quiet: false, quietFrom: 23, quietTo: 8, hour: 2 })).toBe(false);
+  });
+});
+
+describe("7. the engine's word alone is never trust (review, Dec 4 2026)", () => {
+  const flow = () => {
+    let now = 1000;
+    const calls = { trust: 0, windows: [] as number[], chimes: 0 };
+    const wf = new WakeFlow({ now: () => now, chime: () => void calls.chimes++, listening() {}, relax() {}, trust: () => (calls.trust++, now), openWindow: (ms) => void calls.windows.push(ms), setTimer: () => 0, clearTimer() {} });
+    return { wf, calls, tick: (ms: number) => (now += ms) };
+  };
+  it("a strict hit is an UNPROVEN wake: chime at once; proven only when whisper hears the exact name", async () => {
+    let answer!: (r: Wake) => void;
+    const { e, got } = makeEars({ check: () => new Promise<Wake>((r) => (answer = r)), plan: { at: sampleOf(8) + 500 } });
+    feed(e, 12, voice);
+    await flush();
+    expect(got.wakes).toEqual([[true, false]]); // the chime didn't wait for whisper
+    expect(got.unproven).toBe(1);
+    expect(got.proven).toBe(0);
+    answer("woke_alone");
+    await flush();
+    expect(got.proven).toBe(1);
+  });
+  for (const r of ["no", "woke_fuzzy", "busy", "unavailable"] as Wake[]) {
+    it(`whisper answers '${r}': never proven`, async () => {
+      const { e, got } = makeEars({ check: async () => r, plan: { at: sampleOf(8) + 500 } });
+      feed(e, 12, voice);
+      await flush();
+      expect(got.unproven).toBe(1);
+      expect(got.proven).toBe(0);
+    });
+  }
+  it("an unsure hit that whisper confirmed first is a proven wake from the start", async () => {
+    const { e, got } = makeEars({ check: async () => "woke", plan: { at: sampleOf(14) + 10, kind: "unsure" } });
+    feed(e, 4, quiet);
+    await flush();
+    feed(e, 14, voice);
+    await flush();
+    expect(got.wakes).toEqual([[true, false]]);
+    expect(got.unproven).toBe(0);
+  });
+  it("WakeFlow: an unproven wake chimes and holds one go-ahead line, but gives no trust and no follow window", () => {
+    const { wf, calls } = flow();
+    wf.wake(true, false, true);
+    expect(calls.chimes).toBe(1);
+    expect(wf.open()).toBe(true); // the request can be said
+    expect(calls.trust).toBe(0);
+    expect(calls.windows).toEqual([]);
+  });
+  it("WakeFlow: proven() gives the trust and the follow window for what is left of the 8 s, once", () => {
+    const { wf, calls, tick } = flow();
+    wf.wake(true, false, true);
+    tick(1500);
+    wf.proven();
+    expect(calls.trust).toBe(1);
+    expect(calls.windows).toEqual([6500]);
+    wf.proven();
+    expect(calls.trust).toBe(1);
+  });
+  it("WakeFlow: proven() after the window was used, closed or ran out does nothing; and it never upgrades a guess", () => {
+    const a = flow();
+    a.wf.wake(true, false, true);
+    a.wf.takeLine(); // the request already went through, untrusted
+    a.wf.proven();
+    expect(a.calls.trust).toBe(0);
+    const b = flow();
+    b.wf.wake(true, false, true);
+    b.wf.cancel(); // muted / mic off
+    b.wf.proven();
+    expect(b.calls.trust).toBe(0);
+    const c = flow();
+    c.wf.wake(true, false, true);
+    c.tick(9000);
+    c.wf.proven();
+    expect(c.calls.trust).toBe(0);
+    const d = flow();
+    d.wf.wake(true, true); // a misheard name
+    d.wf.proven();
+    expect(d.calls.trust).toBe(0);
+    expect(d.calls.windows).toEqual([]);
+  });
+  it("a card waiting for the student's OK: the engine hearing 'Milo' in the line is NOT enough, whisper decides", async () => {
+    const { e, got, address, check } = makeEars({ smart: false, check: async () => "no", plan: { at: sampleOf(10) + 10 } });
+    address(true); // a follow-up window: the line is for Milo, no gate
+    e.needCheck = () => true; // a card is up
+    feed(e, 4, quiet);
+    await flush();
+    feed(e, 20, voice); // "... go" with a strict (false) hit in the middle
+    await flush();
+    feed(e, 40, quiet);
+    await flush();
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(got.utterances).toHaveLength(1);
+    expect(got.utterances[0].woke).toBe(false); // can't confirm the card
+  });
+  it("the frame that holds the hit: its samples before the hit are blanked before anything is sent", async () => {
+    const { e } = makeEars({ plan: { at: sampleOf(8) + 500 } });
+    feed(e, 12, voice);
+    await flush();
+    const first = new Int16Array(cloud.audio.mock.calls[0][0] as ArrayBuffer);
+    expect(Array.from(first.subarray(0, 500)).every((x) => x === 0)).toBe(true);
+    expect(first.subarray(500).some((x) => x !== 0)).toBe(true);
+    expect(sentFrames()[0]).toBe(9);
+  });
+  it("an answer from before Milo spoke (mute, then unmute) never wakes him", async () => {
+    let reply!: (r: EngineReply) => void;
+    const { e, got, engine } = makeEars();
+    feed(e, 6, quiet);
+    await flush();
+    engine.mockImplementationOnce(() => new Promise<EngineReply>((r) => (reply = r))); // the frame with the (soft) name: its answer is slow
+    tick(e, quiet);
+    e.mute(true); // Milo starts a line of his own
+    e.mute(false);
+    feed(e, 3, quiet);
+    reply({ ok: true, hit: { kind: "strict", score: 0.99, at: sampleOf(6) + 10, firedAt: sampleOf(6) + 900 } });
+    await flush();
+    expect(got.wakes).toEqual([]);
+    expect(cloud.audio).not.toHaveBeenCalled();
+  });
+  it("an answer from before a mode change never wakes him", async () => {
+    let reply!: (r: EngineReply) => void;
+    const { e, got, engine } = makeEars();
+    (e as unknown as { open: () => Promise<void> }).open = async () => {};
+    feed(e, 6, voice);
+    await flush();
+    engine.mockImplementationOnce(() => new Promise<EngineReply>((r) => (reply = r)));
+    tick(e, voice);
+    await e.setMode("always");
+    feed(e, 3, voice);
+    reply({ ok: true, hit: { kind: "strict", score: 0.99, at: sampleOf(6) + 10, firedAt: sampleOf(6) + 900 } });
+    await flush();
+    expect(got.wakes).toEqual([]);
+    expect(cloud.audio).not.toHaveBeenCalled();
+  });
+  it("an answer more than 2 s late is about a moment that has passed: no wake, logged once (a label)", async () => {
+    let reply!: (r: EngineReply) => void;
+    const { e, got, engine } = makeEars();
+    feed(e, 6, quiet);
+    await flush();
+    engine.mockImplementationOnce(() => new Promise<EngineReply>((r) => (reply = r)));
+    tick(e, quiet);
+    feed(e, 40, quiet); // 2.5 s go by
+    reply({ ok: true, hit: { kind: "strict", score: 0.99, at: sampleOf(6) + 10, firedAt: sampleOf(6) + 900 } });
+    await flush();
+    expect(got.wakes).toEqual([]);
+    expect(got.debug.filter((x) => x.ev === "wake_engine_late")).toHaveLength(1);
+  });
+  it("a line that began while the engine was still starting up (right after Milo spoke) is checked by whisper too", async () => {
+    const { e, got, check } = makeEars({ check: async () => "woke" });
+    e.engineSoleEar = true; // (even when the engine's silence may drop lines)
+    feed(e, 4, quiet);
+    await flush();
+    e.mute(true);
+    feed(e, 20, quiet);
+    e.mute(false); // he stops talking; the engine starts over and needs its second of sound
+    feed(e, 2, voice); // "Milo ..." said at once
+    await flush(); // (the engine is answering again, but it has not heard a full second yet)
+    feed(e, 48, voice);
+    await flush();
+    expect(check).toHaveBeenCalled(); // not dropped on the engine's silence alone
+    expect(got.wakes).toEqual([[false, false]]);
+  });
+  it("whisper just disagreed with a strict hit: for 30 s the next strict hit is checked BEFORE he wakes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const answers: Wake[] = ["no"];
+      const { e, got, plan, check, address } = makeEars({ check: async () => answers.shift() ?? "no", plan: { at: sampleOf(8) + 500 } });
+      feed(e, 12, voice); // "my low ..." fools the engine once
+      await flush();
+      expect(got.wakes).toHaveLength(1);
+      flux(e, { type: "end", turn: 0, text: "score was a forty", confidence: 1 });
+      await flush();
+      feed(e, 60, quiet);
+      await flush();
+      address(false); // (the go-ahead window that wake opened is over)
+      cloud.audio.mockClear();
+      plan.at = sampleOf(80) + 500; // ...and again 5 s later
+      let answer!: (r: Wake) => void;
+      check.mockImplementationOnce(() => new Promise<Wake>((r) => (answer = r)));
+      feed(e, 12, voice);
+      await flush();
+      expect(got.wakes).toHaveLength(1); // no second chime on the engine's word
+      expect(cloud.audio).not.toHaveBeenCalled(); // and nothing sent
+      answer("no");
+      await flush();
+      expect(got.wakes).toHaveLength(1);
+      expect(cloud.audio).not.toHaveBeenCalled();
+      // 30 s after whisper's last "no" to a strict hit, the engine is taken at its word again
+      vi.setSystemTime(Date.now() + 31_000);
+      feed(e, 20, voice); // (the held line runs on and ends)
+      feed(e, 60, quiet);
+      await flush();
+      plan.at = (e as unknown as { sampleAt: number }).sampleAt + 8 * FRAME + 500;
+      feed(e, 12, voice);
+      await flush();
+      expect(got.wakes).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("Milo starts talking while a strict line waits for its second opinion: the words are not delivered late", async () => {
+    let answer!: (r: Wake) => void;
+    const { e, got } = makeEars({ check: () => new Promise<Wake>((r) => (answer = r)), plan: { at: sampleOf(8) + 500 } });
+    feed(e, 12, voice);
+    await flush();
+    flux(e, { type: "end", turn: 0, text: "open my notes", confidence: 1 });
+    e.mute(true);
+    e.mute(false);
+    answer("woke");
+    await flush();
+    expect(got.transcripts).toEqual([]);
+  });
+  it("the whisper gate's own wake marks the line too (live words show without the engine)", async () => {
+    const { e } = makeEars({ check: async () => "woke", plan: { reply: { ok: false, why: "loading" } } });
+    feed(e, 50, voice);
+    await flush();
+    expect(e.wokeLine).toBe(true);
   });
 });
