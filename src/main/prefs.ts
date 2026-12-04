@@ -52,6 +52,14 @@ export function withEnv(p: Prefs, env: Record<string, string | undefined> = proc
   return env.MILO_NEW_LOOK === "1" ? { ...p, newMilo: true } : p;
 }
 
+/** The hidden unlock (Cmd+Option+Shift+M, for Jake): what to save and the one line to show. Flips what the windows
+ *  see now, so it always toggles from what is on screen. (pure) */
+export const NEW_LOOK_KEY = "CommandOrControl+Alt+Shift+M";
+export function newLookToggle(p: Prefs, env: Record<string, string | undefined> = process.env): { patch: Partial<Prefs>; line: string } {
+  const on = !withEnv(p, env).newMilo;
+  return { patch: { newMilo: on }, line: on ? "New Milo look on" : "New Milo look off" };
+}
+
 /** Copied text that reads like a rubric or assignment instructions. (pure) */
 export function looksLikeRubric(t: string): boolean {
   if (!t || t.length < 60 || t.length > 20000) return false;

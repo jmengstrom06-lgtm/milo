@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
-import { setLive as setNewMiloLive, useNewLook } from "./newmilo/live";
+import { lookRow, setLive as setNewMiloLive, useNewLook } from "./newmilo/live";
 import { stitchCount } from "./newmilo/moments";
 import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
@@ -6146,7 +6146,7 @@ export default function App() {
                   ["Voice", "Milo talks out loud", voice, () => setVoice((v) => !v)],
                   ["Natural voice", freeVoice ? "Off: using your Mac's free voice" : "On: the real Milo voice", !freeVoice, () => setFree(!freeVoice)],
                   ["Sounds", "Little clicks and dings", sounds, () => (setSounds(!sounds), setSoundsState(!sounds))],
-                  ["New Milo look (preview)", "Milo as a light on a line. Off: the frog", newLook, () => setNewLook(!newLook)],
+                  ...[lookRow(newLook, setNewLook)].filter((r) => r !== null),
                 ] as [string, string, boolean, () => void][]
               ).map(([label, sub, on, flip]) => (
                 <button key={label} className="mc__row" role="switch" aria-checked={on} onClick={flip}>

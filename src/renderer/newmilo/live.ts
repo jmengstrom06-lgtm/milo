@@ -46,6 +46,12 @@ function writeLookMirror(on: boolean) {
   }
 }
 
+/** The settings row for the switch: only while the new look is on (so Jake can turn it off). Students never see
+ *  it; the hidden unlock (Cmd+Option+Shift+M) or MILO_NEW_LOOK=1 turns it on. (pure) */
+export function lookRow(on: boolean, set: (on: boolean) => void): [string, string, boolean, () => void] | null {
+  return on ? ["New Milo look (preview)", "Milo as a light on a line. Off: the frog", true, () => set(false)] : null;
+}
+
 /** The switch, kept in step across windows (Settings in the overlay, the hero on Home base). */
 export function useNewLook(): [boolean, (on: boolean) => void] {
   const [on, setOnState] = useState(() => readLookMirror());

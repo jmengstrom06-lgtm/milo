@@ -589,3 +589,39 @@ describe("the Dive: how he moves", () => {
     expect(phaseAt(second, 0).phase).toBe("settle");
   });
 });
+
+describe("only Jake can turn the new look on", () => {
+  it("the Settings row is hidden while it's off and shows (to turn it off) while it's on", async () => {
+    const { lookRow } = await import("../src/renderer/newmilo/live");
+    const set = vi.fn();
+    expect(lookRow(false, set)).toBeNull();
+    const row = lookRow(true, set)!;
+    expect(row[0]).toBe("New Milo look (preview)");
+    expect(row[2]).toBe(true);
+    row[3]();
+    expect(set).toHaveBeenCalledWith(false);
+  });
+  it("the hidden shortcut flips the pref both ways, with a one-line notice", async () => {
+    const { newLookToggle, NEW_LOOK_KEY, setPrefs, withEnv } = await import("../src/main/prefs");
+    expect(NEW_LOOK_KEY).toBe("CommandOrControl+Alt+Shift+M");
+    let p = setPrefs({ newMilo: false });
+    const on = newLookToggle(p, {});
+    expect(on).toEqual({ patch: { newMilo: true }, line: "New Milo look on" });
+    p = setPrefs(on.patch);
+    expect(withEnv(p, {}).newMilo).toBe(true);
+    const off = newLookToggle(p, {});
+    expect(off).toEqual({ patch: { newMilo: false }, line: "New Milo look off" });
+    expect(withEnv(setPrefs(off.patch), {}).newMilo).toBe(false);
+    // MILO_NEW_LOOK=1 still forces it on
+    expect(withEnv(setPrefs({ newMilo: false }), { MILO_NEW_LOOK: "1" }).newMilo).toBe(true);
+  });
+  it("the shortcut doesn't collide with Milo's other shortcuts", async () => {
+    const fs = await import("node:fs");
+    const src = fs.readFileSync(new URL("../src/main/main.ts", import.meta.url), "utf8");
+    const keys = [...src.matchAll(/globalShortcut\.register\("([^"]+)"/g)].map((m) => m[1].toLowerCase());
+    const { NEW_LOOK_KEY } = await import("../src/main/prefs");
+    expect(keys).not.toContain(NEW_LOOK_KEY.toLowerCase());
+    expect(src).toContain("globalShortcut.register(NEW_LOOK_KEY");
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+});
