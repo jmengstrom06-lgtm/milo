@@ -113,9 +113,10 @@ export function Confetti({ x, y, seed, colors: palette, z }: { x: number; y: num
 }
 
 // Comic-style speech bubble above Milo.
-export function Bubble({ text, style, heard }: { text: string; style: React.CSSProperties; heard?: boolean }) {
+export function Bubble({ text, style, heard, live }: { text: string; style: React.CSSProperties; heard?: boolean; live?: boolean }) {
+  // live: words still arriving (faded); they turn solid when the line is done
   return (
-    <div className={`bubble-say ${heard ? "bubble-say--heard" : ""}`} style={style}>
+    <div className={`bubble-say ${heard ? "bubble-say--heard" : ""} ${live ? "bubble-say--live" : ""}`} style={style}>
       {text}
     </div>
   );

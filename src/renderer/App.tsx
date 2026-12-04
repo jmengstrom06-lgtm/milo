@@ -5,7 +5,7 @@ import { stitchCount } from "./newmilo/moments";
 import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, WakeFlow, type RouteHint } from "./listenFlow";
+import { cardStep, chimeAllowed, inQuietHours, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
@@ -264,6 +264,7 @@ export default function App() {
   const lectureClassAsk = useRef<{ id: string; at: number } | null>(null); // "Which class was that?"
   const earsBeforeClass = useRef<"always" | "off" | "once">("off");
   const [live, setLive] = useState<string | null>(null); // your words as you say them (smart ears)
+  const [liveFinal, setLiveFinal] = useState(false); // ...and once Flux has the whole line: solid, not faded
   const [chromeOn, setChromeOn] = useState(false); // Milo's Chrome extension is connected
   const workingRef = useRef(false);
   workingRef.current = working;
@@ -405,7 +406,8 @@ export default function App() {
     void p.get().then((v) => v && (quietPrefs.current = v)).catch(() => {});
     return typeof p.onChange === "function" ? p.onChange((v) => (quietPrefs.current = v)) : undefined;
   }, []);
-  const wakeLine = useRef(false); // the line being said right now already said "Milo" (heard on this Mac)
+  const liveShown = useRef(false); // live words are showing for the line being said
+  const finalShown = useRef(false); // ...and they just turned solid (the line is done)
   const routeKnown = useRef(new Map<string, RouteHint>()); // the router's answers that are back (for the card's pause)
   const [clipsOffer, setClipsOffer] = useState(0); // old clips and logs on this Mac: offer to delete them, once
   const interrupted = useRef(false); // you talked over Milo / stopped him
@@ -4762,6 +4764,12 @@ export default function App() {
     e.onDebug = (ev, d) => window.milo.log("ears", ev, d);
     // Hands-free privacy gate: "Milo" is checked ON this Mac before anything goes to the cloud (src/renderer/ears.ts).
     e.wakeCheck = (wav) => window.milo.wakeCheck(wav);
+    // ...and first by the wake engine, Milo's own model on this Mac (a fraction of a second; src/main/wakeEngine.ts).
+    // Quiet hours pause it: then the whisper check above covers those hours, as before.
+    e.wakeEngine = (pcm, at) => window.milo.wakeFeed(pcm, at);
+    e.wakeEngineReset = () => window.milo.wakeReset();
+    e.enginePaused = () => inQuietHours({ ...quietPrefs.current, hour: new Date().getHours() });
+    e.afterWake = () => !!wakeFlow.current?.inLine();
     // (a card left on screen doesn't count: it can sit there through a whole class)
     e.isAddressed = () => inFollow() || (!!answerUntil.current && followOpen({ now: Date.now(), until: answerUntil.current, lastTrustedAt: lastTrustedAt.current })) || !!wakeFlow.current?.open();
     // "Milo" heard on this Mac: chime and the listening state at once (both looks follow the mood: the old look's
@@ -4793,7 +4801,6 @@ export default function App() {
     e.onWake = (alone, fuzzy) => {
       if (testDeaf.current) return;
       missHint.current.heard();
-      wakeLine.current = !alone;
       if (alone && !fuzzy) e.learnVoice(); // that was you, so remember how loud you are
       wf.wake(alone, fuzzy); // (a misheard name: chime and one go-ahead line, but no trust and no follow window)
     };
@@ -4844,25 +4851,37 @@ export default function App() {
     };
     // Smart ears: the words are already transcribed (and Flux decided you were done).
     e.onTranscript = (text, pushToTalk, forced, wav, heardWake) => {
-      setLive(null);
+      // the live words (if they were showing) turn solid: that's the whole line
+      if (liveShown.current && text.trim()) {
+        setLive(text.length > 140 ? "…" + text.slice(-140) : text);
+        setLiveFinal(true);
+        finalShown.current = true;
+      } else setLive(null);
+      liveShown.current = false;
       if (testDeaf.current) return;
       take({ wav, text, pushToTalk, forced, heardWake });
     };
-    // Your words, live, while you're still talking (only when you're clearly talking to Milo).
+    // Your words, live, while you're still talking: only after a wake ("Milo" heard on this Mac in this line, or the
+    // request said in the window it opened) or push-to-talk. Nothing for a line without a wake.
     e.onPartial = (t) => {
-      // (hands-free: a line only streams once "Milo" was heard on this Mac, or inside a window he opened)
-      const toMilo = e.mode === "once" || !!pendingRef.current || inFollow() || wakeLine.current || /\b(milo|mylo|my low)\b/i.test(t);
-      if (toMilo && !testDeaf.current) setLive(t.length > 140 ? "…" + t.slice(-140) : t);
+      const show = showLiveWords({ pushToTalk: e.mode === "once", wokeLine: e.wokeLine, goAheadLine: !!wakeFlow.current?.inLine() });
+      if (!show || testDeaf.current || !t.trim()) return;
+      liveShown.current = true;
+      setLiveFinal(false);
+      setLive(t.length > 140 ? "…" + t.slice(-140) : t);
     };
     window.milo.fluxAvailable().then((ok) => e.setSmart(ok));
     const offFlux = window.milo.onFlux((ev) => {
       e.handleFlux(ev);
-      if (ev.type === "end" || ev.type === "closed") setTimeout(() => setLive(null), 400);
+      if (ev.type === "end" || ev.type === "closed") {
+        const ms = finalShown.current ? 2500 : 400; // the solid words stay a moment while he thinks
+        finalShown.current = false;
+        setTimeout(() => setLive(null), ms);
+      }
     });
     const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false) => {
       // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
       // may be someone else in the room: it can't open new windows, and its words stay out of the log.
-      wakeLine.current = false;
       // The request said right after "Hey Milo" (the go-ahead window): it goes straight through, once. It has no
       // "Milo" in it, so it could be anyone near the mic: like any follow-window line it isn't "trusted" (its words
       // stay out of the log, no clip, it can't open new windows), and it can't start a changing action on its own.
@@ -6301,8 +6320,8 @@ export default function App() {
         </button>
       )}
       {!bubble && !pending && heard && <Bubble text={`“${short(heard)}”`} style={bStyle} heard />}
-      {!bubble && !pending && !heard && earState === "thinking" && <Bubble text="…" style={bStyle} heard />}
-      {!bubble && !pending && !heard && live && earState !== "thinking" && <Bubble text={live} style={bStyle} heard />}
+      {!bubble && !pending && !heard && earState === "thinking" && <Bubble text={liveFinal && live ? live : "…"} style={bStyle} heard />}
+      {!bubble && !pending && !heard && live && earState !== "thinking" && <Bubble text={live} style={bStyle} heard live={!liveFinal} />}
       {confetti && <Confetti key={confetti.seed} {...confetti} />}
       {updateReady && !setup && (
         <button className="upd-pill" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)} onClick={() => window.milo.updateInstall()} title="Restart Milo to finish updating">

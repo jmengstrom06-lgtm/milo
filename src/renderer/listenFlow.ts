@@ -87,9 +87,18 @@ export function mayConfirm(card: Pick<Card, "needsOk">, line: { heardWake: boole
  *  listening state alone shows he woke. (pure) */
 export function chimeAllowed(s: { sounds: boolean; voice: boolean; quiet?: boolean; quietFrom?: number; quietTo?: number; hour: number }): boolean {
   if (!s.sounds || !s.voice) return false;
-  if (!s.quiet || s.quietFrom == null || s.quietTo == null || s.quietFrom === s.quietTo) return true;
-  const inQuiet = s.quietFrom < s.quietTo ? s.hour >= s.quietFrom && s.hour < s.quietTo : s.hour >= s.quietFrom || s.hour < s.quietTo;
-  return !inQuiet;
+  return !inQuietHours(s);
+}
+/** Quiet hours are on and this hour is inside them (ranges may cross midnight). (pure) */
+export function inQuietHours(s: { quiet?: boolean; quietFrom?: number; quietTo?: number; hour: number }): boolean {
+  if (!s.quiet || s.quietFrom == null || s.quietTo == null || s.quietFrom === s.quietTo) return false;
+  return s.quietFrom < s.quietTo ? s.hour >= s.quietFrom && s.hour < s.quietTo : s.hour >= s.quietFrom || s.hour < s.quietTo;
+}
+
+/** Live words under Milo: only for a line said after a wake ("Milo" heard on this Mac in it, or said in the
+ *  go-ahead window it opened), or push-to-talk. Never for a line without a wake (room talk, a follow-up). (pure) */
+export function showLiveWords(l: { pushToTalk: boolean; wokeLine: boolean; goAheadLine: boolean }): boolean {
+  return l.pushToTalk || l.wokeLine || l.goAheadLine;
 }
 
 /** The hint when he keeps missing his name: 3 lines in a row dropped within a minute while the student's own
@@ -175,6 +184,10 @@ export class WakeFlow {
   /** Is the go-ahead window open right now? */
   open() {
     return this.d.now() < this.until;
+  }
+  /** The window is open, or the line being said started inside it (the request). */
+  inLine() {
+    return this.open() || (this.lineAt > 0 && this.d.now() - this.lineAt < GO_AHEAD_LINE_MS);
   }
   /** The mic just started hearing a line. Inside the window, that line is the request (even if it ends later). */
   lineStarted() {
