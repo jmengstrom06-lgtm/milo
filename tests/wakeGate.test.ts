@@ -68,8 +68,10 @@ describe("hands-free: nothing goes to the cloud before the wake word", () => {
     feed(e, 300, voice); // ~19 s of someone else talking (up to the hands-free cap)
     feed(e, 40, quiet);
     await flush();
-    expect(check).toHaveBeenCalledTimes(1);
-    // only the first ~3 s were checked
+    // the whole line is checked on this Mac, a window at a time (Dec 4: "Milo" later in a line was never heard);
+    // one check at a time, the first one the first ~3 s
+    expect(check.mock.calls.length).toBeGreaterThan(1);
+    expect(check.mock.calls.length).toBeLessThanOrEqual(8);
     const wav = check.mock.calls[0][0] as ArrayBuffer;
     expect(wav.byteLength).toBe(44 + WAKE_HEAD * FRAME * 2);
     expect(cloud.open).not.toHaveBeenCalled();
@@ -88,13 +90,14 @@ describe("hands-free: nothing goes to the cloud before the wake word", () => {
     feed(e, WAKE_HEAD + 10, voice);
     expect(check).toHaveBeenCalledTimes(1);
     expect(got.utterances).toHaveLength(0); // still waiting on the check: nothing handed over
+    expect(cloud.audio).not.toHaveBeenCalled();
     say("woke");
     await flush();
+    // "Milo" was heard on this Mac: from here (and only from here) this line may stream, so the words show live
+    expect(cloud.open).toHaveBeenCalledTimes(1);
     feed(e, 20, voice);
-    feed(e, 40, quiet);
-    await flush();
-    expect(got.utterances).toHaveLength(1);
-    expect(cloud.audio).not.toHaveBeenCalled(); // the line itself goes as one recording, not a live room stream
+    (e as unknown as { handleFlux: (ev: unknown) => void }).handleFlux({ type: "end", turn: 0, text: "Milo, what's due tomorrow?", confidence: 1 });
+    expect(got.transcripts).toEqual(["Milo, what's due tomorrow?"]);
   });
 
   it("a short line that ends before 3 s: the whole line is checked; handed on only if it said Milo", async () => {
@@ -239,7 +242,9 @@ describe("checkWake: on this Mac only, never the words in the log", () => {
   });
   it("the wake word and its usual mis-hearings, anywhere in the line", () => {
     for (const t of ["Milo, open Chrome", "hey Milo", "okay so Milo what's next", "Milo's turn", "MILO."]) expect(heardWake(t), t).toBe(true);
-    // near misses are a "no" (fail closed): never sent on a guess
-    for (const t of ["the professor said", "smile low", "kilo grams", "mile long", "my low, help", "mila", "my lo", "mi lo", "hey mylo", "milos"]) expect(heardWake(t), t).toBe(false);
+    // how the on-device model commonly spells the name when it mishears it (Dec 4: ~25 checks in a row said "no")
+    for (const t of ["hey mylo", "Mylo, what's due", "my lo, help", "hey mi lo", "Myelo can you look", "mylo's", "Hey, my low. What's next", "ok my-lo", "Meelo, teach me", "so milow what is this"]) expect(heardWake(t), t).toBe(true);
+    // near misses and ordinary room talk are still a "no" (fail closed): never sent on a guess
+    for (const t of ["the professor said", "smile low", "kilo grams", "mile long", "my low, help", "my low grade in stats", "mila", "hey mila", "milos", "camilo said", "my lot", "my lo-fi playlist", "mellow", "my love", "a mile or so", "me low on cash", "semi lo-res", "below"]) expect(heardWake(t), t).toBe(false);
   });
 });
