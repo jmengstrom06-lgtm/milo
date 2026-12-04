@@ -6,13 +6,16 @@ import { memoryPrompt, noteTurn } from "./memory";
 import { rulesPrompt } from "./classRules";
 import { contextPrompt } from "./studentContext";
 import { loadRules } from "./classRulesStore";
+import { reexplainPrompt, type Again } from "./lessonParts";
 // Milo's brain: all Anthropic API calls live in the main process,
 // so the API key never touches the renderer.
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type Mode = "teach" | "help" | "do";
 
-export type TeachStep = { say: string; write: string };
+export type TeachStep = { say: string; write: string; part?: string };
+/** A lettered part of the problem as printed on the page: (a), (b), (c)… Pixels in the screenshot. */
+export type TeachPart = { label: string; starts?: string; answer?: string; x: number; y: number; width: number; height: number };
 export type TeachResult = {
   found: boolean;
   target: { x: number; y: number; width: number; height: number } | null; // pixels in the screenshot
@@ -20,6 +23,8 @@ export type TeachResult = {
   topic: string;
   intro: string;
   steps: TeachStep[];
+  parts?: TeachPart[];
+  problem_text?: string;
   answer: string;
   check_question: string;
   summary: string;
@@ -64,6 +69,14 @@ const MODE_RULES: Record<Mode, string> = {
 - "check_question" = empty string.`,
 };
 
+/** Problems with printed parts: one region and its own lines per part, in printed order. Exported for tests. */
+export const PARTS_RULES = `PARTS. If the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c):
+- Fill "parts": one entry per printed part, in printed order, each with the pixel box of just that part's own lines, and "starts" = the first words printed after its label.
+- Copy the problem's text into "problem_text" exactly as printed, labels included.
+- Tag every step with "part". Go through the parts in printed order (a, then b, then c), 1 to 3 steps per part, finishing a part before the next. Start a part's first "say" by naming it ("Part a.").
+- If the student asks for one specific part, still list every printed part in "parts", but write steps for that part only.
+If the problem has NO printed part labels, leave "parts" empty and "part" empty. NEVER invent parts or labels that are not printed.`;
+
 const TEACH_TOOL = {
   name: "teach_on_screen",
   description: "Locate the problem on the student's screen and produce Milo's lesson for it.",
@@ -91,6 +104,7 @@ const TEACH_TOOL = {
         items: {
           type: "object",
           properties: {
+            part: { type: "string", description: "The printed label of the part this step covers ('a', 'b', 'c'). Empty when the problem has no printed parts." },
             say: { type: "string", description: "What Milo says out loud for this step. One or two casual sentences." },
             write: {
               type: "string",
@@ -101,6 +115,25 @@ const TEACH_TOOL = {
           required: ["say", "write"],
         },
       },
+      parts: {
+        type: "array",
+        description:
+          "ONLY when the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c): one entry per printed part, in printed order. Empty for a problem with no printed parts. Never invent parts.",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string", description: "The part's label exactly as printed, just the letter: 'a'." },
+            starts: { type: "string", description: "The first few words printed right after that label." },
+            answer: { type: "string", description: "DO mode: this part's final answer. Otherwise empty." },
+            x: { type: "number", description: "Pixel box of just this part's own lines (not the whole problem)." },
+            y: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
+          },
+          required: ["label", "starts", "x", "y", "width", "height"],
+        },
+      },
+      problem_text: { type: "string", description: "The target problem's text copied exactly as printed, part labels included. Up to about 150 words." },
       answer: { type: "string", description: "Final answer. Math in $...$ LaTeX allowed." },
       check_question: { type: "string" },
       summary: { type: "string" },
@@ -363,7 +396,7 @@ export async function teachFromScreen(
   size: { width: number; height: number },
   mode: Mode,
   request: string,
-  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number }; area?: boolean } = {}
+  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number }; area?: boolean; again?: Again } = {}
 ): Promise<ApiOk<TeachResult> | ApiErr> {
   const system = `${persona()}
 You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome.
@@ -377,6 +410,7 @@ Choosing the target question, in priority order:
 5. Otherwise pick the most prominent unanswered question.
 Spoken numbers may arrive as words ("number three"); match them to the numbers printed on the page.
 ${MODE_RULES[mode]}
+${PARTS_RULES}
 Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols, say numbers in words if needed).
 If there is nothing to help with, set found=false and use intro to say so playfully.`;
 
@@ -399,7 +433,8 @@ If there is nothing to help with, set found=false and use intro to say so playfu
                 : "") +
               (hints.area ? "The student picked an AREA of the screen (everything outside it is dimmed). Work only inside it, and list every question in it.\n" : "") +
               (hints.pointer ? `POINTER (student's mouse) is at x=${Math.round(hints.pointer.x)}, y=${Math.round(hints.pointer.y)}.\n` : "") +
-              (request?.trim() ? `Student says: "${request.trim()}"` : 'Student says: "Milo, help me with this."'),
+              (request?.trim() ? `Student says: "${request.trim()}"` : 'Student says: "Milo, help me with this."') +
+              (hints.again ? `\n${reexplainPrompt(hints.again)}` : ""),
           },
         ],
       },
@@ -1107,7 +1142,7 @@ export type { ApiOk, ApiErr };
 // ---------------------------------------------------------------------------
 // "Milo, handle this": a vague ask. Look at the screen and offer 2-3 concrete things Milo can do,
 // as tappable chips. Each chip's `say` is a normal command, so tapping it runs the usual flow.
-export type Suggestion = { seen: string; options: { label: string; say: string }[] };
+export type Suggestion = { seen: string; options: { label: string; say: string }[]; homework?: boolean; problem?: string; parts?: { label: string; starts: string }[] };
 const SUGGEST_TOOL = {
   name: "suggest",
   description: "What is on screen, and the 2-3 most useful things Milo could do with it right now.",
@@ -1115,6 +1150,13 @@ const SUGGEST_TOOL = {
     type: "object",
     properties: {
       seen: { type: "string", description: "Under 12 words, what's on screen. 'A stats problem set on D2L, question 4 of 12.'" },
+      homework: { type: "boolean", description: "True when a homework/practice problem or question to solve is on screen." },
+      problem: { type: "string", description: "The number printed on the problem in view ('37'), or empty if none is printed." },
+      parts: {
+        type: "array",
+        description: "Only if that problem has sub-parts PRINTED with labels like (a), (b), (c): each one in printed order. Empty otherwise. Never invent parts.",
+        items: { type: "object", properties: { label: { type: "string", description: "The letter as printed: 'a'" }, starts: { type: "string", description: "The first few words printed after the label." } }, required: ["label", "starts"] },
+      },
       options: {
         type: "array",
         items: {
@@ -1163,7 +1205,11 @@ Never offer to do graded work for them, submit anything, or buy anything. Match 
     SUGGEST_TOOL.name
   );
   if (!r.ok) return r;
-  return { ok: true, data: { seen: String(r.data.seen ?? "").slice(0, 120), options: cleanOptions(r.data.options) } };
+  const parts = (Array.isArray(asArray(r.data.parts)) ? (asArray(r.data.parts) as unknown[]) : [])
+    .filter((p): p is { label: string; starts: string } => !!p && typeof (p as { label?: unknown }).label === "string")
+    .slice(0, 12)
+    .map((p) => ({ label: String(p.label).slice(0, 6), starts: String(p.starts ?? "").slice(0, 60) }));
+  return { ok: true, data: { seen: String(r.data.seen ?? "").slice(0, 120), options: cleanOptions(r.data.options), homework: r.data.homework === true, problem: String(r.data.problem ?? "").slice(0, 8), parts } };
 }
 /** Keep 1-3 options with real text; drop anything that would do graded work or submit/buy. (pure) */
 export function cleanOptions(raw: unknown): { label: string; say: string }[] {

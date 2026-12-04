@@ -95,7 +95,9 @@ declare global {
     failed?: boolean;
   };
   type MiloMode = "teach" | "help" | "do";
-  type MiloStep = { say: string; write: string };
+  type MiloStep = { say: string; write: string; part?: string };
+  type MiloPlan = import("../main/lessonParts").LessonPlan;
+  type MiloAgain = import("../main/lessonParts").Again;
   type MiloLesson = {
     found: boolean;
     target: { x: number; y: number; width: number; height: number } | null;
@@ -241,7 +243,7 @@ declare global {
         /** A new discussion ask while a draft is open: the question to ask first, or null. */
         draftGuard: (ask: string) => Promise<string | null>;
       };
-      look: (mode: MiloMode, request: string, focus?: MiloBox | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; area?: boolean; label?: string } | Err>;
+      look: (mode: MiloMode, request: string, focus?: MiloBox | null, again?: MiloAgain | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; plan?: MiloPlan | null; area?: boolean; label?: string } | Err>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;
       check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string } } | Err>;
       practice: (lesson: MiloLesson) => Promise<{ ok: true; data: { problems: { question: string; answer: string }[] } } | Err>;
@@ -286,7 +288,7 @@ declare global {
       };
       paper: (request: string, name?: string) => Promise<{ ok: boolean; text: string; url?: string; link?: string; linkLabel?: string; needTopic?: boolean; connect?: boolean }>;
       paperStop: () => Promise<boolean>;
-      suggest: (said: string) => Promise<{ ok: true; seen: string; options: { label: string; say: string }[] } | { ok: false; text: string }>;
+      suggest: (said: string) => Promise<{ ok: true; seen: string; options: { label: string; say: string }[]; homework?: boolean; problem?: string; parts?: { label: string; starts: string }[] } | { ok: false; text: string }>;
       preflight: () => Promise<
         | { ok: true; requirements_seen: boolean; items: { status: "confirmed" | "possible" | "unknown"; text: string; quote: string; source: "rubric" | "screen" | "none" }[]; summary: string; rubricFrom: "clipboard" | null }
         | { ok: false; text: string }

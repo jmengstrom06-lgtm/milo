@@ -112,7 +112,7 @@ contextBridge.exposeInMainWorld("milo", {
     note: (n: Record<string, unknown>) => ipcRenderer.send("milo:convo-note", n),
     draftGuard: (ask: string) => ipcRenderer.invoke("milo:discussion-guard", ask),
   },
-  look: (mode: string, request: string, focus?: unknown) => ipcRenderer.invoke("milo:look", mode, request, focus ?? null),
+  look: (mode: string, request: string, focus?: unknown, again?: unknown) => ipcRenderer.invoke("milo:look", mode, request, focus ?? null, again ?? null),
   refine: (box: unknown, topic: string) => ipcRenderer.invoke("milo:refine", box, topic),
   check: (lesson: unknown, answer: string) => ipcRenderer.invoke("milo:check", lesson, answer),
   practice: (lesson: unknown) => ipcRenderer.invoke("milo:practice", lesson),

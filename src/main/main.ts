@@ -82,6 +82,7 @@ import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
 import { callTool } from "./brain";
+import { planLesson, type Again } from "./lessonParts";
 import { models } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
@@ -447,7 +448,7 @@ ipcMain.on("milo:convo-note", async (_e, n: ConvoNote) => {
 
 type Box = { x: number; y: number; width: number; height: number };
 
-ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null) => {
+ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null) => {
   // Where the mouse is right now (so "this one" means the question you're hovering).
   const cursor = screen.getCursorScreenPoint();
   const cap = await captureScreen();
@@ -483,6 +484,7 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
     pointer,
     focus: focus ? toPx(focus) : undefined,
     area,
+    again: again && typeof again.previous === "string" ? { previous: again.previous, part: again.part ? String(again.part).slice(0, 2) : undefined, tries: Number(again.tries) || 1, worked: again.worked === true } : undefined,
   });
   if (!lesson.ok) return lesson;
   // Math and science checker: work the answer out in code before saying it. Wrong? Redo it with the computed value.
@@ -508,7 +510,18 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
     .filter((o) => o && o.width > 4 && o.height > 4)
     .slice(0, 30)
     .map((o) => ({ label: String(o.label).slice(0, 12), box: toPt(o) }));
-  return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12) };
+  // Parts (A, B, C): kept only when they are really printed in the problem and each has its own place. Else one problem.
+  let plan = box
+    ? planLesson(lesson.data, box, (Array.isArray(lesson.data.parts) ? lesson.data.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })))
+    : null;
+  if (plan && box && plan.order.some((v, i) => v !== i)) {
+    // the model wrote the lines out of problem order: put them in A, B, C order (the notebook page shows them in this order)
+    const steps = lesson.data.steps;
+    lesson = { ...lesson, data: { ...lesson.data, steps: plan.order.map((i) => steps[i]) } };
+    plan = planLesson(lesson.data, box, (lesson.data.parts ?? []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })));
+  }
+  if (plan) bb("lesson", "parts", { claimed: lesson.data.parts?.length ?? 0, kept: plan.parts.length, why: plan.why, again: !!again });
+  return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12), plan };
 });
 
 // Study a whole section of the open document ("teach me lab 2", "move on", "lab 3"): find its heading (scrolling
@@ -2095,7 +2108,7 @@ ipcMain.handle("milo:suggest", async (_e, said: string) => {
   const r = await suggestActions(small.b64, small.size, String(said ?? "").slice(0, 200));
   track("suggest", { ok: r.ok, n: r.ok ? r.data.options.length : 0, ...(r.ok ? {} : { err: r.text.slice(0, 80) }) });
   if (r.ok && !r.data.options.length) bb("suggest", "no_options", { seen: r.data.seen.slice(0, 80) });
-  return r.ok ? { ok: true, seen: r.data.seen, options: r.data.options } : r;
+  return r.ok ? { ok: true, seen: r.data.seen, options: r.data.options, homework: r.data.homework, problem: r.data.problem, parts: r.data.parts } : r;
 });
 /** "Milo, check this" (Preflight beta): the work on screen against the rubric they copied (if any). */
 ipcMain.handle("milo:preflight", async () => {
