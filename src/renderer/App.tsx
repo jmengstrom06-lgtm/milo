@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Milo, { Character, CHARACTERS, Mood } from "./Milo";
+import { setLive as setNewMiloLive, useNewLook } from "./newmilo/live";
+import { stitchCount } from "./newmilo/moments";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
@@ -213,6 +215,7 @@ export default function App() {
     }
   });
   const [mode, setMode] = useState<MiloMode>("teach");
+  const [newLook, setNewLook] = useNewLook(); // Settings: "New Milo look (preview)" (src/renderer/newmilo)
 
   const [lesson, setLesson] = useState<MiloLesson | null>(null);
   const [lessonMode, setLessonMode] = useState<MiloMode>("teach");
@@ -237,6 +240,8 @@ export default function App() {
   }, [heard]);
   const [pause, setPause] = useState(0); // "sending…" bar while you finish talking
   const [working, setWorking] = useState(false); // Milo is using the computer
+  const [homePaused, setHomePaused] = useState(false); // paused in Home base (characterState: sleeping)
+  useEffect(() => void window.milo.pause.get().then((p) => setHomePaused(!!p?.on)).catch(() => {}), []);
   // Lecture listener: in class, Milo records quietly and makes notes after.
   const inClassRef = useRef(false);
   const homeQuietUntil = useRef(0); // typed in Home base: answer there, quietly
@@ -4908,6 +4913,7 @@ export default function App() {
   useEffect(
     () =>
       window.milo.pause.onChange((p) => {
+        setHomePaused(!!p.on);
         if (p.on) {
           void ears.current?.setMode("off").catch(() => {});
           setHandsFree(false);
@@ -4989,6 +4995,11 @@ export default function App() {
   const micToggleRef = useRef(() => {});
   micToggleRef.current = () => void (micLiveNow() ? micOff("key") : setHandsFreeOn(true));
   useEffect(() => window.milo.onMicToggle(() => micToggleRef.current()), []);
+  // The new look reads the real signals every frame (src/renderer/newmilo/live.ts): no extra renders, no effect.
+  if (newLook) {
+    const st = stitchCount(job?.steps);
+    setNewMiloLive({ mood, speaking, working, job: job?.status ?? null, micLive: micLiveNow(), paused: homePaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
+  }
   // Milo is quitting: close the mic right now (a lecture hands over its last piece first).
   useEffect(
     () =>
@@ -6072,6 +6083,7 @@ export default function App() {
                   ["Voice", "Milo talks out loud", voice, () => setVoice((v) => !v)],
                   ["Natural voice", freeVoice ? "Off: using your Mac's free voice" : "On: the real Milo voice", !freeVoice, () => setFree(!freeVoice)],
                   ["Sounds", "Little clicks and dings", sounds, () => (setSounds(!sounds), setSoundsState(!sounds))],
+                  ["New Milo look (preview)", "Milo as a light on a line. Off: the frog", newLook, () => setNewLook(!newLook)],
                 ] as [string, string, boolean, () => void][]
               ).map(([label, sub, on, flip]) => (
                 <button key={label} className="mc__row" role="switch" aria-checked={on} onClick={flip}>

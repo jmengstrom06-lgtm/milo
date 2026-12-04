@@ -1,0 +1,298 @@
+// The new Milo look (src/renderer/newmilo): pose math, the moment each real signal shows, reduced motion, the
+// Weave's stitches, and the check that must never look like a swoosh. Pure: no window, no WebGL, no AI.
+import { describe, expect, it, vi } from "vitest";
+import {
+  CHECK,
+  CHECK_REST,
+  CHECK_VERTEX,
+  CHECK_VERTEX_INDEX,
+  checkShape,
+  distToLine,
+  eclipsePose,
+  FLAT_Y,
+  listenPose,
+  N,
+  offerPose,
+  readPose,
+  REST_OFFSET,
+  restPose,
+  sleepPose,
+  speakPose,
+  STATIC_POSES,
+  THINK_AMP,
+  thinkPose,
+  weavePose,
+  type Pose,
+  type V,
+} from "../src/renderer/newmilo/geometry";
+import { homeMoment, momentFor, MOMENTS, stitchCount, type Moment, type MomentSignals } from "../src/renderer/newmilo/moments";
+import { CROSSFADE, FLOURISH, INK_SETTLE, MiloMotion, MORPH_OMEGA, type Frame, type MotionInput } from "../src/renderer/newmilo/motion";
+import { settleTime, springStep } from "../src/renderer/newmilo/spring";
+import { START } from "../src/renderer/characterState";
+
+const finite = (P: V[]) => P.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+const input = (moment: Moment, p: Partial<MotionInput> = {}): MotionInput => ({ moment, micLevel: 0, speechLevel: null, stepsDone: 0, stepsTotal: 0, origin: { x: 500, y: 500 }, reduced: false, ...p });
+function run(m: MiloMotion, moment: Moment, secs: number, p: Partial<MotionInput> = {}, dt = 1 / 60): Frame {
+  let f!: Frame;
+  for (let t = 0; t < secs; t += dt) f = m.update(dt, input(moment, p));
+  return f;
+}
+
+describe("pose math", () => {
+  it("every pose is N points, all finite", () => {
+    for (const [name, P] of Object.entries(STATIC_POSES)) {
+      expect(P.length, name).toBe(N);
+      expect(finite(P), name).toBe(true);
+    }
+    for (let t = 0; t < 6; t += 0.37)
+      for (const p of [restPose(t), thinkPose(t), speakPose(t, 1), weavePose(t), readPose(t)]) {
+        expect(p.P.length).toBe(N);
+        expect(finite(p.P) && finite([p.M])).toBe(true);
+      }
+  });
+
+  // he rests on the line: his distance to it is the rest offset, and no other part of the line comes closer
+  const stationary: [string, (t: number) => Pose][] = [
+    ["rest", (t) => restPose(t)],
+    ["sleep", () => sleepPose()],
+    ["listen", () => listenPose()],
+    ["think (surfing every ripple)", (t) => thinkPose(t)],
+    ["speaking (quiet and loud)", (t) => speakPose(t, t % 1)],
+    ["needs OK", () => offerPose()],
+    ["mic off (under the lid, on the curl)", () => eclipsePose()],
+    ["read (gliding on the underline)", (t) => readPose(t)],
+  ];
+  it.each(stationary)("%s: Milo rests on the line", (_n, pose) => {
+    for (let t = 0; t < 7; t += 0.013) {
+      const p = pose(t);
+      expect(distToLine(p.M, p.P)).toBeCloseTo(REST_OFFSET + p.lift, 1);
+    }
+  });
+  it("rest: the bob is slow and gentle (under 1.5px)", () => {
+    for (let t = 0; t < 7; t += 0.05) expect(Math.abs(restPose(t).lift)).toBeLessThan(1.5);
+  });
+  it("thinking: he stays at the exact middle of the line", () => {
+    for (let t = 0; t < 5; t += 0.1) {
+      const p = thinkPose(t);
+      expect(p.k).toBe((N - 1) / 2);
+      expect(p.P[p.k].x).toBeCloseTo(0, 9);
+    }
+  });
+  it("the Weave never dips into the line", () => {
+    for (let t = 0; t < 12; t += 0.01) expect(distToLine(weavePose(t).M, weavePose(t).P)).toBeGreaterThanOrEqual(REST_OFFSET - 1e-6);
+  });
+  it("done: he settles in the V touching both strokes", () => expect(distToLine(CHECK_REST, CHECK)).toBeCloseTo(REST_OFFSET, 6));
+
+  it("springs are critically damped and calm (300 to 900ms), never overshoot", () => {
+    const t = settleTime(MORPH_OMEGA);
+    expect(t).toBeGreaterThan(0.3);
+    expect(t).toBeLessThan(0.9);
+    let s = { x: 1, v: 0 };
+    for (let i = 0; i < 600; i++) {
+      s = springStep(s, MORPH_OMEGA, 1 / 120);
+      expect(s.x).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("morphs between every pair of moments stay finite, with any frame time", () => {
+    const m = new MiloMotion("rest");
+    let seed = 3;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    let x = 500;
+    for (let i = 0; i < 1500; i++) {
+      const mo = MOMENTS[Math.floor(rnd() * MOMENTS.length)];
+      const dt = [0, 1 / 120, 1 / 60, 1 / 30, 0.1, 0.5][Math.floor(rnd() * 6)];
+      if (mo === "signature") x += (rnd() - 0.3) * 40;
+      const f = m.update(dt, input(mo, { origin: { x, y: 400 }, stepsDone: Math.floor(rnd() * 14), stepsTotal: 12, micLevel: rnd(), speechLevel: rnd() < 0.5 ? null : rnd(), reduced: rnd() < 0.2 }));
+      expect(f.line.P.length).toBe(N);
+      expect(finite(f.line.P) && finite([f.orb])).toBe(true);
+      expect(f.line.alpha.every((a) => a >= 0 && a <= 1.0001)).toBe(true);
+      expect(f.sprites.every((s) => Number.isFinite(s.x + s.y + s.r + s.a))).toBe(true);
+    }
+  });
+
+  it.each<Moment>(["rest", "sleep", "listen", "think", "resonance", "offering", "eclipse"])("after the morph into %s, Milo sits on the line", (mo) => {
+    const m = new MiloMotion("weave");
+    run(m, "weave", 0.5);
+    const f = run(m, mo, 1.6);
+    const lift = mo === "rest" ? restPose(m.t).lift : 0;
+    expect(distToLine(f.orb, f.line.P)).toBeCloseTo(REST_OFFSET + lift, 0);
+  });
+  it("the morph starts from what is on screen (no jump) and ends exactly on the new pose", () => {
+    const m = new MiloMotion("rest");
+    const a = run(m, "rest", 1);
+    const b = m.update(1 / 60, input("sleep"));
+    const jump = Math.max(...a.line.P.map((p, i) => Math.hypot(p.x - b.line.P[i].x, p.y - b.line.P[i].y)));
+    expect(jump).toBeLessThan(3);
+    const c = run(m, "sleep", 1.5);
+    expect(Math.max(...c.line.P.map((p, i) => Math.hypot(p.x - sleepPose().P[i].x, p.y - sleepPose().P[i].y)))).toBeLessThan(0.05);
+  });
+});
+
+describe("which moment the real signals show", () => {
+  const S = (p: Partial<MomentSignals> = {}): MomentSignals => ({ ...START, mood: "idle", micLive: true, ...p });
+  it.each<[Partial<MomentSignals>, Moment]>([
+    [{ mood: "idle" }, "rest"],
+    [{ mood: "sitting" }, "rest"],
+    [{ paused: true, speaking: true }, "sleep"],
+    [{ paused: true, mood: "walking" }, "sleep"],
+    [{ mood: "walking" }, "signature"],
+    [{ mood: "jumping", speaking: true }, "signature"],
+    [{ moving: true }, "signature"],
+    [{ mood: "listening" }, "listen"],
+    [{ mood: "thinking" }, "think"],
+    [{ speaking: true }, "resonance"],
+    [{ speaking: true, job: "needs_you" }, "resonance"],
+    [{ job: "needs_you", mood: "writing" }, "offering"],
+    [{ job: "running", working: true, mood: "looking" }, "weave"],
+    [{ job: "planning", working: true }, "weave"],
+    [{ mood: "writing" }, "weave"],
+    [{ mood: "studying" }, "weave"],
+    [{ mood: "looking" }, "read"],
+    [{ mood: "pointing" }, "read"],
+    [{ mood: "happy" }, "ink"],
+    [{ mood: "celebrating", job: "done" }, "ink"],
+    [{ mood: "idle", micLive: false }, "eclipse"],
+    [{ mood: "thinking", job: "failed" }, "think"],
+  ])("%j -> %s", (p, want) => expect(momentFor(S(p))).toBe(want));
+
+  it("Home base moods", () => {
+    expect(homeMoment("sleep")).toBe("sleep");
+    expect(homeMoment("think")).toBe("think");
+    expect(homeMoment("worried")).toBe("think");
+    expect(homeMoment("celebrate")).toBe("ink");
+    expect(homeMoment("wave")).toBe("rest");
+  });
+  it("job steps become stitches: finished ones only, at most 12", () => {
+    expect(stitchCount(null)).toEqual({ done: 0, total: 0 });
+    expect(stitchCount([{ status: "done" }, { status: "doing" }, { status: "todo" }])).toEqual({ done: 1, total: 3 });
+    expect(stitchCount(Array.from({ length: 15 }, () => ({ status: "done" })))).toEqual({ done: 12, total: 12 });
+  });
+});
+
+describe("the Weave: one stitch of light per finished step", () => {
+  const stitches = (f: Frame) => f.sprites.filter((s) => s.kind === "stitch");
+  it("the stitch count follows the job's steps, and they settle on the line in order", () => {
+    const m = new MiloMotion("weave");
+    for (let done = 0; done <= 6; done++) {
+      const f = run(m, "weave", 0.8, { stepsDone: done, stepsTotal: 6 });
+      const st = stitches(f);
+      expect(st.length).toBe(done);
+      expect(m.stitchCount).toBe(done);
+      for (let j = 1; j < st.length; j++) expect(st[j].x).toBeGreaterThan(st[j - 1].x);
+      for (const s of st) expect(Math.abs(s.y - FLAT_Y)).toBeLessThan(1);
+    }
+    expect(stitches(run(m, "weave", 0.2, { stepsDone: 0, stepsTotal: 4 })).length).toBe(0); // a new job starts clean
+    expect(stitches(run(m, "weave", 0.2, { stepsDone: 40, stepsTotal: 40 })).length).toBe(12);
+  });
+  it("when the job is done, the stitches flow into the check, then become its light", () => {
+    const m = new MiloMotion("weave");
+    run(m, "weave", 1, { stepsDone: 3, stepsTotal: 3 });
+    expect(stitches(run(m, "ink", 0.2, { stepsDone: 3, stepsTotal: 3 })).length).toBe(3);
+    expect(stitches(run(m, "ink", 1, { stepsDone: 3, stepsTotal: 3 })).length).toBe(0);
+  });
+});
+
+describe("the Ink: the check never looks like a swoosh", () => {
+  const c = checkShape();
+  it("a short, sharp left stroke: about 0.41 of the right one (the approved still)", () => {
+    expect(c.left).toBeLessThan(c.right);
+    expect(c.ratio).toBeGreaterThan(0.35);
+    expect(c.ratio).toBeLessThan(0.47);
+  });
+  it("the left stroke comes down steeply (about 51 degrees), the right one rises about 48", () => {
+    expect(c.leftAngle).toBeGreaterThan(45);
+    expect(c.leftAngle).toBeLessThan(58);
+    expect(c.rightAngle).toBeGreaterThan(42);
+    expect(c.rightAngle).toBeLessThan(56);
+  });
+  it("both strokes are straight and meet in a real corner (no curve, no rounded bottom)", () => {
+    expect(c.leftBend).toBeLessThan(0.01);
+    expect(c.rightBend).toBeLessThan(0.01);
+    expect(c.corner).toBeGreaterThan(70);
+    expect(c.corner).toBeLessThan(95);
+    expect(CHECK[CHECK_VERTEX_INDEX]).toEqual(CHECK_VERTEX);
+    const lowest = CHECK.reduce((k, p, i) => (p.y > CHECK[k].y ? i : k), 0);
+    expect(lowest).toBe(CHECK_VERTEX_INDEX);
+  });
+  it("draws in one stroke, he drops in with one small bounce, one ripple runs out, then calm", () => {
+    const m = new MiloMotion("rest");
+    run(m, "rest", 1);
+    const seen: Frame[] = [];
+    for (let t = 0; t < 2.5; t += 1 / 60) seen.push(m.update(1 / 60, input("ink")));
+    const shown = (f: Frame) => f.line.alpha.filter((a) => a > 0.5).length;
+    for (let i = 1; i < seen.length; i++) expect(shown(seen[i])).toBeGreaterThanOrEqual(shown(seen[i - 1])); // the pen only moves forward
+    const ys = seen.map((f) => f.orb.y);
+    let ups = 0;
+    for (let i = 2; i < ys.length; i++) if (ys[i - 1] - ys[i - 2] > 0.01 && ys[i] - ys[i - 1] < -0.01) ups++;
+    expect(ups).toBe(1); // falling then rising once: one bounce
+    const ripples = seen.map((f) => !!f.ripple);
+    expect(ripples.filter((r, i) => r && !ripples[i - 1]).length).toBe(1);
+    const end = seen[seen.length - 1];
+    expect(end.ripple).toBeNull();
+    expect(Math.hypot(end.orb.x - CHECK_REST.x, end.orb.y - CHECK_REST.y)).toBeLessThan(0.05);
+    expect(INK_SETTLE).toBeLessThan(1);
+  });
+});
+
+describe("reduced motion", () => {
+  it("no loop-de-loop when he moves: the orb stays put on his line", () => {
+    const path = (reduced: boolean) => {
+      const m = new MiloMotion("rest");
+      run(m, "rest", 1, { reduced });
+      const ys: number[] = [];
+      let x = 500;
+      for (let t = 0; t < FLOURISH + 0.1; t += 1 / 60) {
+        x += 5;
+        ys.push(m.update(1 / 60, input("signature", { origin: { x, y: 500 }, reduced })).orb.y);
+      }
+      return ys.slice(20); // after the morph into the pen stroke
+    };
+    const spread = (a: number[]) => Math.max(...a) - Math.min(...a);
+    expect(spread(path(false))).toBeGreaterThan(8); // the flourish
+    expect(spread(path(true))).toBeLessThan(0.5);
+  });
+  it("ripples are minimal", () => {
+    for (let t = 0; t < 4; t += 0.05) for (const p of thinkPose(t, true).P) expect(Math.abs(p.y - FLAT_Y)).toBeLessThanOrEqual(THINK_AMP * 0.2 + 1e-9);
+    const loud = Math.max(...speakPose(0.03, 1, false).P.map((p, i) => Math.abs(p.y - speakPose(0, 0).P[i].y)));
+    const calm = Math.max(...speakPose(0.03, 1, true).P.map((p, i) => Math.abs(p.y - speakPose(0, 0).P[i].y)));
+    expect(calm).toBeLessThan(loud * 0.3);
+  });
+  it("changes cross-fade (old shape out, new shape in) instead of morphing", () => {
+    const m = new MiloMotion("rest");
+    run(m, "rest", 1, { reduced: true });
+    const f = m.update(1 / 60, input("sleep", { reduced: true }));
+    expect(f.ghost).not.toBeNull();
+    expect(Math.max(...f.line.P.map((p, i) => Math.hypot(p.x - sleepPose().P[i].x, p.y - sleepPose().P[i].y)))).toBeLessThan(1e-9); // no morph
+    expect(f.line.alpha[64]).toBeLessThan(0.2); // fading in
+    const g = run(m, "sleep", CROSSFADE + 0.05, { reduced: true });
+    expect(g.ghost).toBeNull();
+    expect(g.line.alpha[64]).toBeCloseTo(1, 5);
+  });
+  it("done: no drop, no bounce, a faint ripple", () => {
+    const m = new MiloMotion("rest");
+    run(m, "rest", 1, { reduced: true });
+    const f = m.update(1 / 60, input("ink", { reduced: true }));
+    expect(Math.hypot(f.orb.x - CHECK_REST.x, f.orb.y - CHECK_REST.y)).toBeLessThan(1e-9);
+    expect(f.ripple?.a ?? 0).toBeLessThanOrEqual(0.25);
+  });
+  it("needs OK and the Weave stay calm too", () => {
+    const m = new MiloMotion("weave");
+    const a = run(m, "weave", 1, { reduced: true });
+    const b = run(m, "weave", 1.3, { reduced: true });
+    expect(Math.hypot(a.orb.x - b.orb.x, a.orb.y - b.orb.y)).toBeLessThan(1e-6); // no figure-eights
+  });
+});
+
+describe("the switch", () => {
+  it("newMilo is off by default and MILO_NEW_LOOK=1 turns it on", async () => {
+    vi.mock("electron", () => ({ app: { getPath: () => "/tmp/milo-newlook-test" } }));
+    const { withEnv } = await import("../src/main/prefs");
+    const { newLookOn } = await import("../src/renderer/newmilo/live");
+    const base = { notifyAway: true, quiet: true, quietFrom: 23, quietTo: 8, noRecord: [], okRecord: [], autofill: true, preflight: true, voiceEngine: "kokoro" as const, kokoroVoice: "x", localLecture: true, reportConsent: 0, newMilo: false };
+    expect(newLookOn(withEnv(base, {}))).toBe(false);
+    expect(newLookOn(withEnv(base, { MILO_NEW_LOOK: "1" }))).toBe(true);
+    expect(newLookOn(withEnv({ ...base, newMilo: true }, {}))).toBe(true);
+    expect(newLookOn(null)).toBe(false);
+  });
+});

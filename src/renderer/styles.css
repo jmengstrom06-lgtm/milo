@@ -2333,3 +2333,8 @@ a.wc__fine:hover { color: #c4b5fd; }
 .fr-offer .fr-go { grid-column: 1 / -1; min-height: 50px; font-size: 15.5px; }
 .fr-offer .fr-ghost { grid-column: 1 / -1; min-height: 34px; }
 @media (prefers-reduced-motion: reduce) { .fr *, .fr { animation: none !important; transition: none !important; } .fr-milo__art { opacity: 1; transform: none; } }
+
+/* ---------- The new Milo look (preview, src/renderer/newmilo) ---------- */
+/* his light is drawn on a canvas: no drop shadow on it, and his own rim light shows the mic level */
+.milo-wrap:has(.newmilo) { filter: none; }
+.milo-wrap:has(.newmilo) .ear-ring { display: none; }

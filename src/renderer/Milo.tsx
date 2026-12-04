@@ -2,6 +2,8 @@
 // each mood maps 1:1 to a state in the Rive state machine we'll build.
 // Every character uses the same part names (milo__arm--left, milo__eyes, ...) so all moods work for all of them.
 import MiloArt, { type Pose } from "./MiloArt";
+import NewMilo from "./newmilo/NewMilo";
+import { useNewLook } from "./newmilo/live";
 
 export type Mood =
   | "idle"
@@ -70,6 +72,9 @@ export default function Milo({
   speaking: boolean;
   character: Character;
 }) {
+  // the new look (preview, Settings > "New Milo look"): the light and the line. Off: exactly as before.
+  const [newLook] = useNewLook();
+  if (newLook) return <NewMilo override={{ mood, speaking }} />;
   // the frog is Milo's real art now; the monkey keeps its drawn version
   if (character === "frog")
     return (
