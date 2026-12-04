@@ -45,6 +45,15 @@ contextBridge.exposeInMainWorld("milo", {
     saveClasses: (classes: unknown[], active: string | null) => ipcRenderer.invoke("kit:classes-save", classes, active),
     setActiveClass: (id: string | null) => ipcRenderer.invoke("kit:class-active", id),
     classFor: (text: string) => ipcRenderer.invoke("kit:class-for", text),
+    taskClass: (q: unknown) => ipcRenderer.invoke("kit:task-class", q),
+    fileCheck: (q: unknown) => ipcRenderer.invoke("kit:file-check", q),
+    guide: (request: string, portal?: string) => ipcRenderer.invoke("kit:guide", request, portal ?? ""),
+    guideToDocs: (noteId: string) => ipcRenderer.invoke("kit:guide-docs", noteId),
+    onGuideProgress: (fn: (t: string) => void) => {
+      const h = (_e: unknown, t: string) => fn(t);
+      ipcRenderer.on("kit:guide-progress", h);
+      return () => ipcRenderer.removeListener("kit:guide-progress", h);
+    },
     parseClasses: (text: string, useScreen: boolean) => ipcRenderer.invoke("kit:classes-parse", text, useScreen),
   },
   log: (src: string, ev: string, data: Record<string, unknown> = {}) => ipcRenderer.send("milo:log", src, ev, data),

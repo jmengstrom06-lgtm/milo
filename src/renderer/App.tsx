@@ -5682,6 +5682,7 @@ export default function App() {
         say={(t, o) => say(t, o).then(() => setBubble(null))}
         setBubble={setBubble}
         runTask={(t) => runTask(t, true)}
+        ask={(q, options) => setOffer({ seen: q, options: options.map((o) => ({ label: o.label, say: "", run: o.run })) })}
         onOpenChange={(a) => {
           setKitApp(a);
           if (!a) {

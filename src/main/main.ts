@@ -37,6 +37,7 @@ import { findAssignment } from "./assignmentMatch";
 import { undoChanges, type Change, type DocIO } from "./docAgent";
 import { runWebTask } from "./webagent";
 import { registerKit } from "./kitipc";
+import { screenSeen } from "./taskClass";
 import { registerLibrary } from "./library";
 import { quitAfterTest, runSelfTest, selfTestOn } from "./selftest";
 import { jobBenchOn, quitAfterBench, runJobBench } from "./jobbench";
@@ -2095,6 +2096,7 @@ ipcMain.handle("milo:suggest", async (_e, said: string) => {
   const r = await suggestActions(small.b64, small.size, String(said ?? "").slice(0, 200));
   track("suggest", { ok: r.ok, n: r.ok ? r.data.options.length : 0, ...(r.ok ? {} : { err: r.text.slice(0, 80) }) });
   if (r.ok && !r.data.options.length) bb("suggest", "no_options", { seen: r.data.seen.slice(0, 80) });
+  if (r.ok) screenSeen.note(r.data.seen); // "A D2L stats homework...": what "make flashcards on this" is about
   return r.ok ? { ok: true, seen: r.data.seen, options: r.data.options } : r;
 });
 /** "Milo, check this" (Preflight beta): the work on screen against the rubric they copied (if any). */
@@ -2457,6 +2459,9 @@ registerKit({
   frontApp: () => frontApp(),
   pressKeys: (k) => pressKeys(k),
   setOverlayFocusable: (on) => overlay?.setFocusable(on),
+  activeTab: (a) => activeTab(a),
+  windowTitle: () => frontWindow().then((w) => w.title),
+  courses: (portal) => courses(portal),
 });
 
 // "Milo, look at my screen and find out when my next exam is": answer from the page text (Chrome) + a screenshot.
