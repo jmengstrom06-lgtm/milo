@@ -5,6 +5,7 @@ import { stitchCount } from "./newmilo/moments";
 import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
+import { cardStep, MISS_HINT, MissHint, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
@@ -344,6 +345,10 @@ export default function App() {
     if (!p) {
       p = window.milo.route(text, routeCtxRef.current()).catch(() => ({ kind: "chat", failed: true }) as MiloRoute);
       routeCache.current.set(key, p);
+      void p.then((r) => {
+        if (routeCache.current.get(key) === p) routeKnown.current.set(key, r);
+      });
+      setTimeout(() => routeKnown.current.delete(key), 20000);
       if (routeCache.current.size > 30) routeCache.current.delete(routeCache.current.keys().next().value as string);
       setTimeout(() => routeCache.current.delete(key), 20000); // context changes: don't reuse old decisions
     }
@@ -356,7 +361,7 @@ export default function App() {
   const lastCommandAt = useRef(0);
   const wokeAt = useRef(0); // when a bare "Hey Milo" got the chime and "Yeah?"
   // The "Got it" card: what Milo heard, waiting for go / cancel / more.
-  const [pending, setPending] = useState<{ text: string; progress: number; unfinished: boolean } | null>(null);
+  const [pending, setPending] = useState<{ text: string; progress: number; unfinished: boolean; secondsLeft?: number } | null>(null);
   const pendingRef = useRef<{ text: string; started: number; unfinished: boolean; first?: number; smart?: boolean } | null>(null);
   const smartTurn = useRef(false); // the last thing you said was ended by smart ears (Flux), not a pause timer
   const levelRef = useRef(0); // live mic loudness (0..1)
@@ -381,6 +386,10 @@ export default function App() {
   };
   const inFollow = () => followOpen({ now: Date.now(), until: followUntil.current, lastTrustedAt: lastTrustedAt.current });
   const wakeWarned = useRef(false);
+  const wakeFlow = useRef<WakeFlow | null>(null); // "Hey Milo": the chime, the listening state, the go-ahead window
+  const missHint = useRef(new MissHint()); // 3 missed lines in a row: one small hint
+  const wakeLine = useRef(false); // the line being said right now already said "Milo" (heard on this Mac)
+  const routeKnown = useRef(new Map<string, RouteHint>()); // the router's answers that are back (for the card's pause)
   const [clipsOffer, setClipsOffer] = useState(0); // old clips and logs on this Mac: offer to delete them, once
   const interrupted = useRef(false); // you talked over Milo / stopped him
   const resumeRef = useRef<(() => void) | null>(null); // how to pick up where he left off
@@ -4497,6 +4506,7 @@ export default function App() {
         answerUntil.current = Date.now() + 12000; // you're answering: don't cut you off mid-word
         followUntil.current = Math.max(followUntil.current, answerUntil.current);
       }
+      if (st === "hearing") wakeFlow.current?.lineStarted(); // inside the go-ahead window: this line is the request
       if (st === "hearing" && (e.mode !== "always" || Date.now() < followUntil.current)) setMood("listening");
       if (st === "timeout") {
         setHeard(null);
@@ -4512,6 +4522,43 @@ export default function App() {
     e.wakeCheck = (wav) => window.milo.wakeCheck(wav);
     // (a card left on screen doesn't count: it can sit there through a whole class)
     e.isAddressed = () => inFollow() || (!!answerUntil.current && followOpen({ now: Date.now(), until: answerUntil.current, lastTrustedAt: lastTrustedAt.current }));
+    // "Milo" heard on this Mac: chime and the listening state at once (both looks follow the mood: the old look's
+    // listening pose, the new look's "listen" moment with the rim on the mic level). Said alone: 8 s to go ahead.
+    const wf = (wakeFlow.current = new WakeFlow({
+      now: () => Date.now(),
+      chime: () => sfx.chime(),
+      listening: () => {
+        setHeard(null);
+        setMood("listening");
+      },
+      relax: () => setMood((m) => (m === "listening" ? "idle" : m)),
+      trust: () => {
+        trustNow();
+        lastAddressedAt.current = Date.now();
+        return lastTrustedAt.current;
+      },
+      openWindow: (ms) => {
+        armFollow(ms); // (only ever after trust() just above: "Milo" was heard on this Mac; clamped to the chain limit)
+        wokeAt.current = Date.now();
+      },
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (t) => window.clearTimeout(t as number),
+      log: bb,
+    }));
+    e.onWake = (alone) => {
+      if (testDeaf.current) return;
+      missHint.current.heard();
+      wakeLine.current = !alone;
+      if (alone) e.learnVoice(); // that was you, so remember how loud you are
+      wf.wake(alone);
+    };
+    e.onDropped = (d) => {
+      wf.lineDropped();
+      if (testDeaf.current || !missHint.current.dropped({ now: Date.now(), level: d.level, userLevel: d.userLevel })) return;
+      bb("miss_hint", {});
+      setBubble(MISS_HINT);
+      setTimeout(() => setBubble((b) => (b === MISS_HINT ? null : b)), 7000);
+    };
     e.onWakeUnavailable = () => {
       if (wakeWarned.current) return;
       wakeWarned.current = true;
@@ -4548,14 +4595,15 @@ export default function App() {
       if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake });
     };
     // Smart ears: the words are already transcribed (and Flux decided you were done).
-    e.onTranscript = (text, pushToTalk, forced, wav) => {
+    e.onTranscript = (text, pushToTalk, forced, wav, heardWake) => {
       setLive(null);
       if (testDeaf.current) return;
-      take({ wav, text, pushToTalk, forced });
+      take({ wav, text, pushToTalk, forced, heardWake });
     };
     // Your words, live, while you're still talking (only when you're clearly talking to Milo).
     e.onPartial = (t) => {
-      const toMilo = e.mode === "once" || !!pendingRef.current || inFollow() || /\b(milo|mylo|my low)\b/i.test(t);
+      // (hands-free: a line only streams once "Milo" was heard on this Mac, or inside a window he opened)
+      const toMilo = e.mode === "once" || !!pendingRef.current || inFollow() || wakeLine.current || /\b(milo|mylo|my low)\b/i.test(t);
       if (toMilo && !testDeaf.current) setLive(t.length > 140 ? "…" + t.slice(-140) : t);
     };
     window.milo.fluxAvailable().then((ok) => e.setSmart(ok));
@@ -4566,13 +4614,21 @@ export default function App() {
     const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false) => {
       // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
       // may be someone else in the room: it can't open new windows, and its words stay out of the log.
-      const trusted = pushToTalk || heardWake;
-      if (trusted) trustNow();
+      wakeLine.current = false;
+      // The request said right after "Hey Milo" (the go-ahead window): as trusted as the "Hey Milo" itself, once.
+      // It doesn't move lastTrustedAt, so the chain limit still counts from the wake word.
+      const goAhead = !pushToTalk && !heardWake && !!wakeFlow.current?.takeLine();
+      const trusted = pushToTalk || heardWake || goAhead;
+      if (heardWake || goAhead) wakeFlow.current?.close();
+      if (pushToTalk) missHint.current.heard();
+      if (goAhead) turnTrusted.current = true;
+      else if (trusted) trustNow();
       else {
         turnTrusted.current = false;
         window.milo.quietLog(60_000);
       }
-      const direct = pushToTalk || !!pendingRef.current || inFollow(); // you were clearly talking to Milo
+      // you were clearly talking to Milo ("Milo" heard on this Mac counts even if the cloud spells it differently)
+      const direct = pushToTalk || !!pendingRef.current || inFollow() || heardWake || goAhead;
       const longEnough = e.voicedFrames * 1024 > 16000 * 1.0; // over ~1s of real talking
       if (direct) {
         setEarState("thinking");
@@ -4604,7 +4660,7 @@ export default function App() {
         setPendingCmd(joined, true);
         return;
       }
-      if (direct && !pushToTalk && !forced && !pendingRef.current && !addressed && !answering && looksLikeBackground(text, Date.now() - wokeAt.current < 15000)) {
+      if (direct && !pushToTalk && !forced && !heardWake && !goAhead && !pendingRef.current && !addressed && !answering && looksLikeBackground(text, Date.now() - wokeAt.current < 15000)) {
         bb("ignored_background", { chars: text.length }); // not for Milo: never what was said
         followUntil.current = 0;
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
@@ -4810,7 +4866,8 @@ export default function App() {
   }, [say, listen]);
 
   // ---- "Got it" card --------------------------------------------------------------
-  const AUTO_GO_MS = 4000;
+  // (how long it waits: src/renderer/listenFlow.ts autoGoMs: 1 s for a clear, harmless request, 4 s with a
+  // countdown for anything that changes, fills in or sends something)
   // ---- Frustration detector: you rephrased because the last try didn't work. Try a different way, and flag it.
   const lastTry = useRef<{ text: string; at: number } | null>(null);
   const retryHint = useRef<{ was: string; at: number } | null>(null);
@@ -4858,7 +4915,7 @@ export default function App() {
     setPending({ text, progress: 0, unfinished });
     setHeard(null);
     setBubble(null);
-    setMood("listening");
+    setMood(unfinished ? "listening" : "thinking"); // you stopped: he's on it (still listening only for the rest of a sentence)
     armFollow(10000); // no need to say "Milo" again while the card is up (only after a line surely for Milo)
     if (ears.current?.mode === "off") listen();
   }
@@ -4880,23 +4937,13 @@ export default function App() {
     const t = window.setInterval(() => {
       const P = pendingRef.current;
       if (!P) return;
-      P.first = P.first ?? Date.now();
       const stillTalking = !testDeaf.current && (earStateRef.current === "hearing" || earStateRef.current === "thinking" || levelRef.current > 0.3);
       // Hold while you're still talking, but not forever: a TV or people nearby must never stall your command.
       // (Smart ears already decided you finished; this only covers a real pause.)
-      if (stillTalking && Date.now() - P.first < (P.smart ? 4000 : 8000)) {
-        P.started = Date.now(); // you're still talking: hold
-        setPending((p) => (p ? { ...p, progress: 0 } : p));
-        return;
-      }
-      if (P.unfinished) {
-        if (Date.now() - P.started > 15000) cancelPending(); // gave up waiting for the rest
-        return;
-      }
-      // Smart ears already waited for you to finish, so the card only needs a short beat.
-      const prog = (Date.now() - P.started) / (P.smart ? 1500 : AUTO_GO_MS);
-      if (prog >= 1) runPending(P.text);
-      else setPending((p) => (p ? { ...p, progress: prog } : p));
+      const st = cardStep(P, { now: Date.now(), stillTalking, route: routeKnown.current.get(P.text.trim().toLowerCase()) });
+      if (st.do === "cancel") cancelPending(); // gave up waiting for the rest
+      else if (st.do === "run") runPending(P.text);
+      else if (st.do !== "wait") setPending((p) => (p ? { ...p, progress: st.progress, secondsLeft: st.slow ? st.secondsLeft : undefined } : p));
     }, 80);
     return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5953,7 +6000,7 @@ export default function App() {
               Cancel
             </button>
           </div>
-          <div className="got-it__hint">Say “go”, keep talking to add, or “cancel”</div>
+          <div className="got-it__hint">{!pending.unfinished && pending.secondsLeft ? `Starting in ${pending.secondsLeft}… say “cancel” to stop` : "Say “go”, keep talking to add, or “cancel”"}</div>
         </div>
       )}
       {working && (
