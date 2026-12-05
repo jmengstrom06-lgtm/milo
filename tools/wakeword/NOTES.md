@@ -11,7 +11,8 @@ Held-out set = Piper libritts_r (150 speakers), vctk (60), ryan/amy/joe/alba + r
 | m2 | m1 + hard-negative mining, 24 epochs | worse: found ~46%. |
 | m3 | m2 + more Kokoro speech | died at epoch 7 in the first restart. Not finished, not needed. |
 | m4 (630 KB) | + 754 LibriTTS speakers (Piper libritts-high), 5 MeloTTS accents, 34 min real LibriSpeech, 30 epochs | found 94.5% quiet / 93.5% noisy (unsure 0.1). At strict 0.98: instant 56% / 42%, 0 FA in 3.57 h. At 0.95: 66% / 55%, 1 FA. Underfits (val = held-out). |
-| m5 (2.5 MB) | m4 data + two more passes per speaker (b: same wording; c: name after random words), wider net 32,64,64,96,96 fc 128, 32 epochs | see below |
+| m5 (2.5 MB) | m4 data + two more passes per speaker (b: same wording; c: name after random words), wider net 32,64,64,96,96 fc 128, 32 epochs | dev pick strict 0.995 (m4 needs 0.999: a val false wake at 0.995). Held-out at 0.995/0.05: found 97.3% quiet / 95.4% noisy, instant 47.2% / 33.9%, 0 FA. Beats m4 at every matched point (m4 at 0.999: found 94.9/94.2, instant 27/13). |
+| **e45 (3.1 MB, shipped)** | the mean of m4 and m5 in one onnx file (`ensemble.py`). The one improvement round: free to test from the traces already made. | dev pick strict 0.98 (val instant 42.4% vs m5's 33.0; Kokoro test found 99.0% vs 96.3). Held-out at 0.98/0.05: **found 97.8% quiet / 96.7% noisy, instant 50.0% / 37.7%, 0 strict FA in 3.57 h** (0.80 h real readers). Strict hits on sound-alike phrases: 6/3202 near misses, 51/670 homophones ("my low", "mylo": whisper's second opinion refuses these). Real engine code on val = traces exactly; CPU 0.88% of one 2.3 GHz Xeon core. |
 
 Tried and dropped: scoring the mean of two steps (kills instant hits faster than false wakes).
 
@@ -20,10 +21,20 @@ Tried and dropped: scoring the mean of two steps (kills instant hits faster than
 - Whisper still checks every line the engine did not wake on (engineSoleEar off): the engine only adds speed.
 - A strict hit is an unproven wake until whisper agrees. Line opens exactly at the hit (OPEN_BACK 0).
 
+- Dec 4 evening (takeover): m5 had finished and been scored; its swap into assets/wake was correct (0.995 = the dev
+  rule). Tried the m4+m5 mean on dev first, it won there, then looked at held-out once: better on every line. Stopped
+  there, as asked: no more rounds.
+- Targets not met on held-out: noisy found 96.7% (target 97%), and only 50% / 38% of names are instant (under 300 ms);
+  the rest wait for whisper (about 0.5 to 1.5 s). 0 FA in 3.57 h cannot show "at most 1 per 8 h" (needs about 24 h
+  of talk with 0 to show it at 95%).
+- Privacy fix: a strict wake whisper refuses (or hears only a mishearing) now throws its line away on the Mac and
+  closes the stream at once (before: the rest of the line went to the cloud as the go-ahead request).
+
 ## Resume
 - Training: `python3 tools/wakeword/train.py --data /tmp/ww/data --out /tmp/ww/m5/milo-wake.onnx --epochs 32 --ch 32,64,64,96,96 --fc 128 --cache /tmp/ww/streams5.pkl --threads 2 > /tmp/ww/logs/train_m5.log`
   (weights so far: /tmp/ww/streams5.pkl.weights.pt, saved each epoch).
 - Score: `python3 tools/wakeword/fast_trace.py /tmp/ww/data/clipset_heldout <model> /tmp/ww/h/<run>_heldout.json`, then
   `npm run eval:wake -- /tmp/ww/data/clipset_heldout --model <dir> --trace <json>`.
-- Next: score m5, pick thresholds on val + Kokoro test (never held-out), adopt the better of m4/m5 into assets/wake,
-  rebuild tests/fixtures/wake (`make_clipset.py --set sample`), docs, typecheck, full vitest, smoke under Xvfb.
+- Ship: `python3 tools/wakeword/ensemble.py /tmp/ww/m4/milo-wake.onnx /tmp/ww/m5/milo-wake.onnx assets/wake/milo-wake.onnx`,
+  then `python3 tools/wakeword/pick.py --val h/e45_val.json --val-dir data/clipset_val --test h/e45_test.json --test-dir data/clipset_test --out assets/wake/milo-wake.json`.
+- Done: e45 adopted, fixtures rebuilt. Left: nothing here; real voices next (see WAKE_WORD_OPTIONS.md).

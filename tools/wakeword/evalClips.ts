@@ -1,9 +1,9 @@
 // The wake word clip-set runner: streams the clip sets (tools/wakeword/make_clipset.py) through the REAL engine
 // code (src/main/wakeEngine.ts + wakeFeatures.ts, onnxruntime-node, the shipped model) in 1024-sample frames, the
 // way the mic sends them, and reports detection, false wakes per hour, latency and CPU.
-//   npm run eval:wake -- <clipset dir> [--model assets/wake] [--pick] [--why] [--trace scores.json]   ($0: no network, no paid calls)
+//   npm run eval:wake -- <clipset dir> [--model assets/wake] [--why] [--trace scores.json]   ($0: no network, no paid calls)
 // --trace: use the scores tools/wakeword/fast_trace.py already made (same numbers, minutes instead of an hour).
-// --pick (on the val set): choose the strict and unsure thresholds and write them to <model>/milo-wake.json.
+// Thresholds are picked by tools/wakeword/pick.py on the dev sets only (never here, never on the held-out set).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -75,8 +75,7 @@ async function main() {
   const dir = args.find((a) => !a.startsWith("--")) ?? "";
   const mi = args.indexOf("--model");
   const modelDir = mi >= 0 ? args[mi + 1] : path.join(__dirname, "..", "..", "assets", "wake");
-  const pick = args.includes("--pick");
-  if (!dir || !fs.existsSync(dir)) throw new Error("usage: npm run eval:wake -- <clipset dir> [--model dir] [--pick]");
+  if (!dir || !fs.existsSync(dir)) throw new Error("usage: npm run eval:wake -- <clipset dir> [--model dir]");
   const cfgFile = path.join(modelDir, "milo-wake.json");
   const cfg = fs.existsSync(cfgFile) ? readWakeConfig(modelDir) : { strict: 0.9, unsure: 0.5, model: path.join(modelDir, "milo-wake.onnx") };
   const ti = args.indexOf("--trace");
@@ -125,17 +124,6 @@ async function main() {
     const q = (p: number) => (lat.length ? Math.round(lat[Math.min(lat.length - 1, Math.floor(p * lat.length))]) : NaN);
     return { rate: found / Math.max(1, total), found, total, fa, faPerHour: fa / Math.max(1e-9, hours), hours, p50: q(0.5), p90: q(0.9), min: q(0), max: q(0.999), byForm };
   };
-  if (pick) {
-    const grid = Array.from({ length: 99 }, (_, i) => (i + 1) / 100);
-    // strict: as sure as it gets while still catching most names on its own; unsure: almost every name
-    const strict = [...grid].reverse().find((t) => evalAt({ strict: t, unsure: t }, ["strict"]).rate >= 0.9) ?? 0.9;
-    const unsure = [...grid].reverse().find((t) => t <= strict && evalAt({ strict, unsure: t }, ["strict", "unsure"]).rate >= 0.99) ?? Math.min(strict, 0.3);
-    const out = { model: "milo-wake.onnx", strict, unsure, pickedOn: path.basename(dir), note: "strict: opens the line at once. unsure: whisper on this Mac confirms first." };
-    fs.writeFileSync(cfgFile, JSON.stringify(out, null, 2) + "\n");
-    console.log("picked", out);
-    cfg.strict = strict;
-    cfg.unsure = unsure;
-  }
   const th = { strict: cfg.strict, unsure: cfg.unsure };
   const s = evalAt(th, ["strict"]);
   const all = evalAt(th, ["strict", "unsure"]);
