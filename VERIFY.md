@@ -139,6 +139,23 @@ gets the right result. For each area below: run its check, and only call it done
 - **Done means:** nothing pixelated or banded at 2x, the line razor sharp, he always rests on the line when still,
   60fps on Jake's Mac with the GPU mostly idle at rest, and clicks and file drops on Milo still work.
 
+### Speed (fast after the student stops talking)
+- **Tests:** `tests/localRoute.test.ts` (the common commands route on the Mac in well under 50 ms; checked against
+  the router bench's own labels; the early do-mode look only for a trusted line, never before a needed OK),
+  `tests/lookFast.test.ts` (the fast look: picture and locate call, the box first, the lesson streamed line by line),
+  `tests/lookFastReview.test.ts` (never teach one problem while the box sits on another, no wrong reuse, no promised
+  parts, at most one extra paid call), `tests/progressLine.test.ts` (one progress line at 1.5 s, none when the answer
+  lands first, voice starts on the first sentence; no timed line while a wake is checked on this Mac or the student is
+  mid-line) and `tests/latency.test.ts` (the timing marks and the report). No AI.
+- **Report ($0, no network):** `node tools/latency-report.cjs [session.jsonl ...]` (no files: the newest log in
+  `~/Milo Logs`). Milliseconds per request, labels only, never words.
+- **Done means:** a local route needs no router call; something is said or shown within 1.5 s of every request;
+  a timed line never cuts off "Milo, ..." (a wake still being checked, or the student talking).
+- **Real check (a Mac):** in the session log, the `"lat"` marks for each request (heard_final, route_start,
+  route_done, capture_done, locate_done, box_shown, first_step_ready, first_audio, progress_line, done),
+  `"route_local"` lines for the instant routes, and `"progress_line"` at most once per request (and
+  `"progress_line_skipped"` when a wake or the student's own line held it back).
+
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,
   Milo's art loads, the math checker's sandbox (real math, nothing reachable, a long run cut off while the app keeps ticking), first run (name, school, done), chat with a reply on screen, the paper review panel beside the chat (a pasted paper; the review, the chat and Milo never overlap, and the review's header, middle and buttons each keep their own space), Home base, a minute idle,
