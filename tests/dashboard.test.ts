@@ -270,6 +270,22 @@ describe("dashboard: off nights are not passes (Dec 5)", () => {
     expect(area(vw2, "classes").failingSince).toMatchObject({ nights: 2 });
   });
 
+  it("off last night and never run before, then runs: 'New', not 'Same'", () => {
+    const vw = v(jsonl(night(D2, [off("classes"), s("unit", true)]), night(D3, [s("classes", true, 40, 40), s("unit", true)])));
+    expect(area(vw, "classes").change.text).toBe("New");
+  });
+
+  it("a night where everything was off never reads green", () => {
+    const vw = v(jsonl(night(D3, [off("classes"), off("router")])));
+    expect(vw.status).not.toBe("pass");
+    expect(vw.title).toBe("Nothing ran (all off)");
+  });
+
+  it("a failing streak that reaches back to the start of the history says 'at least', even past an off night", () => {
+    const vw = v(jsonl(night(D1, [off("classes")]), night(D2, [s("classes", false, 30, 40)]), night(D3, [s("classes", false, 30, 40)])));
+    expect(area(vw, "classes").failingSince).toMatchObject({ nights: 2, atLeast: true });
+  });
+
   it("an off row that says it failed is still a failure", () => {
     const vw = v(jsonl(night(D3, [{ suite: "classes", ok: false, seconds: 0, cost_usd: 0, mode: "off" }])));
     expect(area(vw, "classes").state).toBe("fail");

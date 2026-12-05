@@ -136,9 +136,9 @@ function view(history, opts = {}) {
     // an off night: show the suite's last real result's state if it was failing, else "off"; compare real runs only
     const ranBefore = lastRan(id, nights.length - 1);
     const cur = isOff ? null : tonight;
-    const before = isOff ? null : ranBefore || find(prev, id);
+    const before = isOff ? null : ranBefore;
     const label = LABEL.get(id) || { name: id, what: "" };
-    let streakStart = null, streak = 0;
+    let streakStart = null, streak = 0, streakIdx = -1;
     const failingNow = isOff ? !!(ranBefore && !ranBefore.ok) : !cur || !cur.ok;
     if (failingNow) {
       for (let i = nights.length - 1; i >= 0; i--) {
@@ -148,6 +148,7 @@ function view(history, opts = {}) {
         // a night before the suite existed at all isn't part of its failing streak
         if (!s && !nights.slice(0, i).some((n) => find(n, id))) break;
         streakStart = nights[i];
+        streakIdx = i;
         streak++;
       }
     }
@@ -169,7 +170,7 @@ function view(history, opts = {}) {
         if (s && s.off) return { day: fmtWhen(n.t), has: false, ok: true, rate: null, pass: null, total: null };
         return { day: fmtWhen(n.t), has: !!s, ok: !!(s && s.ok), rate: s ? (rateOf(s) ?? (s.ok ? 1 : 0)) : null, pass: s ? s.pass : null, total: s ? s.total : null };
       }),
-      failingSince: streakStart ? { day: fmtDay(streakStart.t), nights: streak, atLeast: streakStart === nights[0] && nights.length > 1 } : null,
+      failingSince: streakStart ? { day: fmtDay(streakStart.t), nights: streak, atLeast: nights.length > 1 && nights.slice(0, streakIdx).every((n) => { const x = find(n, id); return !!(x && x.off); }) } : null,
     };
   });
 
@@ -189,6 +190,9 @@ function view(history, opts = {}) {
     status = "fail"; title = `${bad.length} area${bad.length === 1 ? "" : "s"} failing`;
     const stillFailing = bad.filter((x) => x.offTonight).length;
     detail = `${areas.length - offCount - bad.length} of ${areas.length - offCount} areas passed on ${fmtDay(last.t)}.${stillFailing ? ` ${stillFailing} of the failing did not run tonight: still failing from their last run.` : ""}${offNote}`;
+  } else if (offCount && offCount === areas.length) {
+    status = "none"; title = "Nothing ran (all off)";
+    detail = `Every area was off on ${fmtDay(last.t)} (off night): no results.`;
   } else {
     status = "pass"; title = offCount ? "All that ran passed" : "All passed";
     detail = offCount ? `All ${areas.length - offCount} areas that ran passed on ${fmtDay(last.t)}.${offNote}` : `All ${areas.length} areas passed on ${fmtDay(last.t)}.`;
