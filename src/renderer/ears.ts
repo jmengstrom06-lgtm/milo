@@ -632,13 +632,24 @@ export class Ears {
    *  second, and whatever it still answers about audio from before this moment never acts. */
   private pauseEngine() {
     this.micGen++;
-    this.verdict = null; // a check still running belongs to before the pause: it can't hold or decide a later line
+    this.dropUnconfirmed();
     this.engineSince = Infinity;
     if (!this.engineFed) return;
     this.engineFed = false;
     this.engineReady = false;
     this.engineSent = [];
     this.wakeEngineReset();
+  }
+  /** Every pause (quiet hours, mute, mic off, mode change, auto-pause, push-to-talk, quit) comes through here: a
+   *  strict wake still waiting for whisper is NOT confirmed. Its window closes (the app relaxes him), its held audio is
+   *  deleted, the 30 s hold starts, and the check still running can't hold or decide a later line. Fail closed. */
+  private dropUnconfirmed() {
+    if (!this.verdict) return;
+    this.verdict = null;
+    this.rejectedAt = Date.now();
+    if (this.speaking && this.gate === "held") this.gate = "discard";
+    this.onDebug("wake_unconfirmed_paused", {}); // a label only
+    this.onWakeRefused();
   }
   /** ...and has been since before this line's first frame (it needs its full second of sound before the name:
    *  a line that began while it was still starting up is checked by whisper as well). */

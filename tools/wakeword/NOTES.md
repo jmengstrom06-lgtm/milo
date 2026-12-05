@@ -47,6 +47,10 @@ Tried and dropped: scoring the mean of two steps (kills instant hits faster than
   newer hit's line, and only the latest check talks to the app. A pause drops a check still running, so it can't
   hold up the next real line. vitest 3330 passed, 1 skipped; smoke 16 PASS.
 
+- Final check fix: every pause path (quiet hours, mute, mic off, mode change, auto-pause, push-to-talk, quit) goes
+  through dropUnconfirmed(): a strict wake still waiting for whisper closes its window, its held audio is deleted,
+  the 30 s hold starts. Table test (section 10) failed first on all 7 paths. vitest 3337 passed, 1 skipped; smoke 16 PASS.
+
 ## Resume
 - Training: `python3 tools/wakeword/train.py --data /tmp/ww/data --out /tmp/ww/m5/milo-wake.onnx --epochs 32 --ch 32,64,64,96,96 --fc 128 --cache /tmp/ww/streams5.pkl --threads 2 > /tmp/ww/logs/train_m5.log`
   (weights so far: /tmp/ww/streams5.pkl.weights.pt, saved each epoch).

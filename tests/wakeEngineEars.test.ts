@@ -1004,3 +1004,45 @@ describe("9. each hit is confirmed by its own check (re-review, Dec 4 2026)", ()
     expect((e as unknown as { gate: string }).gate).not.toBe("discard");
   });
 });
+
+describe("10. every pause closes an unconfirmed wake's window and deletes its held audio (final check, Dec 4 2026)", () => {
+  type Path = [string, (e: Ears, quiet: { on: boolean }) => Promise<void>];
+  const paths: Path[] = [
+    ["quiet hours begin", async (_e, q) => void (q.on = true)],
+    ["mute (Milo talks), then unmute", async (e) => (e.mute(true), e.mute(false))],
+    ["mic off, then on", async (e) => (await e.setMode("off"), await e.setMode("always"))],
+    ["mode change", async (e) => await e.setMode("always")],
+    ["auto-pause, then back", async (e) => (await e.setMode("off"), await e.setMode("always"))],
+    ["push-to-talk, then back", async (e) => (await e.setMode("once"), await e.setMode("always"))],
+    ["quit", async (e) => await e.setMode("off")],
+  ];
+  for (const [label, act] of paths) {
+    it(`${label}: the next line in that window sends nothing, and the window closes`, async () => {
+      const answers: ((r: Wake) => void)[] = [];
+      const { e, got } = makeEars({ check: () => new Promise<Wake>((r) => answers.push(r)), plan: { at: sampleOf(8) + 500 } });
+      (e as unknown as { open: () => Promise<void> }).open = async () => {};
+      const q = { on: false };
+      e.enginePaused = () => q.on;
+      feed(e, 10, voice); // "Hey Milo": a strict hit, its check still running
+      await flush();
+      feed(e, 15, quiet);
+      flux(e, { type: "end", turn: 0, text: "", confidence: 1 }); // (the name's own line: nothing to send)
+      await flush();
+      expect(got.wakes).toHaveLength(1);
+      await act(e, q);
+      tick(e, quiet); // (the pause takes effect on the next frame for quiet hours)
+      await flush();
+      expect(got.refused).toBe(1); // the unconfirmed window closes (the app relaxes him)
+      cloud.audio.mockClear();
+      if (e.mode === "always") {
+        feed(e, 12, voice); // the TV, inside what was the window
+        await flush();
+      }
+      answers.forEach((a) => a("no"));
+      await flush();
+      expect(cloud.audio).not.toHaveBeenCalled();
+      expect(got.transcripts).toEqual([]);
+      expect(got.utterances).toEqual([]);
+    });
+  }
+});
