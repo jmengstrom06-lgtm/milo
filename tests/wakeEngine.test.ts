@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { CTX, Decider, STEP_SAMPLES, WakeDetector, WakeEngine, readWakeConfig, type Ort } from "../src/main/wakeEngine";
+import { CTX, Decider, OPEN_BACK, STEP_SAMPLES, WakeDetector, WakeEngine, readWakeConfig, type Ort } from "../src/main/wakeEngine";
 import { logmel, NMEL } from "../src/main/wakeFeatures";
 import { readWav, replay, score, scorerFor, trace } from "../tools/wakeword/evalClips";
 
@@ -34,13 +34,14 @@ describe("the hit decision", () => {
   const th = { strict: 0.9, unsure: 0.5 };
   it("strict fires at once; unsure waits one step for a strict one; nothing again within 1.5 s", () => {
     const d = new Decider(th);
-    expect(d.step(0.95, 10_000)).toMatchObject({ kind: "strict", firedAt: 10_000, at: 10_000 - 3200 }); // the line opens ~200 ms back: the end of the name
+    expect(d.step(0.95, 10_000)).toMatchObject({ kind: "strict", firedAt: 10_000, at: 10_000 }); // the line opens AT the hit: nothing from before it
+    expect(OPEN_BACK).toBe(0);
     expect(d.step(0.99, 10_000 + 1280)).toBeNull(); // refractory
     expect(d.step(0.6, 40_000)).toBeNull(); // unsure: wait a step
     expect(d.step(0.92, 41_280)).toMatchObject({ kind: "strict", firedAt: 41_280 }); // it became sure
     const e = new Decider(th);
     expect(e.step(0.6, 1000)).toBeNull();
-    expect(e.step(0.3, 2280)).toMatchObject({ kind: "unsure", firedAt: 1000, at: 0, score: 0.6 });
+    expect(e.step(0.3, 2280)).toMatchObject({ kind: "unsure", firedAt: 1000, at: 1000, score: 0.6 });
   });
   it("one score per 80 ms, only once a full second is heard; a gap in the audio starts it over", async () => {
     const seen: number[] = [];
@@ -66,7 +67,7 @@ describe("the hit decision", () => {
     for (let at = 0; at < 3 * SR && !hit; at += 1024) hit = await det.feed(new Float32Array(1024), at);
     expect(hit).toMatchObject({ kind: "strict" });
     expect(hit!.firedAt % 160).toBe(400 % 160);
-    expect(hit!.firedAt - hit!.at).toBe(3200);
+    expect(hit!.at).toBe(hit!.firedAt); // only audio from the hit onward may leave the Mac
   });
 });
 

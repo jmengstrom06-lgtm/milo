@@ -16,13 +16,14 @@ export const STEP = 8; // frames per step (80 ms)
 export const STEP_SAMPLES = STEP * HOP; // 1280
 /** After a hit, the same name can't fire again for this long. */
 export const REFRACTORY_MS = 1500;
-/** The model fires up to ~300 ms after the name ends (that is what it was trained on). The line opens this far
- *  before the moment it fired, so the first word of the request isn't clipped; at most that is the end of the name
- *  itself, never what was said before it. */
-export const OPEN_BACK = 3200; // 200 ms
+/** How far before the moment it fired the line opens: not at all. Only audio from the hit onward may leave the Mac.
+ *  (It was 200 ms, on the guess that the model fires well after the name. Measured on held-out voices it fires
+ *  about 50 ms BEFORE the last sound of the name fades, so 200 ms back was the second half of the name and, for a
+ *  quick speaker, could reach the word before it. The first word of the request comes after the hit anyway.) */
+export const OPEN_BACK = 0;
 
 export type WakeHitKind = "strict" | "unsure";
-/** at = the absolute sample (counted from the mic's first sample) where the line opens: about where the name ended.
+/** at = the absolute sample (counted from the mic's first sample) where the line opens: the moment it fired.
  *  Audio from here on is the only audio that may leave the Mac. firedAt = the newest sample when it fired. */
 export type WakeHit = { kind: WakeHitKind; score: number; at: number; firedAt: number };
 export type Thresholds = { strict: number; unsure: number };
