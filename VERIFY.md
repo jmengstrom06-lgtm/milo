@@ -45,6 +45,25 @@ gets the right result. For each area below: run its check, and only call it done
   jump to the top of the doc, answers checked against the guide's own key), and a picked area with the fast
   answers (no scrolling).
 
+- **A problem with parts (a, b, c):** `tests/lessonParts.test.ts`, `tests/lessonWiring.test.ts`,
+  `tests/voiceChunks.test.ts` (every voice path, the fallback voice too) (no AI: a recorded 3-part lesson, a fake voice and
+  a fake audio device). Done means the purple box sits on the whole problem until he speaks, moves to a part only
+  when the voice starts that part's first chunk, never on a timer; "Part A of 3" on the box; next / go back /
+  repeat that / just do part B and the arrow keys stop at the first and last part; parts that are not printed in
+  the problem are never shown (quietly one problem); the box is hidden if the page moved since he looked; "explain it differently" sends the old explanation
+  with "don't reuse this" and the third ask offers a worked example. **Real check:** `"lesson","parts"` (claimed,
+  kept, why) and `"app","lesson_part"` lines in the session log, next to the `"voice","play"` lines.
+### The right class, and class study guides
+- **Tests:** `tests/taskClass.test.ts` (the order: named, screen, last task, ask; a clash asks),
+  `tests/kitTaskClass.test.ts` (the Dec 4 run replayed through the Kit's IPC: one class for every step),
+  `tests/classGuide.test.ts` (a fake D2L and a fake Google Docs: the exam, the files, Sources, the folder).
+- **Done means:** a Kit task's class is decided once and every step keeps it; a guess is never used to save (Milo
+  asks with two classes and "No class"); a study guide names the exam D2L has (or asks), is built from the class's
+  own files, lists only files it really read, and lands in Google Docs under `Milo Study Guides/<Class>` with a
+  linked copy in Milo's notes. No class files: he says so.
+- **Real check:** `"kit","task_class"` (class, how, why) then `"kit","class"` lines with one `task` and one class;
+  `"guide","exam"`, `"guide","material"` (file names only) and `"guide","built"`.
+
 ### Deadlines and grades
 - **Bench:** `eval:classes` (40 questions about grades, quizzes, discussions, turn-ins).
 - **Done means:** every number comes from D2L data, never guessed; sign-in problems say so plainly.
@@ -81,6 +100,29 @@ gets the right result. For each area below: run its check, and only call it done
 - **Real check:** in the session log, `"ears","wake_check"` lines (result and time, never words), `"main","quit_start"`
   then `"quit_ready"` within a second or two, and no `"ears","clip"` lines unless `MILO_DEBUG_CLIPS=1`.
 
+### The wake word engine ("Milo" heard in a fraction of a second, on the Mac)
+- **Tests:** `tests/wakeEngineEars.test.ts` (a fake engine, a fake whisper, a fake cloud: a strict hit chimes at
+  once but its audio is HELD on this Mac until whisper hears the exact name within 2.5 s, then only audio from the
+  hit on leaves; rationed, missing, slow, erroring or refusing whisper = nothing sent, ever; a minute of sound-alikes
+  sends nothing; the held buffer is freed on mic off, mute, mode change, auto-pause, quit; an unsure hit sends
+  nothing before whisper agrees; a card is confirmed by whisper only; answers from before a pause, mute or mode
+  change never act; engine off, failed, loading or stuck = the whisper gate; whisper still checks every line the
+  engine did not wake on) and `tests/wakeEngine.test.ts` (features match training, the hit decision, every failure
+  is a label logged once, and the real shipped model on the small sample in `tests/fixtures/wake`).
+- **Bench ($0, no network):** `npm run eval:wake -- <clip set>` streams long recordings through the app's real
+  engine and reports names found, false wakes per hour, latency and CPU. How to build the clip sets, and what the
+  held-out set is: `tools/wakeword/README.md`. Results: `docs/engineering/WAKE_WORD_OPTIONS.md`.
+- **Known limit:** when the whisper gate (not the engine) hears "Milo" with a request mid-line, the line goes on from
+  the start of the check window that heard it (up to about 1 s plus the window before the name), because the
+  on-device check returns a label, not word times. If the engine also hit inside that window, it is cut at the hit.
+- **Done means:** on the held-out set, at the shipped thresholds: names found, strict false wakes on ordinary talk
+  and latency as written in WAKE_WORD_OPTIONS.md, and never worse after a retrain. A retrain that scores worse on
+  the held-out set is not shipped. The held-out set is never used to train or to pick thresholds.
+- **Real check (only a Mac and real voices can do this):** in the session log, `"ears","wake_engine"` (kind, score,
+  lag: never words), `"wake_engine_second"` (what whisper said about each strict hit: the real false-wake count),
+  `"wake"` with `unproven`, then `"wake_proven"` or `"wake_refused"`; `"wake_engine_off"` / `"wake_engine_fallback"`
+  at most once per launch. Chime within 300 ms of the end of the name; under 3% of one core in Activity Monitor.
+
 ### The new Milo look (preview: the light and the line)
 - **Switch:** pref `newMilo`, off by default. Jake turns it on with the hidden shortcut Cmd+Option+Shift+M (a
   notice says "New Milo look on" / "off") or `MILO_NEW_LOOK=1`. The Settings row "New Milo look (preview)" shows only
@@ -96,6 +138,23 @@ gets the right result. For each area below: run its check, and only call it done
   empty canvas, a page error or a renderer that isn't WebGL2. Look at the pictures, not just the exit code.
 - **Done means:** nothing pixelated or banded at 2x, the line razor sharp, he always rests on the line when still,
   60fps on Jake's Mac with the GPU mostly idle at rest, and clicks and file drops on Milo still work.
+
+### Speed (fast after the student stops talking)
+- **Tests:** `tests/localRoute.test.ts` (the common commands route on the Mac in well under 50 ms; checked against
+  the router bench's own labels; the early do-mode look only for a trusted line, never before a needed OK),
+  `tests/lookFast.test.ts` (the fast look: picture and locate call, the box first, the lesson streamed line by line),
+  `tests/lookFastReview.test.ts` (never teach one problem while the box sits on another, no wrong reuse, no promised
+  parts, at most one extra paid call), `tests/progressLine.test.ts` (one progress line at 1.5 s, none when the answer
+  lands first, voice starts on the first sentence; no timed line while a wake is checked on this Mac or the student is
+  mid-line) and `tests/latency.test.ts` (the timing marks and the report). No AI.
+- **Report ($0, no network):** `node tools/latency-report.cjs [session.jsonl ...]` (no files: the newest log in
+  `~/Milo Logs`). Milliseconds per request, labels only, never words.
+- **Done means:** a local route needs no router call; something is said or shown within 1.5 s of every request;
+  a timed line never cuts off "Milo, ..." (a wake still being checked, or the student talking).
+- **Real check (a Mac):** in the session log, the `"lat"` marks for each request (heard_final, route_start,
+  route_done, capture_done, locate_done, box_shown, first_step_ready, first_audio, progress_line, done),
+  `"route_local"` lines for the instant routes, and `"progress_line"` at most once per request (and
+  `"progress_line_skipped"` when a wake or the student's own line held it back).
 
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,

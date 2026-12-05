@@ -20,7 +20,7 @@ const store = new Map<string, string>();
 };
 
 import { Ears, WAKE_HEAD } from "../src/renderer/ears";
-import { checkWake, heardWake, sweepWakeTemp } from "../src/main/wakeGate";
+import { checkWake, heardWake, sweepWakeTemp, wakeAlone } from "../src/main/wakeGate";
 import type { LocalEars } from "../src/main/whisper";
 
 const FRAME = 1024;
@@ -68,8 +68,10 @@ describe("hands-free: nothing goes to the cloud before the wake word", () => {
     feed(e, 300, voice); // ~19 s of someone else talking (up to the hands-free cap)
     feed(e, 40, quiet);
     await flush();
-    expect(check).toHaveBeenCalledTimes(1);
-    // only the first ~3 s were checked
+    // the whole line is checked on this Mac, a window at a time (Dec 4: "Milo" later in a line was never heard);
+    // one check at a time, the first one the first ~3 s
+    expect(check.mock.calls.length).toBeGreaterThan(1);
+    expect(check.mock.calls.length).toBeLessThanOrEqual(8);
     const wav = check.mock.calls[0][0] as ArrayBuffer;
     expect(wav.byteLength).toBe(44 + WAKE_HEAD * FRAME * 2);
     expect(cloud.open).not.toHaveBeenCalled();
@@ -88,13 +90,14 @@ describe("hands-free: nothing goes to the cloud before the wake word", () => {
     feed(e, WAKE_HEAD + 10, voice);
     expect(check).toHaveBeenCalledTimes(1);
     expect(got.utterances).toHaveLength(0); // still waiting on the check: nothing handed over
+    expect(cloud.audio).not.toHaveBeenCalled();
     say("woke");
     await flush();
+    // "Milo" was heard on this Mac: from here (and only from here) this line may stream, so the words show live
+    expect(cloud.open).toHaveBeenCalledTimes(1);
     feed(e, 20, voice);
-    feed(e, 40, quiet);
-    await flush();
-    expect(got.utterances).toHaveLength(1);
-    expect(cloud.audio).not.toHaveBeenCalled(); // the line itself goes as one recording, not a live room stream
+    (e as unknown as { handleFlux: (ev: unknown) => void }).handleFlux({ type: "end", turn: 0, text: "Milo, what's due tomorrow?", confidence: 1 });
+    expect(got.transcripts).toEqual(["Milo, what's due tomorrow?"]);
   });
 
   it("a short line that ends before 3 s: the whole line is checked; handed on only if it said Milo", async () => {
@@ -241,5 +244,26 @@ describe("checkWake: on this Mac only, never the words in the log", () => {
     for (const t of ["Milo, open Chrome", "hey Milo", "okay so Milo what's next", "Milo's turn", "MILO."]) expect(heardWake(t), t).toBe(true);
     // near misses are a "no" (fail closed): never sent on a guess
     for (const t of ["the professor said", "smile low", "kilo grams", "mile long", "my low, help", "mila", "my lo", "mi lo", "hey mylo", "milos"]) expect(heardWake(t), t).toBe(false);
+    // ordinary speech that a looser match would wake on (review, Dec 4): a line with a request needs the exact name
+    for (const t of ["Okay, my low score was a 60", "ok my low back hurts", "my lo mein is cold", "a mi lo que me gusta es", "Mi lo traes", "the myelo cells", "Mylo is a brand", "yo my low key love it"]) {
+      expect(heardWake(t), t).toBe(false);
+      expect(wakeAlone(t), t).toBe(false);
+    }
+  });
+  it("the name said alone: common mishearings wake him too (nothing is sent for a name alone); anything more needs 'Milo'", async () => {
+    for (const t of ["Hey Mylo.", "My low.", "Milo", "hey, milo!", "Okay my lo", "mi lo?", "Myelo.", "Milo? Milo!", " Hey, my low."]) expect(wakeAlone(t), t).toBe(true);
+    for (const t of ["Hey Mylo, what's due", "My low grade", "so mylo can you look", "Hey Mila.", "milos", "hey", "my love", "my lot.", "Milo, stop"]) expect(wakeAlone(t), t).toBe(false);
+    const said = async (t: string) => checkWake(wav, { local: local(t), tmpDir: tmp });
+    // a mishearing alone is its own answer (a guess: no trust, nothing of that line sent); the exact name is not
+    for (const t of ["Hey Mylo.", "My low.", "Okay my lo", "mi lo?", "Myelo.", "milow", "Milo, my low."]) expect(await said(t), t).toBe("woke_fuzzy");
+    for (const t of ["Hey Milo.", "Milo", "Milo? Milo!", "ok, milo."]) expect(await said(t), t).toBe("woke_alone");
+    expect(await said("Milo, stop.")).toBe("woke");
+    for (const t of ["Hey Mylo, what's due", "so mylo can you look", "Okay, my low score was a 60", "my lo mein is cold", "Mylo is a brand"]) expect(await said(t), t).toBe("no");
+  });
+  it("a check that can't run (backlog) says so: 'busy', never a silent 'no' for audio that wasn't checked", async () => {
+    const slow = local(null);
+    const first = [0, 1, 2].map(() => checkWake(wav, { local: slow, tmpDir: tmp, timeoutMs: 30 }));
+    expect(await checkWake(wav, { local: slow, tmpDir: tmp, timeoutMs: 30 })).toBe("busy");
+    expect(await Promise.all(first)).toEqual(["no", "no", "no"]);
   });
 });

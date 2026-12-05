@@ -18,7 +18,7 @@ export const PICK_AREA = /^(?:milo,?\s*)?(?:let me (?:pick|choose|select|show yo
 export const CLEAR_AREA = /^(?:milo,?\s*)?(?:(?:look at|use) (?:the |my )?(?:whole|entire|full) screen(?: again)?|forget (?:the |that |my )?(?:area|box|part)|clear (?:the |my )?(?:area|box))[\s.!?]*$/i;
 
 /** Commands that run right away without asking the AI router. Everything else, the router decides. */
-const SURE = new Set(["hush", "yes", "no", "resume", "undo", "activity", "feedback", "paper", "week", "home", "handle", "d2lclass", "checkwork", "edit_paper", "cite", "cite_page", "discussion", "reading"]);
+const SURE = new Set(["hush", "yes", "no", "resume", "undo", "activity", "feedback", "paper", "week", "home", "handle", "d2lclass", "checkwork", "edit_paper", "cite", "cite_page", "discussion", "reading", "repeat"]);
 const LESSON_SURE = new Set(["close", "goto", "mode", "answer", "show", "copy", "practice", "skip", "repeat", "fill"]);
 const WEB = /\b(chrome|safari|browser|website|web ?site|web ?page|https?:|[a-z0-9-]+\.(com|edu|org|net|gov|io))\b/i;
 
@@ -87,7 +87,7 @@ export function pickSpoken(raw: string, options: { label: string; say: string }[
   const exact = options.findIndex((op) => norm(op.label) === t || norm(op.say) === t);
   if (exact >= 0) return exact;
   // "the quiz one" / "homework": a word that's in exactly one label
-  const words = t.replace(/\b(one|option|choice|please|that)\b/g, " ").split(" ").filter((w) => w.length > 3);
+  const words = t.replace(/\b(one|option|choice|please|that|this|these|those|them|with|what|here|there)\b/g, " ").split(" ").filter((w) => w.length > 3);
   const hits = options.map((op, i) => ({ i, n: words.filter((w) => norm(op.label).split(" ").includes(w)).length })).filter((h) => h.n > 0);
   return hits.length === 1 ? hits[0].i : -1;
 }

@@ -506,3 +506,52 @@ Never say you can't because the sheet is empty: make example data.`,
     "table_ops"
   );
 }
+
+// ---------------------------------------------------------------------------
+// A class study guide (classGuide.ts decides what goes in; this only writes it)
+const GUIDE_TOOL = {
+  name: "study_guide",
+  description: "A study guide for an exam.",
+  input_schema: {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      sections: {
+        type: "array",
+        minItems: 1,
+        maxItems: 14,
+        items: {
+          type: "object",
+          properties: { topic: { type: "string", description: "One exam topic (a chapter or a big idea in it)." }, points: { type: "array", items: { type: "string" }, description: "What to know: definitions, formulas in plain text, steps, one worked example, common mistakes." } },
+          required: ["topic", "points"],
+        },
+      },
+    },
+    required: ["title", "sections"],
+  },
+};
+export async function writeClassGuide(q: import("./classGuide").Parameters0): Promise<{ ok: true; title: string; sections: import("./classGuide").GuideSection[] } | { ok: false; text: string }> {
+  const m = q.material;
+  const docs = m.pdfs.map((p) => ({ type: "document", title: p.name, source: { type: "base64", media_type: "application/pdf", data: p.b64 } }));
+  const parts = [
+    ...m.files.map((f) => `## File: ${f.name}\n${f.text}`),
+    m.syllabus ? `## Syllabus (these units)\n${m.syllabus}` : "",
+    m.homework.length ? `## Homework and quizzes on these units\n${m.homework.join("\n")}` : "",
+    ...m.notes.map((n) => `## The student's note: ${n.title}\n${n.body}`),
+  ].filter(Boolean);
+  const rule = q.fromClass
+    ? "Build it ONLY from the class material below (the files, the syllabus lines, the homework titles, the student's notes): its terms, its notation, its examples. Do not add topics the material doesn't cover."
+    : "No class material was found. Write it from the standard textbook topics for this range. The student is told it is not from their class files.";
+  const r = await callTool<{ title: string; sections: { topic: string; points: string[] }[] }>(
+    {
+      max_tokens: 6000,
+      system: `${persona()}${classCtx}
+Write an exam study guide for a college student, organized by exam topic. ${rule} Formulas in plain text (no LaTeX). Short points a student can study from. Never write a "Sources" section, a date, or anything about the student personally.`,
+      tools: [GUIDE_TOOL],
+      tool_choice: { type: "auto" },
+      messages: [{ role: "user", content: [...docs, { type: "text", text: `Class: ${q.className}\nExam: ${q.exam?.name ?? "the next exam"}\nCovers: ${q.covers}\n\n${parts.join("\n\n").slice(0, 70000) || "(no class material)"}` }] }],
+    },
+    GUIDE_TOOL.name
+  );
+  return r.ok ? { ok: true, title: r.data.title, sections: Array.isArray(r.data.sections) ? r.data.sections : [] } : { ok: false, text: r.text };
+}

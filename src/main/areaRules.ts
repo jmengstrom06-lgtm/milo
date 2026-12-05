@@ -23,6 +23,14 @@ export function worthFocusing(win: Rect, screen: Rect): boolean {
   return a > 0 && a / (screen.width * screen.height) < 0.85;
 }
 
+/** Could two windows plausibly hold the problem? (Then, and only then, the "Which one?" check is paid for.)
+ *  A picked area: no. The front window fills the screen: no. Not known, or it leaves room beside it: maybe. (pure) */
+export function needsWhichCheck(o: { picked: boolean; front: Rect | null; screen: Rect }): boolean {
+  if (o.picked) return false;
+  if (!o.front) return true;
+  return worthFocusing(o.front, o.screen);
+}
+
 /** Keep a box inside the image and at least a little padding around what they picked. */
 export function clampRect(r: Rect, w: number, h: number, pad = 8): Rect {
   const x0 = Math.max(0, Math.round(r.x - pad));

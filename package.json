@@ -37,6 +37,7 @@
     "eval:doc": "vite-node --config vitest.config.ts evals/run-docwork.ts",
     "eval:classes": "vite-node --config vitest.config.ts evals/run-classes.ts",
     "eval:assignments": "vite-node --config vitest.config.ts evals/run-assignments.ts",
+    "eval:wake": "tsx tools/wakeword/evalClips.ts",
     "eval:area": "vite-node --config vitest.config.ts evals/run-area.ts",
     "eval:guide": "vite-node --config vitest.config.ts evals/run-guide.ts",
     "eval:student": "vite-node --config evals/student/vite.config.ts evals/student/run.ts",
@@ -108,6 +109,10 @@
       {
         "from": "dist/milo-whisper",
         "to": "milo-whisper"
+      },
+      {
+        "from": "assets/wake",
+        "to": "wake"
       },
       {
         "from": "extension",

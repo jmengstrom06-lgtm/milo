@@ -1,0 +1,44 @@
+[
+{
+"end": 36000,
+"form": "alone",
+"text": "Milo.",
+"voice": "am_echo",
+"speed": 1.0
+},
+{
+"end": 101280,
+"form": "alone",
+"text": "Hey Milo.",
+"voice": "am_echo",
+"speed": 1.0
+},
+{
+"end": 161600,
+"form": "with_words",
+"text": "Milo,",
+"voice": "am_echo",
+"speed": 1.0
+},
+{
+"end": 234240,
+"form": "with_words",
+"text": "So I told Milo",
+"voice": "am_echo",
+"speed": 1.0
+},
+{
+"end": 297920,
+"form": "alone",
+"text": "Milo.",
+"voice": "bf_lily",
+"speed": 1.0
+},
+{
+"end": 365920,
+"form": "alone",
+"text": "Hey Milo.",
+"voice": "bf_lily",
+"speed": 1.0
+}
+]
