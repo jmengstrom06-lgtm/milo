@@ -116,6 +116,15 @@ describe("nightly report: off nights are not passes", () => {
     expect(lines).toContain("- classes: not run tonight (off night); still failing from its last run");
   });
 
+  it("the table never says 'pass' for a suite that did not run (Dec 5: 11 off-night suites listed as pass)", () => {
+    const md = buildWith(offNight(), null, [], []);
+    const row = (suite: string) => md.split("\n").find((l) => l.startsWith(`| ${suite} |`)) || "";
+    expect(row("classes")).toMatch(/^\| classes \| not run \|/);
+    expect(row("router")).toMatch(/^\| router \| not run \|/);
+    expect(row("unit")).toMatch(/^\| unit \| pass \|/);
+    expect(row("doc")).toMatch(/^\| doc \| \*\*FAIL\*\* \|/);
+  });
+
   it("an off night that follows a pass is not a change", () => {
     const prev = { suites: [{ suite: "classes", ok: true, pass: 40, total: 40, mode: "full" }] };
     const cur = { suites: [{ suite: "classes", ok: true, mode: "off" }] };
