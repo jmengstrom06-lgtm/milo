@@ -1,0 +1,29 @@
+# Wake word: running notes (newest at the bottom)
+
+Scratch lives in /tmp/ww (data, logs, traces in h/). Copies of anything hard to remake: /home/claude/wake-scratch.
+Held-out set = Piper libritts_r (150 speakers), vctk (60), ryan/amy/joe/alba + real LibriSpeech test-clean.
+856 names x quiet/noisy, 3.57 h of ordinary talk. Never trained on, never used to pick thresholds.
+"instant" = strict hit alone. "found" = strict or unsure (unsure waits for whisper). FA = strict hits per hour of ordinary talk.
+
+| Run | What | Held-out result |
+|---|---|---|
+| m1 (was shipped, 630 KB) | Kokoro voices only, 15 epochs | at shipped 0.999/0.5: instant 3.7%, found 48.5%. Missed half of unseen voices. |
+| m2 | m1 + hard-negative mining, 24 epochs | worse: found ~46%. |
+| m3 | m2 + more Kokoro speech | died at epoch 7 in the first restart. Not finished, not needed. |
+| m4 (630 KB) | + 754 LibriTTS speakers (Piper libritts-high), 5 MeloTTS accents, 34 min real LibriSpeech, 30 epochs | found 94.5% quiet / 93.5% noisy (unsure 0.1). At strict 0.98: instant 56% / 42%, 0 FA in 3.57 h. At 0.95: 66% / 55%, 1 FA. Underfits (val = held-out). |
+| m5 (2.5 MB) | m4 data + two more passes per speaker (b: same wording; c: name after random words), wider net 32,64,64,96,96 fc 128, 32 epochs | see below |
+
+Tried and dropped: scoring the mean of two steps (kills instant hits faster than false wakes).
+
+## Decisions so far
+- Piper voices other than libritts-high are measuring-only (lessac lineage / non-commercial data).
+- Whisper still checks every line the engine did not wake on (engineSoleEar off): the engine only adds speed.
+- A strict hit is an unproven wake until whisper agrees. Line opens exactly at the hit (OPEN_BACK 0).
+
+## Resume
+- Training: `python3 tools/wakeword/train.py --data /tmp/ww/data --out /tmp/ww/m5/milo-wake.onnx --epochs 32 --ch 32,64,64,96,96 --fc 128 --cache /tmp/ww/streams5.pkl --threads 2 > /tmp/ww/logs/train_m5.log`
+  (weights so far: /tmp/ww/streams5.pkl.weights.pt, saved each epoch).
+- Score: `python3 tools/wakeword/fast_trace.py /tmp/ww/data/clipset_heldout <model> /tmp/ww/h/<run>_heldout.json`, then
+  `npm run eval:wake -- /tmp/ww/data/clipset_heldout --model <dir> --trace <json>`.
+- Next: score m5, pick thresholds on val + Kokoro test (never held-out), adopt the better of m4/m5 into assets/wake,
+  rebuild tests/fixtures/wake (`make_clipset.py --set sample`), docs, typecheck, full vitest, smoke under Xvfb.

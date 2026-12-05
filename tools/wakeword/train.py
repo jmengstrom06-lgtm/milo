@@ -27,6 +27,13 @@ import features as F  # noqa: E402
 SR = 16000
 # Voices kept out of training: their clips are the validation set the thresholds are picked on (make_clipset.py).
 HOLDOUT = ["am_michael", "bf_emma", "hf_alpha", "im_nicola"]
+
+
+def is_holdout(voice: str) -> bool:
+    """The four Kokoro voices above, one in 15 of the LibriTTS speakers, and one LibriSpeech reader."""
+    if voice.startswith("lt_"):
+        return int(voice[3:]) % 15 == 0
+    return voice in HOLDOUT or voice == "ls_1272"
 # Where the window's newest sample may sit, relative to the end of "Milo" (samples).
 POS = (-800, 4800)  # 50 ms before the end to 300 ms after: "he just said it"
 NEG_BEFORE = -3200  # more than 200 ms before the end: the name isn't finished ("my lo...")
@@ -78,9 +85,10 @@ def build(data, split, recs, rng, pos_var, neg_var, pool, noise_minutes):
     t0 = time.time()
     for i, r in enumerate(recs):
         x = wav(data, split, r)
+        many = r["voice"].startswith(("lt_", "ls_"))  # hundreds of speakers with a few clips each: fewer copies per clip
         if r["kind"].startswith("pos"):
-            for _ in range(pos_var):
-                s = rng.uniform(0.9, 1.1)
+            for _ in range(2 if many else pos_var):
+                s = rng.uniform(0.87, 1.15)  # (resampling: a smaller or larger speaker, and a little faster or slower)
                 y = A.stretch(x, s)
                 end = int(r["end"] * len(y) / len(x))
                 y = y[: end + int(rng.uniform(0, 0.08) * SR)]
@@ -100,7 +108,7 @@ def build(data, split, recs, rng, pos_var, neg_var, pool, noise_minutes):
                 ks, lab = label_ends(len(mel), pre_n + end)
                 streams.append(Stream(mel.astype(np.float16), ks, lab))
         else:
-            for _ in range(neg_var if r["kind"] == "neg_near" else 3):
+            for _ in range((2 if many else neg_var) if r["kind"] == "neg_near" else (2 if many else 3)):
                 z = np.concatenate([np.zeros(int(rng.uniform(0.2, 1.0) * SR), np.float32), A.stretch(x, rng.uniform(0.9, 1.1)), np.zeros(int(0.4 * SR), np.float32)])
                 z = A.mix(z, rng, pool)
                 mel = F.logmel(z)
@@ -120,7 +128,7 @@ def build(data, split, recs, rng, pos_var, neg_var, pool, noise_minutes):
 
 
 class Net(nn.Module):
-    def __init__(self, mean, std):
+    def __init__(self, mean, std, ch=(24, 48, 48, 64, 64), fc=96):
         super().__init__()
         self.register_buffer("mean", torch.tensor(mean, dtype=torch.float32).view(1, 1, 1, -1))
         self.register_buffer("std", torch.tensor(std, dtype=torch.float32).view(1, 1, 1, -1))
@@ -128,12 +136,12 @@ class Net(nn.Module):
         def c(cin, cout, k, stride, pad):
             return nn.Sequential(nn.Conv2d(cin, cout, k, stride, pad, bias=False), nn.BatchNorm2d(cout), nn.ReLU())
 
-        # 1.0 s x 40 mel -> 7 x 5 x 48 (time keeps its order, so it knows the name JUST ended) -> one score.
-        # About 5.7 M multiply-adds per step (every 80 ms).
+        # 1.0 s x 40 mel -> 7 x 5 x C (time keeps its order, so it knows the name JUST ended) -> one score.
+        # About 12 M multiply-adds per step (every 80 ms): ~0.2 ms on one laptop core.
         self.body = nn.Sequential(
-            c(1, 16, (5, 3), (1, 2), (2, 1)), c(16, 32, 3, 2, 1), c(32, 32, 3, 2, 1), c(32, 48, 3, (2, 1), 1), c(48, 48, 3, (2, 1), 1),
+            c(1, ch[0], (5, 3), (1, 2), (2, 1)), c(ch[0], ch[1], 3, 2, 1), c(ch[1], ch[2], 3, 2, 1), c(ch[2], ch[3], 3, (2, 1), 1), c(ch[3], ch[4], 3, (2, 1), 1),
         )
-        self.head = nn.Sequential(nn.Flatten(), nn.Dropout(0.3), nn.Linear(48 * 7 * 5, 64), nn.ReLU(), nn.Linear(64, 1))
+        self.head = nn.Sequential(nn.Flatten(), nn.Dropout(0.3), nn.Linear(ch[4] * 7 * 5, fc), nn.ReLU(), nn.Linear(fc, 1))
 
     def forward(self, mel):  # [B, 100, 40]
         x = (mel.unsqueeze(1) - self.mean) / self.std
@@ -195,11 +203,13 @@ def main():
     ap.add_argument("--neg-weight", type=float, default=2.0)
     ap.add_argument("--threads", type=int, default=1, help="more threads is slower on a busy 2-core box")
     ap.add_argument("--cache", default="", help="save/load the augmented features here (fast reruns)")
+    ap.add_argument("--ch", default="24,48,48,64,64", help="channels of the five conv layers (the first model: 16,32,32,48,48)")
+    ap.add_argument("--fc", type=int, default=96, help="width of the last hidden layer (the first model: 64)")
     a = ap.parse_args()
     torch.manual_seed(a.seed)
     torch.set_num_threads(a.threads)
     rng = np.random.default_rng(a.seed)
-    recs = [r for r in load(a.data, "train") if r["voice"] not in HOLDOUT]
+    recs = [r for r in load(a.data, "train") if not is_holdout(r["voice"])]
     print(f"{len(recs)} train clips", flush=True)
     sp = [r for r in recs if r["kind"] == "neg_speech"]
     pool = [wav(a.data, "train", r) for r in random.Random(a.seed).sample(sp, min(150, len(sp)))]
@@ -212,7 +222,7 @@ def main():
             pickle.dump(streams, open(a.cache, "wb"), protocol=4)
     allmel = np.concatenate([s.mel[::5] for s in streams]).astype(np.float32)
     mean, std = allmel.mean(0), allmel.std(0) + 1e-3
-    net = Net(mean, std)
+    net = Net(mean, std, tuple(int(c) for c in a.ch.split(",")), a.fc)
     opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-3)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=3e-3, total_steps=a.epochs * a.steps)
     lossf = nn.BCELoss()
@@ -234,6 +244,8 @@ def main():
             sched.step()
             tot += loss.item()
         print(f"epoch {ep + 1}/{a.epochs} loss {tot / a.steps:.4f} ({time.time() - t0:.0f}s)", flush=True)
+        if a.cache:  # (a crash or a restart late in a long run: the weights so far are beside the cache)
+            torch.save(net.state_dict(), a.cache + ".weights.pt")
     net.eval()
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     torch.onnx.export(net, (torch.zeros(1, F.CTX, F.NMEL),), a.out, input_names=["mel"], output_names=["p"],

@@ -1,7 +1,8 @@
 // The wake word clip-set runner: streams the clip sets (tools/wakeword/make_clipset.py) through the REAL engine
 // code (src/main/wakeEngine.ts + wakeFeatures.ts, onnxruntime-node, the shipped model) in 1024-sample frames, the
 // way the mic sends them, and reports detection, false wakes per hour, latency and CPU.
-//   npm run eval:wake -- <clipset dir> [--model assets/wake] [--pick]   ($0: no network, no paid calls)
+//   npm run eval:wake -- <clipset dir> [--model assets/wake] [--pick] [--why] [--trace scores.json]   ($0: no network, no paid calls)
+// --trace: use the scores tools/wakeword/fast_trace.py already made (same numbers, minutes instead of an hour).
 // --pick (on the val set): choose the strict and unsure thresholds and write them to <model>/milo-wake.json.
 
 import fs from "node:fs";
@@ -13,6 +14,12 @@ const SR = 16000;
 const FRAME = 1024;
 type PosMeta = { end: number; form: string; text: string; voice: string; speed: number };
 type NegSeg = { from: number; to: number; kind: string; text: string; voice: string };
+
+/** Voice family for the report: "libritts_r_12" -> "libritts_r", "ls_1089" -> "ls", "af_nova" -> "af_nova". */
+const family = (v: string) => (/_\d+$/.test(v) ? v.replace(/_\d+$/, "") : v);
+/** Ordinary talk by real people is counted apart from the TTS voices; so are the phrases that are the same sounds
+ *  as the name ("mylo", "my low", "mi lo": no model can tell those from "Milo" by ear). */
+const kindOf = (g: NegSeg) => (g.kind === "neg_speech" && g.voice?.startsWith("ls_") ? "ordinary talk, real people" : g.kind === "neg_speech" ? "ordinary talk, TTS voices" : /^(mylo|my low|mi lo)$/i.test(g.text) ? "same sounds as the name (mylo, my low, mi lo)" : "near misses");
 
 export function readWav(file: string): Float32Array {
   const b = fs.readFileSync(file);
@@ -72,15 +79,17 @@ async function main() {
   if (!dir || !fs.existsSync(dir)) throw new Error("usage: npm run eval:wake -- <clipset dir> [--model dir] [--pick]");
   const cfgFile = path.join(modelDir, "milo-wake.json");
   const cfg = fs.existsSync(cfgFile) ? readWakeConfig(modelDir) : { strict: 0.9, unsure: 0.5, model: path.join(modelDir, "milo-wake.onnx") };
-  const { score: sc, release } = await scorerFor(cfg.model);
+  const ti = args.indexOf("--trace");
+  const pre = ti >= 0 ? (JSON.parse(fs.readFileSync(args[ti + 1], "utf8")) as Record<string, { pos: { s: number; at: number }[]; neg: { s: number; at: number }[] }>) : null;
+  const { score: sc, release } = pre ? { score: async () => 0, release: async () => {} } : await scorerFor(cfg.model);
   const data: Record<string, { pos: { s: number; at: number }[]; neg: { s: number; at: number }[]; ends: number[]; meta: PosMeta[]; negS: number; segs: NegSeg[]; cpuMs: number; audioS: number }> = {};
   for (const cond of ["quiet", "noisy"]) {
     if (!fs.existsSync(path.join(dir, `${cond}_pos.wav`))) continue;
     const meta = JSON.parse(fs.readFileSync(path.join(dir, `${cond}_pos.json`), "utf8")) as PosMeta[];
     const px = readWav(path.join(dir, `${cond}_pos.wav`));
     const nx = readWav(path.join(dir, `${cond}_neg.wav`));
-    const p = await trace(px, sc);
-    const n = await trace(nx, sc);
+    const p = pre ? { steps: pre[cond].pos, cpuMs: NaN } : await trace(px, sc);
+    const n = pre ? { steps: pre[cond].neg, cpuMs: NaN } : await trace(nx, sc);
     const segFile = path.join(dir, `${cond}_neg.json`);
     const segs = fs.existsSync(segFile) ? (JSON.parse(fs.readFileSync(segFile, "utf8")) as NegSeg[]) : [];
     data[cond] = { pos: p.steps, neg: n.steps, ends: meta.map((m) => m.end), meta, negS: nx.length / SR, segs, cpuMs: p.cpuMs + n.cpuMs, audioS: (px.length + nx.length) / SR };
@@ -99,7 +108,7 @@ async function main() {
       const d = data[c];
       const r = score(replay(d.pos, th), d.ends, kinds);
       r.found.forEach((h, i) => {
-        const f = `${d.meta[i].form} ${c}`;
+        const f = `${d.meta[i].form} ${c} ${family(d.meta[i].voice)}`;
         byForm[f] = byForm[f] ?? [0, 0];
         byForm[f][1]++;
         if (h) {
@@ -114,7 +123,7 @@ async function main() {
     }
     lat.sort((a, b) => a - b);
     const q = (p: number) => (lat.length ? Math.round(lat[Math.min(lat.length - 1, Math.floor(p * lat.length))]) : NaN);
-    return { rate: found / Math.max(1, total), found, total, fa, faPerHour: fa / Math.max(1e-9, hours), hours, p50: q(0.5), p90: q(0.9), max: q(0.999), byForm };
+    return { rate: found / Math.max(1, total), found, total, fa, faPerHour: fa / Math.max(1e-9, hours), hours, p50: q(0.5), p90: q(0.9), min: q(0), max: q(0.999), byForm };
   };
   if (pick) {
     const grid = Array.from({ length: 99 }, (_, i) => (i + 1) / 100);
@@ -137,14 +146,15 @@ async function main() {
   console.log(`detection, strict + confirmed:  ${(all.rate * 100).toFixed(1)}% (${all.found}/${all.total})  (unsure hits assume whisper confirms)`);
   console.log(`false wakes per hour, strict:   ${s.faPerHour.toFixed(2)} (${s.fa} in ${s.hours.toFixed(2)} h)  <- these would open the line`);
   console.log(`unsure hits per hour:           ${u.faPerHour.toFixed(2)} (${u.fa})  <- whisper checks them on this Mac; nothing is sent unless it hears "Milo"`);
-  console.log(`latency, end of "Milo" to hit:  p50 ${all.p50} ms, p90 ${all.p90} ms, max ${all.max} ms (+ up to 64 ms mic frame + IPC)`);
-  console.log(`CPU: ${(cpu * 100).toFixed(2)}% of one core on this machine (features + model)`);
-  for (const [f, [a, b]] of Object.entries(all.byForm)) console.log(`  ${f.padEnd(18)} ${a}/${b}`);
+  console.log(`latency, end of "Milo" to hit:  strict p50 ${s.p50} ms, p90 ${s.p90} ms, earliest ${s.min} ms, latest ${s.max} ms; with unsure p50 ${all.p50} ms, p90 ${all.p90} ms (+ up to 64 ms mic frame + IPC)`);
+  if (!pre) console.log(`CPU: ${(cpu * 100).toFixed(2)}% of one core on this machine (features + model)`);
+  for (const [f, [a, b]] of Object.entries(all.byForm).sort()) console.log(`  ${f.padEnd(34)} ${a}/${b}  strict alone ${s.byForm[f]?.[0] ?? 0}/${b}`);
   // where the hits without the name came from: ordinary talk, or the sound-alike phrases
   const byKind: Record<string, { strict: number; unsure: number; s: number; texts: Record<string, number> }> = {};
   for (const c of conds) {
     const d = data[c];
     for (const g of d.segs) {
+      g.kind = kindOf(g);
       byKind[g.kind] = byKind[g.kind] ?? { strict: 0, unsure: 0, s: 0, texts: {} };
       byKind[g.kind].s += (g.to - g.from) / SR;
     }

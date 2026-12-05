@@ -2,6 +2,7 @@
 
   python3 tools/wakeword/make_clipset.py --data $WAKE_DATA --set test   # held-out voices and wording (the report)
   python3 tools/wakeword/make_clipset.py --data $WAKE_DATA --set val    # held-out TRAIN voices (thresholds are picked here)
+  python3 tools/wakeword/make_clipset.py --data $WAKE_DATA --set heldout # another TTS engine's voices + real speech (the honest report)
   python3 tools/wakeword/make_clipset.py --data $WAKE_DATA --set sample --out tests/fixtures/wake   # the small committed set
 
 Writes <out>/<cond>_{pos,neg}.wav (16 kHz int16) and <cond>_pos.json, for cond in quiet / noisy:
@@ -21,22 +22,34 @@ import soundfile as sf
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import augment as A  # noqa: E402
-from train import HOLDOUT, load, wav  # noqa: E402
+from train import is_holdout, load  # noqa: E402
+from train import wav as _wav  # noqa: E402
 
 SR = 16000
+
+
+def wav(data, split, r):
+    return _wav(data, r.get("split", split), r)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
-    ap.add_argument("--set", choices=["test", "val", "sample"], required=True)
+    ap.add_argument("--set", choices=["test", "val", "sample", "heldout"], required=True)
     ap.add_argument("--out", default=None)
     ap.add_argument("--seed", type=int, default=11)
     a = ap.parse_args()
     split = "train" if a.set == "val" else "test"
     recs = load(a.data, split)
+    if a.set == "heldout":
+        # Piper voices (gen_piper_eval.py) and real LibriSpeech test-clean readers (prep_librispeech.py): none trained on
+        recs = []
+        for sp in ("test_piper", "test_real"):
+            for r in load(a.data, sp):
+                r["split"] = sp
+                recs.append(r)
     if a.set == "val":
-        recs = [r for r in recs if r["voice"] in HOLDOUT]
+        recs = [r for r in recs if is_holdout(r["voice"])]
     recs.sort(key=lambda r: r["id"])
     if a.set == "sample":
         # a few of each kind, three voices: small enough to commit, quick enough for vitest
@@ -44,6 +57,14 @@ def main():
         pos = [r for r in recs if r["voice"] in vs and r["kind"].startswith("pos") and r["speed"] == 1.0 and r["text"] in ("Milo.", "Hey Milo.", "Milo,", "So I told Milo")]
         dec4 = [r for r in recs if r["voice"] in vs and r["kind"] == "neg_near" and r["text"] in ("my low", "mylo", "mi lo", "Camilo", "my lo mein", "myelo", "my low score was a 40", "a mi lo que me gusta es")]
         recs = pos[:6] + dec4[:12]
+        # ...and about a minute of real people reading (LibriSpeech test-clean, CC BY 4.0; prep_librispeech.py)
+        real, secs = [], 0.0
+        for r in sorted(load(a.data, "test_real"), key=lambda r: r["id"]):
+            if 6 * SR < r["n"] < 14 * SR and secs < 55 and sum(1 for q in real if q["voice"] == r["voice"]) < 2:
+                r["split"] = "test_real"
+                real.append(r)
+                secs += r["n"] / SR
+        recs += real
     out = a.out or os.path.join(a.data, "clipset_" + a.set)
     os.makedirs(out, exist_ok=True)
     by_voice = {}

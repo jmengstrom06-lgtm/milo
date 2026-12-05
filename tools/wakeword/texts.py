@@ -21,6 +21,14 @@ TEST_FORMS = {
     "end": ["Thanks a lot Milo.", "See you later Milo."],
 }
 
+# More wording for the held-out measurement only (tools/wakeword/gen_piper_eval.py). None of it is in ALONE/PREFIX.
+EVAL_FORMS = {
+    "alone": ["Hello Milo.", "Um, hey Milo."],
+    "start": ["Yo, Milo,", "Morning, Milo,"],
+    "middle": ["I think Milo", "Let me just ask Milo", "Do you know, Milo,", "Well, I guess Milo"],
+    "end": ["That's all for now, Milo.", "Good job, Milo."],
+}
+
 # ---- hard negatives ----------------------------------------------------------------------------------------------
 # The Dec 4 2026 near misses (whisper heard these as the name), plus other sound-alikes.
 DEC4 = ["my low", "mylo", "mi lo", "Camilo", "my lo mein", "myelo", "my low score was a 40", "a mi lo que me gusta es"]
@@ -33,6 +41,14 @@ SOUNDALIKE = [
     "Kylo Ren is in that movie.", "Hi Lola.", "Hey Lo, what's up?", "My lab is at noon.", "Mylar balloons.", "Hey mellow.",
     "My lowest grade was in chem.", "The Milton reading is due.", "I'm low on time.", "Hey my love.", "Hey, my low key favorite.",
     "Bye, Lo!", "Hey Milan.", "Hey Mia.", "Michael, hello.", "Mile marker ten.", "Hey hello.", "Lilo and Stitch.",
+]
+# Rhymes and near names, used in training only (the measurement keeps the lists above).
+TRAIN_NEAR = [
+    "Hey Arlo.", "Hey Marlo.", "Hey Kylo.", "Hey Philo.", "Hi Lo.", "Hey Shiloh.", "Hey Myla.", "Hey Miley.", "Hey Miles.",
+    "Buy low, sell high.", "My local store is closed.", "My lonely heart.", "I like my logo.", "High low.", "Lie low for a while.",
+    "My locker is jammed.", "Why, Lois?", "Hey Nilo.", "Try low heat.", "The pie is low on sugar.", "Hey Mila.", "Hey Mina.",
+    "My oh my, hello.", "Smile, Lola.", "It's my load of laundry.", "Hey, my glow stick.", "Mellow yellow.", "Hey Bilo.",
+    "Me? Low on cash.", "My elbow hurts.", "Hey my bro.", "Mightily so.", "Say my lines.", "Hey Nylo.", "A mile or so.",
 ]
 # Spanish sound-alikes are spoken by Spanish voices.
 SPANISH = ["a mi lo que me gusta es estudiar", "mi lo dijo ayer", "a mi lo que me gusta es la musica", "mi lobo", "mi loco amigo"]
@@ -109,3 +125,24 @@ def everyday(rng: random.Random, n: int):
         else:
             out.append(rng.choice(TV))
     return out
+
+
+_TEST_LEADS = None
+
+
+def lead_in(rng: random.Random, gut=None) -> str:
+    """A few everyday words that END at the name ("Did you see, Milo", "the quiz Milo,"): the name after many
+    different sounds, in the middle or at the end of a sentence. Never the wording the measurement uses."""
+    global _TEST_LEADS
+    if _TEST_LEADS is None:
+        _TEST_LEADS = {re.sub(r"[^a-z ]", "", t.lower()).replace("milo", "").strip() for ts in list(TEST_FORMS.values()) + list(EVAL_FORMS.values()) for t in ts}
+    while True:
+        src = rng.choice(CHAT + [f"{rng.choice(SUBJ)} {rng.choice(VERB)} {rng.choice(OBJ)} {rng.choice(TAIL)}" for _ in range(3)] + ([rng.choice(gut)] if gut else []))
+        words = [w for w in re.sub(r"[^A-Za-z' ]", " ", src).split() if w]
+        n = rng.randint(1, 5)
+        i = rng.randint(0, max(0, len(words) - n))
+        lead = " ".join(words[i : i + n])
+        if not lead or NAME_RX.search(lead) or lead.lower() in _TEST_LEADS:
+            continue
+        return f"{lead}{rng.choice(['', ',', ','])} Milo{rng.choice(['.', ',', '', '?', '!'])}"
+

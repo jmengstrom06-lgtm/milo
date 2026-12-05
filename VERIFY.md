@@ -90,6 +90,24 @@ gets the right result. For each area below: run its check, and only call it done
 - **Real check:** in the session log, `"ears","wake_check"` lines (result and time, never words), `"main","quit_start"`
   then `"quit_ready"` within a second or two, and no `"ears","clip"` lines unless `MILO_DEBUG_CLIPS=1`.
 
+### The wake word engine ("Milo" heard in a fraction of a second, on the Mac)
+- **Tests:** `tests/wakeEngineEars.test.ts` (a fake engine, a fake whisper, a fake cloud: only audio from the hit on
+  ever leaves; a strict hit is an unproven wake until whisper on this Mac hears the exact name; an unsure hit sends
+  nothing before whisper agrees; a card is confirmed by whisper only; answers from before a pause, mute or mode
+  change never act; engine off, failed, loading or stuck = the whisper gate; whisper still checks every line the
+  engine did not wake on) and `tests/wakeEngine.test.ts` (features match training, the hit decision, every failure
+  is a label logged once, and the real shipped model on the small sample in `tests/fixtures/wake`).
+- **Bench ($0, no network):** `npm run eval:wake -- <clip set>` streams long recordings through the app's real
+  engine and reports names found, false wakes per hour, latency and CPU. How to build the clip sets, and what the
+  held-out set is: `tools/wakeword/README.md`. Results: `docs/engineering/WAKE_WORD_OPTIONS.md`.
+- **Done means:** on the held-out set, at the shipped thresholds: names found, strict false wakes on ordinary talk
+  and latency as written in WAKE_WORD_OPTIONS.md, and never worse after a retrain. A retrain that scores worse on
+  the held-out set is not shipped. The held-out set is never used to train or to pick thresholds.
+- **Real check (only a Mac and real voices can do this):** in the session log, `"ears","wake_engine"` (kind, score,
+  lag: never words), `"wake_engine_second"` (what whisper said about each strict hit: the real false-wake count),
+  `"wake"` with `unproven`, then `"wake_proven"` or `"wake_refused"`; `"wake_engine_off"` / `"wake_engine_fallback"`
+  at most once per launch. Chime within 300 ms of the end of the name; under 3% of one core in Activity Monitor.
+
 ### The new Milo look (preview: the light and the line)
 - **Switch:** pref `newMilo`, off by default. Jake turns it on with the hidden shortcut Cmd+Option+Shift+M (a
   notice says "New Milo look on" / "off") or `MILO_NEW_LOOK=1`. The Settings row "New Milo look (preview)" shows only
