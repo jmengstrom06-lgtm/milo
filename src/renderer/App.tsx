@@ -4872,8 +4872,14 @@ export default function App() {
     // Your words, live, while you're still talking: only after a wake ("Milo" heard on this Mac in this line, or the
     // request said in the window it opened) or push-to-talk. Nothing for a line without a wake.
     e.onPartial = (t) => {
+      if (!t.trim()) {
+        // (the mic threw the line away: a wake whisper refused) the words go at once
+        if (liveShown.current) setLive(null);
+        liveShown.current = false;
+        return;
+      }
       const show = showLiveWords({ pushToTalk: e.mode === "once", wokeLine: e.wokeLine, goAheadLine: !!wakeFlow.current?.inLine() });
-      if (!show || testDeaf.current || !t.trim()) return;
+      if (!show || testDeaf.current) return;
       liveShown.current = true;
       setLiveFinal(false);
       setLive(t.length > 140 ? "…" + t.slice(-140) : t);
