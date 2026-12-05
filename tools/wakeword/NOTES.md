@@ -43,6 +43,10 @@ Tried and dropped: scoring the mean of two steps (kills instant hits faster than
 - After the hold change: typecheck clean; vitest 3328 passed, 1 skipped; smoke under Xvfb: all 16 flows PASS
   (math-sandbox left out), wake_engine_ready strict 0.98 unsure 0.05.
 
+- Re-review fix: each held line waits on its OWN check (heldOn); an older hit's answer can't release or trust a
+  newer hit's line, and only the latest check talks to the app. A pause drops a check still running, so it can't
+  hold up the next real line. vitest 3330 passed, 1 skipped; smoke 16 PASS.
+
 ## Resume
 - Training: `python3 tools/wakeword/train.py --data /tmp/ww/data --out /tmp/ww/m5/milo-wake.onnx --epochs 32 --ch 32,64,64,96,96 --fc 128 --cache /tmp/ww/streams5.pkl --threads 2 > /tmp/ww/logs/train_m5.log`
   (weights so far: /tmp/ww/streams5.pkl.weights.pt, saved each epoch).

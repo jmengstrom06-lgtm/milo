@@ -958,3 +958,49 @@ describe("8. hold the audio: nothing leaves the Mac on an unconfirmed wake (revi
     }
   });
 });
+
+describe("9. each hit is confirmed by its own check (re-review, Dec 4 2026)", () => {
+  it("hit A's line was only the name; hit B opens a new held line while A's check runs: A's 'woke' neither releases nor trusts B", async () => {
+    const answers: ((r: Wake) => void)[] = [];
+    const { e, got, plan, address } = makeEars({ smart: false, check: () => new Promise<Wake>((r) => answers.push(r)), plan: { at: sampleOf(8) + 500 } });
+    feed(e, 10, voice); // "Milo" (hit A)
+    await flush();
+    feed(e, 15, quiet); // A's line ends: only the name
+    await flush();
+    address(false); // (no window: B is a fresh line)
+    plan.at = (e as unknown as { sampleAt: number }).sampleAt + 6 * FRAME + 500;
+    feed(e, 8, voice); // hit B: someone else, a sound-alike
+    await flush();
+    expect(answers).toHaveLength(2);
+    answers[0]("woke"); // A's check says yes
+    await flush();
+    expect((e as unknown as { gate: string }).gate).toBe("held"); // B still waits for its own check
+    expect(e.wokeLine).toBe(false);
+    feed(e, 6, voice);
+    feed(e, 15, quiet);
+    await flush();
+    expect(got.utterances).toEqual([]); // B wasn't handed on on A's word
+    answers[1]("no");
+    await flush();
+    expect(got.utterances).toEqual([]);
+    expect(cloud.audio).not.toHaveBeenCalled();
+  });
+  it("after a mute, an old check still running doesn't hold up the next real line (it is handled normally)", async () => {
+    const answers: ((r: Wake) => void)[] = [];
+    const { e, address } = makeEars({ check: () => new Promise<Wake>((r) => answers.push(r)), plan: { at: sampleOf(8) + 500 } });
+    feed(e, 10, voice); // a strict hit, its check still running
+    await flush();
+    feed(e, 15, quiet);
+    flux(e, { type: "end", turn: 0, text: "", confidence: 1 });
+    await flush();
+    e.mute(true); // Milo talks
+    e.mute(false);
+    address(true); // a follow-up window the app opened
+    feed(e, 8, voice); // the student's real follow-up
+    await flush();
+    expect(cloud.audio).toHaveBeenCalled(); // streamed at once, not held behind the stale check
+    answers[0]?.("no");
+    await flush();
+    expect((e as unknown as { gate: string }).gate).not.toBe("discard");
+  });
+});

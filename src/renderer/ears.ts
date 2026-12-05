@@ -221,7 +221,8 @@ export class Ears {
   private lateLogged = false;
   private rejectedAt = -Infinity; // when whisper last disagreed with a strict hit
   private confirmP: Promise<WakeResult> | null = null;
-  private verdict: Promise<boolean> | null = null; // a strict hit's confirmation, until it answers (outlives its line)
+  private verdict: Promise<boolean> | null = null; // the latest strict hit's confirmation, until it answers (outlives its line)
+  private heldOn: Promise<boolean> | null = null; // the confirmation THIS held line waits on (its own hit's, or the window's)
   private engineChecks: number[] = []; // when each engine confirmation was asked (their own ration)
   private rationLogged = false;
   private lineHitAt = -1; // the engine's last hit in this line (absolute sample), if any
@@ -597,6 +598,7 @@ export class Ears {
     this.engineLine = false;
     this.confirmP = null;
     this.lineHitAt = -1;
+    this.heldOn = null;
     this.uttAfterWake = false;
     this.lastPartial = "";
     this.scan = null;
@@ -630,6 +632,7 @@ export class Ears {
    *  second, and whatever it still answers about audio from before this moment never acts. */
   private pauseEngine() {
     this.micGen++;
+    this.verdict = null; // a check still running belongs to before the pause: it can't hold or decide a later line
     this.engineSince = Infinity;
     if (!this.engineFed) return;
     this.engineFed = false;
@@ -805,21 +808,25 @@ export class Ears {
     const clip = this.hist.filter((x) => x.at + FRAME > at - CONFIRM_BACK && x.at < firedAt).map((x) => x.f);
     const gen = this.micGen;
     const v: Promise<boolean> = this.confirmWithin(clip).then((r) => {
-      if (this.verdict === v) this.verdict = null;
+      const latest = this.verdict === v;
+      if (latest) this.verdict = null;
       this.onDebug("wake_engine_second", { whisper: r }); // a label, never words
       const ok = (r === "woke" || r === "woke_alone") && gen === this.micGen && this.mode === "always" && !this.muted;
       if (r !== "woke" && r !== "woke_alone") this.rejectedAt = Date.now(); // every kind of non-confirmation: 30 s hold
       if (gen !== this.micGen) return false; // paused, muted or switched since: that line is already gone
+      // only the line that waits on THIS check (this hit's own, or one said in its window) is released or deleted
+      const mine = this.speaking && this.gate === "held" && this.heldOn === v;
       if (ok) {
-        this.onWakeProven();
-        if (this.speaking && this.gate === "held") this.releaseHeld();
+        if (latest) this.onWakeProven(); // (a newer hit's window is that hit's to prove or refuse)
+        if (mine) this.releaseHeld();
       } else {
-        if (this.speaking && this.gate === "held") this.gate = "discard"; // deleted here; finish() drops it
-        this.onWakeRefused();
+        if (mine) this.gate = "discard"; // deleted here; finish() drops it
+        if (latest) this.onWakeRefused();
       }
       return ok;
     });
     this.verdict = v;
+    this.heldOn = v;
   }
   /** Whisper heard the exact name: the held line goes on (the buffer first, then live). A line said in the go-ahead
    *  window is the request (not itself "Milo"); the line the hit opened carries the name. */
@@ -976,6 +983,7 @@ export class Ears {
           // a line said while a strict hit still waits for whisper (the go-ahead window it opened): held here too
           this.uttAddressed = false;
           this.gate = "held";
+          this.heldOn = this.verdict;
           this.stopStream();
         } else if (!this.uttAddressed) this.gate = "pending"; // held here until "Milo" is heard on this Mac
         else if (this.smart && !this.streaming) {
@@ -1063,7 +1071,7 @@ export class Ears {
     const gen = this.micGen;
     const confirmP = this.confirmP;
     const confirmAt = this.confirmAt;
-    const verdict = this.verdict;
+    const verdict = this.heldOn;
     const lineHitAt = this.lineHitAt;
     const startAt = this.sampleAt - this.speech.length * FRAME; // (the line runs up to the frame just heard)
     const confirm = this.confirmLine;
