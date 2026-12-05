@@ -200,9 +200,8 @@ export class WakeFlow {
     this.d.log?.("wake_proven", {});
   }
   /** Whisper on this Mac listened to the unproven wake and heard no name at all (a false wake: the TV, a lecture).
-   *  The window it opened closes now, even while a line is being said in it: the mic (src/renderer/ears.ts) throws
-   *  that line away itself and closes its stream. So a false wake lets about a second of sound out (from the hit
-   *  until whisper answers), never the rest of the line, and nothing of it is acted on. */
+   *  (Or whisper was busy, missing, failed or too late: any non-confirmation.) The window it opened closes now and he
+   *  relaxes. The mic (src/renderer/ears.ts) held that wake's audio on this Mac and deletes it: nothing was sent. */
   refuse() {
     if (!this.unproven || (!this.until && !this.lineAt)) return;
     this.d.log?.("wake_refused", {});
