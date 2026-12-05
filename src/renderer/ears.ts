@@ -217,6 +217,7 @@ export class Ears {
   private rejectedAt = -Infinity; // when whisper last disagreed with a strict hit
   private confirmP: Promise<WakeResult> | null = null;
   private secondP: Promise<WakeResult> | null = null; // a strict hit's second opinion (whisper on this Mac)
+  private pendingSecond: Promise<WakeResult> | null = null; // ...the latest one, until it answers (outlives its line)
   secondOpinionMs = SECOND_OPINION_MS;
   private confirmAt = 0;
   private uttAfterWake = false;
@@ -421,7 +422,8 @@ export class Ears {
     const energy = this.uttEnergy.filter((e) => e > 0.011).sort((a, b) => a - b);
     const seconds = +((frames.length * FRAME) / RATE).toFixed(2);
     const woke = this.gate === "open"; // "Milo" was heard on this Mac earlier in this line
-    const second = this.secondP;
+    const discarded = this.gate === "discard";
+    const second = this.secondFor();
     const gen = this.micGen;
     const confirm = this.confirmLine;
     this.confirmLine = false;
@@ -435,6 +437,13 @@ export class Ears {
     const tooFar = !woke && !this.uttExpected && this.mode === "always" && this.userLevel > 0 && voiced > 0 && level < this.userLevel * 0.45;
     this.uttExpected = false;
     this.onDebug("end", { reason: forced ? "flux_forced" : "flux_end_of_turn", seconds, level: +level.toFixed(4), userLevel: +this.userLevel.toFixed(4), mode: this.mode, chars: text.length }); // never the words: the app logs them once it knows they were for Milo
+    if (discarded) {
+      // what came after a refused or misheard wake: gone, here (a late copy from the cloud included)
+      this.onDebug("dropped", { why: "after_name", seconds });
+      this.onState("waiting");
+      this.onDropped({ why: "after_name", level, userLevel: this.userLevel, gated: false });
+      return;
+    }
     if (!text.trim() || tooFar) {
       this.onDebug("dropped", { why: !text.trim() ? "no_words" : "too_quiet_not_you", seconds });
       this.onState("waiting");
@@ -455,6 +464,7 @@ export class Ears {
     if (second) {
       // (trust can lag the chime: the words wait here, on this Mac's own check, never the other way round)
       void this.trusted(second, woke).then((ok) => {
+        if (ok === "refused") return this.refusedDrop(seconds);
         if (this.mode !== "off" && gen === this.micGen) this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), ok);
       });
       return;
@@ -750,21 +760,49 @@ export class Ears {
     const clip = this.hist.filter((x) => x.at + FRAME > at - CONFIRM_BACK && x.at < firedAt).map((x) => x.f);
     if (!this.wakeCheck) return void (this.secondP = Promise.resolve<WakeResult>("unavailable")); // (no "getting ready" bubble for this)
     const gen = this.micGen;
+    const id = this.uttId;
     this.secondP = this.ask(clip).then((r) => {
       this.onDebug("wake_engine_second", { whisper: r });
-      if (r === "no" || r === "woke_fuzzy") this.rejectedAt = Date.now(); // (it listened and disagreed)
+      if (r === "no" || r === "woke_fuzzy") {
+        this.rejectedAt = Date.now(); // (it listened and disagreed)
+        // A false wake (or only a mishearing, which the whisper gate never sends either): the line it opened, and
+        // a line started in its go-ahead window, are thrown away HERE, now. The stream closes at once, so about a
+        // second of sound left the Mac, never the rest of the line; and its words are never handed on.
+        if (gen === this.micGen && this.speaking && (this.uttId === id || (r === "no" && this.uttAfterWake))) {
+          this.stopStream();
+          this.gate = "discard";
+          this.lineWoke = false;
+          this.onPartial("");
+        }
+      }
       // the exact name, and the mic hasn't been paused, muted or switched since: now the wake counts as the student's
       if ((r === "woke" || r === "woke_alone") && gen === this.micGen && this.mode === "always" && !this.muted) this.onWakeProven();
       if (r === "no" && gen === this.micGen) this.onWakeRefused();
       return r;
     });
+    const p = this.secondP;
+    this.pendingSecond = p;
+    void p.finally(() => {
+      if (this.pendingSecond === p) this.pendingSecond = null;
+    });
   }
-  /** Is this engine-opened line trusted? Waits (capped) for the second opinion. Lines without one: as given. */
-  private async trusted(p: Promise<WakeResult> | null, given: boolean): Promise<boolean> {
-    if (!p) return given;
+  /** The second opinion this line waits on: its own strict hit's, or (a line said in the go-ahead window of a strict
+   *  hit whisper hasn't answered yet) that hit's. */
+  private secondFor(): Promise<WakeResult> | null {
+    return this.secondP ?? (this.uttAfterWake && !this.engineLine ? this.pendingSecond : null);
+  }
+  /** Whisper refused the wake this finished line came from: dropped here, never handed on. */
+  private refusedDrop(seconds: number) {
+    this.onDebug("dropped", { why: "after_name", seconds });
+    this.onDropped({ why: "after_name", level: this.lastLevel, userLevel: this.userLevel, gated: false });
+  }
+  /** Is this engine-opened line trusted? Waits (capped) for the second opinion. "refused": whisper heard no name
+   *  (or only a mishearing) behind the hit: the line is dropped here, never handed on. */
+  private async trusted(p: Promise<WakeResult>, given: boolean): Promise<boolean | "refused"> {
     let t: ReturnType<typeof setTimeout> | undefined;
     const r = await Promise.race([p, new Promise<WakeResult>((res) => (t = setTimeout(() => res("busy"), this.secondOpinionMs)))]);
     clearTimeout(t);
+    if (r === "no" || r === "woke_fuzzy") return "refused";
     return given && (r === "woke" || r === "woke_alone");
   }
   /** Unsure: the whisper check on this Mac hears the 2 s up to the hit first. Meanwhile the line is held here. */
@@ -984,7 +1022,7 @@ export class Ears {
     const gen = this.micGen;
     const confirmP = this.confirmP;
     const confirmAt = this.confirmAt;
-    const second = this.secondP;
+    const second = this.secondFor();
     const startAt = this.sampleAt - this.speech.length * FRAME; // (the line runs up to the frame just heard)
     const confirm = this.confirmLine;
     this.confirmLine = false;
@@ -1092,7 +1130,11 @@ export class Ears {
       });
       return;
     }
-    if (second) return void this.trusted(second, gate === "open").then((ok) => this.mode !== "off" && gen === this.micGen && this.onUtterance(wav, once, forced, ok));
+    if (second)
+      return void this.trusted(second, gate === "open").then((ok) => {
+        if (ok === "refused") return this.refusedDrop(seconds);
+        if (this.mode !== "off" && gen === this.micGen) this.onUtterance(wav, once, forced, ok);
+      });
     this.onUtterance(wav, once, forced, gate === "open");
   }
 }
