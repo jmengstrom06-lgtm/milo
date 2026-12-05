@@ -53,6 +53,16 @@ gets the right result. For each area below: run its check, and only call it done
   the problem are never shown (quietly one problem); the box is hidden if the page moved since he looked; "explain it differently" sends the old explanation
   with "don't reuse this" and the third ask offers a worked example. **Real check:** `"lesson","parts"` (claimed,
   kept, why) and `"app","lesson_part"` lines in the session log, next to the `"voice","play"` lines.
+### The right class, and class study guides
+- **Tests:** `tests/taskClass.test.ts` (the order: named, screen, last task, ask; a clash asks),
+  `tests/kitTaskClass.test.ts` (the Dec 4 run replayed through the Kit's IPC: one class for every step),
+  `tests/classGuide.test.ts` (a fake D2L and a fake Google Docs: the exam, the files, Sources, the folder).
+- **Done means:** a Kit task's class is decided once and every step keeps it; a guess is never used to save (Milo
+  asks with two classes and "No class"); a study guide names the exam D2L has (or asks), is built from the class's
+  own files, lists only files it really read, and lands in Google Docs under `Milo Study Guides/<Class>` with a
+  linked copy in Milo's notes. No class files: he says so.
+- **Real check:** `"kit","task_class"` (class, how, why) then `"kit","class"` lines with one `task` and one class;
+  `"guide","exam"`, `"guide","material"` (file names only) and `"guide","built"`.
 
 ### Deadlines and grades
 - **Bench:** `eval:classes` (40 questions about grades, quizzes, discussions, turn-ins).

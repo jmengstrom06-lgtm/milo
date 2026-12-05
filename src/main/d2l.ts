@@ -696,6 +696,23 @@ export const assignmentFileUrl = (portal: string, ou: number, folderId: number, 
 
 /** Read-only GET of any D2L data address (Chrome's sign-in first, then Milo's). For classData.ts. */
 export const d2lGet = <T>(portal: string, path: string) => api<T>(portal, path);
+/** An extra a feature can do without (a class's announcements): its answer, or null. A 403, or a web page where
+ *  JSON should be, means "not there" and nothing else: it never marks Chrome or Milo as signed out. */
+export async function d2lOptional<T>(portal: string, path: string): Promise<T | null> {
+  const url = /^https?:/.test(path) ? path : `${originOf(portal)}${path}`;
+  type R = { s: number; t: string; b: string | null };
+  try {
+    let r: R | null = null;
+    if (bridgeConnected() && Date.now() >= chromeOutUntil) r = await ext<Raw>("d2l_fetch", { url, binary: false, maxBytes: 2e6, text: false }, 12000);
+    else if (via === "milo") {
+      const w = await d2lPage(portal);
+      r = (await w.webContents.executeJavaScript(`fetch(${JSON.stringify(url)}, { headers: { Accept: "application/json" }, credentials: "include" }).then(async (r) => ({ s: r.status, t: r.headers.get("content-type") || "", b: await r.text() }))`, true)) as R;
+    }
+    return r && r.s === 200 && r.t.includes("json") && r.b ? (JSON.parse(r.b) as T) : null;
+  } catch {
+    return null;
+  }
+}
 export const D2L_LE = LE;
 export const d2lOrigin = (portal: string) => origin ?? originOf(portal);
 export { strip as d2lStrip };

@@ -6,13 +6,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { bridgeConnected, call as ext } from "./bridge";
-import { classFor, classLine, loadClasses, parseClasses, saveClasses, type Klass } from "./classes";
+import { classById, classLine, classNamed, loadClasses, parseClasses, saveClasses, type Klass } from "./classes";
 import { unfileMissing } from "./library";
+import { askedWhichClass, convo } from "./convoState";
+import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
+import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
+import { guideDeps } from "./classGuideWire";
+import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
 type Deps = {
   captureJpeg: () => Promise<string | null>;
   frontApp: () => Promise<string>;
+  /** The front browser tab (address and title), "" when the front app isn't a browser. */
+  activeTab?: (app: string) => Promise<{ url: string; title: string }>;
+  /** The front window's title (a PDF or Word file's name). */
+  windowTitle?: () => Promise<string>;
+  /** The student's D2L courses (cached when warm). */
+  courses?: (portal: string) => Promise<{ id: number; name: string; short: string; code: string }[]>;
   pressKeys: (k: string) => Promise<void>;
   setOverlayFocusable: (on: boolean) => void;
 };
@@ -34,7 +45,7 @@ function save(name: string, v: unknown) {
   }
 }
 
-export type Note = { id: string; title: string; course: string; body: string; created: number; updated: number };
+export type Note = { id: string; title: string; course: string; body: string; created: number; updated: number; /** its Google Doc */ doc?: string; /** a study guide Milo built (never counted as class material) */ kind?: "guide" };
 /** Add a note from elsewhere in Milo (lecture notes). Returns it. */
 export function addNote(n: { title: string; course: string; body: string }): Note {
   const notes = load<Note[]>("notes.json", []);
@@ -55,19 +66,63 @@ export function removeNote(id: string) {
   save("notes.json", load<Note[]>("notes.json", []).filter((x) => x.id !== id));
 }
 export type PocketItem = { id: string; text: string; from: string; at: number };
-type Memory = { skills: Record<string, { right: number; wrong: number; last: number }> };
+type Memory = { skills: Record<string, { right: number; wrong: number; last: number; classId?: string | null }> };
+
+/** A drawing, a table or a plan is the same whatever the class: never held up by "which class?". Made first, saved
+ *  unfiled when the class isn't clear, with a one-tap "File it under..." chip. */
+const SOFT_APPS = new Set(["sketch", "sheet", "planner"]);
+/** The Kit task in play and its class (taskClass.ts). One per Milo. */
+export const kitTask = taskPin();
+const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
 
 const REFERS_TO_SCREEN = /\b(this|these|that|screen|page|on here|my notes|the notes|lecture|slides?|chapter|reading|pdf|from (my|the) (screen|page|class)|what'?s open|d2l|canvas)\b/i;
 
 export function registerKit(d: Deps) {
-  /** Every Kit request is tailored to its class: the one it names ("for my English class"), else the active one. */
+  /** Every Kit step is tailored to the class of the task in play. The class was decided once, when the task started
+   *  (kit:task-class): a step never works out a class from its own arguments. (Dec 4: it did, from the first
+   *  argument, so `kit:mark "Confidence interval formula"` was stats and `kit:mark "Margin of error formula"`
+   *  was whatever tab was on.) */
+  const stepClass = (): Klass | null => {
+    const t = kitTask.current();
+    return t ? classById(t.classId) : classById(loadClasses().active);
+  };
   const handle = (ch: string, fn: (e: Electron.IpcMainInvokeEvent, ...a: any[]) => unknown) =>
     ipcMain.handle(ch, (e, ...a) => {
-      const c = classFor(typeof a[0] === "string" ? a[0] : "");
+      const c = stepClass();
       setClassCtx(classLine(c));
-      if (c) bb("kit", "class", { ch, class: c.name });
+      if (c) bb("kit", "class", { ch, class: c.name, task: kitTask.current()?.task ?? 0 });
       return fn(e, ...a);
     });
+
+  /** What the app already knows about the screen, cheaply (no AI): the D2L course open in the browser, the tab or
+   *  window title, Milo's last one-line description of the screen, and the page text when the extension has it. */
+  async function screenHints(portal: string): Promise<ScreenHints> {
+    const classes = loadClasses().classes;
+    const front = await within(d.frontApp(), 1200, "");
+    const tab = d.activeTab ? await within(d.activeTab(front), 1500, { url: "", title: "" }) : { url: "", title: "" };
+    const win = !tab.title && d.windowTitle && !/milo|electron/i.test(front) ? await within(d.windowTitle(), 1500, "") : "";
+    const ou = courseIdInUrl(tab.url);
+    let courseClassId: string | null = null;
+    if (ou && portal && d.courses) {
+      const list = await within(d.courses(portal), 1500, []);
+      courseClassId = classForCourse(list.find((c) => c.id === ou), classes)?.id ?? null;
+    }
+    let text = "";
+    if (bridgeConnected() && /Google Chrome/i.test(front)) {
+      const snap = await ext<{ text?: string; canvasHeavy?: boolean }>("snapshot", { max: 4 }, 1500).catch(() => null);
+      if (snap?.text && !snap.canvasHeavy) text = snap.text.slice(0, 6000);
+    }
+    const doc = convo.snapshot().doc;
+    // real titles (the browser tab, the front window) can confirm a class; Milo's own words about the screen
+    // (his description, the doc he last talked about) only pre-select the card
+    return { courseClassId, titles: [tab.title, win].filter(Boolean), hints: [screenSeen.recent(), doc && Date.now() - doc.at < 5 * 60e3 ? doc.title : ""].filter(Boolean), text };
+  }
+  /** The class the student just picked by voice for Milo's "which class?" ("the stats one"). */
+  let asked = 0;
+  const answered = (): string | null => {
+    const c = convo.snapshot().course;
+    return asked && c && c.at >= asked && Date.now() - asked < 3 * 60e3 && classById(String(c.id)) ? String(c.id) : null;
+  };
 
   /** Page text (via the Chrome extension) + a screenshot, when the request is about what's on screen. */
   async function screen(request: string, force = false) {
@@ -112,6 +167,7 @@ export function registerKit(d: Deps) {
     if (correct) s.right++;
     else s.wrong++;
     s.last = Date.now();
+    s.classId = stepClass()?.id ?? null; // the task's class, never one guessed from the skill's name
     save("study-memory.json", mem);
     return true;
   });
@@ -190,9 +246,65 @@ export function registerKit(d: Deps) {
   });
   ipcMain.handle("kit:class-active", (_e, id: string | null) => {
     const s = loadClasses();
+    // the student tapped a class tab (or reopened something saved under it): that is the task's class now
+    if ((kitTask.current()?.classId ?? null) !== (id || null)) kitTask.start(id || null, "tab");
     return saveClasses({ ...s, active: id || null });
   });
-  ipcMain.handle("kit:class-for", (_e, text: string) => classFor(String(text ?? "")));
+  // Only a class the words name. It used to fall back to whichever class tab was on.
+  ipcMain.handle("kit:class-for", (_e, text: string) => classNamed(String(text ?? "")));
+  /** A Kit task starts: decide its class ONCE (taskClass.ts) and pin it for every step that follows. `classId`:
+   *  the student tapped it on Milo's "which class?" card. `soft`: never hold this one up with a question. */
+  ipcMain.handle("kit:task-class", async (_e, q: { request?: string; app?: string; portal?: string; classId?: string | null; soft?: boolean; followUp?: boolean; lesson?: string; context?: string }) => {
+    const s = loadClasses();
+    const request = String(q?.request ?? "").slice(0, 400);
+    const done = (classId: string | null, how: How, confidence: number, why: string) => {
+      const t = kitTask.start(classId, how, Date.now(), lesson || undefined);
+      asked = 0;
+      const c = classById(classId);
+      bb("kit", "task_class", { task: t.task, app: q?.app ?? "", class: c?.name ?? null, how, confidence, why });
+      return { task: t.task, classId: c?.id ?? null, how, class: c, ask: null, suggest };
+    };
+    let suggest: { id: string; label: string }[] = [];
+    // A follow-up on a study-guide lesson ("quiz me on this section"). The lesson is not a Kit task, so the pin
+    // is reused only when it was made for this same lesson, under 20 minutes ago. A pin from some other task
+    // (stats flashcards hours ago, then a Bio lesson) is never reused: the class is worked out from the lesson.
+    const lesson = q?.followUp ? String(q.lesson ?? "").slice(0, 200) : "";
+    const picked = !!q && "classId" in q && q.classId !== undefined;
+    const mine = lesson && !picked ? kitTask.forLesson(lesson) : null;
+    if (mine) {
+      const c = classById(mine.classId);
+      return { task: mine.task, classId: c?.id ?? null, how: mine.how, class: c, ask: null, suggest: [] };
+    }
+    if (q && "classId" in q && q.classId !== undefined) return done(q.classId && classById(q.classId) ? q.classId : null, "card", 1, "picked on the card");
+    const said = answered();
+    if (said) return done(said, "named", 0.9, "answered which class");
+    const screen = await screenHints(String(q?.portal ?? "")).catch((): ScreenHints => ({}));
+    // a lesson is about its own guide: the section's words count as what's on screen, and the class of whatever
+    // Kit task came before it does not count at all
+    if (q?.followUp) screen.text = `${String(q.context ?? "").slice(0, 4000)}\n${screen.text ?? ""}`;
+    const dec = decideClass({ said: request, classes: s.classes, screen, recentClassId: q?.followUp ? null : kitTask.recent(), soft: !!q?.soft || SOFT_APPS.has(String(q?.app ?? "")) });
+    suggest = (dec.suggest ?? []).map((c) => ({ id: c.id, label: c.name }));
+    if (dec.ask) {
+      asked = Date.now();
+      // "the stats one" answers it by voice (any of their classes, not only the ones on the card)
+      askedWhichClass(convo, dec.ask.question, [...dec.ask.options, ...s.classes.filter((c) => !dec.ask!.options.includes(c))], `${request} for my {ref} class`, true);
+      bb("kit", "task_class_ask", { app: q?.app ?? "", why: dec.why, options: dec.ask.options.map((c) => c.name) });
+      return { task: 0, classId: null, how: dec.how, class: null, suggest: [], ask: { question: dec.ask.question, options: dec.ask.options.map((c) => ({ id: c.id, label: c.name })) } };
+    }
+    return done(dec.classId, dec.how, dec.confidence, dec.why);
+  });
+  /** Before filing what Milo made: does its own subject clearly clash with the task's class? Then Milo asks. */
+  ipcMain.handle("kit:file-check", (_e, q: { content?: string; classId?: string | null }) => {
+    const t = kitTask.current();
+    const clash = fileClash(String(q?.content ?? "").slice(0, 600), q?.classId ?? null, loadClasses().classes, t && t.classId === (q?.classId ?? null) ? t.how : "none");
+    if (!clash) return { ok: true as const };
+    // the set is saved unfiled until the student picks: the task has no class either, so the quiz that follows
+    // records nothing under the class it clashed with
+    kitTask.unpin();
+    bb("kit", "file_clash", { class: classById(q?.classId ?? null)?.name ?? null, options: clash.options.map((c) => c.name) });
+    askedWhichClass(convo, clash.question, clash.options, "save this to {ref}", true);
+    return { ok: false as const, question: clash.question, options: clash.options.map((c) => ({ id: c.id, label: c.name })) };
+  });
   ipcMain.handle("kit:classes-parse", async (_e, text: string, useScreen: boolean) => {
     let t = String(text ?? "");
     if (useScreen) {
@@ -215,6 +327,9 @@ export function registerKit(d: Deps) {
       updated: Date.now(),
     };
     const i = notes.findIndex((x) => x.id === clean.id);
+    const doc = /^https:\/\/docs\.google\.com\//.test(String(n.doc ?? "")) ? String(n.doc) : i >= 0 ? notes[i].doc : undefined;
+    if (doc) clean.doc = doc;
+    if (n.kind === "guide" || (i >= 0 && notes[i].kind === "guide")) clean.kind = "guide";
     if (i >= 0) notes[i] = clean;
     else notes.unshift(clean);
     save("notes.json", notes);
@@ -228,7 +343,65 @@ export function registerKit(d: Deps) {
     const notes = load<Note[]>("notes.json", []);
     const src = await screen(String(request ?? ""), /\b(summar|notes? (on|from|about) (this|my screen|the page))/i.test(String(request)));
     const classes = loadClasses().classes.map((c) => c.name);
-    return makeNote(String(request ?? ""), { ...src, existingCourses: [...new Set([...classes, ...notes.map((n) => n.course)])] });
+    const r = await makeNote(String(request ?? ""), { ...src, existingCourses: [...new Set([...classes, ...notes.map((n) => n.course)])] });
+    // the note goes under the task's class, not one the writer guessed (General when the task has none)
+    if (r.ok && classes.length && kitTask.current()) r.data.course = stepClass()?.name ?? "General";
+    return r;
+  });
+  /** "Make me a study guide for my next stats exam": from the class's own D2L files, into Google Docs
+   *  (classGuide.ts). The class is the task's (decided before this runs); without one Milo asks, he doesn't guess. */
+  const noteOfClass = (n: Note, k: Klass) => {
+    const c = (n.course || "").toLowerCase();
+    return !!c && [k.name, k.code].filter(Boolean).some((w) => c === w.toLowerCase() || c.includes(w.toLowerCase()));
+  };
+  const linkNote = (id: string, url: string) => {
+    const notes = load<Note[]>("notes.json", []);
+    const n = notes.find((x) => x.id === id);
+    if (!n) return;
+    n.doc = url;
+    save("notes.json", notes);
+  };
+  handle("kit:guide", async (e, request: string, portal?: string) => {
+    const k = kitTask.current() ? classById(kitTask.current()!.classId) : null;
+    if (!k) return { ok: true as const, kind: "ask" as const, say: "Which class is this study guide for?", exam: null };
+    const progress = (t: string) => e.sender.send("kit:guide-progress", t);
+    try {
+      const deps = await guideDeps(String(portal ?? ""), k, {
+        notes: () => load<Note[]>("notes.json", []).filter((n) => n.kind !== "guide" && noteOfClass(n, k)).map((n) => ({ title: n.title, body: n.body })),
+        saveNote: (n) => {
+          const note = addNote(n);
+          const notes = load<Note[]>("notes.json", []);
+          const mine = notes.find((x) => x.id === note.id);
+          if (mine) (mine.kind = "guide"), save("notes.json", notes);
+          return note;
+        },
+        linkNote,
+      }, progress);
+      return await buildClassGuide(String(request ?? "").slice(0, 600), k, deps);
+    } catch (err) {
+      bb("guide", "failed", { error: (err as Error).message.slice(0, 120) });
+      return { ok: false as const, text: "I couldn't build that study guide. Try again." };
+    }
+  });
+  /** The student tapped Connect Google after a guide was kept only in Milo's notes: sign in, then put it in Docs. */
+  handle("kit:guide-docs", async (_e, noteId: string) => {
+    const n = load<Note[]>("notes.json", []).find((x) => x.id === String(noteId));
+    if (!n) return { ok: false as const, text: "I couldn't find that study guide." };
+    const signed = await googleConnect();
+    if (!signed.ok) return { ok: false as const, text: signed.text };
+    try {
+      // already in Docs, just not in its folder (an older sign-in): move that Doc, don't make a second one
+      const docId = n.doc?.match(/\/document\/d\/([^/]+)/)?.[1];
+      if (docId && (await docsFile(docId, [GUIDE_FOLDER, folderName(n.course)]).catch(() => false))) return { ok: true as const, url: n.doc!, text: `Done. It's in ${GUIDE_FOLDER}, ${n.course}.` };
+      if (docId) return { ok: false as const, text: "I couldn't move it. It's still in your Google Docs." };
+      const d = docRequests(n.title, n.body);
+      const made = await docsCreateIn([GUIDE_FOLDER, folderName(n.course)], n.title, d.text, d.requests);
+      linkNote(n.id, made.url);
+      return { ok: true as const, url: made.url, text: `Done. It's in Google Docs, in ${GUIDE_FOLDER}, ${n.course}.` };
+    } catch (err) {
+      bb("guide", "doc_failed", { error: (err as Error).message.slice(0, 120) });
+      return { ok: false as const, text: "I couldn't save it to Google Docs. It's still in Milo's notes." };
+    }
   });
   handle("kit:notes-ask", (_e, q: string) => askNotes(String(q ?? ""), load<Note[]>("notes.json", [])));
   handle("kit:note-export", (_e, n: Note) => {
