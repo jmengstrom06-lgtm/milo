@@ -252,6 +252,16 @@ export function seenHolder(ttl = 3 * 60e3) {
   };
 }
 export const screenSeen = seenHolder();
+/** What the locate call already read ("look at problem 37", "help me with problem 4": no "handle this" card, so no
+ *  suggest() description): the problem's own words, kept as the screen's description for the class hints. No new
+ *  AI call. Nothing found = nothing noted. (pure) */
+export function seenFromLocate(loc: { found?: boolean; label?: string; problemText?: string } | null | undefined): string {
+  if (!loc?.found) return "";
+  const text = String(loc.problemText ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  const label = String(loc.label ?? "").replace(/^(?:#|no\.?|number|problem|question|q)\s*/i, "").trim();
+  return `${label ? `Problem ${label}: ` : "A problem: "}${text}`.slice(0, 300);
+}
 
 /** The student's class for a D2L course: by its code ("INSC 20153" in "INSC-20153-080"), else its name. (pure) */
 export function classForCourse(course: { name: string; short?: string; code?: string } | null | undefined, classes: TaskClass[]): TaskClass | null {

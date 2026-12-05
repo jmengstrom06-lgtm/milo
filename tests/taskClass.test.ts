@@ -1,7 +1,8 @@
+import fs from "node:fs";
 // Which class a Kit task is for: decided once, in order (named, screen, last task, ask). Pure.
 // Dec 4 2026: a CH08 statistics homework on screen, "make flashcards on this" -> filed under American Writers.
 import { describe, it, expect } from "vitest";
-import { classForCourse, classQuestion, courseForClass, courseIdInUrl, decideClass, fileClash, SAVE_MIN, seenHolder, subjectIn, taskPin, type TaskClass } from "../src/main/taskClass";
+import { classForCourse, classQuestion, courseForClass, courseIdInUrl, decideClass, fileClash, SAVE_MIN, seenFromLocate, seenHolder, subjectIn, taskPin, type TaskClass } from "../src/main/taskClass";
 
 // the owner's real class list (session log, 18:36:00)
 const CRJU: TaskClass = { id: "cmwmii5lb4", name: "Introduction to Criminal Justice", code: "CRJU 20413", subject: "history" };
@@ -212,5 +213,29 @@ describe("the pin and the helpers", () => {
     expect(courseIdInUrl("https://tcu.brightspace.com/d2l/home/123456")).toBe(123456);
     expect(courseIdInUrl("https://tcu.brightspace.com/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1&ou=123456")).toBe(123456);
     expect(courseIdInUrl("https://tcu.brightspace.com/d2l/home")).toBe(0);
+  });
+});
+
+// Integration review, Dec 5 2026: "help me with problem 4" no longer goes through suggest(), which noted what was on
+// screen for the class hints. The locate call's own reading of the problem is noted instead (no new AI call).
+describe("the direct problem path still notes what is on screen", () => {
+  it("the locate result becomes the screen's description (pure)", () => {
+    expect(seenFromLocate({ found: true, label: "#4", problemText: "Find the  z-score\nfor x = 72." })).toBe("Problem 4: Find the z-score for x = 72.");
+    expect(seenFromLocate({ found: true, label: "", problemText: "Compute the mean." })).toBe("A problem: Compute the mean.");
+    expect(seenFromLocate({ found: false, label: "4", problemText: "x" })).toBe("");
+    expect(seenFromLocate({ found: true, label: "4", problemText: "" })).toBe("");
+    expect(seenFromLocate(null)).toBe("");
+    expect(seenFromLocate({ found: true, problemText: "a".repeat(900) }).length).toBe(300);
+  });
+  it("a statistics problem noted this way points the class hint at Statistics", () => {
+    const seen = seenHolder();
+    seen.note(seenFromLocate({ found: true, label: "4", problemText: "Find the z-score and the standard deviation of the sample." }));
+    const d = decideClass({ said: "make flashcards on this", classes, screen: { hints: [seen.recent()] } });
+    expect(d.ask?.options[0]?.id).toBe(STAT.id); // a hint: Statistics first on the card (a hint alone never saves)
+  });
+  it("main.ts notes it in the locate call (every direct look goes through startLocate)", () => {
+    const main = fs.readFileSync("src/main/main.ts", "utf8");
+    const body = main.slice(main.indexOf("async function startLocate("), main.indexOf('ipcMain.handle("milo:look-prepare"'));
+    expect(body).toMatch(/const seen = seenFromLocate\(loc\);\s*if \(seen\) screenSeen\.note\(seen\);/);
   });
 });

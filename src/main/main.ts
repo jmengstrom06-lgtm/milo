@@ -38,7 +38,7 @@ import { findAssignment } from "./assignmentMatch";
 import { undoChanges, type Change, type DocIO } from "./docAgent";
 import { runWebTask } from "./webagent";
 import { registerKit } from "./kitipc";
-import { screenSeen } from "./taskClass";
+import { screenSeen, seenFromLocate } from "./taskClass";
 import { registerLibrary } from "./library";
 import { quitAfterTest, runSelfTest, selfTestOn } from "./selftest";
 import { jobBenchOn, quitAfterBench, runJobBench } from "./jobbench";
@@ -554,7 +554,11 @@ async function startLocate(shot: Shot, cursor: { x: number; y: number }, request
     const d = r.data ?? ({ found: false } as ProblemFound);
     const box = d.found !== false && goodBox(d.target) ? m.toPt(d.target) : null;
     const parts = (Array.isArray(d.parts) ? d.parts : []).filter((p) => p && goodBox(p)).map((p) => ({ label: String(p.label ?? ""), starts: String(p.starts ?? ""), box: m.toPt(p) }));
-    return { found: !!box, box, label: String(d.target_label ?? "").slice(0, 12), problemText: String(d.problem_text ?? "").slice(0, 1500), parts };
+    const loc = { found: !!box, box, label: String(d.target_label ?? "").slice(0, 12), problemText: String(d.problem_text ?? "").slice(0, 1500), parts };
+    // what's on screen, for the class hints (suggest() used to note it before the direct path): no new AI call
+    const seen = seenFromLocate(loc);
+    if (seen) screenSeen.note(seen);
+    return loc;
   })();
   bb("lesson", "locate_start", { which: plausible });
   return prep;
