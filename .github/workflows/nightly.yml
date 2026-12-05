@@ -98,8 +98,8 @@ jobs:
                   const x=p[s]; if (!x || x.kind==="always" || x.kind==="forced") continue;
                   // One week only (Jake, Dec 5): Sunday Dec 6 budget goes to the combined fixes PR, which runs
                   // student, writing and sweep in full on the new code; the weekly full runs move to Tue Dec 8.
-                  if (date==="2026-12-06") { x.mode="off"; x.kind=undefined; x.why="Dec 6: weekly full runs moved to Tue Dec 8 (the day's budget tests the combined fixes PR)"; continue; }
-                  if (date==="2026-12-08") { x.mode="full"; x.kind="weekly"; x.why="Dec 8: this week's full runs, moved from Sunday Dec 6 (oldest full run first, within the budget)"; continue; }
+                  if (date==="2026-12-06") { x.mode="off"; x.kind=undefined; x.why="Dec 6: weekly full runs moved to Tue Dec 8 (the budget that day tests the combined fixes PR)"; continue; }
+                  if (date==="2026-12-08") { x.mode="full"; x.kind="weekly"; x.why="Dec 8: the weekly full runs, moved from Sunday Dec 6 (oldest full run first, within the budget)"; continue; }
                   if ((day==="Wed"||day==="Fri") && x.mode!=="off") { x.mode="off"; x.kind=undefined; x.why=day+": off night, nothing paid (December schedule: samples Mon and Thu, full runs on Sundays)"; }
                   else if (day==="Thu" && x.mode==="off") { x.mode="sample"; x.why="Thu: a sample (December schedule: samples Mon and Thu, full runs on Sundays)"; }
                 }
