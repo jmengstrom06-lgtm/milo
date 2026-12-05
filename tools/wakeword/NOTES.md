@@ -40,6 +40,9 @@ Tried and dropped: scoring the mean of two steps (kills instant hits faster than
 - Fixtures: tests/fixtures/wake is about 6.8 MB (two 2.6 MB no-name files with the real readers). Left as is: a
   squash merge of this branch keeps only the final copy; a plain merge also keeps the older blobs (about 3 MB).
 
+- After the hold change: typecheck clean; vitest 3328 passed, 1 skipped; smoke under Xvfb: all 16 flows PASS
+  (math-sandbox left out), wake_engine_ready strict 0.98 unsure 0.05.
+
 ## Resume
 - Training: `python3 tools/wakeword/train.py --data /tmp/ww/data --out /tmp/ww/m5/milo-wake.onnx --epochs 32 --ch 32,64,64,96,96 --fc 128 --cache /tmp/ww/streams5.pkl --threads 2 > /tmp/ww/logs/train_m5.log`
   (weights so far: /tmp/ww/streams5.pkl.weights.pt, saved each epoch).
