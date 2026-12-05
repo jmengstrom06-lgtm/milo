@@ -6,7 +6,7 @@ Everything here costs $0: no paid AI or speech calls. Nothing in this folder shi
 ## What you need
 
 ```
-pip install torch onnx onnxscript onnxruntime kokoro-onnx piper-tts soundfile scipy numpy
+pip install torch onnx onnxscript onnxruntime kokoro-onnx piper-tts sherpa-onnx soundfile scipy numpy
 ```
 
 Downloads (all from GitHub; put them where you like and point the scripts at them):
@@ -14,6 +14,7 @@ Downloads (all from GitHub; put them where you like and point the scripts at the
 | What | Where | License | Used for |
 |---|---|---|---|
 | Kokoro-82M voices (`kokoro-v1.0.onnx`, `voices-v1.0.bin`) | github.com/thewh1teagle/kokoro-onnx/releases (model-files-v1.0) | Apache 2.0 | training |
+| MeloTTS English (5 accents: US, British, Indian, Australian, default) | github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-melo-tts-en.tar.bz2 | MIT (MyShell.ai) | training |
 | Piper `en_US-libritts-high` (904 speakers) | github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-libritts-high.tar.bz2 | trained from scratch on LibriTTS, CC BY 4.0 | training |
 | LibriSpeech subset (real readers, ~58 min) | `git clone --depth 1 https://github.com/csukuangfj/librispeech-subset` | CC BY 4.0 | dev-clean: training. test-clean: measuring only |
 | Piper `libritts_r-medium`, `vctk-medium`, `ryan`, `amy`, `joe`, `alba` | same sherpa-onnx release page (`vits-piper-<name>.tar.bz2`) | fine-tuned from "lessac" (research-only) and/or non-commercial data | **measuring only, never training** |
@@ -28,17 +29,26 @@ export WAKE_GUTENBERG=<unzipped gutenberg folder>
 # 1. training audio
 python3 tools/wakeword/gen_tts.py --split train --out $D --kokoro $K --shard 0/2      # and --shard 1/2, in parallel
 python3 tools/wakeword/gen_piper_train.py --out $D --piper $P --shard 0/2             # and --shard 1/2
+python3 tools/wakeword/gen_melo_train.py --out $D --melo $M --shard 0/2               # and --shard 1/2 (M = vits-melo-tts-en)
 python3 tools/wakeword/prep_librispeech.py --src $LS --out $D
 
 # 2. audio the model never trains on (other voices, another TTS engine, real readers)
 python3 tools/wakeword/gen_tts.py --split test --out $D --kokoro $K
 python3 tools/wakeword/gen_piper_eval.py --out $D --piper $P --shard 0/2              # and --shard 1/2
 
-# 3. train (about an hour on 2 cores), then pick thresholds on voices held back from training
-python3 tools/wakeword/train.py --data $D --out assets/wake/milo-wake.onnx --epochs 30 --cache /tmp/ww/streams.pkl
+# 3. train the two nets (about 1 h and 1.3 h on 2 cores), then put them in one file
+python3 tools/wakeword/train.py --data $D --out /tmp/ww/m4/milo-wake.onnx --epochs 30 --cache /tmp/ww/streams4.pkl
+#   m5: two more Piper passes first (gen_piper_train.py's docstring: --tag b, --tag c), then a wider net
+python3 tools/wakeword/train.py --data $D --out /tmp/ww/m5/milo-wake.onnx --epochs 32 --ch 32,64,64,96,96 --fc 128 --cache /tmp/ww/streams5.pkl --threads 2
+python3 tools/wakeword/ensemble.py /tmp/ww/m4/milo-wake.onnx /tmp/ww/m5/milo-wake.onnx assets/wake/milo-wake.onnx
+#   (m4 was trained before the b and c passes existed: to remake it exactly, move manifest.piperb*/piperc* aside first)
+
+# 3b. thresholds: picked on the DEV sets only (voices held back from training + the Kokoro test voices)
 python3 tools/wakeword/make_clipset.py --data $D --set val
+python3 tools/wakeword/make_clipset.py --data $D --set test
 python3 tools/wakeword/fast_trace.py $D/clipset_val assets/wake/milo-wake.onnx /tmp/ww/val.json
-npm run eval:wake -- $D/clipset_val --trace /tmp/ww/val.json --pick
+python3 tools/wakeword/fast_trace.py $D/clipset_test assets/wake/milo-wake.onnx /tmp/ww/test.json
+python3 tools/wakeword/pick.py --val /tmp/ww/val.json --val-dir $D/clipset_val --test /tmp/ww/test.json --test-dir $D/clipset_test --out assets/wake/milo-wake.json
 
 # 4. the honest report: the held-out set
 python3 tools/wakeword/make_clipset.py --data $D --set heldout
@@ -65,8 +75,15 @@ python3 tools/wakeword/fixture_features.py        # only if features.py changed
 
 ## Files
 
-- `texts.py` what is said. `gen_tts.py`, `gen_piper_train.py`, `gen_piper_eval.py`, `prep_librispeech.py` make the clips.
+- `texts.py` what is said. `gen_tts.py`, `gen_piper_train.py`, `gen_melo_train.py`, `gen_piper_eval.py`, `prep_librispeech.py` make the clips.
 - `augment.py` rooms, mics, noise (all made from numbers or from our own clips). `features.py` the log-mel the app
   also computes (`src/main/wakeFeatures.ts`; a test checks they match).
-- `train.py` the model. `make_clipset.py` long recordings with the name at known places. `evalClips.ts` streams them
+- `train.py` one net. `ensemble.py` two nets in one file (their mean). `pick.py` the thresholds (dev sets only). `make_clipset.py` long recordings with the name at known places. `evalClips.ts` streams them
   through the app's real engine (`npm run eval:wake`). `fast_trace.py` the same scores, batched.
+
+## In vitest, and the full set
+
+- `npx vitest run tests/wakeEngine.test.ts`: the real shipped model on `tests/fixtures/wake` (6 names quiet + 6 noisy,
+  the Dec 4 near misses, about a minute of real readers). About 3 s.
+- `npm run eval:wake -- <clip set>`: the full sets (held-out: about an hour through the real engine code, or minutes
+  with `--trace`). $0: no network, no paid calls. Not part of vitest.

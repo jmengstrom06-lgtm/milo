@@ -16,8 +16,11 @@ model on the Mac in a fraction of a second, with the whisper check as backup.
 | espeak-ng (turns text into phonemes for Kokoro, at data time only) | GPL-3 | Fine: a tool we run, not shipped. Its output isn't covered. |
 | Text | Our own sentences + Project Gutenberg (public domain, NLTK's selection) | Fine. |
 | Noise, music, rooms | Made from numbers (`tools/wakeword/augment.py`) | Fine. |
-| Ruled out | Porcupine (paid). Piper voices (each voice has its dataset's license, some non-commercial; their host was blocked anyway). Real speech corpora such as LibriSpeech (CC BY 4.0 would be fine, but openslr.org, Hugging Face and archive.org are blocked here). | |
-
+| Piper `en_US-libritts-high` (904 speakers) | Model card: "Trained from scratch on train-clean-360" (LibriTTS, CC BY 4.0). Run with piper-tts (GPL-3, a tool only). | Fine for training, with credit (assets/wake/LICENSE.md). |
+| MeloTTS English (5 accents) | MIT (MyShell.ai), run with sherpa-onnx (Apache 2.0) | Fine for training. |
+| LibriSpeech dev-clean / train-clean-100 subset (real readers, never the name) | CC BY 4.0 | Fine for training, with credit. test-clean: measuring only. |
+| Other Piper voices (libritts_r, vctk, ryan, amy, joe, alba) | Model cards: fine-tuned from "lessac" (research-only dataset) and/or non-commercial data | **Measuring only, never training.** |
+| Ruled out | Porcupine (paid). | |
 Verdict: clean path found and used. If Jake wants the stronger Google embedding later: allow kaggle.com (or
 tfhub.dev) on the network, convert Google's model ourselves, confirm its Apache 2.0 page, retrain the classifier.
 
@@ -25,10 +28,14 @@ tfhub.dev) on the network, convert Google's model ourselves, confirm its Apache 
 
 - `src/main/wakeFeatures.ts`: 16 kHz audio, 25 ms windows every 10 ms, 40 log-mel bands. Same numbers as the
   training side (`tools/wakeword/features.py`); a test checks they match.
-- `src/main/wakeEngine.ts`: every 80 ms, the model scores the last 1.0 s. `strict` hit = open the line now.
-  `unsure` hit = the whisper check on the Mac confirms first. 1.5 s refractory. Runs in the main process on
-  onnxruntime-node, 1 thread. The line opens ~200 ms before the moment it fired (about where the name ended), so the
-  first word of the request isn't clipped; nothing said before the name is ever sent.
+- `src/main/wakeEngine.ts`: every 80 ms, the model scores the last 1.0 s. `strict` hit = wake now. `unsure` hit = the
+  whisper check on the Mac confirms first. 1.5 s refractory. Runs in the main process on onnxruntime-node, 1 thread.
+  The line opens exactly at the hit (it fires about 50 ms before the name fades): nothing said before it is sent.
+- A strict hit is an UNPROVEN wake: chime, listening and the line from the hit at once, but no trust (no follow
+  window, nothing learned, nothing changing without a click) until whisper on the Mac also hears the exact name, in
+  the background. If whisper hears no name (or only a mishearing), the line is thrown away on the Mac, the stream
+  closes at once and the go-ahead window closes: at most about a second (hit to whisper's answer) has left the Mac,
+  and nothing of it is acted on. For 30 s after that, strict hits are checked by whisper BEFORE he wakes.
 - `src/renderer/ears.ts`: the mic sends every frame (hands-free, mic on, Milo not talking, not quiet hours). Strict
   hit: chime and listening at once, the go-ahead window opens, the line streams from the hit. While the engine hears a
   whole line, the slow whisper checks are skipped for it. Engine not loaded, failed, stuck (2 s) or paused: the
@@ -43,20 +50,36 @@ tfhub.dev) on the network, convert Google's model ourselves, confirm its Apache 
 
 ## Retrain
 
-```
-pip install --break-system-packages torch onnx onnxscript kokoro-onnx soundfile scipy
-# kokoro-v1.0.onnx and voices-v1.0.bin from github.com/thewh1teagle/kokoro-onnx/releases (model-files-v1.0)
-# gutenberg.zip from raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/, unzipped
-python3 tools/wakeword/gen_tts.py --split train --out $DATA --kokoro $KOKORO --shard 0/2   # and 1/2, in parallel
-python3 tools/wakeword/gen_tts.py --split test  --out $DATA --kokoro $KOKORO --shard 0/2   # and 1/2
-python3 tools/wakeword/train.py --data $DATA --out assets/wake/milo-wake.onnx
-python3 tools/wakeword/make_clipset.py --data $DATA --set val && npm run eval:wake -- $DATA/clipset_val --pick
-python3 tools/wakeword/make_clipset.py --data $DATA --set test && npm run eval:wake -- $DATA/clipset_test
-```
+Every step, with the downloads and their licenses: `tools/wakeword/README.md`. Running notes (every model tried,
+with scores): `tools/wakeword/NOTES.md`.
 
-The clip audio is not committed (hundreds of MB). `tests/fixtures/wake/` holds a small fixed sample that vitest runs
-through the real model.
+## Measured (Dec 4 2026, the shipped model: m4 + m5 averaged, 3.1 MB, strict 0.98 / unsure 0.05)
 
-## Results
+Thresholds picked on dev voices only (`pick.py`). Held-out set: 856 names quiet and 856 noisy, 214 voices of another
+TTS engine the model never heard; 3.57 h of talk without the name (0.80 h of it real people reading).
 
-See "Measured" below (filled in by the run that produced the shipped model).
+| | Quiet | Noisy | Target |
+|---|---|---|---|
+| Names found (strict, or unsure and whisper confirms) | 97.8% | 96.7% | 97% |
+| Instant (strict alone: chime well under 300 ms) | 50.0% | 37.7% | (all, ideally) |
+| Strict false wakes on ordinary talk | 0 in 3.57 h | | at most 1 per 8 h |
+| Strict hits on sound-alike phrases ("my low", "mylo") | 51 of 670 homophone clips, 6 of 3,202 near misses | | whisper refuses these |
+| When it fires, vs the end of the name | p50 -41 ms, p90 +20 ms (plus a 64 ms mic frame and IPC) | | |
+| CPU (both nets + features) | 0.88% of one 2.3 GHz Xeon core | | under 3% of one M1 core |
+
+How much to trust it:
+- Every name in the held-out set is a TTS voice, and its noise is made like the training noise. Real students into
+  a MacBook mic will do worse. Read these as an upper bound.
+- British voices (VCTK) are the weakest group. Only about half the names are instant; the rest wait for whisper
+  (about 0.5 to 1.5 s), so "under 300 ms" holds for about half of real wakes at best.
+- 0 false wakes in 3.57 h does not prove "at most 1 per 8 h": that needs about 24 h of ordinary talk with none.
+- The whisper gate still checks every line the engine didn't wake on, so a missed name is slower, never lost.
+
+To close the gap, real recordings (consented, kept for training, never from users' sessions without a clear opt-in):
+- About 50 people (more is better: 100), mixed accents and genders, each saying "Milo" / "Hey Milo" 20 to 30 times:
+  alone, before a request, mid-sentence, fast and slow, at 0.5 m and 2 m from a MacBook's built-in mic.
+- Conditions: a quiet room, a dorm room with music or TV, a cafe or dining hall, a lecture hall, AirPods mic too.
+- Plus 20 to 30 h of ordinary student talk with no "Milo" in it (lectures, study groups, TV) from the same mics, for
+  false wakes. Then: fine-tune on it, re-pick thresholds on a held-back slice, measure on people never used.
+- On Jake's Mac, the session log already counts the real numbers: `"wake_engine_second"` (whisper's verdict on
+  every strict hit) and `"wake_refused"`.
