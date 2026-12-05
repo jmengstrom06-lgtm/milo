@@ -181,7 +181,7 @@ function build(dir, prev, expected = EXPECTED, history = prev ? [prev] : []) {
   const ran = rows.filter((r) => !notRun(r));
   const when = new Date().toLocaleString("en-US", { timeZone: "America/Chicago", dateStyle: "medium", timeStyle: "short" });
   const lines = [`# Milo nightly: ${bad.length ? `${bad.length} failing` : ran.length ? "all green" : "nothing ran (all off)"}`, ``, ran.length === rows.length ? `${when} CT. ${rows.length - bad.length} of ${rows.length} passed.` : `${when} CT. ${ran.length - bad.length} of ${ran.length} run passed; ${rows.length - ran.length} off tonight (not run).`, ``, `| Test | Result | Score | Run | Time | AI cost |`, `|---|---|---|---|---|---|`];
-  for (const r of rows) lines.push(`| ${r.suite} | ${r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : r.mode === "blocked" ? "blocked (budget)" : r.mode === "off" ? "off night" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
+  for (const r of rows) lines.push(`| ${r.suite} | ${notRun(r) ? "not run" : r.ok ? "pass" : "**FAIL**"} | ${(r.score || "").replace(/\|/g, "/")} | ${r.mode === "sample" ? `sample ${r.cases || ""}`.trim() : r.mode === "pr" ? "PR slice" : r.mode === "blocked" ? "blocked (budget)" : r.mode === "off" ? "off night" : "full"} | ${Math.round(r.seconds / 60)}m | ${money(r.cost_usd)} |`);
   let vs;
   const card = scorecard(rows);
   try { vs = compare(prev, card); } catch (e) { vs = [`Scorecard comparison unavailable (${e.message}).`]; }

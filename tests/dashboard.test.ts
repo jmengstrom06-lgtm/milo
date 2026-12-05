@@ -228,3 +228,66 @@ describe("dashboard: command line and the nightly", () => {
     expect(yml).not.toMatch(/pages|deploy-pages|upload-pages-artifact/i);
   });
 });
+
+describe("dashboard: off nights are not passes (Dec 5)", () => {
+  const off = (suite: string): S => ({ suite, ok: true, seconds: 0, cost_usd: 0, mode: "off" });
+  const D1 = "2026-11-30T08:30:00Z", D2 = "2026-12-01T08:30:00Z", D3 = "2026-12-02T08:30:00Z";
+
+  it("a failure followed by an off night stays failing: never 'Fixed', never 'All passed'", () => {
+    const vw = v(jsonl(night(D1, [s("classes", true, 40, 40), s("unit", true)]), night(D2, [s("classes", false, 30, 40), s("unit", true)]), night(D3, [off("classes"), s("unit", true)])));
+    const c = area(vw, "classes");
+    expect(c.state).toBe("fail");
+    expect(c.change.text).not.toBe("Fixed");
+    expect(c.failingSince).toMatchObject({ nights: 1 });
+    expect(vw.status).toBe("fail");
+    expect(vw.title).not.toBe("All passed");
+    expect(vw.failing.map((f) => f.name)).toContain(c.name);
+    expect(vw.detail).toContain("still failing from their last run");
+  });
+
+  it("an off night after a pass is shown as not run, not as a pass", () => {
+    const vw = v(jsonl(night(D2, [s("classes", true, 40, 40), s("unit", true)]), night(D3, [off("classes"), s("unit", true)])));
+    const c = area(vw, "classes");
+    expect(c.state).toBe("off");
+    expect(c.change.kind).toBe("none");
+    expect(c.change.text).toBe("Not run (off night)");
+    expect(vw.status).toBe("pass");
+    expect(vw.title).not.toBe("All passed");
+    expect(vw.detail).toContain("not run");
+    // the trend has a gap on the off night, not a 100% point
+    expect(c.trend[c.trend.length - 1].rate).toBeNull();
+    // the per-night bar counts only areas that ran
+    expect(vw.overall[vw.overall.length - 1]).toMatchObject({ ok: 1, total: 1 });
+    const html = d.dashboard(jsonl(night(D2, [s("classes", true, 40, 40), s("unit", true)]), night(D3, [off("classes"), s("unit", true)])), { now: NOW });
+    expect(html).toContain("Not run");
+  });
+
+  it("after an off night, a run is compared with the last night it really ran", () => {
+    const vw = v(jsonl(night(D1, [s("classes", true, 40, 40)]), night(D2, [off("classes")]), night(D3, [s("classes", false, 30, 40)])));
+    expect(area(vw, "classes").change.text).toBe("Broke");
+    const vw2 = v(jsonl(night(D1, [s("classes", false, 30, 40)]), night(D2, [off("classes")]), night(D3, [s("classes", false, 30, 40)])));
+    // failing on both real runs: the streak counts the real runs, the off night neither breaks nor adds to it
+    expect(area(vw2, "classes").failingSince).toMatchObject({ nights: 2 });
+  });
+
+  it("off last night and never run before, then runs: 'New', not 'Same'", () => {
+    const vw = v(jsonl(night(D2, [off("classes"), s("unit", true)]), night(D3, [s("classes", true, 40, 40), s("unit", true)])));
+    expect(area(vw, "classes").change.text).toBe("New");
+  });
+
+  it("a night where everything was off never reads green", () => {
+    const vw = v(jsonl(night(D3, [off("classes"), off("router")])));
+    expect(vw.status).not.toBe("pass");
+    expect(vw.title).toBe("Nothing ran (all off)");
+  });
+
+  it("a failing streak that reaches back to the start of the history says 'at least', even past an off night", () => {
+    const vw = v(jsonl(night(D1, [off("classes")]), night(D2, [s("classes", false, 30, 40)]), night(D3, [s("classes", false, 30, 40)])));
+    expect(area(vw, "classes").failingSince).toMatchObject({ nights: 2, atLeast: true });
+  });
+
+  it("an off row that says it failed is still a failure", () => {
+    const vw = v(jsonl(night(D3, [{ suite: "classes", ok: false, seconds: 0, cost_usd: 0, mode: "off" }])));
+    expect(area(vw, "classes").state).toBe("fail");
+  });
+});
