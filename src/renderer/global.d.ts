@@ -253,7 +253,23 @@ declare global {
         /** A new discussion ask while a draft is open: the question to ask first, or null. */
         draftGuard: (ask: string) => Promise<string | null>;
       };
-      look: (mode: MiloMode, request: string, focus?: MiloBox | null, again?: MiloAgain | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; plan?: MiloPlan | null; area?: boolean; label?: string } | Err>;
+      look: (mode: MiloMode, request: string, focus?: MiloBox | null, again?: MiloAgain | null, opts?: { stream?: boolean } | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; plan?: MiloPlan | null; area?: boolean; label?: string; cached?: boolean; streamed?: boolean } | Err>;
+      /** Take the screenshot now (quietly), for a look that is about to start. */
+      precapture: () => Promise<{ ok: boolean }>;
+      /** Forget reusable lessons ("explain it differently"). */
+      lookForget: () => void;
+      /** The fast look's progress: captured, located (the box), each lesson line, restart, done. */
+      onLookProgress: (fn: (ev: import("../main/lookFast").LookEvent | { kind: "captured"; early?: boolean }) => void) => () => void;
+      /** A chat answer, streamed: onAskChunk gets its text as it arrives; resolves to the whole answer. */
+      askStream: (id: string, history: { role: "user" | "assistant"; content: string }[], remember?: boolean) => Promise<{ ok: boolean; text: string }>;
+      /** An answer started early (remember=false) was used: let Milo note it like any other. */
+      askUsed: (id: string) => void;
+      /** Stop a streamed answer (and stop paying for it). */
+      askAbort: (id: string) => void;
+      /** The picture and the small locate call only, for an ask that is about to be decided (no lesson yet). */
+      lookPrepare: (request: string) => Promise<{ ok: true; box: MiloBox; label: string } | { ok: false; which?: boolean }>;
+      lookPrepareDrop: () => void;
+      onAskChunk: (fn: (c: { id: string; text: string }) => void) => () => void;
       regionCheck: () => Promise<{ ok: true; moved: boolean }>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;
       check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string } } | Err>;

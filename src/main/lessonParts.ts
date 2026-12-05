@@ -93,6 +93,38 @@ export function acceptRefine(refined: PBox, first: PBox): boolean {
 }
 
 /**
+ * The claimed parts that are really there: every label printed in the problem's own text (a run a, b, c…), each
+ * with its own place inside the problem's box, no two in the same place. Sorted in problem order. (pure)
+ */
+export function checkParts(problemText: string, box: PBox, rawParts: RawPart[] = []): { ok: true; sorted: { p: RawPart; l: string }[] } | { ok: false; why: string } {
+  const claimed = (Array.isArray(rawParts) ? rawParts : []).filter(Boolean);
+  if (claimed.length < 2) return { ok: false, why: claimed.length ? "one_part" : "no_parts" };
+  const labels = claimed.map((p) => core(p.label));
+  const family = familyOf(labels);
+  if (!family) return { ok: false, why: "bad_label" };
+  if (new Set(labels).size !== labels.length) return { ok: false, why: "repeated_label" };
+  // really in the problem: each label is printed in the problem's own text
+  const printed = printedParts(problemText, family);
+  if (!printed.length) return { ok: false, why: "no_markers_in_text" };
+  if (labels.some((l) => !printed.includes(l))) return { ok: false, why: "label_not_in_text" };
+  // problem order (A, B, C), whatever order the model listed them in
+  const sorted = claimed.map((p, i) => ({ p, l: labels[i] })).sort((a, b) => printed.indexOf(a.l) - printed.indexOf(b.l));
+  // each has its own place on screen, inside the problem
+  const pad = { x: box.x - 24, y: box.y - 24, width: box.width + 48, height: box.height + 48 };
+  for (const { p } of sorted) {
+    if (!okBox(p.box)) return { ok: false, why: "bad_box" };
+    if (overlap(p.box, pad) < 0.6 * area(p.box)) return { ok: false, why: "box_outside_problem" };
+  }
+  for (let i = 0; i < sorted.length; i++)
+    for (let j = i + 1; j < sorted.length; j++) {
+      const a = sorted[i].p.box!;
+      const b = sorted[j].p.box!;
+      if (overlap(a, b) > 0.8 * Math.min(area(a), area(b))) return { ok: false, why: "boxes_same_place" };
+    }
+  return { ok: true, sorted };
+}
+
+/**
  * Turn a lesson into its plan. Parts are kept only when every one of them is really printed in the problem's
  * text, has its own place inside the problem's box, and has something to say. Anything else is ONE problem.
  */
@@ -102,33 +134,11 @@ export function planLesson(lesson: LessonLike, box: PBox, rawParts: RawPart[] = 
   const problem = String(lesson.target_label ?? "").replace(/^(?:#|no\.?|number|problem|question|q)\s*/i, "").trim().slice(0, 8);
   const single = (why: string): LessonPlan => ({ parts: [{ label: "", box, steps: all, answer: "" }], order: all, problem, total: 1, note: "", why });
 
-  const claimed = (Array.isArray(rawParts) ? rawParts : []).filter(Boolean);
-  if (claimed.length < 2) return single(claimed.length ? "one_part" : "no_parts");
   // parts that can't be found are never shown and never announced: it is simply one problem
   const fail = (why: string) => single(why);
-
-  const labels = claimed.map((p) => core(p.label));
-  const family = familyOf(labels);
-  if (!family) return fail("bad_label");
-  if (new Set(labels).size !== labels.length) return fail("repeated_label");
-  // really in the problem: each label is printed in the problem's own text
-  const printed = printedParts(String(lesson.problem_text ?? ""), family);
-  if (!printed.length) return fail("no_markers_in_text");
-  if (labels.some((l) => !printed.includes(l))) return fail("label_not_in_text");
-  // problem order (A, B, C), whatever order the model listed them in
-  const sorted = claimed.map((p, i) => ({ p, l: labels[i] })).sort((a, b) => printed.indexOf(a.l) - printed.indexOf(b.l));
-  // each has its own place on screen, inside the problem
-  const pad = { x: box.x - 24, y: box.y - 24, width: box.width + 48, height: box.height + 48 };
-  for (const { p } of sorted) {
-    if (!okBox(p.box)) return fail("bad_box");
-    if (overlap(p.box, pad) < 0.6 * area(p.box)) return fail("box_outside_problem");
-  }
-  for (let i = 0; i < sorted.length; i++)
-    for (let j = i + 1; j < sorted.length; j++) {
-      const a = sorted[i].p.box!;
-      const b = sorted[j].p.box!;
-      if (overlap(a, b) > 0.8 * Math.min(area(a), area(b))) return fail("boxes_same_place");
-    }
+  const checked = checkParts(String(lesson.problem_text ?? ""), box, rawParts);
+  if (!checked.ok) return fail(checked.why);
+  const sorted = checked.sorted;
 
   // every step belongs to a part: its own tag, else the part of the step before it (the first part to begin with)
   const parts: PlanPart[] = sorted.map(({ p, l }) => ({ label: l.toUpperCase(), box: p.box!, steps: [], answer: String(p.answer ?? "").trim() }));
@@ -210,6 +220,9 @@ export type RunEnd =
   | { end: "interrupted"; step: number } // they barged in: `step` is where to pick back up
   | { end: "cancelled" };
 export type RunDeps = {
+  /** A lesson still being written (LiveLesson.waitFor): resolves true once step k of part p exists, false when
+   *  that part has no more steps coming. Without it the plan is complete. */
+  more?: (part: number, k: number) => Promise<boolean>;
   /** Speak one line. onChunk(i) fires when chunk i of this line STARTS playing (the voice engine's event). */
   say: (text: string, onChunk: (chunk: number) => void) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
@@ -235,10 +248,13 @@ export async function runParts(
   d: RunDeps
 ): Promise<RunEnd> {
   for (let p = Math.max(0, o.fromPart); p < plan.parts.length; p++) {
-    const part = plan.parts[p];
-    for (const i of part.steps) {
-      if (o.fromStep !== undefined && p === o.fromPart && i < o.fromStep) continue;
+    // (a lesson still being written: the next line of this part may not exist yet; wait for it, or for the part to
+    // end. The part is read afresh each time: a live plan can drop parts the lesson never tagged.)
+    for (let k = 0; k < (plan.parts[p]?.steps.length ?? 0) || (d.more && (await d.more(p, k))); k++) {
       if (!d.alive()) return { end: "cancelled" };
+      const i = plan.parts[p]?.steps[k];
+      if (i === undefined) break;
+      if (o.fromStep !== undefined && p === o.fromPart && i < o.fromStep) continue;
       d.onStep(i);
       await Promise.all([
         d.say(steps[i].say, (chunk) => {
@@ -249,9 +265,15 @@ export async function runParts(
       if (!d.alive()) return { end: "cancelled" };
       if (d.interrupted()) return { end: "interrupted", step: nextStep(plan, i) };
     }
+    const part = plan.parts[p];
+    if (!part) break;
     if (o.only) return { end: "done" };
+    if (!part.steps.length) continue; // (a live part that got no lines: nothing was said, so no "Ready for…?")
     const next = plan.parts[p + 1];
     if (next && o.mode !== "do" && !o.flow) {
+      // a lesson still being written: ask about part B only once part B really has a line (never about nothing)
+      if (d.more && !(await d.more(p + 1, 0))) continue;
+      if (!d.alive()) return { end: "cancelled" };
       await d.sleep(PART_PAUSE_MS);
       if (!d.alive()) return { end: "cancelled" };
       await d.say(readyLine(next.label), () => {}); // the box stays on this part until the next one is spoken
@@ -632,5 +654,106 @@ export class OpeningAsk {
     }
     this.clear(); // answered, or an unrelated request: either way the question is over
     return a ? { ...a, said } : null;
+  }
+}
+
+// ---- a lesson still being written (Dec 4: the whole lesson used to be written before he said a word) ----------
+
+/** The plan for a problem whose place is known but whose lines are still coming: the parts (A, B, C) with their
+ *  own boxes, kept only when really printed in the problem (checkParts); else one problem. No steps yet. (pure) */
+export function livePlan(problemText: string, box: PBox, rawParts: RawPart[] = [], label = ""): LessonPlan {
+  const problem = String(label ?? "").replace(/^(?:#|no\.?|number|problem|question|q)\s*/i, "").trim().slice(0, 8);
+  const c = checkParts(problemText, box, rawParts);
+  if (!c.ok) return { parts: [{ label: "", box, steps: [], answer: "" }], order: [], problem, total: 1, note: "", why: c.why };
+  const parts = c.sorted.map(({ p, l }) => ({ label: l.toUpperCase(), box: p.box!, steps: [] as number[], answer: String(p.answer ?? "").trim() }));
+  return { parts, order: [], problem, total: parts.length, note: "", why: "ok" };
+}
+
+const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+/** The one short line he says the moment the box lands: "Problem 37." It promises no parts: the locate call's
+ *  parts are only confirmed when the lesson's own lines name them (then "three parts" may be said). (pure) */
+export function locateLine(plan: Pick<LessonPlan, "problem" | "total" | "parts">, confirmed = false): string {
+  const n = Math.max(plan.total ?? 0, plan.parts.length);
+  const parts = confirmed && n > 1 && plan.parts[0]?.label ? `${COUNT[n] ?? n} parts` : "";
+  if (plan.problem) return `Problem ${plan.problem}${parts ? `, ${parts}` : ""}.`;
+  return parts ? `This one has ${parts}.` : "Found it.";
+}
+
+/**
+ * A lesson whose lines arrive one at a time (streamed). Each line joins its part (its own tag, else the latest part
+ * that has started). A part is complete when the lesson ends, or when it has lines and a later part has started:
+ * a part with no lines yet keeps waiting (a part B line arriving first never makes part A skipped for good).
+ * If the lesson's first line names no part the locate call found, the parts are dropped: one problem, one box.
+ * The arrays are shared: plan.parts[i].steps and steps grow in place.
+ */
+export class LiveLesson {
+  readonly steps: PStep[] = [];
+  done = false;
+  private cur = -1;
+  private waiters: (() => void)[] = [];
+  constructor(readonly plan: LessonPlan, private whole?: PBox) {}
+  /** A complete line arrived. Returns its index. */
+  add(step: PStep): number {
+    const i = this.steps.length;
+    this.steps.push(step);
+    const l = core(step?.part);
+    let at = l ? this.plan.parts.findIndex((p) => p.label === l.toUpperCase()) : -1;
+    if (i === 0 && this.plan.parts.length > 1 && at < 0) {
+      // the lesson doesn't tag the parts the locate call found: never "Ready for part B?" about nothing
+      const box = this.whole ?? this.plan.parts[0].box;
+      this.plan.parts = [{ label: "", box, steps: [], answer: "" }];
+      this.plan.total = 1;
+      this.plan.why = "lesson_untagged";
+    }
+    if (this.plan.parts.length === 1) at = 0;
+    if (at < 0) at = Math.max(0, this.cur); // untagged: the part being written
+    this.cur = Math.max(this.cur, at); // (never backward: a late part A line joins part A, the next untagged one stays put)
+    this.plan.parts[at].steps.push(i);
+    this.plan.order = this.plan.parts.flatMap((p) => p.steps);
+    this.wake();
+    return i;
+  }
+  /** The lesson's own lines name the parts (so "three parts" is true). */
+  get confirmed() {
+    return this.plan.parts.length > 1 && this.plan.parts.filter((p) => p.steps.length).length > 0;
+  }
+  private linesEnded = false;
+  /** The lesson has written all its lines (only a check's note may still come). */
+  endLines() {
+    this.linesEnded = true;
+    this.wake();
+  }
+  /** No more lines are coming (the lesson is finished, or it failed). */
+  finish() {
+    this.done = true;
+    this.wake();
+  }
+  /** Is part p complete? The lesson ended, or the lesson has clearly moved on: since part p's last line, two
+   *  lines for later parts have arrived (one stray part B line doesn't close part A: a later A line is still said
+   *  before B). A part with no lines yet stays open until the lesson ends (never skipped for good). */
+  partDone(p: number) {
+    if (this.done) return true;
+    const part = this.plan.parts[p];
+    if (!part || !part.steps.length) return false;
+    // all lines are written: every part but the last one with lines is complete (the last waits for the checks)
+    if (this.linesEnded && this.plan.parts.slice(p + 1).some((q) => q.steps.length)) return true;
+    const last = part.steps[part.steps.length - 1];
+    const later = this.plan.parts.slice(p + 1).reduce((n, q) => n + q.steps.filter((i) => i > last).length, 0);
+    return later >= 2;
+  }
+  /** Resolves true once line k of part p exists, false when that part has no more lines coming. */
+  async waitFor(p: number, k: number): Promise<boolean> {
+    for (;;) {
+      const part = this.plan.parts[p];
+      if (!part) return false;
+      if (k < part.steps.length) return true;
+      if (this.partDone(p)) return false;
+      await new Promise<void>((r) => this.waiters.push(r));
+    }
+  }
+  private wake() {
+    const w = this.waiters;
+    this.waiters = [];
+    w.forEach((f) => f());
   }
 }
