@@ -87,9 +87,18 @@ export function mayConfirm(card: Pick<Card, "needsOk">, line: { heardWake: boole
  *  listening state alone shows he woke. (pure) */
 export function chimeAllowed(s: { sounds: boolean; voice: boolean; quiet?: boolean; quietFrom?: number; quietTo?: number; hour: number }): boolean {
   if (!s.sounds || !s.voice) return false;
-  if (!s.quiet || s.quietFrom == null || s.quietTo == null || s.quietFrom === s.quietTo) return true;
-  const inQuiet = s.quietFrom < s.quietTo ? s.hour >= s.quietFrom && s.hour < s.quietTo : s.hour >= s.quietFrom || s.hour < s.quietTo;
-  return !inQuiet;
+  return !inQuietHours(s);
+}
+/** Quiet hours are on and this hour is inside them (ranges may cross midnight). (pure) */
+export function inQuietHours(s: { quiet?: boolean; quietFrom?: number; quietTo?: number; hour: number }): boolean {
+  if (!s.quiet || s.quietFrom == null || s.quietTo == null || s.quietFrom === s.quietTo) return false;
+  return s.quietFrom < s.quietTo ? s.hour >= s.quietFrom && s.hour < s.quietTo : s.hour >= s.quietFrom || s.hour < s.quietTo;
+}
+
+/** Live words under Milo: only for a line said after a wake ("Milo" heard on this Mac in it, or said in the
+ *  go-ahead window it opened), or push-to-talk. Never for a line without a wake (room talk, a follow-up). (pure) */
+export function showLiveWords(l: { pushToTalk: boolean; wokeLine: boolean; goAheadLine: boolean }): boolean {
+  return l.pushToTalk || l.wokeLine || l.goAheadLine;
 }
 
 /** The hint when he keeps missing his name: 3 lines in a row dropped within a minute while the student's own
@@ -145,36 +154,66 @@ export class WakeFlow {
   private lineAt = 0;
   private timer: unknown = null;
   private fuzzyAt = 0;
+  private unproven = false;
   constructor(private d: WakeDeps) {}
 
   /** alone = only "(hey) Milo" was said. Otherwise the rest of the line is the request and is already on its way. */
   /** fuzzy = the name was only a mishearing ("My low."): a guess. He still chimes and holds the window for one
    *  line, but nothing is trusted: lastTrustedAt doesn't move and no follow window is opened or extended. */
-  wake(alone: boolean, fuzzy = false) {
+  /** unproven = the wake engine was sure, but whisper on this Mac hasn't backed it yet. He chimes and listens at
+   *  once and holds the window for one line (so the request isn't lost), but like a guess it earns no trust and no
+   *  follow window until proven() says the exact name was heard. (Not rationed like a guess: this IS his fast ear.) */
+  wake(alone: boolean, fuzzy = false, unproven = false) {
     const now = this.d.now();
     if (fuzzy) {
       // room talk that keeps sounding like the name can't open windows back to back: one guess per 30 s
       if (this.fuzzyAt && now - this.fuzzyAt < FUZZY_EVERY_MS) return void this.d.log?.("wake_guess_skipped", {});
       this.fuzzyAt = now;
     }
-    const trustedAt = fuzzy ? 0 : this.d.trust();
+    const guess = fuzzy || unproven;
+    const trustedAt = guess ? 0 : this.d.trust();
     this.d.chime();
     this.d.listening();
-    this.d.log?.("wake", { alone, fuzzy });
+    this.d.log?.("wake", unproven ? { alone, fuzzy, unproven } : { alone, fuzzy });
     this.d.clearTimer(this.timer);
     this.timer = null;
     this.lineAt = 0;
+    this.unproven = false;
     if (!alone) {
       this.until = 0;
       return;
     }
-    this.until = fuzzy ? now + GO_AHEAD_MS : followUntilFor({ now, ms: GO_AHEAD_MS, lastTrustedAt: trustedAt });
-    if (!fuzzy) this.d.openWindow(GO_AHEAD_MS);
+    this.unproven = unproven;
+    this.until = guess ? now + GO_AHEAD_MS : followUntilFor({ now, ms: GO_AHEAD_MS, lastTrustedAt: trustedAt });
+    if (!guess) this.d.openWindow(GO_AHEAD_MS);
     this.timer = this.d.setTimer(() => this.expire(), this.until - now);
+  }
+  /** Whisper on this Mac heard the exact name behind the unproven wake: now it is the student's (trust, and the
+   *  follow window for what is left of the 8 s). Too late (the window was used, closed or ran out): nothing. */
+  proven() {
+    if (!this.unproven) return;
+    this.unproven = false;
+    const left = this.until - this.d.now();
+    if (left <= 0 && !this.lineAt) return;
+    this.d.trust();
+    if (left > 0) this.d.openWindow(left);
+    this.d.log?.("wake_proven", {});
+  }
+  /** Whisper on this Mac listened to the unproven wake and heard no name at all (a false wake: the TV, a lecture).
+   *  (Or whisper was busy, missing, failed or too late: any non-confirmation.) The window it opened closes now and he
+   *  relaxes. The mic (src/renderer/ears.ts) held that wake's audio on this Mac and deletes it: nothing was sent. */
+  refuse() {
+    if (!this.unproven || (!this.until && !this.lineAt)) return;
+    this.d.log?.("wake_refused", {});
+    this.cancel();
   }
   /** Is the go-ahead window open right now? */
   open() {
     return this.d.now() < this.until;
+  }
+  /** The window is open, or the line being said started inside it (the request). */
+  inLine() {
+    return this.open() || (this.lineAt > 0 && this.d.now() - this.lineAt < GO_AHEAD_LINE_MS);
   }
   /** The mic just started hearing a line. Inside the window, that line is the request (even if it ends later). */
   lineStarted() {
@@ -209,6 +248,7 @@ export class WakeFlow {
   close() {
     this.until = 0;
     this.lineAt = 0;
+    this.unproven = false;
     this.d.clearTimer(this.timer);
     this.timer = null;
   }

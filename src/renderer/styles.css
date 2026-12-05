@@ -642,6 +642,8 @@ body,
   box-shadow: 3px 3px 0 var(--accent-deep);
   font-style: italic;
 }
+/* live words, still arriving: faded; solid once the line is done */
+.bubble-say--live { opacity: 0.7; }
 
 .nb-mic {
   margin-left: auto;

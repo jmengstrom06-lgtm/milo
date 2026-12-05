@@ -343,7 +343,9 @@ describe("the go-ahead window", () => {
     expect(GO_AHEAD_MS).toBeLessThan(FOLLOW_CHAIN_MS);
     const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
     expect(app).toMatch(/openWindow: \(ms\) => \{\s*armFollow\(ms\);/);
-    expect(app).toMatch(/e\.onWake = \(alone, fuzzy\) => \{[\s\S]{0,400}wf\.wake\(alone, fuzzy\);/);
+    expect(app).toMatch(/e\.onWake = \(alone, fuzzy, unproven\) => \{[\s\S]{0,500}wf\.wake\(alone, fuzzy, unproven\);/);
+    expect(app).toMatch(/if \(alone && !fuzzy && !unproven\) e\.learnVoice\(\);/); // an unproven wake teaches him nothing
+    expect(app).toMatch(/e\.onWakeProven = \(\) => \{\s*if \(!testDeaf\.current\) wf\.proven\(\);/);
     // the request said in the window goes through once, but is NOT a trusted line: no words in the log, no clip,
     // no new windows (a plain follow-window line)
     expect(app).toMatch(/const goAhead = !pushToTalk && !heardWake && !!wakeFlow\.current\?\.takeLine\(\);/);
@@ -572,7 +574,9 @@ describe("a misheard name alone ('My low.') is only a guess", () => {
     mk().wake(true, false);
     expect(calls).toEqual(["trust", "chime", "listening", "window"]);
     const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
-    expect(app).toMatch(/e\.onWake = \(alone, fuzzy\) => \{[\s\S]{0,400}wf\.wake\(alone, fuzzy\);/);
+    expect(app).toMatch(/e\.onWake = \(alone, fuzzy, unproven\) => \{[\s\S]{0,500}wf\.wake\(alone, fuzzy, unproven\);/);
+    expect(app).toMatch(/if \(alone && !fuzzy && !unproven\) e\.learnVoice\(\);/); // an unproven wake teaches him nothing
+    expect(app).toMatch(/e\.onWakeProven = \(\) => \{\s*if \(!testDeaf\.current\) wf\.proven\(\);/);
     expect(app).toMatch(/e\.needCheck = \(\) => !!pendingRef\.current\?\.needsOk;/);
   });
 });

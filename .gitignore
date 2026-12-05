@@ -10,3 +10,6 @@ test-results/
 release/
 # "Milo got this wrong" drafts hold real (masked) student words: never committed (approved cases go in evals/regressions/<suite>/)
 evals/regressions/drafts/
+
+# wake word tools (Python)
+tools/wakeword/__pycache__/

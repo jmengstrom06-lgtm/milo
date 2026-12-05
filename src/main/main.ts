@@ -26,6 +26,7 @@ import { closeLocalVoice, exitSafely } from "./onDevice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips, oldLogCount, deleteOldLogs, quietWords } from "./blackbox";
 import { Quitter, startQuitWatchdog } from "./quit";
 import { checkWake, sweepWakeTemp } from "./wakeGate";
+import { WakeEngine, wakeModelDir } from "./wakeEngine";
 import { localEars } from "./onDevice";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
@@ -125,7 +126,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
-const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check"]);
+const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check", "milo:wake-feed"]);
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -2529,6 +2530,17 @@ ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer) => {
   if (r === "unavailable") localEars.prepare(); // first hands-free use: fetch the on-device model in the background
   return r;
 });
+// The wake engine: Milo's own "Milo" model, on this Mac, every 80 ms while hands-free waits (src/main/wakeEngine.ts).
+// It loads on the first frame; any failure answers { ok: false } and the mic uses the whisper check above.
+const wakeEngine = new WakeEngine({
+  dir: wakeModelDir({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }),
+  log: (ev, d) => bb("ears", ev, d),
+});
+ipcMain.handle("milo:wake-feed", async (_e, pcm: ArrayBuffer, at: number) => {
+  if (!(pcm instanceof ArrayBuffer) || pcm.byteLength % 4 || !Number.isFinite(at)) return { ok: false, why: "bad_input" };
+  return wakeEngine.feed(new Float32Array(pcm), at);
+});
+ipcMain.on("milo:wake-reset", () => wakeEngine.reset());
 
 // Logs from the overlay (what the mic did, what Milo decided, when he spoke).
 ipcMain.on("milo:log", (_e, src: string, ev: string, data: Record<string, unknown>) => {
@@ -3188,6 +3200,7 @@ const quitter = new Quitter({
 app.on("before-quit", (e) => {
   const hold = quitter.request([
     ["voice", () => closeLocalVoice()],
+    ["wake", () => wakeEngine.close()],
     ["ears", stopEarsForQuit],
     ["stream", () => closeFlux(true)],
     ["focus", () => stopFocus()],
