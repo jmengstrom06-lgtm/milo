@@ -31,11 +31,18 @@ tfhub.dev) on the network, convert Google's model ourselves, confirm its Apache 
 - `src/main/wakeEngine.ts`: every 80 ms, the model scores the last 1.0 s. `strict` hit = wake now. `unsure` hit = the
   whisper check on the Mac confirms first. 1.5 s refractory. Runs in the main process on onnxruntime-node, 1 thread.
   The line opens exactly at the hit (it fires about 50 ms before the name fades): nothing said before it is sent.
-- A strict hit is an UNPROVEN wake: chime, listening and the line from the hit at once, but no trust (no follow
-  window, nothing learned, nothing changing without a click) until whisper on the Mac also hears the exact name, in
-  the background. If whisper hears no name (or only a mishearing), the line is thrown away on the Mac, the stream
-  closes at once and the go-ahead window closes: at most about a second (hit to whisper's answer) has left the Mac,
-  and nothing of it is acted on. For 30 s after that, strict hits are checked by whisper BEFORE he wakes.
+- Hold the audio. A strict hit chimes and shows Listening at once, but the audio from the hit on is held ON THE MAC:
+  no stream, no live words, nothing sent. Whisper on the Mac hears the 2 s up to the hit; only if it hears the exact
+  name within 2.5 s does the held audio go on (then live). No, a mishearing, busy, rationed, missing, an error or
+  late: the buffer is deleted, he relaxes quietly, only a label is logged, nothing is acted on. **Audio that can
+  leave the Mac on a false wake: none.** A line said in the go-ahead window of a wake still waiting is held the same
+  way. The buffer is bounded by the line cap (20 s) and goes with the line (mute, mic off, mode change, auto-pause,
+  quit). After any non-confirmation, strict hits are checked by whisper BEFORE he chimes, for 30 s.
+- Engine confirmations have their own ration (6 a minute), apart from the whisper gate's 24: a lecture can't starve
+  a real "Milo". Over it, engine hits are ignored for that minute (the whisper gate still hears every line).
+- Added delay: none for the chime. A request that ends before whisper answers waits for it: whisper usually
+  answers 0.5 to 1.5 s after the hit, and the line needs the request plus 700 ms of quiet, so a short request
+  ("Milo, what's due") waits about 0 to 1 s more; at most 2.5 s after the hit, then it is dropped.
 - `src/renderer/ears.ts`: the mic sends every frame (hands-free, mic on, Milo not talking, not quiet hours). Strict
   hit: chime and listening at once, the go-ahead window opens, the line streams from the hit. While the engine hears a
   whole line, the slow whisper checks are skipped for it. Engine not loaded, failed, stuck (2 s) or paused: the
@@ -61,13 +68,21 @@ TTS engine the model never heard; 3.57 h of talk without the name (0.80 h of it 
 | | Quiet | Noisy | Target |
 |---|---|---|---|
 | Names found (strict, or unsure and whisper confirms) | 97.8% | 96.7% | 97% |
-| Instant (strict alone: chime well under 300 ms) | 50.0% | 37.7% | (all, ideally) |
+| Instant (strict alone: chime well under 300 ms; the audio then waits for whisper) | 50.0% | 37.7% | (all, ideally) |
 | Strict false wakes on ordinary talk | 0 in 3.57 h | | at most 1 per 8 h |
 | Strict hits on sound-alike phrases ("my low", "mylo") | 51 of 670 homophone clips, 6 of 3,202 near misses | | whisper refuses these |
 | When it fires, vs the end of the name | p50 -41 ms, p90 +20 ms (plus a 64 ms mic frame and IPC) | | |
 | CPU (both nets + features) | 0.88% of one 2.3 GHz Xeon core | | under 3% of one M1 core |
 
 How much to trust it:
+- Every positive name in every test set (val, Kokoro test, held-out, the vitest sample) is synthetic: no real person
+  says "Milo" anywhere in our data. Only the no-name talk includes real people (LibriSpeech).
+- The held-out set was used to COMPARE models (m4, m5, their mean), once each, never to pick thresholds. Comparing
+  models on it is still a choice made on it: these figures are a little optimistic for that reason too.
+- Speakers: the training voice model (Piper libritts-high) and the held-out one (Piper libritts_r) voice the same
+  904 real LibriTTS readers. Checked Dec 4: 28 of the 150 held-out LibriTTS-R speakers are also training speakers
+  (other TTS model, same person). Without them: found 97.4% quiet / 96.8% noisy, instant 48.9% / 36.3% (744 names
+  each). The VCTK and single voices share no speakers with training.
 - Every name in the held-out set is a TTS voice, and its noise is made like the training noise. Real students into
   a MacBook mic will do worse. Read these as an upper bound.
 - British voices (VCTK) are the weakest group. Only about half the names are instant; the rest wait for whisper

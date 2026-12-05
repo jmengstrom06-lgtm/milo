@@ -30,6 +30,16 @@ Tried and dropped: scoring the mean of two steps (kills instant hits faster than
 - Privacy fix: a strict wake whisper refuses (or hears only a mishearing) now throws its line away on the Mac and
   closes the stream at once (before: the rest of the line went to the cloud as the go-ahead request).
 
+- Dec 4 night (review: CHANGES NEEDED): hold the audio. A strict hit chimes at once but nothing leaves the Mac until
+  whisper confirms within 2.5 s; any non-confirmation deletes the held audio. Worst case on a false wake: no audio
+  out. Engine confirmations: own ration, 6/min. Tests: tests/wakeEngineEars.test.ts section 8.
+- Honesty: all positive names in every set are synthetic. Held-out compared models (m4, m5, mean), never picked
+  thresholds. Speaker overlap CHECKED: 28 of 150 held-out LibriTTS-R speakers are also training speakers (same
+  reader, other TTS model). Without them: found 97.4 / 96.8, instant 48.9 / 36.3. 0 FA in 3.57 h cannot show
+  1 per 8 h.
+- Fixtures: tests/fixtures/wake is about 6.8 MB (two 2.6 MB no-name files with the real readers). Left as is: a
+  squash merge of this branch keeps only the final copy; a plain merge also keeps the older blobs (about 3 MB).
+
 ## Resume
 - Training: `python3 tools/wakeword/train.py --data /tmp/ww/data --out /tmp/ww/m5/milo-wake.onnx --epochs 32 --ch 32,64,64,96,96 --fc 128 --cache /tmp/ww/streams5.pkl --threads 2 > /tmp/ww/logs/train_m5.log`
   (weights so far: /tmp/ww/streams5.pkl.weights.pt, saved each epoch).
