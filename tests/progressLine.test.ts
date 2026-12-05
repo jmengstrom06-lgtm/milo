@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { firstSentence, PROGRESS_MS, progressText, ProgressWatch, spokenPart, SPOKEN_MAX_WORDS } from "../src/renderer/progressLine";
+import { firstSentence, mayInterject, PROGRESS_MS, progressText, ProgressWatch, spokenPart, SPOKEN_MAX_WORDS } from "../src/renderer/progressLine";
 
 function watch() {
   const shown: { at: number; line: string }[] = [];
@@ -130,5 +130,50 @@ describe("spoken answers stay short (2 or 3 sentences, about 15 s); the whole an
     expect(app).toMatch(/await tts\.play\(sp\.say,/);
     // chat: his voice starts on the first sentence of the streamed answer
     expect(app).toMatch(/const first = await s\.first;[\s\S]{0,700}firstSaid = say\(first, \{ full: true \}\);/);
+  });
+});
+
+// Integration review, Dec 5 2026: any say() mutes the mic, which refuses a wake still waiting for whisper on this
+// Mac and deletes the student's held words. So no timed or unsolicited line starts while a wake is checked or the
+// student is mid-line ("Milo, stop" right after a request was thrown away by "Reading problem 37").
+describe("timed lines wait for the student", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const app = () => fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
+
+  it("the rule: never while a wake is pending, the go-ahead window waits, or the student is mid-line (pure)", () => {
+    expect(mayInterject({})).toBe(true);
+    expect(mayInterject({ wakePending: true })).toBe(false);
+    expect(mayInterject({ midLine: true })).toBe(false);
+    expect(mayInterject({ goAhead: true })).toBe(false);
+  });
+  it("progress line skipped while a wake is pending (once per request: it doesn't come later either)", () => {
+    const shown: string[] = [];
+    const skipped: string[] = [];
+    let pending = true;
+    const w = new ProgressWatch({ setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>), show: (l) => shown.push(l), hold: () => !mayInterject({ wakePending: pending }), skipped: (l) => skipped.push(l) });
+    w.start(() => "Reading problem 37");
+    vi.advanceTimersByTime(PROGRESS_MS);
+    pending = false;
+    vi.advanceTimersByTime(30_000);
+    expect(shown).toEqual([]);
+    expect(skipped).toEqual(["Reading problem 37"]);
+  });
+  it("App: the progress watch holds on canInterject, built from the mic's wakePending and midLine and the go-ahead window", () => {
+    const a = app();
+    expect(a).toMatch(/const canInterject = \(\) => mayInterject\(\{ wakePending: !!ears\.current\?\.wakePending, midLine: !!ears\.current\?\.midLine, goAhead: !!wakeFlow\.current\?\.inLine\(\) \}\)/);
+    expect(a).toMatch(/new ProgressWatch\(\{[\s\S]{0,300}hold: \(\) => !canInterject\(\)/);
+  });
+  it("App: a wake stops the pending progress line at once", () => {
+    expect(app()).toMatch(/e\.onWake = \(alone, fuzzy, unproven\) => \{\s*if \(testDeaf\.current\) return;\s*progress\.current\.stop\(\);/);
+  });
+  it("App: \"That's problem N\" is skipped while a wake is pending or the student is answering", () => {
+    const a = app();
+    const i = a.indexOf("await say(`That's problem ");
+    expect(i).toBeGreaterThan(0);
+    expect(a.slice(i - 120, i)).toMatch(/if \(canInterject\(\)\) $/);
+  });
+  it("App: an unsolicited heads-up (nudge) waits until it may interject", () => {
+    expect(app()).toMatch(/const showNudge = \(n: Nudge, tries = 0\) => \{[\s\S]{0,200}if \(!canInterject\(\)\)/);
   });
 });

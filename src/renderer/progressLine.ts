@@ -53,7 +53,19 @@ export type ProgressDeps = {
   clearTimer: (t: unknown) => void;
   /** show and say the line (once) */
   show: (line: string) => void;
+  /** true = not now (a wake is being checked on this Mac, or the student is mid-line): the line is skipped */
+  hold?: () => boolean;
+  /** the line was skipped because of hold() (a label for the log) */
+  skipped?: (line: string) => void;
 };
+
+/** May Milo start a line nobody asked for right now (a progress line, "That's problem 37", a heads-up)? Never
+ *  while a wake waits for whisper on this Mac (speaking mutes the mic, which refuses that wake and deletes the
+ *  student's held words: "Milo, stop" would be lost), never while the go-ahead window waits for the request, and
+ *  never while the student is mid-line. (pure) */
+export function mayInterject(s: { wakePending?: boolean; midLine?: boolean; goAhead?: boolean }): boolean {
+  return !s.wakePending && !s.midLine && !s.goAhead;
+}
 
 /** One request's watch: start() when work begins, answered() the moment anything is said or shown. */
 export class ProgressWatch {
@@ -72,8 +84,12 @@ export class ProgressWatch {
       if (run !== this.run) return;
       const l = line();
       if (!l) return;
+      this.run++; // once per request (said or skipped)
+      if (this.d.hold?.()) {
+        this.d.skipped?.(l);
+        return;
+      }
       this.said = l;
-      this.run++; // once per request
       this.d.show(l);
     }, this.ms);
   }

@@ -559,6 +559,8 @@ export function lessonRoute(text: string, g: LessonGate): { kind: "reexplain" } 
   return nav ? { kind: "nav", nav } : null;
 }
 
+/** His answer to a "do it" he can't be sure was the student's (no "Milo", no push-to-talk). */
+export const OPENING_SURE_DO = "To do it, say “Milo, do it”, or tap Do it.";
 /** How long the opening question stays open for a short answer. */
 export const OPENING_WAIT_MS = 60e3;
 /** While the opening question is pending, a short "do it" / "teach me" answers IT, ahead of what those words
@@ -645,9 +647,16 @@ export class OpeningAsk {
   answers(text: string, now: number) {
     return answersOpening(text, this.ask, now);
   }
-  route(text: string, now: number): { kind: "mode"; mode: "teach" | "do"; said: string } | { kind: "repeat"; say: string } | null {
+  /** trusted = the line is surely the student's (push-to-talk, "Milo" confirmed on this Mac, typed, a click). A "do
+   *  it" that could be anyone near the mic (a go-ahead or follow-up line) never starts do mode: the question stays
+   *  and he asks for a sure answer instead. "Teach it" changes nothing on screen, so any line may pick it. */
+  route(text: string, now: number, trusted = true): { kind: "mode"; mode: "teach" | "do"; said: string } | { kind: "repeat"; say: string } | null {
     const a = afterOpening(text, this.ask, now);
     const said = this.ask?.said ?? "";
+    if (a?.kind === "mode" && a.mode === "do" && !trusted) {
+      this.ask = { ...this.ask!, at: now };
+      return { kind: "repeat", say: OPENING_SURE_DO };
+    }
     if (a?.kind === "repeat") {
       this.ask = { ...this.ask!, at: now };
       return a;

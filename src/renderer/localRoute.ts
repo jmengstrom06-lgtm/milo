@@ -143,3 +143,10 @@ export function likelyScreen(raw: string, ctx: LocalCtx = {}): boolean {
   const t = clean(raw);
   return /\b(?:this|on (?:my|the) screen|this page|problem|question|homework|worksheet|number \d+|look at)\b/.test(t) && !/\b(?:email|doc|paper|essay|due|grade|class|weather|news)\b/.test(t);
 }
+
+/** May the do-mode picture and locate call (they send the screen to the cloud) start while the card counts down?
+ *  Only for a line surely the student's (push-to-talk, "Milo" confirmed on this Mac, typed) and never before they OK
+ *  a card that needs it: a go-ahead line could be anyone near the mic. Like the early chat answer. (pure) */
+export function earlyLookOk(s: { trusted: boolean; needsOk: boolean }): boolean {
+  return s.trusted && !s.needsOk;
+}

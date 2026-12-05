@@ -11,8 +11,8 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { Stopwatch } from "../main/latency";
-import { localRoute, likelyScreen } from "./localRoute";
-import { firstSentence, ProgressWatch, progressText, spokenPart } from "./progressLine";
+import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
+import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
 import { acceptRefine, bindArrowKeys, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
@@ -395,7 +395,18 @@ export default function App() {
   // Never dead air: one short "Reading problem 37" line when a request runs past 1.5 s with nothing said or shown
   // (src/renderer/progressLine.ts). Started when work begins, settled by anything he says or shows.
   const progressSay = useRef<(line: string) => void>(() => {});
-  const progress = useRef(new ProgressWatch({ setTimer: (fn, ms) => window.setTimeout(fn, ms), clearTimer: (t) => window.clearTimeout(t as number), show: (line) => progressSay.current(line) }));
+  // No timed or unsolicited line while a wake waits for whisper on this Mac (speaking mutes the mic, which refuses
+  // that wake and deletes the student's held words), while the go-ahead window waits, or mid-line (mayInterject).
+  const canInterject = () => mayInterject({ wakePending: !!ears.current?.wakePending, midLine: !!ears.current?.midLine, goAhead: !!wakeFlow.current?.inLine() });
+  const progress = useRef(
+    new ProgressWatch({
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (t) => window.clearTimeout(t as number),
+      show: (line) => progressSay.current(line),
+      hold: () => !canInterject(),
+      skipped: () => bb("progress_line_skipped", { why: "wake_or_talking" }),
+    })
+  );
   const messagesRef = useRef<Msg[]>([]);
   const sayTok = useRef(0); // the newest say(): only it may unmute the mic when it ends
   const hushRun = useRef(0); // bumped by any hush() (mute, push-to-talk, closing an app): his voice stays quiet
@@ -2360,7 +2371,11 @@ export default function App() {
       const shown = r.box;
       window.setTimeout(() => setBox((b) => (b === shown && !lessonRef.current ? null : b)), OPENING_WAIT_MS); // unanswered: the box goes
       await asked;
-      if (run === runId.current && opening.current.pending(Date.now())) await say(`That's problem ${r.label || num}.`);
+      // (not while a wake waits for whisper or the student is answering "teach it or do it?": it would mute the mic)
+      if (run === runId.current && opening.current.pending(Date.now())) {
+        if (canInterject()) await say(`That's problem ${r.label || num}.`);
+        else bb("problem_line_skipped", { why: "wake_or_talking" });
+      }
     } else await asked;
     if (run !== runId.current) return;
     setBubble(null);
@@ -4198,7 +4213,8 @@ export default function App() {
   };
   const routeNow = (text: string, spoken = true) => {
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
-    const openAnswer = opening.current.route(text, Date.now());
+    // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
+    const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
     lastAsk.current = text;
     turns.current = noteAsk(turns.current, text, Date.now());
     // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
@@ -5149,6 +5165,7 @@ export default function App() {
     }));
     e.onWake = (alone, fuzzy, unproven) => {
       if (testDeaf.current) return;
+      progress.current.stop(); // "Milo, ..." just started: the last request's progress line must not cut it off
       missHint.current.heard();
       if (alone && !fuzzy && !unproven) e.learnVoice(); // that was you, so remember how loud you are
       // (a misheard name, or a wake-engine hit whisper hasn't backed yet: chime and one go-ahead line, but no trust
@@ -5588,9 +5605,13 @@ export default function App() {
     const ctx = routeCtxRef.current() as Parameters<typeof localRoute>[1];
     const open = !!(ctx?.kitOpen || ctx?.researchOpen || ctx?.quizOpen || ctx?.toolOpen || ctx?.lockinOn || lessonRef.current);
     const loc = localRoute(text, ctx);
+    // the do-mode locate call sends the screen to the cloud: only for a line surely the student's, never before they
+    // OK a card that needs it (a go-ahead line could be anyone near the mic). Otherwise it runs when the card does.
+    const lookOk = earlyLookOk({ trusted: turnTrusted.current, needsOk: !!pendingRef.current?.needsOk });
     if (loc?.kind === "look" && loc.mode === "do") {
       // "do number 5 for me": the card keeps its long pause (a misheard "do" would show answers). Meanwhile only
       // the picture and the small locate call run; nothing shows until the card ends, and cancel throws both away.
+      if (!lookOk) return void bb("look_early_held", {});
       void window.milo.lookPrepare?.(stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'))).catch(() => {});
     } else if (likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
     else if (!open && turnTrusted.current && !localRoute(text, ctx)) {
@@ -6154,7 +6175,13 @@ export default function App() {
   };
   const short = (t: string) => (t.length > 170 ? t.slice(0, 167).trimEnd() + "…" : t);
   // ---- Milo speaks first ----
-  const showNudge = (n: Nudge) => {
+  const showNudge = (n: Nudge, tries = 0) => {
+    // a heads-up never starts while a wake waits for whisper or the student is mid-line: it waits (up to ~20 s)
+    if (!canInterject()) {
+      if (tries < 40) window.setTimeout(() => showNudge(n, tries + 1), 500);
+      else bb("nudge_skipped", { id: n.id.split("-")[0] });
+      return;
+    }
     setNudge(n);
     bb("nudge", { id: n.id.split("-")[0] });
     sfx.chime();

@@ -234,6 +234,16 @@ export class Ears {
   get wokeLine() {
     return this.lineWoke;
   }
+  /** A strict engine wake is waiting for whisper on this Mac. Anything Milo says now mutes the mic, which refuses
+   *  that wake and deletes its held line: no timed or unsolicited line may start while this is true. */
+  get wakePending() {
+    return !!this.verdict;
+  }
+  /** The student is in the middle of a line meant for Milo (push-to-talk, a wake, or a follow-up). Room talk with
+   *  no wake doesn't count (it would silence him in a noisy room). */
+  get midLine() {
+    return this.speaking && this.mode !== "off" && (this.mode === "once" || this.uttAddressed || this.lineWoke || this.gate === "held" || this.gate === "confirm");
+  }
   private gate: Gate = "none";
   private uttAddressed = false; // this line began while the student was talking to Milo (no gate), or said "Milo"
   private scan: Promise<WakeResult> | null = null; // the on-device check under way (one at a time)

@@ -18,6 +18,7 @@ const store = new Map<string, string>();
 import { Ears, type EngineReply } from "../src/renderer/ears";
 import { afterWakeQuietMs, BACKSTOP_MS, midThought, MID_THOUGHT_MS } from "../src/renderer/endOfTurn";
 import { inQuietHours, showLiveWords, WakeFlow } from "../src/renderer/listenFlow";
+import { mayInterject, ProgressWatch } from "../src/renderer/progressLine";
 
 type Wake = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy";
 const FRAME = 1024;
@@ -1045,4 +1046,75 @@ describe("10. every pause closes an unconfirmed wake's window and deletes its he
       expect(got.utterances).toEqual([]);
     });
   }
+});
+
+describe("9. a timed line never cuts off an unconfirmed wake (integration review, Dec 5 2026)", () => {
+  // the app's progress watch, wired as in App.tsx: its line is said with say(), and say() mutes the mic
+  const appWatch = (e: Ears, guarded: boolean) => {
+    const said: string[] = [];
+    const clock = { fire: () => {} }; // the 1.5 s timer, fired by hand at the worst moment
+    const w = new ProgressWatch({
+      setTimer: (fn) => ((clock.fire = fn), 1),
+      clearTimer: () => (clock.fire = () => {}),
+      show: (line) => {
+        said.push(line);
+        e.mute(true); // say(): Milo talks, the mic is muted
+      },
+      hold: guarded ? () => !mayInterject({ wakePending: e.wakePending, midLine: e.midLine }) : undefined,
+    });
+    return { w, said, clock };
+  };
+  const stopRightAfterRequest = async (guarded: boolean) => {
+    let answer!: (r: Wake) => void;
+    const { e, got } = makeEars({ smart: false, check: () => new Promise<Wake>((r) => (answer = r)), plan: { at: sampleOf(8) + 500 } });
+    const { w, said, clock } = appWatch(e, guarded);
+    w.start(() => "Reading problem 37"); // the last request is still working
+    feed(e, 20, voice); // "Milo, stop"
+    await flush();
+    feed(e, 15, quiet); // the line ended; whisper hasn't answered yet
+    await flush();
+    expect(e.wakePending).toBe(true);
+    clock.fire(); // the progress line's moment comes, right now
+    answer("woke");
+    await flush();
+    return { got, said };
+  };
+  it("old wiring (no hold): the progress line mutes the mic and 'Milo, stop' is thrown away", async () => {
+    const { got, said } = await stopRightAfterRequest(false);
+    expect(said).toEqual(["Reading problem 37"]);
+    expect(got.utterances).toEqual([]);
+  });
+  it("'Milo, stop' right after a request is not lost: the progress line is skipped while the wake is checked", async () => {
+    const { got, said } = await stopRightAfterRequest(true);
+    expect(said).toEqual([]);
+    expect(got.utterances).toHaveLength(1);
+    expect(got.utterances[0].woke).toBe(true);
+  });
+  it("wakePending is true only while whisper is checking a strict hit", async () => {
+    let answer!: (r: Wake) => void;
+    const { e } = makeEars({ smart: false, check: () => new Promise<Wake>((r) => (answer = r)), plan: { at: sampleOf(8) + 500 } });
+    expect(e.wakePending).toBe(false);
+    feed(e, 12, voice);
+    await flush();
+    expect(e.wakePending).toBe(true);
+    answer("no");
+    await flush();
+    expect(e.wakePending).toBe(false);
+  });
+  it("midLine: a line for Milo being said counts; room talk with no wake does not", async () => {
+    const { e, address } = makeEars({ smart: false, check: async () => "no" });
+    feed(e, 4, quiet);
+    feed(e, 8, voice); // someone else talking, no wake
+    await flush();
+    expect(e.midLine).toBe(false);
+    feed(e, 30, quiet);
+    await flush();
+    address(true); // a follow-up window: this line is for Milo
+    feed(e, 8, voice);
+    await flush();
+    expect(e.midLine).toBe(true);
+    feed(e, 40, quiet);
+    await flush();
+    expect(e.midLine).toBe(false);
+  });
 });

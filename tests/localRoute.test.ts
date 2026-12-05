@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { localRoute, localControl, likelyScreen } from "../src/renderer/localRoute";
+import { earlyLookOk, localRoute, localControl, likelyScreen } from "../src/renderer/localRoute";
 import { parse } from "../src/renderer/commands";
 import { isSure, whereGoes } from "../src/renderer/exact";
 import { CASES } from "../evals/router.cases";
@@ -201,5 +201,26 @@ describe("the app asks the local route first", () => {
   it("Milo-only commands skip the card; the router is started the moment the words are final", () => {
     expect(app).toMatch(/!!loc\?\.skipCard\)\) \{/);
     expect(app).toMatch(/if \(!unfinished\) getRoute\(text\);/);
+  });
+});
+
+// Integration review, Dec 5 2026: the do-mode locate call sends the screen to the cloud. While a card counts down it
+// may start early only for a line surely the student's, and never before they OK a card that needs it.
+describe("early do-mode look: only for a trusted line, never before the OK", () => {
+  it("the rule (pure)", () => {
+    expect(earlyLookOk({ trusted: true, needsOk: false })).toBe(true);
+    expect(earlyLookOk({ trusted: false, needsOk: false })).toBe(false); // a go-ahead or follow-up line: anyone near the mic
+    expect(earlyLookOk({ trusted: true, needsOk: true })).toBe(false);
+    expect(earlyLookOk({ trusted: false, needsOk: true })).toBe(false);
+  });
+  it("startEarly checks it before lookPrepare", () => {
+    const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
+    const body = app.slice(app.indexOf("function startEarly("), app.indexOf("function confirmPending("));
+    const gate = body.indexOf("const lookOk = earlyLookOk({ trusted: turnTrusted.current, needsOk: !!pendingRef.current?.needsOk });");
+    const held = body.indexOf("if (!lookOk) return");
+    expect(held).toBeGreaterThan(body.indexOf('if (loc?.kind === "look" && loc.mode === "do") {'));
+    expect(held).toBeLessThan(body.indexOf("lookPrepare?.("));
+    expect(gate).toBeGreaterThan(0);
+    expect(gate).toBeLessThan(body.indexOf("lookPrepare?.("));
   });
 });

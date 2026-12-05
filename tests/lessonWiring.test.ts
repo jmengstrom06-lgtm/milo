@@ -12,6 +12,7 @@ import {
   lessonRoute,
   navMove,
   OpeningAsk,
+  OPENING_SURE_DO,
   openingLine,
   parseLessonNav,
   partIndex,
@@ -391,5 +392,27 @@ describe("7. the page moved since he looked", () => {
     const check = main.slice(main.indexOf('ipcMain.handle("milo:region-check"'), main.indexOf('ipcMain.handle("milo:look"'));
     expect(check).toMatch(/regionMoved\(/);
     expect(check).not.toMatch(/teachFromScreen|locateInCrop|callTool|anthropic/); // no AI call
+  });
+});
+
+// Integration review, Dec 5 2026: a go-ahead line could be anyone near the mic. From "teach it, or do it?", do mode
+// starts only from a trusted line (push-to-talk, "Milo" confirmed on this Mac, typed) or the button.
+describe("the opening question: do mode only from a sure line", () => {
+  it("an untrusted 'do it' re-asks and keeps the question open; a trusted one then picks do", () => {
+    const o = new OpeningAsk();
+    o.set("help me with problem 4", "Want me to teach it, or do it and show my work?", 1000);
+    expect(o.route("do it for me", 2000, false)).toEqual({ kind: "repeat", say: OPENING_SURE_DO });
+    expect(o.pending(2000)).toBe(true);
+    expect(o.route("do it for me", 3000, true)).toEqual({ kind: "mode", mode: "do", said: "help me with problem 4" });
+    expect(o.pending(3000)).toBe(false);
+  });
+  it("'teach it' from an untrusted line still picks teach (nothing on screen changes)", () => {
+    const o = new OpeningAsk();
+    o.set("help me with problem 4", "line", 1000);
+    expect(o.route("teach it", 2000, false)).toMatchObject({ kind: "mode", mode: "teach" });
+  });
+  it("App passes the turn's trust (typed counts as trusted)", () => {
+    const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
+    expect(app).toMatch(/opening\.current\.route\(text, Date\.now\(\), !spoken \|\| turnTrusted\.current\)/);
   });
 });
