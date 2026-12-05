@@ -37,4 +37,6 @@ Tried and dropped: scoring the mean of two steps (kills instant hits faster than
   `npm run eval:wake -- /tmp/ww/data/clipset_heldout --model <dir> --trace <json>`.
 - Ship: `python3 tools/wakeword/ensemble.py /tmp/ww/m4/milo-wake.onnx /tmp/ww/m5/milo-wake.onnx assets/wake/milo-wake.onnx`,
   then `python3 tools/wakeword/pick.py --val h/e45_val.json --val-dir data/clipset_val --test h/e45_test.json --test-dir data/clipset_test --out assets/wake/milo-wake.json`.
-- Done: e45 adopted, fixtures rebuilt. Left: nothing here; real voices next (see WAKE_WORD_OPTIONS.md).
+- Done: e45 adopted, fixtures rebuilt, docs. typecheck clean; vitest 3314 passed, 1 skipped (120 files, 89 s);
+  smoke under Xvfb (electron ., math-sandbox left out as the known flake): every other flow PASS, and the app logged
+  wake_engine_ready strict 0.98 unsure 0.05. Left: real voices (see WAKE_WORD_OPTIONS.md, "Measured").
