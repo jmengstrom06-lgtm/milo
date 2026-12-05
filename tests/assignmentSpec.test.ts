@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 vi.mock("../src/main/blackbox", () => ({ log: () => {} }));
 vi.mock("electron", () => ({ app: { getPath: () => "/tmp" } }));
-import { cleanSpec, complianceOf } from "../src/main/assignmentSpec";
+import { cleanSpec, complianceOf, floorSources, statedSourceRule } from "../src/main/assignmentSpec";
 import { answersText, citeAs, experienceFor } from "../src/main/assignmentWriter";
 import { syllabusLinks } from "../src/main/syllabus";
 import { referencedTopics } from "../src/main/assignmentOpen";
@@ -157,5 +157,31 @@ describe("the reference list is never a part to write (Nov 29 bench)", () => {
   it("drops References / Works Cited parts", () => {
     const s = cleanSpec2({ title: "x", total_words: 1000, parts: [{ heading: "Topic 1", goal: "g", words: 500 }, { heading: "Topic 2", goal: "g", words: 500 }, { heading: "References", goal: "list", words: 200, sources: 6 }, { heading: "Part 4: Works Cited", goal: "list", words: 100 }] });
     expect(s.parts.map((p) => p.heading)).toEqual(["Topic 1", "Topic 2"]);
+  });
+});
+
+describe("a source minimum the instructions state is never lost (Dec 5: journal spec came back with 0 sources)", () => {
+  const BRIEF = `Research minimum: at least two qualifying peer-reviewed sources per topic and at least 12 distinct qualifying sources across the journal. The assigned textbooks may be cited but don't count toward the minimum.`;
+
+  it("reads the stated total and that sources must be peer-reviewed, never a per-part count", () => {
+    expect(statedSourceRule(BRIEF)).toEqual({ minTotal: 12, scholarly: true });
+    expect(statedSourceRule("Use at least 3 sources per entry.")).toEqual({ minTotal: 0, scholarly: false });
+    expect(statedSourceRule("Cite at least 3 sources for each section.")).toEqual({ minTotal: 0, scholarly: false });
+    expect(statedSourceRule("You must use a minimum of five scholarly articles.")).toEqual({ minTotal: 5, scholarly: true });
+    expect(statedSourceRule("Write a reflection. No outside sources are needed.")).toEqual({ minTotal: 0, scholarly: false });
+  });
+
+  it("a spec whose source rule came back broken still needs 12 peer-reviewed sources", () => {
+    const broken = cleanSpec({ ...RAW, source_rule: "{min_total: 12, scholarly: true" });
+    expect(broken.sourceRule.minTotal).toBe(0); // what the model's answer alone gives
+    const s = floorSources(broken, BRIEF);
+    expect(s.sourceRule).toMatchObject({ minTotal: 12, scholarly: true });
+  });
+
+  it("only ever raises: a spec that already asks for more, or a brief that states nothing, is unchanged", () => {
+    const more = cleanSpec({ ...RAW, source_rule: { min_total: 15, per_part: 2, scholarly: true, not_counted: "" } });
+    expect(floorSources(more, BRIEF).sourceRule.minTotal).toBe(15);
+    const none = cleanSpec({ ...RAW, source_rule: { min_total: 0, per_part: 0, scholarly: false, not_counted: "" } });
+    expect(floorSources(none, "Write a two-page reflection on your internship.").sourceRule).toMatchObject({ minTotal: 0, scholarly: false });
   });
 });
