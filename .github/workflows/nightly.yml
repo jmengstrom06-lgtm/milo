@@ -43,6 +43,12 @@ jobs:
       modes: ${{ steps.budget.outputs.modes }}
       whys: ${{ steps.budget.outputs.whys }}
     steps:
+      - uses: actions/checkout@v4
+        continue-on-error: true # a failed checkout must not skip the night: the check falls back to 5 hours
+        with:
+          sparse-checkout: tools
+      # Look back to the earlier of 5 hours ago and midnight today in Chicago (tools/nightly-gate.cjs): GitHub has
+      # fired the 08:13 start ~9 hours late, after a nightly started by hand, and a 5-hour window ran a second one.
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,7 +57,9 @@ jobs:
           set +e
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           R="repos/${{ github.repository }}"
-          since=$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          since=$(node tools/nightly-gate.cjs since)
+          case "$since" in 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) since=$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%SZ) ;; esac
+          echo "Looking for an earlier nightly on main since $since."
           if ! ids=$(gh api "$R/actions/workflows/nightly.yml/runs?branch=main&per_page=20" \
             --jq "[.workflow_runs[] | select(.id < ${{ github.run_id }} and .created_at >= \"$since\" and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | join(\" \")"); then
             echo "Couldn't list runs: running anyway."; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -63,11 +71,6 @@ jobs:
             if [ "${n:-0}" -gt 0 ] || [ "$st" = "in_progress" ]; then echo "Nightly run $id already ran tonight: skipping."; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           done
           echo "run=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-        if: steps.check.outputs.run == 'true'
-        with:
-          sparse-checkout: tools
-
       # Tonight's plan for every real-AI suite (tools/suite-plan.cjs --night), then what of it fits the budget:
       # $5 today and $90 this month (tools/daily-spend.cjs nightly). Spend unreadable: samples only.
       - id: budget
