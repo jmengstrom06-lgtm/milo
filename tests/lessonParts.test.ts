@@ -387,7 +387,7 @@ describe("the look of the box", () => {
   it("has the control strip under it: Part A of 3 · Next · Back · Do it for me", () => {
     const noop = () => {};
     const html = renderToStaticMarkup(createElement(PartStrip, { box: A, label: "Part A of 3", mode: "teach", canNext: true, canBack: false, hover: noop, onNext: noop, onBack: noop, onDoIt: noop }));
-    expect(html.replace(/<[^>]+>/g, "")).toBe("Part A of 3·Next·Back·Do it for me");
+    expect(html.split(/<[^>]*>/).join("")).toBe("Part A of 3·Next·Back·Do it for me");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Back<\/button>/); // nothing before part A
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Next<\/button>/);
     expect(html).not.toMatch(/submit|turn in/i);

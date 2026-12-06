@@ -86,7 +86,9 @@ async function main() {
     // problems and parts are never looked at; one problem with printed parts (a), (b)... runs part by part, as
     // planLesson accepts them (labels printed in the problem, regions inside it, every step tagged, printed order).
     const set = inOrder([{ label: L.target_label || L.topic, box: L.target! }, ...(L.others ?? []).map((o) => ({ label: o.label, box: o }))]);
-    const plan = set.length < 2 && L.target ? planLesson(L, L.target, L.parts ?? []) : null;
+    // parts as the app hands them to planLesson (main.ts): each part's own box, same pixel units as the target
+    const raw = (Array.isArray(L.parts) ? L.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: { x: p.x, y: p.y, width: p.width, height: p.height } }));
+    const plan = set.length < 2 && L.target ? planLesson(L, L.target, raw) : null;
     const list = plan && plan.parts.length > 1 ? plan.parts.map((x) => ({ label: x.label, box: x.box })) : set;
     if (plan && plan.parts.length < 2 && L.parts?.length) console.log(`   (parts not shown by the app: ${plan.why})`);
     const got = list.map((p) => norm(p.label));

@@ -72,6 +72,11 @@ describe("hardening (re-review)", () => {
     expect(t).toBe("Slide 1: Mean  median  mode \u{1F600} \u00b5");
     expect(plainText(Buffer.from("<p>The syllabus for this class &#99999999; lists three exams &#0; and a final.</p>"))).toBe("The syllabus for this class  lists three exams  and a final.");
   });
+  it("decodes each entity once: an escaped entity stays as printed text (CodeQL double unescape)", () => {
+    expect(slideWords("<a:p><a:t>&amp;lt;b&amp;gt; means bold &amp;amp; &amp;#60; &lt;ok&gt; &quot;q&quot; &apos;s &#60;</a:t></a:p>")).toBe(
+      "&lt;b&gt; means bold &amp; &#60; <ok> \"q\" 's <",
+    );
+  });
   it("at most 300 slides, and it stops once it has enough text", async () => {
     const many: Record<string, string> = {};
     for (let i = 1; i <= 320; i++) many[`ppt/slides/slide${i}.xml`] = slide(`Slide number ${i} talks about the normal distribution`);
