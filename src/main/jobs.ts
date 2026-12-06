@@ -3,6 +3,7 @@
 // -> re-plan if stuck -> final check against the goal -> done. Progress is saved after every step, so a
 // crash, a restart or "stop" picks up where it left off. Anything that submits, sends or buys waits for a yes.
 
+import { untrusted, UNTRUSTED_RULE } from "./untrusted";
 import { app } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -28,7 +29,9 @@ export type Job = {
   createdAt: number;
   updatedAt: number;
   replans: number;
-  approved: boolean; // the student already said yes to submitting / sending / buying
+  approved: boolean; // test bench only: tells the AI not to stop and ask. It approves nothing: every held step gets its own card
+  hold?: { id: string; kind: string }; // a gated action waiting for the student's Yes on the card
+  said?: string; // the student's own words for this job (what the gates trust), never the planned steps
   question?: string; // what Milo needs from you (needs_you / stuck)
   summary?: string; // what he did (done)
   actions: number; // how many task runs it took (for the test bench)
@@ -39,7 +42,7 @@ export type Job = {
 
 /** What the engine needs from the rest of Milo (kept as inputs so it's easy to test). */
 export type JobDeps = {
-  doTask: (task: string) => Promise<{ ok: boolean; status?: string; text?: string; rest?: string | null; replayed?: boolean }>;
+  doTask: (task: string, opts: { origin: "job"; studentText: string; tag: string }) => Promise<{ ok: boolean; status?: string; text?: string; rest?: string | null; replayed?: boolean; hold?: { id: string; kind: string }; denied?: boolean }>;
   look: (opts?: { shot?: boolean }) => Promise<Look>;
   emit: (job: Job) => void;
   aborted: () => boolean;
@@ -186,11 +189,11 @@ Don't write "do not click X yet" in a step; just leave the next action for the n
 function screenContent(v: Look, text: string) {
   const content: unknown[] = [];
   if (v.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: v.jpeg } });
-  const page = v.pageText ? `\n\nThe web page now (${v.title ?? ""} ${v.url ?? ""}):\n${v.pageText.slice(0, 12000)}` : "";
+  const page = v.pageText ? `\n\nThe web page now:\n${untrusted(`${v.title ?? ""} ${v.url ?? ""}`, v.pageText, 12000)}` : "";
   // Page text never includes what's typed in a box or which option is picked: list the form's live state.
   const fields = (v.fields ?? []).slice(0, 60).map((f) => `- "${f.label}": ${f.checked !== undefined ? (f.checked ? "CHECKED/SELECTED" : "not selected") : `"${f.value ?? ""}"`}`);
-  const form = fields.length ? `\n\nForm fields right now (live values; this IS proof of what's typed/selected):\n${fields.join("\n")}` : "";
-  content.push({ type: "text", text: text + page + form });
+  const form = fields.length ? `\n\nForm fields right now (live values; this IS proof of what's typed/selected):\n${untrusted("the page's form fields", fields.join("\n"))}` : "";
+  content.push({ type: "text", text: text + (page || form ? `\n\n${UNTRUSTED_RULE}` : "") + page + form });
   return content;
 }
 
@@ -229,10 +232,10 @@ let running: string | null = null;
 export const jobRunning = () => running;
 
 /** Steps that can't be undone: the job always waits for a yes before these. */
-const FINAL = /\b(submit|send|post|publish|pay|buy|purchase|place (the |my |an? )?order|check ?out|delete|finish and submit|turn (it )?in)\b/i;
-const RISKY = /\b(submit|send|post|publish|pay|buy|purchase|place (the |my )?order|check ?out|delete|sign up|register|enroll|apply)\b/i;
+// (No regex over the AI's step text decides anything here any more: the safety gates card every action that
+// sends, submits, buys or goes somewhere new, from the page's own facts, one action per Yes.)
 
-export async function startJob(goal: string, deps: JobDeps, opts: { approved?: boolean } = {}): Promise<Job> {
+export async function startJob(goal: string, deps: JobDeps, opts: { approved?: boolean; said?: string } = {}): Promise<Job> {
   const j: Job = {
     id: `j${Date.now().toString(36)}`,
     goal: goal.trim(),
@@ -242,6 +245,7 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
     updatedAt: Date.now(),
     replans: 0,
     approved: !!opts.approved,
+    said: String(opts.said ?? ""),
     actions: 0,
   };
   if (budget() === "hard") {
@@ -265,11 +269,15 @@ export async function startJob(goal: string, deps: JobDeps, opts: { approved?: b
   return runJob(j, deps);
 }
 
-/** Pick a job back up (after stop, a crash, or your yes). */
-export async function resumeJob(id: string | null, deps: JobDeps, opts: { approve?: boolean } = {}): Promise<Job | null> {
+/** Pick a job back up (after stop, a crash, or your yes).
+ *  approve: the student clicked Yes. granted: the held action that Yes was for (main checked the card's id). */
+export async function resumeJob(id: string | null, deps: JobDeps, opts: { approve?: boolean; granted?: { id: string; kind: string } | null } = {}): Promise<Job | null> {
   const j = id ? all().find((x) => x.id === id) : resumable();
   if (!j) return null;
-  if (opts.approve) j.approved = true;
+  // a Yes covers the one held action it was clicked for (main granted it, and the step's re-run does exactly that);
+  // it never approves anything else in the job
+  if (j.hold) bb("job", opts.approve && opts.granted?.id === j.hold.id ? "hold_granted" : "hold_not_granted", { kind: j.hold.kind });
+  j.hold = undefined;
   j.question = undefined;
   bb("job", "resume", { id: j.id, from: j.steps.findIndex((s) => s.status !== "done") + 1, approve: !!opts.approve });
   return runJob(j, deps);
@@ -323,13 +331,6 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           bb("job", "graded_turn_in_left", { step: i + 1 });
           return j;
         }
-        if (!j.approved && FINAL.test(action)) {
-          j.status = "needs_you";
-          j.question = `Everything's ready. Next I'd ${step.do.split("\n")[0].replace(/^./, (c) => c.toLowerCase())}. Want me to go ahead?`;
-          save(j, deps);
-          bb("job", "needs_you", { step: i + 1, guard: true });
-          return j;
-        }
         let ok = false;
         let fix = "";
         if (step.interrupted) {
@@ -370,14 +371,26 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             attempt > 0
               ? `\n(The last try didn't seem to work: ${fix || step.note || "it didn't happen"}. FIRST look at the page: if part of this step already happened (an item already in the cart, a box already filled), don't do that part again. Only fix what's missing or wrong, a different way this time.)`
               : "";
-          let r = await deps.doTask(`${step.do}\n${context}${permission}${retry}`);
+          const how = { origin: "job" as const, studentText: j.said ?? "", tag: `${j.id}:${i}` };
+          let r = await deps.doTask(`${step.do}\n${context}${permission}${retry}`, how);
           j.actions++;
           if (deps.aborted()) return stopNow();
           if (r.status === "quick" && r.rest) {
-            r = await deps.doTask(`${r.rest}\n${context}${permission}`);
+            r = await deps.doTask(`${r.rest}\n${context}${permission}`, how);
             j.actions++;
           }
           if (r.status === "stopped") return stopNow();
+          if (r.status === "ask" && (r.hold || r.denied)) {
+            // a safety gate held this action (only the student's Yes on the card lets it happen) or refused it
+            step.status = "todo";
+            step.tries = attempt;
+            j.status = r.hold ? "needs_you" : "stuck";
+            j.hold = r.hold ? { id: r.hold.id, kind: r.hold.kind } : undefined;
+            j.question = r.text ?? "Should I go ahead?";
+            save(j, deps);
+            bb("job", r.hold ? "held_for_yes" : "refused", { step: i + 1, kind: r.hold?.kind });
+            return j;
+          }
           if (r.status === "blocked") {
             // a sign-in / 2-step code / "are you human": the student's part, and it doesn't count as a failed try
             step.status = "todo";
@@ -388,25 +401,21 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             bb("job", "blocked", { step: i + 1, question: j.question });
             return j;
           }
-          if (r.status === "ask" && !/all filled in/i.test(r.text ?? "") && !RISKY.test(`${r.text ?? ""} ${step.do}`)) {
-            // his hands asked something that isn't about submitting / sending / buying: don't bother the student
-            r = await deps.doTask(`${step.do}\n${context}\n(Don't ask the student anything: just do this one step exactly as written and nothing more. If there's nothing to click, read what the step asks for and finish with done, putting what you found in the done text.)`);
+          if (r.status === "ask" && !r.hold && !r.denied) {
+            // his hands asked on their own (not a gate): anything risky is carded by the gates anyway, so don't
+            // bother the student; have them do the step
+            r = await deps.doTask(`${step.do}\n${context}\n(Don't ask the student anything: just do this one step exactly as written and nothing more. If there's nothing to click, read what the step asks for and finish with done, putting what you found in the done text.)`, how);
             j.actions++;
             if (r.status === "stopped" || deps.aborted()) return stopNow();
-            if (r.status === "ask") r = { ...r, status: "done" }; // still unsure: let the on-screen check decide
-          }
-          if (r.status === "ask" && j.approved && RISKY.test(r.text ?? "")) {
-            // already approved: his hands asked anyway, so give them the yes and let them do it
-            r = await deps.doTask(`${step.do}\n${context}\n(Yes: the student already approved this. Do it now, don't ask again.)`);
-            j.actions++;
-            if (r.status === "stopped" || deps.aborted()) return stopNow();
+            if (r.status === "ask" && !r.hold && !r.denied) r = { ...r, status: "done" }; // still unsure: let the on-screen check decide
           }
           if (r.status === "ask") {
             // Milo's hands want a yes (usually before submitting / sending / buying): wait for the student.
             {
               step.status = "todo";
               step.tries = attempt;
-              j.status = "needs_you";
+              j.status = r.denied ? "stuck" : "needs_you";
+              j.hold = r.hold ? { id: r.hold.id, kind: r.hold.kind } : undefined;
               j.question = r.text ?? "Should I go ahead?";
               save(j, deps);
               bb("job", "needs_you", { step: i + 1, question: j.question });

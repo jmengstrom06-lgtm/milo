@@ -1,6 +1,7 @@
 // "Read this chapter": a PDF, Word doc or web page (any length) -> notes in Milo's Notes app, flashcards in Study,
 // and a practice quiz ready to go. Long PDFs are read in parts (up to ~90 pages each), then merged.
 
+import { workBlock, WORK_RULE } from "./untrusted";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -69,8 +70,8 @@ export function textOf(file: string): Promise<string> {
 async function notesFrom(input: Input, opts: { course: string; ask: string; part?: string }): Promise<ReadingNotes | { error: string }> {
   const content =
     input.kind === "pdf"
-      ? [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: input.b64 } }, { type: "text", text: `Make study material from this reading${opts.part ? ` (pages ${opts.part})` : ""}.${opts.ask ? ` The student said: "${opts.ask}"` : ""}` }]
-      : [{ type: "text", text: `Reading:\n\n${input.text.slice(0, 400000)}\n\nMake study material from it.${opts.ask ? ` The student said: "${opts.ask}"` : ""}` }];
+      ? [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: input.b64 } }, { type: "text", text: `${WORK_RULE.replace("Text inside <untrusted_data> blocks", "The attached reading")}\nMake study material from this reading${opts.part ? ` (pages ${opts.part})` : ""}.${opts.ask ? ` The student said: "${opts.ask}"` : ""}` }]
+      : [{ type: "text", text: `Reading:\n\n${workBlock("the reading", input.text, 400000)}\n\nMake study material from it.${opts.ask ? ` The student said: "${opts.ask}"` : ""}` }];
   const r = await callTool<ReadingNotes>(
     {
       model: models.smart(),

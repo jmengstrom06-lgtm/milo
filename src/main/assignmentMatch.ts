@@ -76,7 +76,9 @@ export function syllabusQuery(name: string): string {
 
 /** Syllabus text as data: inside its own markers, with anything that looks like a marker taken out. Invisible
  *  characters (zero-width, bidi controls) go first, so `</syllabus\u200b_data>` can't slip past. (pure) */
-export const unmark = (t: string) => t.normalize("NFKC").replace(/[\u200B-\u200F\u2060\uFEFF\u202A-\u202E]/g, "").replace(/<[^<>]*syllabus[\s_-]*data[^<>]*>?/gi, " ").replace(/syllabus[\s_-]*data/gi, "syllabus");
+// one shared cleaner for every outside text (untrusted.ts): format characters out, data markers out
+import { unmark } from "./untrusted";
+export { unmark };
 
 export type SyllabusPart = { status: "used"; title: string; text: string } | { status: "missing" };
 

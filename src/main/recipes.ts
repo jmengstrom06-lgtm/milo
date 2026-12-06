@@ -4,7 +4,8 @@
 // - Tasks are matched by their "shape": "sign up with name {0} and email {1}" matches any name/email.
 // - Elements are remembered by what they ARE (a textbox labeled "Email"), not by page ids that change.
 // - A recipe is only replayed after it's been proven: checked by the job engine, or worked twice.
-// - Anything that submits, sends, buys or deletes is never replayed without the student's yes.
+// - Every replayed step passes the same safety gates as a fresh one (actionGate.ts); anything that needs a yes
+//   stops the replay and the AI takes over.
 // - If the page changed and a step can't be matched, the replay stops and the AI takes over from there.
 
 import { app } from "electron";
@@ -23,8 +24,6 @@ export type RStep = {
 };
 export type Recipe = { key: string; task: string; steps: RStep[]; wins: number; fails: number; verified: boolean; created: number; lastUsed: number };
 
-export const RISKY = /\b(submit|send|post|publish|pay|buy|purchase|place (the |my |an? )?order|check ?out|delete|remove|turn in|unenroll|drop (the )?class)\b/i;
-export const APPROVED = /already approved|student said yes|approved placing|I approve/i;
 
 export { needsYes } from "./commit";
 

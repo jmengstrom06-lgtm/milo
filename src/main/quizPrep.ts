@@ -2,6 +2,7 @@
 // module / week, or the words in its name and description), and build a practice quiz from them.
 // Milo never takes or submits the real quiz from here. Ranking is pure (tested).
 
+import { dataBlock } from "./untrusted";
 import { log as bb } from "./blackbox";
 import { contentTopics, type Course } from "./d2l";
 import { makeExam } from "./exam";
@@ -73,6 +74,6 @@ export async function prepQuiz(portal: string, c: Course, quiz: Pick<QuizInfo, "
   bb("quiz_prep", "material", { course: c.short, quiz: name, topics: topics.length, picked: picks.map((p) => p.Title.slice(0, 40)), pdfs: docs.length, texts: texts.length });
   progress(`Writing your practice quiz for ${name}…`);
   const extra = `${name}${quiz?.due ? `, due ${new Date(quiz.due).toDateString()}` : ""}${quiz?.minutes ? `, ${quiz.minutes} minutes` : ""}${quiz?.about ? `. What the professor says it covers: ${quiz.about}` : ""}`;
-  const r = await makeExam(c.short, "quiz", extra, 8, { material: texts.join("\n\n"), docs, className: c.name });
+  const r = await makeExam(c.short, "quiz", extra, 8, { material: texts.length ? dataBlock("course pages from D2L", texts.join("\n\n"), 200000) : "", docs, className: c.name });
   return { r, used: picks.map((p) => p.Title) };
 }
