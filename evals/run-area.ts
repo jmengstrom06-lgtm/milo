@@ -7,6 +7,7 @@ import dotenv from "dotenv";
 import { chromium } from "playwright";
 import { teachFromScreen } from "../src/main/brain";
 import { inOrder, namedOne } from "../src/renderer/problemQueue";
+import { planLesson } from "../src/main/lessonParts";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const W = 1280;
@@ -81,9 +82,16 @@ async function main() {
       continue;
     }
     const L = r.data;
-    const list = inOrder([{ label: L.target_label || L.topic, box: L.target! }, ...(L.others ?? []).map((o) => ({ label: o.label, box: o }))]);
+    // Judge exactly what the app shows (App.tsx look flow): two or more problems (target plus others) run as separate
+    // problems and parts are never looked at; one problem with printed parts (a), (b)... runs part by part, as
+    // planLesson accepts them (labels printed in the problem, regions inside it, every step tagged, printed order).
+    const set = inOrder([{ label: L.target_label || L.topic, box: L.target! }, ...(L.others ?? []).map((o) => ({ label: o.label, box: o }))]);
+    const plan = set.length < 2 && L.target ? planLesson(L, L.target, L.parts ?? []) : null;
+    const list = plan && plan.parts.length > 1 ? plan.parts.map((x) => ({ label: x.label, box: x.box })) : set;
+    if (plan && plan.parts.length < 2 && L.parts?.length) console.log(`   (parts not shown by the app: ${plan.why})`);
     const got = list.map((p) => norm(p.label));
     const firstOk = norm(L.target_label ?? "") === c.first || norm(list[0]?.label ?? "") === c.first;
+    // the strict per-case checks below are unchanged: starts at the right one, none missing, nothing extra
     const startsRight = norm(list[0]?.label ?? "") === c.first;
     const named = namedOne(c.ask);
     const missing = c.all.filter((x) => !got.includes(x));
