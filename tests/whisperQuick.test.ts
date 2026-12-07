@@ -30,6 +30,20 @@ describe("quick settings for a short clip", () => {
     expect(cmd).toBe("nice");
     expect(args).not.toContain("-ac");
   });
+  it("the quick way heard nothing: the normal way hears the clip too (a tool that prints its help and 'succeeds' can't make him deaf)", async () => {
+    const exec = vi.fn<Exec>(async (cmd) => (cmd === "nice" ? "Hey Milo." : ""));
+    const failed = vi.fn();
+    expect(await transcribeLocal("/t/a.wav", { ...o, exec, quick: true, onQuickFail: failed })).toBe("Hey Milo.");
+    expect(quickState.broken()).toBe(false); // once could be chance
+    expect(await transcribeLocal("/t/b.wav", { ...o, exec, quick: true, onQuickFail: failed })).toBe("Hey Milo.");
+    expect(quickState.broken()).toBe(true); // twice: the quick settings are off for good
+    expect(failed).toHaveBeenCalledTimes(1);
+  });
+  it("a real silence (neither way hears words) is just 'nothing', and quick stays on", async () => {
+    const exec = vi.fn<Exec>(async () => "");
+    for (let i = 0; i < 3; i++) expect(await transcribeLocal("/t/a.wav", { ...o, exec, quick: true })).toBe("");
+    expect(quickState.broken()).toBe(false);
+  });
   it("this Mac's whisper refuses the quick settings: the same clip runs the normal way, and they aren't tried again", async () => {
     const exec = vi.fn<Exec>(async (cmd) => {
       if (cmd !== "nice") throw new Error("unknown argument: -ac");

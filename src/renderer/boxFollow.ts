@@ -7,9 +7,9 @@ export type FBox = { x: number; y: number; width: number; height: number };
 export type RegionCheck = { found: boolean; from: FBox | null; to: FBox | null; partial?: boolean; settled?: boolean; ms?: number };
 
 /** How soon to look again: nothing is moving / it just moved / the problem is not on screen. */
-export const IDLE_MS = 300;
+export const IDLE_MS = 200;
 export const MOVING_MS = 120;
-export const GONE_MS = 600;
+export const GONE_MS = 1000;
 
 export type FollowView = {
   /** the problem's box when the lesson looked, and now: every box of the lesson is moved by this */
@@ -26,6 +26,8 @@ export type FollowLog = [ev: "scroll_stop" | "box_redrawn" | "box_offscreen" | "
 export class BoxFollower {
   view: FollowView = { map: null, gone: false, hint: false, moving: false };
   private movedAt = 0; // when the last change was seen
+  private lastAt = 0; // when the answer before this one came
+  private bound = 0; // the longest the box can have been out of place after the page last moved (measured)
   private checks = 0;
   private busyMs = 0;
   private since = 0;
@@ -37,6 +39,11 @@ export class BoxFollower {
     this.busyMs += c.ms ?? 0;
     const was = this.view;
     const settled = c.settled !== false;
+    // The page reached this place some time after the answer before this one was asked for. So the box was out
+    // of place for at most: the time since that answer came. (clock time, measured here)
+    const sinceLast = this.lastAt ? now - this.lastAt : 0;
+    this.lastAt = now;
+    if (!settled) this.bound = sinceLast;
     if (!c.found) {
       this.view = { map: was.map, gone: true, hint: settled || was.gone, moving: false };
       if (!was.gone) {
@@ -55,7 +62,7 @@ export class BoxFollower {
     }
     if (was.moving) {
       // the same place twice: the scroll has stopped, and the box is already there
-      log.push(["scroll_stop", {}], ["box_redrawn", { after: "scroll", ms: Math.max(0, (c.ms ?? 0) + MOVING_MS) }]);
+      log.push(["scroll_stop", {}], ["box_redrawn", { after: "scroll", ms: Math.round(this.bound) }]);
     }
     this.view = { map, gone: false, hint: false, moving: false };
     return { next: IDLE_MS, log };
@@ -66,7 +73,8 @@ export class BoxFollower {
     this.view = { map: { from, to }, gone: false, hint: false, moving: false };
     return [["box_redrawn", { after, ms: now - this.movedAt }]];
   }
-  /** What watching cost, for the log when the lesson ends: checks, and the share of one CPU core they took. */
+  /** What watching cost, for the log when the lesson ends: checks, and the share of one CPU core they took
+   *  (main reports each check's CPU milliseconds in its own process; the screenshot itself is partly the system's). */
   cost(now: number): FollowLog | null {
     if (!this.checks || now <= this.since) return null;
     return ["box_watch", { checks: this.checks, ms: Math.round(this.busyMs), cpu_pct: Math.round((this.busyMs / (now - this.since)) * 1000) / 10 }];

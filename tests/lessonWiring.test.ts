@@ -392,7 +392,7 @@ describe("7. the page moved since he looked", () => {
     // (Dec 7: the check now also says WHERE the problem went, still from local screenshots only)
     const check = main.slice(main.indexOf('ipcMain.handle("milo:region-check"'), main.indexOf('ipcMain.handle("milo:region-relocate"'));
     expect(check).toMatch(/regionMoved\(/);
-    expect(check).toMatch(/follow\(R\.fol/);
+    expect(check).toMatch(/follow\(fol, viewsOf\(cap\.shot\)\)/);
     expect(check).not.toMatch(/teachFromScreen|locateInCrop|locateProblem|streamLesson|focusFor|callTool|anthropic/); // no AI call
   });
 });

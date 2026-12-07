@@ -171,8 +171,9 @@ gets the right result. For each area below: run its check, and only call it done
   pages at many scroll positions, half off screen, gone, a different page, a blank patch: the exact pixel or "not
   found", never a wrong spot), `tests/boxFollow.test.ts` (what the screen shows, the hint, the wiring).
 - Not on screen: no box, "Scroll back to problem N", and it comes back by itself. A new layout (zoom, resize):
-  "Look again" (a tap, or "next" / "go back" / "part C") makes ONE small call, at most once per 10 s, logged as
-  `cost extra_call why=box_relocate`. A picture is never sent just because the page changed.
+  "Look again" (a tap on it, or a click / arrow key on Next or Back) makes ONE small call, at most once per 10 s,
+  logged as `cost extra_call why=box_relocate`. A picture is never sent just because the page changed, and never
+  from a spoken "next" (that can be anyone in the room).
 - Log marks: `name_heard`, `name_confirmed`, `stream_open`, `first_word` (ears), `scroll_stop`, `box_redrawn`,
   `box_offscreen`, `box_missing`, `box_watch` (app), `box_moved`, `box_hidden`, `box_relocate` (lesson). Labels
   and milliseconds only.

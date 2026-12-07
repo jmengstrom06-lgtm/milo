@@ -256,7 +256,7 @@ async function captureScreen(quiet = false): Promise<{ ok: true; shot: Shot } | 
   } catch (err) {
     return { ok: false, text: `I couldn't see your screen: ${(err as Error).message}` };
   } finally {
-    overlay?.setOpacity(1);
+    if (!quiet) overlay?.setOpacity(1); // (a quiet look never faded him, and must not un-fade him under another capture)
   }
 }
 
@@ -500,6 +500,8 @@ type Region = {
   last: Found | null;
   /** a small screenshot taken while the problem sat still at `last`: the next check compares with it */
   peek: Gray | null;
+  /** when the last full-size look was (the small one alone is trusted only for a short while) */
+  fullAt: number;
   relocAt: number;
   relocs: number;
 };
@@ -539,11 +541,13 @@ function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void 
   const was = lessonRegion;
   // the same lesson, the same picture (the streamed look sets it when the problem is found, and again at the end)
   if (was && was.src.deref() === shot.full && was.box.x === box.x && was.box.y === box.y && was.box.width === box.width && was.box.height === box.height && was.from === was.box) return void (was.label ||= label);
-  const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, peek: null, relocAt: 0, relocs: 0 };
+  const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, peek: null, fullAt: 0, relocAt: 0, relocs: 0 };
   lessonRegion = r;
   if (!r.fol) bb("lesson", "box_follow_off", { why: "no_picture" }); // (a blank patch: the old moved / not moved check is used)
-  void frontApp().then((a) => void (r.app = a)).catch(() => {});
+  r.app = workWindow?.app ?? ""; // the app they are working in (never Milo himself: see the tracker above)
 }
+// The lesson is over (or a new look starts): nothing is watched, and "look again" has nothing to act on.
+ipcMain.on("milo:region-clear", () => void (lessonRegion = null));
 /** A small, cheap screenshot (PEEK_W wide), only to tell whether anything changed. Never leaves the Mac. */
 async function peekScreen(): Promise<Gray | null> {
   if (isPaused() || smokeOn()) return null;
@@ -578,25 +582,39 @@ ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
     if (moved) bb("lesson", "region_moved", {});
     return { ...STILL, moved, found: !moved, from: R.from, to: moved ? null : R.box };
   }
+  const fol = R.fol;
+  const cpu0 = process.cpuUsage();
+  const cost = () => {
+    const c = process.cpuUsage(cpu0);
+    return Math.round((c.user + c.system) / 1000); // CPU milliseconds this check used in this process
+  };
+  const stale = () => lessonRegion !== R || R.fol !== fol; // the lesson ended, or "look again" replaced the picture meanwhile
   const A = await peekScreen();
-  if (lessonRegion !== R) return STILL;
+  if (stale()) return STILL;
   if (!A) return R.last ? regionReply(R, R.last, true, 0) : STILL; // can't see: leave the box as it is
-  const fullW = R.fol.pieces[0] ? Math.round(screen.getPrimaryDisplay().bounds.width * R.pxPerPt) : 0;
-  if (R.last && R.peek && peekDiff(A, R.peek, peekRect(R.fol, R.last, fullW, A)) <= PEEK_SAME) return regionReply(R, R.last, true, Date.now() - t0);
+  const fullW = Math.round(screen.getPrimaryDisplay().bounds.width * R.pxPerPt);
+  // The small screenshot alone is enough when nothing changed, for a short while: a full look at least every
+  // PEEK_TRUST_MS (a tiny scroll can hide in the small picture), and a stricter "same" while the problem is gone
+  // (it may be coming back in a small pane).
+  const same = R.last?.found ? PEEK_SAME : PEEK_SAME / 3;
+  if (R.last && R.peek && Date.now() - R.fullAt < PEEK_TRUST_MS && peekDiff(A, R.peek, peekRect(fol, R.last, fullW, A)) <= same) return regionReply(R, R.last, true, cost());
   const cap = await captureScreen(true);
-  if (!cap.ok || lessonRegion !== R) return R.last ? regionReply(R, R.last, true, 0) : STILL;
-  const r = follow(R.fol, viewsOf(cap.shot));
+  if (stale()) return STILL;
+  if (!cap.ok) return R.last ? regionReply(R, R.last, true, 0) : STILL;
+  const r = follow(fol, viewsOf(cap.shot));
   // still the same between two small screenshots, one before and one after the big one? Then the next checks can
   // use the small one alone.
   const B = await peekScreen();
-  if (lessonRegion !== R) return STILL;
-  const rect = B ? peekRect(R.fol, r, cap.shot.full.getSize().width, B) : null;
-  R.peek = B && rect && peekDiff(A, B, rect) <= PEEK_SAME ? B : null;
+  if (stale()) return STILL;
+  const rect = B ? peekRect(fol, r, cap.shot.full.getSize().width, B) : null;
+  R.peek = B && rect && peekDiff(A, B, rect) <= same ? B : null;
+  R.fullAt = Date.now();
   const settled = sameFound(R.last, r);
   if (!settled) bb("lesson", r.found ? "box_moved" : "box_hidden", r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial, ms: Date.now() - t0 } : { why: "not_on_screen", ms: Date.now() - t0 });
   R.last = r;
-  return regionReply(R, r, settled, Date.now() - t0);
+  return regionReply(R, r, settled, cost());
 });
+const PEEK_TRUST_MS = 1500;
 // "Look again": the problem isn't where the Mac can find it (zoomed, resized, a different layout). ONE small call
 // finds it in a fresh picture. Only ever on the student's own move (a tap, "next", "part C"): a picture of the
 // screen is never sent on its own because the page changed. At most once per RELOCATE_MS.
@@ -607,9 +625,11 @@ ipcMain.handle("milo:region-relocate", async (): Promise<{ ok: boolean; why?: st
   if (!R) return { ok: false, why: "no_lesson" };
   if (Date.now() - R.relocAt < RELOCATE_MS) return { ok: false, why: "too_soon" };
   if (R.relocs >= RELOCATE_MAX) return { ok: false, why: "too_many" };
-  // the same app as when the lesson looked (another app in front is never photographed for this)
-  const front = await frontApp().catch(() => "");
-  if (R.app && front && front !== R.app && !/^(milo|electron)$/i.test(front)) return { ok: false, why: "other_app" };
+  // Only the app the lesson looked at is ever photographed for this. Milo in front (they just tapped him) counts
+  // as the app they were working in before the tap. Not known = no.
+  const frontNow = await frontApp().catch(() => "");
+  const front = MILO_APP.test(frontNow) ? (workWindow?.app ?? "") : frontNow;
+  if (!R.app || !front || front !== R.app) return { ok: false, why: R.app && front ? "other_app" : "unknown_app" };
   const cap = await captureScreen(true);
   if (!cap.ok || lessonRegion !== R) return { ok: false, why: "no_screen" };
   R.relocAt = Date.now();
@@ -623,22 +643,34 @@ ipcMain.handle("milo:region-relocate", async (): Promise<{ ok: boolean; why?: st
   const d = res && res.ok ? res.data : null;
   const box = d && d.found !== false && goodBox(d.target) ? m.toPt(d.target) : null;
   const label = String(d?.target_label ?? "").slice(0, 12);
-  const same = !!box && (!R.label || (!!label && sameProblem({ label, target: box }, { label: R.label, box: null })));
-  if (!box || !same) {
-    bb("lesson", "box_relocate", { found: false, why: box ? "other_problem" : "not_found", ms: Date.now() - t0 });
-    return { ok: false, why: box ? "other_problem" : "not_found" };
-  }
+  const done = (found: boolean, why: string, extra: Record<string, unknown> = {}) => void bb("lesson", "box_relocate", { found, why, ms: Date.now() - t0, ...extra });
+  if (!box) return done(false, "not_found"), { ok: false, why: "not_found" };
+  // the SAME problem, by its printed label. No label to go by (the lesson's or this look's): it can't be told, so
+  // the boxes are not moved; the student is asked instead.
+  if (R.label && label && !sameProblem({ label, target: box }, { label: R.label, box: null })) return done(false, "other_problem"), { ok: false, why: "other_problem" };
   // the same size = it only moved; the same shape = zoomed (the parts' boxes scale with it); else the page changed
   const sized = Math.abs(box.width - R.from.width) / R.from.width <= 0.03 && Math.abs(box.height - R.from.height) / R.from.height <= 0.03;
-  const changed = !sized && !sameShape(R.from, box);
+  if (!R.label || !label || (!sized && !sameShape(R.from, box))) {
+    // nothing is moved or replaced: the box stays hidden until they tap "Look again" on the question
+    done(true, !R.label || !label ? "no_label" : "new_layout", { changed: true });
+    return { ok: true, changed: true };
+  }
+  // The picture is a few seconds old by now (the call took that long): where is the problem at this moment?
+  const fol = followOf(cap.shot, box);
+  const fresh = fol ? await captureScreen(true) : null;
+  if (lessonRegion !== R) return { ok: false, why: "no_lesson" };
+  const now = fol && fresh && fresh.ok ? follow(fol, viewsOf(fresh.shot)) : null;
+  if (!fol || !now || !now.found) return done(false, "moved_meanwhile"), { ok: false, why: "moved_meanwhile" };
   R.box = box;
   R.print = regionPrint(cap.shot, box);
-  R.fol = followOf(cap.shot, box);
+  R.fol = fol;
   R.pxPerPt = cap.shot.pxPerPt;
-  R.last = { found: true, dx: 0, dy: 0, partial: false };
+  R.last = now;
   R.peek = null;
-  bb("lesson", "box_relocate", { found: true, changed, zoom: Math.round((box.width / R.from.width) * 100), ms: Date.now() - t0 });
-  return { ok: true, from: R.from, to: box, changed };
+  R.fullAt = 0;
+  done(true, "ok", { zoom: Math.round((box.width / R.from.width) * 100) });
+  const reply = regionReply(R, now, true, 0);
+  return { ok: true, from: R.from, to: reply.to ?? box, changed: false };
 });
 
 // The screen, captured early: while the "Got it" card counts down, a request that will need the screen has its

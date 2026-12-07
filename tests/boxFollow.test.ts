@@ -59,6 +59,25 @@ describe("while it moves, when it stops", () => {
   });
 });
 
+describe("how long the box can have been out of place is measured, not assumed", () => {
+  it("one jump from a still page: at most the time since the look before it", () => {
+    const f = new BoxFollower();
+    f.on(found(0, true), 1000);
+    f.on(found(-300, false), 1000 + IDLE_MS + 40); // (40 ms: the look itself)
+    const c = f.on(found(-300, true), 1000 + IDLE_MS + 40 + MOVING_MS + 40);
+    expect(c.log[1]).toEqual(["box_redrawn", { after: "scroll", ms: IDLE_MS + 40 }]);
+    expect(IDLE_MS + 40).toBeLessThan(300);
+  });
+  it("a slow look shows up as a slow redraw (the report fails it over 300 ms)", () => {
+    const f = new BoxFollower();
+    f.on(found(0, true), 0);
+    f.on(found(-50, false), 200);
+    f.on(found(-90, false), 650); // this look took far too long
+    const c = f.on(found(-90, true), 800);
+    expect((c.log[1][1] as { ms: number }).ms).toBe(450);
+  });
+});
+
 describe("the problem is not on screen", () => {
   it("no box (never a box in the wrong place), then the hint once it has stayed gone", () => {
     const f = new BoxFollower();
@@ -99,10 +118,10 @@ describe("the problem is not on screen", () => {
 describe("watching is cheap", () => {
   it("the cost goes in the log: checks, and the share of one core", () => {
     const f = new BoxFollower();
-    for (let t = 0; t <= 60_000; t += IDLE_MS) f.on(found(0, true, 6), t);
+    for (let t = 0; t < 60_000; t += IDLE_MS) f.on(found(0, true, 4), t);
     const c = f.cost(60_000)!;
     expect(c[0]).toBe("box_watch");
-    expect((c[1] as { cpu_pct: number }).cpu_pct).toBeLessThan(3); // (6 ms per quiet look, about 3 looks a second)
+    expect(c[1]).toEqual({ checks: 60_000 / IDLE_MS, ms: (60_000 / IDLE_MS) * 4, cpu_pct: 2 }); // (4 CPU ms per quiet look, 5 looks a second = 2%)
   });
   it("two small screenshots of a still page are 'the same'; a scrolled one is not", () => {
     const g = (shift: number): Gray => {
@@ -146,14 +165,39 @@ describe("wiring: the box follows on the Mac, and a picture is only ever sent on
     expect(app.match(/window\.milo\.regionRelocate\(\)/g)?.length).toBe(1);
     const watcher = app.slice(app.indexOf("if (!followOn) return;"), app.indexOf("const lookAgainRef"));
     expect(watcher).not.toMatch(/regionRelocate|lookAgainRef/);
+    // a lesson move looks again only when it came from a click or a key: a spoken "next" (anyone in the room) never does
+    expect(app).toMatch(/if \(byHand && follower\.current\.view\.gone\) void lookAgainRef\.current\("nav"\);/);
+    expect(app).toMatch(/partCtl\.current\.nav\(ls\.nav\);/); // spoken (routed)
+    expect(app).toMatch(/partCtl\.current\.nav\(nav\);\n    \};/); // spoken, heard on the Mac with no "Milo"
+    expect(app.match(/\.nav\([^)]*, true\)/g)?.length).toBe(3); // Next, Back, the arrow keys
   });
   it("'look again' is at most once per 10 s, logs its cost, never photographs another app, and needs the same problem", () => {
     expect(main).toMatch(/const RELOCATE_MS = 10_000;/);
     expect(reloc).toMatch(/Date\.now\(\) - R\.relocAt < RELOCATE_MS\) return \{ ok: false, why: "too_soon" \}/);
     expect(reloc).toMatch(/bb\("cost", "extra_call", \{ why: "box_relocate", call: "locate" \}\)/);
-    expect(reloc.indexOf('why: "other_app"')).toBeLessThan(reloc.indexOf("captureScreen("));
-    expect(reloc).toMatch(/why: box \? "other_problem" : "not_found"/);
+    // the app check comes before any picture is taken, and fails closed: not known = no
+    expect(reloc).toMatch(/if \(!R\.app \|\| !front \|\| front !== R\.app\) return \{ ok: false, why: R\.app && front \? "other_app" : "unknown_app" \};/);
+    expect(reloc.indexOf('"unknown_app"')).toBeLessThan(reloc.indexOf("captureScreen("));
+    expect(reloc).toMatch(/"other_problem"/);
     expect(reloc.match(/locateProblem\(/g)?.length).toBe(1);
+  });
+  it("'look again' never moves the boxes on a guess: no label or a new layout asks the student, and nothing is replaced", () => {
+    const ask = reloc.slice(reloc.indexOf("if (!R.label || !label ||"), reloc.indexOf("// The picture is a few seconds old"));
+    expect(ask).toMatch(/return \{ ok: true, changed: true \};/);
+    expect(ask).not.toMatch(/R\.(box|fol|last|print) =/);
+    // ...and where it puts the box is checked against a FRESH screenshot (the call took seconds)
+    const place = reloc.slice(reloc.indexOf("// The picture is a few seconds old"));
+    expect(place).toMatch(/follow\(fol, viewsOf\(fresh\.shot\)\)/);
+    expect(place.indexOf('"moved_meanwhile"')).toBeLessThan(place.indexOf("R.box = box;"));
+  });
+  it("a new look forgets the last lesson's problem, and an answer that comes after 'look again' replaced the picture is dropped", () => {
+    expect(main).toMatch(/ipcMain\.on\("milo:region-clear", \(\) => void \(lessonRegion = null\)\);/);
+    const reset = app.slice(app.indexOf("const followReset = () => {"), app.indexOf("const applyFollow"));
+    expect(reset).toMatch(/window\.milo\.regionClear\?\.\(\);/);
+    expect(check).toMatch(/const stale = \(\) => lessonRegion !== R \|\| R\.fol !== fol;/);
+    expect(check.match(/if \(stale\(\)\) return STILL;/g)?.length).toBe(3);
+    expect(check).toMatch(/Date\.now\(\) - R\.fullAt < PEEK_TRUST_MS/); // the small screenshot alone is trusted only briefly
+    expect(app).toMatch(/\}, \[followOn, followGen\]\);/);
   });
   it("the streamed lesson starts following when the box goes up, not only when the lesson ends", () => {
     expect(main).toMatch(/if \(ev\.kind === "located"\) setRegion\(shot, ev\.box, ev\.label, request\);/);

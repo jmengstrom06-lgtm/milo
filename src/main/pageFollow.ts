@@ -78,8 +78,37 @@ function diffAt(screen: Gray, tpl: Gray, x: number, y: number, step: number, sto
  *  The shrunken pictures only suggest where to look (a scroll rarely lands on a whole shrunken pixel, so they
  *  are allowed to differ more). The patch must have at least TEXTURE_MIN to be followed at all. */
 export const MATCH_MAX = 10;
+/** ...and almost no pixel may be plainly different (dark where it was light): a look-alike problem (the same
+ *  layout, other words) has a low average difference too, because most of a page is blank. A blinking cursor or a
+ *  hover highlight stays far under this. */
+export const BAD_PIXEL = 64;
+export const BAD_MAX = 0.012;
 export const SUGGEST_MAX = 60;
 export const TEXTURE_MIN = 2;
+
+/** The share of the template's pixels that are plainly different when it sits at (x, y). The template may hang
+ *  off the screen (a problem half scrolled away): only the part that is on screen is compared. 1 = nothing to
+ *  compare. (pure) */
+export function badShare(screen: Gray, tpl: Gray, x: number, y: number): number {
+  const r0 = Math.max(0, -y), r1 = Math.min(tpl.h, screen.h - y);
+  const c0 = Math.max(0, -x), c1 = Math.min(tpl.w, screen.w - x);
+  if (r1 - r0 < 8 || c1 - c0 < 8) return 1;
+  const step = (r1 - r0) * (c1 - c0) > 400_000 ? 2 : 1;
+  let bad = 0;
+  let n = 0;
+  for (let r = r0; r < r1; r += step) {
+    const so = (y + r) * screen.w + x;
+    const to = r * tpl.w;
+    for (let c = c0; c < c1; c += step) {
+      if (Math.abs(screen.d[so + c] - tpl.d[to + c]) > BAD_PIXEL) bad++;
+      n++;
+    }
+  }
+  return n ? bad / n : 1;
+}
+/** Is the template really at (x, y) in the full-size picture? (pure) */
+const really = (screen: Gray, tpl: Gray, hit: { x: number; y: number; score: number } | null): hit is { x: number; y: number; score: number } =>
+  !!hit && hit.score <= MATCH_MAX && badShare(screen, tpl, hit.x, hit.y) <= BAD_MAX;
 
 type Area = { x0: number; y0: number; x1: number; y1: number };
 /** The place where the template differs least, searched in this order: where it was (`near`), straight up and down
@@ -187,14 +216,21 @@ export function follow(f: Follow, v: Views): Found {
   for (let i = 0; i < f.pieces.length; i++) {
     const p = f.pieces[i];
     const near = { x: f.last.x + p.off.x, y: f.last.y + p.off.y };
-    const done = (hit: Pos): Found => {
-      f.last = { x: hit.x - p.off.x, y: hit.y - p.off.y };
-      return { found: true, dx: f.last.x - f.at.x, dy: f.last.y - f.at.y, partial: i > 0 };
+    const whole = f.pieces[0].full;
+    const done = (hit: Pos): Found | null => {
+      const at = { x: hit.x - p.off.x, y: hit.y - p.off.y };
+      // A half is only an answer when the problem really is partly off screen, and then EVERY part of it that is
+      // on screen must look the same (a look-alike problem that shares a heading or a figure is not it).
+      if (i > 0 && at.x >= 0 && at.y >= 0 && at.x + whole.w <= v.full.w && at.y + whole.h <= v.full.h) return null;
+      if (i > 0 && badShare(v.full, whole, at.x, at.y) > BAD_MAX) return null;
+      f.last = at;
+      return { found: true, dx: at.x - f.at.x, dy: at.y - f.at.y, partial: i > 0 };
     };
     // 1) still where it was last (the usual case): one look at full resolution
     if (near.x >= 0 && near.y >= 0 && near.x + p.full.w <= v.full.w && near.y + p.full.h <= v.full.h) {
       const here = bestPlace(v.full, p.full, near, { x0: near.x - 1, y0: near.y - 1, x1: near.x + 1, y1: near.y + 1 });
-      if (here && here.score <= MATCH_MAX) return done(here);
+      const got = really(v.full, p.full, here) ? done(here) : null;
+      if (got) return got;
     }
     // 2) the shrunken pictures suggest where it went
     soft ??= soften(v.coarse);
@@ -205,7 +241,8 @@ export function follow(f: Follow, v: Views): Found {
     // 3) full resolution decides: the exact pixel, and whether it really is the same picture
     const px = Math.round(fine.x / kf), py = Math.round(fine.y / kf);
     const hit = bestPlace(v.full, p.full, { x: px, y: py }, { x0: px - r, y0: py - r, x1: px + r, y1: py + r });
-    if (hit && hit.score <= MATCH_MAX) return done(hit);
+    const got = really(v.full, p.full, hit) ? done(hit) : null;
+    if (got) return got;
   }
   return { found: false };
 }

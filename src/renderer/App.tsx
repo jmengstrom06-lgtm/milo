@@ -287,12 +287,13 @@ export default function App() {
   const partNow = useRef(-1);
   const wholeBox = useRef<MiloBox | null>(null); // the whole problem (the box itself may be on one part)
   const partRun = useRef(0); // bumps to cancel the part being spoken ("next", "go back", a new lesson)
-  const partCtl = useRef<{ multi: boolean; waiting: () => boolean; nav: (n: Nav) => void; cancel: () => void } | null>(null);
+  const partCtl = useRef<{ multi: boolean; waiting: () => boolean; nav: (n: Nav, byHand?: boolean) => void; cancel: () => void } | null>(null);
   const [boxStale, setBoxStale] = useState(false); // the problem is not on screen: no box rather than a box in the wrong place
   // The box follows the page (a scroll, a dragged window): main finds the problem again on the Mac, no AI.
   const follower = useRef(new BoxFollower());
   const [pageView, setPageView] = useState<FollowView>(follower.current.view);
   const [followOn, setFollowOn] = useState(false); // a lesson's box is up: watch the page
+  const [followGen, setFollowGen] = useState(0); // one per lesson: the watcher restarts with each
   const [pageChanged, setPageChanged] = useState(false); // "The page changed. Want me to look again?"
   const problemLabel = useRef("");
   const staleSet = useRef<(gone: boolean) => void>(() => {});
@@ -300,6 +301,8 @@ export default function App() {
     const c = follower.current.cost(Date.now());
     if (c) bb(c[0], c[1]);
     follower.current = new BoxFollower();
+    window.milo.regionClear?.(); // (main forgets the last lesson's problem: a new look never follows the old one)
+    setFollowGen((g) => g + 1);
     staleSet.current = () => {};
     setPageView(follower.current.view);
     setFollowOn(false);
@@ -335,7 +338,7 @@ export default function App() {
       window.clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [followOn]);
+  }, [followOn, followGen]);
   // A part is being taught, the problem IS on screen, and there is no box: that must never happen. It goes in the
   // log (npm run presence fails on it).
   useEffect(() => {
@@ -1097,9 +1100,10 @@ export default function App() {
         multi,
         waiting: () => session.waiting !== null,
         cancel: () => session.cancel(),
-        nav: (nav) => {
-          // the problem isn't where the Mac can find it (zoomed, a new layout): their move is the OK to look again
-          if (follower.current.view.gone) void lookAgainRef.current("nav");
+        nav: (nav, byHand = false) => {
+          // the problem isn't where the Mac can find it (zoomed, a new layout): their click or key is the OK to look
+          // again. NEVER a spoken "next": that can be anyone in the room, and looking again sends a picture.
+          if (byHand && follower.current.view.gone) void lookAgainRef.current("nav");
           const mv = session.move(nav);
           bb("lesson_nav", { nav: nav.kind, from: session.part, ...("go" in mv ? { to: mv.go } : "edge" in mv ? { edge: mv.edge } : { missing: mv.missing }) });
           if ("go" in mv) return void go(mv.go, mv.only);
@@ -6118,7 +6122,7 @@ export default function App() {
   // Right Arrow = next part, Left Arrow = back, while a lesson with parts is up (same moves as the voice controls)
   useEffect(() => {
     if (!lesson) return; // no lesson: no listener (the returned function takes it off when the lesson closes)
-    return bindArrowKeys(window, () => partCtl.current, (nav) => partCtl.current?.nav(nav));
+    return bindArrowKeys(window, () => partCtl.current, (nav) => partCtl.current?.nav(nav, true));
   }, [lesson]);
 
   useEffect(() => {
@@ -6673,8 +6677,8 @@ export default function App() {
           canNext={partIdx < plan.parts.length - 1}
           canBack={partIdx > 0}
           hover={hover}
-          onNext={() => partCtl.current?.nav({ kind: "next" })}
-          onBack={() => partCtl.current?.nav({ kind: "back" })}
+          onNext={() => partCtl.current?.nav({ kind: "next" }, true)}
+          onBack={() => partCtl.current?.nav({ kind: "back" }, true)}
           onDoIt={() => {
             // Milo works every part and shows the work in his notebook, then waits. Nothing is typed in or turned in.
             setMode("do");

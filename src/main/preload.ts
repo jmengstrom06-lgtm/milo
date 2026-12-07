@@ -145,6 +145,7 @@ contextBridge.exposeInMainWorld("milo", {
   },
   regionCheck: () => ipcRenderer.invoke("milo:region-check"),
   regionRelocate: () => ipcRenderer.invoke("milo:region-relocate"),
+  regionClear: () => ipcRenderer.send("milo:region-clear"),
   refine: (box: unknown, topic: string) => ipcRenderer.invoke("milo:refine", box, topic),
   check: (lesson: unknown, answer: string) => ipcRenderer.invoke("milo:check", lesson, answer),
   practice: (lesson: unknown) => ipcRenderer.invoke("milo:practice", lesson),

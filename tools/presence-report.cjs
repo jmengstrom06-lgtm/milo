@@ -106,9 +106,11 @@ function presenceRows(evs) {
  *   name_confirmed  from "name_heard" to "name_confirmed" on this Mac        target <= 600 ms
  *   first_word      from "name_heard" to the first live word                 target <= 1200 ms
  *   follow_word     a line with no name (an answer, a follow-up): start to first word   target <= 1000 ms
- *   box_redrawn     the box back in place after a scroll stops               target <= 300 ms
+ *   box_redrawn     the longest the box can have been out of place after the page last moved (measured)  target <= 300 ms
  *   box_missing     a part shown with no box while the problem was on screen target 0
- *   sent_early      live words connection or audio before the name was confirmed   target 0
+ *   sent_early      a name was heard, and the live words connection opened or a word showed BEFORE it was
+ *                   confirmed (target 0). A line with no name (an answer in his go-ahead window) is not judged
+ *                   here: tests/wakeEngineEars.test.ts and tests/micPrivacy.test.ts hold that rule.
  *   box_watch       CPU the page watching took (share of one core)           target < 3 % */
 const TARGETS = { name_confirmed: 600, first_word: 1200, follow_word: 1000, box_redrawn: 300, box_watch: 3 };
 function speedChecks(evs) {
@@ -125,6 +127,7 @@ function speedChecks(evs) {
   let lineNamed = false;
   for (const e of evs) {
     const k = `${e.src}:${e.ev}`;
+    if (heardAt != null && e.at - heardAt > 15000) (heardAt = null), (confirmed = false); // (a name nothing came of)
     if (k === "ears:start") (lineAt = e.at), (lineNamed = false);
     if (k === "ears:name_heard") (heardAt = e.at), (confirmed = false), (lineNamed = true);
     if (k === "ears:name_confirmed") {
@@ -138,6 +141,7 @@ function speedChecks(evs) {
       if (heardAt != null && confirmed) first.push(e.at - heardAt);
       else if (!lineNamed && lineAt != null) follow.push(e.at - lineAt);
       heardAt = null;
+      confirmed = false;
     }
     if (k === "ears:end" || k === "ears:dropped") (heardAt = null), (confirmed = false);
     if (k === "app:box_redrawn" && e.after === "scroll" && typeof e.ms === "number") redraw.push(e.ms);
