@@ -94,6 +94,13 @@ describe("the words: which short lines are lesson controls (wakeGate.localComman
     ["Yes.", "cmd:next"], // only because he just asked "Ready for part B?"
     ["I need to go back to my dorm after class today", null], // a sentence, not a control
     ["Milo, next.", null], // has his name: that line wakes him the usual way
+    ["Okay, next.", "cmd:next"],
+    ["Next, please.", "cmd:next"],
+    ["Necks.", "cmd:next"], // whisper on a quiet "next"
+    ["Um, go back.", "cmd:back"],
+    ["Go backwards.", "cmd:back"],
+    ["[BLANK_AUDIO] Next.", "cmd:next"],
+    ["[BLANK_AUDIO]", null],
     ["What's for dinner?", null],
   ];
   for (const [said, want] of cases) it(`"${said}" -> ${want}`, () => expect(localCommand(said, LESSON)).toBe(want));
@@ -220,5 +227,54 @@ describe("a control counts only when it is the whole short line (review B1)", ()
     expect(cmds).toEqual([]);
     expect(got.drops).toEqual(["no_wake_word"]);
     nothingLeftTheMac();
+  });
+});
+
+describe("a quiet, short control at night (Dec 6, 11:40pm: 'next' never began a line; 'go back' was over the cap)", () => {
+  const soft = (n: number) => new Float32Array(1024).map((_, i) => (i % 2 ? 0.12 : -0.12) * n);
+  it("a 3-frame 'next' (about 0.2 s) starts a line while a lesson is up, and is acted on", async () => {
+    const check = vi.fn(async (_w: ArrayBuffer, cmds?: unknown) => (cmds ? "cmd:next" : "no") as Wake);
+    const { e, got } = makeEars(check);
+    const cmds: string[] = [];
+    e.commands = () => LESSON;
+    e.onLocalCommand = (c) => void cmds.push(c);
+    feed(e, 3, voice);
+    feed(e, 20, quiet);
+    await flush();
+    expect(cmds).toEqual(["next"]);
+    expect(got.utterances).toHaveLength(0);
+    nothingLeftTheMac();
+    void soft;
+  });
+  it("the same 3 frames with no lesson up never begin a line (unchanged)", async () => {
+    const check = vi.fn(async () => "no" as Wake);
+    const { e } = makeEars(check);
+    feed(e, 3, voice);
+    feed(e, 40, quiet);
+    await flush();
+    expect(check).not.toHaveBeenCalled();
+  });
+  it("a short control line ends after about a second of quiet, not two", async () => {
+    const check = vi.fn(async (_w: ArrayBuffer, cmds?: unknown) => (cmds ? "cmd:back" : "no") as Wake);
+    const { e } = makeEars(check);
+    const cmds: string[] = [];
+    e.commands = () => LESSON;
+    e.onLocalCommand = (c) => void cmds.push(c);
+    feed(e, 10, voice);
+    feed(e, 15, quiet); // ~1 s: over before the usual 1.8 s
+    await flush();
+    expect(cmds).toEqual(["back"]);
+  });
+  it("a real-length 'go back' line (0.7 s of voice, lead-in, long quiet) is still a control", async () => {
+    const check = vi.fn(async (_w: ArrayBuffer, cmds?: unknown) => (cmds ? "cmd:back" : "no") as Wake);
+    const { e } = makeEars(check);
+    const cmds: string[] = [];
+    e.commands = () => ({ lesson: true, waiting: false });
+    e.onLocalCommand = (c) => void cmds.push(c);
+    feed(e, 20, quiet); // lead-in
+    feed(e, 11, voice);
+    feed(e, 40, quiet);
+    await flush();
+    expect(cmds).toEqual(["back"]);
   });
 });

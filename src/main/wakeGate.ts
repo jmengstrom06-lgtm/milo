@@ -40,8 +40,13 @@ export type CommandCtx = { lesson: boolean; waiting: boolean };
 /** A short line that is only a lesson control (5 words at most, no "Milo": that line wakes him as usual). (pure) */
 export function localCommand(text: string, ctx: CommandCtx | null | undefined): LocalCommand | null {
   if (!ctx?.lesson) return null;
-  const t = tidy(text).replace(/^[\s"'.,!?-]+/, "");
-  if (!t || t.split(" ").length > 5 || heardWake(t)) return null;
+  if (heardWake(text)) return null;
+  // what whisper makes of a short, quiet word: fillers around it, and the usual near misses of "next" / "go back"
+  let t = tidy(text).toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, " ").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  t = t.replace(/^(?:(?:ok|okay|um|uh|alright|all right|so|and|now|please) )+/, "").replace(/(?: (?:please|now|thanks|thank you))+$/, "");
+  if (/^(?:necks|nex|nexts|next up|next please|next 1|the next one|next question|next problem)$/.test(t)) t = "next";
+  if (/^(?:goback|go bak|go bac|go backward|go backwards|go back please|go back 1|back 1)$/.test(t)) t = "go back";
+  if (!t || t.split(" ").length > 5) return null;
   const nav = parseLessonNav(t, { waiting: ctx.waiting });
   if (!nav) return null;
   if (nav.kind === "part") return `cmd:${nav.only ? "only" : "part"}:${nav.label.slice(0, 4)}`;
@@ -121,7 +126,8 @@ async function once(wav: Buffer, d: Deps, cmds?: CommandCtx | null): Promise<Wak
       new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), d.timeoutMs ?? WAKE_CHECK_MS)),
     ]);
     const r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : (localCommand(text, cmds) ?? "no");
-    d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0 }); // never the words (a control is a label)
+    // never the words (a control is a label); how many words, and whether controls were listened for, are counts
+    d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length } : {}) });
     return r;
   } catch (e) {
     d.log?.("wake_check", { result: "no", why: (e as Error).message === "timeout" ? "timeout" : "error", ms: Date.now() - t0 });

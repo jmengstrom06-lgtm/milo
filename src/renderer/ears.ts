@@ -75,7 +75,13 @@ const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone" || r === "w
  *  is up. The line itself is never sent anywhere. */
 export const isCommand = (r: WakeResult): r is `cmd:${string}` => typeof r === "string" && r.startsWith("cmd:");
 /** A control is a short line on its own ("next"): longer lines are talk, whatever a piece of them sounded like. */
-export const CMD_MAX_S = 3.5;
+export const CMD_MAX_S = 6; // the whole line, with its lead-in and the quiet that ended it
+export const CMD_MAX_VOICED_S = 2; // the talking in it ("just do part C" is about 1.2 s)
+/** While a lesson's controls are listened for: a short word starts a line sooner (a quiet "next" is ~0.2 s), and
+ *  a short line ends sooner, so the box moves about a second after the word, not three. */
+const CMD_START_FRAMES = 2;
+const CMD_END_SILENCE = 14; // ~0.9 s
+const CMD_LINE_FRAMES = PRE_ROLL + 45; // only lines up to ~3.6 s end early
 /** gated: a hands-free line held for the wake word (the "missed my name" hint only counts these). */
 export type DropInfo = { why: "too_short" | "too_quiet_not_you" | "no_wake_word" | "no_words" | "mic_closed" | "after_name"; level: number; userLevel: number; gated: boolean };
 type Gate = "none" | "pending" | "open" | "discard" | "confirm" | "held"; // discard: the rest of this line is thrown away on this Mac; confirm: an unsure engine hit is being checked on this Mac (nothing sent); held: a strict hit woke him, its audio waits here for whisper (nothing sent)
@@ -1005,7 +1011,9 @@ export class Ears {
         this.loudRun = 0;
         this.floor = this.floor * 0.95 + rms * 0.05; // learn the room's background noise
       }
-      if (this.loudRun >= (expecting ? 2 : START_FRAMES)) {
+      // (Dec 6, 11:40pm: Jake's quiet "next" never reached 4 loud frames, so no line even began)
+      const cmdEar = this.mode === "always" && !!this.commands();
+      if (this.loudRun >= (expecting ? 2 : cmdEar ? CMD_START_FRAMES : START_FRAMES)) {
         this.uttExpected = expecting;
         this.onDebug("start", { mode: this.mode, rms: +rms.toFixed(4), on: +on.toFixed(4), floor: +this.floor.toFixed(4), smart: this.smart, expecting });
         this.speaking = true;
@@ -1087,7 +1095,8 @@ export class Ears {
     if (p > 0.25) this.onPause(Math.min(1, (p - 0.25) / 0.75));
     else this.onPause(0);
     const cap = this.mode === "always" ? MAX_FRAMES_HF : MAX_FRAMES;
-    const endQuiet = this.afterWakeLine() ? Math.ceil((afterWakeQuietMs("") * RATE) / 1000 / FRAME) : END_SILENCE;
+    const cmdLine = this.mode === "always" && this.speech.length <= CMD_LINE_FRAMES && !!this.commands();
+    const endQuiet = this.afterWakeLine() ? Math.ceil((afterWakeQuietMs("") * RATE) / 1000 / FRAME) : cmdLine ? CMD_END_SILENCE : END_SILENCE;
     if (this.quietRun >= endQuiet) this.finish(false, this.afterWakeLine() ? "silence_after_wake" : "silence");
     else if (this.noVoiceRun >= END_NO_VOICE) this.finish(false, "your_voice_stopped");
     else if (this.speech.length >= cap) this.finish(false, "too_long_cap");
@@ -1148,7 +1157,7 @@ export class Ears {
       void confirmP.then((r) => {
         if (this.mode === "off" || this.muted || gen !== this.micGen) return this.dropUnaddressed(seconds, { why: "mic_closed", level, userLevel, gated: true });
         if (r === "woke_fuzzy") return this.onWake(true, true); // a guess: chime only, nothing sent
-        if (isCommand(r)) return seconds <= CMD_MAX_S ? this.localCommand(r, seconds) : this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
+        if (isCommand(r)) return seconds <= CMD_MAX_S && voiced * FRAME <= RATE * CMD_MAX_VOICED_S ? this.localCommand(r, seconds) : this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
         if (r !== "woke" && r !== "woke_alone") return this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
         this.onWake(true);
         const after = fromSample(frames, startAt, confirmAt); // (not even the part of the hit's frame before it)
@@ -1188,7 +1197,8 @@ export class Ears {
       // Hands-free, and "Milo" hasn't been heard in this line yet. It is decided ON this Mac, by the wake word
       // alone: a short "Hey Milo" or a quiet one still counts; a line without it is dropped whatever its length.
       const drop = (why: DropInfo["why"]) => this.dropUnaddressed(seconds, { why, level, userLevel, gated: true });
-      if (voiced * FRAME < RATE * SHORT_MIN_S) return drop("too_short"); // a cough, a click: not even checked
+      // a cough, a click: not even checked (a lesson is up: "next" can be one counted frame, so it is checked)
+      if (voiced * FRAME < RATE * (this.commands() ? 0.06 : SHORT_MIN_S)) return drop("too_short");
       // the wake engine heard all of it and never heard the name: gone (no slow whisper check needed)
       // (a lesson is up: a short "next" has no name in it, so the on-device check still hears it out)
       if (covered && !this.commands()) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
@@ -1199,7 +1209,7 @@ export class Ears {
         const covered = r === "busy" ? scanBefore : checkedTo; // a check that never ran covered nothing
         // A control counts only when ONE check heard the whole (short) line from its start: "Next... Milo, what
         // time is it?" or "Again. <a minute of chat>" is not a control (the rest is checked as usual).
-        const wholeLine = (f: number, t: number) => f === 0 && frames.length - t <= quietAtEnd && seconds <= CMD_MAX_S;
+        const wholeLine = (f: number, t: number) => f === 0 && frames.length - t <= quietAtEnd && seconds <= CMD_MAX_S && voiced * FRAME <= RATE * CMD_MAX_VOICED_S;
         if (isCommand(r) && !wholeLine(from, to)) r = "no";
         // What the checks so far haven't covered (more than just the quiet at the end): one last check.
         if (!isWoke(r) && !isCommand(r) && r !== "unavailable" && checks < MAX_CHECKS_LINE && frames.length - covered > quietAtEnd) {
