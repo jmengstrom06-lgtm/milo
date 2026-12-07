@@ -182,7 +182,7 @@ export type Resolution =
   /** Nothing to resolve: route the words as they are. */
   | { kind: "none" }
   /** The same request with the reference made explicit (what the router and answerers get). */
-  | { kind: "rewrite"; text: string; why: "yes" | "choice" | "ordinal" | "pronoun" | "other" | "class_switch" | "correction" | "list_again"; item?: Entity | null; courseId?: ClassId | null; label?: string | null }
+  | { kind: "rewrite"; text: string; why: "yes" | "choice" | "ordinal" | "pronoun" | "other" | "class_switch" | "correction" | "list_again" | "new_window"; item?: Entity | null; courseId?: ClassId | null; label?: string | null }
   /** More than one thing fits (or nothing does): Milo asks this instead of guessing. */
   | { kind: "clarify"; text: string; options: Entity[]; ask: string; swapFrom?: ClassId | null }
   /** A plain answer with nothing to run ("no" to Milo's own question). */
@@ -207,6 +207,8 @@ const OTHER = new RegExp(String.raw`\bthe other (${ORD_NOUN}|ones?)\b`);
 const AGAIN =
   /^(?:(?:can you|could you|pls|please|just|ok|okay|and|so|wait)\s+)*(?:(?:list|show|tell|read|give)(?: me)?(?: all)? (?:them|those|all of (?:them|those)|them all|the rest|the others|the other ones|the full list|the whole list|everything you (?:found|listed|said))|(?:what|which) (?:are|were) (?:they|those|the rest|the others|the other \w+)|how many(?: (?:is that|are there|is it|things|items|assignments|total|in total))*|what else|the rest|all of them|what are the other(?: \d+| ones)?(?: things)?)(?: again| please| total| in total)?$/;
 const WINDOW = /\b(today|tonight|tomorrow|this week|next week|this month|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday|days?|weeks?|month)\b/;
+/** "what about next week", "and tomorrow?": only a new time window, right after a due list. */
+const NEW_WINDOW = /^(?:(?:and|so|ok|okay|now)\s+)?(?:what about|how about|what abt|and)\s+(today|tonight|tomorrow|this week|next week)$/;
 /** A question about class data that may point at the thing just talked about. */
 const DATA = /\b(due|grades?|graded|scores?|points?|worth|weighted|weight|rubric|late|feedback|instructions|submitted|turned in|turn it in|deadline|time limit|attempts?|covers?|how long|when'?s)\b/;
 const PRONOUN = /\b(it|that|this|that one|this one)\b(?! (?:week|weekend|month|semester|term|year|class|course)\b)/;
@@ -363,6 +365,13 @@ export function resolveRefs<C extends ClassLike>(said: string, st: ConvoSnapshot
     const d = st.list.days;
     const text = d === 0 ? "what's due today" : d === 1 ? "what's due tomorrow" : d != null && d <= 7 ? "what's due this week" : d != null && d <= 14 ? "what's due next week" : "what's due";
     return { kind: "rewrite", text, why: "list_again" };
+  }
+
+  // 2b. "what about next week" right after a due list: the same question for the new window (Dec 7: it got this week again)
+  const nw = st.list?.kind === "due" ? t.match(NEW_WINDOW) : null;
+  if (nw) {
+    const w = nw[1] === "tonight" ? "today" : nw[1];
+    return { kind: "rewrite", text: `what's due ${w}`, why: "new_window" };
   }
 
   // 3. switching class or correcting: "what about bio", "no, the stats one", "wait i meant english", "not calc, english"

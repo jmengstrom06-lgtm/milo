@@ -142,6 +142,16 @@ export function parsePlanVoice(raw: string, lessonOpen: boolean): { do: "done" |
   return null;
 }
 
+/** The time windows a sentence names ("tonight" is today). */
+const windowsOf = (t: string) =>
+  [...new Set((t.toLowerCase().match(/\b(today|tonight|tomorrow|this week|next week)\b/g) ?? []).map((w) => (w === "tonight" ? "today" : w)))].sort().join(",");
+/** "what's due this week" then "what about next week": a new question, not the same one again. (pure) */
+export function newTimeWindow(was: string, now: string): boolean {
+  const a = windowsOf(was);
+  const b = windowsOf(now);
+  return !!a && !!b && a !== b;
+}
+
 // ---- Deadline radar ---------------------------------------------------------------------
 /** "what's due this week", "check D2L", "start the next one"; and while the radar card is up: "start it", "later". */
 export function parseRadar(

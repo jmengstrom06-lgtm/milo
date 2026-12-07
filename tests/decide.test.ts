@@ -164,6 +164,21 @@ describe("deadline radar voice", () => {
   });
 });
 
+import { newTimeWindow } from "../src/renderer/decide";
+describe("a new time window is a follow-up, not a repeat", () => {
+  // Dec 7 real logs: both were flagged "frustration" and showed "My bad, trying another way…"
+  it.each([
+    ["What to do this week?", "What about next week?"],
+    ["What's due this week?", "What's due tomorrow?"],
+    ["what's due today", "what about tonight and tomorrow"],
+  ])("%s -> %s", (a, b) => expect(newTimeWindow(a, b)).toBe(true));
+  it.each([
+    ["What's due this week?", "what's due this week"],
+    ["open my stats homework", "open the stats homework"],
+    ["what's due tonight", "what is due today"],
+  ])("%s -> %s is not", (a, b) => expect(newTimeWindow(a, b)).toBe(false));
+});
+
 import { firstOffer, parseOfferAnswer } from "../src/renderer/decide";
 describe("first-minute offer", () => {
   const now = Date.parse("2026-11-22T12:00:00Z");

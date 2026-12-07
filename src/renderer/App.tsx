@@ -19,7 +19,7 @@ import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
-import { fastDecide, looksLikeBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
+import { fastDecide, looksLikeBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, newTimeWindow, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertLine, dedupe, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
@@ -3313,6 +3313,8 @@ export default function App() {
         /* ignore */
       }
       const r = mergeScan(radarRef.current, st.items, Date.now());
+      // the brief is this week's due list too: "what about next week" right after it must mean next week
+      if (st.spoken) window.milo.convo.note({ type: "list", kind: "due", portal, items: st.items.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: st.items.length, days: 7 });
       setRadar(markWarned(r, pendingAlerts(r, Date.now()).filter((a) => !a.why.includes("moved")), Date.now()));
     }
     setBriefRun(0);
@@ -4819,6 +4821,7 @@ export default function App() {
   const isFrustrated = (text: string): boolean => {
     const L = lastTry.current;
     if (!L || Date.now() - L.at > 45000) return false;
+    if (newTimeWindow(L.text, text)) return false; // "what about next week" is a follow-up, not a retry
     const t = text.toLowerCase();
     if (/^(no+|nope|not that|that'?s not|wrong|what i meant)\b|\bi (meant|said|asked)\b|\b(didn'?t|did not|doesn'?t) (work|do (it|anything)|close|open)\b|\bstill (open|there|on my screen|not)\b|\b(try|do (it|that)) again\b|\bthe (whole|entire) (thing|app|application)\b/.test(t)) return true;
     const a = words(L.text);

@@ -224,6 +224,17 @@ describe("resolving references (no AI)", () => {
     expect(await run(withList(7), "how many attempts do I get")).toEqual({ kind: "none" });
   });
 
+  it("Dec 7 real log: 'What about next week?' after this week's list asks for next week (it got this week again)", async () => {
+    expect(await run(withList(7), "What about next week?")).toEqual({ kind: "rewrite", text: "what's due next week", why: "new_window" });
+    expect(await run(withList(7), "how about tomorrow")).toMatchObject({ text: "what's due tomorrow" });
+    expect(await run(withList(1), "and this week?")).toMatchObject({ text: "what's due this week" });
+    expect(await run(withList(7), "what about tonight")).toMatchObject({ text: "what's due today" });
+    // no due list up: not ours to guess
+    expect(await run(makeConvo(), "What about next week?")).toEqual({ kind: "none" });
+    // a class switch is still a class switch
+    expect(await run(withList(7), "what about bio")).not.toMatchObject({ why: "new_window" });
+  });
+
   it("swapping the class in a question keeps the rest of it", () => {
     expect(swapClass("whats my grade in calc", M, courses.find((c) => c.id === E)!, courses)).toBe(`whats my grade in ${short(E)}`);
     expect(swapClass("when is the next math 10524 quiz", M, courses.find((c) => c.id === P)!, courses)).toBe(`when is the next ${short(P)} quiz`);
