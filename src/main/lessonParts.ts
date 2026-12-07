@@ -559,6 +559,18 @@ export function lessonRoute(text: string, g: LessonGate): { kind: "reexplain" } 
   return nav ? { kind: "nav", nav } : null;
 }
 
+/** While a lesson's parts are up, the Mac listens for its controls with no "Milo" needed (see wakeGate's
+ *  localCommand). Off when there is no lesson, or only one part to steer. (pure) */
+export function commandCtx(g: LessonGate): { lesson: boolean; waiting: boolean } | null {
+  return g.lesson && g.multi ? { lesson: true, waiting: !!g.waiting } : null;
+}
+/** A control heard on the Mac ("next", "back", "repeat", "part:B", "only:B") as a lesson move. (pure) */
+export function commandNav(cmd: string): Nav | null {
+  if (cmd === "next" || cmd === "back" || cmd === "repeat") return { kind: cmd };
+  const m = /^(part|only):([A-Z0-9]{1,4})$/.exec(cmd);
+  return m ? { kind: "part", label: m[2], only: m[1] === "only" } : null;
+}
+
 /** His answer to a "do it" he can't be sure was the student's (no "Milo", no push-to-talk). */
 export const OPENING_SURE_DO = "To do it, say “Milo, do it”, or tap Do it.";
 /** How long the opening question stays open for a short answer. */

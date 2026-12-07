@@ -72,7 +72,8 @@ contextBridge.exposeInMainWorld("milo", {
   // debug mode only, and only a line said TO Milo (addressed); the main process decides, the words are never sent
   saveClip: (wav: ArrayBuffer, addressed: boolean) => ipcRenderer.send("milo:save-clip", wav, "", addressed),
   /** "Hey Milo" checked ON this Mac: "woke" | "no" | "unavailable". */
-  wakeCheck: (wav: ArrayBuffer) => ipcRenderer.invoke("milo:wake-check", wav),
+  wakePrepare: () => ipcRenderer.invoke("milo:wake-prepare"),
+  wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean } | null) => ipcRenderer.invoke("milo:wake-check", wav, cmds ?? null),
   /** One mic frame for the wake engine on this Mac (16 kHz float); answers a hit, if "Milo" just ended. */
   wakeFeed: (pcm: ArrayBuffer, at: number) => ipcRenderer.invoke("milo:wake-feed", pcm, at),
   wakeReset: () => ipcRenderer.send("milo:wake-reset"),

@@ -13,7 +13,7 @@ import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lesso
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
-import { acceptRefine, bindArrowKeys, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
+import { acceptRefine, bindArrowKeys, commandCtx, commandNav, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
 import KitHost, { type KitHandle } from "./kit/KitHost";
@@ -25,7 +25,7 @@ import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
-import { fastDecide, looksLikeBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
+import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertLine, dedupe, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
@@ -5128,7 +5128,17 @@ export default function App() {
     e.onPause = (p) => setPause(p);
     e.onDebug = (ev, d) => window.milo.log("ears", ev, d);
     // Hands-free privacy gate: "Milo" is checked ON this Mac before anything goes to the cloud (src/renderer/ears.ts).
-    e.wakeCheck = (wav) => window.milo.wakeCheck(wav);
+    e.wakeCheck = (wav, cmds) => window.milo.wakeCheck(wav, cmds);
+    e.prepareCheck = () => void window.milo.wakePrepare?.().catch(() => {});
+    // A lesson's parts are up: "next", "go back", "repeat that", "just do part C" work with no "Milo", heard ON this
+    // Mac (Dec 6: hands-free dropped "next" after "Ready for part B?" and Jake had to click). Nothing is sent.
+    e.commands = () => commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
+    e.onLocalCommand = (cmd) => {
+      const nav = commandNav(cmd);
+      if (!nav || !partCtl.current) return;
+      bb("route_instant", { kind: "lesson_nav", nav: nav.kind, how: "on_mac" });
+      partCtl.current.nav(nav);
+    };
     // ...and first by the wake engine, Milo's own model on this Mac (a fraction of a second; src/main/wakeEngine.ts).
     // Quiet hours pause it: then the whisper check above covers those hours, as before.
     e.wakeEngine = (pcm, at) => window.milo.wakeFeed(pcm, at);
@@ -5299,7 +5309,8 @@ export default function App() {
       const addressed = stripWake(r.text, true).woke;
       // Only listening because he just spoke, and it sounds like room chatter, not you: let it go.
       // Right after his ding, a short answer ("not now", "do it for me") is for him, never background.
-      const answering = !!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!offerRef.current && !!parseOfferAnswer(text)));
+      // ...and an answer to his "teach it, or do it?" is for him too, with or without "Milo"
+      const answering = (!!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!offerRef.current && !!parseOfferAnswer(text)))) || opening.current.answers(text, Date.now());
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim())) {
         const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${text}`.trim();
@@ -5308,7 +5319,7 @@ export default function App() {
         setPendingCmd(joined, true);
         return;
       }
-      if (direct && !pushToTalk && !forced && !heardWake && !goAhead && !pendingRef.current && !addressed && !answering && looksLikeBackground(text, Date.now() - wokeAt.current < 15000)) {
+      if (ignoreAsBackground(text, { direct, pushToTalk, forced, heardWake, goAhead, pending: !!pendingRef.current, addressed, answering, justWoke: Date.now() - wokeAt.current < 15000 })) {
         bb("ignored_background", { chars: text.length }); // not for Milo: never what was said
         followUntil.current = 0;
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));

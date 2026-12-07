@@ -1,0 +1,191 @@
+// Dec 6 2026, Jake's real test of the parts lesson in hands-free: after "Ready for part B?" he said "next" and
+// "go back" with no "Milo". Every line was dropped (no_wake_word), so the box only moved when he clicked.
+// Now, while a lesson's parts are up, the on-device check also hears the lesson's controls. The words and the audio
+// never leave the Mac: only the control moves the lesson. Fake mic, fake on-device check, fake cloud: $0.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const cloud = { open: vi.fn(async () => true), audio: vi.fn(), close: vi.fn(), force: vi.fn() };
+const store = new Map<string, string>();
+(globalThis as unknown as { window: unknown }).window = {
+  milo: { fluxOpen: cloud.open, fluxAudio: cloud.audio, fluxClose: cloud.close, fluxForce: cloud.force },
+};
+(globalThis as unknown as { localStorage: unknown }).localStorage = {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => void store.set(k, v),
+  removeItem: (k: string) => void store.delete(k),
+};
+
+const bbLog = vi.fn();
+vi.mock("../src/main/blackbox", () => ({ log: (...a: unknown[]) => bbLog(...a) }));
+vi.mock("../src/main/account", () => ({ account: () => ({ signedIn: false }), backend: async () => null }));
+vi.mock("../src/main/limiter", () => ({ limited: (_n: number, f: () => unknown) => f() }));
+
+import { Ears, WAKE_HEAD } from "../src/renderer/ears";
+import { checkWake, localCommand } from "../src/main/wakeGate";
+import { commandCtx, commandNav } from "../src/main/lessonParts";
+import type { LocalEars } from "../src/main/whisper";
+
+type Wake = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}`;
+const FRAME = 1024;
+const tone = (amp: number) => () => {
+  const f = new Float32Array(FRAME);
+  for (let i = 0; i < FRAME; i++) f[i] = amp * Math.sin((2 * Math.PI * 440 * i) / 16000);
+  return f;
+};
+const voice = tone(0.2);
+const quiet = () => new Float32Array(FRAME);
+const feed = (e: Ears, n: number, mk: () => Float32Array) => {
+  for (let i = 0; i < n; i++) {
+    const f = mk();
+    (e as unknown as { frame: (a: Float32Array, b: Float32Array) => void }).frame(f, f);
+  }
+};
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+function makeEars(check: (wav: ArrayBuffer, cmds?: unknown) => Promise<Wake>, o: { smart?: boolean; onWake?: () => void } = {}) {
+  const e = new Ears();
+  e.setSmart(o.smart ?? true);
+  e.mode = "always";
+  const got = { fuzzy: [] as boolean[], wavs: [] as number[], utterances: [] as boolean[], transcripts: [] as { text: string; woke: boolean }[], wakes: [] as boolean[], drops: [] as string[], debug: [] as { ev: string; d: Record<string, unknown> }[] };
+  let addressed = false;
+  e.isAddressed = () => addressed;
+  e.onDebug = (ev, d) => void got.debug.push({ ev, d });
+  const frames = (w: ArrayBuffer) => (w.byteLength - 44) / (FRAME * 2);
+  e.onUtterance = (w, _p, _f, heardWake) => {
+    got.wavs.push(frames(w));
+    got.utterances.push(!!heardWake);
+  };
+  e.onTranscript = ((t: string, _p: boolean, _f: boolean, w: ArrayBuffer, heardWake?: boolean) => {
+    got.wavs.push(frames(w));
+    got.transcripts.push({ text: t, woke: !!heardWake });
+  }) as Ears["onTranscript"];
+  (e as unknown as { onWake: (alone: boolean, fuzzy?: boolean) => void }).onWake = (alone, fuzzy) => {
+    got.wakes.push(alone);
+    got.fuzzy.push(!!fuzzy);
+    if (o.onWake) o.onWake();
+  };
+  (e as unknown as { onDropped: (d: { why: string }) => void }).onDropped = (d) => void got.drops.push(d.why);
+  e.wakeCheck = check as Ears["wakeCheck"];
+  return { e, got, address: (on: boolean) => (addressed = on) };
+}
+const nothingLeftTheMac = () => {
+  expect(cloud.open).not.toHaveBeenCalled();
+  expect(cloud.audio).not.toHaveBeenCalled();
+};
+
+beforeEach(() => {
+  for (const f of Object.values(cloud)) f.mockClear();
+  store.clear();
+  bbLog.mockClear();
+});
+
+const LESSON = { lesson: true, waiting: true };
+
+describe("the words: which short lines are lesson controls (wakeGate.localCommand)", () => {
+  const cases: [string, string | null][] = [
+    ["Next.", "cmd:next"],
+    ["Next part.", "cmd:next"],
+    ["Go back.", "cmd:back"],
+    ["Repeat that.", "cmd:repeat"],
+    ["Just do part C.", "cmd:only:C"],
+    ["Part B.", "cmd:part:B"],
+    ["Yes.", "cmd:next"], // only because he just asked "Ready for part B?"
+    ["I need to go back to my dorm after class today", null], // a sentence, not a control
+    ["Milo, next.", null], // has his name: that line wakes him the usual way
+    ["What's for dinner?", null],
+  ];
+  for (const [said, want] of cases) it(`"${said}" -> ${want}`, () => expect(localCommand(said, LESSON)).toBe(want));
+  it("with no lesson up, nothing is a control", () => {
+    expect(localCommand("Next.", null)).toBeNull();
+    expect(localCommand("Next.", { lesson: false, waiting: false })).toBeNull();
+  });
+  it('a bare "yes" counts only while he is waiting on "Ready for part B?"', () => {
+    expect(localCommand("Yes.", { lesson: true, waiting: false })).toBeNull();
+  });
+  it("the app only listens for controls when a lesson with parts is up", () => {
+    expect(commandCtx({ lesson: true, multi: true, waiting: true })).toEqual(LESSON);
+    expect(commandCtx({ lesson: true, multi: false, waiting: true })).toBeNull();
+    expect(commandCtx({ lesson: false, multi: true, waiting: false })).toBeNull();
+    expect(commandNav("next")).toEqual({ kind: "next" });
+    expect(commandNav("only:C")).toEqual({ kind: "part", label: "C", only: true });
+    expect(commandNav("rm -rf")).toBeNull();
+  });
+});
+
+describe("the on-device check (wakeGate.checkWake) with a fake whisper", () => {
+  const local = (text: string): LocalEars => ({ ready: () => true, prepare: () => {}, run: async () => text }) as unknown as LocalEars;
+  const wav = Buffer.alloc(44 + 32000);
+  it('"Next." during a lesson is a control, not a "no"', async () => {
+    expect(await checkWake(wav, { local: local("Next."), tmpDir: "/tmp/milo-wake-test" }, LESSON)).toBe("cmd:next");
+  });
+  it('"Next." with no lesson is still a plain "no" (Dec 6 behavior outside lessons is unchanged)', async () => {
+    expect(await checkWake(wav, { local: local("Next."), tmpDir: "/tmp/milo-wake-test" })).toBe("no");
+  });
+  it('"Milo, go back" during a lesson still wakes him (the name wins)', async () => {
+    expect(await checkWake(wav, { local: local("Milo, go back."), tmpDir: "/tmp/milo-wake-test" }, LESSON)).toBe("woke");
+  });
+});
+
+describe("the mic (ears.ts): a lesson control moves the lesson and nothing leaves the Mac", () => {
+  it('"next" with no "Milo" while a lesson is up: one control, no drop, no cloud', async () => {
+    const check = vi.fn(async (_w: ArrayBuffer, cmds?: unknown) => (cmds ? "cmd:next" : "no") as Wake);
+    const { e, got } = makeEars(check);
+    const cmds: string[] = [];
+    e.commands = () => LESSON;
+    e.onLocalCommand = (c) => void cmds.push(c);
+    feed(e, 12, voice); // "next"
+    feed(e, 40, quiet);
+    await flush();
+    expect(check).toHaveBeenCalled();
+    expect(check.mock.calls.every((c) => JSON.stringify(c[1]) === JSON.stringify(LESSON))).toBe(true);
+    expect(cmds).toEqual(["next"]);
+    expect(got.drops).toEqual([]); // not a "missed my name" either
+    expect(got.utterances).toHaveLength(0);
+    expect(got.transcripts).toHaveLength(0);
+    nothingLeftTheMac();
+  });
+  it("the same line with no lesson up is dropped as before (the Dec 6 behavior)", async () => {
+    const check = vi.fn(async (_w: ArrayBuffer, cmds?: unknown) => (cmds ? "cmd:next" : "no") as Wake);
+    const { e, got } = makeEars(check);
+    const cmds: string[] = [];
+    e.onLocalCommand = (c) => void cmds.push(c);
+    feed(e, 12, voice);
+    feed(e, 40, quiet);
+    await flush();
+    expect(cmds).toEqual([]);
+    expect(got.drops).toEqual(["no_wake_word"]);
+    nothingLeftTheMac();
+  });
+  it("the lesson closed while the line was being checked: the late control does nothing", async () => {
+    let up = true;
+    let release: (v: Wake) => void = () => {};
+    const check = vi.fn((_w: ArrayBuffer, _c?: unknown) => new Promise<Wake>((r) => (release = r)));
+    const { e } = makeEars(check);
+    const cmds: string[] = [];
+    e.commands = () => (up ? LESSON : null);
+    e.onLocalCommand = (c) => void cmds.push(c);
+    feed(e, 12, voice);
+    feed(e, 40, quiet);
+    up = false;
+    release("cmd:next");
+    await flush();
+    expect(cmds).toEqual([]);
+    nothingLeftTheMac();
+  });
+});
+
+describe("the name check gets ready when hands-free turns on, not at the first 'Milo'", () => {
+  it("setMode('always') asks for the on-device check at once; other modes don't", async () => {
+    const { e } = makeEars(vi.fn(async () => "no" as Wake));
+    (e as unknown as { open: () => Promise<void> }).open = async () => {};
+    const prep = vi.fn();
+    e.prepareCheck = prep;
+    await e.setMode("once");
+    expect(prep).not.toHaveBeenCalled();
+    await e.setMode("always");
+    expect(prep).toHaveBeenCalledTimes(1);
+    nothingLeftTheMac();
+  });
+});

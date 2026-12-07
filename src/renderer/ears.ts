@@ -69,8 +69,11 @@ const PAUSE_CHECK = 5; // ~0.3 s of quiet after some voice: check now ("Hey Milo
  *  "woke_fuzzy": only the name, misheard ("My low."): a guess. He wakes, but that line is never sent anywhere, not
  *  even what was said after the name, and it earns no trust. "busy": not checked (a backlog, or the ration ran
  *  out): the same as "no", but that audio still counts as unchecked. */
-export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy";
+export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}`;
 const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone" || r === "woke_fuzzy";
+/** A lesson control the on-device check heard in a line with no "Milo" ("next", "go back"): only while a lesson
+ *  is up. The line itself is never sent anywhere. */
+export const isCommand = (r: WakeResult): r is `cmd:${string}` => typeof r === "string" && r.startsWith("cmd:");
 /** gated: a hands-free line held for the wake word (the "missed my name" hint only counts these). */
 export type DropInfo = { why: "too_short" | "too_quiet_not_you" | "no_wake_word" | "no_words" | "mic_closed" | "after_name"; level: number; userLevel: number; gated: boolean };
 type Gate = "none" | "pending" | "open" | "discard" | "confirm" | "held"; // discard: the rest of this line is thrown away on this Mac; confirm: an unsure engine hit is being checked on this Mac (nothing sent); held: a strict hit woke him, its audio waits here for whisper (nothing sent)
@@ -188,7 +191,11 @@ export class Ears {
   private fallbackAt = 0; // we finished a turn ourselves: ignore Flux's late copy of it
 
   /** Did this audio say "Milo"? Checked ON this Mac. Not set = nothing can pass the hands-free gate. */
-  wakeCheck: ((wav: ArrayBuffer) => Promise<WakeResult>) | null = null;
+  wakeCheck: ((wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean } | null) => Promise<WakeResult>) | null = null;
+  /** While a lesson's parts are up: listen ON this Mac for its controls too (null = only the wake word). */
+  commands: () => { lesson: boolean; waiting: boolean } | null = () => null;
+  /** A control heard on this Mac (see isCommand): "next", "back", "repeat", "part:B", "only:B". */
+  onLocalCommand: (cmd: string) => void = () => {};
   /** The app knows the student is talking to Milo right now (a follow-up, a card waiting): no gate. */
   isAddressed: () => boolean = () => false;
   /** The on-device check isn't ready yet (model still downloading): hands-free can't hear "Milo" yet. */
@@ -272,7 +279,7 @@ export class Ears {
       // an engine hit's confirmation: its own ration (engineRationLeft)
       if (!this.engineRationLeft()) return Promise.resolve("busy");
       this.engineChecks.push(now);
-      return check(encodeWav(frames, RATE)).catch(() => "no" as const);
+      return check(encodeWav(frames, RATE), this.commands()).catch(() => "no" as const);
     }
     this.checkTimes = this.checkTimes.filter((t) => now - t < 60_000);
     if (this.checkTimes.length >= MAX_CHECKS_MIN) {
@@ -280,7 +287,7 @@ export class Ears {
       return Promise.resolve("busy");
     }
     this.checkTimes.push(now);
-    return check(encodeWav(frames, RATE))
+    return check(encodeWav(frames, RATE), this.commands())
       .catch(() => "no" as const)
       .then((r) => {
         if (r === "unavailable") this.onWakeUnavailable();
@@ -490,8 +497,13 @@ export class Ears {
     this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), woke);
   }
 
+  /** Get the on-device name check ready (it re-checks its model once per launch, which takes seconds). */
+  prepareCheck: (() => void) | null = null;
   async setMode(mode: EarMode) {
     this.mode = mode;
+    // Hands-free on: start that now, not at the first "Milo" (Dec 6: a 0.998 "Hey Milo" 8 s after launch was
+    // refused because the check wasn't ready yet; with no check nothing may be sent, so he just didn't answer).
+    if (mode === "always") this.prepareCheck?.();
     this.resetUtterance();
     this.idleFrames = 0;
     // the engine starts over: a gap in its clock, so no second of old audio is joined to new audio
@@ -1080,6 +1092,12 @@ export class Ears {
   }
 
   /** A hands-free line that never said "Milo": gone. Only its length and loudness are noted, never what was said. */
+  /** A lesson control heard on this Mac: it moves the lesson; the audio and the words stay here. */
+  private localCommand(r: `cmd:${string}`, seconds: number) {
+    if (!this.commands()) return this.onDebug("dropped", { why: "command_late", seconds }); // the lesson closed meanwhile
+    this.onDebug("local_command", { cmd: r.slice(4), seconds });
+    this.onLocalCommand(r.slice(4));
+  }
   private dropUnaddressed(seconds: number, d: DropInfo) {
     this.onDebug("dropped", { why: d.why, seconds });
     this.onDropped(d);
@@ -1128,6 +1146,7 @@ export class Ears {
       void confirmP.then((r) => {
         if (this.mode === "off" || this.muted || gen !== this.micGen) return this.dropUnaddressed(seconds, { why: "mic_closed", level, userLevel, gated: true });
         if (r === "woke_fuzzy") return this.onWake(true, true); // a guess: chime only, nothing sent
+        if (isCommand(r)) return this.localCommand(r, seconds);
         if (r !== "woke" && r !== "woke_alone") return this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
         this.onWake(true);
         const after = fromSample(frames, startAt, confirmAt); // (not even the part of the hit's frame before it)
@@ -1169,20 +1188,22 @@ export class Ears {
       const drop = (why: DropInfo["why"]) => this.dropUnaddressed(seconds, { why, level, userLevel, gated: true });
       if (voiced * FRAME < RATE * SHORT_MIN_S) return drop("too_short"); // a cough, a click: not even checked
       // the wake engine heard all of it and never heard the name: gone (no slow whisper check needed)
-      if (covered) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
+      // (a lesson is up: a short "next" has no name in it, so the on-device check still hears it out)
+      if (covered && !this.commands()) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
       void (async () => {
         let r: WakeResult = scan ? await scan : "no";
         let from = scanFrom;
         let to = scan ? scanTo : 0;
         const covered = r === "busy" ? scanBefore : checkedTo; // a check that never ran covered nothing
         // What the checks so far haven't covered (more than just the quiet at the end): one last check.
-        if (!isWoke(r) && r !== "unavailable" && checks < MAX_CHECKS_LINE && frames.length - covered > quietAtEnd) {
+        if (!isWoke(r) && !isCommand(r) && r !== "unavailable" && checks < MAX_CHECKS_LINE && frames.length - covered > quietAtEnd) {
           from = Math.max(0, covered - WAKE_OVERLAP);
           to = frames.length;
           r = await this.ask(frames.slice(from));
         }
         // (the mic was turned off, or Milo started talking, while it was being checked: nothing goes on)
         if (this.mode === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");
+        if (isCommand(r)) return this.localCommand(r, seconds);
         if (!isWoke(r)) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
         if (r === "woke_alone" || r === "woke_fuzzy") {
           // That window was only "(hey) Milo": he wakes. It, and everything before it, never leaves this Mac.
