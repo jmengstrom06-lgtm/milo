@@ -222,7 +222,7 @@ describe("wiring: the box follows on the Mac, and a picture is only ever sent on
     expect(place.indexOf('"moved_meanwhile"')).toBeLessThan(place.indexOf("R.box = box;"));
   });
   it("a new look forgets the last lesson's problem, and an answer that comes after 'look again' replaced the picture is dropped", () => {
-    expect(main).toMatch(/ipcMain\.on\("milo:region-clear", \(\) => void \(regionEpoch\+\+, \(lessonRegion = null\)\)\);/);
+    expect(main).toMatch(/ipcMain\.on\("milo:region-clear", \(\) => \{\s+regionEpoch\+\+;\s+lessonRegion = null;/);
     expect(main).toMatch(/if \(!cap\.ok \|\| epoch !== regionEpoch\) return \{ ok: false \};/); // a late region-set is dropped
     const reset = app.slice(app.indexOf("const followReset = () => {"), app.indexOf("const applyFollow"));
     expect(reset).toMatch(/window\.milo\.regionClear\?\.\(\);/);

@@ -85,6 +85,7 @@ import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
 import { callTool } from "./brain";
 import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
+import { ReplayRecorder } from "./replayRecord";
 import { COARSE_W, FINE_W, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
 import { models } from "./gateway";
@@ -502,6 +503,7 @@ type Region = {
   relocs: number;
 };
 let lessonRegion: Region | null = null;
+const recorder = new ReplayRecorder(path.join(LOG_DIR, "replay"));
 function regionPrint(shot: Shot, box: Box): Buffer | null {
   try {
     const img = shot.full.getSize();
@@ -539,6 +541,7 @@ function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void 
   if (was && was.src.deref() === shot.full && was.box.x === box.x && was.box.y === box.y && was.box.width === box.width && was.box.height === box.height && was.from === was.box) return void (was.label ||= label);
   const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, relocAt: 0, relocs: 0 };
   lessonRegion = r;
+  if (r.fol) recorder.start(grayOf(shot.full), boxPx(shot, box), shot.pxPerPt, label); // (only with MILO_RECORD=1)
   if (!r.fol) bb("lesson", "box_follow_off", { why: "no_picture" }); // (a blank patch: the old moved / not moved check is used)
   // the app they are working in, never Milo himself (the tracker above looks every few seconds; the front app
   // right now is newer)
@@ -555,7 +558,11 @@ ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: s
 });
 // The lesson is over (or a new look starts): nothing is watched, and "look again" has nothing to act on.
 let regionEpoch = 0; // one per clear: a region-set that was still taking its picture when the lesson changed is dropped
-ipcMain.on("milo:region-clear", () => void (regionEpoch++, (lessonRegion = null)));
+ipcMain.on("milo:region-clear", () => {
+  regionEpoch++;
+  lessonRegion = null;
+  recorder.stop();
+});
 type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; skip?: boolean; quick?: boolean; cap?: number };
 function regionReply(R: Region, r: Found, settled: boolean, ms: number): RegionReply {
   const to = r.found ? { x: R.box.x + r.dx / R.pxPerPt, y: R.box.y + r.dy / R.pxPerPt, width: R.box.width, height: R.box.height } : null;
@@ -605,6 +612,7 @@ ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
   }
   const quick = !!r;
   r ??= follow(fol, viewsOf(cap.shot));
+  if (!sameFound(R.last, r)) recorder.frame(grayOf(cap.shot.full), r); // (only with MILO_RECORD=1)
   const settled = sameFound(R.last, r);
   if (!settled) bb("lesson", r.found ? "box_moved" : "box_hidden", { ...(r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : { why: "not_on_screen" }), ms: Date.now() - t0, cap: capMs });
   R.last = r;
