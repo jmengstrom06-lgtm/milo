@@ -47,7 +47,7 @@ const flush = async () => {
 /** The frame numbers the cloud received, in order. */
 const sentFrames = () => cloud.audio.mock.calls.map((c) => Math.round((new Int16Array(c[0] as ArrayBuffer)[FRAME - 1] / 0x7fff) * 1000));
 
-type Plan = { at?: number; kind?: "strict" | "unsure"; reply?: EngineReply | "reject" | "hang" };
+type Plan = { at?: number; kind?: "strict" | "unsure"; score?: number; reply?: EngineReply | "reject" | "hang" };
 function makeEars(o: { check?: (w: ArrayBuffer) => Promise<Wake>; smart?: boolean; plan?: Plan } = {}) {
   const e = new Ears();
   e.setSmart(o.smart ?? true);
@@ -77,7 +77,7 @@ function makeEars(o: { check?: (w: ArrayBuffer) => Promise<Wake>; smart?: boolea
     if (plan.reply === "hang") return new Promise(() => {});
     if (plan.reply) return Promise.resolve(plan.reply);
     // the hit fires on the frame that holds sample plan.at (the name just ended there)
-    const hit = plan.at != null && plan.at >= at && plan.at < at + pcm.byteLength / 4 ? { kind: plan.kind ?? "strict", score: 0.97, at: plan.at } : null;
+    const hit = plan.at != null && plan.at >= at && plan.at < at + pcm.byteLength / 4 ? { kind: plan.kind ?? "strict", score: plan.score ?? 0.97, at: plan.at } : null;
     return Promise.resolve({ ok: true, hit });
   });
   e.wakeEngine = engine;
@@ -1116,5 +1116,31 @@ describe("9. a timed line never cuts off an unconfirmed wake (integration review
     feed(e, 40, quiet);
     await flush();
     expect(e.midLine).toBe(false);
+  });
+});
+
+describe("Dec 7: a probable 'Milo' shows he's listening at once (look only, nothing sent)", () => {
+  // Jake's real scores: 0.78 and 0.975 ("unsure", under the 0.98 bar), so for the ~2.3 s check he showed nothing.
+  for (const [score, want] of [[0.78, 1], [0.975, 1], [0.5, 1], [0.2, 0], [0.078, 0]] as const) {
+    it(`an unsure hit at ${score}: ${want ? "he looks like he's listening" : "nothing (room noise)"}, and nothing leaves the Mac`, async () => {
+      const answers: ((r: Wake) => void)[] = [];
+      const { e, got } = makeEars({ check: () => new Promise<Wake>((r) => answers.push(r)), plan: { at: sampleOf(8) + 500, kind: "unsure", score } });
+      const maybe: number[] = [];
+      e.onMaybeName = (s) => void maybe.push(s);
+      feed(e, 10, voice);
+      await flush();
+      expect(maybe).toHaveLength(want);
+      expect(got.wakes).toEqual([]); // no wake, no chime until the check says yes
+      expect(cloud.audio).not.toHaveBeenCalled();
+    });
+  }
+  it("a strict hit wakes as before (no 'maybe' needed)", async () => {
+    const { e, got } = makeEars({ check: () => new Promise<Wake>(() => {}), plan: { at: sampleOf(8) + 500, kind: "strict" } });
+    const maybe: number[] = [];
+    e.onMaybeName = (s) => void maybe.push(s);
+    feed(e, 10, voice);
+    await flush();
+    expect(maybe).toEqual([]);
+    expect(got.wakes).toHaveLength(1);
   });
 });

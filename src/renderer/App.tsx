@@ -5,7 +5,7 @@ import { stitchCount } from "./newmilo/moments";
 import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { cardStep, chimeAllowed, inQuietHours, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
+import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
@@ -62,6 +62,10 @@ import { stripMath } from "./MathText";
 type Msg = { role: "user" | "assistant"; content: string; at?: number; feature?: string }; // at/feature: for "Milo got this wrong"
 type Pos = { x: number; y: number };
 
+/** How long he keeps looking like he is listening after a probable "Milo" if no wake follows (the check takes ~2.3 s). */
+const MAYBE_HOLD_MS = 3500;
+/** Shown under him while a probable "Milo" is checked on this Mac: he hears you, the words come once it's confirmed. */
+const HEARING_DOTS = "…";
 const MILO_W = 120;
 const MILO_H = 140;
 const WALK_SPEED = 220; // px/s when strolling
@@ -317,6 +321,8 @@ export default function App() {
   const recRef = useRef<LectureRecorder | null>(null);
   const lectureClassAsk = useRef<{ id: string; at: number } | null>(null); // "Which class was that?"
   const earsBeforeClass = useRef<"always" | "off" | "once">("off");
+  const maybeAt = useRef(0); // a probable "Milo" is being checked (he looks like he's listening meanwhile)
+  const lastWakeAt = useRef(0);
   const [live, setLive] = useState<string | null>(null); // your words as you say them (smart ears)
   const [liveFinal, setLiveFinal] = useState(false); // ...and once Flux has the whole line: solid, not faded
   const [chromeOn, setChromeOn] = useState(false); // Milo's Chrome extension is connected
@@ -1517,6 +1523,12 @@ export default function App() {
   // answer with no "Milo" needed. The clock starts when he stops talking, gets longer once you start
   // speaking, and only yes/no style answers count. Silence = nothing happens.
   const answerUntil = useRef(0);
+  /** He asked something and waits for the answer (no "Milo" needed): the look shows he's listening. Read every frame. */
+  const awaitingNow = useRef(() => {
+    const now = Date.now();
+    if (testDeaf.current || pendingRef.current) return false;
+    return opening.current.pending(now) || !!partCtl.current?.waiting() || answerUntil.current > now || (ears.current?.mode === "always" && followUntil.current > now);
+  });
   const answerTimer = useRef<number | undefined>(undefined);
   const [answering, setAnswering] = useState<string | false>(false); // the hint on the glowing tag
   const pendingAddr = useRef<{ request: string; name: string; at: number } | null>(null);
@@ -5174,7 +5186,9 @@ export default function App() {
     // Quiet hours pause it: then the whisper check above covers those hours, as before.
     e.wakeEngine = (pcm, at) => window.milo.wakeFeed(pcm, at);
     e.wakeEngineReset = () => window.milo.wakeReset();
-    e.enginePaused = () => inQuietHours({ ...quietPrefs.current, hour: new Date().getHours() });
+    // Quiet hours only silence the chime. The fast name detector stays on (Dec 7: it was off 11pm to 8am, exactly
+    // when students study, so "Hey Milo" took 2 to 7 s to register and he looked deaf).
+    e.enginePaused = () => false;
     e.afterWake = () => !!wakeFlow.current?.inLine();
     // (a card left on screen doesn't count: it can sit there through a whole class)
     e.isAddressed = () => inFollow() || (!!answerUntil.current && followOpen({ now: Date.now(), until: answerUntil.current, lastTrustedAt: lastTrustedAt.current })) || !!wakeFlow.current?.open();
@@ -5206,6 +5220,7 @@ export default function App() {
     }));
     e.onWake = (alone, fuzzy, unproven) => {
       if (testDeaf.current) return;
+      lastWakeAt.current = Date.now();
       progress.current.stop(); // "Milo, ..." just started: the last request's progress line must not cut it off
       missHint.current.heard();
       if (alone && !fuzzy && !unproven) e.learnVoice(); // that was you, so remember how loud you are
@@ -5219,6 +5234,23 @@ export default function App() {
     };
     // ...or it heard no name at all (a false wake): the window that wake opened closes
     e.onWakeRefused = () => wf.refuse();
+    // Probably "Milo": he looks like he's listening while the check on this Mac runs (nothing sent, no chime). If no
+    // wake follows, he relaxes. (Dec 7: 2.3 s of no reaction after every "Hey Milo")
+    e.onMaybeName = (score) => {
+      if (testDeaf.current || speakingRef.current) return;
+      bb("maybe_name", { score: +score.toFixed(2) });
+      const at = Date.now();
+      maybeAt.current = at;
+      setMood((m) => (m === "idle" || m === "sitting" || m === "thinking" ? "listening" : m));
+      // the "I hear you" dots under him while it's checked (no words: nothing has been sent)
+      setLive((l) => l ?? HEARING_DOTS);
+      window.setTimeout(() => {
+        if (maybeAt.current !== at || lastWakeAt.current >= at) return; // he woke, or a newer one is pending
+        maybeAt.current = 0;
+        setLive((l) => (l === HEARING_DOTS ? null : l));
+        setMood((m) => (m === "listening" && earStateRef.current !== "hearing" ? "idle" : m));
+      }, MAYBE_HOLD_MS);
+    };
     // a card waiting for the student's OK: lines are checked on this Mac for the exact wake word ("Milo, go")
     e.needCheck = () => !!pendingRef.current?.needsOk;
     e.onDropped = (d) => {
@@ -5683,7 +5715,7 @@ export default function App() {
     setBubble("Okay, cancelled.");
     setTimeout(() => setBubble((b) => (b === "Okay, cancelled." ? null : b)), 1800);
   }
-  // Countdown: pauses while you're talking; unfinished sentences don't auto-run.
+  // Countdown: pauses while you're talking; an unfinished sentence gets a longer beat, then runs too.
   useEffect(() => {
     const t = window.setInterval(() => {
       const P = pendingRef.current;
@@ -5860,7 +5892,7 @@ export default function App() {
   // The new look reads the real signals every frame (src/renderer/newmilo/live.ts): no extra renders.
   if (newLook) {
     const st = stitchCount(job?.steps);
-    setNewMiloLive({ mood, speaking, working, job: job?.status ?? null, micLive: micLiveForLook, muted: mutedRef.current, paused: newLookPaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
+    setNewMiloLive({ awaitingNow: awaitingNow.current, mood, speaking, working, job: job?.status ?? null, micLive: micLiveForLook, muted: mutedRef.current, paused: newLookPaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
   }
   // Milo is quitting: close the mic right now (a lecture hands over its last piece first).
   useEffect(

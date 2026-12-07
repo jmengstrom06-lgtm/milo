@@ -75,6 +75,8 @@ const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone" || r === "w
  *  is up. The line itself is never sent anywhere. */
 export const isCommand = (r: WakeResult): r is `cmd:${string}` => typeof r === "string" && r.startsWith("cmd:");
 /** A control is a short line on its own ("next"): longer lines are talk, whatever a piece of them sounded like. */
+/** An "unsure" engine hit this sure is probably the name: he looks like he's listening while it's checked. */
+export const MAYBE_NAME = 0.5;
 export const CMD_MAX_S = 6; // the whole line, with its lead-in and the quiet that ended it
 export const CMD_MAX_VOICED_S = 2; // the talking in it ("just do part C" is about 1.2 s)
 /** While a lesson's controls are listened for: a short word starts a line sooner (a quiet "next" is ~0.2 s), and
@@ -183,6 +185,8 @@ export class Ears {
   onWakeProven: () => void = () => {};
   /** ...or whisper listened and heard no name at all: a false wake. The app closes the window it opened. */
   onWakeRefused: () => void = () => {};
+  /** The engine probably heard "Milo" and the check on this Mac is running: show that he's listening (look only). */
+  onMaybeName: (score: number) => void = () => {};
   /** A card is waiting for the student's own OK: even a line inside a window is checked ON this Mac for the exact
    *  wake word when it ends, so "Milo, go" can confirm it (and "go" from anyone else can't). */
   needCheck: () => boolean = () => false;
@@ -762,7 +766,13 @@ export class Ears {
     if (!this.speaking) this.openLineAt(h.at);
     this.lineHitAt = h.at;
     if (h.kind === "strict" && !held) this.holdWake(h.at, h.firedAt ?? h.at);
-    else this.engineConfirm(h.at, h.firedAt ?? h.at);
+    else {
+      // Probably his name (Dec 7: Jake's "Hey Milo" scored 0.78 to 0.97, under the 0.98 bar, so for the 2.3 s the
+      // check takes he looked deaf). He LOOKS like he's listening at once; nothing is sent, nothing chimes, and if the
+      // check says no he relaxes. Only the look changes; the gate is exactly as before.
+      if (h.score >= MAYBE_NAME) this.onMaybeName(h.score);
+      this.engineConfirm(h.at, h.firedAt ?? h.at);
+    }
   }
   /** The engine's own confirmations (strict and unsure hits) left this minute: a ration of their own, so the
    *  whisper gate's checks in a long lecture never starve a real "Milo", and a room full of sound-alikes can't keep

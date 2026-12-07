@@ -402,7 +402,7 @@ describe("the card's pause", () => {
     expect(app).toMatch(/if \(goNow && !needsOk && !soundsUnfinished\(text\)\) return runPending\(text\);/);
     expect(app).toMatch(/if \(!goAhead && \(\(answerUntil\.current/); // no skipping the card from the go-ahead window
   });
-  it("still holds while they keep talking, and waits on an unfinished sentence", () => {
+  it("still holds while they keep talking; an unfinished sentence runs on its own after a longer beat (Dec 7)", () => {
     const card: Card = { text: "what's due", started: 0, unfinished: false };
     const route = { kind: "classes" };
     expect(cardStep(card, { now: 2000, stillTalking: true, route }).do).toBe("hold");
@@ -410,8 +410,10 @@ describe("the card's pause", () => {
     expect(cardStep(card, { now: 2900, stillTalking: false, route }).do).toBe("count");
     expect(cardStep(card, { now: 3000, stillTalking: false, route }).do).toBe("run");
     const half: Card = { text: "look up the", started: 0, unfinished: true };
-    expect(cardStep(half, { now: 5000, stillTalking: false }).do).toBe("wait");
-    expect(cardStep(half, { now: 15001, stillTalking: false }).do).toBe("cancel");
+    expect(cardStep(half, { now: 2000, stillTalking: false }).do).toBe("count"); // the ring runs: never stuck
+    expect(cardStep(half, { now: 3500, stillTalking: false }).do).toBe("run");
+    const changing: Card = { text: "delete the", started: 0, unfinished: true, needsOk: true };
+    expect(["confirm", "wait"]).toContain(cardStep(changing, { now: 9000, stillTalking: false }).do); // a needs-OK card still asks
   });
 });
 
@@ -463,7 +465,7 @@ describe("both looks get the states", () => {
     const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
     expect(app).toMatch(/listening: \(\) => \{\s*setHeard\(null\);\s*setMood\("listening"\);/);
     expect(app).toMatch(/setMood\(unfinished \? "listening" : "thinking"\)/);
-    expect(app).toMatch(/setNewMiloLive\(\{ mood,[^}]*micLevel: level/); // the new look's rim follows the mic level
+    expect(app).toMatch(/setNewMiloLive\(\{ (?:awaitingNow: awaitingNow\.current, )?mood,[^}]*micLevel: level/); // the new look's rim follows the mic level
   });
 });
 

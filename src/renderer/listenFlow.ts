@@ -20,6 +20,8 @@ export const GO_AHEAD_LINE_MS = 30_000;
  *  question 4" may come back as look/do, which fills answers. */
 export const AUTO_GO_MS = 1000;
 export const AUTO_GO_CHANGE_MS = 4000;
+/** A sentence that sounded unfinished: this long after they stop, it runs anyway (a needs-OK card still asks). */
+export const UNFINISHED_GO_MS = 3500;
 /** A card that needs the student's OK (below) is put away after this long without one. */
 export const CONFIRM_WAIT_MS = 30_000;
 
@@ -67,12 +69,18 @@ export function cardStep(card: Card, o: { now: number; stillTalking: boolean; ro
     card.started = o.now;
     return { do: "hold", progress: 0, secondsLeft: Math.ceil(total / 1000), slow };
   }
-  if (card.unfinished) return { do: o.now - card.started > 15000 ? "cancel" : "wait", progress: 0, secondsLeft: 0, slow };
   const waited = o.now - card.started;
   if (card.needsOk && !knownHarmless(card.text, o.route)) {
     // the router hasn't answered yet (it may still say harmless), or it's a changing request: no countdown
     const asking = !!o.route || CHANGES.test(card.text);
     return { do: waited > CONFIRM_WAIT_MS ? "cancel" : asking ? "confirm" : "wait", progress: 0, secondsLeft: 0, slow: true };
+  }
+  // A sentence that sounded cut off ("look up the"): they get a longer beat to finish it, then it runs on its own
+  // with the ring counting down (Dec 7: it used to wait for a click, then cancel itself after 15 s).
+  if (card.unfinished) {
+    const w = o.now - card.started;
+    if (w >= UNFINISHED_GO_MS) return { do: "run", progress: 1, secondsLeft: 0, slow: true };
+    return { do: "count", progress: w / UNFINISHED_GO_MS, secondsLeft: Math.ceil((UNFINISHED_GO_MS - w) / 1000), slow: true };
   }
   if (waited >= total) return { do: "run", progress: 1, secondsLeft: 0, slow };
   return { do: "count", progress: waited / total, secondsLeft: Math.ceil((total - waited) / 1000), slow };

@@ -165,7 +165,7 @@ describe("timed lines wait for the student", () => {
     expect(a).toMatch(/new ProgressWatch\(\{[\s\S]{0,300}hold: \(\) => !canInterject\(\)/);
   });
   it("App: a wake stops the pending progress line at once", () => {
-    expect(app()).toMatch(/e\.onWake = \(alone, fuzzy, unproven\) => \{\s*if \(testDeaf\.current\) return;\s*progress\.current\.stop\(\);/);
+    expect(app()).toMatch(/e\.onWake = \(alone, fuzzy, unproven\) => \{\s*if \(testDeaf\.current\) return;\s*(?:lastWakeAt\.current = Date\.now\(\);\s*)?progress\.current\.stop\(\);/);
   });
   it("App: \"That's problem N\" is skipped while a wake is pending or the student is answering", () => {
     const a = app();
