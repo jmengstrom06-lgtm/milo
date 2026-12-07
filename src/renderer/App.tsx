@@ -936,11 +936,11 @@ export default function App() {
     moveTo(home(), "jump").then(() => setMood("sitting"));
   }, [hover, moveTo]);
 
-  const lookRef = useRef<(m: MiloMode, request: string, focus?: MiloBox | null, byVoice?: boolean, opts?: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; retry?: boolean }) => Promise<void>>(async () => {});
+  const lookRef = useRef<(m: MiloMode, request: string, focus?: MiloBox | null, byVoice?: boolean, opts?: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; wantPart?: string; retry?: boolean }) => Promise<void>>(async () => {});
   const areaOn = useRef(false); // an area is picked right now (main clears it when they move to another app)
   useEffect(() => window.milo.onAreaCleared(() => void ((areaOn.current = false), opening.current.clear())), []); // (they moved to another app: his question is over too)
   const look = useCallback(
-    async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; retry?: boolean } = {}) => {
+    async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; wantPart?: string; retry?: boolean } = {}) => {
       if (!opts.inQueue) problemQ.current = null; // a new ask ends any set in progress
       if (!opts.preset) window.milo?.log("lat", "look_go", {}); // (the lesson's wait is counted from here: before it he may be asking "teach it, or do it?")
       const id = ++runId.current;
@@ -1101,7 +1101,7 @@ export default function App() {
     m: MiloMode,
     request: string,
     byVoice: boolean,
-    opts: { inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number },
+    opts: { inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; wantPart?: string },
     L: MiloLesson,
     plan: MiloPlan,
     whole: MiloBox,
@@ -1233,7 +1233,8 @@ export default function App() {
                 if (!byHand) return void (await say(label ? `I haven't worked out part ${label} yet. Tap Next and I will.` : "I haven't worked that part out yet. Tap Next and I will."));
                 await say(label ? `Let me work out part ${label}.` : "Let me work that out.");
                 if (partCtl.current !== ctl || id !== runId.current) return; // closed, stopped or replaced while he said it
-                return void lookRef.current(m, `${lastRequest.current || request}. Part ${label}.`, whole, byVoice);
+                // (the part is named outright: Dec 7, Jake's video, "Let me work out part B" came back teaching part C)
+                return void lookRef.current(m, `${request}. Teach part ${label} of this problem.`, whole, byVoice, { wantPart: label });
               }
               const before = saidCount.current;
               window.setTimeout(() => {
@@ -1253,8 +1254,14 @@ export default function App() {
         },
       };
       // Problem order (A, B, C) unless they asked for one part.
-      const wp = opts.startPart === undefined && multi ? wantedPart(request) : null;
+      const wp = opts.startPart === undefined && multi ? (opts.wantPart ? { label: opts.wantPart, only: false } : wantedPart(request)) : null;
       const wpAt = wp ? partIndex(plan, wp.label) : -1;
+      // They asked for one part by hand and the new lesson still does not have it: say so, never teach another
+      // part as if it were the one they asked for.
+      if (opts.wantPart && multi && wpAt < 0) {
+        bb("lesson_part_missing", { want: opts.wantPart, parts: plan.parts.map((p) => `${p.label}:${p.steps.length}`).join(",") });
+        await say(`I couldn't work out part ${opts.wantPart} on its own. Here is what I have.`);
+      }
       await go(opts.startPart !== undefined ? Math.min(Math.max(0, opts.startPart), plan.parts.length - 1) : Math.max(0, wpAt), wpAt >= 0 && !!wp?.only);
   };
 

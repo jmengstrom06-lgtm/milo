@@ -420,6 +420,9 @@ describe("steering: voice, arrow keys, bounds", () => {
     expect(parseLessonNav("Just do part b.")).toEqual({ kind: "part", label: "B", only: true });
     expect(parseLessonNav("only part c")).toEqual({ kind: "part", label: "C", only: true });
     expect(parseLessonNav("go to part c")).toEqual({ kind: "part", label: "C", only: false });
+    // Dec 7, Jake's video: "go back to A" (no "part") went to the chat, which said it could not move the page
+    for (const [t, l] of [["go back to A", "A"], ["Go back to a.", "A"], ["back to b", "B"], ["skip to see", "C"], ["go to bee", "B"], ["Milo, go back to A", "A"]] as const) expect(parseLessonNav(t), t).toEqual({ kind: "part", label: l, only: false });
+    for (const t of ["a", "see", "go back to chrome", "go to a store", "back to a different one"]) expect(parseLessonNav(t), t).toBeNull();
     expect(parseLessonNav("skip to part b")).toEqual({ kind: "part", label: "B", only: false });
     expect(parseLessonNav("part two")).toEqual({ kind: "part", label: "B", only: false });
     expect(parseLessonNav("do the second part")).toEqual({ kind: "part", label: "B", only: false });
