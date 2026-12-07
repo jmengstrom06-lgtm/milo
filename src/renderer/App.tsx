@@ -321,6 +321,7 @@ export default function App() {
   const recRef = useRef<LectureRecorder | null>(null);
   const lectureClassAsk = useRef<{ id: string; at: number } | null>(null); // "Which class was that?"
   const earsBeforeClass = useRef<"always" | "off" | "once">("off");
+  const [hearingDots, setHearingDots] = useState(false);
   const maybeAt = useRef(0); // a probable "Milo" is being checked (he looks like he's listening meanwhile)
   const lastWakeAt = useRef(0);
   const [live, setLive] = useState<string | null>(null); // your words as you say them (smart ears)
@@ -1527,8 +1528,10 @@ export default function App() {
   const awaitingNow = useRef(() => {
     const now = Date.now();
     if (testDeaf.current || pendingRef.current) return false;
-    return opening.current.pending(now) || !!partCtl.current?.waiting() || answerUntil.current > now || (ears.current?.mode === "always" && followUntil.current > now);
+    return opening.current.pending(now) || !!partCtl.current?.waiting() || answerUntil.current > now;
   });
+  /** The follow-up window (no "Milo" needed): listening only once he's resting (characterState `following`). */
+  const followingNow = useRef(() => !testDeaf.current && !pendingRef.current && ears.current?.mode === "always" && followUntil.current > Date.now());
   const answerTimer = useRef<number | undefined>(undefined);
   const [answering, setAnswering] = useState<string | false>(false); // the hint on the glowing tag
   const pendingAddr = useRef<{ request: string; name: string; at: number } | null>(null);
@@ -5183,7 +5186,7 @@ export default function App() {
       partCtl.current.nav(nav);
     };
     // ...and first by the wake engine, Milo's own model on this Mac (a fraction of a second; src/main/wakeEngine.ts).
-    // Quiet hours pause it: then the whisper check above covers those hours, as before.
+    // (Quiet hours used to pause it; now they only silence the chime.)
     e.wakeEngine = (pcm, at) => window.milo.wakeFeed(pcm, at);
     e.wakeEngineReset = () => window.milo.wakeReset();
     // Quiet hours only silence the chime. The fast name detector stays on (Dec 7: it was off 11pm to 8am, exactly
@@ -5202,9 +5205,13 @@ export default function App() {
       },
       listening: () => {
         setHeard(null);
+        setHearingDots(false); // (he woke: the live words, or the heard bubble, take it from here)
         setMood("listening");
       },
-      relax: () => setMood((m) => (m === "listening" ? "idle" : m)),
+      relax: () => {
+        setHearingDots(false);
+        setMood((m) => (m === "listening" ? "idle" : m));
+      },
       trust: () => {
         trustNow();
         lastAddressedAt.current = Date.now();
@@ -5233,21 +5240,30 @@ export default function App() {
       if (!testDeaf.current) wf.proven();
     };
     // ...or it heard no name at all (a false wake): the window that wake opened closes
-    e.onWakeRefused = () => wf.refuse();
+    e.onWakeRefused = () => {
+      setHearingDots(false);
+      wf.refuse();
+    };
     // Probably "Milo": he looks like he's listening while the check on this Mac runs (nothing sent, no chime). If no
     // wake follows, he relaxes. (Dec 7: 2.3 s of no reaction after every "Hey Milo")
     e.onMaybeName = (score) => {
-      if (testDeaf.current || speakingRef.current) return;
+      if (testDeaf.current || speakingRef.current || pendingRef.current) return;
       bb("maybe_name", { score: +score.toFixed(2) });
       const at = Date.now();
       maybeAt.current = at;
-      setMood((m) => (m === "idle" || m === "sitting" || m === "thinking" ? "listening" : m));
-      // the "I hear you" dots under him while it's checked (no words: nothing has been sent)
-      setLive((l) => l ?? HEARING_DOTS);
+      // only from a resting pose (never over thinking, a lesson or a card), and remembered, so the relax below only
+      // undoes what this set
+      let mine = false;
+      setMood((m) => {
+        mine = m === "idle" || m === "sitting";
+        return mine ? "listening" : m;
+      });
+      setHearingDots(true); // the "I hear you" dots under him while it's checked (no words: nothing has been sent)
       window.setTimeout(() => {
-        if (maybeAt.current !== at || lastWakeAt.current >= at) return; // he woke, or a newer one is pending
+        if (maybeAt.current !== at) return; // a newer one took over
         maybeAt.current = 0;
-        setLive((l) => (l === HEARING_DOTS ? null : l));
+        setHearingDots(false);
+        if (lastWakeAt.current >= at || !mine || awaitingNow.current()) return; // he woke, or he's waiting for an answer
         setMood((m) => (m === "listening" && earStateRef.current !== "hearing" ? "idle" : m));
       }, MAYBE_HOLD_MS);
     };
@@ -5710,6 +5726,7 @@ export default function App() {
     window.milo.lookPrepareDrop?.();
     pendingRef.current = null;
     setPending(null);
+    setHearingDots(false);
     followUntil.current = 0;
     setMood("idle");
     setBubble("Okay, cancelled.");
@@ -5892,7 +5909,7 @@ export default function App() {
   // The new look reads the real signals every frame (src/renderer/newmilo/live.ts): no extra renders.
   if (newLook) {
     const st = stitchCount(job?.steps);
-    setNewMiloLive({ awaitingNow: awaitingNow.current, mood, speaking, working, job: job?.status ?? null, micLive: micLiveForLook, muted: mutedRef.current, paused: newLookPaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
+    setNewMiloLive({ awaitingNow: awaitingNow.current, followingNow: followingNow.current, mood, speaking, working, job: job?.status ?? null, micLive: micLiveForLook, muted: mutedRef.current, paused: newLookPaused, micLevel: level, speechLevel: tts.speechLevel, stepsDone: st.done, stepsTotal: st.total, origin: pos });
   }
   // Milo is quitting: close the mic right now (a lecture hands over its last piece first).
   useEffect(
@@ -6808,14 +6825,14 @@ export default function App() {
           <div className="got-it__text">“{short(pending.text)}{pending.unfinished ? "…" : ""}”</div>
           <div className="got-it__row">
             <button className="got-it__go" onClick={confirmPending}>
-              <span className="got-it__fill" style={{ width: pending.unfinished ? 0 : `${Math.round(pending.progress * 100)}%` }} />
+              <span className="got-it__fill" style={{ width: `${Math.round(pending.progress * 100)}%` }} />
               <b>Go</b>
             </button>
             <button className="got-it__cancel" onClick={cancelPending}>
               Cancel
             </button>
           </div>
-          <div className="got-it__hint">{pending.needsOk ? "Click Go, or say “Milo, go”" : !pending.unfinished && pending.secondsLeft ? `Starting in ${pending.secondsLeft}… say “cancel” to stop` : "Say “go”, keep talking to add, or “cancel”"}</div>
+          <div className="got-it__hint">{pending.needsOk ? "Click Go, or say “Milo, go”" : pending.secondsLeft ? `Starting in ${pending.secondsLeft}… keep talking to add, or say “cancel”` : "Say “go”, keep talking to add, or “cancel”"}</div>
         </div>
       )}
       {working && (
@@ -6832,6 +6849,7 @@ export default function App() {
       {!bubble && !pending && heard && <Bubble text={`“${short(heard)}”`} style={bStyle} heard />}
       {!bubble && !pending && !heard && earState === "thinking" && <Bubble text={liveFinal && live ? live : "…"} style={bStyle} heard />}
       {!bubble && !pending && !heard && live && earState !== "thinking" && <Bubble text={live} style={bStyle} heard live={!liveFinal} />}
+      {!bubble && !pending && !heard && !live && hearingDots && earState !== "thinking" && <Bubble text={HEARING_DOTS} style={bStyle} heard live />}
       {confetti && <Confetti key={confetti.seed} {...confetti} />}
       {updateReady && !setup && (
         <button className="upd-pill" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)} onClick={() => window.milo.updateInstall()} title="Restart Milo to finish updating">

@@ -18,6 +18,7 @@ export type LiveSignals = MomentSignals & {
   dive: { plan: DivePlan; t0: number } | null;
   /** read every frame: is he waiting for the student's answer right now (see characterState `awaiting`) */
   awaitingNow?: () => boolean;
+  followingNow?: () => boolean;
 };
 
 export const live: LiveSignals = { ...START, moving: false, micLevel: 0, speechLevel: () => null, stepsDone: 0, stepsTotal: 0, origin: { x: 0, y: 0 }, dive: null };

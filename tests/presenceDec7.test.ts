@@ -24,6 +24,12 @@ describe("waiting for the student's answer looks like listening", () => {
     expect(characterState({ ...on, awaiting: true, working: true, job: "running" })).toBe("working");
     expect(characterState({ ...on, awaiting: true, job: "needs_you" })).toBe("needs_ok");
   });
+  it("the follow-up window: listening only once he's resting, never over thinking or a screen read", () => {
+    expect(characterState({ ...on, following: true })).toBe("listening");
+    expect(characterState({ ...on, following: true, mood: "thinking" })).toBe("thinking");
+    expect(characterState({ ...on, following: true, mood: "looking" })).toBe("working");
+    expect(characterState({ ...on, following: true, micLive: false })).toBe("mic_off");
+  });
   it("mic off or paused: never a listening look", () => {
     expect(characterState({ ...on, awaiting: true, micLive: false })).not.toBe("listening");
     expect(characterState({ ...on, awaiting: true, paused: true })).toBe("sleeping");
@@ -64,11 +70,18 @@ describe("the app's wiring (source checks)", () => {
     expect(app).not.toMatch(/enginePaused = \(\) => inQuietHours/);
   });
   it("a probable 'Milo' turns him to listening with the hearing dots, and relaxes if no wake follows", () => {
-    expect(app).toMatch(/e\.onMaybeName = \(score\) => \{[\s\S]{0,700}"listening"[\s\S]{0,200}setLive\(\(l\) => l \?\? HEARING_DOTS\)[\s\S]{0,400}lastWakeAt\.current >= at/);
+    expect(app).toMatch(/e\.onMaybeName = \(score\) => \{\s*if \(testDeaf\.current \|\| speakingRef\.current \|\| pendingRef\.current\) return;/);
+    expect(app).toMatch(/mine = m === "idle" \|\| m === "sitting";\s*return mine \? "listening" : m;/); // never over thinking or a lesson
+    expect(app).toMatch(/setHearingDots\(false\);\s*if \(lastWakeAt\.current >= at \|\| !mine \|\| awaitingNow\.current\(\)\) return;/); // the dots always go
+    // ...and any wake outcome clears them, and so does a cancelled card
+    expect(app).toMatch(/listening: \(\) => \{\s*setHeard\(null\);\s*setHearingDots\(false\);/);
+    expect(app).toMatch(/relax: \(\) => \{\s*setHearingDots\(false\);/);
+    expect(app).toMatch(/e\.onWakeRefused = \(\) => \{\s*setHearingDots\(false\);/);
   });
   it("the new look reads 'waiting for an answer' every frame: the question, the lesson pause, a yes/no, the follow-up window", () => {
     expect(app).toMatch(/awaitingNow: awaitingNow\.current/);
-    expect(app).toMatch(/opening\.current\.pending\(now\) \|\| !!partCtl\.current\?\.waiting\(\) \|\| answerUntil\.current > now \|\| \(ears\.current\?\.mode === "always" && followUntil\.current > now\)/);
+    expect(app).toMatch(/opening\.current\.pending\(now\) \|\| !!partCtl\.current\?\.waiting\(\) \|\| answerUntil\.current > now;/);
+    expect(app).toMatch(/followingNow: followingNow\.current/);
     const nm = fs.readFileSync("src/renderer/newmilo/NewMilo.tsx", "utf8");
     expect(nm).toMatch(/s\.awaiting = s\.awaitingNow\?\.\(\)/);
   });
@@ -94,6 +107,20 @@ describe("the log check (tools/presence-report.cjs)", () => {
     ].join("\n");
     const [r] = presenceRows(readEvents(log));
     expect(r).toMatchObject({ seen: 300, how: "maybe", listen: 310, card: "auto 1000ms", think: 1100 });
+  });
+  it("a probable name that never woke is counted apart, never as a line to Milo", () => {
+    const log = [L("10:00:00.000", "ears", "start"), L("10:00:00.300", "app", "maybe_name"), L("10:00:02.000", "ears", "dropped"), L("10:00:09.000", "ears", "start")].join("\n");
+    const rows = presenceRows(readEvents(log));
+    expect(rows).toHaveLength(0);
+    expect(rows.falseMaybes).toBe(1);
+  });
+  it("a stuck card is never labeled by a later line's card", () => {
+    const log = [
+      L("10:00:00.000", "ears", "start"), L("10:00:01.000", "app", "wake"), L("10:00:02.000", "app", "heard", { addressed: true }), L("10:00:02.010", "app", "card_shown"),
+      L("10:00:20.000", "ears", "start"), L("10:00:21.000", "app", "wake"), L("10:00:22.000", "app", "heard", { addressed: true }), L("10:00:22.010", "app", "card_shown"), L("10:00:23.010", "app", "card_run", { waitedMs: 1000 }),
+    ].join("\n");
+    const rows = presenceRows(readEvents(log));
+    expect(rows.map((r: { card: string }) => r.card)).toEqual(["stuck", "auto 1000ms"]);
   });
   it("room talk (dropped, never for Milo) is not a row; a stuck card and a missing listen look are", () => {
     const log = [

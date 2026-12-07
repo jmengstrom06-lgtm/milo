@@ -78,9 +78,11 @@ export function cardStep(card: Card, o: { now: number; stillTalking: boolean; ro
   // A sentence that sounded cut off ("look up the"): they get a longer beat to finish it, then it runs on its own
   // with the ring counting down (Dec 7: it used to wait for a click, then cancel itself after 15 s).
   if (card.unfinished) {
-    const w = o.now - card.started;
-    if (w >= UNFINISHED_GO_MS) return { do: "run", progress: 1, secondsLeft: 0, slow: true };
-    return { do: "count", progress: w / UNFINISHED_GO_MS, secondsLeft: Math.ceil((UNFINISHED_GO_MS - w) / 1000), slow: true };
+    // a cut-off request that would change something ("turn in the", "delete the"): never on its own, it asks
+    if (CHANGES.test(card.text)) return { do: waited > CONFIRM_WAIT_MS ? "cancel" : "confirm", progress: 0, secondsLeft: 0, slow: true };
+    const t = Math.max(total, UNFINISHED_GO_MS); // never sooner than the same words said as a finished sentence
+    if (waited >= t) return { do: "run", progress: 1, secondsLeft: 0, slow: true };
+    return { do: "count", progress: waited / t, secondsLeft: Math.ceil((t - waited) / 1000), slow: true };
   }
   if (waited >= total) return { do: "run", progress: 1, secondsLeft: 0, slow };
   return { do: "count", progress: waited / total, secondsLeft: Math.ceil((total - waited) / 1000), slow };

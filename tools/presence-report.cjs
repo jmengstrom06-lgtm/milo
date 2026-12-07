@@ -41,53 +41,64 @@ function readEvents(text) {
   return out;
 }
 
-/** The rows for one session's events. (pure: exported for the tests) */
+/** The rows for one session's events. (pure: exported for the tests)
+ *  A row is a line that was really for Milo: a wake, a lesson control, or a line he took (heard). A probable-name
+ *  look that no wake followed is counted apart (falseMaybes), never as a line. `listen` is measured from the line's
+ *  start to the body CHANGING into listen during it (a leftover listen look counts as 0 only if he was already
+ *  waiting for this answer). Card outcomes are looked up only until the next line or card. */
 function presenceRows(evs) {
   const rows = [];
+  let falseMaybes = 0;
   let cur = null;
   let moment = "";
   const close = () => {
-    if (cur) rows.push(cur);
+    if (cur && cur.real) rows.push(cur);
+    else if (cur && cur.maybe) falseMaybes++;
     cur = null;
   };
   for (let i = 0; i < evs.length; i++) {
     const e = evs[i];
     const k = `${e.src}:${e.ev}`;
     if (k === "look:moment") {
+      const was = moment;
       moment = String(e.m || "");
-      if (cur && moment === "listen" && cur.listen == null) cur.listen = e.at - cur.start;
-      if (cur && cur.listen != null && cur.think == null && moment !== "listen" && cur.ended) cur.think = e.at - cur.ended;
+      if (cur && moment === "listen" && was !== "listen" && cur.listen == null) cur.listen = e.at - cur.start;
+      if (cur && cur.listen != null && cur.think == null && moment !== "listen" && cur.ended != null) cur.think = e.at - cur.ended;
       continue;
     }
     if (k === "ears:start") {
-      // a new line; one already about Milo stays its own row
-      if (cur && !cur.forMilo) cur = null;
-      else close();
-      cur = { start: e.at, forMilo: false, seen: null, how: "", listen: moment === "listen" ? 0 : null, think: null, ended: null, card: "" };
+      if (cur && cur.real && cur.ended == null) continue; // the same line, restarted by the engine
+      close();
+      cur = { start: e.at, real: false, maybe: false, seen: null, how: "", listen: moment === "listen" ? 0 : null, think: null, ended: null, card: "" };
       continue;
     }
     if (!cur) continue;
-    if (k === "app:maybe_name" || k === "app:wake" || k === "ears:local_command") {
-      cur.forMilo = true;
-      if (cur.seen == null) {
-        cur.seen = e.at - cur.start;
-        cur.how = k === "app:maybe_name" ? "maybe" : k === "app:wake" ? "wake" : "control";
-      }
+    if (k === "app:maybe_name") {
+      cur.maybe = true;
+      if (cur.seen == null) (cur.seen = e.at - cur.start), (cur.how = "maybe");
+    }
+    if (k === "app:wake" || k === "ears:local_command") {
+      cur.real = true;
+      if (cur.seen == null) (cur.seen = e.at - cur.start), (cur.how = k === "app:wake" ? "wake" : "control");
     }
     if (k === "app:heard") {
-      cur.forMilo = cur.forMilo || e.addressed || e.followWindow || e.pushToTalk;
+      cur.real = cur.real || !!(e.addressed || e.followWindow || e.pushToTalk);
       cur.ended = e.at;
     }
-    if (k === "ears:end" && cur.ended == null) cur.ended = e.at;
-    if (k === "ears:dropped" && !cur.forMilo) cur = null;
     if (k === "app:card_shown") {
       cur.card = "stuck";
-      const next = evs.slice(i + 1).find((x) => x.src === "app" && /^card_(run|cancel|corrected)$/.test(x.ev));
-      if (next) cur.card = next.ev === "card_run" ? (next.waitedMs != null ? `auto ${next.waitedMs}ms` : "ran") : next.ev.slice(5);
+      for (const x of evs.slice(i + 1)) {
+        if ((x.src === "ears" && x.ev === "start") || (x.src === "app" && x.ev === "card_shown")) break;
+        if (x.src === "app" && /^card_(run|cancel|corrected)$/.test(x.ev)) {
+          cur.card = x.ev === "card_run" ? (x.waitedMs != null ? `auto ${x.waitedMs}ms` : "ran") : x.ev.slice(5);
+          break;
+        }
+      }
     }
   }
   close();
-  return rows.filter((r) => r.forMilo);
+  rows.falseMaybes = falseMaybes;
+  return rows;
 }
 
 function report(file) {
@@ -102,7 +113,7 @@ function report(file) {
     if (r.card === "stuck") stuck++;
     console.log(`  ${ms(r.seen).padStart(8)} ms  ${r.how.padEnd(7)}  ${r.listen == null ? "NO    " : `${ms(r.listen)} ms`.padEnd(6)}  ${r.card}`);
   }
-  console.log(`  -> listen look missing on ${noListen} of ${rows.length}; stuck cards: ${stuck}`);
+  console.log(`  -> listen look missing on ${noListen} of ${rows.length}; stuck cards: ${stuck}; probable-name looks with no wake: ${rows.falseMaybes}`);
 }
 
 if (require.main === module) {

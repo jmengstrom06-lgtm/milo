@@ -216,7 +216,7 @@ export class Ears {
   wakeEngine: ((pcm: ArrayBuffer, at: number) => Promise<EngineReply>) | null = null;
   /** Tell the engine the audio stopped (it forgets its last second). */
   wakeEngineReset: () => void = () => {};
-  /** The app pauses the engine (quiet hours): the whisper gate covers those hours, as before. */
+  /** The app can pause the engine (it no longer does for quiet hours: those only silence the chime). */
   enginePaused: () => boolean = () => false;
   /** The go-ahead window "Hey Milo" opened is open (the next line is the request): quicker end of turn. */
   afterWake: () => boolean = () => false;

@@ -411,9 +411,14 @@ describe("the card's pause", () => {
     expect(cardStep(card, { now: 3000, stillTalking: false, route }).do).toBe("run");
     const half: Card = { text: "look up the", started: 0, unfinished: true };
     expect(cardStep(half, { now: 2000, stillTalking: false }).do).toBe("count"); // the ring runs: never stuck
-    expect(cardStep(half, { now: 3500, stillTalking: false }).do).toBe("run");
+    expect(cardStep(half, { now: 3500, stillTalking: false }).do).toBe("count"); // never sooner than the finished sentence would (4 s, no route yet)
+    expect(cardStep(half, { now: 4000, stillTalking: false }).do).toBe("run");
     const changing: Card = { text: "delete the", started: 0, unfinished: true, needsOk: true };
     expect(["confirm", "wait"]).toContain(cardStep(changing, { now: 9000, stillTalking: false }).do); // a needs-OK card still asks
+    for (const text of ["turn in the", "submit the", "delete the"]) {
+      const cut: Card = { text, started: 0, unfinished: true };
+      expect(cardStep(cut, { now: 3600, stillTalking: false }).do).toBe("confirm"); // a cut-off changing action never runs by itself
+    }
   });
 });
 
@@ -463,9 +468,9 @@ describe("both looks get the states", () => {
     expect(momentFor({ ...base, mood: "listening" } as never)).toBe("listen");
     expect(momentFor({ ...base, mood: "thinking" } as never)).toBe("think");
     const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
-    expect(app).toMatch(/listening: \(\) => \{\s*setHeard\(null\);\s*setMood\("listening"\);/);
+    expect(app).toMatch(/listening: \(\) => \{\s*setHeard\(null\);\s*(?:setHearingDots\(false\);[^\n]*\s*)?setMood\("listening"\);/);
     expect(app).toMatch(/setMood\(unfinished \? "listening" : "thinking"\)/);
-    expect(app).toMatch(/setNewMiloLive\(\{ (?:awaitingNow: awaitingNow\.current, )?mood,[^}]*micLevel: level/); // the new look's rim follows the mic level
+    expect(app).toMatch(/setNewMiloLive\(\{ (?:awaitingNow: awaitingNow\.current, followingNow: followingNow\.current, )?mood,[^}]*micLevel: level/); // the new look's rim follows the mic level
   });
 });
 
