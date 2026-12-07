@@ -8,6 +8,7 @@ import path from "node:path";
 import { log as bb } from "./blackbox";
 
 let voice: string | null | undefined; // undefined = not picked yet, null = use the system default
+let sayCount = 0;
 
 function run(cmd: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) =>
@@ -43,7 +44,9 @@ async function pickVoice(): Promise<string | null> {
 export async function macSpeak(text: string): Promise<{ ok: true; audio: string } | { ok: false; text: string }> {
   if (process.platform !== "darwin") return { ok: false, text: "not-mac" };
   const v = await pickVoice();
-  const file = path.join(os.tmpdir(), `milo-say-${process.pid}-${Date.now()}.wav`);
+  // Its own file every call: a lesson asks for several parts in the same millisecond (Dec 7: parts shared a
+  // file, so one spoke another part's words and the next failed with ENOENT).
+  const file = path.join(os.tmpdir(), `milo-say-${process.pid}-${Date.now()}-${++sayCount}.wav`);
   try {
     await run("say", [...(v ? ["-v", v] : []), "-r", "185", "-o", file, "--file-format=WAVE", "--data-format=LEI16@22050", "--", text.slice(0, 3000)]);
     const audio = fs.readFileSync(file).toString("base64");
