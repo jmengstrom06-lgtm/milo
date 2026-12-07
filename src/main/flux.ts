@@ -92,8 +92,11 @@ function url() {
 export function openFlux(): Promise<boolean> {
   if (shutDown) return Promise.resolve(false);
   if (ws && ws.readyState === WebSocket.OPEN) return Promise.resolve(true);
-  if (opening) return opening;
+  // (an open that was started and then closed before it finished gives "no": this one starts afresh after it, so a
+  // confirmed wake right after a connection that was got ready and dropped still gets its live words)
+  if (opening) return openingGen === closeGen ? opening : opening.then(() => openFlux());
   const gen = closeGen;
+  openingGen = gen;
   opening = new Promise<boolean>(async (resolve) => {
     const auth = await fluxAuth();
     // (closed while the pass was being fetched: a connection got ready early for a name that was then not
@@ -201,6 +204,7 @@ export function forceEndTurn() {
 
 /** Close the stream (stops billing). now = Milo is quitting: cut it (and one still opening) at once, no goodbye. */
 let closeGen = 0;
+let openingGen = 0;
 export function closeFlux(now = false) {
   closeGen++;
   backlog = [];
