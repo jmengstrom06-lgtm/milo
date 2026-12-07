@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vitest";
+import { COARSE_W, FINE_W, cropGray, findPatch, follow, startFollow, texture, type Gray, type Views } from "../src/main/pageFollow";
+
+// Dec 7, Jake's run: the box was on part A; he scrolled; the box was hidden and "next" drew no box for B or C.
+// The box now follows the problem's picture, found on the Mac. $0: drawn pictures, no AI, no screen.
+// A fake page: 1440 x 3000 "pixels" of text-like lines, different everywhere (so each problem is its own picture).
+const PAGE_W = 1440;
+const PAGE_H = 3000;
+function page(seed = 1): Gray {
+  const d = new Uint8Array(PAGE_W * PAGE_H).fill(245);
+  let s = seed;
+  const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let y = 20; y < PAGE_H - 20; y += 26) {
+    // a line of "words": dark runs of random length, in a left column (a second window would sit to the right)
+    let x = 60 + Math.floor(rnd() * 40);
+    while (x < 900) {
+      const w = 12 + Math.floor(rnd() * 60);
+      for (let r = 0; r < 12; r++) d.fill(30 + Math.floor(rnd() * 40), (y + r) * PAGE_W + x, (y + r) * PAGE_W + Math.min(900, x + w));
+      x += w + 8 + Math.floor(rnd() * 20);
+    }
+  }
+  return { w: PAGE_W, h: PAGE_H, d };
+}
+/** What the screen shows (1440 x 900) with the page scrolled to `top` and the window moved right by `left`. */
+function screenAt(p: Gray, top: number, left = 0): Gray {
+  const d = new Uint8Array(1440 * 900).fill(200);
+  for (let y = 0; y < 900; y++) {
+    const py = y + top;
+    if (py < 0 || py >= p.h) continue;
+    for (let x = left; x < 1440; x++) d[y * 1440 + x] = p.d[py * p.w + (x - left)];
+  }
+  return { w: 1440, h: 900, d };
+}
+/** Shrink by averaging (what the app does with the screenshot). */
+function shrink(g: Gray, w: number): Gray {
+  const k = g.w / w;
+  const h = Math.round(g.h / k);
+  const d = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      let n = 0;
+      for (let yy = Math.floor(y * k); yy < Math.floor((y + 1) * k); yy++) for (let xx = Math.floor(x * k); xx < Math.floor((x + 1) * k); xx++) (sum += g.d[yy * g.w + xx]), n++;
+      d[y * w + x] = n ? sum / n : 0;
+    }
+  return { w, h, d };
+}
+const both = (g: Gray): Views => ({ coarse: shrink(g, COARSE_W), fine: shrink(g, FINE_W), full: g });
+const P = page();
+// the 4-part problem sits at page y 600..1000; the lesson looked with the page scrolled to 300
+const BOX = { x: 60, y: 300, width: 840, height: 400 }; // on screen at that moment
+const start = () => {
+  return startFollow(both(screenAt(P, 300)), BOX)!;
+};
+
+describe("the problem is found again after the page moves", () => {
+  it("not moved: no shift", () => {
+    const s = both(screenAt(P, 300));
+    expect(follow(start(), s)).toEqual({ found: true, dx: 0, dy: 0, partial: false });
+  });
+  for (const scroll of [40, 137, -180, 260]) {
+    it(`scrolled by ${scroll}: the shift is right to the pixel (the parts' boxes all move by it)`, () => {
+      const s = both(screenAt(P, 300 + scroll));
+      const r = follow(start(), s);
+      expect(r.found).toBe(true);
+      if (r.found) {
+        expect(r.dy).toBe(-scroll);
+        expect(r.dx).toBe(0);
+      }
+    });
+  }
+  it("the window was dragged right and the page scrolled: found there too", () => {
+    const s = both(screenAt(P, 380, 220));
+    const r = follow(start(), s);
+    expect(r.found).toBe(true);
+    if (r.found) {
+      expect(r.dx).toBe(220);
+      expect(r.dy).toBe(-80);
+    }
+  });
+  it("40 random scrolls and window moves: always the exact pixel, or 'not found' when it's cut off (never a wrong spot)", () => {
+    let seed = 42;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const f = start();
+    let found = 0;
+    for (let i = 0; i < 40; i++) {
+      const top = 300 + Math.round((rnd() - 0.5) * 500);
+      const left = rnd() < 0.3 ? Math.round(rnd() * 300) : 0;
+      const r = follow(f, both(screenAt(P, top, left)));
+      const y = 600 - top; // where the problem's top is on screen now
+      const halfOn = (y >= 0 && y + 200 <= 900) || (y + 200 >= 0 && y + 400 <= 900); // at least one half is on screen
+      if (r.found) {
+        found++;
+        expect([r.dx, r.dy]).toEqual([left, 300 - top]);
+      } else expect(halfOn).toBe(false);
+    }
+    expect(found).toBeGreaterThan(30);
+  });
+  it("half scrolled off the top: the half that shows is enough, and the shift is still exact", () => {
+    const r = follow(start(), both(screenAt(P, 750))); // the problem's top is 150 px above the screen
+    expect(r).toEqual({ found: true, dx: 0, dy: -450, partial: true });
+  });
+  it("half off the bottom, too", () => {
+    const r = follow(start(), both(screenAt(P, -50))); // its bottom is 150 px below the screen
+    expect(r).toEqual({ found: true, dx: 0, dy: 350, partial: true });
+  });
+  it("scrolled away (the problem is off screen): not found, never a box on the wrong spot", () => {
+    const s = both(screenAt(P, 1900));
+    expect(follow(start(), s)).toEqual({ found: false });
+  });
+  it("...and it comes back when they scroll back", () => {
+    const f = start();
+    const away = both(screenAt(P, 1900));
+    expect(follow(f, away).found).toBe(false);
+    const back = both(screenAt(P, 350));
+    const r = follow(f, back);
+    expect(r.found && Math.abs(r.dy - -50) <= 3).toBe(true);
+  });
+  it("a different page (another problem set) in the same place: not found", () => {
+    const s = both(screenAt(page(99), 300));
+    expect(follow(start(), s)).toEqual({ found: false });
+  });
+  it("a second step after a scroll starts from where it was last found", () => {
+    const f = start();
+    const a = both(screenAt(P, 420));
+    follow(f, a);
+    const b = both(screenAt(P, 440));
+    const r = follow(f, b);
+    expect(r.found && Math.abs(r.dy - -140) <= 3).toBe(true);
+  });
+});
+
+describe("it never guesses", () => {
+  it("a blank patch (nothing to recognize) is not followed at all", () => {
+    const blank: Gray = { w: 1440, h: 900, d: new Uint8Array(1440 * 900).fill(240) };
+    const s = both(blank);
+    expect(startFollow(s, BOX)).toBeNull();
+    const tpl = cropGray(s.coarse, 10, 10, 60, 40)!;
+    expect(texture(tpl)).toBeLessThan(2);
+    expect(findPatch(s.coarse, tpl, { x: 10, y: 10 })).toBeNull();
+  });
+  it("a box off the screen can't be followed", () => {
+    expect(startFollow(both(screenAt(P, 300)), { x: 1438, y: 300, width: 400, height: 300 })).toBeNull();
+  });
+  it("a whole-screen search stays fast enough to run while he talks (under 250 ms here)", () => {
+    const f = start();
+    const s = both(screenAt(P, 380, 220)); // the worst case: everywhere
+    const t0 = performance.now();
+    follow(f, s);
+    expect(performance.now() - t0).toBeLessThan(250);
+  });
+});

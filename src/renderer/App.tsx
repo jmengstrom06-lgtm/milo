@@ -8,8 +8,9 @@ import { Ears, EarState } from "./ears";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
-import { Bubble, Confetti, Highlight, PartStrip } from "./Effects";
+import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
+import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, type FollowView } from "./boxFollow";
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
@@ -287,7 +288,72 @@ export default function App() {
   const wholeBox = useRef<MiloBox | null>(null); // the whole problem (the box itself may be on one part)
   const partRun = useRef(0); // bumps to cancel the part being spoken ("next", "go back", a new lesson)
   const partCtl = useRef<{ multi: boolean; waiting: () => boolean; nav: (n: Nav) => void; cancel: () => void } | null>(null);
-  const [boxStale, setBoxStale] = useState(false); // the page moved since he looked: no box rather than a box in the wrong place
+  const [boxStale, setBoxStale] = useState(false); // the problem is not on screen: no box rather than a box in the wrong place
+  // The box follows the page (a scroll, a dragged window): main finds the problem again on the Mac, no AI.
+  const follower = useRef(new BoxFollower());
+  const [pageView, setPageView] = useState<FollowView>(follower.current.view);
+  const [followOn, setFollowOn] = useState(false); // a lesson's box is up: watch the page
+  const [pageChanged, setPageChanged] = useState(false); // "The page changed. Want me to look again?"
+  const problemLabel = useRef("");
+  const staleSet = useRef<(gone: boolean) => void>(() => {});
+  const followReset = () => {
+    const c = follower.current.cost(Date.now());
+    if (c) bb(c[0], c[1]);
+    follower.current = new BoxFollower();
+    staleSet.current = () => {};
+    setPageView(follower.current.view);
+    setFollowOn(false);
+    setPageChanged(false);
+    setBoxStale(false);
+  };
+  const applyFollow = (log: [string, Record<string, unknown>][]) => {
+    const v = follower.current.view;
+    for (const [ev, d] of log) bb(ev, d);
+    staleSet.current(v.gone);
+    setBoxStale(v.gone);
+    setPageView(v);
+  };
+  useEffect(() => {
+    if (!followOn) return;
+    let off = false;
+    let t = 0;
+    const f = follower.current;
+    const tick = async () => {
+      const rc = await window.milo.regionCheck().catch(() => null);
+      if (off || follower.current !== f) return;
+      let next = 600;
+      if (rc) {
+        const out = f.on(rc, Date.now());
+        next = out.next;
+        applyFollow(out.log);
+      }
+      t = window.setTimeout(tick, next);
+    };
+    t = window.setTimeout(tick, 120);
+    return () => {
+      off = true;
+      window.clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followOn]);
+  // A part is being taught, the problem IS on screen, and there is no box: that must never happen. It goes in the
+  // log (npm run presence fails on it).
+  useEffect(() => {
+    if (lesson && followOn && partIdx >= 0 && !box && !boxStale) bb("box_missing", { part: partLabel(plan, partIdx) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [partIdx, !!box, boxStale, followOn, !!lesson]);
+  /** One small call finds the problem in a fresh picture. Only on the student's own move (a tap, "next"). */
+  const lookAgainRef = useRef<(why: "tap" | "nav") => Promise<void>>(async () => {});
+  lookAgainRef.current = async (why) => {
+    const f = follower.current;
+    bb("box_look_again", { why });
+    const r = await window.milo.regionRelocate().catch(() => null);
+    if (follower.current !== f || !r) return;
+    if (!r.ok) return void bb("box_look_again_result", { ok: false, why: r.why });
+    bb("box_look_again_result", { ok: true, changed: !!r.changed });
+    if (r.changed) return void setPageChanged(true); // a different layout: the parts' boxes can't be trusted
+    if (r.from && r.to) applyFollow(f.relocated(r.from, r.to, Date.now()));
+  };
   /** What a spoken line means to the lesson that is up. Nothing at all when no lesson is up. */
   const lessonSays = (text: string) => lessonRoute(text, { lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
   const retries = useRef(new RetryCount());
@@ -755,7 +821,7 @@ export default function App() {
     wholeBox.current = null;
     setPlan(null);
     setPartIdx(-1);
-    setBoxStale(false);
+    followReset();
     problemQ.current = null;
     hush();
     setLesson(null);
@@ -778,7 +844,7 @@ export default function App() {
       const id = ++runId.current;
       partRun.current++;
       partCtl.current = null;
-      setBoxStale(false);
+      followReset();
       workedAsk.current = null;
       opening.current.clear();
       if (!opts.retry) lessonKey.current++;
@@ -941,6 +1007,7 @@ export default function App() {
       const parted = hasParts(plan);
       wholeBox.current = whole;
       planRef.current = plan;
+      setFollowOn(true);
       setPlan(plan);
       setLesson(L);
       if (sectionRef(L.topic)) softAnchor.current = { topic: L.topic, at: Date.now() }; // "move on" knows where they were
@@ -975,6 +1042,7 @@ export default function App() {
       };
       // The moves live in PartSession (src/main/lessonParts.ts, tested there); this wires it to the screen.
       const heard = () => voiceRef.current && !inClassRef.current && Date.now() >= homeQuietUntil.current;
+      staleSet.current = (gone) => void (session.stale = gone); // (the page watcher tells the lesson when the problem is off screen)
       const session = new PartSession(plan, L.steps, whole, m, {
         more,
         say: (t, onChunk) => sayLine(say, heard(), t, onChunk),
@@ -986,16 +1054,6 @@ export default function App() {
         onStep: (i) => {
           setRevealed(plan.order.indexOf(i) + 1);
           setMood("writing");
-          // did the page move since he looked (a scroll, another window)? A local look, no AI. Stale = no box.
-          void window.milo
-            .regionCheck()
-            .then((rc) => {
-              if (id !== runId.current || session.stale === rc.moved) return;
-              session.stale = rc.moved;
-              setBoxStale(rc.moved);
-              bb("lesson_box", { stale: rc.moved });
-            })
-            .catch(() => {});
         },
         onPart: (pi, bx) => {
           partNow.current = pi;
@@ -1040,6 +1098,8 @@ export default function App() {
         waiting: () => session.waiting !== null,
         cancel: () => session.cancel(),
         nav: (nav) => {
+          // the problem isn't where the Mac can find it (zoomed, a new layout): their move is the OK to look again
+          if (follower.current.view.gone) void lookAgainRef.current("nav");
           const mv = session.move(nav);
           bb("lesson_nav", { nav: nav.kind, from: session.part, ...("go" in mv ? { to: mv.go } : "edge" in mv ? { edge: mv.edge } : { missing: mv.missing }) });
           if ("go" in mv) return void go(mv.go, mv.only);
@@ -1092,6 +1152,7 @@ export default function App() {
       // 1) the box on the problem, Milo over to it, one short line right away
       wholeBox.current = box;
       setBox(box);
+      setFollowOn(true);
       sw.mark("box_shown");
       progress.current.answered();
       setOthers([]);
@@ -1119,6 +1180,7 @@ export default function App() {
       if (ev.kind === "captured") sw.mark("capture_done");
       else if (ev.kind === "located" && !live && !dropped) {
         sw.mark("locate_done", { how: ev.from });
+        problemLabel.current = String(ev.label ?? "");
         live = new LiveLesson(livePlan(ev.problemText, ev.box, ev.parts, ev.label), ev.box);
         liveText = ev.problemText;
         liveBox = ev.box;
@@ -6590,10 +6652,22 @@ export default function App() {
       )}
 
       {flag && <Highlight key={`flag-${flag.box.x}-${flag.box.y}`} box={flag.box} dim={false} locked warn />}
-      {box && !(lesson && boxStale) && <Highlight key={locked ? "locked" : "guess"} box={box} dim={!lesson && !sweep} locked={locked} label={lesson ? partLabel(plan, partIdx) : ""} />}
-      {lesson && box && !boxStale && plan && isMulti(plan) && partIdx >= 0 && (
+      {box && !(lesson && boxStale) && <Highlight key={locked ? "locked" : "guess"} box={placed(box, pageView.map)} dim={!lesson && !sweep} locked={locked} faded={pageView.moving} label={lesson ? partLabel(plan, partIdx) : ""} />}
+      {box && followOn && (pageChanged || (boxStale && pageView.hint)) && (
+        <BoxHint
+          at={placed(wholeBox.current ?? box, pageView.map)}
+          line={pageChanged ? PAGE_CHANGED_LINE : scrollBackLine(problemLabel.current)}
+          hover={hover}
+          onLookAgain={() => {
+            if (!pageChanged) return void lookAgainRef.current("tap");
+            // a new layout: look at the whole problem again (their tap)
+            look(lessonMode, lastRequest.current, null);
+          }}
+        />
+      )}
+      {lesson && box && !boxStale && !pageChanged && plan && isMulti(plan) && partIdx >= 0 && (
         <PartStrip
-          box={box}
+          box={placed(box, pageView.map)}
           label={partLabel(plan, partIdx)}
           mode={lessonMode}
           canNext={partIdx < plan.parts.length - 1}
@@ -6610,19 +6684,23 @@ export default function App() {
       )}
 
       {box &&
-        others.map((o, i) => (
+        !boxStale &&
+        others.map((o, i) => {
+          const ob = placed(o.box, pageView.map);
+          return (
           <button
             key={i}
             className="other-tag"
-            style={{ left: o.box.x - 8, top: Math.max(2, o.box.y - 14), animationDelay: `${0.4 + i * 0.08}s` }}
+            style={{ left: ob.x - 8, top: Math.max(2, ob.y - 14), animationDelay: `${0.4 + i * 0.08}s` }}
             onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
             onMouseLeave={() => hover(false)}
-            onClick={() => look(lessonMode, `question ${o.label}`, o.box)}
+            onClick={() => look(lessonMode, `question ${o.label}`, ob)}
             title={`Switch to ${o.label}`}
           >
             {/^[0-9a-z]{1,3}$/i.test(o.label) ? `#${o.label}` : o.label}
           </button>
-        ))}
+          );
+        })}
 
       {lesson && (
         <Notebook

@@ -273,7 +273,10 @@ declare global {
       lookPrepare: (request: string) => Promise<{ ok: true; box: MiloBox; label: string } | { ok: false; which?: boolean }>;
       lookPrepareDrop: () => void;
       onAskChunk: (fn: (c: { id: string; text: string }) => void) => () => void;
-      regionCheck: () => Promise<{ ok: true; moved: boolean }>;
+      /** Where the lesson's problem is now (found on the Mac from a screenshot: no AI, nothing leaves the Mac). */
+      regionCheck: () => Promise<{ ok: true; moved: boolean; found: boolean; from: MiloBox | null; to: MiloBox | null; partial: boolean; settled: boolean; ms: number }>;
+      /** "Look again": one small call finds the problem in a fresh picture. Only on the student's own move. */
+      regionRelocate: () => Promise<{ ok: boolean; why?: string; from?: MiloBox; to?: MiloBox; changed?: boolean }>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;
       check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string } } | Err>;
       practice: (lesson: MiloLesson) => Promise<{ ok: true; data: { problems: { question: string; answer: string }[] } } | Err>;

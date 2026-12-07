@@ -2,14 +2,14 @@ import { useMemo } from "react";
 
 // Glowing marker ring that draws itself around the target, plus a soft spotlight.
 // label: "Part A of 3" on the box while a problem with parts is being taught (nothing for a single part).
-export function Highlight({ box, dim, locked, warn, label }: { box: MiloBox; dim: boolean; locked?: boolean; warn?: boolean; label?: string }) {
+export function Highlight({ box, dim, locked, warn, label, faded }: { box: MiloBox; dim: boolean; locked?: boolean; warn?: boolean; label?: string; faded?: boolean }) {
   const pad = locked ? 6 : 10;
   const w = box.width + pad * 2;
   const h = box.height + pad * 2;
   const perim = 2 * (w + h);
   return (
     <div
-      className={`hl ${dim ? "hl--dim" : ""} ${locked ? "hl--locked" : ""} ${warn ? "hl--warn" : ""}`}
+      className={`hl ${dim ? "hl--dim" : ""} ${locked ? "hl--locked" : ""} ${warn ? "hl--warn" : ""} ${faded ? "hl--moving" : ""}`}
       style={{ left: box.x - pad, top: box.y - pad, width: w, height: h }}
     >
       <svg width={w} height={h} className="hl__svg">
@@ -29,6 +29,21 @@ export function Highlight({ box, dim, locked, warn, label }: { box: MiloBox; dim
 }
 
 /** The tiny control strip under the box: "Part A of 3 · Next · Back · Do it for me". Same moves as the voice controls. */
+/** The problem is not on screen (or the page changed): one line where the box was, and "Look again". */
+export function BoxHint(p: { at: MiloBox; line: string; hover: (on: boolean) => void; onLookAgain: () => void }) {
+  const left = Math.min(Math.max(8, p.at.x), Math.max(8, window.innerWidth - 360));
+  const top = Math.min(Math.max(8, p.at.y), Math.max(8, window.innerHeight - 56));
+  return (
+    <div className="part-strip box-hint" style={{ left, top }} onMouseEnter={() => p.hover(true)} onMouseMove={() => p.hover(true)} onMouseLeave={() => p.hover(false)}>
+      <span className="part-strip__label">{p.line}</span>
+      <span className="part-strip__dot">·</span>
+      <button className="part-strip__btn" onClick={p.onLookAgain} title="Milo looks at your screen again to find it">
+        Look again
+      </button>
+    </div>
+  );
+}
+
 export function PartStrip(p: {
   box: MiloBox;
   label: string;

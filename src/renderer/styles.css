@@ -277,6 +277,9 @@ body,
   animation: hlPulse 1.6s ease-in-out infinite;
 }
 .hl--dim { box-shadow: 0 0 0 9999px rgba(15, 10, 5, 0.28); }
+/* the page is scrolling: the box follows it, faded, and comes back solid when the page stops (no lag behind the page) */
+.hl--moving { opacity: 0.4; animation: none; transition: opacity 0.12s ease, left 0.1s linear, top 0.1s linear; }
+.box-hint { z-index: 16; }
 .hl__svg { position: absolute; inset: 0; overflow: visible; }
 .hl__ring {
   fill: none;

@@ -85,6 +85,7 @@ import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
 import { callTool } from "./brain";
 import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
+import { COARSE_W, FINE_W, PEEK_SAME, PEEK_W, follow, peekDiff, peekRect, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
 import { models } from "./gateway";
 import { makeExam } from "./exam";
@@ -480,9 +481,29 @@ ipcMain.on("milo:convo-note", async (_e, n: ConvoNote) => {
 
 type Box = { x: number; y: number; width: number; height: number };
 
-// The problem's patch of screen as it looked when he read it. If the page scrolls (or another window comes up) the
-// regions are stale: the renderer hides the box instead of drawing it in the wrong place.
-let lessonRegion: { box: Box; print: Buffer | null } | null = null;
+// The problem's patch of screen as it looked when he read it. When the page moves (a scroll, a dragged window)
+// the problem is found again from a fresh screenshot, ON this Mac (src/main/pageFollow.ts): the box follows it.
+// Not on screen = no box (never a box in the wrong place), and it comes back by itself.
+type Region = {
+  /** the problem's box when the lesson looked (points, overlay space): the parts' boxes are relative to it */
+  from: Box;
+  /** its box in the picture `fol` was made from (the lesson's, or a later "look again") */
+  box: Box;
+  /** the screenshot it was set from (the same picture and box = the same region: its state is kept) */
+  src: WeakRef<object>;
+  print: Buffer | null;
+  fol: Follow | null;
+  pxPerPt: number;
+  label: string;
+  request: string;
+  app: string;
+  last: Found | null;
+  /** a small screenshot taken while the problem sat still at `last`: the next check compares with it */
+  peek: Gray | null;
+  relocAt: number;
+  relocs: number;
+};
+let lessonRegion: Region | null = null;
 function regionPrint(shot: Shot, box: Box): Buffer | null {
   try {
     const img = shot.full.getSize();
@@ -496,15 +517,128 @@ function regionPrint(shot: Shot, box: Box): Buffer | null {
     return null;
   }
 }
-/** Has the problem's region moved since the lesson's capture? A local screenshot only: no AI, nothing leaves the Mac. */
-ipcMain.handle("milo:region-check", async () => {
+const grayOf = (img: Electron.NativeImage): Gray => {
+  const z = img.getSize();
+  return toGray(img.toBitmap(), z.width, z.height);
+};
+/** The screenshot at the three sizes the follower uses. */
+function viewsOf(shot: Shot): Views {
+  return { full: grayOf(shot.full), coarse: grayOf(shot.full.resize({ width: COARSE_W, quality: "good" })), fine: grayOf(shot.full.resize({ width: FINE_W, quality: "good" })) };
+}
+const boxPx = (shot: Shot, box: Box) => ({ x: (box.x + shot.workArea.x - shot.bounds.x) * shot.pxPerPt, y: (box.y + shot.workArea.y - shot.bounds.y) * shot.pxPerPt, width: box.width * shot.pxPerPt, height: box.height * shot.pxPerPt });
+function followOf(shot: Shot, box: Box): Follow | null {
+  try {
+    return startFollow(viewsOf(shot), boxPx(shot, box));
+  } catch {
+    return null;
+  }
+}
+/** The lesson is about this box, seen in this picture. (null = no lesson region) */
+function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void {
+  if (!box) return void (lessonRegion = null);
   const was = lessonRegion;
-  if (!was?.print) return { ok: true, moved: false };
+  // the same lesson, the same picture (the streamed look sets it when the problem is found, and again at the end)
+  if (was && was.src.deref() === shot.full && was.box.x === box.x && was.box.y === box.y && was.box.width === box.width && was.box.height === box.height && was.from === was.box) return void (was.label ||= label);
+  const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, peek: null, relocAt: 0, relocs: 0 };
+  lessonRegion = r;
+  if (!r.fol) bb("lesson", "box_follow_off", { why: "no_picture" }); // (a blank patch: the old moved / not moved check is used)
+  void frontApp().then((a) => void (r.app = a)).catch(() => {});
+}
+/** A small, cheap screenshot (PEEK_W wide), only to tell whether anything changed. Never leaves the Mac. */
+async function peekScreen(): Promise<Gray | null> {
+  if (isPaused() || smokeOn()) return null;
+  if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") return null;
+  try {
+    const display = screen.getPrimaryDisplay();
+    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: PEEK_W, height: Math.round((PEEK_W * display.bounds.height) / display.bounds.width) } });
+    const src = sources.find((x) => x.display_id === String(display.id)) ?? sources[0];
+    return src && !src.thumbnail.isEmpty() ? grayOf(src.thumbnail) : null;
+  } catch {
+    return null;
+  }
+}
+type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; partial: boolean; settled: boolean; ms: number };
+function regionReply(R: Region, r: Found, settled: boolean, ms: number): RegionReply {
+  const to = r.found ? { x: R.box.x + r.dx / R.pxPerPt, y: R.box.y + r.dy / R.pxPerPt, width: R.box.width, height: R.box.height } : null;
+  return { ok: true, moved: !r.found, found: r.found, from: R.from, to, partial: r.found && r.partial, settled, ms };
+}
+const STILL: RegionReply = { ok: true, moved: false, found: true, from: null, to: null, partial: false, settled: true, ms: 0 };
+const sameFound = (a: Found | null, b: Found) => !!a && a.found === b.found && (!a.found || !b.found || (a.dx === b.dx && a.dy === b.dy));
+/** Where is the problem now? Local screenshots only: no AI, nothing leaves the Mac. */
+ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
+  const R = lessonRegion;
+  if (!R) return STILL;
+  const t0 = Date.now();
+  if (!R.fol) {
+    // nothing to recognize in the patch: the old check (moved = no box)
+    if (!R.print) return STILL;
+    const cap = await captureScreen(true);
+    if (!cap.ok) return STILL; // can't see (paused, no permission): leave the box as it is
+    const moved = regionMoved(R.print, regionPrint(cap.shot, R.box));
+    if (moved) bb("lesson", "region_moved", {});
+    return { ...STILL, moved, found: !moved, from: R.from, to: moved ? null : R.box };
+  }
+  const A = await peekScreen();
+  if (lessonRegion !== R) return STILL;
+  if (!A) return R.last ? regionReply(R, R.last, true, 0) : STILL; // can't see: leave the box as it is
+  const fullW = R.fol.pieces[0] ? Math.round(screen.getPrimaryDisplay().bounds.width * R.pxPerPt) : 0;
+  if (R.last && R.peek && peekDiff(A, R.peek, peekRect(R.fol, R.last, fullW, A)) <= PEEK_SAME) return regionReply(R, R.last, true, Date.now() - t0);
   const cap = await captureScreen(true);
-  if (!cap.ok) return { ok: true, moved: false }; // can't see (paused, no permission): leave the box as it is
-  const moved = regionMoved(was.print, regionPrint(cap.shot, was.box));
-  if (moved) bb("lesson", "region_moved", {});
-  return { ok: true, moved };
+  if (!cap.ok || lessonRegion !== R) return R.last ? regionReply(R, R.last, true, 0) : STILL;
+  const r = follow(R.fol, viewsOf(cap.shot));
+  // still the same between two small screenshots, one before and one after the big one? Then the next checks can
+  // use the small one alone.
+  const B = await peekScreen();
+  if (lessonRegion !== R) return STILL;
+  const rect = B ? peekRect(R.fol, r, cap.shot.full.getSize().width, B) : null;
+  R.peek = B && rect && peekDiff(A, B, rect) <= PEEK_SAME ? B : null;
+  const settled = sameFound(R.last, r);
+  if (!settled) bb("lesson", r.found ? "box_moved" : "box_hidden", r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial, ms: Date.now() - t0 } : { why: "not_on_screen", ms: Date.now() - t0 });
+  R.last = r;
+  return regionReply(R, r, settled, Date.now() - t0);
+});
+// "Look again": the problem isn't where the Mac can find it (zoomed, resized, a different layout). ONE small call
+// finds it in a fresh picture. Only ever on the student's own move (a tap, "next", "part C"): a picture of the
+// screen is never sent on its own because the page changed. At most once per RELOCATE_MS.
+const RELOCATE_MS = 10_000;
+const RELOCATE_MAX = 12;
+ipcMain.handle("milo:region-relocate", async (): Promise<{ ok: boolean; why?: string; from?: Box; to?: Box; changed?: boolean }> => {
+  const R = lessonRegion;
+  if (!R) return { ok: false, why: "no_lesson" };
+  if (Date.now() - R.relocAt < RELOCATE_MS) return { ok: false, why: "too_soon" };
+  if (R.relocs >= RELOCATE_MAX) return { ok: false, why: "too_many" };
+  // the same app as when the lesson looked (another app in front is never photographed for this)
+  const front = await frontApp().catch(() => "");
+  if (R.app && front && front !== R.app && !/^(milo|electron)$/i.test(front)) return { ok: false, why: "other_app" };
+  const cap = await captureScreen(true);
+  if (!cap.ok || lessonRegion !== R) return { ok: false, why: "no_screen" };
+  R.relocAt = Date.now();
+  R.relocs++;
+  const fj = await focusedJpeg(cap.shot, 1568, R.request, false);
+  const m = pxMap(cap.shot, fj.small.k);
+  bb("cost", "extra_call", { why: "box_relocate", call: "locate" });
+  const t0 = Date.now();
+  const res = await locateProblem(fj.small.b64, fj.small.size, R.request, {}).catch(() => null);
+  if (lessonRegion !== R) return { ok: false, why: "no_lesson" };
+  const d = res && res.ok ? res.data : null;
+  const box = d && d.found !== false && goodBox(d.target) ? m.toPt(d.target) : null;
+  const label = String(d?.target_label ?? "").slice(0, 12);
+  const same = !!box && (!R.label || (!!label && sameProblem({ label, target: box }, { label: R.label, box: null })));
+  if (!box || !same) {
+    bb("lesson", "box_relocate", { found: false, why: box ? "other_problem" : "not_found", ms: Date.now() - t0 });
+    return { ok: false, why: box ? "other_problem" : "not_found" };
+  }
+  // the same size = it only moved; the same shape = zoomed (the parts' boxes scale with it); else the page changed
+  const sized = Math.abs(box.width - R.from.width) / R.from.width <= 0.03 && Math.abs(box.height - R.from.height) / R.from.height <= 0.03;
+  const changed = !sized && !sameShape(R.from, box);
+  R.box = box;
+  R.print = regionPrint(cap.shot, box);
+  R.fol = followOf(cap.shot, box);
+  R.pxPerPt = cap.shot.pxPerPt;
+  R.last = { found: true, dx: 0, dy: 0, partial: false };
+  R.peek = null;
+  bb("lesson", "box_relocate", { found: true, changed, zoom: Math.round((box.width / R.from.width) * 100), ms: Date.now() - t0 });
+  return { ok: true, from: R.from, to: box, changed };
 });
 
 // The screen, captured early: while the "Got it" card counts down, a request that will need the screen has its
@@ -642,7 +776,7 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
     const hit = lookCache.get(key, (print, box) => !regionMoved(print, regionPrint(shot, box)));
     if (hit && hit.ok) {
       bb("lesson", "reused", { mode });
-      lessonRegion = hit.box ? { box: hit.box, print: regionPrint(shot, hit.box) } : null;
+      setRegion(shot, hit.box ?? null, hit.label ?? "", String(request ?? ""));
       return { ...hit, cached: true };
     }
   }
@@ -737,7 +871,7 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
     lesson = { ...lesson, data: { ...lesson.data, steps: plan.order.map((i) => steps[i]) } };
     plan = planLesson(lesson.data, box, (lesson.data.parts ?? []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })));
   }
-  lessonRegion = box ? { box, print: regionPrint(shot, box) } : null;
+  setRegion(shot, box, String(lesson.data.target_label ?? "").slice(0, 12), String(request ?? ""));
   if (plan) bb("lesson", "parts", { claimed: lesson.data.parts?.length ?? 0, kept: plan.parts.length, why: plan.why, again: !!again });
   return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12), plan };
 }
@@ -747,7 +881,11 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
   const { shot, small, m, pointer } = prep;
   const ctl = new AbortController();
   const { result, live } = await runFastLook<LookResult>({
-    emit: (ev) => send(ev),
+    emit: (ev) => {
+      // the box is up: start following the problem now (not only when the lesson ends)
+      if (ev.kind === "located") setRegion(shot, ev.box, ev.label, request);
+      send(ev);
+    },
     locate: () => prep.locP,
     stream: async (onHead, onStep, onStepsEnd) => {
       const reader = new StepReader((h) => onHead({ ...h, ...("target" in h ? { target: goodBox(h.target) ? m.toPt(h.target) : null } : {}), ...(h.parts && h.parts.every((p) => goodBox(p.box)) ? { parts: h.parts.map((p) => ({ ...p, box: m.toPt(p.box!) })) } : { parts: undefined }) }), onStep, onStepsEnd);
@@ -794,7 +932,7 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
       const plan = box ? planLesson(L, box, (Array.isArray(L.parts) ? L.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: m.toPt(p) }))) : null;
       const steps = [...L.steps, ...extra];
       const intro = L.intro?.trim() || (plan ? locateLine(plan) : "");
-      lessonRegion = box ? { box, print: regionPrint(shot, box) } : null;
+      setRegion(shot, box, String(L.target_label ?? "").slice(0, 12), request);
       if (plan) bb("lesson", "parts", { claimed: L.parts?.length ?? 0, kept: plan.parts.length, why: plan.why, again: false });
       return { result: { ok: true as const, lesson: { ...L, intro, steps }, box, others, area: false, label: String(L.target_label ?? "").slice(0, 12), plan }, extra, agree };
     },

@@ -165,6 +165,25 @@ gets the right result. For each area below: run its check, and only call it done
   `"route_local"` lines for the instant routes, and `"progress_line"` at most once per request (and
   `"progress_line_skipped"` when a wake or the student's own line held it back).
 
+### The box follows the page, and words show fast (Dec 7)
+- The box is found again ON the Mac after a scroll or a dragged window (`src/main/pageFollow.ts`: the problem's
+  picture is matched in a fresh screenshot; no AI, nothing sent). Free tests: `tests/pageFollow.test.ts` (drawn
+  pages at many scroll positions, half off screen, gone, a different page, a blank patch: the exact pixel or "not
+  found", never a wrong spot), `tests/boxFollow.test.ts` (what the screen shows, the hint, the wiring).
+- Not on screen: no box, "Scroll back to problem N", and it comes back by itself. A new layout (zoom, resize):
+  "Look again" (a tap, or "next" / "go back" / "part C") makes ONE small call, at most once per 10 s, logged as
+  `cost extra_call why=box_relocate`. A picture is never sent just because the page changed.
+- Log marks: `name_heard`, `name_confirmed`, `stream_open`, `first_word` (ears), `scroll_stop`, `box_redrawn`,
+  `box_offscreen`, `box_missing`, `box_watch` (app), `box_moved`, `box_hidden`, `box_relocate` (lesson). Labels
+  and milliseconds only.
+- **On Jake's Mac, after a real run: `npm run presence`.** It prints PASS / FAIL / NOT MEASURED for: name confirmed
+  <= 600 ms, first word <= 1200 ms, a follow-up's first word <= 1000 ms, box back <= 300 ms after a scroll stops,
+  no `box_missing`, nothing sent before the name is confirmed, page watching under 3% of one core. It exits 1 on FAIL.
+- Every change and every night (free): `tests/speedMarks.test.ts` fails if the marks come out of order, if a
+  connection opens or audio goes before `name_confirmed`, or if the checker would pass a slow name (> 0.6 s), a
+  missing box, or early audio. Real speed can only be measured on a Mac with a mic: that is the `npm run presence` line.
+- The privacy tests from Dec 4 to 7 pass unchanged. No connection is opened before the name is confirmed.
+
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,
   Milo's art loads, the math checker's sandbox (real math, nothing reachable, a long run cut off while the app keeps ticking), first run (name, school, done), chat with a reply on screen, the paper review panel beside the chat (a pasted paper; the review, the chat and Milo never overlap, and the review's header, middle and buttons each keep their own space), Home base, a minute idle,

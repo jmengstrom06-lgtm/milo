@@ -384,11 +384,24 @@ export class Ears {
     return this.smart;
   }
 
+  // Timing marks for the log (npm run presence): when the name was heard, confirmed on this Mac, when the live
+  // words connection opened, and when the first word showed. Labels and milliseconds only, never words.
+  private nameAt = 0;
+  private wordMarked = false;
+  private mark(ev: "name_heard" | "name_confirmed" | "stream_open" | "first_word") {
+    const now = performance.now();
+    if (ev === "name_heard") this.nameAt = now;
+    // (ms = since the name was heard; left out on a line with no name, such as a follow-up)
+    this.onDebug(ev, this.nameAt && now - this.nameAt < 15_000 ? { ms: Math.round(now - this.nameAt) } : {});
+    if (ev === "first_word") this.nameAt = 0;
+  }
   private startStream() {
     if (this.streaming || !this.smart) return;
     this.streaming = true;
     this.streamIdle = 0;
+    this.wordMarked = false;
     window.milo.fluxOpen().then((ok) => {
+      if (ok && this.streaming) this.mark("stream_open");
       if (!ok && this.streaming) {
         this.onDebug("flux_open_failed", {});
         this.streaming = false; // the built-in pause detection takes over for this one
@@ -434,6 +447,10 @@ export class Ears {
         break;
       case "update":
         this.lastPartial = ev.text;
+        if (!this.muted && !this.wordMarked && ev.text.trim()) {
+          this.wordMarked = true;
+          this.mark("first_word");
+        }
         if (!this.muted) this.onPartial(ev.text);
         break;
       case "end":
@@ -752,6 +769,7 @@ export class Ears {
     }
     const held = h.kind === "strict" && Date.now() - this.rejectedAt < REJECT_HOLD_MS;
     this.onDebug("wake_engine", { kind: h.kind, score: h.score, lagMs, ...(held ? { held: true } : {}) }); // never words
+    if (!(this.speaking && this.uttAddressed)) this.mark("name_heard");
     if (this.speaking) this.lineHitAt = h.at; // (the whisper gate's own wake can cut there too: wokeMidLine)
     if (this.speaking && this.uttAddressed) return; // already a line for Milo (its own checks decide what it may do)
     if (this.speaking && this.gate !== "pending" && this.gate !== "none") return; // this line is decided (or being checked)
@@ -809,6 +827,7 @@ export class Ears {
   /** A confirmed wake (an unsure hit whisper on this Mac heard as the exact name): he wakes and the line streams
    *  from the hit. */
   private engineWake(at: number) {
+    this.mark("name_confirmed");
     this.cutToHit(at);
     this.gate = "open";
     this.uttAddressed = true;
@@ -882,6 +901,7 @@ export class Ears {
   /** Whisper heard the exact name: the held line goes on (the buffer first, then live). A line said in the go-ahead
    *  window is the request (not itself "Milo"); the line the hit opened carries the name. */
   private releaseHeld() {
+    this.mark("name_confirmed");
     this.gate = this.engineLine ? "open" : "none";
     this.uttAddressed = true;
     this.lineWoke = true;

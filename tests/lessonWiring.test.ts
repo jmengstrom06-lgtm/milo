@@ -387,11 +387,13 @@ describe("7. the page moved since he looked", () => {
   it("the app hides the box and its strip while stale, and checks with a local look only", () => {
     const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
     expect(app).toMatch(/\{box && !\(lesson && boxStale\) && <Highlight/);
-    expect(app).toMatch(/lesson && box && !boxStale && plan && isMulti\(plan\)/);
+    expect(app).toMatch(/lesson && box && !boxStale && (?:!pageChanged && )?plan && isMulti\(plan\)/);
     const main = fs.readFileSync("src/main/main.ts", "utf8");
-    const check = main.slice(main.indexOf('ipcMain.handle("milo:region-check"'), main.indexOf('ipcMain.handle("milo:look"'));
+    // (Dec 7: the check now also says WHERE the problem went, still from local screenshots only)
+    const check = main.slice(main.indexOf('ipcMain.handle("milo:region-check"'), main.indexOf('ipcMain.handle("milo:region-relocate"'));
     expect(check).toMatch(/regionMoved\(/);
-    expect(check).not.toMatch(/teachFromScreen|locateInCrop|callTool|anthropic/); // no AI call
+    expect(check).toMatch(/follow\(R\.fol/);
+    expect(check).not.toMatch(/teachFromScreen|locateInCrop|locateProblem|streamLesson|focusFor|callTool|anthropic/); // no AI call
   });
 });
 

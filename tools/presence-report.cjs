@@ -101,6 +101,68 @@ function presenceRows(evs) {
   return rows;
 }
 
+/** Speed and box checks for one session's events (spec Dec 7, add-on D). (pure: exported for the tests)
+ *  Each check: { name, ok, n, worst, target, note }. ok is null when the log has nothing to judge it by.
+ *   name_confirmed  from "name_heard" to "name_confirmed" on this Mac        target <= 600 ms
+ *   first_word      from "name_heard" to the first live word                 target <= 1200 ms
+ *   follow_word     a line with no name (an answer, a follow-up): start to first word   target <= 1000 ms
+ *   box_redrawn     the box back in place after a scroll stops               target <= 300 ms
+ *   box_missing     a part shown with no box while the problem was on screen target 0
+ *   sent_early      live words connection or audio before the name was confirmed   target 0
+ *   box_watch       CPU the page watching took (share of one core)           target < 3 % */
+const TARGETS = { name_confirmed: 600, first_word: 1200, follow_word: 1000, box_redrawn: 300, box_watch: 3 };
+function speedChecks(evs) {
+  const confirm = [];
+  const first = [];
+  const follow = [];
+  const redraw = [];
+  const watch = [];
+  let missing = 0;
+  let early = 0;
+  let heardAt = null; // a name was heard and is not yet confirmed or dropped
+  let confirmed = false;
+  let lineAt = null;
+  let lineNamed = false;
+  for (const e of evs) {
+    const k = `${e.src}:${e.ev}`;
+    if (k === "ears:start") (lineAt = e.at), (lineNamed = false);
+    if (k === "ears:name_heard") (heardAt = e.at), (confirmed = false), (lineNamed = true);
+    if (k === "ears:name_confirmed") {
+      if (heardAt != null) confirm.push(e.at - heardAt);
+      confirmed = true;
+      lineNamed = true;
+    }
+    if (k === "ears:stream_open" && heardAt != null && !confirmed) early++; // opened before the name was confirmed
+    if (k === "ears:first_word") {
+      if (heardAt != null && !confirmed) early++;
+      if (heardAt != null && confirmed) first.push(e.at - heardAt);
+      else if (!lineNamed && lineAt != null) follow.push(e.at - lineAt);
+      heardAt = null;
+    }
+    if (k === "ears:end" || k === "ears:dropped") (heardAt = null), (confirmed = false);
+    if (k === "app:box_redrawn" && e.after === "scroll" && typeof e.ms === "number") redraw.push(e.ms);
+    if (k === "app:box_missing" || k === "lesson:box_missing") missing++;
+    if (k === "app:box_watch" && typeof e.cpu_pct === "number") watch.push(e.cpu_pct);
+  }
+  const max = (a) => (a.length ? Math.max(...a) : null);
+  const timed = (name, a) => ({ name, n: a.length, worst: max(a), target: TARGETS[name], ok: a.length ? max(a) <= TARGETS[name] : null });
+  return [
+    timed("name_confirmed", confirm),
+    timed("first_word", first),
+    timed("follow_word", follow),
+    timed("box_redrawn", redraw),
+    { name: "box_missing", n: missing, worst: missing, target: 0, ok: missing === 0 },
+    { name: "sent_early", n: early, worst: early, target: 0, ok: early === 0 },
+    { name: "box_watch", n: watch.length, worst: max(watch), target: TARGETS.box_watch, ok: watch.length ? max(watch) < TARGETS.box_watch : null },
+  ];
+}
+/** PASS only when nothing failed AND the two things Jake reported were really measured. */
+function verdict(checks) {
+  if (checks.some((c) => c.ok === false)) return "FAIL";
+  const need = ["name_confirmed", "first_word"];
+  return need.every((n) => checks.find((c) => c.name === n)?.ok === true) ? "PASS" : "NOT MEASURED";
+}
+
 function report(file) {
   const rows = presenceRows(readEvents(fs.readFileSync(file, "utf8")));
   const ms = (v) => (v == null ? "-" : `${Math.round(v)}`);
@@ -114,6 +176,16 @@ function report(file) {
     console.log(`  ${ms(r.seen).padStart(8)} ms  ${r.how.padEnd(7)}  ${r.listen == null ? "NO    " : `${ms(r.listen)} ms`.padEnd(6)}  ${r.card}`);
   }
   console.log(`  -> listen look missing on ${noListen} of ${rows.length}; stuck cards: ${stuck}; probable-name looks with no wake: ${rows.falseMaybes}`);
+  const checks = speedChecks(readEvents(fs.readFileSync(file, "utf8")));
+  console.log("  check            worst      target     times  result");
+  for (const c of checks) {
+    const unit = c.name === "box_watch" ? "%" : /missing|early/.test(c.name) ? "" : " ms";
+    const worst = c.worst == null ? "-" : `${c.worst}${unit}`;
+    console.log(`  ${c.name.padEnd(15)}  ${worst.padStart(8)}  ${`${c.name === "box_watch" ? "<" : "<="} ${c.target}${unit}`.padStart(9)}  ${String(c.n).padStart(5)}  ${c.ok == null ? "not measured" : c.ok ? "pass" : "FAIL"}`);
+  }
+  const v = verdict(checks);
+  console.log(`  RESULT: ${v}${v === "NOT MEASURED" ? " (say \"Hey Milo\" and a request in this build first)" : ""}`);
+  return v;
 }
 
 if (require.main === module) {
@@ -124,7 +196,8 @@ if (require.main === module) {
     files = all.slice(-1).map((f) => path.join(dir, f));
   }
   if (!files.length) console.log("No session logs found.");
-  for (const f of files) report(f);
+  const all = files.map((f) => report(f));
+  if (all.includes("FAIL")) process.exitCode = 1;
 }
 
-module.exports = { presenceRows, readEvents };
+module.exports = { presenceRows, readEvents, speedChecks, verdict, TARGETS };
