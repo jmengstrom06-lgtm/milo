@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { COARSE_W, FINE_W, follow, startFollow, type Gray, type Views } from "../src/main/pageFollow";
+import { coarseW, fineW, follow, startFollow, type Gray, type Views } from "../src/main/pageFollow";
 import { ReplayRecorder, readStrip, stripFor, stripOf, type ReplayMeta } from "../src/main/replayRecord";
 
 /** Shrink by averaging (the app shrinks the screenshot; the full-size picture decides either way). */
@@ -24,8 +24,9 @@ function shrink(g: Gray, w: number): Gray {
   return { w, h, d };
 }
 /** The strip as the follower's three sizes (the same ratios as a whole screen: the strip stands in for it). */
-const views = (g: Gray, screenW: number): Views => ({ full: g, coarse: shrink(g, Math.max(8, Math.round((g.w * COARSE_W) / screenW))), fine: shrink(g, Math.max(16, Math.round((g.w * FINE_W) / screenW))) });
+const views = (g: Gray, screenW: number): Views => ({ full: g, coarse: shrink(g, Math.max(8, Math.round((g.w * coarseW(screenW)) / screenW))), fine: shrink(g, Math.max(16, Math.round((g.w * fineW(screenW)) / screenW))) });
 
+const EDGE = 12;
 const ROOT = "tests/fixtures/replay";
 const recordings = fs.existsSync(ROOT) ? fs.readdirSync(ROOT).filter((d) => fs.existsSync(path.join(ROOT, d, "meta.json")) && fs.existsSync(path.join(ROOT, d, "expect.json"))) : [];
 type Truth = { screenW: number; frames: Record<string, { found: boolean; dy?: number; dx?: number; vis?: { y0: number; y1: number } | null; note?: string }> };
@@ -41,6 +42,8 @@ describe("real recordings: the box is where the problem really is, in every pict
       const lesson = readStrip(dir, "000-lesson", meta.w, meta.h);
       const f = startFollow(views(lesson, truth.screenW), { x: meta.box.x - meta.x0, y: meta.box.y, width: meta.box.width, height: meta.box.height });
       expect(f, "the problem's picture can be followed").not.toBeNull();
+      // (Dec 7: on his 3420-pixel-wide screen NO bands were made, so a cut-off problem was never followed)
+      expect(f!.pieces.length - 1, "the problem is cut into bands, so a cut-off problem can be followed").toBeGreaterThanOrEqual(4);
       expect(Object.keys(truth.frames).length, "every picture has a checked truth").toBe(meta.frames.length);
       for (const fr of meta.frames) {
         const want = truth.frames[fr.file];
@@ -55,8 +58,12 @@ describe("real recordings: the box is where the problem really is, in every pict
         if (want.note !== "too_little") expect(got.found, `${fr.file}: the problem is there and enough of it shows`).toBe(true);
         // what he says can be seen is never more than what can be seen
         if (got.found && got.vis && want.vis) {
-          expect(got.vis.y0, `${fr.file}: seen part starts no higher than the truth`).toBeGreaterThanOrEqual(want.vis.y0 - 1);
-          expect(got.vis.y1, `${fr.file}: seen part ends no lower than the truth`).toBeLessThanOrEqual(want.vis.y1 + 1);
+          // (to within EDGE pixels: a band whose first few rows are covered still counts when nearly all of its ink
+          // shows. 12 pixels is 6 points on his screen: the box's edge, not a box in the wrong place.)
+          expect(got.vis.y0, `${fr.file}: seen part starts no higher than the truth`).toBeGreaterThanOrEqual(want.vis.y0 - EDGE);
+          expect(got.vis.y1, `${fr.file}: seen part ends no lower than the truth`).toBeLessThanOrEqual(want.vis.y1 + EDGE);
+          // ...and he sees most of what is there (the box is not shrunk to a sliver)
+          expect(got.vis.y1 - got.vis.y0, `${fr.file}: most of what can be seen is boxed`).toBeGreaterThanOrEqual((want.vis.y1 - want.vis.y0) * 0.75);
         }
         if (got.found && !got.vis && want.vis) expect.fail(`${fr.file}: he says all of it can be seen, but only ${want.vis.y0}..${want.vis.y1} can`);
       }

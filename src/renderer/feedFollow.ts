@@ -9,13 +9,16 @@
 // While the feed is on, macOS shows its screen-recording indicator.
 //
 // Pure: the frames come through `Grabber` (the real one is in screenFeed.ts; the tests draw their own).
-import { COARSE_W, FINE_W, follow, followStill, startFollow, type Follow, type Found, type Gray, type Views } from "../main/pageFollow";
+import { coarseW, fineW, follow, followStill, startFollow, type Follow, type Found, type Gray, type Views } from "../main/pageFollow";
 
 /** A picture source: the current frame's size, and a patch of it scaled to (outW x outH), in gray. */
 export type Grabber = {
   /** Has a new frame arrived since this was last asked? (optional: without it every look reads the frame) */
   changed?(): boolean;
   size(): { w: number; h: number } | null;
+  /** The same as gray(), from a small copy of the screen when there is one: for the quick "did anything change
+   *  here?" looks, which must cost next to nothing. Coordinates are the full frame's. (optional) */
+  peek?(rect: { x: number; y: number; w: number; h: number }, outW: number, outH: number): Gray | null;
   gray(rect: { x: number; y: number; w: number; h: number }, outW: number, outH: number): Gray | null;
 };
 export type FBox = { x: number; y: number; width: number; height: number };
@@ -72,7 +75,7 @@ export class FeedFollower {
     const x = Math.max(0, this.fol.last.x), y = Math.max(0, this.fol.last.y);
     const w = Math.min(z.w, this.fol.last.x + whole.w) - x, h = Math.min(z.h, this.fol.last.y + whole.h) - y;
     if (w < 16 || h < 16) return null;
-    return this.g.gray({ x, y, w, h }, Math.max(4, Math.round(w * PEEK_SCALE)), Math.max(4, Math.round(h * PEEK_SCALE)));
+    return (this.g.peek ?? this.g.gray).call(this.g, { x, y, w, h }, Math.max(4, Math.round(w * PEEK_SCALE)), Math.max(4, Math.round(h * PEEK_SCALE)));
   }
   /** The problem's own patch at full size, set in a blank picture the size of the frame: all the exact "is it
    *  still right there?" question needs (pageFollow.followStill). Far cheaper than reading the whole frame. */
@@ -92,7 +95,7 @@ export class FeedFollower {
   /** The whole frame, small: "did anything on screen change?" while the problem is not on it. */
   private smallNow(): Gray | null {
     const z = this.g.size();
-    return z ? this.g.gray({ x: 0, y: 0, w: z.w, h: z.h }, COARSE_W, Math.max(1, Math.round((COARSE_W * z.h) / z.w))) : null;
+    return z ? (this.g.peek ?? this.g.gray).call(this.g, { x: 0, y: 0, w: z.w, h: z.h }, coarseW(z.w), Math.max(1, Math.round((coarseW(z.w) * z.h) / z.w))) : null;
   }
   private small: Gray | null = null;
   /** One look. null = no frame right now (keep the last answer). */
@@ -138,7 +141,7 @@ export class FeedFollower {
     const settled = same(this.last, r);
     this.last = r;
     this.peek = r.found ? this.peekNow() : null; // (read from the same frame: this call never waits)
-    this.small = r.found ? null : v.coarse;
+    this.small = r.found ? null : this.smallNow();
     return this.answer(r, settled, now() - t0, false);
   }
   private answer(r: Found, settled: boolean, ms: number, quick: boolean): FeedAnswer {
@@ -157,7 +160,7 @@ export function views(g: Grabber): Views | null {
   if (!z || z.w < 64 || z.h < 64) return null;
   const all = { x: 0, y: 0, w: z.w, h: z.h };
   const full = g.gray(all, z.w, z.h);
-  const coarse = g.gray(all, COARSE_W, Math.max(1, Math.round((COARSE_W * z.h) / z.w)));
-  const fine = g.gray(all, FINE_W, Math.max(1, Math.round((FINE_W * z.h) / z.w)));
+  const coarse = g.gray(all, coarseW(z.w), Math.max(1, Math.round((coarseW(z.w) * z.h) / z.w)));
+  const fine = g.gray(all, fineW(z.w), Math.max(1, Math.round((fineW(z.w) * z.h) / z.w)));
   return full && coarse && fine ? { full, coarse, fine } : null;
 }

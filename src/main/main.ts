@@ -86,7 +86,7 @@ import { citeLine, styleOf } from "./citations";
 import { callTool } from "./brain";
 import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
 import { ReplayRecorder } from "./replayRecord";
-import { COARSE_W, FINE_W, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
+import { coarseW, fineW, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
 import { models } from "./gateway";
 import { makeExam } from "./exam";
@@ -523,7 +523,8 @@ const grayOf = (img: Electron.NativeImage): Gray => {
 };
 /** The screenshot at the three sizes the follower uses. */
 function viewsOf(shot: Shot): Views {
-  return { full: grayOf(shot.full), coarse: grayOf(shot.full.resize({ width: COARSE_W, quality: "good" })), fine: grayOf(shot.full.resize({ width: FINE_W, quality: "good" })) };
+  const w = shot.full.getSize().width;
+  return { full: grayOf(shot.full), coarse: grayOf(shot.full.resize({ width: coarseW(w), quality: "good" })), fine: grayOf(shot.full.resize({ width: fineW(w), quality: "good" })) };
 }
 const boxPx = (shot: Shot, box: Box) => ({ x: (box.x + shot.workArea.x - shot.bounds.x) * shot.pxPerPt, y: (box.y + shot.workArea.y - shot.bounds.y) * shot.pxPerPt, width: box.width * shot.pxPerPt, height: box.height * shot.pxPerPt });
 function followOf(shot: Shot, box: Box): Follow | null {
@@ -542,7 +543,8 @@ function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void 
   const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, relocAt: 0, relocs: 0 };
   lessonRegion = r;
   if (r.fol && recorder.on) recorder.start(grayOf(shot.full), boxPx(shot, box), shot.pxPerPt, label); // (only with MILO_RECORD=1)
-  if (!r.fol) bb("lesson", "box_follow_off", { why: "no_picture" }); // (a blank patch: the old moved / not moved check is used)
+  if (!r.fol) bb("lesson", "box_follow_off", { why: "no_picture" });
+  else bb("lesson", "box_follow", { bands: r.fol.pieces.length - 1 }); // (0 bands = a cut-off problem can't be followed) // (a blank patch: the old moved / not moved check is used)
   // the app they are working in, never Milo himself (the tracker above looks every few seconds; the front app
   // right now is newer)
   r.app = workWindow?.app ?? "";

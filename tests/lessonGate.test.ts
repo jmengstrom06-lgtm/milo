@@ -144,3 +144,31 @@ describe("npm run presence: the lesson's own checks", () => {
     expect(fn).toMatch(/String\(\(st && st\.write\) \|\| ""\)\.length/);
   });
 });
+
+// Dec 7, 3:09pm, Jake: "he doesn't respond to the first next, it's always the second." The log: 1.2 s after
+// "Ready for part B?" his answer window was open, so the line went to live words; when "Next." came back the
+// window had closed and it was dropped as "no wake word". The second "next" was heard on the Mac and worked.
+import { controlLine } from "../src/main/lessonParts";
+describe("a control that came back through live words with no 'Milo' still moves the lesson", () => {
+  it("a whole short line that is only a control", () => {
+    expect(controlLine("Next.", false)).toEqual({ kind: "next" });
+    expect(controlLine("Go back.", false)).toEqual({ kind: "back" });
+    expect(controlLine("Part B", false)).toMatchObject({ kind: "part", label: "B" });
+  });
+  it("anything longer, or with another word in it, is not (it stays ignored: no wake word)", () => {
+    for (const t of ["What's next on the list for tonight?", "Next week we have the exam", "I went back home", "", "Thanks"]) expect(controlLine(t, false), t).toBeNull();
+  });
+  it("the app: only while a lesson with parts is up, before the line is dropped", () => {
+    const branch = app.slice(app.indexOf("if (!w.woke) {"), app.indexOf('bb("ignored_no_wake_word"'));
+    expect(branch).toMatch(/const ctx = commandCtx\(\{ lesson: !!lessonRef\.current && !!partCtl\.current, multi: !!partCtl\.current\?\.multi, waiting: !!partCtl\.current\?\.waiting\(\) \}\);/);
+    expect(branch).toMatch(/const ctl = ctx \? controlLine\(text, ctx\.waiting\) : null;/);
+    expect(branch).toMatch(/return void partCtl\.current\.nav\(ctl\);/); // (spoken: never by hand, so it can never start a look)
+  });
+});
+
+describe("a deadline alert never talks over a look in flight", () => {
+  it("Dec 7, Jake picked an area, pressed Teach me, and 15 s into the wait was told a Final Exam was due", () => {
+    expect(app).toMatch(/radarBusy\.current = busy \|\| setup \|\| speaking/);
+    expect(app).toMatch(/if \(!force && \(h < 8 \|\| h >= 23 \|\| radarBusy\.current\)\) return;/);
+  });
+});

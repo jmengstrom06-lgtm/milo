@@ -16,7 +16,7 @@ import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLin
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
-import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
+import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
 import KitHost, { type KitHandle } from "./kit/KitHost";
@@ -5642,6 +5642,17 @@ export default function App() {
         // Hands-free: only act when you start with "Milo".
         const w = stripWake(text, true);
         if (!w.woke) {
+          // A lesson control with no "Milo" is still a control, as it is when the Mac hears it by itself.
+          // Dec 7, Jake: "he doesn't respond to the first next, it's always the second". Right after "Ready for
+          // part B?" his answer window was open when the line began, so the line went to live words; by the time
+          // the words came back the window had closed, and "Next." was thrown away as "no wake word".
+          const ctx = commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
+          const ctl = ctx ? controlLine(text, ctx.waiting) : null;
+          if (ctl && partCtl.current) {
+            bb("route_instant", { kind: "lesson_nav", nav: ctl.kind, how: "heard_no_name" });
+            setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+            return void partCtl.current.nav(ctl);
+          }
           bb("ignored_no_wake_word", { chars: text.length }); // ignored, no wake word: never what was said
           setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
           return;
@@ -6409,7 +6420,8 @@ export default function App() {
 
   // Game plan card: beside Milo; shrinks to a pill at the top while another panel or his notebook is up.
   const gpMini = !!box || !!lesson || !!kitApp || !!researchQ || !!tool || !!quiz || chatOpen || !!radarView;
-  radarBusy.current = setup || speaking || lockOn || working || !!lesson || !!box || !!pending || !!quiz || !!radarView || !!tool || !!researchQ;
+  // (busy: a look is in flight. Dec 7, Jake picked an area and pressed Teach me; 15 s into the wait he was told a Final Exam was due.)
+  radarBusy.current = busy || setup || speaking || lockOn || working || !!lesson || !!box || !!pending || !!quiz || !!radarView || !!tool || !!researchQ;
   const rdStyle: React.CSSProperties = (() => {
     const w = 384;
     const h = Math.min(H - 32, 150 + Math.max(1, radarView?.rows.length ?? 1) * 64);

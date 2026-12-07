@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COARSE_W, FINE_W, cropGray, findPatch, follow, followStill, startFollow, texture, type Gray, type Views } from "../src/main/pageFollow";
+import { COARSE_W, FINE_W, coarseW, fineW, cropGray, findPatch, follow, followStill, startFollow, texture, type Gray, type Views } from "../src/main/pageFollow";
 
 // Dec 7, Jake's run: the box was on part A; he scrolled; the box was hidden and "next" drew no box for B or C.
 // The box now follows the problem's picture, found on the Mac. $0: drawn pictures, no AI, no screen.
@@ -45,6 +45,13 @@ function shrink(g: Gray, w: number): Gray {
     }
   return { w, h, d };
 }
+/** What can be seen, to within a line's gap (blank rows next to the cut look the same on any page). */
+const seenNear = (r: ReturnType<typeof follow>, y0: number, y1: number, tol = 14) => {
+  expect(r.found && r.partial).toBe(true);
+  if (!r.found || !r.vis) throw new Error("no seen part");
+  expect(Math.abs(r.vis.y0 - y0)).toBeLessThanOrEqual(tol);
+  expect(Math.abs(r.vis.y1 - y1)).toBeLessThanOrEqual(tol);
+};
 const both = (g: Gray): Views => ({ coarse: shrink(g, COARSE_W), fine: shrink(g, FINE_W), full: g });
 const P = page();
 // the 4-part problem sits at page y 600..1000; the lesson looked with the page scrolled to 300
@@ -102,19 +109,23 @@ describe("the problem is found again after the page moves", () => {
   });
   it("half scrolled off the top: the half that shows is enough, and the shift is still exact", () => {
     const r = follow(start(), both(screenAt(P, 750))); // the problem's top is 150 px above the screen
-    expect(r).toEqual({ found: true, dx: 0, dy: -450, partial: true, vis: { y0: 160, y1: 400 } }); // (what can be seen: its last three bands)
+    expect(r).toMatchObject({ found: true, dx: 0, dy: -450 });
+    seenNear(r, 150, 400); // (what can be seen: everything below the screen's top edge)
   });
   it("half off the bottom, too", () => {
     const r = follow(start(), both(screenAt(P, -50))); // its bottom is 150 px below the screen
-    expect(r).toEqual({ found: true, dx: 0, dy: 350, partial: true, vis: { y0: 0, y1: 240 } });
+    expect(r).toMatchObject({ found: true, dx: 0, dy: 350 });
+    seenNear(r, 0, 250);
   });
   it("Dec 7, Jake: only the bottom strip of the problem is still on screen (its number is cut off): still followed", () => {
     const r = follow(start(), both(screenAt(P, 820))); // 220 of its 400 px are above the screen
-    expect(r).toEqual({ found: true, dx: 0, dy: -520, partial: true, vis: { y0: 240, y1: 400 } });
+    expect(r).toMatchObject({ found: true, dx: 0, dy: -520 });
+    seenNear(r, 220, 400);
   });
   it("...and only its top third, at the bottom of the screen", () => {
     const r = follow(start(), both(screenAt(P, -100))); // 700 + 200 = 900: its first two bands show
-    expect(r).toEqual({ found: true, dx: 0, dy: 400, partial: true, vis: { y0: 0, y1: 160 } });
+    expect(r).toMatchObject({ found: true, dx: 0, dy: 400 });
+    seenNear(r, 0, 200);
     // one band alone (a heading, a table: the next problem can have the same one) is not enough to be sure
     expect(follow(start(), both(screenAt(P, -180)))).toEqual({ found: false });
   });
@@ -145,11 +156,15 @@ describe("the problem is found again after the page moves", () => {
   };
   it("the top half is under the browser's toolbar: followed, and what can be seen is the part below the toolbar", () => {
     const r = follow(start(), both(underToolbar(640))); // the problem's top would be at y = -40; the toolbar covers down to 180
-    expect(r).toEqual({ found: true, dx: 0, dy: -340, partial: true, vis: { y0: 240, y1: 400 } });
+    expect(r).toMatchObject({ found: true, dx: 0, dy: -340 });
+    seenNear(r, 220, 400);
+    if (r.found && r.vis) expect(r.vis.y0).toBeGreaterThanOrEqual(220); // never a row that is under the toolbar
   });
   it("only a little of it is under the toolbar: everything below the toolbar is seen", () => {
     const r = follow(start(), both(underToolbar(500))); // its top at y = 100, 80 px of it under the toolbar
-    expect(r).toEqual({ found: true, dx: 0, dy: -200, partial: true, vis: { y0: 80, y1: 400 } });
+    expect(r).toMatchObject({ found: true, dx: 0, dy: -200 });
+    seenNear(r, 80, 400);
+    if (r.found && r.vis) expect(r.vis.y0).toBeGreaterThanOrEqual(80);
   });
   it("it slides fully out from under the toolbar: the whole problem again", () => {
     const f = start();
@@ -160,7 +175,9 @@ describe("the problem is found again after the page moves", () => {
     const f = start();
     const scr = underToolbar(640);
     expect(follow(f, both(scr)).found).toBe(true);
-    expect(followStill(f, scr)).toEqual({ found: true, dx: 0, dy: -340, partial: true, vis: { y0: 240, y1: 400 } });
+    const q = followStill(f, scr)!;
+    expect(q).toMatchObject({ found: true, dx: 0, dy: -340 });
+    seenNear(q, 220, 400);
   });
   it("scrolled away (the problem is off screen): not found, never a box on the wrong spot", () => {
     const s = both(screenAt(P, 1900));
@@ -194,7 +211,9 @@ describe("the problem is found again after the page moves", () => {
     const other = page(7);
     for (let y = 760; y < 800; y++) alike.d.set(other.d.subarray(y * P.w, (y + 1) * P.w), y * P.w); // inside the top half, still on screen
     // its last two bands match: followed, and only those count as seen
-    expect(follow(start(), both(screenAt(alike, 750)))).toEqual({ found: true, dx: 0, dy: -450, partial: true, vis: { y0: 240, y1: 400 } });
+    const half = follow(start(), both(screenAt(alike, 750)));
+    expect(half).toMatchObject({ found: true, dx: 0, dy: -450 });
+    seenNear(half, 200, 400); // from just below the changed lines
     // ...and when less than two bands of it match, it is not followed at all
     for (let y = 880; y < 1000; y++) alike.d.set(other.d.subarray(y * P.w, (y + 1) * P.w), y * P.w);
     expect(follow(start(), both(screenAt(alike, 750)))).toEqual({ found: false });
@@ -217,6 +236,59 @@ describe("the problem is found again after the page moves", () => {
     const r = follow(f, b);
     expect(r.found && Math.abs(r.dy - -140) <= 3).toBe(true);
   });
+});
+
+// What the first REAL recording from Jake's Mac taught (Dec 7; the recording itself stays off this public repo:
+// tests/fixtures/replay/README.md). His screen is 3420 pixels wide and the problem slid under the course page's
+// own white header.
+describe("a wide screen, and a white header over the top of the problem (from a real recording)", () => {
+  const WW = 3420, HH = 2214;
+  const wide = (top: number, header = 0): Gray => {
+    // thin text with wide gaps: a line every 60 px, 14 px tall, short (a part of the width): a few percent ink
+    const d = new Uint8Array(WW * HH).fill(250);
+    let s = 5;
+    const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const lines: [number, number, number][] = [];
+    for (let y = 0; y < 6000; y += 60) lines.push([y, 300 + Math.floor(rnd() * 200), 500 + Math.floor(rnd() * 500)]);
+    // (words: dark runs of different lengths with gaps, the same for a line wherever it is on screen)
+    const words = (py: number, x: number, w: number): [number, number][] => {
+      let q = py * 7 + 3;
+      const r2 = () => ((q = (q * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+      const out: [number, number][] = [];
+      for (let c = x; c < x + w; ) {
+        const len = 20 + Math.floor(r2() * 70);
+        out.push([c, Math.min(x + w, c + len)]);
+        c += len + 14 + Math.floor(r2() * 26);
+      }
+      return out;
+    };
+    for (const [py, x, w] of lines) {
+      for (let r = 0; r < 14; r++) {
+        const y = py - top + r;
+        if (y >= 0 && y < HH) for (const [a, b] of words(py, x, w)) d.fill(30, y * WW + a, y * WW + b);
+      }
+    }
+    for (let y = 0; y < header; y++) d.fill(250, y * WW, (y + 1) * WW); // the header: white, like the page
+    return { w: WW, h: HH, d };
+  };
+  const shrinkTo = (g: Gray, w: number) => shrink(g, w);
+  const v = (g: Gray): Views => ({ full: g, coarse: shrinkTo(g, coarseW(g.w)), fine: shrinkTo(g, fineW(g.w)) });
+  const BOXW = { x: 280, y: 900, width: 1300, height: 830 };
+  it("the search pictures grow with the screen, so the problem is still cut into bands", () => {
+    expect([coarseW(1440), fineW(1440)]).toEqual([320, 640]);
+    expect([coarseW(3420), fineW(3420)]).toEqual([428, 855]);
+    const f = startFollow(v(wide(1000)), BOXW)!;
+    expect(f.pieces.length - 1).toBeGreaterThanOrEqual(6); // (it was 0 on his screen: a cut-off problem could never be followed)
+  });
+  it("its top 40% under a white header: followed, and the seen part starts below the header (never 'all of it')", () => {
+    const f = startFollow(v(wide(1000)), BOXW)!;
+    const r = follow(f, v(wide(1500, 740))); // scrolled 500: its top is at 400, the header covers down to 740
+    expect(r).toMatchObject({ found: true, dx: 0, dy: -500, partial: true });
+    if (r.found && r.vis) {
+      expect(r.vis.y0).toBeGreaterThanOrEqual(340 - 60); // (to within one blank line gap of the header's edge)
+      expect(r.vis.y1).toBe(830);
+    }
+  }, 60_000);
 });
 
 describe("it never guesses", () => {

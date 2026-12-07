@@ -7,6 +7,25 @@ export type ScreenFeed = Grabber & { stop(): void; ok(): boolean };
 
 /** Start the feed of the main display. Resolves null when it can't be had (no permission, an older system):
  *  the caller keeps using screenshots. */
+/** One screen stream at a given size, playing in a video element. */
+async function openStream(id: string, width: number, height: number, fps: number): Promise<{ stream: MediaStream; video: HTMLVideoElement } | null> {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: id, minWidth: width, maxWidth: width, minHeight: height, maxHeight: height, maxFrameRate: fps } } as unknown as MediaTrackConstraints,
+    });
+    const video = document.createElement("video");
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = stream;
+    await video.play();
+    return { stream, video };
+  } catch {
+    return null;
+  }
+}
+/** The small copy of the screen is this fraction of its size (the quick looks read a quarter-size patch). */
+const SMALL = 0.25;
 export async function startScreenFeed(src: { id: string; width: number; height: number }): Promise<ScreenFeed | null> {
   let stream: MediaStream;
   try {
@@ -20,6 +39,10 @@ export async function startScreenFeed(src: { id: string; width: number; height: 
   } catch {
     return null;
   }
+  // A second, quarter-size stream of the same screen for the quick looks. Dec 7, Jake's Mac: every quick look
+  // copied a whole full-size frame (24 ms each, 18% of a core) just to read a small patch out of it. A quarter-size
+  // frame is a sixteenth of the pixels. If it can't be had, the quick looks use the full-size one as before.
+  const low = await openStream(src.id, Math.round(src.width * SMALL), Math.round(src.height * SMALL), 15);
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -40,6 +63,8 @@ export async function startScreenFeed(src: { id: string; width: number; height: 
     stream.getTracks().forEach((t) => t.stop());
     return null;
   }
+  const lsnap = document.createElement("canvas");
+  const lctx = lsnap.getContext("2d", { willReadFrequently: true, alpha: false });
   let live = true;
   stream.getVideoTracks()[0]?.addEventListener("ended", () => (live = false));
   // a counter of frames the screen has produced (the browser calls back once per new frame)
@@ -83,6 +108,29 @@ export async function startScreenFeed(src: { id: string; width: number; height: 
       seenNo = frameNo;
       return c;
     },
+    ...(low && lctx
+      ? {
+          peek(rect: { x: number; y: number; w: number; h: number }, outW: number, outH: number): Gray | null {
+            const z = size();
+            const lv = low.video;
+            if (!z || outW < 1 || outH < 1 || lv.videoWidth < 8 || lv.readyState < 2) return null;
+            try {
+              // the small frame, copied whole (cheap), then the patch read out of the copy at the size asked for
+              const kx = lv.videoWidth / z.w, ky = lv.videoHeight / z.h;
+              if (lsnap.width !== lv.videoWidth || lsnap.height !== lv.videoHeight) (lsnap.width = lv.videoWidth), (lsnap.height = lv.videoHeight);
+              lctx.drawImage(lv, 0, 0);
+              const x = Math.round(rect.x * kx), y = Math.round(rect.y * ky), w = Math.max(1, Math.round(rect.w * kx)), h = Math.max(1, Math.round(rect.h * ky));
+              if (w === outW && h === outH) return toGray(lctx.getImageData(x, y, w, h).data, w, h);
+              if (small.width !== outW || small.height !== outH) (small.width = outW), (small.height = outH);
+              mctx.imageSmoothingEnabled = true;
+              mctx.drawImage(lsnap, x, y, w, h, 0, 0, outW, outH);
+              return toGray(mctx.getImageData(0, 0, outW, outH).data, outW, outH);
+            } catch {
+              return null;
+            }
+          },
+        }
+      : {}),
     gray(rect, outW, outH): Gray | null {
       if (outW < 1 || outH < 1 || !snapshot()) return null;
       try {
@@ -101,6 +149,8 @@ export async function startScreenFeed(src: { id: string; width: number; height: 
     stop() {
       live = false;
       stream.getTracks().forEach((t) => t.stop());
+      low?.stream.getTracks().forEach((t) => t.stop());
+      if (low) low.video.srcObject = null;
       video.srcObject = null;
     },
   };

@@ -108,6 +108,20 @@ export function badShare(screen: Gray, tpl: Gray, x: number, y: number): number 
   }
   return n ? bad / n : 1;
 }
+/** The share of a picture that is "ink": pixels plainly different from its paper (the most common shade).
+ *  Sampled the way badShare samples, so the two can be compared. (pure) */
+export function inkShare(tpl: Gray): number {
+  const hist = new Uint32Array(16);
+  for (let i = 0; i < tpl.d.length; i += 7) hist[tpl.d[i] >> 4]++;
+  let top = 0;
+  for (let i = 1; i < 16; i++) if (hist[i] > hist[top]) top = i;
+  const paper = top * 16 + 8;
+  const step = tpl.w * tpl.h > 400_000 ? 2 : 1;
+  let ink = 0;
+  let n = 0;
+  for (let r = 0; r < tpl.h; r += step) for (let c = 0; c < tpl.w; c += step) (ink += Math.abs(tpl.d[r * tpl.w + c] - paper) > BAD_PIXEL ? 1 : 0), n++;
+  return n ? ink / n : 0;
+}
 /** Is the template really at (x, y) in the full-size picture? (pure) */
 const really = (screen: Gray, tpl: Gray, hit: { x: number; y: number; score: number } | null): hit is { x: number; y: number; score: number } =>
   !!hit && hit.score <= MATCH_MAX && badShare(screen, tpl, hit.x, hit.y) <= BAD_MAX;
@@ -158,13 +172,30 @@ export function findPatch(screen: Gray, tpl: Gray, near: Pos, area?: Area): (Pos
 /** The coarse and fine pictures' widths (the screenshot is shrunk to these to find the place quickly). */
 export const COARSE_W = 320;
 export const FINE_W = 640;
+/** ...but never smaller than an eighth and a quarter of the screenshot. Dec 7, the first real recording from Jake's
+ *  Mac: his screen is 3420 pixels wide, so at 320 a band of the problem was 7 pixels tall, too small to keep, and
+ *  NO bands were made at all. That is why a cut-off problem was never followed on his Mac, whatever the rest of
+ *  the code did. (The drawn test pages were 1440 wide, where 320 was enough.) (pure) */
+export const coarseW = (fullW: number) => Math.max(COARSE_W, Math.round(fullW / 8));
+export const fineW = (fullW: number) => Math.max(FINE_W, Math.round(fullW / 4));
 export type Views = { coarse: Gray; fine: Gray; full: Gray };
 
 /** One picture to look for: the whole problem, or its top or bottom half (so the box still follows when the
  *  problem is partly scrolled off). `off` = where this piece starts inside the problem (full pixels). */
-type Piece = { coarse: Gray; fine: Gray; full: Gray; off: Pos };
+type Piece = { coarse: Gray; fine: Gray; full: Gray; off: Pos; /** how much of it is "ink" (0..1): see inkShare */ ink: number };
 /** A band is at least this tall (full pixels), and there are at most this many. */
 export const BAND_MIN = 80;
+/** A band "matches exactly" with at most this share of plainly different pixels. A band is small, so this can be
+ *  looser than the whole-picture limit and still tell a covered band (several percent) from the same band. */
+export const BAND_BAD_MAX = 0.02;
+/** A row of the problem "is on the page" when its pixels differ by this much on average, at most. */
+export const ROW_SAME = 3;
+/** Within this many rows of the problem's top and bottom counts as all of it (its outer rows are its margin). */
+export const EDGE_ROWS = 4;
+/** A band needs at least this share of ink to prove anything, and "is there" when the plainly different pixels are
+ *  at most this fraction of its ink. */
+export const INK_MIN = 0.004;
+export const INK_MISS_MAX = 0.2;
 /** A band BETWEEN two bands that match exactly may differ this much (an answer typed into it) and still be it. */
 export const INSIDE_BAD_MAX = 0.18;
 export const INSIDE_MATCH_MAX = 30;
@@ -198,7 +229,7 @@ function piece(v: Views, soft: Gray, x: number, y: number, w: number, h: number,
   const c = cropGray(soft, cx, cy, cw, ch);
   const f = cropGray(v.fine, fx, fy, Math.floor((x + full.w) * kf) - fx, Math.floor((y + full.h) * kf) - fy);
   if (!raw || !c || !f || texture(raw) < TEXTURE_MIN) return null;
-  return { coarse: c, fine: f, full, off: { x: x - origin.x, y: y - origin.y } };
+  return { coarse: c, fine: f, full, off: { x: x - origin.x, y: y - origin.y }, ink: inkShare(full) };
 }
 
 /** Remember the problem's picture. box = its place in full screenshot pixels. null when the patch is off screen
@@ -289,16 +320,6 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
     f.last = at;
     return { found: true, dx: at.x - f.at.x, dy: at.y - f.at.y, ...more };
   };
-  // 1) All of it, somewhere on screen.
-  const all = locate(whole, f.last);
-  if (all) return at0({ x: all.x, y: all.y }, { partial: false });
-
-  // 2) Part of it. Dec 7, Jake (twice): scrolled so half of the problem was cut off, and the box was gone. The
-  //    problem is cut off by the top of the PAGE's window (the browser's toolbar), not by the screen's edge: what
-  //    is under the toolbar is still "on screen", it just isn't the problem any more. So nothing is assumed about
-  //    where the cut is. A band that is found says where the problem would be; then every band is checked there.
-  //    Enough of them must match pixel for pixel (a thin strip can look the same on the next problem), and the
-  //    bands that match, top to bottom, are the part that can be seen.
   const bands = f.pieces.slice(1);
   const total = bands.reduce((n, p) => n + p.full.h, 0);
   const okAt = (p: Piece, at: Pos, bad: number, score = MATCH_MAX) => {
@@ -307,39 +328,78 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
     const sc = bestPlace(v.full, p.full, { x, y }, { x0: x, y0: y, x1: x, y1: y });
     return !!sc && sc.score <= score && badShare(v.full, p.full, x, y) <= bad;
   };
+  /** The problem would be at `at`: how much of it is really there? Band by band, never as one average.
+   *  (Dec 7, a real recording from Jake's Mac: the top 40% of the problem had slid under the course page's own
+   *  header, a mostly white strip. Judged as ONE picture it still passed, because a few lines of thin text are a
+   *  tiny share of a big, mostly white box. So the box was drawn over the header. Band by band it can't hide.)
+   *  null = not this problem here. */
+  const judge = (at: Pos): Found | null => {
+    if (!bands.length || total <= 0) return at0(at, { partial: false }); // (too small to cut into bands)
+    // A band "is there" when nearly all of ITS OWN INK is there: plainly different pixels are counted against the
+    // band's ink, not against its size. (Two short lines of text are 1 to 2% of a band. Under a white header all
+    // of that ink is gone, and 1 to 2% "different" would still have passed.) A band with almost no ink proves
+    // nothing either way: it is never the first or the last band of what can be seen.
+    const exact = (p: Piece) => {
+      if (p.ink < INK_MIN) return false;
+      const x = at.x + p.off.x, y = at.y + p.off.y;
+      if (!inside(p, { x, y })) return false;
+      const sc = bestPlace(v.full, p.full, { x, y }, { x0: x, y0: y, x1: x, y1: y });
+      return !!sc && sc.score <= MATCH_MAX && badShare(v.full, p.full, x, y) <= p.ink * INK_MISS_MAX;
+    };
+    const strict = bands.map(exact);
+    const proving = bands.reduce((n, p) => n + (p.ink >= INK_MIN ? p.full.h : 0), 0);
+    const seen = bands.reduce((n, p, j) => n + (strict[j] ? p.full.h : 0), 0);
+    const count = strict.filter(Boolean).length;
+    // Enough of it, in at least two bands (one band can be a heading or a table that the next problem shares).
+    if (!proving || seen / proving < PARTIAL_MIN || count < Math.min(2, bands.length)) return null;
+    // What can be seen: from the first band that matches exactly to the last. A band between them with typed or
+    // selected text in it still counts (a few lines of an answer); a band between them that is something else
+    // altogether means this is not one cut-off problem (a cut is at the top, the bottom, or both: never in the
+    // middle). The ends are always exact bands, so the seen part never reaches over a toolbar or a header.
+    const a = strict.indexOf(true), z = strict.lastIndexOf(true);
+    for (let j = a; j <= z; j++) if (!strict[j] && !okAt(bands[j], at, INSIDE_BAD_MAX, INSIDE_MATCH_MAX)) return null;
+    // The exact edges of what can be seen, row by row: from inside the first exact band upward until a row of
+    // the problem is no longer on the page, and from inside the last one downward. (Bands only say "about here";
+    // on Jake's recording that left the box up to 13 points over the course page's header.)
+    const rowThere = (r: number) => {
+      const y = at.y + r;
+      if (y < 0 || y >= v.full.h) return false;
+      const x0 = Math.max(0, -at.x), x1 = Math.min(whole.full.w, v.full.w - at.x);
+      if (x1 - x0 < 8) return false;
+      let sum = 0, n = 0;
+      for (let c = x0; c < x1; c += 2) (sum += Math.abs(v.full.d[y * v.full.w + at.x + c] - whole.full.d[r * whole.full.w + c])), n++;
+      return sum / n <= ROW_SAME;
+    };
+    let y0 = bands[a].off.y + (bands[a].full.h >> 1);
+    while (y0 > 0 && rowThere(y0 - 1)) y0--;
+    let y1 = bands[z].off.y + (bands[z].full.h >> 1);
+    while (y1 < whole.full.h && rowThere(y1)) y1++;
+    const every = y0 <= EDGE_ROWS && y1 >= whole.full.h - EDGE_ROWS;
+    return at0(at, every ? { partial: false } : { partial: true, vis: { y0, y1 } });
+  };
   const tried = new Set<string>();
+  const tryAt = (at: Pos): Found | null => {
+    const key = `${at.x},${at.y}`;
+    if (tried.has(key)) return null;
+    tried.add(key);
+    return judge(at);
+  };
+  // 1) Where all of it would be, if the whole picture says so. (Its place is right even when part of it is
+  //    covered; how much of it is really there is judged band by band.)
+  const all = locate(whole, f.last);
+  const first = all ? tryAt({ x: all.x, y: all.y }) : null;
+  if (first) return first;
+
+  // 2) Part of it. Dec 7, Jake (twice): scrolled so half of the problem was cut off, and the box was gone. The
+  //    problem is cut off by the top of the PAGE's window (a toolbar, a sticky header), not by the screen's edge.
+  //    So nothing is assumed about where the cut is. A band that is found says where the problem would be.
   for (let i = 0; i < bands.length && total > 0; i++) {
     const b = bands[i];
     // (the full-size column look for two bands, a third and two thirds of the way down: enough to catch any cut)
     const hit = locate(b, { x: f.last.x + b.off.x, y: f.last.y + b.off.y }, i === Math.floor(bands.length / 3) || i === Math.floor((2 * bands.length) / 3));
     if (!hit) continue;
-    const at = { x: hit.x - b.off.x, y: hit.y - b.off.y };
-    if (tried.has(`${at.x},${at.y}`)) continue;
-    tried.add(`${at.x},${at.y}`);
-    const strict = bands.map((p) => okAt(p, at, BAD_MAX));
-    const seen = bands.reduce((n, p, j) => n + (strict[j] ? p.full.h : 0), 0);
-    const count = strict.filter(Boolean).length;
-    // Enough of it, in at least two bands (one band can be a heading or a table that the next problem shares).
-    if (seen / total < PARTIAL_MIN || count < Math.min(2, bands.length)) continue;
-    // All of it is there after all, only not pixel for pixel in a band or two (a typed answer, selected text): the
-    // whole problem. Most of it must match exactly: a look-alike with other numbers does not.
-    if (seen / total >= WHOLE_MIN && inside(whole, at)) {
-      const w = bestPlace(v.full, whole.full, at, { x0: at.x, y0: at.y, x1: at.x, y1: at.y });
-      if (w && w.score <= MATCH_MAX && badShare(v.full, whole.full, at.x, at.y) <= BAD_MAX_STILL) return at0(at, { partial: false });
-    }
-    // What can be seen: from the first band that matches exactly to the last. A band between them with typed or
-    // selected text in it still counts (a few lines of an answer); a band between them that is something else
-    // altogether means this is not one cut-off problem (a cut is at the top, the bottom, or both: never in the middle). The ends are always exact bands,
-    // so the seen part never reaches over a toolbar.
-    const a = strict.indexOf(true), z = strict.lastIndexOf(true);
-    let whole1 = true;
-    for (let j = a; j <= z && whole1; j++) whole1 = strict[j] || okAt(bands[j], at, INSIDE_BAD_MAX, INSIDE_MATCH_MAX);
-    // ...and most of what lies between must be exact too (a heading and a footer that match with a different
-    // middle is another problem)
-    const between = z - a - 1;
-    if (!whole1 || (between > 0 && strict.slice(a + 1, z).filter(Boolean).length * 2 < between)) continue;
-    const every = a === 0 && z === bands.length - 1;
-    return at0(at, every ? { partial: false } : { partial: true, vis: { y0: bands[a].off.y, y1: bands[z].off.y + bands[z].full.h } });
+    const got = tryAt({ x: hit.x - b.off.x, y: hit.y - b.off.y });
+    if (got) return got;
   }
 
   // 3) Not moved, and roughly the same (the student typed an answer or selected text inside it): still the

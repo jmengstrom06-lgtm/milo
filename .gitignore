@@ -13,3 +13,6 @@ evals/regressions/drafts/
 
 # wake word tools (Python)
 tools/wakeword/__pycache__/
+
+# Real-screen recordings stay off the public repo (pictures of a student page). See tests/fixtures/replay/README.md
+tests/fixtures/replay/*/

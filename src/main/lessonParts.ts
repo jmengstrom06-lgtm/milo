@@ -587,6 +587,14 @@ export function lessonRoute(text: string, g: LessonGate): { kind: "reexplain" } 
 export function commandCtx(g: LessonGate): { lesson: boolean; waiting: boolean } | null {
   return g.lesson && g.multi ? { lesson: true, waiting: !!g.waiting } : null;
 }
+/** A whole short line that is nothing but a lesson control ("Next.", "go back", "part B"), as a lesson move.
+ *  For a line the live words gave back with no "Milo" in it while a lesson with parts is up. Anything longer, or
+ *  with any other word in it, is not a control. (pure) */
+export function controlLine(text: string, waiting: boolean): Nav | null {
+  const t = String(text ?? "").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!t || t.split(" ").length > 4) return null;
+  return parseLessonNav(t, { waiting });
+}
 /** A control heard on the Mac ("next", "back", "repeat", "part:B", "only:B") as a lesson move. (pure) */
 export function commandNav(cmd: string): Nav | null {
   if (cmd === "next" || cmd === "back" || cmd === "repeat") return { kind: cmd };
