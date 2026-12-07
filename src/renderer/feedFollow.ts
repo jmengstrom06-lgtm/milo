@@ -9,10 +9,12 @@
 // While the feed is on, macOS shows its screen-recording indicator.
 //
 // Pure: the frames come through `Grabber` (the real one is in screenFeed.ts; the tests draw their own).
-import { COARSE_W, FINE_W, follow, startFollow, type Follow, type Found, type Gray, type Views } from "../main/pageFollow";
+import { COARSE_W, FINE_W, follow, followStill, startFollow, type Follow, type Found, type Gray, type Views } from "../main/pageFollow";
 
 /** A picture source: the current frame's size, and a patch of it scaled to (outW x outH), in gray. */
 export type Grabber = {
+  /** Has a new frame arrived since this was last asked? (optional: without it every look reads the frame) */
+  changed?(): boolean;
   size(): { w: number; h: number } | null;
   gray(rect: { x: number; y: number; w: number; h: number }, outW: number, outH: number): Gray | null;
 };
@@ -25,7 +27,9 @@ export type FeedAnswer = { found: boolean; from: FBox; to: FBox | null; vis: { t
 export const PEEK_SCALE = 0.25;
 /** ...and "nothing changed" means the patch differs by this much on average, at most. */
 export const PEEK_SAME = 1.5;
-/** A proper look at least this often, whatever the quick look says. */
+/** While the problem is not on screen: the whole (small) frame this close to the last one = nothing changed. */
+export const GONE_SAME = 0.6;
+/** An exact check at least this often, whatever the quick look says. */
 export const FULL_EVERY_MS = 1500;
 
 function meanDiff(a: Gray, b: Gray): number {
@@ -70,18 +74,63 @@ export class FeedFollower {
     if (w < 16 || h < 16) return null;
     return this.g.gray({ x, y, w, h }, Math.max(4, Math.round(w * PEEK_SCALE)), Math.max(4, Math.round(h * PEEK_SCALE)));
   }
+  /** The problem's own patch at full size, set in a blank picture the size of the frame: all the exact "is it
+   *  still right there?" question needs (pageFollow.followStill). Far cheaper than reading the whole frame. */
+  private patchNow(): Gray | null {
+    const z = this.g.size();
+    if (!z) return null;
+    const whole = this.fol.pieces[0].full;
+    const x0 = Math.max(0, this.fol.last.x - 2), y0 = Math.max(0, this.fol.last.y - 2);
+    const x1 = Math.min(z.w, this.fol.last.x + whole.w + 2), y1 = Math.min(z.h, this.fol.last.y + whole.h + 2);
+    if (x1 - x0 < 16 || y1 - y0 < 16) return null;
+    const part = this.g.gray({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, x1 - x0, y1 - y0);
+    if (!part) return null;
+    const out: Gray = { w: z.w, h: z.h, d: new Uint8Array(z.w * z.h) };
+    for (let y = 0; y < part.h; y++) out.d.set(part.d.subarray(y * part.w, (y + 1) * part.w), (y0 + y) * z.w + x0);
+    return out;
+  }
+  /** The whole frame, small: "did anything on screen change?" while the problem is not on it. */
+  private smallNow(): Gray | null {
+    const z = this.g.size();
+    return z ? this.g.gray({ x: 0, y: 0, w: z.w, h: z.h }, COARSE_W, Math.max(1, Math.round((COARSE_W * z.h) / z.w))) : null;
+  }
+  private small: Gray | null = null;
   /** One look. null = no frame right now (keep the last answer). */
   look(now: () => number = () => performance.now()): FeedAnswer | null {
     const t0 = now();
-    // 1) Nothing changed where the problem is: nothing to do. (A problem that is not on screen is looked for
-    //    properly each time: anything anywhere could be it coming back.)
-    //    The small patch is trusted for FULL_EVERY_MS at most: a tiny scroll of a sparse problem can hide in it.
-    if (this.last.found && this.peek && t0 - this.fullAt < FULL_EVERY_MS) {
-      const p = this.peekNow();
-      if (!p) return null;
-      if (meanDiff(p, this.peek) <= PEEK_SAME) return this.answer(this.last, true, now() - t0, true);
+    const due = t0 - this.fullAt >= FULL_EVERY_MS;
+    // 0) No new frame since the last look: the screen has not changed at all. Nothing to read.
+    //    (Dec 7, Jake's Mac: reading the frame on every look, and a proper look every 1.5 s, cost 19% of a core.)
+    const fresh = this.g.changed ? this.g.changed() : true;
+    if (!fresh && !due) return this.g.size() ? this.answer(this.last, true, now() - t0, true) : null;
+    if (this.last.found) {
+      // 1) Nothing changed where the problem is: nothing more to do.
+      if (this.peek && !due) {
+        const p = this.peekNow();
+        if (!p) return null;
+        if (meanDiff(p, this.peek) <= PEEK_SAME) return this.answer(this.last, true, now() - t0, true);
+      }
+      // 2) Is it still exactly there, pixel for pixel? Only its own patch is read, at full size. (This is also
+      //    the check that runs every FULL_EVERY_MS whatever the quick look says: a tiny scroll can't hide from it.)
+      const patch = this.patchNow();
+      if (!patch) return null;
+      const still = followStill(this.fol, patch);
+      if (still) {
+        this.fullAt = t0;
+        const settled = same(this.last, still);
+        this.last = still;
+        this.peek = this.peekNow();
+        return this.answer(still, settled, now() - t0, true);
+      }
+    } else if (!due) {
+      // (not on screen: it can only come back if something on screen changes)
+      const sm = this.smallNow();
+      if (!sm) return null;
+      const unchanged = !!this.small && meanDiff(sm, this.small) <= GONE_SAME;
+      this.small = sm;
+      if (unchanged) return this.answer(this.last, true, now() - t0, true);
     }
-    // 2) Something changed: where is it now? The same follower as with screenshots, on this frame.
+    // 3) It moved (or may be back): where is it now? The same follower as with screenshots, on this frame.
     const v = views(this.g);
     if (!v) return null;
     const r = follow(this.fol, v);
@@ -89,6 +138,7 @@ export class FeedFollower {
     const settled = same(this.last, r);
     this.last = r;
     this.peek = r.found ? this.peekNow() : null; // (read from the same frame: this call never waits)
+    this.small = r.found ? null : v.coarse;
     return this.answer(r, settled, now() - t0, false);
   }
   private answer(r: Found, settled: boolean, ms: number, quick: boolean): FeedAnswer {

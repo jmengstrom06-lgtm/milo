@@ -119,7 +119,7 @@ const bb = (ev: string, data: Record<string, unknown> = {}) => {
 /** How soon the live screen feed is looked at again: nothing moving / it just moved / the problem is not on screen. */
 const FEED_IDLE_MS = 100;
 const FEED_MOVING_MS = 40;
-const FEED_GONE_MS = 500;
+const FEED_GONE_MS = 150;
 /** The feed rests after this long with nothing said (screenshots carry on; it starts again when he speaks). */
 const FEED_QUIET_MS = 120_000;
 /** A lesson move ("next", "go back", "part C") must have him talking within this long, or it is picked up again. */
@@ -394,6 +394,8 @@ export default function App() {
           noFrame = 0;
           f.took(performance.now() - t0, a.quick);
           const out = f.on({ ...a, ms: performance.now() - t0 }, Date.now());
+          // (what the screenshot path logs from main: where it went, whether only part of it shows, how long the look took)
+          if (!a.settled) bb(a.found ? "box_moved" : "box_hidden", { by: "feed", ...(a.found && a.to ? { dy: Math.round(a.to.y - a.from.y), dx: Math.round(a.to.x - a.from.x), partial: a.partial, ...(a.vis ? { seen: Math.round(a.vis.bottom - a.vis.top) } : {}) } : {}), ms: Math.round(performance.now() - t0) });
           applyFollow(out.log);
           t = window.setTimeout(tick, !a.found ? FEED_GONE_MS : a.settled ? FEED_IDLE_MS : FEED_MOVING_MS);
           return;
@@ -940,6 +942,7 @@ export default function App() {
   const look = useCallback(
     async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; retry?: boolean } = {}) => {
       if (!opts.inQueue) problemQ.current = null; // a new ask ends any set in progress
+      if (!opts.preset) window.milo?.log("lat", "look_go", {}); // (the lesson's wait is counted from here: before it he may be asking "teach it, or do it?")
       const id = ++runId.current;
       partRun.current++;
       partCtl.current = null;

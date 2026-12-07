@@ -552,6 +552,7 @@ function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void 
 // geometry: no picture is taken here.
 ipcMain.handle("milo:feed-source", async () => {
   if (isPaused() || smokeOn()) return null;
+  if (recorder.on) return null; // (recording for the replay tests: the screenshots are what gets recorded)
   if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") return null;
   try {
     const display = screen.getPrimaryDisplay();

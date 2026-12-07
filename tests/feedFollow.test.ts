@@ -71,13 +71,50 @@ describe("following from live frames", () => {
     expect(a).toMatchObject({ found: true, to: FROM, vis: null, settled: true, quick: true });
     expect(reads() - before).toBe(1);
   });
-  it("the quick look is trusted for 1.5 s at most: after that a proper look, whatever it says", () => {
+  it("the quick look is trusted for 1.5 s at most: then an exact check of the problem's own patch (never the whole frame)", () => {
     const { f, reads } = start();
     const t0 = performance.now();
     const before = reads();
     expect(f.look(() => t0 + 200)).toMatchObject({ quick: true });
     expect(reads() - before).toBe(1);
-    expect(f.look(() => t0 + FULL_EVERY_MS + 300)).toMatchObject({ found: true, to: FROM, quick: false, settled: true });
+    expect(f.look(() => t0 + FULL_EVERY_MS + 300)).toMatchObject({ found: true, to: FROM, settled: true });
+    expect(reads() - before).toBe(3); // + its patch at full size, + the small patch for the next quick looks
+  });
+  it("that exact check catches what the small patch can't see: it finds the problem 2 pixels on", () => {
+    const { f, show } = start();
+    const t0 = performance.now();
+    show(frame(302)); // one point: at a quarter of the size this can pass for "nothing changed"
+    const a = f.look(() => t0 + FULL_EVERY_MS + 10)!;
+    expect(a.to!.y).toBe(FROM.y - 1);
+  });
+  it("no new frame from the screen: nothing is read at all (Jake's Mac: reading on every look cost 19% of a core)", () => {
+    const s = feed();
+    let fresh = true;
+    s.g.changed = () => {
+      const c = fresh;
+      fresh = false;
+      return c;
+    };
+    const f = FeedFollower.start(s.g, MAP, FROM, FROM)!;
+    const t0 = performance.now();
+    f.look(() => t0 + 10); // (the first look sees the starting frame)
+    const before = s.reads();
+    for (let i = 1; i <= 8; i++) expect(f.look(() => t0 + 10 + i * 100)).toMatchObject({ found: true, to: FROM, quick: true });
+    expect(s.reads() - before).toBe(0);
+    fresh = true; // the screen changed: it is looked at again
+    s.show(frame(320));
+    expect(f.look(() => t0 + 1000)!.to!.y).toBe(FROM.y - 10);
+  });
+  it("gone, and the screen is not changing: one small read per look, no search", () => {
+    const { f, show, reads } = start();
+    const t0 = performance.now();
+    show(frame(1900));
+    expect(f.look(() => t0 + 100)).toMatchObject({ found: false });
+    const before = reads();
+    expect(f.look(() => t0 + 600)).toMatchObject({ found: false, quick: true });
+    expect(reads() - before).toBe(1);
+    show(frame(280)); // it scrolls back
+    expect(f.look(() => t0 + 1100)!.to).toEqual({ ...FROM, y: FROM.y + 10 });
   });
   it("a scroll: the box is where the problem is in the very next frame (points, exact)", () => {
     const { f, show } = start();

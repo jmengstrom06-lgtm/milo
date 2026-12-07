@@ -125,6 +125,10 @@ describe("npm run presence: the lesson's own checks", () => {
     ];
     expect(res(evs)).toEqual({ next_spoke: true, lesson_rescue: true, parts_lines: true, notebook: true, first_step: true });
   });
+  it("the wait for the first step is counted from when the look began, not from the 'teach it, or do it?' question", () => {
+    const evs = [E(0, "lat", "heard_final", {}), E(17000, "lat", "look_go", {}), E(29000, "lat", "first_step_ready", { dt: 29000 })];
+    expect(lessonChecks(evs).find((c) => c.name === "first_step")).toMatchObject({ worst: 12000, ok: true });
+  });
   it("a part with no lines, and a move that had to be picked up again, both fail", () => {
     expect(res([lookEv(0, ["a", "b", "c"], ["a", "a", "a"], 100)]).parts_lines).toBe(false);
     expect(res([lookEv(0, ["a", "b"], ["a", "b"], 100), E(10, "app", "lesson_recover", { why: "silent" })]).lesson_rescue).toBe(false);

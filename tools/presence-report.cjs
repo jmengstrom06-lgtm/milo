@@ -168,12 +168,13 @@ function speedChecks(evs) {
  *   lesson_rescue  times a move had to be picked up again (stale run, error, silence, no lines)  target 0
  *   parts_lines    printed parts that got no lines in a lesson                                   target 0
  *   notebook       the middle notebook line of a teach lesson, in characters                     target >= 60
- *   first_step     from the end of their words to the first line of the lesson being ready       target <= 15000 ms
+ *   first_step     from the look starting to the first line of the lesson being ready            target <= 15000 ms
  *  Lesson texts are only measured (lengths, labels), never printed. */
 function lessonChecks(evs) {
   let silent = 0, moves = 0, rescue = 0, noLines = 0, lessons = 0;
   const writes = [];
   const first = [];
+  let goAt = null;
   for (let i = 0; i < evs.length; i++) {
     const e = evs[i];
     const k = `${e.src}:${e.ev}`;
@@ -184,7 +185,13 @@ function lessonChecks(evs) {
       if (!spoke) silent++;
     }
     if (k === "app:lesson_recover" || k === "app:lesson_go_error") rescue++;
-    if (k === "lat:first_step_ready" && typeof e.dt === "number") first.push(e.dt);
+    // (counted from when the look began, "look_go": before that he may have been asking "teach it, or do it?" and
+    // waiting for the answer. An older log without look_go: from the end of their words, as before.)
+    if (k === "lat:look_go") goAt = e.at;
+    if (k === "lat:first_step_ready" && typeof e.dt === "number") {
+      first.push(goAt != null ? e.at - goAt : e.dt);
+      goAt = null;
+    }
     if (k === "ipc:look" && e.out && e.out.ok && e.out.lesson && Array.isArray(e.out.lesson.steps)) {
       lessons++;
       const L = e.out.lesson;
