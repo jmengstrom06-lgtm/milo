@@ -90,7 +90,7 @@ describe("the problem is found again after the page moves", () => {
       const r = follow(f, both(screenAt(P, top, left)));
       const y = 600 - top; // where the problem's top is on screen now
       const on = (Math.min(900, y + 400) - Math.max(0, y)) / 400; // the share of it on screen
-      const bandOn = on >= 0.3 && [0, 133, 266].some((b) => y + b >= 0 && y + b + 134 <= 900); // enough of it, and a whole band
+      const bandOn = [0, 80, 160, 240, 320].filter((b) => y + b >= 0 && y + b + 80 <= 900).length >= 2; // at least two whole bands of it
       if (r.found) {
         found++;
         expect([r.dx, r.dy]).toEqual([left, 300 - top]);
@@ -102,19 +102,21 @@ describe("the problem is found again after the page moves", () => {
   });
   it("half scrolled off the top: the half that shows is enough, and the shift is still exact", () => {
     const r = follow(start(), both(screenAt(P, 750))); // the problem's top is 150 px above the screen
-    expect(r).toEqual({ found: true, dx: 0, dy: -450, partial: true, vis: { y0: 266, y1: 400 } }); // (what can be seen: its last band)
+    expect(r).toEqual({ found: true, dx: 0, dy: -450, partial: true, vis: { y0: 160, y1: 400 } }); // (what can be seen: its last three bands)
   });
   it("half off the bottom, too", () => {
     const r = follow(start(), both(screenAt(P, -50))); // its bottom is 150 px below the screen
-    expect(r).toEqual({ found: true, dx: 0, dy: 350, partial: true, vis: { y0: 0, y1: 133 } });
+    expect(r).toEqual({ found: true, dx: 0, dy: 350, partial: true, vis: { y0: 0, y1: 240 } });
   });
   it("Dec 7, Jake: only the bottom strip of the problem is still on screen (its number is cut off): still followed", () => {
-    const r = follow(start(), both(screenAt(P, 850))); // 250 of its 400 px are above the screen
-    expect(r).toEqual({ found: true, dx: 0, dy: -550, partial: true, vis: { y0: 266, y1: 400 } });
+    const r = follow(start(), both(screenAt(P, 820))); // 220 of its 400 px are above the screen
+    expect(r).toEqual({ found: true, dx: 0, dy: -520, partial: true, vis: { y0: 240, y1: 400 } });
   });
   it("...and only its top third, at the bottom of the screen", () => {
-    const r = follow(start(), both(screenAt(P, -160))); // 760 + 140 = 900: just its first band shows
-    expect(r).toEqual({ found: true, dx: 0, dy: 460, partial: true, vis: { y0: 0, y1: 133 } });
+    const r = follow(start(), both(screenAt(P, -100))); // 700 + 200 = 900: its first two bands show
+    expect(r).toEqual({ found: true, dx: 0, dy: 400, partial: true, vis: { y0: 0, y1: 160 } });
+    // one band alone (a heading, a table: the next problem can have the same one) is not enough to be sure
+    expect(follow(start(), both(screenAt(P, -180)))).toEqual({ found: false });
   });
   it("a thin strip of it (under 30%) is not enough to be sure: no box (a row of answer choices looks the same on the next problem)", () => {
     expect(follow(start(), both(screenAt(P, 900)))).toEqual({ found: false }); // 100 of its 400 px show
@@ -143,11 +145,11 @@ describe("the problem is found again after the page moves", () => {
   };
   it("the top half is under the browser's toolbar: followed, and what can be seen is the part below the toolbar", () => {
     const r = follow(start(), both(underToolbar(640))); // the problem's top would be at y = -40; the toolbar covers down to 180
-    expect(r).toEqual({ found: true, dx: 0, dy: -340, partial: true, vis: { y0: 266, y1: 400 } });
+    expect(r).toEqual({ found: true, dx: 0, dy: -340, partial: true, vis: { y0: 240, y1: 400 } });
   });
-  it("only a little of it is under the toolbar: two of its three bands are seen", () => {
+  it("only a little of it is under the toolbar: everything below the toolbar is seen", () => {
     const r = follow(start(), both(underToolbar(500))); // its top at y = 100, 80 px of it under the toolbar
-    expect(r).toEqual({ found: true, dx: 0, dy: -200, partial: true, vis: { y0: 133, y1: 400 } });
+    expect(r).toEqual({ found: true, dx: 0, dy: -200, partial: true, vis: { y0: 80, y1: 400 } });
   });
   it("it slides fully out from under the toolbar: the whole problem again", () => {
     const f = start();
@@ -158,7 +160,7 @@ describe("the problem is found again after the page moves", () => {
     const f = start();
     const scr = underToolbar(640);
     expect(follow(f, both(scr)).found).toBe(true);
-    expect(followStill(f, scr)).toEqual({ found: true, dx: 0, dy: -340, partial: true, vis: { y0: 266, y1: 400 } });
+    expect(followStill(f, scr)).toEqual({ found: true, dx: 0, dy: -340, partial: true, vis: { y0: 240, y1: 400 } });
   });
   it("scrolled away (the problem is off screen): not found, never a box on the wrong spot", () => {
     const s = both(screenAt(P, 1900));
@@ -176,25 +178,25 @@ describe("the problem is found again after the page moves", () => {
     const s = both(screenAt(page(99), 300));
     expect(follow(start(), s)).toEqual({ found: false });
   });
-  it("after a scroll, some lines in the middle are different: followed; a big change there gets no box", () => {
+  it("after a scroll, a few lines in the middle are different (an answer typed in): followed; a different middle: no box", () => {
     // most of a page is blank, so the average difference is small; the plainly different pixels give it away
     const alike: Gray = { w: P.w, h: P.h, d: new Uint8Array(P.d) };
     const other = page(7);
     for (let y = 700; y < 780; y++) alike.d.set(other.d.subarray(y * P.w, (y + 1) * P.w), y * P.w);
-    // two thirds of it are the same pixel for pixel, in the same places, and the rest is close: it is this problem
-    // with a little changed in the middle (an answer typed in), found where it is now
+    // most of it is the same pixel for pixel, in the same places, and the bands between are close enough (an
+    // answer typed in): it is this problem, found where it is now, all of it
     expect(follow(start(), both(screenAt(alike, 340)))).toEqual({ found: true, dx: 0, dy: -40, partial: false });
-    // a lot changed in the middle (a different problem's text there): only the band that was seen to match counts
-    for (let y = 740; y < 860; y++) alike.d.set(other.d.subarray(y * P.w, (y + 1) * P.w), y * P.w);
-    expect(follow(start(), both(screenAt(alike, 340)))).toMatchObject({ found: true, dy: -40, partial: true, vis: { y0: 266, y1: 400 } });
+    // most of its middle is something else altogether: not one cut-off problem. No box.
+    for (let y = 690; y < 930; y++) alike.d.set(other.d.subarray((y + 7) * P.w, (y + 8) * P.w), y * P.w);
+    expect(follow(start(), both(screenAt(alike, 340)))).toEqual({ found: false });
   });
   it("half off the top, and part of what shows is different", () => {
     const alike: Gray = { w: P.w, h: P.h, d: new Uint8Array(P.d) };
     const other = page(7);
     for (let y = 760; y < 800; y++) alike.d.set(other.d.subarray(y * P.w, (y + 1) * P.w), y * P.w); // inside the top half, still on screen
-    // only its last band matches (a third): followed, and only that band counts as seen
-    expect(follow(start(), both(screenAt(alike, 750)))).toEqual({ found: true, dx: 0, dy: -450, partial: true, vis: { y0: 266, y1: 400 } });
-    // ...and when less than 30% of it matches, it is not followed at all
+    // its last two bands match: followed, and only those count as seen
+    expect(follow(start(), both(screenAt(alike, 750)))).toEqual({ found: true, dx: 0, dy: -450, partial: true, vis: { y0: 240, y1: 400 } });
+    // ...and when less than two bands of it match, it is not followed at all
     for (let y = 880; y < 1000; y++) alike.d.set(other.d.subarray(y * P.w, (y + 1) * P.w), y * P.w);
     expect(follow(start(), both(screenAt(alike, 750)))).toEqual({ found: false });
   });

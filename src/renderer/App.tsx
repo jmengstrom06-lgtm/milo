@@ -361,7 +361,7 @@ export default function App() {
     if (!r.ok) return void bb("box_look_again_result", { ok: false, why: r.why });
     bb("box_look_again_result", { ok: true, changed: !!r.changed });
     if (r.changed) return void setPageChanged(true); // a different layout: the parts' boxes can't be trusted
-    if (r.from && r.to) applyFollow(f.relocated(r.from, r.to, Date.now()));
+    if (r.from && r.to) applyFollow(f.relocated(r.from, r.to, Date.now(), r.vis ?? null));
   };
   /** What a spoken line means to the lesson that is up. Nothing at all when no lesson is up. */
   const lessonSays = (text: string) => lessonRoute(text, { lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });

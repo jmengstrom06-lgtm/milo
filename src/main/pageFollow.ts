@@ -164,12 +164,17 @@ export type Views = { coarse: Gray; fine: Gray; full: Gray };
  *  problem is partly scrolled off). `off` = where this piece starts inside the problem (full pixels). */
 type Piece = { coarse: Gray; fine: Gray; full: Gray; off: Pos };
 /** A band is at least this tall (full pixels), and there are at most this many. */
-export const BAND_MIN = 110;
+export const BAND_MIN = 80;
+/** A band BETWEEN two bands that match exactly may differ this much (an answer typed into it) and still be it. */
+export const INSIDE_BAD_MAX = 0.25;
+export const INSIDE_MATCH_MAX = 50;
 /** A cut-off problem is followed while at least this share of it can be seen (matches pixel for pixel). */
 export const PARTIAL_MIN = 0.3;
+/** "All of it is there, only not pixel for pixel": at least this share of it must still match exactly. */
+export const WHOLE_MIN = 0.7;
 /** "It has not moved": this close at the very same place (average difference). */
 export const STILL_MAX = 4;
-export const BANDS_MAX = 8;
+export const BANDS_MAX = 10;
 export type Follow = {
   /** the whole problem first, then bands of it */
   pieces: Piece[];
@@ -296,11 +301,11 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
   //    bands that match, top to bottom, are the part that can be seen.
   const bands = f.pieces.slice(1);
   const total = bands.reduce((n, p) => n + p.full.h, 0);
-  const okAt = (p: Piece, at: Pos, bad: number) => {
+  const okAt = (p: Piece, at: Pos, bad: number, score = MATCH_MAX) => {
     const x = at.x + p.off.x, y = at.y + p.off.y;
     if (!inside(p, { x, y })) return false;
     const sc = bestPlace(v.full, p.full, { x, y }, { x0: x, y0: y, x1: x, y1: y });
-    return !!sc && sc.score <= MATCH_MAX && badShare(v.full, p.full, x, y) <= bad;
+    return !!sc && sc.score <= score && badShare(v.full, p.full, x, y) <= bad;
   };
   const tried = new Set<string>();
   for (let i = 0; i < bands.length && total > 0; i++) {
@@ -313,17 +318,23 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
     tried.add(`${at.x},${at.y}`);
     const strict = bands.map((p) => okAt(p, at, BAD_MAX));
     const seen = bands.reduce((n, p, j) => n + (strict[j] ? p.full.h : 0), 0);
-    if (seen / total < PARTIAL_MIN) continue;
-    // All of it is there after all, only not pixel for pixel (a typed answer, selected text): the whole problem.
-    if (inside(whole, at)) {
+    const count = strict.filter(Boolean).length;
+    // Enough of it, in at least two bands (one band can be a heading or a table that the next problem shares).
+    if (seen / total < PARTIAL_MIN || count < Math.min(2, bands.length)) continue;
+    // All of it is there after all, only not pixel for pixel in a band or two (a typed answer, selected text): the
+    // whole problem. Most of it must match exactly: a look-alike with other numbers does not.
+    if (seen / total >= WHOLE_MIN && inside(whole, at)) {
       const w = bestPlace(v.full, whole.full, at, { x0: at.x, y0: at.y, x1: at.x, y1: at.y });
       if (w && w.score <= MATCH_MAX && badShare(v.full, whole.full, at.x, at.y) <= BAD_MAX_STILL) return at0(at, { partial: false });
     }
-    // (a band with a little typed or selected text in it still counts as seen, next to bands that match exactly)
-    const ok = bands.map((p, j) => strict[j] || okAt(p, at, BAD_MAX_STILL));
-    let a = i, z = i;
-    while (a > 0 && ok[a - 1]) a--;
-    while (z < bands.length - 1 && ok[z + 1]) z++;
+    // What can be seen: from the first band that matches exactly to the last. A band between them with typed or
+    // selected text in it still counts (a few lines of an answer); a band between them that is something else
+    // altogether means this is not one cut-off problem (a cut is at the top, the bottom, or both: never in the middle). The ends are always exact bands,
+    // so the seen part never reaches over a toolbar.
+    const a = strict.indexOf(true), z = strict.lastIndexOf(true);
+    let whole1 = true;
+    for (let j = a; j <= z && whole1; j++) whole1 = strict[j] || okAt(bands[j], at, INSIDE_BAD_MAX, INSIDE_MATCH_MAX);
+    if (!whole1) continue;
     const every = a === 0 && z === bands.length - 1;
     return at0(at, every ? { partial: false } : { partial: true, vis: { y0: bands[a].off.y, y1: bands[z].off.y + bands[z].full.h } });
   }

@@ -81,9 +81,9 @@ export class BoxFollower {
     return { next: IDLE_MS, log };
   }
   /** "Look again" found it: its box now. */
-  relocated(from: FBox, to: FBox, now: number): FollowLog[] {
+  relocated(from: FBox, to: FBox, now: number, vis: Vis | null = null): FollowLog[] {
     const after = this.view.gone ? "look_again" : "look_again_shown";
-    this.view = { map: { from, to }, vis: null, gone: false, hint: false, moving: false };
+    this.view = { map: { from, to }, vis, gone: false, hint: false, moving: false };
     return [["box_redrawn", { after, ms: now - this.movedAt }]];
   }
   /** What watching cost, for the log when the lesson ends: checks, and the share of one CPU core they took

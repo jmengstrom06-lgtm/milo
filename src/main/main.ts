@@ -628,7 +628,7 @@ function patchOf(shot: Shot, fol: Follow): Gray {
 // screen is never sent on its own because the page changed. At most once per RELOCATE_MS.
 const RELOCATE_MS = 10_000;
 const RELOCATE_MAX = 12;
-ipcMain.handle("milo:region-relocate", async (): Promise<{ ok: boolean; why?: string; from?: Box; to?: Box; changed?: boolean }> => {
+ipcMain.handle("milo:region-relocate", async (): Promise<{ ok: boolean; why?: string; from?: Box; to?: Box; vis?: { top: number; bottom: number } | null; changed?: boolean }> => {
   const R = lessonRegion;
   if (!R) return { ok: false, why: "no_lesson" };
   if (Date.now() - R.relocAt < RELOCATE_MS) return { ok: false, why: "too_soon" };
@@ -676,7 +676,7 @@ ipcMain.handle("milo:region-relocate", async (): Promise<{ ok: boolean; why?: st
   R.last = now;
   done(true, "ok", { zoom: Math.round((box.width / R.from.width) * 100) });
   const reply = regionReply(R, now, true, 0);
-  return { ok: true, from: R.from, to: reply.to ?? box, changed: false };
+  return { ok: true, from: R.from, to: reply.to ?? box, vis: reply.vis ?? null, changed: false };
 });
 
 // The screen, captured early: while the "Got it" card counts down, a request that will need the screen has its

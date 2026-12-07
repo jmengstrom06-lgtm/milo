@@ -338,9 +338,10 @@ describe("a control with whisper's padding around it is still the control (Dec 7
     expect(localCommand("Go back. Thank you.", { lesson: false, waiting: false })).toBeNull();
     expect(localCommand("Milo, go back. Thank you.", L)).toBeNull(); // (that line wakes him as usual)
   });
-  it("a line that was not understood is logged as a shape: control and padding words only, every other word hidden", () => {
-    expect(controlShape("I think we should go back to Sarah's place, thank you")).toBe("_ _ _ _ go back to _ _ thank");
-    expect(controlShape("Next, the mitochondria")).toBe("next the _");
-    expect(controlShape("my password is hunter2")).toBe("_ _ _ _");
+  it("a line with a control word that was not understood is logged as a shape of classes, never a word; other lines not at all", () => {
+    expect(controlShape("I think we should go back to Sarah's place, thank you")).toBe("____ccc__p"); // c control, p padding, _ anything else
+    expect(controlShape("Next, the mitochondria")).toBe("cp_");
+    expect(controlShape("my password is hunter2")).toBeNull();
+    expect(controlShape("hey Alice I like it b 4")).toBe("p___c__"); // (a name, a letter or a number is never shown)
   });
 });

@@ -41,11 +41,13 @@ export type CommandCtx = { lesson: boolean; waiting: boolean };
 const PADDING = new Set("thank you thanks bye okay ok please um uh so yeah oh well and the a now hey hi alright right just".split(" "));
 /** The words of lesson controls. With PADDING: all a log line may show of a line that was not understood. */
 const CONTROL_WORDS = new Set("next go back up previous part one step repeat that it this again say on to forward skip move last before continue keep going ahead only do teach explain show solve".split(" "));
-/** The line's shape for the log: control and padding words as they are, every other word as "_" (never the words
- *  themselves: a line that is not a control may be anyone's talk). (pure) */
-export function controlShape(text: string): string {
+/** The line's shape for the log, when a line with a control word in it was not understood: "c" for a control
+ *  word, "p" for padding, "_" for any other word. Never a word itself (it may be anyone's talk), and nothing at
+ *  all for a line with no control word in it. (pure) */
+export function controlShape(text: string): string | null {
   const w = tidy(text).toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(" ").filter(Boolean);
-  return w.slice(0, 10).map((x) => (CONTROL_WORDS.has(x) || PADDING.has(x) || /^[a-h]$/.test(x) ? x : "_")).join(" ");
+  if (!w.some((x) => CONTROL_WORDS.has(x))) return null;
+  return w.slice(0, 10).map((x) => (CONTROL_WORDS.has(x) ? "c" : PADDING.has(x) ? "p" : "_")).join("");
 }
 /** A short line that is only a lesson control (5 words at most, no "Milo": that line wakes him as usual). (pure) */
 export function localCommand(text: string, ctx: CommandCtx | null | undefined): LocalCommand | null {
@@ -154,7 +156,7 @@ async function once(wav: Buffer, d: Deps, cmds?: CommandCtx | null): Promise<Wak
     ]);
     const r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : (localCommand(text, cmds) ?? "no");
     // never the words (a control is a label); how many words, and whether controls were listened for, are counts
-    d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length, ...(r === "no" ? { shape: controlShape(text) } : {}) } : {}) });
+    d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length, ...(r === "no" && controlShape(text) ? { shape: controlShape(text) } : {}) } : {}) });
     return r;
   } catch (e) {
     d.log?.("wake_check", { result: "no", why: (e as Error).message === "timeout" ? "timeout" : "error", ms: Date.now() - t0 });
