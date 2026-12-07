@@ -386,7 +386,7 @@ describe("7. the page moved since he looked", () => {
   });
   it("the app hides the box and its strip while stale, and checks with a local look only", () => {
     const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
-    expect(app).toMatch(/\{box && !\(lesson && boxStale\) && <Highlight/);
+    expect(app).toMatch(/\{box && !\(lesson && boxStale\) && (?:shownBox && )?<Highlight/);
     expect(app).toMatch(/lesson && box && !boxStale && (?:!pageChanged && )?plan && isMulti\(plan\)/);
     const main = fs.readFileSync("src/main/main.ts", "utf8");
     // (Dec 7: the check now also says WHERE the problem went, still from local screenshots only)

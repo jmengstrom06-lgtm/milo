@@ -37,6 +37,16 @@ export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavaila
  *  Jake had to click. The words never leave this Mac: only the control does (it moves the box, nothing else). */
 export type LocalCommand = `cmd:${"next" | "back" | "repeat" | `part:${string}` | `only:${string}`}`;
 export type CommandCtx = { lesson: boolean; waiting: boolean };
+/** What whisper adds around a very short clip, and the fillers people say: never a request of their own. */
+const PADDING = new Set("thank you thanks bye okay ok please um uh so yeah oh well and the a now hey hi alright right just".split(" "));
+/** The words of lesson controls. With PADDING: all a log line may show of a line that was not understood. */
+const CONTROL_WORDS = new Set("next go back up previous part one step repeat that it this again say on to forward skip move last before continue keep going ahead only do teach explain show solve".split(" "));
+/** The line's shape for the log: control and padding words as they are, every other word as "_" (never the words
+ *  themselves: a line that is not a control may be anyone's talk). (pure) */
+export function controlShape(text: string): string {
+  const w = tidy(text).toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(" ").filter(Boolean);
+  return w.slice(0, 10).map((x) => (CONTROL_WORDS.has(x) || PADDING.has(x) || /^[a-h]$/.test(x) ? x : "_")).join(" ");
+}
 /** A short line that is only a lesson control (5 words at most, no "Milo": that line wakes him as usual). (pure) */
 export function localCommand(text: string, ctx: CommandCtx | null | undefined): LocalCommand | null {
   if (!ctx?.lesson) return null;
@@ -46,8 +56,25 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   t = t.replace(/^(?:(?:ok|okay|um|uh|alright|all right|so|and|now|please) )+/, "").replace(/(?: (?:please|now|thanks|thank you))+$/, "");
   if (/^(?:necks|nex|nexts|next up|next please|next 1|the next one|next question|next problem)$/.test(t)) t = "next";
   if (/^(?:goback|go bak|go bac|go backward|go backwards|go back please|go back 1|back 1)$/.test(t)) t = "go back";
-  if (!t || t.split(" ").length > 5) return null;
-  const nav = parseLessonNav(t, { waiting: ctx.waiting });
+  if (!t || t.split(" ").length > 7) return null;
+  let nav = t.split(" ").length <= 5 ? parseLessonNav(t, { waiting: ctx.waiting }) : null;
+  // Dec 7, Jake's Mac: "go back" (0.4 s of voice) came out of the on-device check as 4 words, then as 6, and was
+  // dropped both times; the third time it came out as 2 words and worked. Whisper pads a very short clip (a
+  // "thank you" on the end, the phrase twice, a stray word before it). So: the control at the start or the end
+  // of the line, and everything else only padding. Any other word in the line = not a control.
+  if (!nav) {
+    const w = t.split(" ");
+    for (let n = Math.min(5, w.length - 1); n >= 1 && !nav; n--) {
+      for (const [phrase, rest] of [[w.slice(0, n), w.slice(n)], [w.slice(w.length - n), w.slice(0, w.length - n)]]) {
+        if (rest.length > 4 || !rest.every((x) => PADDING.has(x) || phrase.includes(x))) continue;
+        const got = parseLessonNav(phrase.join(" "), {}); // (a bare "yes" / "ok" never counts with padding around it)
+        if (got) {
+          nav = got;
+          break;
+        }
+      }
+    }
+  }
   if (!nav) return null;
   if (nav.kind === "part") return `cmd:${nav.only ? "only" : "part"}:${nav.label.slice(0, 4)}`;
   return `cmd:${nav.kind}`;
@@ -127,7 +154,7 @@ async function once(wav: Buffer, d: Deps, cmds?: CommandCtx | null): Promise<Wak
     ]);
     const r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : (localCommand(text, cmds) ?? "no");
     // never the words (a control is a label); how many words, and whether controls were listened for, are counts
-    d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length } : {}) });
+    d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length, ...(r === "no" ? { shape: controlShape(text) } : {}) } : {}) });
     return r;
   } catch (e) {
     d.log?.("wake_check", { result: "no", why: (e as Error).message === "timeout" ? "timeout" : "error", ms: Date.now() - t0 });

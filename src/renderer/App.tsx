@@ -10,7 +10,7 @@ import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted,
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
-import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, type FollowView } from "./boxFollow";
+import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
@@ -309,6 +309,10 @@ export default function App() {
     setPageChanged(false);
     setBoxStale(false);
   };
+  // The box where the problem is now, cut to the part of the problem that can be seen. null = that part is under
+  // the browser's toolbar or outside the page's window: no box there, and a line says to scroll to it.
+  const shownBox = box ? seen(placed(box, pageView.map), pageView.vis) : null;
+  const partUnseen = !!lesson && !!box && followOn && !boxStale && !pageChanged && !shownBox && !pageView.moving;
   const applyFollow = (log: [string, Record<string, unknown>][]) => {
     const v = follower.current.view;
     for (const [ev, d] of log) bb(ev, d);
@@ -6662,11 +6666,11 @@ export default function App() {
       )}
 
       {flag && <Highlight key={`flag-${flag.box.x}-${flag.box.y}`} box={flag.box} dim={false} locked warn />}
-      {box && !(lesson && boxStale) && <Highlight key={locked ? "locked" : "guess"} box={placed(box, pageView.map)} dim={!lesson && !sweep} locked={locked} faded={pageView.moving} label={lesson ? partLabel(plan, partIdx) : ""} />}
-      {box && followOn && (pageChanged || (boxStale && pageView.hint)) && (
+      {box && !(lesson && boxStale) && shownBox && <Highlight key={locked ? "locked" : "guess"} box={shownBox} dim={!lesson && !sweep} locked={locked} faded={pageView.moving} label={lesson ? partLabel(plan, partIdx) : ""} />}
+      {box && followOn && (pageChanged || (boxStale && pageView.hint) || partUnseen) && (
         <BoxHint
-          at={placed(wholeBox.current ?? box, pageView.map)}
-          line={pageChanged ? PAGE_CHANGED_LINE : scrollBackLine(problemLabel.current)}
+          at={partUnseen && pageView.vis ? { ...placed(wholeBox.current ?? box, pageView.map), y: pageView.vis.top } : placed(wholeBox.current ?? box, pageView.map)}
+          line={pageChanged ? PAGE_CHANGED_LINE : partUnseen ? scrollToPartLine(partLabel(plan, partIdx)) : scrollBackLine(problemLabel.current)}
           hover={hover}
           onLookAgain={() => {
             if (!pageChanged) return void lookAgainRef.current("tap");
@@ -6675,9 +6679,9 @@ export default function App() {
           }}
         />
       )}
-      {lesson && box && !boxStale && !pageChanged && plan && isMulti(plan) && partIdx >= 0 && (
+      {lesson && box && !boxStale && !pageChanged && plan && isMulti(plan) && partIdx >= 0 && shownBox && (
         <PartStrip
-          box={placed(box, pageView.map)}
+          box={shownBox}
           label={partLabel(plan, partIdx)}
           mode={lessonMode}
           canNext={partIdx < plan.parts.length - 1}
@@ -6696,7 +6700,8 @@ export default function App() {
       {box &&
         !boxStale &&
         others.map((o, i) => {
-          const ob = placed(o.box, pageView.map);
+          const ob = seen(placed(o.box, pageView.map), pageView.vis);
+          if (!ob) return null;
           return (
           <button
             key={i}

@@ -21,7 +21,7 @@ vi.mock("../src/main/account", () => ({ account: () => ({ signedIn: false }), ba
 vi.mock("../src/main/limiter", () => ({ limited: (_n: number, f: () => unknown) => f() }));
 
 import { Ears, WAKE_HEAD } from "../src/renderer/ears";
-import { checkWake, localCommand } from "../src/main/wakeGate";
+import { checkWake, controlShape, localCommand } from "../src/main/wakeGate";
 import { commandCtx, commandNav } from "../src/main/lessonParts";
 import type { LocalEars } from "../src/main/whisper";
 
@@ -314,5 +314,33 @@ describe("a control heard a little before the line's closing quiet still counts 
     await t.finish();
     expect(t.cmds).toEqual([]);
     nothingLeftTheMac();
+  });
+});
+
+// Dec 7, 11:47am, Jake: "go back" twice did nothing, the third time it worked. The log: the same 0.4 s of voice
+// came out of the on-device check as 4 words, then 6, then 2. Whisper pads very short clips.
+describe("a control with whisper's padding around it is still the control (Dec 7)", () => {
+  const L = { lesson: true, waiting: false };
+  it("padding after it, before it, or the phrase twice", () => {
+    for (const t of ["Go back. Thank you.", "Go back, go back.", "Okay. Go back. Thank you.", "So, go back.", "Go back. Bye.", "Oh, go back, please."]) expect(localCommand(t, L), t).toBe("cmd:back");
+    for (const t of ["Next. Thank you.", "Next, next.", "Okay, next. Thanks."]) expect(localCommand(t, L), t).toBe("cmd:next");
+    expect(localCommand("Repeat that. Thank you.", L)).toBe("cmd:repeat");
+    expect(localCommand("Part B. Thank you.", L)).toBe("cmd:part:B");
+  });
+  it("any real word besides the control: not a control (room talk stays room talk)", () => {
+    for (const t of ["Go back to sleep.", "What's next week?", "Let's go back home now.", "Next time bring it.", "I said go back there.", "Thank you.", "Okay. Thank you."]) expect(localCommand(t, L), t).toBeNull();
+  });
+  it("a bare yes / ok counts only when he is waiting, and never with padding making it up", () => {
+    expect(localCommand("Okay. Thank you.", { lesson: true, waiting: true })).toBeNull();
+    expect(localCommand("Yes.", { lesson: true, waiting: true })).toBe("cmd:next");
+  });
+  it("with no lesson up nothing changes, and the name still wins", () => {
+    expect(localCommand("Go back. Thank you.", { lesson: false, waiting: false })).toBeNull();
+    expect(localCommand("Milo, go back. Thank you.", L)).toBeNull(); // (that line wakes him as usual)
+  });
+  it("a line that was not understood is logged as a shape: control and padding words only, every other word hidden", () => {
+    expect(controlShape("I think we should go back to Sarah's place, thank you")).toBe("_ _ _ _ go back to _ _ thank");
+    expect(controlShape("Next, the mitochondria")).toBe("next the _");
+    expect(controlShape("my password is hunter2")).toBe("_ _ _ _");
   });
 });

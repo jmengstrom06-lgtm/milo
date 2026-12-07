@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { BoxFollower, GONE_MS, IDLE_MS, MOVING_MS, PAGE_CHANGED_LINE, placed, scrollBackLine } from "../src/renderer/boxFollow";
+import { BoxFollower, GONE_MS, IDLE_MS, MOVING_MS, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen } from "../src/renderer/boxFollow";
 import { moveBox, sameShape } from "../src/main/pageFollow";
 
 // Dec 7, Jake's run: box on part A, he scrolled, the box was hidden for good and B and C got no box. $0, no screen.
+import fs0 from "node:fs";
+const app0 = fs0.readFileSync("src/renderer/App.tsx", "utf8");
 const P = { x: 100, y: 300, width: 800, height: 400 }; // the problem when the lesson looked
 const A = { x: 110, y: 310, width: 780, height: 80 };
 const C = { x: 110, y: 510, width: 780, height: 90 };
@@ -38,6 +40,39 @@ describe("every part's box moves with the page", () => {
   });
   it("no answer from main yet: the boxes are where the lesson put them", () => {
     expect(placed(A, null)).toBe(A);
+  });
+});
+
+// Dec 7, Jake (11:45am): "I scrolled so half the problem was cut off. It didn't stay on B." The problem was cut off
+// by the browser's toolbar. Main now says which part of the problem can be seen; a box is drawn only inside it.
+describe("half of the problem is cut off: the box stays on the part that can be seen", () => {
+  const B = { x: 110, y: 400, width: 780, height: 90 };
+  it("part B can be seen: its box stays on it, moved with the page", () => {
+    const f = new BoxFollower();
+    // scrolled up 250: the problem's top is at 50, and the toolbar hides it down to 180 (its top 130 pt)
+    f.on({ found: true, from: P, to: at(-250), vis: { top: 180, bottom: 450 }, partial: true, settled: true }, 0);
+    expect(seen(placed(B, f.view.map), f.view.vis)).toEqual({ ...B, y: 150 + 30, height: 60 }); // B sits at 150..240: the part below the toolbar is boxed
+    expect(seen(placed(C, f.view.map), f.view.vis)).toEqual({ ...C, y: 260 });
+  });
+  it("part A is under the toolbar: no box there at all (never a box over the toolbar), and the line says where to scroll", () => {
+    const f = new BoxFollower();
+    f.on({ found: true, from: P, to: at(-250), vis: { top: 180, bottom: 450 }, partial: true, settled: true }, 0);
+    expect(seen(placed(A, f.view.map), f.view.vis)).toBeNull(); // A would be at 60..140
+    expect(scrollToPartLine("A")).toBe("Scroll to part A");
+    expect(app0).toMatch(/const partUnseen = !!lesson && !!box && followOn && !boxStale && !pageChanged && !shownBox && !pageView\.moving;/);
+    expect(app0).toMatch(/partUnseen \? scrollToPartLine\(partLabel\(plan, partIdx\)\)/);
+  });
+  it("it scrolls back into full view: every box whole again", () => {
+    const f = new BoxFollower();
+    f.on({ found: true, from: P, to: at(-250), vis: { top: 180, bottom: 450 }, partial: true, settled: true }, 0);
+    f.on({ found: true, from: P, to: at(-20), vis: null, partial: false, settled: false }, 300);
+    expect(seen(placed(A, f.view.map), f.view.vis)).toEqual({ ...A, y: A.y - 20 });
+  });
+  it("gone, then back: what could be seen before is forgotten", () => {
+    const f = new BoxFollower();
+    f.on({ found: true, from: P, to: at(-250), vis: { top: 180, bottom: 450 }, partial: true, settled: true }, 0);
+    f.on(gone(true), 300);
+    expect(f.view.vis).toBeNull();
   });
 });
 
@@ -138,9 +173,10 @@ describe("wiring: the box follows on the Mac, and a picture is only ever sent on
   const check = main.slice(main.indexOf('ipcMain.handle("milo:region-check"'), main.indexOf('ipcMain.handle("milo:region-relocate"'));
   const reloc = main.slice(main.indexOf('ipcMain.handle("milo:region-relocate"'), main.indexOf("// The screen, captured early"));
   it("the box, the strip and the other-problem tags are all drawn where the problem is now", () => {
-    expect(app).toMatch(/<Highlight key=\{locked \? "locked" : "guess"\} box=\{placed\(box, pageView\.map\)\}/);
-    expect(app).toMatch(/<PartStrip\s+box=\{placed\(box, pageView\.map\)\}/);
-    expect(app).toMatch(/const ob = placed\(o\.box, pageView\.map\)/);
+    expect(app).toMatch(/const shownBox = box \? seen\(placed\(box, pageView\.map\), pageView\.vis\) : null;/);
+    expect(app).toMatch(/shownBox && <Highlight key=\{locked \? "locked" : "guess"\} box=\{shownBox\}/);
+    expect(app).toMatch(/<PartStrip\s+box=\{shownBox\}/);
+    expect(app).toMatch(/const ob = seen\(placed\(o\.box, pageView\.map\), pageView\.vis\);\s+if \(!ob\) return null;/);
   });
   it("the page is watched while a lesson's box is up, and the watch stops when the lesson ends", () => {
     expect(app).toMatch(/if \(!followOn\) return;[\s\S]{0,400}window\.milo\.regionCheck\(\)/);
@@ -196,6 +232,8 @@ describe("wiring: the box follows on the Mac, and a picture is only ever sent on
     // a lesson made earlier (one of a set, a retry) is followed too: main is told which problem is up
     expect(app).toMatch(/if \(opts\.preset && opts\.preset\.ok && opts\.preset\.box\) void window\.milo\.regionSet\?\.\(/);
     const set = main.slice(main.indexOf('ipcMain.handle("milo:region-set"'), main.indexOf("type RegionReply = "));
+    // main passes on which part of the problem can be seen, in screen points
+    expect(main).toMatch(/const vis = r\.found && r\.vis && to \? \{ top: to\.y \+ r\.vis\.y0 \/ R\.pxPerPt, bottom: to\.y \+ r\.vis\.y1 \/ R\.pxPerPt \} : null;/);
     expect(set).not.toMatch(/locateProblem|teachFromScreen|streamLesson|focusFor/); // local only
     expect(app).toMatch(/\}, \[followOn, followGen\]\);/);
   });

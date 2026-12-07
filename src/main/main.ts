@@ -556,15 +556,17 @@ ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: s
 // The lesson is over (or a new look starts): nothing is watched, and "look again" has nothing to act on.
 let regionEpoch = 0; // one per clear: a region-set that was still taking its picture when the lesson changed is dropped
 ipcMain.on("milo:region-clear", () => void (regionEpoch++, (lessonRegion = null)));
-type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; partial: boolean; settled: boolean; ms: number; skip?: boolean; quick?: boolean; cap?: number };
+type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; skip?: boolean; quick?: boolean; cap?: number };
 function regionReply(R: Region, r: Found, settled: boolean, ms: number): RegionReply {
   const to = r.found ? { x: R.box.x + r.dx / R.pxPerPt, y: R.box.y + r.dy / R.pxPerPt, width: R.box.width, height: R.box.height } : null;
-  return { ok: true, moved: !r.found, found: r.found, from: R.from, to, partial: r.found && r.partial, settled, ms };
+  // what can be seen of it, top and bottom, on screen (points): boxes are drawn only inside this
+  const vis = r.found && r.vis && to ? { top: to.y + r.vis.y0 / R.pxPerPt, bottom: to.y + r.vis.y1 / R.pxPerPt } : null;
+  return { ok: true, moved: !r.found, found: r.found, from: R.from, to, vis, partial: r.found && r.partial, settled, ms };
 }
 const STILL: RegionReply = { ok: true, moved: false, found: true, from: null, to: null, partial: false, settled: true, ms: 0 };
 /** Nothing to say this time (no lesson region, or "look again" just replaced it): the renderer changes nothing. */
 const SKIP: RegionReply = { ...STILL, skip: true };
-const sameFound = (a: Found | null, b: Found) => !!a && a.found === b.found && (!a.found || !b.found || (a.dx === b.dx && a.dy === b.dy));
+const sameFound = (a: Found | null, b: Found) => !!a && a.found === b.found && (!a.found || !b.found || (a.dx === b.dx && a.dy === b.dy && a.vis?.y0 === b.vis?.y0 && a.vis?.y1 === b.vis?.y1));
 /** Where is the problem now? Local screenshots only: no AI, nothing leaves the Mac. */
 ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
   const R = lessonRegion;

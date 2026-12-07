@@ -165,15 +165,10 @@ export type Views = { coarse: Gray; fine: Gray; full: Gray };
 type Piece = { coarse: Gray; fine: Gray; full: Gray; off: Pos };
 /** A band is at least this tall (full pixels), and there are at most this many. */
 export const BAND_MIN = 110;
-/** A cut-off problem is followed while at least this share of it is on screen. */
+/** A cut-off problem is followed while at least this share of it can be seen (matches pixel for pixel). */
 export const PARTIAL_MIN = 0.3;
 /** "It has not moved": this close at the very same place (average difference). */
 export const STILL_MAX = 4;
-function shareOnScreen(whole: Gray, at: Pos, screen: Gray): number {
-  const w = Math.min(screen.w, at.x + whole.w) - Math.max(0, at.x);
-  const h = Math.min(screen.h, at.y + whole.h) - Math.max(0, at.y);
-  return w > 0 && h > 0 ? (w * h) / (whole.w * whole.h) : 0;
-}
 export const BANDS_MAX = 8;
 export type Follow = {
   /** the whole problem first, then bands of it */
@@ -224,7 +219,18 @@ export function startFollow(v: Views, box: { x: number; y: number; width: number
   return { pieces, at, last: { x, y } };
 }
 
-export type Found = { found: true; dx: number; dy: number; /** only a part of the problem is on screen */ partial: boolean } | { found: false };
+export type Found =
+  | {
+      found: true;
+      dx: number;
+      dy: number;
+      /** only a part of the problem can be seen */
+      partial: boolean;
+      /** when partial: the part of it that can be seen, top and bottom, measured down from the problem's top
+       *  (full pixels). The rest is cut off: by the top of the page's window, its bottom, or the screen's edge. */
+      vis?: { y0: number; y1: number };
+    }
+  | { found: false };
 /** Where the problem is now, as a shift from where the lesson saw it, in full screenshot pixels.
  *  found false = it isn't on screen (scrolled away, another app, a different page). Updates `last`. */
 export function follow(f: Follow, v: Views): Found {
@@ -241,54 +247,93 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
   const k = v.fine.w / v.coarse.w;
   const r = Math.ceil(1.5 / kf) + 2;
   let soft: Gray | null = null;
-  let roughly: { i: number; here: Pos } | null = null;
-  for (let i = 0; i < f.pieces.length; i++) {
-    const p = f.pieces[i];
-    const near = { x: f.last.x + p.off.x, y: f.last.y + p.off.y };
-    const whole = f.pieces[0].full;
-    const done = (hit: Pos, still = false): Found | null => {
-      const at = { x: hit.x - p.off.x, y: hit.y - p.off.y };
-      // A band is only an answer when the problem really is partly off screen, and then EVERY part of it that is
-      // on screen must look the same (a look-alike problem that shares a heading or a figure is not it).
-      if (i > 0 && at.x >= 0 && at.y >= 0 && at.x + whole.w <= v.full.w && at.y + whole.h <= v.full.h) return null;
-      // ...and enough of it must be on screen: a thin strip (a row of answer choices, a page footer) can look the
-      // same on the next problem.
-      if (i > 0 && shareOnScreen(whole, at, v.full) < PARTIAL_MIN) return null;
-      if (i > 0 && badShare(v.full, whole, at.x, at.y) > (still ? BAD_MAX_STILL : BAD_MAX)) return null;
-      f.last = at;
-      return { found: true, dx: at.x - f.at.x, dy: at.y - f.at.y, partial: i > 0 };
-    };
-    // 1) still where it was last (the usual case): one look at full resolution
-    if (near.x >= 0 && near.y >= 0 && near.x + p.full.w <= v.full.w && near.y + p.full.h <= v.full.h) {
+  const inside = (p: Piece, at: Pos) => at.x >= 0 && at.y >= 0 && at.x + p.full.w <= v.full.w && at.y + p.full.h <= v.full.h;
+  /** The exact place of one piece, pixel for pixel, or null. First where it was last, then anywhere. */
+  const locate = (p: Piece, near: Pos, column = false): Pos | null => {
+    const found = locate0(p, near);
+    if (found || !column || stillOnly) return found;
+    // A page scrolls straight up and down. If the smallest picture pointed at the wrong place (thin bands of text
+    // look alike when shrunk that far), look down the band's own column in the middle-sized picture, then decide
+    // at full size as always.
+    const fx = Math.round(near.x * kf);
+    const c = bestPlace(v.fine, p.fine, { x: fx, y: Math.round(near.y * kf) }, { x0: fx - 1, y0: 0, x1: fx + 1, y1: v.fine.h - p.fine.h });
+    if (!c || c.score > SUGGEST_MAX) return null;
+    const px = Math.round(c.x / kf), py = Math.round(c.y / kf);
+    const hit = bestPlace(v.full, p.full, { x: px, y: py }, { x0: px - r, y0: py - r, x1: px + r, y1: py + r });
+    return really(v.full, p.full, hit) ? hit : null;
+  };
+  const locate0 = (p: Piece, near: Pos): Pos | null => {
+    if (inside(p, near)) {
       const here = bestPlace(v.full, p.full, near, { x0: near.x - 1, y0: near.y - 1, x1: near.x + 1, y1: near.y + 1 });
-      // Nearly identical there, pixel for pixel: it has not moved.
-      const same = !!here && here.score <= STILL_MAX && badShare(v.full, p.full, here.x, here.y) <= BAD_MAX;
-      if (here && same) {
-        const got = done(here);
-        if (got) return got;
-      }
-      // Roughly the same there (the student may have typed an answer or selected text inside it; that is still
-      // the problem). But a small scroll of a sparse problem can look "roughly the same" too: so first it is
-      // looked for properly, and this is only the answer if it is found nowhere else.
-      if (!same && !stillOnly && here && here.score <= MATCH_MAX && badShare(v.full, p.full, here.x, here.y) <= BAD_MAX_STILL) roughly ??= { i, here };
+      if (here && here.score <= STILL_MAX && badShare(v.full, p.full, here.x, here.y) <= BAD_MAX) return here;
     }
-    if (stillOnly) continue;
-    // 2) the shrunken pictures suggest where it went
-    soft ??= soften(v.coarse);
-    const c = bestPlace(soft, p.coarse, { x: near.x * kc, y: near.y * kc });
-    if (!c || c.score > SUGGEST_MAX) continue;
+    if (stillOnly) return null;
+    soft ??= soften(v.coarse); // the shrunken pictures suggest where it went
+    // (all of the problem: anywhere, a window can be dragged. A band: straight up and down, the way a page scrolls.)
+    const c = bestPlace(soft, p.coarse, { x: near.x * kc, y: near.y * kc }, undefined, p === f.pieces[0]);
+    if (!c || c.score > SUGGEST_MAX) return null;
     const fx = Math.round(c.x * k), fy = Math.round(c.y * k);
     const fine = bestPlace(v.fine, p.fine, { x: fx, y: fy }, { x0: fx - 6, y0: fy - 6, x1: fx + 6, y1: fy + 6 }) ?? { x: fx, y: fy };
-    // 3) full resolution decides: the exact pixel, and whether it really is the same picture
+    // full resolution decides: the exact pixel, and whether it really is the same picture
     const px = Math.round(fine.x / kf), py = Math.round(fine.y / kf);
     const hit = bestPlace(v.full, p.full, { x: px, y: py }, { x0: px - r, y0: py - r, x1: px + r, y1: py + r });
-    const got = really(v.full, p.full, hit) ? done(hit) : null;
-    if (got) return got;
-    if (roughly && roughly.i === i) {
-      const still = done(roughly.here, true);
-      if (still) return still;
-      roughly = null;
+    return really(v.full, p.full, hit) ? hit : null;
+  };
+  const whole = f.pieces[0];
+  const at0 = (at: Pos, more: { partial: boolean; vis?: { y0: number; y1: number } }): Found => {
+    f.last = at;
+    return { found: true, dx: at.x - f.at.x, dy: at.y - f.at.y, ...more };
+  };
+  // 1) All of it, somewhere on screen.
+  const all = locate(whole, f.last);
+  if (all) return at0({ x: all.x, y: all.y }, { partial: false });
+
+  // 2) Part of it. Dec 7, Jake (twice): scrolled so half of the problem was cut off, and the box was gone. The
+  //    problem is cut off by the top of the PAGE's window (the browser's toolbar), not by the screen's edge: what
+  //    is under the toolbar is still "on screen", it just isn't the problem any more. So nothing is assumed about
+  //    where the cut is. A band that is found says where the problem would be; then every band is checked there.
+  //    Enough of them must match pixel for pixel (a thin strip can look the same on the next problem), and the
+  //    bands that match, top to bottom, are the part that can be seen.
+  const bands = f.pieces.slice(1);
+  const total = bands.reduce((n, p) => n + p.full.h, 0);
+  const okAt = (p: Piece, at: Pos, bad: number) => {
+    const x = at.x + p.off.x, y = at.y + p.off.y;
+    if (!inside(p, { x, y })) return false;
+    const sc = bestPlace(v.full, p.full, { x, y }, { x0: x, y0: y, x1: x, y1: y });
+    return !!sc && sc.score <= MATCH_MAX && badShare(v.full, p.full, x, y) <= bad;
+  };
+  const tried = new Set<string>();
+  for (let i = 0; i < bands.length && total > 0; i++) {
+    const b = bands[i];
+    // (the full-size column look for two bands, a third and two thirds of the way down: enough to catch any cut)
+    const hit = locate(b, { x: f.last.x + b.off.x, y: f.last.y + b.off.y }, i === Math.floor(bands.length / 3) || i === Math.floor((2 * bands.length) / 3));
+    if (!hit) continue;
+    const at = { x: hit.x - b.off.x, y: hit.y - b.off.y };
+    if (tried.has(`${at.x},${at.y}`)) continue;
+    tried.add(`${at.x},${at.y}`);
+    const strict = bands.map((p) => okAt(p, at, BAD_MAX));
+    const seen = bands.reduce((n, p, j) => n + (strict[j] ? p.full.h : 0), 0);
+    if (seen / total < PARTIAL_MIN) continue;
+    // All of it is there after all, only not pixel for pixel (a typed answer, selected text): the whole problem.
+    if (inside(whole, at)) {
+      const w = bestPlace(v.full, whole.full, at, { x0: at.x, y0: at.y, x1: at.x, y1: at.y });
+      if (w && w.score <= MATCH_MAX && badShare(v.full, whole.full, at.x, at.y) <= BAD_MAX_STILL) return at0(at, { partial: false });
     }
+    // (a band with a little typed or selected text in it still counts as seen, next to bands that match exactly)
+    const ok = bands.map((p, j) => strict[j] || okAt(p, at, BAD_MAX_STILL));
+    let a = i, z = i;
+    while (a > 0 && ok[a - 1]) a--;
+    while (z < bands.length - 1 && ok[z + 1]) z++;
+    const every = a === 0 && z === bands.length - 1;
+    return at0(at, every ? { partial: false } : { partial: true, vis: { y0: bands[a].off.y, y1: bands[z].off.y + bands[z].full.h } });
+  }
+
+  // 3) Not moved, and roughly the same (the student typed an answer or selected text inside it): still the
+  //    problem. Only now, after it was found nowhere else: a small scroll of a sparse problem can look "roughly
+  //    the same" too.
+  if (!stillOnly && inside(whole, f.last)) {
+    const here = bestPlace(v.full, whole.full, f.last, { x0: f.last.x - 1, y0: f.last.y - 1, x1: f.last.x + 1, y1: f.last.y + 1 });
+    if (here && here.score <= MATCH_MAX && badShare(v.full, whole.full, here.x, here.y) <= BAD_MAX_STILL) return at0({ x: here.x, y: here.y }, { partial: false });
   }
   return null;
 }

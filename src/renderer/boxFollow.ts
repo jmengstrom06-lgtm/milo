@@ -4,7 +4,8 @@
 // Dec 7, Jake's run: after a scroll the box was hidden and never came back; "next" drew no box for B or C.
 
 export type FBox = { x: number; y: number; width: number; height: number };
-export type RegionCheck = { found: boolean; from: FBox | null; to: FBox | null; partial?: boolean; settled?: boolean; ms?: number };
+export type Vis = { top: number; bottom: number };
+export type RegionCheck = { found: boolean; from: FBox | null; to: FBox | null; vis?: Vis | null; partial?: boolean; settled?: boolean; ms?: number };
 
 /** How soon to look again: nothing is moving / it just moved / the problem is not on screen. */
 export const IDLE_MS = 250;
@@ -14,6 +15,9 @@ export const GONE_MS = 1000;
 export type FollowView = {
   /** the problem's box when the lesson looked, and now: every box of the lesson is moved by this */
   map: { from: FBox; to: FBox } | null;
+  /** the part of the problem that can be seen (the rest is under the browser's toolbar, or off the page's
+   *  window): boxes are drawn only inside it. null = all of it. */
+  vis: Vis | null;
   /** the problem is not on screen: no box at all (never a box in the wrong place) */
   gone: boolean;
   /** show "Scroll back to problem N" (it has stayed gone, not just a frame of a fast scroll) */
@@ -24,7 +28,7 @@ export type FollowView = {
 export type FollowLog = [ev: "scroll_stop" | "box_redrawn" | "box_offscreen" | "box_watch", d: Record<string, unknown>];
 
 export class BoxFollower {
-  view: FollowView = { map: null, gone: false, hint: false, moving: false };
+  view: FollowView = { map: null, vis: null, gone: false, hint: false, moving: false };
   private movedAt = 0; // when the last change was seen
   private lastAt = 0; // when the answer before this one came
   private bound = 0; // the longest the box can have been out of place after the page last moved (measured)
@@ -54,7 +58,7 @@ export class BoxFollower {
     this.lastAt = now;
     if (!settled) this.bound = sinceLast;
     if (!c.found) {
-      this.view = { map: was.map, gone: true, hint: settled || was.gone, moving: false };
+      this.view = { map: was.map, vis: null, gone: true, hint: settled || was.gone, moving: false };
       if (!was.gone) {
         this.movedAt = now;
         log.push(["box_offscreen", {}]);
@@ -66,20 +70,20 @@ export class BoxFollower {
       // it moved (or came back): the box goes there now, faded until it stops
       if (!was.moving && !was.gone) this.movedAt = now;
       if (was.gone) log.push(["box_redrawn", { after: "offscreen", ms: now - this.movedAt }]);
-      this.view = { map, gone: false, hint: false, moving: !settled };
+      this.view = { map, vis: c.vis ?? null, gone: false, hint: false, moving: !settled };
       return { next: MOVING_MS, log };
     }
     if (was.moving) {
       // the same place twice: the scroll has stopped, and the box is already there
       log.push(["scroll_stop", {}], ["box_redrawn", { after: "scroll", ms: Math.round(this.bound) }]);
     }
-    this.view = { map, gone: false, hint: false, moving: false };
+    this.view = { map, vis: c.vis ?? null, gone: false, hint: false, moving: false };
     return { next: IDLE_MS, log };
   }
   /** "Look again" found it: its box now. */
   relocated(from: FBox, to: FBox, now: number): FollowLog[] {
     const after = this.view.gone ? "look_again" : "look_again_shown";
-    this.view = { map: { from, to }, gone: false, hint: false, moving: false };
+    this.view = { map: { from, to }, vis: null, gone: false, hint: false, moving: false };
     return [["box_redrawn", { after, ms: now - this.movedAt }]];
   }
   /** What watching cost, for the log when the lesson ends: checks, and the share of one CPU core they took
@@ -95,6 +99,20 @@ export function placed<B extends FBox>(b: B, map: { from: FBox; to: FBox } | nul
   if (!map) return b;
   const s = map.from.width > 0 ? map.to.width / map.from.width : 1;
   return { ...b, x: map.to.x + (b.x - map.from.x) * s, y: map.to.y + (b.y - map.from.y) * s, width: b.width * s, height: b.height * s };
+}
+/** A box (already placed), cut to the part of the problem that can be seen. null = none of it can be seen there:
+ *  no box (never a box over the browser's toolbar, or over whatever now sits where the part would be). (pure) */
+export const BOX_MIN_SEEN = 14;
+export function seen<B extends FBox>(b: B, vis: Vis | null): B | null {
+  if (!vis) return b;
+  const top = Math.max(b.y, vis.top);
+  const bottom = Math.min(b.y + b.height, vis.bottom);
+  return bottom - top >= BOX_MIN_SEEN ? { ...b, y: top, height: bottom - top } : null;
+}
+/** The hint when the part being taught can't be seen (the problem is partly cut off). */
+export function scrollToPartLine(part: string): string {
+  const p = String(part ?? "").trim();
+  return p ? `Scroll to part ${p}` : "Scroll to this part";
 }
 /** The hint when the problem is not on screen. */
 export function scrollBackLine(label: string): string {
