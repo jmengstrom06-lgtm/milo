@@ -281,6 +281,9 @@ declare global {
       regionRelocate: () => Promise<{ ok: boolean; why?: string; from?: MiloBox; to?: MiloBox; vis?: { top: number; bottom: number } | null; changed?: boolean }>;
       /** The lesson is over (or a new look starts): stop watching its problem. */
       regionClear: () => void;
+      /** The main display as a live-feed source: its id, its size in pixels, its width in points, and where the
+       *  overlay's (0, 0) sits on it (points). null = not available. */
+      feedSource: () => Promise<{ id: string; width: number; height: number; ptWidth: number; offX: number; offY: number } | null>;
       /** A lesson made earlier is shown now: follow its problem from the screen as it is at this moment (local). */
       regionSet: (box: MiloBox, label: string, request: string) => Promise<{ ok: boolean }>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;

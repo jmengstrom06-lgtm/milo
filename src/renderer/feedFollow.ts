@@ -1,0 +1,107 @@
+// The box follows the page from a LIVE picture of the screen (Jake's decision, Dec 7).
+//
+// His Mac: one screenshot takes about 0.27 s whatever its size, so a box that follows by screenshots trails a
+// scroll by half a second and costs 7% of a core. A live screen feed has a fresh frame ready all the time; reading
+// the problem's patch out of it takes a few milliseconds. The follower is the same one (src/main/pageFollow.ts);
+// only where its pictures come from changes.
+//
+// Everything stays on this Mac: frames are read, compared and dropped. Nothing is saved or sent.
+// While the feed is on, macOS shows its screen-recording indicator.
+//
+// Pure: the frames come through `Grabber` (the real one is in screenFeed.ts; the tests draw their own).
+import { COARSE_W, FINE_W, follow, startFollow, type Follow, type Found, type Gray, type Views } from "../main/pageFollow";
+
+/** A picture source: the current frame's size, and a patch of it scaled to (outW x outH), in gray. */
+export type Grabber = {
+  size(): { w: number; h: number } | null;
+  gray(rect: { x: number; y: number; w: number; h: number }, outW: number, outH: number): Gray | null;
+};
+export type FBox = { x: number; y: number; width: number; height: number };
+/** How screen points map to the feed's pixels: px = (pt + off) * k. */
+export type FeedMap = { k: number; offX: number; offY: number };
+export type FeedAnswer = { found: boolean; from: FBox; to: FBox | null; vis: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; quick: boolean };
+
+/** The quick "has anything changed here?" look reads the problem's patch at this fraction of its size. */
+export const PEEK_SCALE = 0.25;
+/** ...and "nothing changed" means the patch differs by this much on average, at most. */
+export const PEEK_SAME = 1.5;
+
+function meanDiff(a: Gray, b: Gray): number {
+  if (a.w !== b.w || a.h !== b.h || !a.d.length) return 255;
+  let sum = 0;
+  for (let i = 0; i < a.d.length; i++) sum += Math.abs(a.d[i] - b.d[i]);
+  return sum / a.d.length;
+}
+
+export class FeedFollower {
+  private fol: Follow;
+  private peek: Gray | null = null;
+  private last: Found = { found: true, dx: 0, dy: 0, partial: false };
+  /**
+   * @param from  the problem's box when the lesson looked (screen points): every answer is relative to it
+   * @param at    its box right now, as the app has just confirmed it (screen points)
+   */
+  private constructor(private g: Grabber, private map: FeedMap, private from: FBox, private at: FBox, fol: Follow) {
+    this.fol = fol;
+  }
+  /** Start from the frame on screen now, where the problem is known to be. null = the feed has no usable frame,
+   *  or the patch can't be followed (the caller keeps using screenshots). */
+  static start(g: Grabber, map: FeedMap, from: FBox, at: FBox): FeedFollower | null {
+    const v = views(g);
+    if (!v) return null;
+    const px = { x: (at.x + map.offX) * map.k, y: (at.y + map.offY) * map.k, width: at.width * map.k, height: at.height * map.k };
+    const fol = startFollow(v, px);
+    if (!fol) return null;
+    const f = new FeedFollower(g, map, from, at, fol);
+    f.peek = f.peekNow();
+    return f;
+  }
+  /** The problem's patch (where it was last found), small. */
+  private peekNow(): Gray | null {
+    const z = this.g.size();
+    if (!z) return null;
+    const whole = this.fol.pieces[0].full;
+    const x = Math.max(0, this.fol.last.x), y = Math.max(0, this.fol.last.y);
+    const w = Math.min(z.w, this.fol.last.x + whole.w) - x, h = Math.min(z.h, this.fol.last.y + whole.h) - y;
+    if (w < 16 || h < 16) return null;
+    return this.g.gray({ x, y, w, h }, Math.max(4, Math.round(w * PEEK_SCALE)), Math.max(4, Math.round(h * PEEK_SCALE)));
+  }
+  /** One look. null = no frame right now (keep the last answer). */
+  look(now: () => number = () => performance.now()): FeedAnswer | null {
+    const t0 = now();
+    // 1) Nothing changed where the problem is: nothing to do. (A problem that is not on screen is looked for
+    //    properly each time: anything anywhere could be it coming back.)
+    if (this.last.found && this.peek) {
+      const p = this.peekNow();
+      if (!p) return null;
+      if (meanDiff(p, this.peek) <= PEEK_SAME) return this.answer(this.last, true, now() - t0, true);
+    }
+    // 2) Something changed: where is it now? The same follower as with screenshots, on this frame.
+    const v = views(this.g);
+    if (!v) return null;
+    const r = follow(this.fol, v);
+    const settled = same(this.last, r);
+    this.last = r;
+    this.peek = r.found ? this.peekNow() : null; // (read from the same frame: this call never waits)
+    return this.answer(r, settled, now() - t0, false);
+  }
+  private answer(r: Found, settled: boolean, ms: number, quick: boolean): FeedAnswer {
+    if (!r.found) return { found: false, from: this.from, to: null, vis: null, partial: false, settled, ms, quick };
+    const k = this.map.k;
+    const to = { x: this.at.x + r.dx / k, y: this.at.y + r.dy / k, width: this.at.width, height: this.at.height };
+    const vis = r.vis ? { top: to.y + r.vis.y0 / k, bottom: to.y + r.vis.y1 / k } : null;
+    return { found: true, from: this.from, to, vis, partial: r.partial, settled, ms, quick };
+  }
+}
+const same = (a: Found, b: Found) => a.found === b.found && (!a.found || !b.found || (a.dx === b.dx && a.dy === b.dy && a.vis?.y0 === b.vis?.y0 && a.vis?.y1 === b.vis?.y1));
+
+/** The current frame at the follower's three sizes. */
+export function views(g: Grabber): Views | null {
+  const z = g.size();
+  if (!z || z.w < 64 || z.h < 64) return null;
+  const all = { x: 0, y: 0, w: z.w, h: z.h };
+  const full = g.gray(all, z.w, z.h);
+  const coarse = g.gray(all, COARSE_W, Math.max(1, Math.round((COARSE_W * z.h) / z.w)));
+  const fine = g.gray(all, FINE_W, Math.max(1, Math.round((FINE_W * z.h) / z.w)));
+  return full && coarse && fine ? { full, coarse, fine } : null;
+}

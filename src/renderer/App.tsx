@@ -10,6 +10,8 @@ import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted,
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
+import { FeedFollower } from "./feedFollow";
+import { startScreenFeed, type ScreenFeed } from "./screenFeed";
 import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
@@ -114,6 +116,10 @@ const bb = (ev: string, data: Record<string, unknown> = {}) => {
   if (ev === "route_instant") sw.mark("route_done", { how: "local", kind: String(data.kind ?? "") });
   window.milo.log("app", ev, data);
 };
+/** How soon the live screen feed is looked at again: nothing moving / it just moved / the problem is not on screen. */
+const FEED_IDLE_MS = 100;
+const FEED_MOVING_MS = 40;
+const FEED_GONE_MS = 500;
 /** A lesson move ("next", "go back", "part C") must have him talking within this long, or it is picked up again. */
 const LESSON_SILENT_MS = 2500;
 /** The fast look taught the lesson itself (look() has nothing left to do). */
@@ -322,21 +328,77 @@ export default function App() {
     setBoxStale(v.gone);
     setPageView(v);
   };
+  // ---- the live screen feed (Jake's decision, Dec 7): the box follows from live frames, not 0.27 s screenshots.
+  // It starts once a screenshot has found the whole problem standing still (so the two agree on where it is), and
+  // falls back to screenshots whenever it can't run. On only while a lesson's box is up. Frames never leave this
+  // window: read, compared, dropped (src/renderer/feedFollow.ts, screenFeed.ts).
+  const feedFol = useRef<FeedFollower | null>(null);
   useEffect(() => {
     if (!followOn) return;
     let off = false;
     let t = 0;
     const f = follower.current;
+    let feed: ScreenFeed | null = null;
+    let feedMap: { k: number; offX: number; offY: number } | null = null;
+    let feedTried = false;
+    let noFrame = 0;
+    let lastShot: { found: boolean; to: MiloBox | null } | null = null;
+    const sameBox = (a: MiloBox | null | undefined, b: MiloBox | null | undefined) => !!a && !!b && a.x === b.x && a.y === b.y;
+    feedFol.current = null;
+    /** Start following from the feed, at the place a screenshot has just confirmed. */
+    const tryFeed = async (rc: { from: MiloBox; to: MiloBox }) => {
+      if (!feed) {
+        if (feedTried) return;
+        feedTried = true;
+        const src = await window.milo.feedSource?.().catch(() => null);
+        if (!src || off) return;
+        feed = await startScreenFeed(src);
+        if (off) return void feed?.stop();
+        const z = feed?.size();
+        if (!feed || !z) return void bb("box_feed", { on: false, why: feed ? "no_frames" : "no_feed" });
+        feedMap = { k: z.w / src.ptWidth, offX: src.offX, offY: src.offY };
+      }
+      if (!feedMap) return;
+      const cand = FeedFollower.start(feed, feedMap, rc.from, rc.to);
+      if (!cand) return;
+      // the page must not have moved while the frame was taken: one more screenshot says the same place
+      const again = await window.milo.regionCheck().catch(() => null);
+      if (off || follower.current !== f || !again || again.skip || !again.found || again.partial || !sameBox(again.to, rc.to)) return;
+      feedFol.current = cand;
+      noFrame = 0;
+      bb("box_feed", { on: true, k: Math.round(feedMap.k * 100) / 100 });
+    };
     const tick = async () => {
+      const ff = feedFol.current;
+      if (ff && feed) {
+        const t0 = performance.now();
+        const a = feed.ok() ? ff.look() : null;
+        if (a) {
+          noFrame = 0;
+          f.took(performance.now() - t0, a.quick);
+          const out = f.on({ ...a, ms: performance.now() - t0 }, Date.now());
+          applyFollow(out.log);
+          t = window.setTimeout(tick, !a.found ? FEED_GONE_MS : a.settled ? FEED_IDLE_MS : FEED_MOVING_MS);
+          return;
+        }
+        if (++noFrame < 20) return void (t = window.setTimeout(tick, 100));
+        feedFol.current = null; // no frames for 2 s: back to screenshots
+        bb("box_feed", { on: false, why: "frames_stopped" });
+      }
       const asked = performance.now();
       const rc = await window.milo.regionCheck().catch(() => null);
       if (off || follower.current !== f) return;
-      if (rc && !rc.skip) f.took(performance.now() - asked, !!rc.quick);
       let next = 600;
       if (rc && !rc.skip) {
+        f.took(performance.now() - asked, !!rc.quick);
         const out = f.on(rc, Date.now());
         next = out.next;
         applyFollow(out.log);
+        // seen whole, in the same place twice in a row: the feed can take over from here
+        if (!feedFol.current && rc.found && !rc.partial && rc.from && rc.to && lastShot?.found && sameBox(lastShot.to, rc.to)) await tryFeed({ from: rc.from, to: rc.to });
+        if (off || follower.current !== f) return;
+        lastShot = { found: rc.found, to: rc.to };
+        if (feedFol.current) next = FEED_IDLE_MS;
       }
       t = window.setTimeout(tick, next);
     };
@@ -344,9 +406,12 @@ export default function App() {
     return () => {
       off = true;
       window.clearTimeout(t);
+      feedFol.current = null;
+      feed?.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [followOn, followGen]);
+  // ---- end of the live screen feed
   // A part is being taught, the problem IS on screen, and there is no box: that must never happen. It goes in the
   // log (npm run presence fails on it).
   useEffect(() => {
@@ -363,6 +428,7 @@ export default function App() {
     if (!r.ok) return void bb("box_look_again_result", { ok: false, why: r.why });
     bb("box_look_again_result", { ok: true, changed: !!r.changed });
     if (r.changed) return void setPageChanged(true); // a different layout: the parts' boxes can't be trusted
+    feedFol.current = null; // (the picture it was following is replaced: screenshots confirm the new place first)
     if (r.from && r.to) applyFollow(f.relocated(r.from, r.to, Date.now(), r.vis ?? null));
   };
   /** What a spoken line means to the lesson that is up. Nothing at all when no lesson is up. */

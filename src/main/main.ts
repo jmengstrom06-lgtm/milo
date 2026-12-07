@@ -548,6 +548,22 @@ function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void 
   r.app = workWindow?.app ?? "";
   void frontApp().then((a) => void (a && !MILO_APP.test(a) && (r.app = a))).catch(() => {});
 }
+// The main display, for the live screen feed the box follows (src/renderer/screenFeed.ts). Only its id and
+// geometry: no picture is taken here.
+ipcMain.handle("milo:feed-source", async () => {
+  if (isPaused() || smokeOn()) return null;
+  if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") return null;
+  try {
+    const display = screen.getPrimaryDisplay();
+    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } });
+    const src = sources.find((x) => x.display_id === String(display.id)) ?? sources[0];
+    if (!src) return null;
+    const { bounds, workArea, scaleFactor } = display;
+    return { id: src.id, width: Math.round(bounds.width * scaleFactor), height: Math.round(bounds.height * scaleFactor), ptWidth: bounds.width, offX: workArea.x - bounds.x, offY: workArea.y - bounds.y };
+  } catch {
+    return null;
+  }
+});
 ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: string) => {
   if (!goodBox(box)) return { ok: false };
   const epoch = regionEpoch;

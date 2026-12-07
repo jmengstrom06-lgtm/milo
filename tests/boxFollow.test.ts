@@ -179,7 +179,7 @@ describe("wiring: the box follows on the Mac, and a picture is only ever sent on
     expect(app).toMatch(/const ob = seen\(placed\(o\.box, pageView\.map\), pageView\.vis\);\s+if \(!ob\) return null;/);
   });
   it("the page is watched while a lesson's box is up, and the watch stops when the lesson ends", () => {
-    expect(app).toMatch(/if \(!followOn\) return;[\s\S]{0,400}window\.milo\.regionCheck\(\)/);
+    expect(app).toMatch(/if \(!followOn\) return;[\s\S]{0,4000}window\.milo\.regionCheck\(\)/);
     expect(app).toMatch(/window\.clearTimeout\(t\);/);
     const reset = app.slice(app.indexOf("const followReset = () => {"), app.indexOf("const applyFollow"));
     expect(reset).toMatch(/setFollowOn\(false\)/);
