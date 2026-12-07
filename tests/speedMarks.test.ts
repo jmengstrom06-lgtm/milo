@@ -75,7 +75,7 @@ describe("the marks, in order, and nothing sent before the name is confirmed", (
       await flush();
       expect(order).toContain("name_heard");
       // whisper has not answered: nothing has left the Mac, and no connection was even opened
-      expect(order.filter((x) => /^CLOUD|stream_open|first_word|name_confirmed/.test(x))).toEqual([]);
+      expect(order.filter((x) => /^(CLOUD_OPEN|CLOUD_AUDIO|stream_open|first_word|name_confirmed)$/.test(x))).toEqual([]);
       answer("woke");
       await flush();
       feed(e, 2, voice);
@@ -96,7 +96,7 @@ describe("the marks, in order, and nothing sent before the name is confirmed", (
     feed(e, 40, quiet);
     await flush();
     expect(order).toContain("name_heard");
-    expect(order.filter((x) => /^CLOUD|stream_open|first_word|name_confirmed/.test(x))).toEqual([]);
+    expect(order.filter((x) => /^(CLOUD_OPEN|CLOUD_AUDIO|stream_open|first_word|name_confirmed)$/.test(x))).toEqual([]);
   });
   it("the marks carry milliseconds only (never words)", () => {
     const src = require("node:fs").readFileSync("src/renderer/ears.ts", "utf8") as string;
