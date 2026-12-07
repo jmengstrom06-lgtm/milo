@@ -85,6 +85,9 @@ describe("the app's wiring (source checks)", () => {
     const nm = fs.readFileSync("src/renderer/newmilo/NewMilo.tsx", "utf8");
     expect(nm).toMatch(/s\.awaiting = s\.awaitingNow\?\.\(\)/);
   });
+  it("a card that asks for an OK marks it on the card itself, so only a click or 'Milo, go' runs it", () => {
+    expect(app).toMatch(/else if \(st\.do === "confirm"\) \{[\s\S]{0,200}P\.needsOk = true;/);
+  });
   it("every body change is logged (so the log check can prove it)", () => {
     expect(fs.readFileSync("src/renderer/Milo.tsx", "utf8")).toMatch(/onMoment=\{\(m\) => window\.milo\?\.log\?\.\("look", "moment", \{ m \}\)\}/);
   });

@@ -5743,7 +5743,11 @@ export default function App() {
       const st = cardStep(P, { now: Date.now(), stillTalking, route: routeKnown.current.get(P.text.trim().toLowerCase()) });
       if (st.do === "cancel") cancelPending(); // gave up waiting for the rest
       else if (st.do === "run") runPending(P.text);
-      else if (st.do === "confirm") setPending((p) => (p && !p.needsOk ? { ...p, progress: 0, secondsLeft: undefined, needsOk: true } : p)); // waits for the student's OK
+      else if (st.do === "confirm") {
+        // waits for the student's OK: a click, or "Milo, go" (the ref too, so a bare "go" from the room can't run it)
+        P.needsOk = true;
+        setPending((p) => (p && !p.needsOk ? { ...p, progress: 0, secondsLeft: undefined, needsOk: true } : p));
+      }
       else if (st.do !== "wait") setPending((p) => (p ? { ...p, progress: st.progress, secondsLeft: st.slow ? st.secondsLeft : undefined } : p));
     }, 80);
     return () => window.clearInterval(t);
