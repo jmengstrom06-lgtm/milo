@@ -126,7 +126,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
-const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check", "milo:wake-feed"]);
+const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed"]);
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };

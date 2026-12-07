@@ -189,3 +189,36 @@ describe("the name check gets ready when hands-free turns on, not at the first '
     nothingLeftTheMac();
   });
 });
+
+describe("a control counts only when it is the whole short line (review B1)", () => {
+  it('"Next... Milo, what time is it?": the request is heard, the lesson does not move', async () => {
+    const check = vi.fn<(w: ArrayBuffer, c?: unknown) => Promise<Wake>>().mockResolvedValueOnce("cmd:next").mockResolvedValue("woke");
+    const { e, got } = makeEars(check);
+    const cmds: string[] = [];
+    e.commands = () => LESSON;
+    e.onLocalCommand = (c) => void cmds.push(c);
+    feed(e, 8, voice); // "Next..."
+    feed(e, 6, quiet); // a pause: checked so far
+    feed(e, 30, voice); // "Milo, what time is it?"
+    feed(e, 40, quiet);
+    await flush();
+    expect(check.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(cmds).toEqual([]);
+    expect(got.wakes).toEqual([false]); // woke with a request, the usual way
+  });
+  it('"Again." then a stretch of room talk: no control, and nothing leaves the Mac', async () => {
+    const check = vi.fn<(w: ArrayBuffer, c?: unknown) => Promise<Wake>>().mockResolvedValueOnce("cmd:repeat").mockResolvedValue("no");
+    const { e, got } = makeEars(check);
+    const cmds: string[] = [];
+    e.commands = () => LESSON;
+    e.onLocalCommand = (c) => void cmds.push(c);
+    feed(e, 8, voice);
+    feed(e, 6, quiet);
+    feed(e, 60, voice); // ~4 s of chatter
+    feed(e, 40, quiet);
+    await flush();
+    expect(cmds).toEqual([]);
+    expect(got.drops).toEqual(["no_wake_word"]);
+    nothingLeftTheMac();
+  });
+});

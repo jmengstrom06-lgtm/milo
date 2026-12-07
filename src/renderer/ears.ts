@@ -74,6 +74,8 @@ const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone" || r === "w
 /** A lesson control the on-device check heard in a line with no "Milo" ("next", "go back"): only while a lesson
  *  is up. The line itself is never sent anywhere. */
 export const isCommand = (r: WakeResult): r is `cmd:${string}` => typeof r === "string" && r.startsWith("cmd:");
+/** A control is a short line on its own ("next"): longer lines are talk, whatever a piece of them sounded like. */
+export const CMD_MAX_S = 3.5;
 /** gated: a hands-free line held for the wake word (the "missed my name" hint only counts these). */
 export type DropInfo = { why: "too_short" | "too_quiet_not_you" | "no_wake_word" | "no_words" | "mic_closed" | "after_name"; level: number; userLevel: number; gated: boolean };
 type Gate = "none" | "pending" | "open" | "discard" | "confirm" | "held"; // discard: the rest of this line is thrown away on this Mac; confirm: an unsure engine hit is being checked on this Mac (nothing sent); held: a strict hit woke him, its audio waits here for whisper (nothing sent)
@@ -1091,13 +1093,13 @@ export class Ears {
     else if (this.speech.length >= cap) this.finish(false, "too_long_cap");
   }
 
-  /** A hands-free line that never said "Milo": gone. Only its length and loudness are noted, never what was said. */
   /** A lesson control heard on this Mac: it moves the lesson; the audio and the words stay here. */
   private localCommand(r: `cmd:${string}`, seconds: number) {
     if (!this.commands()) return this.onDebug("dropped", { why: "command_late", seconds }); // the lesson closed meanwhile
     this.onDebug("local_command", { cmd: r.slice(4), seconds });
     this.onLocalCommand(r.slice(4));
   }
+  /** A hands-free line that never said "Milo": gone. Only its length and loudness are noted, never what was said. */
   private dropUnaddressed(seconds: number, d: DropInfo) {
     this.onDebug("dropped", { why: d.why, seconds });
     this.onDropped(d);
@@ -1146,7 +1148,7 @@ export class Ears {
       void confirmP.then((r) => {
         if (this.mode === "off" || this.muted || gen !== this.micGen) return this.dropUnaddressed(seconds, { why: "mic_closed", level, userLevel, gated: true });
         if (r === "woke_fuzzy") return this.onWake(true, true); // a guess: chime only, nothing sent
-        if (isCommand(r)) return this.localCommand(r, seconds);
+        if (isCommand(r)) return seconds <= CMD_MAX_S ? this.localCommand(r, seconds) : this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
         if (r !== "woke" && r !== "woke_alone") return this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
         this.onWake(true);
         const after = fromSample(frames, startAt, confirmAt); // (not even the part of the hit's frame before it)
@@ -1195,11 +1197,16 @@ export class Ears {
         let from = scanFrom;
         let to = scan ? scanTo : 0;
         const covered = r === "busy" ? scanBefore : checkedTo; // a check that never ran covered nothing
+        // A control counts only when ONE check heard the whole (short) line from its start: "Next... Milo, what
+        // time is it?" or "Again. <a minute of chat>" is not a control (the rest is checked as usual).
+        const wholeLine = (f: number, t: number) => f === 0 && frames.length - t <= quietAtEnd && seconds <= CMD_MAX_S;
+        if (isCommand(r) && !wholeLine(from, to)) r = "no";
         // What the checks so far haven't covered (more than just the quiet at the end): one last check.
         if (!isWoke(r) && !isCommand(r) && r !== "unavailable" && checks < MAX_CHECKS_LINE && frames.length - covered > quietAtEnd) {
           from = Math.max(0, covered - WAKE_OVERLAP);
           to = frames.length;
           r = await this.ask(frames.slice(from));
+          if (isCommand(r) && !wholeLine(from, to)) r = "no";
         }
         // (the mic was turned off, or Milo started talking, while it was being checked: nothing goes on)
         if (this.mode === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");

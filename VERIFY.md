@@ -151,6 +151,15 @@ gets the right result. For each area below: run its check, and only call it done
   `~/Milo Logs`). Milliseconds per request, labels only, never words.
 - **Done means:** a local route needs no router call; something is said or shown within 1.5 s of every request;
   a timed line never cuts off "Milo, ..." (a wake still being checked, or the student talking).
+### Lesson controls in hands-free ("next", "go back" with no "Milo")
+- **Tests:** `tests/lessonVoiceOnMac.test.ts` (only while a lesson with parts is up; heard ON this Mac by the same
+  on-device check as the wake word; a whole short line only (3.5 s at most, one check from its start); a line with
+  "Milo" wakes him as usual; a late answer after the lesson closed does nothing; nothing reaches the cloud) and
+  `tests/openingAnswerHeard.test.ts` ("Teach it, please." right after "teach it, or do it?" is never room talk).
+- **Known limit:** while he waits on "Ready for part B?", any short "yes", "ok", "go" or "ready" in the room moves
+  on, and "back" or "again" works the same during the lesson. It only moves the box; no words leave the Mac.
+- **Real check:** `"ears","local_command"` (the control label only) then `"route_instant"` with `how: "on_mac"`.
+
 - **Real check (a Mac):** in the session log, the `"lat"` marks for each request (heard_final, route_start,
   route_done, capture_done, locate_done, box_shown, first_step_ready, first_audio, progress_line, done),
   `"route_local"` lines for the instant routes, and `"progress_line"` at most once per request (and
