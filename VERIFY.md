@@ -189,6 +189,21 @@ gets the right result. For each area below: run its check, and only call it done
   `tests/wakeEngineEars.test.ts` were changed from "no connection opened" to "no audio, no forced end, and closed"
   (`silentConnectionOnly`). `npm run presence` fails on `audio_out` before `name_confirmed`.
 
+### The lesson gate, the real-screen replay, and the live feed (Dec 7, afternoon)
+- **Lesson gate.** Every printed part gets lines; a lesson move never ends in silence (a stale run, an error, or
+  2.5 s without a word and the lesson is picked up again from that part, logged as `lesson_recover`); the notebook
+  line stands on its own. `tests/lessonGate.test.ts`. `npm run presence` also prints `next_spoke`, `lesson_rescue`,
+  `parts_lines`, `notebook`, `first_step` and fails on any of them.
+- **Replay from a real screen.** `npm run dev:record` saves the problem's own column of the screen (gray, this Mac
+  only, `~/Milo Logs/replay`). A recording goes in `tests/fixtures/replay/<name>` with an `expect.json` made by
+  `node tools/replay-truth.cjs <folder> <screen width px>` (exhaustive, independent of the follower) and looked at
+  by a person. `tests/replayReal.test.ts` runs the real follower over every recording. With no recording it shows
+  as a to-do, never a pass. A change to `src/main/pageFollow.ts` is not done until it passes on the recordings.
+- **Live screen feed** (Jake's decision): the box follows from live frames (`src/renderer/feedFollow.ts`,
+  `screenFeed.ts`), screenshots are the fallback. Frames are read, compared and dropped on this Mac. macOS shows
+  its recording indicator while a lesson's box is up. `tests/feedFollow.test.ts`. The log says `box_feed on / off`.
+- **Done means:** `npm run presence` prints RESULT: PASS from one real run on Jake's Mac. Not before.
+
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,
   Milo's art loads, the math checker's sandbox (real math, nothing reachable, a long run cut off while the app keeps ticking), first run (name, school, done), chat with a reply on screen, the paper review panel beside the chat (a pasted paper; the review, the chat and Milo never overlap, and the review's header, middle and buttons each keep their own space), Home base, a minute idle,

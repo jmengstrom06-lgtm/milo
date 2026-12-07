@@ -88,3 +88,47 @@ describe("the notebook stands on its own", () => {
     expect(STREAM_TEACH_TOOL.input_schema.properties.steps).toBe(TEACH_TOOL.input_schema.properties.steps);
   });
 });
+
+// The pass list: `npm run presence` judges the lesson too, from one session's log.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { lessonChecks } = require("../tools/presence-report.cjs") as { lessonChecks: (evs: Record<string, unknown>[]) => { name: string; ok: boolean | null; worst: number | null; n: number }[] };
+const E = (at: number, src: string, ev: string, d: Record<string, unknown> = {}) => ({ at, src, ev, ...d });
+const lookEv = (at: number, parts: string[], tags: (string | null)[], write: number) =>
+  E(at, "ipc", "look", { args: ["teach"], out: { ok: true, lesson: { parts: parts.map((label) => ({ label })), steps: tags.map((part) => ({ part, say: "x", write: "w".repeat(write) })) } } });
+const res = (evs: Record<string, unknown>[]) => Object.fromEntries(lessonChecks(evs).map((c) => [c.name, c.ok]));
+
+describe("npm run presence: the lesson's own checks", () => {
+  it("Jake's 12:16pm run fails where it should: a silent next, a thin notebook, a slow first step", () => {
+    const evs = [
+      E(0, "lat", "first_step_ready", { dt: 30778 }),
+      lookEv(100, ["a", "b", "c"], ["a", "b", "b", "b", "c", "c"], 40),
+      E(20000, "app", "lesson_nav", { nav: "next", from: 0, to: 1 }), // heard, logged, and then nothing
+      E(26000, "app", "lesson_nav", { nav: "next", from: 0, to: 1 }),
+    ];
+    expect(res(evs)).toEqual({ next_spoke: false, lesson_rescue: true, parts_lines: true, notebook: false, first_step: false });
+    expect(lessonChecks(evs).find((c) => c.name === "next_spoke")).toMatchObject({ n: 2, worst: 2 });
+  });
+  it("a good lesson passes: he speaks within 3 s of every move, every part has lines, the notebook has substance", () => {
+    const evs = [
+      E(0, "lat", "first_step_ready", { dt: 9000 }),
+      lookEv(100, ["a", "b"], ["a", "a", "b", "b"], 120),
+      E(20000, "app", "lesson_nav", { nav: "next", from: 0, to: 1 }),
+      E(20050, "app", "say", {}),
+    ];
+    expect(res(evs)).toEqual({ next_spoke: true, lesson_rescue: true, parts_lines: true, notebook: true, first_step: true });
+  });
+  it("a part with no lines, and a move that had to be picked up again, both fail", () => {
+    expect(res([lookEv(0, ["a", "b", "c"], ["a", "a", "a"], 100)]).parts_lines).toBe(false);
+    expect(res([lookEv(0, ["a", "b"], ["a", "b"], 100), E(10, "app", "lesson_recover", { why: "silent" })]).lesson_rescue).toBe(false);
+  });
+  it("a move at the edge ('That was the last part.') is not a silent move, and no lesson means not measured", () => {
+    expect(res([E(0, "app", "lesson_nav", { nav: "next", from: 2, edge: "last" })]).next_spoke).toBeNull();
+    expect(res([])).toEqual({ next_spoke: null, lesson_rescue: null, parts_lines: null, notebook: null, first_step: null });
+  });
+  it("the report never prints a lesson's words: lengths and labels only", () => {
+    const src = fs.readFileSync("tools/presence-report.cjs", "utf8");
+    const fn = src.slice(src.indexOf("function lessonChecks"), src.indexOf("/** PASS only when"));
+    expect(fn).not.toMatch(/console\.log/);
+    expect(fn).toMatch(/String\(\(st && st\.write\) \|\| ""\)\.length/);
+  });
+});
