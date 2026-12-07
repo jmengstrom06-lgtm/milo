@@ -120,6 +120,8 @@ const bb = (ev: string, data: Record<string, unknown> = {}) => {
 const FEED_IDLE_MS = 100;
 const FEED_MOVING_MS = 40;
 const FEED_GONE_MS = 500;
+/** The feed rests after this long with nothing said (screenshots carry on; it starts again when he speaks). */
+const FEED_QUIET_MS = 120_000;
 /** A lesson move ("next", "go back", "part C") must have him talking within this long, or it is picked up again. */
 const LESSON_SILENT_MS = 2500;
 /** The fast look taught the lesson itself (look() has nothing left to do). */
@@ -368,7 +370,22 @@ export default function App() {
       noFrame = 0;
       bb("box_feed", { on: true, k: Math.round(feedMap.k * 100) / 100 });
     };
+    // The feed (and with it the Mac's recording indicator) is on only while it is needed: not while Milo is
+    // paused, not once the lesson has finished, not after two minutes with nothing said. Screenshots carry on.
+    let paused = false;
+    void window.milo.pause.get().then((p) => void (paused = !!p?.on)).catch(() => {});
+    const unpause = window.milo.pause.onChange((p) => void (paused = !!p.on));
+    const feedWanted = () => !paused && !finishedRef.current && Date.now() - lastSayAt.current < FEED_QUIET_MS;
+    const dropFeed = (why: string) => {
+      if (!feed && !feedFol.current) return;
+      feedFol.current = null;
+      feed?.stop();
+      feed = null;
+      feedTried = false; // (it may start again when it is wanted again)
+      bb("box_feed", { on: false, why });
+    };
     const tick = async () => {
+      if (!feedWanted()) dropFeed(paused ? "paused" : finishedRef.current ? "lesson_finished" : "quiet");
       const ff = feedFol.current;
       if (ff && feed) {
         const t0 = performance.now();
@@ -395,7 +412,7 @@ export default function App() {
         next = out.next;
         applyFollow(out.log);
         // seen whole, in the same place twice in a row: the feed can take over from here
-        if (!feedFol.current && rc.found && !rc.partial && rc.from && rc.to && lastShot?.found && sameBox(lastShot.to, rc.to)) await tryFeed({ from: rc.from, to: rc.to });
+        if (!feedFol.current && feedWanted() && rc.found && !rc.partial && rc.from && rc.to && lastShot?.found && sameBox(lastShot.to, rc.to)) await tryFeed({ from: rc.from, to: rc.to });
         if (off || follower.current !== f) return;
         lastShot = { found: rc.found, to: rc.to };
         if (feedFol.current) next = FEED_IDLE_MS;
@@ -406,6 +423,7 @@ export default function App() {
     return () => {
       off = true;
       window.clearTimeout(t);
+      unpause();
       feedFol.current = null;
       feed?.stop();
     };
@@ -538,6 +556,7 @@ export default function App() {
   const boxRef = useRef<MiloBox | null>(null);
   const finishedRef = useRef(false);
   const lastSaid = useRef("");
+  const lastSayAt = useRef(Date.now());
   const saidCount = useRef(0); // lines he has started saying (a lesson move that says nothing is caught by this)
   // "Milo got this wrong": the last few requests with Milo's answer to each (src/main/wrongReport.ts noteAsk /
   // noteReply), and which feature answered last, so "that's wrong" reports the right exchange
@@ -824,6 +843,7 @@ export default function App() {
     const t0 = Date.now();
     const myTok = ++sayTok.current; // (a line cut off by the next one must not unmute the mic while that one plays)
     saidCount.current++;
+    lastSayAt.current = Date.now();
     bb("say", { text, voiceOn: voiceRef.current, bargeIn: !opts.noBarge });
     ears.current?.mute(true, !opts.noBarge && !testDeaf.current); // don't let Milo hear himself
     wakeFlow.current?.cancel(); // (he's talking: the go-ahead window doesn't outlive a muted mic)
@@ -1203,9 +1223,13 @@ export default function App() {
               // the part has no lines, and none are coming: work it out now (their "next" is the ask), never silence
               if (!(plan.parts[to]?.steps.length ?? 0) && !(more ? await more(to, 0) : false)) {
                 if (partCtl.current !== ctl || id !== runId.current) return;
-                bb("lesson_recover", { why: "no_lines", ...state() });
+                bb("lesson_recover", { why: "no_lines", byHand, ...state() });
                 const label = plan.parts[to]?.label ?? "";
+                // Working it out means a new look: a picture of the screen goes to the AI. That happens on the
+                // student's own click or key only. A spoken "next" can be anyone in the room: he says what to do.
+                if (!byHand) return void (await say(label ? `I haven't worked out part ${label} yet. Tap Next and I will.` : "I haven't worked that part out yet. Tap Next and I will."));
                 await say(label ? `Let me work out part ${label}.` : "Let me work that out.");
+                if (partCtl.current !== ctl || id !== runId.current) return; // closed, stopped or replaced while he said it
                 return void lookRef.current(m, `${lastRequest.current || request}. Part ${label}.`, whole, byVoice);
               }
               const before = saidCount.current;

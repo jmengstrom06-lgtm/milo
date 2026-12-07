@@ -25,6 +25,8 @@ export type FeedAnswer = { found: boolean; from: FBox; to: FBox | null; vis: { t
 export const PEEK_SCALE = 0.25;
 /** ...and "nothing changed" means the patch differs by this much on average, at most. */
 export const PEEK_SAME = 1.5;
+/** A proper look at least this often, whatever the quick look says. */
+export const FULL_EVERY_MS = 1500;
 
 function meanDiff(a: Gray, b: Gray): number {
   if (a.w !== b.w || a.h !== b.h || !a.d.length) return 255;
@@ -37,6 +39,7 @@ export class FeedFollower {
   private fol: Follow;
   private peek: Gray | null = null;
   private last: Found = { found: true, dx: 0, dy: 0, partial: false };
+  private fullAt = -Infinity;
   /**
    * @param from  the problem's box when the lesson looked (screen points): every answer is relative to it
    * @param at    its box right now, as the app has just confirmed it (screen points)
@@ -54,6 +57,7 @@ export class FeedFollower {
     if (!fol) return null;
     const f = new FeedFollower(g, map, from, at, fol);
     f.peek = f.peekNow();
+    f.fullAt = performance.now(); // (this start IS a proper look)
     return f;
   }
   /** The problem's patch (where it was last found), small. */
@@ -71,7 +75,8 @@ export class FeedFollower {
     const t0 = now();
     // 1) Nothing changed where the problem is: nothing to do. (A problem that is not on screen is looked for
     //    properly each time: anything anywhere could be it coming back.)
-    if (this.last.found && this.peek) {
+    //    The small patch is trusted for FULL_EVERY_MS at most: a tiny scroll of a sparse problem can hide in it.
+    if (this.last.found && this.peek && t0 - this.fullAt < FULL_EVERY_MS) {
       const p = this.peekNow();
       if (!p) return null;
       if (meanDiff(p, this.peek) <= PEEK_SAME) return this.answer(this.last, true, now() - t0, true);
@@ -80,6 +85,7 @@ export class FeedFollower {
     const v = views(this.g);
     if (!v) return null;
     const r = follow(this.fol, v);
+    this.fullAt = t0;
     const settled = same(this.last, r);
     this.last = r;
     this.peek = r.found ? this.peekNow() : null; // (read from the same frame: this call never waits)

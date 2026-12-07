@@ -128,6 +128,21 @@ export function checkParts(problemText: string, box: PBox, rawParts: RawPart[] =
  * Turn a lesson into its plan. Parts are kept only when every one of them is really printed in the problem's
  * text, has its own place inside the problem's box, and has something to say. Anything else is ONE problem.
  */
+/** When the parts' own labels stand in for a missing problem text, nothing printed backs them up. So they must at
+ *  least look like a real run of parts: a, b, c / i, ii, iii / 1, 2, 3 from the first one with no gaps, laid out
+ *  down the page (or across a row) in that order. (pure) */
+export function ownPartsRun(parts: RawPart[]): boolean {
+  const labels = parts.map((p) => core(p.label));
+  const family = familyOf(labels);
+  if (!family || parts.length < 2) return false;
+  if (labels.some((l, i) => rank(l, family) !== i)) return false;
+  for (let i = 1; i < parts.length; i++) {
+    const a = parts[i - 1].box, b = parts[i].box;
+    if (!a || !b) return false;
+    if (!(b.y >= a.y + a.height * 0.5 || (Math.abs(b.y - a.y) < a.height * 0.5 && b.x > a.x))) return false;
+  }
+  return true;
+}
 export function planLesson(lesson: LessonLike, box: PBox, rawParts: RawPart[] = []): LessonPlan {
   const steps = Array.isArray(lesson.steps) ? lesson.steps : [];
   const all = steps.map((_, i) => i);
@@ -142,7 +157,7 @@ export function planLesson(lesson: LessonLike, box: PBox, rawParts: RawPart[] = 
   // plan had one. The same rule as adoptLessonParts, so the two always agree.
   // Only when the text is missing altogether: a problem text that IS there and has no such labels still means
   // the parts were made up (never shown).
-  if (!checked.ok && checked.why === "no_markers_in_text" && !String(lesson.problem_text ?? "").trim() && rawParts.length >= 2) {
+  if (!checked.ok && checked.why === "no_markers_in_text" && !String(lesson.problem_text ?? "").trim() && ownPartsRun(rawParts)) {
     checked = checkParts(rawParts.map((p) => `(${String(p.label ?? "").trim()}) ${String(p.starts ?? "").trim()}`).join("\n"), box, rawParts);
   }
   if (!checked.ok) return fail(checked.why);
@@ -709,7 +724,7 @@ export function adoptLessonParts(plan: LessonPlan, whole: PBox, problemText: str
   if (linesSoFar > 0 || plan.parts.length > 1 || !Array.isArray(parts) || parts.length < 2) return false;
   const own = parts.map((p) => `(${String(p.label ?? "").trim()}) ${String(p.starts ?? "").trim()}`).join("\n");
   let c = checkParts(problemText, whole, parts);
-  if (!c.ok && (c.why === "no_markers_in_text" || c.why === "label_not_in_text")) c = checkParts(own, whole, parts);
+  if (!c.ok && (c.why === "no_markers_in_text" || c.why === "label_not_in_text") && ownPartsRun(parts)) c = checkParts(own, whole, parts);
   if (!c.ok) return false;
   plan.parts = c.sorted.map(({ p, l }) => ({ label: l.toUpperCase(), box: p.box!, steps: [] as number[], answer: String(p.answer ?? "").trim() }));
   plan.total = plan.parts.length;

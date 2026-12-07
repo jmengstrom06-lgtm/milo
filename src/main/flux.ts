@@ -93,9 +93,12 @@ export function openFlux(): Promise<boolean> {
   if (shutDown) return Promise.resolve(false);
   if (ws && ws.readyState === WebSocket.OPEN) return Promise.resolve(true);
   if (opening) return opening;
+  const gen = closeGen;
   opening = new Promise<boolean>(async (resolve) => {
     const auth = await fluxAuth();
-    if (!auth || shutDown) {
+    // (closed while the pass was being fetched: a connection got ready early for a name that was then not
+    // confirmed must not open afterwards and sit there with no owner)
+    if (!auth || shutDown || gen !== closeGen) {
       opening = null;
       return resolve(false);
     }
@@ -197,7 +200,9 @@ export function forceEndTurn() {
 }
 
 /** Close the stream (stops billing). now = Milo is quitting: cut it (and one still opening) at once, no goodbye. */
+let closeGen = 0;
 export function closeFlux(now = false) {
+  closeGen++;
   backlog = [];
   if (now) {
     shutDown = true;

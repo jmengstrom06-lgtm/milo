@@ -188,8 +188,9 @@ function lessonChecks(evs) {
     if (k === "ipc:look" && e.out && e.out.ok && e.out.lesson && Array.isArray(e.out.lesson.steps)) {
       lessons++;
       const L = e.out.lesson;
-      const tagged = new Set(L.steps.map((st) => String((st && st.part) || "").trim().toLowerCase()).filter(Boolean));
-      for (const p of Array.isArray(L.parts) ? L.parts : []) if (p && p.label && !tagged.has(String(p.label).trim().toLowerCase().replace(/[^a-z0-9]/g, ""))) noLines++;
+      const norm = (x) => String(x || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const tagged = new Set(L.steps.map((st) => norm(st && st.part)).filter(Boolean));
+      for (const p of Array.isArray(L.parts) ? L.parts : []) if (p && norm(p.label) && !tagged.has(norm(p.label))) noLines++;
       if (Array.isArray(e.args) && e.args[0] === "teach") for (const st of L.steps) writes.push(String((st && st.write) || "").length);
     }
   }

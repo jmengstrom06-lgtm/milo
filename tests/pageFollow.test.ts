@@ -178,15 +178,14 @@ describe("the problem is found again after the page moves", () => {
     const s = both(screenAt(page(99), 300));
     expect(follow(start(), s)).toEqual({ found: false });
   });
-  it("after a scroll, a few lines in the middle are different (an answer typed in): followed; a different middle: no box", () => {
-    // most of a page is blank, so the average difference is small; the plainly different pixels give it away
+  it("after a scroll, a line typed in the middle (an answer): followed, all of it; a different middle: no box", () => {
+    const typed: Gray = { w: P.w, h: P.h, d: new Uint8Array(P.d) };
+    for (let y = 770; y < 786; y++) typed.d.fill(40, y * P.w + 120, y * P.w + 640); // one typed line, in the blank between two lines
+    expect(follow(start(), both(screenAt(typed, 340)))).toEqual({ found: true, dx: 0, dy: -40, partial: false });
+    // its top and bottom match and most of the middle is something else: a look-alike (the same heading and
+    // footer around a different problem), not this problem cut off. No box.
     const alike: Gray = { w: P.w, h: P.h, d: new Uint8Array(P.d) };
     const other = page(7);
-    for (let y = 700; y < 780; y++) alike.d.set(other.d.subarray(y * P.w, (y + 1) * P.w), y * P.w);
-    // most of it is the same pixel for pixel, in the same places, and the bands between are close enough (an
-    // answer typed in): it is this problem, found where it is now, all of it
-    expect(follow(start(), both(screenAt(alike, 340)))).toEqual({ found: true, dx: 0, dy: -40, partial: false });
-    // most of its middle is something else altogether: not one cut-off problem. No box.
     for (let y = 690; y < 930; y++) alike.d.set(other.d.subarray((y + 7) * P.w, (y + 8) * P.w), y * P.w);
     expect(follow(start(), both(screenAt(alike, 340)))).toEqual({ found: false });
   });

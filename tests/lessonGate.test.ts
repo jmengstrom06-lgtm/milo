@@ -70,6 +70,14 @@ describe("a move never ends in silence", () => {
   it("the app: a part with no lines, and none coming, is worked out on their 'next' (he says so first)", () => {
     expect(nav).toMatch(/if \(!\(plan\.parts\[to\]\?\.steps\.length \?\? 0\) && !\(more \? await more\(to, 0\) : false\)\) \{/);
     expect(nav).toMatch(/await say\(label \? `Let me work out part \$\{label\}\.` : "Let me work that out\."\);/);
+    // ...only on their own click or key: working it out sends a picture of the screen. A spoken "next" (anyone in
+    // the room) gets one line and no look.
+    const noLines = nav.slice(nav.indexOf('why: "no_lines"'), nav.indexOf("const before = saidCount.current;"));
+    expect(noLines.indexOf("if (!byHand) return")).toBeGreaterThan(0);
+    expect(noLines.indexOf("if (!byHand) return")).toBeLessThan(noLines.indexOf("lookRef.current("));
+    expect(noLines).toMatch(/Tap Next and I will\./);
+    // ...and not after the lesson was closed or replaced while he said so
+    expect(noLines).toMatch(/await say\(label \? `Let me work out[^\n]+\n\s+if \(partCtl\.current !== ctl \|\| id !== runId\.current\) return;/);
   });
   it("every recovery is in the log with counts only (never the lesson's words)", () => {
     const state = nav.slice(nav.indexOf("const state = () =>"), nav.indexOf("const again ="));

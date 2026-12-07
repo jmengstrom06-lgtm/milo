@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Gray } from "../src/main/pageFollow";
-import { FeedFollower, PEEK_SAME, type Grabber } from "../src/renderer/feedFollow";
+import { FeedFollower, FULL_EVERY_MS, PEEK_SAME, type Grabber } from "../src/renderer/feedFollow";
 
 const W = 1440, H = 900, PAGE_H = 3000;
 function page(seed = 1): Gray {
@@ -70,6 +70,14 @@ describe("following from live frames", () => {
     const a = f.look()!;
     expect(a).toMatchObject({ found: true, to: FROM, vis: null, settled: true, quick: true });
     expect(reads() - before).toBe(1);
+  });
+  it("the quick look is trusted for 1.5 s at most: after that a proper look, whatever it says", () => {
+    const { f, reads } = start();
+    const t0 = performance.now();
+    const before = reads();
+    expect(f.look(() => t0 + 200)).toMatchObject({ quick: true });
+    expect(reads() - before).toBe(1);
+    expect(f.look(() => t0 + FULL_EVERY_MS + 300)).toMatchObject({ found: true, to: FROM, quick: false, settled: true });
   });
   it("a scroll: the box is where the problem is in the very next frame (points, exact)", () => {
     const { f, show } = start();
@@ -148,6 +156,10 @@ describe("the feed stays on this Mac", () => {
     expect(eff).toMatch(/if \(!followOn\) return;/);
     expect(eff).toMatch(/feed\?\.stop\(\);/);
     expect(eff).toMatch(/startScreenFeed\(/);
+    // ...and not while Milo is paused, once the lesson has finished, or after two minutes with nothing said
+    expect(eff).toMatch(/const feedWanted = \(\) => !paused && !finishedRef\.current && Date\.now\(\) - lastSayAt\.current < FEED_QUIET_MS;/);
+    expect(eff).toMatch(/if \(!feedWanted\(\)\) dropFeed\(/);
+    expect(app).toMatch(/const FEED_QUIET_MS = 120_000;/);
     expect(app.match(/startScreenFeed\(/g)?.length).toBe(1);
   });
 });

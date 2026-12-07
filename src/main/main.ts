@@ -541,7 +541,7 @@ function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void 
   if (was && was.src.deref() === shot.full && was.box.x === box.x && was.box.y === box.y && was.box.width === box.width && was.box.height === box.height && was.from === was.box) return void (was.label ||= label);
   const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, relocAt: 0, relocs: 0 };
   lessonRegion = r;
-  if (r.fol) recorder.start(grayOf(shot.full), boxPx(shot, box), shot.pxPerPt, label); // (only with MILO_RECORD=1)
+  if (r.fol && recorder.on) recorder.start(grayOf(shot.full), boxPx(shot, box), shot.pxPerPt, label); // (only with MILO_RECORD=1)
   if (!r.fol) bb("lesson", "box_follow_off", { why: "no_picture" }); // (a blank patch: the old moved / not moved check is used)
   // the app they are working in, never Milo himself (the tracker above looks every few seconds; the front app
   // right now is newer)
@@ -628,7 +628,7 @@ ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
   }
   const quick = !!r;
   r ??= follow(fol, viewsOf(cap.shot));
-  if (!sameFound(R.last, r)) recorder.frame(grayOf(cap.shot.full), r); // (only with MILO_RECORD=1)
+  if (recorder.on && !sameFound(R.last, r)) recorder.frame(grayOf(cap.shot.full), r); // (only with MILO_RECORD=1)
   const settled = sameFound(R.last, r);
   if (!settled) bb("lesson", r.found ? "box_moved" : "box_hidden", { ...(r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : { why: "not_on_screen" }), ms: Date.now() - t0, cap: capMs });
   R.last = r;

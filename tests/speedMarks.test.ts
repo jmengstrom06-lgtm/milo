@@ -128,6 +128,12 @@ describe("the marks, in order, and nothing sent before the name is confirmed", (
     // audio leaves through send() only, and send() needs a confirmed stream
     expect(src).toMatch(/private send\(frames: Float32Array\[\]\) \{\s+if \(!this\.streaming\) return;/);
     expect(src.match(/this\.streaming = true;/g)?.length).toBe(1); // only startStream
+    // muting him or turning hands-free off closes a connection that was got ready
+    expect(src).toMatch(/if \(on\) this\.closeEarly\("muted"\);/);
+    expect(src).toMatch(/if \(mode !== "always"\) this\.closeEarly\("mode"\);/);
+    // ...and one closed while its pass was still being fetched never opens afterwards
+    const flux = require("node:fs").readFileSync("src/main/flux.ts", "utf8") as string;
+    expect(flux).toMatch(/if \(!auth \|\| shutDown \|\| gen !== closeGen\) \{/);
   });
   it("the marks carry milliseconds only (never words)", () => {
     const src = require("node:fs").readFileSync("src/renderer/ears.ts", "utf8") as string;

@@ -594,6 +594,7 @@ export class Ears {
     // refused because the check wasn't ready yet; with no check nothing may be sent, so he just didn't answer).
     if (mode === "always") this.prepareCheck?.();
     else this.restCheck?.();
+    if (mode !== "always") this.closeEarly("mode");
     this.resetUtterance();
     this.idleFrames = 0;
     // the engine starts over: a gap in its clock, so no second of old audio is joined to new audio
@@ -618,6 +619,7 @@ export class Ears {
   mute(on: boolean, allowBargeIn = true) {
     if (on && this.speaking) return; // already listening to you (you talked over Milo): don't cut that off
     this.muted = on;
+    if (on) this.closeEarly("muted");
     this.bargeRun = 0;
     this.bargeOk = allowBargeIn;
     if (on) {

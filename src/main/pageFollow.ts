@@ -166,8 +166,8 @@ type Piece = { coarse: Gray; fine: Gray; full: Gray; off: Pos };
 /** A band is at least this tall (full pixels), and there are at most this many. */
 export const BAND_MIN = 80;
 /** A band BETWEEN two bands that match exactly may differ this much (an answer typed into it) and still be it. */
-export const INSIDE_BAD_MAX = 0.25;
-export const INSIDE_MATCH_MAX = 50;
+export const INSIDE_BAD_MAX = 0.18;
+export const INSIDE_MATCH_MAX = 30;
 /** A cut-off problem is followed while at least this share of it can be seen (matches pixel for pixel). */
 export const PARTIAL_MIN = 0.3;
 /** "All of it is there, only not pixel for pixel": at least this share of it must still match exactly. */
@@ -334,7 +334,10 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
     const a = strict.indexOf(true), z = strict.lastIndexOf(true);
     let whole1 = true;
     for (let j = a; j <= z && whole1; j++) whole1 = strict[j] || okAt(bands[j], at, INSIDE_BAD_MAX, INSIDE_MATCH_MAX);
-    if (!whole1) continue;
+    // ...and most of what lies between must be exact too (a heading and a footer that match with a different
+    // middle is another problem)
+    const between = z - a - 1;
+    if (!whole1 || (between > 0 && strict.slice(a + 1, z).filter(Boolean).length * 2 < between)) continue;
     const every = a === 0 && z === bands.length - 1;
     return at0(at, every ? { partial: false } : { partial: true, vis: { y0: bands[a].off.y, y1: bands[z].off.y + bands[z].full.h } });
   }

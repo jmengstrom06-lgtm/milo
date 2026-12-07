@@ -48,7 +48,7 @@ export class ReplayRecorder {
   private meta: ReplayMeta | null = null;
   private dir = "";
   private lastKey = "";
-  constructor(private root: string, private on = RECORD_ON) {}
+  constructor(private root: string, readonly on = RECORD_ON) {}
   /** A lesson's problem was found: start a new recording with the lesson's own picture. */
   start(full: Gray, box: ReplayMeta["box"], pxPerPt: number, label: string): void {
     if (!this.on) return;

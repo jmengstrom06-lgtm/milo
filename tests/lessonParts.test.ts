@@ -35,6 +35,7 @@ import {
   type LessonPlan,
   type PBox,
   type RunDeps,
+  ownPartsRun,
 } from "../src/main/lessonParts";
 import { Highlight, PartStrip } from "../src/renderer/Effects";
 import { pickSpoken } from "../src/renderer/exact";
@@ -141,6 +142,13 @@ describe("the plan: parts really printed in the problem, or one problem", () => 
     expect(noText.parts.map((x) => x.label)).toEqual(["A", "B", "C"]);
     expect(noText.why).toBe("ok");
     expect(planLesson({ ...lesson3(), problem_text: "" }, WHOLE, parts3().map((x) => ({ ...x, box: A }))).parts).toHaveLength(1); // (on top of each other: still never)
+    // ...and with no text to back them up, the parts must at least be a real run in order down the page:
+    const p3 = parts3();
+    expect(ownPartsRun(p3)).toBe(true);
+    expect(ownPartsRun([p3[0], { ...p3[1], label: "c" }, { ...p3[2], label: "f" }])).toBe(false); // a, c, f: gaps
+    expect(ownPartsRun([{ ...p3[0], label: "b" }, { ...p3[1], label: "c" }])).toBe(false); // doesn't start at the first
+    expect(ownPartsRun([p3[0], { ...p3[1], box: p3[2].box }, { ...p3[2], box: p3[1].box }])).toBe(false); // out of order on the page
+    expect(planLesson({ ...lesson3(), problem_text: "" }, WHOLE, [p3[0], { ...p3[1], label: "c" }, { ...p3[2], label: "f" }]).parts).toHaveLength(1);
     expect(planLesson(lesson3(), WHOLE, [...parts3(), { label: "d", starts: "Repeat for No", box: { x: 170, y: 700, width: 440, height: 30 } }]).parts).toHaveLength(1);
     expect(planLesson(lesson3(), WHOLE, parts3().map((x) => ({ ...x, box: A }))).parts).toHaveLength(1);
     expect(planLesson(lesson3(), WHOLE, [parts3()[0], parts3()[1], { ...parts3()[2], box: { x: 900, y: 40, width: 200, height: 40 } }]).parts).toHaveLength(1);
