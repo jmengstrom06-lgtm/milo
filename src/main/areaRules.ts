@@ -43,7 +43,7 @@ export function clampRect(r: Rect, w: number, h: number, pad = 8): Rect {
 export type Located = { regions: { label: string; box: Rect }[]; pick: number };
 /** The AI's answer to "which one did they mean?" → one box, a question, or nothing useful. (pure) */
 /** Milo's own windows (his chat, notebook, cards) are never what the student needs help with. */
-export const isMiloRegion = (label: string) => /^\s*milo(?:'s)?\s+(?:chat|notebook|notes?|panel|window|card|cards|app|home base|library|answer|bubble)\b/i.test(String(label ?? ""));
+export const isMiloRegion = (label: string) => /^\s*milo(?:'s)?\s+(?:chat|notebook|notes?|panel|window|card|cards|app|home base|library|answer|bubble)\b|^\s*(?:chat|talking|conversation) with milo\b|^\s*milo\s*(?:\(|$)/i.test(String(label ?? ""));
 
 export function decideTarget(l: Located | null): { kind: "one"; label: string; box: Rect } | { kind: "ask"; options: { label: string; box: Rect }[] } | { kind: "none" } {
   const all = (l?.regions ?? []).filter((r) => r && r.label && r.box && r.box.width > 20 && r.box.height > 20).slice(0, 4);

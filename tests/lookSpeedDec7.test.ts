@@ -32,7 +32,7 @@ describe("Milo's own windows are never a choice", () => {
     expect(decideTarget({ regions: [hw], pick: -1 })).toEqual({ kind: "none" });
   });
   it("what counts as his own window", () => {
-    for (const l of ["Milo chat (right)", "Milo's notebook", "MILO panel"]) expect(isMiloRegion(l)).toBe(true);
+    for (const l of ["Milo chat (right)", "Milo's notebook", "MILO panel", "Chat with Milo (right)", "Milo (right)", "Milo"]) expect(isMiloRegion(l)).toBe(true);
     for (const l of ["Stats homework (left)", "Camilo's essay", "Kilometers worksheet", "Milo's Market case study", "Essay about Milo chat apps"]) expect(isMiloRegion(l)).toBe(false);
   });
 });

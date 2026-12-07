@@ -2430,8 +2430,9 @@ export default function App() {
       // the box, as soon as the problem is found (usually before he finishes the question)
       void prepP?.then((p) => {
         // the early check wasn't sure which window (he didn't ask, and won't now): the lesson takes a fresh look
+        if (run0 !== runId.current) return; // (something newer is running: its own early look is not ours to drop)
         if (!p.ok && (p as { which?: boolean }).which) return void window.milo.lookPrepareDrop?.();
-        if (run0 !== runId.current || !p.ok || !opening.current.pending(Date.now()) || lessonRef.current) return;
+        if (!p.ok || !opening.current.pending(Date.now()) || lessonRef.current) return;
         setBox(p.box);
         sw.mark("box_shown");
         const shown = p.box;
