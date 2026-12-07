@@ -101,6 +101,9 @@ describe("the words: which short lines are lesson controls (wakeGate.localComman
     ["Go backwards.", "cmd:back"],
     ["[BLANK_AUDIO] Next.", "cmd:next"],
     ["[BLANK_AUDIO]", null],
+    ["Next time.", null],
+    ["So what is next?", null],
+    ["Go back to the second slide.", null],
     ["What's for dinner?", null],
   ];
   for (const [said, want] of cases) it(`"${said}" -> ${want}`, () => expect(localCommand(said, LESSON)).toBe(want));

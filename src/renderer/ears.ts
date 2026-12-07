@@ -1095,7 +1095,7 @@ export class Ears {
     if (p > 0.25) this.onPause(Math.min(1, (p - 0.25) / 0.75));
     else this.onPause(0);
     const cap = this.mode === "always" ? MAX_FRAMES_HF : MAX_FRAMES;
-    const cmdLine = this.mode === "always" && this.speech.length <= CMD_LINE_FRAMES && !!this.commands();
+    const cmdLine = this.mode === "always" && this.gate === "pending" && this.speech.length <= CMD_LINE_FRAMES && !!this.commands(); // (never a line he is already listening to)
     const endQuiet = this.afterWakeLine() ? Math.ceil((afterWakeQuietMs("") * RATE) / 1000 / FRAME) : cmdLine ? CMD_END_SILENCE : END_SILENCE;
     if (this.quietRun >= endQuiet) this.finish(false, this.afterWakeLine() ? "silence_after_wake" : "silence");
     else if (this.noVoiceRun >= END_NO_VOICE) this.finish(false, "your_voice_stopped");
