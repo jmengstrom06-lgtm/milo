@@ -1,0 +1,90 @@
+// Dec 7, 12:20pm, Jake: "Milo didn't give much context ... on the notepad. Next didn't work one time ... he stayed
+// mute." The log: the lesson's steps were tagged a, b, b, b, c, c (every part had lines); "next" was heard and
+// logged as a move from A to B twice, and he said nothing. Each notebook line was 20 to 80 characters.
+// The gate: every part gets lines, a move never ends in silence, the notebook stands on its own. $0.
+import fs from "node:fs";
+import { describe, expect, it } from "vitest";
+import { MODE_RULES, PARTS_RULES, STREAM_TEACH_TOOL, TEACH_TOOL } from "../src/main/brain";
+import { LiveLesson, PartSession, adoptLessonParts, livePlan, planLesson } from "../src/main/lessonParts";
+
+const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
+const WHOLE = { x: 148, y: 480, width: 420, height: 376 };
+const PARTS = [
+  { label: "a", starts: "Find the mean", box: { x: 150, y: 520, width: 400, height: 60 } },
+  { label: "b", starts: "Find the median", box: { x: 150, y: 600, width: 400, height: 60 } },
+  { label: "c", starts: "Find the mode", box: { x: 150, y: 680, width: 400, height: 60 } },
+];
+const STEPS = ["a", "b", "b", "b", "c", "c"].map((part, i) => ({ part, say: `Part ${part}. Line ${i}.`, write: "w" }));
+
+describe("every part gets lines", () => {
+  it("the lesson is told so: each printed part at least one step, never stopping after the first", () => {
+    expect(PARTS_RULES).toMatch(/EVERY printed part gets at least one step\. Never stop after the first part/);
+    expect(MODE_RULES.teach).toMatch(/a problem with printed parts: 2 to 3 steps for EACH part/);
+  });
+  it("the finished plan and the plan on screen agree (Jake's Mac: the text was never copied, so one said 1 part and the other 3)", () => {
+    const fin = planLesson({ target_label: "37", steps: STEPS, problem_text: "" } as never, WHOLE, PARTS);
+    expect(fin.parts.map((p) => [p.label, p.steps])).toEqual([["A", [0]], ["B", [1, 2, 3]], ["C", [4, 5]]]);
+    const live = new LiveLesson(livePlan("", WHOLE, [], "37"), WHOLE);
+    expect(adoptLessonParts(live.plan, WHOLE, "", PARTS, 0)).toBe(true);
+    STEPS.forEach((s) => live.add(s as never));
+    expect(live.plan.parts.map((p) => [p.label, p.steps])).toEqual(fin.parts.map((p) => [p.label, p.steps]));
+  });
+});
+
+describe("a move never ends in silence", () => {
+  it("the lesson's own machinery: 'next' after the lesson finished speaks part B's first line", async () => {
+    const live = new LiveLesson(livePlan("", WHOLE, [], "37"), WHOLE);
+    adoptLessonParts(live.plan, WHOLE, "", PARTS, 0);
+    STEPS.forEach((s) => live.add(s as never));
+    live.endLines();
+    live.finish();
+    const said: string[] = [];
+    const session = new PartSession(live.plan, live.steps as never, WHOLE, "teach", {
+      more: (p: number, k: number) => live.waitFor(p, k),
+      say: async (t: string, onChunk: (c: number) => void) => void (said.push(t), onChunk(0)),
+      sleep: async () => {},
+      alive: () => true,
+      interrupted: () => false,
+      hush: () => {},
+      flow: () => false,
+      onStep: () => {},
+      onPart: () => {},
+    } as never);
+    expect(await session.go(0)).toEqual({ end: "waiting", next: 1 });
+    const mv = session.move({ kind: "next" });
+    expect(mv).toEqual({ go: 1, only: false });
+    said.length = 0;
+    await session.go(1);
+    expect(said.slice(0, 3)).toEqual(["Part b. Line 1.", "Part b. Line 2.", "Part b. Line 3."]);
+  });
+  const nav = app.slice(app.indexOf("nav: (nav, byHand = false) => {"), app.indexOf("// Problem order (A, B, C) unless they asked for one part."));
+  it("the app: a move whose run has gone stale, that throws, or that says nothing in 2.5 s is picked up again from that part", () => {
+    expect(app).toMatch(/const LESSON_SILENT_MS = 2500;/);
+    expect(nav).toMatch(/if \(!alive\) return again\("stale_run"\);/);
+    expect(nav).toMatch(/if \(saidCount\.current === before && partCtl\.current === ctl && id === runId\.current && \(plan\.parts\[to\]\?\.steps\.length \?\? 0\) > 0\) again\("silent"\);/);
+    expect(nav).toMatch(/await go\(to, only\)\.catch\(\(e\) => \{\s+bb\("lesson_go_error"/);
+    // picked up again = the same lesson, from the part they asked for (no new AI call)
+    expect(nav).toMatch(/lookRef\.current\(m, request, whole, byVoice, \{ preset: \{ ok: true, lesson: \{ \.\.\.L, intro: "" \}, box: whole, others: \[\], area: false, label: problemLabel\.current, plan \} as LookOk, startPart: to \}\);/);
+    expect(app).toMatch(/saidCount\.current\+\+;/);
+  });
+  it("the app: a part with no lines, and none coming, is worked out on their 'next' (he says so first)", () => {
+    expect(nav).toMatch(/if \(!\(plan\.parts\[to\]\?\.steps\.length \?\? 0\) && !\(more \? await more\(to, 0\) : false\)\) \{/);
+    expect(nav).toMatch(/await say\(label \? `Let me work out part \$\{label\}\.` : "Let me work that out\."\);/);
+  });
+  it("every recovery is in the log with counts only (never the lesson's words)", () => {
+    const state = nav.slice(nav.indexOf("const state = () =>"), nav.indexOf("const again ="));
+    expect(state).not.toMatch(/\.say|\.write|request|text/);
+  });
+});
+
+describe("the notebook stands on its own", () => {
+  it("each step's page: the idea, the formula with the problem's numbers, what it gives; never a bare number", () => {
+    expect(MODE_RULES.teach).toMatch(/"write" is the page the student studies from, so it has to stand on its own without the voice/);
+    expect(MODE_RULES.teach).toMatch(/never a bare number or a single symbol/);
+    const write = (TEACH_TOOL.input_schema.properties.steps as { items: { properties: { write: { description: string } } } }).items.properties.write.description;
+    expect(write).toMatch(/the idea in a few words, the formula with this problem's numbers, and what it gives/);
+    expect(write).not.toMatch(/Short\./);
+    // the streamed lesson uses the same step shape
+    expect(STREAM_TEACH_TOOL.input_schema.properties.steps).toBe(TEACH_TOOL.input_schema.properties.steps);
+  });
+});

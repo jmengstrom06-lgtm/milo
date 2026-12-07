@@ -114,6 +114,8 @@ const bb = (ev: string, data: Record<string, unknown> = {}) => {
   if (ev === "route_instant") sw.mark("route_done", { how: "local", kind: String(data.kind ?? "") });
   window.milo.log("app", ev, data);
 };
+/** A lesson move ("next", "go back", "part C") must have him talking within this long, or it is picked up again. */
+const LESSON_SILENT_MS = 2500;
 /** The fast look taught the lesson itself (look() has nothing left to do). */
 const LIVE_DONE = Symbol("live_done");
 /** The bare ask's question, said at once (the problem's number follows when the box lands). */
@@ -470,6 +472,7 @@ export default function App() {
   const boxRef = useRef<MiloBox | null>(null);
   const finishedRef = useRef(false);
   const lastSaid = useRef("");
+  const saidCount = useRef(0); // lines he has started saying (a lesson move that says nothing is caught by this)
   // "Milo got this wrong": the last few requests with Milo's answer to each (src/main/wrongReport.ts noteAsk /
   // noteReply), and which feature answered last, so "that's wrong" reports the right exchange
   const turns = useRef<Turn[]>([]);
@@ -754,6 +757,7 @@ export default function App() {
     if (!opts.progress) lastSaid.current = text; // ("say that again" never repeats "Reading problem 37")
     const t0 = Date.now();
     const myTok = ++sayTok.current; // (a line cut off by the next one must not unmute the mic while that one plays)
+    saidCount.current++;
     bb("say", { text, voiceOn: voiceRef.current, bargeIn: !opts.noBarge });
     ears.current?.mute(true, !opts.noBarge && !testDeaf.current); // don't let Milo hear himself
     wakeFlow.current?.cancel(); // (he's talking: the go-ahead window doesn't outlive a muted mic)
@@ -1114,8 +1118,41 @@ export default function App() {
           // again. NEVER a spoken "next": that can be anyone in the room, and looking again sends a picture.
           if (byHand && follower.current.view.gone) void lookAgainRef.current("nav");
           const mv = session.move(nav);
-          bb("lesson_nav", { nav: nav.kind, from: session.part, ...("go" in mv ? { to: mv.go } : "edge" in mv ? { edge: mv.edge } : { missing: mv.missing }) });
-          if ("go" in mv) return void go(mv.go, mv.only);
+          const alive = id === runId.current;
+          bb("lesson_nav", { nav: nav.kind, from: session.part, ...("go" in mv ? { to: mv.go } : "edge" in mv ? { edge: mv.edge } : { missing: mv.missing }), ...(alive ? {} : { stale: true }) });
+          if ("go" in mv) {
+            // A lesson move NEVER ends in silence. Dec 7, Jake's Mac: "next" was heard twice, the move was logged
+            // (from A to B), and he said nothing; part B had three lines ready. Whatever the cause, the lesson
+            // that is on screen is picked up again from the part they asked for.
+            const to = mv.go;
+            const only = mv.only;
+            const ctl = partCtl.current;
+            const state = () => ({ part: plan.parts[to]?.label ?? "", lines: plan.parts[to]?.steps.length ?? 0, steps: L.steps.length, parts: plan.parts.map((p) => p.steps.length).join(",") });
+            const again = (why: string) => {
+              bb("lesson_recover", { why, ...state() });
+              void lookRef.current(m, request, whole, byVoice, { preset: { ok: true, lesson: { ...L, intro: "" }, box: whole, others: [], area: false, label: problemLabel.current, plan } as LookOk, startPart: to });
+            };
+            if (!alive) return again("stale_run");
+            void (async () => {
+              // the part has no lines, and none are coming: work it out now (their "next" is the ask), never silence
+              if (!(plan.parts[to]?.steps.length ?? 0) && !(more ? await more(to, 0) : false)) {
+                if (partCtl.current !== ctl || id !== runId.current) return;
+                bb("lesson_recover", { why: "no_lines", ...state() });
+                const label = plan.parts[to]?.label ?? "";
+                await say(label ? `Let me work out part ${label}.` : "Let me work that out.");
+                return void lookRef.current(m, `${lastRequest.current || request}. Part ${label}.`, whole, byVoice);
+              }
+              const before = saidCount.current;
+              window.setTimeout(() => {
+                if (saidCount.current === before && partCtl.current === ctl && id === runId.current && (plan.parts[to]?.steps.length ?? 0) > 0) again("silent");
+              }, LESSON_SILENT_MS);
+              await go(to, only).catch((e) => {
+                bb("lesson_go_error", { message: String((e as Error)?.message ?? e).slice(0, 160), ...state() });
+                again("error");
+              });
+            })();
+            return;
+          }
           partRun.current++; // stop what he was saying, say why he can't move
           session.cancel();
           hush();

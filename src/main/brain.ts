@@ -53,9 +53,10 @@ This reply is talk only: nothing you say here opens, closes, sends or clicks any
 ${CACHE_BREAK}Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.
 Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.${convoPrompt(convo.snapshot())}`;
 
-const MODE_RULES: Record<Mode, string> = {
+export const MODE_RULES: Record<Mode, string> = {
   teach: `MODE = TEACH ME. Teach the method so the student can do it themselves.
-- 3 to 6 steps. Each step teaches one move. Show the work in "write".
+- 3 to 6 steps (a problem with printed parts: 2 to 3 steps for EACH part instead). Each step teaches one move.
+- "write" is the page the student studies from, so it has to stand on its own without the voice: name the idea or rule in a few words, then the formula with the problem's own numbers put in, then what that line gives. Two or three short lines per step (use \n between lines), never a bare number or a single symbol.
 - Do NOT state the final answer to the exact problem in the steps; stop one move before it.
 - "answer" = the final answer (kept hidden until the student asks).
 - "check_question" = ask the student to finish the last move themselves, e.g. "So what do you get for P(X < 75)?".`,
@@ -75,10 +76,11 @@ export const PARTS_RULES = `PARTS. If the target problem has sub-parts PRINTED o
 - Fill "parts": one entry per printed part, in printed order, each with the pixel box of just that part's own lines, and "starts" = the first words printed after its label.
 - Copy the problem's text into "problem_text" exactly as printed, labels included.
 - Tag every step with "part". Go through the parts in printed order (a, then b, then c), 1 to 3 steps per part, finishing a part before the next. Start a part's first "say" by naming it ("Part a.").
+- EVERY printed part gets at least one step. Never stop after the first part, and never leave a part for later.
 - If the student asks for one specific part, still list every printed part in "parts", but write steps for that part only.
 If the problem has NO printed part labels, leave "parts" empty and "part" empty. NEVER invent parts or labels that are not printed.`;
 
-const TEACH_TOOL = {
+export const TEACH_TOOL = {
   name: "teach_on_screen",
   description: "Locate the problem on the student's screen and produce Milo's lesson for it.",
   input_schema: {
@@ -110,7 +112,7 @@ const TEACH_TOOL = {
             write: {
               type: "string",
               description:
-                "What Milo writes in his notebook for this step. Short. Put math in LaTeX between single dollar signs, e.g. $z = \\frac{75-70}{10} = 0.5$.",
+                "What Milo writes in his notebook for this step: the idea in a few words, the formula with this problem's numbers, and what it gives. Two or three short lines. Put math in LaTeX between single dollar signs, e.g. $z = \\frac{75-70}{10} = 0.5$.",
             },
           },
           required: ["say", "write"],

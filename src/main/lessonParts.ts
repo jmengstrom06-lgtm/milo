@@ -136,7 +136,15 @@ export function planLesson(lesson: LessonLike, box: PBox, rawParts: RawPart[] = 
 
   // parts that can't be found are never shown and never announced: it is simply one problem
   const fail = (why: string) => single(why);
-  const checked = checkParts(String(lesson.problem_text ?? ""), box, rawParts);
+  let checked = checkParts(String(lesson.problem_text ?? ""), box, rawParts);
+  // The problem's text was not copied at all: the parts' own labels and first words are the text. Dec 7, Jake's Mac, every lesson: "claimed 3, kept 1, no_markers_in_text" for a lesson whose steps were
+  // tagged a, b, b, b, c, c. The lesson on screen had three parts (the live plan took them) and the finished
+  // plan had one. The same rule as adoptLessonParts, so the two always agree.
+  // Only when the text is missing altogether: a problem text that IS there and has no such labels still means
+  // the parts were made up (never shown).
+  if (!checked.ok && checked.why === "no_markers_in_text" && !String(lesson.problem_text ?? "").trim() && rawParts.length >= 2) {
+    checked = checkParts(rawParts.map((p) => `(${String(p.label ?? "").trim()}) ${String(p.starts ?? "").trim()}`).join("\n"), box, rawParts);
+  }
   if (!checked.ok) return fail(checked.why);
   const sorted = checked.sorted;
 
