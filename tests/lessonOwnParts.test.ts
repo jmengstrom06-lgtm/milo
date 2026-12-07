@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { adoptLessonParts, livePlan, LiveLesson } from "../src/main/lessonParts";
 import { runFastLook, StepReader, type LookEvent } from "../src/main/lookFast";
+import { STREAM_DO_TOOL, STREAM_TEACH_TOOL } from "../src/main/brain";
+import fs from "node:fs";
 
 // Dec 7, Jake's real run (session 06-17-42): the quick locate call found problem 37 but returned NO parts, so the
 // streamed lesson was taught as one box ("look_live parts: 1"), though the finished lesson had all 5 parts with
@@ -100,5 +102,22 @@ describe("the stream: parts are read before the first line", () => {
     expect(kinds.filter((k) => k === "parts")).toHaveLength(1);
     expect(kinds.indexOf("located")).toBeLessThan(kinds.indexOf("parts"));
     expect(kinds.indexOf("parts")).toBeLessThan(kinds.indexOf("step"));
+  });
+});
+
+describe("the streamed lesson really writes its parts before its lines", () => {
+  it("the stream's own tool lists parts before steps, and the head fields before both", () => {
+    const keys = Object.keys(STREAM_TEACH_TOOL.input_schema.properties);
+    expect(keys.indexOf("parts")).toBeGreaterThan(keys.indexOf("target"));
+    expect(keys.indexOf("parts")).toBeLessThan(keys.indexOf("steps"));
+  });
+  it("and its prompt asks for that order (no line telling it steps come first)", () => {
+    const src = fs.readFileSync("src/main/brain.ts", "utf8");
+    expect(src).toMatch(/found, target_label, target, topic, then "parts" \(every printed part with its box/);
+  });
+  it("do mode keeps the lines first (a part's answer is never written before the work)", () => {
+    const keys = Object.keys(STREAM_DO_TOOL.input_schema.properties);
+    expect(keys.indexOf("steps")).toBeLessThan(keys.indexOf("parts"));
+    expect(keys.sort()).toEqual(Object.keys(STREAM_TEACH_TOOL.input_schema.properties).sort());
   });
 });

@@ -72,7 +72,7 @@ const MODE_RULES: Record<Mode, string> = {
 
 /** Problems with printed parts: one region and its own lines per part, in printed order. Exported for tests. */
 export const PARTS_RULES = `PARTS. If the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c):
-- Fill "parts" FIRST, before "steps" (Milo's box moves to each part as he speaks it, so the boxes must come before the lines): one entry per printed part, in printed order, each with the pixel box of just that part's own lines, and "starts" = the first words printed after its label.
+- Fill "parts": one entry per printed part, in printed order, each with the pixel box of just that part's own lines, and "starts" = the first words printed after its label.
 - Copy the problem's text into "problem_text" exactly as printed, labels included.
 - Tag every step with "part". Go through the parts in printed order (a, then b, then c), 1 to 3 steps per part, finishing a part before the next. Start a part's first "say" by naming it ("Part a.").
 - If the student asks for one specific part, still list every printed part in "parts", but write steps for that part only.
@@ -100,25 +100,7 @@ const TEACH_TOOL = {
       target_label: { type: "string", description: "The number/letter printed on the page for the target question (e.g. '1', 'Q5', 'b'), or empty if it has none." },
       topic: { type: "string", description: "2 to 5 word title, e.g. 'Normal distribution z-score'." },
       intro: { type: "string", description: "One short spoken line Milo says when he lands, casual and hype." },
-      parts: {
-        type: "array",
-        description:
-          "Write this BEFORE steps (the box moves to each part as Milo speaks it). ONLY when the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c): one entry per printed part, in printed order. Empty for a problem with no printed parts. Never invent parts.",
-        items: {
-          type: "object",
-          properties: {
-            label: { type: "string", description: "The part's label exactly as printed, just the letter: 'a'." },
-            starts: { type: "string", description: "The first few words printed right after that label." },
-            answer: { type: "string", description: "DO mode: this part's final answer. Otherwise empty." },
-            x: { type: "number", description: "Pixel box of just this part's own lines (not the whole problem)." },
-            y: { type: "number" },
-            width: { type: "number" },
-            height: { type: "number" },
-          },
-          required: ["label", "starts", "x", "y", "width", "height"],
-        },
-      },
-            steps: {
+      steps: {
         type: "array",
         items: {
           type: "object",
@@ -134,7 +116,25 @@ const TEACH_TOOL = {
           required: ["say", "write"],
         },
       },
-problem_text: { type: "string", description: "The target problem's text copied exactly as printed, part labels included. Up to about 150 words." },
+      parts: {
+        type: "array",
+        description:
+          "ONLY when the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c): one entry per printed part, in printed order. Empty for a problem with no printed parts. Never invent parts.",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string", description: "The part's label exactly as printed, just the letter: 'a'." },
+            starts: { type: "string", description: "The first few words printed right after that label." },
+            answer: { type: "string", description: "DO mode: this part's final answer. Otherwise empty." },
+            x: { type: "number", description: "Pixel box of just this part's own lines (not the whole problem)." },
+            y: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
+          },
+          required: ["label", "starts", "x", "y", "width", "height"],
+        },
+      },
+      problem_text: { type: "string", description: "The target problem's text copied exactly as printed, part labels included. Up to about 150 words." },
       answer: { type: "string", description: "Final answer. Math in $...$ LaTeX allowed." },
       check_question: { type: "string" },
       summary: { type: "string" },
@@ -543,8 +543,10 @@ Return its pixel box, its printed label, its text, and its parts ONLY if sub-par
   );
 }
 
-/** The lesson tool with its fields in speaking order (the problem's label and box first, then the lines), so the
- *  stream hands over part A's lines while the rest is still being written. Milo already named the problem out
+/** The lesson tool with its fields in speaking order (the problem's label and box first, then its printed parts
+ *  with their boxes, then the lines), so the stream hands over part A's lines while the rest is still being
+ *  written. The parts come BEFORE the lines: the box moves to each letter as he speaks it, so their boxes must be
+ *  known first (Dec 7: with the lines first and a locate call that found no parts, a 5-part problem was one box). Milo already named the problem out
  *  loud, so there is no intro to wait for. */
 export const STREAM_TEACH_TOOL = (() => {
   const p = TEACH_TOOL.input_schema.properties;
@@ -553,10 +555,17 @@ export const STREAM_TEACH_TOOL = (() => {
     ...TEACH_TOOL,
     input_schema: {
       ...TEACH_TOOL.input_schema,
-      properties: { found, target_label, target, topic, steps, parts, problem_text, answer, check_question, summary, others, intro: { type: "string", description: "Leave empty: Milo already said which problem it is." } },
+      properties: { found, target_label, target, topic, parts, steps, problem_text, answer, check_question, summary, others, intro: { type: "string", description: "Leave empty: Milo already said which problem it is." } },
       required: ["found", "target_label", "topic", "steps", "answer", "check_question", "summary"],
     },
   };
+})();
+
+/** DO mode keeps the lines first: a part's "answer" lives in "parts", and an answer written before the work is
+ *  worked out is how wrong answers happen. (Its parts then come from the locate call, as before.) */
+export const STREAM_DO_TOOL = (() => {
+  const { found, target_label, target, topic, parts, steps, ...rest } = STREAM_TEACH_TOOL.input_schema.properties;
+  return { ...STREAM_TEACH_TOOL, input_schema: { ...STREAM_TEACH_TOOL.input_schema, properties: { found, target_label, target, topic, steps, parts, ...rest } } };
 })();
 
 /** The lesson, streamed: onPartial gets the tool input's JSON as it grows (lookFast.StepReader reads it). */
@@ -570,20 +579,21 @@ export async function streamLesson(
   signal?: AbortSignal,
   stream: typeof streamTool = streamTool
 ): Promise<ApiOk<TeachResult> | ApiErr> {
+  const tool = mode === "do" ? STREAM_DO_TOOL : STREAM_TEACH_TOOL;
   const system = `${persona()}
 You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome.
 Never say you can't type, click or fill things in: Milo can. This view explains ONE problem: if they asked for several, do the FIRST one, and never promise to go on or wait.
 Choosing the target question: a FOCUS box if given; else the one they name (a number like "4" or "number four", a letter, a topic); "this one" = under or nearest the POINTER; else the most prominent unanswered question.
 ${MODE_RULES[mode]}
 ${PARTS_RULES}
-Write the fields in this order: found, target_label, target, topic, then the steps one by one in speaking order (part a's steps first), then the rest. Milo already said which problem it is: leave "intro" empty and start right in on the first step.
+${mode === "do" ? `Write the fields in this order: found, target_label, target, topic, then the steps one by one in speaking order (part a's steps first), then the rest.` : `Write the fields in this order: found, target_label, target, topic, then "parts" (every printed part with its box; an empty list if the problem has none), then the steps one by one in speaking order (part a's steps first), then the rest.`} Milo already said which problem it is: leave "intro" empty and start right in on the first step.
 Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols, say numbers in words if needed).
 If there is nothing to help with, set found=false.`;
   const r = await stream<TeachResult>(
     {
       max_tokens: 4000,
       system,
-      tools: [STREAM_TEACH_TOOL],
+      tools: [tool],
       messages: [
         {
           role: "user",
@@ -601,12 +611,12 @@ If there is nothing to help with, set found=false.`;
         },
       ],
     },
-    STREAM_TEACH_TOOL.name,
+    tool.name,
     onPartial,
     signal
   );
   if (!r.ok) return r;
-  const out = unwrapJsonFields(r.data ?? ({} as TeachResult), STREAM_TEACH_TOOL.input_schema);
+  const out = unwrapJsonFields(r.data ?? ({} as TeachResult), tool.input_schema);
   out.steps = (Array.isArray(out.steps) ? out.steps : []).filter((s) => s && typeof s.say === "string" && s.say.trim());
   out.intro = noSetTalk(out.intro ?? "");
   out.summary = noSetTalk(out.summary ?? "");
