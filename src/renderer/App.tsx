@@ -322,8 +322,10 @@ export default function App() {
     let t = 0;
     const f = follower.current;
     const tick = async () => {
+      const asked = performance.now();
       const rc = await window.milo.regionCheck().catch(() => null);
       if (off || follower.current !== f) return;
+      if (rc && !rc.skip) f.took(performance.now() - asked, !!rc.quick);
       let next = 600;
       if (rc && !rc.skip) {
         const out = f.on(rc, Date.now());
@@ -5245,6 +5247,7 @@ export default function App() {
     // Hands-free privacy gate: "Milo" is checked ON this Mac before anything goes to the cloud (src/renderer/ears.ts).
     e.wakeCheck = (wav, cmds) => window.milo.wakeCheck(wav, cmds);
     e.prepareCheck = () => void window.milo.wakePrepare?.().catch(() => {});
+    e.restCheck = () => void window.milo.wakeRest?.();
     // A lesson's parts are up: "next", "go back", "repeat that", "just do part C" work with no "Milo", heard ON this
     // Mac (Dec 6: hands-free dropped "next" after "Ready for part B?" and Jake had to click). Nothing is sent.
     e.commands = () => commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });

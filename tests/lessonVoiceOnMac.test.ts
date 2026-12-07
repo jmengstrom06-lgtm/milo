@@ -281,3 +281,38 @@ describe("a quiet, short control at night (Dec 6, 11:40pm: 'next' never began a 
     expect(cmds).toEqual(["back"]);
   });
 });
+
+// Dec 7, 11:20am, Jake: "when I said go back, nothing happened", three times. The log: the on-device check heard
+// "go back" (cmd:back) each time, about a second into the line, and the line was then dropped as no_wake_word /
+// too_short. The check had run before the line's closing quiet began, so the line was a frame or two longer than
+// "the check plus the quiet at the end", and the control was thrown away.
+describe("a control heard a little before the line's closing quiet still counts (Dec 7)", () => {
+  const run = async () => {
+    let n = 0;
+    const check = vi.fn(async (_w: ArrayBuffer, cmds?: unknown) => (cmds && n++ === 0 ? "cmd:back" : "no") as Wake); // the first clip is "go back"
+    const made = makeEars(check);
+    const cmds: string[] = [];
+    made.e.commands = () => ({ lesson: true, waiting: false });
+    made.e.onLocalCommand = (c) => void cmds.push(c);
+    feed(made.e, 6, quiet);
+    feed(made.e, 10, voice);
+    feed(made.e, 6, quiet); // the first pause: the check starts, and answers while the line is still open
+    await flush();
+    expect(check).toHaveBeenCalledTimes(1);
+    return { ...made, cmds, finish: async () => (feed(made.e, 40, quiet), await flush()), feedMore: (k: number, mk: () => Float32Array) => feed(made.e, k, mk) };
+  };
+  it("'go back', then only quiet: he goes back (and nothing leaves the Mac)", async () => {
+    const t = await run();
+    await t.finish();
+    expect(t.cmds).toEqual(["back"]);
+    expect(t.got.drops).toEqual([]);
+    nothingLeftTheMac();
+  });
+  it("'go back' and then more talk in the same line: not a control (the whole-line rule holds)", async () => {
+    const t = await run();
+    t.feedMore(8, voice); // somebody keeps talking after what the check heard
+    await t.finish();
+    expect(t.cmds).toEqual([]);
+    nothingLeftTheMac();
+  });
+});

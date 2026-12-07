@@ -51,6 +51,29 @@ async function fluxAuth(): Promise<string | null> {
   return key ? `Token ${key}` : null;
 }
 
+// Dec 7, Jake's Mac: the first "Hey Milo" of a session waited 1.3 s for this pass before the connection could even
+// open (later ones 0.2 s). So while hands-free is ON the pass is kept fresh, on a clock. This asks OUR backend for
+// a pass and says nothing else: no audio, no words, and it does not depend on anything the mic hears. The
+// connection itself is still opened only after "Milo" is confirmed on this Mac.
+const WARM_EVERY_MS = 4 * 60_000;
+let warmTimer: ReturnType<typeof setInterval> | null = null;
+export function keepFluxReady(on: boolean): void {
+  if (warmTimer) clearInterval(warmTimer);
+  warmTimer = null;
+  if (!on) return;
+  const warm = () => {
+    if (!account().signedIn || (grant && grant.until > Date.now() + 5 * 60_000)) return;
+    const old = grant;
+    grant = null; // (under 5 minutes left: a new one; the old one is kept if that fails)
+    void fluxAuth()
+      .catch(() => null)
+      .then(() => void (grant ??= old));
+  };
+  warm();
+  warmTimer = setInterval(warm, WARM_EVERY_MS);
+  warmTimer.unref?.();
+}
+
 function url() {
   const q = new URLSearchParams({
     model: "flux-general-en",

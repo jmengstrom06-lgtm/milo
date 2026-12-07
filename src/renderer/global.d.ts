@@ -203,6 +203,8 @@ declare global {
       onFlux: (fn: (e: MiloFluxEvent) => void) => () => void;
       saveClip: (wav: ArrayBuffer, addressed: boolean) => void;
       wakePrepare: () => Promise<void>;
+      /** Hands-free turned off: stop keeping things ready for it. */
+      wakeRest: () => void;
       wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean } | null) => Promise<"woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}`>;
       wakeFeed: (pcm: ArrayBuffer, at: number) => Promise<import("./ears").EngineReply>;
       wakeReset: () => void;
@@ -274,7 +276,7 @@ declare global {
       lookPrepareDrop: () => void;
       onAskChunk: (fn: (c: { id: string; text: string }) => void) => () => void;
       /** Where the lesson's problem is now (found on the Mac from a screenshot: no AI, nothing leaves the Mac). */
-      regionCheck: () => Promise<{ ok: true; moved: boolean; found: boolean; from: MiloBox | null; to: MiloBox | null; partial: boolean; settled: boolean; ms: number; /** nothing to say this time (no lesson region, or it was just replaced): leave the box as it is */ skip?: boolean }>;
+      regionCheck: () => Promise<{ ok: true; moved: boolean; found: boolean; from: MiloBox | null; to: MiloBox | null; partial: boolean; settled: boolean; ms: number; /** nothing to say this time (no lesson region, or it was just replaced): leave the box as it is */ skip?: boolean; /** it was still where it was (the cheap check) */ quick?: boolean; /** ms the screenshot took */ cap?: number }>;
       /** "Look again": one small call finds the problem in a fresh picture. Only on the student's own move. */
       regionRelocate: () => Promise<{ ok: boolean; why?: string; from?: MiloBox; to?: MiloBox; changed?: boolean }>;
       /** The lesson is over (or a new look starts): stop watching its problem. */

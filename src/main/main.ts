@@ -28,7 +28,7 @@ import { Quitter, startQuitWatchdog } from "./quit";
 import { checkWake, sweepWakeTemp } from "./wakeGate";
 import { WakeEngine, wakeModelDir } from "./wakeEngine";
 import { localEars, onQuickFail } from "./onDevice";
-import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
+import { closeFlux, fluxAvailable, forceEndTurn, keepFluxReady, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
 import { bridgeConnected, call as ext, onExtensionConnected, registerNativeHost, startBridge } from "./bridge";
 import { findDoc } from "./findDoc";
@@ -85,7 +85,7 @@ import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
 import { callTool } from "./brain";
 import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
-import { COARSE_W, FINE_W, PEEK_SAME, PEEK_W, follow, peekDiff, peekRect, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
+import { COARSE_W, FINE_W, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
 import { models } from "./gateway";
 import { makeExam } from "./exam";
@@ -498,10 +498,6 @@ type Region = {
   request: string;
   app: string;
   last: Found | null;
-  /** a small screenshot taken while the problem sat still at `last`: the next check compares with it */
-  peek: Gray | null;
-  /** when the last full-size look was (the small one alone is trusted only for a short while) */
-  fullAt: number;
   relocAt: number;
   relocs: number;
 };
@@ -541,7 +537,7 @@ function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void 
   const was = lessonRegion;
   // the same lesson, the same picture (the streamed look sets it when the problem is found, and again at the end)
   if (was && was.src.deref() === shot.full && was.box.x === box.x && was.box.y === box.y && was.box.width === box.width && was.box.height === box.height && was.from === was.box) return void (was.label ||= label);
-  const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, peek: null, fullAt: 0, relocAt: 0, relocs: 0 };
+  const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, relocAt: 0, relocs: 0 };
   lessonRegion = r;
   if (!r.fol) bb("lesson", "box_follow_off", { why: "no_picture" }); // (a blank patch: the old moved / not moved check is used)
   // the app they are working in, never Milo himself (the tracker above looks every few seconds; the front app
@@ -560,20 +556,7 @@ ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: s
 // The lesson is over (or a new look starts): nothing is watched, and "look again" has nothing to act on.
 let regionEpoch = 0; // one per clear: a region-set that was still taking its picture when the lesson changed is dropped
 ipcMain.on("milo:region-clear", () => void (regionEpoch++, (lessonRegion = null)));
-/** A small, cheap screenshot (PEEK_W wide), only to tell whether anything changed. Never leaves the Mac. */
-async function peekScreen(): Promise<Gray | null> {
-  if (isPaused() || smokeOn()) return null;
-  if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") return null;
-  try {
-    const display = screen.getPrimaryDisplay();
-    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: PEEK_W, height: Math.round((PEEK_W * display.bounds.height) / display.bounds.width) } });
-    const src = sources.find((x) => x.display_id === String(display.id)) ?? sources[0];
-    return src && !src.thumbnail.isEmpty() ? grayOf(src.thumbnail) : null;
-  } catch {
-    return null;
-  }
-}
-type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; partial: boolean; settled: boolean; ms: number; skip?: boolean };
+type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; partial: boolean; settled: boolean; ms: number; skip?: boolean; quick?: boolean; cap?: number };
 function regionReply(R: Region, r: Found, settled: boolean, ms: number): RegionReply {
   const to = r.found ? { x: R.box.x + r.dx / R.pxPerPt, y: R.box.y + r.dy / R.pxPerPt, width: R.box.width, height: R.box.height } : null;
   return { ok: true, moved: !r.found, found: r.found, from: R.from, to, partial: r.found && r.partial, settled, ms };
@@ -603,32 +586,41 @@ ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
     return Math.round((c.user + c.system) / 1000); // CPU milliseconds this check used in this process
   };
   const stale = () => lessonRegion !== R || R.fol !== fol; // the lesson ended, or "look again" replaced the picture meanwhile
-  const A = await peekScreen();
-  if (stale()) return SKIP;
-  if (!A) return R.last ? regionReply(R, R.last, true, 0) : STILL; // can't see: leave the box as it is
-  const fullW = Math.round(screen.getPrimaryDisplay().bounds.width * R.pxPerPt);
-  // The small screenshot alone is enough when nothing changed, for a short while: a full look at least every
-  // PEEK_TRUST_MS (a tiny scroll can hide in the small picture), and a stricter "same" while the problem is gone
-  // (it may be coming back in a small pane).
-  const same = R.last?.found ? PEEK_SAME : PEEK_SAME / 3;
-  if (R.last && R.peek && Date.now() - R.fullAt < PEEK_TRUST_MS && peekDiff(A, R.peek, peekRect(fol, R.last, fullW, A)) <= same) return regionReply(R, R.last, true, cost());
+  // ONE screenshot per check (Dec 7, Jake's Mac: each screenshot takes about 0.3 s whatever its size, and a check
+  // that took three made the box 1 to 2 s late).
   const cap = await captureScreen(true);
   if (stale()) return SKIP;
-  if (!cap.ok) return R.last ? regionReply(R, R.last, true, 0) : STILL;
-  const r = follow(fol, viewsOf(cap.shot));
-  // still the same between two small screenshots, one before and one after the big one? Then the next checks can
-  // use the small one alone.
-  const B = await peekScreen();
-  if (stale()) return SKIP;
-  const rect = B ? peekRect(fol, r, cap.shot.full.getSize().width, B) : null;
-  R.peek = B && rect && peekDiff(A, B, rect) <= same ? B : null;
-  R.fullAt = Date.now();
+  if (!cap.ok) return R.last ? regionReply(R, R.last, true, 0) : STILL; // can't see: leave the box as it is
+  const capMs = Date.now() - t0;
+  // Still exactly where it was? Only the problem's own patch is read (cheap). Otherwise: a proper look.
+  let r: Found | null = null;
+  if (R.last?.found) {
+    try {
+      r = followStill(fol, patchOf(cap.shot, fol));
+    } catch {
+      r = null;
+    }
+  }
+  const quick = !!r;
+  r ??= follow(fol, viewsOf(cap.shot));
   const settled = sameFound(R.last, r);
-  if (!settled) bb("lesson", r.found ? "box_moved" : "box_hidden", r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial, ms: Date.now() - t0 } : { why: "not_on_screen", ms: Date.now() - t0 });
+  if (!settled) bb("lesson", r.found ? "box_moved" : "box_hidden", { ...(r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : { why: "not_on_screen" }), ms: Date.now() - t0, cap: capMs });
   R.last = r;
-  return regionReply(R, r, settled, cost());
+  return { ...regionReply(R, r, settled, cost()), quick, cap: capMs };
 });
-const PEEK_TRUST_MS = 1500;
+/** The full-size screenshot with only the problem's patch filled in (where it was found last, plus a pixel around):
+ *  all the quick "still there?" question needs. */
+function patchOf(shot: Shot, fol: Follow): Gray {
+  const z = shot.full.getSize();
+  const whole = fol.pieces[0].full;
+  const x0 = Math.max(0, fol.last.x - 2), y0 = Math.max(0, fol.last.y - 2);
+  const x1 = Math.min(z.width, fol.last.x + whole.w + 2), y1 = Math.min(z.height, fol.last.y + whole.h + 2);
+  const out: Gray = { w: z.width, h: z.height, d: new Uint8Array(z.width * z.height) };
+  if (x1 - x0 < 8 || y1 - y0 < 8) return out;
+  const part = grayOf(shot.full.crop({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }));
+  for (let y = 0; y < part.h; y++) out.d.set(part.d.subarray(y * part.w, (y + 1) * part.w), (y0 + y) * z.width + x0);
+  return out;
+}
 // "Look again": the problem isn't where the Mac can find it (zoomed, resized, a different layout). ONE small call
 // finds it in a fresh picture. Only ever on the student's own move (a tap, "next", "part C"): a picture of the
 // screen is never sent on its own because the page changed. At most once per RELOCATE_MS.
@@ -680,8 +672,6 @@ ipcMain.handle("milo:region-relocate", async (): Promise<{ ok: boolean; why?: st
   R.fol = fol;
   R.pxPerPt = cap.shot.pxPerPt;
   R.last = now;
-  R.peek = null;
-  R.fullAt = 0;
   done(true, "ok", { zoom: Math.round((box.width / R.from.width) * 100) });
   const reply = regionReply(R, now, true, 0);
   return { ok: true, from: R.from, to: reply.to ?? box, changed: false };
@@ -2729,7 +2719,11 @@ ipcMain.handle("milo:stt", async (_e, audio: ArrayBuffer) => {
 // "Hey Milo" is heard ON this Mac (whisper.cpp): nothing leaves the Mac until it says "Milo".
 onQuickFail(() => bb("ears", "whisper_quick_off", {})); // this Mac's whisper refused the quick settings: the normal ones from now on
 // hands-free just turned on: ready the on-device name check now (it re-checks its model once per launch)
-ipcMain.handle("milo:wake-prepare", () => void localEars.prepare());
+ipcMain.handle("milo:wake-prepare", () => {
+  keepFluxReady(true); // hands-free is on: the pass for live words is kept fresh (a clock, nothing the mic hears)
+  void localEars.prepare();
+});
+ipcMain.on("milo:wake-rest", () => keepFluxReady(false));
 ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer, cmds?: { lesson?: unknown; waiting?: unknown }) => {
   if (!(wav instanceof ArrayBuffer)) return "no";
   const ctx = cmds && typeof cmds === "object" ? { lesson: cmds.lesson === true, waiting: cmds.waiting === true } : null;

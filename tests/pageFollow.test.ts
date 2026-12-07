@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COARSE_W, FINE_W, cropGray, findPatch, follow, startFollow, texture, type Gray, type Views } from "../src/main/pageFollow";
+import { COARSE_W, FINE_W, cropGray, findPatch, follow, followStill, startFollow, texture, type Gray, type Views } from "../src/main/pageFollow";
 
 // Dec 7, Jake's run: the box was on part A; he scrolled; the box was hidden and "next" drew no box for B or C.
 // The box now follows the problem's picture, found on the Mac. $0: drawn pictures, no AI, no screen.
@@ -88,11 +88,11 @@ describe("the problem is found again after the page moves", () => {
       const left = rnd() < 0.3 ? Math.round(rnd() * 300) : 0;
       const r = follow(f, both(screenAt(P, top, left)));
       const y = 600 - top; // where the problem's top is on screen now
-      const halfOn = (y >= 0 && y + 200 <= 900) || (y + 200 >= 0 && y + 400 <= 900); // at least one half is on screen
+      const bandOn = [0, 133, 266].some((b) => y + b >= 0 && y + b + 134 <= 900); // at least one band of it is on screen
       if (r.found) {
         found++;
         expect([r.dx, r.dy]).toEqual([left, 300 - top]);
-      } else expect(halfOn).toBe(false);
+      } else expect(bandOn).toBe(false);
     }
     expect(found).toBeGreaterThan(30);
   });
@@ -103,6 +103,22 @@ describe("the problem is found again after the page moves", () => {
   it("half off the bottom, too", () => {
     const r = follow(start(), both(screenAt(P, -50))); // its bottom is 150 px below the screen
     expect(r).toEqual({ found: true, dx: 0, dy: 350, partial: true });
+  });
+  it("Dec 7, Jake: only the bottom strip of the problem is still on screen (its number is cut off): still followed", () => {
+    const r = follow(start(), both(screenAt(P, 850))); // 250 of its 400 px are above the screen
+    expect(r).toEqual({ found: true, dx: 0, dy: -550, partial: true });
+  });
+  it("...and only its top strip, at the bottom of the screen", () => {
+    const r = follow(start(), both(screenAt(P, -160))); // 760 + 140 = 900: just its first band shows
+    expect(r).toEqual({ found: true, dx: 0, dy: 460, partial: true });
+  });
+  it("the quick question (still where it was?) needs only the problem's own patch, and says so when it moved", () => {
+    const f = start();
+    const s0 = screenAt(P, 300);
+    const patch: Gray = { w: 1440, h: 900, d: new Uint8Array(1440 * 900) }; // everything else blank
+    for (let y = 298; y < 702; y++) patch.d.set(s0.d.subarray(y * 1440 + 58, y * 1440 + 902), y * 1440 + 58);
+    expect(followStill(f, patch)).toEqual({ found: true, dx: 0, dy: 0, partial: false });
+    expect(followStill(f, screenAt(P, 340))).toBeNull(); // moved: a proper look is needed
   });
   it("scrolled away (the problem is off screen): not found, never a box on the wrong spot", () => {
     const s = both(screenAt(P, 1900));

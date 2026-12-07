@@ -163,8 +163,11 @@ export type Views = { coarse: Gray; fine: Gray; full: Gray };
 /** One picture to look for: the whole problem, or its top or bottom half (so the box still follows when the
  *  problem is partly scrolled off). `off` = where this piece starts inside the problem (full pixels). */
 type Piece = { coarse: Gray; fine: Gray; full: Gray; off: Pos };
+/** A band is at least this tall (full pixels), and there are at most this many. */
+export const BAND_MIN = 110;
+export const BANDS_MAX = 8;
 export type Follow = {
-  /** the whole problem first, then its halves */
+  /** the whole problem first, then bands of it */
   pieces: Piece[];
   /** where the problem sat (full screenshot pixels) when the lesson looked */
   at: Pos;
@@ -198,18 +201,32 @@ export function startFollow(v: Views, box: { x: number; y: number; width: number
   const at = { x, y };
   const whole = piece(v, soft, x, y, box.width, box.height, at);
   if (!whole) return null;
+  // ...and bands of it, top to bottom: when only a strip of the problem is still on screen (Dec 7, Jake: "even if
+  // problem 37 was cut off the page, it was still the same problem"), a band that IS on screen finds it.
   const pieces = [whole];
-  const half = Math.floor(whole.full.h / 2);
-  if (half >= 120) {
-    for (const p of [piece(v, soft, x, y, whole.full.w, half, at), piece(v, soft, x, y + half, whole.full.w, whole.full.h - half, at)]) if (p) pieces.push(p);
+  const n = Math.min(BANDS_MAX, Math.floor(whole.full.h / BAND_MIN));
+  if (n >= 2) {
+    const bh = Math.floor(whole.full.h / n);
+    for (let i = 0; i < n; i++) {
+      const p = piece(v, soft, x, y + i * bh, whole.full.w, i === n - 1 ? whole.full.h - i * bh : bh, at);
+      if (p) pieces.push(p); // (a blank band has nothing to recognize: skipped)
+    }
   }
   return { pieces, at, last: { x, y } };
 }
 
-export type Found = { found: true; dx: number; dy: number; /** only half of the problem is on screen */ partial: boolean } | { found: false };
+export type Found = { found: true; dx: number; dy: number; /** only a part of the problem is on screen */ partial: boolean } | { found: false };
 /** Where the problem is now, as a shift from where the lesson saw it, in full screenshot pixels.
  *  found false = it isn't on screen (scrolled away, another app, a different page). Updates `last`. */
 export function follow(f: Follow, v: Views): Found {
+  return followIn(f, v, false) ?? { found: false };
+}
+/** The quick question: is it still exactly where it was last? Only the full-size picture is needed, and only the
+ *  problem's own patch of it (the rest may be blank). null = not there: look properly (follow). */
+export function followStill(f: Follow, full: Gray): Found | null {
+  return followIn(f, { full, coarse: full, fine: full }, true);
+}
+function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
   const kc = v.coarse.w / v.full.w;
   const kf = v.fine.w / v.full.w;
   const k = v.fine.w / v.coarse.w;
@@ -221,7 +238,7 @@ export function follow(f: Follow, v: Views): Found {
     const whole = f.pieces[0].full;
     const done = (hit: Pos, still = false): Found | null => {
       const at = { x: hit.x - p.off.x, y: hit.y - p.off.y };
-      // A half is only an answer when the problem really is partly off screen, and then EVERY part of it that is
+      // A band is only an answer when the problem really is partly off screen, and then EVERY part of it that is
       // on screen must look the same (a look-alike problem that shares a heading or a figure is not it).
       if (i > 0 && at.x >= 0 && at.y >= 0 && at.x + whole.w <= v.full.w && at.y + whole.h <= v.full.h) return null;
       if (i > 0 && badShare(v.full, whole, at.x, at.y) > (still ? BAD_MAX_STILL : BAD_MAX)) return null;
@@ -235,6 +252,7 @@ export function follow(f: Follow, v: Views): Found {
       const got = here && here.score <= MATCH_MAX && badShare(v.full, p.full, here.x, here.y) <= BAD_MAX_STILL ? done(here, true) : null;
       if (got) return got;
     }
+    if (stillOnly) continue;
     // 2) the shrunken pictures suggest where it went
     soft ??= soften(v.coarse);
     const c = bestPlace(soft, p.coarse, { x: near.x * kc, y: near.y * kc });
@@ -247,33 +265,10 @@ export function follow(f: Follow, v: Views): Found {
     const got = really(v.full, p.full, hit) ? done(hit) : null;
     if (got) return got;
   }
-  return { found: false };
+  return null;
 }
 
-// ---- the cheap look: has anything changed? ---------------------------------------------------------------
-// Following costs a full-size screenshot. Between moves, a small screenshot (PEEK_W wide) is enough to tell that
-// nothing changed, so the full one is skipped. (pure helpers; the screenshots are taken in main.ts)
-export const PEEK_W = 640;
-export const PEEK_SAME = 3;
 export type Rect = { x: number; y: number; width: number; height: number };
-/** Average difference between two small screenshots inside `r` (their own pixels). 255 = can't compare. (pure) */
-export function peekDiff(a: Gray | null, b: Gray | null, r: Rect): number {
-  if (!a || !b || a.w !== b.w || a.h !== b.h) return 255;
-  const x0 = Math.max(0, Math.floor(r.x)), y0 = Math.max(0, Math.floor(r.y));
-  const x1 = Math.min(a.w, Math.ceil(r.x + r.width)), y1 = Math.min(a.h, Math.ceil(r.y + r.height));
-  if (x1 - x0 < 4 || y1 - y0 < 4) return 255;
-  let sum = 0;
-  for (let y = y0; y < y1; y++) for (let i = y * a.w + x0, e = y * a.w + x1; i < e; i++) sum += Math.abs(a.d[i] - b.d[i]);
-  return sum / ((x1 - x0) * (y1 - y0));
-}
-/** Where to watch in the small screenshot: the problem where it was found (plus a margin), or, when it is not on
- *  screen, everything (any change could be it coming back). (pure) */
-export function peekRect(f: Follow, found: Found, fullW: number, peek: { w: number; h: number }): Rect {
-  if (!found.found) return { x: 0, y: 0, width: peek.w, height: peek.h };
-  const k = peek.w / fullW;
-  const whole = f.pieces[0].full;
-  return { x: f.last.x * k - 2, y: f.last.y * k - 2, width: whole.w * k + 4, height: whole.h * k + 4 };
-}
 
 /** The lesson's boxes, moved to where the problem is now. `from` = the problem's box when the lesson looked,
  *  `to` = its box now (a scroll or a drag only changes x and y; a zoom changes the size too). (pure) */

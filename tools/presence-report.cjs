@@ -187,6 +187,9 @@ function report(file) {
     const worst = c.worst == null ? "-" : `${c.worst}${unit}`;
     console.log(`  ${c.name.padEnd(15)}  ${worst.padStart(8)}  ${`${c.name === "box_watch" ? "<" : "<="} ${c.target}${unit}`.padStart(9)}  ${String(c.n).padStart(5)}  ${c.ok == null ? "not measured" : c.ok ? "pass" : "FAIL"}`);
   }
+  // how long one look at the page took (the screenshot is nearly all of it): the box can't follow faster than this
+  const w = readEvents(fs.readFileSync(file, "utf8")).filter((e) => e.src === "app" && e.ev === "box_watch").pop();
+  if (w && w.look_ms != null) console.log(`  one look at the page: ${w.look_ms} ms on average, ${w.look_max_ms} ms at worst (${w.quick} of ${w.checks} were the quick kind)`);
   const v = verdict(checks);
   console.log(`  RESULT: ${v}${v === "NOT MEASURED" ? " (say \"Hey Milo\" and a request in this build first)" : ""}`);
   return v;

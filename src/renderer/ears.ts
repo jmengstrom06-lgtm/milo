@@ -307,7 +307,9 @@ export class Ears {
       });
   }
   /** Check the part of the line not checked yet (from ~1 s before it, so a word on the seam isn't lost). */
+  private cmdSeen: { r: WakeResult; from: number; to: number } | null = null;
   private startCheck() {
+    this.cmdSeen = null; // (a newer check decides)
     const id = this.uttId;
     const before = this.checkedTo;
     const from = Math.max(0, before - WAKE_OVERLAP);
@@ -325,6 +327,10 @@ export class Ears {
         this.checkedTo = before;
         this.retryAt = this.speech.length + PAUSE_CHECK * 3;
       } else if (isWoke(r) && this.gate === "pending") this.wokeMidLine(r, from, to);
+      // A lesson control heard while the line is still going (its closing quiet isn't over yet): kept for the
+      // end of the line, which decides whether it was the WHOLE line. (Dec 7, Jake: "go back" was heard by this
+      // check three times and forgotten each time, because the answer came before the line ended.)
+      else if (isCommand(r)) this.cmdSeen = { r, from, to };
       return r;
     });
     this.scan = p;
@@ -528,11 +534,14 @@ export class Ears {
 
   /** Get the on-device name check ready (it re-checks its model once per launch, which takes seconds). */
   prepareCheck: (() => void) | null = null;
+  /** Hands-free is off: whatever was kept ready for it can rest. */
+  restCheck: (() => void) | null = null;
   async setMode(mode: EarMode) {
     this.mode = mode;
     // Hands-free on: start that now, not at the first "Milo" (Dec 6: a 0.998 "Hey Milo" 8 s after launch was
     // refused because the check wasn't ready yet; with no check nothing may be sent, so he just didn't answer).
     if (mode === "always") this.prepareCheck?.();
+    else this.restCheck?.();
     this.resetUtterance();
     this.idleFrames = 0;
     // the engine starts over: a gap in its clock, so no second of old audio is joined to new audio
@@ -653,6 +662,7 @@ export class Ears {
     this.uttAfterWake = false;
     this.lastPartial = "";
     this.scan = null;
+    this.cmdSeen = null;
     this.scanFrom = 0;
     this.scanTo = 0;
     this.scanBefore = 0;
@@ -1157,6 +1167,8 @@ export class Ears {
     const confirm = this.confirmLine;
     this.confirmLine = false;
     const scan = this.scan;
+    const cmdSeen = this.cmdSeen;
+    this.cmdSeen = null;
     const scanFrom = this.scanFrom;
     const scanTo = this.scanTo;
     const scanBefore = this.scanBefore;
@@ -1233,13 +1245,18 @@ export class Ears {
       // (a lesson is up: a short "next" has no name in it, so the on-device check still hears it out)
       if (covered && !this.commands()) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
       void (async () => {
-        let r: WakeResult = scan ? await scan : "no";
-        let from = scanFrom;
-        let to = scan ? scanTo : 0;
+        let r: WakeResult = scan ? await scan : cmdSeen ? cmdSeen.r : "no";
+        let from = scan || !cmdSeen ? scanFrom : cmdSeen.from;
+        let to = scan ? scanTo : cmdSeen ? cmdSeen.to : 0;
         const covered = r === "busy" ? scanBefore : checkedTo; // a check that never ran covered nothing
         // A control counts only when ONE check heard the whole (short) line from its start: "Next... Milo, what
         // time is it?" or "Again. <a minute of chat>" is not a control (the rest is checked as usual).
-        const wholeLine = (f: number, t: number) => f === 0 && frames.length - t <= quietAtEnd && seconds <= CMD_MAX_S && voiced * FRAME <= RATE * CMD_MAX_VOICED_S;
+        // (Dec 7, Jake: "go back" was heard by a check that ran just before the line's last quiet second ended, the
+        // line was one frame longer than "the check plus the quiet", and the control was thrown away, three times.
+        // What matters is that nobody SPOKE after what the check heard: a silent tail of any length is fine.)
+        const on = Math.max(0.011, this.floor * 2);
+        const spokenAfter = (t: number) => frames.slice(t).filter((x) => frameRms(x) > on).length;
+        const wholeLine = (f: number, t: number) => f === 0 && (frames.length - t <= quietAtEnd || spokenAfter(t) <= 1) && seconds <= CMD_MAX_S && voiced * FRAME <= RATE * CMD_MAX_VOICED_S;
         if (isCommand(r) && !wholeLine(from, to)) r = "no";
         // What the checks so far haven't covered (more than just the quiet at the end): one last check.
         if (!isWoke(r) && !isCommand(r) && r !== "unavailable" && checks < MAX_CHECKS_LINE && frames.length - covered > quietAtEnd) {

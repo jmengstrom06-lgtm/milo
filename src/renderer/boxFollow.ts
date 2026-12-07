@@ -7,8 +7,8 @@ export type FBox = { x: number; y: number; width: number; height: number };
 export type RegionCheck = { found: boolean; from: FBox | null; to: FBox | null; partial?: boolean; settled?: boolean; ms?: number };
 
 /** How soon to look again: nothing is moving / it just moved / the problem is not on screen. */
-export const IDLE_MS = 200;
-export const MOVING_MS = 120;
+export const IDLE_MS = 250;
+export const MOVING_MS = 60;
 export const GONE_MS = 1000;
 
 export type FollowView = {
@@ -28,6 +28,15 @@ export class BoxFollower {
   private movedAt = 0; // when the last change was seen
   private lastAt = 0; // when the answer before this one came
   private bound = 0; // the longest the box can have been out of place after the page last moved (measured)
+  private wallMs = 0; // clock time the looks took, all together
+  private slowest = 0;
+  private quicks = 0;
+  /** How long one look took on the clock (asking main, the screenshot, the answer), and whether it was the quick kind. */
+  took(ms: number, quick: boolean) {
+    this.wallMs += ms;
+    this.slowest = Math.max(this.slowest, ms);
+    if (quick) this.quicks++;
+  }
   private checks = 0;
   private busyMs = 0;
   private since = 0;
@@ -77,7 +86,7 @@ export class BoxFollower {
    *  (main reports each check's CPU milliseconds in its own process; the screenshot itself is partly the system's). */
   cost(now: number): FollowLog | null {
     if (!this.checks || now <= this.since) return null;
-    return ["box_watch", { checks: this.checks, ms: Math.round(this.busyMs), cpu_pct: Math.round((this.busyMs / (now - this.since)) * 1000) / 10 }];
+    return ["box_watch", { checks: this.checks, quick: this.quicks, ms: Math.round(this.busyMs), cpu_pct: Math.round((this.busyMs / (now - this.since)) * 1000) / 10, look_ms: Math.round(this.wallMs / this.checks), look_max_ms: Math.round(this.slowest) }];
   }
 }
 

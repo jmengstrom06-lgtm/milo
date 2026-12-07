@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BoxFollower, GONE_MS, IDLE_MS, MOVING_MS, PAGE_CHANGED_LINE, placed, scrollBackLine } from "../src/renderer/boxFollow";
-import { moveBox, sameShape, peekDiff, type Gray } from "../src/main/pageFollow";
+import { moveBox, sameShape } from "../src/main/pageFollow";
 
 // Dec 7, Jake's run: box on part A, he scrolled, the box was hidden for good and B and C got no box. $0, no screen.
 const P = { x: 100, y: 300, width: 800, height: 400 }; // the problem when the lesson looked
@@ -118,21 +118,15 @@ describe("the problem is not on screen", () => {
 describe("watching is cheap", () => {
   it("the cost goes in the log: checks, and the share of one core", () => {
     const f = new BoxFollower();
-    for (let t = 0; t < 60_000; t += IDLE_MS) f.on(found(0, true, 4), t);
+    for (let t = 0; t < 60_000; t += IDLE_MS) {
+      f.on(found(0, true, 5), t);
+      f.took(280, true);
+    }
     const c = f.cost(60_000)!;
     expect(c[0]).toBe("box_watch");
-    expect(c[1]).toEqual({ checks: 60_000 / IDLE_MS, ms: (60_000 / IDLE_MS) * 4, cpu_pct: 2 }); // (4 CPU ms per quiet look, 5 looks a second = 2%)
-  });
-  it("two small screenshots of a still page are 'the same'; a scrolled one is not", () => {
-    const g = (shift: number): Gray => {
-      const d = new Uint8Array(64 * 40);
-      for (let y = 0; y < 40; y++) for (let x = 0; x < 64; x++) d[y * 64 + x] = (y + shift) % 6 < 3 ? 40 : 240;
-      return { w: 64, h: 40, d };
-    };
-    const all = { x: 0, y: 0, width: 64, height: 40 };
-    expect(peekDiff(g(0), g(0), all)).toBe(0);
-    expect(peekDiff(g(0), g(2), all)).toBeGreaterThan(3);
-    expect(peekDiff(g(0), null, all)).toBe(255);
+    const n = 60_000 / IDLE_MS;
+    // (5 CPU ms per quiet look, 4 looks a second = 2%; each look took 280 ms on the clock: the screenshot)
+    expect(c[1]).toEqual({ checks: n, quick: n, ms: n * 5, cpu_pct: 2, look_ms: 280, look_max_ms: 280 });
   });
 });
 
@@ -157,7 +151,8 @@ describe("wiring: the box follows on the Mac, and a picture is only ever sent on
   });
   it("watching uses local screenshots only: no AI call, nothing sent", () => {
     expect(check).not.toMatch(/locateProblem|teachFromScreen|streamLesson|focusFor|callTool|fetch\(/);
-    expect(check).toMatch(/peekScreen\(\)/); // the cheap look first
+    expect(check.match(/captureScreen\(true\)/g)?.length).toBe(2); // ONE screenshot per check (the other is the old blank-patch path)
+    expect(check).toMatch(/followStill\(fol, patchOf\(cap\.shot, fol\)\)/); // the cheap question first
   });
   it("'look again' (the one call that sends a picture) runs only from a tap or a lesson move, never from the watcher", () => {
     const calls = [...app.matchAll(/lookAgainRef\.current\("(\w+)"\)/g)].map((m) => m[1]).sort();
@@ -196,13 +191,12 @@ describe("wiring: the box follows on the Mac, and a picture is only ever sent on
     const reset = app.slice(app.indexOf("const followReset = () => {"), app.indexOf("const applyFollow"));
     expect(reset).toMatch(/window\.milo\.regionClear\?\.\(\);/);
     expect(check).toMatch(/const stale = \(\) => lessonRegion !== R \|\| R\.fol !== fol;/);
-    expect(check.match(/if \(stale\(\)\) return SKIP;/g)?.length).toBe(3); // (skip: the box is left exactly as it is)
+    expect(check.match(/if \(stale\(\)\) return SKIP;/g)?.length).toBe(1); // (skip: the box is left exactly as it is)
     expect(app).toMatch(/if \(rc && !rc\.skip\) \{/);
     // a lesson made earlier (one of a set, a retry) is followed too: main is told which problem is up
     expect(app).toMatch(/if \(opts\.preset && opts\.preset\.ok && opts\.preset\.box\) void window\.milo\.regionSet\?\.\(/);
-    const set = main.slice(main.indexOf('ipcMain.handle("milo:region-set"'), main.indexOf("/** A small, cheap screenshot"));
+    const set = main.slice(main.indexOf('ipcMain.handle("milo:region-set"'), main.indexOf("type RegionReply = "));
     expect(set).not.toMatch(/locateProblem|teachFromScreen|streamLesson|focusFor/); // local only
-    expect(check).toMatch(/Date\.now\(\) - R\.fullAt < PEEK_TRUST_MS/); // the small screenshot alone is trusted only briefly
     expect(app).toMatch(/\}, \[followOn, followGen\]\);/);
   });
   it("the streamed lesson starts following when the box goes up, not only when the lesson ends", () => {
