@@ -586,14 +586,11 @@ export class Ears {
 
   /** Get the on-device name check ready (it re-checks its model once per launch, which takes seconds). */
   prepareCheck: (() => void) | null = null;
-  /** Hands-free is off: whatever was kept ready for it can rest. */
-  restCheck: (() => void) | null = null;
   async setMode(mode: EarMode) {
     this.mode = mode;
     // Hands-free on: start that now, not at the first "Milo" (Dec 6: a 0.998 "Hey Milo" 8 s after launch was
     // refused because the check wasn't ready yet; with no check nothing may be sent, so he just didn't answer).
     if (mode === "always") this.prepareCheck?.();
-    else this.restCheck?.();
     if (mode !== "always") this.closeEarly("mode");
     this.resetUtterance();
     this.idleFrames = 0;

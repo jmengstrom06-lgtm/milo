@@ -32,10 +32,9 @@ export function onFlux(fn: (e: FluxEvent) => void) {
 
 // Signed in: a 10-minute Deepgram token from the backend (our key never touches the Mac).
 let grant: { token: string; until: number } | null = null;
-async function fluxAuth(fresh = false): Promise<string | null> {
+async function fluxAuth(): Promise<string | null> {
   if (account().signedIn) {
-    // (fresh: a new pass is fetched early; the one in hand stays usable until the new one arrives)
-    if (!fresh && grant && grant.until > Date.now() + 30_000) return `Bearer ${grant.token}`;
+    if (grant && grant.until > Date.now() + 30_000) return `Bearer ${grant.token}`;
     try {
       const res = await backend("deepgram-token", { body: "{}" });
       if (res?.ok) {
@@ -50,27 +49,6 @@ async function fluxAuth(fresh = false): Promise<string | null> {
   }
   const key = process.env.DEEPGRAM_API_KEY;
   return key ? `Token ${key}` : null;
-}
-
-// Dec 7, Jake's Mac: the first "Hey Milo" of a session waited 1.3 s for this pass before the connection could even
-// open (later ones 0.2 s). So while hands-free is ON the pass is kept fresh, on a clock. This asks OUR backend for
-// a pass and says nothing else: no audio, no words, and it does not depend on anything the mic hears. The
-// connection itself is opened when his name is probably heard (ears.ts openEarly); audio goes only after "Milo" is
-// confirmed on this Mac.
-const WARM_EVERY_MS = 4 * 60_000;
-let warmTimer: ReturnType<typeof setInterval> | null = null;
-export function keepFluxReady(on: boolean, resting: () => boolean = () => false): void {
-  if (warmTimer) clearInterval(warmTimer);
-  warmTimer = null;
-  if (!on) return;
-  const warm = () => {
-    if (resting()) return; // Milo is paused: nothing runs, this included
-    if (!account().signedIn || (grant && grant.until > Date.now() + 5 * 60_000)) return;
-    void fluxAuth(true).catch(() => {});
-  };
-  warm();
-  warmTimer = setInterval(warm, WARM_EVERY_MS);
-  warmTimer.unref?.();
 }
 
 function url() {

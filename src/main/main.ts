@@ -28,7 +28,7 @@ import { Quitter, startQuitWatchdog } from "./quit";
 import { checkWake, sweepWakeTemp } from "./wakeGate";
 import { WakeEngine, wakeModelDir } from "./wakeEngine";
 import { localEars, onQuickFail } from "./onDevice";
-import { closeFlux, fluxAvailable, forceEndTurn, keepFluxReady, onFlux, openFlux, sendAudio } from "./flux";
+import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
 import { bridgeConnected, call as ext, onExtensionConnected, registerNativeHost, startBridge } from "./bridge";
 import { findDoc } from "./findDoc";
@@ -2745,11 +2745,7 @@ ipcMain.handle("milo:stt", async (_e, audio: ArrayBuffer) => {
 // "Hey Milo" is heard ON this Mac (whisper.cpp): nothing leaves the Mac until it says "Milo".
 onQuickFail(() => bb("ears", "whisper_quick_off", {})); // this Mac's whisper refused the quick settings: the normal ones from now on
 // hands-free just turned on: ready the on-device name check now (it re-checks its model once per launch)
-ipcMain.handle("milo:wake-prepare", () => {
-  keepFluxReady(true, isPaused); // hands-free is on: the pass for live words is kept fresh (a clock, nothing the mic hears)
-  void localEars.prepare();
-});
-ipcMain.on("milo:wake-rest", () => keepFluxReady(false));
+ipcMain.handle("milo:wake-prepare", () => void localEars.prepare());
 ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer, cmds?: { lesson?: unknown; waiting?: unknown }) => {
   if (!(wav instanceof ArrayBuffer)) return "no";
   const ctx = cmds && typeof cmds === "object" ? { lesson: cmds.lesson === true, waiting: cmds.waiting === true } : null;

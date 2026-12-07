@@ -205,25 +205,22 @@ describe("npm run presence: PASS or FAIL from the log", () => {
   });
 });
 
-describe("the pass for live words is kept fresh while hands-free is on (Dec 7: the first open waited 1.3 s for it)", () => {
+// Dec 7: a first version kept the pass for live words fresh on a clock while hands-free was on. The real-app smoke
+// test (smoke flow "listening") rightly failed it: with hands-free on and nobody saying "Milo", NOTHING about
+// listening may go to the cloud, not even a request for a pass. The pass is fetched when the connection is got
+// ready, at a probable "Milo" (Jake's decision), and never before.
+describe("hands-free on, nobody says Milo: nothing about listening goes to the cloud", () => {
   const fs = require("node:fs") as typeof import("node:fs");
   const flux = fs.readFileSync("src/main/flux.ts", "utf8");
-  const keep = flux.slice(flux.indexOf("export function keepFluxReady"), flux.indexOf("function url()"));
-  it("it only asks our backend for a pass, on a clock: it never opens the connection and never sends audio", () => {
-    expect(keep).toMatch(/fluxAuth\(true\)/);
-    expect(keep).toMatch(/if \(resting\(\)\) return;/); // paused: nothing runs
-    expect(keep).not.toMatch(/grant = null/); // the pass in hand stays usable while a new one is fetched
-    expect(keep).toMatch(/setInterval\(warm, WARM_EVERY_MS\)/);
-    expect(keep).not.toMatch(/openFlux|new WebSocket|sendAudio|\.send\(/);
-    expect(flux).toMatch(/backend\("deepgram-token", \{ body: "\{\}" \}\)/); // the request carries nothing
+  const main = fs.readFileSync("src/main/main.ts", "utf8");
+  it("no clock, no warm-up: the pass is asked for only inside openFlux", () => {
+    expect(flux).not.toMatch(/setInterval|keepFluxReady/);
+    expect(flux.match(/fluxAuth\(\)/g)?.length).toBe(2); // its definition, and the one call in openFlux
+    expect(main).toMatch(/ipcMain\.handle\("milo:wake-prepare", \(\) => void localEars\.prepare\(\)\);/);
   });
-  it("it runs only while hands-free is on, and nothing the mic hears starts it", () => {
-    const main = fs.readFileSync("src/main/main.ts", "utf8");
-    expect(main.match(/keepFluxReady\(/g)?.length).toBe(2);
-    expect(main).toMatch(/ipcMain\.handle\("milo:wake-prepare", \(\) => \{\s+keepFluxReady\(true, isPaused\);/);
-    expect(main).toMatch(/ipcMain\.on\("milo:wake-rest", \(\) => keepFluxReady\(false\)\);/);
+  it("openFlux is reached only from the renderer's flux-open (a confirmed wake, or the early connection at a probable name)", () => {
+    expect(main.match(/openFlux\(\)/g)?.length).toBe(1);
     const ears = fs.readFileSync("src/renderer/ears.ts", "utf8");
-    expect(ears).toMatch(/if \(mode === "always"\) this\.prepareCheck\?\.\(\);\s+else this\.restCheck\?\.\(\);/);
-    expect(ears.match(/prepareCheck\?\.\(\)/g)?.length).toBe(1); // only where the mode is set
+    expect(ears.match(/window\.milo\.fluxOpen\(\)/g)?.length).toBe(2); // startStream and openEarly
   });
 });
