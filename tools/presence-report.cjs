@@ -108,8 +108,8 @@ function presenceRows(evs) {
  *   follow_word     a line with no name (an answer, a follow-up): start to first word   target <= 1000 ms
  *   box_redrawn     the longest the box can have been out of place after the page last moved (measured)  target <= 300 ms
  *   box_missing     a part shown with no box while the problem was on screen target 0
- *   sent_early      a name was heard, and the live words connection opened or a word showed BEFORE it was
- *                   confirmed (target 0). A line with no name (an answer in his go-ahead window) is not judged
+ *   sent_early      a name was heard, and sound left the Mac, the stream started or a word showed BEFORE it was
+ *                   confirmed (target 0). Getting the connection ready early (stream_early) is allowed. A line with no name (an answer in his go-ahead window) is not judged
  *                   here: tests/wakeEngineEars.test.ts and tests/micPrivacy.test.ts hold that rule.
  *   box_watch       CPU the page watching took (share of one core)           target < 3 % */
 const TARGETS = { name_confirmed: 600, first_word: 1200, follow_word: 1000, box_redrawn: 300, box_watch: 3 };
@@ -135,7 +135,9 @@ function speedChecks(evs) {
       confirmed = true;
       lineNamed = true;
     }
-    if (k === "ears:stream_open" && heardAt != null && !confirmed) early++; // opened before the name was confirmed
+    // (Dec 7: the connection may be got ready at the probable name, logged as stream_early. Sound on it, or the
+    // stream itself being started, before the confirm is the failure.)
+    if ((k === "ears:stream_open" || k === "ears:audio_out") && heardAt != null && !confirmed) early++;
     if (k === "ears:first_word") {
       if (heardAt != null && !confirmed) early++;
       if (heardAt != null && confirmed) first.push(e.at - heardAt);

@@ -181,9 +181,13 @@ gets the right result. For each area below: run its check, and only call it done
   <= 600 ms, first word <= 1200 ms, a follow-up's first word <= 1000 ms, box back <= 300 ms after a scroll stops,
   no `box_missing`, nothing sent before the name is confirmed, page watching under 3% of one core. It exits 1 on FAIL.
 - Every change and every night (free): `tests/speedMarks.test.ts` fails if the marks come out of order, if a
-  connection opens or audio goes before `name_confirmed`, or if the checker would pass a slow name (> 0.6 s), a
+  stream starts or audio goes before `name_confirmed`, or if the checker would pass a slow name (> 0.6 s), a
   missing box, or early audio. Real speed can only be measured on a Mac with a mic: that is the `npm run presence` line.
-- The privacy tests from Dec 4 to 7 pass unchanged. No connection is opened before the name is confirmed.
+- Privacy rule since Dec 7 (Jake's decision): the live-words connection may be OPENED when his name is probably
+  heard (`stream_early`); NOTHING is sent on it until whisper on this Mac confirms the name; not confirmed, it is
+  closed (at once on a "no", after 5 s at the latest, at most 6 a minute). Seven Dec 4 tests in
+  `tests/wakeEngineEars.test.ts` were changed from "no connection opened" to "no audio, no forced end, and closed"
+  (`silentConnectionOnly`). `npm run presence` fails on `audio_out` before `name_confirmed`.
 
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,

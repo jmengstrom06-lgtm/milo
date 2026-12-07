@@ -15,7 +15,17 @@ const store = new Map<string, string>();
   removeItem: (k: string) => void store.delete(k),
 };
 
-import { Ears, type EngineReply } from "../src/renderer/ears";
+import { EARLY_OPEN_MAX_MIN, Ears, type EngineReply } from "../src/renderer/ears";
+// Dec 7 2026, Jake's decision: the live-words connection may be OPENED the moment his name is probably heard, so the
+// words can start as soon as the name is confirmed (his Mac: first word at 1.3 to 1.8 s). Until Dec 7 these tests
+// required that no connection was opened before the confirm. What they hold now: NOTHING is sent on it (no audio,
+// no forced end of turn) until whisper on this Mac hears the exact name, and when it does not, it is closed.
+const silentConnectionOnly = (o: { closed: boolean; max?: number }) => {
+  expect(cloud.audio).not.toHaveBeenCalled();
+  expect(cloud.force).not.toHaveBeenCalled();
+  expect(cloud.open.mock.calls.length).toBeLessThanOrEqual(o.max ?? 1);
+  if (o.closed) expect(cloud.close.mock.calls.length).toBeGreaterThanOrEqual(cloud.open.mock.calls.length);
+};
 import { afterWakeQuietMs, BACKSTOP_MS, midThought, MID_THOUGHT_MS } from "../src/renderer/endOfTurn";
 import { inQuietHours, showLiveWords, WakeFlow } from "../src/renderer/listenFlow";
 import { mayInterject, ProgressWatch } from "../src/renderer/progressLine";
@@ -123,7 +133,7 @@ describe("1. a strict hit: he wakes at once, and only audio from the hit on may 
     expect(got.wakes).toEqual([[true, false]]); // (he still chimed at once)
     expect(got.refused).toBe(1); // ...and the app relaxes him quietly
     feed(e, 10, voice); // the room keeps talking
-    expect(cloud.open).not.toHaveBeenCalled();
+    silentConnectionOnly({ closed: true }); // (Dec 7: it may be got ready at the probable name; never used, and closed on the "no")
     expect(cloud.audio).not.toHaveBeenCalled();
     flux(e, { type: "end", turn: 0, text: "score was a forty", confidence: 1 }); // (a late copy from the cloud)
     feed(e, 30, quiet);
@@ -773,7 +783,7 @@ describe("8. hold the audio: nothing leaves the Mac on an unconfirmed wake (revi
     expect(got.wakes).toEqual([[true, false]]); // the chime didn't wait
     feed(e, 6, voice);
     await flush();
-    expect(cloud.open).not.toHaveBeenCalled();
+    silentConnectionOnly({ closed: false }); // (got ready, silent, while whisper checks)
     expect(cloud.audio).not.toHaveBeenCalled();
     expect(e.wokeLine).toBe(false); // (live words need a woke line: none can show)
     answer("woke");
@@ -810,7 +820,7 @@ describe("8. hold the audio: nothing leaves the Mac on an unconfirmed wake (revi
       flux(e, { type: "end", turn: 0, text: "score was a forty", confidence: 1 });
       feed(e, 30, quiet);
       await flush();
-      expect(cloud.open).not.toHaveBeenCalled();
+      silentConnectionOnly({ closed: true });
       expect(cloud.audio).not.toHaveBeenCalled();
       expect(got.transcripts).toEqual([]);
       expect(got.utterances).toEqual([]);
@@ -842,7 +852,7 @@ describe("8. hold the audio: nothing leaves the Mac on an unconfirmed wake (revi
     }
     feed(e, 40, quiet);
     await flush();
-    expect(cloud.open).not.toHaveBeenCalled();
+    silentConnectionOnly({ closed: true, max: EARLY_OPEN_MAX_MIN });
     expect(cloud.audio).not.toHaveBeenCalled();
     expect(got.wakes.length).toBeLessThanOrEqual(1);
     const engineAsks = got.debug.filter((x) => x.ev === "wake_engine_second").length + got.debug.filter((x) => x.ev === "wake_engine" && x.d.held).length;

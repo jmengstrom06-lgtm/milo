@@ -55,7 +55,8 @@ async function fluxAuth(fresh = false): Promise<string | null> {
 // Dec 7, Jake's Mac: the first "Hey Milo" of a session waited 1.3 s for this pass before the connection could even
 // open (later ones 0.2 s). So while hands-free is ON the pass is kept fresh, on a clock. This asks OUR backend for
 // a pass and says nothing else: no audio, no words, and it does not depend on anything the mic hears. The
-// connection itself is still opened only after "Milo" is confirmed on this Mac.
+// connection itself is opened when his name is probably heard (ears.ts openEarly); audio goes only after "Milo" is
+// confirmed on this Mac.
 const WARM_EVERY_MS = 4 * 60_000;
 let warmTimer: ReturnType<typeof setInterval> | null = null;
 export function keepFluxReady(on: boolean, resting: () => boolean = () => false): void {
@@ -211,7 +212,17 @@ export function closeFlux(now = false) {
     connecting = null;
     return;
   }
-  if (!ws) return;
+  if (!ws) {
+    // still connecting (a connection got ready early for a name that was then not confirmed): it must not finish
+    // opening and sit there
+    try {
+      connecting?.terminate();
+    } catch {
+      /* already gone */
+    }
+    connecting = null;
+    return;
+  }
   try {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "CloseStream" }));
   } catch {

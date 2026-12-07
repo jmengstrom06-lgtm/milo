@@ -77,6 +77,11 @@ export const isCommand = (r: WakeResult): r is `cmd:${string}` => typeof r === "
 /** A control is a short line on its own ("next"): longer lines are talk, whatever a piece of them sounded like. */
 /** An "unsure" engine hit this sure is probably the name: he looks like he's listening while it's checked. */
 export const MAYBE_NAME = 0.5;
+/** The connection got ready at a probable "Milo": closed after this long if the name is not confirmed, kept (still
+ *  silent) up to EARLY_KEEP_MS once it is and he is waiting for the request; opened at most this often. */
+export const EARLY_OPEN_MS = 5000;
+export const EARLY_KEEP_MS = 9000;
+export const EARLY_OPEN_MAX_MIN = 6;
 export const CMD_MAX_S = 6; // the whole line, with its lead-in and the quiet that ended it
 export const CMD_MAX_VOICED_S = 2; // the talking in it ("just do part C" is about 1.2 s)
 /** While a lesson's controls are listened for: a short word starts a line sooner (a quiet "next" is ~0.2 s), and
@@ -394,18 +399,61 @@ export class Ears {
   // words connection opened, and when the first word showed. Labels and milliseconds only, never words.
   private nameAt = 0;
   private wordMarked = false;
-  private mark(ev: "name_heard" | "name_confirmed" | "stream_open" | "first_word") {
+  private mark(ev: "name_heard" | "name_confirmed" | "stream_open" | "first_word" | "audio_out") {
     const now = performance.now();
     if (ev === "name_heard") this.nameAt = now;
     // (ms = since the name was heard; left out on a line with no name, such as a follow-up)
     this.onDebug(ev, this.nameAt && now - this.nameAt < 15_000 ? { ms: Math.round(now - this.nameAt) } : {});
     if (ev === "first_word") this.nameAt = 0;
   }
+  // ---- the live-words connection, got ready early ---------------------------------------------------------
+  // Dec 7, Jake's Mac: the name is confirmed in about 0.5 s, then the connection takes 0.25 s to open and the first
+  // word another 0.6 s: 1.3 to 1.8 s in all. So the connection is OPENED the moment his name is probably heard.
+  // NOTHING is sent on it: audio leaves only through send(), and send() needs `streaming`, which only a confirmed
+  // wake sets (startStream). Not confirmed: it is closed, at once on a "no", and after EARLY_OPEN_MS whatever
+  // happens. At most EARLY_OPEN_MAX_MIN a minute, so a room of sound-alikes can't keep a connection open.
+  // (Jake's decision, Dec 7. Before it, no connection was opened until the name was confirmed.)
+  private early: { at: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  private earlyTimes: number[] = [];
+  private audioMarked = false;
+  private openEarly() {
+    if (!this.smart || this.streaming || this.early || this.muted || this.mode !== "always") return;
+    const now = Date.now();
+    this.earlyTimes = this.earlyTimes.filter((t) => now - t < 60_000);
+    if (this.earlyTimes.length >= EARLY_OPEN_MAX_MIN) return;
+    this.earlyTimes.push(now);
+    this.onDebug("stream_early", {});
+    void window.milo.fluxOpen().catch(() => false);
+    this.early = { at: now, timer: setTimeout(() => this.earlyTimeUp(), EARLY_OPEN_MS) };
+  }
+  private earlyTimeUp() {
+    const e = this.early;
+    if (!e) return;
+    // confirmed, and his go-ahead window is open (they are about to speak): it may wait a little longer, still silent
+    if (!this.streaming && this.isAddressed() && Date.now() - e.at < EARLY_KEEP_MS) return void (e.timer = setTimeout(() => this.earlyTimeUp(), EARLY_KEEP_MS - (Date.now() - e.at) + 20));
+    this.closeEarly("time_up");
+  }
+  /** The connection that was got ready is not needed (the name was not confirmed, the mic was muted or turned
+   *  off, time is up): closed. A stream in use is never touched here. */
+  private closeEarly(why: string) {
+    const e = this.early;
+    if (!e) return;
+    clearTimeout(e.timer);
+    this.early = null;
+    if (this.streaming) return;
+    window.milo.fluxClose();
+    this.onDebug("stream_early_closed", { why });
+  }
   private startStream() {
     if (this.streaming || !this.smart) return;
+    if (this.early) {
+      clearTimeout(this.early.timer); // the confirmed wake takes over the connection that was got ready
+      this.early = null;
+    }
     this.streaming = true;
     this.streamIdle = 0;
     this.wordMarked = false;
+    this.audioMarked = false;
     window.milo.fluxOpen().then((ok) => {
       if (ok && this.streaming) this.mark("stream_open");
       if (!ok && this.streaming) {
@@ -423,6 +471,10 @@ export class Ears {
   }
   private send(frames: Float32Array[]) {
     if (!this.streaming) return;
+    if (!this.audioMarked && frames.length) {
+      this.audioMarked = true;
+      this.mark("audio_out"); // the first sound to leave this Mac for this line (npm run presence checks it comes after the confirm)
+    }
     for (const f of frames) {
       const pcm = new Int16Array(f.length);
       for (let i = 0; i < f.length; i++) {
@@ -705,6 +757,7 @@ export class Ears {
    *  strict wake still waiting for whisper is NOT confirmed. Its window closes (the app relaxes him), its held audio is
    *  deleted, the 30 s hold starts, and the check still running can't hold or decide a later line. Fail closed. */
   private dropUnconfirmed() {
+    this.closeEarly("paused");
     if (!this.verdict) return;
     this.verdict = null;
     this.rejectedAt = Date.now();
@@ -793,6 +846,7 @@ export class Ears {
     }
     if (!this.speaking) this.openLineAt(h.at);
     this.lineHitAt = h.at;
+    if (h.kind === "strict" ? !held : h.score >= MAYBE_NAME) this.openEarly(); // (the connection only; see openEarly)
     if (h.kind === "strict" && !held) this.holdWake(h.at, h.firedAt ?? h.at);
     else {
       // Probably his name (Dec 7: Jake's "Hey Milo" scored 0.78 to 0.97, under the 0.98 bar, so for the 2.3 s the
@@ -902,6 +956,7 @@ export class Ears {
       } else {
         if (mine) this.gate = "discard"; // deleted here; finish() drops it
         if (latest) this.onWakeRefused();
+        if (latest) this.closeEarly("not_confirmed");
       }
       return ok;
     });
@@ -934,7 +989,10 @@ export class Ears {
       else if (res === "woke_fuzzy") {
         this.gate = "discard"; // a guess: he chimes, nothing of this line goes anywhere
         this.onWake(true, true);
-      } else this.gate = "pending";
+      } else {
+        this.gate = "pending";
+        this.closeEarly("not_confirmed");
+      }
       return res;
     });
   }

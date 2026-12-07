@@ -10,7 +10,7 @@ const store = new Map<string, string>();
 (globalThis as unknown as { window: unknown }).window = { milo: { fluxOpen: cloud.open, fluxAudio: cloud.audio, fluxClose: cloud.close, fluxForce: cloud.force } };
 (globalThis as unknown as { localStorage: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
 
-import { Ears, type EngineReply } from "../src/renderer/ears";
+import { EARLY_OPEN_MAX_MIN, EARLY_OPEN_MS, Ears, type EngineReply } from "../src/renderer/ears";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { speedChecks, verdict, TARGETS } = require("../tools/presence-report.cjs") as {
   speedChecks: (evs: Record<string, unknown>[]) => { name: string; ok: boolean | null; n: number; worst: number | null }[];
@@ -50,6 +50,7 @@ function ears(check: () => Promise<Wake>, kind: "strict" | "unsure" = "unsure") 
   e.onWakeRefused = () => void (addressed = false);
   cloud.open.mockImplementation(async () => (order.push("CLOUD_OPEN"), true));
   cloud.audio.mockImplementation(() => void order.push("CLOUD_AUDIO"));
+  cloud.close.mockImplementation(() => void order.push("CLOUD_CLOSE"));
   e.wakeCheck = vi.fn(check) as Ears["wakeCheck"];
   const at = 14 * FRAME + 10;
   e.wakeEngine = vi.fn((pcm: ArrayBuffer, from: number): Promise<EngineReply> => Promise.resolve({ ok: true, hit: at >= from && at < from + pcm.byteLength / 4 ? { kind, score: 0.9, at } : null }));
@@ -74,17 +75,19 @@ describe("the marks, in order, and nothing sent before the name is confirmed", (
       feed(e, 6, voice); // still talking while whisper checks
       await flush();
       expect(order).toContain("name_heard");
-      // whisper has not answered: nothing has left the Mac, and no connection was even opened
-      expect(order.filter((x) => /^(CLOUD_OPEN|CLOUD_AUDIO|stream_open|first_word|name_confirmed)$/.test(x))).toEqual([]);
+      // whisper has not answered: the connection was got ready (Dec 7, Jake's decision), and NOTHING has left the Mac
+      expect(order.filter((x) => /^(CLOUD_OPEN|CLOUD_AUDIO|stream_early|stream_open|audio_out|first_word|name_confirmed)$/.test(x))).toEqual(["stream_early", "CLOUD_OPEN"]);
       answer("woke");
       await flush();
       feed(e, 2, voice);
       await flush();
       flux(e, { type: "update", turn: 0, text: "what", confidence: 1 });
       flux(e, { type: "update", turn: 0, text: "what is", confidence: 1 });
-      const marks = order.filter((x) => /^(name_heard|name_confirmed|CLOUD_OPEN|stream_open|first_word)$/.test(x));
-      expect(marks).toEqual(["name_heard", "name_confirmed", "CLOUD_OPEN", "stream_open", "first_word"]); // (first_word once)
+      const marks = order.filter((x) => /^(name_heard|stream_early|name_confirmed|stream_open|audio_out|first_word)$/.test(x));
+      expect(marks).toEqual(["name_heard", "stream_early", "name_confirmed", "audio_out", "stream_open", "first_word"]); // (first_word once)
+      // the first sound leaves only after the confirm, and the connection that was got ready was not closed in between
       expect(order.indexOf("CLOUD_AUDIO")).toBeGreaterThan(order.indexOf("name_confirmed"));
+      expect(order.slice(0, order.indexOf("CLOUD_AUDIO"))).not.toContain("CLOUD_CLOSE");
     });
   }
   it("whisper says no: no name_confirmed, no connection, no audio, no words", async () => {
@@ -96,7 +99,35 @@ describe("the marks, in order, and nothing sent before the name is confirmed", (
     feed(e, 40, quiet);
     await flush();
     expect(order).toContain("name_heard");
-    expect(order.filter((x) => /^(CLOUD_OPEN|CLOUD_AUDIO|stream_open|first_word|name_confirmed)$/.test(x))).toEqual([]);
+    // got ready, never used, and closed the moment whisper said no
+    expect(order.filter((x) => /^(CLOUD_OPEN|CLOUD_CLOSE|CLOUD_AUDIO|stream_open|audio_out|first_word|name_confirmed)$/.test(x))).toEqual(["CLOUD_OPEN", "CLOUD_CLOSE"]);
+    expect(order).toContain("stream_early_closed");
+  });
+  it("whisper never answers: the connection that was got ready is closed by itself after 5 s, and nothing was sent", async () => {
+    vi.useFakeTimers();
+    try {
+      const { e, order } = ears(() => new Promise<Wake>(() => {}));
+      feed(e, 4, quiet);
+      await vi.advanceTimersByTimeAsync(1);
+      feed(e, 11, voice);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(order).toContain("CLOUD_OPEN");
+      await vi.advanceTimersByTimeAsync(EARLY_OPEN_MS + 50);
+      expect(order).toContain("CLOUD_CLOSE");
+      expect(order).not.toContain("CLOUD_AUDIO");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("a room of sound-alikes can't keep a connection open: at most 6 are got ready in a minute", () => {
+    const src = require("node:fs").readFileSync("src/renderer/ears.ts", "utf8") as string;
+    const early = src.slice(src.indexOf("private openEarly()"), src.indexOf("private earlyTimeUp()"));
+    expect(EARLY_OPEN_MAX_MIN).toBe(6);
+    expect(early).toMatch(/if \(this\.earlyTimes\.length >= EARLY_OPEN_MAX_MIN\) return;/);
+    expect(early).not.toMatch(/fluxAudio|this\.send\(/); // opening sends nothing
+    // audio leaves through send() only, and send() needs a confirmed stream
+    expect(src).toMatch(/private send\(frames: Float32Array\[\]\) \{\s+if \(!this\.streaming\) return;/);
+    expect(src.match(/this\.streaming = true;/g)?.length).toBe(1); // only startStream
   });
   it("the marks carry milliseconds only (never words)", () => {
     const src = require("node:fs").readFileSync("src/renderer/ears.ts", "utf8") as string;
@@ -147,6 +178,11 @@ describe("npm run presence: PASS or FAIL from the log", () => {
     expect(verdict(speedChecks(early))).toBe("FAIL");
     const unconfirmed = [ev(0, "ears", "start"), ev(400, "ears", "name_heard"), ev(900, "ears", "first_word")];
     expect(result(unconfirmed).sent_early).toBe(false);
+    // sound left before the confirm (the connection may be got ready early; sound on it may not)
+    const audio = [ev(0, "ears", "start"), ev(400, "ears", "name_heard"), ev(420, "ears", "stream_early"), ev(500, "ears", "audio_out"), ev(850, "ears", "name_confirmed")];
+    expect(result(audio).sent_early).toBe(false);
+    const ready = [ev(0, "ears", "start"), ev(400, "ears", "name_heard"), ev(420, "ears", "stream_early"), ev(850, "ears", "name_confirmed"), ev(860, "ears", "audio_out"), ev(870, "ears", "stream_open"), ev(1150, "ears", "first_word")];
+    expect(result(ready)).toMatchObject({ sent_early: true, first_word: true });
   });
   it("FAIL: the box took over 300 ms to come back, a follow-up's words took over 1 s, or watching used 3% or more", () => {
     expect(result(good.map((e) => (e.ev === "box_redrawn" ? { ...e, ms: 420 } : e))).box_redrawn).toBe(false);
