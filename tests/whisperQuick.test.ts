@@ -39,10 +39,19 @@ describe("quick settings for a short clip", () => {
     expect(quickState.broken()).toBe(true); // twice: the quick settings are off for good
     expect(failed).toHaveBeenCalledTimes(1);
   });
-  it("a real silence (neither way hears words) is just 'nothing', and quick stays on", async () => {
+  it("a real silence (neither way hears words) is just 'nothing', quick stays on, and only the first 4 are double-checked", async () => {
     const exec = vi.fn<Exec>(async () => "");
-    for (let i = 0; i < 3; i++) expect(await transcribeLocal("/t/a.wav", { ...o, exec, quick: true })).toBe("");
+    for (let i = 0; i < 10; i++) expect(await transcribeLocal("/t/a.wav", { ...o, exec, quick: true })).toBe("");
     expect(quickState.broken()).toBe(false);
+    expect(exec.mock.calls.filter((c) => c[0] === "nice").length).toBe(4); // room noise never queues up behind itself
+  });
+  it("once the quick way has heard words on this Mac, its silences are trusted (no second pass)", async () => {
+    let words = "Hey Milo.";
+    const exec = vi.fn<Exec>(async () => words);
+    await transcribeLocal("/t/a.wav", { ...o, exec, quick: true });
+    words = "";
+    expect(await transcribeLocal("/t/b.wav", { ...o, exec, quick: true })).toBe("");
+    expect(exec.mock.calls.map((c) => c[0])).toEqual(["/x/milo-whisper", "/x/milo-whisper"]);
   });
   it("this Mac's whisper refuses the quick settings: the same clip runs the normal way, and they aren't tried again", async () => {
     const exec = vi.fn<Exec>(async (cmd) => {

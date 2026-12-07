@@ -544,8 +544,18 @@ function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void 
   const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, peek: null, fullAt: 0, relocAt: 0, relocs: 0 };
   lessonRegion = r;
   if (!r.fol) bb("lesson", "box_follow_off", { why: "no_picture" }); // (a blank patch: the old moved / not moved check is used)
-  r.app = workWindow?.app ?? ""; // the app they are working in (never Milo himself: see the tracker above)
+  // the app they are working in, never Milo himself (the tracker above looks every few seconds; the front app
+  // right now is newer)
+  r.app = workWindow?.app ?? "";
+  void frontApp().then((a) => void (a && !MILO_APP.test(a) && (r.app = a))).catch(() => {});
 }
+ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: string) => {
+  if (!goodBox(box)) return { ok: false };
+  const cap = await captureScreen(true);
+  if (!cap.ok) return { ok: false };
+  setRegion(cap.shot, { x: +box.x, y: +box.y, width: +box.width, height: +box.height }, String(label ?? "").slice(0, 12), String(request ?? ""));
+  return { ok: true };
+});
 // The lesson is over (or a new look starts): nothing is watched, and "look again" has nothing to act on.
 ipcMain.on("milo:region-clear", () => void (lessonRegion = null));
 /** A small, cheap screenshot (PEEK_W wide), only to tell whether anything changed. Never leaves the Mac. */
@@ -561,17 +571,19 @@ async function peekScreen(): Promise<Gray | null> {
     return null;
   }
 }
-type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; partial: boolean; settled: boolean; ms: number };
+type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; partial: boolean; settled: boolean; ms: number; skip?: boolean };
 function regionReply(R: Region, r: Found, settled: boolean, ms: number): RegionReply {
   const to = r.found ? { x: R.box.x + r.dx / R.pxPerPt, y: R.box.y + r.dy / R.pxPerPt, width: R.box.width, height: R.box.height } : null;
   return { ok: true, moved: !r.found, found: r.found, from: R.from, to, partial: r.found && r.partial, settled, ms };
 }
 const STILL: RegionReply = { ok: true, moved: false, found: true, from: null, to: null, partial: false, settled: true, ms: 0 };
+/** Nothing to say this time (no lesson region, or "look again" just replaced it): the renderer changes nothing. */
+const SKIP: RegionReply = { ...STILL, skip: true };
 const sameFound = (a: Found | null, b: Found) => !!a && a.found === b.found && (!a.found || !b.found || (a.dx === b.dx && a.dy === b.dy));
 /** Where is the problem now? Local screenshots only: no AI, nothing leaves the Mac. */
 ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
   const R = lessonRegion;
-  if (!R) return STILL;
+  if (!R) return SKIP;
   const t0 = Date.now();
   if (!R.fol) {
     // nothing to recognize in the patch: the old check (moved = no box)
@@ -590,7 +602,7 @@ ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
   };
   const stale = () => lessonRegion !== R || R.fol !== fol; // the lesson ended, or "look again" replaced the picture meanwhile
   const A = await peekScreen();
-  if (stale()) return STILL;
+  if (stale()) return SKIP;
   if (!A) return R.last ? regionReply(R, R.last, true, 0) : STILL; // can't see: leave the box as it is
   const fullW = Math.round(screen.getPrimaryDisplay().bounds.width * R.pxPerPt);
   // The small screenshot alone is enough when nothing changed, for a short while: a full look at least every
@@ -599,13 +611,13 @@ ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
   const same = R.last?.found ? PEEK_SAME : PEEK_SAME / 3;
   if (R.last && R.peek && Date.now() - R.fullAt < PEEK_TRUST_MS && peekDiff(A, R.peek, peekRect(fol, R.last, fullW, A)) <= same) return regionReply(R, R.last, true, cost());
   const cap = await captureScreen(true);
-  if (stale()) return STILL;
+  if (stale()) return SKIP;
   if (!cap.ok) return R.last ? regionReply(R, R.last, true, 0) : STILL;
   const r = follow(fol, viewsOf(cap.shot));
   // still the same between two small screenshots, one before and one after the big one? Then the next checks can
   // use the small one alone.
   const B = await peekScreen();
-  if (stale()) return STILL;
+  if (stale()) return SKIP;
   const rect = B ? peekRect(fol, r, cap.shot.full.getSize().width, B) : null;
   R.peek = B && rect && peekDiff(A, B, rect) <= same ? B : null;
   R.fullAt = Date.now();

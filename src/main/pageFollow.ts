@@ -83,6 +83,8 @@ export const MATCH_MAX = 10;
  *  hover highlight stays far under this. */
 export const BAD_PIXEL = 64;
 export const BAD_MAX = 0.012;
+/** ...looser where it has not moved at all (typing an answer in it, selecting its text must not lose it). */
+export const BAD_MAX_STILL = 0.08;
 export const SUGGEST_MAX = 60;
 export const TEXTURE_MIN = 2;
 
@@ -217,19 +219,20 @@ export function follow(f: Follow, v: Views): Found {
     const p = f.pieces[i];
     const near = { x: f.last.x + p.off.x, y: f.last.y + p.off.y };
     const whole = f.pieces[0].full;
-    const done = (hit: Pos): Found | null => {
+    const done = (hit: Pos, still = false): Found | null => {
       const at = { x: hit.x - p.off.x, y: hit.y - p.off.y };
       // A half is only an answer when the problem really is partly off screen, and then EVERY part of it that is
       // on screen must look the same (a look-alike problem that shares a heading or a figure is not it).
       if (i > 0 && at.x >= 0 && at.y >= 0 && at.x + whole.w <= v.full.w && at.y + whole.h <= v.full.h) return null;
-      if (i > 0 && badShare(v.full, whole, at.x, at.y) > BAD_MAX) return null;
+      if (i > 0 && badShare(v.full, whole, at.x, at.y) > (still ? BAD_MAX_STILL : BAD_MAX)) return null;
       f.last = at;
       return { found: true, dx: at.x - f.at.x, dy: at.y - f.at.y, partial: i > 0 };
     };
     // 1) still where it was last (the usual case): one look at full resolution
     if (near.x >= 0 && near.y >= 0 && near.x + p.full.w <= v.full.w && near.y + p.full.h <= v.full.h) {
       const here = bestPlace(v.full, p.full, near, { x0: near.x - 1, y0: near.y - 1, x1: near.x + 1, y1: near.y + 1 });
-      const got = really(v.full, p.full, here) ? done(here) : null;
+      // (not moved: the student may have typed an answer or selected text inside it; that is still the problem)
+      const got = here && here.score <= MATCH_MAX && badShare(v.full, p.full, here.x, here.y) <= BAD_MAX_STILL ? done(here, true) : null;
       if (got) return got;
     }
     // 2) the shrunken pictures suggest where it went

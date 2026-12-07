@@ -195,7 +195,12 @@ describe("wiring: the box follows on the Mac, and a picture is only ever sent on
     const reset = app.slice(app.indexOf("const followReset = () => {"), app.indexOf("const applyFollow"));
     expect(reset).toMatch(/window\.milo\.regionClear\?\.\(\);/);
     expect(check).toMatch(/const stale = \(\) => lessonRegion !== R \|\| R\.fol !== fol;/);
-    expect(check.match(/if \(stale\(\)\) return STILL;/g)?.length).toBe(3);
+    expect(check.match(/if \(stale\(\)\) return SKIP;/g)?.length).toBe(3); // (skip: the box is left exactly as it is)
+    expect(app).toMatch(/if \(rc && !rc\.skip\) \{/);
+    // a lesson made earlier (one of a set, a retry) is followed too: main is told which problem is up
+    expect(app).toMatch(/if \(opts\.preset && opts\.preset\.ok && opts\.preset\.box\) void window\.milo\.regionSet\?\.\(/);
+    const set = main.slice(main.indexOf('ipcMain.handle("milo:region-set"'), main.indexOf("/** A small, cheap screenshot"));
+    expect(set).not.toMatch(/locateProblem|teachFromScreen|streamLesson|focusFor/); // local only
     expect(check).toMatch(/Date\.now\(\) - R\.fullAt < PEEK_TRUST_MS/); // the small screenshot alone is trusted only briefly
     expect(app).toMatch(/\}, \[followOn, followGen\]\);/);
   });

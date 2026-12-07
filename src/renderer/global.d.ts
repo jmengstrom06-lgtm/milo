@@ -274,11 +274,13 @@ declare global {
       lookPrepareDrop: () => void;
       onAskChunk: (fn: (c: { id: string; text: string }) => void) => () => void;
       /** Where the lesson's problem is now (found on the Mac from a screenshot: no AI, nothing leaves the Mac). */
-      regionCheck: () => Promise<{ ok: true; moved: boolean; found: boolean; from: MiloBox | null; to: MiloBox | null; partial: boolean; settled: boolean; ms: number }>;
+      regionCheck: () => Promise<{ ok: true; moved: boolean; found: boolean; from: MiloBox | null; to: MiloBox | null; partial: boolean; settled: boolean; ms: number; /** nothing to say this time (no lesson region, or it was just replaced): leave the box as it is */ skip?: boolean }>;
       /** "Look again": one small call finds the problem in a fresh picture. Only on the student's own move. */
       regionRelocate: () => Promise<{ ok: boolean; why?: string; from?: MiloBox; to?: MiloBox; changed?: boolean }>;
       /** The lesson is over (or a new look starts): stop watching its problem. */
       regionClear: () => void;
+      /** A lesson made earlier is shown now: follow its problem from the screen as it is at this moment (local). */
+      regionSet: (box: MiloBox, label: string, request: string) => Promise<{ ok: boolean }>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;
       check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string } } | Err>;
       practice: (lesson: MiloLesson) => Promise<{ ok: true; data: { problems: { question: string; answer: string }[] } } | Err>;

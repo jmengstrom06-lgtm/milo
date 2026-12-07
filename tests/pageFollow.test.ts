@@ -120,12 +120,13 @@ describe("the problem is found again after the page moves", () => {
     const s = both(screenAt(page(99), 300));
     expect(follow(start(), s)).toEqual({ found: false });
   });
-  it("a look-alike in the same place (the same layout, three lines of other words): not found", () => {
+  it("a look-alike after a scroll (the same layout, three lines of other words): not found", () => {
     // most of a page is blank, so the average difference is small; the plainly different pixels give it away
     const alike: Gray = { w: P.w, h: P.h, d: new Uint8Array(P.d) };
     const other = page(7);
     for (let y = 700; y < 780; y++) alike.d.set(other.d.subarray(y * P.w, (y + 1) * P.w), y * P.w);
-    expect(follow(start(), both(screenAt(alike, 300)))).toEqual({ found: false });
+    expect(follow(start(), both(screenAt(alike, 340)))).toEqual({ found: false });
+    // (in the very same place with a few lines different it is taken as the same problem, edited: see the typed answer test)
   });
   it("half off the top, and the half that shows belongs to a look-alike: not found", () => {
     const alike: Gray = { w: P.w, h: P.h, d: new Uint8Array(P.d) };
@@ -137,6 +138,11 @@ describe("the problem is found again after the page moves", () => {
     const blink: Gray = { w: P.w, h: P.h, d: new Uint8Array(P.d) };
     for (let y = 650; y < 670; y++) blink.d.fill(20, y * P.w + 400, y * P.w + 403); // a text cursor
     expect(follow(start(), both(screenAt(blink, 340)))).toEqual({ found: true, dx: 0, dy: -40, partial: false });
+  });
+  it("a typed answer or selected text inside the problem (not moved) does not lose it", () => {
+    const typed: Gray = { w: P.w, h: P.h, d: new Uint8Array(P.d) };
+    for (let y = 900; y < 918; y++) typed.d.fill(40, y * P.w + 120, y * P.w + 700); // a long line where it was blank
+    expect(follow(start(), both(screenAt(typed, 300)))).toEqual({ found: true, dx: 0, dy: 0, partial: false });
   });
   it("a second step after a scroll starts from where it was last found", () => {
     const f = start();

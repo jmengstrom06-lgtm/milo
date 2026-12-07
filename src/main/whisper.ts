@@ -44,7 +44,10 @@ export function quickArgs(seconds: number): string[] {
 /** Set when this whisper build refused the quick settings once: the normal ones from then on (never deaf). */
 let quickBroken = false;
 let quickMissed = 0; // clips the quick way heard nothing in and the normal way heard words in
-export const quickState = { broken: () => quickBroken, reset: () => void ((quickBroken = false), (quickMissed = 0)) };
+let quickProven = false; // the quick way has heard words on this Mac
+let quickDoubts = 0; // silences double-checked so far
+const QUICK_DOUBTS = 4;
+export const quickState = { broken: () => quickBroken, reset: () => void ((quickBroken = false), (quickMissed = 0), (quickProven = false), (quickDoubts = 0)) };
 
 /** A 16 kHz mono WAV -> text. Throws on any failure. Time limit: a slow Mac gets 3x real time, plus a minute.
  *  quick: a short clip that someone is waiting on (normal priority and quickArgs); if the tool refuses those
@@ -58,24 +61,31 @@ export async function transcribeLocal(
   const timeout = o.timeoutMs ?? 60_000 + o.seconds * 3000;
   if (o.quick && !quickBroken) {
     const t0 = Date.now();
+    let text: string | null = null;
     try {
-      const text = cleanTranscript(await exec(base[0], [...base.slice(1), ...quickArgs(o.seconds)], { timeout }));
-      if (text) return text;
-      // Nothing heard the quick way. Usually that is the truth (a noise). But a build that doesn't know a quick
-      // setting can print its help and still "succeed" with no words: he would be deaf without an error. So the
-      // normal way hears this clip too, and if IT hears words twice where quick heard none, quick is turned off.
-      const slow = cleanTranscript(await exec("nice", ["-n", "10", ...base], { timeout }));
-      if (slow && ++quickMissed >= 2) {
-        quickBroken = true;
-        o.onQuickFail?.();
-      }
-      return slow;
+      text = cleanTranscript(await exec(base[0], [...base.slice(1), ...quickArgs(o.seconds)], { timeout }));
     } catch (e) {
       // a time-out is a slow Mac, not a refused setting: the caller's own limit decides, nothing to retry
       if (Date.now() - t0 >= timeout - 50) throw e;
       quickBroken = true;
       o.onQuickFail?.();
     }
+    if (text) {
+      quickProven = true; // it hears words on this Mac
+      return text;
+    }
+    // Nothing heard the quick way. Usually that is the truth (a noise). But a build that doesn't know a quick
+    // setting can print its help and still "succeed" with no words: he would be deaf without an error. So until
+    // the quick way has heard words once on this Mac, its first few silences are heard the normal way too (not
+    // every one: room noise would queue up behind itself). Words there twice = quick is off for good.
+    if (text === "" && (quickProven || quickDoubts >= QUICK_DOUBTS)) return "";
+    if (text === "") quickDoubts++;
+    const slow = cleanTranscript(await exec("nice", ["-n", "10", ...base], { timeout }));
+    if (text === "" && slow && ++quickMissed >= 2) {
+      quickBroken = true;
+      o.onQuickFail?.();
+    }
+    return slow;
   }
   const out = await exec("nice", ["-n", "10", ...base], { timeout });
   return cleanTranscript(out);

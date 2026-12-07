@@ -325,7 +325,7 @@ export default function App() {
       const rc = await window.milo.regionCheck().catch(() => null);
       if (off || follower.current !== f) return;
       let next = 600;
-      if (rc) {
+      if (rc && !rc.skip) {
         const out = f.on(rc, Date.now());
         next = out.next;
         applyFollow(out.log);
@@ -874,6 +874,9 @@ export default function App() {
       const r = opts.preset ?? (streamable ? await lookLive(id, m, request, byVoice) : await window.milo.look(m, request, focus));
       if (r === LIVE_DONE) return; // the fast look showed and taught it
       if (id !== runId.current) return;
+      // A lesson made earlier (one of a set, a retry): main never looked just now, so tell it which problem is up,
+      // as the screen shows it at this moment. A local screenshot only.
+      if (opts.preset && opts.preset.ok && opts.preset.box) void window.milo.regionSet?.(opts.preset.box, opts.preset.label ?? "", request);
       setBusy(false);
       if (!r.ok && (r as { asked?: boolean }).asked) return void setMood("idle"); // "Which one?" buttons are up
 
