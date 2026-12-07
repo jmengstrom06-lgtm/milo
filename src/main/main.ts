@@ -110,7 +110,7 @@ import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, ty
 import { loadRules, saveRule } from "./classRulesStore";
 import { setStudentContext, type StudentContext } from "./studentContext";
 import { checklist, problems, type FixKind, type Probe } from "./checkup";
-import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing } from "./areaRules";
+import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
@@ -539,17 +539,28 @@ async function startLocate(shot: Shot, cursor: { x: number; y: number }, request
   const prep: Prep = { request, shot, small: fj.small, m, pointer, locP: Promise.resolve(null), at: Date.now() };
   prep.locP = (async (): Promise<Located | null> => {
     let small = fj.small;
+    // Side by side, not one after the other (Dec 6: the box took ~5 s, half of it this check): the locate call
+    // starts on the picture as it is; the "which one?" check decides whether its answer stands.
+    const firstP = locateProblem(small.b64, small.size, request, { pointer });
+    let r: Awaited<typeof firstP> | null = null;
     if (plausible) {
       const which = await focusFor(shot, toJpeg(shot.full, 1568), request, true, true).catch(() => null);
       if (which && "ask" in which) return { found: false, box: null, label: "", problemText: "", parts: [], which: which.ask };
       if (which && which.box && which.how === "named") {
-        // the one region it picked: everything else dimmed, so the locate call looks there
+        // the one region it picked: everything else dimmed, so the lesson looks there
         const resized = small.k < 1 ? shot.full.resize({ width: small.size.width, height: small.size.height, quality: "best" }) : shot.full;
         small = { ...small, b64: dimOutside(resized, which.box).toJPEG(85).toString("base64") };
         prep.small = small;
+        const first = await firstP;
+        const t = first.ok && first.data && first.data.found !== false && goodBox(first.data.target) ? first.data.target : null;
+        if (inRegion(t, which.box)) r = first; // it found the problem in that region: no second look
+        else {
+          bb("cost", "extra_call", { why: "locate_other_region", call: "locate" });
+          r = await locateProblem(small.b64, small.size, request, { pointer });
+        }
       }
     }
-    const r = await locateProblem(small.b64, small.size, request, { pointer });
+    r ??= await firstP;
     if (!r.ok) return null;
     const d = r.data ?? ({ found: false } as ProblemFound);
     const box = d.found !== false && goodBox(d.target) ? m.toPt(d.target) : null;

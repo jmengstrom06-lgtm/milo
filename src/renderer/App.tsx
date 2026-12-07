@@ -2393,8 +2393,16 @@ export default function App() {
     if (num) return void askTeachOrDo(said, num, ticket);
     setMood("looking");
     say("Let me look.").then(() => undefined);
+    // Find the problem WHILE he works out what's on screen (not after the student answers "teach it"): the box goes
+    // up with his question, and the lesson starts from a problem already found. Not homework: thrown away.
+    const run0 = runId.current;
+    const prepP = said && window.milo.lookPrepare ? window.milo.lookPrepare(said).catch(() => ({ ok: false as const })) : null;
     const r = await window.milo.suggest(said || "handle this");
     setMood("idle");
+    if (prepP && !(r.ok && helpOpening(r).kind === "homework")) {
+      window.milo.lookPrepareDrop?.();
+      bb("cost_extra_call", { why: "locate_unused" });
+    }
     if (!r.ok && (r as { asked?: boolean }).asked) return; // "Which one?" buttons are up
     // couldn't see the screen (permission, paused): say so. Anything else (the AI stumbled): still offer the basics.
     if (!r.ok && /screen|paused|permission|privacy/i.test(r.text || "")) {
@@ -2418,6 +2426,14 @@ export default function App() {
         void lookRef.current(m, said, null, false);
       };
       setOffer({ seen: "", options: [{ label: "Teach it", say: "", run: pick("teach") }, { label: "Do it and show my work", say: "", run: pick("do") }] });
+      // the box, as soon as the problem is found (usually before he finishes the question)
+      void prepP?.then((p) => {
+        if (run0 !== runId.current || !p.ok || !opening.current.pending(Date.now()) || lessonRef.current) return;
+        setBox(p.box);
+        sw.mark("box_shown");
+        const shown = p.box;
+        window.setTimeout(() => setBox((b) => (b === shown && !lessonRef.current ? null : b)), OPENING_WAIT_MS); // unanswered: the box goes
+      });
       await say(open.say);
       setBubble(null);
       if (ears.current?.mode === "always") listen();

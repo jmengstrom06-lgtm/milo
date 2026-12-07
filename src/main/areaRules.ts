@@ -42,10 +42,26 @@ export function clampRect(r: Rect, w: number, h: number, pad = 8): Rect {
 
 export type Located = { regions: { label: string; box: Rect }[]; pick: number };
 /** The AI's answer to "which one did they mean?" → one box, a question, or nothing useful. (pure) */
+/** Milo's own windows (his chat, notebook, cards) are never what the student needs help with. */
+export const isMiloRegion = (label: string) => /\bmilo(?:'s)?\b/i.test(String(label ?? ""));
+
 export function decideTarget(l: Located | null): { kind: "one"; label: string; box: Rect } | { kind: "ask"; options: { label: string; box: Rect }[] } | { kind: "none" } {
-  const regions = (l?.regions ?? []).filter((r) => r && r.label && r.box && r.box.width > 20 && r.box.height > 20).slice(0, 4);
-  if (!regions.length) return { kind: "none" };
+  const all = (l?.regions ?? []).filter((r) => r && r.label && r.box && r.box.width > 20 && r.box.height > 20).slice(0, 4);
   const i = typeof l?.pick === "number" ? Math.round(l.pick) : -1;
-  if (i >= 0 && i < regions.length) return { kind: "one", label: regions[i].label, box: regions[i].box };
+  const picked = i >= 0 && i < all.length ? all[i] : null;
+  // Dec 6: "Which one? Stats homework (left), or Milo chat (right)?" He asked about his own chat window, and the
+  // click that answered it sent the lesson down the slow path. His own windows are never a choice.
+  const regions = all.filter((r) => !isMiloRegion(r.label));
+  if (!regions.length) return { kind: "none" };
+  if (picked && !isMiloRegion(picked.label)) return { kind: "one", label: picked.label, box: picked.box };
+  if (regions.length === 1 && all.length > 1) return { kind: "one", label: regions[0].label, box: regions[0].box }; // the only real one
   return regions.length >= 2 ? { kind: "ask", options: regions.slice(0, 3).map((r) => ({ label: r.label.slice(0, 28), box: r.box })) } : { kind: "none" };
+}
+
+/** The problem the locate call found sits in the region the "which one?" check picked (its middle is inside). (pure) */
+export function inRegion(target: Rect | null | undefined, region: Rect | null | undefined): boolean {
+  if (!target || !region) return false;
+  const cx = target.x + target.width / 2;
+  const cy = target.y + target.height / 2;
+  return cx >= region.x && cx <= region.x + region.width && cy >= region.y && cy <= region.y + region.height;
 }

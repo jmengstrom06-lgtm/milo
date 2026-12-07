@@ -176,7 +176,10 @@ describe('"Which one?" is back (two windows could hold the problem)', () => {
     const start = main.slice(main.indexOf("async function startLocate("), main.indexOf('ipcMain.handle("milo:look-prepare"'));
     expect(start).toMatch(/const plausible = needsWhichCheck\(/);
     expect(start).toMatch(/if \(plausible\) \{\s*const which = await focusFor\(shot, toJpeg\(shot\.full, 1568\), request, true, true\)/);
-    expect(start).toMatch(/dimOutside\(resized, which\.box\)[\s\S]{0,200}locateProblem\(small\.b64/);
+    // Dec 7 (speed): the locate call starts beside the check, and its answer stands only if the problem it found is
+    // inside the picked region; otherwise it looks again in the dimmed picture (so it still looks where it picked)
+    expect(start.indexOf("const firstP = locateProblem(")).toBeLessThan(start.indexOf("if (plausible) {"));
+    expect(start).toMatch(/dimOutside\(resized, which\.box\)[\s\S]{0,600}if \(inRegion\(t, which\.box\)\) r = first;[\s\S]{0,200}r = await locateProblem\(small\.b64/);
     expect(start.match(/focusFor\(/g)).toHaveLength(1);
   });
   it("the local check: a picked area or a front window that fills the screen never pays for it", () => {
