@@ -122,7 +122,7 @@ async function once(wav: Buffer, d: Deps, cmds?: CommandCtx | null): Promise<Wak
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(file, wav, { mode: 0o600 });
     const text = await Promise.race([
-      d.local.run(file, secs, d.timeoutMs ?? WAKE_CHECK_MS),
+      d.local.run(file, secs, d.timeoutMs ?? WAKE_CHECK_MS, true), // quick: someone is waiting on this
       new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), d.timeoutMs ?? WAKE_CHECK_MS)),
     ]);
     const r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : (localCommand(text, cmds) ?? "no");

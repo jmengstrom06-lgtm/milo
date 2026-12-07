@@ -34,13 +34,39 @@ const realExec: Exec = (cmd, args, opts) =>
     execFile(cmd, args, { timeout: opts.timeout, maxBuffer: 16 * 1024 * 1024 }, (err, out) => (err ? reject(err) : resolve(String(out))))
   );
 
-/** A 16 kHz mono WAV -> text. Throws on any failure. Time limit: a slow Mac gets 3x real time, plus a minute. */
+/** The quick settings for a short clip (the "Milo" check, a lesson control): whisper normally works through a
+ *  full 30 s window however short the clip is. These tell it to look only at the clip's own length (plus a
+ *  margin), pick each word greedily, and never retry. Dec 7: every check took ~2.3 s, so "Hey Milo" felt deaf. (pure) */
+export function quickArgs(seconds: number): string[] {
+  const ctx = Math.min(1500, Math.max(300, Math.ceil(seconds * 50) + 100)); // 50 frames per second of sound
+  return ["-ac", String(ctx), "-bs", "1", "-bo", "1", "-nf", "-mc", "0"];
+}
+/** Set when this whisper build refused the quick settings once: the normal ones from then on (never deaf). */
+let quickBroken = false;
+export const quickState = { broken: () => quickBroken, reset: () => void (quickBroken = false) };
+
+/** A 16 kHz mono WAV -> text. Throws on any failure. Time limit: a slow Mac gets 3x real time, plus a minute.
+ *  quick: a short clip that someone is waiting on (normal priority and quickArgs); if the tool refuses those
+ *  settings, the same clip is run again the normal way and they are not tried again. */
 export async function transcribeLocal(
   wavFile: string,
-  o: { bin: string; model: string; threads: number; seconds: number; exec?: Exec; timeoutMs?: number }
+  o: { bin: string; model: string; threads: number; seconds: number; exec?: Exec; timeoutMs?: number; quick?: boolean; onQuickFail?: () => void }
 ): Promise<string> {
-  const args = ["-n", "10", o.bin, "-m", o.model, "-f", wavFile, "-l", "en", "-t", String(o.threads), "-nt", "-np"];
-  const out = await (o.exec ?? realExec)("nice", args, { timeout: o.timeoutMs ?? 60_000 + o.seconds * 3000 });
+  const base = [o.bin, "-m", o.model, "-f", wavFile, "-l", "en", "-t", String(o.threads), "-nt", "-np"];
+  const exec = o.exec ?? realExec;
+  const timeout = o.timeoutMs ?? 60_000 + o.seconds * 3000;
+  if (o.quick && !quickBroken) {
+    const t0 = Date.now();
+    try {
+      return cleanTranscript(await exec(base[0], [...base.slice(1), ...quickArgs(o.seconds)], { timeout }));
+    } catch (e) {
+      // a time-out is a slow Mac, not a refused setting: the caller's own limit decides, nothing to retry
+      if (Date.now() - t0 >= timeout - 50) throw e;
+      quickBroken = true;
+      o.onQuickFail?.();
+    }
+  }
+  const out = await exec("nice", ["-n", "10", ...base], { timeout });
   return cleanTranscript(out);
 }
 
@@ -50,7 +76,7 @@ export type LocalEars = {
   /** Start the model download in the background (no-op if under way or paused). */
   prepare(): void;
   /** timeoutMs: kill the tool after this long (default: 3x real time plus a minute). */
-  run(wavFile: string, seconds: number, timeoutMs?: number): Promise<string>;
+  run(wavFile: string, seconds: number, timeoutMs?: number, quick?: boolean): Promise<string>;
 };
 
 /** After 3 on-device failures in a row, rest 10 minutes (straight to the cloud), like the voice. */
