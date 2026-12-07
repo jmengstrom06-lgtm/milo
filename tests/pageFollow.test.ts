@@ -88,7 +88,8 @@ describe("the problem is found again after the page moves", () => {
       const left = rnd() < 0.3 ? Math.round(rnd() * 300) : 0;
       const r = follow(f, both(screenAt(P, top, left)));
       const y = 600 - top; // where the problem's top is on screen now
-      const bandOn = [0, 133, 266].some((b) => y + b >= 0 && y + b + 134 <= 900); // at least one band of it is on screen
+      const on = (Math.min(900, y + 400) - Math.max(0, y)) / 400; // the share of it on screen
+      const bandOn = on >= 0.3 && [0, 133, 266].some((b) => y + b >= 0 && y + b + 134 <= 900); // enough of it, and a whole band
       if (r.found) {
         found++;
         expect([r.dx, r.dy]).toEqual([left, 300 - top]);
@@ -108,9 +109,18 @@ describe("the problem is found again after the page moves", () => {
     const r = follow(start(), both(screenAt(P, 850))); // 250 of its 400 px are above the screen
     expect(r).toEqual({ found: true, dx: 0, dy: -550, partial: true });
   });
-  it("...and only its top strip, at the bottom of the screen", () => {
+  it("...and only its top third, at the bottom of the screen", () => {
     const r = follow(start(), both(screenAt(P, -160))); // 760 + 140 = 900: just its first band shows
     expect(r).toEqual({ found: true, dx: 0, dy: 460, partial: true });
+  });
+  it("a thin strip of it (under 30%) is not enough to be sure: no box (a row of answer choices looks the same on the next problem)", () => {
+    expect(follow(start(), both(screenAt(P, 900)))).toEqual({ found: false }); // 100 of its 400 px show
+  });
+  it("a sparse problem scrolled by 3 pixels is found 3 pixels on, not taken as 'roughly still there'", () => {
+    const sparse: Gray = { w: P.w, h: P.h, d: new Uint8Array(P.w * P.h).fill(245) };
+    for (const y of [610, 690, 770, 850, 930]) sparse.d.set(P.d.subarray(y * P.w, (y + 26) * P.w), y * P.w); // five lines in a mostly blank box
+    const f = startFollow(both(screenAt(sparse, 300)), BOX)!;
+    expect(follow(f, both(screenAt(sparse, 303)))).toEqual({ found: true, dx: 0, dy: -3, partial: false });
   });
   it("the quick question (still where it was?) needs only the problem's own patch, and says so when it moved", () => {
     const f = start();

@@ -2720,7 +2720,7 @@ ipcMain.handle("milo:stt", async (_e, audio: ArrayBuffer) => {
 onQuickFail(() => bb("ears", "whisper_quick_off", {})); // this Mac's whisper refused the quick settings: the normal ones from now on
 // hands-free just turned on: ready the on-device name check now (it re-checks its model once per launch)
 ipcMain.handle("milo:wake-prepare", () => {
-  keepFluxReady(true); // hands-free is on: the pass for live words is kept fresh (a clock, nothing the mic hears)
+  keepFluxReady(true, isPaused); // hands-free is on: the pass for live words is kept fresh (a clock, nothing the mic hears)
   void localEars.prepare();
 });
 ipcMain.on("milo:wake-rest", () => keepFluxReady(false));

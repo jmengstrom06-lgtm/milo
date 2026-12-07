@@ -32,9 +32,10 @@ export function onFlux(fn: (e: FluxEvent) => void) {
 
 // Signed in: a 10-minute Deepgram token from the backend (our key never touches the Mac).
 let grant: { token: string; until: number } | null = null;
-async function fluxAuth(): Promise<string | null> {
+async function fluxAuth(fresh = false): Promise<string | null> {
   if (account().signedIn) {
-    if (grant && grant.until > Date.now() + 30_000) return `Bearer ${grant.token}`;
+    // (fresh: a new pass is fetched early; the one in hand stays usable until the new one arrives)
+    if (!fresh && grant && grant.until > Date.now() + 30_000) return `Bearer ${grant.token}`;
     try {
       const res = await backend("deepgram-token", { body: "{}" });
       if (res?.ok) {
@@ -57,17 +58,14 @@ async function fluxAuth(): Promise<string | null> {
 // connection itself is still opened only after "Milo" is confirmed on this Mac.
 const WARM_EVERY_MS = 4 * 60_000;
 let warmTimer: ReturnType<typeof setInterval> | null = null;
-export function keepFluxReady(on: boolean): void {
+export function keepFluxReady(on: boolean, resting: () => boolean = () => false): void {
   if (warmTimer) clearInterval(warmTimer);
   warmTimer = null;
   if (!on) return;
   const warm = () => {
+    if (resting()) return; // Milo is paused: nothing runs, this included
     if (!account().signedIn || (grant && grant.until > Date.now() + 5 * 60_000)) return;
-    const old = grant;
-    grant = null; // (under 5 minutes left: a new one; the old one is kept if that fails)
-    void fluxAuth()
-      .catch(() => null)
-      .then(() => void (grant ??= old));
+    void fluxAuth(true).catch(() => {});
   };
   warm();
   warmTimer = setInterval(warm, WARM_EVERY_MS);

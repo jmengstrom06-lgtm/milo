@@ -165,6 +165,15 @@ export type Views = { coarse: Gray; fine: Gray; full: Gray };
 type Piece = { coarse: Gray; fine: Gray; full: Gray; off: Pos };
 /** A band is at least this tall (full pixels), and there are at most this many. */
 export const BAND_MIN = 110;
+/** A cut-off problem is followed while at least this share of it is on screen. */
+export const PARTIAL_MIN = 0.3;
+/** "It has not moved": this close at the very same place (average difference). */
+export const STILL_MAX = 4;
+function shareOnScreen(whole: Gray, at: Pos, screen: Gray): number {
+  const w = Math.min(screen.w, at.x + whole.w) - Math.max(0, at.x);
+  const h = Math.min(screen.h, at.y + whole.h) - Math.max(0, at.y);
+  return w > 0 && h > 0 ? (w * h) / (whole.w * whole.h) : 0;
+}
 export const BANDS_MAX = 8;
 export type Follow = {
   /** the whole problem first, then bands of it */
@@ -232,6 +241,7 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
   const k = v.fine.w / v.coarse.w;
   const r = Math.ceil(1.5 / kf) + 2;
   let soft: Gray | null = null;
+  let roughly: { i: number; here: Pos } | null = null;
   for (let i = 0; i < f.pieces.length; i++) {
     const p = f.pieces[i];
     const near = { x: f.last.x + p.off.x, y: f.last.y + p.off.y };
@@ -241,6 +251,9 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
       // A band is only an answer when the problem really is partly off screen, and then EVERY part of it that is
       // on screen must look the same (a look-alike problem that shares a heading or a figure is not it).
       if (i > 0 && at.x >= 0 && at.y >= 0 && at.x + whole.w <= v.full.w && at.y + whole.h <= v.full.h) return null;
+      // ...and enough of it must be on screen: a thin strip (a row of answer choices, a page footer) can look the
+      // same on the next problem.
+      if (i > 0 && shareOnScreen(whole, at, v.full) < PARTIAL_MIN) return null;
       if (i > 0 && badShare(v.full, whole, at.x, at.y) > (still ? BAD_MAX_STILL : BAD_MAX)) return null;
       f.last = at;
       return { found: true, dx: at.x - f.at.x, dy: at.y - f.at.y, partial: i > 0 };
@@ -248,9 +261,16 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
     // 1) still where it was last (the usual case): one look at full resolution
     if (near.x >= 0 && near.y >= 0 && near.x + p.full.w <= v.full.w && near.y + p.full.h <= v.full.h) {
       const here = bestPlace(v.full, p.full, near, { x0: near.x - 1, y0: near.y - 1, x1: near.x + 1, y1: near.y + 1 });
-      // (not moved: the student may have typed an answer or selected text inside it; that is still the problem)
-      const got = here && here.score <= MATCH_MAX && badShare(v.full, p.full, here.x, here.y) <= BAD_MAX_STILL ? done(here, true) : null;
-      if (got) return got;
+      // Nearly identical there, pixel for pixel: it has not moved.
+      const same = !!here && here.score <= STILL_MAX && badShare(v.full, p.full, here.x, here.y) <= BAD_MAX;
+      if (here && same) {
+        const got = done(here);
+        if (got) return got;
+      }
+      // Roughly the same there (the student may have typed an answer or selected text inside it; that is still
+      // the problem). But a small scroll of a sparse problem can look "roughly the same" too: so first it is
+      // looked for properly, and this is only the answer if it is found nowhere else.
+      if (!same && !stillOnly && here && here.score <= MATCH_MAX && badShare(v.full, p.full, here.x, here.y) <= BAD_MAX_STILL) roughly ??= { i, here };
     }
     if (stillOnly) continue;
     // 2) the shrunken pictures suggest where it went
@@ -264,6 +284,11 @@ function followIn(f: Follow, v: Views, stillOnly: boolean): Found | null {
     const hit = bestPlace(v.full, p.full, { x: px, y: py }, { x0: px - r, y0: py - r, x1: px + r, y1: py + r });
     const got = really(v.full, p.full, hit) ? done(hit) : null;
     if (got) return got;
+    if (roughly && roughly.i === i) {
+      const still = done(roughly.here, true);
+      if (still) return still;
+      roughly = null;
+    }
   }
   return null;
 }

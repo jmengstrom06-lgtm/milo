@@ -168,7 +168,9 @@ describe("the pass for live words is kept fresh while hands-free is on (Dec 7: t
   const flux = fs.readFileSync("src/main/flux.ts", "utf8");
   const keep = flux.slice(flux.indexOf("export function keepFluxReady"), flux.indexOf("function url()"));
   it("it only asks our backend for a pass, on a clock: it never opens the connection and never sends audio", () => {
-    expect(keep).toMatch(/fluxAuth\(\)/);
+    expect(keep).toMatch(/fluxAuth\(true\)/);
+    expect(keep).toMatch(/if \(resting\(\)\) return;/); // paused: nothing runs
+    expect(keep).not.toMatch(/grant = null/); // the pass in hand stays usable while a new one is fetched
     expect(keep).toMatch(/setInterval\(warm, WARM_EVERY_MS\)/);
     expect(keep).not.toMatch(/openFlux|new WebSocket|sendAudio|\.send\(/);
     expect(flux).toMatch(/backend\("deepgram-token", \{ body: "\{\}" \}\)/); // the request carries nothing
@@ -176,7 +178,7 @@ describe("the pass for live words is kept fresh while hands-free is on (Dec 7: t
   it("it runs only while hands-free is on, and nothing the mic hears starts it", () => {
     const main = fs.readFileSync("src/main/main.ts", "utf8");
     expect(main.match(/keepFluxReady\(/g)?.length).toBe(2);
-    expect(main).toMatch(/ipcMain\.handle\("milo:wake-prepare", \(\) => \{\s+keepFluxReady\(true\);/);
+    expect(main).toMatch(/ipcMain\.handle\("milo:wake-prepare", \(\) => \{\s+keepFluxReady\(true, isPaused\);/);
     expect(main).toMatch(/ipcMain\.on\("milo:wake-rest", \(\) => keepFluxReady\(false\)\);/);
     const ears = fs.readFileSync("src/renderer/ears.ts", "utf8");
     expect(ears).toMatch(/if \(mode === "always"\) this\.prepareCheck\?\.\(\);\s+else this\.restCheck\?\.\(\);/);
