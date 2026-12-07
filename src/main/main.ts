@@ -545,7 +545,11 @@ async function startLocate(shot: Shot, cursor: { x: number; y: number }, request
     let r: Awaited<typeof firstP> | null = null;
     if (plausible) {
       const which = await focusFor(shot, toJpeg(shot.full, 1568), request, true, true).catch(() => null);
-      if (which && "ask" in which) return { found: false, box: null, label: "", problemText: "", parts: [], which: which.ask };
+      if (which && "ask" in which) {
+        void firstP.catch(() => {}); // (its answer is not used: he has to ask which window first)
+        bb("cost", "extra_call", { why: "locate_before_ask", call: "locate" });
+        return { found: false, box: null, label: "", problemText: "", parts: [], which: which.ask };
+      }
       if (which && which.box && which.how === "named") {
         // the one region it picked: everything else dimmed, so the lesson looks there
         const resized = small.k < 1 ? shot.full.resize({ width: small.size.width, height: small.size.height, quality: "best" }) : shot.full;
