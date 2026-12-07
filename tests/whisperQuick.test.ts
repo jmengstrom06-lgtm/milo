@@ -44,6 +44,12 @@ describe("quick settings for a short clip", () => {
     for (let i = 0; i < 10; i++) expect(await transcribeLocal("/t/a.wav", { ...o, exec, quick: true })).toBe("");
     expect(quickState.broken()).toBe(false);
     expect(exec.mock.calls.filter((c) => c[0] === "nice").length).toBe(4); // room noise never queues up behind itself
+    // ...but one more every 20 s until words are heard: a build that only "hears" silence can't go unnoticed
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 21_000);
+    await transcribeLocal("/t/a.wav", { ...o, exec, quick: true });
+    vi.useRealTimers();
+    expect(exec.mock.calls.filter((c) => c[0] === "nice").length).toBe(5);
   });
   it("once the quick way has heard words on this Mac, its silences are trusted (no second pass)", async () => {
     let words = "Hey Milo.";

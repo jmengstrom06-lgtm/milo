@@ -551,13 +551,15 @@ function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void 
 }
 ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: string) => {
   if (!goodBox(box)) return { ok: false };
+  const epoch = regionEpoch;
   const cap = await captureScreen(true);
-  if (!cap.ok) return { ok: false };
+  if (!cap.ok || epoch !== regionEpoch) return { ok: false };
   setRegion(cap.shot, { x: +box.x, y: +box.y, width: +box.width, height: +box.height }, String(label ?? "").slice(0, 12), String(request ?? ""));
   return { ok: true };
 });
 // The lesson is over (or a new look starts): nothing is watched, and "look again" has nothing to act on.
-ipcMain.on("milo:region-clear", () => void (lessonRegion = null));
+let regionEpoch = 0; // one per clear: a region-set that was still taking its picture when the lesson changed is dropped
+ipcMain.on("milo:region-clear", () => void (regionEpoch++, (lessonRegion = null)));
 /** A small, cheap screenshot (PEEK_W wide), only to tell whether anything changed. Never leaves the Mac. */
 async function peekScreen(): Promise<Gray | null> {
   if (isPaused() || smokeOn()) return null;

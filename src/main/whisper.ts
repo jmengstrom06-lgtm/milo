@@ -47,7 +47,9 @@ let quickMissed = 0; // clips the quick way heard nothing in and the normal way 
 let quickProven = false; // the quick way has heard words on this Mac
 let quickDoubts = 0; // silences double-checked so far
 const QUICK_DOUBTS = 4;
-export const quickState = { broken: () => quickBroken, reset: () => void ((quickBroken = false), (quickMissed = 0), (quickProven = false), (quickDoubts = 0)) };
+const QUICK_DOUBT_MS = 20_000;
+let quickDoubtAt = 0;
+export const quickState = { broken: () => quickBroken, reset: () => void ((quickBroken = false), (quickMissed = 0), (quickProven = false), (quickDoubts = 0), (quickDoubtAt = 0)) };
 
 /** A 16 kHz mono WAV -> text. Throws on any failure. Time limit: a slow Mac gets 3x real time, plus a minute.
  *  quick: a short clip that someone is waiting on (normal priority and quickArgs); if the tool refuses those
@@ -78,8 +80,10 @@ export async function transcribeLocal(
     // setting can print its help and still "succeed" with no words: he would be deaf without an error. So until
     // the quick way has heard words once on this Mac, its first few silences are heard the normal way too (not
     // every one: room noise would queue up behind itself). Words there twice = quick is off for good.
-    if (text === "" && (quickProven || quickDoubts >= QUICK_DOUBTS)) return "";
-    if (text === "") quickDoubts++;
+    // (after the first few, still one every QUICK_DOUBT_MS until words are heard one way or the other: a build that
+    // only ever "hears" silence can't stay unnoticed)
+    if (text === "" && (quickProven || (quickDoubts >= QUICK_DOUBTS && Date.now() - quickDoubtAt < QUICK_DOUBT_MS))) return "";
+    if (text === "") (quickDoubts++, (quickDoubtAt = Date.now()));
     const slow = cleanTranscript(await exec("nice", ["-n", "10", ...base], { timeout }));
     if (text === "" && slow && ++quickMissed >= 2) {
       quickBroken = true;
