@@ -72,7 +72,7 @@ const MODE_RULES: Record<Mode, string> = {
 
 /** Problems with printed parts: one region and its own lines per part, in printed order. Exported for tests. */
 export const PARTS_RULES = `PARTS. If the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c):
-- Fill "parts": one entry per printed part, in printed order, each with the pixel box of just that part's own lines, and "starts" = the first words printed after its label.
+- Fill "parts" FIRST, before "steps" (Milo's box moves to each part as he speaks it, so the boxes must come before the lines): one entry per printed part, in printed order, each with the pixel box of just that part's own lines, and "starts" = the first words printed after its label.
 - Copy the problem's text into "problem_text" exactly as printed, labels included.
 - Tag every step with "part". Go through the parts in printed order (a, then b, then c), 1 to 3 steps per part, finishing a part before the next. Start a part's first "say" by naming it ("Part a.").
 - If the student asks for one specific part, still list every printed part in "parts", but write steps for that part only.
@@ -100,7 +100,25 @@ const TEACH_TOOL = {
       target_label: { type: "string", description: "The number/letter printed on the page for the target question (e.g. '1', 'Q5', 'b'), or empty if it has none." },
       topic: { type: "string", description: "2 to 5 word title, e.g. 'Normal distribution z-score'." },
       intro: { type: "string", description: "One short spoken line Milo says when he lands, casual and hype." },
-      steps: {
+      parts: {
+        type: "array",
+        description:
+          "Write this BEFORE steps (the box moves to each part as Milo speaks it). ONLY when the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c): one entry per printed part, in printed order. Empty for a problem with no printed parts. Never invent parts.",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string", description: "The part's label exactly as printed, just the letter: 'a'." },
+            starts: { type: "string", description: "The first few words printed right after that label." },
+            answer: { type: "string", description: "DO mode: this part's final answer. Otherwise empty." },
+            x: { type: "number", description: "Pixel box of just this part's own lines (not the whole problem)." },
+            y: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
+          },
+          required: ["label", "starts", "x", "y", "width", "height"],
+        },
+      },
+            steps: {
         type: "array",
         items: {
           type: "object",
@@ -116,25 +134,7 @@ const TEACH_TOOL = {
           required: ["say", "write"],
         },
       },
-      parts: {
-        type: "array",
-        description:
-          "ONLY when the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c): one entry per printed part, in printed order. Empty for a problem with no printed parts. Never invent parts.",
-        items: {
-          type: "object",
-          properties: {
-            label: { type: "string", description: "The part's label exactly as printed, just the letter: 'a'." },
-            starts: { type: "string", description: "The first few words printed right after that label." },
-            answer: { type: "string", description: "DO mode: this part's final answer. Otherwise empty." },
-            x: { type: "number", description: "Pixel box of just this part's own lines (not the whole problem)." },
-            y: { type: "number" },
-            width: { type: "number" },
-            height: { type: "number" },
-          },
-          required: ["label", "starts", "x", "y", "width", "height"],
-        },
-      },
-      problem_text: { type: "string", description: "The target problem's text copied exactly as printed, part labels included. Up to about 150 words." },
+problem_text: { type: "string", description: "The target problem's text copied exactly as printed, part labels included. Up to about 150 words." },
       answer: { type: "string", description: "Final answer. Math in $...$ LaTeX allowed." },
       check_question: { type: "string" },
       summary: { type: "string" },

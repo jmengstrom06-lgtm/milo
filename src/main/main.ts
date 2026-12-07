@@ -750,7 +750,7 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
     emit: (ev) => send(ev),
     locate: () => prep.locP,
     stream: async (onHead, onStep, onStepsEnd) => {
-      const reader = new StepReader((h) => onHead({ ...h, target: goodBox(h.target) ? m.toPt(h.target) : null }), onStep, onStepsEnd);
+      const reader = new StepReader((h) => onHead({ ...h, ...("target" in h ? { target: goodBox(h.target) ? m.toPt(h.target) : null } : {}), ...(h.parts ? { parts: h.parts.filter((p) => goodBox(p.box)).map((p) => ({ ...p, box: m.toPt(p.box!) })) } : {}) }), onStep, onStepsEnd);
       const r = await streamLesson(small.b64, small.size, mode, request, { pointer }, (json) => reader.feed(json), ctl.signal);
       if (!r.ok) bb("lesson", "stream_failed", { why: ctl.signal.aborted ? "stopped" : r.text.slice(0, 80) });
       return r.ok ? r.data : null;

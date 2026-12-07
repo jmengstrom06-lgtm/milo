@@ -12,10 +12,13 @@ import type { PBox, PStep, RawPart } from "./lessonParts";
  *  could hold the problem): nothing is shown, the student picks. */
 export type Located = { found: boolean; box: PBox | null; label: string; problemText: string; parts: RawPart[]; which?: unknown };
 /** The first fields of the streamed lesson, as soon as the lines begin. */
-export type Head = { found?: boolean; target?: PBox | null; label?: string };
+export type Head = { found?: boolean; target?: PBox | null; label?: string; parts?: RawPart[] };
 
 export type LookEvent =
   | { kind: "located"; box: PBox; label: string; problemText: string; parts: RawPart[]; from: "locate" | "lesson" }
+  /** the lesson's OWN printed parts (written before its lines), sent before the first line: when the locate call
+   *  found no usable parts, these give each part its box (Dec 7: a 5-part problem was taught as one box) */
+  | { kind: "parts"; parts: RawPart[] }
   | { kind: "step"; index: number; step: PStep }
   | { kind: "steps_done" } // the lesson has written all its lines (only checks may add one more)
   | { kind: "restart"; why: string } // what was shown can't stand: the final answer replaces it (today's way)
@@ -79,8 +82,13 @@ export async function runFastLook<R>(d: FastDeps<R>): Promise<{ result: R; how: 
   let sent = 0;
   let stepsEnded = false;
   let endSent = false;
+  let partsSent = false;
   const flush = () => {
     if (!shown || !checked || restarted) return;
+    if (!partsSent && pending.length && sent === 0) {
+      partsSent = true;
+      if (head?.parts && head.parts.length > 1) d.emit({ kind: "parts", parts: head.parts });
+    }
     while (pending.length) d.emit({ kind: "step", index: sent++, step: pending.shift()! });
     if (stepsEnded && !endSent) {
       endSent = true;
@@ -184,11 +192,26 @@ function objField(partial: string, key: string): PBox | undefined {
   }
 }
 
+/** The lesson's own parts, if it wrote them before its lines (each with its flat pixel box). Never throws. */
+function flatParts(partial: string): RawPart[] | undefined {
+  try {
+    if (!arrayClosed(partial, "parts")) return undefined;
+    const items = completedItems<{ label?: unknown; starts?: unknown; x?: unknown; y?: unknown; width?: unknown; height?: unknown }>(partial, "parts");
+    const out = items
+      .filter((p) => p && [p.x, p.y, p.width, p.height].every((n) => typeof n === "number" && Number.isFinite(n)))
+      .map((p) => ({ label: String(p.label ?? "").slice(0, 8), starts: String(p.starts ?? "").slice(0, 80), box: { x: p.x as number, y: p.y as number, width: p.width as number, height: p.height as number } }));
+    return out.length ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Feed it the growing JSON text of the lesson; it hands out the head once, and each new complete line once.
  *  Partial, cut-off or malformed text never throws and never hands out a half line. */
 export class StepReader {
   private seen = 0;
   private headSent = false;
+  private partsChecked = false;
   private ended = false;
   constructor(private onHead: (h: Head) => void, private onStep: (s: PStep) => void, private onEnd?: () => void) {}
   feed(partial: string) {
@@ -203,6 +226,12 @@ export class StepReader {
         this.headSent = true;
         this.onHead({ found: foundM ? foundM[1] === "true" : undefined, target: target ?? null, label: label ?? "" });
       }
+    }
+    if (!this.partsChecked && /"steps"\s*:\s*\[/.test(partial)) {
+      // the lines begin: the parts it wrote before them (if any) go out now, once, ahead of the first line
+      this.partsChecked = true;
+      const parts = flatParts(partial.slice(0, partial.search(/"steps"\s*:\s*\[/)));
+      if (parts) this.onHead({ parts });
     }
     let items: PStep[] = [];
     try {

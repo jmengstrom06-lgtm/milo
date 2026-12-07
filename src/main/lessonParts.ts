@@ -690,6 +690,26 @@ export function livePlan(problemText: string, box: PBox, rawParts: RawPart[] = [
   return { parts, order: [], problem, total: parts.length, note: "", why: "ok" };
 }
 
+/**
+ * The lesson's own parts arrive (before its first line) and the locate call gave none that could be used: give each
+ * part its box from the lesson. Dec 7, Jake's run: the locate call returned no parts for a 5-part problem, so the
+ * whole lesson was one box and no letter was ever picked. Same checks as always (labels of one family, each box
+ * inside the problem, no two in the same place); the printed text is the locate call's, or, when that has no
+ * markers, the parts' own labels and first words. Only before any line was added. Changes the plan in place. (pure)
+ */
+export function adoptLessonParts(plan: LessonPlan, whole: PBox, problemText: string, parts: RawPart[], linesSoFar = 0): boolean {
+  if (linesSoFar > 0 || plan.parts.length > 1 || !Array.isArray(parts) || parts.length < 2) return false;
+  const own = parts.map((p) => `(${String(p.label ?? "").trim()}) ${String(p.starts ?? "").trim()}`).join("\n");
+  let c = checkParts(problemText, whole, parts);
+  if (!c.ok && (c.why === "no_markers_in_text" || c.why === "label_not_in_text")) c = checkParts(own, whole, parts);
+  if (!c.ok) return false;
+  plan.parts = c.sorted.map(({ p, l }) => ({ label: l.toUpperCase(), box: p.box!, steps: [] as number[], answer: String(p.answer ?? "").trim() }));
+  plan.total = plan.parts.length;
+  plan.why = "ok";
+  plan.order = [];
+  return true;
+}
+
 const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 /** The one short line he says the moment the box lands: "Problem 37." It promises no parts: the locate call's
  *  parts are only confirmed when the lesson's own lines name them (then "three parts" may be said). (pure) */

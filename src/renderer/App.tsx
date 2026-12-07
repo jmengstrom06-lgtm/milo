@@ -13,7 +13,7 @@ import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lesso
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
-import { acceptRefine, bindArrowKeys, commandCtx, commandNav, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
+import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
 import KitHost, { type KitHandle } from "./kit/KitHost";
@@ -1058,6 +1058,8 @@ export default function App() {
   const lookLive = async (id: number, m: MiloMode, request: string, byVoice: boolean): Promise<LookResultR | typeof LIVE_DONE> => {
     let live: LiveLesson | null = null;
     let liveL: MiloLesson | null = null;
+    let liveText = "";
+    let liveBox: MiloBox | null = null;
     let dropped = false;
     let firstStep: () => void = () => {};
     const firstStepP = new Promise<void>((res) => (firstStep = res));
@@ -1111,8 +1113,15 @@ export default function App() {
       else if (ev.kind === "located" && !live && !dropped) {
         sw.mark("locate_done", { how: ev.from });
         live = new LiveLesson(livePlan(ev.problemText, ev.box, ev.parts, ev.label), ev.box);
+        liveText = ev.problemText;
+        liveBox = ev.box;
         bb("look_live", { from: ev.from, parts: live.plan.parts.length, why: live.plan.why });
         shown = present(live, ev.box);
+      } else if (ev.kind === "parts" && live && !dropped && liveBox) {
+        // the lesson's own parts (written before its lines): each letter gets its box even when the locate call found none
+        const was = live.plan.why;
+        const took = adoptLessonParts(live.plan, liveBox, liveText, ev.parts, live.steps.length);
+        bb("look_live_parts", { offered: ev.parts.length, took, parts: live.plan.parts.length, was });
       } else if (ev.kind === "step" && live && !dropped) {
         live.add(ev.step);
         if (voiceRef.current) tts.prefetch(ev.step.say);
@@ -1142,6 +1151,8 @@ export default function App() {
     if (lv && !dropped && r.ok && r.streamed && lv.steps.length) {
       // the whole lesson is in: the notebook's answer, check question, wrap-up and the other problems on the page
       const fin = r.lesson;
+      // (should never happen now: the finished lesson has parts but the live one was taught as one box)
+      if ((r.plan?.parts.length ?? 0) > 1 && lv.plan.parts.length <= 1) bb("look_live_parts_missed", { final: r.plan?.parts.length ?? 0, why: lv.plan.why });
       lv.finish();
       const cur = liveL as MiloLesson | null;
       const merged: MiloLesson = { ...fin, intro: cur?.intro || fin.intro, steps: lv.steps };
