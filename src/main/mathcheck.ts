@@ -231,14 +231,22 @@ export type MathVerdict = { status: "match" | "mismatch" | "unchecked" | "not_ma
  *  Dec 7, Jake's Mac: the answer for part b was right (0.0814, 0.489 to 0.652), the code also returned part a's
  *  0.5704 and the standard error 0.0415 (a middle step nobody states), and he said "Heads up: my calculator check
  *  got... which doesn't match". Extra numbers from the calculator can't make a right answer wrong; a stated
- *  result the calculator did not get still does. With no problem text, only the strict rule counts. */
+ *  result the calculator did not get still does. With no problem text, only the strict rule counts.
+ *  Dec 8 (independent review, BLOCKER): that rule let a WRONG answer pass. A wrong result was not counted as a
+ *  result when it equalled a printed number, or one times or divided by 100 ("SE = 0.12" next to a printed 12;
+ *  "0.489 to 0.95" next to "95%"; "the answer is 8" for the mean of 4, 8, 15 times 3). Two things close it:
+ *   - "printed in the problem" means that very number, never x100 or /100;
+ *   - the calculator's FINAL result (its last number: it is asked for them in order) must be in the answer.
+ *  A false alarm is a spoken "check this one"; a false pass is a wrong answer handed over as checked. */
 export const agrees = (computed: number[], answer: string, given = "") => {
   const said = numbersIn(answer);
   if (!computed.length) return false;
   if (computed.every((c) => said.some((s) => close(s, c)))) return true;
   const printed = given.trim() ? numbersIn(given.replace(/(\d),(?=\d{3}\b)/g, "$1")) : [];
   if (!printed.length) return false;
-  const results = said.filter((s) => !printed.some((g) => close(g, s) || close(g, s * 100) || close(g * 100, s)));
+  const final = computed[computed.length - 1];
+  if (!said.some((s) => close(s, final))) return false;
+  const results = said.filter((s) => !printed.some((g) => close(g, s)));
   return results.length > 0 && results.every((s) => computed.some((c) => close(s, c)));
 };
 
