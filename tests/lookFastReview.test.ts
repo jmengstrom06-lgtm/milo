@@ -299,7 +299,8 @@ describe("the early screenshot, the bare ask, the do-mode card, stop, and restar
   it("only an explicit 'stop' (or a new request) drops a chat answer; mute or push-to-talk keep it on screen, quietly", () => {
     expect(app).toMatch(/case "hush":\s*stopRun\.current\+\+;/);
     expect(app).toMatch(/bb\("card_run"[^\n]*\n\s*stopRun\.current\+\+;/);
-    expect(app).toMatch(/if \(!voiced\(\)\) \{\s*setChatOpen\(true\);/);
+    // (Dec 8: during a lesson the quiet answer goes in his bubble instead, so the lesson stays up. Still on screen.)
+    expect(app).toMatch(/if \(!voiced\(\)\) \{\s*setChatOpen\(!o\.inLesson\);[^\n]*\n\s*setBubble\(o\.inLesson \? reply\.text\.slice\(0, 400\) : null\);/);
     const chat = app.slice(app.indexOf("const chat = async"), app.indexOf("// ---- voice commands"));
     expect(chat).not.toMatch(/hushRun\.current !== run\) \{\s*\/\/[^\n]*\n\s*window\.milo\.askAbort/);
   });

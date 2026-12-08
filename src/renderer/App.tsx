@@ -4247,7 +4247,7 @@ export default function App() {
     const next: Msg[] = [...msgs, { role: "user", content }];
     return (next[0]?.role === "assistant" ? next.slice(1) : next).map((m) => ({ role: m.role, content: m.content }));
   };
-  const chat = async (text: string, spoken = false) => {
+  const chat = async (text: string, spoken = false, o: { inLesson?: boolean } = {}) => {
     const history = chatHistory(text, messages);
     if (spoken) setMessages((m) => [...m, { role: "user", content: text, at: Date.now() }]);
     setBusy(true);
@@ -4306,12 +4306,13 @@ export default function App() {
     if (rest && voiceRef.current) tts.prefetch(rest);
     await firstSaid;
     if (!voiced()) {
-      setChatOpen(true); // quiet: the whole answer on screen
-      setBubble(null);
+      setChatOpen(!o.inLesson); // quiet: the whole answer on screen (during a lesson: in his bubble, the lesson stays up)
+      setBubble(o.inLesson ? reply.text.slice(0, 400) : null);
       return;
     }
     if (rest && !interrupted.current) await say(rest, { full: true });
-    if (sp.cut) setChatOpen(true);
+    // (a question during a lesson is answered out loud, over the lesson: the chat log does not pop up. Dec 8, Jake.)
+    if (sp.cut && !o.inLesson) setChatOpen(true);
     sw.mark("done");
     setBubble(null);
     if (spoken) listen();
@@ -5190,7 +5191,14 @@ export default function App() {
         }
         // a question about it: answered about the part he is on, and the lesson stays open
         const about = `${plan.problem ? `problem ${plan.problem}` : "the problem on screen"}${cur?.label ? `, part ${cur.label}` : ""}`;
-        return void chat(`${text}\n(Asked during a homework lesson on ${about}: "${lessonRef.current.topic}". You just said: "${lastSaid.current.slice(0, 240)}". Answer this about that step in two or three short sentences.)`, spoken);
+        const cut = resumeRef.current; // (he was in the middle of a line when they asked)
+        const mineL = lessonKey.current;
+        return void chat(`${text}\n(Asked during a homework lesson on ${about}: "${lessonRef.current.topic}". You just said: "${lastSaid.current.slice(0, 240)}". Answer exactly this, about that step, with the problem's own numbers, in two or three short sentences. No greeting, no new topic.)`, spoken, { inLesson: true }).then(async () => {
+          // ...and then back to the lesson: he offers to pick up where he stopped (never just silence, never a restart)
+          if (!cut || resumeRef.current !== cut || lessonKey.current !== mineL || !lessonRef.current || interrupted.current) return;
+          await say("Say keep going when you're ready.");
+          setBubble(null);
+        });
       }
       case "ask": {
         // Not sure what they meant: ask with buttons instead of guessing. Tapping (or saying) one runs it.
@@ -5899,7 +5907,8 @@ export default function App() {
       const inLesson = !!lessonRef.current;
       const awaitingAnswer = inLesson && finishedRef.current && lessonModeRef.current !== "do" && !!lessonRef.current?.check_question;
       const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current }).kind;
-      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "mode", "goto", "fill"].includes(kind) || !!lessonSays(stripGo(text));
+      // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
+      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", ...(inLesson ? [] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
         lastCommand.current = t;
@@ -5917,6 +5926,12 @@ export default function App() {
       const planWords = !!gpRef.current && !!parsePlanVoice(cleaned, !!lessonRef.current);
       // (and the instant local routes about Milo himself: "move to the top left" just goes)
       const loc = localRoute(cleaned, routeCtxRef.current() as Parameters<typeof localRoute>[1]);
+      // A lesson is open and this is about it (a question, a part, a way of helping): no card, no countdown. The
+      // decider reads it now. (Dec 7 and 8, Jake: a question during a lesson sat on a card for 4 s first.)
+      if (!goAhead && inLesson && ["chat", "goto", "mode", "look"].includes(kind)) {
+        bb("card_skipped", { do: "lesson", guess: kind });
+        return runPending(cleaned);
+      }
       if (!goAhead && ((answerUntil.current && Date.now() < answerUntil.current && parseAnswer(cleaned)) || (sure && ["kit_menu", "open_kit", "hold", "flag"].includes(sure.do)) || parseHomework(cleaned) || planWords || parseRadar(cleaned, !!radarViewRef.current) || !!loc?.skipCard)) {
         bb("card_skipped", { text: cleaned, do: sure?.do ?? (planWords ? "plan_voice" : parseRadar(cleaned, !!radarViewRef.current) ? "radar" : loc?.skipCard ? `local_${loc.kind}` : "homework") });
         return runPending(cleaned);

@@ -89,8 +89,16 @@ const clean = (t: string) => String(t ?? "").toLowerCase().replace(/[^a-z0-9#' ]
 /** The request names a part of the problem whose lesson is up ("teach me part A", "move to part c", "read teach
  *  me part a", "just do part b"): that part's label as the plan has it. null = it is about something else (another
  *  problem's number, "the next problem", "this one"), or it names no part: the usual road. (pure) */
+/** A question is never a move, whatever it mentions ("why do we divide in part a?", "what does part b want").
+ *  Dec 8, Jake's Mac: that question restarted part A instead of being answered. (pure) */
+export function isQuestion(request: string): boolean {
+  const t = clean(request).replace(/^(?:(?:hey|ok|okay|so|um|uh|wait|and|but) )+/, "").replace(/^(?:milo|mylo) /, "");
+  if (/^(?:what|how) about\b/.test(t)) return false; // ("what about part b" asks for part B)
+  if (/\?\s*$/.test(String(request ?? "").trim())) return !/^(?:can|could|will|would) you (?:please )?(?:go|move|skip|jump|take|teach|do|explain|show|start|repeat)\b/.test(t);
+  return /^(?:why|what|what's|whats|how|where|when|which|who|is|are|was|does|do we|do i|did|should|shouldn't|isn't|aren't|wouldn't|i don't (?:get|understand) why|i'm confused (?:about|why)|explain why|tell me why)\b/.test(t);
+}
 export function samePart(request: string, plan: LessonPlan | null): { label: string; only: boolean } | null {
-  if (!plan || plan.parts.length < 2) return null;
+  if (!plan || plan.parts.length < 2 || isQuestion(request)) return null;
   const t = clean(request);
   const w = wantedPart(request);
   if (!w) return null;
@@ -106,7 +114,7 @@ export function samePart(request: string, plan: LessonPlan | null): { label: str
  *  taught): the same lesson from the top, never a new one. Dec 7, Jake's Mac: this threw the lesson away and
  *  looked again. Only a number written as digits is compared ("thirty eight" goes the usual road). (pure) */
 export function sameProblemAgain(request: string, plan: LessonPlan | null): boolean {
-  if (!plan || !plan.problem.trim() || wantedPart(request)) return false;
+  if (!plan || !plan.problem.trim() || wantedPart(request) || isQuestion(request)) return false;
   const t = clean(request);
   if (/\b(?:next|other|another|previous|last|first|second|third|different) (?:problem|question|one|exercise)\b/.test(t)) return false;
   const named = [...t.matchAll(/(?:\b(?:number|problem|question|exercise|q)|#)\s*([a-z0-9]+)/g)].map((m) => m[1]);

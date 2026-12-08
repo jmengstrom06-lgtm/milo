@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { cleanLesson, LESSON_ACTIONS } from "../src/main/brain";
-import { sameProblemAgain } from "../src/main/lessonKeeper";
+import { isQuestion, samePart, sameProblemAgain } from "../src/main/lessonKeeper";
+import { isSure } from "../src/renderer/exact";
 import { parseLessonNav, type LessonPlan } from "../src/main/lessonParts";
 import { localCommand } from "../src/main/wakeGate";
 import { isEcho } from "../src/renderer/echo";
@@ -59,6 +60,33 @@ describe("the lesson decider: one action inside the open lesson, whatever the wo
     const app = src("renderer/App.tsx");
     const look = app.slice(app.indexOf("const look = useCallback("), app.indexOf("lookRef.current = look;"));
     expect(look.indexOf("sameProblemAgain(request, planRef.current)")).toBeLessThan(look.indexOf("++runId.current"));
+  });
+});
+
+describe("Dec 8, Jake's Mac (session 05-59-44): a question during a lesson is answered, never taken as a move", () => {
+  it("a question that mentions a part is not a move to that part (it restarted part A; another moved him to part B)", () => {
+    for (const t of ["why do we divide in part a?", "Milo, why do we divide in part a?", "what does part b want", "wait, how did you get the number in part a", "is part c the same formula", "why do we divide before we go to part b", "can you tell me what part b means?"]) {
+      expect(isQuestion(t), t).toBe(true);
+      expect(samePart(t, plan), t).toBeNull();
+    }
+    for (const t of ["teach me part a", "what about part b", "move to part c", "can you go to part b?", "do part a"]) expect(isQuestion(t), t).toBe(false);
+    expect(sameProblemAgain("why is problem 38 so hard", plan)).toBe(false);
+  });
+  it("with a lesson open, a keyword guess of 'goto' or 'mode' is not sure: the decider reads the line", () => {
+    const goto = { kind: "goto", request: "why do we divide in part a" } as never;
+    expect(isSure(goto, "why do we divide in part a", true)).toBe(false);
+    expect(isSure({ kind: "mode", mode: "do" } as never, "do it for me", true)).toBe(false);
+    expect(isSure({ kind: "close" } as never, "close", true)).toBe(true);
+    const app = src("renderer/App.tsx");
+    expect(app).toContain('...(inLesson ? [] : ["mode", "goto"])');
+  });
+  it("it is read at once (no card, no countdown), answered over the lesson (no chat log), and he offers to pick up where he stopped", () => {
+    const app = src("renderer/App.tsx");
+    expect(app).toMatch(/!goAhead && inLesson && \["chat", "goto", "mode", "look"\]\.includes\(kind\)/);
+    const c = app.slice(app.indexOf('case "lesson": {'), app.indexOf('case "ask": {'));
+    expect(c).toContain("{ inLesson: true }");
+    expect(c).toContain("keep going");
+    expect(app).toContain("if (sp.cut && !o.inLesson) setChatOpen(true);");
   });
 });
 

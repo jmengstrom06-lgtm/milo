@@ -19,7 +19,12 @@ export const CLEAR_AREA = /^(?:milo,?\s*)?(?:(?:look at|use) (?:the |my )?(?:who
 
 /** Commands that run right away without asking the AI router. Everything else, the router decides. */
 const SURE = new Set(["hush", "yes", "no", "resume", "undo", "activity", "feedback", "paper", "week", "home", "handle", "d2lclass", "checkwork", "edit_paper", "cite", "cite_page", "discussion", "reading", "repeat"]);
-const LESSON_SURE = new Set(["close", "goto", "mode", "answer", "show", "copy", "practice", "skip", "repeat", "fill"]);
+// NOT "goto" or "mode": a line that only mentions a part ("why do we divide in part a?") or a way of helping is
+// not surely a move. Dec 8, Jake's Mac: that question was taken as "go to part A" by the keyword guess and never
+// reached the lesson decider; "Milo, why do we divide..." moved him to part B. With a lesson open the decider
+// (the AI router, which is told the lesson) reads those lines. Exact moves ("next", "part b") never come here:
+// parseLessonNav takes them first.
+const LESSON_SURE = new Set(["close", "answer", "show", "copy", "practice", "skip", "repeat", "fill"]);
 const WEB = /\b(chrome|safari|browser|website|web ?site|web ?page|https?:|[a-z0-9-]+\.(com|edu|org|net|gov|io))\b/i;
 
 /** Is this keyword intent certain enough to skip the router? (pure) */
