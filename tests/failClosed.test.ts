@@ -284,6 +284,22 @@ describe("the math check never passes an answer it couldn't check", () => {
     ai.tools.compute = () => ({ ok: true, data: { code: "", checkable: false } });
     expect((await checkMath(LESSON, "x = 5")).status).toBe("not_math");
   });
+  it("Dec 7, Jake's Mac: extra calculator numbers (another part, a middle step) never make a right answer wrong", async () => {
+    const PROBLEM = "38. In the sample of 142 casual dining restaurants, 81 earned a profit of less than $50,000 last year. a. point estimate b. margin of error and a 95% confidence interval c. sample size for a margin of error of .03";
+    const ANSWER = "Margin of error 0.0814, so the 95% interval is 0.489 to 0.652";
+    const computed = [0.5704225352112676, 0.04154080520068493, 0.08141997819334246, 0.48900255701792517, 0.6518425134046101];
+    const { agrees } = await import("../src/main/mathcheck");
+    expect(agrees(computed, ANSWER)).toBe(false); // the old rule: a false alarm, said out loud
+    expect(agrees(computed, ANSWER, PROBLEM)).toBe(true);
+    // a stated result the calculator did NOT get is still caught (95 is printed in the problem; 0.0914 is not)
+    expect(agrees(computed, "Margin of error 0.0914, so the 95% interval is 0.489 to 0.652", PROBLEM)).toBe(false);
+    // an answer that only repeats the problem's own numbers proves nothing
+    expect(agrees(computed, "Use 142 and 81 at 95%", PROBLEM)).toBe(false);
+    ai.tools.compute = () => ({ ok: true, data: { code: "return []", checkable: true } });
+    const v = await checkMath(LESSON, ANSWER, undefined, async () => ({ ok: true, value: computed }), PROBLEM);
+    expect(v.status).toBe("match");
+    expect(mathNote({ status: "mismatch", computed, given: PROBLEM }, ANSWER)).toBeNull();
+  });
   it("the note: nothing when it matched or the redo fixed it; a warning when the redo still disagrees", () => {
     expect(mathNote({ status: "match" }, "5")).toBeNull();
     expect(mathNote({ status: "not_math" }, "a proof")).toBeNull();

@@ -364,6 +364,7 @@ export class Ears {
         this.gate = "discard";
         return;
       }
+      this.mark("name_confirmed"); // (whisper on this Mac heard the exact name: the mark the presence report waits for)
       this.speech = this.speech.slice(to);
       this.gate = "none";
       this.uttAddressed = true;
@@ -372,6 +373,9 @@ export class Ears {
     } else {
       // "Milo" with a request: the line goes on from the window that heard it (or, if the engine also hit inside that
       // window, from its hit). Earlier audio is let go here.
+      // Dec 7, Jake's run: the name inside a sentence was confirmed here with no mark, so the report counted
+      // the sound that followed as "sent early" (6 times). It was not early: this IS the confirmation.
+      this.mark("name_confirmed");
       this.speech = this.fromName(this.speech, this.sampleAt - this.speech.length * FRAME, from, to, this.lineHitAt);
       this.gate = "open";
       this.uttAddressed = true;

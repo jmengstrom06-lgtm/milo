@@ -10,6 +10,7 @@ import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted,
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
+import { LessonKeeper, samePart } from "../main/lessonKeeper";
 import { FeedFollower } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
 import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
@@ -306,6 +307,14 @@ export default function App() {
   const [followGen, setFollowGen] = useState(0); // one per lesson: the watcher restarts with each
   const [pageChanged, setPageChanged] = useState(false); // "The page changed. Want me to look again?"
   const problemLabel = useRef("");
+  // One lesson per problem (src/main/lessonKeeper.ts): the lines he has worked out for each part of the problem
+  // that is up are kept, and a request for one of its parts moves inside the lesson instead of starting a new one.
+  const keeper = useRef(new LessonKeeper());
+  const lessonText = useRef(""); // the problem's own printed text, as the last look copied it
+  const keepKey = () => ({ problem: planRef.current?.problem ?? "", text: lessonText.current });
+  const keepNow = () => {
+    if (planRef.current && lessonRef.current) keeper.current.save(keepKey(), planRef.current, lessonRef.current.steps, Date.now());
+  };
   const staleSet = useRef<(gone: boolean) => void>(() => {});
   const followReset = () => {
     const c = follower.current.cost(Date.now());
@@ -942,6 +951,17 @@ export default function App() {
   useEffect(() => window.milo.onAreaCleared(() => void ((areaOn.current = false), opening.current.clear())), []); // (they moved to another app: his question is over too)
   const look = useCallback(
     async (m: MiloMode, request: string, focus: MiloBox | null = null, byVoice = false, opts: { preset?: LookOk; all?: boolean; inQueue?: boolean; outro?: string; summary?: boolean; startPart?: number; wantPart?: string; retry?: boolean } = {}) => {
+      keepNow(); // (whatever comes next, the lines of the lesson that is up are not lost)
+      // A lesson is never replaced by a request for one of its own parts. Dec 7, Jake's Mac: "teach me part A"
+      // and "move to part C" each started a new one-part lesson, and "next" / "go back" then had nothing to say.
+      if (!opts.preset && !opts.retry && !opts.inQueue && !opts.wantPart && !focus && partCtl.current?.multi && planRef.current && m === lessonModeRef.current) {
+        const want = samePart(request, planRef.current);
+        const at = want ? planRef.current.parts.findIndex((p) => p.label === want.label) : -1;
+        if (want && at >= 0 && (planRef.current.parts[at].steps.length > 0 || keeper.current.has(keepKey(), want.label, Date.now()))) {
+          bb("lesson_kept", { part: want.label, only: want.only, lines: planRef.current.parts[at].steps.length });
+          return void partCtl.current.nav({ kind: "part", label: want.label, only: want.only });
+        }
+      }
       if (!opts.inQueue) problemQ.current = null; // a new ask ends any set in progress
       if (!opts.preset) window.milo?.log("lat", "look_go", {}); // (the lesson's wait is counted from here: before it he may be asking "teach it, or do it?")
       const id = ++runId.current;
@@ -990,6 +1010,9 @@ export default function App() {
       }
 
       const { lesson: L, box: b } = r;
+      const printed = String((L as { problem_text?: string }).problem_text ?? "");
+      if (printed.trim()) lessonText.current = printed;
+      else if (!opts.preset) lessonText.current = "";
       // Generate all of Milo's lines in parallel right now, so he never pauses between steps.
       if (voiceRef.current) [L.intro, ...L.steps.map((s) => s.say), m === "do" ? L.summary : ""].forEach((t) => t && tts.prefetch(t));
       if (!L.found || !b) {
@@ -1126,6 +1149,7 @@ export default function App() {
       // 4) Wrap up (after the last part).
       const finish = async (tok: number) => {
         const mine = () => id === runId.current && tok === partRun.current;
+        keepNow();
         setFinished(true);
         if (m === "do") {
           setMood("celebrating");
@@ -1207,6 +1231,7 @@ export default function App() {
           // the problem isn't where the Mac can find it (zoomed, a new layout): their click or key is the OK to look
           // again. NEVER a spoken "next": that can be anyone in the room, and looking again sends a picture.
           if (byHand && follower.current.view.gone) void lookAgainRef.current("nav");
+          keepNow();
           const mv = session.move(nav);
           const alive = id === runId.current;
           bb("lesson_nav", { nav: nav.kind, from: session.part, ...("go" in mv ? { to: mv.go } : "edge" in mv ? { edge: mv.edge } : { missing: mv.missing }), ...(alive ? {} : { stale: true }) });
@@ -1225,6 +1250,12 @@ export default function App() {
             if (!alive) return again("stale_run");
             void (async () => {
               // the part has no lines, and none are coming: work it out now (their "next" is the ask), never silence
+              if (!(plan.parts[to]?.steps.length ?? 0) && !(more ? await more(to, 0) : false)) {
+                if (partCtl.current !== ctl || id !== runId.current) return;
+                // ...unless he worked this part out earlier on this same problem: those lines go back in
+                const back = keeper.current.fill(keepKey(), plan, L.steps, to, Date.now());
+                if (back) bb("lesson_kept_fill", { part: plan.parts[to]?.label ?? "", lines: back });
+              }
               if (!(plan.parts[to]?.steps.length ?? 0) && !(more ? await more(to, 0) : false)) {
                 if (partCtl.current !== ctl || id !== runId.current) return;
                 bb("lesson_recover", { why: "no_lines", byHand, ...state() });
@@ -1334,6 +1365,7 @@ export default function App() {
         problemLabel.current = String(ev.label ?? "");
         live = new LiveLesson(livePlan(ev.problemText, ev.box, ev.parts, ev.label), ev.box);
         liveText = ev.problemText;
+        lessonText.current = String(ev.problemText ?? "");
         liveBox = ev.box;
         bb("look_live", { from: ev.from, parts: live.plan.parts.length, why: live.plan.why });
         shown = present(live, ev.box);

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 // Dec 7 spec, add-on D: the log marks the moments that matter (name_heard, name_confirmed, stream_open, first_word,
 // scroll_stop, box_redrawn, box_missing), and `npm run presence` turns a session's log into PASS or FAIL.
 // This runs on every change and every night, free: a fake engine, a fake whisper, a fake cloud. No AI, no network.
@@ -134,6 +136,14 @@ describe("the marks, in order, and nothing sent before the name is confirmed", (
     // ...and one closed while its pass was still being fetched never opens afterwards
     const flux = require("node:fs").readFileSync("src/main/flux.ts", "utf8") as string;
     expect(flux).toMatch(/if \(!auth \|\| shutDown \|\| gen !== closeGen\) \{/);
+  });
+  it("Dec 7, Jake's run: the name confirmed INSIDE a sentence is marked too, before any sound leaves (it was counted as 'sent early' 6 times)", () => {
+    const src = readFileSync(join(__dirname, "..", "src", "renderer", "ears.ts"), "utf8");
+    const body = src.slice(src.indexOf("private wokeMidLine("), src.indexOf("/** Turn smart ears"));
+    // both ways the line becomes his (only "Milo" then more words; "Milo" with a request) mark the confirm first
+    expect(body.match(/this\.mark\("name_confirmed"\)/g)?.length).toBe(2);
+    for (const m of body.matchAll(/this\.uttAddressed = true/g)) expect(body.lastIndexOf('this.mark("name_confirmed")', m.index)).toBeGreaterThan(-1);
+    expect(body.lastIndexOf('this.mark("name_confirmed")')).toBeLessThan(body.indexOf("this.startStream()"));
   });
   it("the marks carry milliseconds only (never words)", () => {
     const src = require("node:fs").readFileSync("src/renderer/ears.ts", "utf8") as string;
