@@ -80,7 +80,9 @@ declare global {
     box?: MiloBox | null;
   };
   type MiloRoute = {
-    kind: "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop" | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes";
+    kind: "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop" | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson";
+    lesson_action?: import("../main/brain").LessonAction;
+    part?: string;
     choices?: { label: string; say: string }[];
     minutes?: number;
     mode?: MiloMode;
@@ -231,7 +233,7 @@ declare global {
       ask: (history: { role: "user" | "assistant"; content: string }[]) => Promise<{ ok: boolean; text: string }>;
       route: (
         text: string,
-        ctx?: { researchOpen?: boolean; researchTopic?: string; inLesson?: boolean; lessonTopic?: string; toolOpen?: string; kitOpen?: string; quizOpen?: boolean; lockinOn?: boolean; lastCommand?: string }
+        ctx?: { researchOpen?: boolean; researchTopic?: string; inLesson?: boolean; lessonTopic?: string; lessonProblem?: string; lessonParts?: string; lessonPart?: string; lessonMode?: string; lessonSaid?: string; toolOpen?: string; kitOpen?: string; quizOpen?: boolean; lockinOn?: boolean; lastCommand?: string }
       ) => Promise<MiloRoute>;
       /** The one conversation state (src/main/convoState.ts): resolve a turn first, and say what was shown or done. */
       convo: {

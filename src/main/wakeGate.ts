@@ -35,7 +35,7 @@ export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavaila
 /** A lesson control heard ON this Mac ("next", "go back", "repeat that", "just do part C"), only while a lesson's
  *  parts are up. Dec 6: in hands-free every line needed "Milo", so "next" after "Ready for part B?" was dropped and
  *  Jake had to click. The words never leave this Mac: only the control does (it moves the box, nothing else). */
-export type LocalCommand = `cmd:${"next" | "back" | "repeat" | `part:${string}` | `only:${string}`}`;
+export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | `part:${string}` | `only:${string}`}`;
 export type CommandCtx = { lesson: boolean; waiting: boolean };
 /** What whisper adds around a very short clip, and the fillers people say: never a request of their own. */
 const PADDING = new Set("thank you thanks bye okay ok please um uh so yeah oh well and the a now hey hi alright right just".split(" "));
@@ -59,6 +59,9 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   if (/^(?:necks|nex|nexts|next up|next please|next 1|the next one|next question|next problem)$/.test(t)) t = "next";
   if (/^(?:goback|go bak|go bac|go backward|go backwards|go back please|go back 1|back 1)$/.test(t)) t = "go back";
   if (!t || t.split(" ").length > 7) return null;
+  // "Stop" / "wait" / "hold on": he stops talking. Heard on this Mac, no name needed, nothing sent; the worst a
+  // stranger's "stop" can do is pause him. (Dec 7, Jake: "saying stop while he's talking didn't work".)
+  if (/^(?:stop|stop it|stop talking|stop stop|pause|quiet|be quiet|hold on|hold up|wait|wait wait|shh+|shush)$/.test(t)) return "cmd:stop";
   let nav = t.split(" ").length <= 5 ? parseLessonNav(t, { waiting: ctx.waiting }) : null;
   // Dec 7, Jake's Mac: "go back" (0.4 s of voice) came out of the on-device check as 4 words, then as 6, and was
   // dropped both times; the third time it came out as 2 words and worked. Whisper pads a very short clip (a

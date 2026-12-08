@@ -10,7 +10,8 @@ import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted,
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
-import { LessonKeeper, samePart } from "../main/lessonKeeper";
+import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
+import { isEcho } from "./echo";
 import { FeedFollower } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
 import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
@@ -171,15 +172,6 @@ function startChatStream(history: { role: "user" | "assistant"; content: string 
 /** Does this sound like a quick question for chat (worth starting the answer while the card counts down)? */
 const QUICK_Q = /^(?:what|who|whom|whose|why|how|when|where|which|is|are|was|were|can|could|does|do|did|should|would|will|tell me|explain|define|give me)\b|\?$/i;
 /** Is this transcript just Milo's own line coming back through the mic? */
-function isEcho(heard: string, said: string) {
-  const words = (t: string) => t.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
-  const h = words(heard);
-  if (!h.length || !said) return false;
-  const s = new Set(words(said));
-  const hits = h.filter((w) => s.has(w)).length;
-  return hits / h.length >= 0.6;
-}
-
 // Guess what the student wants from what they typed.
 function detectMode(text: string, fallback: MiloMode): MiloMode {
   const t = text.toLowerCase();
@@ -960,6 +952,11 @@ export default function App() {
         if (want && at >= 0 && (planRef.current.parts[at].steps.length > 0 || keeper.current.has(keepKey(), want.label, Date.now()))) {
           bb("lesson_kept", { part: want.label, only: want.only, lines: planRef.current.parts[at].steps.length });
           return void partCtl.current.nav({ kind: "part", label: want.label, only: want.only });
+        }
+        // ...nor by asking for the same problem again: the lesson that is up, from the top
+        if (!want && sameProblemAgain(request, planRef.current) && planRef.current.parts[0].steps.length > 0) {
+          bb("lesson_kept", { part: planRef.current.parts[0].label, again: true });
+          return void partCtl.current.nav({ kind: "part", label: planRef.current.parts[0].label, only: false });
         }
       }
       if (!opts.inQueue) problemQ.current = null; // a new ask ends any set in progress
@@ -4333,6 +4330,15 @@ export default function App() {
     researchTopic: researchQ?.q,
     inLesson: !!lessonRef.current,
     lessonTopic: lessonRef.current?.topic,
+    ...(lessonRef.current && planRef.current
+      ? {
+          lessonProblem: planRef.current.problem || undefined,
+          lessonParts: planRef.current.parts.length > 1 ? planRef.current.parts.map((p) => p.label).join(", ") : undefined,
+          lessonPart: planRef.current.parts[Math.min(Math.max(0, partNow.current), planRef.current.parts.length - 1)]?.label || undefined,
+          lessonMode: lessonModeRef.current,
+          lessonSaid: lastSaid.current || undefined,
+        }
+      : {}),
     toolOpen: tool ? tool.request : undefined,
     kitOpen: kitApp ? kitRef.current?.describe() || `Milo's ${kitApp} app` : undefined,
     quizOpen: !!quiz,
@@ -5152,6 +5158,40 @@ export default function App() {
         return void startReading(text);
       case "undo":
         return void runUndo();
+      case "lesson": {
+        // The lesson decider (claude/milo-master-brain-spec.md): the AI read the words knowing the lesson that is
+        // open and picked ONE action inside it. The lesson is never left or replaced from here.
+        const act = rt.lesson_action ?? "question";
+        const plan = planRef.current;
+        const ctl = partCtl.current;
+        const cur = plan ? plan.parts[Math.min(Math.max(0, partNow.current), plan.parts.length - 1)] : null;
+        const said = rt.part ? lessonSays(`part ${rt.part}`) : null; // (through the same gate as every spoken move)
+        const named = said?.kind === "nav" ? said.nav : null;
+        bb("lesson_decide", { act, part: rt.part ?? "", on: cur?.label ?? "", open: !!ctl });
+        if (!lessonRef.current || !plan) return void chat(text, spoken);
+        if (act === "stop") {
+          stopRun.current++;
+          partRun.current++;
+          ctl?.cancel();
+          resumeRef.current = null;
+          hush();
+          setBubble(null);
+          return void setMood("idle");
+        }
+        if (act === "explain_again") return void reexplain(spoken);
+        if (ctl && (act === "next" || act === "back" || act === "repeat")) return void ctl.nav({ kind: act });
+        if (ctl && act === "part" && named) return void ctl.nav(named);
+        if (ctl && act === "restart") return void ctl.nav(plan.parts.length > 1 ? { kind: "part", label: plan.parts[0].label, only: false } : { kind: "repeat" });
+        if (act === "do_it") {
+          // "do part b for me": he does it (the lines he taught stay kept for the other parts)
+          const label = named?.kind === "part" ? named.label : cur?.label ?? "";
+          setMode("do");
+          return void look("do", label ? `Do part ${label}${plan.problem ? ` of problem ${plan.problem}` : ""}` : lastRequest.current, wholeBox.current ?? boxRef.current, spoken);
+        }
+        // a question about it: answered about the part he is on, and the lesson stays open
+        const about = `${plan.problem ? `problem ${plan.problem}` : "the problem on screen"}${cur?.label ? `, part ${cur.label}` : ""}`;
+        return void chat(`${text}\n(Asked during a homework lesson on ${about}: "${lessonRef.current.topic}". You just said: "${lastSaid.current.slice(0, 240)}". Answer this about that step in two or three short sentences.)`, spoken);
+      }
       case "ask": {
         // Not sure what they meant: ask with buttons instead of guessing. Tapping (or saying) one runs it.
         const options = rt.choices ?? [];
@@ -5425,6 +5465,20 @@ export default function App() {
     // Mac (Dec 6: hands-free dropped "next" after "Ready for part B?" and Jake had to click). Nothing is sent.
     e.commands = () => commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
     e.onLocalCommand = (cmd) => {
+      if (cmd === "stop") {
+        // "Stop" / "wait" / "hold on" with no name, heard on this Mac while a lesson is up: he stops, and stays
+        // stopped (Dec 7, Jake: he stopped, then started the same line again).
+        bb("route_instant", { kind: "hush", how: "on_mac" });
+        e.bargedAt = 0;
+        stopRun.current++;
+        partRun.current++;
+        partCtl.current?.cancel();
+        resumeRef.current = null;
+        hush();
+        setBubble(null);
+        setMood("idle");
+        return;
+      }
       const nav = commandNav(cmd);
       if (!nav || !partCtl.current) return;
       bb("route_instant", { kind: "lesson_nav", nav: nav.kind, how: "on_mac" });
@@ -5660,7 +5714,9 @@ export default function App() {
         if (trusted) window.milo.saveClip(wav, true); // debug mode only (off by default); only a line surely for Milo
       }
       // Did Milo just hear HIMSELF? (Speakers leaking into the mic right after an "interruption".)
-      if (Date.now() - e.bargedAt < 20000 && isEcho(text, lastSaid.current)) {
+      // (a lesson control or a "stop" is the student, whatever words it shares with his line)
+      const theirs = !!lessonSays(stripGo(text)) || /^(?:milo[ ,]*)?(?:stop|wait|hold on|pause|quiet|be quiet)\b/i.test(text.trim());
+      if (Date.now() - e.bargedAt < 20000 && !theirs && isEcho(text, lastSaid.current)) {
         bb("ignored_own_echo", { heard: text, said: lastSaid.current.slice(0, 80) });
         e.bargedAt = 0;
         followUntil.current = 0;
@@ -5731,6 +5787,7 @@ export default function App() {
         const c = controlWords(text);
         if (c) return void controlRef.current(c, true);
       }
+      e.bargedAt = 0; // (they said something after talking over him: nothing later is "his own echo" of that line)
       // E) "...never mind" / "cancel that" at the end cancels the whole thing.
       if (/(never ?mind|forget it|scratch that|cancel( that| it)?|don'?t do (it|that))[.!]*$/i.test(text.trim())) {
         bb("cancelled_by_speaker", { text });

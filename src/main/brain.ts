@@ -803,13 +803,23 @@ ${profileText()}
 // Router: decides what the student wants, knowing what's open on screen right now.
 export type RouteKind =
   | "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop"
-  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes";
-export type Route = { kind: RouteKind; choices?: { label: string; say: string }[]; minutes?: number; mode?: Mode; followUp?: boolean; where?: string; question?: string; on?: boolean; after?: string; app?: string; target?: string; request?: string; failed?: boolean };
+  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson";
+/** What the student wants done INSIDE the homework lesson that is open (kind "lesson"). */
+export const LESSON_ACTIONS = ["question", "next", "back", "part", "repeat", "explain_again", "do_it", "restart", "stop"] as const;
+export type LessonAction = (typeof LESSON_ACTIONS)[number];
+export type Route = { kind: RouteKind; choices?: { label: string; say: string }[]; minutes?: number; mode?: Mode; followUp?: boolean; where?: string; question?: string; on?: boolean; after?: string; app?: string; target?: string; request?: string; failed?: boolean; lesson_action?: LessonAction; part?: string };
 export type RouteCtx = {
   researchOpen?: boolean;
   researchTopic?: string;
   inLesson?: boolean;
   lessonTopic?: string;
+  /** The lesson that is open, for the "lesson" kind: its problem's number, its printed parts, the part he is on,
+   *  how he is helping (teach / help / do), and the line he said last. */
+  lessonProblem?: string;
+  lessonParts?: string;
+  lessonPart?: string;
+  lessonMode?: string;
+  lessonSaid?: string;
   toolOpen?: string;
   kitOpen?: string;
   quizOpen?: boolean;
@@ -827,8 +837,9 @@ const ROUTE_TOOL = {
     properties: {
       kind: {
         type: "string",
-        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes"],
+        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes", "lesson"],
         description: [
+          "lesson = ONLY when a homework lesson is OPEN (see 'Right now'), and what they said is about that lesson or its problem, in any words. Set lesson_action: question = they ask about the problem, a step, a word or why something is done ('why do we divide', 'wait, where did 1.96 come from', 'what's a point estimate') - Milo answers about the part he is on and the lesson stays open; next / back = move one part; part = go to a part they name (set part to its letter or number: 'take me to c', 'let's see the second one'); repeat = say it again; explain_again = they didn't get it and want it another way; do_it = they want him to just solve it or give the answer for the part or the problem ('do part b for me', 'just give me the answer', 'solve it'); restart = start this same problem over from the top ('teach me problem 38' when 38 IS the open lesson, 'start over'); stop = stop talking / be quiet / hold on. A lesson that is open is never left for something that is about it: prefer lesson over look, chat, in_app, kit and ask. NOT lesson: a DIFFERENT problem or page (look), closing the lesson (close), and anything that has nothing to do with it (research, task, move, classes...).",
           "in_app = ONLY when one of Milo's apps is open (see 'Right now'): the request is something to do INSIDE that open app. Sheet: change the data or chart ('make it a box plot', 'add a z-score column', 'sort by score', 'who's above average', 'more bins', 'make another example'). Study: answer the problem, next, hint, another one, harder, explain. Sketch: change the drawing/graph ('shade above 80', 'add labels'). Notes: add to / ask about / quiz on the open note. Planner: change the plan. NOT in_app: closing it, opening a different app, anything outside the app (Chrome, moving, research).",
           "research = a request for information about the world (people, events, news, weather, scores, prices, facts, 'look up', 'tell me about', 'do some research on') when the student did NOT ask for Chrome / a browser / a tab / a website. Shown in Milo's own research box.",
           "task = the student wants the computer operated: open an app, Chrome, a browser tab or a website, click, type or write something somewhere (Google Docs, ChatGPT, Notes...), navigate, download. If they say Chrome, browser, tab, Google it, or name a website, it's a task even if they want information. EXCEPTION: reading something ALREADY open on their screen ('look at my screen', 'it has D2L open, find my next exam') is screen_question, even if they mention Chrome.",
@@ -854,6 +865,8 @@ const ROUTE_TOOL = {
         ].join(" "),
       },
       mode: { type: "string", enum: ["teach", "help", "do"], description: "For look: teach (explain), help (hint), do (solve/complete it)." },
+      lesson_action: { type: "string", enum: [...LESSON_ACTIONS], description: "For lesson: what to do inside the open lesson." },
+      part: { type: "string", description: "For lesson with lesson_action part (or do_it for one part): the part's letter or number as printed, e.g. 'b'." },
       followUp: { type: "boolean", description: "For research: true if this continues the topic in the open research box (uses he/she/it/that, or asks more about the same subject)." },
       where: {
         type: "string",
@@ -880,7 +893,17 @@ const ROUTE_TOOL = {
 function routeSystem(ctx: RouteCtx) {
   const now: string[] = [];
   if (ctx.researchOpen) now.push(`Milo's research box is OPEN on screen (it looks like a browser tab showing a web page), showing research on: "${ctx.researchTopic ?? "?"}".`);
-  if (ctx.inLesson) now.push(`A homework lesson is open in the notebook about: "${ctx.lessonTopic ?? "?"}".`);
+  if (ctx.inLesson)
+    now.push(
+      `A homework lesson is OPEN in the notebook about: "${ctx.lessonTopic ?? "?"}"` +
+        (ctx.lessonProblem ? `, problem ${ctx.lessonProblem}` : "") +
+        (ctx.lessonParts ? `, with parts ${ctx.lessonParts}` : "") +
+        (ctx.lessonPart ? `; he is on part ${ctx.lessonPart}` : "") +
+        (ctx.lessonMode ? ` (mode: ${ctx.lessonMode})` : "") +
+        "." +
+        (ctx.lessonSaid ? ` The last thing Milo said: "${ctx.lessonSaid.slice(0, 200)}".` : "") +
+        " Anything about this lesson or its problem is kind lesson."
+    );
   if (ctx.toolOpen) now.push(`A tool Milo built is open: "${ctx.toolOpen}".`);
   if (ctx.kitOpen) now.push(`Milo's app is OPEN on screen: ${ctx.kitOpen}. Requests to change or use it are in_app; 'close that' closes it.`);
   if (ctx.quizOpen) now.push("A quiz is open.");
@@ -913,7 +936,17 @@ export async function classify(text: string, ctx: RouteCtx = {}): Promise<Route>
   }
   if (!r.ok) r = await callTool<Route>(body, ROUTE_TOOL.name);
   if (!r.ok) bb("router", "failed", { text, why: r.text });
-  return r.ok && r.data?.kind ? cleanAsk(r.data) : { kind: "chat", failed: true };
+  return r.ok && r.data?.kind ? cleanLesson(cleanAsk(r.data), ctx) : { kind: "chat", failed: true };
+}
+
+/** "lesson" only means something while a lesson is open, with a known action; anything else is read as a plain
+ *  question (never a made-up move). (pure) */
+export function cleanLesson(rt: Route, ctx: RouteCtx): Route {
+  if (rt.kind !== "lesson") return rt;
+  if (!ctx.inLesson) return { kind: "chat" };
+  const a = (LESSON_ACTIONS as readonly string[]).includes(String(rt.lesson_action)) ? (rt.lesson_action as LessonAction) : "question";
+  const part = String(rt.part ?? "").trim().replace(/^part\s+/i, "").slice(0, 4);
+  return { kind: "lesson", lesson_action: a === "part" && !part ? "question" : a, ...(part ? { part } : {}), ...(rt.after ? { after: rt.after } : {}) };
 }
 
 /** An "ask" needs 2-3 real choices with runnable commands; otherwise it's just chat. (pure) */

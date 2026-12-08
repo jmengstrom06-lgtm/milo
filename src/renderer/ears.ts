@@ -619,6 +619,11 @@ export class Ears {
    *  you have to be clearly louder than him to interrupt. allowBargeIn=false turns interrupting off for this line. */
   mute(on: boolean, allowBargeIn = true) {
     if (on && this.speaking) return; // already listening to you (you talked over Milo): don't cut that off
+    // One line of his is over: how close did anyone come to interrupting it? Loudness numbers only. (Dec 7, Jake:
+    // "I was not able to interrupt him", and the log could not say why: a try that fell short left no trace.)
+    if (!on && this.muted && this.bargeSeen.frames > 0 && this.bargeSeen.over > 0)
+      this.onDebug("barge_missed", { frames: this.bargeSeen.frames, over: this.bargeSeen.over, run: this.bargeSeen.run, need: BARGE_FRAMES, peak: +this.bargeSeen.peak.toFixed(4), thresh: +this.bargeSeen.thresh.toFixed(4), echo: +this.echo.toFixed(4), userLevel: +this.userLevel.toFixed(4) });
+    this.bargeSeen = { frames: 0, over: 0, run: 0, peak: 0, thresh: 0 };
     this.muted = on;
     if (on) this.closeEarly("muted");
     this.bargeRun = 0;
@@ -635,6 +640,8 @@ export class Ears {
   started() {
     if (this.muted) this.warmup = WARMUP_FRAMES;
   }
+  /** While he talks: frames heard, frames loud enough to count toward interrupting, the longest run of them. */
+  private bargeSeen = { frames: 0, over: 0, run: 0, peak: 0, thresh: 0 };
   /** True right after you interrupted Milo (so the app can check it wasn't just his own voice). */
   bargedAt = 0;
 
@@ -1052,8 +1059,14 @@ export class Ears {
       if (!this.bargeOk) return;
       // You have to be clearly louder than his own voice in the mic, and about as loud as you normally talk.
       const thresh = Math.max(0.05, this.echo * 2.2, this.userLevel * 0.7);
-      if (rms > thresh) this.bargeRun++;
-      else {
+      this.bargeSeen.frames++;
+      this.bargeSeen.thresh = thresh;
+      if (rms > this.bargeSeen.peak) this.bargeSeen.peak = rms;
+      if (rms > thresh) {
+        this.bargeRun++;
+        this.bargeSeen.over++;
+        if (this.bargeRun > this.bargeSeen.run) this.bargeSeen.run = this.bargeRun;
+      } else {
         this.bargeRun = 0;
         this.echo = Math.max(this.echo * 0.997, rms); // keep tracking his peaks, slowly forget
       }

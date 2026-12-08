@@ -101,3 +101,14 @@ export function samePart(request: string, plan: LessonPlan | null): { label: str
   const i = partIndex(plan, w.label);
   return i >= 0 ? { label: plan.parts[i].label, only: w.only } : null;
 }
+
+/** The request names the problem whose lesson is up, and no part of it ("teach me problem 38" while 38 is being
+ *  taught): the same lesson from the top, never a new one. Dec 7, Jake's Mac: this threw the lesson away and
+ *  looked again. Only a number written as digits is compared ("thirty eight" goes the usual road). (pure) */
+export function sameProblemAgain(request: string, plan: LessonPlan | null): boolean {
+  if (!plan || !plan.problem.trim() || wantedPart(request)) return false;
+  const t = clean(request);
+  if (/\b(?:next|other|another|previous|last|first|second|third|different) (?:problem|question|one|exercise)\b/.test(t)) return false;
+  const named = [...t.matchAll(/(?:\b(?:number|problem|question|exercise|q)|#)\s*([a-z0-9]+)/g)].map((m) => m[1]);
+  return named.length > 0 && named.every((n) => n === plan.problem.toLowerCase());
+}
