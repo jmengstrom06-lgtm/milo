@@ -11,6 +11,7 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
+import { afterQuestion, BARGE_HINT, decideLesson, isStop, MISSED, NOTHING_TO_RESUME, resumeSpot, type LessonDo } from "../main/lessonDecider";
 import { isEcho } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
@@ -288,7 +289,7 @@ export default function App() {
   const partNow = useRef(-1);
   const wholeBox = useRef<MiloBox | null>(null); // the whole problem (the box itself may be on one part)
   const partRun = useRef(0); // bumps to cancel the part being spoken ("next", "go back", a new lesson)
-  const partCtl = useRef<{ multi: boolean; waiting: () => boolean; nav: (n: Nav, byHand?: boolean) => void; cancel: () => void } | null>(null);
+  const partCtl = useRef<{ multi: boolean; waiting: () => boolean; waitingPart: () => number | null; talking: () => boolean; nav: (n: Nav, byHand?: boolean) => void; cancel: () => void; pause: () => void } | null>(null);
   const [boxStale, setBoxStale] = useState(false); // the problem is not on screen: no box rather than a box in the wrong place
   // The box follows the page (a scroll, a dragged window): main finds the problem again on the Mac, no AI.
   const follower = useRef(new BoxFollower());
@@ -678,6 +679,7 @@ export default function App() {
   const [clipsOffer, setClipsOffer] = useState(0); // old clips and logs on this Mac: offer to delete them, once
   const interrupted = useRef(false); // you talked over Milo / stopped him
   const resumeRef = useRef<(() => void) | null>(null); // how to pick up where he left off
+  const pauseLessonRef = useRef<() => void>(() => {}); // "stop" inside a lesson (set below; the ears use it)
   const researchSpoken = useRef(false);
   const lastStepSay = useRef("");
   const lastStepPoint = useRef<{ x: number; y: number } | null>(null); // a task waiting on the student's yes/no
@@ -1179,6 +1181,7 @@ export default function App() {
         hush,
         flow: () => !!(opts.inQueue && problemQ.current?.nonstop),
         onStep: (i) => {
+          stepAt = i;
           setRevealed(plan.order.indexOf(i) + 1);
           setMood("writing");
         },
@@ -1189,13 +1192,33 @@ export default function App() {
           if (parted) bb("lesson_part", { part: plan.parts[pi].label, of: plan.total });
         },
       });
+      // Where he is, for "stop" then "keep going" (src/main/lessonDecider.ts resumeSpot): the line he is saying,
+      // whether he is in the middle of a part, and whether "stop" was said (then nothing starts him again but them).
+      let stepAt = -1;
+      let partAt = -1;
+      let midPart = false;
+      let talking = false;
+      let onlyNow = false;
+      let halted = false;
+      let goSeq = 0;
       /** Speak from a part on. Every "next" / "go back" / "repeat" / arrow key / strip button lands here. */
       const go = async (part: number, only = false, fromStep?: number): Promise<void> => {
         const tok = ++partRun.current;
         const mine = () => id === runId.current && tok === partRun.current;
         interrupted.current = false;
         resumeRef.current = null;
+        const seq = ++goSeq;
+        midPart = true;
+        talking = true;
+        onlyNow = only;
+        halted = false;
+        stepAt = fromStep ?? -1;
+        partAt = part;
         const end = await session.go(part, only, fromStep);
+        if (seq === goSeq) {
+          talking = false;
+          if (end.end !== "interrupted" && end.end !== "cancelled") midPart = false; // (cut off mid-part: the place is still that line)
+        }
         if (end.end !== "cancelled") sw.mark("done");
         if (end.end === "cancelled" || !mine()) return;
         if (end.end === "interrupted") {
@@ -1223,8 +1246,27 @@ export default function App() {
       partCtl.current = {
         multi,
         waiting: () => session.waiting !== null,
-        cancel: () => session.cancel(),
+        waitingPart: () => session.waiting,
+        talking: () => talking,
+        cancel: () => {
+          talking = false;
+          session.cancel();
+        },
+        // "Stop" (and the pause before a question is answered): he stops where he is and the place is kept, so
+        // "keep going" picks up the line he was on. Dec 8 review: stop threw the place away, and "keep going"
+        // answered "There's nothing to pick back up". He never starts again by himself (halted).
+        pause: () => {
+          // (stopped before his first word of the part: the part from its start)
+          const spot = resumeSpot(plan, { running: midPart, step: stepAt, waiting: session.waiting }) ?? (midPart && partAt >= 0 ? { part: partAt } : null);
+          const only = onlyNow;
+          halted = true;
+          talking = false;
+          partRun.current++;
+          session.cancel();
+          if (spot) resumeRef.current = async () => go(spot.part, only, spot.fromStep);
+        },
         nav: (nav, byHand = false) => {
+          halted = false;
           // the problem isn't where the Mac can find it (zoomed, a new layout): their click or key is the OK to look
           // again. NEVER a spoken "next": that can be anyone in the room, and looking again sends a picture.
           if (byHand && follower.current.view.gone) void lookAgainRef.current("nav");
@@ -1267,6 +1309,7 @@ export default function App() {
               }
               const before = saidCount.current;
               window.setTimeout(() => {
+                if (halted) return; // (they said "stop" meanwhile: nothing starts him again but them)
                 if (saidCount.current === before && partCtl.current === ctl && id === runId.current && (plan.parts[to]?.steps.length ?? 0) > 0) again("silent");
               }, LESSON_SILENT_MS);
               await go(to, only).catch((e) => {
@@ -4951,6 +4994,11 @@ export default function App() {
       const r0 = Date.now();
       getRoute(text).then((rt) => {
         bb("route_ai", { text, ...rt, waitedMs: Date.now() - r0, keywordGuess: intent.kind });
+        // A lesson is open: the lesson door decides first (src/main/lessonDecider.ts), with the router's answer or
+        // without one. Dec 8 review: with the router slow or down the keyword guess ran, so a question that
+        // mentioned a part became a move, and one that guessed "look" replaced the lesson. (A guess that is plainly
+        // something else, like a task or research, keeps its own fallback.)
+        if ((!rt.failed || ["chat", "goto", "mode", "look"].includes(intent.kind)) && lessonDoor(text, spoken, rt.failed ? null : rt, intent)) return;
         if (rt.failed) {
           // the router didn't answer in time: never operate the computer on a keyword guess (Nov 30: it typed a
           // study request into ChatGPT). Safe guesses run; anything that would click or type asks first.
@@ -4972,6 +5020,9 @@ export default function App() {
     switch (intent.kind) {
       case "hush":
         stopRun.current++; // an explicit "stop": an answer still being written is dropped
+        // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
+        // line he was on and he went straight on to the next one)
+        if (lessonRef.current && partCtl.current && (partCtl.current.talking() || partCtl.current.waiting())) partCtl.current.pause();
         problemQ.current = null;
         studyRun.current++;
         void window.milo.studyStop();
@@ -5069,6 +5120,9 @@ export default function App() {
         // "continue" re-runs the last real request, never itself (Nov 30: it looped 3,600 times in a second)
         const prev = lastCommand.current;
         if (r) r();
+        // (a lesson is open and there is no place to pick up: say so. Replaying the last request here asked for
+        // the same problem again, which started the lesson over from part A.)
+        else if (lessonRef.current && planRef.current) say(NOTHING_TO_RESUME).then(() => setBubble(null));
         else if (canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current)) {
           resumeDepth.current++;
           try {
@@ -5144,6 +5198,35 @@ export default function App() {
   };
 
   /** Do what the router decided. */
+  /** "Stop": he stops talking, stays stopped, and the place in the lesson is kept for "keep going". */
+  const pauseLesson = () => {
+    stopRun.current++;
+    resumeRef.current = null; // (a place left by being talked over: the stop sets its own, the line he was on)
+    if (partCtl.current) partCtl.current.pause();
+    else partRun.current++;
+    hush();
+    setBubble(null);
+    setMood("idle");
+  };
+  pauseLessonRef.current = pauseLesson;
+  const lessonState = () => {
+    const plan = planRef.current;
+    if (!lessonRef.current || !plan) return null;
+    return { plan, cur: Math.min(Math.max(0, partNow.current), plan.parts.length - 1), waiting: !!partCtl.current?.waiting(), canResume: !!resumeRef.current };
+  };
+  /** The lesson door: ONE decision for a line while a lesson is open (src/main/lessonDecider.ts). rt = the
+   *  router's answer, null when it gave none. False = the line is not about the lesson: the usual road. */
+  const lessonDecision = useRef<LessonDo | null>(null);
+  const lessonDoor = (text: string, spoken: boolean, rt: MiloRoute | null, local: Intent): boolean => {
+    const st = lessonState();
+    if (!st) return false;
+    // trusted = surely the student: typed, clicked, "Milo" heard on this Mac, push-to-talk
+    const d = decideLesson(text, st, rt, { trusted: !spoken || turnTrusted.current });
+    if (d.do === "leave") return false;
+    lessonDecision.current = d;
+    applyRoute({ kind: "lesson", ...(rt?.lesson_action ? { lesson_action: rt.lesson_action } : {}), ...(rt?.part ? { part: rt.part } : {}) }, text, spoken, local);
+    return true;
+  };
   const applyRoute = (rt: MiloRoute, text: string, spoken: boolean, local: Intent) => {
     switch (rt.kind) {
       case "edit_paper":
@@ -5161,43 +5244,63 @@ export default function App() {
         return void runUndo();
       case "lesson": {
         // The lesson decider (claude/milo-master-brain-spec.md): the AI read the words knowing the lesson that is
-        // open and picked ONE action inside it. The lesson is never left or replaced from here.
-        const act = rt.lesson_action ?? "question";
-        const plan = planRef.current;
+        // open, and src/main/lessonDecider.ts held its pick to the rules (a question is never a move, nothing said
+        // about the lesson leaves it, do mode only from a sure line). ONE action comes out; this does it. The
+        // lesson is never left or replaced from here.
+        const st = lessonState();
+        if (!st) return void chat(text, spoken);
+        const d = lessonDecision.current ?? decideLesson(text, st, rt, { trusted: !spoken || turnTrusted.current });
+        lessonDecision.current = null;
+        const plan = st.plan;
         const ctl = partCtl.current;
-        const cur = plan ? plan.parts[Math.min(Math.max(0, partNow.current), plan.parts.length - 1)] : null;
-        const said = rt.part ? lessonSays(`part ${rt.part}`) : null; // (through the same gate as every spoken move)
-        const named = said?.kind === "nav" ? said.nav : null;
-        bb("lesson_decide", { act, part: rt.part ?? "", on: cur?.label ?? "", open: !!ctl });
-        if (!lessonRef.current || !plan) return void chat(text, spoken);
-        if (act === "stop") {
-          stopRun.current++;
-          partRun.current++;
-          ctl?.cancel();
+        const cur = plan.parts[st.cur] ?? null;
+        // act: the action in the menu's words ("next" / "back" / "repeat" / "part" are moves; the router's
+        // "restart" comes out of the decider as a move to the first part)
+        const act = d.do === "nav" ? d.nav.kind : d.do;
+        bb("lesson_decide", { act, router: rt.lesson_action ?? "", restart: rt.lesson_action === "restart", part: rt.part ?? "", on: cur?.label ?? "", open: !!ctl });
+        if (act === "leave") return void chat(text, spoken);
+        if (act === "stop") return void pauseLesson();
+        if (act === "resume") {
+          const r = resumeRef.current;
           resumeRef.current = null;
-          hush();
-          setBubble(null);
-          return void setMood("idle");
+          return void (r ? r() : say(NOTHING_TO_RESUME).then(() => setBubble(null)));
         }
         if (act === "explain_again") return void reexplain(spoken);
-        if (ctl && (act === "next" || act === "back" || act === "repeat")) return void ctl.nav({ kind: act });
-        if (ctl && act === "part" && named) return void ctl.nav(named);
-        if (ctl && act === "restart") return void ctl.nav(plan.parts.length > 1 ? { kind: "part", label: plan.parts[0].label, only: false } : { kind: "repeat" });
-        if (act === "do_it") {
+        if (d.do === "nav" && (act === "next" || act === "back" || act === "repeat" || act === "part")) {
+          if (ctl) return void ctl.nav(d.nav);
+          return void say(MISSED).then(() => setBubble(null)); // (the lesson is still being set up: never a guess)
+        }
+        if (d.do === "say") {
+          // one line from him and the lesson stays as it is ("I only see parts A to C here.", how to ask for do mode)
+          if (ctl?.talking()) ctl.pause();
+          hush();
+          return void say(d.say).then(() => setBubble(null));
+        }
+        if (d.do === "do_it" && act === "do_it") {
           // "do part b for me": he does it (the lines he taught stay kept for the other parts)
-          const label = named?.kind === "part" ? named.label : cur?.label ?? "";
+          const label = d.part || (cur?.label ?? "");
           setMode("do");
           return void look("do", label ? `Do part ${label}${plan.problem ? ` of problem ${plan.problem}` : ""}` : lastRequest.current, wholeBox.current ?? boxRef.current, spoken);
         }
         // a question about it: answered about the part he is on, and the lesson stays open
         const about = `${plan.problem ? `problem ${plan.problem}` : "the problem on screen"}${cur?.label ? `, part ${cur.label}` : ""}`;
+        const waited = ctl?.waitingPart() ?? null; // (he had asked "Ready for part B?")
+        if (ctl?.talking()) {
+          // asked while he was talking (typed, or said in a gap): he stops at that line and the place is kept
+          ctl.pause();
+          hush();
+        }
         const cut = resumeRef.current; // (he was in the middle of a line when they asked)
         const mineL = lessonKey.current;
-        return void chat(`${text}\n(Asked during a homework lesson on ${about}: "${lessonRef.current.topic}". You just said: "${lastSaid.current.slice(0, 240)}". Answer exactly this, about that step, with the problem's own numbers, in two or three short sentences. No greeting, no new topic.)`, spoken, { inLesson: true }).then(async () => {
-          // ...and then back to the lesson: he offers to pick up where he stopped (never just silence, never a restart)
-          if (!cut || resumeRef.current !== cut || lessonKey.current !== mineL || !lessonRef.current || interrupted.current) return;
-          await say("Say keep going when you're ready.");
+        return void chat(`${text}\n(Asked during a homework lesson on ${about}: "${lessonRef.current?.topic ?? ""}". You just said: "${lastSaid.current.slice(0, 240)}". Answer exactly this, about that step, with the problem's own numbers, in two or three short sentences. No greeting, no new topic.)`, spoken, { inLesson: true }).then(async () => {
+          // ...and then back to the lesson, never just silence and never a restart: "Say keep going when you're
+          // ready." when he was cut off mid-line, or "Ready for part B?" again when he was waiting on that.
+          if (lessonKey.current !== mineL || !lessonRef.current || interrupted.current) return;
+          const tail = afterQuestion({ canResume: !!cut && resumeRef.current === cut, waiting: waited !== null && partCtl.current === ctl && ctl?.waitingPart() === waited, nextLabel: waited !== null ? plan.parts[waited]?.label ?? "" : "" });
+          if (!tail) return;
+          await say(tail);
           setBubble(null);
+          if (spoken || ears.current?.mode === "always") listen();
         });
       }
       case "ask": {
@@ -5478,13 +5581,9 @@ export default function App() {
         // stopped (Dec 7, Jake: he stopped, then started the same line again).
         bb("route_instant", { kind: "hush", how: "on_mac" });
         e.bargedAt = 0;
-        stopRun.current++;
-        partRun.current++;
-        partCtl.current?.cancel();
-        resumeRef.current = null;
+        resumeRef.current = null; // (he never picks the line up by himself...)
         hush();
-        setBubble(null);
-        setMood("idle");
+        pauseLessonRef.current(); // (...but the place is kept, so "keep going" works. Dec 8 review.)
         return;
       }
       const nav = commandNav(cmd);
@@ -5576,8 +5675,19 @@ export default function App() {
     };
     // a card waiting for the student's OK: lines are checked on this Mac for the exact wake word ("Milo, go")
     e.needCheck = () => !!pendingRef.current?.needsOk;
+    // He was talked over during a lesson (he stopped at once, on this Mac) and the line was not for him: no
+    // "Milo" in it, so it went nowhere. Before, he then sat silent in the middle of the lesson for good. Now one
+    // short line says how to reach him. Nothing about what was said is known here, and nothing is sent.
+    const talkedOver = (): boolean => {
+      if (!(e.bargedAt && Date.now() - e.bargedAt < 20000 && interrupted.current && lessonRef.current && partCtl.current)) return false;
+      e.bargedAt = 0;
+      bb("barge_dropped", {});
+      void say(BARGE_HINT, { noBarge: true, aside: true }).then(() => setBubble(null));
+      return true;
+    };
     e.onDropped = (d) => {
       wf.lineDropped();
+      if (talkedOver()) return;
       if (testDeaf.current || !missHint.current.dropped({ now: Date.now(), level: d.level, userLevel: d.userLevel, gated: d.gated })) return;
       bb("miss_hint", {});
       setBubble(MISS_HINT);
@@ -5751,6 +5861,11 @@ export default function App() {
           // part B?" his answer window was open when the line began, so the line went to live words; by the time
           // the words came back the window had closed, and "Next." was thrown away as "no wake word".
           const ctx = commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
+          if (ctx && text.trim().split(/\s+/).length <= 4 && isStop(text)) {
+            // ("Stop." is a control too: it stops him here, as it does when the Mac hears it by itself)
+            bb("route_instant", { kind: "hush", how: "heard_no_name" });
+            return void pauseLessonRef.current();
+          }
           const ctl = ctx ? controlLine(text, ctx.waiting) : null;
           if (ctl && partCtl.current) {
             bb("route_instant", { kind: "lesson_nav", nav: ctl.kind, how: "heard_no_name" });

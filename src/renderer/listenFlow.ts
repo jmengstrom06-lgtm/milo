@@ -5,6 +5,7 @@
 // (Dec 4 2026: "Hey Milo" said alone was thrown away, he went deaf for minutes, and a request took ~10 s to start.)
 
 import { followUntilFor } from "./micPolicy";
+import { lessonActionHarmless } from "../main/lessonDecider";
 
 /** After "Hey Milo" on its own: this long to say the request, no "Milo" needed. Then he relaxes, quietly. */
 export const GO_AHEAD_MS = 8000;
@@ -31,13 +32,18 @@ const CHANGES =
 /** What the router can answer that changes nothing on its own. ("look" in "do" mode fills answers: not here.) */
 const HARMLESS_KINDS = new Set(["chat", "look", "research", "move", "quiz", "screen_question", "classes", "brief", "reading", "ask", "kit_menu", "open_result", "checkwork"]);
 
-export type RouteHint = { kind: string; mode?: string; failed?: boolean } | null | undefined;
+export type RouteHint = { kind: string; mode?: string; failed?: boolean; lesson_action?: string } | null | undefined;
 
 /** Does this request change, fill in or send something? Without the router's answer, only the words can say
  *  yes; they can never say no. (pure) */
 export function changesSomething(text: string, route?: RouteHint): boolean {
   // "teach me how to do this", "how do I submit it?" ask HOW: nothing is done yet
   const t = text.replace(/\bhow (?:to|do i|do you|do we|would i|would you|can i|should i)\s+\w+/gi, " ");
+  // The router read it as something INSIDE the homework lesson that is open (a question about a step, next,
+  // back, a part, again, another way, stop): none of those changes anything, whatever words the question uses
+  // ("why did you add 5?"). Only do mode shows answers. (Dec 8, the fake student: "Milo" ... "why do we divide?"
+  // sat on a card waiting for a click.)
+  if (route && !route.failed && route.kind === "lesson") return !lessonActionHarmless(route.lesson_action);
   if (CHANGES.test(t)) return true;
   if (!route || route.failed) return false;
   return !HARMLESS_KINDS.has(route.kind) || (route.kind === "look" && route.mode === "do");

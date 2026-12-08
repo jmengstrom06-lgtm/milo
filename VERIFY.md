@@ -204,6 +204,20 @@ gets the right result. For each area below: run its check, and only call it done
   its recording indicator while a lesson's box is up. `tests/feedFollow.test.ts`. The log says `box_feed on / off`.
 - **Done means:** `npm run presence` prints RESULT: PASS from one real run on Jake's Mac. Not before.
 
+### Stop-and-explain: the lesson door and the fake student (Dec 8)
+- **One door.** Anything said, typed or clicked while a lesson is open is decided in `src/main/lessonDecider.ts`
+  (pure): the words, the lesson's state and the AI router's answer (or none) go in, ONE action comes out. Code
+  holds the rules: a question is never a move, a move is never a question, nothing said about the lesson leaves
+  or restarts it, "stop" keeps the place for "keep going", do mode only from a line that is surely the student's.
+- **The fake student:** `npx vitest run tests/fakeStudentTalk.test.ts tests/fakeStudent.test.ts` ($0, no network,
+  about 270,000 moves). It prints one line: `FAKE STUDENT SCORE: N of M scenario families pass`. Families: a
+  question mid-sentence and after a part, stop, keep going, explain again, do it for me, the same problem again,
+  every order of moves, misheard moves and stops, room talk, the AI down, the AI wrong, the "Ready for part B?"
+  window, the go-ahead window, loose wording, another problem, everything mixed, and Jake's own script.
+- **Done means:** every family passes, and a new failure from a real log becomes a new family the same day.
+- **Real check (a Mac):** `"app","lesson_decide"` lines (the action, the router's pick), `"barge_dropped"` when he
+  was talked over by a line with no name, and the stop-and-explain script in claude/milo-master-prompt.md.
+
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,
   Milo's art loads, the math checker's sandbox (real math, nothing reachable, a long run cut off while the app keeps ticking), first run (name, school, done), chat with a reply on screen, the paper review panel beside the chat (a pasted paper; the review, the chat and Milo never overlap, and the review's header, middle and buttons each keep their own space), Home base, a minute idle,

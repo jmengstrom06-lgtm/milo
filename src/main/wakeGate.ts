@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import type { LocalEars } from "./whisper";
 import { parseLessonNav } from "./lessonParts";
+import { isStop } from "./lessonDecider";
 
 /** "Milo" as a word, anywhere in the line ("hey Milo", "Milo's"). Strict on purpose: a near miss ("my low",
  *  "mylo", "mila") is a "no", so the room's talk is never sent on a guess. Any line that carries a request needs
@@ -61,7 +62,10 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   if (!t || t.split(" ").length > 7) return null;
   // "Stop" / "wait" / "hold on": he stops talking. Heard on this Mac, no name needed, nothing sent; the worst a
   // stranger's "stop" can do is pause him. (Dec 7, Jake: "saying stop while he's talking didn't work".)
-  if (/^(?:stop|stop it|stop talking|stop stop|pause|quiet|be quiet|hold on|hold up|wait|wait wait|shh+|shush)$/.test(t)) return "cmd:stop";
+  // (Dec 8, the fake student: "hold on a second", "stop stop stop" and "hold on hold on" were not heard as stop,
+  // because this list was its own and padding was only allowed around moves. One rule now: the lesson decider's
+  // isStop, alone or with the same padding a move may have.)
+  if (isStop(t)) return "cmd:stop";
   let nav = t.split(" ").length <= 5 ? parseLessonNav(t, { waiting: ctx.waiting }) : null;
   // Dec 7, Jake's Mac: "go back" (0.4 s of voice) came out of the on-device check as 4 words, then as 6, and was
   // dropped both times; the third time it came out as 2 words and worked. Whisper pads a very short clip (a
@@ -72,6 +76,7 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
     for (let n = Math.min(5, w.length - 1); n >= 1 && !nav; n--) {
       for (const [phrase, rest] of [[w.slice(0, n), w.slice(n)], [w.slice(w.length - n), w.slice(0, w.length - n)]]) {
         if (rest.length > 4 || !rest.every((x) => PADDING.has(x) || phrase.includes(x))) continue;
+        if (isStop(phrase.join(" "))) return "cmd:stop";
         const got = parseLessonNav(phrase.join(" "), {}); // (a bare "yes" / "ok" never counts with padding around it)
         if (got) {
           nav = got;
