@@ -36,8 +36,8 @@ export type EarState = "off" | "waiting" | "hearing" | "timeout";
 const RATE = 16000;
 const FRAME = 1024; // 64 ms per frame at 16 kHz
 const PRE_ROLL = 12; // ~770 ms kept from before speech starts (so soft first words aren't lost)
+import { bargeBar } from "./bargeRule";
 const WARMUP_FRAMES = 13; // ~830 ms at the start of each line: just learn Milo's own loudness
-const BARGE_FRAMES = 4; // ~260 ms of you talking over him to interrupt (a quick "stop" is ~300 ms)
 const BARGE_FRAMES_LOUD = 3; // ~190 ms if you're clearly louder than usual
 const START_FRAMES = 4; // ~256 ms of voice to count as speech
 const MIN_VOICED_S = 0.5; // shorter than this is a cough/click, not words (unless it said "Milo": see SHORT_MIN_S)
@@ -622,7 +622,7 @@ export class Ears {
     // One line of his is over: how close did anyone come to interrupting it? Loudness numbers only. (Dec 7, Jake:
     // "I was not able to interrupt him", and the log could not say why: a try that fell short left no trace.)
     if (!on && this.muted && this.bargeSeen.frames > 0 && this.bargeSeen.over > 0)
-      this.onDebug("barge_missed", { frames: this.bargeSeen.frames, over: this.bargeSeen.over, run: this.bargeSeen.run, need: BARGE_FRAMES, peak: +this.bargeSeen.peak.toFixed(4), thresh: +this.bargeSeen.thresh.toFixed(4), echo: +this.echo.toFixed(4), userLevel: +this.userLevel.toFixed(4) });
+      this.onDebug("barge_missed", { frames: this.bargeSeen.frames, over: this.bargeSeen.over, run: this.bargeSeen.run, need: bargeBar(this.echo, this.userLevel).need, peak: +this.bargeSeen.peak.toFixed(4), thresh: +this.bargeSeen.thresh.toFixed(4), echo: +this.echo.toFixed(4), userLevel: +this.userLevel.toFixed(4) });
     this.bargeSeen = { frames: 0, over: 0, run: 0, peak: 0, thresh: 0 };
     this.muted = on;
     if (on) this.closeEarly("muted");
@@ -1058,7 +1058,7 @@ export class Ears {
       }
       if (!this.bargeOk) return;
       // You have to be clearly louder than his own voice in the mic, and about as loud as you normally talk.
-      const thresh = Math.max(0.05, this.echo * 2.2, this.userLevel * 0.7);
+      const { thresh, need } = bargeBar(this.echo, this.userLevel); // (src/renderer/bargeRule.ts)
       this.bargeSeen.frames++;
       this.bargeSeen.thresh = thresh;
       if (rms > this.bargeSeen.peak) this.bargeSeen.peak = rms;
@@ -1070,7 +1070,7 @@ export class Ears {
         this.bargeRun = 0;
         this.echo = Math.max(this.echo * 0.997, rms); // keep tracking his peaks, slowly forget
       }
-      if (this.bargeRun >= BARGE_FRAMES || (this.bargeRun >= BARGE_FRAMES_LOUD && rms > thresh * 1.6)) {
+      if (this.bargeRun >= need || (this.bargeRun >= BARGE_FRAMES_LOUD && rms > thresh * 1.6)) {
         this.onDebug("barge_in", { rms: +rms.toFixed(4), thresh: +thresh.toFixed(4), echo: +this.echo.toFixed(4), userLevel: +this.userLevel.toFixed(4) });
         this.bargedAt = Date.now();
         this.bargeRun = 0;

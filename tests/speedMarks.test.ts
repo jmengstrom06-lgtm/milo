@@ -172,10 +172,20 @@ const result = (evs: Record<string, unknown>[]) => Object.fromEntries(speedCheck
 
 describe("npm run presence: PASS or FAIL from the log", () => {
   it("the targets", () => {
-    expect(TARGETS).toEqual({ name_confirmed: 600, first_word: 1200, follow_word: 1000, box_redrawn: 300, box_watch: 3 });
+    expect(TARGETS).toEqual({ name_confirmed: 600, first_word: 1200, words_ready: 1000, follow_word: 1000, box_redrawn: 300, box_watch: 3 });
   });
   it("a good session passes every check", () => {
-    expect(result(good)).toEqual({ name_confirmed: true, first_word: true, follow_word: true, box_redrawn: true, box_missing: true, sent_early: true, box_watch: true });
+    expect(result(good)).toEqual({ name_confirmed: true, first_word: true, words_ready: true, follow_word: true, box_redrawn: true, box_missing: true, sent_early: true, box_watch: true });
+  });
+  it("Dec 8: 'Milo' said alone, a breath, then the request: the student's pause is not timed as his delay; the connection being ready is", () => {
+    const alone = (open: number) => [ev(0, "ears", "start"), ev(400, "ears", "name_heard"), ev(880, "ears", "wake_check", { result: "woke_alone" }), ev(900, "ears", "name_confirmed"), ev(open, "ears", "stream_open"), ev(3400, "ears", "first_word"), ev(5000, "ears", "end")];
+    expect(result(alone(950))).toMatchObject({ name_confirmed: true, first_word: null, words_ready: true }); // (first word 3 s later: they took a breath)
+    expect(verdict(speedChecks(alone(950)))).toBe("PASS");
+    expect(result(alone(1900))).toMatchObject({ words_ready: false }); // (the connection itself was slow: still a fail)
+    expect(verdict(speedChecks(alone(1900)))).toBe("FAIL");
+    // the name and the request together are still timed to the first word
+    const together = [ev(0, "ears", "start"), ev(400, "ears", "name_heard"), ev(880, "ears", "wake_check", { result: "woke" }), ev(900, "ears", "name_confirmed"), ev(950, "ears", "stream_open"), ev(2400, "ears", "first_word")];
+    expect(result(together)).toMatchObject({ first_word: false, words_ready: true });
     expect(verdict(speedChecks(good))).toBe("PASS");
   });
   it("FAIL: the name took more than 0.6 s to confirm (Jake's Dec 7 run: about 2.3 s)", () => {
