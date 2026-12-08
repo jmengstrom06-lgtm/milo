@@ -92,10 +92,25 @@ function compare(prev, cur) {
   for (const x of cur.suites) {
     const b = before.get(x.suite);
     if (!b) { out.push(`- ${x.suite}: new`); continue; }
-    // an off night ran nothing: it is never better or worse, but a failure from its last run stays visible
-    if (notRun(x)) { if (!b.ok) out.push(`- ${x.suite}: not run tonight (off night); still failing from its last run`); continue; }
+    // an off night ran nothing: it is never better or worse, but a failure from its last run stays visible.
+    // A budget-blocked last run never started, so it is named as blocked, not as a test failure (Dec 8).
+    const wasBlocked = b.mode === "blocked" && !b.ok;
+    if (notRun(x)) {
+      if (wasBlocked) out.push(`- ${x.suite}: not run tonight (off night); its last run was blocked by the budget (no test result)`);
+      else if (!b.ok) out.push(`- ${x.suite}: not run tonight (off night); still failing from its last run`);
+      continue;
+    }
     const tag = x.mode === "sample" ? " (tonight: a sample)" : "";
     if (notRun(b)) { if (!x.ok) out.push(`- ${x.suite}: FAILING (last night was an off night)`); continue; }
+    // after a blocked night: tonight's result is reported as it is, never silently (a failure fell through to
+    // "No change in any suite" before) and never as "better" (nothing had failed). Blocked tonight stays WORSE
+    // after a pass (below): it fails on purpose.
+    if (wasBlocked) {
+      if (x.mode === "blocked" && !x.ok) out.push(`- ${x.suite}: BLOCKED by the budget again (no test result)`);
+      else if (!x.ok) out.push(`- ${x.suite}: FAILING (last night was blocked by the budget)`);
+      else out.push(`- ${x.suite}: passing (last night was blocked by the budget)`);
+      continue;
+    }
     if (b.ok && !x.ok) out.push(`- ${x.suite}: WORSE (was passing)`);
     else if (!b.ok && x.ok) out.push(`- ${x.suite}: better (now passing)`);
     else if (x.total && b.total && x.pass / x.total < b.pass / b.total - 1e-9) out.push(`- ${x.suite}: worse ${b.pass}/${b.total} -> ${x.pass}/${x.total}${tag}`);

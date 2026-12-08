@@ -145,6 +145,40 @@ describe("nightly report: off nights are not passes", () => {
     expect(compare(prev, cur)).toEqual(["- classes: FAILING (last night was an off night)"]);
   });
 
+  // Dec 8: Monday Dec 7's 11 real-AI suites were blocked by the daily budget (JAK-26), then Tuesday was an off night.
+  // The report said "still failing from its last run" for all 11, but none had failed a test: they never started.
+  it("an off night after a budget-blocked night says blocked, not 'still failing' (Dec 8)", () => {
+    const prev = { suites: [{ suite: "router", ok: false, mode: "blocked" }] };
+    const cur = { suites: [{ suite: "router", ok: true, mode: "off" }] };
+    const lines = compare(prev, cur);
+    expect(lines).toEqual(["- router: not run tonight (off night); its last run was blocked by the budget (no test result)"]);
+    expect(lines.join("\n")).not.toContain("still failing");
+  });
+
+  it("a real failure after a budget-blocked night is never silent (Dec 8: it fell through to 'No change')", () => {
+    const prev = { suites: [{ suite: "classes", ok: false, mode: "blocked" }] };
+    const cur = { suites: [{ suite: "classes", ok: false, pass: 30, total: 40, mode: "sample" }] };
+    expect(compare(prev, cur)).toEqual(["- classes: FAILING (last night was blocked by the budget)"]);
+  });
+
+  it("blocked two nights running says so", () => {
+    const prev = { suites: [{ suite: "doc", ok: false, mode: "blocked" }] };
+    const cur = { suites: [{ suite: "doc", ok: false, mode: "blocked" }] };
+    expect(compare(prev, cur)).toEqual(["- doc: BLOCKED by the budget again (no test result)"]);
+  });
+
+  it("a pass after a budget-blocked night is passing, not 'better' (nothing failed before)", () => {
+    const prev = { suites: [{ suite: "doc", ok: false, mode: "blocked" }] };
+    const cur = { suites: [{ suite: "doc", ok: true, pass: 39, total: 39, mode: "full" }] };
+    expect(compare(prev, cur)).toEqual(["- doc: passing (last night was blocked by the budget)"]);
+  });
+
+  it("an off night after a real failure still says still failing", () => {
+    const prev = { suites: [{ suite: "assignments", ok: false, pass: 10, total: 12, mode: "full" }] };
+    const cur = { suites: [{ suite: "assignments", ok: true, mode: "off" }] };
+    expect(compare(prev, cur)).toEqual(["- assignments: not run tonight (off night); still failing from its last run"]);
+  });
+
   it("an off row that says it failed is still a failure, not 'off'", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nightly-"));
     write(dir, { suite: "unit", ok: true, seconds: 1, score: "", fails: [], tail: "", mode: "full", cost_usd: 0 });
