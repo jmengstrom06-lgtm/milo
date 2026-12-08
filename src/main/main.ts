@@ -28,7 +28,7 @@ import { Quitter, startQuitWatchdog } from "./quit";
 import { checkWake, sweepWakeTemp } from "./wakeGate";
 import { WakeEngine, wakeModelDir } from "./wakeEngine";
 import { localEars, onQuickFail, onQuickProven } from "./onDevice";
-import { quickState } from "./whisper";
+import { quickProof, quickProofOk, quickState } from "./whisper";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
 import { bridgeConnected, call as ext, onExtensionConnected, registerNativeHost, startBridge } from "./bridge";
@@ -2751,14 +2751,15 @@ onQuickFail(() => bb("ears", "whisper_quick_off", {})); // this Mac's whisper re
 // The quick way heard words on this Mac once: remembered across launches, so noise can't switch it off later.
 const quickOkFile = () => path.join(app.getPath("userData"), "whisper-quick-ok");
 try {
-  if (fs.existsSync(quickOkFile())) quickState.trust();
+  // (only this version's own proof: an update proves itself again. Dec 8 review.)
+  if (quickProofOk(fs.readFileSync(quickOkFile(), "utf8"), app.getVersion())) quickState.trust();
 } catch {
   /* not proven yet: it proves itself again */
 }
 onQuickProven(() => {
   bb("ears", "whisper_quick_proven", {});
   try {
-    fs.writeFileSync(quickOkFile(), "1");
+    fs.writeFileSync(quickOkFile(), quickProof(app.getVersion()));
   } catch {
     /* proven for this launch only */
   }

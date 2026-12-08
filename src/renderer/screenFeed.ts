@@ -9,8 +9,9 @@ export type ScreenFeed = Grabber & { stop(): void; ok(): boolean };
  *  the caller keeps using screenshots. */
 /** One screen stream at a given size, playing in a video element. */
 async function openStream(id: string, width: number, height: number, fps: number): Promise<{ stream: MediaStream; video: HTMLVideoElement } | null> {
+  let stream: MediaStream | null = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { mandatory: { chromeMediaSource: "desktop", chromeMediaSourceId: id, minWidth: width, maxWidth: width, minHeight: height, maxHeight: height, maxFrameRate: fps } } as unknown as MediaTrackConstraints,
     });
@@ -21,6 +22,7 @@ async function openStream(id: string, width: number, height: number, fps: number
     await video.play();
     return { stream, video };
   } catch {
+    stream?.getTracks().forEach((t) => t.stop()); // (opened but it can't play: never left capturing)
     return null;
   }
 }
@@ -43,6 +45,12 @@ export async function startScreenFeed(src: { id: string; width: number; height: 
   // copied a whole full-size frame (24 ms each, 18% of a core) just to read a small patch out of it. A quarter-size
   // frame is a sixteenth of the pixels. If it can't be had, the quick looks use the full-size one as before.
   const low = await openStream(src.id, Math.round(src.width * SMALL), Math.round(src.height * SMALL), 15);
+  // (every way out below that gives up stops BOTH streams: a capture nothing can stop keeps the Mac's recording
+  // indicator on. Dec 8 review.)
+  const stopLow = () => {
+    low?.stream.getTracks().forEach((t) => t.stop());
+    if (low) low.video.srcObject = null;
+  };
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -51,6 +59,7 @@ export async function startScreenFeed(src: { id: string; width: number; height: 
     await video.play();
   } catch {
     stream.getTracks().forEach((t) => t.stop());
+    stopLow();
     return null;
   }
   // One copy of each new frame (the whole screen, full size) is kept in `snap`; every patch a look needs is read
@@ -61,6 +70,7 @@ export async function startScreenFeed(src: { id: string; width: number; height: 
   const mctx = small.getContext("2d", { willReadFrequently: true, alpha: false });
   if (!sctx || !mctx) {
     stream.getTracks().forEach((t) => t.stop());
+    stopLow();
     return null;
   }
   let live = true;

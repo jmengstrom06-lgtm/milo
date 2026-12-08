@@ -49,6 +49,11 @@ let quickDoubts = 0; // silences double-checked so far
 const QUICK_DOUBTS = 4;
 const QUICK_DOUBT_MS = 20_000;
 let quickDoubtAt = 0;
+/** What the "quick way is proven on this Mac" file holds: the app version that proved it, nothing else. A new
+ *  version (a new whisper build or model) proves itself again: with the proof trusted, a quick run that hears
+ *  nothing is believed, so a stale proof could leave him deaf to his name for good. (pure) */
+export const quickProof = (version: string) => `quick-ok ${version}`;
+export const quickProofOk = (file: string | null | undefined, version: string) => !!file && file.trim() === quickProof(version);
 export const quickState = {
   broken: () => quickBroken,
   proven: () => quickProven,
