@@ -368,7 +368,8 @@ export default function App() {
       if (off || follower.current !== f || !again || again.skip || !again.found || again.partial || !sameBox(again.to, rc.to)) return;
       feedFol.current = cand;
       noFrame = 0;
-      bb("box_feed", { on: true, k: Math.round(feedMap.k * 100) / 100 });
+      // small: the quarter-size stream for the quick looks is there (Dec 7: CPU stayed at 17%, unknown whether it was)
+      bb("box_feed", { on: true, k: Math.round(feedMap.k * 100) / 100, small: !!feed.peek });
     };
     // The feed (and with it the Mac's recording indicator) is on only while it is needed: not while Milo is
     // paused, not once the lesson has finished, not after two minutes with nothing said. Screenshots carry on.

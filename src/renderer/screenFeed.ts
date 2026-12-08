@@ -63,8 +63,6 @@ export async function startScreenFeed(src: { id: string; width: number; height: 
     stream.getTracks().forEach((t) => t.stop());
     return null;
   }
-  const lsnap = document.createElement("canvas");
-  const lctx = lsnap.getContext("2d", { willReadFrequently: true, alpha: false });
   let live = true;
   stream.getVideoTracks()[0]?.addEventListener("ended", () => (live = false));
   // a counter of frames the screen has produced (the browser calls back once per new frame)
@@ -108,22 +106,19 @@ export async function startScreenFeed(src: { id: string; width: number; height: 
       seenNo = frameNo;
       return c;
     },
-    ...(low && lctx
+    ...(low
       ? {
           peek(rect: { x: number; y: number; w: number; h: number }, outW: number, outH: number): Gray | null {
             const z = size();
             const lv = low.video;
             if (!z || outW < 1 || outH < 1 || lv.videoWidth < 8 || lv.readyState < 2) return null;
             try {
-              // the small frame, copied whole (cheap), then the patch read out of the copy at the size asked for
+              // only the patch asked for, straight from the small stream at the size asked for: no whole-frame copy
               const kx = lv.videoWidth / z.w, ky = lv.videoHeight / z.h;
-              if (lsnap.width !== lv.videoWidth || lsnap.height !== lv.videoHeight) (lsnap.width = lv.videoWidth), (lsnap.height = lv.videoHeight);
-              lctx.drawImage(lv, 0, 0);
               const x = Math.round(rect.x * kx), y = Math.round(rect.y * ky), w = Math.max(1, Math.round(rect.w * kx)), h = Math.max(1, Math.round(rect.h * ky));
-              if (w === outW && h === outH) return toGray(lctx.getImageData(x, y, w, h).data, w, h);
               if (small.width !== outW || small.height !== outH) (small.width = outW), (small.height = outH);
               mctx.imageSmoothingEnabled = true;
-              mctx.drawImage(lsnap, x, y, w, h, 0, 0, outW, outH);
+              mctx.drawImage(lv, x, y, w, h, 0, 0, outW, outH);
               return toGray(mctx.getImageData(0, 0, outW, outH).data, outW, outH);
             } catch {
               return null;

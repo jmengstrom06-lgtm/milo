@@ -49,14 +49,21 @@ let quickDoubts = 0; // silences double-checked so far
 const QUICK_DOUBTS = 4;
 const QUICK_DOUBT_MS = 20_000;
 let quickDoubtAt = 0;
-export const quickState = { broken: () => quickBroken, reset: () => void ((quickBroken = false), (quickMissed = 0), (quickProven = false), (quickDoubts = 0), (quickDoubtAt = 0)) };
+export const quickState = {
+  broken: () => quickBroken,
+  proven: () => quickProven,
+  /** The quick way heard words on this Mac in an earlier launch (saved by the caller). Dec 7, Jake's Mac: each
+   *  launch started unproven, two noisy clips the quick way heard nothing in switched it off, and every "Milo"
+   *  check after that took 2.2 s instead of 0.5 s. Proven once on a Mac = proven on that Mac. */
+  trust: () => void (quickProven = true),
+  reset: () => void ((quickBroken = false), (quickMissed = 0), (quickProven = false), (quickDoubts = 0), (quickDoubtAt = 0)) };
 
 /** A 16 kHz mono WAV -> text. Throws on any failure. Time limit: a slow Mac gets 3x real time, plus a minute.
  *  quick: a short clip that someone is waiting on (normal priority and quickArgs); if the tool refuses those
  *  settings, the same clip is run again the normal way and they are not tried again. */
 export async function transcribeLocal(
   wavFile: string,
-  o: { bin: string; model: string; threads: number; seconds: number; exec?: Exec; timeoutMs?: number; quick?: boolean; onQuickFail?: () => void }
+  o: { bin: string; model: string; threads: number; seconds: number; exec?: Exec; timeoutMs?: number; quick?: boolean; onQuickFail?: () => void; onQuickProven?: () => void }
 ): Promise<string> {
   const base = [o.bin, "-m", o.model, "-f", wavFile, "-l", "en", "-t", String(o.threads), "-nt", "-np"];
   const exec = o.exec ?? realExec;
@@ -73,6 +80,7 @@ export async function transcribeLocal(
       o.onQuickFail?.();
     }
     if (text) {
+      if (!quickProven) o.onQuickProven?.();
       quickProven = true; // it hears words on this Mac
       return text;
     }

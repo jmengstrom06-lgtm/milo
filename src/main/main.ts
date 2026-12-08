@@ -27,7 +27,8 @@ import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, dele
 import { Quitter, startQuitWatchdog } from "./quit";
 import { checkWake, sweepWakeTemp } from "./wakeGate";
 import { WakeEngine, wakeModelDir } from "./wakeEngine";
-import { localEars, onQuickFail } from "./onDevice";
+import { localEars, onQuickFail, onQuickProven } from "./onDevice";
+import { quickState } from "./whisper";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
 import { bridgeConnected, call as ext, onExtensionConnected, registerNativeHost, startBridge } from "./bridge";
@@ -2747,6 +2748,21 @@ ipcMain.handle("milo:stt", async (_e, audio: ArrayBuffer) => {
 });
 // "Hey Milo" is heard ON this Mac (whisper.cpp): nothing leaves the Mac until it says "Milo".
 onQuickFail(() => bb("ears", "whisper_quick_off", {})); // this Mac's whisper refused the quick settings: the normal ones from now on
+// The quick way heard words on this Mac once: remembered across launches, so noise can't switch it off later.
+const quickOkFile = () => path.join(app.getPath("userData"), "whisper-quick-ok");
+try {
+  if (fs.existsSync(quickOkFile())) quickState.trust();
+} catch {
+  /* not proven yet: it proves itself again */
+}
+onQuickProven(() => {
+  bb("ears", "whisper_quick_proven", {});
+  try {
+    fs.writeFileSync(quickOkFile(), "1");
+  } catch {
+    /* proven for this launch only */
+  }
+});
 // hands-free just turned on: ready the on-device name check now (it re-checks its model once per launch)
 ipcMain.handle("milo:wake-prepare", () => void localEars.prepare());
 ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer, cmds?: { lesson?: unknown; waiting?: unknown }) => {

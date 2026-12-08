@@ -91,4 +91,21 @@ describe("the wake check asks for the quick way", () => {
     expect(await checkWake(Buffer.alloc(44 + 32000), { local, tmpDir: "/tmp/milo-wake-test" })).toBe("woke_alone");
     expect(run.mock.calls[0][3]).toBe(true);
   });
+  it("Dec 7, Jake's Mac: once the quick way has heard words on this Mac (any launch), noise never switches it off", async () => {
+    quickState.trust(); // remembered from an earlier launch
+    const exec = vi.fn<Exec>(async (cmd) => (cmd === "nice" ? "you know what I mean" : ""));
+    const failed = vi.fn();
+    for (const f of ["/t/a.wav", "/t/b.wav", "/t/c.wav"]) expect(await transcribeLocal(f, { ...o, exec, quick: true, onQuickFail: failed })).toBe("");
+    expect(quickState.broken()).toBe(false);
+    expect(failed).not.toHaveBeenCalled();
+    expect(exec.mock.calls.every(([cmd]) => cmd !== "nice")).toBe(true); // and the student never waits on the slow way
+  });
+  it("the first time the quick way hears words, the caller is told once (so it can remember it)", async () => {
+    const exec = vi.fn<Exec>(async () => "Hey Milo.");
+    const proven = vi.fn();
+    await transcribeLocal("/t/a.wav", { ...o, exec, quick: true, onQuickProven: proven });
+    await transcribeLocal("/t/b.wav", { ...o, exec, quick: true, onQuickProven: proven });
+    expect(proven).toHaveBeenCalledTimes(1);
+    expect(quickState.proven()).toBe(true);
+  });
 });
