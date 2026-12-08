@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 // The box follows from a live picture of the screen (Jake's decision, Dec 7): the same follower, fed frames
 // instead of 0.27 s screenshots. $0: drawn frames, no screen.
 import fs from "node:fs";
@@ -200,3 +202,23 @@ describe("the feed stays on this Mac", () => {
     expect(app.match(/startScreenFeed\(/g)?.length).toBe(1);
   });
 });
+
+describe("Dec 8, Jake's Mac: a still page is looked at less often (14% of a core, target 3%)", () => {
+  it("fast while it moves, slower the longer it has been still, fast again the moment it moves", async () => {
+    const { feedDelay, FEED_DELAYS } = await import("../src/renderer/feedFollow");
+    expect(feedDelay({ found: true, settled: false }, 0)).toBe(40);
+    expect(feedDelay({ found: true, settled: false }, 60_000)).toBe(40); // (moving is moving, however long it was still)
+    expect(feedDelay({ found: false, settled: true }, 60_000)).toBe(150);
+    expect(feedDelay({ found: true, settled: true }, 500)).toBe(100);
+    expect(feedDelay({ found: true, settled: true }, 3000)).toBe(300);
+    expect(feedDelay({ found: true, settled: true }, 20_000)).toBe(600);
+    // one quick look was 17 ms of work on his Mac: at rest that must stay under the 3% target
+    expect(17 / FEED_DELAYS.asleep).toBeLessThan(0.03);
+  });
+  it("the app uses it, and counts stillness from the last time the page moved", () => {
+    const app = readFileSync(join(__dirname, "..", "src", "renderer", "App.tsx"), "utf8");
+    expect(app).toContain("feedDelay(a, Date.now() - feedMovedAt)");
+    expect(app).toContain("if (!a.found || !a.settled) feedMovedAt = Date.now();");
+  });
+});
+

@@ -12,7 +12,7 @@ import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
 import { isEcho } from "./echo";
-import { FeedFollower } from "./feedFollow";
+import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
 import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
 import { Stopwatch } from "../main/latency";
@@ -120,8 +120,6 @@ const bb = (ev: string, data: Record<string, unknown> = {}) => {
 };
 /** How soon the live screen feed is looked at again: nothing moving / it just moved / the problem is not on screen. */
 const FEED_IDLE_MS = 100;
-const FEED_MOVING_MS = 40;
-const FEED_GONE_MS = 150;
 /** The feed rests after this long with nothing said (screenshots carry on; it starts again when he speaks). */
 const FEED_QUIET_MS = 120_000;
 /** A lesson move ("next", "go back", "part C") must have him talking within this long, or it is picked up again. */
@@ -386,6 +384,7 @@ export default function App() {
       feedTried = false; // (it may start again when it is wanted again)
       bb("box_feed", { on: false, why });
     };
+    let feedMovedAt = Date.now(); // the last time the page was seen to move (or the problem was out of sight)
     const tick = async () => {
       if (!feedWanted()) dropFeed(paused ? "paused" : finishedRef.current ? "lesson_finished" : "quiet");
       const ff = feedFol.current;
@@ -399,7 +398,8 @@ export default function App() {
           // (what the screenshot path logs from main: where it went, whether only part of it shows, how long the look took)
           if (!a.settled) bb(a.found ? "box_moved" : "box_hidden", { by: "feed", ...(a.found && a.to ? { dy: Math.round(a.to.y - a.from.y), dx: Math.round(a.to.x - a.from.x), partial: a.partial, ...(a.vis ? { seen: Math.round(a.vis.bottom - a.vis.top) } : {}) } : {}), ms: Math.round(performance.now() - t0) });
           applyFollow(out.log);
-          t = window.setTimeout(tick, !a.found ? FEED_GONE_MS : a.settled ? FEED_IDLE_MS : FEED_MOVING_MS);
+          if (!a.found || !a.settled) feedMovedAt = Date.now();
+          t = window.setTimeout(tick, feedDelay(a, Date.now() - feedMovedAt));
           return;
         }
         if (++noFrame < 20) return void (t = window.setTimeout(tick, 100));

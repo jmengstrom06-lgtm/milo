@@ -164,3 +164,16 @@ export function views(g: Grabber): Views | null {
   const fine = g.gray(all, fineW(z.w), Math.max(1, Math.round((fineW(z.w) * z.h) / z.w)));
   return full && coarse && fine ? { full, coarse, fine } : null;
 }
+
+/** How long to wait before the next look at the live feed. Dec 8, Jake's Mac: one quick look costs about 17 ms
+ *  of work (reading pixels back from the screen stream), and he looked 8 to 10 times a second the whole lesson,
+ *  moving or not: 14% of a core, against a 3% target. A page that has not moved for a while is looked at less
+ *  often; the moment it moves, fast again. (pure)
+ *   moving: every 40 ms.  gone: every 150 ms.
+ *   still for under 2 s: 100 ms.  under 6 s: 300 ms.  longer: 600 ms (17 ms of work in 600 = under 3%). */
+export const FEED_DELAYS = { moving: 40, gone: 150, still: 100, rested: 300, asleep: 600, restedAfter: 2000, asleepAfter: 6000 } as const;
+export function feedDelay(a: { found: boolean; settled: boolean }, stillMs: number): number {
+  if (!a.found) return FEED_DELAYS.gone;
+  if (!a.settled) return FEED_DELAYS.moving;
+  return stillMs < FEED_DELAYS.restedAfter ? FEED_DELAYS.still : stillMs < FEED_DELAYS.asleepAfter ? FEED_DELAYS.rested : FEED_DELAYS.asleep;
+}
