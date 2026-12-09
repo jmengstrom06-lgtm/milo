@@ -40,6 +40,9 @@ describe("full record: what is kept", () => {
     );
     expect(out).not.toMatch(/a8f3b2c1|abc123def456|0123456789abcdef|hunter2/);
     expect(out).toContain("token=(scrubbed)");
+    // ordinary words are not credentials (a replay needs the student's real words)
+    expect(full("Basic accounting says assets equal liabilities plus equity. Token economies are a topic.")).toBe("Basic accounting says assets equal liabilities plus equity. Token economies are a topic.");
+    expect(JSON.stringify(full("x sb_secret_abcdefghijkl ya29.abcdefghijklmnop AIzaSyA1234567890abcdef bearer abc123def456ghi #client_secret=zz9"))).not.toMatch(/abcdefghijkl|ya29\.abcdefghij|SyA123|abc123def|zz9/);
     const dir2 = path.join(dir, "record");
     const r = new SessionRecord(dir2, "sec", "0.0.0");
     r.ask("milo:account-verify", ["jake@example.com", "482913"], { ok: true }, 5);
