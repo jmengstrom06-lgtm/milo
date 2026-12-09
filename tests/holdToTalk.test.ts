@@ -50,7 +50,10 @@ describe("the helper watches modifier keys only", () => {
   it("a listen-only tap on flagsChanged events, the right Option key's own code, nothing else", () => {
     expect(ptt).toContain("let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)");
     expect(ptt).toContain("options: .listenOnly");
-    expect(ptt).not.toMatch(/keyDown|keyUp|keyboardGetUnicodeString|characters/);
+    expect(ptt).not.toMatch(/keyUp|keyboardGetUnicodeString|characters/);
+    // the only use of key presses is a COUNT from the system (never an event, never which key)
+    expect(ptt.match(/keyDown/g)?.length).toBe(1);
+    expect(ptt).toMatch(/counterForEventType\(\.combinedSessionState, eventType: \.keyDown\)/);
     expect(ptt).toContain("let kRightOption: Int64 = 61");
     // another modifier while it is held cancels (a shortcut, not talking)
     expect(ptt).toContain('reply(nil, ["event": "ptt", "down": false, "cancel": true])');
@@ -61,13 +64,21 @@ describe("the helper watches modifier keys only", () => {
 
 describe("in the app", () => {
   const app = fs.readFileSync(path.join(__dirname, "../src/renderer/App.tsx"), "utf8");
-  const h = app.slice(app.indexOf("window.milo.onPtt("), app.indexOf("[talk]\n  );", app.indexOf("window.milo.onPtt(")));
-  it("down starts listening (stopping him first); a tap or a shortcut sends nothing; letting go sends", () => {
+  const h = app.slice(app.indexOf("window.milo.onPtt("), app.indexOf("[talk, say]\n  );", app.indexOf("window.milo.onPtt(")));
+  it("nothing starts until it is held a fifth of a second; a tap or shortcut stops nothing; letting go sends or says why not", () => {
+    expect(app).toContain("const PTT_HOLD_MS = 200;");
+    expect(h).toContain("if (now.tok !== tok || !now.held) return;");
     expect(h).toContain('if (e.mode !== "once") talk();');
-    expect(h).toContain("if (cancel || held < 250) {");
-    expect(h).toContain("e.cancelOnce();");
-    expect(h).toContain('if (e.mode === "once") e.flush();');
+    expect(h).toContain("if (!st.started) return;");
+    expect(h).toContain("if (e.hearing) return void e.flush();");
+    expect(h).toMatch(/giveUp\(tries === 25 \? "I didn't catch that/);
     const main = fs.readFileSync(path.join(__dirname, "../src/main/main.ts"), "utf8");
     expect(main).toContain('if (e.event !== "ptt" || isPaused()) return;');
+    expect(main).toContain("if (!r?.ok && r && ++pttTries < 30) setTimeout(watchPtt, 60_000);");
+  });
+  it("typing with right Option held (a key count changed, never which key) is a cancel", () => {
+    const swift = fs.readFileSync(path.join(__dirname, "../native/hands.swift"), "utf8");
+    expect(swift).toContain("CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)");
+    expect(swift).toContain('"cancel": true, "typed": true');
   });
 });

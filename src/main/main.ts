@@ -3401,7 +3401,15 @@ app.whenReady().then(() => {
     if (e.event !== "ptt" || isPaused()) return;
     overlay?.webContents.send("milo:ptt", { down: e.down, cancel: !!e.cancel });
   });
-  onNativeStart(() => void native("ptt", { on: true }).then((r) => bb("main", "ptt_watch", { ok: !!r?.ok, ...(r?.ok ? {} : { why: String(r?.error ?? "no_helper").slice(0, 40) }) })));
+  // No Accessibility yet: asked again every minute (for half an hour), so it starts working once the student turns
+  // it on, without a relaunch.
+  let pttTries = 0;
+  const watchPtt = () =>
+    void native("ptt", { on: true }).then((r) => {
+      bb("main", "ptt_watch", { ok: !!r?.ok, ...(r?.ok ? {} : { why: String(r?.error ?? "no_helper").slice(0, 40) }) });
+      if (!r?.ok && r && ++pttTries < 30) setTimeout(watchPtt, 60_000);
+    });
+  onNativeStart(watchPtt);
   if (process.env.MILO_SMOKE !== "1") void native("ping");
   // Mic off / on from anywhere (push-to-mute): stops listening at once, even mid-sentence.
   globalShortcut.register(MIC_KEY, () => overlay?.webContents.send("milo:mic-toggle"));

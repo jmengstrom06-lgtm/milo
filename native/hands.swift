@@ -175,6 +175,10 @@ let rightOptionMask: UInt64 = 0x40 // NX_DEVICERALTKEYMASK: the right Option key
 let otherModifiers: CGEventFlags = [.maskCommand, .maskControl, .maskShift, .maskSecondaryFn]
 var pttTap: CFMachPort? = nil
 var pttHeld = false
+// How many keys were pressed anywhere, as a COUNT only (never which ones): if it changed between the right Option
+// key going down and up, the key was used for typing (Option + arrow, é, ñ), not for talking, and that is a cancel.
+var pttKeysAtDown: UInt32 = 0
+func keyDownCount() -> UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown) }
 
 func startPtt() -> String? {
     if pttTap != nil { return nil }
@@ -182,7 +186,7 @@ func startPtt() -> String? {
     guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: { _, type, event, _ in
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let t = pttTap { CGEvent.tapEnable(tap: t, enable: true) }
-            return Unmanaged.passUnretained(event)
+            return nil
         }
         guard type == .flagsChanged else { return Unmanaged.passUnretained(event) }
         let rightDown = (event.flags.rawValue & rightOptionMask) != 0
@@ -190,10 +194,15 @@ func startPtt() -> String? {
         if event.getIntegerValueField(.keyboardEventKeycode) == kRightOption {
             if rightDown && !pttHeld && !others {
                 pttHeld = true
+                pttKeysAtDown = keyDownCount()
                 reply(nil, ["event": "ptt", "down": true])
             } else if !rightDown && pttHeld {
                 pttHeld = false
-                reply(nil, ["event": "ptt", "down": false])
+                if keyDownCount() != pttKeysAtDown {
+                    reply(nil, ["event": "ptt", "down": false, "cancel": true, "typed": true])
+                } else {
+                    reply(nil, ["event": "ptt", "down": false])
+                }
             }
         } else if pttHeld && others {
             pttHeld = false

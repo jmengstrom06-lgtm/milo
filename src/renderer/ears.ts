@@ -652,6 +652,12 @@ export class Ears {
       return;
     }
     await this.open();
+    // (Review, Dec 9: the mic was turned off while it was still opening, a quick tap of the talk key. The open
+    // finished after the close and kept the Mac's mic captured. Whoever changed the mode since owns it now.)
+    if (this.mode !== mode) {
+      if (this.mode === "off") await this.close();
+      return;
+    }
     this.onState("waiting");
   }
 
@@ -752,6 +758,11 @@ export class Ears {
     } catch {
       /* ignore */
     }
+  }
+
+  /** A line is being heard right now (someone has started talking into the open mic). */
+  get hearing() {
+    return this.speaking;
   }
 
   /** Push-to-talk given up (a tap, or the key turned into a shortcut): nothing is sent, and listening goes back to

@@ -184,6 +184,9 @@ const wantsScreen = (text: string) =>
 
 type LookOk = Extract<Awaited<ReturnType<typeof window.milo.look>>, { ok: true }>;
 
+/** How long the right Option key must be held before it counts as talking (a tap or a shortcut never does). */
+const PTT_HOLD_MS = 200;
+
 export default function App() {
   const [pos, setPos] = useState<Pos>(home);
   // a file dropped anywhere else on the see-through window must never replace the window with the file
@@ -6645,37 +6648,52 @@ export default function App() {
   useEffect(() => window.milo.onSummon(() => (lesson ? undefined : openChat())), [openChat, lesson]);
   useEffect(() => window.milo.onTeachScreen(() => look(mode, "")), [look, mode]);
   useEffect(() => window.milo.onTalk(() => talk()), [talk]);
-  // Hold the right Option key to talk, let go to send (Jake, Dec 9). Holding it while he talks stops him first.
-  // A tap shorter than a quarter second, or a hold that turned into a shortcut, sends nothing.
-  const pttAt = useRef(0);
+  // Hold the right Option key to talk, let go to send (Jake, Dec 9). Nothing happens until it has been held for a
+  // fifth of a second, so a tap, or right Option used in a shortcut or for typing, never stops him or opens the mic
+  // (independent review, Dec 9). Holding it while he talks stops him first.
+  const ptt = useRef<{ tok: number; started: boolean; held: boolean }>({ tok: 0, started: false, held: false });
   useEffect(
     () =>
       window.milo.onPtt(({ down, cancel }) => {
         const e = ears.current;
         if (!e) return;
+        const st = ptt.current;
         if (down) {
-          pttAt.current = Date.now();
+          const tok = st.tok + 1;
+          ptt.current = { tok, started: false, held: true };
           bb("ptt", { down: true });
-          if (e.mode !== "once") talk();
+          window.setTimeout(() => {
+            const now = ptt.current;
+            if (now.tok !== tok || !now.held) return; // let go (or pressed again) before the fifth of a second
+            now.started = true;
+            if (e.mode !== "once") talk();
+          }, PTT_HOLD_MS);
           return;
         }
-        const held = Date.now() - pttAt.current;
-        pttAt.current = 0;
-        bb("ptt", { down: false, held, ...(cancel ? { cancel: true } : {}) });
-        const giveUp = () => {
+        const tok = st.tok;
+        st.held = false;
+        bb("ptt", { down: false, started: st.started, ...(cancel ? { cancel: true } : {}) });
+        if (!st.started) return; // a tap or a shortcut: nothing was started, nothing to undo
+        const giveUp = (line?: string) => {
           e.cancelOnce();
-          setBubble(null);
           setMood("idle");
+          if (line) void say(line).then(() => setBubble(null));
+          else setBubble(null);
         };
-        if (cancel || held < 250) {
-          // (the mic may still be opening for a quick tap: check again once it has)
-          if (e.mode === "once") giveUp();
-          else window.setTimeout(() => e.mode === "once" && !pttAt.current && giveUp(), 400);
-          return;
-        }
-        if (e.mode === "once") e.flush();
+        if (cancel) return void (e.mode === "once" && giveUp());
+        // the mic may still be opening (a slow first open, a permission prompt): wait for it, then never leave it open
+        const settle = (tries: number) => {
+          if (ptt.current.tok !== tok || ptt.current.held) return; // pressed again: that press owns it now
+          if (e.mode !== "once") {
+            if (tries > 0) window.setTimeout(() => settle(tries - 1), 200);
+            return;
+          }
+          if (e.hearing) return void e.flush(); // the words are sent
+          giveUp(tries === 25 ? "I didn't catch that. Hold the key while you talk." : "Hold the key down while you talk, then let go.");
+        };
+        settle(25);
       }),
-    [talk]
+    [talk, say]
   );
 
   useEffect(() => {

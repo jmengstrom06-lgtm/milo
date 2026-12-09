@@ -47,3 +47,34 @@ describe("cancelOnce", () => {
     expect(e.mode).toBe("always");
   });
 });
+
+describe("review, Dec 9: the mic turned off while it is still opening", () => {
+  it("is let go of when the open finishes (a quick tap never leaves the Mac's mic captured)", async () => {
+    let stopped = 0, opened = 0;
+    let finish: () => void = () => {};
+    const node = () => ({ connect: () => node(), disconnect: () => {}, type: "", frequency: { value: 0 }, onaudioprocess: null });
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { mediaDevices: { getUserMedia: () => new Promise((res) => (finish = () => (opened++, res({ getTracks: () => [{ stop: () => void stopped++ }] })))) } },
+    });
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext = class {
+      destination = {};
+      createMediaStreamSource = node;
+      createBiquadFilter = node;
+      createChannelMerger = node;
+      createScriptProcessor = node;
+      close = async () => {};
+    };
+    const e = new Ears();
+    const states: string[] = [];
+    e.onState = (s) => void states.push(s);
+    const opening = e.setMode("once"); // the talk key went down: the mic starts opening (slow)
+    await e.setMode("off"); // let go at once: turned off before the open finished
+    finish(); // now the mic answers
+    await opening;
+    expect(opened).toBe(1);
+    expect(stopped).toBe(1); // let go of again
+    expect(e.mode).toBe("off");
+    expect(states).not.toContain("waiting"); // it never says it is listening
+  });
+});
