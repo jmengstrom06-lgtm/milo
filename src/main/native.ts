@@ -10,6 +10,19 @@ import { log as bb } from "./blackbox";
 
 type Reply = { id: number; ok: boolean; error?: string; [k: string]: unknown };
 
+/** Something the helper reports on its own (not a reply): the right Option key going down or up. */
+export type NativeEvent = { event: "ptt"; down: boolean; cancel?: boolean };
+const eventListeners: ((e: NativeEvent) => void)[] = [];
+/** Hear the helper's own events. */
+export function onNativeEvent(fn: (e: NativeEvent) => void) {
+  eventListeners.push(fn);
+}
+/** Called after the helper (re)starts, so a watch it had before a restart is asked for again. */
+let afterStart: (() => void) | null = null;
+export function onNativeStart(fn: () => void) {
+  afterStart = fn;
+}
+
 let proc: ChildProcessWithoutNullStreams | null = null;
 let broken = false; // gave up for this launch (missing binary or it keeps crashing)
 let crashes = 0;
@@ -46,7 +59,17 @@ function start(): ChildProcessWithoutNullStreams | null {
       buf = buf.slice(i + 1);
       if (!line) continue;
       try {
-        const r = JSON.parse(line) as Reply;
+        const r = JSON.parse(line) as Reply & { event?: string };
+        if (r.event && (r.id === null || r.id === undefined)) {
+          for (const fn of eventListeners) {
+            try {
+              fn(r as unknown as NativeEvent);
+            } catch {
+              /* a listener must never break the helper */
+            }
+          }
+          continue;
+        }
         const w = pending.get(r.id);
         if (w) {
           clearTimeout(w.timer);
@@ -81,6 +104,7 @@ function start(): ChildProcessWithoutNullStreams | null {
   });
   proc = p;
   bb("hands", "native_started", { bin });
+  if (afterStart) setTimeout(() => afterStart?.(), 0);
   return p;
 }
 

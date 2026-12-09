@@ -92,7 +92,7 @@ import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Loc
 import { models } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
-import { binaryPath, stopNative } from "./native";
+import { binaryPath, native, onNativeEvent, onNativeStart, stopNative } from "./native";
 import { account, ensureAccount, onAccountChange, sendCode, signOut, startCallbackServer, SUPABASE_ANON, SUPABASE_URL, userId, verifyCode } from "./account";
 import { forget, forgetAll, memories, onRemember, remember, syncMemories } from "./memory";
 import { captureError, identify, recentEvents, sendFeedback, startTelemetry, track } from "./telemetry";
@@ -3395,6 +3395,22 @@ app.whenReady().then(() => {
     if (isPaused()) return void openHome(isDev);
     overlay?.webContents.send("milo:talk");
   });
+  // Hold the right Option key to talk, let go to send (Jake, Dec 9). The native helper watches modifier keys only
+  // (never which letters are typed). Asked for again whenever the helper restarts.
+  onNativeEvent((e) => {
+    if (e.event !== "ptt" || isPaused()) return;
+    overlay?.webContents.send("milo:ptt", { down: e.down, cancel: !!e.cancel });
+  });
+  // No Accessibility yet: asked again every minute (for half an hour), so it starts working once the student turns
+  // it on, without a relaunch.
+  let pttTries = 0;
+  const watchPtt = () =>
+    void native("ptt", { on: true }).then((r) => {
+      bb("main", "ptt_watch", { ok: !!r?.ok, ...(r?.ok ? {} : { why: String(r?.error ?? "no_helper").slice(0, 40) }) });
+      if (!r?.ok && r && ++pttTries < 30) setTimeout(watchPtt, 60_000);
+    });
+  onNativeStart(watchPtt);
+  if (process.env.MILO_SMOKE !== "1") void native("ping");
   // Mic off / on from anywhere (push-to-mute): stops listening at once, even mid-sentence.
   globalShortcut.register(MIC_KEY, () => overlay?.webContents.send("milo:mic-toggle"));
   // Cmd+Q quits Milo whenever one of his windows is in front (he has no Dock icon, so this menu is never shown).

@@ -433,6 +433,11 @@ contextBridge.exposeInMainWorld("milo", {
   onSummon: (cb: () => void) => on("milo:summon", cb),
   onTeachScreen: (cb: () => void) => on("milo:teach-screen", cb),
   onTalk: (cb: () => void) => on("milo:talk", cb),
+  onPtt: (cb: (e: { down: boolean; cancel: boolean }) => void) => {
+    const listener = (_e: unknown, v: { down?: unknown; cancel?: unknown }) => cb({ down: v?.down === true, cancel: v?.cancel === true });
+    ipcRenderer.on("milo:ptt", listener);
+    return () => ipcRenderer.removeListener("milo:ptt", listener);
+  },
   setCharacter: (desc: string) => ipcRenderer.send("milo:set-character", desc),
   setName: (name: string) => ipcRenderer.send("milo:set-name", name),
   quit: () => ipcRenderer.send("milo:quit"),

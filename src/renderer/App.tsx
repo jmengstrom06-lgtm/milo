@@ -184,6 +184,9 @@ const wantsScreen = (text: string) =>
 
 type LookOk = Extract<Awaited<ReturnType<typeof window.milo.look>>, { ok: true }>;
 
+/** How long the right Option key must be held before it counts as talking (a tap or a shortcut never does). */
+const PTT_HOLD_MS = 300;
+
 export default function App() {
   const [pos, setPos] = useState<Pos>(home);
   // a file dropped anywhere else on the see-through window must never replace the window with the file
@@ -5879,10 +5882,12 @@ export default function App() {
       }
     };
     e.onUtterance = (wav, pushToTalk, forced, heardWake) => {
+      handedOn.current++;
       if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake });
     };
     // Smart ears: the words are already transcribed (and Flux decided you were done).
     e.onTranscript = (text, pushToTalk, forced, wav, heardWake) => {
+      handedOn.current++;
       // the live words (if they were showing) turn solid: that's the whole line
       if (liveShown.current && text.trim()) {
         setLive(text.length > 140 ? "…" + text.slice(-140) : text);
@@ -6645,6 +6650,63 @@ export default function App() {
   useEffect(() => window.milo.onSummon(() => (lesson ? undefined : openChat())), [openChat, lesson]);
   useEffect(() => window.milo.onTeachScreen(() => look(mode, "")), [look, mode]);
   useEffect(() => window.milo.onTalk(() => talk()), [talk]);
+  // Hold the right Option key to talk, let go to send (Jake, Dec 9). Nothing happens until it has been held for
+  // PTT_HOLD_MS, so a tap, or right Option used in a shortcut or for typing, never stops him or opens the mic. The
+  // helper cancels within 50 ms if any key is typed while it is held. Holding it while he talks stops him first.
+  // Every mic this opens is owned by one "session": whatever happens (let go, cancelled, pressed again, a slow mic
+  // or a permission prompt), that session ends with the mic either sending what was said or closed. Never left
+  // open, never silent. (Independent reviews, Dec 9.)
+  const handedOn = useRef(0);
+  const ptt = useRef<{ tok: number; held: boolean; session: number }>({ tok: 0, held: false, session: 0 });
+  useEffect(
+    () =>
+      window.milo.onPtt(({ down, cancel }) => {
+        const e = ears.current;
+        if (!e) return;
+        const st = ptt.current;
+        if (down) {
+          const tok = st.tok + 1;
+          st.tok = tok;
+          st.held = true;
+          bb("ptt", { down: true });
+          window.setTimeout(() => {
+            const now = ptt.current;
+            if (now.tok !== tok || !now.held || e.mode === "once") return; // let go, cancelled, or already listening
+            const session = now.session + 1;
+            now.session = session;
+            const heard0 = handedOn.current;
+            talk();
+            // this session's end: wait for the mic (up to 20 s, a first-time permission prompt), then settle it
+            const settle = (tries: number) => {
+              const cur = ptt.current;
+              if (cur.session !== session) return; // a newer session owns the mic now
+              if (cur.held && !sessionCancel.current.has(session)) return void window.setTimeout(() => settle(tries), 100); // still held: wait
+              if (e.mode !== "once") {
+                if (tries > 0) window.setTimeout(() => settle(tries - 1), 200);
+                return;
+              }
+              const cancelled = sessionCancel.current.has(session);
+              sessionCancel.current.delete(session);
+              if (!cancelled && e.hearing) return void e.flush(); // the words are sent
+              const heardOne = handedOn.current !== heard0; // a line already went on during this hold
+              e.cancelOnce();
+              setMood("idle");
+              if (cancelled || heardOne) return void setBubble(null);
+              void say(tries === 100 ? "I didn't catch that. Hold the key while you talk." : "Hold the key down while you talk, then let go.")
+                .then(() => !ptt.current.held && setBubble(null))
+                .catch(() => {});
+            };
+            settle(100);
+          }, PTT_HOLD_MS);
+          return;
+        }
+        st.held = false;
+        bb("ptt", { down: false, ...(cancel ? { cancel: true } : {}) });
+        if (cancel) sessionCancel.current.add(st.session);
+      }),
+    [talk, say]
+  );
+  const sessionCancel = useRef(new Set<number>());
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
