@@ -754,6 +754,18 @@ export class Ears {
     }
   }
 
+  /** Push-to-talk given up (a tap, or the key turned into a shortcut): nothing is sent, and listening goes back to
+   *  how it was. */
+  cancelOnce() {
+    if (this.mode !== "once") return;
+    this.resetUtterance();
+    this.speaking = false;
+    this.speech = [];
+    this.stopStream();
+    this.onDebug("ptt_cancel", {});
+    void this.setMode("off");
+  }
+
   /** Push-to-talk: "I'm done talking", send what we have now. */
   flush() {
     if (this.speaking && this.streaming) {

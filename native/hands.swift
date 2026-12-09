@@ -165,6 +165,58 @@ func readElements(limit: Int) -> [[String: Any]] {
     return out
 }
 
+// ---- hold the right Option key to talk ----------------------------------------------------
+// Only MODIFIER changes are watched (the flagsChanged event type): never which letters are typed. Listen-only:
+// nothing is changed or blocked. Events: {"id":null,"event":"ptt","down":true|false[,"cancel":true]}.
+// Another modifier pressed while it is held (a shortcut like Option+Shift) cancels: that was not talking.
+
+let kRightOption: Int64 = 61
+let rightOptionMask: UInt64 = 0x40 // NX_DEVICERALTKEYMASK: the right Option key itself is down
+let otherModifiers: CGEventFlags = [.maskCommand, .maskControl, .maskShift, .maskSecondaryFn]
+var pttTap: CFMachPort? = nil
+var pttHeld = false
+
+func startPtt() -> String? {
+    if pttTap != nil { return nil }
+    let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+    guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask, callback: { _, type, event, _ in
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let t = pttTap { CGEvent.tapEnable(tap: t, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+        guard type == .flagsChanged else { return Unmanaged.passUnretained(event) }
+        let rightDown = (event.flags.rawValue & rightOptionMask) != 0
+        let others = !event.flags.intersection(otherModifiers).isEmpty
+        if event.getIntegerValueField(.keyboardEventKeycode) == kRightOption {
+            if rightDown && !pttHeld && !others {
+                pttHeld = true
+                reply(nil, ["event": "ptt", "down": true])
+            } else if !rightDown && pttHeld {
+                pttHeld = false
+                reply(nil, ["event": "ptt", "down": false])
+            }
+        } else if pttHeld && others {
+            pttHeld = false
+            reply(nil, ["event": "ptt", "down": false, "cancel": true])
+        }
+        return Unmanaged.passUnretained(event)
+    }, userInfo: nil) else { return "accessibility" }
+    let src = CFMachPortCreateRunLoopSource(nil, tap, 0)
+    CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes)
+    CGEvent.tapEnable(tap: tap, enable: true)
+    pttTap = tap
+    return nil
+}
+
+func stopPtt() {
+    if let t = pttTap {
+        CGEvent.tapEnable(tap: t, enable: false)
+        CFMachPortInvalidate(t)
+    }
+    pttTap = nil
+    pttHeld = false
+}
+
 // ---- requests ----------------------------------------------------------------------------
 
 func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
@@ -178,6 +230,15 @@ func handle(_ m: [String: Any]) {
         return reply(id, ["ok": false, "error": "accessibility"])
     }
     switch cmd {
+    case "ptt":
+        if (m["on"] as? Bool) == false {
+            stopPtt()
+            reply(id, ["ok": true])
+        } else if let err = startPtt() {
+            reply(id, ["ok": false, "error": err])
+        } else {
+            reply(id, ["ok": true])
+        }
     case "ping":
         reply(id, ["ok": true, "trusted": trusted, "version": 1])
     case "click":

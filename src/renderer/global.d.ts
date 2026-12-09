@@ -486,6 +486,8 @@ declare global {
       onSummon: (cb: () => void) => () => void;
       onTeachScreen: (cb: () => void) => () => void;
       onTalk: (cb: () => void) => () => void;
+      /** The right Option key held down (talk) or let go (send); cancel = it became a shortcut, not talking. */
+      onPtt: (cb: (e: { down: boolean; cancel: boolean }) => void) => () => void;
       setCharacter: (desc: string) => void;
       setName: (name: string) => void;
       quit: () => void;

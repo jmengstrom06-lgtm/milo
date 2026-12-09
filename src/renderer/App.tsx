@@ -6645,6 +6645,38 @@ export default function App() {
   useEffect(() => window.milo.onSummon(() => (lesson ? undefined : openChat())), [openChat, lesson]);
   useEffect(() => window.milo.onTeachScreen(() => look(mode, "")), [look, mode]);
   useEffect(() => window.milo.onTalk(() => talk()), [talk]);
+  // Hold the right Option key to talk, let go to send (Jake, Dec 9). Holding it while he talks stops him first.
+  // A tap shorter than a quarter second, or a hold that turned into a shortcut, sends nothing.
+  const pttAt = useRef(0);
+  useEffect(
+    () =>
+      window.milo.onPtt(({ down, cancel }) => {
+        const e = ears.current;
+        if (!e) return;
+        if (down) {
+          pttAt.current = Date.now();
+          bb("ptt", { down: true });
+          if (e.mode !== "once") talk();
+          return;
+        }
+        const held = Date.now() - pttAt.current;
+        pttAt.current = 0;
+        bb("ptt", { down: false, held, ...(cancel ? { cancel: true } : {}) });
+        const giveUp = () => {
+          e.cancelOnce();
+          setBubble(null);
+          setMood("idle");
+        };
+        if (cancel || held < 250) {
+          // (the mic may still be opening for a quick tap: check again once it has)
+          if (e.mode === "once") giveUp();
+          else window.setTimeout(() => e.mode === "once" && !pttAt.current && giveUp(), 400);
+          return;
+        }
+        if (e.mode === "once") e.flush();
+      }),
+    [talk]
+  );
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
