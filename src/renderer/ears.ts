@@ -76,6 +76,7 @@ export const isSaid = (r: WakeResult): r is `said:${string}` => typeof r === "st
 const BARGE_LINE_MAX_S = 9;
 /** A line that begins this soon after he finished speaking, during a lesson, is read on this Mac the same way. */
 const LESSON_REPLY_MS = 20_000;
+const REPLY_CHAIN_MAX = 2;
 /** "Milo" ... (a breath) ... the request: a line this young when the name is confirmed is that request. */
 const PROMOTE_MAX_S = 3;
 const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone" || r === "woke_fuzzy";
@@ -227,6 +228,21 @@ export class Ears {
   private bargeHits: boolean[] = [];
   /** When he last finished saying a line (0 = never). */
   private spokeEndAt = 0;
+  /** When the line being heard began. */
+  private lineStartAt = 0;
+  /** How many lines in a row were let through with no name because they began right after he spoke. Two at most:
+   *  then the name is needed again (so talk near the mic can't keep a no-name exchange going). */
+  private replyChain = 0;
+  /** How loud the sound was that last interrupted him, and how loud his own voice has proven to be (see
+   *  selfInterrupted). */
+  private bargeRms = 0;
+  private echoFloor = 0;
+  /** The app found that the "interruption" was his own words coming back through the mic: his voice is at least
+   *  that loud here, so the bar goes above it for the rest of the session. */
+  selfInterrupted() {
+    if (this.bargeRms > this.echoFloor) this.echoFloor = this.bargeRms;
+    this.onDebug("echo_floor", { floor: +this.echoFloor.toFixed(4) });
+  }
   /** While a lesson's parts are up: listen ON this Mac for its controls too (null = only the wake word). */
   commands: () => { lesson: boolean; waiting: boolean } | null = () => null;
   /** A control heard on this Mac (see isCommand): "next", "back", "repeat", "part:B", "only:B". */
@@ -425,6 +441,7 @@ export class Ears {
   private mark(ev: "name_heard" | "name_confirmed" | "stream_open" | "first_word" | "audio_out") {
     const now = performance.now();
     if (ev === "name_heard") this.nameAt = now;
+    if (ev === "name_confirmed") this.replyChain = 0; // (the name again: the no-name allowance starts over)
     // (ms = since the name was heard; left out on a line with no name, such as a follow-up)
     this.onDebug(ev, this.nameAt && now - this.nameAt < 15_000 ? { ms: Math.round(now - this.nameAt) } : {});
     if (ev === "first_word") this.nameAt = 0;
@@ -644,7 +661,8 @@ export class Ears {
       this.onDebug("barge_missed", { frames: this.bargeSeen.frames, over: this.bargeSeen.over, run: this.bargeSeen.run, need: BARGE_HITS, of: BARGE_WINDOW, peak: +this.bargeSeen.peak.toFixed(4), thresh: +this.bargeSeen.thresh.toFixed(4), echo: +this.echo.toFixed(4), userLevel: +this.userLevel.toFixed(4) });
     this.bargeSeen = { frames: 0, over: 0, run: 0, peak: 0, thresh: 0 };
     this.bargeHits = [];
-    if (!on && this.muted) this.spokeEndAt = Date.now(); // (he just finished a line)
+    // (he just finished a line, and a lesson with parts is open: only then is "right after he spoke" a thing)
+    if (!on && this.muted) this.spokeEndAt = this.commands() ? Date.now() : 0;
     this.muted = on;
     if (on) this.closeEarly("muted");
     this.bargeRun = 0;
@@ -735,6 +753,7 @@ export class Ears {
 
   private resetUtterance() {
     this.uttId++; // a wake check still running belongs to the old line
+    this.bargeLine = false; // (a line given up any other way never leaves the next one marked as an interruption)
     this.gate = "none";
     this.lineCovered = false;
     this.lineWoke = false;
@@ -1079,7 +1098,7 @@ export class Ears {
       }
       if (!this.bargeOk) return;
       // You have to be clearly louder than his own voice in the mic, and about as loud as you normally talk.
-      const { thresh } = bargeBar(this.echo, this.userLevel); // (src/renderer/bargeRule.ts)
+      const { thresh } = bargeBar(this.echo, this.userLevel, this.echoFloor); // (src/renderer/bargeRule.ts)
       this.bargeHits.push(rms > thresh);
       if (this.bargeHits.length > BARGE_WINDOW) this.bargeHits.shift();
       this.bargeSeen.frames++;
@@ -1097,7 +1116,9 @@ export class Ears {
         this.bargeHits = [];
         this.onDebug("barge_in", { rms: +rms.toFixed(4), thresh: +thresh.toFixed(4), echo: +this.echo.toFixed(4), userLevel: +this.userLevel.toFixed(4) });
         this.bargedAt = Date.now();
+        this.bargeRms = Math.max(rms, this.bargeSeen.peak);
         this.bargeRun = 0;
+        this.lineStartAt = Date.now();
         this.muted = false;
         this.onBargeIn(); // Milo stops talking right away (on this Mac)
         this.speaking = true;
@@ -1154,6 +1175,7 @@ export class Ears {
       const cmdEar = this.mode === "always" && !!this.commands();
       if (this.loudRun >= (expecting ? 2 : cmdEar ? CMD_START_FRAMES : START_FRAMES)) {
         this.uttExpected = expecting;
+        this.lineStartAt = Date.now();
         this.onDebug("start", { mode: this.mode, rms: +rms.toFixed(4), on: +on.toFixed(4), floor: +this.floor.toFixed(4), smart: this.smart, expecting });
         this.speaking = true;
         this.speech = [...this.ring];
@@ -1278,6 +1300,7 @@ export class Ears {
   private finish(forced = false, reason = "silence") {
     const barged = this.bargeLine; // (this line began by talking over him)
     this.bargeLine = false;
+    const began = this.lineStartAt; // (when this line began: not worked out later from how long the checks took)
     const gate = this.gate;
     const covered = this.lineCovered;
     const engineWoke = this.engineLine;
@@ -1400,15 +1423,20 @@ export class Ears {
         // The same holds for a line that began within 20 s of him finishing a line ("Ready for part B?" ...
         // "do part b for me"): he was just talking to them. Dec 8, Jake's Mac: said four times, dropped four times.
         // (A short line is read too: "wait, why?" is under a second. The judge on the Mac drops noise.)
-        const afterHim = this.spokeEndAt > 0 && Date.now() - seconds * 1000 - this.spokeEndAt < LESSON_REPLY_MS;
-        if (!isWoke(r) && (barged || afterHim) && ctx && !tooFar && seconds <= BARGE_LINE_MAX_S && this.wakeCheck) {
+        // (the line's own start time, taken when it began; two such lines in a row at most; and only once this
+        // Mac knows how loud the student is, so "not much quieter than the student" means something)
+        const afterHim = this.spokeEndAt > 0 && began >= this.spokeEndAt && began - this.spokeEndAt < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;
+        if (!isWoke(r) && (barged || afterHim) && ctx && !tooFar && this.userLevel > 0 && seconds <= BARGE_LINE_MAX_S && this.wakeCheck) {
           const s = await this.wakeCheck(encodeWav(frames, RATE), { ...ctx, barged: true, about: this.lessonAbout() }).catch(() => "no" as const);
           if ((this.mode as string) === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");
           if (isSaid(s) && this.commands()) {
-            this.onDebug("barge_line", { seconds, chars: s.length - 5 }); // (never the words)
+            if (!barged) this.replyChain++;
+            this.onDebug("barge_line", { seconds, chars: s.length - 5, how: barged ? "over" : "reply" }); // (never the words)
             return this.onLessonLine(s.slice(5));
           }
           if (isCommand(s)) return this.localCommand(s, seconds);
+          // (this one read of the whole line heard the name after all: it is handled as any line with the name)
+          if (isWoke(s)) (r = s), (from = 0), (to = frames.length);
         }
         if (!isWoke(r)) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
         if (r === "woke_alone" || r === "woke_fuzzy") {

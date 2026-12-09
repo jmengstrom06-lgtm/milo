@@ -12,7 +12,7 @@ import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
 import { afterQuestion, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, isResume, isStop, MISSED, NOTHING_TO_RESUME, resumeSpot, type LessonDo } from "../main/lessonDecider";
-import { isEcho } from "./echo";
+import { isEcho, isEchoOfAny } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
 import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
@@ -846,6 +846,7 @@ export default function App() {
     setBubble(text);
     setHeard(null);
     if (!opts.progress) lastSaid.current = text; // ("say that again" never repeats "Reading problem 37")
+    saidRecent.current = [...saidRecent.current.slice(-4), text]; // (his last five lines, for the echo check)
     const t0 = Date.now();
     const myTok = ++sayTok.current; // (a line cut off by the next one must not unmute the mic while that one plays)
     saidCount.current++;
@@ -5217,6 +5218,11 @@ export default function App() {
   /** The lesson door: ONE decision for a line while a lesson is open (src/main/lessonDecider.ts). rt = the
    *  router's answer, null when it gave none. False = the line is not about the lesson: the usual road. */
   const lessonDecision = useRef<LessonDo | null>(null);
+  /** Set (false) only for the decision a no-name lesson line is about to make, in the same tick that it is applied:
+   *  that line is never "sure", whatever a "Milo, ..." turn did to turnTrusted while the router was answering.
+   *  (Review, Dec 8: the wait for the router was a window in which it could have become sure.) */
+  const lessonSure = useRef<boolean | null>(null);
+  const saidRecent = useRef<string[]>([]);
   /** He has this problem's printed text and it has parts: one part can be done from the text, with no new
    *  picture of the screen. */
   const canDoFromText = () => lessonText.current.trim().length >= 20 && (planRef.current?.parts.length ?? 0) > 1;
@@ -5236,17 +5242,26 @@ export default function App() {
     if (!L || !plan || !whole || part < 0 || !canDoFromText()) return fullLook();
     const tok = ++partRun.current;
     const mineL = lessonKey.current;
-    partCtl.current?.cancel();
+    // (the lesson is paused, not thrown away: if this can't be done, "keep going" still has its place)
+    if (partCtl.current?.talking() || partCtl.current?.waiting()) partCtl.current.pause();
     hush();
     setBusy(true);
     setMood("thinking");
     void say(`Okay, part ${label}.`);
     const taught = plan.parts[part].steps.map((i) => L.steps[i]?.say ?? "").join(" ");
-    const r = await window.milo.partDo({ problem: lessonText.current, topic: L.topic ?? "", part: label, taught }).catch(() => ({ ok: false as const, why: "error" }));
-    if (tok !== partRun.current || lessonKey.current !== mineL) return; // they moved on meanwhile
+    const r = await Promise.race([
+      window.milo.partDo({ problem: lessonText.current, topic: L.topic ?? "", part: label, taught }).catch(() => ({ ok: false as const, why: "error" })),
+      new Promise<{ ok: false; why: string }>((res) => window.setTimeout(() => res({ ok: false, why: "timeout" }), 20_000)),
+    ]);
     setBusy(false);
+    if (tok !== partRun.current || lessonKey.current !== mineL) return; // they moved on meanwhile
     bb("part_do", { part: label, ok: r.ok, ...(r.ok ? { steps: r.steps.length } : { why: r.why }) });
-    if (!r.ok) return fullLook();
+    if (!r.ok) {
+      setMood("idle");
+      if (sure) return fullLook();
+      // not a sure line and it can't be done from the text: he says how, and the lesson keeps its place
+      return void say(`${DO_NEEDS_NAME} Or say keep going.`).then(() => setBubble(null));
+    }
     const fresh = r.steps.map((x) => ({ say: x.say, write: x.write })) as typeof L.steps;
     const L2: MiloLesson = { ...L, steps: spliceRetry(L.steps, plan, part, fresh) };
     const plan2 = replanAfterRetry(plan, part, fresh.length);
@@ -5259,7 +5274,23 @@ export default function App() {
   const lessonLineIn = async (text: string, how: "mac" | "barge") => {
     let st = lessonState();
     if (!st) return;
-    turnTrusted.current = false;
+    const mineL = lessonKey.current;
+    // His own words coming back through the mic are not the student's (this road has no other echo check). He
+    // was not really interrupted: he finishes his line and goes on, and the bar to interrupt him goes above how
+    // loud his own voice just proved to be.
+    if (how === "barge" && isEchoOfAny(text, saidRecent.current)) {
+      bb("ignored_own_echo", { how: "lesson_line", chars: text.length });
+      ears.current?.selfInterrupted();
+      if (!interrupted.current) return;
+      interrupted.current = false;
+      const cut = lastSaid.current;
+      if (cut) await say(cut, { noBarge: true });
+      const r = resumeRef.current;
+      resumeRef.current = null;
+      if (r) r();
+      else setBubble(null);
+      return;
+    }
     window.milo.quietLog(60_000);
     let d = decideOnMac(text, st);
     let rt: MiloRoute | null = null;
@@ -5267,7 +5298,7 @@ export default function App() {
       setMood("thinking");
       const got = await window.milo.route(text, routeCtxRef.current()).catch(() => null);
       st = lessonState();
-      if (!st) return; // the lesson closed meanwhile
+      if (!st || lessonKey.current !== mineL) return; // the lesson closed or changed meanwhile
       rt = got && !(got as MiloRoute).failed ? (got as MiloRoute) : null;
       d = decideLesson(text, st, rt, { trusted: false, fromText: canDoFromText() });
     }
@@ -5280,6 +5311,7 @@ export default function App() {
       return void say(BARGE_HINT, { noBarge: true, aside: true }).then(() => setBubble(null));
     }
     lessonDecision.current = d;
+    lessonSure.current = false; // (read and cleared by the lesson case below, in this same tick)
     applyRoute({ kind: "lesson", ...(rt?.lesson_action ? { lesson_action: rt.lesson_action } : {}), ...(rt?.part ? { part: rt.part } : {}) }, text, true, { kind: "chat", text } as unknown as Intent);
   };
   const lessonLineRef = useRef(lessonLineIn);
@@ -5316,7 +5348,9 @@ export default function App() {
         // lesson is never left or replaced from here.
         const st = lessonState();
         if (!st) return void chat(text, spoken);
-        const d = lessonDecision.current ?? decideLesson(text, st, rt, { trusted: !spoken || turnTrusted.current, fromText: canDoFromText() });
+        const sure = lessonSure.current ?? (!spoken || turnTrusted.current); // (a no-name lesson line: never sure)
+        lessonSure.current = null;
+        const d = lessonDecision.current ?? decideLesson(text, st, rt, { trusted: sure, fromText: canDoFromText() });
         lessonDecision.current = null;
         const plan = st.plan;
         const ctl = partCtl.current;
@@ -5346,7 +5380,7 @@ export default function App() {
         if (d.do === "do_it" && act === "do_it") {
           // "do part b for me": he does it (the lines he taught stay kept for the other parts)
           const label = d.part || (cur?.label ?? "");
-          return void doPart(label, spoken, !spoken || turnTrusted.current);
+          return void doPart(label, spoken, sure);
         }
         // a question about it: answered about the part he is on, and the lesson stays open
         const about = `${plan.problem ? `problem ${plan.problem}` : "the problem on screen"}${cur?.label ? `, part ${cur.label}` : ""}`;
@@ -5643,7 +5677,8 @@ export default function App() {
     e.commands = () => commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
     // What a line said over him is judged against, on this Mac: the lesson's own words (its topic, the problem's
     // text, his last line). And what happens when the Mac says the line is for him.
-    e.lessonAbout = () => `${lessonRef.current?.topic ?? ""} ${lessonText.current.slice(0, 900)} ${lastSaid.current}`;
+    // (not his own last line: his own words coming back must never count as "about the lesson")
+    e.lessonAbout = () => `${lessonRef.current?.topic ?? ""} ${lessonText.current.slice(0, 900)}`;
     e.onLessonLine = (text) => {
       e.bargedAt = 0;
       void lessonLineRef.current(text, "barge");
@@ -5914,6 +5949,7 @@ export default function App() {
       const theirs = !!lessonSays(stripGo(text)) || /^(?:milo[ ,]*)?(?:stop|wait|hold on|pause|quiet|be quiet)\b/i.test(text.trim());
       if (Date.now() - e.bargedAt < 20000 && !theirs && isEcho(text, lastSaid.current)) {
         bb("ignored_own_echo", { heard: text, said: lastSaid.current.slice(0, 80) });
+        e.selfInterrupted(); // (his own voice set that off: the bar goes above it)
         e.bargedAt = 0;
         followUntil.current = 0;
         setEarState(e.mode === "off" ? "off" : "waiting");

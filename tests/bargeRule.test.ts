@@ -59,15 +59,24 @@ describe("talking over him is half a second of speech, gaps allowed (it had to b
   it("clearly louder than the bar: three frames in a row is still enough", () => {
     expect(plays([0.02, 0.3, 0.3, 0.3], 0.02, 0.09)).toBe(true);
   });
+  it("Dec 8 review: loud speakers. Once an interruption proved to be his own voice, the bar sits above it (no cap)", () => {
+    // his voice really is 2.5 times the student's level in this mic
+    const his = Array.from({ length: 200 }, (_, i) => (i % 3 ? 0.25 : 0.1));
+    expect(plays(his, 0.25, 0.1)).toBe(true); // (the cap alone: he would interrupt himself)
+    const { thresh } = bargeBar(0.25, 0.1, 0.25);
+    expect(thresh).toBeCloseTo(0.4, 5);
+    expect(his.every((r) => r <= thresh)).toBe(true); // with the proven floor he can't
+    expect(bargeBar(0.01, 0.1, 0)).toEqual(bargeBar(0.01, 0.1)); // (no false alarm yet: nothing changes)
+  });
   it("said plainly: when his voice in the mic is as loud as the student's, loudness alone can't tell them apart", () => {
     expect(plays(Array(40).fill(0.1), 0.101, 0.0984)).toBe(false); // (the plan for this: saying "Milo" over him)
     expect([BARGE_HITS, BARGE_WINDOW]).toEqual([4, 8]);
   });
   it("the mic uses this one rule", () => {
     const ears = readFileSync(join(__dirname, "..", "src", "renderer", "ears.ts"), "utf8");
-    expect(ears).toContain("const { thresh } = bargeBar(this.echo, this.userLevel);");
+    expect(ears).toContain("const { thresh } = bargeBar(this.echo, this.userLevel, this.echoFloor);");
     expect(ears).toContain("if (talkedOver(this.bargeHits) || (this.bargeRun >= BARGE_FRAMES_LOUD && rms > thresh * 1.6)) {");
     expect(ears).not.toContain("this.echo * 2.2");
-    expect(ears).toMatch(/this\.bargeHits = \[\];\s*\n\s*if \(!on && this\.muted\) this\.spokeEndAt = Date\.now\(\);/); // (each of his lines starts clean)
+    expect(ears).toMatch(/this\.bargeSeen = \{ frames: 0, over: 0, run: 0, peak: 0, thresh: 0 \};\s*\n\s*this\.bargeHits = \[\];/); // (each of his lines starts clean)
   });
 });

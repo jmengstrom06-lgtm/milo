@@ -18,9 +18,13 @@ export const ECHO_TIMES = 1.6;
 export const ECHO_CAP_TIMES = 1.2;
 export const BARGE_WINDOW = 8;
 export const BARGE_HITS = 4;
-export function bargeBar(echo: number, userLevel: number): { thresh: number; byEcho: boolean } {
+/** `floor` = how loud his own voice has PROVEN to be in this mic: the loudness that set off an interruption which
+ *  turned out to be his own words coming back (the echo check). It is never capped: with loud speakers his voice
+ *  really is louder than the student's, and after one such false alarm the bar sits above it for the session.
+ *  (Review, Dec 8: with the cap alone he could keep interrupting himself.) */
+export function bargeBar(echo: number, userLevel: number, floor = 0): { thresh: number; byEcho: boolean } {
   const base = Math.max(0.05, userLevel * 0.7);
-  const his = userLevel > 0 ? Math.min(echo, userLevel * ECHO_CAP_TIMES) : echo;
+  const his = Math.max(floor, userLevel > 0 ? Math.min(echo, userLevel * ECHO_CAP_TIMES) : echo);
   const byEcho = his * ECHO_TIMES > base;
   return { thresh: byEcho ? his * ECHO_TIMES : base, byEcho };
 }

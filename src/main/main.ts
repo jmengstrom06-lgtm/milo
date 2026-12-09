@@ -59,7 +59,8 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
-import { checkMath, isQuantitative, mathNote, type MathVerdict, agrees, numbersIn } from "./mathcheck";
+import { checkMath, isQuantitative, mathNote, type MathVerdict, coveredBy } from "./mathcheck";
+import { sameProblem as samePrintedProblem } from "./lessonKeeper";
 import { COULDNT } from "./verify";
 import { postProof } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
@@ -826,7 +827,7 @@ type LookResult = { ok: true; lesson: TeachResult; box: Box | null; others: { la
 const lookCache = new LessonCache<LookResult>();
 
 /** The last lesson's final answer, when the calculator agreed with it (never when it could not be checked). */
-let lessonChecked: { answer: string; at: number } | null = null;
+let lessonChecked: { answer: string; text: string; at: number } | null = null;
 // "Do part B for me" inside a lesson: from the problem text he already has. No screenshot is taken here.
 ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknown; part?: unknown; taught?: unknown }) => {
   const problem = typeof a?.problem === "string" ? a.problem : "";
@@ -843,7 +844,10 @@ ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknow
   // The lesson's own final answer was already calculator-checked when the lesson was made. If every result this
   // part states is in it, that check stands and no second one is run (Dec 8, Jake's Mac: 9 s of silence, about
   // half of it this second check, and he gave up waiting).
-  if (lessonChecked && Date.now() - lessonChecked.at < 45 * 60_000 && agrees(numbersIn(lessonChecked.answer), answer, problem)) {
+  // (Review, Dec 8: only for THIS problem, by its printed text; and every result the part states must be one the
+  // calculator agreed with. Cleared whenever a new look starts.)
+  const same = !!lessonChecked && Date.now() - lessonChecked.at < 45 * 60_000 && samePrintedProblem({ problem: "x", text: lessonChecked.text }, { problem: "x", text: problem });
+  if (lessonChecked && same && coveredBy(answer, lessonChecked.answer, problem)) {
     bb("lesson", "part_do", { ok: true, part, steps: steps.length, math: "lesson", ms: Date.now() - t0 });
     return { ok: true as const, steps, answer };
   }
@@ -851,9 +855,12 @@ ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknow
   const v = await checkMath(`${a.topic ?? ""}\n${problem}\nPart ${part}:\n${steps.map((s) => s.write || s.say).join("\n")}`, answer, undefined, undefined, problem).catch(() => ({ status: "unchecked" as const }));
   bb("lesson", "part_do", { ok: v.status !== "mismatch", part, steps: steps.length, math: v.status, ms: Date.now() - t0 });
   if (v.status === "mismatch" || !steps.length) return { ok: false as const, why: "math" };
+  // could not be checked (the calculator was not available): he says so, as a lesson does
+  if (v.status === "unchecked") steps.push({ say: "I couldn't double-check that one with my calculator, so check the last number yourself.", write: "" });
   return { ok: true as const, steps, answer };
 });
 ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null, opts?: { stream?: boolean } | null) => {
+  lessonChecked = null; // (a new look: the last lesson's checked answer vouches for nothing until this one is checked)
   // Where the mouse is right now (so "this one" means the question you're hovering).
   const cursor = screen.getCursorScreenPoint();
   const send = (ev: Record<string, unknown>) => overlay?.webContents.send("milo:look-progress", ev);
@@ -946,7 +953,7 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
     }
     // not confirmed (couldn't check, or the redo still disagrees): he says so, in the lesson itself (RC4)
     const note = mathNote(v, lesson.data.answer);
-    lessonChecked = !note && v.status === "match" ? { answer: String(lesson.data.answer ?? ""), at: Date.now() } : null;
+    lessonChecked = !note && v.status === "match" ? { answer: String(lesson.data.answer ?? ""), text: String((lesson.data as { problem_text?: string }).problem_text ?? ""), at: Date.now() } : null;
     if (note) lesson = { ...lesson, data: { ...lesson.data, steps: [...lesson.data.steps, note], summary: [lesson.data.summary, note.say].filter(Boolean).join(" ") } };
   }
 
@@ -1014,7 +1021,7 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
           }
         }
         const note = fixed ? null : mathNote(v, L.answer);
-        lessonChecked = !note && (fixed || v.status === "match") ? { answer: String(L.answer ?? ""), at: Date.now() } : null;
+        lessonChecked = !note && (fixed || v.status === "match") ? { answer: String(L.answer ?? ""), text: String((L as { problem_text?: string }).problem_text ?? ""), at: Date.now() } : null;
         if (note) {
           extra.push(note);
           L = { ...L, summary: [L.summary, note.say].filter(Boolean).join(" ") };

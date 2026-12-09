@@ -29,23 +29,38 @@ const content = (t: string) =>
     .split(/\s+/)
     .filter((w) => w.length >= 4 && !STOP.has(w));
 
-/** Words people use when they ask about a step of a worked problem, whatever the subject. */
-const WORK_TALK =
-  /\b(?:divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|answer|step|part|number|value|square|root|percent\w*|decimal|round\w*|estimate|sample|solve\w*|calculat\w*|explain\w*|understand|confus\w*|lost|again|slower|example)\b|\b(?:why|how|where) (?:did|do|does|would|are|is) (?:you|we|that|this|it|the)\b|\bcome from\b|\bget that\b|\bwhat (?:does|is|did) (?:that|this|it)\b|\bwhat do you mean\b|\bwhat's that\b|\bmeans?\b|\d/;
+/** Words of the work itself, whatever the subject. (Not "again", "mean", "example", or any digit: the review
+ *  found "what does that mean for the game" and "is the game at 7 or 8?" passing on those.) */
+const MATH =
+  /\b(?:divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|square root|percent\w*|decimals?|rounded|rounding|estimate|solv\w*|calculat\w*|proportion|interval|margin|z value|z score|standard|deviation|variance|probabilit\w*|fraction|exponent|slope|derivative|integral|equals?|numerator|denominator|coefficient|variable)\b/;
+/** Pointing at the lesson: a step, a part, the answer, the number he just gave. */
+const POINTS = /\b(?:step|part [a-h1-9]\b|this part|that part|the answer|that number|this number|(?:the|that|this|same) formula|the problem|this problem|p bar|p hat)\b/;
+/** A question that opens the way questions about a step do. */
+const OPENS = /^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*(?:why|how|where|what|which)\b/;
+/** "where did 1.96 come from": a number, asked about. */
+const NUMBER_ASKED = /\d/;
+const ASKS_ABOUT = /\b(?:come from|where did|why|how)\b/;
 
-/** Is this line (already read on this Mac) plainly said to him about the lesson? `about` = the lesson's own recent
- *  words (its topic and the lines he just said), which never leave the Mac for this. (pure) */
+/** Is this line (already read on this Mac) plainly said to him about the lesson? `about` = the lesson's own words
+ *  (its topic and the problem's printed text), which never leave the Mac for this. (pure)
+ *  Tightened after the Dec 8 review: every sentence it found passing wrongly is a test now. */
 export function lessonLine(text: string, about: string): boolean {
   const raw = String(text ?? "").trim();
-  const n = raw.split(/\s+/).filter(Boolean).length;
+  const t = raw.toLowerCase().replace(/[^a-z0-9.' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const n = t.split(" ").filter(Boolean).length;
   if (n < 1 || n > 30) return false;
   // a control: stop, keep going, a move, explain again, do it, a part by name
   if (isStop(raw) || isResume(raw) || isReexplain(raw) || isDoIt(raw) || parseLessonNav(raw, {}) || (wantedPart(raw) && n <= 8)) return true;
-  // "explain that again" / "say that slower" / "can you repeat it"
-  if (n <= 10 && /^(?:(?:can|could|would) you |please )?(?:explain|repeat|say|show|tell me|go over)\b.*\b(?:again|that|it|this|slower|differently|different way|one more time)\b/.test(raw.toLowerCase().replace(/[^a-z' ]+/g, " ").trim())) return true;
+  // "explain that again" / "can you go over that part one more time" (the whole line, nothing after it)
+  if (/^(?:(?:can|could|would) you |please )?(?:explain|go over) (?:that|this|it)(?: part| step)?(?: again| one more time| differently| a different way| slower)?$/.test(t.replace(/[.']/g, ""))) return true;
   // a question, and it is about the work
   if (!isQuestion(raw) || n < 2) return false;
-  if (WORK_TALK.test(raw.toLowerCase())) return true;
+  // the plain question about the step he just did, the whole line and nothing after it: "how did you get that",
+  // "where did that come from", "why did we do that"
+  if (/^(?:(?:wait|so|ok|okay|but|and|um|uh) )*(?:how|where|why) (?:did|do|does) (?:you|we|that|it|this) (?:get|do|come from|come up with)(?: (?:that|this|it))?(?: number| answer| part| step)?$/.test(t.replace(/[.']/g, ""))) return true;
   const theirs = new Set(content(about));
-  return content(raw).some((w) => theirs.has(w));
+  const shared = new Set(content(raw).filter((w) => theirs.has(w))).size;
+  const math = MATH.test(t), points = POINTS.test(t);
+  if (OPENS.test(t) && (math || points || shared >= 2 || (NUMBER_ASKED.test(t) && ASKS_ABOUT.test(t)))) return true;
+  return math && (points || shared >= 1);
 }

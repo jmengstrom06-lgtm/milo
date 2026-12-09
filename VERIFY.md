@@ -256,7 +256,14 @@ without the name, only when all of these hold:
    "Not about the lesson" from the door does nothing. No new picture of the screen, no task, no leaving.
 3. The voice is at the student's usual level (not `tooFar`), longer than a cough, and at most 9 s.
 4. Audio is never sent for this. Only the text, and only to answer or route the lesson line.
-Unchanged: no lesson open, or nobody talked over him, means a line with no "Milo" goes nowhere. The real-app
+Widened the same evening (Jake: "go"): the same holds for a line that BEGINS within 20 s of him finishing a
+line while a lesson with parts is open ("Ready for part B?" ... "do part b for me"). Limits, from the independent
+review: two such lines in a row at most, then the name is needed again; nothing is read this way until this Mac
+knows the student's usual loudness; his own words coming back are dropped (`isEchoOfAny`) and raise the bar to
+interrupt him; the line is never sure, even if a "Milo, ..." turn arrives while the router is answering.
+Also: "Milo" said alone, then the request begun before the on-Mac name check answered: the line in progress when
+the EXACT name is confirmed is the request (`promoteLine`), only if it is under 3 s old and the app's window is open.
+Unchanged: no lesson open, and not right after he spoke or over him, means a line with no "Milo" goes nowhere. The real-app
 smoke test (nobody says Milo, nothing about listening goes to the cloud) is unchanged and must stay green.
 Check: `npx vitest run tests/lessonLine.test.ts`. On the Mac: interrupt him with "why do we divide?" (answered,
 log shows `barge_line` then `lesson_line`), and with "what do you want for dinner?" (he says how to reach him,

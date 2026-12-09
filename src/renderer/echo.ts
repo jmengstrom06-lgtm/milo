@@ -25,3 +25,18 @@ export function isEcho(heard: string, said: string): boolean {
   // short lines must be nearly all his words in a row; a longer one may have a misheard word at an end
   return sharedRun(h, s) >= (h.length <= 4 ? Math.max(2, Math.ceil(h.length * 0.7)) : Math.ceil(h.length * 0.6));
 }
+
+/** His own words coming back, checked against the last few lines he said (a line he finished a moment ago can
+ *  come back as easily as the one he is on). For a line that arrives with no name during a lesson: that road has
+ *  no other echo check (review, Dec 8: his own "Ready for part B? Why do we divide?" could have been taken for
+ *  the student's). Also an echo: five of his words in a row, whatever else is around them. (pure) */
+export function isEchoOfAny(heard: string, lines: string[]): boolean {
+  const h = words(heard);
+  // A question that quotes a few of his words ("wait, why the margin of error?") is the student asking about
+  // them. It is his own voice only when nearly all of it is his words in a row (his own "Ready for part B?").
+  const asks = /^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*(?:why|what|how|where|which|when|is|are|does|do|did|can|could|should)\b/.test(h.join(" "));
+  return lines.some((l) => {
+    const run = sharedRun(h, words(l));
+    return asks ? h.length >= 2 && run >= Math.ceil(h.length * 0.8) : isEcho(heard, l) || run >= 5;
+  });
+}

@@ -41,6 +41,7 @@ function setup(o: { lesson: boolean; check: (ctx: Ctx) => Promise<WakeResult> | 
   e.onDebug = (ev) => void got.debug.push(ev);
   e.commands = () => (o.lesson ? { lesson: true, waiting: false } : null);
   e.lessonAbout = () => "proportion confidence interval sample";
+  (e as unknown as { userLevel: number }).userLevel = 0.14; // (this Mac knows how loud the student usually is)
   e.wakeCheck = async (_w, ctx) => {
     got.asked.push(ctx);
     return o.check(ctx);
@@ -145,13 +146,13 @@ describe("talking over him with the gaps real speech has (Dec 8: over the bar 7 
   it("syllables and gaps interrupt him", () => {
     const { e, got } = setup({ lesson: true, check: () => "no" });
     miloTalks(e);
-    for (const loud of [1, 1, 0, 0, 1, 0, 1, 0, 0, 1]) feed(e, 1, loud ? tone(0.12) : quiet);
+    for (const loud of [1, 1, 0, 0, 1, 0, 1, 0, 0, 1]) feed(e, 1, loud ? tone(0.2) : quiet);
     expect(got.barge).toBe(1);
   });
   it("one loud frame does not", () => {
     const { e, got } = setup({ lesson: true, check: () => "no" });
     miloTalks(e);
-    for (const loud of [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]) feed(e, 1, loud ? tone(0.12) : quiet);
+    for (const loud of [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]) feed(e, 1, loud ? tone(0.2) : quiet);
     expect(got.barge).toBe(0);
   });
 });
@@ -195,3 +196,59 @@ describe("'Milo' ... a breath ... the request, begun before the name check answe
     expect(got.debug).not.toContain("line_promoted");
   });
 });
+
+describe("Dec 8 review: the limits of the no-name allowance", () => {
+  const afterHisLine = (e: Ears) => {
+    miloTalks(e);
+    e.mute(false);
+  };
+  it("two lines in a row at most; then the name is needed again, and the name starts it over", async () => {
+    const { e, got } = setup({ lesson: true, check: said("why do we divide") });
+    for (let i = 0; i < 4; i++) {
+      afterHisLine(e); // (he answers each one: that would have opened 20 more seconds every time)
+      await say(e);
+    }
+    expect(got.lines.length).toBe(2);
+    (e as unknown as { mark: (ev: string) => void }).mark("name_confirmed");
+    afterHisLine(e);
+    await say(e);
+    expect(got.lines.length).toBe(3);
+  });
+  it("until this Mac knows how loud the student is, nothing is read this way (\"not much quieter than the student\" would mean nothing)", async () => {
+    const { e, got } = setup({ lesson: true, check: said("why do we divide") });
+    (e as unknown as { userLevel: number }).userLevel = 0;
+    miloTalks(e);
+    await say(e);
+    expect(got.lines).toEqual([]);
+  });
+  it("he finished a line with NO lesson open, then a lesson opens: that is not a reply window", async () => {
+    let lesson = false;
+    const { e, got } = setup({ lesson: true, check: said("why do we divide") });
+    e.commands = () => (lesson ? { lesson: true, waiting: false } : null);
+    afterHisLine(e);
+    lesson = true;
+    await say(e);
+    expect(got.lines).toEqual([]);
+  });
+  it("this one read of the whole line hears the name after all: it is handled as a line with the name, not dropped", async () => {
+    const { e, got } = setup({ lesson: true, check: (ctx) => (ctx?.barged ? "woke" : "no") });
+    miloTalks(e);
+    await say(e);
+    expect(got.utts).toBe(1);
+    expect(got.dropped).toEqual([]);
+  });
+  it("an interruption that turns out to be his own voice raises the bar above it for the session", () => {
+    const { e, got } = setup({ lesson: true, check: () => "no" });
+    miloTalks(e);
+    feed(e, 6, tone(0.3)); // loud: he stops
+    expect(got.barge).toBe(1);
+    e.selfInterrupted(); // (the app: those were his own words)
+    feed(e, 40, quiet);
+    miloTalks(e);
+    feed(e, 20, tone(0.3)); // the same loudness again: his speakers, not the student
+    expect(got.barge).toBe(1);
+    feed(e, 8, tone(0.9)); // someone clearly louder still gets through
+    expect(got.barge).toBe(2);
+  });
+});
+

@@ -251,6 +251,15 @@ export const agrees = (computed: number[], answer: string, given = "") => {
 };
 
 /** Work the problem out in code and compare it to Milo's answer. Never throws. */
+/** Every RESULT this answer states (a number not printed in the problem) is in an answer the calculator already
+ *  agreed with. No results at all = nothing was shown to be covered. (pure) */
+export function coveredBy(answer: string, checked: string, given: string): boolean {
+  const printed = numbersIn(String(given ?? "").replace(/(\d),(?=\d{3}\b)/g, "$1"));
+  const ok = numbersIn(checked);
+  const results = numbersIn(answer).filter((s) => !printed.some((g) => close(g, s) || close(g, s * 100) || close(g * 100, s)));
+  return results.length > 0 && ok.length > 0 && results.every((s) => ok.some((c) => close(c, s)));
+}
+
 export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath, given = ""): Promise<MathVerdict> {
   if (!isQuantitative(problem, answer)) return { status: "not_math" };
   const r = await within(
