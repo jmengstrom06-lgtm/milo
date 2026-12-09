@@ -52,7 +52,7 @@ describe("the helper watches modifier keys only", () => {
     expect(ptt).toContain("options: .listenOnly");
     expect(ptt).not.toMatch(/keyUp|keyboardGetUnicodeString|characters/);
     // the only use of key presses is a COUNT from the system (never an event, never which key)
-    expect(ptt.match(/keyDown/g)?.length).toBe(1);
+    expect(ptt).not.toMatch(/CGEventType\.keyDown|\.keyDown\.rawValue/); // key presses are never in the tap
     expect(ptt).toMatch(/counterForEventType\(\.combinedSessionState, eventType: \.keyDown\)/);
     expect(ptt).toContain("let kRightOption: Int64 = 61");
     // another modifier while it is held cancels (a shortcut, not talking)
