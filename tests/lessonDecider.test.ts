@@ -57,7 +57,7 @@ describe("the lesson decider: one action inside the open lesson, whatever the wo
   });
   it("the same problem asked for again is the same lesson from the top, not a new one", () => {
     for (const t of ["problem 38", "teach me problem 38", "question 38", "number 38 again", "#38"]) expect(sameProblemAgain(t, plan), t).toBe(true);
-    for (const t of ["problem 39", "teach me the next problem", "problem 38 part b", "teach me this", "problem thirty eight", "what's due"]) expect(sameProblemAgain(t, plan), t).toBe(false);
+    for (const t of ["problem 39", "teach me the next problem", "problem 38 part b", "teach me this", "problem thirty nine", "what's due"]) expect(sameProblemAgain(t, plan), t).toBe(false);
     expect(sameProblemAgain("problem 38", { ...plan, problem: "" })).toBe(false);
     const app = src("renderer/App.tsx");
     const look = app.slice(app.indexOf("const look = useCallback("), app.indexOf("lookRef.current = look;"));

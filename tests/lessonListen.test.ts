@@ -1,0 +1,197 @@
+// The mic itself, played frame by frame: the listening failures from Jake's Dec 8 evening runs (sessions 00-34-30
+// and 00-57-48). Real Ears, fake sound; the on-Mac check is a stand-in that answers what whisper answered.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const cloud = { open: vi.fn(async () => true), audio: vi.fn(), close: vi.fn(), force: vi.fn() };
+const store = new Map<string, string>();
+(globalThis as unknown as { window: unknown }).window = { milo: { fluxOpen: cloud.open, fluxAudio: cloud.audio, fluxClose: cloud.close, fluxForce: cloud.force } };
+(globalThis as unknown as { localStorage: unknown }).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+
+import { Ears, type WakeResult } from "../src/renderer/ears";
+
+const FRAME = 1024;
+const tone = (amp: number) => () => {
+  const f = new Float32Array(FRAME);
+  for (let i = 0; i < FRAME; i++) f[i] = amp * Math.sin((2 * Math.PI * 440 * i) / 16000);
+  return f;
+};
+const voice = tone(0.2);
+const quiet = () => new Float32Array(FRAME);
+const feed = (e: Ears, n: number, mk: () => Float32Array) => {
+  for (let i = 0; i < n; i++) {
+    const f = mk();
+    (e as unknown as { frame: (a: Float32Array, b: Float32Array) => void }).frame(f, f);
+  }
+};
+const flush = async () => {
+  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0));
+};
+type Ctx = { lesson: boolean; waiting: boolean; barged?: boolean; about?: string } | null | undefined;
+
+function setup(o: { lesson: boolean; check: (ctx: Ctx) => Promise<WakeResult> | WakeResult }) {
+  const e = new Ears();
+  e.setSmart(true);
+  e.mode = "always";
+  const got = { barge: 0, utts: 0, lines: [] as string[], cmds: [] as string[], dropped: [] as string[], debug: [] as string[], asked: [] as Ctx[], wakes: 0 };
+  e.onBargeIn = () => void got.barge++;
+  e.onUtterance = () => void got.utts++;
+  e.onLessonLine = (t) => void got.lines.push(t);
+  e.onLocalCommand = (c) => void got.cmds.push(c);
+  e.onDropped = (d) => void got.dropped.push(d.why);
+  e.onDebug = (ev) => void got.debug.push(ev);
+  e.commands = () => (o.lesson ? { lesson: true, waiting: false } : null);
+  e.lessonAbout = () => "proportion confidence interval sample";
+  e.wakeCheck = async (_w, ctx) => {
+    got.asked.push(ctx);
+    return o.check(ctx);
+  };
+  return { e, got };
+}
+/** Milo starts a line (his own loudness is measured over the first frames). */
+const miloTalks = (e: Ears) => {
+  e.mute(true);
+  e.started();
+  feed(e, 14, quiet);
+};
+/** A line said and finished: `n` frames of voice, then quiet until the mic ends the line. */
+const say = async (e: Ears, n = 18) => {
+  feed(e, n, voice);
+  feed(e, 40, quiet);
+  await flush();
+};
+const said = (text: string) => (ctx: Ctx): WakeResult => (ctx?.barged ? `said:${text}` : "no");
+
+beforeEach(() => {
+  for (const f of Object.values(cloud)) f.mockClear();
+  vi.restoreAllMocks();
+});
+
+describe("a line said over him during a lesson, with no name", () => {
+  it("is read on this Mac and handed on as words; no audio is sent anywhere", async () => {
+    const { e, got } = setup({ lesson: true, check: said("why do we divide") });
+    miloTalks(e);
+    await say(e);
+    expect(got.barge).toBe(1); // he stopped at once
+    expect(got.lines).toEqual(["why do we divide"]);
+    expect(got.asked.some((c) => c?.barged === true && c.about === "proportion confidence interval sample")).toBe(true);
+    expect(got.utts).toBe(0);
+    expect(cloud.audio).not.toHaveBeenCalled();
+    expect(cloud.open).not.toHaveBeenCalled();
+    expect(got.debug).toContain("barge_line");
+  });
+  it("the Mac says it is not about the lesson: dropped, as before", async () => {
+    const { e, got } = setup({ lesson: true, check: () => "no" });
+    miloTalks(e);
+    await say(e);
+    expect(got.barge).toBe(1);
+    expect(got.lines).toEqual([]);
+    expect(got.dropped.length).toBe(1);
+    expect(cloud.audio).not.toHaveBeenCalled();
+  });
+  it("a SHORT interruption is read too (Dec 8: two words over him were thrown away unread)", async () => {
+    const { e, got } = setup({ lesson: true, check: said("wait why") });
+    miloTalks(e);
+    await say(e, 7);
+    expect(got.lines).toEqual(["wait why"]);
+  });
+  it("no lesson open: the Mac is never asked that question, and the line goes nowhere", async () => {
+    const { e, got } = setup({ lesson: false, check: said("why do we divide") });
+    miloTalks(e);
+    await say(e);
+    expect(got.lines).toEqual([]);
+    expect(got.asked.every((c) => !c?.barged)).toBe(true);
+    expect(cloud.audio).not.toHaveBeenCalled();
+  });
+  it("a control heard that way is still a control", async () => {
+    const { e, got } = setup({ lesson: true, check: (ctx) => (ctx?.barged ? "cmd:stop" : "no") });
+    miloTalks(e);
+    await say(e, 7);
+    expect(got.cmds).toEqual(["stop"]);
+    expect(got.lines).toEqual([]);
+  });
+});
+
+describe("he finished a line and they answer with no name (Dec 8: 'Ready for part B?' ... 'do part b for me', dropped 4 times)", () => {
+  const afterHisLine = (e: Ears) => {
+    miloTalks(e);
+    e.mute(false); // he finished the line
+  };
+  it("a line that begins within 20 s of him finishing is read on the Mac the same way", async () => {
+    const { e, got } = setup({ lesson: true, check: said("do part b for me") });
+    afterHisLine(e);
+    feed(e, 30, quiet); // two seconds pass
+    await say(e);
+    expect(got.barge).toBe(0);
+    expect(got.lines).toEqual(["do part b for me"]);
+    expect(cloud.audio).not.toHaveBeenCalled();
+  });
+  it("a minute later it is not his turn any more: a line with no name goes nowhere", async () => {
+    const { e, got } = setup({ lesson: true, check: said("do part b for me") });
+    afterHisLine(e);
+    const t0 = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => t0 + 60_000);
+    await say(e);
+    expect(got.lines).toEqual([]);
+    expect(got.asked.every((c) => !c?.barged)).toBe(true);
+  });
+  it("he has not spoken at all: never", async () => {
+    const { e, got } = setup({ lesson: true, check: said("do part b for me") });
+    await say(e);
+    expect(got.lines).toEqual([]);
+  });
+});
+
+describe("talking over him with the gaps real speech has (Dec 8: over the bar 7 times, never 6 in a row)", () => {
+  it("syllables and gaps interrupt him", () => {
+    const { e, got } = setup({ lesson: true, check: () => "no" });
+    miloTalks(e);
+    for (const loud of [1, 1, 0, 0, 1, 0, 1, 0, 0, 1]) feed(e, 1, loud ? tone(0.12) : quiet);
+    expect(got.barge).toBe(1);
+  });
+  it("one loud frame does not", () => {
+    const { e, got } = setup({ lesson: true, check: () => "no" });
+    miloTalks(e);
+    for (const loud of [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]) feed(e, 1, loud ? tone(0.12) : quiet);
+    expect(got.barge).toBe(0);
+  });
+});
+
+describe("'Milo' ... a breath ... the request, begun before the name check answered (Dec 8: dropped 3 times)", () => {
+  it("the line in progress when the exact name is confirmed becomes the request", async () => {
+    let answer: (r: WakeResult) => void = () => {};
+    let n = 0;
+    const { e, got } = setup({ lesson: false, check: () => (n++ === 0 ? new Promise<WakeResult>((r) => (answer = r)) : "no") });
+    let open = false;
+    e.isAddressed = () => open;
+    e.onWake = () => {
+      got.wakes++;
+      open = true; // (the app opens its go-ahead window)
+    };
+    feed(e, 8, voice); // "Milo"
+    feed(e, 40, quiet); // ...the line ends, and the check on this Mac starts
+    await flush();
+    feed(e, 6, voice); // the request has already begun: a line with no name, so far
+    answer("woke_alone"); // now the check answers: that WAS his name
+    await flush();
+    expect(got.wakes).toBe(1);
+    expect(got.debug).toContain("line_promoted");
+    feed(e, 10, voice);
+    feed(e, 40, quiet);
+    await flush();
+    expect(got.dropped).toEqual([]); // (it was dropped as "no wake word")
+    expect(cloud.open).toHaveBeenCalled(); // the request is heard like any line after "Milo"
+  });
+  it("a mishearing of the name promotes nothing", async () => {
+    let answer: (r: WakeResult) => void = () => {};
+    let n = 0;
+    const { e, got } = setup({ lesson: false, check: () => (n++ === 0 ? new Promise<WakeResult>((r) => (answer = r)) : "no") });
+    e.isAddressed = () => true;
+    feed(e, 8, voice);
+    feed(e, 40, quiet);
+    await flush();
+    feed(e, 6, voice);
+    answer("woke_fuzzy");
+    await flush();
+    expect(got.debug).not.toContain("line_promoted");
+  });
+});

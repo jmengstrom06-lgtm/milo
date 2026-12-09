@@ -18,7 +18,7 @@
 //   4. Do mode starts only from a line that is surely the student's.
 // Pure: no screen, no AI, no clock. The fake student (tests/fakeStudent.test.ts) plays against it.
 
-import { isQuestion, samePart, sameProblemAgain } from "./lessonKeeper";
+import { isQuestion, numberWords, samePart, sameProblemAgain } from "./lessonKeeper";
 import { isReexplain, navMove, parseLessonNav, partIndex, type LessonPlan, type Nav } from "./lessonParts";
 
 /** What the decider needs to know about the lesson that is open. */
@@ -93,7 +93,7 @@ export function isDoIt(text: string): boolean {
 }
 /** Another problem or page is named ("problem 39", "the next problem"): not this lesson. (pure) */
 export function namesOther(text: string, plan: LessonPlan): boolean {
-  const t = norm(text);
+  const t = numberWords(norm(text)); // ("problem thirty nine" is another problem; "problem thirty eight" is this one)
   if (/\b(?:next|other|another|previous|different) (?:problem|question|exercise|page|one)\b/.test(t)) return true;
   for (const m of t.matchAll(/(?:\b(?:number|problem|question|exercise)|#)\s*(\d+[a-z]?)\b/g)) if (m[1] !== plan.problem.toLowerCase()) return true;
   return false;

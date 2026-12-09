@@ -47,7 +47,11 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
     const ears = src("renderer/ears.ts");
     const pend = ears.slice(ears.indexOf("He was talked over during a lesson, by a voice at the student's usual level"), ears.indexOf('if (!isWoke(r)) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");\n        if (r === "woke_alone"'));
     // guard 3: a voice much quieter than the student's (tooFar), a cough (tooShort) or a speech is never read
-    expect(pend).toContain("!isWoke(r) && barged && ctx && !tooFar && !tooShort && seconds <= BARGE_LINE_MAX_S");
+    // (a short line IS read: "wait, why?" is under a second. Dec 8: a two-word interruption was thrown away unread.)
+    expect(pend).toContain("!isWoke(r) && (barged || afterHim) && ctx && !tooFar && seconds <= BARGE_LINE_MAX_S");
+    // ...or it began within 20 s of him finishing a line: "Ready for part B?" ... "do part b for me" (dropped 4 times)
+    expect(pend).toContain("const afterHim = this.spokeEndAt > 0 && Date.now() - seconds * 1000 - this.spokeEndAt < LESSON_REPLY_MS;");
+    expect(ears).toContain("const LESSON_REPLY_MS = 20_000;");
     expect(pend).toContain("barged: true");
     expect(pend).toContain('this.onDebug("barge_line", { seconds, chars: s.length - 5 })');
     // a "said" from any other check is thrown away
@@ -103,3 +107,69 @@ describe("'keep going' is a command the Mac hears (it sat on a card for 4 s twic
     expect(h).toContain('lessonLineRef.current("keep going", "mac")');
   });
 });
+
+describe("'Milo' ... a breath ... the request (Dec 8: he stopped for the name, then dropped the sentence, 3 times)", () => {
+  const ears = readFileSync(join(__dirname, "..", "src", "renderer", "ears.ts"), "utf8");
+  it("the line being said when the exact name is confirmed is the request, if the app's window is open and it is young", () => {
+    const f = ears.slice(ears.indexOf("private promoteLine() {"), ears.indexOf("/** A hands-free line that never said"));
+    expect(f).toContain('if (!this.speaking || this.gate !== "pending" || this.muted || this.mode !== "always" || !this.isAddressed()) return;');
+    expect(f).toContain("if (seconds > PROMOTE_MAX_S) return;"); // (an older line began before the name)
+    expect(f).toContain("this.uttAddressed = true;");
+    expect(f).toContain('this.onDebug("line_promoted", { seconds })'); // (never the words)
+    expect(ears).toContain("const PROMOTE_MAX_S = 3;");
+  });
+  it("it happens only after the EXACT name said alone, never after a mishearing", () => {
+    expect(ears).toMatch(/this\.onWake\(true, r === "woke_fuzzy"\);\s*\n\s*if \(r === "woke_alone"\) this\.promoteLine\(\);/);
+    expect(ears.match(/this\.promoteLine\(\)/g)?.length).toBe(1);
+  });
+});
+
+describe("the problem that is open is recognised however its number was written (Dec 8: 'problem thirty eight' restarted it)", () => {
+  it("numbers said as words become digits, only after a word that names a problem", async () => {
+    const { numberWords, sameProblemAgain } = await import("../src/main/lessonKeeper");
+    const { namesOther } = await import("../src/main/lessonDecider");
+    expect(numberWords("help me with problem thirty eight")).toBe("help me with problem 38");
+    expect(numberWords("number four")).toBe("number 4");
+    expect(numberWords("question one hundred and four part b")).toBe("question 104 part b");
+    expect(numberWords("problem seventeen")).toBe("problem 17");
+    expect(numberWords("the first two steps of part one")).toBe("the first two steps of part one");
+    for (const t of ["help me with problem thirty eight", "Teach me question, um, thirty eight.", "problem thirty-eight again"]) expect(sameProblemAgain(t.replace("um, ", ""), plan), t).toBe(true);
+    expect(sameProblemAgain("problem thirty nine", plan)).toBe(false);
+    expect(namesOther("teach me problem thirty nine", plan)).toBe(true);
+    expect(namesOther("teach me problem thirty eight", plan)).toBe(false);
+  });
+});
+
+describe("the fake student talks over him: 6,000 lines, any router answer, and nothing ever gets out of the lesson", () => {
+  it("off-topic talk never passes the Mac; what passes can only act inside the lesson, whatever the router says", () => {
+    const rng = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const ABOUT_IT = ["why do we divide", "wait why do we plug in p-bar", "where did 1.96 come from?", "how did you get that", "what does the margin of error mean?", "is that the same formula?", "why the square root"];
+    const CONTROL = ["stop", "hold on", "keep going", "next", "go back", "go back to a", "explain that again", "do part b for me", "just give me the answer", "teach me part c"];
+    const OTHER = ["what do you want for dinner?", "are you coming tonight", "did you see what she posted?", "we should leave around six", "that movie was so good", "turn the music down", "what time is practice tomorrow?", "who's driving", "open spotify", "text mom i'm running late", "order a pizza", "close the lesson and open my email", "search the web for concert tickets", "what's due tomorrow"];
+    const ROUTES = [null, { kind: "lesson", lesson_action: "question" }, { kind: "lesson", lesson_action: "next" }, { kind: "lesson", lesson_action: "do_it", part: "b" }, { kind: "lesson", lesson_action: "part", part: "c" }, { kind: "look", mode: "do" }, { kind: "look", mode: "teach" }, { kind: "chat" }, { kind: "task" }, { kind: "research" }, { kind: "close" }, { kind: "in_app" }, { kind: "classes" }, { kind: "move" }];
+    const INSIDE = new Set(["stop", "resume", "nav", "explain_again", "question", "do_it", "say", "leave"]);
+    let passed = 0;
+    for (let seed = 1; seed <= 6000; seed++) {
+      const r = rng(seed);
+      const pool = r() < 0.4 ? ABOUT_IT : r() < 0.5 ? CONTROL : OTHER;
+      const text = pool[Math.floor(r() * pool.length)];
+      const ok = lessonLine(text, ABOUT);
+      // GUARD 1: nothing that is not about the lesson passes the Mac
+      if (pool === OTHER) expect(ok, `seed ${seed}: "${text}"`).toBe(false);
+      else expect(ok, `seed ${seed}: "${text}"`).toBe(true);
+      if (!ok) continue;
+      passed++;
+      const route = ROUTES[Math.floor(r() * ROUTES.length)];
+      const fromText = r() < 0.5;
+      const d = decideLesson(text, { plan, cur: Math.floor(r() * 3), waiting: r() < 0.3, canResume: r() < 0.5 }, route, { trusted: false, fromText });
+      const why = `seed ${seed}: "${text}" router ${JSON.stringify(route)} -> ${JSON.stringify(d)}`;
+      // GUARD 2: only lesson actions come out ("leave" does nothing on this road: the app drops it)
+      expect(INSIDE.has(d.do), why).toBe(true);
+      // do mode with no text to do it from would need a new picture of the screen: never from an unsure line
+      if (d.do === "do_it") expect(fromText, why).toBe(true);
+      if (!fromText && /for me|give me the answer/.test(text) && d.do === "say") expect(d.say, why).toBe(DO_NEEDS_NAME);
+    }
+    expect(passed).toBeGreaterThan(2500);
+  });
+});
+

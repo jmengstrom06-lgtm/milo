@@ -5273,8 +5273,10 @@ export default function App() {
     }
     bb("lesson_line", { how, do: d.do, chars: text.length }); // (never the words)
     if (d.do === "leave") {
-      // not about this lesson after all: nothing happens with it, and he says how to reach him
+      // not about this lesson after all: nothing happens with it. If he was talked over (he stopped), he says how
+      // to reach him; if he was only waiting, he keeps waiting.
       setMood("idle");
+      if (!interrupted.current) return;
       return void say(BARGE_HINT, { noBarge: true, aside: true }).then(() => setBubble(null));
     }
     lessonDecision.current = d;
@@ -5356,7 +5358,7 @@ export default function App() {
         }
         const cut = resumeRef.current; // (he was in the middle of a line when they asked)
         const mineL = lessonKey.current;
-        return void chat(`${text}\n(Asked during a homework lesson on ${about}: "${lessonRef.current?.topic ?? ""}". You just said: "${lastSaid.current.slice(0, 240)}". Answer exactly this, about that step, with the problem's own numbers, in two or three short sentences. No greeting, no new topic.)`, spoken, { inLesson: true }).then(async () => {
+        return void chat(`${text}\n(Asked during a homework lesson on ${about}: "${lessonRef.current?.topic ?? ""}". You just said: "${lastSaid.current.slice(0, 240)}". Answer exactly this, about that step, with the problem's own numbers, in two or three short sentences. No greeting, no new topic. Their words came through speech recognition: if they make no sense for this step (for example "I'd be denied" for "why do we divide"), they were misheard. Then work out the question about this step that sounds most like them, say "I think you asked" and that question in a few words, and answer that.)`, spoken, { inLesson: true }).then(async () => {
           // ...and then back to the lesson, never just silence and never a restart: "Say keep going when you're
           // ready." when he was cut off mid-line, or "Ready for part B?" again when he was waiting on that.
           if (lessonKey.current !== mineL || !lessonRef.current || interrupted.current) return;

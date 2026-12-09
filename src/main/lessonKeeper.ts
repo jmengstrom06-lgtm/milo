@@ -84,7 +84,39 @@ export class LessonKeeper {
   }
 }
 
-const clean = (t: string) => String(t ?? "").toLowerCase().replace(/[^a-z0-9#' ]+/g, " ").replace(/\s+/g, " ").trim();
+const ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
+const TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+/** Numbers said as words become digits ("problem thirty eight" -> "problem 38", "number one hundred and four" ->
+ *  "number 104"), so the problem that is open is recognised however speech-to-text wrote it. Dec 8, Jake's Mac:
+ *  "help me with problem thirty eight", said while 38 was open, threw the lesson away for a new look. Only after a
+ *  word that names a problem, so "part one" and "the first two steps" are untouched. 0 to 199. (pure) */
+export function numberWords(t: string): string {
+  const w = String(t ?? "").split(" ");
+  const out: string[] = [];
+  for (let i = 0; i < w.length; i++) {
+    out.push(w[i]);
+    if (!/^(?:number|problem|question|exercise|q)$/.test(w[i])) continue;
+    let j = i + 1, n = -1;
+    if (w[j] === "one" && w[j + 1] === "hundred") (n = 100), (j += 2), w[j] === "and" && j++;
+    else if (w[j] === "a" && w[j + 1] === "hundred") (n = 100), (j += 2), w[j] === "and" && j++;
+    const tens = TENS.indexOf(w[j]);
+    if (tens >= 0) {
+      n = Math.max(0, n) + (tens + 2) * 10;
+      j++;
+      const o = ONES.indexOf(w[j]);
+      if (o >= 1 && o <= 9) (n += o), j++;
+    } else {
+      const o = ONES.indexOf(w[j]);
+      if (o >= 0) (n = Math.max(0, n) + o), j++;
+    }
+    if (n >= 0) {
+      out.push(String(n));
+      i = j - 1;
+    }
+  }
+  return out.join(" ");
+}
+const clean = (t: string) => numberWords(String(t ?? "").toLowerCase().replace(/[^a-z0-9#' ]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety) (one|two|three|four|five|six|seven|eight|nine)\b/g, "$1 $2"));
 
 /** The request names a part of the problem whose lesson is up ("teach me part A", "move to part c", "read teach
  *  me part a", "just do part b"): that part's label as the plan has it. null = it is about something else (another

@@ -36,7 +36,7 @@ export type EarState = "off" | "waiting" | "hearing" | "timeout";
 const RATE = 16000;
 const FRAME = 1024; // 64 ms per frame at 16 kHz
 const PRE_ROLL = 12; // ~770 ms kept from before speech starts (so soft first words aren't lost)
-import { bargeBar } from "./bargeRule";
+import { bargeBar, BARGE_HITS, BARGE_WINDOW, talkedOver } from "./bargeRule";
 const WARMUP_FRAMES = 13; // ~830 ms at the start of each line: just learn Milo's own loudness
 const BARGE_FRAMES_LOUD = 3; // ~190 ms if you're clearly louder than usual
 const START_FRAMES = 4; // ~256 ms of voice to count as speech
@@ -74,6 +74,10 @@ export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavaila
 export const isSaid = (r: WakeResult): r is `said:${string}` => typeof r === "string" && r.startsWith("said:");
 /** A line that talked over him is read whole on this Mac only up to this long (a question, not a speech). */
 const BARGE_LINE_MAX_S = 9;
+/** A line that begins this soon after he finished speaking, during a lesson, is read on this Mac the same way. */
+const LESSON_REPLY_MS = 20_000;
+/** "Milo" ... (a breath) ... the request: a line this young when the name is confirmed is that request. */
+const PROMOTE_MAX_S = 3;
 const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone" || r === "woke_fuzzy";
 /** A lesson control the on-device check heard in a line with no "Milo" ("next", "go back"): only while a lesson
  *  is up. The line itself is never sent anywhere. */
@@ -219,6 +223,10 @@ export class Ears {
   onLessonLine: (text: string) => void = () => {};
   /** This line began by talking over him (hands-free). */
   private bargeLine = false;
+  /** The last frames while he talks: over the bar or not (talking over him = 4 of the last 8). */
+  private bargeHits: boolean[] = [];
+  /** When he last finished saying a line (0 = never). */
+  private spokeEndAt = 0;
   /** While a lesson's parts are up: listen ON this Mac for its controls too (null = only the wake word). */
   commands: () => { lesson: boolean; waiting: boolean } | null = () => null;
   /** A control heard on this Mac (see isCommand): "next", "back", "repeat", "part:B", "only:B". */
@@ -361,6 +369,7 @@ export class Ears {
         // ...and quiet ever since: that's the whole line. Wake now, don't wait out the pause.
         const seconds = +((this.speech.length * FRAME) / RATE).toFixed(2);
         this.resetUtterance();
+        this.bargeLine = false;
         this.onDebug("end", { reason: "wake_only", seconds, mode: this.mode });
         this.onState("waiting");
         this.onWake(true, fuzzy);
@@ -632,8 +641,10 @@ export class Ears {
     // One line of his is over: how close did anyone come to interrupting it? Loudness numbers only. (Dec 7, Jake:
     // "I was not able to interrupt him", and the log could not say why: a try that fell short left no trace.)
     if (!on && this.muted && this.bargeSeen.frames > 0 && this.bargeSeen.over > 0)
-      this.onDebug("barge_missed", { frames: this.bargeSeen.frames, over: this.bargeSeen.over, run: this.bargeSeen.run, need: bargeBar(this.echo, this.userLevel).need, peak: +this.bargeSeen.peak.toFixed(4), thresh: +this.bargeSeen.thresh.toFixed(4), echo: +this.echo.toFixed(4), userLevel: +this.userLevel.toFixed(4) });
+      this.onDebug("barge_missed", { frames: this.bargeSeen.frames, over: this.bargeSeen.over, run: this.bargeSeen.run, need: BARGE_HITS, of: BARGE_WINDOW, peak: +this.bargeSeen.peak.toFixed(4), thresh: +this.bargeSeen.thresh.toFixed(4), echo: +this.echo.toFixed(4), userLevel: +this.userLevel.toFixed(4) });
     this.bargeSeen = { frames: 0, over: 0, run: 0, peak: 0, thresh: 0 };
+    this.bargeHits = [];
+    if (!on && this.muted) this.spokeEndAt = Date.now(); // (he just finished a line)
     this.muted = on;
     if (on) this.closeEarly("muted");
     this.bargeRun = 0;
@@ -1068,7 +1079,9 @@ export class Ears {
       }
       if (!this.bargeOk) return;
       // You have to be clearly louder than his own voice in the mic, and about as loud as you normally talk.
-      const { thresh, need } = bargeBar(this.echo, this.userLevel); // (src/renderer/bargeRule.ts)
+      const { thresh } = bargeBar(this.echo, this.userLevel); // (src/renderer/bargeRule.ts)
+      this.bargeHits.push(rms > thresh);
+      if (this.bargeHits.length > BARGE_WINDOW) this.bargeHits.shift();
       this.bargeSeen.frames++;
       this.bargeSeen.thresh = thresh;
       if (rms > this.bargeSeen.peak) this.bargeSeen.peak = rms;
@@ -1080,7 +1093,8 @@ export class Ears {
         this.bargeRun = 0;
         this.echo = Math.max(this.echo * 0.997, rms); // keep tracking his peaks, slowly forget
       }
-      if (this.bargeRun >= need || (this.bargeRun >= BARGE_FRAMES_LOUD && rms > thresh * 1.6)) {
+      if (talkedOver(this.bargeHits) || (this.bargeRun >= BARGE_FRAMES_LOUD && rms > thresh * 1.6)) {
+        this.bargeHits = [];
         this.onDebug("barge_in", { rms: +rms.toFixed(4), thresh: +thresh.toFixed(4), echo: +this.echo.toFixed(4), userLevel: +this.userLevel.toFixed(4) });
         this.bargedAt = Date.now();
         this.bargeRun = 0;
@@ -1233,6 +1247,28 @@ export class Ears {
     this.onDebug("local_command", { cmd: r.slice(4), seconds });
     this.onLocalCommand(r.slice(4));
   }
+  /** "Milo" ... (a breath) ... "do part b for me". The name check on this Mac takes about half a second, and the
+   *  request had already begun by then, so it began as a line with no name and was thrown away (Dec 8, Jake's
+   *  Mac: he stopped for "Milo", then dropped the sentence that followed, three times). The exact name is
+   *  confirmed now and the app has opened its window: the line being said at this moment IS the request, exactly
+   *  as if it had begun a moment later. Only a line that young; an older one began before the name. */
+  private promoteLine() {
+    if (!this.speaking || this.gate !== "pending" || this.muted || this.mode !== "always" || !this.isAddressed()) return;
+    const seconds = +((this.speech.length * FRAME) / RATE).toFixed(2);
+    if (seconds > PROMOTE_MAX_S) return;
+    this.onDebug("line_promoted", { seconds });
+    this.bargeLine = false;
+    this.scan = null;
+    this.cmdSeen = null;
+    this.gate = "none";
+    this.uttAddressed = true;
+    this.lineWoke = true;
+    this.onState("hearing");
+    if (this.smart && !this.streaming) {
+      this.startStream();
+      this.send(this.speech);
+    }
+  }
   /** A hands-free line that never said "Milo": gone. Only its length and loudness are noted, never what was said. */
   private dropUnaddressed(seconds: number, d: DropInfo) {
     this.onDebug("dropped", { why: d.why, seconds });
@@ -1361,7 +1397,11 @@ export class Ears {
         // (src/main/lessonLine.ts). Only then do its WORDS go on, and only into the lesson. Nothing is sent to
         // decide this. Not a lesson, not an interruption, too quiet or too long: dropped as always.
         const ctx = this.commands();
-        if (!isWoke(r) && barged && ctx && !tooFar && !tooShort && seconds <= BARGE_LINE_MAX_S && this.wakeCheck) {
+        // The same holds for a line that began within 20 s of him finishing a line ("Ready for part B?" ...
+        // "do part b for me"): he was just talking to them. Dec 8, Jake's Mac: said four times, dropped four times.
+        // (A short line is read too: "wait, why?" is under a second. The judge on the Mac drops noise.)
+        const afterHim = this.spokeEndAt > 0 && Date.now() - seconds * 1000 - this.spokeEndAt < LESSON_REPLY_MS;
+        if (!isWoke(r) && (barged || afterHim) && ctx && !tooFar && seconds <= BARGE_LINE_MAX_S && this.wakeCheck) {
           const s = await this.wakeCheck(encodeWav(frames, RATE), { ...ctx, barged: true, about: this.lessonAbout() }).catch(() => "no" as const);
           if ((this.mode as string) === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");
           if (isSaid(s) && this.commands()) {
@@ -1374,6 +1414,7 @@ export class Ears {
         if (r === "woke_alone" || r === "woke_fuzzy") {
           // That window was only "(hey) Milo": he wakes. It, and everything before it, never leaves this Mac.
           this.onWake(true, r === "woke_fuzzy");
+          if (r === "woke_alone") this.promoteLine();
           // Said after the exact name: the request, if the app really opened its window. After a mishearing
           // (a guess): nothing of this line goes anywhere.
           if (r === "woke_alone" && frames.length - to > quietAtEnd + 1 && this.isAddressed()) this.onUtterance(encodeWav(frames.slice(to), RATE), false, forced, false);

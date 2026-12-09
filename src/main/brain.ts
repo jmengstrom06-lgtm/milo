@@ -423,7 +423,7 @@ export const DO_PART_TOOL = {
       ok: { type: "boolean", description: "False ONLY if the text is not enough to work this part (it needs a figure or table that is not in the text)." },
       steps: {
         type: "array",
-        description: "2 to 4 steps, in order, that do the part. The last one states the final answer.",
+        description: "2 or 3 short steps, in order, that do the part. The last one states the final answer.",
         items: {
           type: "object",
           properties: {
@@ -444,7 +444,7 @@ The student is in a lesson on one homework problem and asked you to DO one part 
 Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Never mention screenshots, and never say you can't see the problem.`;
   return callTool(
     {
-      max_tokens: 1500,
+      max_tokens: 800,
       system,
       tools: [DO_PART_TOOL],
       tool_choice: { type: "auto" },
