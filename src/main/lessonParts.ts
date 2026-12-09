@@ -592,8 +592,11 @@ export function lessonRoute(text: string, g: LessonGate): { kind: "reexplain" } 
 
 /** While a lesson's parts are up, the Mac listens for its controls with no "Milo" needed (see wakeGate's
  *  localCommand). Off when there is no lesson, or only one part to steer. (pure) */
-export function commandCtx(g: LessonGate): { lesson: boolean; waiting: boolean } | null {
-  return g.lesson && g.multi ? { lesson: true, waiting: !!g.waiting } : null;
+/** With a lesson up. `single` = it has no parts to move between: "stop", "keep going", "repeat" and a question
+ *  said over him still work; "next" / "go back" / "part B" are not commands there. (Dec 8, Jake's Mac: a lesson
+ *  that came back with one part switched every lesson command off, and he could not be stopped or asked.) */
+export function commandCtx(g: LessonGate): { lesson: boolean; waiting: boolean; single?: boolean } | null {
+  return g.lesson ? { lesson: true, waiting: !!g.waiting, ...(g.multi ? {} : { single: true }) } : null;
 }
 /** A whole short line that is nothing but a lesson control ("Next.", "go back", "part B"), as a lesson move.
  *  For a line the live words gave back with no "Milo" in it while a lesson with parts is up. Anything longer, or

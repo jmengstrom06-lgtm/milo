@@ -2805,7 +2805,7 @@ onQuickProven(() => {
 ipcMain.handle("milo:wake-prepare", () => void localEars.prepare());
 ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer, cmds?: { lesson?: unknown; waiting?: unknown; barged?: unknown; about?: unknown }) => {
   if (!(wav instanceof ArrayBuffer)) return "no";
-  const ctx = cmds && typeof cmds === "object" ? { lesson: cmds.lesson === true, waiting: cmds.waiting === true, barged: cmds.barged === true, about: typeof cmds.about === "string" ? cmds.about.slice(0, 2000) : "" } : null;
+  const ctx = cmds && typeof cmds === "object" ? { lesson: cmds.lesson === true, waiting: cmds.waiting === true, single: (cmds as { single?: unknown }).single === true, barged: cmds.barged === true, about: typeof cmds.about === "string" ? cmds.about.slice(0, 2000) : "" } : null;
   const r = await checkWake(Buffer.from(new Uint8Array(wav)), { local: localEars, log: (ev, d) => bb("ears", ev, d) }, ctx);
   if (r === "unavailable") localEars.prepare(); // first hands-free use: fetch the on-device model in the background
   return r;

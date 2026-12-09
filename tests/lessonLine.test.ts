@@ -87,12 +87,14 @@ describe("guard 2: a line that came this way can only act inside the lesson", ()
     expect(decideLesson("do part b for me", st, { kind: "lesson", lesson_action: "do_it", part: "b" }, { trusted: false, fromText: true })).toEqual({ do: "do_it", part: "B" });
     const app = src("renderer/App.tsx");
     const dp = app.slice(app.indexOf("const doPart = async ("), app.indexOf("const lessonLineIn = async ("));
-    expect(dp).toContain("if (!sure) return void say(DO_NEEDS_NAME)"); // (the fallback look is never taken for an unsure line)
-    expect(dp).toMatch(/if \(sure\) return fullLook\(\);/);
+    // (a new look at the page is never taken for an unsure line: it is the first thing fromPage checks)
+    const fp = dp.slice(dp.indexOf("const fromPage = async () => {"), dp.indexOf("// (the lesson is paused, not thrown away"));
+    expect(fp.indexOf("if (!sure) return cant(")).toBeGreaterThan(-1);
+    expect(fp.indexOf("if (!sure) return cant(")).toBeLessThan(fp.indexOf("look("));
     expect(dp).toContain("20_000"); // (a call that hangs ends: never silence after \"Okay, part B.\")
-    expect(dp.indexOf("setBusy(false);")).toBeLessThan(dp.indexOf("if (tok !== partRun.current || lessonKey.current !== mineL) return;")); // (never stuck thinking)
+    expect(dp).toMatch(/\]\);\s*\n\s*setBusy\(false\);/); // (never stuck thinking: cleared as soon as the answer is back, before anything can return)
     expect(dp).toContain("window.milo.partDo(");
-    expect(dp.indexOf("window.milo.partDo(")).toBeLessThan(dp.indexOf("spliceRetry("));
+    expect(dp.indexOf("window.milo.partDo(")).toBeLessThan(dp.indexOf("await into(r.steps.map("));
   });
   it("in the app: the router's answer goes through the door as NOT sure, and 'not about the lesson' does nothing", () => {
     const app = src("renderer/App.tsx");
@@ -227,6 +229,43 @@ describe("Dec 8 review: his own words coming back are never the student's line",
     const his = ["Part b. Determine the margin of error and provide a 95% confidence interval.", "Plug in p-bar, one minus p-bar, and one forty-two.", "Ready for part B?"];
     for (const t of ["Ready for part B?", "ready for part b", "plug in p-bar one minus p-bar", "the margin of error and provide a 95", "determine the margin of error"]) expect(isEchoOfAny(t, his), t).toBe(true);
     for (const t of ["why do we divide", "wait, why the margin of error?", "do part b for me", "what is p-bar", "stop"]) expect(isEchoOfAny(t, his), t).toBe(false);
+  });
+});
+
+describe("Dec 8, 10:20pm run (problem 37): doing one part never replaces the lesson, and never ends in silence", () => {
+  const app = src("renderer/App.tsx");
+  const dp = app.slice(app.indexOf("const doPart = async ("), app.indexOf("/** A line that reached him with no name and is handled inside the lesson only:"));
+  it("the run's number is taken AFTER the lesson is paused (pausing takes one: a stale number was 60 s of silence)", () => {
+    expect(dp.indexOf("partCtl.current.pause();")).toBeGreaterThan(-1);
+    expect(dp.indexOf("partCtl.current.pause();")).toBeLessThan(dp.indexOf("const tok = ++partRun.current;\n    setBusy(true);\n    setMood(\"thinking\");\n    void say(`Okay, part ${label}.`);"));
+    expect(dp).not.toContain("partCtl.current?.cancel()");
+  });
+  it("every way out speaks: done from text, done from the page, or he says why not and how to go on", () => {
+    // an early return is only ever \"a newer request took over\"
+    for (const m of dp.matchAll(/^\s*if \([^\n]*\) return;[^\n]*$/gm)) expect(m[0], m[0]).toMatch(/tok !== partRun\.current|!L \|\| !plan \|\| !whole \|\| part < 0\) return;/);
+    expect(dp).toContain("if (!r.ok) return fromPage();");
+    expect(dp).toContain("if (!sure) return cant(`${DO_NEEDS_NAME} Or say keep going.`);");
+    expect(dp).toContain("return cant(`I couldn't work part ${label} out from the page. Say keep going, or ask me another way.`);");
+    expect(dp).toContain('void say("I need to look at the page for that one.");');
+  });
+  it("lines from a new look at the page go INTO the lesson that is up (it came back with one part and replaced five)", () => {
+    const fp = dp.slice(dp.indexOf("const fromPage = async () => {"), dp.indexOf("// (the lesson is paused, not thrown away"));
+    expect(fp).toContain('await window.milo.look("do", ');
+    expect(fp).toContain("await into(r.lesson.steps, r.lesson.intro);");
+    expect(dp).toMatch(/const into = async[\s\S]*?spliceRetry\(L\.steps, plan, part, fresh\)[\s\S]*?replanAfterRetry\(plan, part, fresh\.length\)/);
+    // the plain look that replaces a lesson is only for a problem with no parts to keep
+    expect(fp.indexOf('void look("do"')).toBeGreaterThan(fp.indexOf("plan.parts.length < 2"));
+  });
+  it("a lesson with one part still hears stop, keep going, repeat and a question; moves need parts", async () => {
+    const { commandCtx } = await import("../src/main/lessonParts");
+    expect(commandCtx({ lesson: false, multi: false, waiting: false })).toBeNull();
+    expect(commandCtx({ lesson: true, multi: true, waiting: false })).toEqual({ lesson: true, waiting: false });
+    const one = commandCtx({ lesson: true, multi: false, waiting: false })!;
+    expect(one).toEqual({ lesson: true, waiting: false, single: true });
+    expect(localCommand("stop", one)).toBe("cmd:stop");
+    expect(localCommand("keep going", one)).toBe("cmd:resume");
+    expect(localCommand("repeat that", one)).toBe("cmd:repeat");
+    for (const t of ["next", "go back", "part b", "go back to a"]) expect(localCommand(t, one), t).toBeNull();
   });
 });
 

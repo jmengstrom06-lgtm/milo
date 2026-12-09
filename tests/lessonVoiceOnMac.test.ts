@@ -116,7 +116,9 @@ describe("the words: which short lines are lesson controls (wakeGate.localComman
   });
   it("the app only listens for controls when a lesson with parts is up", () => {
     expect(commandCtx({ lesson: true, multi: true, waiting: true })).toEqual(LESSON);
-    expect(commandCtx({ lesson: true, multi: false, waiting: true })).toBeNull();
+    // (Dec 8: a lesson with one part still hears "stop" / "keep going" / "repeat" and a question; moves need parts)
+    expect(commandCtx({ lesson: true, multi: false, waiting: true })).toEqual({ ...LESSON, single: true });
+    for (const t of ["next", "go back", "part b"]) expect(localCommand(t, { ...LESSON, single: true }), t).toBeNull();
     expect(commandCtx({ lesson: false, multi: true, waiting: false })).toBeNull();
     expect(commandNav("next")).toEqual({ kind: "next" });
     expect(commandNav("only:C")).toEqual({ kind: "part", label: "C", only: true });

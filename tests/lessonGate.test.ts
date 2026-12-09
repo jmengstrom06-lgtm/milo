@@ -161,7 +161,8 @@ describe("a control that came back through live words with no 'Milo' still moves
   it("the app: only while a lesson with parts is up, before the line is dropped", () => {
     const branch = app.slice(app.indexOf("if (!w.woke) {"), app.indexOf('bb("ignored_no_wake_word"'));
     expect(branch).toMatch(/const ctx = commandCtx\(\{ lesson: !!lessonRef\.current && !!partCtl\.current, multi: !!partCtl\.current\?\.multi, waiting: !!partCtl\.current\?\.waiting\(\) \}\);/);
-    expect(branch).toMatch(/const ctl = ctx \? controlLine\(text, ctx\.waiting\) : null;/);
+    expect(branch).toMatch(/const ctl0 = ctx \? controlLine\(text, ctx\.waiting\) : null;/);
+    expect(branch).toContain('const ctl = ctl0 && (!ctx?.single || ctl0.kind === "repeat") ? ctl0 : null;'); // (Dec 8: a lesson with no parts has no moves)
     expect(branch).toMatch(/return void partCtl\.current\.nav\(ctl\);/); // (spoken: never by hand, so it can never start a look)
   });
 });

@@ -5234,17 +5234,48 @@ export default function App() {
     const plan = planRef.current;
     const whole = wholeBox.current;
     const part = plan ? plan.parts.findIndex((p) => p.label === label) : -1;
-    const fullLook = () => {
-      if (!sure) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
-      setMode("do");
-      void look("do", label ? `Do part ${label}${plan?.problem ? ` of problem ${plan.problem}` : ""}` : lastRequest.current, whole ?? boxRef.current, spoken);
-    };
-    if (!L || !plan || !whole || part < 0 || !canDoFromText()) return fullLook();
-    const tok = ++partRun.current;
     const mineL = lessonKey.current;
-    // (the lesson is paused, not thrown away: if this can't be done, "keep going" still has its place)
+    /** The new lines for this one part go INTO the lesson that is up: its other parts, their lines and the
+     *  lesson's commands all stay. (Dec 8, Jake's Mac, problem 37: the look for part B came back as a lesson with
+     *  ONE part and replaced the five-part lesson; "stop", "next" and questions with no name stopped working.) */
+    const into = async (fresh: MiloLesson["steps"], intro?: string) => {
+      if (!L || !plan || !whole || part < 0) return;
+      const L2: MiloLesson = { ...L, ...(intro ? { intro } : {}), steps: spliceRetry(L.steps, plan, part, fresh) };
+      const plan2 = replanAfterRetry(plan, part, fresh.length);
+      await lookRef.current(lessonModeRef.current, lastRequest.current, null, spoken, { preset: { ok: true, lesson: L2, box: whole, others: [], plan: plan2, area: false, label: "" }, startPart: part, retry: true, inQueue: !!problemQ.current });
+    };
+    /** Never silent: whatever went wrong, he says it and how to go on. */
+    const cant = (line: string) => {
+      setBusy(false);
+      setMood("idle");
+      return void say(line).then(() => setBubble(null));
+    };
+    /** The part can't be done from the text he has (it needs a table, a figure or a data file): a new look at the
+     *  page, which only a sure line may start. */
+    const fromPage = async () => {
+      if (!sure) return cant(`${DO_NEEDS_NAME} Or say keep going.`);
+      if (!L || !plan || !whole || part < 0 || plan.parts.length < 2) {
+        setMode("do");
+        return void look("do", label ? `Do part ${label}${plan?.problem ? ` of problem ${plan.problem}` : ""}` : lastRequest.current, whole ?? boxRef.current, spoken);
+      }
+      const tok = ++partRun.current;
+      setBusy(true);
+      setMood("thinking");
+      void say("I need to look at the page for that one.");
+      const r = await window.milo.look("do", `Do part ${label}${plan.problem ? ` of problem ${plan.problem}` : ""}`, whole).catch(() => ({ ok: false as const, text: "error" }));
+      if (tok !== partRun.current || lessonKey.current !== mineL) return; // a newer request took over: it speaks
+      setBusy(false);
+      bb("part_do_page", { part: label, ok: r.ok && r.lesson.found && r.lesson.steps.length > 0 });
+      if (!r.ok || !r.lesson.found || !r.lesson.steps.length) return cant(`I couldn't work part ${label} out from the page. Say keep going, or ask me another way.`);
+      await into(r.lesson.steps, r.lesson.intro);
+    };
+    // (the lesson is paused, not thrown away: if this can't be done, "keep going" still has its place. Paused
+    // BEFORE this run takes its number: pausing takes one too, and a stale number here meant 60 s of silence after
+    // "Okay, part B." on Jake's Mac.)
     if (partCtl.current?.talking() || partCtl.current?.waiting()) partCtl.current.pause();
     hush();
+    if (!L || !plan || !whole || part < 0 || !canDoFromText()) return fromPage();
+    const tok = ++partRun.current;
     setBusy(true);
     setMood("thinking");
     void say(`Okay, part ${label}.`);
@@ -5254,18 +5285,10 @@ export default function App() {
       new Promise<{ ok: false; why: string }>((res) => window.setTimeout(() => res({ ok: false, why: "timeout" }), 20_000)),
     ]);
     setBusy(false);
-    if (tok !== partRun.current || lessonKey.current !== mineL) return; // they moved on meanwhile
-    bb("part_do", { part: label, ok: r.ok, ...(r.ok ? { steps: r.steps.length } : { why: r.why }) });
-    if (!r.ok) {
-      setMood("idle");
-      if (sure) return fullLook();
-      // not a sure line and it can't be done from the text: he says how, and the lesson keeps its place
-      return void say(`${DO_NEEDS_NAME} Or say keep going.`).then(() => setBubble(null));
-    }
-    const fresh = r.steps.map((x) => ({ say: x.say, write: x.write })) as typeof L.steps;
-    const L2: MiloLesson = { ...L, steps: spliceRetry(L.steps, plan, part, fresh) };
-    const plan2 = replanAfterRetry(plan, part, fresh.length);
-    await lookRef.current(lessonModeRef.current, lastRequest.current, null, spoken, { preset: { ok: true, lesson: L2, box: whole, others: [], plan: plan2, area: false, label: "" }, startPart: part, retry: true, inQueue: !!problemQ.current });
+    bb("part_do", { part: label, ok: r.ok, mine: tok === partRun.current, ...(r.ok ? { steps: r.steps.length } : { why: r.why }) });
+    if (tok !== partRun.current || lessonKey.current !== mineL) return; // a newer request took over: it speaks
+    if (!r.ok) return fromPage();
+    await into(r.steps.map((x) => ({ say: x.say, write: x.write })) as MiloLesson["steps"]);
   };
   /** A line that reached him with no name and is handled inside the lesson only: "keep going" heard on the Mac,
    *  or a line said over him that the Mac judged to be about the lesson (src/main/lessonLine.ts). It can answer,
@@ -5980,7 +6003,8 @@ export default function App() {
             bb("route_instant", { kind: "hush", how: "heard_no_name" });
             return void pauseLessonRef.current();
           }
-          const ctl = ctx ? controlLine(text, ctx.waiting) : null;
+          const ctl0 = ctx ? controlLine(text, ctx.waiting) : null;
+          const ctl = ctl0 && (!ctx?.single || ctl0.kind === "repeat") ? ctl0 : null; // (no parts: no moves)
           if (ctl && partCtl.current) {
             bb("route_instant", { kind: "lesson_nav", nav: ctl.kind, how: "heard_no_name" });
             setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));

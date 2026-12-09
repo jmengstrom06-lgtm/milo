@@ -38,7 +38,7 @@ export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavaila
  *  Jake had to click. The words never leave this Mac: only the control does (it moves the box, nothing else). */
 export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | "resume" | `part:${string}` | `only:${string}`}`;
 import { lessonLine } from "./lessonLine";
-export type CommandCtx = { lesson: boolean; waiting: boolean; barged?: boolean; about?: string };
+export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; barged?: boolean; about?: string };
 /** A line said over him during a lesson that this Mac judged to be for him and about the lesson (lessonLine.ts):
  *  its words, read here. Only ever made for a line that interrupted him while a lesson was up. */
 export type SaidLine = `said:${string}`;
@@ -94,6 +94,8 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
     }
   }
   if (!nav) return null;
+  // (a lesson with no parts to move between: "repeat" is the only move there is)
+  if (ctx.single && nav.kind !== "repeat") return null;
   if (nav.kind === "part") return `cmd:${nav.only ? "only" : "part"}:${nav.label.slice(0, 4)}`;
   return `cmd:${nav.kind}`;
 }
