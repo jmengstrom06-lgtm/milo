@@ -272,6 +272,8 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     return { kind: "chat", text };
   }
 
+  // "Say that again": his last line, instantly (Dec 4: it went to the AI router first).
+  if (/^(?:repeat(?: that| it| what you said)?|say (?:that|it) again|come again|what did you (?:just )?say|one more time)$/.test(t)) return { kind: "repeat" };
   // Not in a lesson: live research, then computer actions, then anything about the screen / homework starts a lesson.
   if (RESEARCH.test(t) && !NOT_RESEARCH.test(t)) return { kind: "research", question: text };
   if (TASK.test(t)) return { kind: "task", task: text };

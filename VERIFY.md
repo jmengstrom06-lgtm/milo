@@ -45,6 +45,25 @@ gets the right result. For each area below: run its check, and only call it done
   jump to the top of the doc, answers checked against the guide's own key), and a picked area with the fast
   answers (no scrolling).
 
+- **A problem with parts (a, b, c):** `tests/lessonParts.test.ts`, `tests/lessonWiring.test.ts`,
+  `tests/voiceChunks.test.ts` (every voice path, the fallback voice too) (no AI: a recorded 3-part lesson, a fake voice and
+  a fake audio device). Done means the purple box sits on the whole problem until he speaks, moves to a part only
+  when the voice starts that part's first chunk, never on a timer; "Part A of 3" on the box; next / go back /
+  repeat that / just do part B and the arrow keys stop at the first and last part; parts that are not printed in
+  the problem are never shown (quietly one problem); the box is hidden if the page moved since he looked; "explain it differently" sends the old explanation
+  with "don't reuse this" and the third ask offers a worked example. **Real check:** `"lesson","parts"` (claimed,
+  kept, why) and `"app","lesson_part"` lines in the session log, next to the `"voice","play"` lines.
+### The right class, and class study guides
+- **Tests:** `tests/taskClass.test.ts` (the order: named, screen, last task, ask; a clash asks),
+  `tests/kitTaskClass.test.ts` (the Dec 4 run replayed through the Kit's IPC: one class for every step),
+  `tests/classGuide.test.ts` (a fake D2L and a fake Google Docs: the exam, the files, Sources, the folder).
+- **Done means:** a Kit task's class is decided once and every step keeps it; a guess is never used to save (Milo
+  asks with two classes and "No class"); a study guide names the exam D2L has (or asks), is built from the class's
+  own files, lists only files it really read, and lands in Google Docs under `Milo Study Guides/<Class>` with a
+  linked copy in Milo's notes. No class files: he says so.
+- **Real check:** `"kit","task_class"` (class, how, why) then `"kit","class"` lines with one `task` and one class;
+  `"guide","exam"`, `"guide","material"` (file names only) and `"guide","built"`.
+
 ### Deadlines and grades
 - **Bench:** `eval:classes` (40 questions about grades, quizzes, discussions, turn-ins).
 - **Done means:** every number comes from D2L data, never guessed; sign-in problems say so plainly.
@@ -81,6 +100,29 @@ gets the right result. For each area below: run its check, and only call it done
 - **Real check:** in the session log, `"ears","wake_check"` lines (result and time, never words), `"main","quit_start"`
   then `"quit_ready"` within a second or two, and no `"ears","clip"` lines unless `MILO_DEBUG_CLIPS=1`.
 
+### The wake word engine ("Milo" heard in a fraction of a second, on the Mac)
+- **Tests:** `tests/wakeEngineEars.test.ts` (a fake engine, a fake whisper, a fake cloud: a strict hit chimes at
+  once but its audio is HELD on this Mac until whisper hears the exact name within 2.5 s, then only audio from the
+  hit on leaves; rationed, missing, slow, erroring or refusing whisper = nothing sent, ever; a minute of sound-alikes
+  sends nothing; the held buffer is freed on mic off, mute, mode change, auto-pause, quit; an unsure hit sends
+  nothing before whisper agrees; a card is confirmed by whisper only; answers from before a pause, mute or mode
+  change never act; engine off, failed, loading or stuck = the whisper gate; whisper still checks every line the
+  engine did not wake on) and `tests/wakeEngine.test.ts` (features match training, the hit decision, every failure
+  is a label logged once, and the real shipped model on the small sample in `tests/fixtures/wake`).
+- **Bench ($0, no network):** `npm run eval:wake -- <clip set>` streams long recordings through the app's real
+  engine and reports names found, false wakes per hour, latency and CPU. How to build the clip sets, and what the
+  held-out set is: `tools/wakeword/README.md`. Results: `docs/engineering/WAKE_WORD_OPTIONS.md`.
+- **Known limit:** when the whisper gate (not the engine) hears "Milo" with a request mid-line, the line goes on from
+  the start of the check window that heard it (up to about 1 s plus the window before the name), because the
+  on-device check returns a label, not word times. If the engine also hit inside that window, it is cut at the hit.
+- **Done means:** on the held-out set, at the shipped thresholds: names found, strict false wakes on ordinary talk
+  and latency as written in WAKE_WORD_OPTIONS.md, and never worse after a retrain. A retrain that scores worse on
+  the held-out set is not shipped. The held-out set is never used to train or to pick thresholds.
+- **Real check (only a Mac and real voices can do this):** in the session log, `"ears","wake_engine"` (kind, score,
+  lag: never words), `"wake_engine_second"` (what whisper said about each strict hit: the real false-wake count),
+  `"wake"` with `unproven`, then `"wake_proven"` or `"wake_refused"`; `"wake_engine_off"` / `"wake_engine_fallback"`
+  at most once per launch. Chime within 300 ms of the end of the name; under 3% of one core in Activity Monitor.
+
 ### The new Milo look (preview: the light and the line)
 - **Switch:** pref `newMilo`, off by default. Jake turns it on with the hidden shortcut Cmd+Option+Shift+M (a
   notice says "New Milo look on" / "off") or `MILO_NEW_LOOK=1`. The Settings row "New Milo look (preview)" shows only
@@ -96,6 +138,85 @@ gets the right result. For each area below: run its check, and only call it done
   empty canvas, a page error or a renderer that isn't WebGL2. Look at the pictures, not just the exit code.
 - **Done means:** nothing pixelated or banded at 2x, the line razor sharp, he always rests on the line when still,
   60fps on Jake's Mac with the GPU mostly idle at rest, and clicks and file drops on Milo still work.
+
+### Speed (fast after the student stops talking)
+- **Tests:** `tests/localRoute.test.ts` (the common commands route on the Mac in well under 50 ms; checked against
+  the router bench's own labels; the early do-mode look only for a trusted line, never before a needed OK),
+  `tests/lookFast.test.ts` (the fast look: picture and locate call, the box first, the lesson streamed line by line),
+  `tests/lookFastReview.test.ts` (never teach one problem while the box sits on another, no wrong reuse, no promised
+  parts, at most one extra paid call), `tests/progressLine.test.ts` (one progress line at 1.5 s, none when the answer
+  lands first, voice starts on the first sentence; no timed line while a wake is checked on this Mac or the student is
+  mid-line) and `tests/latency.test.ts` (the timing marks and the report). No AI.
+- **Report ($0, no network):** `node tools/latency-report.cjs [session.jsonl ...]` (no files: the newest log in
+  `~/Milo Logs`). Milliseconds per request, labels only, never words.
+- **Done means:** a local route needs no router call; something is said or shown within 1.5 s of every request;
+  a timed line never cuts off "Milo, ..." (a wake still being checked, or the student talking).
+### Lesson controls in hands-free ("next", "go back" with no "Milo")
+- **Tests:** `tests/lessonVoiceOnMac.test.ts` (only while a lesson is up; heard ON this Mac by the same
+  on-device check as the wake word; a whole short line only (3.5 s at most, one check from its start); a line with
+  "Milo" wakes him as usual; a late answer after the lesson closed does nothing; nothing reaches the cloud) and
+  `tests/openingAnswerHeard.test.ts` ("Teach it, please." right after "teach it, or do it?" is never room talk).
+- **Known limit:** while he waits on "Ready for part B?", any short "yes", "ok", "go" or "ready" in the room moves
+  on, and "back" or "again" works the same during the lesson. It only moves the box; no words leave the Mac.
+- **Real check:** `"ears","local_command"` (the control label only) then `"route_instant"` with `how: "on_mac"`.
+
+- **Real check (a Mac):** in the session log, the `"lat"` marks for each request (heard_final, route_start,
+  route_done, capture_done, locate_done, box_shown, first_step_ready, first_audio, progress_line, done),
+  `"route_local"` lines for the instant routes, and `"progress_line"` at most once per request (and
+  `"progress_line_skipped"` when a wake or the student's own line held it back).
+
+### The box follows the page, and words show fast (Dec 7)
+- The box is found again ON the Mac after a scroll or a dragged window (`src/main/pageFollow.ts`: the problem's
+  picture is matched in a fresh screenshot; no AI, nothing sent). Free tests: `tests/pageFollow.test.ts` (drawn
+  pages at many scroll positions, half off screen, gone, a different page, a blank patch: the exact pixel or "not
+  found", never a wrong spot), `tests/boxFollow.test.ts` (what the screen shows, the hint, the wiring).
+- Not on screen: no box, "Scroll back to problem N", and it comes back by itself. A new layout (zoom, resize):
+  "Look again" (a tap on it, or a click / arrow key on Next or Back) makes ONE small call, at most once per 10 s,
+  logged as `cost extra_call why=box_relocate`. A picture is never sent just because the page changed, and never
+  from a spoken "next" (that can be anyone in the room).
+- Log marks: `name_heard`, `name_confirmed`, `stream_open`, `first_word` (ears), `scroll_stop`, `box_redrawn`,
+  `box_offscreen`, `box_missing`, `box_watch` (app), `box_moved`, `box_hidden`, `box_relocate` (lesson). Labels
+  and milliseconds only.
+- **On Jake's Mac, after a real run: `npm run presence`.** It prints PASS / FAIL / NOT MEASURED for: name confirmed
+  <= 600 ms, first word <= 1200 ms, a follow-up's first word <= 1000 ms, box back <= 300 ms after a scroll stops,
+  no `box_missing`, nothing sent before the name is confirmed, page watching under 3% of one core. It exits 1 on FAIL.
+- Every change and every night (free): `tests/speedMarks.test.ts` fails if the marks come out of order, if a
+  stream starts or audio goes before `name_confirmed`, or if the checker would pass a slow name (> 0.6 s), a
+  missing box, or early audio. Real speed can only be measured on a Mac with a mic: that is the `npm run presence` line.
+- Privacy rule since Dec 7 (Jake's decision): the live-words connection may be OPENED when his name is probably
+  heard (`stream_early`); NOTHING is sent on it until whisper on this Mac confirms the name; not confirmed, it is
+  closed (at once on a "no", after 5 s at the latest, at most 6 a minute). Seven Dec 4 tests in
+  `tests/wakeEngineEars.test.ts` were changed from "no connection opened" to "no audio, no forced end, and closed"
+  (`silentConnectionOnly`). `npm run presence` fails on `audio_out` before `name_confirmed`.
+
+### The lesson gate, the real-screen replay, and the live feed (Dec 7, afternoon)
+- **Lesson gate.** Every printed part gets lines; a lesson move never ends in silence (a stale run, an error, or
+  2.5 s without a word and the lesson is picked up again from that part, logged as `lesson_recover`); the notebook
+  line stands on its own. `tests/lessonGate.test.ts`. `npm run presence` also prints `next_spoke`, `lesson_rescue`,
+  `parts_lines`, `notebook`, `first_step` and fails on any of them.
+- **Replay from a real screen.** `npm run dev:record` saves the problem's own column of the screen (gray, this Mac
+  only, `~/Milo Logs/replay`). A recording goes in `tests/fixtures/replay/<name>` with an `expect.json` made by
+  `node tools/replay-truth.cjs <folder> <screen width px>` (exhaustive, independent of the follower) and looked at
+  by a person. `tests/replayReal.test.ts` runs the real follower over every recording. With no recording it shows
+  as a to-do, never a pass. A change to `src/main/pageFollow.ts` is not done until it passes on the recordings.
+- **Live screen feed** (Jake's decision): the box follows from live frames (`src/renderer/feedFollow.ts`,
+  `screenFeed.ts`), screenshots are the fallback. Frames are read, compared and dropped on this Mac. macOS shows
+  its recording indicator while a lesson's box is up. `tests/feedFollow.test.ts`. The log says `box_feed on / off`.
+- **Done means:** `npm run presence` prints RESULT: PASS from one real run on Jake's Mac. Not before.
+
+### Stop-and-explain: the lesson door and the fake student (Dec 8)
+- **One door.** Anything said, typed or clicked while a lesson is open is decided in `src/main/lessonDecider.ts`
+  (pure): the words, the lesson's state and the AI router's answer (or none) go in, ONE action comes out. Code
+  holds the rules: a question is never a move, a move is never a question, nothing said about the lesson leaves
+  or restarts it, "stop" keeps the place for "keep going", do mode only from a line that is surely the student's.
+- **The fake student:** `npx vitest run tests/fakeStudentTalk.test.ts tests/fakeStudent.test.ts` ($0, no network,
+  about 270,000 moves). It prints one line: `FAKE STUDENT SCORE: N of M scenario families pass`. Families: a
+  question mid-sentence and after a part, stop, keep going, explain again, do it for me, the same problem again,
+  every order of moves, misheard moves and stops, room talk, the AI down, the AI wrong, the "Ready for part B?"
+  window, the go-ahead window, loose wording, another problem, everything mixed, and Jake's own script.
+- **Done means:** every family passes, and a new failure from a real log becomes a new family the same day.
+- **Real check (a Mac):** `"app","lesson_decide"` lines (the action, the router's pick), `"barge_dropped"` when he
+  was talked over by a line with no name, and the stop-and-explain script in claude/milo-master-prompt.md.
 
 ### The real app on a Mac (smoke test)
 - **Test:** `npm run smoke:mac` (`tests-e2e/macSmoke.ts`) launches the built `Milo.app` and walks it: launch,
@@ -122,3 +243,36 @@ gets the right result. For each area below: run its check, and only call it done
   must look at the assignment's name first.
 - The model sometimes talks to the student instead of writing; `notAssignmentText` drops that.
 - Secrets never go in the app or the repo. Only Supabase function secrets.
+
+## Dec 8: a line said over him during a lesson (privacy rule change, approved by Jake)
+
+Rule before: in hands-free, no audio or text leaves the Mac until "Milo" is confirmed on the Mac.
+Change (Jake, Dec 8, "option A with the guards"): while a homework lesson is open and the student talks OVER
+Milo, the line is read on this Mac (the same on-device check that listens for "Milo") and its TEXT may go on
+without the name, only when all of these hold:
+1. `lessonLine` (src/main/lessonLine.ts) judges it a lesson control or a question about the work. Anything else
+   is dropped on the Mac.
+2. It is handled by `lessonLineIn` (App.tsx): not sure (`trusted: false`), and it can only act inside the lesson.
+   "Not about the lesson" from the door does nothing. No new picture of the screen, no task, no leaving.
+3. The voice is at the student's usual level (not `tooFar`), longer than a cough, and at most 9 s.
+4. Audio is never sent for this. Only the text, and only to answer or route the lesson line.
+Widened the same evening (Jake: "go"): the same holds for a line that BEGINS within 20 s of him finishing a
+line while a lesson is open, with one part or several ("Ready for part B?" ... "do part b for me"). Limits, from the independent
+review: two such lines in a row at most, then the name is needed again; nothing is read this way until this Mac
+knows the student's usual loudness; his own words coming back are dropped (`isEchoOfAny`) and raise the bar to
+interrupt him; the line is never sure, even if a "Milo, ..." turn arrives while the router is answering.
+Second independent review (Dec 8, late): the 20 s is measured from THIS line's own start (a line the wake engine
+opens later never inherits an older line's start time); an echo is only possible while he talks or in the 1.5 s
+after he stops, so a later reply that repeats his words ("I'm ready for part B") is the student's; an off-topic
+question with one math word and a person or outside thing in it ("how do I add you on snapchat") is dropped; and
+"do part B" always runs the calculator (a shortcut that let a part stand on its lesson's earlier check was removed:
+three reviews each found wrong answers it would have passed as checked).
+Third pass (Dec 9): "stop" is the whole line (`isStop`), never a line that begins with "wait"; and a line he
+began to speak during, or that starts or ends while he is speaking, is echo-checked like one said over him.
+Also: "Milo" said alone, then the request begun before the on-Mac name check answered: the line in progress when
+the EXACT name is confirmed is the request (`promoteLine`), only if it is under 3 s old and the app's window is open.
+Unchanged: no lesson open, and not right after he spoke or over him, means a line with no "Milo" goes nowhere. The real-app
+smoke test (nobody says Milo, nothing about listening goes to the cloud) is unchanged and must stay green.
+Check: `npx vitest run tests/lessonLine.test.ts`. On the Mac: interrupt him with "why do we divide?" (answered,
+log shows `barge_line` then `lesson_line`), and with "what do you want for dinner?" (he says how to reach him,
+log shows `barge_dropped`, no `lesson_line`).

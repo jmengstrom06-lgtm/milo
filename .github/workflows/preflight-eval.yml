@@ -24,7 +24,7 @@ jobs:
       - name: Real-AI budget
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "5"
+          MILO_DAILY_MAX_USD: "8"
           MILO_MONTH_MAX_USD: "90"
         run: node tools/daily-spend.cjs check full '["preflight"]'
       - name: Preflight evals (real AI)

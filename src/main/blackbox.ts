@@ -59,11 +59,14 @@ export const wordsQuiet = () => Date.now() < quietUntil;
 // for keys that sometimes carry free text (why, reason, result, step) only if it's one of Milo's own known labels.
 // Every other string, under any key, at any depth, becomes its length.
 const LABEL = /^[\w.:-]{1,40}$/;
-const LABEL_KEYS = new Set(["src", "ev", "kind", "mode", "status", "engine", "engines", "version", "platform", "arch", "electron", "node", "trigger", "keywordGuess", "stage"]);
+// (req / how / mark / line: the timing marks, src "lat" (src/main/latency.ts): a request id like "r12", how it was
+// routed or looked, which progress line. Code-made labels only, never words.)
+const LABEL_KEYS = new Set(["src", "ev", "kind", "mode", "status", "engine", "engines", "version", "platform", "arch", "electron", "node", "trigger", "keywordGuess", "stage", "req", "how", "mark", "line"]);
 const CODE_LABEL_KEYS = new Set(["why", "reason", "result", "step", "control"]);
 const CODE_LABELS = new Set([
   "no_wake_word", "too_short", "too_quiet_not_you", "no_words", "busy", "timeout", "error", "resting", "not_ready", "empty_text",
   "unavailable", "woke", "no", "ok", "flux_end_of_turn", "flux_forced", "silence", "your_voice_stopped", "too_long_cap",
+  "woke_alone", "woke_fuzzy", "after_name", "mic_closed", "wake_only", // (Dec 4: the wake gate's newer answers; labels, never speech)
   "push_to_talk_send", "flux_silent_fallback", "pill", "voice", "typed", "key", "smoke", "paused", "quit", "mic_off", "mic_on",
 ]);
 export function redactWords(v: unknown, key = ""): unknown {

@@ -26,7 +26,9 @@ import { closeLocalVoice, exitSafely } from "./onDevice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips, oldLogCount, deleteOldLogs, quietWords } from "./blackbox";
 import { Quitter, startQuitWatchdog } from "./quit";
 import { checkWake, sweepWakeTemp } from "./wakeGate";
-import { localEars } from "./onDevice";
+import { WakeEngine, wakeModelDir } from "./wakeEngine";
+import { localEars, onQuickFail, onQuickProven } from "./onDevice";
+import { quickProof, quickProofOk, quickState } from "./whisper";
 import { closeFlux, fluxAvailable, forceEndTurn, onFlux, openFlux, sendAudio } from "./flux";
 import { macSpeak } from "./macvoice";
 import { bridgeConnected, call as ext, onExtensionConnected, registerNativeHost, startBridge } from "./bridge";
@@ -37,6 +39,7 @@ import { findAssignment } from "./assignmentMatch";
 import { undoChanges, type Change, type DocIO } from "./docAgent";
 import { runWebTask } from "./webagent";
 import { registerKit } from "./kitipc";
+import { screenSeen, seenFromLocate } from "./taskClass";
 import { registerLibrary } from "./library";
 import { quitAfterTest, runSelfTest, selfTestOn } from "./selftest";
 import { jobBenchOn, quitAfterBench, runJobBench } from "./jobbench";
@@ -81,7 +84,11 @@ import { clearPaper, loadPaper, pendingOf, saveDir, savePaper } from "./writeSav
 import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
-import { callTool } from "./brain";
+import { callTool, doPartFromText } from "./brain";
+import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
+import { ReplayRecorder } from "./replayRecord";
+import { coarseW, fineW, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
+import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
 import { models } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
@@ -106,11 +113,11 @@ import { allowed as ruleAllows, cleanPolicy, holdBackLine, ruleFor, type Act, ty
 import { loadRules, saveRule } from "./classRulesStore";
 import { setStudentContext, type StudentContext } from "./studentContext";
 import { checklist, problems, type FixKind, type Probe } from "./checkup";
-import { clampRect, decideTarget, namesATarget, worthFocusing } from "./areaRules";
+import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
-import { Action, askMilo, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult } from "./brain";
+import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
 
 // Milo's name everywhere macOS shows it (the app menu, Activity Monitor in a dev run): never "Electron".
@@ -122,7 +129,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
-const QUIET = new Set(["milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check"]);
+const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed"]);
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -217,7 +224,7 @@ type Shot = {
 };
 let lastShot: Shot | null = null;
 
-async function captureScreen(): Promise<{ ok: true; shot: Shot } | { ok: false; text: string }> {
+async function captureScreen(quiet = false): Promise<{ ok: true; shot: Shot } | { ok: false; text: string }> {
   if (isPaused()) return { ok: false, text: PAUSED_TEXT };
   if (smokeOn()) return { ok: false, text: SCREEN_PERMISSION_HELP }; // smoke test: never ask macOS for screen recording
   const display = screen.getPrimaryDisplay();
@@ -229,8 +236,11 @@ async function captureScreen(): Promise<{ ok: true; shot: Shot } | { ok: false; 
   }
 
   // Content protection should hide Milo already; fade him out for the shot as a backup.
-  overlay?.setOpacity(0);
-  await sleep(70);
+  // (quiet: a background look at the page while he is talking. No fade, so his box never blinks; content protection hides him.)
+  if (!quiet) {
+    overlay?.setOpacity(0);
+    await sleep(70);
+  }
   try {
     const sources = await desktopCapturer.getSources({
       types: ["screen"],
@@ -243,12 +253,12 @@ async function captureScreen(): Promise<{ ok: true; shot: Shot } | { ok: false; 
     }
     const full = src.thumbnail;
     const shot: Shot = { full, pxPerPt: full.getSize().width / bounds.width, bounds, workArea };
-    lastShot = shot;
+    if (!quiet) lastShot = shot;
     return { ok: true, shot };
   } catch (err) {
     return { ok: false, text: `I couldn't see your screen: ${(err as Error).message}` };
   } finally {
-    overlay?.setOpacity(1);
+    if (!quiet) overlay?.setOpacity(1); // (a quiet look never faded him, and must not un-fade him under another capture)
   }
 }
 
@@ -305,7 +315,8 @@ async function focusFor(
   shot: Shot,
   small: { b64: string; size: { width: number; height: number }; k: number },
   said = "",
-  named = true
+  named = true,
+  quiet = false // (a check before anything is shown: never flash the area)
 ): Promise<{ box: ScreenRect | null; how: string; label?: string } | { ask: { question: string; options: { label: string; box: ScreenRect }[]; redo: string } }> {
   const k = small.k * shot.pxPerPt;
   const toPx = (b: ScreenRect) => clampRect({ x: (b.x - shot.bounds.x) * k, y: (b.y - shot.bounds.y) * k, width: b.width * k, height: b.height * k }, small.size.width, small.size.height);
@@ -318,7 +329,7 @@ async function focusFor(
     const d = decideTarget(r && r.ok ? r.data : null);
     bb("area", "named", { said: said.slice(0, 80), named: namesATarget(said), kind: d.kind, regions: r && r.ok ? r.data.regions?.length ?? 0 : -1, pick: r && r.ok ? r.data.pick : null, label: d.kind === "one" ? d.label : undefined });
     if (d.kind === "one") {
-      overlay?.webContents.send("milo:area-flash", { box: screenToOverlay(toScreen(d.box)), label: d.label });
+      if (!quiet) overlay?.webContents.send("milo:area-flash", { box: screenToOverlay(toScreen(d.box)), label: d.label });
       return { box: clampRect(d.box, small.size.width, small.size.height), how: "named", label: d.label };
     }
     if (d.kind === "ask") return { ask: { question: "Which one?", options: d.options.map((o) => ({ label: o.label, box: screenToOverlay(toScreen(o.box)) })), redo: said } };
@@ -401,6 +412,31 @@ setInterval(() => {
 }, 120);
 
 ipcMain.handle("milo:ask", (_e, history: ChatMessage[]) => askMilo(history));
+// The answer streamed to the page as it's written (his voice starts on the first sentence). remember=false: an
+// answer started early, noted only if the page uses it (milo:ask-used).
+const earlyAsks = new Map<string, { history: ChatMessage[]; text: string }>();
+const askStops = new Map<string, AbortController>();
+ipcMain.handle("milo:ask-stream", async (e, id: string, history: ChatMessage[], remember?: boolean) => {
+  const key = String(id ?? "").slice(0, 40);
+  const ctl = new AbortController();
+  askStops.set(key, ctl);
+  const r = await askMiloStream(Array.isArray(history) ? history : [], (piece) => e.sender.send("milo:ask-chunk", { id: key, text: piece }), remember !== false, ctl.signal).finally(() => askStops.delete(key));
+  if (remember === false && r.ok) {
+    earlyAsks.set(key, { history, text: r.text });
+    if (earlyAsks.size > 8) earlyAsks.delete(earlyAsks.keys().next().value as string);
+  }
+  return r;
+});
+// "stop", or an early answer nobody needs (the router said it's not chat, the card was cancelled): stop paying for it
+ipcMain.on("milo:ask-abort", (_e, id: string) => {
+  askStops.get(String(id ?? ""))?.abort();
+  earlyAsks.delete(String(id ?? ""));
+});
+ipcMain.on("milo:ask-used", (_e, id: string) => {
+  const a = earlyAsks.get(String(id ?? ""));
+  earlyAsks.delete(String(id ?? ""));
+  if (a) noteChat(a.history, a.text);
+});
 ipcMain.handle("milo:route", (_e, text: string, ctx?: RouteCtx) => classify(String(text ?? ""), { ...(ctx && typeof ctx === "object" ? ctx : {}), convo: routeLine(convo.snapshot()) || undefined }));
 // The one conversation state (convoState.ts): every turn is resolved here first ("the second one", "what about
 // bio", "yes"), and the renderer tells it what it showed and did. The class list is read only when it can matter,
@@ -447,13 +483,420 @@ ipcMain.on("milo:convo-note", async (_e, n: ConvoNote) => {
 
 type Box = { x: number; y: number; width: number; height: number };
 
-ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null) => {
+// The problem's patch of screen as it looked when he read it. When the page moves (a scroll, a dragged window)
+// the problem is found again from a fresh screenshot, ON this Mac (src/main/pageFollow.ts): the box follows it.
+// Not on screen = no box (never a box in the wrong place), and it comes back by itself.
+type Region = {
+  /** the problem's box when the lesson looked (points, overlay space): the parts' boxes are relative to it */
+  from: Box;
+  /** its box in the picture `fol` was made from (the lesson's, or a later "look again") */
+  box: Box;
+  /** the screenshot it was set from (the same picture and box = the same region: its state is kept) */
+  src: WeakRef<object>;
+  print: Buffer | null;
+  fol: Follow | null;
+  pxPerPt: number;
+  label: string;
+  request: string;
+  app: string;
+  last: Found | null;
+  relocAt: number;
+  relocs: number;
+};
+let lessonRegion: Region | null = null;
+const recorder = new ReplayRecorder(path.join(LOG_DIR, "replay"));
+function regionPrint(shot: Shot, box: Box): Buffer | null {
+  try {
+    const img = shot.full.getSize();
+    const x = Math.max(0, Math.round((box.x + shot.workArea.x - shot.bounds.x) * shot.pxPerPt));
+    const y = Math.max(0, Math.round((box.y + shot.workArea.y - shot.bounds.y) * shot.pxPerPt));
+    const width = Math.min(img.width - x, Math.round(box.width * shot.pxPerPt));
+    const height = Math.min(img.height - y, Math.round(box.height * shot.pxPerPt));
+    if (width < 20 || height < 20) return null;
+    return shot.full.crop({ x, y, width, height }).resize({ width: 64, height: 40, quality: "good" }).toBitmap();
+  } catch {
+    return null;
+  }
+}
+const grayOf = (img: Electron.NativeImage): Gray => {
+  const z = img.getSize();
+  return toGray(img.toBitmap(), z.width, z.height);
+};
+/** The screenshot at the three sizes the follower uses. */
+function viewsOf(shot: Shot): Views {
+  const w = shot.full.getSize().width;
+  return { full: grayOf(shot.full), coarse: grayOf(shot.full.resize({ width: coarseW(w), quality: "good" })), fine: grayOf(shot.full.resize({ width: fineW(w), quality: "good" })) };
+}
+const boxPx = (shot: Shot, box: Box) => ({ x: (box.x + shot.workArea.x - shot.bounds.x) * shot.pxPerPt, y: (box.y + shot.workArea.y - shot.bounds.y) * shot.pxPerPt, width: box.width * shot.pxPerPt, height: box.height * shot.pxPerPt });
+function followOf(shot: Shot, box: Box): Follow | null {
+  try {
+    return startFollow(viewsOf(shot), boxPx(shot, box));
+  } catch {
+    return null;
+  }
+}
+/** The lesson is about this box, seen in this picture. (null = no lesson region) */
+function setRegion(shot: Shot, box: Box | null, label = "", request = ""): void {
+  if (!box) return void (lessonRegion = null);
+  const was = lessonRegion;
+  // the same lesson, the same picture (the streamed look sets it when the problem is found, and again at the end)
+  if (was && was.src.deref() === shot.full && was.box.x === box.x && was.box.y === box.y && was.box.width === box.width && was.box.height === box.height && was.from === was.box) return void (was.label ||= label);
+  const r: Region = { from: box, box, src: new WeakRef(shot.full), print: regionPrint(shot, box), fol: followOf(shot, box), pxPerPt: shot.pxPerPt, label, request, app: "", last: null, relocAt: 0, relocs: 0 };
+  lessonRegion = r;
+  if (r.fol && recorder.on) recorder.start(grayOf(shot.full), boxPx(shot, box), shot.pxPerPt, label); // (only with MILO_RECORD=1)
+  if (!r.fol) bb("lesson", "box_follow_off", { why: "no_picture" });
+  else bb("lesson", "box_follow", { bands: r.fol.pieces.length - 1 }); // (0 bands = a cut-off problem can't be followed) // (a blank patch: the old moved / not moved check is used)
+  // the app they are working in, never Milo himself (the tracker above looks every few seconds; the front app
+  // right now is newer)
+  r.app = workWindow?.app ?? "";
+  void frontApp().then((a) => void (a && !MILO_APP.test(a) && (r.app = a))).catch(() => {});
+}
+// The main display, for the live screen feed the box follows (src/renderer/screenFeed.ts). Only its id and
+// geometry: no picture is taken here.
+ipcMain.handle("milo:feed-source", async () => {
+  if (isPaused() || smokeOn()) return null;
+  if (recorder.on) return null; // (recording for the replay tests: the screenshots are what gets recorded)
+  if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") return null;
+  try {
+    const display = screen.getPrimaryDisplay();
+    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } });
+    const src = sources.find((x) => x.display_id === String(display.id)) ?? sources[0];
+    if (!src) return null;
+    const { bounds, workArea, scaleFactor } = display;
+    return { id: src.id, width: Math.round(bounds.width * scaleFactor), height: Math.round(bounds.height * scaleFactor), ptWidth: bounds.width, offX: workArea.x - bounds.x, offY: workArea.y - bounds.y };
+  } catch {
+    return null;
+  }
+});
+ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: string) => {
+  if (!goodBox(box)) return { ok: false };
+  const epoch = regionEpoch;
+  const cap = await captureScreen(true);
+  if (!cap.ok || epoch !== regionEpoch) return { ok: false };
+  setRegion(cap.shot, { x: +box.x, y: +box.y, width: +box.width, height: +box.height }, String(label ?? "").slice(0, 12), String(request ?? ""));
+  return { ok: true };
+});
+// The lesson is over (or a new look starts): nothing is watched, and "look again" has nothing to act on.
+let regionEpoch = 0; // one per clear: a region-set that was still taking its picture when the lesson changed is dropped
+ipcMain.on("milo:region-clear", () => {
+  regionEpoch++;
+  lessonRegion = null;
+  recorder.stop();
+});
+type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; skip?: boolean; quick?: boolean; cap?: number };
+function regionReply(R: Region, r: Found, settled: boolean, ms: number): RegionReply {
+  const to = r.found ? { x: R.box.x + r.dx / R.pxPerPt, y: R.box.y + r.dy / R.pxPerPt, width: R.box.width, height: R.box.height } : null;
+  // what can be seen of it, top and bottom, on screen (points): boxes are drawn only inside this
+  const vis = r.found && r.vis && to ? { top: to.y + r.vis.y0 / R.pxPerPt, bottom: to.y + r.vis.y1 / R.pxPerPt } : null;
+  return { ok: true, moved: !r.found, found: r.found, from: R.from, to, vis, partial: r.found && r.partial, settled, ms };
+}
+const STILL: RegionReply = { ok: true, moved: false, found: true, from: null, to: null, partial: false, settled: true, ms: 0 };
+/** Nothing to say this time (no lesson region, or "look again" just replaced it): the renderer changes nothing. */
+const SKIP: RegionReply = { ...STILL, skip: true };
+const sameFound = (a: Found | null, b: Found) => !!a && a.found === b.found && (!a.found || !b.found || (a.dx === b.dx && a.dy === b.dy && a.vis?.y0 === b.vis?.y0 && a.vis?.y1 === b.vis?.y1));
+/** Where is the problem now? Local screenshots only: no AI, nothing leaves the Mac. */
+ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
+  const R = lessonRegion;
+  if (!R) return SKIP;
+  const t0 = Date.now();
+  if (!R.fol) {
+    // nothing to recognize in the patch: the old check (moved = no box)
+    if (!R.print) return STILL;
+    const cap = await captureScreen(true);
+    if (!cap.ok) return STILL; // can't see (paused, no permission): leave the box as it is
+    const moved = regionMoved(R.print, regionPrint(cap.shot, R.box));
+    if (moved) bb("lesson", "region_moved", {});
+    return { ...STILL, moved, found: !moved, from: R.from, to: moved ? null : R.box };
+  }
+  const fol = R.fol;
+  const cpu0 = process.cpuUsage();
+  const cost = () => {
+    const c = process.cpuUsage(cpu0);
+    return Math.round((c.user + c.system) / 1000); // CPU milliseconds this check used in this process
+  };
+  const stale = () => lessonRegion !== R || R.fol !== fol; // the lesson ended, or "look again" replaced the picture meanwhile
+  // ONE screenshot per check (Dec 7, Jake's Mac: each screenshot takes about 0.3 s whatever its size, and a check
+  // that took three made the box 1 to 2 s late).
+  const cap = await captureScreen(true);
+  if (stale()) return SKIP;
+  if (!cap.ok) return R.last ? regionReply(R, R.last, true, 0) : STILL; // can't see: leave the box as it is
+  const capMs = Date.now() - t0;
+  // Still exactly where it was? Only the problem's own patch is read (cheap). Otherwise: a proper look.
+  let r: Found | null = null;
+  if (R.last?.found) {
+    try {
+      r = followStill(fol, patchOf(cap.shot, fol));
+    } catch {
+      r = null;
+    }
+  }
+  const quick = !!r;
+  r ??= follow(fol, viewsOf(cap.shot));
+  if (recorder.on && !sameFound(R.last, r)) recorder.frame(grayOf(cap.shot.full), r); // (only with MILO_RECORD=1)
+  const settled = sameFound(R.last, r);
+  if (!settled) bb("lesson", r.found ? "box_moved" : "box_hidden", { ...(r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : { why: "not_on_screen" }), ms: Date.now() - t0, cap: capMs });
+  R.last = r;
+  return { ...regionReply(R, r, settled, cost()), quick, cap: capMs };
+});
+/** The full-size screenshot with only the problem's patch filled in (where it was found last, plus a pixel around):
+ *  all the quick "still there?" question needs. */
+function patchOf(shot: Shot, fol: Follow): Gray {
+  const z = shot.full.getSize();
+  const whole = fol.pieces[0].full;
+  const x0 = Math.max(0, fol.last.x - 2), y0 = Math.max(0, fol.last.y - 2);
+  const x1 = Math.min(z.width, fol.last.x + whole.w + 2), y1 = Math.min(z.height, fol.last.y + whole.h + 2);
+  const out: Gray = { w: z.width, h: z.height, d: new Uint8Array(z.width * z.height) };
+  if (x1 - x0 < 8 || y1 - y0 < 8) return out;
+  const part = grayOf(shot.full.crop({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 }));
+  for (let y = 0; y < part.h; y++) out.d.set(part.d.subarray(y * part.w, (y + 1) * part.w), (y0 + y) * z.width + x0);
+  return out;
+}
+// "Look again": the problem isn't where the Mac can find it (zoomed, resized, a different layout). ONE small call
+// finds it in a fresh picture. Only ever on the student's own move (a tap, "next", "part C"): a picture of the
+// screen is never sent on its own because the page changed. At most once per RELOCATE_MS.
+const RELOCATE_MS = 10_000;
+const RELOCATE_MAX = 12;
+ipcMain.handle("milo:region-relocate", async (): Promise<{ ok: boolean; why?: string; from?: Box; to?: Box; vis?: { top: number; bottom: number } | null; changed?: boolean }> => {
+  const R = lessonRegion;
+  if (!R) return { ok: false, why: "no_lesson" };
+  if (Date.now() - R.relocAt < RELOCATE_MS) return { ok: false, why: "too_soon" };
+  if (R.relocs >= RELOCATE_MAX) return { ok: false, why: "too_many" };
+  // Only the app the lesson looked at is ever photographed for this. Milo in front (they just tapped him) counts
+  // as the app they were working in before the tap. Not known = no.
+  const frontNow = await frontApp().catch(() => "");
+  const front = MILO_APP.test(frontNow) ? (workWindow?.app ?? "") : frontNow;
+  if (!R.app || !front || front !== R.app) return { ok: false, why: R.app && front ? "other_app" : "unknown_app" };
+  const cap = await captureScreen(true);
+  if (!cap.ok || lessonRegion !== R) return { ok: false, why: "no_screen" };
+  R.relocAt = Date.now();
+  R.relocs++;
+  const fj = await focusedJpeg(cap.shot, 1568, R.request, false);
+  const m = pxMap(cap.shot, fj.small.k);
+  bb("cost", "extra_call", { why: "box_relocate", call: "locate" });
+  const t0 = Date.now();
+  const res = await locateProblem(fj.small.b64, fj.small.size, R.request, {}).catch(() => null);
+  if (lessonRegion !== R) return { ok: false, why: "no_lesson" };
+  const d = res && res.ok ? res.data : null;
+  const box = d && d.found !== false && goodBox(d.target) ? m.toPt(d.target) : null;
+  const label = String(d?.target_label ?? "").slice(0, 12);
+  const done = (found: boolean, why: string, extra: Record<string, unknown> = {}) => void bb("lesson", "box_relocate", { found, why, ms: Date.now() - t0, ...extra });
+  if (!box) return done(false, "not_found"), { ok: false, why: "not_found" };
+  // the SAME problem, by its printed label. No label to go by (the lesson's or this look's): it can't be told, so
+  // the boxes are not moved; the student is asked instead.
+  if (R.label && label && !sameProblem({ label, target: box }, { label: R.label, box: null })) return done(false, "other_problem"), { ok: false, why: "other_problem" };
+  // the same size = it only moved; the same shape = zoomed (the parts' boxes scale with it); else the page changed
+  const sized = Math.abs(box.width - R.from.width) / R.from.width <= 0.03 && Math.abs(box.height - R.from.height) / R.from.height <= 0.03;
+  if (!R.label || !label || (!sized && !sameShape(R.from, box))) {
+    // nothing is moved or replaced: the box stays hidden until they tap "Look again" on the question
+    done(true, !R.label || !label ? "no_label" : "new_layout", { changed: true });
+    return { ok: true, changed: true };
+  }
+  // The picture is a few seconds old by now (the call took that long): where is the problem at this moment?
+  const fol = followOf(cap.shot, box);
+  const fresh = fol ? await captureScreen(true) : null;
+  if (lessonRegion !== R) return { ok: false, why: "no_lesson" };
+  const now = fol && fresh && fresh.ok ? follow(fol, viewsOf(fresh.shot)) : null;
+  if (!fol || !now || !now.found) return done(false, "moved_meanwhile"), { ok: false, why: "moved_meanwhile" };
+  R.box = box;
+  R.print = regionPrint(cap.shot, box);
+  R.fol = fol;
+  R.pxPerPt = cap.shot.pxPerPt;
+  R.last = now;
+  done(true, "ok", { zoom: Math.round((box.width / R.from.width) * 100) });
+  const reply = regionReply(R, now, true, 0);
+  return { ok: true, from: R.from, to: reply.to ?? box, vis: reply.vis ?? null, changed: false };
+});
+
+// The screen, captured early: while the "Got it" card counts down, a request that will need the screen has its
+// picture taken already (quietly, nothing leaves the Mac). A look within a few seconds uses it instead of waiting.
+let preShot: { shot: Shot; at: number } | null = null;
+// longer than the card's longest pause (4 s, listenFlow AUTO_GO_CHANGE_MS) plus a beat; an unused shot is dropped then
+const PRESHOT_MS = 6000;
+ipcMain.handle("milo:precapture", async () => {
+  const c = await captureScreen(true);
+  const mine = c.ok ? { shot: c.shot, at: Date.now() } : null;
+  preShot = mine;
+  if (mine) setTimeout(() => preShot === mine && (preShot = null), PRESHOT_MS + 100); // (never kept around unused)
+  return { ok: c.ok };
+});
+
+// ---- "look at problem 37" before the lesson is asked for: the picture and the small locate call only ----------
+// The bare ask ("teach it, or do it?") and a do-mode card's countdown run these while the student decides; the
+// lesson itself (the expensive call) starts only once they have. Dropped on cancel and after PREP_MS.
+type Prep = { request: string; shot: Shot; small: { b64: string; size: { width: number; height: number }; k: number }; m: ReturnType<typeof pxMap>; pointer?: { x: number; y: number }; locP: Promise<Located | null>; at: number };
+let prepared: Prep | null = null;
+const PREP_MS = 60_000;
+const askKey = (t: string) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** Start the locate call (and the "Which one?" check when no area is picked) on one picture. */
+async function startLocate(shot: Shot, cursor: { x: number; y: number }, request: string): Promise<Prep> {
+  // the window they're working in (or the picked area), no AI: the locate call finds the problem itself
+  const fj = await focusedJpeg(shot, 1568, request, false);
+  const m = pxMap(shot, fj.small.k);
+  const pointer = m.pointer(cursor);
+  // "Which one?" only when two windows could plausibly hold it (a local check first: the front window leaves
+  // room for others). Quiet: nothing flashes. Its pick is what the locate call then looks at.
+  const plausible = needsWhichCheck({ picked: !!pickedArea, front: workWindow?.box ?? null, screen: shot.bounds });
+  const prep: Prep = { request, shot, small: fj.small, m, pointer, locP: Promise.resolve(null), at: Date.now() };
+  prep.locP = (async (): Promise<Located | null> => {
+    let small = fj.small;
+    // Side by side, not one after the other (Dec 6: the box took ~5 s, half of it this check): the locate call
+    // starts on the picture as it is; the "which one?" check decides whether its answer stands.
+    const firstP = locateProblem(small.b64, small.size, request, { pointer });
+    let r: Awaited<typeof firstP> | null = null;
+    if (plausible) {
+      const which = await focusFor(shot, toJpeg(shot.full, 1568), request, true, true).catch(() => null);
+      if (which && "ask" in which) {
+        void firstP.catch(() => {}); // (its answer is not used: he has to ask which window first)
+        bb("cost", "extra_call", { why: "locate_before_ask", call: "locate" });
+        return { found: false, box: null, label: "", problemText: "", parts: [], which: which.ask };
+      }
+      if (which && which.box && which.how === "named") {
+        // the one region it picked: everything else dimmed, so the lesson looks there
+        const resized = small.k < 1 ? shot.full.resize({ width: small.size.width, height: small.size.height, quality: "best" }) : shot.full;
+        small = { ...small, b64: dimOutside(resized, which.box).toJPEG(85).toString("base64") };
+        prep.small = small;
+        const first = await firstP;
+        const t = first.ok && first.data && first.data.found !== false && goodBox(first.data.target) ? first.data.target : null;
+        if (inRegion(t, which.box)) r = first; // it found the problem in that region: no second look
+        else {
+          bb("cost", "extra_call", { why: "locate_other_region", call: "locate" });
+          r = await locateProblem(small.b64, small.size, request, { pointer });
+        }
+      }
+    }
+    r ??= await firstP;
+    if (!r.ok) return null;
+    const d = r.data ?? ({ found: false } as ProblemFound);
+    const box = d.found !== false && goodBox(d.target) ? m.toPt(d.target) : null;
+    const parts = (Array.isArray(d.parts) ? d.parts : []).filter((p) => p && goodBox(p)).map((p) => ({ label: String(p.label ?? ""), starts: String(p.starts ?? ""), box: m.toPt(p) }));
+    const loc = { found: !!box, box, label: String(d.target_label ?? "").slice(0, 12), problemText: String(d.problem_text ?? "").slice(0, 1500), parts };
+    // what's on screen, for the class hints (suggest() used to note it before the direct path): no new AI call
+    const seen = seenFromLocate(loc);
+    if (seen) screenSeen.note(seen);
+    return loc;
+  })();
+  bb("lesson", "locate_start", { which: plausible });
+  return prep;
+}
+ipcMain.handle("milo:look-prepare", async (_e, request: string) => {
+  const c = await captureScreen(true);
+  if (!c.ok) return { ok: false };
+  const p = await startLocate(c.shot, screen.getCursorScreenPoint(), String(request ?? ""));
+  prepared = p;
+  setTimeout(() => prepared === p && (prepared = null), PREP_MS);
+  const loc = await p.locP;
+  if (prepared !== p) return { ok: false }; // dropped meanwhile (cancelled, or another ask)
+  if (loc?.which) return { ok: false, which: true }; // (kept: the look asks "Which one?" from it, no second check)
+  return loc?.box ? { ok: true, box: loc.box, label: loc.label } : { ok: false };
+});
+ipcMain.on("milo:look-prepare-drop", () => void (prepared = null));
+/** The prepared picture and locate call for this ask, if they are still good (same words, recent, page not moved). */
+async function takePrepared(request: string): Promise<Prep | null> {
+  const p = prepared;
+  prepared = null;
+  if (!p || Date.now() - p.at > PREP_MS) return null;
+  // the same ask: the same words, or the same problem by its number ("do number 5 for me" / "do number 5")
+  if (askKey(p.request) !== askKey(request) && (!problemKey("", p.request) || problemKey("", p.request) !== problemKey("", request))) return null;
+  // ALWAYS: has the page moved since that picture? (the problem's patch if it's known, else the whole screen; a
+  // local look, no AI). Moved, or can't tell: a fresh picture instead.
+  const loc = await Promise.race([p.locP, sleep(0).then(() => undefined)]);
+  const wa = p.shot.workArea;
+  const patch = loc?.box ?? { x: 0, y: 0, width: wa.width, height: wa.height };
+  const now = await captureScreen(true);
+  if (!now.ok || regionMoved(regionPrint(p.shot, patch), regionPrint(now.shot, patch))) {
+    bb("lesson", "prepared_stale", {});
+    return null;
+  }
+  return p;
+}
+
+async function freshShot(): Promise<{ ok: true; shot: Shot; early: boolean } | { ok: false; text: string }> {
+  const p = preShot;
+  preShot = null;
+  if (p && Date.now() - p.at < PRESHOT_MS && !isPaused()) {
+    lastShot = p.shot;
+    return { ok: true, shot: p.shot, early: true };
+  }
+  const c = await captureScreen();
+  return c.ok ? { ...c, early: false } : c;
+}
+
+type LookResult = { ok: true; lesson: TeachResult; box: Box | null; others: { label: string; box: Box }[]; area: boolean; label: string; plan: ReturnType<typeof planLesson> | null; cached?: boolean; streamed?: boolean } | { ok: false; text: string; asked?: boolean };
+// Same problem, same screen, within 10 minutes: the lesson is reused (src/main/lookFast.ts).
+const lookCache = new LessonCache<LookResult>();
+
+// "Do part B for me" inside a lesson: from the problem text he already has. No screenshot is taken here.
+ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknown; part?: unknown; taught?: unknown }) => {
+  const problem = typeof a?.problem === "string" ? a.problem : "";
+  const part = typeof a?.part === "string" ? a.part.slice(0, 4) : "";
+  if (problem.trim().length < 20 || !part) return { ok: false as const, why: "no_text" };
+  const t0 = Date.now();
+  const r = await doPartFromText({ problem, topic: typeof a.topic === "string" ? a.topic : "", part, taught: typeof a.taught === "string" ? a.taught : "" });
+  if (!r.ok || !r.data?.ok || !Array.isArray(r.data.steps) || !r.data.steps.length) {
+    bb("lesson", "part_do", { ok: false, part, ms: Date.now() - t0, why: r.ok ? "not_enough_text" : "ai" });
+    return { ok: false as const, why: r.ok ? "not_enough_text" : "ai" };
+  }
+  const steps = r.data.steps.filter((s) => s && typeof s.say === "string" && s.say.trim()).slice(0, 5).map((s) => ({ say: String(s.say), write: String(s.write ?? "") }));
+  const answer = String(r.data.answer ?? "");
+  // Always the calculator. (Dec 8 to 9: a shortcut here let a part's answer stand on the check its lesson had
+  // already passed, to save about four seconds. Three independent reviews each found wrong answers it would have
+  // handed over as checked: matching sets of numbers cannot tell a right answer from a wrong one built from the
+  // same numbers. It is gone. Speed for this comes from somewhere that cannot be wrong.)
+  // the same calculator check a lesson gets; a mismatch means the caller looks again the full way (never a wrong answer said as checked)
+  const v = await checkMath(`${a.topic ?? ""}\n${problem}\nPart ${part}:\n${steps.map((s) => s.write || s.say).join("\n")}`, answer, undefined, undefined, problem).catch(() => ({ status: "unchecked" as const }));
+  bb("lesson", "part_do", { ok: v.status !== "mismatch", part, steps: steps.length, math: v.status, ms: Date.now() - t0 });
+  if (v.status === "mismatch" || !steps.length) return { ok: false as const, why: "math" };
+  // could not be checked (the calculator was not available): he says so, as a lesson does
+  if (v.status === "unchecked") steps.push({ say: "I couldn't double-check that one with my calculator, so check the last number yourself.", write: "" });
+  return { ok: true as const, steps, answer };
+});
+ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null, opts?: { stream?: boolean } | null) => {
   // Where the mouse is right now (so "this one" means the question you're hovering).
   const cursor = screen.getCursorScreenPoint();
-  const cap = await captureScreen();
+  const send = (ev: Record<string, unknown>) => overlay?.webContents.send("milo:look-progress", ev);
+  const prep = opts?.stream === true && !focus && !again ? await takePrepared(String(request ?? "")) : null;
+  if (prep) lastShot = prep.shot;
+  const cap = prep ? { ok: true as const, shot: prep.shot, early: true } : await freshShot();
   if (!cap.ok) return cap;
+  send({ kind: "captured", early: cap.early });
   const { shot } = cap;
-  // a hovered box from the page wins; otherwise the picked area / the named thing / the work window
+  // reuse only a plain ask: not a hovered box, not "explain it differently", not a picked area (a set of problems)
+  const plain = !focus && !again && !pickedArea;
+  const key = problemKey(mode, String(request ?? ""));
+  if (plain) {
+    const hit = lookCache.get(key, (print, box) => !regionMoved(print, regionPrint(shot, box)));
+    if (hit && hit.ok) {
+      bb("lesson", "reused", { mode });
+      setRegion(shot, hit.box ?? null, hit.label ?? "", String(request ?? ""));
+      return { ...hit, cached: true };
+    }
+  }
+  const r: LookResult = plain && opts?.stream === true ? await lookStreamed(prep ?? (await startLocate(shot, cursor, String(request ?? ""))), cursor, mode, String(request ?? ""), send) : await lookFull(shot, cursor, mode, request, focus, again ?? null);
+  if (plain && r.ok && r.lesson.found && r.box && !r.area) lookCache.put(key, r.box, regionPrint(shot, r.box), { ...r, cached: undefined, streamed: undefined });
+  return r;
+});
+/** A new lesson can't be the old one: "explain it differently" and a scrolled page drop the reuse. */
+ipcMain.on("milo:look-forget", () => lookCache.clear());
+
+/** Screenshot pixels <-> overlay points, for one downscaled picture. */
+function pxMap(shot: Shot, smallK: number) {
+  const k = smallK * shot.pxPerPt;
+  const { bounds, workArea } = shot;
+  return {
+    k,
+    toPx: (b: Box) => ({ x: (b.x + workArea.x - bounds.x) * k, y: (b.y + workArea.y - bounds.y) * k, width: b.width * k, height: b.height * k }),
+    toPt: (b: Box) => ({ x: bounds.x + b.x / k - workArea.x, y: bounds.y + b.y / k - workArea.y, width: b.width / k, height: b.height / k }),
+    pointer: (cursor: { x: number; y: number }) =>
+      cursor.x >= bounds.x && cursor.x <= bounds.x + bounds.width && cursor.y >= bounds.y && cursor.y <= bounds.y + bounds.height ? { x: (cursor.x - bounds.x) * k, y: (cursor.y - bounds.y) * k } : undefined,
+  };
+}
+const goodBox = (b: unknown): b is Box => {
+  const o = b as Box | null;
+  return !!o && [o.x, o.y, o.width, o.height].every((n) => typeof n === "number" && Number.isFinite(n)) && o.width > 4 && o.height > 4;
+};
+
+/** Today's look: the whole lesson in one call, then the checks. (Also the fast look's fallback.) */
+async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode, request: string, focus: Box | null, again: Again | null): Promise<LookResult> {
   const fj = focus ? { ask: false as const, small: toJpeg(shot.full, 1568) } : await focusedJpeg(shot, 1568, String(request ?? ""));
   if (fj.ask) return ASKED;
   const small = fj.small;
@@ -483,12 +926,13 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
     pointer,
     focus: focus ? toPx(focus) : undefined,
     area,
+    again: again && typeof again.previous === "string" ? { previous: again.previous, part: again.part ? String(again.part).slice(0, 2) : undefined, tries: Number(again.tries) || 1, worked: again.worked === true } : undefined,
   });
   if (!lesson.ok) return lesson;
   // Math and science checker: work the answer out in code before saying it. Wrong? Redo it with the computed value.
   const L = lesson.data;
   if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
-    const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64).catch(() => ({ status: "unchecked" as const }));
+    const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? "")).catch(() => ({ status: "unchecked" as const }));
     if (v.status === "mismatch" && v.computed) {
       const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${v.computed.join(", ")} for the final answer, which doesn't match "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, {
         pointer,
@@ -508,8 +952,87 @@ ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box |
     .filter((o) => o && o.width > 4 && o.height > 4)
     .slice(0, 30)
     .map((o) => ({ label: String(o.label).slice(0, 12), box: toPt(o) }));
-  return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12) };
-});
+  // Parts (A, B, C): kept only when they are really printed in the problem and each has its own place. Else one problem.
+  let plan = box
+    ? planLesson(lesson.data, box, (Array.isArray(lesson.data.parts) ? lesson.data.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })))
+    : null;
+  if (plan && box && plan.order.some((v, i) => v !== i)) {
+    // the model wrote the lines out of problem order: put them in A, B, C order (the notebook page shows them in this order)
+    const steps = lesson.data.steps;
+    lesson = { ...lesson, data: { ...lesson.data, steps: plan.order.map((i) => steps[i]) } };
+    plan = planLesson(lesson.data, box, (lesson.data.parts ?? []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })));
+  }
+  setRegion(shot, box, String(lesson.data.target_label ?? "").slice(0, 12), String(request ?? ""));
+  if (plan) bb("lesson", "parts", { claimed: lesson.data.parts?.length ?? 0, kept: plan.parts.length, why: plan.why, again: !!again });
+  return { ok: true, lesson: lesson.data, box, others, area, label: String(lesson.data.target_label ?? "").slice(0, 12), plan };
+}
+
+/** The fast look: one small call finds the problem (the box goes up at once), the lesson streams beside it. */
+async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: Mode, request: string, send: (ev: Record<string, unknown>) => void): Promise<LookResult> {
+  const { shot, small, m, pointer } = prep;
+  const ctl = new AbortController();
+  const { result, live } = await runFastLook<LookResult>({
+    emit: (ev) => {
+      // the box is up: start following the problem now (not only when the lesson ends)
+      if (ev.kind === "located") setRegion(shot, ev.box, ev.label, request);
+      send(ev);
+    },
+    locate: () => prep.locP,
+    stream: async (onHead, onStep, onStepsEnd) => {
+      const reader = new StepReader((h) => onHead({ ...h, ...("target" in h ? { target: goodBox(h.target) ? m.toPt(h.target) : null } : {}), ...(h.parts && h.parts.every((p) => goodBox(p.box)) ? { parts: h.parts.map((p) => ({ ...p, box: m.toPt(p.box!) })) } : { parts: undefined }) }), onStep, onStepsEnd);
+      const r = await streamLesson(small.b64, small.size, mode, request, { pointer }, (json) => reader.feed(json), ctl.signal);
+      if (!r.ok) bb("lesson", "stream_failed", { why: ctl.signal.aborted ? "stopped" : r.text.slice(0, 80) });
+      return r.ok ? r.data : null;
+    },
+    abort: () => ctl.abort(),
+    full: (why) => {
+      bb("cost", "extra_call", { why, call: "lesson" }); // (one extra lesson call at most)
+      return lookFull(shot, cursor, mode, request, null, null);
+    },
+    whichOne: async (which) => {
+      overlay?.webContents.send("milo:target-ask", which);
+      return ASKED;
+    },
+    finish: async (raw, located) => {
+      let L = raw as TeachResult;
+      const extra: { say: string; write: string }[] = [];
+      // the math checker, as today; he is already talking, so a fix is said as one more line, never a silent swap
+      if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
+        const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? "")).catch(() => ({ status: "unchecked" as const }));
+        let fixed = false;
+        if (v.status === "mismatch" && v.computed) {
+          bb("cost", "extra_call", { why: "math_redo", call: "lesson" });
+          const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${v.computed.join(", ")} for the final answer, which doesn't match "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, { pointer });
+          if (redo.ok && redo.data.found && redo.data.answer && !mathNote(v, redo.data.answer)) {
+            fixed = true;
+            extra.push({ say: "Quick fix: my calculator check caught a slip, so the final answer changed. The corrected one is in your notebook.", write: `Corrected answer: ${redo.data.answer}` });
+            L = { ...L, answer: redo.data.answer, summary: redo.data.summary || L.summary };
+          }
+        }
+        const note = fixed ? null : mathNote(v, L.answer);
+        if (note) {
+          extra.push(note);
+          L = { ...L, summary: [L.summary, note.say].filter(Boolean).join(" ") };
+        }
+      }
+      const own = L.found && goodBox(L.target) ? m.toPt(L.target) : null;
+      // the lesson is about the problem the box is on: the same printed label, or (no label) the same place
+      const agree = !located?.box || sameProblem({ label: L.target_label, target: own }, located);
+      const box = agree && located?.box ? located.box : own;
+      const others = (L.others ?? []).filter((o) => o && o.width > 4 && o.height > 4).slice(0, 30).map((o) => ({ label: String(o.label).slice(0, 12), box: m.toPt(o) }));
+      const plan = box ? planLesson(L, box, (Array.isArray(L.parts) ? L.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: m.toPt(p) }))) : null;
+      const steps = [...L.steps, ...extra];
+      const intro = L.intro?.trim() || (plan ? locateLine(plan) : "");
+      setRegion(shot, box, String(L.target_label ?? "").slice(0, 12), request);
+      if (plan) bb("lesson", "parts", { claimed: L.parts?.length ?? 0, kept: plan.parts.length, why: plan.why, again: false });
+      return { result: { ok: true as const, lesson: { ...L, intro, steps }, box, others, area: false, label: String(L.target_label ?? "").slice(0, 12), plan }, extra, agree };
+    },
+    log: (ev, d) => bb("lesson", ev, d),
+  });
+  bb("lesson", "fast_look", { live });
+  // streamed = what went out live stands; otherwise the page shows this result the usual way
+  return result.ok ? { ...result, streamed: live } : result;
+}
 
 // Study a whole section of the open document ("teach me lab 2", "move on", "lab 3"): find its heading (scrolling
 // up or down), read all of it across screens, teach only from it. Never from memory, never another app.
@@ -2095,7 +2618,8 @@ ipcMain.handle("milo:suggest", async (_e, said: string) => {
   const r = await suggestActions(small.b64, small.size, String(said ?? "").slice(0, 200));
   track("suggest", { ok: r.ok, n: r.ok ? r.data.options.length : 0, ...(r.ok ? {} : { err: r.text.slice(0, 80) }) });
   if (r.ok && !r.data.options.length) bb("suggest", "no_options", { seen: r.data.seen.slice(0, 80) });
-  return r.ok ? { ok: true, seen: r.data.seen, options: r.data.options } : r;
+  if (r.ok) screenSeen.note(r.data.seen); // "A D2L stats homework...": what "make flashcards on this" is about
+  return r.ok ? { ok: true, seen: r.data.seen, options: r.data.options, homework: r.data.homework, problem: r.data.problem, parts: r.data.parts } : r;
 });
 /** "Milo, check this" (Preflight beta): the work on screen against the rubric they copied (if any). */
 ipcMain.handle("milo:preflight", async () => {
@@ -2248,12 +2772,43 @@ ipcMain.handle("milo:stt", async (_e, audio: ArrayBuffer) => {
   return r;
 });
 // "Hey Milo" is heard ON this Mac (whisper.cpp): nothing leaves the Mac until it says "Milo".
-ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer) => {
+onQuickFail(() => bb("ears", "whisper_quick_off", {})); // this Mac's whisper refused the quick settings: the normal ones from now on
+// The quick way heard words on this Mac once: remembered across launches, so noise can't switch it off later.
+const quickOkFile = () => path.join(app.getPath("userData"), "whisper-quick-ok");
+try {
+  // (only this version's own proof: an update proves itself again. Dec 8 review.)
+  if (quickProofOk(fs.readFileSync(quickOkFile(), "utf8"), app.getVersion())) quickState.trust();
+} catch {
+  /* not proven yet: it proves itself again */
+}
+onQuickProven(() => {
+  bb("ears", "whisper_quick_proven", {});
+  try {
+    fs.writeFileSync(quickOkFile(), quickProof(app.getVersion()));
+  } catch {
+    /* proven for this launch only */
+  }
+});
+// hands-free just turned on: ready the on-device name check now (it re-checks its model once per launch)
+ipcMain.handle("milo:wake-prepare", () => void localEars.prepare());
+ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer, cmds?: { lesson?: unknown; waiting?: unknown; barged?: unknown; about?: unknown }) => {
   if (!(wav instanceof ArrayBuffer)) return "no";
-  const r = await checkWake(Buffer.from(new Uint8Array(wav)), { local: localEars, log: (ev, d) => bb("ears", ev, d) });
+  const ctx = cmds && typeof cmds === "object" ? { lesson: cmds.lesson === true, waiting: cmds.waiting === true, single: (cmds as { single?: unknown }).single === true, barged: cmds.barged === true, about: typeof cmds.about === "string" ? cmds.about.slice(0, 2000) : "" } : null;
+  const r = await checkWake(Buffer.from(new Uint8Array(wav)), { local: localEars, log: (ev, d) => bb("ears", ev, d) }, ctx);
   if (r === "unavailable") localEars.prepare(); // first hands-free use: fetch the on-device model in the background
   return r;
 });
+// The wake engine: Milo's own "Milo" model, on this Mac, every 80 ms while hands-free waits (src/main/wakeEngine.ts).
+// It loads on the first frame; any failure answers { ok: false } and the mic uses the whisper check above.
+const wakeEngine = new WakeEngine({
+  dir: wakeModelDir({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: app.getAppPath() }),
+  log: (ev, d) => bb("ears", ev, d),
+});
+ipcMain.handle("milo:wake-feed", async (_e, pcm: ArrayBuffer, at: number) => {
+  if (!(pcm instanceof ArrayBuffer) || pcm.byteLength % 4 || !Number.isFinite(at)) return { ok: false, why: "bad_input" };
+  return wakeEngine.feed(new Float32Array(pcm), at);
+});
+ipcMain.on("milo:wake-reset", () => wakeEngine.reset());
 
 // Logs from the overlay (what the mic did, what Milo decided, when he spoke).
 ipcMain.on("milo:log", (_e, src: string, ev: string, data: Record<string, unknown>) => {
@@ -2457,6 +3012,9 @@ registerKit({
   frontApp: () => frontApp(),
   pressKeys: (k) => pressKeys(k),
   setOverlayFocusable: (on) => overlay?.setFocusable(on),
+  activeTab: (a) => activeTab(a),
+  windowTitle: () => frontWindow().then((w) => w.title),
+  courses: (portal) => courses(portal),
 });
 
 // "Milo, look at my screen and find out when my next exam is": answer from the page text (Chrome) + a screenshot.
@@ -2910,6 +3468,7 @@ const quitter = new Quitter({
 app.on("before-quit", (e) => {
   const hold = quitter.request([
     ["voice", () => closeLocalVoice()],
+    ["wake", () => wakeEngine.close()],
     ["ears", stopEarsForQuit],
     ["stream", () => closeFlux(true)],
     ["focus", () => stopFocus()],

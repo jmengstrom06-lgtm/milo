@@ -70,10 +70,16 @@ function url() {
 export function openFlux(): Promise<boolean> {
   if (shutDown) return Promise.resolve(false);
   if (ws && ws.readyState === WebSocket.OPEN) return Promise.resolve(true);
-  if (opening) return opening;
+  // (an open that was started and then closed before it finished gives "no": this one starts afresh after it, so a
+  // confirmed wake right after a connection that was got ready and dropped still gets its live words)
+  if (opening) return openingGen === closeGen ? opening : opening.then(() => openFlux());
+  const gen = closeGen;
+  openingGen = gen;
   opening = new Promise<boolean>(async (resolve) => {
     const auth = await fluxAuth();
-    if (!auth || shutDown) {
+    // (closed while the pass was being fetched: a connection got ready early for a name that was then not
+    // confirmed must not open afterwards and sit there with no owner)
+    if (!auth || shutDown || gen !== closeGen) {
       opening = null;
       return resolve(false);
     }
@@ -175,7 +181,10 @@ export function forceEndTurn() {
 }
 
 /** Close the stream (stops billing). now = Milo is quitting: cut it (and one still opening) at once, no goodbye. */
+let closeGen = 0;
+let openingGen = 0;
 export function closeFlux(now = false) {
+  closeGen++;
   backlog = [];
   if (now) {
     shutDown = true;
@@ -190,7 +199,17 @@ export function closeFlux(now = false) {
     connecting = null;
     return;
   }
-  if (!ws) return;
+  if (!ws) {
+    // still connecting (a connection got ready early for a name that was then not confirmed): it must not finish
+    // opening and sit there
+    try {
+      connecting?.terminate();
+    } catch {
+      /* already gone */
+    }
+    connecting = null;
+    return;
+  }
   try {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "CloseStream" }));
   } catch {

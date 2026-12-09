@@ -11,9 +11,10 @@ import SheetView, { type SheetHandle } from "./SheetView";
 import SketchView from "./SketchView";
 import StudyDeck, { type StudyHandle } from "./StudyDeck";
 import { ClassBar, ClassesEditor } from "./Classes";
-import Library, { classLabel, isNewSketch, matchClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
+import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
+import { wantsClassGuide } from "../../main/classGuide";
 import { startersFor } from "./subjects";
-import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem } from "./types";
+import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
 
 export type KitHandle = {
   /** context: material to work from (the section of a study guide just taught), kept apart from the request */
@@ -69,6 +70,8 @@ const KitHost = forwardRef<KitHandle, {
   runTask: (task: string) => Promise<boolean>;
   onOpenChange: (app: KitApp | null) => void;
   briefItems: () => { title: string; course: string; due: string }[];
+  /** Milo's two or three button question ("Which class is this for?"). */
+  ask?: (question: string, options: { label: string; run: () => void }[]) => void;
 }>(function KitHost(p, ref) {
   const [app, setApp] = useState<KitApp | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
@@ -144,6 +147,7 @@ const KitHost = forwardRef<KitHandle, {
   };
   /** The student tapped a class (or said "switch to bio"): switch tabs. */
   const switchClass = (id: string | null) => {
+    task.current = { classId: id, how: "tab" };
     if (id === classes.active) return;
     req.current++;
     setLoading(null);
@@ -152,14 +156,35 @@ const KitHost = forwardRef<KitHandle, {
     void pickClass(id);
     void restoreTab(id, false);
   };
-  /** "for my English class": light up that class before the app loads. */
-  const noteClass = (request: string) =>
-    window.milo.kit.classFor(request).then((c) => {
-      if (c && c.id !== activeRef.current) {
-        void pickClass(c.id);
-        void restoreTab(c.id, true);
-      }
-    });
+  /** The task in play and its class: decided ONCE when the task starts (main/taskClass.ts: named, then the
+   *  screen, then the last task, else Milo asks). Saving and every later step use this, never a new guess. */
+  const task = useRef<{ classId: string | null; how: string; suggest?: { id: string; label: string }[] } | null>(null);
+  const portalNow = () => {
+    try {
+      return localStorage.getItem("milo.portal") || "";
+    } catch {
+      return "";
+    }
+  };
+  /** Decide the class for a new task. False: Milo asked which class, and the task waits for the answer. */
+  const startTask = async (a: KitApp, request: string, again: (classId: string | null) => void, o: { soft?: boolean; classId?: string | null; context?: string } = {}): Promise<boolean> => {
+    // a follow-up on a study-guide lesson: main reuses the pin only when it was made for this same lesson, under
+    // 20 minutes ago. Otherwise the class comes from the lesson itself, never from an older Kit task.
+    const lesson = o.context ? o.context.split("\n")[0].slice(0, 200) : undefined;
+    const d = await window.milo.kit.taskClass({ request, app: a, portal: portalNow(), soft: o.soft, followUp: !!o.context, lesson, context: o.context?.slice(0, 4000), ...(o.classId !== undefined ? { classId: o.classId } : {}) }).catch(() => null);
+    if (!d) return true;
+    if (d.ask) {
+      p.ask?.(d.ask.question, [...d.ask.options.slice(0, 2).map((c) => ({ label: c.label.slice(0, 32), run: () => again(c.id) })), { label: "No class", run: () => again(null) }]);
+      void p.say(d.ask.question);
+      return false;
+    }
+    task.current = { classId: d.classId, how: d.how, suggest: d.suggest };
+    if (d.classId && d.classId !== activeRef.current) {
+      void pickClass(d.classId);
+      void restoreTab(d.classId, true);
+    }
+    return true;
+  };
   // The class library: what's on screen is saved under a class; the library shows every class's folder.
   const [item, setItem] = useState<{ id: string; app: LibApp; classId: string | null; fresh: boolean } | null>(null);
   const [lib, setLib] = useState<{ filter: LibFilter; cls: string | null | "all" } | null>(null);
@@ -171,10 +196,38 @@ const KitHost = forwardRef<KitHandle, {
       await window.milo.lib.save({ id: item.id, app: a, title, data });
       return;
     }
-    const named = matchClass(request, classes.classes);
-    const classId = named?.id ?? activeRef.current ?? null;
+    // the task's class (decided when it started); with no task, the class tab that's on
+    let classId = task.current ? task.current.classId : activeRef.current ?? null;
+    // what Milo made is clearly another subject (a stats set, an English class): never filed there silently
+    const set = (data as { set?: { subject?: string } } | null)?.set;
+    const clash = classId ? await window.milo.kit.fileCheck({ content: `${title}. ${set?.subject ?? ""}`, classId }).catch(() => null) : null;
+    if (clash && !clash.ok) classId = null;
     const saved = await window.milo.lib.save({ app: a, title, data, classId });
     if (!saved) return;
+    const move = (id: string | null) => {
+      void window.milo.lib.move(saved.id, id);
+      task.current = { classId: id, how: "card" };
+      void window.milo.kit.taskClass({ request, classId: id });
+      if (id && id !== activeRef.current) void pickClass(id);
+      remember(id, a, saved.id);
+      setItem({ id: saved.id, app: a, classId: id, fresh: true });
+    };
+    // a drawing or a table made with no clear class: saved unfiled, with a one-tap chip (never a question first)
+    const chip = !classId && !clash && (a === "sketch" || a === "sheet") ? task.current?.suggest ?? [] : [];
+    if (chip.length) {
+      remember(null, a, saved.id);
+      setItem({ id: saved.id, app: a, classId: null, fresh: true });
+      p.ask?.("File it under...", chip.slice(0, 3).map((c) => ({ label: c.label.slice(0, 32), run: () => move(c.id) })));
+      return;
+    }
+    if (clash && !clash.ok) {
+      task.current = { classId: null, how: "none" }; // main unpinned it too: nothing more goes under that class
+      remember(null, a, saved.id);
+      setItem({ id: saved.id, app: a, classId: null, fresh: true });
+      p.ask?.(clash.question, clash.options.map((c) => ({ label: c.label.slice(0, 32), run: () => move(c.id) })));
+      void p.say(clash.question);
+      return;
+    }
     if (saved.classId !== activeRef.current) void pickClass(saved.classId);
     remember(saved.classId, a, saved.id);
     setItem({ id: saved.id, app: a, classId: saved.classId, fresh: true });
@@ -211,6 +264,7 @@ const KitHost = forwardRef<KitHandle, {
       setStudy({ set: d.set, mode: d.mode, id: Date.now() });
     } else if (it.app === "planner") setPlan(it.data as Plan);
     show(it.app);
+    task.current = { classId: it.classId, how: "tab" }; // marks and saves on a reopened set stay with its class
     remember(it.classId, it.app, it.id);
     setItem({ id: it.id, app: it.app, classId: it.classId, fresh: false });
     if (it.classId !== activeRef.current) {
@@ -322,8 +376,37 @@ const KitHost = forwardRef<KitHandle, {
     if (r.data.note_id) setNotesFocus(r.data.note_id);
     p.say(r.data.answer);
   };
-  const studyNote = (n: { title: string; body: string }, mode: "practice" | "cards" | "test") =>
-    loadStudy(`${mode === "cards" ? "flashcards" : mode === "test" ? "a practice test" : "practice problems"} on my note: ${n.title}`, mode, `${n.title}\n\n${n.body}`);
+  const studyNote = (n: Note, mode: "practice" | "cards" | "test") => {
+    // a set made from a note belongs to the note's class
+    const k = classes.classes.find((c) => noteInClass(n, c)) ?? null;
+    if (k) {
+      task.current = { classId: k.id, how: "card" };
+      void window.milo.kit.taskClass({ request: n.title, classId: k.id });
+    }
+    return loadStudy(`${mode === "cards" ? "flashcards" : mode === "test" ? "a practice test" : "practice problems"} on my note: ${n.title}`, mode, `${n.title}\n\n${n.body}`);
+  };
+  /** A study guide for a class or an exam: built in main from the class's D2L files, saved to Google Docs with a
+   *  copy in Milo's notes (main/classGuide.ts). When the exam can't be found Milo asks what it covers. */
+  const guideWait = useRef<{ request: string; at: number } | null>(null);
+  const makeGuide = async (request: string) => {
+    const id = begin("notes", "Finding your class files");
+    const off = window.milo.kit.onGuideProgress((t) => id === req.current && setLoading(t.replace(/…$/, "")));
+    const r = await window.milo.kit.guide(request, portalNow()).catch(() => ({ ok: false as const, text: "Something went wrong. Try again." }));
+    off();
+    if (id !== req.current) return;
+    if (!r.ok) return fail(id, r.text);
+    setLoading(null);
+    if (r.kind === "ask") {
+      guideWait.current = { request, at: Date.now() };
+      p.ask?.(r.say, [{ label: "Everything so far", run: () => void makeGuide(`${request} covering everything so far`) }]);
+      return void p.say(r.say);
+    }
+    guideWait.current = null;
+    setNotesFocus(r.noteId);
+    if (r.reconnect) p.ask?.("File it in Milo Study Guides", [{ label: "Connect Google again", run: () => void window.milo.kit.guideToDocs(r.noteId).then((x) => p.say(x.text)) }]);
+    if (r.connect) p.ask?.("Google isn't connected", [{ label: "Connect Google", run: () => void window.milo.kit.guideToDocs(r.noteId).then((x) => p.say(x.text)) }]);
+    p.say(r.say);
+  };
   const makeNote = async (request: string) => {
     const id = begin("notes", "Writing your note");
     const r = await window.milo.kit.makeNote(request);
@@ -338,7 +421,7 @@ const KitHost = forwardRef<KitHandle, {
     p.say(r.data.say || "Saved to your notes.");
   };
 
-  const open = (a: KitApp, request = "", context?: string) => {
+  const open = (a: KitApp, request = "", context?: string, opts?: { classId?: string | null }) => {
     const r = request.trim();
     setEditClasses(null);
     const browse = r ? parseBrowse(r) : null;
@@ -361,7 +444,6 @@ const KitHost = forwardRef<KitHandle, {
       p.say(named ? `Here's your ${classLabel(named)} folder.` : "Here's everything you've saved.");
       return;
     }
-    if (r) noteClass(r);
     const meaningful = r && !/^(open |show |pull up |bring up )?(up )?(your |my |the )?(notes|study( deck)?|sketch( ?pad)?|sheet|spreadsheet|planner|pocket|kit|tool ?box|tools)( app)?$/i.test(r);
     setError(null);
     if (!meaningful) {
@@ -371,18 +453,30 @@ const KitHost = forwardRef<KitHandle, {
       show(a);
       return;
     }
-    if (a === "study") loadStudy(r, undefined, context);
-    else if (a === "sketch") loadSketch(r, context);
-    else if (a === "sheet") loadTable(r);
-    else if (a === "planner") loadPlan(r);
-    else if (a === "notes") {
+    // A question about your notes gets answered; an instruction ("make notes on this", "write down...") makes a note.
+    const isCommand = /^(make|write|take|create|add|summari[sz]e|put|jot|note|save)\b/i.test(r);
+    const notesQ = a === "notes" && !isCommand && (/^(what|when|where|who|how|why|did|do|does|which|find|search|look up|is there)\b/i.test(r) || /\?$/.test(r));
+    if (notesQ) {
       setNotesAnswer(null);
-      // A question about your notes gets answered; an instruction ("make notes on this", "write down...") makes a note.
-      const isCommand = /^(make|write|take|create|add|summari[sz]e|put|jot|note|save)\b/i.test(r);
-      if (!isCommand && (/^(what|when|where|who|how|why|did|do|does|which|find|search|look up|is there)\b/i.test(r) || /\?$/.test(r))) askNotes(r);
-      else makeNote(r);
+      return void askNotes(r);
     }
-    else show(a);
+    if (a === "pocket") return show(a);
+    // the class is decided once, before anything is made: a plan (every class) or a follow-up on a lesson is
+    // never held up by "which class?"
+    const go = (classId?: string | null) =>
+      void startTask(a, r, (id) => go(id), { soft: !!context, context, classId }).then((ok) => {
+        if (!ok) return;
+        if (a === "study") loadStudy(r, undefined, context);
+        else if (a === "sketch") loadSketch(r, context);
+        else if (a === "sheet") loadTable(r);
+        else if (a === "planner") loadPlan(r);
+        else if (a === "notes") {
+          setNotesAnswer(null);
+          if (wantsClassGuide(r)) makeGuide(r);
+          else makeNote(r);
+        }
+      });
+    go(opts?.classId);
   };
 
   /** "save this to bio" / "move it to my stats class": file what's on screen under that class. */
@@ -407,6 +501,13 @@ const KitHost = forwardRef<KitHandle, {
     voice: (text) => {
       if (!app) return false;
       const t = clean(text);
+      // the answer to "what does the exam cover?": "chapters 6 to 8"
+      const gw = guideWait.current;
+      if (gw && Date.now() - gw.at < 3 * 60e3 && /\b(chapters?|ch|units?|modules?|weeks?|lectures?|sections?)\.?\s*\d|\b(everything|all of it)\b/.test(t) && !/\b(open|close|quiz|flashcards?)\b/.test(t)) {
+        guideWait.current = null;
+        void makeGuide(`${gw.request} covering ${t}`);
+        return true;
+      }
       if (editClasses && !/^(close|stop|go|never ?mind|cancel)\b/.test(t) && !/\b(close|open|chrome|move)\b/.test(t)) {
         setEditClasses({ seed: text });
         return true;

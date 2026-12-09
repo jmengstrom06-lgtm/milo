@@ -122,6 +122,7 @@ const NotesView = forwardRef<NotesHandle, {
         <div className="sd-actions">
           <button className="kit-btn kit-btn--primary" onClick={() => onStudy(open, "practice")}>Quiz me on this</button>
           <button className="kit-btn" onClick={() => onStudy(open, "cards")}>Flashcards</button>
+{open.doc && <button className="kit-btn" onClick={() => window.milo.openUrl(open.doc!)}>Open Google Doc</button>}
           <button className="kit-btn" onClick={() => { setDraft(open); setEditing(true); }}>Edit</button>
           <button className="kit-btn" onClick={() => { window.milo.kit.copy(`${open.title}\n\n${open.body}`); flash("Copied"); }}>Copy</button>
           <button

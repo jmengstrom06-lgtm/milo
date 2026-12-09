@@ -21,6 +21,12 @@ export type CharSignals = {
   micLive: boolean;
   /** paused in Home base: deaf and quiet */
   paused: boolean;
+  /** he asked something and is waiting for the answer, which needs no "Milo" ("teach it, or do it?", "Ready for
+   *  part B?", a yes or no, the follow-up window after he answers). He must LOOK like he's listening then. */
+  awaiting?: boolean;
+  /** the follow-up window after he answered (a follow-up needs no "Milo"): listening only once he is resting, never
+   *  over thinking or work while the request is still being handled */
+  following?: boolean;
 };
 export const START: CharSignals = { mood: "sitting", speaking: false, working: false, job: null, micLive: false, paused: false };
 
@@ -37,10 +43,14 @@ export function characterState(s: CharSignals): CharState {
   if (s.speaking) return "speaking";
   if (s.job === "needs_you") return "needs_ok";
   if (s.mood === "listening") return "listening";
+  // Waiting for their answer: listening, over the screen-work poses (Dec 7: after "Ready for part B?" he stayed in
+  // the pointing pose, so it never looked like he could hear "next"). A real job running still shows work.
+  if (s.awaiting && s.micLive && !s.working && !(s.job && ACTIVE.includes(s.job))) return "listening";
   if (s.working || (s.job && ACTIVE.includes(s.job)) || WORK_MOODS.includes(s.mood)) return "working";
   if (s.mood === "thinking") return "thinking";
   if (s.mood === "happy" || s.mood === "celebrating") return "done";
   if (!s.micLive) return "mic_off";
+  if (s.following) return "listening";
   return "idle";
 }
 

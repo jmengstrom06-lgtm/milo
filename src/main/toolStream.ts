@@ -44,11 +44,41 @@ export function completedItems<T = unknown>(partial: string, key: string): T[] {
   return out;
 }
 
+/** Has the top-level array `key` been closed in this partial JSON text (every item written)? (pure) */
+export function arrayClosed(partial: string, key: string): boolean {
+  const k = partial.indexOf(`"${key}"`);
+  if (k < 0) return false;
+  const open = partial.indexOf("[", k);
+  if (open < 0) return false;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = open + 1; i < partial.length; i++) {
+    const c = partial[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") {
+      if (depth === 0 && c === "]") return true;
+      depth--;
+    }
+  }
+  return false;
+}
+
 /** Call a tool with streaming; `onPartial` gets the tool input's JSON text as it grows. Returns the full input. */
-export async function streamTool<T>(body: Record<string, unknown>, toolName: string, onPartial: (json: string) => void): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
+export async function streamTool<T>(body: Record<string, unknown>, toolName: string, onPartial: (json: string) => void, signal?: AbortSignal): Promise<{ ok: true; data: T } | { ok: false; text: string }> {
   let res: Response;
+  // auto, not a forced tool choice: the newest models refuse a forced one with a 400 (Dec 3 2026)
+  const rule = `Always respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
+  const system = Array.isArray(body.system) ? [...(body.system as object[]), { type: "text", text: `\n\n${rule}` }] : `${body.system ?? ""}\n\n${rule}`;
   try {
-    res = await anthropic({ ...body, stream: true, tool_choice: { type: "tool", name: toolName } });
+    res = await anthropic({ ...body, system, stream: true, tool_choice: { type: "auto" } }, signal);
   } catch (e) {
     return { ok: false, text: (e as Error).message };
   }
@@ -63,7 +93,13 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
   let idx = -1;
   let lastSent = 0;
   for (;;) {
-    const { value, done } = await reader.read();
+    let value: Uint8Array | undefined;
+    let done = false;
+    try {
+      ({ value, done } = await reader.read());
+    } catch (e) {
+      return { ok: false, text: signal?.aborted ? "stopped" : (e as Error).message }; // (stopped on purpose, or the connection dropped)
+    }
     if (done) break;
     buf += decoder.decode(value, { stream: true });
     let i: number;
@@ -96,10 +132,66 @@ export async function streamTool<T>(body: Record<string, unknown>, toolName: str
       }
     }
   }
+  // answered in plain text without calling the tool: a failure, so the caller's plain call takes over
+  if (idx < 0) return { ok: false, text: "no tool call in the answer" };
   onPartial(json);
   try {
     return { ok: true, data: JSON.parse(json || "{}") as T };
   } catch {
     return { ok: false, text: "the answer came back cut off" };
   }
+}
+
+/** Read a plain text answer as it streams (SSE): onText gets each new piece. Returns the whole text. */
+export async function streamText(body: Record<string, unknown>, onText: (piece: string) => void, signal?: AbortSignal): Promise<{ ok: true; text: string } | { ok: false; text: string }> {
+  let res: Response;
+  try {
+    res = await anthropic({ ...body, stream: true }, signal);
+  } catch (e) {
+    return { ok: false, text: (e as Error).message };
+  }
+  if (!res.ok || !res.body) {
+    const limit = await limitText(res).catch(() => null);
+    return { ok: false, text: limit ?? `stream failed (${res.status})` };
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let text = "";
+  for (;;) {
+    let value: Uint8Array | undefined;
+    let done = false;
+    try {
+      ({ value, done } = await reader.read());
+    } catch (e) {
+      return { ok: false, text: signal?.aborted ? "stopped" : (e as Error).message };
+    }
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const data = chunk
+        .split("\n")
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trim())
+        .join("");
+      if (!data) continue;
+      let evt: { type: string; delta?: { type: string; text?: string }; error?: { message?: string } };
+      try {
+        evt = JSON.parse(data);
+      } catch {
+        continue;
+      }
+      if (evt.type === "content_block_delta" && evt.delta?.type === "text_delta" && evt.delta.text) {
+        text += evt.delta.text;
+        onText(evt.delta.text);
+      } else if (evt.type === "error") {
+        bb("stream", "error", { message: evt.error?.message?.slice(0, 160) });
+        return { ok: false, text: evt.error?.message ?? "stream error" };
+      }
+    }
+  }
+  return { ok: true, text };
 }

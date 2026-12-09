@@ -74,7 +74,7 @@ export default function Milo({
 }) {
   // the new look (preview, Settings > "New Milo look"): the light and the line. Off: exactly as before.
   const [newLook] = useNewLook();
-  if (newLook) return <NewMilo override={{ mood, speaking }} />;
+  if (newLook) return <NewMilo override={{ mood, speaking }} onMoment={(m) => window.milo?.log?.("look", "moment", { m })} />;
   // the frog is Milo's real art now; the monkey keeps its drawn version
   if (character === "frog")
     return (

@@ -38,6 +38,8 @@ type Props = {
   title?: string;
   /** the time in ms (default performance.now): the render check steps it frame by frame */
   clock?: () => number;
+  /** the moment he acts out changed (the session log: did his body match what he was doing) */
+  onMoment?: (m: Moment) => void;
 };
 
 function usePrefersReduced(): () => boolean {
@@ -46,13 +48,13 @@ function usePrefersReduced(): () => boolean {
   return () => !!q.current?.matches;
 }
 
-export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, override, moment, theme = "auto", title, clock }: Props) {
+export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, override, moment, theme = "auto", title, clock, onMoment }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<"gl" | "2d">("gl");
   const resize = useRef<() => void>(() => {});
-  const props = useRef({ signals, override, moment, theme, scale, clock });
-  props.current = { signals, override, moment, theme, scale, clock };
+  const props = useRef({ signals, override, moment, theme, scale, clock, onMoment });
+  props.current = { signals, override, moment, theme, scale, clock, onMoment };
   const reduced = usePrefersReduced();
 
   useEffect(() => {
@@ -70,6 +72,9 @@ export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, ov
     let n = 0;
     let shown = true;
     let lastMoment = "";
+    let lastLogged = "";
+    let pendingLog = "";
+    let pendingAt = 0;
     const view = (): View => {
       const t = props.current.theme;
       return { ox: OX, oy: OY, theme: t === "auto" ? (dark?.matches === false ? "light" : "dark") : t };
@@ -95,7 +100,16 @@ export default function NewMilo({ boxW = 120, boxH = 140, scale = 1, signals, ov
       }
       const p = props.current;
       Object.assign(s, p.signals?.() ?? live, p.override);
+      s.awaiting = s.awaitingNow?.() ?? s.awaiting ?? false;
+      s.following = s.followingNow?.() ?? s.following ?? false;
       const m = p.moment ?? momentFor(s);
+      if (m !== pendingLog) {
+        pendingLog = m;
+        pendingAt = now;
+      } else if (m !== lastLogged && !p.moment && p.onMoment && now - pendingAt >= 150) {
+        lastLogged = m; // (held 150 ms: a blink between sentences is not logged)
+        p.onMoment(m);
+      }
       if (m !== lastM) {
         lastM = m;
         changedAt = now;
