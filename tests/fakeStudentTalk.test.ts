@@ -537,7 +537,8 @@ describe("the fake student: stop-and-explain, every rule after every move", () =
     const c = app.slice(app.indexOf('case "lesson": {'), app.indexOf('case "ask": {'));
     for (const a of ["stop", "resume", "explain_again", "next", "back", "repeat", "part", "do_it"]) expect(c, a).toContain(`"${a}"`);
     expect(c).toContain('d.do === "say"');
-    expect(c.match(/\blook\(/g)?.length).toBe(1); // only do mode may look again
+    expect(c.match(/\blook\(/g)).toBeNull(); // (Dec 8: do mode goes through doPart: from the text first, a new look only for a sure line)
+    expect(c).toContain("doPart(label, spoken");
     expect(c).toContain("{ inLesson: true }"); // a question is answered over the lesson: no chat log
     expect(c).toContain("afterQuestion(");
     expect(c).toContain("pauseLesson()");

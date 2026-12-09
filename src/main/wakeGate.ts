@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import type { LocalEars } from "./whisper";
 import { parseLessonNav } from "./lessonParts";
-import { isStop } from "./lessonDecider";
+import { isResume, isStop } from "./lessonDecider";
 
 /** "Milo" as a word, anywhere in the line ("hey Milo", "Milo's"). Strict on purpose: a near miss ("my low",
  *  "mylo", "mila") is a "no", so the room's talk is never sent on a guess. Any line that carries a request needs
@@ -31,13 +31,17 @@ export const wakeAlone = (text: string) => ALONE.test(tidy(text).replace(/^[\s"'
 export const wakeAloneStrict = (text: string) => wakeAlone(text) && !new RegExp(`\\b(?!milo\\b)${NAME}(?![\\w'-])`, "i").test(tidy(text));
 
 /** woke: "Milo" (exact) with a request. woke_alone: just "(hey) Milo", exact. woke_fuzzy: just the name, misheard. */
-export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | LocalCommand;
+export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | LocalCommand | SaidLine;
 
 /** A lesson control heard ON this Mac ("next", "go back", "repeat that", "just do part C"), only while a lesson's
  *  parts are up. Dec 6: in hands-free every line needed "Milo", so "next" after "Ready for part B?" was dropped and
  *  Jake had to click. The words never leave this Mac: only the control does (it moves the box, nothing else). */
-export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | `part:${string}` | `only:${string}`}`;
-export type CommandCtx = { lesson: boolean; waiting: boolean };
+export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | "resume" | `part:${string}` | `only:${string}`}`;
+import { lessonLine } from "./lessonLine";
+export type CommandCtx = { lesson: boolean; waiting: boolean; barged?: boolean; about?: string };
+/** A line said over him during a lesson that this Mac judged to be for him and about the lesson (lessonLine.ts):
+ *  its words, read here. Only ever made for a line that interrupted him while a lesson was up. */
+export type SaidLine = `said:${string}`;
 /** What whisper adds around a very short clip, and the fillers people say: never a request of their own. */
 const PADDING = new Set("thank you thanks bye okay ok please um uh so yeah oh well and the a now hey hi alright right just".split(" "));
 /** The words of lesson controls. With PADDING: all a log line may show of a line that was not understood. */
@@ -66,6 +70,9 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // because this list was its own and padding was only allowed around moves. One rule now: the lesson decider's
   // isStop, alone or with the same padding a move may have.)
   if (isStop(t)) return "cmd:stop";
+  // "Keep going" / "continue": he picks up where he stopped. Heard on this Mac, no name needed, nothing sent.
+  // (Dec 8, Jake: "Milo, keep going" was missed once and sat on a card for 4 s twice.)
+  if (isResume(t)) return "cmd:resume";
   let nav = t.split(" ").length <= 5 ? parseLessonNav(t, { waiting: ctx.waiting }) : null;
   // Dec 7, Jake's Mac: "go back" (0.4 s of voice) came out of the on-device check as 4 words, then as 6, and was
   // dropped both times; the third time it came out as 2 words and worked. Whisper pads a very short clip (a
@@ -77,6 +84,7 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
       for (const [phrase, rest] of [[w.slice(0, n), w.slice(n)], [w.slice(w.length - n), w.slice(0, w.length - n)]]) {
         if (rest.length > 4 || !rest.every((x) => PADDING.has(x) || phrase.includes(x))) continue;
         if (isStop(phrase.join(" "))) return "cmd:stop";
+        if (isResume(phrase.join(" "))) return "cmd:resume";
         const got = parseLessonNav(phrase.join(" "), {}); // (a bare "yes" / "ok" never counts with padding around it)
         if (got) {
           nav = got;
@@ -162,9 +170,13 @@ async function once(wav: Buffer, d: Deps, cmds?: CommandCtx | null): Promise<Wak
       d.local.run(file, secs, d.timeoutMs ?? WAKE_CHECK_MS, true), // quick: someone is waiting on this
       new Promise<string>((_, rej) => setTimeout(() => rej(new Error("timeout")), d.timeoutMs ?? WAKE_CHECK_MS)),
     ]);
-    const r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : (localCommand(text, cmds) ?? "no");
+    let r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : (localCommand(text, cmds) ?? "no");
+    // He was talked over during a lesson and the line has no name in it: let through only if this Mac judges it
+    // is for him and about the lesson (src/main/lessonLine.ts). Its words go back to the app, nowhere else here.
+    const said = r === "no" && cmds?.lesson && cmds.barged === true && lessonLine(text, cmds.about ?? "");
+    if (said) r = `said:${text.replace(/\s+/g, " ").trim().slice(0, 300)}`;
     // never the words (a control is a label); how many words, and whether controls were listened for, are counts
-    d.log?.("wake_check", { result: r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length, ...(r === "no" && controlShape(text) ? { shape: controlShape(text) } : {}) } : {}) });
+    d.log?.("wake_check", { result: said ? "said" : r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length, ...(r === "no" && controlShape(text) ? { shape: controlShape(text) } : {}) } : {}) });
     return r;
   } catch (e) {
     d.log?.("wake_check", { result: "no", why: (e as Error).message === "timeout" ? "timeout" : "error", ms: Date.now() - t0 });

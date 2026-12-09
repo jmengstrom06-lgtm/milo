@@ -11,7 +11,7 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
-import { afterQuestion, BARGE_HINT, decideLesson, isStop, MISSED, NOTHING_TO_RESUME, resumeSpot, type LessonDo } from "../main/lessonDecider";
+import { afterQuestion, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, isResume, isStop, MISSED, NOTHING_TO_RESUME, resumeSpot, type LessonDo } from "../main/lessonDecider";
 import { isEcho } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
@@ -5217,11 +5217,76 @@ export default function App() {
   /** The lesson door: ONE decision for a line while a lesson is open (src/main/lessonDecider.ts). rt = the
    *  router's answer, null when it gave none. False = the line is not about the lesson: the usual road. */
   const lessonDecision = useRef<LessonDo | null>(null);
+  /** He has this problem's printed text and it has parts: one part can be done from the text, with no new
+   *  picture of the screen. */
+  const canDoFromText = () => lessonText.current.trim().length >= 20 && (planRef.current?.parts.length ?? 0) > 1;
+  /** "Do part B for me" inside a lesson: from the text he already read (about 3 s, straight to that part). Dec 8,
+   *  Jake's Mac: it took a new look at the whole problem (12 s) and "Milo, do it" first. If the text is not
+   *  enough, or the calculator disagrees, the full look runs instead, and only from a sure line. */
+  const doPart = async (label: string, spoken: boolean, sure: boolean) => {
+    const L = lessonRef.current;
+    const plan = planRef.current;
+    const whole = wholeBox.current;
+    const part = plan ? plan.parts.findIndex((p) => p.label === label) : -1;
+    const fullLook = () => {
+      if (!sure) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
+      setMode("do");
+      void look("do", label ? `Do part ${label}${plan?.problem ? ` of problem ${plan.problem}` : ""}` : lastRequest.current, whole ?? boxRef.current, spoken);
+    };
+    if (!L || !plan || !whole || part < 0 || !canDoFromText()) return fullLook();
+    const tok = ++partRun.current;
+    const mineL = lessonKey.current;
+    partCtl.current?.cancel();
+    hush();
+    setBusy(true);
+    setMood("thinking");
+    void say(`Okay, part ${label}.`);
+    const taught = plan.parts[part].steps.map((i) => L.steps[i]?.say ?? "").join(" ");
+    const r = await window.milo.partDo({ problem: lessonText.current, topic: L.topic ?? "", part: label, taught }).catch(() => ({ ok: false as const, why: "error" }));
+    if (tok !== partRun.current || lessonKey.current !== mineL) return; // they moved on meanwhile
+    setBusy(false);
+    bb("part_do", { part: label, ok: r.ok, ...(r.ok ? { steps: r.steps.length } : { why: r.why }) });
+    if (!r.ok) return fullLook();
+    const fresh = r.steps.map((x) => ({ say: x.say, write: x.write })) as typeof L.steps;
+    const L2: MiloLesson = { ...L, steps: spliceRetry(L.steps, plan, part, fresh) };
+    const plan2 = replanAfterRetry(plan, part, fresh.length);
+    await lookRef.current(lessonModeRef.current, lastRequest.current, null, spoken, { preset: { ok: true, lesson: L2, box: whole, others: [], plan: plan2, area: false, label: "" }, startPart: part, retry: true, inQueue: !!problemQ.current });
+  };
+  /** A line that reached him with no name and is handled inside the lesson only: "keep going" heard on the Mac,
+   *  or a line said over him that the Mac judged to be about the lesson (src/main/lessonLine.ts). It can answer,
+   *  move, stop, repeat or do a part from text. It can never leave the lesson, start a task, or take a new picture
+   *  of the screen. */
+  const lessonLineIn = async (text: string, how: "mac" | "barge") => {
+    let st = lessonState();
+    if (!st) return;
+    turnTrusted.current = false;
+    window.milo.quietLog(60_000);
+    let d = decideOnMac(text, st);
+    let rt: MiloRoute | null = null;
+    if (!d) {
+      setMood("thinking");
+      const got = await window.milo.route(text, routeCtxRef.current()).catch(() => null);
+      st = lessonState();
+      if (!st) return; // the lesson closed meanwhile
+      rt = got && !(got as MiloRoute).failed ? (got as MiloRoute) : null;
+      d = decideLesson(text, st, rt, { trusted: false, fromText: canDoFromText() });
+    }
+    bb("lesson_line", { how, do: d.do, chars: text.length }); // (never the words)
+    if (d.do === "leave") {
+      // not about this lesson after all: nothing happens with it, and he says how to reach him
+      setMood("idle");
+      return void say(BARGE_HINT, { noBarge: true, aside: true }).then(() => setBubble(null));
+    }
+    lessonDecision.current = d;
+    applyRoute({ kind: "lesson", ...(rt?.lesson_action ? { lesson_action: rt.lesson_action } : {}), ...(rt?.part ? { part: rt.part } : {}) }, text, true, { kind: "chat", text } as unknown as Intent);
+  };
+  const lessonLineRef = useRef(lessonLineIn);
+  lessonLineRef.current = lessonLineIn;
   const lessonDoor = (text: string, spoken: boolean, rt: MiloRoute | null, local: Intent): boolean => {
     const st = lessonState();
     if (!st) return false;
     // trusted = surely the student: typed, clicked, "Milo" heard on this Mac, push-to-talk
-    const d = decideLesson(text, st, rt, { trusted: !spoken || turnTrusted.current });
+    const d = decideLesson(text, st, rt, { trusted: !spoken || turnTrusted.current, fromText: canDoFromText() });
     if (d.do === "leave") return false;
     lessonDecision.current = d;
     applyRoute({ kind: "lesson", ...(rt?.lesson_action ? { lesson_action: rt.lesson_action } : {}), ...(rt?.part ? { part: rt.part } : {}) }, text, spoken, local);
@@ -5249,7 +5314,7 @@ export default function App() {
         // lesson is never left or replaced from here.
         const st = lessonState();
         if (!st) return void chat(text, spoken);
-        const d = lessonDecision.current ?? decideLesson(text, st, rt, { trusted: !spoken || turnTrusted.current });
+        const d = lessonDecision.current ?? decideLesson(text, st, rt, { trusted: !spoken || turnTrusted.current, fromText: canDoFromText() });
         lessonDecision.current = null;
         const plan = st.plan;
         const ctl = partCtl.current;
@@ -5279,8 +5344,7 @@ export default function App() {
         if (d.do === "do_it" && act === "do_it") {
           // "do part b for me": he does it (the lines he taught stay kept for the other parts)
           const label = d.part || (cur?.label ?? "");
-          setMode("do");
-          return void look("do", label ? `Do part ${label}${plan.problem ? ` of problem ${plan.problem}` : ""}` : lastRequest.current, wholeBox.current ?? boxRef.current, spoken);
+          return void doPart(label, spoken, !spoken || turnTrusted.current);
         }
         // a question about it: answered about the part he is on, and the lesson stays open
         const about = `${plan.problem ? `problem ${plan.problem}` : "the problem on screen"}${cur?.label ? `, part ${cur.label}` : ""}`;
@@ -5575,7 +5639,19 @@ export default function App() {
     // A lesson's parts are up: "next", "go back", "repeat that", "just do part C" work with no "Milo", heard ON this
     // Mac (Dec 6: hands-free dropped "next" after "Ready for part B?" and Jake had to click). Nothing is sent.
     e.commands = () => commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
+    // What a line said over him is judged against, on this Mac: the lesson's own words (its topic, the problem's
+    // text, his last line). And what happens when the Mac says the line is for him.
+    e.lessonAbout = () => `${lessonRef.current?.topic ?? ""} ${lessonText.current.slice(0, 900)} ${lastSaid.current}`;
+    e.onLessonLine = (text) => {
+      e.bargedAt = 0;
+      void lessonLineRef.current(text, "barge");
+    };
     e.onLocalCommand = (cmd) => {
+      if (cmd === "resume") {
+        bb("route_instant", { kind: "resume", how: "on_mac" });
+        e.bargedAt = 0;
+        return void lessonLineRef.current("keep going", "mac");
+      }
       if (cmd === "stop") {
         // "Stop" / "wait" / "hold on" with no name, heard on this Mac while a lesson is up: he stops, and stays
         // stopped (Dec 7, Jake: he stopped, then started the same line again).
@@ -6023,7 +6099,7 @@ export default function App() {
       const awaitingAnswer = inLesson && finishedRef.current && lessonModeRef.current !== "do" && !!lessonRef.current?.check_question;
       const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current }).kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
-      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", ...(inLesson ? [] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
+      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
         lastCommand.current = t;

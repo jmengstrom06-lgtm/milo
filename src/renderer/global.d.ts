@@ -205,7 +205,8 @@ declare global {
       onFlux: (fn: (e: MiloFluxEvent) => void) => () => void;
       saveClip: (wav: ArrayBuffer, addressed: boolean) => void;
       wakePrepare: () => Promise<void>;
-      wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean } | null) => Promise<"woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}`>;
+      partDo: (a: { problem: string; topic: string; part: string; taught: string }) => Promise<{ ok: true; steps: { say: string; write: string }[]; answer: string } | { ok: false; why: string }>;
+      wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string } | null) => Promise<"woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}` | `said:${string}`>;
       wakeFeed: (pcm: ArrayBuffer, at: number) => Promise<import("./ears").EngineReply>;
       wakeReset: () => void;
       micLive: (on: boolean) => void;

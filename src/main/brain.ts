@@ -411,6 +411,49 @@ export function noSetTalk(text: string): string {
   return kept.length ? kept.join(" ") : text.replace(/\s*(tell me when|let me know when)[^.!?]*[.!?]?/i, "").trim();
 }
 
+/** One part of a problem he has ALREADY read, done from the problem's own text: no new picture of the screen.
+ *  Dec 8, Jake's Mac: "do part b for me" took a new look at the whole problem (12 s) and needed "Milo, do it"
+ *  first, because a new picture needs a sure line. With the text he already has, neither is needed. */
+export const DO_PART_TOOL = {
+  name: "do_one_part",
+  description: "Work one part of the problem and give its answer.",
+  input_schema: {
+    type: "object",
+    properties: {
+      ok: { type: "boolean", description: "False ONLY if the text is not enough to work this part (it needs a figure or table that is not in the text)." },
+      steps: {
+        type: "array",
+        description: "2 to 4 steps, in order, that do the part. The last one states the final answer.",
+        items: {
+          type: "object",
+          properties: {
+            say: { type: "string", description: "One or two short spoken sentences for this step (no symbols, numbers in words if it reads better)." },
+            write: { type: "string", description: "What goes in the notebook: the rule in a few words, the formula with the problem's own numbers, and what it gives. Two or three short lines (\\n between)." },
+          },
+          required: ["say", "write"],
+        },
+      },
+      answer: { type: "string", description: "The final answer for this part, with its number." },
+    },
+    required: ["ok", "steps", "answer"],
+  },
+};
+export async function doPartFromText(a: { problem: string; topic: string; part: string; taught: string }): Promise<ApiOk<{ ok: boolean; steps: { say: string; write: string }[]; answer: string }> | ApiErr> {
+  const system = `${persona()}
+The student is in a lesson on one homework problem and asked you to DO one part of it for them. You already read the problem; its text is below. Do ONLY part ${a.part}: show the work with the problem's own numbers and end with the final answer. Other parts' results may be used if the part needs them (compute them, don't explain them).
+Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Never mention screenshots, and never say you can't see the problem.`;
+  return callTool(
+    {
+      max_tokens: 1500,
+      system,
+      tools: [DO_PART_TOOL],
+      tool_choice: { type: "auto" },
+      messages: [{ role: "user", content: [{ type: "text", text: `Topic: ${a.topic.slice(0, 200)}\nThe problem, as printed:\n${a.problem.slice(0, 3000)}\n\nWhat you have already said about part ${a.part} (don't repeat it word for word):\n${a.taught.slice(0, 1200) || "(nothing yet)"}\n\nDo part ${a.part} now.` }] }],
+    },
+    DO_PART_TOOL.name
+  );
+}
+
 export async function teachFromScreen(
   jpegBase64: string,
   size: { width: number; height: number },

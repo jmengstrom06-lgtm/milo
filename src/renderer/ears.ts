@@ -69,7 +69,11 @@ const PAUSE_CHECK = 5; // ~0.3 s of quiet after some voice: check now ("Hey Milo
  *  "woke_fuzzy": only the name, misheard ("My low."): a guess. He wakes, but that line is never sent anywhere, not
  *  even what was said after the name, and it earns no trust. "busy": not checked (a backlog, or the ration ran
  *  out): the same as "no", but that audio still counts as unchecked. */
-export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}`;
+export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}` | `said:${string}`;
+/** A line said over him during a lesson that this Mac read and judged to be for him (src/main/lessonLine.ts). */
+export const isSaid = (r: WakeResult): r is `said:${string}` => typeof r === "string" && r.startsWith("said:");
+/** A line that talked over him is read whole on this Mac only up to this long (a question, not a speech). */
+const BARGE_LINE_MAX_S = 9;
 const isWoke = (r: WakeResult) => r === "woke" || r === "woke_alone" || r === "woke_fuzzy";
 /** A lesson control the on-device check heard in a line with no "Milo" ("next", "go back"): only while a lesson
  *  is up. The line itself is never sent anywhere. */
@@ -208,7 +212,13 @@ export class Ears {
   private fallbackAt = 0; // we finished a turn ourselves: ignore Flux's late copy of it
 
   /** Did this audio say "Milo"? Checked ON this Mac. Not set = nothing can pass the hands-free gate. */
-  wakeCheck: ((wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean } | null) => Promise<WakeResult>) | null = null;
+  wakeCheck: ((wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string } | null) => Promise<WakeResult>) | null = null;
+  /** The lesson's own recent words (topic, his last lines) for judging a line said over him. Stays on this Mac. */
+  lessonAbout: () => string = () => "";
+  /** A line said over him during a lesson that this Mac judged to be for him: its words (read here). */
+  onLessonLine: (text: string) => void = () => {};
+  /** This line began by talking over him (hands-free). */
+  private bargeLine = false;
   /** While a lesson's parts are up: listen ON this Mac for its controls too (null = only the wake word). */
   commands: () => { lesson: boolean; waiting: boolean } | null = () => null;
   /** A control heard on this Mac (see isCommand): "next", "back", "repeat", "part:B", "only:B". */
@@ -1083,6 +1093,7 @@ export class Ears {
         // Hands-free: someone loud while Milo talks may be anyone in the room. Stopping him is local; the words
         // only go on if the on-device check hears "Milo" (same gate as any other hands-free line).
         if (this.mode === "always") {
+          this.bargeLine = true;
           this.uttAddressed = false;
           this.gate = "pending";
         } else {
@@ -1229,6 +1240,8 @@ export class Ears {
   }
 
   private finish(forced = false, reason = "silence") {
+    const barged = this.bargeLine; // (this line began by talking over him)
+    this.bargeLine = false;
     const gate = this.gate;
     const covered = this.lineCovered;
     const engineWoke = this.engineLine;
@@ -1341,7 +1354,22 @@ export class Ears {
         }
         // (the mic was turned off, or Milo started talking, while it was being checked: nothing goes on)
         if (this.mode === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");
+        if (isSaid(r)) r = "no"; // (only the one whole-line check below may say this)
         if (isCommand(r)) return this.localCommand(r, seconds);
+        // He was talked over during a lesson, by a voice at the student's usual level, and no "Milo" was heard:
+        // this Mac reads the whole line once more and judges whether it is for him and about the lesson
+        // (src/main/lessonLine.ts). Only then do its WORDS go on, and only into the lesson. Nothing is sent to
+        // decide this. Not a lesson, not an interruption, too quiet or too long: dropped as always.
+        const ctx = this.commands();
+        if (!isWoke(r) && barged && ctx && !tooFar && !tooShort && seconds <= BARGE_LINE_MAX_S && this.wakeCheck) {
+          const s = await this.wakeCheck(encodeWav(frames, RATE), { ...ctx, barged: true, about: this.lessonAbout() }).catch(() => "no" as const);
+          if ((this.mode as string) === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");
+          if (isSaid(s) && this.commands()) {
+            this.onDebug("barge_line", { seconds, chars: s.length - 5 }); // (never the words)
+            return this.onLessonLine(s.slice(5));
+          }
+          if (isCommand(s)) return this.localCommand(s, seconds);
+        }
         if (!isWoke(r)) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");
         if (r === "woke_alone" || r === "woke_fuzzy") {
           // That window was only "(hey) Milo": he wakes. It, and everything before it, never leaves this Mac.

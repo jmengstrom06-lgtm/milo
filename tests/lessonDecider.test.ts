@@ -42,8 +42,10 @@ describe("the lesson decider: one action inside the open lesson, whatever the wo
     const c = app.slice(app.indexOf('case "lesson": {'), app.indexOf('case "ask": {'));
     for (const a of ["stop", "explain_again", "next", "back", "repeat", "part", "restart", "do_it"]) expect(c, a).toContain(`"${a}"`);
     // only "do it" may look again (a new mode is a new piece of work); everything else stays in the lesson
-    expect(c.match(/\blook\(/g)?.length).toBe(1);
-    expect(c.indexOf('look("do"')).toBeGreaterThan(c.indexOf('act === "do_it"'));
+    // (Dec 8: "do it" goes through doPart, which works the part from the text he already read; only doPart may
+    // fall back to a new look, and only for a sure line. Nothing in this case looks at the screen itself.)
+    expect(c.match(/\blook\(/g)).toBeNull();
+    expect(c.indexOf("doPart(label, spoken")).toBeGreaterThan(c.indexOf('act === "do_it"'));
     expect(c).toContain("chat(`${text}"); // a question is answered about the part he is on
     expect(c).toContain("lastSaid.current");
   });
@@ -78,7 +80,7 @@ describe("Dec 8, Jake's Mac (session 05-59-44): a question during a lesson is an
     expect(isSure({ kind: "mode", mode: "do" } as never, "do it for me", true)).toBe(false);
     expect(isSure({ kind: "close" } as never, "close", true)).toBe(true);
     const app = src("renderer/App.tsx");
-    expect(app).toContain('...(inLesson ? [] : ["mode", "goto"])');
+    expect(app).toContain('...(inLesson ? ["resume"] : ["mode", "goto"])');
   });
   it("it is read at once (no card, no countdown), answered over the lesson (no chat log), and he offers to pick up where he stopped", () => {
     const app = src("renderer/App.tsx");

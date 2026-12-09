@@ -243,3 +243,21 @@ gets the right result. For each area below: run its check, and only call it done
   must look at the assignment's name first.
 - The model sometimes talks to the student instead of writing; `notAssignmentText` drops that.
 - Secrets never go in the app or the repo. Only Supabase function secrets.
+
+## Dec 8: a line said over him during a lesson (privacy rule change, approved by Jake)
+
+Rule before: in hands-free, no audio or text leaves the Mac until "Milo" is confirmed on the Mac.
+Change (Jake, Dec 8, "option A with the guards"): while a homework lesson is open and the student talks OVER
+Milo, the line is read on this Mac (the same on-device check that listens for "Milo") and its TEXT may go on
+without the name, only when all of these hold:
+1. `lessonLine` (src/main/lessonLine.ts) judges it a lesson control or a question about the work. Anything else
+   is dropped on the Mac.
+2. It is handled by `lessonLineIn` (App.tsx): not sure (`trusted: false`), and it can only act inside the lesson.
+   "Not about the lesson" from the door does nothing. No new picture of the screen, no task, no leaving.
+3. The voice is at the student's usual level (not `tooFar`), longer than a cough, and at most 9 s.
+4. Audio is never sent for this. Only the text, and only to answer or route the lesson line.
+Unchanged: no lesson open, or nobody talked over him, means a line with no "Milo" goes nowhere. The real-app
+smoke test (nobody says Milo, nothing about listening goes to the cloud) is unchanged and must stay green.
+Check: `npx vitest run tests/lessonLine.test.ts`. On the Mac: interrupt him with "why do we divide?" (answered,
+log shows `barge_line` then `lesson_line`), and with "what do you want for dinner?" (he says how to reach him,
+log shows `barge_dropped`, no `lesson_line`).

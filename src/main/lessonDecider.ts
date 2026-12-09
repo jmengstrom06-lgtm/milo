@@ -33,7 +33,13 @@ export type LessonState = {
 };
 /** How the line reached Milo. trusted = surely the student's: "Milo" heard on this Mac, push-to-talk, typed, a
  *  click. Not trusted = a line in a window he opened (it could be anyone near the mic). */
-export type How = { trusted: boolean };
+export type How = {
+  trusted: boolean;
+  /** He already has this problem's printed text, so a part can be done from it with NO new picture of the screen
+   *  (Dec 8). Then "do it" needs no sure line: it shows work on a problem already on his notebook, and it is
+   *  undone with "go back". A new picture of the screen still needs a sure line. */
+  fromText?: boolean;
+};
 /** The router's answer as the decider sees it. null = it did not answer (slow, offline, failed). */
 export type RouteSeen = { kind: string; lesson_action?: string; part?: string; mode?: string } | null;
 
@@ -77,7 +83,7 @@ export function isStop(text: string): boolean {
 /** "Keep going" / "continue" / "go on": pick up where he stopped. (pure) */
 export function isResume(text: string): boolean {
   const t = norm(text);
-  return /^(?:keep going|continue|go on|go ahead|carry on|resume|keep going from there|pick (?:it )?back up|where were we|you can (?:keep going|continue|go on))$/.test(t);
+  return /^(?:keep going|keep on going|keep it going|continue|go on|go ahead|carry on|resume|keep going from there|pick (?:it )?back up|where were we|you can (?:keep going|continue|go on))$/.test(t);
 }
 /** "Do it for me" / "just give me the answer" / "solve part b for me": he should DO it. (pure) */
 export function isDoIt(text: string): boolean {
@@ -119,7 +125,7 @@ export function decideLesson(text: string, st: LessonState, route: RouteSeen, ho
   const question = isQuestion(text);
   const other = namesOther(text, st.plan);
   const doIt = (label: string): LessonDo => {
-    if (!how.trusted) return { do: "say", say: DO_NEEDS_NAME };
+    if (!how.trusted && !how.fromText) return { do: "say", say: DO_NEEDS_NAME };
     const at = label ? partIndex(st.plan, label.toUpperCase()) : -1;
     if (label && at < 0) return move(st, { kind: "part", label: label.toUpperCase(), only: false }); // (no such part: he says which parts there are)
     return { do: "do_it", part: at >= 0 ? st.plan.parts[at].label : "" };

@@ -84,7 +84,7 @@ import { clearPaper, loadPaper, pendingOf, saveDir, savePaper } from "./writeSav
 import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
-import { callTool } from "./brain";
+import { callTool, doPartFromText } from "./brain";
 import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
 import { ReplayRecorder } from "./replayRecord";
 import { coarseW, fineW, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
@@ -825,6 +825,25 @@ type LookResult = { ok: true; lesson: TeachResult; box: Box | null; others: { la
 // Same problem, same screen, within 10 minutes: the lesson is reused (src/main/lookFast.ts).
 const lookCache = new LessonCache<LookResult>();
 
+// "Do part B for me" inside a lesson: from the problem text he already has. No screenshot is taken here.
+ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknown; part?: unknown; taught?: unknown }) => {
+  const problem = typeof a?.problem === "string" ? a.problem : "";
+  const part = typeof a?.part === "string" ? a.part.slice(0, 4) : "";
+  if (problem.trim().length < 20 || !part) return { ok: false as const, why: "no_text" };
+  const t0 = Date.now();
+  const r = await doPartFromText({ problem, topic: typeof a.topic === "string" ? a.topic : "", part, taught: typeof a.taught === "string" ? a.taught : "" });
+  if (!r.ok || !r.data?.ok || !Array.isArray(r.data.steps) || !r.data.steps.length) {
+    bb("lesson", "part_do", { ok: false, part, ms: Date.now() - t0, why: r.ok ? "not_enough_text" : "ai" });
+    return { ok: false as const, why: r.ok ? "not_enough_text" : "ai" };
+  }
+  const steps = r.data.steps.filter((s) => s && typeof s.say === "string" && s.say.trim()).slice(0, 5).map((s) => ({ say: String(s.say), write: String(s.write ?? "") }));
+  const answer = String(r.data.answer ?? "");
+  // the same calculator check a lesson gets; a mismatch means the caller looks again the full way (never a wrong answer said as checked)
+  const v = await checkMath(`${a.topic ?? ""}\n${problem}\nPart ${part}:\n${steps.map((s) => s.write || s.say).join("\n")}`, answer, undefined, undefined, problem).catch(() => ({ status: "unchecked" as const }));
+  bb("lesson", "part_do", { ok: v.status !== "mismatch", part, steps: steps.length, math: v.status, ms: Date.now() - t0 });
+  if (v.status === "mismatch" || !steps.length) return { ok: false as const, why: "math" };
+  return { ok: true as const, steps, answer };
+});
 ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null, opts?: { stream?: boolean } | null) => {
   // Where the mouse is right now (so "this one" means the question you're hovering).
   const cursor = screen.getCursorScreenPoint();
@@ -2766,9 +2785,9 @@ onQuickProven(() => {
 });
 // hands-free just turned on: ready the on-device name check now (it re-checks its model once per launch)
 ipcMain.handle("milo:wake-prepare", () => void localEars.prepare());
-ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer, cmds?: { lesson?: unknown; waiting?: unknown }) => {
+ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer, cmds?: { lesson?: unknown; waiting?: unknown; barged?: unknown; about?: unknown }) => {
   if (!(wav instanceof ArrayBuffer)) return "no";
-  const ctx = cmds && typeof cmds === "object" ? { lesson: cmds.lesson === true, waiting: cmds.waiting === true } : null;
+  const ctx = cmds && typeof cmds === "object" ? { lesson: cmds.lesson === true, waiting: cmds.waiting === true, barged: cmds.barged === true, about: typeof cmds.about === "string" ? cmds.about.slice(0, 2000) : "" } : null;
   const r = await checkWake(Buffer.from(new Uint8Array(wav)), { local: localEars, log: (ev, d) => bb("ears", ev, d) }, ctx);
   if (r === "unavailable") localEars.prepare(); // first hands-free use: fetch the on-device model in the background
   return r;
