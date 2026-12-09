@@ -108,3 +108,17 @@ describe("reactions are not commands", () => {
     expect(isReaction(t)).toBe(false)
   );
 });
+
+import { isStepForward } from "../src/renderer/commands";
+describe("stepping forward is never a retry", () => {
+  // Dec 9 real log: in a lesson, "Keep going!" finished part B and asked "Ready for part C?"; "Keep going!" again
+  // (33s later) was flagged "frustration" and showed "My bad, trying another way…" though Milo had done it right.
+  it.each(["Keep going!", "keep going", "Continue.", "Go on", "Okay, keep going", "Milo, keep going!", "next part", "Next.", "move on", "Next problem"])(
+    "%s",
+    (t) => expect(isStepForward(t)).toBe(true)
+  );
+  it.each(["No, keep going", "keep going with the essay about dogs", "open the next tab", "that didn't work", "do it again", "close Chrome"])(
+    "%s is not",
+    (t) => expect(isStepForward(t)).toBe(false)
+  );
+});

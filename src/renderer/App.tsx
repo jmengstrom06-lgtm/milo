@@ -6,7 +6,7 @@ import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
-import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
+import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, isStepForward, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
 import { Bubble, Confetti, Highlight } from "./Effects";
 import * as tts from "./voice";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
@@ -4817,6 +4817,7 @@ export default function App() {
   const STOP = new Set(["the", "a", "an", "my", "i", "you", "to", "it", "that", "this", "milo", "please", "can", "could", "would", "want", "like", "um", "uh", "and", "of", "on", "in", "is", "me", "just"]);
   const words = (t: string) => new Set(t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w)));
   const isFrustrated = (text: string): boolean => {
+    if (isStepForward(text)) return false; // "keep going" twice is moving through a lesson, not a retry
     const L = lastTry.current;
     if (!L || Date.now() - L.at > 45000) return false;
     const t = text.toLowerCase();

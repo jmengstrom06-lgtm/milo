@@ -290,6 +290,13 @@ export function canReplay(prev: string | null | undefined, depth: number, ageMs:
   return parse(stripGo(prev), { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind !== "resume";
 }
 
+/** "keep going", "next part", "move on": stepping forward. Saying it twice is progress, never a retry (Dec 9). (pure) */
+export function isStepForward(raw: string): boolean {
+  const t = raw.trim().toLowerCase().replace(/[.!?]+$/, "").replace(/^(?:(?:milo|okay|ok|alright|all right|yes|yeah|cool)[,.!]?\s+)+/, "");
+  if (parse(t, { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind === "resume") return true;
+  return /^(?:next(?: (?:part|one|step|problem|question))?|move on(?: to the next (?:part|one|problem|question))?|go to the next (?:part|one|problem|question))$/.test(t);
+}
+
 export function stripGo(text: string): string {
   // "class is over", "lecture's over", "game over": "over" is the meaning there, not the radio-style end word
   if (/\b(is|'s|are|was|game|all)\s+over[.!?]*$/i.test(text.trim())) return text.trim();
