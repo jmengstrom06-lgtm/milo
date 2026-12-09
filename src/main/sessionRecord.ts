@@ -25,11 +25,17 @@ export function full(v: unknown, key = "", depth = 0): unknown {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
   if (typeof v === "string") {
-    if (SECRET_KEY.test(key) && v.length > 12) return { chars: v.length };
+    if (SECRET_KEY.test(key) && v.length > 0) return { chars: v.length };
     if (BINARY_KEY.test(key) && v.length > 200) return { chars: v.length };
     // a long run with no spaces is a picture or a clip, whatever its key is called
     if (v.length > 2000 && !/\s/.test(v.slice(0, 2000))) return { chars: v.length };
-    const s = v.replace(/sk-ant-[\w-]+/g, "sk-ant-(scrubbed)").replace(/\bsk_[\w]{10,}/g, "sk_(scrubbed)").replace(/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g, "(jwt scrubbed)");
+    const s = v
+      .replace(/sk-ant-[\w-]+/g, "sk-ant-(scrubbed)")
+      .replace(/\bsk_[\w]{10,}/g, "sk_(scrubbed)")
+      .replace(/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g, "(jwt scrubbed)")
+      // a secret inside a link ("feed.ics?token=..."), or after "Bearer" / "Token" (review, Dec 9)
+      .replace(/([?&;](?:token|key|code|secret|password|auth|access_token|refresh_token|sig|signature|apikey|api_key)=)[^&#\s"']+/gi, "$1(scrubbed)")
+      .replace(/\b(Bearer|Token|Basic)\s+[\w.~+/=-]{6,}/g, "$1 (scrubbed)");
     return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) + `(+${s.length - MAX_TEXT} chars)` : s;
   }
   if (typeof v === "number" || typeof v === "boolean" || v === null) return v;
@@ -91,11 +97,19 @@ export type RecLine =
   /** the main process told the window something */
   | { n: number; ms: number; k: "push"; ch: string; args: unknown }
   /** the student pressed "that was wrong" */
-  | { n: number; ms: number; k: "flag"; note: string };
+  | { n: number; ms: number; k: "flag"; note: string }
+  /** the file reached its size limit and stopped here */
+  | { n: number; ms: number; k: "full" };
+
+/** One session's file stops growing at this size (a Milo left running for days never fills the disk). */
+export const MAX_FILE_BYTES = 200 * 1024 * 1024;
+/** Channels whose arguments and answers are never kept (a sign-in code, a calendar feed link with its key in it). */
+export const NEVER_KEEP = new Set(["milo:account-verify", "milo:account-signin", "milo:d2l-feed-url", "milo:feed-connect", "milo:feed-fetch"]);
 
 export class SessionRecord {
   readonly file: string;
   private n = 0;
+  private bytes = 0;
   private readonly t0: number;
   private dead = false;
   constructor(
@@ -112,22 +126,38 @@ export class SessionRecord {
   private write(body: Record<string, unknown>, now = Date.now()) {
     if (this.dead) return;
     try {
-      fs.appendFileSync(this.file, JSON.stringify({ n: ++this.n, ms: now - this.t0, ...body }) + "\n", { mode: 0o600 });
+      const line = JSON.stringify({ n: ++this.n, ms: now - this.t0, ...body }) + "\n";
+      this.bytes += Buffer.byteLength(line);
+      if (this.bytes > MAX_FILE_BYTES) {
+        this.dead = true;
+        fs.appendFileSync(this.file, JSON.stringify({ n: this.n, ms: now - this.t0, k: "full" }) + "\n", { mode: 0o600 });
+        return;
+      }
+      fs.appendFileSync(this.file, line, { mode: 0o600 });
     } catch {
       this.dead = true; // recording must never break Milo: one failure and it stops trying
     }
   }
+  // (Every entry point swallows its own errors: recording can never break the call it records. Review, Dec 9.)
+  private safe(make: () => Record<string, unknown>) {
+    if (this.dead) return;
+    try {
+      this.write(make());
+    } catch {
+      /* an odd value: that one entry is skipped */
+    }
+  }
   ask(ch: string, args: unknown[], out: unknown, took: number, crashed = false) {
-    this.write({ k: "ask", ch, args: full(args), out: full(out), took, ...(crashed ? { crashed: true } : {}) });
+    this.safe(() => (NEVER_KEEP.has(ch) ? { k: "ask", ch, args: "(not kept)", out: "(not kept)", took } : { k: "ask", ch, args: full(args), out: full(out), took, ...(crashed ? { crashed: true } : {}) }));
   }
   tell(ch: string, args: unknown[]) {
-    this.write({ k: "tell", ch, args: full(args) });
+    this.safe(() => ({ k: "tell", ch, args: NEVER_KEEP.has(ch) ? "(not kept)" : full(args) }));
   }
   push(ch: string, args: unknown[]) {
-    this.write({ k: "push", ch, args: full(args) });
+    this.safe(() => ({ k: "push", ch, args: NEVER_KEEP.has(ch) ? "(not kept)" : full(args) }));
   }
   flag(note: string) {
-    this.write({ k: "flag", note: String(note ?? "").slice(0, 500) });
+    this.safe(() => ({ k: "flag", note: String(note ?? "").slice(0, 500) }));
   }
 }
 

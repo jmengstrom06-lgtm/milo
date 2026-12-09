@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { full, KEEP_DAYS, pruneOld, readRecord, recordOn, SessionRecord, startRecord } from "../src/main/sessionRecord";
+import { full, KEEP_DAYS, MAX_FILE_BYTES, pruneOld, readRecord, recordOn, SessionRecord, startRecord } from "../src/main/sessionRecord";
 
 let dir = "";
 beforeEach(() => {
@@ -32,6 +32,31 @@ describe("full record: what is kept", () => {
     expect(out).not.toContain("abcdefghijklmnopqrstuvwxyz");
     expect(out).not.toContain("d2lSessionVal=abcdefghijk");
     expect(out).not.toMatch(/eyJhbGci/);
+  });
+
+  it("review, Dec 9: secrets in links, after Bearer, under short secret keys, and sign-in channels are never kept", () => {
+    const out = JSON.stringify(
+      full({ feed: "https://d2l.tcu.edu/d2l/le/calendar/feed/user/feed.ics?token=a8f3b2c1d4e5f6a7b8c9", h: "Bearer abc123def456", d: "Token 0123456789abcdef0123456789abcdef01234567", password: "hunter2", Authorization: "Bearer x" })
+    );
+    expect(out).not.toMatch(/a8f3b2c1|abc123def456|0123456789abcdef|hunter2/);
+    expect(out).toContain("token=(scrubbed)");
+    const dir2 = path.join(dir, "record");
+    const r = new SessionRecord(dir2, "sec", "0.0.0");
+    r.ask("milo:account-verify", ["jake@example.com", "482913"], { ok: true }, 5);
+    r.ask("milo:d2l-feed-url", ["https://d2l.tcu.edu"], "https://x/feed.ics?token=zzz", 5);
+    const text = fs.readFileSync(r.file, "utf8");
+    expect(text).not.toMatch(/482913|jake@example\.com|zzz/);
+    expect(text).toContain('"args":"(not kept)"');
+  });
+
+  it("review, Dec 9: a value that throws never breaks the call being recorded", () => {
+    const r = new SessionRecord(path.join(dir, "record"), "throw", "0.0.0");
+    const bad = { get boom() { throw new Error("no"); } };
+    expect(() => r.ask("milo:route", [bad], bad, 1)).not.toThrow();
+    expect(() => r.tell("milo:talk", [bad])).not.toThrow();
+    expect(() => r.push("milo:x", [bad])).not.toThrow();
+    r.tell("milo:talk", ["after"]);
+    expect(readRecord(r.file).some((l) => l.k === "tell")).toBe(true);
   });
 
   it("odd values never throw", () => {
@@ -97,6 +122,16 @@ describe("full record: the file", () => {
     expect(lines[5]).toMatchObject({ note: "he skipped part B" });
     for (let i = 1; i < lines.length; i++) expect(lines[i].ms).toBeGreaterThanOrEqual(lines[i - 1].ms);
     if (process.platform !== "win32") expect(fs.statSync(r.file).mode & 0o077).toBe(0); // this user only
+  });
+
+  it("review, Dec 9: a session file stops growing at its size limit", () => {
+    const r = new SessionRecord(path.join(dir, "record"), "big", "0.0.0");
+    (r as unknown as { bytes: number }).bytes = MAX_FILE_BYTES - 10;
+    r.tell("milo:talk", ["x".repeat(100)]);
+    r.tell("milo:talk", ["more"]);
+    const lines = readRecord(r.file);
+    expect(lines[lines.length - 1].k).toBe("full");
+    expect(lines.filter((l) => l.k === "tell").length).toBe(0);
   });
 
   it("a torn last line (the app was killed) does not spoil the rest", () => {
