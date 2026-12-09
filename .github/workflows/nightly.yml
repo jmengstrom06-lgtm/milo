@@ -57,17 +57,19 @@ jobs:
           set +e
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           R="repos/${{ github.repository }}"
+          # GitHub's API blips (Dec 8: a 502 checking the morning run let a second nightly run): try 3 times
+          api() { for i in 1 2 3; do if out=$(gh api "$@"); then printf '%s' "$out"; return 0; fi; sleep 5; done; return 1; }
           since=$(node tools/nightly-gate.cjs since)
           case "$since" in 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) since=$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%SZ) ;; esac
           echo "Looking for an earlier nightly on main since $since."
-          if ! ids=$(gh api "$R/actions/workflows/nightly.yml/runs?branch=main&per_page=20" \
+          if ! ids=$(api "$R/actions/workflows/nightly.yml/runs?branch=main&per_page=20" \
             --jq "[.workflow_runs[] | select(.id < ${{ github.run_id }} and .created_at >= \"$since\" and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | join(\" \")"); then
             echo "Couldn't list runs: running anyway."; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           for id in $ids; do
             # ran (or is running) = its report job exists and wasn't skipped
-            n=$(gh api "$R/actions/runs/$id/jobs?per_page=50" --jq '[.jobs[] | select(.name == "report" and .conclusion != "skipped")] | length') || n=0
-            st=$(gh api "$R/actions/runs/$id" --jq .status) || st=""
+            n=$(api "$R/actions/runs/$id/jobs?per_page=50" --jq '[.jobs[] | select(.name == "report" and .conclusion != "skipped")] | length') || n=0
+            st=$(api "$R/actions/runs/$id" --jq .status) || st=""
             if [ "${n:-0}" -gt 0 ] || [ "$st" = "in_progress" ]; then echo "Nightly run $id already ran tonight: skipping."; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           done
           echo "run=true" >> "$GITHUB_OUTPUT"

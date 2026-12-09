@@ -43,4 +43,17 @@ describe("nightly gate: one nightly per Chicago day", () => {
     // the old 5-hour window stays as the fallback, so an error never means a missed night
     expect(gateJob).toContain("date -u -d '5 hours ago'");
   });
+
+  it("a GitHub blip while checking an earlier run is retried, not read as 'it never ran' (Dec 8 2026)", () => {
+    // Dec 8: the late 08:13 cron (21:35 UTC) got an HTTP 502 checking run 48033743037's jobs; `|| n=0` read that as
+    // "didn't run", so a second nightly ran the same Chicago day (on a paid night that spends the samples twice).
+    const yml = fs.readFileSync(path.join(__dirname, "../.github/workflows/nightly.yml"), "utf8");
+    const gateJob = yml.slice(yml.indexOf("  gate:"), yml.indexOf("\n  test:"));
+    expect(gateJob).toMatch(/api\(\) \{[^}]*for i in 1 2 3/);
+    expect(gateJob).toContain('n=$(api "$R/actions/runs/$id/jobs');
+    expect(gateJob).toContain('st=$(api "$R/actions/runs/$id"');
+    expect(gateJob).toContain('ids=$(api "$R/actions/workflows/nightly.yml/runs');
+    expect(gateJob).not.toMatch(/\$\(gh api "\$R\/actions\/runs\/\$id/);
+  });
 });
+
