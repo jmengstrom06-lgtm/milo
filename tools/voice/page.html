@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Milo voice recording</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --bg:#0f1115; --card:#181b22; --ink:#f1f3f7; --dim:#9aa3b2; --ok:#3ecf8e; --rec:#ff5a5f; --warn:#f5b84a; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--ink); font:16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display:flex; align-items:center; justify-content:center; }
+  main { width:min(760px, 92vw); }
+  .top { display:flex; justify-content:space-between; color:var(--dim); font-size:14px; margin-bottom:10px; }
+  .bar { height:6px; background:#262a33; border-radius:4px; overflow:hidden; margin-bottom:22px; }
+  .bar > i { display:block; height:100%; width:0; background:var(--ok); transition:width .2s; }
+  .setup { background:#2a2414; color:var(--warn); border-radius:10px; padding:12px 14px; margin-bottom:16px; font-size:15px; }
+  .card { background:var(--card); border-radius:16px; padding:34px 30px; text-align:center; }
+  .hint { color:var(--dim); font-size:14px; min-height:20px; margin-bottom:14px; }
+  .line { font-size:34px; font-weight:600; line-height:1.25; margin:6px 0 26px; }
+  .meter { height:10px; background:#262a33; border-radius:6px; overflow:hidden; margin:0 auto 22px; width:60%; }
+  .meter > i { display:block; height:100%; width:0; background:var(--ok); }
+  .state { font-size:18px; font-weight:600; min-height:26px; }
+  .state.rec { color:var(--rec); } .state.ok { color:var(--ok); } .state.warn { color:var(--warn); }
+  .keys { margin-top:22px; color:var(--dim); font-size:14px; }
+  kbd { background:#2a2f3a; border-radius:5px; padding:2px 7px; font:13px ui-monospace, Menlo, monospace; color:var(--ink); }
+  button { background:#2a2f3a; color:var(--ink); border:0; border-radius:9px; padding:9px 14px; font-size:14px; cursor:pointer; margin:0 4px; }
+  button.big { background:var(--rec); font-size:16px; padding:12px 22px; }
+  .done { text-align:center; }
+  body.far .line { font-size:64px; }
+  body.far .state { font-size:30px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><span id="who"></span><span id="count"></span></div>
+  <div class="bar"><i id="prog"></i></div>
+  <div class="setup" id="setup" hidden></div>
+  <div class="card" id="card">
+    <div class="hint" id="hint"></div>
+    <div class="line" id="line">Loading...</div>
+    <div class="meter"><i id="lvl"></i></div>
+    <div class="state" id="state">Press Space to start recording</div>
+    <div class="keys">
+      <button class="big" id="go">Record (Space)</button>
+      <button id="redo">Redo last (R)</button>
+      <button id="back">Back (B)</button>
+      <button id="skip">Skip (S)</button>
+    </div>
+  </div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let S = null, i = 0, last = -1, rec = null, stream = null, ctx = null, busy = false, setupShown = "";
+  const HINT = {
+    lesson: "Say it as if Milo is in the middle of teaching you a problem.",
+    reply: "Say it as if Milo just asked you: \"Ready for part B?\"",
+    ignore: "Say it like you are talking to someone else in the room, not to Milo.",
+  };
+
+  async function load() {
+    S = await (await fetch("/state")).json();
+    $("who").textContent = `Speaker: ${S.speaker}`;
+    i = S.lines.findIndex((l) => !S.done.includes(l.id));
+    if (i < 0) i = S.lines.length;
+    show();
+  }
+  function show() {
+    const n = S.done.length, of = S.lines.length;
+    $("count").textContent = `${n} of ${of} recorded`;
+    $("prog").style.width = `${(100 * n) / of}%`;
+    if (i >= of) {
+      $("card").innerHTML = `<div class="done"><div class="line">All ${of} lines recorded. Thank you!</div><div class="hint">Your clips are saved on this Mac only, in ${S.folder}. You can close this tab and press Control + C in Terminal.</div></div>`;
+      $("setup").hidden = true;
+      return;
+    }
+    const L = S.lines[i];
+    if (setupShown !== L.setup) {
+      setupShown = L.setup;
+      $("setup").hidden = false;
+      $("setup").textContent = `Setup: ${S.setups[L.setup]}`;
+    }
+    $("hint").textContent = L.lesson ? (L.kind === "reply" ? HINT.reply : HINT.lesson) : L.kind === "ignore" ? HINT.ignore : "";
+    $("line").textContent = L.text;
+    state(S.done.includes(L.id) ? "Already recorded. Press Space to record it again, or S to skip." : "Press Space, read the line, press Space.", "");
+  }
+  function state(t, cls) {
+    $("state").textContent = t;
+    $("state").className = `state ${cls}`;
+  }
+
+  async function mic() {
+    if (stream) return;
+    // Raw sound: Milo's own listening does the echo and noise cleanup when these are played to him.
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    ctx = new AudioContext();
+    const src = ctx.createMediaStreamSource(stream);
+    const node = ctx.createScriptProcessor(4096, 1, 1);
+    src.connect(node);
+    node.connect(ctx.destination);
+    node.onaudioprocess = (e) => {
+      const d = e.inputBuffer.getChannelData(0);
+      let peak = 0;
+      for (let k = 0; k < d.length; k++) peak = Math.max(peak, Math.abs(d[k]));
+      $("lvl").style.width = `${Math.min(100, peak * 140)}%`;
+      if (rec) rec.push(new Float32Array(d));
+      e.outputBuffer.getChannelData(0).fill(0);
+    };
+  }
+
+  function wav(chunks, rate) {
+    const n = chunks.reduce((s, c) => s + c.length, 0);
+    const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    const w = (o, s) => { for (let k = 0; k < s.length; k++) v.setUint8(o + k, s.charCodeAt(k)); };
+    w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, "data"); v.setUint32(40, n * 2, true);
+    let o = 44;
+    for (const c of chunks) for (let k = 0; k < c.length; k++, o += 2) v.setInt16(o, Math.max(-1, Math.min(1, c[k])) * 0x7fff, true);
+    return buf;
+  }
+
+  // Across the room you can't reach the keyboard: one Space starts a hands-free run through those lines. Each one is
+  // shown in big letters, a beep says "now", it records for a fixed time, saves, and moves on. Space stops the run.
+  let auto = false;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function beep() {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; g.gain.value = 0.08;
+    o.connect(g); g.connect(ctx.destination);
+    o.start(); o.stop(ctx.currentTime + 0.12);
+  }
+  async function autoRun() {
+    try { await mic(); } catch { return state("Milo can't hear the mic. Allow microphone access for this page, then try again.", "warn"); }
+    if (ctx.state === "suspended") await ctx.resume();
+    auto = true;
+    document.body.classList.add("far");
+    state("Hands-free: walk to your spot. Starting in 8 seconds...", "rec");
+    await sleep(8000);
+    while (auto && i < S.lines.length && S.lines[i].setup === "far") {
+      const L = S.lines[i];
+      show();
+      state("Get ready...", "");
+      await sleep(1500);
+      if (!auto) break;
+      beep();
+      await sleep(250);
+      rec = [];
+      state("Now: read the line", "rec");
+      await sleep(2200 + 380 * L.text.split(/\s+/).length);
+      const chunks = rec;
+      rec = null;
+      if (!auto) break;
+      const ok = await keep(chunks, 0.008);
+      if (!ok) { i = next(i); continue; }
+    }
+    auto = false;
+    document.body.classList.remove("far");
+    show();
+  }
+
+  async function toggle() {
+    if (auto) { auto = false; rec = null; state("Hands-free run stopped. Press Space to start again.", "warn"); return; }
+    if (busy || i >= S.lines.length) return;
+    if (!rec && S.lines[i].setup === "far") return autoRun();
+    if (!rec) {
+      try {
+        await mic();
+      } catch {
+        return state("Milo can't hear the mic. Allow microphone access for this page, then try again.", "warn");
+      }
+      if (ctx.state === "suspended") await ctx.resume();
+      rec = [];
+      state("Recording... read the line, then press Space", "rec");
+      $("go").textContent = "Stop (Space)";
+      return;
+    }
+    const chunks = rec;
+    rec = null;
+    $("go").textContent = "Record (Space)";
+    if (await keep(chunks, 0.02)) state("Saved. Next line: press Space when ready.", "ok");
+  }
+  /** Check one recording and save it. true = saved and moved on. */
+  async function keep(chunks, quiet) {
+    const n = chunks.reduce((s, c) => s + c.length, 0), secs = n / ctx.sampleRate;
+    let peak = 0, clip = 0;
+    for (const c of chunks) for (let k = 0; k < c.length; k++) { const a = Math.abs(c[k]); if (a > peak) peak = a; if (a > 0.99) clip++; }
+    if (secs < 0.5) { state("That was too short. Press Space and try again.", "warn"); return false; }
+    if (secs > 18) { state("That was too long. Press Space and try again.", "warn"); return false; }
+    if (peak < quiet) { state("Too quiet: nothing was heard. Check the mic, then press Space and try again.", "warn"); return false; }
+    if (clip / n > 0.005) { state("Too loud (it distorted). Move back a little and try again.", "warn"); return false; }
+    busy = true;
+    state("Saving...", "");
+    try {
+      const L = S.lines[i];
+      const r = await (await fetch(`/clip/${encodeURIComponent(L.id)}`, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav(chunks, ctx.sampleRate) })).json();
+      if (!r.ok) throw new Error(r.why || "save failed");
+      if (!S.done.includes(L.id)) S.done.push(L.id);
+      last = i;
+      i = next(i);
+      show();
+      return true;
+    } catch (e) {
+      state(`Not saved (${e.message}). Press Space to try again.`, "warn");
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
+  const next = (from) => { for (let k = from + 1; k < S.lines.length; k++) if (!S.done.includes(S.lines[k].id)) return k; return S.lines.length; };
+
+  document.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    if (e.code === "Space") { e.preventDefault(); toggle(); }
+    else if (rec || auto) return;
+    else if (e.key === "r" || e.key === "R") { if (last >= 0) { i = last; show(); } }
+    else if (e.key === "b" || e.key === "B") { if (i > 0) { i--; show(); } }
+    else if (e.key === "s" || e.key === "S") { i = Math.min(S.lines.length, i + 1); show(); }
+  });
+  $("go").onclick = toggle;
+  $("redo").onclick = () => { if (!rec && last >= 0) { i = last; show(); } };
+  $("back").onclick = () => { if (!rec && i > 0) { i--; show(); } };
+  $("skip").onclick = () => { if (!rec) { i = Math.min(S.lines.length, i + 1); show(); } };
+  load().catch(() => state("Couldn't load the lines. Is Terminal still running it?", "warn"));
+})();
+</script>
+</body>
+</html>

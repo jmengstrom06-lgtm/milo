@@ -53,6 +53,7 @@
     "build:whisper": "node scripts/build-whisper.js",
     "reports:tests": "vite-node --config vitest.config.ts tools/reports-to-tests.ts --",
     "presence": "node tools/presence-report.cjs",
+    "voice:record": "node tools/voice/record.mjs",
     "dev:record": "cross-env MILO_RECORD=1 npm run dev"
   },
   "dependencies": {
