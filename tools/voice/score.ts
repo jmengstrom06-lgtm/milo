@@ -92,7 +92,9 @@ export const LESSON_ABOUT = ["Adjusting entries, depreciation, inventory cost fl
 
 /** How the app would ask about this line (null = not during a lesson). (pure) */
 export function ctxFor(c: Clip): CommandCtx | null {
-  if (!c.lesson) return null;
+  // (a few lesson controls were recorded with lesson:false in the line list, e.g. "no, I said part C": a line whose
+  //  expected result is a lesson move can only happen with a lesson up, so it is checked that way)
+  if (!c.lesson && !c.expect.startsWith("lesson:")) return null;
   if (c.kind === "reply") return { lesson: true, waiting: true, barged: true, about: LESSON_ABOUT };
   // questions and "explain that again" come in as lines said over him; plain controls as controls
   if (c.expect === "lesson:question" || c.expect === "lesson:explain_again" || c.expect === "lesson:do_it" || c.expect === "lesson:skip" || c.expect === "lesson:restart") return { lesson: true, waiting: false, barged: true, about: LESSON_ABOUT };
