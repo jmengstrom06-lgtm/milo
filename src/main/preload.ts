@@ -45,6 +45,15 @@ contextBridge.exposeInMainWorld("milo", {
     saveClasses: (classes: unknown[], active: string | null) => ipcRenderer.invoke("kit:classes-save", classes, active),
     setActiveClass: (id: string | null) => ipcRenderer.invoke("kit:class-active", id),
     classFor: (text: string) => ipcRenderer.invoke("kit:class-for", text),
+    taskClass: (q: unknown) => ipcRenderer.invoke("kit:task-class", q),
+    fileCheck: (q: unknown) => ipcRenderer.invoke("kit:file-check", q),
+    guide: (request: string, portal?: string) => ipcRenderer.invoke("kit:guide", request, portal ?? ""),
+    guideToDocs: (noteId: string) => ipcRenderer.invoke("kit:guide-docs", noteId),
+    onGuideProgress: (fn: (t: string) => void) => {
+      const h = (_e: unknown, t: string) => fn(t);
+      ipcRenderer.on("kit:guide-progress", h);
+      return () => ipcRenderer.removeListener("kit:guide-progress", h);
+    },
     parseClasses: (text: string, useScreen: boolean) => ipcRenderer.invoke("kit:classes-parse", text, useScreen),
   },
   log: (src: string, ev: string, data: Record<string, unknown> = {}) => ipcRenderer.send("milo:log", src, ev, data),
@@ -63,7 +72,12 @@ contextBridge.exposeInMainWorld("milo", {
   // debug mode only, and only a line said TO Milo (addressed); the main process decides, the words are never sent
   saveClip: (wav: ArrayBuffer, addressed: boolean) => ipcRenderer.send("milo:save-clip", wav, "", addressed),
   /** "Hey Milo" checked ON this Mac: "woke" | "no" | "unavailable". */
-  wakeCheck: (wav: ArrayBuffer) => ipcRenderer.invoke("milo:wake-check", wav),
+  wakePrepare: () => ipcRenderer.invoke("milo:wake-prepare"),
+  wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string } | null) => ipcRenderer.invoke("milo:wake-check", wav, cmds ?? null),
+  partDo: (a: { problem: string; topic: string; part: string; taught: string }) => ipcRenderer.invoke("milo:part-do", a),
+  /** One mic frame for the wake engine on this Mac (16 kHz float); answers a hit, if "Milo" just ended. */
+  wakeFeed: (pcm: ArrayBuffer, at: number) => ipcRenderer.invoke("milo:wake-feed", pcm, at),
+  wakeReset: () => ipcRenderer.send("milo:wake-reset"),
   /** The mic is open (or closed): for the menu bar. */
   micLive: (on: boolean) => ipcRenderer.send("milo:mic-live", on),
   /** Cmd+Shift+0 or the menu bar: mic off / back on. */
@@ -112,7 +126,29 @@ contextBridge.exposeInMainWorld("milo", {
     note: (n: Record<string, unknown>) => ipcRenderer.send("milo:convo-note", n),
     draftGuard: (ask: string) => ipcRenderer.invoke("milo:discussion-guard", ask),
   },
-  look: (mode: string, request: string, focus?: unknown) => ipcRenderer.invoke("milo:look", mode, request, focus ?? null),
+  look: (mode: string, request: string, focus?: unknown, again?: unknown, opts?: unknown) => ipcRenderer.invoke("milo:look", mode, request, focus ?? null, again ?? null, opts ?? null),
+  precapture: () => ipcRenderer.invoke("milo:precapture"),
+  lookForget: () => ipcRenderer.send("milo:look-forget"),
+  onLookProgress: (fn: (ev: Record<string, unknown>) => void) => {
+    const h = (_e: unknown, ev: Record<string, unknown>) => fn(ev);
+    ipcRenderer.on("milo:look-progress", h);
+    return () => ipcRenderer.removeListener("milo:look-progress", h);
+  },
+  askStream: (id: string, history: unknown, remember?: boolean) => ipcRenderer.invoke("milo:ask-stream", id, history, remember !== false),
+  askUsed: (id: string) => ipcRenderer.send("milo:ask-used", id),
+  askAbort: (id: string) => ipcRenderer.send("milo:ask-abort", id),
+  lookPrepare: (request: string) => ipcRenderer.invoke("milo:look-prepare", request),
+  lookPrepareDrop: () => ipcRenderer.send("milo:look-prepare-drop"),
+  onAskChunk: (fn: (c: { id: string; text: string }) => void) => {
+    const h = (_e: unknown, c: { id: string; text: string }) => fn(c);
+    ipcRenderer.on("milo:ask-chunk", h);
+    return () => ipcRenderer.removeListener("milo:ask-chunk", h);
+  },
+  regionCheck: () => ipcRenderer.invoke("milo:region-check"),
+  regionRelocate: () => ipcRenderer.invoke("milo:region-relocate"),
+  regionClear: () => ipcRenderer.send("milo:region-clear"),
+  feedSource: () => ipcRenderer.invoke("milo:feed-source"),
+  regionSet: (box: unknown, label: string, request: string) => ipcRenderer.invoke("milo:region-set", box, label, request),
   refine: (box: unknown, topic: string) => ipcRenderer.invoke("milo:refine", box, topic),
   check: (lesson: unknown, answer: string) => ipcRenderer.invoke("milo:check", lesson, answer),
   practice: (lesson: unknown) => ipcRenderer.invoke("milo:practice", lesson),
@@ -161,6 +197,11 @@ contextBridge.exposeInMainWorld("milo", {
   prefs: {
     get: () => ipcRenderer.invoke("milo:prefs-get"),
     set: (p: unknown) => ipcRenderer.invoke("milo:prefs-set", p),
+    onChange: (cb: (p: unknown) => void) => {
+      const h = (_e: unknown, p: unknown) => cb(p);
+      ipcRenderer.on("milo:prefs", h);
+      return () => ipcRenderer.removeListener("milo:prefs", h);
+    },
   },
   googleDisconnect: () => ipcRenderer.invoke("milo:google-disconnect"),
   pause: {

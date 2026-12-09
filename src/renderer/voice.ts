@@ -159,9 +159,10 @@ function speakOne(text: string, token: number, onStart: () => void): Promise<voi
   });
 }
 
-async function systemSpeak(text: string, onStart: () => void): Promise<void> {
+/** "spoke" = said to the end; "stopped" = cut off (stop(), a newer line); "none" = this machine has no system voice. */
+async function systemSpeak(text: string, onStart: () => void): Promise<"spoke" | "stopped" | "none"> {
   const synth = window.speechSynthesis;
-  if (!synth) return;
+  if (!synth) return "none";
   const token = ++speakToken;
   if (synth.speaking || synth.pending) {
     synth.cancel();
@@ -169,14 +170,16 @@ async function systemSpeak(text: string, onStart: () => void): Promise<void> {
   }
   let first = true;
   for (const part of splitSentences(text)) {
-    if (token !== speakToken) return;
+    if (token !== speakToken) return "stopped";
     await speakOne(part, token, () => {
-      if (first) {
+      // (a line that was stopped before its first word never "starts")
+      if (first && token === speakToken) {
         first = false;
         onStart();
       }
     });
   }
+  return token === speakToken ? "spoke" : "stopped";
 }
 
 /** Play rendered audio through this page (so echo cancelling knows about it). */
@@ -193,6 +196,7 @@ async function playBytes(bytes: Uint8Array, onStart: () => void): Promise<boolea
     const src = c.createBufferSource();
     src.buffer = buf;
     src.connect(c.destination);
+    tapLevel(c, src);
     current = src;
     let done = false;
     const finish = () => {
@@ -220,8 +224,11 @@ const alreadyFetching = (text: string) => {
  * Speak a line. Resolves when Milo finishes talking.
  * Lines are split (src/main/speechChunks.ts): a short first piece is made and played right away while the rest
  * are made in the background, so Milo starts talking in a fraction of the time.
+ *
+ * onChunk(i, n) is the chunk-start event: it fires at the moment piece i of n actually starts playing (never when
+ * it is queued or being made). The lesson's "where Milo is looking" box moves on it and on nothing else.
  */
-export async function play(text: string, onStart: () => void): Promise<void> {
+export async function play(text: string, onStart: () => void, onChunk?: (chunk: number, of: number) => void): Promise<void> {
   // Timing for Jake's Mac, in the local log (never the words): how long until the first sound, the whole line,
   // and which engine spoke each piece.
   const t0 = performance.now();
@@ -231,13 +238,13 @@ export async function play(text: string, onStart: () => void): Promise<void> {
     onStart();
   };
   try {
-    await playLine(text, started, t);
+    await playLine(text, started, t, onChunk);
   } finally {
     window.milo.log("voice", "timing", { first_ms: t.first, total_ms: Math.round(performance.now() - t0), engines: t.engines, pieces: t.pieces, chars: text.length, stopped: t.stopped });
   }
 }
 
-async function playLine(text: string, onStart: () => void, t: { engines: string[]; pieces: number; stopped: boolean }): Promise<void> {
+async function playLine(text: string, onStart: () => void, t: { engines: string[]; pieces: number; stopped: boolean }, onChunk?: (chunk: number, of: number) => void): Promise<void> {
   stop();
   const token = speakToken;
   const parts = text.length > FIRST_MAX && !alreadyFetching(text) && !elevenDown() ? speechChunks(text) : [text];
@@ -251,14 +258,29 @@ async function playLine(text: string, onStart: () => void, t: { engines: string[
         onStart();
       }
     };
+    /** piece i started playing: once per piece */
+    const chunkBegan = (i: number) => {
+      let fired = false;
+      return () => {
+        // (No token check here: the fallback voice bumps the token itself when it starts, and its lines must
+        // move the box too. A piece that never starts playing never calls this.)
+        if (!fired) {
+          fired = true;
+          onChunk?.(i, parts.length);
+        }
+        begin();
+      };
+    };
     const clips = parts.map((p, i) => prefetch(p, i === 0, { previous: parts[i - 1], next: parts[i + 1] }));
     window.milo.log("voice", "play", { engine: "natural_chunks", chunks: parts.length, chars: text.length });
     for (let i = 0; i < parts.length; i++) {
       const clip = await clips[i];
       if (token !== speakToken) return void (t.stopped = true);
-      if (!clip.ok || !(await playBytes(clip.bytes, begin))) {
+      const began = chunkBegan(i);
+      if (!clip.ok || !(await playBytes(clip.bytes, began))) {
         t.engines.push("chromium_speech");
-        await systemSpeak(parts.slice(i).join(" "), begin);
+        // no system voice at all on this machine: the line was only shown, and it counts as said (unless it was stopped)
+        if ((await systemSpeak(parts.slice(i).join(" "), began)) === "none" && token === speakToken) began();
         return;
       }
       t.engines.push(clip.engine);
@@ -270,9 +292,57 @@ async function playLine(text: string, onStart: () => void, t: { engines: string[
   const clip = await prefetch(text, true);
   if (token !== speakToken) return void (t.stopped = true); // stopped while it was loading
   window.milo.log("voice", "play", { engine: clip.ok ? clip.engine : "chromium_speech", free: freeVoice, chars: text.length });
-  if (clip.ok && (await playBytes(clip.bytes, onStart))) return void t.engines.push(clip.engine);
+  let one = false;
+  const began = () => {
+    if (one) return; // once per line: never a second onStart
+    one = true;
+    onChunk?.(0, 1); // whichever engine speaks it (natural, on-device, the Mac's, Chromium's fallback)
+    onStart();
+  };
+  if (clip.ok && (await playBytes(clip.bytes, began))) return void t.engines.push(clip.engine);
   t.engines.push("chromium_speech");
-  await systemSpeak(text, onStart); // last resort
+  // last resort. No system voice at all: the line was only shown, and it counts as said (unless it was stopped)
+  if ((await systemSpeak(text, began)) === "none" && token === speakToken) began();
+}
+
+// Milo's own voice level (the new look's Resonance): a side tap on what plays, never in the path to the speaker.
+let analyser: AnalyserNode | null = null;
+let levelBuf: Float32Array<ArrayBuffer> | null = null;
+let levelTap = false;
+/** Only the new look needs Milo's voice level: with it off, nothing is tapped and no analyser exists. */
+export function setLevelTap(on: boolean) {
+  levelTap = on;
+  if (!on) {
+    try {
+      analyser?.disconnect();
+    } catch {
+      /* already gone */
+    }
+    analyser = null;
+    levelBuf = null;
+  }
+}
+/** (exported for tests) */
+export function tapLevel(c: Pick<AudioContext, "createAnalyser">, src: Pick<AudioNode, "connect">) {
+  if (!levelTap) return;
+  try {
+    if (!analyser || analyser.context !== c) {
+      analyser = c.createAnalyser();
+      analyser.fftSize = 512;
+      levelBuf = new Float32Array(analyser.fftSize);
+    }
+    src.connect(analyser!);
+  } catch {
+    analyser = null; // the level is only for looks
+  }
+}
+/** How loud Milo is right now (0..1), or null when no level is known (the system voice, or silence). */
+export function speechLevel(): number | null {
+  if (!current || !analyser || !levelBuf) return null;
+  analyser.getFloatTimeDomainData(levelBuf);
+  let sum = 0;
+  for (let i = 0; i < levelBuf.length; i++) sum += levelBuf[i] * levelBuf[i];
+  return Math.min(1, Math.sqrt(sum / levelBuf.length) * 4.5);
 }
 
 export function stop() {

@@ -4,19 +4,20 @@ import { account, backend } from "./account";
 
 // Milo's ears: ElevenLabs speech-to-text. Audio arrives from the renderer as a 16 kHz mono WAV.
 
-type Heard = { ok: true; text: string } | { ok: false; text: string };
+export type Heard = { ok: true; text: string } | { ok: false; text: string };
 
-/** Never let one slow transcription block every command after it. */
-function withTimeout(p: Promise<Heard>, ms: number): Promise<Heard> {
-  return Promise.race([
-    p,
-    new Promise<Heard>((resolve) =>
-      setTimeout(() => {
-        bb("ears", "transcribe_timeout", { ms });
-        resolve({ ok: false, text: "busy" });
-      }, ms)
-    ),
-  ]);
+/** Never let one slow transcription block every command after it.
+ *  The timer is cancelled the moment the transcription answers. (It used to keep running, so "transcribe_timeout"
+ *  was logged 12 s after EVERY line, even ones heard in a second: Dec 4 logs.) */
+export function withTimeout(p: Promise<Heard>, ms: number, log: (ms: number) => void = (m) => bb("ears", "transcribe_timeout", { ms: m })): Promise<Heard> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<Heard>((resolve) => {
+    t = setTimeout(() => {
+      log(ms);
+      resolve({ ok: false, text: "busy" });
+    }, ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(t));
 }
 
 export function transcribe(audio: ArrayBuffer | Uint8Array): Promise<Heard> {

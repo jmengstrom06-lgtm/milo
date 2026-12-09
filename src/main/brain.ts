@@ -6,13 +6,17 @@ import { memoryPrompt, noteTurn } from "./memory";
 import { rulesPrompt } from "./classRules";
 import { contextPrompt } from "./studentContext";
 import { loadRules } from "./classRulesStore";
+import { reexplainPrompt, type Again } from "./lessonParts";
+import { streamText, streamTool } from "./toolStream";
 // Milo's brain: all Anthropic API calls live in the main process,
 // so the API key never touches the renderer.
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type Mode = "teach" | "help" | "do";
 
-export type TeachStep = { say: string; write: string };
+export type TeachStep = { say: string; write: string; part?: string };
+/** A lettered part of the problem as printed on the page: (a), (b), (c)… Pixels in the screenshot. */
+export type TeachPart = { label: string; starts?: string; answer?: string; x: number; y: number; width: number; height: number };
 export type TeachResult = {
   found: boolean;
   target: { x: number; y: number; width: number; height: number } | null; // pixels in the screenshot
@@ -20,6 +24,8 @@ export type TeachResult = {
   topic: string;
   intro: string;
   steps: TeachStep[];
+  parts?: TeachPart[];
+  problem_text?: string;
   answer: string;
   check_question: string;
   summary: string;
@@ -47,9 +53,10 @@ This reply is talk only: nothing you say here opens, closes, sends or clicks any
 ${CACHE_BREAK}Right now it is ${new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })} on their Mac. Use this for any question about the time or date.
 Keep replies to 1 or 2 short sentences unless the student asks for detail. Get to the point.${convoPrompt(convo.snapshot())}`;
 
-const MODE_RULES: Record<Mode, string> = {
+export const MODE_RULES: Record<Mode, string> = {
   teach: `MODE = TEACH ME. Teach the method so the student can do it themselves.
-- 3 to 6 steps. Each step teaches one move. Show the work in "write".
+- 3 to 6 steps (a problem with printed parts: 2 to 3 steps for EACH part instead). Each step teaches one move.
+- "write" is the page the student studies from, so it has to stand on its own without the voice: name the idea or rule in a few words, then the formula with the problem's own numbers put in, then what that line gives. Two or three short lines per step (use \n between lines), never a bare number or a single symbol.
 - Do NOT state the final answer to the exact problem in the steps; stop one move before it.
 - "answer" = the final answer (kept hidden until the student asks).
 - "check_question" = ask the student to finish the last move themselves, e.g. "So what do you get for P(X < 75)?".`,
@@ -64,7 +71,16 @@ const MODE_RULES: Record<Mode, string> = {
 - "check_question" = empty string.`,
 };
 
-const TEACH_TOOL = {
+/** Problems with printed parts: one region and its own lines per part, in printed order. Exported for tests. */
+export const PARTS_RULES = `PARTS. If the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c):
+- Fill "parts": one entry per printed part, in printed order, each with the pixel box of just that part's own lines, and "starts" = the first words printed after its label.
+- Copy the problem's text into "problem_text" exactly as printed, labels included.
+- Tag every step with "part". Go through the parts in printed order (a, then b, then c), 1 to 3 steps per part, finishing a part before the next. Start a part's first "say" by naming it ("Part a.").
+- EVERY printed part gets at least one step. Never stop after the first part, and never leave a part for later.
+- If the student asks for one specific part, still list every printed part in "parts", but write steps for that part only.
+If the problem has NO printed part labels, leave "parts" empty and "part" empty. NEVER invent parts or labels that are not printed.`;
+
+export const TEACH_TOOL = {
   name: "teach_on_screen",
   description: "Locate the problem on the student's screen and produce Milo's lesson for it.",
   input_schema: {
@@ -91,16 +107,36 @@ const TEACH_TOOL = {
         items: {
           type: "object",
           properties: {
+            part: { type: "string", description: "The printed label of the part this step covers ('a', 'b', 'c'). Empty when the problem has no printed parts." },
             say: { type: "string", description: "What Milo says out loud for this step. One or two casual sentences." },
             write: {
               type: "string",
               description:
-                "What Milo writes in his notebook for this step. Short. Put math in LaTeX between single dollar signs, e.g. $z = \\frac{75-70}{10} = 0.5$.",
+                "What Milo writes in his notebook for this step: the idea in a few words, the formula with this problem's numbers, and what it gives. Two or three short lines. Put math in LaTeX between single dollar signs, e.g. $z = \\frac{75-70}{10} = 0.5$.",
             },
           },
           required: ["say", "write"],
         },
       },
+      parts: {
+        type: "array",
+        description:
+          "ONLY when the target problem has sub-parts PRINTED on the page with their own labels, like (a), (b), (c): one entry per printed part, in printed order. Empty for a problem with no printed parts. Never invent parts.",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string", description: "The part's label exactly as printed, just the letter: 'a'." },
+            starts: { type: "string", description: "The first few words printed right after that label." },
+            answer: { type: "string", description: "DO mode: this part's final answer. Otherwise empty." },
+            x: { type: "number", description: "Pixel box of just this part's own lines (not the whole problem)." },
+            y: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
+          },
+          required: ["label", "starts", "x", "y", "width", "height"],
+        },
+      },
+      problem_text: { type: "string", description: "The target problem's text copied exactly as printed, part labels included. Up to about 150 words." },
       answer: { type: "string", description: "Final answer. Math in $...$ LaTeX allowed." },
       check_question: { type: "string" },
       summary: { type: "string" },
@@ -320,6 +356,23 @@ export async function askMilo(history: ChatMessage[]): Promise<{ ok: boolean; te
   return { ok: true, text: text || "Hmm, I blanked on that one. Try again?" };
 }
 
+/** The same answer as askMilo, streamed: onText gets each piece as it arrives, so his voice can start on the
+ *  first sentence. remember=false (a reply started early, before the router confirmed it's chat): nothing is
+ *  noted until the app uses it (noteChat). */
+export async function askMiloStream(history: ChatMessage[], onText: (piece: string) => void, remember = true, signal?: AbortSignal, stream = streamText): Promise<{ ok: boolean; text: string }> {
+  const tier = chatTier(history);
+  const r = await stream({ model: models[tier](), max_tokens: 600, system: chatPrompt(), messages: history.slice(-20) }, onText, signal);
+  // the stream failed or was stopped: no second call here (the page makes the one fallback call, if any)
+  if (!r.ok) return { ok: false, text: r.text };
+  const text = r.text.trim();
+  if (text && remember) noteTurn([...history, { role: "assistant", content: text }], extractFacts);
+  return { ok: true, text: text || "Hmm, I blanked on that one. Try again?" };
+}
+/** A reply that was started early was used after all: note it like any other. */
+export function noteChat(history: ChatMessage[], text: string) {
+  if (text) noteTurn([...history, { role: "assistant", content: text }], extractFacts);
+}
+
 const FACTS_TOOL = {
   name: "save_facts",
   description: "Save lasting facts about the student.",
@@ -358,12 +411,55 @@ export function noSetTalk(text: string): string {
   return kept.length ? kept.join(" ") : text.replace(/\s*(tell me when|let me know when)[^.!?]*[.!?]?/i, "").trim();
 }
 
+/** One part of a problem he has ALREADY read, done from the problem's own text: no new picture of the screen.
+ *  Dec 8, Jake's Mac: "do part b for me" took a new look at the whole problem (12 s) and needed "Milo, do it"
+ *  first, because a new picture needs a sure line. With the text he already has, neither is needed. */
+export const DO_PART_TOOL = {
+  name: "do_one_part",
+  description: "Work one part of the problem and give its answer.",
+  input_schema: {
+    type: "object",
+    properties: {
+      ok: { type: "boolean", description: "False ONLY if the text is not enough to work this part (it needs a figure or table that is not in the text)." },
+      steps: {
+        type: "array",
+        description: "2 or 3 short steps, in order, that do the part. The last one states the final answer.",
+        items: {
+          type: "object",
+          properties: {
+            say: { type: "string", description: "One or two short spoken sentences for this step (no symbols, numbers in words if it reads better)." },
+            write: { type: "string", description: "What goes in the notebook: the rule in a few words, the formula with the problem's own numbers, and what it gives. Two or three short lines (\\n between)." },
+          },
+          required: ["say", "write"],
+        },
+      },
+      answer: { type: "string", description: "The final answer for this part, with its number." },
+    },
+    required: ["ok", "steps", "answer"],
+  },
+};
+export async function doPartFromText(a: { problem: string; topic: string; part: string; taught: string }): Promise<ApiOk<{ ok: boolean; steps: { say: string; write: string }[]; answer: string }> | ApiErr> {
+  const system = `${persona()}
+The student is in a lesson on one homework problem and asked you to DO one part of it for them. You already read the problem; its text is below. Do ONLY part ${a.part}: show the work with the problem's own numbers and end with the final answer. Other parts' results may be used if the part needs them (compute them, don't explain them).
+Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Never mention screenshots, and never say you can't see the problem.`;
+  return callTool(
+    {
+      max_tokens: 800,
+      system,
+      tools: [DO_PART_TOOL],
+      tool_choice: { type: "auto" },
+      messages: [{ role: "user", content: [{ type: "text", text: `Topic: ${a.topic.slice(0, 200)}\nThe problem, as printed:\n${a.problem.slice(0, 3000)}\n\nWhat you have already said about part ${a.part} (don't repeat it word for word):\n${a.taught.slice(0, 1200) || "(nothing yet)"}\n\nDo part ${a.part} now.` }] }],
+    },
+    DO_PART_TOOL.name
+  );
+}
+
 export async function teachFromScreen(
   jpegBase64: string,
   size: { width: number; height: number },
   mode: Mode,
   request: string,
-  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number }; area?: boolean } = {}
+  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number }; area?: boolean; again?: Again } = {}
 ): Promise<ApiOk<TeachResult> | ApiErr> {
   const system = `${persona()}
 You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome.
@@ -377,6 +473,7 @@ Choosing the target question, in priority order:
 5. Otherwise pick the most prominent unanswered question.
 Spoken numbers may arrive as words ("number three"); match them to the numbers printed on the page.
 ${MODE_RULES[mode]}
+${PARTS_RULES}
 Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols, say numbers in words if needed).
 If there is nothing to help with, set found=false and use intro to say so playfully.`;
 
@@ -399,7 +496,8 @@ If there is nothing to help with, set found=false and use intro to say so playfu
                 : "") +
               (hints.area ? "The student picked an AREA of the screen (everything outside it is dimmed). Work only inside it, and list every question in it.\n" : "") +
               (hints.pointer ? `POINTER (student's mouse) is at x=${Math.round(hints.pointer.x)}, y=${Math.round(hints.pointer.y)}.\n` : "") +
-              (request?.trim() ? `Student says: "${request.trim()}"` : 'Student says: "Milo, help me with this."'),
+              (request?.trim() ? `Student says: "${request.trim()}"` : 'Student says: "Milo, help me with this."') +
+              (hints.again ? `\n${reexplainPrompt(hints.again)}` : ""),
           },
         ],
       },
@@ -412,6 +510,164 @@ If there is nothing to help with, set found=false and use intro to say so playfu
   out.intro = noSetTalk(out.intro ?? "");
   out.summary = noSetTalk(out.summary ?? "");
   out.target = out.target ?? null;
+  return { ok: true, data: out };
+}
+
+// ---- the fast look (src/main/lookFast.ts): find the problem first, stream the lesson at the same time ----------
+
+const LOCATE_PROBLEM_TOOL = {
+  name: "locate_problem",
+  description: "Find the one problem the student means on their screen, and its printed parts. No lesson.",
+  input_schema: {
+    type: "object",
+    properties: {
+      found: { type: "boolean", description: "True if the problem they mean is on screen." },
+      target_label: { type: "string", description: "The problem's number or letter as printed ('37', 'Q5'), or empty if it has none." },
+      target: {
+        type: "object",
+        description: "Pixel box of that whole problem block (its card/box if it has one), x,y = top-left.",
+        properties: { x: { type: "number" }, y: { type: "number" }, width: { type: "number" }, height: { type: "number" } },
+        required: ["x", "y", "width", "height"],
+      },
+      problem_text: { type: "string", description: "The problem's text exactly as printed, part labels included. Up to 120 words." },
+      parts: {
+        type: "array",
+        description: "ONLY sub-parts PRINTED with their own labels, like (a), (b), (c), in printed order. Empty when none are printed. Never invent parts.",
+        items: {
+          type: "object",
+          properties: {
+            label: { type: "string", description: "Just the letter or numeral as printed: 'a'." },
+            starts: { type: "string", description: "The first few words printed right after the label." },
+            x: { type: "number" },
+            y: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
+          },
+          required: ["label", "starts", "x", "y", "width", "height"],
+        },
+      },
+    },
+    required: ["found", "target_label", "target", "problem_text", "parts"],
+  },
+};
+export type ProblemFound = { found: boolean; target_label?: string; target?: { x: number; y: number; width: number; height: number } | null; problem_text?: string; parts?: TeachPart[] };
+
+/** The small fast call: where the problem is and its printed parts (pixels of the screenshot). No lesson text. */
+export async function locateProblem(
+  jpegBase64: string,
+  size: { width: number; height: number },
+  request: string,
+  hints: { pointer?: { x: number; y: number } } = {}
+): Promise<ApiOk<ProblemFound> | ApiErr> {
+  return callTool<ProblemFound>(
+    {
+      model: models.fast(),
+      max_tokens: 900,
+      system: `You find homework problems on a student's screen. Ignore Milo (a small animated character), menus, docks and browser chrome.
+Pick the problem they mean: a number they say ("37", "number four"; spoken numbers may be words) or words from it; "this one" = the problem under or nearest the POINTER if given; else the most prominent unanswered problem.
+Return its pixel box, its printed label, its text, and its parts ONLY if sub-parts are printed with their own labels like (a), (b), (c). Each part's box covers just that part's own lines. Never invent parts.`,
+      tools: [LOCATE_PROBLEM_TOOL],
+      tool_choice: { type: "tool", name: LOCATE_PROBLEM_TOOL.name },
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpegBase64 } },
+            {
+              type: "text",
+              text:
+                `The screenshot is ${size.width}x${size.height} pixels.\n` +
+                (hints.pointer ? `POINTER (student's mouse) is at x=${Math.round(hints.pointer.x)}, y=${Math.round(hints.pointer.y)}.\n` : "") +
+                `Student says: "${String(request ?? "").trim().slice(0, 300) || "help me with this"}"`,
+            },
+          ],
+        },
+      ],
+    },
+    LOCATE_PROBLEM_TOOL.name
+  );
+}
+
+/** The lesson tool with its fields in speaking order (the problem's label and box first, then its printed parts
+ *  with their boxes, then the lines), so the stream hands over part A's lines while the rest is still being
+ *  written. The parts come BEFORE the lines: the box moves to each letter as he speaks it, so their boxes must be
+ *  known first (Dec 7: with the lines first and a locate call that found no parts, a 5-part problem was one box). Milo already named the problem out
+ *  loud, so there is no intro to wait for. */
+export const STREAM_TEACH_TOOL = (() => {
+  const p = TEACH_TOOL.input_schema.properties;
+  const { found, target_label, target, topic, steps, parts, problem_text, answer, check_question, summary, others } = p;
+  return {
+    ...TEACH_TOOL,
+    input_schema: {
+      ...TEACH_TOOL.input_schema,
+      properties: { found, target_label, target, topic, parts, steps, problem_text, answer, check_question, summary, others, intro: { type: "string", description: "Leave empty: Milo already said which problem it is." } },
+      required: ["found", "target_label", "topic", "steps", "answer", "check_question", "summary"],
+    },
+  };
+})();
+
+/** DO mode keeps the lines first: a part's "answer" lives in "parts", and an answer written before the work is
+ *  worked out is how wrong answers happen. (Its parts then come from the locate call, as before.) */
+export const STREAM_DO_TOOL = (() => {
+  const { found, target_label, target, topic, parts, steps, ...rest } = STREAM_TEACH_TOOL.input_schema.properties;
+  return { ...STREAM_TEACH_TOOL, input_schema: { ...STREAM_TEACH_TOOL.input_schema, properties: { found, target_label, target, topic, steps, parts, ...rest } } };
+})();
+
+/** The lesson, streamed: onPartial gets the tool input's JSON as it grows (lookFast.StepReader reads it). */
+export async function streamLesson(
+  jpegBase64: string,
+  size: { width: number; height: number },
+  mode: Mode,
+  request: string,
+  hints: { pointer?: { x: number; y: number }; focus?: { x: number; y: number; width: number; height: number } },
+  onPartial: (json: string) => void,
+  signal?: AbortSignal,
+  stream: typeof streamTool = streamTool
+): Promise<ApiOk<TeachResult> | ApiErr> {
+  const tool = mode === "do" ? STREAM_DO_TOOL : STREAM_TEACH_TOOL;
+  const system = `${persona()}
+You are looking at a screenshot of the student's screen. Ignore Milo himself, menus, docks and browser chrome.
+Never say you can't type, click or fill things in: Milo can. This view explains ONE problem: if they asked for several, do the FIRST one, and never promise to go on or wait.
+Choosing the target question: a FOCUS box if given; else the one they name (a number like "4" or "number four", a letter, a topic); "this one" = under or nearest the POINTER; else the most prominent unanswered question.
+${MODE_RULES[mode]}
+${PARTS_RULES}
+${mode === "do" ? `Write the fields in this order: found, target_label, target, topic, then the steps one by one in speaking order (part a's steps first), then the rest.` : `Write the fields in this order: found, target_label, target, topic, then "parts" (every printed part with its box; an empty list if the problem has none), then the steps one by one in speaking order (part a's steps first), then the rest.`} Milo already said which problem it is: leave "intro" empty and start right in on the first step.
+Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols, say numbers in words if needed).
+If there is nothing to help with, set found=false.`;
+  const r = await stream<TeachResult>(
+    {
+      max_tokens: 4000,
+      system,
+      tools: [tool],
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpegBase64 } },
+            {
+              type: "text",
+              text:
+                `The screenshot is ${size.width}x${size.height} pixels.\n` +
+                (hints.focus ? `FOCUS box: x=${Math.round(hints.focus.x)}, y=${Math.round(hints.focus.y)}, width=${Math.round(hints.focus.width)}, height=${Math.round(hints.focus.height)}.\n` : "") +
+                (hints.pointer ? `POINTER (student's mouse) is at x=${Math.round(hints.pointer.x)}, y=${Math.round(hints.pointer.y)}.\n` : "") +
+                `Student says: "${String(request ?? "").trim() || "Milo, help me with this."}"`,
+            },
+          ],
+        },
+      ],
+    },
+    tool.name,
+    onPartial,
+    signal
+  );
+  if (!r.ok) return r;
+  const out = unwrapJsonFields(r.data ?? ({} as TeachResult), tool.input_schema);
+  out.steps = (Array.isArray(out.steps) ? out.steps : []).filter((s) => s && typeof s.say === "string" && s.say.trim());
+  out.intro = noSetTalk(out.intro ?? "");
+  out.summary = noSetTalk(out.summary ?? "");
+  out.target = out.target ?? null;
+  out.found = out.found !== false;
+  if (out.found && !out.steps.length) return { ok: false, text: "the lesson came back empty" };
   return { ok: true, data: out };
 }
 
@@ -590,13 +846,23 @@ ${profileText()}
 // Router: decides what the student wants, knowing what's open on screen right now.
 export type RouteKind =
   | "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop"
-  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes";
-export type Route = { kind: RouteKind; choices?: { label: string; say: string }[]; minutes?: number; mode?: Mode; followUp?: boolean; where?: string; question?: string; on?: boolean; after?: string; app?: string; target?: string; request?: string; failed?: boolean };
+  | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson";
+/** What the student wants done INSIDE the homework lesson that is open (kind "lesson"). */
+export const LESSON_ACTIONS = ["question", "next", "back", "part", "repeat", "explain_again", "do_it", "restart", "stop"] as const;
+export type LessonAction = (typeof LESSON_ACTIONS)[number];
+export type Route = { kind: RouteKind; choices?: { label: string; say: string }[]; minutes?: number; mode?: Mode; followUp?: boolean; where?: string; question?: string; on?: boolean; after?: string; app?: string; target?: string; request?: string; failed?: boolean; lesson_action?: LessonAction; part?: string };
 export type RouteCtx = {
   researchOpen?: boolean;
   researchTopic?: string;
   inLesson?: boolean;
   lessonTopic?: string;
+  /** The lesson that is open, for the "lesson" kind: its problem's number, its printed parts, the part he is on,
+   *  how he is helping (teach / help / do), and the line he said last. */
+  lessonProblem?: string;
+  lessonParts?: string;
+  lessonPart?: string;
+  lessonMode?: string;
+  lessonSaid?: string;
   toolOpen?: string;
   kitOpen?: string;
   quizOpen?: boolean;
@@ -614,8 +880,9 @@ const ROUTE_TOOL = {
     properties: {
       kind: {
         type: "string",
-        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes"],
+        enum: ["chat", "look", "task", "research", "move", "close", "open_result", "screen_question", "kit", "in_app", "kit_menu", "hold", "drop", "sweep", "build", "quiz", "brief", "watch", "checkwork", "lockin", "ask", "edit_paper", "cite", "discussion", "reading", "undo", "classes", "lesson"],
         description: [
+          "lesson = ONLY when a homework lesson is OPEN (see 'Right now'), and what they said is about that lesson or its problem, in any words. Set lesson_action: question = they ask about the problem, a step, a word or why something is done ('why do we divide', 'wait, where did 1.96 come from', 'what's a point estimate') - Milo answers about the part he is on and the lesson stays open; next / back = move one part; part = go to a part they name (set part to its letter or number: 'take me to c', 'let's see the second one'); repeat = say it again; explain_again = they didn't get it and want it another way; do_it = they want him to just solve it or give the answer for the part or the problem ('do part b for me', 'just give me the answer', 'solve it'); restart = start this same problem over from the top ('teach me problem 38' when 38 IS the open lesson, 'start over'); stop = stop talking / be quiet / hold on. A lesson that is open is never left for something that is about it: prefer lesson over look, chat, in_app, kit and ask. NOT lesson: a DIFFERENT problem or page (look), closing the lesson (close), and anything that has nothing to do with it (research, task, move, classes...).",
           "in_app = ONLY when one of Milo's apps is open (see 'Right now'): the request is something to do INSIDE that open app. Sheet: change the data or chart ('make it a box plot', 'add a z-score column', 'sort by score', 'who's above average', 'more bins', 'make another example'). Study: answer the problem, next, hint, another one, harder, explain. Sketch: change the drawing/graph ('shade above 80', 'add labels'). Notes: add to / ask about / quiz on the open note. Planner: change the plan. NOT in_app: closing it, opening a different app, anything outside the app (Chrome, moving, research).",
           "research = a request for information about the world (people, events, news, weather, scores, prices, facts, 'look up', 'tell me about', 'do some research on') when the student did NOT ask for Chrome / a browser / a tab / a website. Shown in Milo's own research box.",
           "task = the student wants the computer operated: open an app, Chrome, a browser tab or a website, click, type or write something somewhere (Google Docs, ChatGPT, Notes...), navigate, download. If they say Chrome, browser, tab, Google it, or name a website, it's a task even if they want information. EXCEPTION: reading something ALREADY open on their screen ('look at my screen', 'it has D2L open, find my next exam') is screen_question, even if they mention Chrome.",
@@ -641,6 +908,8 @@ const ROUTE_TOOL = {
         ].join(" "),
       },
       mode: { type: "string", enum: ["teach", "help", "do"], description: "For look: teach (explain), help (hint), do (solve/complete it)." },
+      lesson_action: { type: "string", enum: [...LESSON_ACTIONS], description: "For lesson: what to do inside the open lesson." },
+      part: { type: "string", description: "For lesson with lesson_action part (or do_it for one part): the part's letter or number as printed, e.g. 'b'." },
       followUp: { type: "boolean", description: "For research: true if this continues the topic in the open research box (uses he/she/it/that, or asks more about the same subject)." },
       where: {
         type: "string",
@@ -667,7 +936,17 @@ const ROUTE_TOOL = {
 function routeSystem(ctx: RouteCtx) {
   const now: string[] = [];
   if (ctx.researchOpen) now.push(`Milo's research box is OPEN on screen (it looks like a browser tab showing a web page), showing research on: "${ctx.researchTopic ?? "?"}".`);
-  if (ctx.inLesson) now.push(`A homework lesson is open in the notebook about: "${ctx.lessonTopic ?? "?"}".`);
+  if (ctx.inLesson)
+    now.push(
+      `A homework lesson is OPEN in the notebook about: "${ctx.lessonTopic ?? "?"}"` +
+        (ctx.lessonProblem ? `, problem ${ctx.lessonProblem}` : "") +
+        (ctx.lessonParts ? `, with parts ${ctx.lessonParts}` : "") +
+        (ctx.lessonPart ? `; he is on part ${ctx.lessonPart}` : "") +
+        (ctx.lessonMode ? ` (mode: ${ctx.lessonMode})` : "") +
+        "." +
+        (ctx.lessonSaid ? ` The last thing Milo said: "${ctx.lessonSaid.slice(0, 200)}".` : "") +
+        " Anything about this lesson or its problem is kind lesson."
+    );
   if (ctx.toolOpen) now.push(`A tool Milo built is open: "${ctx.toolOpen}".`);
   if (ctx.kitOpen) now.push(`Milo's app is OPEN on screen: ${ctx.kitOpen}. Requests to change or use it are in_app; 'close that' closes it.`);
   if (ctx.quizOpen) now.push("A quiz is open.");
@@ -700,7 +979,17 @@ export async function classify(text: string, ctx: RouteCtx = {}): Promise<Route>
   }
   if (!r.ok) r = await callTool<Route>(body, ROUTE_TOOL.name);
   if (!r.ok) bb("router", "failed", { text, why: r.text });
-  return r.ok && r.data?.kind ? cleanAsk(r.data) : { kind: "chat", failed: true };
+  return r.ok && r.data?.kind ? cleanLesson(cleanAsk(r.data), ctx) : { kind: "chat", failed: true };
+}
+
+/** "lesson" only means something while a lesson is open, with a known action; anything else is read as a plain
+ *  question (never a made-up move). (pure) */
+export function cleanLesson(rt: Route, ctx: RouteCtx): Route {
+  if (rt.kind !== "lesson") return rt;
+  if (!ctx.inLesson) return { kind: "chat" };
+  const a = (LESSON_ACTIONS as readonly string[]).includes(String(rt.lesson_action)) ? (rt.lesson_action as LessonAction) : "question";
+  const part = String(rt.part ?? "").trim().replace(/^part\s+/i, "").slice(0, 4);
+  return { kind: "lesson", lesson_action: a === "part" && !part ? "question" : a, ...(part ? { part } : {}), ...(rt.after ? { after: rt.after } : {}) };
 }
 
 /** An "ask" needs 2-3 real choices with runnable commands; otherwise it's just chat. (pure) */
@@ -1107,7 +1396,7 @@ export type { ApiOk, ApiErr };
 // ---------------------------------------------------------------------------
 // "Milo, handle this": a vague ask. Look at the screen and offer 2-3 concrete things Milo can do,
 // as tappable chips. Each chip's `say` is a normal command, so tapping it runs the usual flow.
-export type Suggestion = { seen: string; options: { label: string; say: string }[] };
+export type Suggestion = { seen: string; options: { label: string; say: string }[]; homework?: boolean; problem?: string; parts?: { label: string; starts: string }[] };
 const SUGGEST_TOOL = {
   name: "suggest",
   description: "What is on screen, and the 2-3 most useful things Milo could do with it right now.",
@@ -1115,6 +1404,13 @@ const SUGGEST_TOOL = {
     type: "object",
     properties: {
       seen: { type: "string", description: "Under 12 words, what's on screen. 'A stats problem set on D2L, question 4 of 12.'" },
+      homework: { type: "boolean", description: "True when a homework/practice problem or question to solve is on screen." },
+      problem: { type: "string", description: "The number printed on the problem in view ('37'), or empty if none is printed." },
+      parts: {
+        type: "array",
+        description: "Only if that problem has sub-parts PRINTED with labels like (a), (b), (c): each one in printed order. Empty otherwise. Never invent parts.",
+        items: { type: "object", properties: { label: { type: "string", description: "The letter as printed: 'a'" }, starts: { type: "string", description: "The first few words printed after the label." } }, required: ["label", "starts"] },
+      },
       options: {
         type: "array",
         items: {
@@ -1163,7 +1459,11 @@ Never offer to do graded work for them, submit anything, or buy anything. Match 
     SUGGEST_TOOL.name
   );
   if (!r.ok) return r;
-  return { ok: true, data: { seen: String(r.data.seen ?? "").slice(0, 120), options: cleanOptions(r.data.options) } };
+  const parts = (Array.isArray(asArray(r.data.parts)) ? (asArray(r.data.parts) as unknown[]) : [])
+    .filter((p): p is { label: string; starts: string } => !!p && typeof (p as { label?: unknown }).label === "string")
+    .slice(0, 12)
+    .map((p) => ({ label: String(p.label).slice(0, 6), starts: String(p.starts ?? "").slice(0, 60) }));
+  return { ok: true, data: { seen: String(r.data.seen ?? "").slice(0, 120), options: cleanOptions(r.data.options), homework: r.data.homework === true, problem: String(r.data.problem ?? "").slice(0, 8), parts } };
 }
 /** Keep 1-3 options with real text; drop anything that would do graded work or submit/buy. (pure) */
 export function cleanOptions(raw: unknown): { label: string; say: string }[] {
@@ -1336,7 +1636,7 @@ export async function locateTarget(jpegBase64: string, size: { width: number; he
       system: `You find which part of a student's screen they mean. They said: "${said.slice(0, 200)}".
 List each separate piece of work visible: different windows or apps (Chrome and Safari side by side), split panes, separate documents. One window with one assignment = one region.
 Match by subject (stats vs algebra, math vs English), by side or position (left, right, top), and by app or tab name.
-If they did NOT say which one ("my math problem", "this", "the problem on my screen", "help me") and 2 or more regions could be what they mean, pick -1 so Milo asks instead of guessing. Two math problems + "my math problem" = -1. Pixel coordinates in the screenshot.`,
+If they did NOT say which one ("my math problem", "this", "the problem on my screen", "help me") and 2 or more regions could be what they mean, pick -1 so Milo asks instead of guessing. Two math problems + "my math problem" = -1. Milo's own windows (his chat, his notebook, his cards) are never a region: leave them out. Pixel coordinates in the screenshot.`,
       tools: [TARGET_TOOL],
       tool_choice: { type: "auto" },
       messages: [

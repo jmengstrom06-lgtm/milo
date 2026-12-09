@@ -34,13 +34,77 @@ const realExec: Exec = (cmd, args, opts) =>
     execFile(cmd, args, { timeout: opts.timeout, maxBuffer: 16 * 1024 * 1024 }, (err, out) => (err ? reject(err) : resolve(String(out))))
   );
 
-/** A 16 kHz mono WAV -> text. Throws on any failure. Time limit: a slow Mac gets 3x real time, plus a minute. */
+/** The quick settings for a short clip (the "Milo" check, a lesson control): whisper normally works through a
+ *  full 30 s window however short the clip is. These tell it to look only at the clip's own length (plus a
+ *  margin), pick each word greedily, and never retry. Dec 7: every check took ~2.3 s, so "Hey Milo" felt deaf. (pure) */
+export function quickArgs(seconds: number): string[] {
+  const ctx = Math.min(1500, Math.max(300, Math.ceil(seconds * 50) + 100)); // 50 frames per second of sound
+  return ["-ac", String(ctx), "-bs", "1", "-bo", "1", "-nf", "-mc", "0"];
+}
+/** Set when this whisper build refused the quick settings once: the normal ones from then on (never deaf). */
+let quickBroken = false;
+let quickMissed = 0; // clips the quick way heard nothing in and the normal way heard words in
+let quickProven = false; // the quick way has heard words on this Mac
+let quickDoubts = 0; // silences double-checked so far
+const QUICK_DOUBTS = 4;
+const QUICK_DOUBT_MS = 20_000;
+let quickDoubtAt = 0;
+/** What the "quick way is proven on this Mac" file holds: the app version that proved it, nothing else. A new
+ *  version (a new whisper build or model) proves itself again: with the proof trusted, a quick run that hears
+ *  nothing is believed, so a stale proof could leave him deaf to his name for good. (pure) */
+export const quickProof = (version: string) => `quick-ok ${version}`;
+export const quickProofOk = (file: string | null | undefined, version: string) => !!file && file.trim() === quickProof(version);
+export const quickState = {
+  broken: () => quickBroken,
+  proven: () => quickProven,
+  /** The quick way heard words on this Mac in an earlier launch (saved by the caller). Dec 7, Jake's Mac: each
+   *  launch started unproven, two noisy clips the quick way heard nothing in switched it off, and every "Milo"
+   *  check after that took 2.2 s instead of 0.5 s. Proven once on a Mac = proven on that Mac. */
+  trust: () => void (quickProven = true),
+  reset: () => void ((quickBroken = false), (quickMissed = 0), (quickProven = false), (quickDoubts = 0), (quickDoubtAt = 0)) };
+
+/** A 16 kHz mono WAV -> text. Throws on any failure. Time limit: a slow Mac gets 3x real time, plus a minute.
+ *  quick: a short clip that someone is waiting on (normal priority and quickArgs); if the tool refuses those
+ *  settings, the same clip is run again the normal way and they are not tried again. */
 export async function transcribeLocal(
   wavFile: string,
-  o: { bin: string; model: string; threads: number; seconds: number; exec?: Exec; timeoutMs?: number }
+  o: { bin: string; model: string; threads: number; seconds: number; exec?: Exec; timeoutMs?: number; quick?: boolean; onQuickFail?: () => void; onQuickProven?: () => void }
 ): Promise<string> {
-  const args = ["-n", "10", o.bin, "-m", o.model, "-f", wavFile, "-l", "en", "-t", String(o.threads), "-nt", "-np"];
-  const out = await (o.exec ?? realExec)("nice", args, { timeout: o.timeoutMs ?? 60_000 + o.seconds * 3000 });
+  const base = [o.bin, "-m", o.model, "-f", wavFile, "-l", "en", "-t", String(o.threads), "-nt", "-np"];
+  const exec = o.exec ?? realExec;
+  const timeout = o.timeoutMs ?? 60_000 + o.seconds * 3000;
+  if (o.quick && !quickBroken) {
+    const t0 = Date.now();
+    let text: string | null = null;
+    try {
+      text = cleanTranscript(await exec(base[0], [...base.slice(1), ...quickArgs(o.seconds)], { timeout }));
+    } catch (e) {
+      // a time-out is a slow Mac, not a refused setting: the caller's own limit decides, nothing to retry
+      if (Date.now() - t0 >= timeout - 50) throw e;
+      quickBroken = true;
+      o.onQuickFail?.();
+    }
+    if (text) {
+      if (!quickProven) o.onQuickProven?.();
+      quickProven = true; // it hears words on this Mac
+      return text;
+    }
+    // Nothing heard the quick way. Usually that is the truth (a noise). But a build that doesn't know a quick
+    // setting can print its help and still "succeed" with no words: he would be deaf without an error. So until
+    // the quick way has heard words once on this Mac, its first few silences are heard the normal way too (not
+    // every one: room noise would queue up behind itself). Words there twice = quick is off for good.
+    // (after the first few, still one every QUICK_DOUBT_MS until words are heard one way or the other: a build that
+    // only ever "hears" silence can't stay unnoticed)
+    if (text === "" && (quickProven || (quickDoubts >= QUICK_DOUBTS && Date.now() - quickDoubtAt < QUICK_DOUBT_MS))) return "";
+    if (text === "") (quickDoubts++, (quickDoubtAt = Date.now()));
+    const slow = cleanTranscript(await exec("nice", ["-n", "10", ...base], { timeout }));
+    if (text === "" && slow && ++quickMissed >= 2) {
+      quickBroken = true;
+      o.onQuickFail?.();
+    }
+    return slow;
+  }
+  const out = await exec("nice", ["-n", "10", ...base], { timeout });
   return cleanTranscript(out);
 }
 
@@ -50,7 +114,7 @@ export type LocalEars = {
   /** Start the model download in the background (no-op if under way or paused). */
   prepare(): void;
   /** timeoutMs: kill the tool after this long (default: 3x real time plus a minute). */
-  run(wavFile: string, seconds: number, timeoutMs?: number): Promise<string>;
+  run(wavFile: string, seconds: number, timeoutMs?: number, quick?: boolean): Promise<string>;
 };
 
 /** After 3 on-device failures in a row, rest 10 minutes (straight to the cloud), like the voice. */

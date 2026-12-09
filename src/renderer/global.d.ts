@@ -18,7 +18,7 @@ declare global {
     summary?: string;
     actions: number;
   };
-  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number };
+  type MiloPrefs = { notifyAway: boolean; quiet: boolean; quietFrom: number; quietTo: number; noRecord: string[]; okRecord: string[]; autofill: boolean; preflight: boolean; voiceEngine: "kokoro" | "elevenlabs"; kokoroVoice: string; localLecture: boolean; reportConsent: number; newMilo?: boolean };
   type MiloWrongInput = { student: string; milo: string; correction?: string; feature?: string; askedAt?: number | null; answeredAt?: number | null };
   type MiloWrongSent = import("../main/wrongReport").SentReport;
   type MiloEdit = { find: string; replace: string; why: string; kind?: string; op?: "replace" | "insert" | "delete" | "style"; anchor?: string; styles?: string[]; style?: string; oldStyle?: string };
@@ -80,7 +80,9 @@ declare global {
     box?: MiloBox | null;
   };
   type MiloRoute = {
-    kind: "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop" | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes";
+    kind: "chat" | "look" | "task" | "research" | "move" | "close" | "open_result" | "screen_question" | "kit" | "in_app" | "kit_menu" | "hold" | "drop" | "sweep" | "build" | "quiz" | "brief" | "watch" | "checkwork" | "lockin" | "ask" | "edit_paper" | "cite" | "discussion" | "reading" | "undo" | "classes" | "lesson";
+    lesson_action?: import("../main/brain").LessonAction;
+    part?: string;
     choices?: { label: string; say: string }[];
     minutes?: number;
     mode?: MiloMode;
@@ -95,7 +97,9 @@ declare global {
     failed?: boolean;
   };
   type MiloMode = "teach" | "help" | "do";
-  type MiloStep = { say: string; write: string };
+  type MiloStep = { say: string; write: string; part?: string };
+  type MiloPlan = import("../main/lessonParts").LessonPlan;
+  type MiloAgain = import("../main/lessonParts").Again;
   type MiloLesson = {
     found: boolean;
     target: { x: number; y: number; width: number; height: number } | null;
@@ -178,6 +182,16 @@ declare global {
         saveClasses: (classes: import("./kit/types").Klass[], active: string | null) => Promise<import("./kit/types").ClassStore>;
         setActiveClass: (id: string | null) => Promise<import("./kit/types").ClassStore>;
         classFor: (text: string) => Promise<import("./kit/types").Klass | null>;
+        /** A Kit task starts: its class, decided once (or Milo's "which class?" question). */
+        taskClass: (q: { request: string; app?: string; portal?: string; classId?: string | null; soft?: boolean; followUp?: boolean; lesson?: string; context?: string }) => Promise<{ task: number; classId: string | null; how: string; class: import("./kit/types").Klass | null; suggest: { id: string; label: string }[]; ask: { question: string; options: { id: string; label: string }[] } | null }>;
+        fileCheck: (q: { content: string; classId: string | null }) => Promise<{ ok: true } | { ok: false; question: string; options: { id: string; label: string }[] }>;
+        guide: (request: string, portal?: string) => Promise<
+          | { ok: true; kind: "built"; say: string; noteId: string; docUrl: string | null; connect: boolean; reconnect: boolean; sources: string[]; fromClass: boolean; title: string }
+          | { ok: true; kind: "ask"; say: string }
+          | { ok: false; text: string }
+        >;
+        guideToDocs: (noteId: string) => Promise<{ ok: true; url: string; text: string } | { ok: false; text: string }>;
+        onGuideProgress: (fn: (t: string) => void) => () => void;
         parseClasses: (text: string, useScreen: boolean) => Promise<import("./kit/types").Res<{ classes: { name: string; code?: string; subject: import("./kit/types").Subject }[]; say: string }>>;
       };
       log: (src: string, ev: string, data?: Record<string, unknown>) => void;
@@ -190,7 +204,11 @@ declare global {
       fluxClose: () => void;
       onFlux: (fn: (e: MiloFluxEvent) => void) => () => void;
       saveClip: (wav: ArrayBuffer, addressed: boolean) => void;
-      wakeCheck: (wav: ArrayBuffer) => Promise<"woke" | "no" | "unavailable">;
+      wakePrepare: () => Promise<void>;
+      partDo: (a: { problem: string; topic: string; part: string; taught: string }) => Promise<{ ok: true; steps: { say: string; write: string }[]; answer: string } | { ok: false; why: string }>;
+      wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string } | null) => Promise<"woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}` | `said:${string}`>;
+      wakeFeed: (pcm: ArrayBuffer, at: number) => Promise<import("./ears").EngineReply>;
+      wakeReset: () => void;
       micLive: (on: boolean) => void;
       onMicToggle: (fn: () => void) => () => void;
       onShutdown: (fn: () => Promise<void> | void) => () => void;
@@ -216,7 +234,7 @@ declare global {
       ask: (history: { role: "user" | "assistant"; content: string }[]) => Promise<{ ok: boolean; text: string }>;
       route: (
         text: string,
-        ctx?: { researchOpen?: boolean; researchTopic?: string; inLesson?: boolean; lessonTopic?: string; toolOpen?: string; kitOpen?: string; quizOpen?: boolean; lockinOn?: boolean; lastCommand?: string }
+        ctx?: { researchOpen?: boolean; researchTopic?: string; inLesson?: boolean; lessonTopic?: string; lessonProblem?: string; lessonParts?: string; lessonPart?: string; lessonMode?: string; lessonSaid?: string; toolOpen?: string; kitOpen?: string; quizOpen?: boolean; lockinOn?: boolean; lastCommand?: string }
       ) => Promise<MiloRoute>;
       /** The one conversation state (src/main/convoState.ts): resolve a turn first, and say what was shown or done. */
       convo: {
@@ -241,7 +259,34 @@ declare global {
         /** A new discussion ask while a draft is open: the question to ask first, or null. */
         draftGuard: (ask: string) => Promise<string | null>;
       };
-      look: (mode: MiloMode, request: string, focus?: MiloBox | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; area?: boolean; label?: string } | Err>;
+      look: (mode: MiloMode, request: string, focus?: MiloBox | null, again?: MiloAgain | null, opts?: { stream?: boolean } | null) => Promise<{ ok: true; lesson: MiloLesson; box: MiloBox | null; others: MiloOther[]; plan?: MiloPlan | null; area?: boolean; label?: string; cached?: boolean; streamed?: boolean } | Err>;
+      /** Take the screenshot now (quietly), for a look that is about to start. */
+      precapture: () => Promise<{ ok: boolean }>;
+      /** Forget reusable lessons ("explain it differently"). */
+      lookForget: () => void;
+      /** The fast look's progress: captured, located (the box), each lesson line, restart, done. */
+      onLookProgress: (fn: (ev: import("../main/lookFast").LookEvent | { kind: "captured"; early?: boolean }) => void) => () => void;
+      /** A chat answer, streamed: onAskChunk gets its text as it arrives; resolves to the whole answer. */
+      askStream: (id: string, history: { role: "user" | "assistant"; content: string }[], remember?: boolean) => Promise<{ ok: boolean; text: string }>;
+      /** An answer started early (remember=false) was used: let Milo note it like any other. */
+      askUsed: (id: string) => void;
+      /** Stop a streamed answer (and stop paying for it). */
+      askAbort: (id: string) => void;
+      /** The picture and the small locate call only, for an ask that is about to be decided (no lesson yet). */
+      lookPrepare: (request: string) => Promise<{ ok: true; box: MiloBox; label: string } | { ok: false; which?: boolean }>;
+      lookPrepareDrop: () => void;
+      onAskChunk: (fn: (c: { id: string; text: string }) => void) => () => void;
+      /** Where the lesson's problem is now (found on the Mac from a screenshot: no AI, nothing leaves the Mac). */
+      regionCheck: () => Promise<{ ok: true; moved: boolean; found: boolean; from: MiloBox | null; to: MiloBox | null; /** the part of the problem that can be seen (screen points); null = all of it */ vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; /** nothing to say this time (no lesson region, or it was just replaced): leave the box as it is */ skip?: boolean; /** it was still where it was (the cheap check) */ quick?: boolean; /** ms the screenshot took */ cap?: number }>;
+      /** "Look again": one small call finds the problem in a fresh picture. Only on the student's own move. */
+      regionRelocate: () => Promise<{ ok: boolean; why?: string; from?: MiloBox; to?: MiloBox; vis?: { top: number; bottom: number } | null; changed?: boolean }>;
+      /** The lesson is over (or a new look starts): stop watching its problem. */
+      regionClear: () => void;
+      /** The main display as a live-feed source: its id, its size in pixels, its width in points, and where the
+       *  overlay's (0, 0) sits on it (points). null = not available. */
+      feedSource: () => Promise<{ id: string; width: number; height: number; ptWidth: number; offX: number; offY: number } | null>;
+      /** A lesson made earlier is shown now: follow its problem from the screen as it is at this moment (local). */
+      regionSet: (box: MiloBox, label: string, request: string) => Promise<{ ok: boolean }>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;
       check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string } } | Err>;
       practice: (lesson: MiloLesson) => Promise<{ ok: true; data: { problems: { question: string; answer: string }[] } } | Err>;
@@ -286,7 +331,7 @@ declare global {
       };
       paper: (request: string, name?: string) => Promise<{ ok: boolean; text: string; url?: string; link?: string; linkLabel?: string; needTopic?: boolean; connect?: boolean }>;
       paperStop: () => Promise<boolean>;
-      suggest: (said: string) => Promise<{ ok: true; seen: string; options: { label: string; say: string }[] } | { ok: false; text: string }>;
+      suggest: (said: string) => Promise<{ ok: true; seen: string; options: { label: string; say: string }[]; homework?: boolean; problem?: string; parts?: { label: string; starts: string }[] } | { ok: false; text: string }>;
       preflight: () => Promise<
         | { ok: true; requirements_seen: boolean; items: { status: "confirmed" | "possible" | "unknown"; text: string; quote: string; source: "rubric" | "screen" | "none" }[]; summary: string; rubricFrom: "clipboard" | null }
         | { ok: false; text: string }
@@ -387,6 +432,7 @@ declare global {
       prefs: {
         get: () => Promise<MiloPrefs>;
         set: (p: Partial<MiloPrefs>) => Promise<MiloPrefs>;
+        onChange?: (cb: (p: MiloPrefs) => void) => () => void;
       };
       googleDisconnect: () => Promise<{ ready: boolean; connected: boolean; email: string | null }>;
       pause: {

@@ -3,6 +3,9 @@
 // file arrives it can replace this component behind the same props.
 
 import MiloArt, { type Pose } from "../MiloArt";
+import NewMilo from "../newmilo/NewMilo";
+import { useNewLook } from "../newmilo/live";
+import { homeMoment } from "../newmilo/moments";
 
 export type FrogMood = "idle" | "happy" | "wave" | "celebrate" | "think" | "focus" | "write" | "listen" | "sad" | "worried" | "sleep";
 export type FrogOutfit = "none" | "beanie" | "headphones" | "scarf" | "gradcap";
@@ -50,7 +53,15 @@ export function homePose(mood: FrogMood): Pose {
 }
 
 /** Milo on Home base: his real art. (The drawn version below stays for share images, which need plain SVG.) */
-export default function MiloFrog({ mood = "idle", size = 120, title }: { mood?: FrogMood; outfit?: FrogOutfit; size?: number; title?: string }) {
+export default function MiloFrog({ mood = "idle", size = 120, title, live }: { mood?: FrogMood; outfit?: FrogOutfit; size?: number; title?: string; live?: boolean }) {
+  // `live`: this one may show the new look when it's on (one canvas per window: the hero only)
+  const [newLook] = useNewLook();
+  if (live && newLook)
+    return (
+      <div style={{ width: size, height: size, display: "flex", justifyContent: "center", alignItems: "center", flex: "none" }}>
+        <NewMilo boxW={120} boxH={140} scale={size / 140} moment={homeMoment(mood)} theme="dark" title={title} />
+      </div>
+    );
   return (
     <div style={{ width: size, height: size, display: "flex", justifyContent: "center", alignItems: "flex-end", flex: "none" }}>
       <MiloArt pose={homePose(mood)} height={size} title={title} />

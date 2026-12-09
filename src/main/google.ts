@@ -16,11 +16,13 @@ import { googleBackend } from "./account";
 
 // Pilot scopes: Calendar + Docs only. Gmail and all-of-Drive are "restricted" at Google (a paid security audit to
 // get approved), so they're only asked for in developer copies (MILO_GOOGLE_FULL=1).
+const DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
 const BASE_SCOPES = [
   "openid",
   "email",
   "https://www.googleapis.com/auth/calendar.events", // see and add calendar events
   "https://www.googleapis.com/auth/documents", // make and edit Google Docs
+  DRIVE_FILE, // folders and files Milo itself made (the "Milo Study Guides" folder): not the rest of their Drive
 ];
 const FULL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly", // read email (search, unread)
@@ -335,6 +337,43 @@ export async function docsFull(id: string): Promise<{ title: string; content: im
 export async function docsBatch(id: string, requests: unknown[]) {
   if (!requests.length) return;
   await g(`https://docs.googleapis.com/v1/documents/${id}:batchUpdate`, { method: "POST", body: JSON.stringify({ requests }) });
+}
+/** Can Milo make folders? Sign-ins from before Dec 2026 only have Docs: their guides are made, just not filed. */
+export const canFile = () => /auth\/drive(\.file)?(\s|$)/.test(load()?.scope ?? "");
+/** A folder Milo made, by name inside `parent` (or My Drive): found, else created. (drive.file: Milo only ever
+ *  sees folders it made itself.) */
+async function driveFolder(name: string, parent?: string): Promise<string> {
+  const safe = name.replace(/['\\]/g, " ").trim().slice(0, 120) || "Milo";
+  const q = `name = '${safe}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false and '${parent ?? "root"}' in parents`;
+  const r = await g<{ files?: { id: string }[] }>(`https://www.googleapis.com/drive/v3/files?pageSize=1&fields=files(id)&q=${encodeURIComponent(q)}`);
+  if (r.files?.[0]) return r.files[0].id;
+  const made = await g<{ id: string }>("https://www.googleapis.com/drive/v3/files?fields=id", { method: "POST", body: JSON.stringify({ name: safe, mimeType: "application/vnd.google-apps.folder", parents: parent ? [parent] : undefined }) });
+  return made.id;
+}
+/** A new Google Doc inside a folder path ("Milo Study Guides" > "Statistical Analysis"), with its text and styles.
+ *  `filed` false: this sign-in can't make folders, so the Doc is in My Drive. */
+export async function docsCreateIn(folders: string[], title: string, text: string, requests: unknown[] = []): Promise<{ id: string; url: string; filed: boolean }> {
+  let id = "";
+  let filed = false;
+  if (canFile()) {
+    let parent: string | undefined;
+    for (const f of folders) parent = await driveFolder(f, parent);
+    const made = await g<{ id: string }>("https://www.googleapis.com/drive/v3/files?fields=id", { method: "POST", body: JSON.stringify({ name: title, mimeType: "application/vnd.google-apps.document", parents: parent ? [parent] : undefined }) });
+    id = made.id;
+    filed = !!parent;
+  } else id = (await g<{ documentId: string }>("https://docs.googleapis.com/v1/documents", { method: "POST", body: JSON.stringify({ title }) })).documentId;
+  if (text) await g(`https://docs.googleapis.com/v1/documents/${id}:batchUpdate`, { method: "POST", body: JSON.stringify({ requests: [{ insertText: { location: { index: 1 }, text } }, ...requests] }) });
+  bb("google", "doc_made", { chars: text.length, filed });
+  return { id, url: `https://docs.google.com/document/d/${id}/edit`, filed };
+}
+/** Move a Doc Milo made into a folder path (after a sign-in that can make folders). */
+export async function docsFile(docId: string, folders: string[]): Promise<boolean> {
+  if (!canFile()) return false;
+  let parent: string | undefined;
+  for (const f of folders) parent = await driveFolder(f, parent);
+  if (!parent) return false;
+  await g(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(docId)}?addParents=${parent}&removeParents=root&fields=id`, { method: "PATCH", body: "{}" });
+  return true;
 }
 export async function driveSearch(words: string, max = 8) {
   const q = `name contains '${words.replace(/['\\]/g, " ")}' and trashed = false`;

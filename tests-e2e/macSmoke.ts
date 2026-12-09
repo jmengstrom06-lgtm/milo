@@ -428,6 +428,33 @@ async function main() {
     return `${rows.length} rows`;
   });
 
+  // 7b. The new Milo look (preview): students can't see its switch while it's off; turned on the way the hidden
+  // unlock does it (the prefs path), his canvas draws something (WebGL2, or the Canvas2D stand-in on a Mac with no
+  // GPU), the Milo box keeps its size for clicks, the switch shows, and switching it off brings the frog back.
+  await flow("new-look", 20000, async () => {
+    const o = overlay!;
+    const sw = o.locator(".mc__more").getByRole("switch", { name: /New Milo look/ });
+    if (await sw.count()) throw new Error("students can see the new look's switch while it's off");
+    await o.evaluate(() => (window as unknown as { milo: { prefs: { set: (p: object) => Promise<unknown> } } }).milo.prefs.set({ newMilo: true }));
+    const el = o.locator(".milo-wrap .newmilo");
+    await el.waitFor({ state: "attached", timeout: 5000 });
+    await sleep(1000);
+    const info = await o.evaluate(() => {
+      const root = document.querySelector(".milo-wrap .newmilo") as HTMLElement;
+      const c = root.querySelector("canvas") as HTMLCanvasElement & { __miloProbe?: () => number };
+      const wrap = document.querySelector(".milo-wrap") as HTMLElement;
+      return { renderer: root.dataset.renderer ?? "", moment: root.dataset.moment ?? "", lit: c.__miloProbe?.() ?? -1, clicks: getComputedStyle(c).pointerEvents, w: wrap.offsetWidth, h: wrap.offsetHeight };
+    });
+    if (!(info.lit > 200)) throw new Error(`the new look drew an empty canvas (${info.lit} pixels, ${info.renderer})`);
+    if (info.clicks !== "none") throw new Error("the new look's canvas takes the mouse");
+    if (info.w !== 120 || info.h !== 140) throw new Error(`the Milo box changed size: ${info.w}x${info.h}`);
+    await shot("new-look");
+    await sw.waitFor({ state: "visible", timeout: 5000 });
+    await sw.click(); // back to the frog
+    await el.waitFor({ state: "detached", timeout: 5000 });
+    return `${info.renderer}, ${info.moment}, ${info.lit} pixels lit`;
+  });
+
   // 8. Quit: "Quit Milo" in settings; the app exits on its own with code 0.
   await flow("quit", 20000, async () => {
     quitting = true;

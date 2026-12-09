@@ -191,8 +191,10 @@ function decode(out: string): MathRun {
 /** Numbers in a text answer: "x = 3.5", "about 12,400", "1/4" -> [3.5, 12400, 0.25]. */
 export function numbersIn(text: string): number[] {
   const out: number[] = [];
-  const t = text
+  const t = String(text ?? "")
     .replace(/(\d),(?=\d{3}\b)/g, "$1")
+    .replace(/\u2212/g, "-") // the typographic minus is a minus ("x = \u22123" is not 3)
+    .replace(/(^|[^\w.])\.(\d)/g, "$10.$2") // ".03" is 0.03, never 3, in the problem AND in the answer (not "No.5", "p.12", "a.0.57")
     .replace(/\\d?frac\s*\{\s*(-?\d+(?:\.\d+)?)\s*\}\s*\{\s*(\d+(?:\.\d+)?)\s*\}/g, "$1/$2") // \frac{4}{3}
     .replace(/(-?\d+(?:\.\d+)?)\s+over\s+(\d+(?:\.\d+)?)/gi, "$1/$2"); // "4 over 3"
   // "4/3" is ONE answer (1.333), not the numbers 4 and 3
@@ -202,6 +204,7 @@ export function numbersIn(text: string): number[] {
   for (const m of loose.matchAll(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi)) out.push(+m[0]);
   return out.filter((n) => isFinite(n));
 }
+const printedIn = (given: string) => numbersIn(String(given ?? ""));
 const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-6, 0.005 * Math.max(Math.abs(a), Math.abs(b))); // within 0.5%
 
 /** Does this look like a problem with a number for an answer? */
@@ -223,22 +226,41 @@ const COMPUTE = {
 /** What the calculator check concluded. "unchecked" = it couldn't run (the AI call failed or timed out, the code
  *  failed in the sandbox, no number came out): Milo then SAYS the answer isn't double-checked (RC4: never a silent
  *  pass). "not_math" = there is no number to check. */
-export type MathVerdict = { status: "match" | "mismatch" | "unchecked" | "not_math"; computed?: number[]; why?: string };
+export type MathVerdict = { status: "match" | "mismatch" | "unchecked" | "not_math"; computed?: number[]; why?: string; given?: string };
 
-/** Does an answer agree with what the code computed? Every computed number must be in the answer. (pure) */
-export const agrees = (computed: number[], answer: string) => {
+/** Does an answer agree with what the code computed? (pure)
+ *  Either every computed number is in the answer, or every RESULT the answer states was computed. A result is a
+ *  number in the answer that is not printed in the problem itself (`given`: the problem's own text).
+ *  Dec 7, Jake's Mac: the answer for part b was right (0.0814, 0.489 to 0.652), the code also returned part a's
+ *  0.5704 and the standard error 0.0415 (a middle step nobody states), and he said "Heads up: my calculator check
+ *  got... which doesn't match". Extra numbers from the calculator can't make a right answer wrong; a stated
+ *  result the calculator did not get still does. With no problem text, only the strict rule counts.
+ *  Dec 8 (independent review, BLOCKER): that rule let a WRONG answer pass. A wrong result was not counted as a
+ *  result when it equalled a printed number, or one times or divided by 100 ("SE = 0.12" next to a printed 12;
+ *  "0.489 to 0.95" next to "95%"; "the answer is 8" for the mean of 4, 8, 15 times 3). Two things close it:
+ *   - "printed in the problem" means that very number, never x100 or /100;
+ *   - the calculator's FINAL result (its last number: it is asked for them in order) must be in the answer.
+ *  A false alarm is a spoken "check this one"; a false pass is a wrong answer handed over as checked. */
+export const agrees = (computed: number[], answer: string, given = "") => {
   const said = numbersIn(answer);
-  return computed.length > 0 && computed.every((c) => said.some((s) => close(s, c)));
+  if (!computed.length) return false;
+  if (computed.every((c) => said.some((s) => close(s, c)))) return true;
+  const printed = given.trim() ? printedIn(given) : [];
+  if (!printed.length) return false;
+  const final = computed[computed.length - 1];
+  if (!said.some((s) => close(s, final))) return false;
+  const results = said.filter((s) => !printed.some((g) => close(g, s)));
+  return results.length > 0 && results.every((s) => computed.some((c) => close(s, c)));
 };
 
 /** Work the problem out in code and compare it to Milo's answer. Never throws. */
-export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath): Promise<MathVerdict> {
+export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath, given = ""): Promise<MathVerdict> {
   if (!isQuantitative(problem, answer)) return { status: "not_math" };
   const r = await within(
     callTool<{ code: string; checkable: boolean }>(
       {
         max_tokens: 900,
-        system: `${persona()}\nYou check homework math by writing code. Read the problem and write a short JavaScript function body that computes the final numeric answer from the problem's own numbers. Work it out from scratch; don't copy the proposed answer.`,
+        system: `${persona()}\nYou check homework math by writing code. Read the problem and write a short JavaScript function body that computes the final numeric answer from the problem's own numbers. Work it out from scratch; don't copy the proposed answer. Return ONLY the final results the proposed answer states (one number each, in its order): no middle steps, and no parts of the problem the proposed answer does not cover.`,
         tools: [COMPUTE],
         tool_choice: { type: "auto" },
         messages: [
@@ -269,9 +291,9 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
   }
   const computed = (Array.isArray(ran.value) ? ran.value : [ran.value]).map(Number).filter((n) => isFinite(n));
   if (!computed.length) return { status: "unchecked", why: "no number" };
-  const agree = agrees(computed, answer);
-  bb("mathcheck", "result", { agree, computed: computed.slice(0, 4), said: numbersIn(answer).slice(0, 6) });
-  return { status: agree ? "match" : "mismatch", computed };
+  const agree = agrees(computed, answer, given);
+  bb("mathcheck", "result", { agree, strict: agrees(computed, answer), computed: computed.slice(0, 4), said: numbersIn(answer).slice(0, 6) });
+  return { status: agree ? "match" : "mismatch", computed, given };
 }
 
 const show = (xs: number[]) => xs.slice(0, 3).map((x) => String(Math.round(x * 10000) / 10000)).join(", ");
@@ -280,7 +302,7 @@ const show = (xs: number[]) => xs.slice(0, 3).map((x) => String(Math.round(x * 1
 export function mathNote(v: MathVerdict, finalAnswer: string): { say: string; write: string } | null {
   if (v.status === "match" || v.status === "not_math") return null;
   if (v.status === "mismatch" && v.computed?.length) {
-    if (agrees(v.computed, finalAnswer)) return null; // the redo fixed it
+    if (agrees(v.computed, finalAnswer, v.given)) return null; // the redo fixed it
     return { say: `Heads up: my calculator check got ${show(v.computed)}, which doesn't match this answer. Check this one before you use it.`, write: `Calculator check got ${show(v.computed)}. Check this answer.` };
   }
   return { say: "I couldn't double-check this answer with my calculator, so check it before you use it.", write: "Not double-checked. Check this answer." };

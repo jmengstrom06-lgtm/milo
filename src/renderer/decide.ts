@@ -257,6 +257,14 @@ export function looksLikeBackground(text: string, justWoke = false): boolean {
   return (words >= 9 && sentences >= 2) || /^(?:[A-Z][a-z]+),\s/.test(t); // several sentences of chatter, or talking to someone by name ("Mike, ...")
 }
 
+/** A line with no "Milo" that he heard only because he was listening anyway: let it go as room talk? Never when
+ *  it answers a question he just asked (his "teach it, or do it?", a ding's offer, a yes or no): Dec 6, Jake said
+ *  "Teach it, please." right after the question and it was dropped as background, so he had to click. (pure) */
+export function ignoreAsBackground(text: string, line: { direct: boolean; pushToTalk: boolean; forced: boolean; heardWake: boolean; goAhead: boolean; pending: boolean; addressed: boolean; answering: boolean; justWoke: boolean }): boolean {
+  if (!line.direct || line.pushToTalk || line.forced || line.heardWake || line.goAhead || line.pending || line.addressed || line.answering) return false;
+  return looksLikeBackground(text, line.justWoke);
+}
+
 // ---------- Google: calendar, email, docs ----------
 export type GoogleAsk =
   | { do: "connect" }

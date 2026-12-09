@@ -62,6 +62,8 @@ function cleanNight(c) {
       seconds: num(s.seconds) || 0,
       cost: (num(s.cost_usd) || 0) + (num(s.stream_usd) || 0),
       sample: s.mode === "sample",
+      // an off night ran nothing by plan: never a pass (a failed "off" row stays a failure)
+      off: s.mode === "off" && s.ok === true,
     });
   }
   const sha = typeof c.sha === "string" && /^[0-9a-f]{7,40}$/.test(c.sha) ? c.sha.slice(0, 7) : "";
@@ -121,19 +123,32 @@ function view(history, opts = {}) {
   const order = [...ids].sort((a, b) => (ORDER.get(a) ?? 99) - (ORDER.get(b) ?? 99) || a.localeCompare(b));
 
   const find = (n, id) => (n ? n.suites.find((s) => s.suite === id) || null : null);
+  // the last night before index `before` (exclusive) on which the suite really ran (not an off night)
+  const lastRan = (id, before) => {
+    for (let i = before - 1; i >= 0; i--) { const s = find(nights[i], id); if (s && !s.off) return s; }
+    return null;
+  };
   const recent = nights.slice(-TREND_NIGHTS);
 
   const areas = order.map((id) => {
-    const cur = find(last, id), before = find(prev, id);
+    const tonight = find(last, id);
+    const isOff = !!(tonight && tonight.off);
+    // an off night: show the suite's last real result's state if it was failing, else "off"; compare real runs only
+    const ranBefore = lastRan(id, nights.length - 1);
+    const cur = isOff ? null : tonight;
+    const before = isOff ? null : ranBefore;
     const label = LABEL.get(id) || { name: id, what: "" };
-    let streakStart = null, streak = 0;
-    if (!cur || !cur.ok) {
+    let streakStart = null, streak = 0, streakIdx = -1;
+    const failingNow = isOff ? !!(ranBefore && !ranBefore.ok) : !cur || !cur.ok;
+    if (failingNow) {
       for (let i = nights.length - 1; i >= 0; i--) {
         const s = find(nights[i], id);
+        if (s && s.off) continue; // an off night neither breaks nor adds to a failing streak
         if (s && s.ok) break;
         // a night before the suite existed at all isn't part of its failing streak
         if (!s && !nights.slice(0, i).some((n) => find(n, id))) break;
         streakStart = nights[i];
+        streakIdx = i;
         streak++;
       }
     }
@@ -141,25 +156,29 @@ function view(history, opts = {}) {
       id,
       name: label.name,
       what: label.what,
-      state: !cur ? "missing" : cur.ok ? "pass" : "fail",
+      offTonight: isOff,
+      state: isOff ? (failingNow ? "fail" : "off") : !cur ? "missing" : cur.ok ? "pass" : "fail",
       pass: cur ? cur.pass : null,
       total: cur ? cur.total : null,
       rate: rateOf(cur),
       minutes: cur ? Math.max(1, Math.round(cur.seconds / 60)) : null,
       cost: cur ? cur.cost : null,
       sample: !!(cur && cur.sample),
-      change: last ? change(cur, prev ? before : undefined) : { kind: "none", text: "" },
+      change: isOff ? { kind: "none", text: "Not run (off night)" } : last ? change(cur, prev ? before : undefined) : { kind: "none", text: "" },
       trend: recent.map((n) => {
         const s = find(n, id);
+        if (s && s.off) return { day: fmtWhen(n.t), has: false, ok: true, rate: null, pass: null, total: null };
         return { day: fmtWhen(n.t), has: !!s, ok: !!(s && s.ok), rate: s ? (rateOf(s) ?? (s.ok ? 1 : 0)) : null, pass: s ? s.pass : null, total: s ? s.total : null };
       }),
-      failingSince: streakStart ? { day: fmtDay(streakStart.t), nights: streak, atLeast: streakStart === nights[0] && nights.length > 1 } : null,
+      failingSince: streakStart ? { day: fmtDay(streakStart.t), nights: streak, atLeast: nights.length > 1 && nights.slice(0, streakIdx).every((n) => { const x = find(n, id); return !!(x && x.off); }) } : null,
     };
   });
 
   // Headline
   let status, title, detail;
-  const bad = areas.filter((a) => a.state !== "pass");
+  const bad = areas.filter((a) => a.state !== "pass" && a.state !== "off");
+  const offCount = areas.filter((a) => a.state === "off").length;
+  const offNote = offCount ? ` ${offCount} not run (off night).` : "";
   if (!last) {
     status = "none"; title = "NO RESULTS"; detail = "No nightly has saved a scorecard yet.";
   } else if (!last.suites.length) {
@@ -169,10 +188,14 @@ function view(history, opts = {}) {
     detail = `Tonight's nightly saved no results (some tests never reported). Below: the last complete night, ${fmtDay(last.t)}.`;
   } else if (bad.length) {
     status = "fail"; title = `${bad.length} area${bad.length === 1 ? "" : "s"} failing`;
-    detail = `${areas.length - bad.length} of ${areas.length} areas passed on ${fmtDay(last.t)}.`;
+    const stillFailing = bad.filter((x) => x.offTonight).length;
+    detail = `${areas.length - offCount - bad.length} of ${areas.length - offCount} areas passed on ${fmtDay(last.t)}.${stillFailing ? ` ${stillFailing} of the failing did not run tonight: still failing from their last run.` : ""}${offNote}`;
+  } else if (offCount && offCount === areas.length) {
+    status = "none"; title = "Nothing ran (all off)";
+    detail = `Every area was off on ${fmtDay(last.t)} (off night): no results.`;
   } else {
-    status = "pass"; title = "All passed";
-    detail = `All ${areas.length} areas passed on ${fmtDay(last.t)}.`;
+    status = "pass"; title = offCount ? "All that ran passed" : "All passed";
+    detail = offCount ? `All ${areas.length - offCount} areas that ran passed on ${fmtDay(last.t)}.${offNote}` : `All ${areas.length} areas passed on ${fmtDay(last.t)}.`;
   }
   // a dashboard that stopped updating must say so (the nightly saves a line every complete night)
   const stale = last && !opts.incomplete && now - last.t > 36 * 3600e3;
@@ -191,10 +214,11 @@ function view(history, opts = {}) {
     stale: !!stale,
     lastRun: last ? { when: fmtWhen(last.t), sha: last.sha, cost: last.cost, minutes: Math.max(0, Math.round(Math.max(0, ...last.suites.map((s) => s.seconds)) / 60)) } : null,
     areas,
-    failing: areas.filter((a) => a.state !== "pass").map((a) => ({ name: a.name, state: a.state, pass: a.pass, total: a.total, since: a.failingSince })),
+    failing: areas.filter((a) => a.state !== "pass" && a.state !== "off").map((a) => ({ name: a.name, state: a.state, pass: a.pass, total: a.total, since: a.failingSince })),
     overall: recent.map((n) => {
-      const ok = n.suites.filter((s) => s.ok).length;
-      return { day: fmtDay(n.t), when: fmtWhen(n.t), ok, total: n.suites.length, all: n.suites.length > 0 && ok === n.suites.length };
+      const ran = n.suites.filter((s) => !s.off);
+      const ok = ran.filter((s) => s.ok).length;
+      return { day: fmtDay(n.t), when: fmtWhen(n.t), ok, total: ran.length, all: ran.length > 0 && ok === ran.length };
     }),
     cost: { lastNight: last ? last.cost : null, monthToDate, monthName: new Intl.DateTimeFormat("en-US", { timeZone: TZ, month: "long" }).format(new Date(now)), nights: costs },
   };
@@ -205,7 +229,7 @@ function view(history, opts = {}) {
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const money = (n) => (n === null || n === undefined ? "" : `$${n.toFixed(2)}`);
 const pct = (r) => (r === null ? "" : `${Math.round(r * 1000) / 10}%`);
-const STATE = { pass: ["Pass", "good"], fail: ["Fail", "bad"], missing: ["No result", "bad"] };
+const STATE = { pass: ["Pass", "good"], fail: ["Fail", "bad"], missing: ["No result", "bad"], off: ["Not run", "off"] };
 
 /** Pass-rate sparkline, 0 to 100%, one point per night; red dots on failing nights, a gap where it didn't run. */
 function sparkline(trend) {
@@ -254,10 +278,10 @@ function render(v) {
   const head = { pass: ["good", "&#10003;"], fail: ["bad", "&#10007;"], none: ["bad", "&#10007;"] }[v.status];
   const rows = v.areas.map((a) => {
     const [stateText, stateCls] = STATE[a.state];
-    const score = a.total ? `${a.pass} of ${a.total}` : a.state === "missing" ? "" : a.state === "pass" ? "passed" : "failed";
+    const score = a.offTonight ? (a.state === "fail" ? "not run; last run failed" : "") : a.total ? `${a.pass} of ${a.total}` : a.state === "missing" ? "" : a.state === "pass" ? "passed" : "failed";
     return `<tr>
 <th scope="row"><span class="name">${esc(a.name)}</span>${a.what ? `<span class="what">${esc(a.what)}</span>` : ""}</th>
-<td><span class="pill ${stateCls}">${stateCls === "good" ? "&#10003;" : "&#10007;"} ${stateText}</span></td>
+<td><span class="pill ${stateCls}">${stateCls === "good" ? "&#10003;" : stateCls === "off" ? "&#8211;" : "&#10007;"} ${stateText}</span></td>
 <td class="num">${esc(score)}${a.sample ? ' <span class="tag" title="Tonight ran a 20% sample">sample</span>' : ""}</td>
 <td class="num">${pct(a.rate)}</td>
 <td><span class="chg ${a.change.kind}">${esc(a.change.text)}</span></td>
@@ -317,8 +341,8 @@ tbody th{font-weight:400}
 .name{display:block;font-weight:600}.what{display:block;font-size:12.5px}
 .num{font-variant-numeric:tabular-nums;white-space:nowrap}
 .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:13px;font-weight:600;white-space:nowrap}
-.pill.good{background:var(--wash-good);color:var(--good-ink)}.pill.bad{background:var(--wash-bad);color:var(--bad-ink)}
-.chg{white-space:nowrap;font-size:13.5px}.chg.good{color:var(--good-ink)}.chg.bad{color:var(--bad-ink);font-weight:600}.chg.same,.chg.new{color:var(--ink2)}
+.pill.good{background:var(--wash-good);color:var(--good-ink)}.pill.bad{background:var(--wash-bad);color:var(--bad-ink)}.pill.off{background:var(--grid);color:var(--ink2)}
+.chg{white-space:nowrap;font-size:13.5px}.chg.good{color:var(--good-ink)}.chg.bad{color:var(--bad-ink);font-weight:600}.chg.same,.chg.new,.chg.none{color:var(--ink2)}
 .tag{font-size:11px;color:var(--ink2);border:1px solid var(--grid);border-radius:4px;padding:0 4px}
 .spark{display:block}.spark .base{stroke:var(--grid);stroke-width:1}
 .spark .line{fill:none;stroke:var(--ink2);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}

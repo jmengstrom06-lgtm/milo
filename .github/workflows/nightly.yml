@@ -3,7 +3,7 @@
 # nightly supervisor (a Claude scheduled task) reads to fix what broke and write the morning report.
 # Uses the "milo tests" API key (workspace cap $300 for December 2026; the repo guards it at $5 a day and $90 a month, tools/daily-spend.cjs; each suite also has its own dollar cap). Run by hand: Actions → nightly → Run workflow.
 # Cost (Jake's hard budget, Dec 2 2026; tools/suite-plan.cjs and tools/daily-spend.cjs):
-#   Mon/Wed/Fri  a 20% sample of every real-AI suite
+#   Mon/Thu      a sample of every real-AI suite (December 2026 budget; the planner's Mon/Wed/Fri is remapped in the gate)
 #   Tue/Thu/Sat  nothing paid ("off night"; unit, Mac and on-device checks still run)
 #   Sunday       full runs for as many suites as fit under today's $5 and the month's $90 (oldest full run first;
 #                about 9 of 11), samples for the rest
@@ -43,6 +43,12 @@ jobs:
       modes: ${{ steps.budget.outputs.modes }}
       whys: ${{ steps.budget.outputs.whys }}
     steps:
+      - uses: actions/checkout@v4
+        continue-on-error: true # a failed checkout must not skip the night: the check falls back to 5 hours
+        with:
+          sparse-checkout: tools
+      # Look back to the earlier of 5 hours ago and midnight today in Chicago (tools/nightly-gate.cjs): GitHub has
+      # fired the 08:13 start ~9 hours late, after a nightly started by hand, and a 5-hour window ran a second one.
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -51,7 +57,9 @@ jobs:
           set +e
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           R="repos/${{ github.repository }}"
-          since=$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          since=$(node tools/nightly-gate.cjs since)
+          case "$since" in 20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) ;; *) since=$(date -u -d '5 hours ago' +%Y-%m-%dT%H:%M:%SZ) ;; esac
+          echo "Looking for an earlier nightly on main since $since."
           if ! ids=$(gh api "$R/actions/workflows/nightly.yml/runs?branch=main&per_page=20" \
             --jq "[.workflow_runs[] | select(.id < ${{ github.run_id }} and .created_at >= \"$since\" and (.event == \"schedule\" or .event == \"workflow_dispatch\") and .conclusion != \"cancelled\") | .id] | join(\" \")"); then
             echo "Couldn't list runs: running anyway."; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -63,18 +71,13 @@ jobs:
             if [ "${n:-0}" -gt 0 ] || [ "$st" = "in_progress" ]; then echo "Nightly run $id already ran tonight: skipping."; echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           done
           echo "run=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
-        if: steps.check.outputs.run == 'true'
-        with:
-          sparse-checkout: tools
-
       # Tonight's plan for every real-AI suite (tools/suite-plan.cjs --night), then what of it fits the budget:
       # $5 today and $90 this month (tools/daily-spend.cjs nightly). Spend unreadable: samples only.
       - id: budget
         if: steps.check.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "5"
+          MILO_DAILY_MAX_USD: "8"
           MILO_MONTH_MAX_USD: "90"
           FORCE_FULL: ${{ github.event.inputs.full == 'true' || github.ref != 'refs/heads/main' }}
         shell: bash
@@ -86,6 +89,26 @@ jobs:
           fi
           # if planning breaks, the gate still passes (the free suites must run); each suite then checks the budget itself
           if node tools/suite-plan.cjs --night "$RUNNER_TEMP/history.jsonl" > "$RUNNER_TEMP/plan.json"; then
+            # December 2026 budget: paid samples on Mon and Thu only (not Mon/Wed/Fri), full runs Sunday as before.
+            # Wed/Fri become off nights (a suite owed a full run gets it on the next paid night); Thu becomes a sample.
+            # A forced full run (Run workflow with full) is left alone.
+            if [ "$FORCE_FULL" != "true" ]; then
+              node -e '
+                const fs=require("fs"),f=process.argv[1],p=JSON.parse(fs.readFileSync(f,"utf8"));
+                const day=new Date().toLocaleDateString("en-US",{timeZone:"America/Chicago",weekday:"short"});
+                const date=new Date().toLocaleDateString("en-CA",{timeZone:"America/Chicago"});
+                for (const s of Object.keys(p)) {
+                  const x=p[s]; if (!x || x.kind==="always" || x.kind==="forced") continue;
+                  // One week only (Jake, Dec 5): the combined fixes PR runs student, writing and sweep in full on the new
+                  // code over several days within the budget, so Sunday Dec 6 and Tuesday Dec 8 are off and the weekly
+                  // full runs move to Wednesday Dec 9.
+                  if (date==="2026-12-06"||date==="2026-12-08") { x.mode="off"; x.kind=undefined; x.why=date+": weekly full runs moved to Wed Dec 9 (the budget that day tests the combined fixes PR)"; continue; }
+                  if (date==="2026-12-09") { x.mode="full"; x.kind="weekly"; x.why="Dec 9: the weekly full runs, moved from Sunday Dec 6 (oldest full run first, within the budget)"; continue; }
+                  if ((day==="Wed"||day==="Fri") && x.mode!=="off") { x.mode="off"; x.kind=undefined; x.why=day+": off night, nothing paid (December schedule: samples Mon and Thu, full runs on Sundays)"; }
+                  else if (day==="Thu" && x.mode==="off") { x.mode="sample"; x.why="Thu: a sample (December schedule: samples Mon and Thu, full runs on Sundays)"; }
+                }
+                fs.writeFileSync(f,JSON.stringify(p)+"\n");' "$RUNNER_TEMP/plan.json" || echo "::warning::Two-night schedule remap failed: using the plain schedule."
+            fi
             echo "Tonight's plan before the budget: $(cat "$RUNNER_TEMP/plan.json")"
             node tools/daily-spend.cjs nightly "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT" || echo "::warning::Budget planning failed: each suite checks the budget itself."
           else
@@ -129,7 +152,7 @@ jobs:
         if: matrix.suite != 'unit'
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "5"
+          MILO_DAILY_MAX_USD: "8"
           MILO_MONTH_MAX_USD: "90"
           MODES: ${{ needs.gate.outputs.modes }}
           WHYS: ${{ needs.gate.outputs.whys }}

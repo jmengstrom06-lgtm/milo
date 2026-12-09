@@ -124,7 +124,7 @@ jobs:
         if: steps.c.outputs.run != '' && steps.c.outputs.run != '[]'
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "5"
+          MILO_DAILY_MAX_USD: "8"
           MILO_MONTH_MAX_USD: "90"
         run: node tools/daily-spend.cjs check "${{ steps.c.outputs.mode }}" '${{ steps.c.outputs.run }}'
 
@@ -184,7 +184,7 @@ jobs:
         if: github.run_attempt > 1
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "5"
+          MILO_DAILY_MAX_USD: "8"
           MILO_MONTH_MAX_USD: "90"
         run: node tools/daily-spend.cjs check "${{ needs.changes.outputs.mode }}" '["${{ matrix.bench }}"]'
       - name: Run the ${{ matrix.bench }} bench (real AI)

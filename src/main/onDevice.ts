@@ -19,6 +19,11 @@ import type { LocalState, LocalVoice } from "./voiceRouter";
 
 const RETRY_MS = 15 * 60_000;
 const modelsDir = () => path.join(app.getPath("userData"), "models");
+/** Called once if this Mac's whisper refuses the quick settings (main.ts logs it). */
+let quickFailed: (() => void) | null = null;
+export const onQuickFail = (fn: () => void) => void (quickFailed = fn);
+let quickProvenHook: (() => void) | null = null;
+export const onQuickProven = (fn: () => void) => void (quickProvenHook = fn);
 const threads = () => Math.max(2, Math.min(4, Math.floor(os.cpus().length / 2)));
 const store = (src: string): StoreDeps => ({
   // paused: wait; smoke test: no network, and a download would slow the app under test
@@ -139,9 +144,9 @@ export const localEars: LocalEars = {
       })
       .finally(() => (eBusy = false));
   },
-  run(wavFile, seconds, timeoutMs) {
+  run(wavFile, seconds, timeoutMs, quick) {
     const bin = whisperBin();
     if (!bin) return Promise.reject(new Error("no whisper tool"));
-    return transcribeLocal(wavFile, { bin, model: filePath(modelsDir(), whisperModel()), threads: threads(), seconds, timeoutMs });
+    return transcribeLocal(wavFile, { bin, model: filePath(modelsDir(), whisperModel()), threads: threads(), seconds, timeoutMs, quick, onQuickFail: () => quickFailed?.(), onQuickProven: () => quickProvenHook?.() });
   },
 };
