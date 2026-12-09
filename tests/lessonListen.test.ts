@@ -173,6 +173,38 @@ describe("he finished a line and they answer with no name (Dec 8: 'Ready for par
     expect(got.how.length).toBe(2);
     expect(got.how[1]?.hisVoice).toBe(false);
   });
+  it("third review: he keeps talking after that line ends: the NEXT line is marked too, and the mark ends when he does", async () => {
+    const { e, got } = setup({ lesson: true, check: said("so we divide 81 by 142") });
+    afterHisLine(e);
+    feed(e, 30, quiet);
+    feed(e, 10, voice); // a mumble opens a line
+    e.mute(true); // he starts a long line: muting does nothing while a line is open
+    feed(e, 10, voice);
+    feed(e, 40, quiet); // his first pause ends that line
+    await flush();
+    await say(e); // he is still talking: this line is only his voice
+    expect(got.how.length).toBeGreaterThanOrEqual(1);
+    for (const h of got.how) expect(h?.hisVoice).toBe(true);
+    const n = got.how.length;
+    e.mute(false); // he finishes
+    feed(e, 30, quiet);
+    await say(e); // the student's real reply
+    if (got.how.length > n) expect(got.how[got.how.length - 1]?.hisVoice).toBe(false);
+  });
+  it("third review: a line given up another way does not leave its mark on the next one", async () => {
+    const { e, got } = setup({ lesson: true, check: said("i'm ready for part b") });
+    afterHisLine(e);
+    feed(e, 30, quiet);
+    feed(e, 10, voice);
+    e.mute(true);
+    (e as unknown as { resetUtterance: () => void; speaking: boolean }).resetUtterance(); // the line is dropped (as a wake-only "Milo" does)
+    (e as unknown as { speaking: boolean }).speaking = false;
+    e.mute(false);
+    feed(e, 30, quiet);
+    await say(e);
+    expect(got.lines).toEqual(["i'm ready for part b"]);
+    expect(got.how[0]?.hisVoice).toBe(false);
+  });
   it("he has not spoken at all: never", async () => {
     const { e, got } = setup({ lesson: true, check: said("do part b for me") });
     await say(e);

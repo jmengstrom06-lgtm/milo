@@ -46,11 +46,19 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
       "what's the standard rate for rent there",
       "how did mom's test results come back, what's the probability it's cancer",
       "how do I solve my relationship",
+      "why does she get an equal share",
+      "why does he think her test came back positive, what's the probability she's pregnant",
+      "what's the probability he texts her back",
+      "how do I add her on linkedin",
+      "what percent chance does he like me",
+      "why did he add her on facebook",
+      "what fraction of her paycheck goes to him",
     ])
       expect(lessonLine(t, ABOUT), t).toBe(false);
   });
-  it("third pass: questions about the people in a word problem are still about the lesson", () => {
-    for (const t of ["how do we calculate her net income", "why do we add her drawings", "why does he divide by 142"]) expect(lessonLine(t, ABOUT), t).toBe(true);
+  it("questions about the people IN the word problem are still about the lesson", () => {
+    const MARIA = "Accrual accounting. Maria runs a bakery. Her net income is revenue minus her expenses; her drawings reduce her capital. Compute her net income and ending capital for the 142 orders.";
+    for (const t of ["how do we calculate her net income", "why do we add her drawings", "why do we subtract her expenses", "why does he divide by 142"]) expect(lessonLine(t, MARIA), t).toBe(true);
   });
   it("controls: stop, keep going, a move, explain again, do it", () => {
     for (const t of ["stop", "hold on", "keep going", "next", "go back", "go back to A", "explain that again", "can you go over that part one more time", "I don't get it, explain it a different way", "do part b for me", "just give me the answer", "teach me part c"]) expect(lessonLine(t, ABOUT), t).toBe(true);
@@ -144,10 +152,6 @@ describe("guard 2: a line that came this way can only act inside the lesson", ()
     expect(h).toContain("checkMath(");
     expect(h).toContain('if (v.status === "mismatch" || !steps.length) return { ok: false as const, why: "math" };');
     expect(h).toContain('if (v.status === "unchecked") steps.push('); // (not checked: he says so)
-    // the shortcut: this problem only (its printed text), every stated result covered, and gone when a new look starts
-    expect(h).toContain("samePrintedProblem({ problem: \"x\", text: lessonChecked.text }, { problem: \"x\", text: problem })");
-    expect(h).toContain("coveredBy(answer, lessonChecked, problem, part)");
-    expect(main).toMatch(/ipcMain\.handle\("milo:look", async \([^)]*\) => \{\s*\n\s*lessonChecked = null;/);
     const brain = src("main/brain.ts");
     const f = brain.slice(brain.indexOf("export async function doPartFromText("), brain.indexOf("export async function teachFromScreen("));
     expect(f).not.toContain('type: "image"');
@@ -235,70 +239,29 @@ describe("the fake student talks over him: 6,000 lines, any router answer, and n
   });
 });
 
-describe("Dec 8 review: the answer-check shortcut can't vouch for a wrong or another problem's answer", () => {
-  it("every result the part states must be one the calculator agreed with", async () => {
-    const { coveredBy } = await import("../src/main/mathcheck");
-    const PROBLEM = "In the sample of 142 restaurants, 81 earned less than $50,000. b. margin of error and a 95% interval c. sample size for a margin of .03";
-    const CHECKED = { answer: "a. 0.5704  b. 0.0814, 0.489 to 0.652  c. 1046", computed: [0.5704, 0.0814, 0.489, 0.652, 1046] };
-    expect(coveredBy("Margin of error 0.0814, interval 0.489 to 0.652", CHECKED, PROBLEM, "b")).toBe(true);
-    expect(coveredBy("n = 142, p-bar = 0.5704, margin 0.31", CHECKED, PROBLEM, "b")).toBe(false); // (0.31 was never checked: the reviewer's case)
-    expect(coveredBy("Use 142 and 81 at 95%", CHECKED, PROBLEM, "b")).toBe(false); // (states no result at all)
-    expect(coveredBy("0.0814", { answer: "", computed: [] }, PROBLEM, "b")).toBe(false);
+describe("do a part: always the calculator (the shortcut three reviews broke is gone)", () => {
+  it("no part answer stands on an earlier check", () => {
+    const main = src("main/main.ts");
+    const h = main.slice(main.indexOf('ipcMain.handle("milo:part-do"'), main.indexOf('ipcMain.handle("milo:look"'));
+    expect(main).not.toMatch(/lessonChecked|coveredBy/);
+    expect(h).toContain("const v = await checkMath(");
+    expect(h.indexOf("return { ok: true as const, steps, answer };")).toBeGreaterThan(h.indexOf("const v = await checkMath("));
+    expect(h.match(/return \{ ok: true as const/g)?.length).toBe(1); // one way out with an answer, and it is after the check
   });
-
-  it("second review: four wrong answers that got through the first version", async () => {
-    const { coveredBy, partSlice } = await import("../src/main/mathcheck");
-    const PROBLEM = "In the sample of 142 restaurants, 81 earned less than $50,000. b. margin of error and a 95% interval c. sample size for a margin of .03";
-    const CHECKED = { answer: "a. 0.5704  b. 0.0814, 0.489 to 0.652  c. 1046", computed: [0.5704, 0.0814, 0.489, 0.652, 1046] };
-    // a wrong result hiding behind a printed number times or divided by 100
-    expect(coveredBy("Margin of error 0.0814, interval 0.489 to 0.95", CHECKED, PROBLEM, "b")).toBe(false);
-    expect(coveredBy("Margin of error 3, interval 0.489 to 0.652", CHECKED, PROBLEM, "b")).toBe(false);
-    // a printed number given as the result
-    expect(coveredBy("p-bar 0.5704, so n = 142", CHECKED, PROBLEM, "a")).toBe(false);
-    // another part's number given as this part's answer
-    expect(coveredBy("Margin of error 0.5704", CHECKED, PROBLEM, "b")).toBe(false);
-    expect(coveredBy("The sample proportion is 0.5704", CHECKED, PROBLEM, "a")).toBe(true);
-    expect(coveredBy("You need 1046 restaurants", CHECKED, PROBLEM, "c")).toBe(true);
-    // a part the lesson's answer never labelled is not covered
-    expect(coveredBy("0.0814", CHECKED, PROBLEM, "d")).toBe(false);
-    // a number the lesson stated but the calculator never produced is not checked
-    expect(coveredBy("Margin of error 0.0814", { answer: CHECKED.answer, computed: [1046] }, PROBLEM, "b")).toBe(false);
-    // an answer with no part labels counts only when the calculator produced one number
-    expect(coveredBy("The mean is 9", { answer: "9", computed: [9] }, "Find the mean of 4, 8 and 15.", "a")).toBe(true);
-    expect(coveredBy("The mean is 8", { answer: "9", computed: [9] }, "Find the mean of 4, 8 and 15.", "a")).toBe(false);
-    // third pass: the bound given as the margin, the right numbers in the wrong places, a printed number in a
-    // result's place, a whole number that is only close
-    expect(coveredBy("Margin of error 0.489", CHECKED, PROBLEM, "b")).toBe(false);
-    expect(coveredBy("Margin of error 0.652, interval 0.489 to 0.0814", CHECKED, PROBLEM, "b")).toBe(false);
-    expect(coveredBy("Margin of error 0.03, interval 0.489 to 0.652", CHECKED, PROBLEM, "b")).toBe(false);
-    expect(coveredBy("Margin of error 81, interval 0.489 to 0.652", CHECKED, PROBLEM, "b")).toBe(false);
-    expect(coveredBy("You need 1045 restaurants", CHECKED, PROBLEM, "c")).toBe(false);
-    expect(coveredBy("You need 1050 restaurants", CHECKED, PROBLEM, "c")).toBe(false);
-    // labels written other ways: the wrong answers fail under every one, the right answer passes where the label is read
-    const C = [0.5704, 0.0814, 0.489, 0.652, 1046];
-    for (const a of [
-      "Part (a): 0.5704; Part (b): 0.0814, 0.489 to 0.652; Part (c): 1046",
-      "Part a is 0.5704; part b is 0.0814, 0.489 to 0.652; part c is 1046",
-      "a = 0.5704, b = 0.0814, 0.489 to 0.652, c = 1046",
-      "**a.** 0.5704 **b.** 0.0814, 0.489 to 0.652 **c.** 1046",
-      "a.0.5704 b.0.0814, 0.489 to 0.652 c.1046",
-      "The proportion is 0.5704, the margin is 0.0814 with an interval of 0.489 to 0.652, and the sample size is 1046.",
-      "(a) $0.5704$ (b) $0.0814$, $0.489$ to $0.652$ (c) $1046$",
-    ]) {
-      expect(coveredBy("Margin of error 0.5704", { answer: a, computed: C }, PROBLEM, "b"), a).toBe(false);
-      expect(coveredBy("You need n = 0.652", { answer: a, computed: C }, PROBLEM, "c"), a).toBe(false);
-    }
-    for (const a of ["Part (a): 0.5704; Part (b): 0.0814, 0.489 to 0.652; Part (c): 1046", "Part a is 0.5704; part b is 0.0814, 0.489 to 0.652; part c is 1046", "a = 0.5704, b = 0.0814, 0.489 to 0.652, c = 1046", "**a.** 0.5704 **b.** 0.0814, 0.489 to 0.652 **c.** 1046"])
-      expect(coveredBy("Margin of error 0.0814, interval 0.489 to 0.652", { answer: a, computed: C }, PROBLEM, "b"), a).toBe(true);
-    // ".03" reads the same in the problem and in the answer (a right answer is not called a mismatch)
+  it("numbers read the same in the problem and the answer", async () => {
     const { agrees, numbersIn } = await import("../src/main/mathcheck");
+    const PROBLEM = "In the sample of 142 restaurants, 81 earned less than $50,000. b. margin of error and a 95% interval c. sample size for a margin of .03";
     expect(numbersIn("a margin of .03 and 0.5")).toEqual([0.03, 0.5]);
+    expect(numbersIn("p<.05, -.5, $.03, x=.5")).toEqual([0.05, -0.5, 0.03, 0.5]);
     expect(agrees([0.5704, 1046], "For a margin of .03, n = 1046", PROBLEM)).toBe(true);
-    expect(partSlice("(a) 0.5704 (b) 0.0814, 0.489 to 0.652 (c) 1046", "b")).toContain("0.0814");
-    expect(partSlice("(a) 0.5704 (b) 0.0814, 0.489 to 0.652 (c) 1046", "b")).not.toContain("1046");
-    expect(partSlice("Part A: 12. Part B: 30.", "B")).toContain("30");
-    expect(partSlice("The answer is 9", "a")).toBeNull();
-    expect(partSlice("a. 1  b. 2", "c")).toBe("");
+    // abbreviations are not decimals
+    expect(numbersIn("No.5 of 12")).toEqual([5, 12]);
+    expect(numbersIn("see p.12")).toEqual([12]);
+    expect(numbersIn("a.0.5704 b.0.0814 c.1046")).toEqual([0.5704, 0.0814, 1046]);
+    expect(numbersIn("is 5.3 apples, v1.2.3")).toEqual(numbersIn("is 5.3 apples, v1.2.3"));
+    // the typographic minus is a minus: a wrong sign is a mismatch
+    expect(numbersIn("x = \u22123")).toEqual([-3]);
+    expect(agrees([3], "x = \u22123")).toBe(false);
   });
 });
 

@@ -232,6 +232,8 @@ export class Ears {
   private lineStartAt = 0;
   /** He began to speak while this line was open (his voice may be in it). */
   private hisVoiceInLine = false;
+  /** He is speaking right now (set by mute(true), cleared by mute(false) or when he is interrupted). */
+  private hisTalking = false;
   /** How many lines in a row were let through with no name because they began right after he spoke. Two at most:
    *  then the name is needed again (so talk near the mic can't keep a no-name exchange going). */
   private replyChain = 0;
@@ -659,7 +661,13 @@ export class Ears {
   mute(on: boolean, allowBargeIn = true) {
     // (Review, Dec 9: he started talking while a line was already open. His voice is going into that line, so the
     // app must check it for his own words however long after his last line it began.)
+    // (Third review: that line can end at his first pause while he keeps talking, and the NEXT line is then only
+    // his voice. So "he is talking" is kept on its own, set before the early return, and every line that starts
+    // or ends while it is true carries the mark. When it clears, "he just finished" is stamped as usual.)
+    const wasTalking = this.hisTalking;
+    this.hisTalking = on;
     if (on && this.speaking) this.hisVoiceInLine = true;
+    if (!on && wasTalking && !this.muted) this.spokeEndAt = this.commands() ? Date.now() : 0;
     if (on && this.speaking) return; // already listening to you (you talked over Milo): don't cut that off
     // One line of his is over: how close did anyone come to interrupting it? Loudness numbers only. (Dec 7, Jake:
     // "I was not able to interrupt him", and the log could not say why: a try that fell short left no trace.)
@@ -760,6 +768,7 @@ export class Ears {
   private resetUtterance() {
     this.uttId++; // a wake check still running belongs to the old line
     this.bargeLine = false; // (a line given up any other way never leaves the next one marked as an interruption)
+    this.hisVoiceInLine = false; // (nor marked as having his voice in it)
     this.gate = "none";
     this.lineCovered = false;
     this.lineWoke = false;
@@ -926,6 +935,7 @@ export class Ears {
     // (Review, Dec 8: this start left the stamp alone, so a line opened here minutes later still carried an old
     // line's start time and counted as "within 20 s of him finishing".)
     this.lineStartAt = Date.now();
+    if (this.hisTalking) this.hisVoiceInLine = true;
     this.speaking = true;
     this.uttExpected = false;
     this.speech = this.hist.filter((x) => x.at + FRAME > at).map((x) => x.f);
@@ -1129,6 +1139,7 @@ export class Ears {
         this.bargeRun = 0;
         this.lineStartAt = Date.now();
         this.muted = false;
+        this.hisTalking = false; // (he is cut off here; this line is marked as said over him)
         this.onBargeIn(); // Milo stops talking right away (on this Mac)
         this.speaking = true;
         this.speech = [...this.ring];
@@ -1185,6 +1196,7 @@ export class Ears {
       if (this.loudRun >= (expecting ? 2 : cmdEar ? CMD_START_FRAMES : START_FRAMES)) {
         this.uttExpected = expecting;
         this.lineStartAt = Date.now();
+        if (this.hisTalking) this.hisVoiceInLine = true;
         this.onDebug("start", { mode: this.mode, rms: +rms.toFixed(4), on: +on.toFixed(4), floor: +this.floor.toFixed(4), smart: this.smart, expecting });
         this.speaking = true;
         this.speech = [...this.ring];
@@ -1311,7 +1323,7 @@ export class Ears {
     this.bargeLine = false;
     const began = this.lineStartAt; // (when this line began: not worked out later from how long the checks took)
     this.lineStartAt = 0; // (one line's start never stands in for the next line's: review, Dec 8)
-    const hisVoice = this.hisVoiceInLine;
+    const hisVoice = this.hisVoiceInLine || this.hisTalking;
     this.hisVoiceInLine = false;
     const gate = this.gate;
     const covered = this.lineCovered;
