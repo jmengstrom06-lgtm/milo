@@ -32,7 +32,7 @@ function setup(o: { lesson: boolean; check: (ctx: Ctx) => Promise<WakeResult> | 
   const e = new Ears();
   e.setSmart(true);
   e.mode = "always";
-  const got = { barge: 0, utts: 0, how: [] as ({ over: boolean; sinceHim: number } | undefined)[], lines: [] as string[], cmds: [] as string[], dropped: [] as string[], debug: [] as string[], asked: [] as Ctx[], wakes: 0 };
+  const got = { barge: 0, utts: 0, how: [] as ({ over: boolean; sinceHim: number; hisVoice?: boolean } | undefined)[], lines: [] as string[], cmds: [] as string[], dropped: [] as string[], debug: [] as string[], asked: [] as Ctx[], wakes: 0 };
   e.onBargeIn = () => void got.barge++;
   e.onUtterance = () => void got.utts++;
   e.onLessonLine = (t, how) => void (got.lines.push(t), got.how.push(how));
@@ -154,6 +154,24 @@ describe("he finished a line and they answer with no name (Dec 8: 'Ready for par
     await say(e);
     expect(got.lines).toEqual([]);
     expect(got.debug).not.toContain("barge_line");
+  });
+  it("third pass: he starts his next line while a reply line is open: the app is told his voice may be in it", async () => {
+    const { e, got } = setup({ lesson: true, check: said("ready for part b") });
+    afterHisLine(e);
+    feed(e, 30, quiet);
+    feed(e, 10, voice); // a mumble opens a line two seconds after he stopped
+    e.mute(true); // he begins "Ready for part B?" on his own: muting does nothing while a line is open
+    feed(e, 10, voice);
+    feed(e, 40, quiet);
+    await flush();
+    expect(got.lines).toEqual(["ready for part b"]);
+    expect(got.how[0]).toMatchObject({ over: false, hisVoice: true });
+    // and the mark never carries over to the next line
+    e.mute(false);
+    feed(e, 30, quiet);
+    await say(e);
+    expect(got.how.length).toBe(2);
+    expect(got.how[1]?.hisVoice).toBe(false);
   });
   it("he has not spoken at all: never", async () => {
     const { e, got } = setup({ lesson: true, check: said("do part b for me") });

@@ -44,11 +44,13 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
       "why did you add him to the group chat",
       "what percent is your phone at",
       "what's the standard rate for rent there",
-      "why does she get an equal share",
       "how did mom's test results come back, what's the probability it's cancer",
       "how do I solve my relationship",
     ])
       expect(lessonLine(t, ABOUT), t).toBe(false);
+  });
+  it("third pass: questions about the people in a word problem are still about the lesson", () => {
+    for (const t of ["how do we calculate her net income", "why do we add her drawings", "why does he divide by 142"]) expect(lessonLine(t, ABOUT), t).toBe(true);
   });
   it("controls: stop, keep going, a move, explain again, do it", () => {
     for (const t of ["stop", "hold on", "keep going", "next", "go back", "go back to A", "explain that again", "can you go over that part one more time", "I don't get it, explain it a different way", "do part b for me", "just give me the answer", "teach me part c"]) expect(lessonLine(t, ABOUT), t).toBe(true);
@@ -108,7 +110,7 @@ describe("guard 2: a line that came this way can only act inside the lesson", ()
     expect(dp).toContain("window.milo.partDo(");
     expect(dp.indexOf("window.milo.partDo(")).toBeLessThan(dp.indexOf("await into(r.steps.map("));
   });
-  it("in the app: the router's answer goes through the door as NOT sure, and 'not about the lesson' does nothing", () => {
+  it("in the app: the router's answer goes through the door as NOT sure, and 'not about the lesson' does nothing", async () => {
     const app = src("renderer/App.tsx");
     const f = app.slice(app.indexOf("const lessonLineIn = async ("), app.indexOf("const lessonLineRef = "));
     expect(f).toContain("decideLesson(text, st, rt, { trusted: false, fromText: canDoFromText() })");
@@ -121,7 +123,13 @@ describe("guard 2: a line that came this way can only act inside the lesson", ()
     // second review: a line said over him is always checked for echo; a later reply is the student's; and only an
     // "over him" echo says anything about how loud his own voice is
     expect(f).toContain("const echoPossible = over ? !stopWord : (heard?.sinceHim ?? 0) < 1500 && !stopWord && !decideOnMac(text, st);");
-    expect(f).toContain("if (over) ears.current?.selfInterrupted();");
+    expect(f).toContain("if (heard ? heard.over : true) ears.current?.selfInterrupted();");
+    // third pass: "stop" is the whole line, and a line he began to speak during is checked like one said over him
+    expect(f).toContain("const stopWord = isStop(text);");
+    expect(f).toContain("const over = heard ? heard.over || !!heard.hisVoice : true;");
+    const { isStop } = await import("../src/main/lessonDecider");
+    for (const t of ["wait why do we divide by n minus one", "pause and check the sample size", "stop and think about the margin", "hold on to that 0.5704"]) expect(isStop(t), t).toBe(false);
+    for (const t of ["stop", "wait", "hold on", "Milo, stop"]) expect(isStop(t), t).toBe(true);
     expect(f.indexOf("isEchoOfAny(")).toBeLessThan(f.indexOf("window.milo.route("));
     expect(f).toContain("if (!st || lessonKey.current !== mineL) return;");
     expect(app).toContain('e.lessonAbout = () => `${lessonRef.current?.topic ?? ""} ${lessonText.current.slice(0, 900)}`;');
@@ -255,9 +263,37 @@ describe("Dec 8 review: the answer-check shortcut can't vouch for a wrong or ano
     expect(coveredBy("0.0814", CHECKED, PROBLEM, "d")).toBe(false);
     // a number the lesson stated but the calculator never produced is not checked
     expect(coveredBy("Margin of error 0.0814", { answer: CHECKED.answer, computed: [1046] }, PROBLEM, "b")).toBe(false);
-    // an answer with no part labels: every calculator number counts
+    // an answer with no part labels counts only when the calculator produced one number
     expect(coveredBy("The mean is 9", { answer: "9", computed: [9] }, "Find the mean of 4, 8 and 15.", "a")).toBe(true);
     expect(coveredBy("The mean is 8", { answer: "9", computed: [9] }, "Find the mean of 4, 8 and 15.", "a")).toBe(false);
+    // third pass: the bound given as the margin, the right numbers in the wrong places, a printed number in a
+    // result's place, a whole number that is only close
+    expect(coveredBy("Margin of error 0.489", CHECKED, PROBLEM, "b")).toBe(false);
+    expect(coveredBy("Margin of error 0.652, interval 0.489 to 0.0814", CHECKED, PROBLEM, "b")).toBe(false);
+    expect(coveredBy("Margin of error 0.03, interval 0.489 to 0.652", CHECKED, PROBLEM, "b")).toBe(false);
+    expect(coveredBy("Margin of error 81, interval 0.489 to 0.652", CHECKED, PROBLEM, "b")).toBe(false);
+    expect(coveredBy("You need 1045 restaurants", CHECKED, PROBLEM, "c")).toBe(false);
+    expect(coveredBy("You need 1050 restaurants", CHECKED, PROBLEM, "c")).toBe(false);
+    // labels written other ways: the wrong answers fail under every one, the right answer passes where the label is read
+    const C = [0.5704, 0.0814, 0.489, 0.652, 1046];
+    for (const a of [
+      "Part (a): 0.5704; Part (b): 0.0814, 0.489 to 0.652; Part (c): 1046",
+      "Part a is 0.5704; part b is 0.0814, 0.489 to 0.652; part c is 1046",
+      "a = 0.5704, b = 0.0814, 0.489 to 0.652, c = 1046",
+      "**a.** 0.5704 **b.** 0.0814, 0.489 to 0.652 **c.** 1046",
+      "a.0.5704 b.0.0814, 0.489 to 0.652 c.1046",
+      "The proportion is 0.5704, the margin is 0.0814 with an interval of 0.489 to 0.652, and the sample size is 1046.",
+      "(a) $0.5704$ (b) $0.0814$, $0.489$ to $0.652$ (c) $1046$",
+    ]) {
+      expect(coveredBy("Margin of error 0.5704", { answer: a, computed: C }, PROBLEM, "b"), a).toBe(false);
+      expect(coveredBy("You need n = 0.652", { answer: a, computed: C }, PROBLEM, "c"), a).toBe(false);
+    }
+    for (const a of ["Part (a): 0.5704; Part (b): 0.0814, 0.489 to 0.652; Part (c): 1046", "Part a is 0.5704; part b is 0.0814, 0.489 to 0.652; part c is 1046", "a = 0.5704, b = 0.0814, 0.489 to 0.652, c = 1046", "**a.** 0.5704 **b.** 0.0814, 0.489 to 0.652 **c.** 1046"])
+      expect(coveredBy("Margin of error 0.0814, interval 0.489 to 0.652", { answer: a, computed: C }, PROBLEM, "b"), a).toBe(true);
+    // ".03" reads the same in the problem and in the answer (a right answer is not called a mismatch)
+    const { agrees, numbersIn } = await import("../src/main/mathcheck");
+    expect(numbersIn("a margin of .03 and 0.5")).toEqual([0.03, 0.5]);
+    expect(agrees([0.5704, 1046], "For a margin of .03, n = 1046", PROBLEM)).toBe(true);
     expect(partSlice("(a) 0.5704 (b) 0.0814, 0.489 to 0.652 (c) 1046", "b")).toContain("0.0814");
     expect(partSlice("(a) 0.5704 (b) 0.0814, 0.489 to 0.652 (c) 1046", "b")).not.toContain("1046");
     expect(partSlice("Part A: 12. Part B: 30.", "B")).toContain("30");

@@ -221,7 +221,7 @@ export class Ears {
   /** The lesson's own recent words (topic, his last lines) for judging a line said over him. Stays on this Mac. */
   lessonAbout: () => string = () => "";
   /** A line said over him during a lesson that this Mac judged to be for him: its words (read here). */
-  onLessonLine: (text: string, how?: { over: boolean; sinceHim: number }) => void = () => {};
+  onLessonLine: (text: string, how?: { over: boolean; sinceHim: number; hisVoice?: boolean }) => void = () => {};
   /** This line began by talking over him (hands-free). */
   private bargeLine = false;
   /** The last frames while he talks: over the bar or not (talking over him = 4 of the last 8). */
@@ -230,6 +230,8 @@ export class Ears {
   private spokeEndAt = 0;
   /** When the line being heard began. */
   private lineStartAt = 0;
+  /** He began to speak while this line was open (his voice may be in it). */
+  private hisVoiceInLine = false;
   /** How many lines in a row were let through with no name because they began right after he spoke. Two at most:
    *  then the name is needed again (so talk near the mic can't keep a no-name exchange going). */
   private replyChain = 0;
@@ -655,6 +657,9 @@ export class Ears {
    *  The first ~0.8s of each line only measures how loud his own voice is in the mic; after that,
    *  you have to be clearly louder than him to interrupt. allowBargeIn=false turns interrupting off for this line. */
   mute(on: boolean, allowBargeIn = true) {
+    // (Review, Dec 9: he started talking while a line was already open. His voice is going into that line, so the
+    // app must check it for his own words however long after his last line it began.)
+    if (on && this.speaking) this.hisVoiceInLine = true;
     if (on && this.speaking) return; // already listening to you (you talked over Milo): don't cut that off
     // One line of his is over: how close did anyone come to interrupting it? Loudness numbers only. (Dec 7, Jake:
     // "I was not able to interrupt him", and the log could not say why: a try that fell short left no trace.)
@@ -1306,6 +1311,8 @@ export class Ears {
     this.bargeLine = false;
     const began = this.lineStartAt; // (when this line began: not worked out later from how long the checks took)
     this.lineStartAt = 0; // (one line's start never stands in for the next line's: review, Dec 8)
+    const hisVoice = this.hisVoiceInLine;
+    this.hisVoiceInLine = false;
     const gate = this.gate;
     const covered = this.lineCovered;
     const engineWoke = this.engineLine;
@@ -1437,7 +1444,7 @@ export class Ears {
           if (isSaid(s) && this.commands()) {
             if (!barged) this.replyChain++;
             this.onDebug("barge_line", { seconds, chars: s.length - 5, how: barged ? "over" : "reply" }); // (never the words)
-            return this.onLessonLine(s.slice(5), { over: barged, sinceHim: barged ? 0 : began - this.spokeEndAt });
+            return this.onLessonLine(s.slice(5), { over: barged, sinceHim: barged ? 0 : began - this.spokeEndAt, hisVoice });
           }
           if (isCommand(s)) return this.localCommand(s, seconds);
           // (this one read of the whole line heard the name after all: it is handled as any line with the name)

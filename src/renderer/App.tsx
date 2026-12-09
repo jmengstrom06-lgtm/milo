@@ -5299,7 +5299,7 @@ export default function App() {
    *  or a line said over him that the Mac judged to be about the lesson (src/main/lessonLine.ts). It can answer,
    *  move, stop, repeat or do a part from text. It can never leave the lesson, start a task, or take a new picture
    *  of the screen. */
-  const lessonLineIn = async (text: string, how: "mac" | "barge", heard?: { over: boolean; sinceHim: number }) => {
+  const lessonLineIn = async (text: string, how: "mac" | "barge", heard?: { over: boolean; sinceHim: number; hisVoice?: boolean }) => {
     let st = lessonState();
     if (!st) return;
     const mineL = lessonKey.current;
@@ -5308,15 +5308,18 @@ export default function App() {
     // after he stops. So: a line said OVER him is always checked (only a plain "stop" is taken as theirs); a reply
     // that began in the first second and a half after he stopped is checked unless it is a lesson control; a
     // later reply is the student's.)
-    const over = heard ? heard.over : true;
-    const stopWord = /^(?:milo[ ,]*)?(?:stop|wait|hold on|pause|quiet|be quiet)\b/i.test(text.trim());
+    // (Third pass, Dec 9: "stop" means the whole line is a stop, not a line that starts with "wait" (his own
+    // "Wait, why do we divide by n minus one?" came back and was let through); and a line he began to speak
+    // during is checked like one said over him.)
+    const over = heard ? heard.over || !!heard.hisVoice : true;
+    const stopWord = isStop(text);
     const echoPossible = over ? !stopWord : (heard?.sinceHim ?? 0) < 1500 && !stopWord && !decideOnMac(text, st);
     // His own words coming back through the mic are not the student's (this road has no other echo check). He
     // was not really interrupted: he finishes his line and goes on, and the bar to interrupt him goes above how
     // loud his own voice just proved to be.
     if (how === "barge" && echoPossible && isEchoOfAny(text, saidRecent.current)) {
       bb("ignored_own_echo", { how: "lesson_line", chars: text.length, over });
-      if (over) ears.current?.selfInterrupted(); // (only a line said over him says anything about how loud his voice is here)
+      if (heard ? heard.over : true) ears.current?.selfInterrupted(); // (only a line said over him says anything about how loud his voice is here)
       if (!interrupted.current) return;
       interrupted.current = false;
       const cut = lastSaid.current;

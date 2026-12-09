@@ -265,7 +265,10 @@ Second independent review (Dec 8, late): the 20 s is measured from THIS line's o
 opens later never inherits an older line's start time); an echo is only possible while he talks or in the 1.5 s
 after he stops, so a later reply that repeats his words ("I'm ready for part B") is the student's; an off-topic
 question with one math word and a person or outside thing in it ("how do I add you on snapchat") is dropped; and
-the do-a-part shortcut counts only numbers the calculator itself produced for THAT part (`coveredBy`).
+the do-a-part shortcut stands only when the part's answer RESTATES the lesson's checked results for that part:
+the same numbers, in the same order, each one the calculator's own (`coveredBy`); otherwise the calculator runs.
+Third pass (Dec 9): "stop" is the whole line (`isStop`), never a line that begins with "wait"; and a line he
+began to speak during is echo-checked like one said over him.
 Also: "Milo" said alone, then the request begun before the on-Mac name check answered: the line in progress when
 the EXACT name is confirmed is the request (`promoteLine`), only if it is under 3 s old and the app's window is open.
 Unchanged: no lesson open, and not right after he spoke or over him, means a line with no "Milo" goes nowhere. The real-app

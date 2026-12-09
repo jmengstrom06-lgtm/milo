@@ -191,8 +191,9 @@ function decode(out: string): MathRun {
 /** Numbers in a text answer: "x = 3.5", "about 12,400", "1/4" -> [3.5, 12400, 0.25]. */
 export function numbersIn(text: string): number[] {
   const out: number[] = [];
-  const t = text
+  const t = String(text ?? "")
     .replace(/(\d),(?=\d{3}\b)/g, "$1")
+    .replace(/(^|[^\d])\.(\d)/g, "$10.$2") // ".03" is 0.03, never 3 (in the problem AND in the answer: review, Dec 8)
     .replace(/\\d?frac\s*\{\s*(-?\d+(?:\.\d+)?)\s*\}\s*\{\s*(\d+(?:\.\d+)?)\s*\}/g, "$1/$2") // \frac{4}{3}
     .replace(/(-?\d+(?:\.\d+)?)\s+over\s+(\d+(?:\.\d+)?)/gi, "$1/$2"); // "4 over 3"
   // "4/3" is ONE answer (1.333), not the numbers 4 and 3
@@ -202,8 +203,7 @@ export function numbersIn(text: string): number[] {
   for (const m of loose.matchAll(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi)) out.push(+m[0]);
   return out.filter((n) => isFinite(n));
 }
-/** The numbers printed in a problem. ".03" is 0.03, never 3 (review, Dec 8: "margin of error 3" hid behind it). */
-const printedIn = (given: string) => numbersIn(String(given ?? "").replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/(^|[^\d])\.(\d)/g, "$10.$2"));
+const printedIn = (given: string) => numbersIn(String(given ?? ""));
 const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-6, 0.005 * Math.max(Math.abs(a), Math.abs(b))); // within 0.5%
 
 /** Does this look like a problem with a number for an answer? */
@@ -254,45 +254,50 @@ export const agrees = (computed: number[], answer: string, given = "") => {
 
 /** Work the problem out in code and compare it to Milo's answer. Never throws. */
 /** The slice of a multi-part answer that belongs to one part: "(a) 0.5704 (b) 0.0814, 0.489 to 0.652" + "b" gives
- *  the text after "(b)" up to the next label. null = the answer has no part labels at all; "" = it has labels, but
- *  not this one. (pure) */
+ *  the text after "(b)" up to the next label. null = no part labels were recognised; "" = labels, but not this
+ *  one. Labels: "a.", "a)", "(a)", "a:", "a =", "**a.**", "Part A:", "Part (a):", "part a is". (pure) */
 export function partSlice(answer: string, part: string): string | null {
-  const marks = [...String(answer ?? "").matchAll(/(?:^|[\s;,.(])(?:part\s+)?\(?([a-h])[):.]\s/gi)].map((m) => ({ label: m[1].toLowerCase(), at: m.index! + m[0].length, start: m.index! }));
+  const text = String(answer ?? "");
+  const re = /(?:^|[\s;,.(*])(?:part\s+\(?\*{0,2}([a-h])\*{0,2}\)?\s*(?:[:.)=-]|is\b)?|\(?\*{0,2}([a-h])\*{0,2}(?:\)|[:.]|\s*=))\*{0,2}(?=\s|\d|-|\$|$)/gi;
+  const marks = [...text.matchAll(re)].map((m) => ({ label: (m[1] ?? m[2]).toLowerCase(), at: m.index! + m[0].length, start: m.index! }));
   if (marks.length < 2) return null;
   const want = String(part ?? "").trim().toLowerCase().slice(0, 1);
   const i = marks.findIndex((m) => m.label === want);
   if (i < 0) return "";
-  return answer.slice(marks[i].at, i + 1 < marks.length ? marks[i + 1].start : undefined);
+  return text.slice(marks[i].at, i + 1 < marks.length ? marks[i + 1].start : undefined);
 }
 
-/** May one part's answer stand on the calculator check its lesson already passed? Only when every RESULT it states
- *  (a number not printed in the problem) is a number the CALCULATOR itself produced for that lesson. (pure)
- *  (Review, Dec 8, second pass. Four wrong answers got through the first version:
- *    - "interval 0.489 to 0.95" hid behind the printed 95%, and "margin of error 3" behind the printed .03:
- *      "printed" now means that very number, never x100 or /100, the same rule `agrees` has;
- *    - "p-bar 0.5704, so n = 142" gave a printed number as the result: the LAST number stated must be a checked
- *      result, not a printed one;
- *    - "Margin of error 0.5704" gave part A's number for part B: when the lesson's answer is labelled by part, only
- *      the numbers in THIS part's slice count; labelled but without this part = not covered;
- *    - numbers the lesson merely stated were treated as checked: only the calculator's own numbers count.)
+/** The same number, for the shortcut: whole numbers exactly (1045 is not 1046: a sample size rounded down is a
+ *  classic slip), decimals to one part in a thousand. */
+const same = (a: number, b: number) => (Number.isInteger(a) && Number.isInteger(b) ? a === b : Math.abs(a - b) <= Math.max(1e-9, 0.001 * Math.max(Math.abs(a), Math.abs(b))));
+
+/** May one part's answer stand on the calculator check its lesson already passed? Only when it RESTATES what was
+ *  checked: the results it gives (numbers not printed in the problem) are the lesson's results for that part,
+ *  the same ones, in the same order, and every one of them is a number the calculator itself produced. (pure)
+ *  Two independent reviews (Dec 8) broke looser versions of this: a wrong number hiding behind a printed one
+ *  x100; ".03" read as 3; a printed number given as the result; another part's number; the interval's bound given
+ *  as the margin; the right numbers in the wrong places; part labels this did not recognise. So:
+ *    - the lesson's answer must be labelled by part in a way `partSlice` reads, and have this part; an answer
+ *      with no labels counts only when the calculator produced ONE number and the part states exactly that;
+ *    - "printed" means that very number; whole numbers match exactly.
  *  Anything short of that runs the calculator again. A false "no" costs a few seconds; a false "yes" is a wrong
  *  answer handed over as checked. */
 export function coveredBy(answer: string, checked: { answer: string; computed: number[] }, given: string, part = ""): boolean {
   const printed = printedIn(given);
-  let ok = (checked?.computed ?? []).filter((n) => Number.isFinite(n));
+  const computed = (checked?.computed ?? []).filter((n) => Number.isFinite(n));
+  if (!computed.length) return false;
+  const results = (text: string) => numbersIn(text).filter((s) => !printed.some((g) => same(g, s)));
+  const mine = results(answer);
+  if (!mine.length) return false;
+  // the LAST number stated is the result, not a printed number ("p-bar 0.5704, so n = 142")
+  const all = numbersIn(answer);
+  if (!same(all[all.length - 1], mine[mine.length - 1])) return false;
   const slice = partSlice(checked?.answer ?? "", part);
   if (slice === "") return false;
-  if (slice !== null) {
-    const mine = numbersIn(slice);
-    ok = ok.filter((c) => mine.some((m) => close(m, c)));
-  }
-  const said = numbersIn(answer);
-  const isPrinted = (s: number) => printed.some((g) => close(g, s));
-  const results = said.filter((s) => !isPrinted(s));
-  if (!results.length || !ok.length) return false;
-  if (!results.every((s) => ok.some((c) => close(c, s)))) return false;
-  const last = said[said.length - 1];
-  return ok.some((c) => close(c, last));
+  if (slice === null) return computed.length === 1 && mine.length === 1 && same(mine[0], computed[0]);
+  const theirs = results(slice);
+  if (theirs.length !== mine.length) return false;
+  return theirs.every((t, i) => same(t, mine[i]) && computed.some((c) => same(c, t)));
 }
 
 export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath, given = ""): Promise<MathVerdict> {

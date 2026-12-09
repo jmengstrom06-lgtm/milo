@@ -41,8 +41,9 @@ const OPENS = /^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*(?:why|how|where|what
 const NUMBER_ASKED = /\d/;
 const ASKS_ABOUT = /\b(?:come from|where did|why|how)\b/;
 
-/** People and things from outside the work. */
-const OUTSIDE = /\b(?:he|she|him|her|mom|dad|mother|father|brother|sister|friend|roommate|phone|snapchat|instagram|tiktok|chat|rent|relationship|girlfriend|boyfriend|doctor|add you|game|dinner)\b/;
+/** People and things from outside the work. (Not he / she / him / her: word problems are full of people, and
+ *  "how do we calculate her net income" is a real question. Third pass, Dec 9.) */
+const OUTSIDE = /\b(?:mom|dad|mother|father|brother|sister|friend|roommate|phone|snapchat|instagram|tiktok|chat|rent|relationship|girlfriend|boyfriend|doctor|add you|game|dinner)\b/;
 
 /** Is this line (already read on this Mac) plainly said to him about the lesson? `about` = the lesson's own words
  *  (its topic and the problem's printed text), which never leave the Mac for this. (pure)
