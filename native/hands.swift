@@ -179,6 +179,28 @@ var pttHeld = false
 // key going down and up, the key was used for typing (Option + arrow, é, ñ), not for talking, and that is a cancel.
 var pttKeysAtDown: UInt32 = 0
 func keyDownCount() -> UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown) }
+// While it is held, the count is checked every 50 ms, so typing cancels at once, not only when the key is let go
+// (independent review, Dec 9: audio could reach the cloud during a long typing hold before the cancel arrived).
+var pttPoll: DispatchSourceTimer? = nil
+func stopPoll() {
+    pttPoll?.cancel()
+    pttPoll = nil
+}
+func pttCancel(typed: Bool) {
+    pttHeld = false
+    stopPoll()
+    reply(nil, typed ? ["event": "ptt", "down": false, "cancel": true, "typed": true] : ["event": "ptt", "down": false, "cancel": true])
+}
+func startPoll() {
+    stopPoll()
+    let t = DispatchSource.makeTimerSource(queue: .main)
+    t.schedule(deadline: .now() + .milliseconds(50), repeating: .milliseconds(50))
+    t.setEventHandler {
+        if pttHeld && keyDownCount() != pttKeysAtDown { pttCancel(typed: true) }
+    }
+    t.resume()
+    pttPoll = t
+}
 
 func startPtt() -> String? {
     if pttTap != nil { return nil }
@@ -195,18 +217,19 @@ func startPtt() -> String? {
             if rightDown && !pttHeld && !others {
                 pttHeld = true
                 pttKeysAtDown = keyDownCount()
+                startPoll()
                 reply(nil, ["event": "ptt", "down": true])
             } else if !rightDown && pttHeld {
-                pttHeld = false
                 if keyDownCount() != pttKeysAtDown {
-                    reply(nil, ["event": "ptt", "down": false, "cancel": true, "typed": true])
+                    pttCancel(typed: true)
                 } else {
+                    pttHeld = false
+                    stopPoll()
                     reply(nil, ["event": "ptt", "down": false])
                 }
             }
         } else if pttHeld && others {
-            pttHeld = false
-            reply(nil, ["event": "ptt", "down": false, "cancel": true])
+            pttCancel(typed: false)
         }
         return Unmanaged.passUnretained(event)
     }, userInfo: nil) else { return "accessibility" }
@@ -224,6 +247,7 @@ func stopPtt() {
     }
     pttTap = nil
     pttHeld = false
+    stopPoll()
 }
 
 // ---- requests ----------------------------------------------------------------------------
