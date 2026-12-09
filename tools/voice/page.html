@@ -69,6 +69,7 @@
     $("count").textContent = `${n} of ${of} recorded`;
     $("prog").style.width = `${(100 * n) / of}%`;
     if (i >= of) {
+      if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
       $("card").innerHTML = `<div class="done"><div class="line">All ${of} lines recorded. Thank you!</div><div class="hint">Your clips are saved on this Mac only, in ${S.folder}. You can close this tab and press Control + C in Terminal.</div></div>`;
       $("setup").hidden = true;
       return;
@@ -102,7 +103,10 @@
       let peak = 0;
       for (let k = 0; k < d.length; k++) peak = Math.max(peak, Math.abs(d[k]));
       $("lvl").style.width = `${Math.min(100, peak * 140)}%`;
-      if (rec) rec.push(new Float32Array(d));
+      if (rec) {
+        rec.push(new Float32Array(d));
+        if (!auto && rec.reduce((a, c) => a + c.length, 0) > ctx.sampleRate * 19) toggle(); // (forgot to press Space: stop at 19 s)
+      }
       e.outputBuffer.getChannelData(0).fill(0);
     };
   }
@@ -122,7 +126,7 @@
 
   // Across the room you can't reach the keyboard: one Space starts a hands-free run through those lines. Each one is
   // shown in big letters, a beep says "now", it records for a fixed time, saves, and moves on. Space stops the run.
-  let auto = false;
+  let auto = false, runNo = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   function beep() {
     const o = ctx.createOscillator(), g = ctx.createGain();
@@ -134,26 +138,30 @@
     try { await mic(); } catch { return state("Milo can't hear the mic. Allow microphone access for this page, then try again.", "warn"); }
     if (ctx.state === "suspended") await ctx.resume();
     auto = true;
+    const me = ++runNo;
+    const live = () => auto && me === runNo; // (a run stopped and started again never lets the old one carry on)
     document.body.classList.add("far");
     state("Hands-free: walk to your spot. Starting in 8 seconds...", "rec");
     await sleep(8000);
-    while (auto && i < S.lines.length && S.lines[i].setup === "far") {
+    while (live() && i < S.lines.length && S.lines[i].setup === "far") {
       const L = S.lines[i];
       show();
       state("Get ready...", "");
       await sleep(1500);
-      if (!auto) break;
+      if (!live()) break;
       beep();
       await sleep(250);
-      rec = [];
+      if (!live()) break;
+      const mine = (rec = []);
       state("Now: read the line", "rec");
       await sleep(2200 + 380 * L.text.split(/\s+/).length);
-      const chunks = rec;
+      if (!live() || rec !== mine) break;
+      const chunks = mine;
       rec = null;
-      if (!auto) break;
       const ok = await keep(chunks, 0.008);
       if (!ok) { i = next(i); continue; }
     }
+    if (me !== runNo) return;
     auto = false;
     document.body.classList.remove("far");
     show();

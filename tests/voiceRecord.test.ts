@@ -123,6 +123,9 @@ describe("voice recording server", () => {
     expect(await status({ host: `evil.example:${port}` })).toBe(403);
     expect(await status({ host: `127.0.0.1:${port}`, origin: "https://evil.example" }, "POST", `/clip/${encodeURIComponent(L[0].id)}`)).toBe(403);
     expect(fs.existsSync(path.join(root, "jake", "clips.json"))).toBe(false);
+    // review: a request for "//" used to throw outside the try and stop the whole tool
+    expect([400, 404, 500]).toContain(await status({ host: `127.0.0.1:${port}` }, "GET", "//"));
+    expect((await fetch(`${srv!.url}state`)).status).toBe(200);
   });
 
   it("the server only listens on this Mac and uploads nothing", () => {

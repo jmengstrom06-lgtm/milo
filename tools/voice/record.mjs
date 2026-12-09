@@ -115,8 +115,8 @@ export function startServer({ root = path.join(os.homedir(), "Milo Logs", "voice
     };
     const p = server.address().port;
     if (!hostOk(req.headers.host, p)) return send(403, { ok: false, why: "local only" });
-    const url = new URL(req.url, `http://127.0.0.1:${p}`);
     try {
+      const url = new URL(req.url, `http://127.0.0.1:${p}`);
       if (req.method === "GET" && url.pathname === "/") return send(200, page, "text/html; charset=utf-8");
       if (req.method === "GET" && url.pathname === "/state") return send(200, { speaker, folder: st.dir, setups: SETUPS, lines: voiceLines, done: st.done() });
       if (req.method === "POST" && url.pathname.startsWith("/clip/")) {
