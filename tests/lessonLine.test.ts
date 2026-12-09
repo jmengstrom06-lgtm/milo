@@ -38,6 +38,18 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
     ])
       expect(lessonLine(t, ABOUT), t).toBe(false);
   });
+  it("Dec 8 second review: one math word does not make an off-topic question about the lesson", () => {
+    for (const t of [
+      "how do I add you on snapchat",
+      "why did you add him to the group chat",
+      "what percent is your phone at",
+      "what's the standard rate for rent there",
+      "why does she get an equal share",
+      "how did mom's test results come back, what's the probability it's cancer",
+      "how do I solve my relationship",
+    ])
+      expect(lessonLine(t, ABOUT), t).toBe(false);
+  });
   it("controls: stop, keep going, a move, explain again, do it", () => {
     for (const t of ["stop", "hold on", "keep going", "next", "go back", "go back to A", "explain that again", "can you go over that part one more time", "I don't get it, explain it a different way", "do part b for me", "just give me the answer", "teach me part c"]) expect(lessonLine(t, ABOUT), t).toBe(true);
   });
@@ -70,7 +82,7 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
     // (a short line IS read: "wait, why?" is under a second. Dec 8: a two-word interruption was thrown away unread.)
     expect(pend).toContain("!isWoke(r) && (barged || afterHim) && ctx && !tooFar && this.userLevel > 0 && seconds <= BARGE_LINE_MAX_S");
     // ...or it began within 20 s of him finishing a line: "Ready for part B?" ... "do part b for me" (dropped 4 times)
-    expect(pend).toContain("const afterHim = this.spokeEndAt > 0 && began >= this.spokeEndAt && began - this.spokeEndAt < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;");
+    expect(pend).toContain("const afterHim = began > 0 && this.spokeEndAt > 0 && began >= this.spokeEndAt && began - this.spokeEndAt < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;");
     expect(ears).toContain("const LESSON_REPLY_MS = 20_000;");
     expect(pend).toContain("barged: true");
     expect(pend).toContain('this.onDebug("barge_line", { seconds, chars: s.length - 5, how: barged ? "over" : "reply" })');
@@ -105,7 +117,11 @@ describe("guard 2: a line that came this way can only act inside the lesson", ()
     expect(app).toContain("const sure = lessonSure.current ?? (!spoken || turnTrusted.current);");
     expect(app).toContain("return void doPart(label, spoken, sure);");
     // his own words coming back are not the student's, and the lesson must be the same one after the wait
-    expect(f).toContain('if (how === "barge" && isEchoOfAny(text, saidRecent.current)) {');
+    expect(f).toContain('if (how === "barge" && echoPossible && isEchoOfAny(text, saidRecent.current)) {');
+    // second review: a line said over him is always checked for echo; a later reply is the student's; and only an
+    // "over him" echo says anything about how loud his own voice is
+    expect(f).toContain("const echoPossible = over ? !stopWord : (heard?.sinceHim ?? 0) < 1500 && !stopWord && !decideOnMac(text, st);");
+    expect(f).toContain("if (over) ears.current?.selfInterrupted();");
     expect(f.indexOf("isEchoOfAny(")).toBeLessThan(f.indexOf("window.milo.route("));
     expect(f).toContain("if (!st || lessonKey.current !== mineL) return;");
     expect(app).toContain('e.lessonAbout = () => `${lessonRef.current?.topic ?? ""} ${lessonText.current.slice(0, 900)}`;');
@@ -122,7 +138,7 @@ describe("guard 2: a line that came this way can only act inside the lesson", ()
     expect(h).toContain('if (v.status === "unchecked") steps.push('); // (not checked: he says so)
     // the shortcut: this problem only (its printed text), every stated result covered, and gone when a new look starts
     expect(h).toContain("samePrintedProblem({ problem: \"x\", text: lessonChecked.text }, { problem: \"x\", text: problem })");
-    expect(h).toContain("coveredBy(answer, lessonChecked.answer, problem)");
+    expect(h).toContain("coveredBy(answer, lessonChecked, problem, part)");
     expect(main).toMatch(/ipcMain\.handle\("milo:look", async \([^)]*\) => \{\s*\n\s*lessonChecked = null;/);
     const brain = src("main/brain.ts");
     const f = brain.slice(brain.indexOf("export async function doPartFromText("), brain.indexOf("export async function teachFromScreen("));
@@ -215,11 +231,38 @@ describe("Dec 8 review: the answer-check shortcut can't vouch for a wrong or ano
   it("every result the part states must be one the calculator agreed with", async () => {
     const { coveredBy } = await import("../src/main/mathcheck");
     const PROBLEM = "In the sample of 142 restaurants, 81 earned less than $50,000. b. margin of error and a 95% interval c. sample size for a margin of .03";
-    const CHECKED = "a. 0.5704  b. 0.0814, 0.489 to 0.652  c. 1046";
-    expect(coveredBy("Margin of error 0.0814, interval 0.489 to 0.652", CHECKED, PROBLEM)).toBe(true);
-    expect(coveredBy("n = 142, p-bar = 0.5704, margin 0.31", CHECKED, PROBLEM)).toBe(false); // (0.31 was never checked: the reviewer's case)
-    expect(coveredBy("Use 142 and 81 at 95%", CHECKED, PROBLEM)).toBe(false); // (states no result at all)
-    expect(coveredBy("0.0814", "", PROBLEM)).toBe(false);
+    const CHECKED = { answer: "a. 0.5704  b. 0.0814, 0.489 to 0.652  c. 1046", computed: [0.5704, 0.0814, 0.489, 0.652, 1046] };
+    expect(coveredBy("Margin of error 0.0814, interval 0.489 to 0.652", CHECKED, PROBLEM, "b")).toBe(true);
+    expect(coveredBy("n = 142, p-bar = 0.5704, margin 0.31", CHECKED, PROBLEM, "b")).toBe(false); // (0.31 was never checked: the reviewer's case)
+    expect(coveredBy("Use 142 and 81 at 95%", CHECKED, PROBLEM, "b")).toBe(false); // (states no result at all)
+    expect(coveredBy("0.0814", { answer: "", computed: [] }, PROBLEM, "b")).toBe(false);
+  });
+
+  it("second review: four wrong answers that got through the first version", async () => {
+    const { coveredBy, partSlice } = await import("../src/main/mathcheck");
+    const PROBLEM = "In the sample of 142 restaurants, 81 earned less than $50,000. b. margin of error and a 95% interval c. sample size for a margin of .03";
+    const CHECKED = { answer: "a. 0.5704  b. 0.0814, 0.489 to 0.652  c. 1046", computed: [0.5704, 0.0814, 0.489, 0.652, 1046] };
+    // a wrong result hiding behind a printed number times or divided by 100
+    expect(coveredBy("Margin of error 0.0814, interval 0.489 to 0.95", CHECKED, PROBLEM, "b")).toBe(false);
+    expect(coveredBy("Margin of error 3, interval 0.489 to 0.652", CHECKED, PROBLEM, "b")).toBe(false);
+    // a printed number given as the result
+    expect(coveredBy("p-bar 0.5704, so n = 142", CHECKED, PROBLEM, "a")).toBe(false);
+    // another part's number given as this part's answer
+    expect(coveredBy("Margin of error 0.5704", CHECKED, PROBLEM, "b")).toBe(false);
+    expect(coveredBy("The sample proportion is 0.5704", CHECKED, PROBLEM, "a")).toBe(true);
+    expect(coveredBy("You need 1046 restaurants", CHECKED, PROBLEM, "c")).toBe(true);
+    // a part the lesson's answer never labelled is not covered
+    expect(coveredBy("0.0814", CHECKED, PROBLEM, "d")).toBe(false);
+    // a number the lesson stated but the calculator never produced is not checked
+    expect(coveredBy("Margin of error 0.0814", { answer: CHECKED.answer, computed: [1046] }, PROBLEM, "b")).toBe(false);
+    // an answer with no part labels: every calculator number counts
+    expect(coveredBy("The mean is 9", { answer: "9", computed: [9] }, "Find the mean of 4, 8 and 15.", "a")).toBe(true);
+    expect(coveredBy("The mean is 8", { answer: "9", computed: [9] }, "Find the mean of 4, 8 and 15.", "a")).toBe(false);
+    expect(partSlice("(a) 0.5704 (b) 0.0814, 0.489 to 0.652 (c) 1046", "b")).toContain("0.0814");
+    expect(partSlice("(a) 0.5704 (b) 0.0814, 0.489 to 0.652 (c) 1046", "b")).not.toContain("1046");
+    expect(partSlice("Part A: 12. Part B: 30.", "B")).toContain("30");
+    expect(partSlice("The answer is 9", "a")).toBeNull();
+    expect(partSlice("a. 1  b. 2", "c")).toBe("");
   });
 });
 
@@ -250,7 +293,10 @@ describe("Dec 8, 10:20pm run (problem 37): doing one part never replaces the les
   });
   it("lines from a new look at the page go INTO the lesson that is up (it came back with one part and replaced five)", () => {
     const fp = dp.slice(dp.indexOf("const fromPage = async () => {"), dp.indexOf("// (the lesson is paused, not thrown away"));
-    expect(fp).toContain('await window.milo.look("do", ');
+    expect(fp).toContain('window.milo.look("do", ');
+    // second review: the page look has a time limit that ends in words, and busy is cleared before the stale check
+    expect(fp).toMatch(/window\.setTimeout\(\(\) => res\(\{ ok: false, text: "timeout" \}\), 75_000\)/);
+    expect(fp.indexOf("setBusy(false);", fp.indexOf("Promise.race"))).toBeLessThan(fp.indexOf("if (tok !== partRun.current", fp.indexOf("Promise.race")));
     expect(fp).toContain("await into(r.lesson.steps, r.lesson.intro);");
     expect(dp).toMatch(/const into = async[\s\S]*?spliceRetry\(L\.steps, plan, part, fresh\)[\s\S]*?replanAfterRetry\(plan, part, fresh\.length\)/);
     // the plain look that replaces a lesson is only for a problem with no parts to keep

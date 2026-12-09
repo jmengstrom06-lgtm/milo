@@ -152,7 +152,7 @@ gets the right result. For each area below: run its check, and only call it done
 - **Done means:** a local route needs no router call; something is said or shown within 1.5 s of every request;
   a timed line never cuts off "Milo, ..." (a wake still being checked, or the student talking).
 ### Lesson controls in hands-free ("next", "go back" with no "Milo")
-- **Tests:** `tests/lessonVoiceOnMac.test.ts` (only while a lesson with parts is up; heard ON this Mac by the same
+- **Tests:** `tests/lessonVoiceOnMac.test.ts` (only while a lesson is up; heard ON this Mac by the same
   on-device check as the wake word; a whole short line only (3.5 s at most, one check from its start); a line with
   "Milo" wakes him as usual; a late answer after the lesson closed does nothing; nothing reaches the cloud) and
   `tests/openingAnswerHeard.test.ts` ("Teach it, please." right after "teach it, or do it?" is never room talk).
@@ -257,10 +257,15 @@ without the name, only when all of these hold:
 3. The voice is at the student's usual level (not `tooFar`), longer than a cough, and at most 9 s.
 4. Audio is never sent for this. Only the text, and only to answer or route the lesson line.
 Widened the same evening (Jake: "go"): the same holds for a line that BEGINS within 20 s of him finishing a
-line while a lesson with parts is open ("Ready for part B?" ... "do part b for me"). Limits, from the independent
+line while a lesson is open, with one part or several ("Ready for part B?" ... "do part b for me"). Limits, from the independent
 review: two such lines in a row at most, then the name is needed again; nothing is read this way until this Mac
 knows the student's usual loudness; his own words coming back are dropped (`isEchoOfAny`) and raise the bar to
 interrupt him; the line is never sure, even if a "Milo, ..." turn arrives while the router is answering.
+Second independent review (Dec 8, late): the 20 s is measured from THIS line's own start (a line the wake engine
+opens later never inherits an older line's start time); an echo is only possible while he talks or in the 1.5 s
+after he stops, so a later reply that repeats his words ("I'm ready for part B") is the student's; an off-topic
+question with one math word and a person or outside thing in it ("how do I add you on snapchat") is dropped; and
+the do-a-part shortcut counts only numbers the calculator itself produced for THAT part (`coveredBy`).
 Also: "Milo" said alone, then the request begun before the on-Mac name check answered: the line in progress when
 the EXACT name is confirmed is the request (`promoteLine`), only if it is under 3 s old and the app's window is open.
 Unchanged: no lesson open, and not right after he spoke or over him, means a line with no "Milo" goes nowhere. The real-app

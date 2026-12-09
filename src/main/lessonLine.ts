@@ -41,6 +41,9 @@ const OPENS = /^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*(?:why|how|where|what
 const NUMBER_ASKED = /\d/;
 const ASKS_ABOUT = /\b(?:come from|where did|why|how)\b/;
 
+/** People and things from outside the work. */
+const OUTSIDE = /\b(?:he|she|him|her|mom|dad|mother|father|brother|sister|friend|roommate|phone|snapchat|instagram|tiktok|chat|rent|relationship|girlfriend|boyfriend|doctor|add you|game|dinner)\b/;
+
 /** Is this line (already read on this Mac) plainly said to him about the lesson? `about` = the lesson's own words
  *  (its topic and the problem's printed text), which never leave the Mac for this. (pure)
  *  Tightened after the Dec 8 review: every sentence it found passing wrongly is a test now. */
@@ -61,6 +64,10 @@ export function lessonLine(text: string, about: string): boolean {
   const theirs = new Set(content(about));
   const shared = new Set(content(raw).filter((w) => theirs.has(w))).size;
   const math = MATH.test(t), points = POINTS.test(t);
-  if (OPENS.test(t) && (math || points || shared >= 2 || (NUMBER_ASKED.test(t) && ASKS_ABOUT.test(t)))) return true;
+  // (Review, Dec 8, second pass: one math word alone let "how do I add you on snapchat" and "what percent is your
+  // phone at" through. A math word with nothing else tying the line to the lesson does not count when the line
+  // names a person or a thing from outside the work.)
+  const mathAlone = math && !points && shared < 1 && OUTSIDE.test(t);
+  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || (NUMBER_ASKED.test(t) && ASKS_ABOUT.test(t)))) return true;
   return math && (points || shared >= 1);
 }

@@ -32,10 +32,10 @@ function setup(o: { lesson: boolean; check: (ctx: Ctx) => Promise<WakeResult> | 
   const e = new Ears();
   e.setSmart(true);
   e.mode = "always";
-  const got = { barge: 0, utts: 0, lines: [] as string[], cmds: [] as string[], dropped: [] as string[], debug: [] as string[], asked: [] as Ctx[], wakes: 0 };
+  const got = { barge: 0, utts: 0, how: [] as ({ over: boolean; sinceHim: number } | undefined)[], lines: [] as string[], cmds: [] as string[], dropped: [] as string[], debug: [] as string[], asked: [] as Ctx[], wakes: 0 };
   e.onBargeIn = () => void got.barge++;
   e.onUtterance = () => void got.utts++;
-  e.onLessonLine = (t) => void got.lines.push(t);
+  e.onLessonLine = (t, how) => void (got.lines.push(t), got.how.push(how));
   e.onLocalCommand = (c) => void got.cmds.push(c);
   e.onDropped = (d) => void got.dropped.push(d.why);
   e.onDebug = (ev) => void got.debug.push(ev);
@@ -125,6 +125,11 @@ describe("he finished a line and they answer with no name (Dec 8: 'Ready for par
     expect(got.barge).toBe(0);
     expect(got.lines).toEqual(["do part b for me"]);
     expect(cloud.audio).not.toHaveBeenCalled();
+    // the app is told this was a reply (not said over him) and how long after he stopped it began, so a real
+    // reply is not thrown away as his own echo (second review, Dec 8)
+    expect(got.how[0]?.over).toBe(false);
+    expect(got.how[0]!.sinceHim).toBeGreaterThanOrEqual(0);
+    expect(got.how[0]!.sinceHim).toBeLessThan(20_000);
   });
   it("a minute later it is not his turn any more: a line with no name goes nowhere", async () => {
     const { e, got } = setup({ lesson: true, check: said("do part b for me") });
@@ -134,6 +139,21 @@ describe("he finished a line and they answer with no name (Dec 8: 'Ready for par
     await say(e);
     expect(got.lines).toEqual([]);
     expect(got.asked.every((c) => !c?.barged)).toBe(true);
+  });
+  it("review, Dec 8: a line the wake engine opens minutes later does not inherit an old line's start time", async () => {
+    let n = 0;
+    const { e, got } = setup({ lesson: true, check: (ctx) => (ctx?.barged && n++ > 0 ? "said:do part b for me" : "no") });
+    afterHisLine(e);
+    feed(e, 30, quiet);
+    await say(e); // within 20 s: read on the Mac, judged not about the lesson, dropped
+    expect(got.lines).toEqual([]);
+    const t0 = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => t0 + 5 * 60_000);
+    // a "Milo" sound-alike opens a line through the wake engine's door, five minutes later
+    (e as unknown as { openLineAt: (at: number) => void }).openLineAt((e as unknown as { sampleAt: number }).sampleAt);
+    await say(e);
+    expect(got.lines).toEqual([]);
+    expect(got.debug).not.toContain("barge_line");
   });
   it("he has not spoken at all: never", async () => {
     const { e, got } = setup({ lesson: true, check: said("do part b for me") });

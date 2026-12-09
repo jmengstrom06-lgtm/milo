@@ -221,7 +221,7 @@ export class Ears {
   /** The lesson's own recent words (topic, his last lines) for judging a line said over him. Stays on this Mac. */
   lessonAbout: () => string = () => "";
   /** A line said over him during a lesson that this Mac judged to be for him: its words (read here). */
-  onLessonLine: (text: string) => void = () => {};
+  onLessonLine: (text: string, how?: { over: boolean; sinceHim: number }) => void = () => {};
   /** This line began by talking over him (hands-free). */
   private bargeLine = false;
   /** The last frames while he talks: over the bar or not (talking over him = 4 of the last 8). */
@@ -241,6 +241,7 @@ export class Ears {
    *  that loud here, so the bar goes above it for the rest of the session. */
   selfInterrupted() {
     if (this.bargeRms > this.echoFloor) this.echoFloor = this.bargeRms;
+    this.bargeRms = 0; // (used once: a later call never raises the bar to an older, real interruption's loudness)
     this.onDebug("echo_floor", { floor: +this.echoFloor.toFixed(4) });
   }
   /** While a lesson's parts are up: listen ON this Mac for its controls too (null = only the wake word). */
@@ -917,6 +918,9 @@ export class Ears {
   /** The name was heard before the mic thought anyone was talking (a soft "Milo"): the line starts at the hit. */
   private openLineAt(at: number) {
     this.resetUtterance();
+    // (Review, Dec 8: this start left the stamp alone, so a line opened here minutes later still carried an old
+    // line's start time and counted as "within 20 s of him finishing".)
+    this.lineStartAt = Date.now();
     this.speaking = true;
     this.uttExpected = false;
     this.speech = this.hist.filter((x) => x.at + FRAME > at).map((x) => x.f);
@@ -1301,6 +1305,7 @@ export class Ears {
     const barged = this.bargeLine; // (this line began by talking over him)
     this.bargeLine = false;
     const began = this.lineStartAt; // (when this line began: not worked out later from how long the checks took)
+    this.lineStartAt = 0; // (one line's start never stands in for the next line's: review, Dec 8)
     const gate = this.gate;
     const covered = this.lineCovered;
     const engineWoke = this.engineLine;
@@ -1425,14 +1430,14 @@ export class Ears {
         // (A short line is read too: "wait, why?" is under a second. The judge on the Mac drops noise.)
         // (the line's own start time, taken when it began; two such lines in a row at most; and only once this
         // Mac knows how loud the student is, so "not much quieter than the student" means something)
-        const afterHim = this.spokeEndAt > 0 && began >= this.spokeEndAt && began - this.spokeEndAt < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;
+        const afterHim = began > 0 && this.spokeEndAt > 0 && began >= this.spokeEndAt && began - this.spokeEndAt < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;
         if (!isWoke(r) && (barged || afterHim) && ctx && !tooFar && this.userLevel > 0 && seconds <= BARGE_LINE_MAX_S && this.wakeCheck) {
           const s = await this.wakeCheck(encodeWav(frames, RATE), { ...ctx, barged: true, about: this.lessonAbout() }).catch(() => "no" as const);
           if ((this.mode as string) === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");
           if (isSaid(s) && this.commands()) {
             if (!barged) this.replyChain++;
             this.onDebug("barge_line", { seconds, chars: s.length - 5, how: barged ? "over" : "reply" }); // (never the words)
-            return this.onLessonLine(s.slice(5));
+            return this.onLessonLine(s.slice(5), { over: barged, sinceHim: barged ? 0 : began - this.spokeEndAt });
           }
           if (isCommand(s)) return this.localCommand(s, seconds);
           // (this one read of the whole line heard the name after all: it is handled as any line with the name)
