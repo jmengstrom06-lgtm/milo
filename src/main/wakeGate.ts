@@ -63,7 +63,20 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   t = t.replace(/^(?:(?:ok|okay|um|uh|alright|all right|so|and|now|please) )+/, "").replace(/(?: (?:please|now|thanks|thank you))+$/, "");
   if (/^(?:necks|nex|nexts|next up|next please|next 1|the next one|next question|next problem)$/.test(t)) t = "next";
   if (/^(?:goback|go bak|go bac|go backward|go backwards|go back please|go back 1|back 1)$/.test(t)) t = "go back";
+  // Dec 9, Jake's 150 recorded lines: on a short clip whisper can get stuck and write the same words over and over
+  // ("hold on hold on hold on ..." 70 times), and the line was thrown out as too long. The same phrase back to
+  // back is one phrase.
+  t = collapseRepeats(t);
   if (!t || t.split(" ").length > 7) return null;
+  // "Start over" / "from the top": back to the first part ("repeat" when the lesson has no parts). (Dec 9: 0 of 3.)
+  if (/^(?:start over|start (?:it )?again|start from the (?:beginning|top|start)|from the (?:top|beginning|start)|back to the (?:beginning|start)|go back to the (?:beginning|start)|restart|start it over|let'?s start over)$/.test(t)) return ctx.single ? "cmd:repeat" : "cmd:part:A";
+  // A part said after a correction: "go to, no wait, do part C" / "no, I said part C" (Dec 9). Only the part
+  // named last counts, and only when the line ends on it. ("no way": how whisper wrote "no wait" on Jake's clip.)
+  const fix = /\b(?:no way|no|wait|i said|i mean|i meant|actually|sorry)(?: (?:no way|no|wait|i said|i mean|i meant|actually|sorry))* ((?:just |only )?(?:do |go to |teach |skip to |jump to )?(?:the )?part [a-z0-9]+(?: only| alone)?)$/.exec(t);
+  if (fix && !ctx.single) {
+    const got = parseLessonNav(fix[1], {});
+    if (got?.kind === "part") return `cmd:${got.only ? "only" : "part"}:${got.label.slice(0, 4)}`;
+  }
   // "Stop" / "wait" / "hold on": he stops talking. Heard on this Mac, no name needed, nothing sent; the worst a
   // stranger's "stop" can do is pause him. (Dec 7, Jake: "saying stop while he's talking didn't work".)
   // (Dec 8, the fake student: "hold on a second", "stop stop stop" and "hold on hold on" were not heard as stop,
@@ -98,6 +111,25 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   if (ctx.single && nav.kind !== "repeat") return null;
   if (nav.kind === "part") return `cmd:${nav.only ? "only" : "part"}:${nav.label.slice(0, 4)}`;
   return `cmd:${nav.kind}`;
+}
+/** The same phrase said (or written by whisper) back to back, once: "hold on hold on hold on" -> "hold on". (pure) */
+export function collapseRepeats(t: string): string {
+  const w = t.split(" ").filter(Boolean);
+  for (let n = 1; n <= Math.min(6, Math.floor(w.length / 2)); n++) {
+    if (w.length % n) continue;
+    const head = w.slice(0, n).join(" ");
+    let same = true;
+    for (let i = n; i < w.length && same; i += n) same = w.slice(i, i + n).join(" ") === head;
+    if (same) return head;
+  }
+  // a stuck run cut off mid-phrase at the end ("start over start over ... start"): drop the stray tail
+  for (let n = 1; n <= 6 && n * 2 < w.length; n++) {
+    const head = w.slice(0, n).join(" ");
+    let i = n;
+    while (i + n <= w.length && w.slice(i, i + n).join(" ") === head) i += n;
+    if (i >= n * 3 && w.length - i < n && w.slice(i).every((x, k) => x === w[k])) return head;
+  }
+  return w.join(" ");
 }
 export const WAKE_CHECK_MS = 8000; // a wake check that takes longer than this counts as "no"
 

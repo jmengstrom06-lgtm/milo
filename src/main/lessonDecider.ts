@@ -83,7 +83,7 @@ export function isStop(text: string): boolean {
 /** "Keep going" / "continue" / "go on": pick up where he stopped. (pure) */
 export function isResume(text: string): boolean {
   const t = norm(text);
-  return /^(?:keep going|keep on going|keep it going|continue|go on|go ahead|carry on|resume|keep going from there|pick (?:it )?back up|where were we|you can (?:keep going|continue|go on))$/.test(t);
+  return /^(?:keep going|keep on going|keep it going|continue|go on|go ahead|carry on|resume|keep going from there|pick (?:it )?back up|where were we|you can (?:keep going|continue|go on)|back to (?:the |my )?(?:homework|lesson|problem|work)|back to it|let'?s keep going|let'?s continue)$/.test(t);
 }
 /** "Do it for me" / "just give me the answer" / "solve part b for me": he should DO it. (pure) */
 export function isDoIt(text: string): boolean {

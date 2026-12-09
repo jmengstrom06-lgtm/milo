@@ -334,10 +334,10 @@ export function parseLessonNav(raw: string, ctx: { waiting?: boolean } = {}): Na
   // "Do part B for me" / "solve part c for me" asks him to DO it, not to go there and keep teaching (Dec 7,
   // Jake's Mac: said twice, and both times he went on teaching part B). Not a move: the usual road decides.
   if (/\b(?:do|solve|finish|answer|complete)\b.*\bfor me\b|\bgive me the answer\b/.test(raw.toLowerCase())) return null;
-  if (/^(?:next|next (?:part|one|step)|go (?:on )?to the next (?:part|one)|on to the next (?:part|one)|go next|move on|go forward|forward|skip this part)$/.test(t)) return { kind: "next" };
+  if (/^(?:next|next (?:part|one|step)|go (?:on )?to the next (?:part|one)|on to the next (?:part|one)|go next|move on|go forward|forward|skip this part|skip this one|skip this|skip that|skip it|skip that one)$/.test(t)) return { kind: "next" };
   // "keep going" / "continue" mean next only when he is waiting on "Ready for part B?" (mid-part they resume the line he was on)
   if (ctx.waiting && /^(?:go on|go ahead|continue|keep going|carry on)$/.test(t)) return { kind: "next" };
-  if (ctx.waiting && /^(?:yes|yeah|yep|yup|sure|ready|i'?m ready|ok|okay|go|do it|let'?s go|go for it|i am ready)$/.test(raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim())) return { kind: "next" };
+  if (ctx.waiting && /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright) )*(?:yes|yeah|yep|yup|sure|ready|i'?m ready|ok|okay|go|do it|let'?s go|go for it|i am ready|let'?s do it)$/.test(raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim())) return { kind: "next" };
   if (/^(?:go back|back|back up|go back one|go back a part|previous|previous (?:part|one)|the (?:part|one) before|last part again|go to the previous (?:part|one))$/.test(t)) return { kind: "back" };
   if (/^(?:repeat|repeat that|repeat (?:it|this|this part|that part)|say (?:that|it) again|again|one more time|come again|what was that|what did you say|can you repeat that|do that (?:part )?again|that part again)$/.test(t)) return { kind: "repeat" };
   const m = t.match(/^(just |only )?(?:(?:do|teach|explain|show|solve|go to|move to|move on to|back to|skip to|jump to|take me to|go back to|start (?:with|at|on)|let'?s do|i want|what about|how about) )?(just |only )?(?:me )?(?:the )?part (ii|iii|iv|vi|vii|viii|[a-z]|\d|one|two|three|four|five|six|be|bee|see|sea|dee|ay|eh)(?: only| alone)?$/) ?? t.match(/^(just |only )?()(?:do|teach|explain|show|solve|go to|skip to|jump to) (?:the )?(first|second|third|fourth|fifth) (?:part|one)$/);
