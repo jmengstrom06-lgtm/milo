@@ -112,6 +112,8 @@ export function judge(c: Clip, r: WakeResult | "skipped"): { pass: boolean; why:
   if (c.expect in CMD) return r === CMD[c.expect] ? { pass: true, why: "control heard" } : String(r).startsWith("said:") ? { pass: true, why: "went on as a lesson line (the lesson decides)" } : { pass: false, why: `control not heard (${r})` };
   const part = /^lesson:part:([A-H])$/.exec(c.expect);
   if (part) return r === `cmd:part:${part[1]}` || r === `cmd:only:${part[1]}` ? { pass: true, why: "part heard" } : String(r).startsWith("said:") ? { pass: true, why: "went on as a lesson line (the lesson decides)" } : { pass: false, why: `part not heard (${r})` };
+  // (a question taken as a control, e.g. "stop", is wrong: he'd stop instead of answering. Dec 10 review)
+  if (c.lesson && c.expect === "lesson:question" && String(r).startsWith("cmd:")) return { pass: false, why: `question taken as a control (${r})` };
   if (c.lesson) return String(r).startsWith("said:") || String(r).startsWith("cmd:") ? { pass: true, why: "let through as a lesson line" } : { pass: false, why: `dropped on the Mac (${r})` };
   return { pass: false, why: `no rule for ${c.expect}` };
 }

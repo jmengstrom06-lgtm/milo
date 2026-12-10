@@ -34,6 +34,8 @@ describe("voice scorer", () => {
     expect(judge(clip("Part C.", "lesson:part:C", true), "cmd:part:B").pass).toBe(false);
     expect(judge(clip("Why do we subtract the salvage value?", "lesson:question", true), "said:why do we subtract the salvage value").pass).toBe(true);
     expect(judge(clip("Why do we subtract the salvage value?", "lesson:question", true), "no").pass).toBe(false);
+    // (Dec 10 review: a question taken as "stop" is wrong, he'd stop instead of answering)
+    expect(judge(clip("Why do we subtract the salvage value?", "lesson:question", true), "cmd:stop").pass).toBe(false);
   });
 
   it("questions and replies are asked about as lines said over him, with the lesson's words; controls as controls", () => {
