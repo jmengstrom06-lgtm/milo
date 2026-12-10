@@ -5044,8 +5044,8 @@ export default function App() {
     lastFeature.current = intent.kind;
     switch (intent.kind) {
       case "hush":
-        cutRef.current = null; // (stopped: nothing to pick back up by itself)
         stopRun.current++; // an explicit "stop": an answer still being written is dropped
+        cutRef.current = null; // (stopped: nothing to pick back up by itself)
         // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
         // line he was on and he went straight on to the next one)
         if (lessonRef.current && partCtl.current && (partCtl.current.talking() || partCtl.current.waiting())) partCtl.current.pause();
