@@ -23,7 +23,8 @@ import { execFile } from "node:child_process";
 import dotenv from "dotenv";
 import { speak } from "./voice";
 import { closeLocalVoice, exitSafely } from "./onDevice";
-import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips, oldLogCount, deleteOldLogs, quietWords } from "./blackbox";
+import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips, oldLogCount, deleteOldLogs, quietWords, stamp as logStamp } from "./blackbox";
+import { startRecord } from "./sessionRecord";
 import { Quitter, startQuitWatchdog } from "./quit";
 import { checkWake, sweepWakeTemp } from "./wakeGate";
 import { WakeEngine, wakeModelDir } from "./wakeEngine";
@@ -142,6 +143,12 @@ const brief = (v: unknown): unknown => {
   }
   return v;
 };
+// The full record (src/main/sessionRecord.ts): OFF unless this Mac's owner turned it on. Everything asked and
+// answered, in order, on this Mac only, deleted after a week. Never pictures, sound or secrets.
+const rec = startRecord(LOG_DIR, logStamp, app.getVersion());
+if (rec) bb("main", "record_on", {}); // (a label: the timeline shows that this session was recorded)
+// (sound going by frame by frame, and the timeline's own lines: far too many, and nothing a replay needs)
+const REC_SKIP = new Set(["milo:wake-feed", "milo:flux-audio", "milo:log", "milo:log-quiet", "milo:set-clickable", "milo:frog-rect"]);
 {
   const orig = ipcMain.handle.bind(ipcMain);
   (ipcMain as unknown as { handle: typeof ipcMain.handle }).handle = (channel, fn) =>
@@ -149,13 +156,25 @@ const brief = (v: unknown): unknown => {
       const done = timer();
       try {
         const out = await fn(e, ...args);
-        if (!QUIET.has(channel)) bb("ipc", channel.replace("milo:", ""), { ms: done(), args: brief(args), out: brief(out) });
+        const ms = done();
+        if (!QUIET.has(channel)) bb("ipc", channel.replace("milo:", ""), { ms, args: brief(args), out: brief(out) });
+        if (rec && !REC_SKIP.has(channel)) rec.ask(channel, args, out, ms);
         return out;
       } catch (err) {
-        bb("ipc", channel.replace("milo:", "") + "_crash", { ms: done(), args: brief(args), error: String((err as Error)?.stack ?? err) });
+        const ms = done();
+        bb("ipc", channel.replace("milo:", "") + "_crash", { ms, args: brief(args), error: String((err as Error)?.stack ?? err) });
+        if (rec && !REC_SKIP.has(channel)) rec.ask(channel, args, { error: String((err as Error)?.message ?? err) }, ms, true);
         throw err;
       }
     });
+  if (rec) {
+    const on = ipcMain.on.bind(ipcMain);
+    (ipcMain as unknown as { on: typeof ipcMain.on }).on = (channel, fn) =>
+      on(channel, (e, ...args) => {
+        if (!REC_SKIP.has(channel)) rec.tell(channel, args);
+        return fn(e, ...args);
+      });
+  }
 }
 process.on("uncaughtException", (err) => bb("main", "uncaught", { error: String(err?.stack ?? err) }));
 process.on("unhandledRejection", (err) => bb("main", "unhandled_rejection", { error: String((err as Error)?.stack ?? err) }));
@@ -207,6 +226,15 @@ function createOverlay() {
   }
 
   overlay.on("closed", () => (overlay = null));
+  // the full record also keeps what the main process tells the window (lesson progress, live words, the box)
+  if (rec) {
+    const wc = overlay.webContents;
+    const send = wc.send.bind(wc);
+    wc.send = (channel: string, ...args: unknown[]) => {
+      rec.push(channel, args);
+      return send(channel, ...args);
+    };
+  }
 }
 
 // ---------- screen capture ---------------------------------------------------
@@ -2817,6 +2845,7 @@ ipcMain.on("milo:log", (_e, src: string, ev: string, data: Record<string, unknow
 // "Milo, that was wrong" / Cmd+Shift+B: mark the moment so it's easy to find.
 ipcMain.handle("milo:log-flag", (_e, note?: string) => {
   bb("user", "FLAG", { note: typeof note === "string" ? note : "" });
+  rec?.flag(typeof note === "string" ? note : "");
   return { file: LOG_FILE, dir: LOG_DIR };
 });
 ipcMain.on("milo:open-logs", () => shell.showItemInFolder(LOG_FILE));

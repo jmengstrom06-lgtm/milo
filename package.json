@@ -54,7 +54,9 @@
     "reports:tests": "vite-node --config vitest.config.ts tools/reports-to-tests.ts --",
     "presence": "node tools/presence-report.cjs",
     "voice:record": "node tools/voice/record.mjs",
-    "dev:record": "cross-env MILO_RECORD=1 npm run dev"
+    "dev:record": "cross-env MILO_RECORD=1 npm run dev",
+    "record:on": "node -e \"const p=require('path'),f=require('fs'),d=p.join(require('os').homedir(),'Milo Logs');f.mkdirSync(d,{recursive:true});f.writeFileSync(p.join(d,'record.on'),'on');console.log('Milo full recording is ON for this Mac. Files stay in ~/Milo Logs/record and are deleted after 7 days. Turn off: npm run record:off')\"",
+    "record:off": "node -e \"const p=require('path');require('fs').rmSync(p.join(require('os').homedir(),'Milo Logs','record.on'),{force:true});console.log('Milo full recording is OFF.')\""
   },
   "dependencies": {
     "@fontsource/caveat": "^5.3.0",

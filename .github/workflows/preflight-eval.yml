@@ -25,7 +25,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MILO_DAILY_MAX_USD: "8"
-          MILO_MONTH_MAX_USD: "90"
+          MILO_MONTH_MAX_USD: "250"
         run: node tools/daily-spend.cjs check full '["preflight"]'
       - name: Preflight evals (real AI)
         env:

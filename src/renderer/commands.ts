@@ -1,3 +1,5 @@
+import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
+export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
 // Turns what the student says into something Milo does. Fast, local, no AI call needed.
 
@@ -10,6 +12,7 @@ export type Intent =
   | { kind: "practice" }
   | { kind: "skip" }
   | { kind: "repeat" }
+  | { kind: "talk_speed"; dir: -1 | 0 | 1 } // "slow down", "talk faster", "normal speed": how fast he talks
   | { kind: "close" }
   | { kind: "hush" }
   | { kind: "look"; mode: MiloMode; request: string } // start helping with something on screen
@@ -193,6 +196,10 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   const text = raw.trim().replace(/[.!?]+$/, "");
   const t = text.toLowerCase();
   if (!t) return { kind: "chat", text };
+  // How fast he TALKS, anywhere (Dec 9). In a lesson "go faster" / "speed it up" stay what they were: skip ahead.
+  const speed = talkSpeedAsked(t);
+  // (a bare "slower" / "too fast" while he waits for an answer may BE the answer: "faster or slower?")
+  if (speed !== null && !(ctx.awaitingAnswer && isBareSpeed(t))) return { kind: "talk_speed", dir: speed };
   if (/^(keep going|continue|go on|resume|carry on|where were we|pick up where you left off|finish what you were (doing|saying)|ok(ay)? continue)$/.test(t))
     return { kind: "resume" };
   // "write (me) a 5 page paper on…", "draft an essay about…", "help me write a research paper on…"
@@ -344,3 +351,4 @@ export function splitPasted(text: string): { ask: string; body: string; title: s
   const firstLine = body.split("\n").find((l) => l.trim() && l.trim().split(/\s+/).length <= 12 && !/[.!?]$/.test(l.trim()));
   return { ask: ask.replace(/[:\s]+$/, ""), body, title: firstLine?.trim() || "Your paper" };
 }
+

@@ -1,6 +1,7 @@
 // Free voice, rendered to audio with the Mac's own `say` so it plays through Milo's audio
 // (that lets echo cancelling remove it from the mic, and avoids Chromium's speech glitches).
 
+import { sayRate, talkSpeed } from "./talkSpeed";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -45,7 +46,7 @@ export async function macSpeak(text: string): Promise<{ ok: true; audio: string 
   const v = await pickVoice();
   const file = path.join(os.tmpdir(), `milo-say-${process.pid}-${Date.now()}.wav`);
   try {
-    await run("say", [...(v ? ["-v", v] : []), "-r", "185", "-o", file, "--file-format=WAVE", "--data-format=LEI16@22050", "--", text.slice(0, 3000)]);
+    await run("say", [...(v ? ["-v", v] : []), "-r", String(sayRate(talkSpeed())), "-o", file, "--file-format=WAVE", "--data-format=LEI16@22050", "--", text.slice(0, 3000)]);
     const audio = fs.readFileSync(file).toString("base64");
     return { ok: true, audio };
   } catch (e) {

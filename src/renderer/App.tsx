@@ -21,6 +21,7 @@ import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
 import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
+import { speedLine, stepSpeed } from "../main/talkSpeed";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
 import KitHost, { type KitHandle } from "./kit/KitHost";
 import KitRing, { bubbleNearRing, ringLayout } from "./kit/KitRing";
@@ -183,6 +184,26 @@ const wantsScreen = (text: string) =>
   /\b(this|screen|on here|look at|this question|this problem|number \d+|question \d+|#\d+)\b/i.test(text);
 
 type LookOk = Extract<Awaited<ReturnType<typeof window.milo.look>>, { ok: true }>;
+
+/** "slow down" / "talk faster": one step, saved, and the lines already made are made again at the new speed.
+ *  Returns what he says about it. */
+let speedChain: Promise<unknown> = Promise.resolve();
+function setTalkSpeed(dir: -1 | 0 | 1): Promise<string> {
+  // (one at a time: two quick "slower"s are two steps)
+  const p = speedChain.then(() => stepTalkSpeed(dir));
+  speedChain = p.catch(() => {});
+  return p;
+}
+async function stepTalkSpeed(dir: -1 | 0 | 1): Promise<string> {
+  let from = 1;
+  try { from = Number((await window.milo.prefs.get())?.talkSpeed) || 1; } catch {}
+  const to = stepSpeed(from, dir);
+  if (to !== from) {
+    try { await window.milo.prefs.set({ talkSpeed: to }); } catch {}
+    tts.clearVoiceCache();
+  }
+  return speedLine(from, to, dir);
+}
 
 export default function App() {
   const [pos, setPos] = useState<Pos>(home);
@@ -678,6 +699,9 @@ export default function App() {
   const routeKnown = useRef(new Map<string, RouteHint>()); // the router's answers that are back (for the card's pause)
   const [clipsOffer, setClipsOffer] = useState(0); // old clips and logs on this Mac: offer to delete them, once
   const interrupted = useRef(false); // you talked over Milo / stopped him
+  /** The line he was saying when he was talked over (voice or push-to-talk), and when. "slow down" right after says
+   *  stops him and waits for "keep going". Cleared by any stop or new run. (Dec 9 review: a stale cut made him restart after "stop".) */
+  const cutRef = useRef<{ line: string; at: number } | null>(null);
   const resumeRef = useRef<(() => void) | null>(null); // how to pick up where he left off
   const pauseLessonRef = useRef<() => void>(() => {}); // "stop" inside a lesson (set below; the ears use it)
   const researchSpoken = useRef(false);
@@ -1207,6 +1231,7 @@ export default function App() {
         const tok = ++partRun.current;
         const mine = () => id === runId.current && tok === partRun.current;
         interrupted.current = false;
+        cutRef.current = null; // (a new run: an older cut is not this line)
         resumeRef.current = null;
         const seq = ++goSeq;
         midPart = true;
@@ -4297,6 +4322,7 @@ export default function App() {
     setBusy(true);
     setMood("thinking");
     interrupted.current = false;
+    cutRef.current = null;
     // Streamed: his voice starts on the first sentence while the rest is still being written. An answer started
     // while the card counted down is used if it was for exactly these words and this conversation.
     const e = earlyChat.current;
@@ -5021,6 +5047,7 @@ export default function App() {
     switch (intent.kind) {
       case "hush":
         stopRun.current++; // an explicit "stop": an answer still being written is dropped
+        cutRef.current = null; // (stopped: nothing to pick back up by itself)
         // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
         // line he was on and he went straight on to the next one)
         if (lessonRef.current && partCtl.current && (partCtl.current.talking() || partCtl.current.waiting())) partCtl.current.pause();
@@ -5188,6 +5215,9 @@ export default function App() {
       case "skip":
         skipAhead();
         return;
+      case "talk_speed":
+        void setTalkSpeed(intent.dir).then((line) => afterSpeedChange(line));
+        return;
       case "repeat":
         if (lastSaid.current) say(lastSaid.current).then(() => setBubble(null));
         return;
@@ -5198,9 +5228,32 @@ export default function App() {
     }
   };
 
-  /** Do what the router decided. */
+  /** After "slow down" / "talk faster": he says it changed. If a lesson was cut off by it, he does what a "stop"
+   *  does: keeps the place and waits for "keep going" (Jake, Dec 10: the simple way; four reviews found the self-resume
+   *  restarting him when nobody asked). While a lesson line is playing and nothing was cut, a short note shows
+   *  instead, so his answer never talks over the lesson. */
+  const afterSpeedChange = async (line: string) => {
+    const c = cutRef.current;
+    cutRef.current = null;
+    const cutLesson = !!c && Date.now() - c.at < 20000 && !!lessonRef.current && !!partCtl.current;
+    if (cutLesson) {
+      pauseLesson(); // (the place is kept: "keep going" picks it up, now at the new speed)
+      interrupted.current = false; // (so an echo of what follows never picks the lesson up by itself)
+      // ("keep going" only if there is a place to keep going from)
+      await say(resumeRef.current ? `${line} Say keep going when you're ready.` : line, { noBarge: true, aside: true });
+      return void setBubble(null);
+    }
+    if (partCtl.current?.talking()) {
+      setBubble(line);
+      setTimeout(() => setBubble((b) => (b === line ? null : b)), 4000);
+      return;
+    }
+    await say(line, { noBarge: true, aside: true });
+    setBubble(null);
+  };
   /** "Stop": he stops talking, stays stopped, and the place in the lesson is kept for "keep going". */
   const pauseLesson = () => {
+    cutRef.current = null; // (stopped: "slow down" later never restarts him)
     stopRun.current++;
     resumeRef.current = null; // (a place left by being talked over: the stop sets its own, the line he was on)
     if (partCtl.current) partCtl.current.pause();
@@ -5723,6 +5776,20 @@ export default function App() {
       void lessonLineRef.current(text, "barge", heard);
     };
     e.onLocalCommand = (cmd) => {
+      if (cmd === "slower" || cmd === "faster" || cmd === "normal_speed") {
+        // Said in a lesson with no name, on this Mac. Said over him: he stopped (the barge-in), so he says it changed
+        // and waits for "keep going" (afterSpeedChange). Not said over him: a short note shows, so a change nobody
+        // asked for is seen. (Dec 9 / 10 reviews.)
+        e.bargedAt = 0;
+        bb("route_instant", { kind: "talk_speed", dir: cmd, how: "on_mac", cut: interrupted.current });
+        const dir = cmd === "slower" ? -1 : cmd === "faster" ? 1 : 0;
+        void setTalkSpeed(dir).then((line) => {
+          if (cutRef.current && Date.now() - cutRef.current.at < 20000) return void afterSpeedChange(line);
+          setBubble(line);
+          setTimeout(() => setBubble((b) => (b === line ? null : b)), 4000);
+        });
+        return;
+      }
       if (cmd === "resume") {
         bb("route_instant", { kind: "resume", how: "on_mac" });
         e.bargedAt = 0;
@@ -5856,6 +5923,7 @@ export default function App() {
     e.onBargeIn = () => {
       bb("interrupted_by_voice", { saying: lastSaid.current.slice(0, 80), working: workingRef.current });
       interrupted.current = true;
+      cutRef.current = { line: lastSaid.current, at: Date.now() };
       tts.stop();
       setSpeaking(false);
       setBubble(null);
@@ -6104,7 +6172,7 @@ export default function App() {
           !connects &&
           (!!fastDecide(tt, { kitOpen: null, researchOpen: false, toolOpen: false, lessonOpen: !!lessonRef.current, hasLastAnswer: false }) ||
             !!lectureCommand(tt) || // "class is over" is never the end of the last sentence
-            ["undo", "activity", "feedback", "paper"].includes(parse(tt, { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind) ||
+            ["undo", "activity", "feedback", "paper", "talk_speed"].includes(parse(tt, { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind) ||
             !!parseHomework(tt) ||
             !!parseRadar(tt, !!radarViewRef.current) ||
             (!!gpRef.current && !!parsePlanVoice(tt, !!lessonRef.current)) ||
@@ -6177,7 +6245,7 @@ export default function App() {
       const awaitingAnswer = inLesson && finishedRef.current && lessonModeRef.current !== "do" && !!lessonRef.current?.check_question;
       const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current }).kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
-      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
+      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
         lastCommand.current = t;
@@ -6358,7 +6426,10 @@ export default function App() {
       e.flush();
       return;
     }
-    if (speaking) interrupted.current = true;
+    if (speaking) {
+      interrupted.current = true;
+      cutRef.current = { line: lastSaid.current, at: Date.now() };
+    }
     hush();
     setHeard(null);
     setBubble("I'm listening… (pause or say \"go\" to send)");

@@ -1,4 +1,5 @@
 import { log as bb } from "./blackbox";
+import { elevenSpeed, talkSpeed } from "./talkSpeed";
 import { limited } from "./limiter";
 import { account, backend } from "./account";
 import { prefs } from "./prefs";
@@ -35,7 +36,7 @@ async function cloudSpeak(
     const payload: Record<string, unknown> = {
       text,
       model_id: process.env.MILO_VOICE_MODEL || "eleven_flash_v2_5",
-      voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true, speed: 1.05 },
+      voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.35, use_speaker_boost: true, speed: elevenSpeed(talkSpeed()) },
     };
     if (around.previous) payload.previous_text = around.previous.slice(-500);
     if (around.next) payload.next_text = around.next.slice(0, 500);
