@@ -339,7 +339,7 @@ export function parseLessonNav(raw: string, ctx: { waiting?: boolean } = {}): Na
   // there it is not a move: the lesson decides. (Bare "skip it" is not a move at all: a roommate says it about a song.)
   if (!ctx.waiting && /^(?:skip this one|skip that one|skip ahead|skip this step)$/.test(t)) return { kind: "next" };
   // (after "Ready for part B?": the usual ways people say go on)
-  if (ctx.waiting && /^(?:what'?s next|sounds good|i'?m good|all good|let'?s keep going|let'?s move on)$/.test(t)) return { kind: "next" };
+  if (ctx.waiting && /^(?:what'?s next|sounds good|let'?s move on)$/.test(t)) return { kind: "next" };
   // "keep going" / "continue" mean next only when he is waiting on "Ready for part B?" (mid-part they resume the line he was on)
   if (ctx.waiting && /^(?:go on|go ahead|continue|keep going|carry on)$/.test(t)) return { kind: "next" };
   if (ctx.waiting && /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright) )*(?:yes|yeah|yep|yup|sure|ready|i'?m ready|ok|okay|go|do it|let'?s go|go for it|i am ready|let'?s do it)$/.test(raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim())) return { kind: "next" };

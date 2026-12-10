@@ -29,10 +29,10 @@ const content = (t: string) =>
     .split(/\s+/)
     .filter((w) => w.length >= 4 && !STOP.has(w));
 
-/** Words of the work itself, whatever the subject (Dec 9: and the words of spring classes, accounting and marketing). (Not "again", "mean", "example", or any digit: the review
+/** Words of the work itself, whatever the subject. (Not "again", "mean", "example", or any digit: the review
  *  found "what does that mean for the game" and "is the game at 7 or 8?" passing on those.) */
 const MATH =
-  /\b(?:fifo|lifo|adjusting entr\w*|cost of goods sold|divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|square root|percent\w*|decimals?|rounded|rounding|estimate|solv\w*|calculat\w*|proportion|interval|margin|z value|z score|standard|deviation|variance|probabilit\w*|fraction|exponent|slope|derivative|integral|equals?|numerator|denominator|coefficient|variable)\b/;
+  /\b(?:divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|square root|percent\w*|decimals?|rounded|rounding|estimate|solv\w*|calculat\w*|proportion|interval|margin|z value|z score|standard|deviation|variance|probabilit\w*|fraction|exponent|slope|derivative|integral|equals?|numerator|denominator|coefficient|variable)\b/;
 /** Pointing at the lesson: a step, a part, the answer, the number he just gave. */
 const POINTS = /\b(?:step|part [a-h1-9]\b|this part|that part|the answer|that number|this number|(?:the|that|this|same) formula|the problem|this problem|p bar|p hat)\b/;
 /** A question that opens the way questions about a step do. */
@@ -50,13 +50,6 @@ const UNITS = "(days?|weeks?|months?|years?|units?|percent|dollars?|cents?|cans?
 const NUM_UNIT = new RegExp(`^(?:(?:wait|so|ok|okay|but|um|uh) )*why is it (?:only |just )?${NW} ${UNITS}(?: and not ${NW}(?: \\1)?)?$`);
 /** ...and the unit is one the problem itself uses ("five-day week" -> days). */
 const unitInAbout = (unit: string, about: string) => new RegExp(`\\b${unit.replace(/s$/, "")}s?\\b`).test(about.toLowerCase());
-/** Business words people also use outside class ("how much are your expenses", "what's the markup on those
- *  shoes"): they count only with a word shared with the problem, or pointing at a step. (Dec 9 review.) */
-/** Class words that also come up about a debit card, a car loan or a phone post ("where's my debit card", "how
- *  does my loan amortize"): they count with ONE word shared with the problem, or a step pointed at. (Dec 9, third
- *  review.) */
-const SEMI = /\b(?:debit(?:s|ed)?|depreciat\w*|accru\w*|amortiz\w*|journal entr\w*|salvage value|straight line|unearned)\b/;
-const WEAK = /\b(?:inventory|revenues?|expenses?|liabilit\w*|equity|ledger|balance sheet|income statement|gross profit|net income|break ?even|markup|margins?|prepaid)\b/;
 
 /** People and things from outside the work. It only bites when the line has a math word and NOTHING else ties it
  *  to the lesson (no word shared with the problem, no pointing at a step). A word problem about Maria's net income
@@ -86,11 +79,10 @@ export function lessonLine(text: string, about: string): boolean {
   const points = POINTS.test(t);
   const nu = NUM_UNIT.exec(t.replace(/[.']/g, ""));
   const numUnit = !!nu && !OUTSIDE.test(t) && unitInAbout(nu[1], about);
-  // (a weak word needs TWO other words shared with the problem, or a step pointed at: "inventory" alone is shared
-  //  with an inventory lesson, and "store" or "year" with most problems. Dec 9, second review.)
-  const sharedOther = new Set(content(raw).filter((w) => theirs.has(w) && !WEAK.test(w))).size;
-  const semiOther = new Set(content(raw).filter((w) => theirs.has(w) && !WEAK.test(w) && !SEMI.test(w))).size;
-  const math = MATH.test(t) || (SEMI.test(t) && (points || semiOther >= 1)) || (WEAK.test(t) && (points || sharedOther >= 2));
+  // (Class words such as "debit" or "depreciation" are not here on purpose: four reviews, Dec 9, found everyday
+  //  talk ("why did the bank debit me twice") passing every word rule tried. That needs a judge of meaning on this
+  //  Mac, not a list. Until then such a question needs his name.)
+  const math = MATH.test(t);
   // (Review, Dec 8, second pass: one math word alone let "how do I add you on snapchat" and "what percent is your
   // phone at" through. A math word with nothing else tying the line to the lesson does not count when the line
   // names a person or a thing from outside the work.)

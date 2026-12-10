@@ -70,7 +70,7 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   if (!t || t.split(" ").length > 7) return null;
   // "skip this one" right after "Ready for part B?" most likely means skip B, not "go to B": not a move made here
   // (with padding around it either). The lesson, which knows where it is, decides. (Dec 9 review.)
-  if (ctx.waiting && /\bskip (?:this|that) one\b/.test(t)) return null;
+  if (ctx.waiting && /\bskip (?:(?:this|that) (?:one|step)|ahead)\b/.test(t)) return null;
   // "Start over" / "from the top": back to the first part ("repeat" when the lesson has no parts). (Dec 9: 0 of 3.)
   if (/^(?:start over|start from the (?:beginning|top|start)|start (?:it|the lesson|the problem) over|go back to the (?:beginning|start)|let'?s start over)$/.test(t)) return ctx.single ? "cmd:repeat" : "cmd:part:A";
   // A part said after a correction: "go to, no wait, do part C" / "no, I said part C" (Dec 9). Only the part
