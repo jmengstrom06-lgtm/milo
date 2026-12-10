@@ -187,7 +187,14 @@ type LookOk = Extract<Awaited<ReturnType<typeof window.milo.look>>, { ok: true }
 
 /** "slow down" / "talk faster": one step, saved, and the lines already made are made again at the new speed.
  *  Returns what he says about it. */
-async function setTalkSpeed(dir: -1 | 0 | 1): Promise<string> {
+let speedChain: Promise<unknown> = Promise.resolve();
+function setTalkSpeed(dir: -1 | 0 | 1): Promise<string> {
+  // (one at a time: two quick "slower"s are two steps)
+  const p = speedChain.then(() => stepTalkSpeed(dir));
+  speedChain = p.catch(() => {});
+  return p;
+}
+async function stepTalkSpeed(dir: -1 | 0 | 1): Promise<string> {
   let from = 1;
   try { from = Number((await window.milo.prefs.get())?.talkSpeed) || 1; } catch {}
   const to = stepSpeed(from, dir);
@@ -5741,9 +5748,18 @@ export default function App() {
     };
     e.onLocalCommand = (cmd) => {
       if (cmd === "slower" || cmd === "faster") {
-        // (said over him in a lesson: no answer out loud, he just talks slower from his next sentence on)
-        bb("route_instant", { kind: "talk_speed", dir: cmd, how: "on_mac" });
-        return void setTalkSpeed(cmd === "slower" ? -1 : 1);
+        // Said in a lesson with no name. If it was said over him, he stopped (the barge-in): he says it changed, then
+        // picks the lesson back up, slower. Otherwise a short note shows, so a change nobody asked for is seen.
+        // (Dec 9 review: he used to sit silent after it.)
+        const wasTalkedOver = !!(e.bargedAt && Date.now() - e.bargedAt < 20000 && interrupted.current);
+        e.bargedAt = 0;
+        bb("route_instant", { kind: "talk_speed", dir: cmd, how: "on_mac", talkedOver: wasTalkedOver });
+        void setTalkSpeed(cmd === "slower" ? -1 : 1).then((line) => {
+          if (wasTalkedOver) return void say(line, { noBarge: true, aside: true }).then(() => { setBubble(null); lessonLineRef.current("keep going", "mac"); });
+          setBubble(line);
+          setTimeout(() => setBubble((b) => (b === line ? null : b)), 4000);
+        });
+        return;
       }
       if (cmd === "resume") {
         bb("route_instant", { kind: "resume", how: "on_mac" });
@@ -6199,7 +6215,7 @@ export default function App() {
       const awaitingAnswer = inLesson && finishedRef.current && lessonModeRef.current !== "do" && !!lessonRef.current?.check_question;
       const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current }).kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
-      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
+      const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
         lastCommand.current = t;

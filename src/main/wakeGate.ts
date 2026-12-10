@@ -90,7 +90,7 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // isStop, alone or with the same padding a move may have.)
   // "slow down" / "talk faster" during a lesson: how fast he talks, set on this Mac (Dec 9)
   const sp = /^(?:slow down|talk slower|speak slower|slower|not so fast|you'?re (?:talking |going )?too fast|too fast)$/.test(t) ? "slower" : /^(?:talk faster|speak faster|talk quicker|you can talk faster|you'?re (?:talking )?too slow)$/.test(t) ? "faster" : null;
-  if (sp) return `cmd:${sp}`;
+  if (sp && !(ctx.waiting && /^(?:slower|too fast)$/.test(t))) return `cmd:${sp}`; // (a bare "slower" may answer "faster or slower?")
   if (isStop(t)) return "cmd:stop";
   // "Keep going" / "continue": he picks up where he stopped. Heard on this Mac, no name needed, nothing sent.
   // (Dec 8, Jake: "Milo, keep going" was missed once and sat on a card for 4 s twice.)

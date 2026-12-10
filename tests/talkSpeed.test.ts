@@ -58,3 +58,21 @@ describe("asking for it", () => {
     expect(localCommand("slow down the video", lesson)).toBeNull();
   });
 });
+
+import { isSure } from "../src/renderer/exact";
+describe("Dec 9 review", () => {
+  it("'Milo, slow down' runs right away, not through the AI router", () => {
+    for (const inLesson of [false, true]) expect(isSure(parse("slow down", { inLesson } as never), "slow down", inLesson)).toBe(true);
+  });
+  it("long lead-ins and other ways to say it", () => {
+    for (const s of ["Milo, can you please slow down", "um can you please talk slower", "could you go slower", "slow down please thanks"]) expect(talkSpeedAsked(s), s).toBe(-1);
+    expect(talkSpeedAsked("you're too slow")).toBe(1);
+    expect(talkSpeedAsked("too slow")).toBe(1);
+    for (const s of ["talk normally", "speak normally", "back to normal speed"]) expect(talkSpeedAsked(s), s).toBe(0);
+  });
+  it("a bare 'slower' may be the answer he asked for", () => {
+    expect(parse("slower", { inLesson: true, awaitingAnswer: true } as never).kind).not.toBe("talk_speed");
+    expect(localCommand("Slower.", { lesson: true, waiting: true })).toBeNull();
+    expect(localCommand("Slow down.", { lesson: true, waiting: true })).toBe("cmd:slower");
+  });
+});
