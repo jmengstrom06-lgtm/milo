@@ -133,3 +133,15 @@ describe("Dec 9, fourth review", () => {
     for (const s of ["Just skip ahead.", "Just skip this step.", "Skip ahead."]) expect(localCommand(s, waiting), s).toBeNull();
   });
 });
+
+describe("Dec 9, final review", () => {
+  it("the new skip and step moves never leave the Mac as text", () => {
+    for (const s of ["skip this one", "skip that one", "skip ahead", "skip this step", "yeah skip that one", "ok skip this one", "can you skip this one", "skip this one please", "previous step", "the step before", "back a step", "go back a step"]) {
+      expect(lessonLine(s, ABOUT), s).toBe(false);
+      expect(localCommand(s, { ...waiting, single: true }), s).toBeNull();
+    }
+  });
+  it("price talk with a number word stays on the Mac", () => {
+    for (const s of ["why is it twenty dollars", "why is it three dollars"]) expect(lessonLine(s, ABOUT + " $4,750 dollars"), s).toBe(false);
+  });
+});

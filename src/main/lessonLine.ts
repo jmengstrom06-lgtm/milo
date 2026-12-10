@@ -44,7 +44,7 @@ const ASKS_ABOUT = /\b(?:come from|where did|why|how)\b/;
  *  small numbers as words. A number word counts like a digit only with a unit of the work next to it, and never
  *  with a person or thing from outside the work ("why is my mom's flight three hours late"). */
 const NW = "(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand)";
-const UNITS = "(days?|weeks?|months?|years?|units?|percent|dollars?|cents?|cans?|items?|shares?)";
+const UNITS = "(days?|weeks?|months?|years?|units?|percent|cans?|items?|shares?)"; // (no dollars / cents: every accounting problem has them, and "why is it twenty dollars?" is price talk)
 /** Only this narrow shape, the whole line: "(wait) why is it (only) nine months", "why is it three days and not
  *  five". (Dec 9, second review: "why are we leaving in two days" / "why is the lease twelve months" stay here.) */
 const NUM_UNIT = new RegExp(`^(?:(?:wait|so|ok|okay|but|um|uh) )*why is it (?:only |just )?${NW} ${UNITS}(?: and not ${NW}(?: \\1)?)?$`);
@@ -66,7 +66,10 @@ export function lessonLine(text: string, about: string): boolean {
   const n = t.split(" ").filter(Boolean).length;
   if (n < 1 || n > 30) return false;
   // a control: stop, keep going, a move, explain again, do it, a part by name
-  if (isStop(raw) || isResume(raw) || isReexplain(raw) || isDoIt(raw) || parseLessonNav(raw, {}) || (wantedPart(raw) && n <= 8)) return true;
+  // (the moves added Dec 9, "skip this one" / "skip ahead" / "go back a step", are made on this Mac or not at all:
+  //  they never go on as text. "skip that one" is music talk too. Final review, Dec 9.)
+  const macOnly = /\bskip (?:(?:this|that) (?:one|step)|ahead)\b|\b(?:go back a step|go back one step|back a step|previous step|the step before)\b/.test(t);
+  if (isStop(raw) || isResume(raw) || isReexplain(raw) || isDoIt(raw) || (!macOnly && parseLessonNav(raw, {})) || (wantedPart(raw) && n <= 8)) return true;
   // "explain that again" / "can you go over that part one more time" (the whole line, nothing after it)
   if (/^(?:(?:can|could|would) you |please )?(?:explain|go over) (?:that|this|it)(?: part| step)?(?: again| one more time| differently| a different way| slower)?$/.test(t.replace(/[.']/g, ""))) return true;
   // a question, and it is about the work
