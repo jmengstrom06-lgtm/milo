@@ -21,6 +21,7 @@ import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
 import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
+import { speedLine, stepSpeed } from "../main/talkSpeed";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
 import KitHost, { type KitHandle } from "./kit/KitHost";
 import KitRing, { bubbleNearRing, ringLayout } from "./kit/KitRing";
@@ -183,6 +184,19 @@ const wantsScreen = (text: string) =>
   /\b(this|screen|on here|look at|this question|this problem|number \d+|question \d+|#\d+)\b/i.test(text);
 
 type LookOk = Extract<Awaited<ReturnType<typeof window.milo.look>>, { ok: true }>;
+
+/** "slow down" / "talk faster": one step, saved, and the lines already made are made again at the new speed.
+ *  Returns what he says about it. */
+async function setTalkSpeed(dir: -1 | 0 | 1): Promise<string> {
+  let from = 1;
+  try { from = Number((await window.milo.prefs.get())?.talkSpeed) || 1; } catch {}
+  const to = stepSpeed(from, dir);
+  if (to !== from) {
+    try { await window.milo.prefs.set({ talkSpeed: to }); } catch {}
+    tts.clearVoiceCache();
+  }
+  return speedLine(from, to, dir);
+}
 
 export default function App() {
   const [pos, setPos] = useState<Pos>(home);
@@ -5188,6 +5202,9 @@ export default function App() {
       case "skip":
         skipAhead();
         return;
+      case "talk_speed":
+        void setTalkSpeed(intent.dir).then((line) => say(line).then(() => setBubble(null)));
+        return;
       case "repeat":
         if (lastSaid.current) say(lastSaid.current).then(() => setBubble(null));
         return;
@@ -5723,6 +5740,11 @@ export default function App() {
       void lessonLineRef.current(text, "barge", heard);
     };
     e.onLocalCommand = (cmd) => {
+      if (cmd === "slower" || cmd === "faster") {
+        // (said over him in a lesson: no answer out loud, he just talks slower from his next sentence on)
+        bb("route_instant", { kind: "talk_speed", dir: cmd, how: "on_mac" });
+        return void setTalkSpeed(cmd === "slower" ? -1 : 1);
+      }
       if (cmd === "resume") {
         bb("route_instant", { kind: "resume", how: "on_mac" });
         e.bargedAt = 0;

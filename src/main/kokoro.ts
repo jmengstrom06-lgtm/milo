@@ -4,6 +4,7 @@
 // We don't use the kokoro-js package: it depends on `phonemizer`, which is eSpeak NG (GPL-3.0) compiled to WASM.
 // The input layout (padding, style row, speed) follows kokoro-js (Apache-2.0).
 
+import { talkSpeed } from "./talkSpeed";
 import fs from "node:fs";
 
 export const KOKORO_RATE = 24000;
@@ -249,7 +250,7 @@ export class Kokoro {
       const feeds = {
         input_ids: new this.ort.Tensor("int64", BigInt64Array.from(ids.map((i) => BigInt(i))), [1, ids.length]),
         style: new this.ort.Tensor("float32", this.style.slice(row, row + STYLE), [1, STYLE]),
-        speed: new this.ort.Tensor("float32", new Float32Array([1]), [1]),
+        speed: new this.ort.Tensor("float32", new Float32Array([talkSpeed()]), [1]),
       };
       const out = await this.session.run(feeds);
       const wave = (out.waveform ?? Object.values(out)[0])?.data;
