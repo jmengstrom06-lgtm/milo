@@ -37,7 +37,7 @@ export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavaila
 /** A lesson control heard ON this Mac ("next", "go back", "repeat that", "just do part C"), only while a lesson's
  *  parts are up. Dec 6: in hands-free every line needed "Milo", so "next" after "Ready for part B?" was dropped and
  *  Jake had to click. The words never leave this Mac: only the control does (it moves the box, nothing else). */
-export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | "resume" | `part:${string}` | `only:${string}`}`;
+export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | "resume" | "slower" | "faster" | "normal_speed" | `part:${string}` | `only:${string}`}`;
 import { lessonLine } from "./lessonLine";
 export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; barged?: boolean; about?: string };
 /** A line said over him during a lesson that this Mac judged to be for him and about the lesson (lessonLine.ts):
