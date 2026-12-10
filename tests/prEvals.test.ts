@@ -244,7 +244,8 @@ describe("the spend guards: $5 a day, $90 a month (tools/daily-spend.cjs)", () =
     todayTotal: (a: { name: string; created_at: string }[], now?: number) => number;
     monthTotal: (a: { name: string; created_at: string }[], now?: number) => number;
     totals: (list: { items: { name: string; created_at: string }[]; from: number } | null, now?: number) => { day: number | null; month: number | null };
-    dailyCap: (env: Record<string, string | undefined>) => number;
+    dailyCap: (env: Record<string, string | undefined>, now?: number) => number;
+    DAY_RAISES: Record<string, number>;
     monthCap: (env: Record<string, string | undefined>) => number;
     decide: (a: { total: number | null; mode: string; expected: number; cap: number; period?: string }) => Cap;
     decideBoth: (a: { day: number | null; month: number | null; mode: string; expected: number; dayCap: number; monthCap: number }) => Cap;
@@ -282,11 +283,21 @@ describe("the spend guards: $5 a day, $90 a month (tools/daily-spend.cjs)", () =
     expect(ds.totals({ items: list, from: Date.parse("2026-12-02T20:00:00Z") }, now)).toEqual({ day: null, month: null });
     expect(ds.totals(null, now)).toEqual({ day: null, month: null });
   });
+  it("a one-day raise Jake approved holds for that Chicago day only, then the cap is back by itself", () => {
+    expect(ds.DAY_RAISES).toEqual({ "2026-12-10": 30 });
+    const env = { MILO_DAILY_MAX_USD: "8" };
+    expect(ds.dailyCap(env, Date.parse("2026-12-10T06:00:00Z"))).toBe(30); // 00:00 Dec 10 Chicago
+    expect(ds.dailyCap(env, Date.parse("2026-12-11T05:59:00Z"))).toBe(30); // 23:59 Dec 10 Chicago
+    expect(ds.dailyCap(env, Date.parse("2026-12-11T06:00:00Z"))).toBe(8); // midnight: back to $8
+    expect(ds.dailyCap(env, Date.parse("2026-12-10T05:59:00Z"))).toBe(8); // (Dec 9 Chicago)
+    expect(ds.dailyCap({ MILO_DAILY_MAX_USD: "50" }, Date.parse("2026-12-10T18:00:00Z"))).toBe(50); // never lowers a higher cap
+  });
   it("the caps are MILO_DAILY_MAX_USD ($5) and MILO_MONTH_MAX_USD ($90); a bad value never means no cap", () => {
-    expect(ds.dailyCap({ MILO_DAILY_MAX_USD: "5" })).toBe(5);
+    const plain = Date.parse("2026-01-15T18:00:00Z"); // (a day with no one-day raise)
+    expect(ds.dailyCap({ MILO_DAILY_MAX_USD: "5" }, plain)).toBe(5);
     expect(ds.monthCap({ MILO_MONTH_MAX_USD: "90" })).toBe(90);
     for (const v of [undefined, "", "0", "-2", "lots"]) {
-      expect(ds.dailyCap({ MILO_DAILY_MAX_USD: v })).toBe(5);
+      expect(ds.dailyCap({ MILO_DAILY_MAX_USD: v }, plain)).toBe(5);
       expect(ds.monthCap({ MILO_MONTH_MAX_USD: v })).toBe(90);
     }
   });
