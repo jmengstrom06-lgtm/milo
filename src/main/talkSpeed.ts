@@ -21,7 +21,7 @@ export const elevenSpeed = (s: number) => Math.round(Math.min(1.2, Math.max(0.7,
 export const sayRate = (s: number) => Math.round(185 * s);
 /** What he says when the speed changes. (pure) */
 export function speedLine(from: number, to: number, dir: -1 | 0 | 1): string {
-  if (dir === 0) return to === from ? "This is my normal speed." : "Okay, back to normal speed.";
+  if (dir === 0) return to === from ? "This is already my usual speed." : "Okay, my usual speed.";
   if (to === from) return dir < 0 ? "That's as slow as I go." : "That's as fast as I go.";
   // (not "Okay, slower.": that is itself a speed command, and an echo of it could step again. Dec 9 review.)
   return dir < 0 ? "Sure, I'll slow down." : "Sure, I'll pick it up a little.";
@@ -32,7 +32,7 @@ export function speedLine(from: number, to: number, dir: -1 | 0 | 1): string {
 function cleanAsk(text: string): string {
   return text.toLowerCase().replace(/[^a-z' ]/g, " ").replace(/\s+/g, " ").trim()
     .replace(/^(?:(?:hey )?milo|ok|okay|um|uh|can you|could you|would you|please|yo|hey|wait|whoa|woah|dude)(?: (?:(?:hey )?milo|ok|okay|um|uh|can you|could you|would you|please|yo|hey|wait|whoa|woah|dude))* /, "")
-    .replace(/(?: (?:please|for me|milo|thanks|thank you|i can'?t keep up|i'?m lost))+$/, "")
+    .replace(/(?: (?:please|for me|milo|thanks|thank you|i can'?t keep up|i'?m lost|a little(?: bit)?|a bit))+$/, "")
     .replace(/\b(?:a little(?: bit)?|a bit) /g, "");
 }
 /** "slow down" / "talk slower" (-1), "talk faster" (+1), "normal speed" (0), or null. The whole ask, with or

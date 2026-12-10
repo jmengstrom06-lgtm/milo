@@ -34,7 +34,7 @@ describe("talk speed", () => {
     expect(speedLine(1, 0.9, -1)).toBe("Sure, I'll slow down.");
     expect(speedLine(0.8, 0.8, -1)).toBe("That's as slow as I go.");
     expect(speedLine(1.2, 1.2, 1)).toBe("That's as fast as I go.");
-    expect(speedLine(0.8, 1, 0)).toBe("Okay, back to normal speed.");
+    expect(speedLine(0.8, 1, 0)).toBe("Okay, my usual speed.");
   });
 });
 
@@ -96,5 +96,18 @@ describe("Dec 9, second review", () => {
   });
   it("a bare one with please or his name, while an answer is awaited, is still left to the lesson", () => {
     for (const s of ["slower please", "Milo, slower"]) expect(parse(s, { inLesson: true, awaitingAnswer: true } as never).kind, s).not.toBe("talk_speed");
+  });
+});
+
+describe("Dec 9, third review", () => {
+  it("'slow down a little' / 'a bit'", () => {
+    for (const s of ["slow down a little", "slow down a bit", "Milo, slow down a little bit please"]) expect(talkSpeedAsked(s), s).toBe(-1);
+  });
+  it("none of his own answers is a speed command", () => {
+    for (const [f, t, d] of [[1, 0.9, -1], [1, 1.1, 1], [0.8, 0.8, -1], [1.2, 1.2, 1], [0.9, 1, 0], [1, 1, 0]] as const) {
+      const line = speedLine(f, t, d);
+      expect(talkSpeedAsked(line), line).toBeNull();
+      expect(localCommand(line, { lesson: true, waiting: false }), line).toBeNull();
+    }
   });
 });

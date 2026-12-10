@@ -699,6 +699,9 @@ export default function App() {
   const routeKnown = useRef(new Map<string, RouteHint>()); // the router's answers that are back (for the card's pause)
   const [clipsOffer, setClipsOffer] = useState(0); // old clips and logs on this Mac: offer to delete them, once
   const interrupted = useRef(false); // you talked over Milo / stopped him
+  /** The line he was saying when he was talked over (voice or push-to-talk), and when. "slow down" right after says
+   *  it again at the new speed. Cleared by any stop. (Dec 9 review: a stale cut made him restart after "stop".) */
+  const cutRef = useRef<{ line: string; at: number } | null>(null);
   const resumeRef = useRef<(() => void) | null>(null); // how to pick up where he left off
   const pauseLessonRef = useRef<() => void>(() => {}); // "stop" inside a lesson (set below; the ears use it)
   const researchSpoken = useRef(false);
@@ -5041,6 +5044,7 @@ export default function App() {
     lastFeature.current = intent.kind;
     switch (intent.kind) {
       case "hush":
+        cutRef.current = null; // (stopped: nothing to pick back up by itself)
         stopRun.current++; // an explicit "stop": an answer still being written is dropped
         // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
         // line he was on and he went straight on to the next one)
@@ -5227,20 +5231,26 @@ export default function App() {
    *  again (now at the new speed) and goes on from where he was, the way he does after hearing his own echo. Nothing
    *  goes through the lesson decider (a "keep going" there could start the next part unasked). (Dec 9 review.) */
   const afterSpeedChange = async (line: string) => {
-    const wasCut = interrupted.current;
-    const cut = lastSaid.current;
-    const r = resumeRef.current;
+    // the cut is used only if it is fresh (20 s) and nothing stopped him since
+    const c = cutRef.current;
+    cutRef.current = null;
+    const fresh = !!c && Date.now() - c.at < 20000 && interrupted.current;
+    const stop0 = stopRun.current, part0 = partRun.current;
     await say(line, { noBarge: true, aside: true });
-    if (!wasCut) return void setBubble(null);
+    if (!fresh || !c) return void setBubble(null);
+    if (stopRun.current !== stop0 || partRun.current !== part0) return; // (stopped or moved meanwhile)
     interrupted.current = false;
-    if (cut) await say(cut, { noBarge: true });
-    if (resumeRef.current !== r) return; // (something else moved the lesson meanwhile)
+    if (c.line) await say(c.line, { noBarge: true });
+    if (stopRun.current !== stop0 || partRun.current !== part0) return;
+    // (read only now: the lesson saves its place after the cut line's own say has ended)
+    const r = resumeRef.current;
     resumeRef.current = null;
     if (r) r();
     else setBubble(null);
   };
   /** "Stop": he stops talking, stays stopped, and the place in the lesson is kept for "keep going". */
   const pauseLesson = () => {
+    cutRef.current = null; // (stopped: "slow down" later never restarts him)
     stopRun.current++;
     resumeRef.current = null; // (a place left by being talked over: the stop sets its own, the line he was on)
     if (partCtl.current) partCtl.current.pause();
@@ -5771,7 +5781,7 @@ export default function App() {
         bb("route_instant", { kind: "talk_speed", dir: cmd, how: "on_mac", cut: interrupted.current });
         const dir = cmd === "slower" ? -1 : cmd === "faster" ? 1 : 0;
         void setTalkSpeed(dir).then((line) => {
-          if (interrupted.current) return void afterSpeedChange(line);
+          if (cutRef.current && Date.now() - cutRef.current.at < 20000) return void afterSpeedChange(line);
           setBubble(line);
           setTimeout(() => setBubble((b) => (b === line ? null : b)), 4000);
         });
@@ -5910,6 +5920,7 @@ export default function App() {
     e.onBargeIn = () => {
       bb("interrupted_by_voice", { saying: lastSaid.current.slice(0, 80), working: workingRef.current });
       interrupted.current = true;
+      cutRef.current = { line: lastSaid.current, at: Date.now() };
       tts.stop();
       setSpeaking(false);
       setBubble(null);
@@ -6412,7 +6423,10 @@ export default function App() {
       e.flush();
       return;
     }
-    if (speaking) interrupted.current = true;
+    if (speaking) {
+      interrupted.current = true;
+      cutRef.current = { line: lastSaid.current, at: Date.now() };
+    }
     hush();
     setHeard(null);
     setBubble("I'm listening… (pause or say \"go\" to send)");
