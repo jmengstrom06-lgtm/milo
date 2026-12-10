@@ -91,7 +91,7 @@ jobs:
         if: steps.c.outputs.run != '' && steps.c.outputs.run != '[]'
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "8"
+          MILO_DAILY_MAX_USD: "15"
           MILO_MONTH_MAX_USD: "250"
         # one job, two suites (the fixed scenarios, then the crowd)
         run: node tools/daily-spend.cjs check "${{ steps.c.outputs.mode }}" '["student","crowd"]'
@@ -127,7 +127,7 @@ jobs:
         if: github.run_attempt > 1
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "8"
+          MILO_DAILY_MAX_USD: "15"
           MILO_MONTH_MAX_USD: "250"
         run: node tools/daily-spend.cjs check "${{ needs.changes.outputs.mode }}" '["student","crowd"]'
       - name: Fake student (real AI)

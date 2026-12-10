@@ -32,7 +32,7 @@ jobs:
         if: github.actor != 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "8"
+          MILO_DAILY_MAX_USD: "15"
           MILO_MONTH_MAX_USD: "250"
         shell: bash
         run: |
