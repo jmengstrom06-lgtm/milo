@@ -48,3 +48,14 @@ describe("lines from Jake's recordings", () => {
     expect(isStop("back to the homework")).toBe(false);
   });
 });
+
+import { lessonLine } from "../src/main/lessonLine";
+const ABOUT = "Adjusting entries. On April 1 it bought a press for $54,000 with an 8-year life. Employees earn $4,750 for a five-day week. Brazos Outfitters uses a periodic inventory system.";
+describe("lesson questions said without his name (Dec 9, Jake: yes, with the same limits)", () => {
+  it("questions about the work pass", () => {
+    for (const s of ["wait why is it only nine months", "Why is it three days and not five?", "What's the difference between FIFO and OLEFO?", "why do we debit prepaid insurance", "how is the break even found"]) expect(lessonLine(s, ABOUT), s).toBe(true);
+  });
+  it("room talk with numbers or business words still stays on the Mac", () => {
+    for (const s of ["why is it nine already", "why is my mom's flight three hours late", "why is she five minutes late", "what do you want for dinner", "how was the game", "why is my credit card declined", "what time is it"]) expect(lessonLine(s, ABOUT), s).toBe(false);
+  });
+});

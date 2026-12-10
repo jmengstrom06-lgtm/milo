@@ -29,10 +29,10 @@ const content = (t: string) =>
     .split(/\s+/)
     .filter((w) => w.length >= 4 && !STOP.has(w));
 
-/** Words of the work itself, whatever the subject. (Not "again", "mean", "example", or any digit: the review
+/** Words of the work itself, whatever the subject (Dec 9: and the words of spring classes, accounting and marketing). (Not "again", "mean", "example", or any digit: the review
  *  found "what does that mean for the game" and "is the game at 7 or 8?" passing on those.) */
 const MATH =
-  /\b(?:divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|square root|percent\w*|decimals?|rounded|rounding|estimate|solv\w*|calculat\w*|proportion|interval|margin|z value|z score|standard|deviation|variance|probabilit\w*|fraction|exponent|slope|derivative|integral|equals?|numerator|denominator|coefficient|variable)\b/;
+  /\b(?:fifo|lifo|debit(?:s|ed)?|depreciat\w*|accru\w*|amortiz\w*|inventory|revenues?|expenses?|liabilit\w*|equity|ledger|journal entr\w*|adjusting entr\w*|balance sheet|income statement|cost of goods|gross profit|net income|break ?even|markup|margins?|salvage value|straight line|prepaid|unearned|divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|square root|percent\w*|decimals?|rounded|rounding|estimate|solv\w*|calculat\w*|proportion|interval|margin|z value|z score|standard|deviation|variance|probabilit\w*|fraction|exponent|slope|derivative|integral|equals?|numerator|denominator|coefficient|variable)\b/;
 /** Pointing at the lesson: a step, a part, the answer, the number he just gave. */
 const POINTS = /\b(?:step|part [a-h1-9]\b|this part|that part|the answer|that number|this number|(?:the|that|this|same) formula|the problem|this problem|p bar|p hat)\b/;
 /** A question that opens the way questions about a step do. */
@@ -40,6 +40,11 @@ const OPENS = /^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*(?:why|how|where|what
 /** "where did 1.96 come from": a number, asked about. */
 const NUMBER_ASKED = /\d/;
 const ASKS_ABOUT = /\b(?:come from|where did|why|how)\b/;
+/** "why is it only nine months?" / "why three days and not five?" (Dec 9, Jake's recorded lines): whisper writes
+ *  small numbers as words. A number word counts like a digit only with a unit of the work next to it, and never
+ *  with a person or thing from outside the work ("why is my mom's flight three hours late"). */
+const NUM_WORD = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand|half)\b/;
+const UNIT = /\b(?:days?|weeks?|months?|years?|units?|percent|dollars?|cents?|cans?|items?|shares?)\b/;
 
 /** People and things from outside the work. It only bites when the line has a math word and NOTHING else ties it
  *  to the lesson (no word shared with the problem, no pointing at a step). A word problem about Maria's net income
@@ -71,6 +76,6 @@ export function lessonLine(text: string, about: string): boolean {
   // phone at" through. A math word with nothing else tying the line to the lesson does not count when the line
   // names a person or a thing from outside the work.)
   const mathAlone = math && !points && shared < 1 && OUTSIDE.test(t);
-  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || (NUMBER_ASKED.test(t) && ASKS_ABOUT.test(t)))) return true;
+  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || ((NUMBER_ASKED.test(t) || (NUM_WORD.test(t) && UNIT.test(t) && !OUTSIDE.test(t))) && ASKS_ABOUT.test(t)))) return true;
   return math && (points || shared >= 1);
 }
