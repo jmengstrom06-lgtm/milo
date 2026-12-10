@@ -13,7 +13,7 @@ const KEEP_CLIPS = 40;
 const KEEP_SESSIONS = 30;
 
 const started = Date.now();
-const stamp = new Date(started).toISOString().replace(/[:T]/g, "-").slice(0, 19);
+export const stamp = new Date(started).toISOString().replace(/[:T]/g, "-").slice(0, 19);
 export const LOG_FILE = path.join(LOG_DIR, `session-${stamp}.jsonl`);
 
 let ready = false;
