@@ -32,7 +32,7 @@ const content = (t: string) =>
 /** Words of the work itself, whatever the subject (Dec 9: and the words of spring classes, accounting and marketing). (Not "again", "mean", "example", or any digit: the review
  *  found "what does that mean for the game" and "is the game at 7 or 8?" passing on those.) */
 const MATH =
-  /\b(?:fifo|lifo|debit(?:s|ed)?|depreciat\w*|accru\w*|amortiz\w*|inventory|revenues?|expenses?|liabilit\w*|equity|ledger|journal entr\w*|adjusting entr\w*|balance sheet|income statement|cost of goods|gross profit|net income|break ?even|markup|margins?|salvage value|straight line|prepaid|unearned|divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|square root|percent\w*|decimals?|rounded|rounding|estimate|solv\w*|calculat\w*|proportion|interval|margin|z value|z score|standard|deviation|variance|probabilit\w*|fraction|exponent|slope|derivative|integral|equals?|numerator|denominator|coefficient|variable)\b/;
+  /\b(?:fifo|lifo|debit(?:s|ed)?|depreciat\w*|accru\w*|amortiz\w*|journal entr\w*|adjusting entr\w*|cost of goods|salvage value|straight line|unearned|divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|square root|percent\w*|decimals?|rounded|rounding|estimate|solv\w*|calculat\w*|proportion|interval|margin|z value|z score|standard|deviation|variance|probabilit\w*|fraction|exponent|slope|derivative|integral|equals?|numerator|denominator|coefficient|variable)\b/;
 /** Pointing at the lesson: a step, a part, the answer, the number he just gave. */
 const POINTS = /\b(?:step|part [a-h1-9]\b|this part|that part|the answer|that number|this number|(?:the|that|this|same) formula|the problem|this problem|p bar|p hat)\b/;
 /** A question that opens the way questions about a step do. */
@@ -43,14 +43,16 @@ const ASKS_ABOUT = /\b(?:come from|where did|why|how)\b/;
 /** "why is it only nine months?" / "why three days and not five?" (Dec 9, Jake's recorded lines): whisper writes
  *  small numbers as words. A number word counts like a digit only with a unit of the work next to it, and never
  *  with a person or thing from outside the work ("why is my mom's flight three hours late"). */
-const NUM_WORD = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand|half)\b/;
-const UNIT = /\b(?:days?|weeks?|months?|years?|units?|percent|dollars?|cents?|cans?|items?|shares?)\b/;
+const NUM_UNIT = /\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand) (?:days?|weeks?|months?|years?|units?|percent|dollars?|cents?|cans?|items?|shares?)\b/;
+/** Business words people also use outside class ("how much are your expenses", "what's the markup on those
+ *  shoes"): they count only with a word shared with the problem, or pointing at a step. (Dec 9 review.) */
+const WEAK = /\b(?:inventory|revenues?|expenses?|liabilit\w*|equity|ledger|balance sheet|income statement|gross profit|net income|break ?even|markup|margins?|prepaid)\b/;
 
 /** People and things from outside the work. It only bites when the line has a math word and NOTHING else ties it
  *  to the lesson (no word shared with the problem, no pointing at a step). A word problem about Maria's net income
  *  shares its words with a question about her net income, so that question still passes. (he / she / him / her
  *  stay in: without them "what's the probability she's pregnant" left the Mac. Third review, Dec 9.) */
-const OUTSIDE = /\b(?:he|she|him|her|mom|dad|mother|father|brother|sister|friend|roommate|phone|snapchat|instagram|tiktok|chat|rent|relationship|girlfriend|boyfriend|doctor|add you|game|dinner)\b/;
+const OUTSIDE = /\b(?:he|she|him|her|mom|dad|mother|father|brother|sister|friend|roommates?|phone|snapchat|instagram|tiktok|chat|rent|relationship|girlfriend|boyfriend|doctor|add you|game|dinner)\b/;
 
 /** Is this line (already read on this Mac) plainly said to him about the lesson? `about` = the lesson's own words
  *  (its topic and the problem's printed text), which never leave the Mac for this. (pure)
@@ -71,11 +73,14 @@ export function lessonLine(text: string, about: string): boolean {
   if (/^(?:(?:wait|so|ok|okay|but|and|um|uh) )*(?:how|where|why) (?:did|do|does) (?:you|we|that|it|this) (?:get|do|come from|come up with)(?: (?:that|this|it))?(?: number| answer| part| step)?$/.test(t.replace(/[.']/g, ""))) return true;
   const theirs = new Set(content(about));
   const shared = new Set(content(raw).filter((w) => theirs.has(w))).size;
-  const math = MATH.test(t), points = POINTS.test(t);
+  const points = POINTS.test(t);
+  // (a weak word needs ANOTHER word shared with the problem: "inventory" alone is shared with an inventory lesson)
+  const sharedOther = new Set(content(raw).filter((w) => theirs.has(w) && !WEAK.test(w))).size;
+  const math = MATH.test(t) || (WEAK.test(t) && (points || sharedOther >= 1));
   // (Review, Dec 8, second pass: one math word alone let "how do I add you on snapchat" and "what percent is your
   // phone at" through. A math word with nothing else tying the line to the lesson does not count when the line
   // names a person or a thing from outside the work.)
   const mathAlone = math && !points && shared < 1 && OUTSIDE.test(t);
-  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || ((NUMBER_ASKED.test(t) || (NUM_WORD.test(t) && UNIT.test(t) && !OUTSIDE.test(t))) && ASKS_ABOUT.test(t)))) return true;
+  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || ((NUMBER_ASKED.test(t) || (NUM_UNIT.test(t) && !OUTSIDE.test(t))) && ASKS_ABOUT.test(t)))) return true;
   return math && (points || shared >= 1);
 }

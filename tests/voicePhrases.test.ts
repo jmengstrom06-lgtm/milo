@@ -53,9 +53,36 @@ import { lessonLine } from "../src/main/lessonLine";
 const ABOUT = "Adjusting entries. On April 1 it bought a press for $54,000 with an 8-year life. Employees earn $4,750 for a five-day week. Brazos Outfitters uses a periodic inventory system.";
 describe("lesson questions said without his name (Dec 9, Jake: yes, with the same limits)", () => {
   it("questions about the work pass", () => {
-    for (const s of ["wait why is it only nine months", "Why is it three days and not five?", "What's the difference between FIFO and OLEFO?", "why do we debit prepaid insurance", "how is the break even found"]) expect(lessonLine(s, ABOUT), s).toBe(true);
+    for (const s of ["wait why is it only nine months", "Why is it three days and not five?", "What's the difference between FIFO and OLEFO?", "why do we debit prepaid insurance", "how is the break even found in this problem"]) expect(lessonLine(s, ABOUT), s).toBe(true);
   });
   it("room talk with numbers or business words still stays on the Mac", () => {
     for (const s of ["why is it nine already", "why is my mom's flight three hours late", "why is she five minutes late", "what do you want for dinner", "how was the game", "why is my credit card declined", "what time is it"]) expect(lessonLine(s, ABOUT), s).toBe(false);
+  });
+});
+
+describe("Dec 9 review: room talk that must still do nothing", () => {
+  it("everyday business words never send a line to the cloud on their own", () => {
+    for (const s of ["how much are your expenses this month", "why are textbooks such an expense", "how much revenue did taylor swift make", "what's the markup on those shoes", "how much inventory does target have", "what's your prepaid plan", "how is the equity in your house", "how do i break even on this bet", "how do you split expenses with roommates"]) expect(lessonLine(s, ABOUT), s).toBe(false);
+  });
+  it("a part that is mentioned, not asked for, never moves him", () => {
+    for (const s of ["there's no part c", "the homework has no part c", "i think there's no part d", "she literally said no part c", "wait there is no part b", "honestly i mean part c"]) expect(localCommand(s, lesson), s).toBeNull();
+    expect(localCommand("Actually, just do part C.", lesson)).toBe("cmd:only:C");
+    expect(localCommand("No, do part B.", lesson)).toBe("cmd:part:B");
+  });
+  it("number words: only a number right before a unit", () => {
+    for (const s of ["how many days is this one", "how many units is that one", "why is half the year gone", "why is it nine already"]) expect(lessonLine(s, ABOUT), s).toBe(false);
+  });
+  it("back to work, restart, start again: not lesson moves", () => {
+    expect(localCommand("Okay, back to work.", lesson)).toBeNull();
+    expect(localCommand("Restart.", lesson)).toBeNull();
+    expect(localCommand("Start again.", lesson)).toBeNull();
+  });
+  it("skip right after 'Ready for part B?' is not a move made on the Mac", () => {
+    expect(localCommand("Skip it.", waiting)).toBeNull();
+    expect(localCommand("Skip it.", lesson)).toBe("cmd:next");
+  });
+  it("a short stuck run collapses too", () => {
+    expect(localCommand("start over start over start", lesson)).toBe("cmd:part:A");
+    expect(localCommand("hold on hold on hold", lesson)).toBe("cmd:stop");
   });
 });

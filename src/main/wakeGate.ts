@@ -68,11 +68,17 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // back is one phrase.
   t = collapseRepeats(t);
   if (!t || t.split(" ").length > 7) return null;
+  // "skip it" right after "Ready for part B?" most likely means skip B, not "go to B": not a move made here. (The
+  // line can still reach the lesson, which knows where it is. Dec 9 review.)
+  if (ctx.waiting && /\bskip\b/.test(t)) return null;
   // "Start over" / "from the top": back to the first part ("repeat" when the lesson has no parts). (Dec 9: 0 of 3.)
-  if (/^(?:start over|start (?:it )?again|start from the (?:beginning|top|start)|from the (?:top|beginning|start)|back to the (?:beginning|start)|go back to the (?:beginning|start)|restart|start it over|let'?s start over)$/.test(t)) return ctx.single ? "cmd:repeat" : "cmd:part:A";
+  if (/^(?:start over|start from the (?:beginning|top|start)|start (?:it|the lesson|the problem) over|from the (?:top|beginning|start)|back to the (?:beginning|start)|go back to the (?:beginning|start)|let'?s start over)$/.test(t)) return ctx.single ? "cmd:repeat" : "cmd:part:A";
   // A part said after a correction: "go to, no wait, do part C" / "no, I said part C" (Dec 9). Only the part
   // named last counts, and only when the line ends on it. ("no way": how whisper wrote "no wait" on Jake's clip.)
-  const fix = /\b(?:no way|no|wait|i said|i mean|i meant|actually|sorry)(?: (?:no way|no|wait|i said|i mean|i meant|actually|sorry))* ((?:just |only )?(?:do |go to |teach |skip to |jump to )?(?:the )?part [a-z0-9]+(?: only| alone)?)$/.exec(t);
+  // (anchored: a lead-in move, then the correction, then the part. A bare "no" counts only before "I said" / a verb,
+  //  so "there's no part C" or "wait, there is no part B" never move him. Dec 9 review.)
+  const CORR = "(?:no way|no wait|wait|i said|i mean|i meant|actually|sorry|no(?= (?:i said|i mean|i meant|do|go to|teach|skip to|jump to)\\b))";
+  const fix = new RegExp(`^(?:(?:go to|do|teach|skip to|jump to|go back to)(?: the)?(?: part [a-z0-9]+)? )?${CORR}(?: ${CORR})* ((?:just |only )?(?:do |go to |teach |skip to |jump to )?(?:the )?part [a-z0-9]+(?: only| alone)?)$`).exec(t);
   if (fix && !ctx.single) {
     const got = parseLessonNav(fix[1], {});
     if (got?.kind === "part") return `cmd:${got.only ? "only" : "part"}:${got.label.slice(0, 4)}`;
@@ -127,7 +133,7 @@ export function collapseRepeats(t: string): string {
     const head = w.slice(0, n).join(" ");
     let i = n;
     while (i + n <= w.length && w.slice(i, i + n).join(" ") === head) i += n;
-    if (i >= n * 3 && w.length - i < n && w.slice(i).every((x, k) => x === w[k])) return head;
+    if (i >= n * 2 && w.length - i < n && w.slice(i).every((x, k) => x === w[k])) return head;
   }
   return w.join(" ");
 }
