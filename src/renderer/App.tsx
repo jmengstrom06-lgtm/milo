@@ -700,7 +700,7 @@ export default function App() {
   const [clipsOffer, setClipsOffer] = useState(0); // old clips and logs on this Mac: offer to delete them, once
   const interrupted = useRef(false); // you talked over Milo / stopped him
   /** The line he was saying when he was talked over (voice or push-to-talk), and when. "slow down" right after says
-   *  it again at the new speed. Cleared by any stop. (Dec 9 review: a stale cut made him restart after "stop".) */
+   *  stops him and waits for "keep going". Cleared by any stop or new run. (Dec 9 review: a stale cut made him restart after "stop".) */
   const cutRef = useRef<{ line: string; at: number } | null>(null);
   const resumeRef = useRef<(() => void) | null>(null); // how to pick up where he left off
   const pauseLessonRef = useRef<() => void>(() => {}); // "stop" inside a lesson (set below; the ears use it)
@@ -1231,6 +1231,7 @@ export default function App() {
         const tok = ++partRun.current;
         const mine = () => id === runId.current && tok === partRun.current;
         interrupted.current = false;
+        cutRef.current = null; // (a new run: an older cut is not this line)
         resumeRef.current = null;
         const seq = ++goSeq;
         midPart = true;
@@ -4321,6 +4322,7 @@ export default function App() {
     setBusy(true);
     setMood("thinking");
     interrupted.current = false;
+    cutRef.current = null;
     // Streamed: his voice starts on the first sentence while the rest is still being written. An answer started
     // while the card counted down is used if it was for exactly these words and this conversation.
     const e = earlyChat.current;
@@ -5226,7 +5228,6 @@ export default function App() {
     }
   };
 
-  /** Do what the router decided. */
   /** After "slow down" / "talk faster": he says it changed. If a lesson was cut off by it, he does what a "stop"
    *  does: keeps the place and waits for "keep going" (Jake, Dec 10: the simple way; four reviews found the self-resume
    *  restarting him when nobody asked). While a lesson line is playing and nothing was cut, a short note shows
@@ -5237,7 +5238,9 @@ export default function App() {
     const cutLesson = !!c && Date.now() - c.at < 20000 && !!lessonRef.current && !!partCtl.current;
     if (cutLesson) {
       pauseLesson(); // (the place is kept: "keep going" picks it up, now at the new speed)
-      await say(`${line} Say keep going when you're ready.`, { noBarge: true, aside: true });
+      interrupted.current = false; // (so an echo of what follows never picks the lesson up by itself)
+      // ("keep going" only if there is a place to keep going from)
+      await say(resumeRef.current ? `${line} Say keep going when you're ready.` : line, { noBarge: true, aside: true });
       return void setBubble(null);
     }
     if (partCtl.current?.talking()) {
@@ -5774,9 +5777,9 @@ export default function App() {
     };
     e.onLocalCommand = (cmd) => {
       if (cmd === "slower" || cmd === "faster" || cmd === "normal_speed") {
-        // Said in a lesson with no name, on this Mac. Said over him: he stopped (the barge-in), so he says it changed,
-        // says the line he was cut off on again at the new speed, and goes on from there. Not said over him: a short
-        // note shows, so a change nobody asked for is seen. (Dec 9 reviews.)
+        // Said in a lesson with no name, on this Mac. Said over him: he stopped (the barge-in), so he says it changed
+        // and waits for "keep going" (afterSpeedChange). Not said over him: a short note shows, so a change nobody
+        // asked for is seen. (Dec 9 / 10 reviews.)
         e.bargedAt = 0;
         bb("route_instant", { kind: "talk_speed", dir: cmd, how: "on_mac", cut: interrupted.current });
         const dir = cmd === "slower" ? -1 : cmd === "faster" ? 1 : 0;
