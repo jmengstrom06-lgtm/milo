@@ -1,3 +1,5 @@
+import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
+export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
 // Turns what the student says into something Milo does. Fast, local, no AI call needed.
 
@@ -197,7 +199,7 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   // How fast he TALKS, anywhere (Dec 9). In a lesson "go faster" / "speed it up" stay what they were: skip ahead.
   const speed = talkSpeedAsked(t);
   // (a bare "slower" / "too fast" while he waits for an answer may BE the answer: "faster or slower?")
-  if (speed !== null && !(ctx.awaitingAnswer && /^(?:slower|faster|too fast|too slow)$/.test(t))) return { kind: "talk_speed", dir: speed };
+  if (speed !== null && !(ctx.awaitingAnswer && isBareSpeed(t))) return { kind: "talk_speed", dir: speed };
   if (/^(keep going|continue|go on|resume|carry on|where were we|pick up where you left off|finish what you were (doing|saying)|ok(ay)? continue)$/.test(t))
     return { kind: "resume" };
   // "write (me) a 5 page paper on…", "draft an essay about…", "help me write a research paper on…"
@@ -350,14 +352,3 @@ export function splitPasted(text: string): { ask: string; body: string; title: s
   return { ask: ask.replace(/[:\s]+$/, ""), body, title: firstLine?.trim() || "Your paper" };
 }
 
-/** "slow down" / "talk slower" (-1), "talk faster" (+1), "normal speed" (0), or null. The whole ask, with or
- *  without "Milo" and a please; not "slow down the video" or "we talked faster than her". (pure) */
-export function talkSpeedAsked(text: string): -1 | 0 | 1 | null {
-  const t = text.toLowerCase().replace(/[^a-z' ]/g, " ").replace(/\s+/g, " ").trim()
-    .replace(/^(?:(?:hey )?milo|ok|okay|um|uh|can you|could you|would you|please|yo|hey)(?: (?:(?:hey )?milo|ok|okay|um|uh|can you|could you|would you|please|yo|hey))* /, "")
-    .replace(/(?: (?:please|for me|a little|a bit|a little bit|milo|thanks|thank you))+$/, "");
-  if (/^(?:slow down|slow it down|talk slower|speak slower|go slower|talk more slowly|speak more slowly|slower|not so fast|you'?re (?:talking |going )?too fast|that'?s too fast|too fast)$/.test(t)) return -1;
-  if (/^(?:talk faster|speak faster|talk quicker|speak quicker|you can talk faster|you'?re (?:talking )?too slow|that'?s too slow|too slow)$/.test(t)) return 1;
-  if (/^(?:(?:talk|speak) (?:at )?(?:your )?normal(?: speed)?|(?:talk|speak) normally|normal speed|regular speed|(?:go )?back to (?:your )?normal speed)$/.test(t)) return 0;
-  return null;
-}

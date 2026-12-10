@@ -5,6 +5,7 @@
 // No model yet, or it failed: the line is dropped, never sent "just this once". Nothing heard is logged or saved.
 // (Dec 3 2026: hands-free streamed 15 minutes of a class to the cloud and saved clips of it.)
 
+import { isBareSpeed, talkSpeedAsked } from "./talkSpeed";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -88,9 +89,10 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // (Dec 8, the fake student: "hold on a second", "stop stop stop" and "hold on hold on" were not heard as stop,
   // because this list was its own and padding was only allowed around moves. One rule now: the lesson decider's
   // isStop, alone or with the same padding a move may have.)
-  // "slow down" / "talk faster" during a lesson: how fast he talks, set on this Mac (Dec 9)
-  const sp = /^(?:slow down|talk slower|speak slower|slower|not so fast|you'?re (?:talking |going )?too fast|too fast)$/.test(t) ? "slower" : /^(?:talk faster|speak faster|talk quicker|you can talk faster|you'?re (?:talking )?too slow)$/.test(t) ? "faster" : null;
-  if (sp && !(ctx.waiting && /^(?:slower|too fast)$/.test(t))) return `cmd:${sp}`; // (a bare "slower" may answer "faster or slower?")
+  // "slow down" / "talk faster" / "normal speed" during a lesson: how fast he talks, set on this Mac (Dec 9). Never
+  // a bare "slower" / "too fast": with no name it could be an answer ("faster or slower?").
+  const sp = isBareSpeed(t) ? null : talkSpeedAsked(t);
+  if (sp !== null) return sp < 0 ? "cmd:slower" : sp > 0 ? "cmd:faster" : "cmd:normal_speed";
   if (isStop(t)) return "cmd:stop";
   // "Keep going" / "continue": he picks up where he stopped. Heard on this Mac, no name needed, nothing sent.
   // (Dec 8, Jake: "Milo, keep going" was missed once and sat on a card for 4 s twice.)

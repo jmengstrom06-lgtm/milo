@@ -31,7 +31,7 @@ describe("talk speed", () => {
     setTalkSpeed(1);
   });
   it("says what changed", () => {
-    expect(speedLine(1, 0.9, -1)).toBe("Okay, slower.");
+    expect(speedLine(1, 0.9, -1)).toBe("Sure, I'll slow down.");
     expect(speedLine(0.8, 0.8, -1)).toBe("That's as slow as I go.");
     expect(speedLine(1.2, 1.2, 1)).toBe("That's as fast as I go.");
     expect(speedLine(0.8, 1, 0)).toBe("Okay, back to normal speed.");
@@ -41,7 +41,7 @@ describe("talk speed", () => {
 describe("asking for it", () => {
   it("the whole ask, with or without his name", () => {
     for (const s of ["Slow down.", "Milo, slow down", "Can you talk slower please", "Milo, you're talking too fast", "Not so fast."]) expect(talkSpeedAsked(s), s).toBe(-1);
-    for (const s of ["Talk faster.", "Milo, you can talk faster", "Speak a little faster"]) expect(talkSpeedAsked(s), s).toBe(s === "Speak a little faster" ? null : 1);
+    for (const s of ["Talk faster.", "Milo, you can talk faster", "Speak a little faster"]) expect(talkSpeedAsked(s), s).toBe(1);
     expect(talkSpeedAsked("Milo, normal speed")).toBe(0);
   });
   it("not other things", () => {
@@ -74,5 +74,27 @@ describe("Dec 9 review", () => {
     expect(parse("slower", { inLesson: true, awaitingAnswer: true } as never).kind).not.toBe("talk_speed");
     expect(localCommand("Slower.", { lesson: true, waiting: true })).toBeNull();
     expect(localCommand("Slow down.", { lesson: true, waiting: true })).toBe("cmd:slower");
+  });
+});
+
+describe("Dec 9, second review", () => {
+  it("his own answer is never a speed command (an echo can't step it again)", () => {
+    for (const s of ["Sure, I'll slow down.", "Sure, I'll pick it up a little.", "Okay, slower.", "That's as slow as I go."]) expect(localCommand(s, { lesson: true, waiting: false }), s).toBeNull();
+  });
+  it("with no name, a bare 'slower' is never a speed command (it may be an answer)", () => {
+    for (const w of [false, true]) for (const s of ["Slower.", "Too fast.", "Faster."]) expect(localCommand(s, { lesson: true, waiting: w }), s).toBeNull();
+  });
+  it("the same phrases with or without his name", () => {
+    const L = { lesson: true, waiting: false };
+    for (const s of ["go slower", "that's too fast", "slow it down", "talk more slowly", "talk a little slower", "whoa slow down", "wait, slow down", "slow down, I can't keep up", "you talk too fast"]) {
+      expect(talkSpeedAsked(s), s).toBe(-1);
+      expect(localCommand(s, L), s).toBe("cmd:slower");
+    }
+    for (const s of ["talk normally", "go back to normal", "normal speed"]) expect(localCommand(s, L), s).toBe("cmd:normal_speed");
+    expect(localCommand("too slow", L)).toBeNull(); // (bare)
+    expect(localCommand("you're too slow", L)).toBe("cmd:faster");
+  });
+  it("a bare one with please or his name, while an answer is awaited, is still left to the lesson", () => {
+    for (const s of ["slower please", "Milo, slower"]) expect(parse(s, { inLesson: true, awaitingAnswer: true } as never).kind, s).not.toBe("talk_speed");
   });
 });

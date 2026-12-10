@@ -5210,7 +5210,7 @@ export default function App() {
         skipAhead();
         return;
       case "talk_speed":
-        void setTalkSpeed(intent.dir).then((line) => say(line).then(() => setBubble(null)));
+        void setTalkSpeed(intent.dir).then((line) => afterSpeedChange(line));
         return;
       case "repeat":
         if (lastSaid.current) say(lastSaid.current).then(() => setBubble(null));
@@ -5223,6 +5223,22 @@ export default function App() {
   };
 
   /** Do what the router decided. */
+  /** After "slow down" / "talk faster": he says it changed. If he was cut off saying something, he says that line
+   *  again (now at the new speed) and goes on from where he was, the way he does after hearing his own echo. Nothing
+   *  goes through the lesson decider (a "keep going" there could start the next part unasked). (Dec 9 review.) */
+  const afterSpeedChange = async (line: string) => {
+    const wasCut = interrupted.current;
+    const cut = lastSaid.current;
+    const r = resumeRef.current;
+    await say(line, { noBarge: true, aside: true });
+    if (!wasCut) return void setBubble(null);
+    interrupted.current = false;
+    if (cut) await say(cut, { noBarge: true });
+    if (resumeRef.current !== r) return; // (something else moved the lesson meanwhile)
+    resumeRef.current = null;
+    if (r) r();
+    else setBubble(null);
+  };
   /** "Stop": he stops talking, stays stopped, and the place in the lesson is kept for "keep going". */
   const pauseLesson = () => {
     stopRun.current++;
@@ -5747,15 +5763,15 @@ export default function App() {
       void lessonLineRef.current(text, "barge", heard);
     };
     e.onLocalCommand = (cmd) => {
-      if (cmd === "slower" || cmd === "faster") {
-        // Said in a lesson with no name. If it was said over him, he stopped (the barge-in): he says it changed, then
-        // picks the lesson back up, slower. Otherwise a short note shows, so a change nobody asked for is seen.
-        // (Dec 9 review: he used to sit silent after it.)
-        const wasTalkedOver = !!(e.bargedAt && Date.now() - e.bargedAt < 20000 && interrupted.current);
+      if (cmd === "slower" || cmd === "faster" || cmd === "normal_speed") {
+        // Said in a lesson with no name, on this Mac. Said over him: he stopped (the barge-in), so he says it changed,
+        // says the line he was cut off on again at the new speed, and goes on from there. Not said over him: a short
+        // note shows, so a change nobody asked for is seen. (Dec 9 reviews.)
         e.bargedAt = 0;
-        bb("route_instant", { kind: "talk_speed", dir: cmd, how: "on_mac", talkedOver: wasTalkedOver });
-        void setTalkSpeed(cmd === "slower" ? -1 : 1).then((line) => {
-          if (wasTalkedOver) return void say(line, { noBarge: true, aside: true }).then(() => { setBubble(null); lessonLineRef.current("keep going", "mac"); });
+        bb("route_instant", { kind: "talk_speed", dir: cmd, how: "on_mac", cut: interrupted.current });
+        const dir = cmd === "slower" ? -1 : cmd === "faster" ? 1 : 0;
+        void setTalkSpeed(dir).then((line) => {
+          if (interrupted.current) return void afterSpeedChange(line);
           setBubble(line);
           setTimeout(() => setBubble((b) => (b === line ? null : b)), 4000);
         });
@@ -6142,7 +6158,7 @@ export default function App() {
           !connects &&
           (!!fastDecide(tt, { kitOpen: null, researchOpen: false, toolOpen: false, lessonOpen: !!lessonRef.current, hasLastAnswer: false }) ||
             !!lectureCommand(tt) || // "class is over" is never the end of the last sentence
-            ["undo", "activity", "feedback", "paper"].includes(parse(tt, { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind) ||
+            ["undo", "activity", "feedback", "paper", "talk_speed"].includes(parse(tt, { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind) ||
             !!parseHomework(tt) ||
             !!parseRadar(tt, !!radarViewRef.current) ||
             (!!gpRef.current && !!parsePlanVoice(tt, !!lessonRef.current)) ||
