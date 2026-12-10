@@ -5,6 +5,7 @@
 // No model yet, or it failed: the line is dropped, never sent "just this once". Nothing heard is logged or saved.
 // (Dec 3 2026: hands-free streamed 15 minutes of a class to the cloud and saved clips of it.)
 
+import { isBareSpeed, talkSpeedAsked } from "./talkSpeed";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -36,7 +37,7 @@ export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavaila
 /** A lesson control heard ON this Mac ("next", "go back", "repeat that", "just do part C"), only while a lesson's
  *  parts are up. Dec 6: in hands-free every line needed "Milo", so "next" after "Ready for part B?" was dropped and
  *  Jake had to click. The words never leave this Mac: only the control does (it moves the box, nothing else). */
-export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | "resume" | `part:${string}` | `only:${string}`}`;
+export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | "resume" | "slower" | "faster" | "normal_speed" | `part:${string}` | `only:${string}`}`;
 import { lessonLine } from "./lessonLine";
 export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; barged?: boolean; about?: string };
 /** A line said over him during a lesson that this Mac judged to be for him and about the lesson (lessonLine.ts):
@@ -88,6 +89,10 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // (Dec 8, the fake student: "hold on a second", "stop stop stop" and "hold on hold on" were not heard as stop,
   // because this list was its own and padding was only allowed around moves. One rule now: the lesson decider's
   // isStop, alone or with the same padding a move may have.)
+  // "slow down" / "talk faster" / "normal speed" during a lesson: how fast he talks, set on this Mac (Dec 9). Never
+  // a bare "slower" / "too fast": with no name it could be an answer ("faster or slower?").
+  const sp = isBareSpeed(t) ? null : talkSpeedAsked(t);
+  if (sp !== null) return sp < 0 ? "cmd:slower" : sp > 0 ? "cmd:faster" : "cmd:normal_speed";
   if (isStop(t)) return "cmd:stop";
   // "Keep going" / "continue": he picks up where he stopped. Heard on this Mac, no name needed, nothing sent.
   // (Dec 8, Jake: "Milo, keep going" was missed once and sat on a card for 4 s twice.)

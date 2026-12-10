@@ -18,7 +18,7 @@ export const PICK_AREA = /^(?:milo,?\s*)?(?:let me (?:pick|choose|select|show yo
 export const CLEAR_AREA = /^(?:milo,?\s*)?(?:(?:look at|use) (?:the |my )?(?:whole|entire|full) screen(?: again)?|forget (?:the |that |my )?(?:area|box|part)|clear (?:the |my )?(?:area|box))[\s.!?]*$/i;
 
 /** Commands that run right away without asking the AI router. Everything else, the router decides. */
-const SURE = new Set(["hush", "yes", "no", "resume", "undo", "activity", "feedback", "paper", "week", "home", "handle", "d2lclass", "checkwork", "edit_paper", "cite", "cite_page", "discussion", "reading", "repeat"]);
+const SURE = new Set(["hush", "yes", "no", "resume", "undo", "activity", "feedback", "paper", "week", "home", "handle", "d2lclass", "checkwork", "edit_paper", "cite", "cite_page", "discussion", "reading", "repeat", "talk_speed"]);
 // NOT "goto" or "mode": a line that only mentions a part ("why do we divide in part a?") or a way of helping is
 // not surely a move. Dec 8, Jake's Mac: that question was taken as "go to part A" by the keyword guess and never
 // reached the lesson decider; "Milo, why do we divide..." moved him to part B. With a lesson open the decider

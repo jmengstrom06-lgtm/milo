@@ -18,6 +18,10 @@ export function setFreeVoice(on: boolean) {
   try { localStorage.setItem("milo.freeVoice", on ? "1" : "0"); } catch {}
   if (on) cache.clear();
 }
+/** Lines already made at the old speed: made again at the new one ("slow down"). */
+export function clearVoiceCache() {
+  cache.clear();
+}
 /** Called once when ElevenLabs stops working (e.g. out of credits), so Milo can say so. */
 export let onVoiceTrouble: (reason: "quota" | "key") => void = () => {};
 export function setVoiceTroubleHandler(fn: (reason: "quota" | "key") => void) {
