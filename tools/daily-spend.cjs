@@ -96,8 +96,12 @@ const capOf = (v, d) => {
   const n = Number(String(v ?? "").trim());
   return String(v ?? "").trim() && isFinite(n) && n > 0 ? n : d;
 };
-/** The daily cap: MILO_DAILY_MAX_USD, else $5. A bad value means the default, never "no cap". (pure) */
-const dailyCap = (env = process.env) => capOf(env.MILO_DAILY_MAX_USD, DAILY_DEFAULT);
+/** One-day raises Jake approved, by Chicago day. Each ends by itself at midnight; the monthly cap still holds.
+ *  (Dec 10: $30 so four reviewed changes waiting on the $8 cap can merge the same day.) */
+const DAY_RAISES = { "2026-12-10": 30 };
+/** The daily cap: MILO_DAILY_MAX_USD, else $5, or a one-day raise for today if higher. A bad value means the
+ *  default, never "no cap". (pure) */
+const dailyCap = (env = process.env, now = Date.now()) => Math.max(capOf(env.MILO_DAILY_MAX_USD, DAILY_DEFAULT), DAY_RAISES[chicagoDay(now)] || 0);
 /** The monthly cap: MILO_MONTH_MAX_USD, else $90. (pure) */
 const monthCap = (env = process.env) => capOf(env.MILO_MONTH_MAX_USD, MONTH_DEFAULT);
 
@@ -407,4 +411,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { runReserve, worstCase, FREE_JOBS, UNKNOWN_JOB, jobCost, inflightCost, withReserve, AI_WORKFLOWS, nightlyPlan, EXPECTED, SAMPLE_SHARE, expectedCost, logTotal, artifactName, costFromName, chicagoDay, todayTotal, monthTotal, totals, monthStart, dailyCap, monthCap, decide, decideBoth, PREFIX };
+module.exports = { DAY_RAISES, runReserve, worstCase, FREE_JOBS, UNKNOWN_JOB, jobCost, inflightCost, withReserve, AI_WORKFLOWS, nightlyPlan, EXPECTED, SAMPLE_SHARE, expectedCost, logTotal, artifactName, costFromName, chicagoDay, todayTotal, monthTotal, totals, monthStart, dailyCap, monthCap, decide, decideBoth, PREFIX };
