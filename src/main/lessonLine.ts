@@ -43,7 +43,13 @@ const ASKS_ABOUT = /\b(?:come from|where did|why|how)\b/;
 /** "why is it only nine months?" / "why three days and not five?" (Dec 9, Jake's recorded lines): whisper writes
  *  small numbers as words. A number word counts like a digit only with a unit of the work next to it, and never
  *  with a person or thing from outside the work ("why is my mom's flight three hours late"). */
-const NUM_UNIT = /\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand) (?:days?|weeks?|months?|years?|units?|percent|dollars?|cents?|cans?|items?|shares?)\b/;
+const NW = "(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand)";
+const UNITS = "(days?|weeks?|months?|years?|units?|percent|dollars?|cents?|cans?|items?|shares?)";
+/** Only this narrow shape, the whole line: "(wait) why is it (only) nine months", "why is it three days and not
+ *  five". (Dec 9, second review: "why are we leaving in two days" / "why is the lease twelve months" stay here.) */
+const NUM_UNIT = new RegExp(`^(?:(?:wait|so|ok|okay|but|um|uh) )*why is it (?:only |just )?${NW} ${UNITS}(?: and not ${NW}(?: \\1)?)?$`);
+/** ...and the unit is one the problem itself uses ("five-day week" -> days). */
+const unitInAbout = (unit: string, about: string) => new RegExp(`\\b${unit.replace(/s$/, "")}s?\\b`).test(about.toLowerCase());
 /** Business words people also use outside class ("how much are your expenses", "what's the markup on those
  *  shoes"): they count only with a word shared with the problem, or pointing at a step. (Dec 9 review.) */
 const WEAK = /\b(?:inventory|revenues?|expenses?|liabilit\w*|equity|ledger|balance sheet|income statement|gross profit|net income|break ?even|markup|margins?|prepaid)\b/;
@@ -74,13 +80,16 @@ export function lessonLine(text: string, about: string): boolean {
   const theirs = new Set(content(about));
   const shared = new Set(content(raw).filter((w) => theirs.has(w))).size;
   const points = POINTS.test(t);
-  // (a weak word needs ANOTHER word shared with the problem: "inventory" alone is shared with an inventory lesson)
+  const nu = NUM_UNIT.exec(t.replace(/[.']/g, ""));
+  const numUnit = !!nu && !OUTSIDE.test(t) && unitInAbout(nu[1], about);
+  // (a weak word needs TWO other words shared with the problem, or a step pointed at: "inventory" alone is shared
+  //  with an inventory lesson, and "store" or "year" with most problems. Dec 9, second review.)
   const sharedOther = new Set(content(raw).filter((w) => theirs.has(w) && !WEAK.test(w))).size;
-  const math = MATH.test(t) || (WEAK.test(t) && (points || sharedOther >= 1));
+  const math = MATH.test(t) || (WEAK.test(t) && (points || sharedOther >= 2));
   // (Review, Dec 8, second pass: one math word alone let "how do I add you on snapchat" and "what percent is your
   // phone at" through. A math word with nothing else tying the line to the lesson does not count when the line
   // names a person or a thing from outside the work.)
   const mathAlone = math && !points && shared < 1 && OUTSIDE.test(t);
-  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || ((NUMBER_ASKED.test(t) || (NUM_UNIT.test(t) && !OUTSIDE.test(t))) && ASKS_ABOUT.test(t)))) return true;
+  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || ((NUMBER_ASKED.test(t) || numUnit) && ASKS_ABOUT.test(t)))) return true;
   return math && (points || shared >= 1);
 }

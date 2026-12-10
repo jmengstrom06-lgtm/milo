@@ -334,7 +334,10 @@ export function parseLessonNav(raw: string, ctx: { waiting?: boolean } = {}): Na
   // "Do part B for me" / "solve part c for me" asks him to DO it, not to go there and keep teaching (Dec 7,
   // Jake's Mac: said twice, and both times he went on teaching part B). Not a move: the usual road decides.
   if (/\b(?:do|solve|finish|answer|complete)\b.*\bfor me\b|\bgive me the answer\b/.test(raw.toLowerCase())) return null;
-  if (/^(?:next|next (?:part|one|step)|go (?:on )?to the next (?:part|one)|on to the next (?:part|one)|go next|move on|go forward|forward|skip this part|skip this one|skip this|skip that|skip it|skip that one)$/.test(t)) return { kind: "next" };
+  if (/^(?:next|next (?:part|one|step)|go (?:on )?to the next (?:part|one)|on to the next (?:part|one)|go next|move on|go forward|forward|skip this part)$/.test(t)) return { kind: "next" };
+  // "skip this one" (Dec 9, Jake's clips) mid-part. Right after "Ready for part B?" it more likely means skip B, so
+  // there it is not a move: the lesson decides. (Bare "skip it" is not a move at all: a roommate says it about a song.)
+  if (!ctx.waiting && /^(?:skip this one|skip that one)$/.test(t)) return { kind: "next" };
   // "keep going" / "continue" mean next only when he is waiting on "Ready for part B?" (mid-part they resume the line he was on)
   if (ctx.waiting && /^(?:go on|go ahead|continue|keep going|carry on)$/.test(t)) return { kind: "next" };
   if (ctx.waiting && /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright) )*(?:yes|yeah|yep|yup|sure|ready|i'?m ready|ok|okay|go|do it|let'?s go|go for it|i am ready|let'?s do it)$/.test(raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim())) return { kind: "next" };

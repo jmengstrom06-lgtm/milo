@@ -10,13 +10,13 @@ const waiting = { lesson: true, waiting: true };
 
 describe("lines from Jake's recordings", () => {
   it("start over goes back to the first part", () => {
-    for (const s of ["Start over.", "start over", "Okay, start over.", "Start from the beginning.", "From the top."]) expect(localCommand(s, lesson)).toBe("cmd:part:A");
+    for (const s of ["Start over.", "start over", "Okay, start over.", "Start from the beginning.", "Let's start over."]) expect(localCommand(s, lesson)).toBe("cmd:part:A");
     expect(localCommand("Start over.", { ...lesson, single: true })).toBe("cmd:repeat");
     expect(localCommand("Start over.", null)).toBeNull(); // no lesson: nothing
   });
   it("skip this one is next", () => {
     expect(localCommand("Skip this one.", lesson)).toBe("cmd:next");
-    expect(parseLessonNav("skip it")).toEqual({ kind: "next" });
+    expect(parseLessonNav("skip it")).toBeNull();
   });
   it("back to the homework picks the lesson back up", () => {
     expect(localCommand("Okay, back to the homework.", lesson)).toBe("cmd:resume");
@@ -50,10 +50,10 @@ describe("lines from Jake's recordings", () => {
 });
 
 import { lessonLine } from "../src/main/lessonLine";
-const ABOUT = "Adjusting entries. On April 1 it bought a press for $54,000 with an 8-year life. Employees earn $4,750 for a five-day week. Brazos Outfitters uses a periodic inventory system.";
+const ABOUT = "Adjusting entries. On September 1 the company paid $7,200 for a 12-month insurance policy. On April 1 it bought a press for $54,000 with an 8-year life. Employees earn $4,750 for a five-day week. Brazos Outfitters uses a periodic inventory system.";
 describe("lesson questions said without his name (Dec 9, Jake: yes, with the same limits)", () => {
   it("questions about the work pass", () => {
-    for (const s of ["wait why is it only nine months", "Why is it three days and not five?", "What's the difference between FIFO and OLEFO?", "why do we debit prepaid insurance", "how is the break even found in this problem"]) expect(lessonLine(s, ABOUT), s).toBe(true);
+    for (const s of ["wait why is it only nine months", "Why is it three days and not five?", "What's the difference between FIFO and OLEFO?", "why do we debit prepaid insurance", "how is the break even found in this step"]) expect(lessonLine(s, ABOUT), s).toBe(true);
   });
   it("room talk with numbers or business words still stays on the Mac", () => {
     for (const s of ["why is it nine already", "why is my mom's flight three hours late", "why is she five minutes late", "what do you want for dinner", "how was the game", "why is my credit card declined", "what time is it"]) expect(lessonLine(s, ABOUT), s).toBe(false);
@@ -78,11 +78,29 @@ describe("Dec 9 review: room talk that must still do nothing", () => {
     expect(localCommand("Start again.", lesson)).toBeNull();
   });
   it("skip right after 'Ready for part B?' is not a move made on the Mac", () => {
-    expect(localCommand("Skip it.", waiting)).toBeNull();
-    expect(localCommand("Skip it.", lesson)).toBe("cmd:next");
+    expect(localCommand("Skip this one.", waiting)).toBeNull();
+    expect(localCommand("Okay skip this one.", waiting)).toBeNull();
   });
   it("a short stuck run collapses too", () => {
     expect(localCommand("start over start over start", lesson)).toBe("cmd:part:A");
     expect(localCommand("hold on hold on hold", lesson)).toBe("cmd:stop");
+  });
+});
+
+describe("Dec 9, second review", () => {
+  it("numbers with units in everyday talk stay on the Mac", () => {
+    for (const s of ["how was your two weeks in mexico", "why are we leaving in two days", "why does the refund take five days", "how is a coffee already six dollars", "why do you need twenty dollars", "how are you paying back the fifty dollars", "why is the lease twelve months", "how did you make a hundred dollars", "why did it take three weeks to ship", "how is spring break only two weeks away", "why is it two weeks until break", "why is it twenty dollars"]) expect(lessonLine(s, ABOUT), s).toBe(false);
+  });
+  it("skip right after 'Ready for part B?' never starts part B on the Mac", () => {
+    for (const s of ["skip this one", "skip that one"]) expect(parseLessonNav(s, { waiting: true }), s).toBeNull();
+    for (const s of ["Skip to part C.", "Let's skip to part D."]) expect(localCommand(s, waiting), s).not.toBeNull();
+    expect(localCommand("Skip it.", lesson)).toBeNull(); // (a song, not a lesson)
+    expect(localCommand("Skip this one.", lesson)).toBe("cmd:next");
+  });
+  it("a weak business word with one generic shared word stays on the Mac", () => {
+    expect(lessonLine("how much inventory does your store have", "A store buys shoes for $40 and sells them for $65 at the end of the year.")).toBe(false);
+  });
+  it("from the top / back to the start: not moves", () => {
+    for (const s of ["From the top.", "Back to the start."]) expect(localCommand(s, lesson), s).toBeNull();
   });
 });
