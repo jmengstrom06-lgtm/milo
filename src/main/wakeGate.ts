@@ -63,7 +63,26 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   t = t.replace(/^(?:(?:ok|okay|um|uh|alright|all right|so|and|now|please) )+/, "").replace(/(?: (?:please|now|thanks|thank you))+$/, "");
   if (/^(?:necks|nex|nexts|next up|next please|next 1|the next one|next question|next problem)$/.test(t)) t = "next";
   if (/^(?:goback|go bak|go bac|go backward|go backwards|go back please|go back 1|back 1)$/.test(t)) t = "go back";
+  // Dec 9, Jake's 150 recorded lines: on a short clip whisper can get stuck and write the same words over and over
+  // ("hold on hold on hold on ..." 70 times), and the line was thrown out as too long. The same phrase back to
+  // back is one phrase.
+  t = collapseRepeats(t);
   if (!t || t.split(" ").length > 7) return null;
+  // "skip this one" right after "Ready for part B?" most likely means skip B, not "go to B": not a move made here
+  // (with padding around it either). The lesson, which knows where it is, decides. (Dec 9 review.)
+  if (ctx.waiting && /\bskip (?:(?:this|that) (?:one|step)|ahead)\b/.test(t)) return null;
+  // "Start over" / "from the top": back to the first part ("repeat" when the lesson has no parts). (Dec 9: 0 of 3.)
+  if (/^(?:start over|start from the (?:beginning|top|start)|start (?:it|the lesson|the problem) over|go back to the (?:beginning|start)|let'?s start over)$/.test(t)) return ctx.single ? "cmd:repeat" : "cmd:part:A";
+  // A part said after a correction: "go to, no wait, do part C" / "no, I said part C" (Dec 9). Only the part
+  // named last counts, and only when the line ends on it. ("no way": how whisper wrote "no wait" on Jake's clip.)
+  // (anchored: a lead-in move, then the correction, then the part. A bare "no" counts only before "I said" / a verb,
+  //  so "there's no part C" or "wait, there is no part B" never move him. Dec 9 review.)
+  const CORR = "(?:no way|no wait|wait|i said|i mean|i meant|actually|sorry|no(?= (?:i said|i mean|i meant|do|go to|teach|skip to|jump to)\\b))";
+  const fix = new RegExp(`^(?:(?:go to|do|teach|skip to|jump to|go back to)(?: the)?(?: part [a-z0-9]+)? )?${CORR}(?: ${CORR})* ((?:just |only )?(?:do |go to |teach |skip to |jump to )?(?:the )?part [a-z0-9]+(?: only| alone)?)$`).exec(t);
+  if (fix && !ctx.single) {
+    const got = parseLessonNav(fix[1], {});
+    if (got?.kind === "part") return `cmd:${got.only ? "only" : "part"}:${got.label.slice(0, 4)}`;
+  }
   // "Stop" / "wait" / "hold on": he stops talking. Heard on this Mac, no name needed, nothing sent; the worst a
   // stranger's "stop" can do is pause him. (Dec 7, Jake: "saying stop while he's talking didn't work".)
   // (Dec 8, the fake student: "hold on a second", "stop stop stop" and "hold on hold on" were not heard as stop,
@@ -73,7 +92,8 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // "Keep going" / "continue": he picks up where he stopped. Heard on this Mac, no name needed, nothing sent.
   // (Dec 8, Jake: "Milo, keep going" was missed once and sat on a card for 4 s twice.)
   if (isResume(t)) return "cmd:resume";
-  let nav = t.split(" ").length <= 5 ? parseLessonNav(t, { waiting: ctx.waiting }) : null;
+  // (whole-line moves are anchored, so a longer one is safe: "go on to the next part" is 6 words)
+  let nav = t.split(" ").length <= 7 ? parseLessonNav(t, { waiting: ctx.waiting }) : null;
   // Dec 7, Jake's Mac: "go back" (0.4 s of voice) came out of the on-device check as 4 words, then as 6, and was
   // dropped both times; the third time it came out as 2 words and worked. Whisper pads a very short clip (a
   // "thank you" on the end, the phrase twice, a stray word before it). So: the control at the start or the end
@@ -98,6 +118,25 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   if (ctx.single && nav.kind !== "repeat") return null;
   if (nav.kind === "part") return `cmd:${nav.only ? "only" : "part"}:${nav.label.slice(0, 4)}`;
   return `cmd:${nav.kind}`;
+}
+/** The same phrase said (or written by whisper) back to back, once: "hold on hold on hold on" -> "hold on". (pure) */
+export function collapseRepeats(t: string): string {
+  const w = t.split(" ").filter(Boolean);
+  for (let n = 1; n <= Math.min(6, Math.floor(w.length / 2)); n++) {
+    if (w.length % n) continue;
+    const head = w.slice(0, n).join(" ");
+    let same = true;
+    for (let i = n; i < w.length && same; i += n) same = w.slice(i, i + n).join(" ") === head;
+    if (same) return head;
+  }
+  // a stuck run cut off mid-phrase at the end ("start over start over ... start"): drop the stray tail
+  for (let n = 1; n <= 6 && n * 2 < w.length; n++) {
+    const head = w.slice(0, n).join(" ");
+    let i = n;
+    while (i + n <= w.length && w.slice(i, i + n).join(" ") === head) i += n;
+    if (i >= n * 2 && w.length - i < n && w.slice(i).every((x, k) => x === w[k])) return head;
+  }
+  return w.join(" ");
 }
 export const WAKE_CHECK_MS = 8000; // a wake check that takes longer than this counts as "no"
 

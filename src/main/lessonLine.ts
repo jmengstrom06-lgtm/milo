@@ -40,12 +40,22 @@ const OPENS = /^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*(?:why|how|where|what
 /** "where did 1.96 come from": a number, asked about. */
 const NUMBER_ASKED = /\d/;
 const ASKS_ABOUT = /\b(?:come from|where did|why|how)\b/;
+/** "why is it only nine months?" / "why three days and not five?" (Dec 9, Jake's recorded lines): whisper writes
+ *  small numbers as words. A number word counts like a digit only with a unit of the work next to it, and never
+ *  with a person or thing from outside the work ("why is my mom's flight three hours late"). */
+const NW = "(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|thousand)";
+const UNITS = "(days?|weeks?|months?|years?|units?|percent|cans?|items?|shares?)"; // (no dollars / cents: every accounting problem has them, and "why is it twenty dollars?" is price talk)
+/** Only this narrow shape, the whole line: "(wait) why is it (only) nine months", "why is it three days and not
+ *  five". (Dec 9, second review: "why are we leaving in two days" / "why is the lease twelve months" stay here.) */
+const NUM_UNIT = new RegExp(`^(?:(?:wait|so|ok|okay|but|um|uh) )*why is it (?:only |just )?${NW} ${UNITS}(?: and not ${NW}(?: \\1)?)?$`);
+/** ...and the unit is one the problem itself uses ("five-day week" -> days). */
+const unitInAbout = (unit: string, about: string) => new RegExp(`\\b${unit.replace(/s$/, "")}s?\\b`).test(about.toLowerCase());
 
 /** People and things from outside the work. It only bites when the line has a math word and NOTHING else ties it
  *  to the lesson (no word shared with the problem, no pointing at a step). A word problem about Maria's net income
  *  shares its words with a question about her net income, so that question still passes. (he / she / him / her
  *  stay in: without them "what's the probability she's pregnant" left the Mac. Third review, Dec 9.) */
-const OUTSIDE = /\b(?:he|she|him|her|mom|dad|mother|father|brother|sister|friend|roommate|phone|snapchat|instagram|tiktok|chat|rent|relationship|girlfriend|boyfriend|doctor|add you|game|dinner)\b/;
+const OUTSIDE = /\b(?:he|she|him|her|mom|dad|mother|father|brother|sister|friend|roommates?|card|bank|loan|car|truck|insta|phone|snapchat|instagram|tiktok|chat|rent|relationship|girlfriend|boyfriend|doctor|add you|game|dinner)\b/;
 
 /** Is this line (already read on this Mac) plainly said to him about the lesson? `about` = the lesson's own words
  *  (its topic and the problem's printed text), which never leave the Mac for this. (pure)
@@ -56,7 +66,10 @@ export function lessonLine(text: string, about: string): boolean {
   const n = t.split(" ").filter(Boolean).length;
   if (n < 1 || n > 30) return false;
   // a control: stop, keep going, a move, explain again, do it, a part by name
-  if (isStop(raw) || isResume(raw) || isReexplain(raw) || isDoIt(raw) || parseLessonNav(raw, {}) || (wantedPart(raw) && n <= 8)) return true;
+  // (the moves added Dec 9, "skip this one" / "skip ahead" / "go back a step", are made on this Mac or not at all:
+  //  they never go on as text. "skip that one" is music talk too. Final review, Dec 9.)
+  const macOnly = /\bskip (?:(?:this|that) (?:one|step)|ahead)\b|\b(?:go back a step|go back one step|back a step|previous step|the step before)\b/.test(t);
+  if (isStop(raw) || isResume(raw) || isReexplain(raw) || isDoIt(raw) || (!macOnly && parseLessonNav(raw, {})) || (wantedPart(raw) && n <= 8)) return true;
   // "explain that again" / "can you go over that part one more time" (the whole line, nothing after it)
   if (/^(?:(?:can|could|would) you |please )?(?:explain|go over) (?:that|this|it)(?: part| step)?(?: again| one more time| differently| a different way| slower)?$/.test(t.replace(/[.']/g, ""))) return true;
   // a question, and it is about the work
@@ -66,11 +79,17 @@ export function lessonLine(text: string, about: string): boolean {
   if (/^(?:(?:wait|so|ok|okay|but|and|um|uh) )*(?:how|where|why) (?:did|do|does) (?:you|we|that|it|this) (?:get|do|come from|come up with)(?: (?:that|this|it))?(?: number| answer| part| step)?$/.test(t.replace(/[.']/g, ""))) return true;
   const theirs = new Set(content(about));
   const shared = new Set(content(raw).filter((w) => theirs.has(w))).size;
-  const math = MATH.test(t), points = POINTS.test(t);
+  const points = POINTS.test(t);
+  const nu = NUM_UNIT.exec(t.replace(/[.']/g, ""));
+  const numUnit = !!nu && !OUTSIDE.test(t) && unitInAbout(nu[1], about);
+  // (Class words such as "debit" or "depreciation" are not here on purpose: four reviews, Dec 9, found everyday
+  //  talk ("why did the bank debit me twice") passing every word rule tried. That needs a judge of meaning on this
+  //  Mac, not a list. Until then such a question needs his name.)
+  const math = MATH.test(t);
   // (Review, Dec 8, second pass: one math word alone let "how do I add you on snapchat" and "what percent is your
   // phone at" through. A math word with nothing else tying the line to the lesson does not count when the line
   // names a person or a thing from outside the work.)
   const mathAlone = math && !points && shared < 1 && OUTSIDE.test(t);
-  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || (NUMBER_ASKED.test(t) && ASKS_ABOUT.test(t)))) return true;
+  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || ((NUMBER_ASKED.test(t) || numUnit) && ASKS_ABOUT.test(t)))) return true;
   return math && (points || shared >= 1);
 }
