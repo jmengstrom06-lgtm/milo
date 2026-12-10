@@ -35,8 +35,11 @@ export function full(v: unknown, key = "", depth = 0): unknown {
       .replace(/\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g, "(jwt scrubbed)")
       // a secret inside a link ("feed.ics?token=..."), or after "Bearer" / "Token" (review, Dec 9)
       .replace(/([?&;](?:token|key|code|secret|password|auth|access_token|refresh_token|sig|signature|apikey|api_key)=)[^&#\s"']+/gi, "$1(scrubbed)")
-      // (only something that looks like a credential: 20+ characters, or a digit in it. "Basic accounting" stays.)
-      .replace(/\b(Bearer|Token|Basic)\s+(?=[\w.~+/=-]*\d|[\w.~+/=-]{20,})[\w.~+/=-]{8,}/gi, "$1 (scrubbed)")
+      // After "Bearer": any word of 6+ (it is a credential in a header; "bearer bonds" stays). After "Token" / "Basic":
+      // only what looks like one: a digit, 20+ characters, . / + = _ - inside, or a capital after the first letter
+      // (base64). "Basic accounting" and "Token economies" stay. (Review, Dec 9.)
+      .replace(/\b([Bb]earer|BEARER)\s+(?!bonds?\b)[\w.~+/=-]{6,}/g, "$1 (scrubbed)")
+      .replace(/\b([Tt]oken|TOKEN|[Bb]asic|BASIC)\s+(?=[\w.~+/=-]*\d|[\w.~+/=-]{20,}|[\w~]*[./+=_-][\w.~+/=-]|[A-Za-z][a-z0-9]*[A-Z])[\w.~+/=-]{6,}/g, "$1 (scrubbed)")
       .replace(/([?&;#](?:client_secret|code_verifier|id_token|authtoken|otp|pin)=)[^&#\s"']+/gi, "$1(scrubbed)")
       .replace(/\b(sb_secret_|ya29\.|AIza)[\w.-]{10,}/g, "$1(scrubbed)");
     return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) + `(+${s.length - MAX_TEXT} chars)` : s;

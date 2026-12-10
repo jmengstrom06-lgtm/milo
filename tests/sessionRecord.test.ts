@@ -42,6 +42,19 @@ describe("full record: what is kept", () => {
     expect(out).toContain("token=(scrubbed)");
     // ordinary words are not credentials (a replay needs the student's real words)
     expect(full("Basic accounting says assets equal liabilities plus equity. Token economies are a topic.")).toBe("Basic accounting says assets equal liabilities plus equity. Token economies are a topic.");
+    // (re-review, Dec 9: short credentials are still scrubbed; ordinary words still kept)
+    for (const [inp, out] of [
+      ["Authorization: Basic dXNlcjpwYXNz", "Authorization: Basic (scrubbed)"],
+      ["Bearer abc.def.ghi", "Bearer (scrubbed)"],
+      ["Bearer sk-proj-abc", "Bearer (scrubbed)"],
+      ["Bearer abcdefghij", "Bearer (scrubbed)"],
+      ["Token abc123", "Token (scrubbed)"],
+      ["Token 1234567890abcdef", "Token (scrubbed)"],
+      ["authorization: bearer abc123def456ghi", "authorization: bearer (scrubbed)"],
+      ["a basic understanding of bearer bonds", "a basic understanding of bearer bonds"],
+      ["the bearer of bad news", "the bearer of bad news"],
+      ["Token ring networks in 2024", "Token ring networks in 2024"],
+    ]) expect(full(inp), inp).toBe(out);
     expect(JSON.stringify(full("x sb_secret_abcdefghijkl ya29.abcdefghijklmnop AIzaSyA1234567890abcdef bearer abc123def456ghi #client_secret=zz9"))).not.toMatch(/abcdefghijkl|ya29\.abcdefghij|SyA123|abc123def|zz9/);
     const dir2 = path.join(dir, "record");
     const r = new SessionRecord(dir2, "sec", "0.0.0");
