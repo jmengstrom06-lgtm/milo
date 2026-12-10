@@ -5227,26 +5227,26 @@ export default function App() {
   };
 
   /** Do what the router decided. */
-  /** After "slow down" / "talk faster": he says it changed. If he was cut off saying something, he says that line
-   *  again (now at the new speed) and goes on from where he was, the way he does after hearing his own echo. Nothing
-   *  goes through the lesson decider (a "keep going" there could start the next part unasked). (Dec 9 review.) */
+  /** After "slow down" / "talk faster": he says it changed. If a lesson was cut off by it, he does what a "stop"
+   *  does: keeps the place and waits for "keep going" (Jake, Dec 10: the simple way; four reviews found the self-resume
+   *  restarting him when nobody asked). While a lesson line is playing and nothing was cut, a short note shows
+   *  instead, so his answer never talks over the lesson. */
   const afterSpeedChange = async (line: string) => {
-    // the cut is used only if it is fresh (20 s) and nothing stopped him since
     const c = cutRef.current;
     cutRef.current = null;
-    const fresh = !!c && Date.now() - c.at < 20000 && interrupted.current;
-    const stop0 = stopRun.current, part0 = partRun.current;
+    const cutLesson = !!c && Date.now() - c.at < 20000 && !!lessonRef.current && !!partCtl.current;
+    if (cutLesson) {
+      pauseLesson(); // (the place is kept: "keep going" picks it up, now at the new speed)
+      await say(`${line} Say keep going when you're ready.`, { noBarge: true, aside: true });
+      return void setBubble(null);
+    }
+    if (partCtl.current?.talking()) {
+      setBubble(line);
+      setTimeout(() => setBubble((b) => (b === line ? null : b)), 4000);
+      return;
+    }
     await say(line, { noBarge: true, aside: true });
-    if (!fresh || !c) return void setBubble(null);
-    if (stopRun.current !== stop0 || partRun.current !== part0) return; // (stopped or moved meanwhile)
-    interrupted.current = false;
-    if (c.line) await say(c.line, { noBarge: true });
-    if (stopRun.current !== stop0 || partRun.current !== part0) return;
-    // (read only now: the lesson saves its place after the cut line's own say has ended)
-    const r = resumeRef.current;
-    resumeRef.current = null;
-    if (r) r();
-    else setBubble(null);
+    setBubble(null);
   };
   /** "Stop": he stops talking, stays stopped, and the place in the lesson is kept for "keep going". */
   const pauseLesson = () => {
