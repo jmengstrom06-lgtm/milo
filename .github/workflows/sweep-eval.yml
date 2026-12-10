@@ -118,7 +118,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MILO_DAILY_MAX_USD: "8"
-          MILO_MONTH_MAX_USD: "90"
+          MILO_MONTH_MAX_USD: "250"
         run: node tools/daily-spend.cjs check "${{ steps.c.outputs.mode }}" '${{ steps.c.outputs.run }}'
 
   sweep:
@@ -153,7 +153,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MILO_DAILY_MAX_USD: "8"
-          MILO_MONTH_MAX_USD: "90"
+          MILO_MONTH_MAX_USD: "250"
         run: node tools/daily-spend.cjs check "${{ needs.changes.outputs.mode }}" '["sweep"]'
       - name: Worksheet bench (real AI)
         env:
