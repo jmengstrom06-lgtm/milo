@@ -92,7 +92,8 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // "Keep going" / "continue": he picks up where he stopped. Heard on this Mac, no name needed, nothing sent.
   // (Dec 8, Jake: "Milo, keep going" was missed once and sat on a card for 4 s twice.)
   if (isResume(t)) return "cmd:resume";
-  let nav = t.split(" ").length <= 5 ? parseLessonNav(t, { waiting: ctx.waiting }) : null;
+  // (whole-line moves are anchored, so a longer one is safe: "go on to the next part" is 6 words)
+  let nav = t.split(" ").length <= 7 ? parseLessonNav(t, { waiting: ctx.waiting }) : null;
   // Dec 7, Jake's Mac: "go back" (0.4 s of voice) came out of the on-device check as 4 words, then as 6, and was
   // dropped both times; the third time it came out as 2 words and worked. Whisper pads a very short clip (a
   // "thank you" on the end, the phrase twice, a stray word before it). So: the control at the start or the end

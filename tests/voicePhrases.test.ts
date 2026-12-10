@@ -104,3 +104,22 @@ describe("Dec 9, second review", () => {
     for (const s of ["From the top.", "Back to the start."]) expect(localCommand(s, lesson), s).toBeNull();
   });
 });
+
+describe("Dec 9, third review and the big-assistant phrase set", () => {
+  it("card, loan and phone talk with class words stays on the Mac", () => {
+    for (const s of ["where's my debit card?", "what's my debit card number?", "what's my debit pin?", "why was I debited twice?", "how do I pay with debit?", "how much depreciation on my truck?", "how does my loan amortize?", "what's the salvage value of my car?", "how much interest accrued on my card?", "which journal entry did you post on insta?", "why is it a straight line on the road?", "what's unearned income?"]) expect(lessonLine(s, ABOUT), s).toBe(false);
+    expect(lessonLine("why do we debit prepaid insurance", ABOUT)).toBe(true);
+    expect(lessonLine("how is the depreciation on the press found", ABOUT)).toBe(true);
+  });
+  it("the ways people steer a voice lesson (Gemini Live style) work without his name", () => {
+    const c = (s: string, w = false) => localCommand(s, w ? waiting : lesson);
+    expect(c("Go on to the next part.")).toBe("cmd:next");
+    expect(c("Skip ahead.")).toBe("cmd:next");
+    expect(c("Go back a step.")).toBe("cmd:back");
+    expect(c("Previous step.")).toBe("cmd:back");
+    expect(c("What's next?", true)).toBe("cmd:next");
+    expect(c("Sounds good.", true)).toBe("cmd:next");
+    expect(c("What's next?")).toBeNull(); // (mid-part it may be a question about the show on TV)
+    expect(c("Sounds good.")).toBeNull();
+  });
+});

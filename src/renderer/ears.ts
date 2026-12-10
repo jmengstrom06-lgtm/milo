@@ -1369,6 +1369,8 @@ export class Ears {
       void confirmP.then((r) => {
         if (this.mode === "off" || this.muted || gen !== this.micGen) return this.dropUnaddressed(seconds, { why: "mic_closed", level, userLevel, gated: true });
         if (r === "woke_fuzzy") return this.onWake(true, true); // a guess: chime only, nothing sent
+        // (a voice much quieter than the student's may still say "stop", never move the lesson. Dec 9 review.)
+        if (isCommand(r) && tooFar && r !== "cmd:stop") return this.dropUnaddressed(seconds, { why: "too_quiet_not_you", level, userLevel, gated: true });
         if (isCommand(r)) return seconds <= CMD_MAX_S && voiced * FRAME <= RATE * CMD_MAX_VOICED_S ? this.localCommand(r, seconds) : this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
         if (r !== "woke" && r !== "woke_alone") return this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
         this.onWake(true);
