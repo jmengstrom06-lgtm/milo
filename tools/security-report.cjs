@@ -22,13 +22,32 @@ function bucket(score, level) {
   return level === "error" ? "high" : level === "warning" ? "medium" : "low";
 }
 
-// A finding marked in the code as reviewed (`// codeql[rule-id]` on the line above it) counts as reviewed ONLY if
-// that rule and file are also listed, with a reason, in .github/codeql-reviewed.json, which Jake approves. A marker
-// on its own changes nothing, so no one can quietly silence an alert. (Dec 11)
-function codeql(sarifs, failOn = "critical", approved = []) {
+// A finding marked in the code as reviewed (`// codeql[rule-id]` on the line above it) counts as reviewed ONLY if it
+// matches an entry in .github/codeql-reviewed.json (Jake approves; on a PR, main's copy is used, so a PR can't
+// approve itself): same rule, same file, the flagged line still contains the entry's `line` text, and a real reason.
+// Each entry covers ONE finding: a second match counts as a normal finding. A marker on its own changes nothing.
+// GitHub's own code scanning ignores the marker: the alert there is dismissed by hand, with the same reason. (Dec 11)
+/** The text of a line in the repo (1-based), or "" if it can't be read. */
+function repoLine(file, n) {
+  try {
+    return fs.readFileSync(path.resolve(file), "utf8").split("\n")[n - 1] || "";
+  } catch {
+    return "";
+  }
+}
+function codeql(sarifs, failOn = "critical", approved = [], lineOf = repoLine) {
   const items = [];
   const reviewed = [];
-  const ok = new Set((Array.isArray(approved) ? approved : []).filter((a) => a && a.rule && a.file && a.why).map((a) => `${a.rule} ${a.file}`));
+  const entries = (Array.isArray(approved) ? approved : []).filter(
+    (a) => a && typeof a.rule === "string" && typeof a.file === "string" && a.file !== "?" && typeof a.line === "string" && a.line.trim().length >= 10 && String(a.why || "").trim().length > 20
+  );
+  const used = new Set();
+  /** The entry that approves this suppressed finding, or null. */
+  const approves = (rule, file, n) => {
+    const e = entries.find((a, i) => !used.has(i) && a.rule === rule && a.file === file && lineOf(file, n).includes(a.line));
+    if (e) used.add(entries.indexOf(e));
+    return e || null;
+  };
   for (const sarif of sarifs) {
     for (const run of sarif.runs || []) {
       const rules = new Map();
@@ -37,7 +56,7 @@ function codeql(sarifs, failOn = "critical", approved = []) {
         const rule = rules.get(res.ruleId) || {};
         const loc = res.locations?.[0]?.physicalLocation;
         const file = loc?.artifactLocation?.uri || "?";
-        if (res.suppressions?.length && ok.has(`${res.ruleId} ${file}`)) {
+        if (res.suppressions?.length && file !== "?" && approves(res.ruleId, file, loc?.region?.startLine || 0)) {
           reviewed.push(`${res.ruleId} ${file}:${loc?.region?.startLine || "?"}`);
           continue;
         }
@@ -134,7 +153,7 @@ function main(argv) {
   if (kind === "codeql") {
     const files = fs.existsSync(target) ? fs.readdirSync(target).filter((f) => f.endsWith(".sarif")).map((f) => path.join(target, f)) : [];
     if (!files.length) r = { code: 1, lines: ["CodeQL: no results file", `FAIL no .sarif file in ${target} (did the analysis run?)`], md: "### CodeQL\n\nNo results file: the analysis did not finish." };
-    else r = codeql(files.map((f) => readJson(f, {})), opt("fail-on", "critical"), readJson(path.join(__dirname, "..", ".github", "codeql-reviewed.json"), []));
+    else r = codeql(files.map((f) => readJson(f, {})), opt("fail-on", "critical"), readJson(opt("approved", path.join(__dirname, "..", ".github", "codeql-reviewed.json")), []));
   } else if (kind === "gitleaks") {
     const rep = readJson(target, null);
     r = rep ? gitleaks(rep, commitClassifier(opt("base", ""), opt("head", "HEAD"))) : { code: 1, lines: ["Gitleaks: no report", `FAIL no gitleaks report at ${target} (did the scan run?)`], md: "### Gitleaks\n\nNo report: the scan did not finish." };

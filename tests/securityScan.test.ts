@@ -149,7 +149,7 @@ describe("security status line", () => {
 });
 
 const report = require("../tools/security-report.cjs") as {
-  codeql: (sarifs: object[], failOn?: string, approved?: object[]) => { code: number; lines: string[]; md: string };
+  codeql: (sarifs: object[], failOn?: string, approved?: unknown, lineOf?: (file: string, n: number) => string) => { code: number; lines: string[]; md: string };
   gitleaks: (r: object, classify?: (commit: string) => string) => { code: number; lines: string[]; md: string };
   commitClassifier: (base: string, head?: string, cwd?: string) => (commit: string) => string;
   audit: (r: object | null) => { code: number; lines: string[]; md: string };
@@ -179,9 +179,11 @@ describe("security report", () => {
     ],
   };
 
-  const approvedC = [{ rule: "js/xss", file: "src/c.ts", why: "reviewed: input is a fixed list", approvedBy: "Jake" }];
+  const WHY = "reviewed: the input is a fixed list, never user text";
+  const approvedC = [{ rule: "js/xss", file: "src/c.ts", line: "el.innerHTML = SAFE[k]", why: WHY, approvedBy: "Jake" }];
+  const src = (file: string, n: number) => (file === "src/c.ts" && n === 2 ? "  el.innerHTML = SAFE[k]; // codeql[js/xss]" : file === "src/c.ts" && n === 9 ? "  el.innerHTML = other;" : "");
   it("CodeQL: counts by severity, fails only at the chosen level", () => {
-    const r = report.codeql([sarif], "high", approvedC);
+    const r = report.codeql([sarif], "high", approvedC, src);
     expect(r.code).toBe(1);
     expect(r.lines[0]).toContain("2 results (critical 0, high 1, medium 1, low 0)");
     expect(r.lines.slice(1, 3)).toEqual(["FAIL high js/xss src/b.ts:9 Cross-site scripting.", "note medium js/log-injection src/a.ts:4 Log entry depends on input."]);
@@ -190,24 +192,37 @@ describe("security report", () => {
     expect(report.codeql([sarif]).code).toBe(0); // default: only critical fails
     expect(report.codeql([{ runs: [{ tool: { driver: {} }, results: [] }] }]).code).toBe(0);
   });
-
-  it("CodeQL: a reviewed marker alone silences nothing; it must be approved, with a reason, for that rule and file", () => {
-    const n = (approved?: object[]) => report.codeql([sarif], "high", approved).lines[0];
+  it("CodeQL: a reviewed marker alone silences nothing; it must be approved for that rule, file AND line, with a reason", () => {
+    const n = (approved?: unknown, lineOf = src) => report.codeql([sarif], "high", approved, lineOf).lines[0];
+    const e = approvedC[0];
     expect(n()).toContain("3 results"); // marker in the code, not approved: still counted
-    expect(n([{ rule: "js/xss", file: "src/other.ts", why: "x" }])).toContain("3 results"); // other file
-    expect(n([{ rule: "js/log-injection", file: "src/c.ts", why: "x" }])).toContain("3 results"); // other rule
-    expect(n([{ rule: "js/xss", file: "src/c.ts" }])).toContain("3 results"); // no reason given
+    expect(n([{ ...e, file: "src/other.ts" }])).toContain("3 results"); // other file
+    expect(n([{ ...e, rule: "js/log-injection" }])).toContain("3 results"); // other rule
+    expect(n([{ ...e, why: undefined }])).toContain("3 results"); // no reason
+    expect(n([{ ...e, why: "                              " }])).toContain("3 results"); // blank reason
+    expect(n([{ ...e, line: undefined }])).toContain("3 results"); // no line given
+    expect(n([{ ...e, line: "fetch(" }])).toContain("3 results"); // line text too short to mean anything
+    expect(n(approvedC, () => "  el.innerHTML = userText; // codeql[js/xss]")).toContain("3 results"); // the line changed
+    for (const bad of [null, "x", {}, [null], 42]) expect(n(bad)).toContain("3 results"); // malformed list: fails closed
     expect(n(approvedC)).toContain("2 results");
-    // approved but with no marker in the code: the finding still counts (src/b.ts has no suppression)
-    expect(n([{ rule: "js/xss", file: "src/b.ts", why: "x" }])).toContain("3 results");
   });
-  it("the approved list in the repo: every entry names a rule, a file, a reason and who approved it", () => {
+  it("CodeQL: one entry covers one finding (a second marked finding on the same kind of line still counts)", () => {
+    const two = JSON.parse(JSON.stringify(sarif));
+    two.runs[0].results.push({ ruleId: "js/xss", suppressions: [{ kind: "inSource" }], message: { text: "x" }, locations: [{ physicalLocation: { artifactLocation: { uri: "src/c.ts" }, region: { startLine: 2 } } }] });
+    expect(report.codeql([two], "high", approvedC, src).lines[0]).toContain("3 results");
+  });
+  it("CodeQL: a finding with no file is never approved", () => {
+    const nofile = { runs: [{ tool: { driver: { rules: [{ id: "js/xss", properties: { "security-severity": "7.8" } }] } }, results: [{ ruleId: "js/xss", suppressions: [{ kind: "inSource" }], locations: [] }] }] };
+    expect(report.codeql([nofile], "high", [{ ...approvedC[0], file: "?" }], () => "el.innerHTML = SAFE[k]").code).toBe(1);
+  });
+  it("the approved list in the repo: each entry names a rule, a file, the exact line (still there), a reason and Jake", () => {
     const list = JSON.parse(fs.readFileSync(path.join(__dirname, "..", ".github", "codeql-reviewed.json"), "utf8")) as Record<string, string>[];
     expect(list.length).toBeGreaterThan(0);
     for (const a of list) {
       expect(a.rule).toMatch(/^js\//);
-      expect(fs.existsSync(path.join(__dirname, "..", a.file))).toBe(true);
-      expect(a.why.length).toBeGreaterThan(40);
+      const file = fs.readFileSync(path.join(__dirname, "..", a.file), "utf8");
+      expect(file.split("\n").filter((l) => l.includes(a.line))).toHaveLength(1);
+      expect(a.why.trim().length).toBeGreaterThan(40);
       expect(a.approvedBy).toBe("Jake");
     }
   });

@@ -148,8 +148,9 @@ async function run(cmd, args) {
       // (https, a /d2l/ or course-file /content/ path), only reading (GET). Never anything else, never sending anything.
       const href = String(args.url || "");
       if (!isAllowedD2lUrl(href)) throw new Error("Only D2L pages");
-      // Reviewed (Dec 11, CodeQL alert #11): only Milo's own app can send this (127.0.0.1, with a secret that changes
-      // every launch), and the address was just checked to be an https D2L page (/d2l/ or /content/), read with GET.
+      // Reviewed (Dec 11, CodeQL alert #11): the address was just checked to be an https D2L page (/d2l/ or
+      // /content/), read with GET, and the command came over the local connection to Milo (127.0.0.1, per-launch
+      // secret). Approved in .github/codeql-reviewed.json for this exact line.
       // codeql[js/request-forgery]
       const r = await fetch(href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "follow" });
       const type = r.headers.get("content-type") || "";
