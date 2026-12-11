@@ -58,6 +58,9 @@ export const OUTSIDE_SITE = /\b(mylab|mastering (physics|chemistry|biology|a&p|e
 const WRITING = /\b(journal(ing)?|essay|paper|reflection|reflective|report|memo|summary|response paper|analysis paper|proposal|policy brief|literature review|annotated bibliography|narrative|letter|blog post|op-?ed|case (study|analysis)|research assignment|write[- ]?up|position paper|critique|book review|article review)\b/i;
 const PROBLEMS = /\b(problem set|problems? \d|worksheet|exercises?\s+[a-z]?\d|homework \d+|questions? \d+(\s*-\s*\d+)?|calculat(e|ions)|solve|show (all )?(your )?work|journal entries and the trial balance)\b/i;
 const NOT_WRITTEN = /\b(slides?|presentation|powerpoint|video|record(ing)?|podcast|poster|in[- ]class|in person|lab (practical|session)|spreadsheet|excel)\b/i;
+// Short-answer question sets: "short answer" by name, or "answer ... in N sentences" in the text. Never a quiz, test, exam or discussion.
+const SHORT_ANSWER = /\bshort[- ]answers?\b|\banswer\b[^.?!:]{0,60}\b(sentences?|a few sentences)\b|\b\d+\s*(-|to)\s*\d+\s+sentences\b/i;
+const GRADED_OR_TALK = /\b(quiz(zes)?|tests?|exams?|midterms?|finals?|discussions?)\b/i;
 /** Sure cases decided by rules, so one flaky AI answer can't send Milo down the wrong path. Null = needs a look. (pure) */
 export function ruleSort(name: string, text: string): WorkType | null {
   const head = `${name} ${text.slice(0, 4000)}`;
@@ -67,6 +70,8 @@ export function ruleSort(name: string, text: string): WorkType | null {
   if (PROBLEMS.test(name)) return "problems";
   if (WRITING.test(head) && !PROBLEMS.test(head) && !NOT_WRITTEN.test(head)) return "writing";
   if (PROBLEMS.test(head) && !WRITING.test(head)) return "problems";
+  // Dec 10 bench: a short-answer question set came back "other" in 2 of 10 runs when one AI answer decided it. Last, so no earlier result changes.
+  if (SHORT_ANSWER.test(head) && !GRADED_OR_TALK.test(head) && !WRITING.test(head) && !NOT_WRITTEN.test(head)) return "problems";
   return null;
 }
 
