@@ -97,3 +97,47 @@ describe("'N-M sentences' alone does not make work problems (verifier: rule too 
     expect(ruleSort(name, text)).toBeNull();
   });
 });
+
+describe("review round 1: 'answer the question(s)' without a printed question set Milo can do is not problems", () => {
+  it.each([
+    ["Project Milestone 2", "Create a Tableau dashboard to answer the business question from Milestone 1. Submit a link."],
+    ["Milestone 2", "Design a study to answer the research question. Submit the design as a PDF."],
+    ["Lab 4", "Go to the lab, measure the pendulum period for five lengths, then answer the questions on the handout."],
+    ["Week 3 Questions", "Log in to InQuizitive and answer the questions for chapter 3."],
+    ["Program 2", "Write a Python program that reads sales.csv and prints the totals needed to answer the following questions."],
+    ["Assignment 3", "Write five pages (1500 words, double spaced, APA) that answer the following questions about a leader in the news."],
+    ["Team Charter", "With the team, meet and answer the following questions together: 1. When will we meet? 2. Who is the leader?"],
+    ["Site Visit", "Visit a local hotel and answer the following questions about what was observed."],
+    ["Chapter 6 Questions", "Answer the questions at the end of Chapter 6 in the textbook."],
+  ])("%s is not problems", (name, text) => expect(ruleSort(name, text)).not.toBe("problems"));
+});
+
+describe("review round 1: work that needs the student's own life is not problems (Milo must never invent it)", () => {
+  it.each([
+    ["Chapter 6 Short Answer", "Answer each question in 3-4 sentences. Your answers should draw on personal experience. 1. Describe a time a team let someone down. 2. What was learned from it?"],
+    ["Chapter 6 Short Answer", "Answer each question. 1. What is your work experience so far? 2. What is your work style?"],
+    ["Chapter 6 Short Answer", "Answer each question. 1. What is groupthink? 2. Provide a personal example of social loafing."],
+    ["Short Answer Responses", "Ask three family members about their jobs and answer the questions."],
+  ])("%s / %s is not problems", (name, text) => expect(ruleSort(name, text)).not.toBe("problems"));
+});
+
+describe("review round 1: graded or timed work with a neutral name is not problems", () => {
+  it.each([
+    ["Unit 2 Assessment", "This is a closed-book, timed assessment worth 20% of the course grade. Answer all questions without notes or outside help."],
+    ["Assessment 2", "Answer all questions. Time limit: 60 minutes. One attempt."],
+    ["Short Answer Practice", "Proctored via Respondus LockDown Browser. Answer each question: 1. What is a ledger? 2. What is a journal?"],
+  ])("%s is not problems", (name, text) => expect(ruleSort(name, text)).not.toBe("problems"));
+});
+
+describe("review round 1: a name with no instructions has no questions to answer", () => {
+  it("'Short Answer' with empty text is not problems", () => {
+    expect(ruleSort("Short Answer", "")).not.toBe("problems");
+  });
+});
+
+describe("review round 1: a printed, doable question set stays problems by rule", () => {
+  it.each([
+    ["Short Answer Questions", "Assignment: Short Answer Questions\nCourse: Organizational Behavior\nDue: Friday 11:59 PM\nPoints: 20\n\nAnswer each question in 3-4 sentences: 1. What is groupthink? 2. Give an example of social loafing from the chapter. 3. How can a leader reduce conflict?"],
+    ["Chapter 7 Questions", "Answer the following questions. 1. What is a bank reconciliation? 2. Why are cash controls needed? 3. What is petty cash?"],
+  ])("%s -> problems", (name, text) => expect(ruleSort(name, text)).toBe("problems"));
+});
