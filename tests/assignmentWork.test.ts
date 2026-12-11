@@ -79,3 +79,21 @@ describe("a too-wide short-answer rule must not catch other kinds of work", () =
     expect(ruleSort("Midterm Exam", "Answer the following questions: 1. What is groupthink? 2. Define loafing.")).toBeNull();
   });
 });
+
+describe("'N-M sentences' alone does not make work problems (verifier: rule too wide, these were null on main)", () => {
+  it.each([
+    ["Course Survey", "Please complete this end-of-term survey. Answer each survey item in a few sentences about your experience in the course, the pace, and the readings."],
+    ["Describe Your Market", "Describe your target market in 3-4 sentences."],
+    ["Elevator Pitch", "Describe your venture idea in 3-4 sentences and post it."],
+    ["Business Plan Section 1", "Describe your product in 3 to 4 sentences. Say who it is for and what it costs."],
+    ["Peer Review", "Give feedback in 3-4 sentences to your classmate's draft. Say one thing that works and one thing to improve."],
+    ["Entrepreneurship Interview", "Interview an entrepreneur in your community, then answer in 3-4 sentences each: how did they start, what was hardest, and what would they do differently?"],
+    ["Week 3 Check-in", "Write 5-7 sentences about your week and how your study habits are going."],
+    ["Introduce Yourself", "Introduce yourself in 3-4 sentences: where you are from, your major, and one fun fact."],
+    ["Why Your Major", "In 4 to 6 sentences, explain why you chose your major."],
+    ["Self-Evaluation", "Evaluate your own effort this term in 3-4 sentences. Say what you did well and what you will change."],
+  ])("%s is left unclear for the closer look, not problems", (name, text) => {
+    expect(ruleSort(name, text)).not.toBe("problems");
+    expect(ruleSort(name, text)).toBeNull();
+  });
+});
