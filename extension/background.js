@@ -148,6 +148,9 @@ async function run(cmd, args) {
       // (https, a /d2l/ or course-file /content/ path), only reading (GET). Never anything else, never sending anything.
       const href = String(args.url || "");
       if (!isAllowedD2lUrl(href)) throw new Error("Only D2L pages");
+      // Reviewed (Dec 11, CodeQL alert #11): only Milo's own app can send this (127.0.0.1, with a secret that changes
+      // every launch), and the address was just checked to be an https D2L page (/d2l/ or /content/), read with GET.
+      // codeql[js/request-forgery]
       const r = await fetch(href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "follow" });
       const type = r.headers.get("content-type") || "";
       // sent somewhere else (usually the school's sign-in page): report where, never pass that page back

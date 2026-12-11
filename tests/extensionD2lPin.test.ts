@@ -64,7 +64,7 @@ describe("extension d2l_fetch only reads D2L", () => {
   it("d2l_fetch uses the check and never returns an off-site page", () => {
     const body = src.slice(src.indexOf('case "d2l_fetch"'), src.indexOf('case "tabs"'));
     // (Dec 11: a plain yes/no check right before the fetch, on the exact string fetched, so code scanning sees it)
-    expect(body).toMatch(/const href = String\(args\.url \|\| ""\);\s*if \(!isAllowedD2lUrl\(href\)\) throw new Error\("Only D2L pages"\);\s*const r = await fetch\(href, \{ method: "GET"/);
+    expect(body).toMatch(/const href = String\(args\.url \|\| ""\);\s*if \(!isAllowedD2lUrl\(href\)\) throw new Error\("Only D2L pages"\);\s*(?:\/\/[^\n]*\n\s*)*const r = await fetch\(href, \{ method: "GET"/);
     expect(body).toMatch(/d2lHostOk\(new URL\(r\.url\)\.hostname\)\) return \{ s: 401, t: "", b: null/);
   });
 });
