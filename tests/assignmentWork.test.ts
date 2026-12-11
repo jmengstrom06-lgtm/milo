@@ -54,3 +54,28 @@ describe("a publisher's name is not an outside homework site (Nov 29 bench)", ()
     expect(ruleSort("Week 5", "Complete the Achieve homework for chapter 5.")).toBe("other");
   });
 });
+
+describe("a short-answer question set is problems by rule (Dec 10 bench: came back 'other' in 2 of 10 runs)", () => {
+  it.each([
+    ["Short Answer Questions", "Answer each question in 3-4 sentences: 1. What is groupthink? 2. Give an example of social loafing. 3. How can a leader reduce conflict?"],
+    ["Chapter 5 Short Answer", "Answer each question below in a few sentences."],
+    ["Chapter 3 Questions", "Answer in 2-3 sentences each: 1. What is social loafing? 2. Define cohesion. 3. Name one barrier to communication."],
+    ["Week 4 Check", "1. What is groupthink? 2. Give an example of social loafing. 3. How can a leader reduce conflict? Answer each in 3-4 sentences."],
+  ])("%s -> problems", (name, text) => expect(ruleSort(name, text)).toBe("problems"));
+});
+
+describe("a too-wide short-answer rule must not catch other kinds of work", () => {
+  it("an essay prompt that lists numbered requirements stays writing", () => {
+    expect(ruleSort("Assignment 6", "Write a 1000 word essay. 1. Include a thesis 2. Use 3 sources")).toBe("writing");
+  });
+  it("a reflection paper with guiding questions stays writing", () => {
+    expect(ruleSort("Reflection Paper", "Guiding questions: 1. What surprised you? 2. How will it change your habits? 3. What will you do next?")).toBe("writing");
+  });
+  it("a discussion post with numbered prompts stays unclear", () => {
+    expect(ruleSort("Week 6 Post", "Respond to the prompts: 1. What did you learn? 2. How does it apply to your life? Reply to two classmates.")).toBeNull();
+  });
+  it("a quiz or exam stays as it is today (unclear, never problems)", () => {
+    expect(ruleSort("Quiz 3", "Answer each question in 3-4 sentences: 1. What is groupthink? 2. Define loafing.")).toBeNull();
+    expect(ruleSort("Midterm Exam", "Answer the following questions: 1. What is groupthink? 2. Define loafing.")).toBeNull();
+  });
+});
