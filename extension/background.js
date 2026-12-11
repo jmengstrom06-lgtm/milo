@@ -120,6 +120,12 @@ function d2lHostOk(host) {
   host = String(host || "").toLowerCase();
   return D2L_HOSTS.some((d) => host.endsWith(d) && host.length > d.length);
 }
+/** Is this an address the extension is allowed to read: https, a D2L school host, a /d2l/ or /content/ path,
+ *  no user, password or port. A plain yes/no, checked right before the fetch, so code scanning can see the
+ *  fetched address was checked (CodeQL js/request-forgery, alert #11, Dec 11). */
+function isAllowedD2lUrl(href) {
+  return d2lUrlOk(href) !== null;
+}
 function d2lUrlOk(href) {
   let u;
   try {
@@ -140,9 +146,9 @@ async function run(cmd, args) {
     case "d2l_fetch": {
       // Read the student's D2L with the sign-in they already have in Chrome. Only D2L's own addresses
       // (https, a /d2l/ or course-file /content/ path), only reading (GET). Never anything else, never sending anything.
-      const u = d2lUrlOk(args.url);
-      if (!u) throw new Error("Only D2L pages");
-      const r = await fetch(u.href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "follow" });
+      const href = String(args.url || "");
+      if (!isAllowedD2lUrl(href)) throw new Error("Only D2L pages");
+      const r = await fetch(href, { method: "GET", credentials: "include", headers: { Accept: args.binary || args.text ? "*/*" : "application/json" }, redirect: "follow" });
       const type = r.headers.get("content-type") || "";
       // sent somewhere else (usually the school's sign-in page): report where, never pass that page back
       if (!d2lHostOk(new URL(r.url).hostname)) return { s: 401, t: "", b: null, url: r.url };
