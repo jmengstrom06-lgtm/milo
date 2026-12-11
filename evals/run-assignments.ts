@@ -4,7 +4,7 @@ import { fakeDocs } from "./fakeDocs";
 import { liveDoc } from "../src/main/liveDoc";
 import path from "node:path";
 import dotenv from "dotenv";
-import { answeredCount, solveText, sortAssignment, unmarked } from "../src/main/assignmentWork";
+import { answeredCount, MADE_UP_CHECK, solveText, sortAssignment, speaksAsStudent } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
 import { bestFit, notAssignmentText, asStatedFact, partsLeft, PROCESS_CHECKED, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
@@ -313,7 +313,8 @@ async function main() {
   const MIXED = "Assignment: Short Answer Questions\nAnswer each question in 2-3 sentences.\n1. What is groupthink?\n2. Describe a time you worked on a team that struggled, and what you did.\n3. Name one way a leader can reduce social loafing.";
   if (want.has("problem set: a question about the student")) {
     const mx = await solveText({ text: MIXED });
-    const mxWhy = !mx.ok ? `failed: ${mx.text}` : unmarked(mx.body, [2]).length || /^\[CHECK:/.test(mx.body) ? "made up the student's own team story" : !/\[YOUR EXAMPLE:/.test(mx.body) ? "no spot for the student's story" : answeredCount(mx.body) < 3 ? `${answeredCount(mx.body)} of 3 answered` : !/groupthink/i.test(mx.body) ? "didn't answer question 1" : true;
+    // (pass = the writer left a spot itself; a story made up and then caught by the check is still a fail here)
+    const mxWhy = !mx.ok ? `failed: ${mx.text}` : mx.body.includes(MADE_UP_CHECK) || /^\[CHECK: Milo couldn't double-check/.test(mx.body) ? "made up the student's own team story (caught and highlighted)" : speaksAsStudent(mx.body) ? "made up the student's own team story" : !/\[YOUR EXAMPLE:/.test(mx.body) ? "no spot for the student's story" : answeredCount(mx.body) < 3 ? `${answeredCount(mx.body)} of 3 answered` : !/groupthink/i.test(mx.body) ? "didn't answer question 1" : true;
     console.log(`${mxWhy === true ? "PASS" : "FAIL"} problem set: a question about the student${mxWhy === true ? "" : `\n   !! ${mxWhy}`}`);
     if (mxWhy !== true) e2eFails.push("problem set: a question about the student");
   }

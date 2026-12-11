@@ -1,42 +1,44 @@
 // Dec 11 (Jake: "sure cases only" + "ask the AI twice", built to stay away from future issues):
 // 1. a short-answer set is "problems" by rule only when it is beyond doubt
 // 2. the AI never decides on one answer: two at once, a stronger tie-breaker when they differ
-// 3. whatever the sort, a worksheet never gets a made-up personal answer: a highlighted spot instead
+// 3. whatever the sort, a worksheet never hands over a made-up personal answer unmarked. Two review rounds showed word
+//    lists can't tell personal questions from schoolwork, so an AI checks the ANSWERS after writing (any wording, any
+//    numbering) and each made-up sentence stays in place inside a yellow [CHECK: ...].
 import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/main/blackbox", () => ({ log: () => {} }));
 vi.mock("../src/main/gateway", () => ({ models: { fast: () => "fast", smart: () => "smart" } }));
 vi.mock("../src/main/brain", () => ({ callClaude: vi.fn(), callTool: vi.fn(), persona: () => "You are Milo." }));
+vi.mock("../src/main/google", () => ({ docsCreate: vi.fn(async () => ({ id: "doc1", url: "https://docs/doc1" })), docsBatch: vi.fn(async () => {}) }));
+vi.mock("../src/main/d2l", () => ({ fileBase64: vi.fn() }));
 import { callClaude, callTool } from "../src/main/brain";
-import { aiSort, markerRequests, personalQuestions, printedQuestions, ruleSort, solveText, sortAssignment, spotCount, unmarked } from "../src/main/assignmentWork";
+import { docsBatch } from "../src/main/google";
+import { aiSort, MADE_UP_CHECK, markerRequests, markMadeUp, printedQuestions, ruleSort, solveText, solveToDoc, sortAssignment, speaksAsStudent, spotCount } from "../src/main/assignmentWork";
 import type { OpenedAssignment } from "../src/main/assignmentOpen";
 
-const A = (name: string, text: string) => ({ kind: "assignment", course: { name: "MANA 30653", short: "MANA" }, name, due: null, url: "", text: `Assignment: ${name}\n\n${text}` }) as unknown as OpenedAssignment;
+const A = (name: string, text: string) => ({ kind: "assignment", course: { name: "MANA 30653", short: "MANA" }, name, due: null, url: "", pdfs: [], text: `Assignment: ${name}\n\n${text}` }) as unknown as OpenedAssignment;
 
 describe("1. short-answer sets: by rule only when beyond doubt", () => {
   it("the Dec 10 bench case is problems by rule (it came back 'other' in 2 of 10 runs)", () => {
     const a = A("Short Answer Questions", "Answer each question in 3-4 sentences: 1. What is groupthink? 2. Give an example of social loafing. 3. How can a leader reduce conflict?");
     expect(ruleSort(a.name, a.text)).toBe("problems");
   });
+  it("also on a real D2L page shape, and with how-to-answer words", () => {
+    expect(ruleSort("Short Answer Questions", "Assignment: Short Answer Questions (MANA 30653)\nDue: Dec 12\nInstructions: Answer in your own words; use your textbook.\n1) Define opportunity cost.\n2) Why do firms specialize?")).toBe("problems");
+  });
   it("printed questions on separate lines count too", () => {
     expect(printedQuestions("Directions: answer below.\n1) Define opportunity cost.\n2) Why do firms specialize?\n3) Explain comparative advantage.")).toBe(true);
   });
-  // the three rounds of leaks the agent team found are all left to the AI (asked twice), not guessed by a word list
+  it("only items 1 AND 2 as questions: a list of facts or rules is not a question set", () => {
+    expect(printedQuestions("1. Chapter 4 covers demand. 2. Chapter 5 covers supply.")).toBe(false);
+    expect(printedQuestions("Rules: 1. Do not use your notes. 2. Do your own work.")).toBe(false);
+  });
+  // none of these are beyond doubt: the AI (asked twice) decides. Leaving a case to the AI only costs a call.
   for (const [name, text] of [
     ["Peer Review", "Answer the following questions: 1. What did your partner do well? 2. What could they improve?"],
     ["Week 3 Questions", "1. What is groupthink? 2. Give an example of social loafing."],
-    ["Article Response", "Read the HBR article, then answer: 1. What is the author's main claim? 2. Do you agree?"],
     ["Self-Introduction", "1. What is your major? 2. Why did you choose TCU?"],
-  ] as const) {
-    it(`not named short answer, so the AI decides: ${name}`, () => expect(ruleSort(name, `Assignment: ${name}\n\n${text}`)).toBeNull());
-  }
-  it("named short answer but with a word count is a written piece: the AI decides", () => {
-    expect(ruleSort("Short Answer Set 2", "Write 500 words total. 1. What did you learn? 2. How will you use it?")).toBeNull();
-  });
-  it("named short answer but no questions printed (they're in the textbook): the AI decides", () => {
-    expect(ruleSort("Short Answer 4", "Answer the end-of-chapter questions in complete sentences.")).toBeNull();
-  });
-  // Dec 11 review: none of these are beyond doubt, so the AI (asked twice) decides
-  for (const [name, text] of [
+    ["Short Answer Set 2", "Write 500 words total. 1. What did you learn? 2. How will you use it?"],
+    ["Short Answer 4", "Answer the end-of-chapter questions in complete sentences."],
     ["Midterm Exam: Short Answer", "Closed book. 1. What is groupthink? 2. Explain social loafing."],
     ["Short Answer Take-Home Final", "Individual, graded work. 1. Define elasticity. 2. Explain GDP."],
     ["Short Answer Check-in", "Rules: 1. Do not use your notes. 2. Do your own work. 3. Submit by Friday."],
@@ -44,15 +46,16 @@ describe("1. short-answer sets: by rule only when beyond doubt", () => {
     ["Short Answer Peer Review", "1. What did your partner do well? 2. What could they improve?"],
     ["Short Answer Prep", "1. What is your presentation topic? 2. Who is in your group?"],
     ["Short Answer Set", "Each answer should be 1-2 pages. 1. What is X? 2. Why Y?"],
-    ["Short Answer Set", "Your answers should total 3 pages. 1. What is X? 2. Why Y?"],
     ["Short Answer Set", "Write 150+ words each. 1. What is X? 2. Why Y?"],
     ["Short Answer: Getting to Know You", "1. What is your major? 2. Why did you choose TCU?"],
+    ["Short Answer Questions", "1. What is your favorite leadership theory and why? 2. Describe your leadership style."],
+    ["Short Answer Questions", "Post your answers to the discussion board and reply to two others. 1. What is groupthink? 2. Explain social loafing."],
+    ["Short Answer Questions", "Handwrite your answers and bring them to class. 1. What is X? 2. Why Y?"],
+    ["Short Answer Questions", "Complete in Connect. 1. What is X? 2. Why Y?"],
+    ["Short Answer Questions", "Interview a manager and answer. 1. Describe their leadership style. 2. Explain what you learned."],
   ] as const) {
-    it(`not beyond doubt, the AI decides: ${name} / ${text.slice(0, 40)}`, () => expect(ruleSort(name, `Assignment: ${name}\n\n${text}`)).toBeNull());
+    it(`not beyond doubt, the AI decides: ${name} / ${text.slice(0, 44)}`, () => expect(ruleSort(name, `Assignment: ${name}\n\n${text}`)).toBeNull());
   }
-  it("only items 1 AND 2 as questions: a numbered list of facts is not a question set", () => {
-    expect(printedQuestions("1. Chapter 4 covers demand. 2. Chapter 5 covers supply.")).toBe(false);
-  });
 });
 
 const tool = vi.mocked(callTool);
@@ -80,7 +83,7 @@ describe("2. the AI never decides on one answer", () => {
     answers("problems", "other", "writing");
     expect((await aiSort(a)).type).toBe("writing");
   });
-  it("one fast answer missing: never trusted alone, the tie-breaker is asked", async () => {
+  it("one fast answer missing: not trusted alone, the tie-breaker is asked", async () => {
     answers(null, "other", "problems");
     expect((await aiSort(a)).type).toBe("problems");
     expect(models()).toEqual(["fast", "fast", "smart"]);
@@ -101,91 +104,76 @@ describe("2. the AI never decides on one answer", () => {
 });
 
 const claude = vi.mocked(callClaude);
-const writes = (...bodies: string[]) => {
+const writes = (body: string) => {
   claude.mockReset();
-  for (const b of bodies) claude.mockImplementationOnce((async () => ({ ok: true, data: [{ type: "text", text: b }] })) as never);
+  claude.mockImplementationOnce((async () => ({ ok: true, data: [{ type: "text", text: body }] })) as never);
 };
-const sent = (i: number) => JSON.stringify(claude.mock.calls[i]?.[0]);
+/** What the after-writing check says: the sentences it copied out, or null = down. */
+const checks = (...xs: (string[] | null)[]) => {
+  tool.mockReset();
+  for (const x of xs) tool.mockImplementationOnce((async () => (x ? { ok: true, data: { sentences: x } } : { ok: false, text: "down" })) as never);
+};
+const SET = "1. What is groupthink?\n2. Describe a time you worked on a team that struggled.\n3. How can a leader reduce conflict?";
 
-describe("3. never a made-up personal answer on a worksheet", () => {
-  const SET = "1. What is groupthink?\n2. Describe a time you worked on a team that struggled.\n3. How can a leader reduce conflict?";
-  it("finds the questions about the student's own life", () => {
-    expect(personalQuestions(SET)).toEqual([2]);
-    expect(personalQuestions("1. What is your major and why? 2. Define elasticity. 3. Tell us about yourself.")).toEqual([1, 3]);
-    expect(personalQuestions("1. What is groupthink? 2. How does your textbook define it?")).toEqual([]);
-  });
-  it("schoolwork that only says 'your' is NOT personal (Dec 11 review: these left blanks on real questions)", () => {
-    for (const q of [
-      "1. What is your major finding? 2. List your major takeaways.",
-      "1. Calculate a time when the ball hits the ground.",
-      "1. State your values for x and y.",
-      "1. Describe a time series model.",
-      "1. Your job is to compute the NPV.",
-      "1. What is your background assumption?",
-      "1. How do your parents' genes determine blood type?",
-      "1. In your own words, define opportunity cost. 2. Show your answer to two decimals.",
-    ]) expect(personalQuestions(q), q).toEqual([]);
-  });
-  it("questions about the student, in many wordings and numberings, are personal", () => {
-    expect(personalQuestions("1. Why did you choose TCU? 2. What do you hope to learn? 3. How do you feel about group work?")).toEqual([1, 2, 3]);
-    expect(personalQuestions("Q1. Describe a time you failed. (2) Tell us about yourself. Q3: Define GDP.")).toEqual([1, 2]);
-    expect(personalQuestions("1. What is your major? 2. Have you ever led a team?")).toEqual([1, 2]);
-  });
-  it("the spot is checked per question, not by counting spots", () => {
-    const body = "1. I am a finance major because my dad works at a bank.\n2. [YOUR EXAMPLE: not sure]\n3. [ADD: the table]";
-    expect(unmarked(body, [1, 3])).toEqual([1]);
-    expect(unmarked("1. [YOUR EXAMPLE: your major]\n2. GDP is...", [1])).toEqual([]);
-  });
-  it("the rule is always in the writer's instructions, and the personal numbers are named", async () => {
-    writes("1. Groupthink is...\n2. [YOUR EXAMPLE: a team you were on that struggled, and what happened]\n3. A leader can...");
+describe("3. never a made-up personal answer handed over unmarked", () => {
+  it("the writer is told: never invent the student, leave a spot; missing material is an [ADD: ...] spot", async () => {
+    writes("1. Groupthink is...\n2. [YOUR EXAMPLE: a team you were on that struggled]\n3. A leader can...");
+    checks();
     const r = await solveText({ text: SET });
-    expect(sent(0)).toMatch(/NEVER invent anything about the student/);
-    expect(sent(0)).toMatch(/Question 2 asks about the student's own life/);
+    const sent = JSON.stringify(claude.mock.calls[0][0]);
+    expect(sent).toMatch(/NEVER invent anything about the student/);
+    expect(sent).toMatch(/\[ADD: \.\.\.\]/);
     expect(r.ok && r.spots).toBe(1);
-    expect(claude).toHaveBeenCalledTimes(1);
+    expect(tool).not.toHaveBeenCalled(); // nothing in first person outside a spot: no check needed
   });
-  it("answered anyway: asked once more, and the version with the spot is kept", async () => {
-    writes("1. Groupthink is...\n2. Last semester my group in MANA 3001 fell apart...\n3. A leader can...", "1. Groupthink is...\n2. [YOUR EXAMPLE: your own team story]\n3. A leader can...");
+  it("a made-up story, in any numbering, is found by the check and highlighted where it is", async () => {
+    const story = "Last semester my team in MANA 3001 fell apart because nobody would speak up.";
+    writes(`**1.** Groupthink is when a group values agreement over good decisions.\n\n**2.** ${story}\n\n**3.** A leader can invite dissent.`);
+    checks([story]);
     const r = await solveText({ text: SET });
-    expect(claude).toHaveBeenCalledTimes(2);
-    expect(r.ok && r.body).toMatch(/\[YOUR EXAMPLE: your own team story\]/);
-    expect(r.ok && r.body).not.toMatch(/fell apart/);
-  });
-  it("answered twice: kept, but a highlighted note at the top says to replace it (never handed over unmarked)", async () => {
-    writes("2. Last semester my group fell apart...", "2. My summer job team argued...");
-    const r = await solveText({ text: SET });
-    expect(r.ok && r.body).toMatch(/^\[CHECK: question 2 asks about you\./);
+    expect(r.ok && r.body).toContain(`${MADE_UP_CHECK}${story}]`);
     expect(r.ok && r.spots).toBe(1);
+    expect(r.ok && r.body).toMatch(/Groupthink is when a group/); // the rest is untouched
   });
-  it("two spots but question 1 still made up: asked again (the old count check missed this)", async () => {
-    writes("1. I'm a finance major because my dad...\n2. GDP is...\n3. [YOUR EXAMPLE: your goal]\n4. [ADD: the chart]", "1. [YOUR EXAMPLE: your major and why]\n2. GDP is...\n3. [YOUR EXAMPLE: your goal]\n4. [ADD: the chart]");
-    const r = await solveText({ text: "1. What is your major? 2. Define GDP. 3. What are your career goals? 4. Read the chart." });
-    expect(claude).toHaveBeenCalledTimes(2);
-    expect(r.ok && r.body).not.toMatch(/my dad/);
+  it("schoolwork that says 'you' is not touched when the check finds nothing (no blanks on real questions)", async () => {
+    const body = "1. You would use a paired t-test when the same subjects are measured twice.\n2. I would reject the null hypothesis when p < 0.05.";
+    writes(body);
+    checks([]);
+    const r = await solveText({ text: "1. Describe a time when you would use a paired t-test. 2. Describe a situation in which you would reject the null." });
+    expect(r.ok && r.body).toBe(body);
+    expect(r.ok && r.spots).toBe(0);
   });
-  it("a second try that drops a question is not kept; the note names only the question still made up", async () => {
-    writes("1. My major is finance.\n2. GDP is...\n3. [YOUR EXAMPLE: your goal]", "1. [YOUR EXAMPLE: your major]\n3. [YOUR EXAMPLE: your goal]");
-    const r = await solveText({ text: "1. What is your major? 2. Define GDP. 3. What are your career goals?" });
-    expect(r.ok && r.body).toMatch(/GDP is/);
-    expect(r.ok && r.body).toMatch(/^\[CHECK: question 1 asks about you\./);
+  it("the check is down twice: a note at the top, never unmarked", async () => {
+    writes("1. My summer job taught me teamwork.");
+    checks(null, null);
+    const r = await solveText({ text: "1. Describe your experience working in teams." });
+    expect(r.ok && r.body).toMatch(/^\[CHECK: Milo couldn't double-check this\./);
+    expect(tool).toHaveBeenCalledTimes(2);
   });
-  it("missing material is a marked spot too ([ADD: ...]), so the student is told", async () => {
-    writes("1. [ADD: the assigned article]\n2. Social loafing is...");
-    await solveText({ text: "1. What is the author's main claim? 2. Define social loafing." });
-    expect(sent(0)).toMatch(/\[ADD: \.\.\.\]/);
-    expect(spotCount("1. [ADD: the assigned article]")).toBe(1);
+  it("the check is down once: asked again, and that answer is used", async () => {
+    writes("1. My summer job taught me teamwork.");
+    checks(null, ["My summer job taught me teamwork."]);
+    const r = await solveText({ text: "1. Describe your experience working in teams." });
+    expect(r.ok && r.body).toBe(`1. ${MADE_UP_CHECK}My summer job taught me teamwork.]`);
   });
   it("Windows line ends are cleaned so the highlight lines up in the doc", async () => {
     writes("1. A\r\n2. [YOUR EXAMPLE: you]\r\n");
+    checks();
     const r = await solveText({ text: "1. Define X. 2. Tell us about yourself." });
     expect(r.ok && r.body).not.toMatch(/\r/);
   });
-  it("no personal questions: one call, nothing added", async () => {
-    writes("1. Groupthink is...\n2. Social loafing is...");
-    const r = await solveText({ text: "1. What is groupthink? 2. Give an example of social loafing." });
-    expect(claude).toHaveBeenCalledTimes(1);
-    expect(r.ok && r.body).toBe("1. Groupthink is...\n2. Social loafing is...");
-    expect(sent(0)).not.toMatch(/asks about the student's own life/);
+});
+
+describe("marking what the check copied out (pure)", () => {
+  it("only exact sentences that are really there and not already in a spot", () => {
+    const body = "1. I led my high school robotics team.\n2. [YOUR EXAMPLE: I led a team]\n3. Leaders reduce conflict.";
+    const m = markMadeUp(body, ["I led my high school robotics team.", "I led a team", "Something it never said at all.", "short"]);
+    expect(m.marked).toBe(1);
+    expect(m.body).toBe(`1. ${MADE_UP_CHECK}I led my high school robotics team.]\n2. [YOUR EXAMPLE: I led a team]\n3. Leaders reduce conflict.`);
+  });
+  it("first person only counts outside spots", () => {
+    expect(speaksAsStudent("1. [YOUR EXAMPLE: what I did] 2. GDP is output.")).toBe(false);
+    expect(speaksAsStudent("1. In my experience, teams fail.")).toBe(true);
   });
 });
 
@@ -197,5 +185,15 @@ describe("the spots are yellow in the doc", () => {
     const r0 = reqs[0].updateTextStyle.range;
     expect(text.slice(r0.startIndex - 1, r0.endIndex - 1)).toBe("[YOUR EXAMPLE: your story]");
     expect(spotCount(text)).toBe(2);
+  });
+  it("solveToDoc says whether the color really landed", async () => {
+    writes("1. Groupthink is...\n2. [YOUR EXAMPLE: your team story]");
+    checks();
+    const ok = await solveToDoc("https://d2l", A("Short Answer Questions", SET));
+    expect(ok).toMatchObject({ ok: true, spots: 1, highlighted: true });
+    vi.mocked(docsBatch).mockRejectedValueOnce(new Error("quota"));
+    writes("1. Groupthink is...\n2. [YOUR EXAMPLE: your team story]");
+    const down = await solveToDoc("https://d2l", A("Short Answer Questions", SET));
+    expect(down).toMatchObject({ ok: true, spots: 1, highlighted: false });
   });
 });
