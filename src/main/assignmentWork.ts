@@ -177,7 +177,7 @@ export function markerRequests(text: string, start: number): unknown[] {
   }));
 }
 /** How many numbered answers the work has. (pure) */
-export const answeredCount = (body: string) => (body.match(/^\s*(?:\d+[.)]|[a-z][.)]|Q\d+)/gim) ?? []).length;
+export const answeredCount = (body: string) => (body.match(/^\s*(?:\*\*)?\s*(?:\d+[.)]|[a-z][.)]|Q\d+)/gim) ?? []).length;
 /** How many spots the student has to fill or check. (pure) */
 export const spotCount = (body: string) => (body.match(MARKER) ?? []).length;
 
@@ -185,26 +185,65 @@ export const spotCount = (body: string) => (body.match(MARKER) ?? []).length;
 // so after writing, an AI reads the answers and copies out, word for word, any sentence that states something about
 // the student's own life. Each one stays where it is, inside a yellow [CHECK: ...]. Made-up personal facts are almost
 // always first person ("I", "my", "we"), so the check only runs when the answers say that outside a [...] spot.
-const FIRST_PERSON = /\b(?:I|I'm|I've|I'd|I'll|me|my|mine|myself|we|we're|we've|our|ours|us)\b/;
+// (capitals too: "My team fell apart", "We fell behind". Lowercase "us" only: "US" is the country.)
+const FIRST_PERSON = /\b(?:I|I'm|I've|I'd|I'll|[Mm]e|[Mm]y|[Mm]ine|[Mm]yself|[Ww]e|[Ww]e're|[Ww]e've|[Oo]ur|[Oo]urs|us)\b/;
 /** The answers outside any [...] spot. (pure) */
 const outsideSpots = (t: string) => t.replace(/\[[^\]]*\]/g, " ");
 /** Does the work say anything in first person outside a spot? (pure) */
 export const speaksAsStudent = (body: string) => FIRST_PERSON.test(outsideSpots(body));
+/** Run the after-writing check? When the answers speak as the student, or the questions talk to the student (a made-up
+ *  answer can be written with no "I": "As a finance major at TCU, ..."). (pure) */
+export const needsPersonalCheck = (questions: string, body: string) => speaksAsStudent(body) || TO_STUDENT.test(questions.replace(HOW_TO_ANSWER, ""));
 export const MADE_UP_CHECK = "[CHECK: Milo can't know this about you. Keep it only if it's true, or replace it with your own: ";
-/** Wrap each copied sentence that is really in the answers (and not already in a spot) in a yellow CHECK. (pure) */
-export function markMadeUp(body: string, sentences: string[]): { body: string; marked: number } {
+// What a quote and the answers are compared on: curly quotes straight, every run of spaces or line breaks one space,
+// no leading "2." or "**2.**", no trailing "..." (a model quoting text rarely copies those exactly: Dec 11 review).
+const SPACE = /[\s\u00a0]/;
+const straight = (c: string) => (c === "\u2018" || c === "\u2019" ? "'" : c === "\u201c" || c === "\u201d" ? '"' : c);
+/** The text compared, and for each of its characters the index in the original. (pure) */
+function normalized(t: string): { s: string; at: number[] } {
+  let s = "";
+  const at: number[] = [];
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (SPACE.test(c)) {
+      if (s && s[s.length - 1] !== " ") (s += " "), at.push(i);
+      continue;
+    }
+    s += straight(c);
+    at.push(i);
+  }
+  return { s, at };
+}
+const quoteText = (q: string) => normalized(q.replace(/^\s*(?:\*\*)?\s*(?:Q\s?)?\(?\d{1,2}[.):]\)?\s*(?:\*\*)?\s*/i, "").replace(/(?:\.\.\.|\u2026)\s*$/, "")).s.trim();
+/** Wrap every place each copied sentence appears in the answers (outside an existing spot) in a yellow CHECK. Returns
+ *  how many were placed and which quotes could not be found. (pure) */
+export function markMadeUp(body: string, sentences: string[]): { body: string; marked: number; missed: string[] } {
   let out = body;
   let marked = 0;
+  const missed: string[] = [];
   for (const raw of [...new Set(sentences.map((x) => String(x).trim()))].sort((a, b) => b.length - a.length)) {
-    if (raw.length < 12 || /[[\]]/.test(raw)) continue;
-    const at = out.indexOf(raw);
-    if (at < 0) continue;
-    const before = out.slice(0, at);
-    if (before.lastIndexOf("[") > before.lastIndexOf("]")) continue; // already inside a spot
-    out = `${before}${MADE_UP_CHECK}${raw}]${out.slice(at + raw.length)}`;
-    marked++;
+    const q = quoteText(raw);
+    if (q.length < 6) continue;
+    const n = normalized(out);
+    const spots = [...out.matchAll(MARKER)].map((m) => [m.index ?? 0, (m.index ?? 0) + m[0].length] as const);
+    const inSpot = (i: number) => spots.some(([a, b]) => i >= a && i < b);
+    const hits: [number, number][] = [];
+    for (let k = n.s.indexOf(q); k >= 0; k = n.s.indexOf(q, k + q.length)) {
+      const from = n.at[k];
+      const to = n.at[k + q.length - 1] + 1;
+      if (!inSpot(from)) hits.push([from, to]);
+    }
+    if (!hits.length) {
+      if (!spots.some(([a, b]) => normalized(out.slice(a, b)).s.includes(q))) missed.push(raw); // (already in a spot: fine)
+      continue;
+    }
+    for (const [from, to] of hits.reverse()) {
+      const said = out.slice(from, to).replace(/[[\]]/g, (c) => (c === "[" ? "(" : ")")); // (its own brackets would end the spot)
+      out = `${out.slice(0, from)}${MADE_UP_CHECK}${said}]${out.slice(to)}`;
+      marked++;
+    }
   }
-  return { body: out, marked };
+  return { body: out, marked, missed };
 }
 const MADE_UP_TOOL = {
   name: "made_up_about_student",
@@ -222,22 +261,34 @@ const MADE_UP_TOOL = {
     required: ["sentences"],
   },
 };
-/** The sentences an AI finds stating the student's own life as fact, or null if the check couldn't run. */
+/** The sentences an AI finds stating the student's own life as fact, or null if the check couldn't run. Long work is
+ *  checked in pieces (at line breaks) so nothing at the end is skipped. */
 async function madeUpAboutStudent(questions: string, body: string): Promise<string[] | null> {
-  const r = await callTool<{ sentences?: unknown }>(
-    {
-      model: models.fast(),
-      max_tokens: 1500,
-      system: "You check a finished college worksheet that an AI wrote for a student. The AI knows nothing about the student, so anything it states about the student's own life is made up.",
-      tools: [MADE_UP_TOOL],
-      tool_choice: { type: "tool", name: MADE_UP_TOOL.name },
-      messages: [{ role: "user", content: `QUESTIONS:\n${questions.slice(0, 6000)}\n\nANSWERS:\n${body.slice(0, 12000)}` }],
-    },
-    MADE_UP_TOOL.name
-  ).catch(() => null);
-  if (!r?.ok) return null;
-  const list = (r.data as { sentences?: unknown }).sentences;
-  return Array.isArray(list) ? list.map(String) : [];
+  const pieces: string[] = [];
+  let rest = body;
+  while (rest.length > 12000) {
+    const cut = Math.max(rest.lastIndexOf("\n", 12000), 6000);
+    pieces.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  pieces.push(rest);
+  const one = async (piece: string): Promise<string[] | null> => {
+    const r = await callTool<{ sentences?: unknown }>(
+      {
+        model: models.fast(),
+        max_tokens: 1500,
+        system: "You check a finished college worksheet that an AI wrote for a student. The AI knows nothing about the student, so anything it states about the student's own life is made up.",
+        tools: [MADE_UP_TOOL],
+        tool_choice: { type: "tool", name: MADE_UP_TOOL.name },
+        messages: [{ role: "user", content: `QUESTIONS:\n${questions.slice(0, 12000)}\n\nANSWERS${pieces.length > 1 ? " (one part)" : ""}:\n${piece}` }],
+      },
+      MADE_UP_TOOL.name
+    ).catch(() => null);
+    const list = r?.ok ? (r.data as { sentences?: unknown }).sentences : undefined;
+    return Array.isArray(list) ? list.map(String) : null; // (no list = the check didn't really answer)
+  };
+  const all = await Promise.all(pieces.map(one));
+  return all.some((x) => x === null) ? null : all.flat() as string[];
 }
 const SOLVE_RULES = `You complete a college student's problem set / worksheet. Answer EVERY question in order, numbered exactly like the assignment. For each: the answer first, then the work or reasoning a professor expects (formulas, steps, units). Plain text, no markdown symbols; math written out plainly (x^2, sqrt(…)).
 If a question needs something you don't have (a reading, article, case, video, figure, dataset, lab measurement), never make it up: write "[ADD: ...]" saying exactly what's needed, and answer as much as you can around it.
@@ -254,12 +305,14 @@ export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown
   if (!r.ok) return { ok: false, text: r.text };
   let body = r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim().replace(/\r\n?/g, "\n");
   if (!body) return { ok: false, text: "I couldn't work that one out." };
-  if (speaksAsStudent(body)) {
+  if (needsPersonalCheck(text, body)) {
     const found = (await madeUpAboutStudent(text, body)) ?? (await madeUpAboutStudent(text, body));
     if (found) {
       const m = markMadeUp(body, found);
       body = m.body;
-      if (m.marked) bb("assignment", "personal_flagged", { sentences: m.marked });
+      if (m.marked || m.missed.length) bb("assignment", "personal_flagged", { sentences: m.marked, unplaced: m.missed.length });
+      // found but not placed (quoted differently): never unmarked
+      if (m.missed.length) body = `[CHECK: Milo may have written something about you that isn't from you (${m.missed.length === 1 ? "one sentence" : `${m.missed.length} sentences`}, starting "${m.missed[0].slice(0, 60).replace(/[[\]]/g, "")}"). Keep it only if it's true.]\n\n${body}`;
     } else {
       // the check couldn't run: never hand over first-person answers unmarked
       bb("assignment", "personal_check_down", {});
