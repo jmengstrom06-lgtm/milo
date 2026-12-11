@@ -149,7 +149,7 @@ describe("security status line", () => {
 });
 
 const report = require("../tools/security-report.cjs") as {
-  codeql: (sarifs: object[], failOn?: string) => { code: number; lines: string[]; md: string };
+  codeql: (sarifs: object[], failOn?: string, approved?: object[]) => { code: number; lines: string[]; md: string };
   gitleaks: (r: object, classify?: (commit: string) => string) => { code: number; lines: string[]; md: string };
   commitClassifier: (base: string, head?: string, cwd?: string) => (commit: string) => string;
   audit: (r: object | null) => { code: number; lines: string[]; md: string };
@@ -173,22 +173,44 @@ describe("security report", () => {
         results: [
           { ruleId: "js/log-injection", level: "error", message: { text: "Log entry depends on input." }, locations: [{ physicalLocation: { artifactLocation: { uri: "src/a.ts" }, region: { startLine: 4 } } }] },
           { ruleId: "js/xss", message: { text: "Cross-site scripting." }, locations: [{ physicalLocation: { artifactLocation: { uri: "src/b.ts" }, region: { startLine: 9 } } }] },
-          { ruleId: "js/xss", suppressions: [{ kind: "inSource" }], locations: [] },
+          { ruleId: "js/xss", suppressions: [{ kind: "inSource" }], message: { text: "Cross-site scripting." }, locations: [{ physicalLocation: { artifactLocation: { uri: "src/c.ts" }, region: { startLine: 2 } } }] },
         ],
       },
     ],
   };
 
+  const approvedC = [{ rule: "js/xss", file: "src/c.ts", why: "reviewed: input is a fixed list", approvedBy: "Jake" }];
   it("CodeQL: counts by severity, fails only at the chosen level", () => {
-    const r = report.codeql([sarif], "high");
+    const r = report.codeql([sarif], "high", approvedC);
     expect(r.code).toBe(1);
     expect(r.lines[0]).toContain("2 results (critical 0, high 1, medium 1, low 0)");
-    expect(r.lines.slice(1)).toEqual(["FAIL high js/xss src/b.ts:9 Cross-site scripting.", "note medium js/log-injection src/a.ts:4 Log entry depends on input."]);
+    expect(r.lines.slice(1, 3)).toEqual(["FAIL high js/xss src/b.ts:9 Cross-site scripting.", "note medium js/log-injection src/a.ts:4 Log entry depends on input."]);
+    expect(r.lines.at(-1)).toBe("reviewed js/xss src/c.ts:2 (approved in .github/codeql-reviewed.json)");
     expect(report.codeql([sarif], "critical").code).toBe(0);
     expect(report.codeql([sarif]).code).toBe(0); // default: only critical fails
     expect(report.codeql([{ runs: [{ tool: { driver: {} }, results: [] }] }]).code).toBe(0);
   });
 
+  it("CodeQL: a reviewed marker alone silences nothing; it must be approved, with a reason, for that rule and file", () => {
+    const n = (approved?: object[]) => report.codeql([sarif], "high", approved).lines[0];
+    expect(n()).toContain("3 results"); // marker in the code, not approved: still counted
+    expect(n([{ rule: "js/xss", file: "src/other.ts", why: "x" }])).toContain("3 results"); // other file
+    expect(n([{ rule: "js/log-injection", file: "src/c.ts", why: "x" }])).toContain("3 results"); // other rule
+    expect(n([{ rule: "js/xss", file: "src/c.ts" }])).toContain("3 results"); // no reason given
+    expect(n(approvedC)).toContain("2 results");
+    // approved but with no marker in the code: the finding still counts (src/b.ts has no suppression)
+    expect(n([{ rule: "js/xss", file: "src/b.ts", why: "x" }])).toContain("3 results");
+  });
+  it("the approved list in the repo: every entry names a rule, a file, a reason and who approved it", () => {
+    const list = JSON.parse(fs.readFileSync(path.join(__dirname, "..", ".github", "codeql-reviewed.json"), "utf8")) as Record<string, string>[];
+    expect(list.length).toBeGreaterThan(0);
+    for (const a of list) {
+      expect(a.rule).toMatch(/^js\//);
+      expect(fs.existsSync(path.join(__dirname, "..", a.file))).toBe(true);
+      expect(a.why.length).toBeGreaterThan(40);
+      expect(a.approvedBy).toBe("Jake");
+    }
+  });
   it("gitleaks: every leak fails, and the secret itself is never printed", () => {
     const r = report.gitleaks([{ RuleID: "jwt", File: "src/x.ts", StartLine: 3, Commit: "0123456789abcdef", Date: "2026-11-02T00:00:00Z", Secret: "REDACTED-but-never-shown" }]);
     expect(r.code).toBe(1);

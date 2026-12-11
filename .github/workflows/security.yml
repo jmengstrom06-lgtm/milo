@@ -43,7 +43,9 @@ jobs:
         with:
           languages: javascript-typescript
           build-mode: none
-          queries: security-extended
+          # (+ the alert-suppression query, so a `// codeql[rule-id]` marker shows up in the results; it only counts
+          # when also approved in .github/codeql-reviewed.json, see tools/security-report.cjs)
+          queries: security-extended,codeql/javascript-queries:AlertSuppression.ql
       # Uploading results needs security-events: write. Every pull_request run may upload, forks and Dependabot
       # included (code scanning always accepts pull_request uploads). The one gap: a push to main made by
       # Dependabot (for example a squash-merged Dependabot PR) runs with a read-only token, so that run

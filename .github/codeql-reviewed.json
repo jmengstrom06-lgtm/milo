@@ -1,0 +1,9 @@
+[
+  {
+    "rule": "js/request-forgery",
+    "file": "extension/background.js",
+    "why": "d2l_fetch: the request comes only from Milo's own app (127.0.0.1, with a secret that changes every launch), and the address is checked right before the fetch to be an https D2L page (/d2l/ or /content/), read with GET only. CodeQL alert #11.",
+    "approvedBy": "Jake",
+    "date": "2026-12-11"
+  }
+]
