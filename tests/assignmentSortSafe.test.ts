@@ -7,7 +7,7 @@ vi.mock("../src/main/blackbox", () => ({ log: () => {} }));
 vi.mock("../src/main/gateway", () => ({ models: { fast: () => "fast", smart: () => "smart" } }));
 vi.mock("../src/main/brain", () => ({ callClaude: vi.fn(), callTool: vi.fn(), persona: () => "You are Milo." }));
 import { callClaude, callTool } from "../src/main/brain";
-import { aiSort, markerRequests, personalQuestions, printedQuestions, ruleSort, solveText, sortAssignment, spotCount } from "../src/main/assignmentWork";
+import { aiSort, markerRequests, personalQuestions, printedQuestions, ruleSort, solveText, sortAssignment, spotCount, unmarked } from "../src/main/assignmentWork";
 import type { OpenedAssignment } from "../src/main/assignmentOpen";
 
 const A = (name: string, text: string) => ({ kind: "assignment", course: { name: "MANA 30653", short: "MANA" }, name, due: null, url: "", text: `Assignment: ${name}\n\n${text}` }) as unknown as OpenedAssignment;
@@ -35,6 +35,21 @@ describe("1. short-answer sets: by rule only when beyond doubt", () => {
   it("named short answer but no questions printed (they're in the textbook): the AI decides", () => {
     expect(ruleSort("Short Answer 4", "Answer the end-of-chapter questions in complete sentences.")).toBeNull();
   });
+  // Dec 11 review: none of these are beyond doubt, so the AI (asked twice) decides
+  for (const [name, text] of [
+    ["Midterm Exam: Short Answer", "Closed book. 1. What is groupthink? 2. Explain social loafing."],
+    ["Short Answer Take-Home Final", "Individual, graded work. 1. Define elasticity. 2. Explain GDP."],
+    ["Short Answer Check-in", "Rules: 1. Do not use your notes. 2. Do your own work. 3. Submit by Friday."],
+    ["Short Answer Questions", "1. What is X? 2. Why does Y happen? Record a video of your answers."],
+    ["Short Answer Peer Review", "1. What did your partner do well? 2. What could they improve?"],
+    ["Short Answer Prep", "1. What is your presentation topic? 2. Who is in your group?"],
+    ["Short Answer Set", "Each answer should be 1-2 pages. 1. What is X? 2. Why Y?"],
+    ["Short Answer Set", "Your answers should total 3 pages. 1. What is X? 2. Why Y?"],
+    ["Short Answer Set", "Write 150+ words each. 1. What is X? 2. Why Y?"],
+    ["Short Answer: Getting to Know You", "1. What is your major? 2. Why did you choose TCU?"],
+  ] as const) {
+    it(`not beyond doubt, the AI decides: ${name} / ${text.slice(0, 40)}`, () => expect(ruleSort(name, `Assignment: ${name}\n\n${text}`)).toBeNull());
+  }
   it("only items 1 AND 2 as questions: a numbered list of facts is not a question set", () => {
     expect(printedQuestions("1. Chapter 4 covers demand. 2. Chapter 5 covers supply.")).toBe(false);
   });
@@ -99,6 +114,28 @@ describe("3. never a made-up personal answer on a worksheet", () => {
     expect(personalQuestions("1. What is your major and why? 2. Define elasticity. 3. Tell us about yourself.")).toEqual([1, 3]);
     expect(personalQuestions("1. What is groupthink? 2. How does your textbook define it?")).toEqual([]);
   });
+  it("schoolwork that only says 'your' is NOT personal (Dec 11 review: these left blanks on real questions)", () => {
+    for (const q of [
+      "1. What is your major finding? 2. List your major takeaways.",
+      "1. Calculate a time when the ball hits the ground.",
+      "1. State your values for x and y.",
+      "1. Describe a time series model.",
+      "1. Your job is to compute the NPV.",
+      "1. What is your background assumption?",
+      "1. How do your parents' genes determine blood type?",
+      "1. In your own words, define opportunity cost. 2. Show your answer to two decimals.",
+    ]) expect(personalQuestions(q), q).toEqual([]);
+  });
+  it("questions about the student, in many wordings and numberings, are personal", () => {
+    expect(personalQuestions("1. Why did you choose TCU? 2. What do you hope to learn? 3. How do you feel about group work?")).toEqual([1, 2, 3]);
+    expect(personalQuestions("Q1. Describe a time you failed. (2) Tell us about yourself. Q3: Define GDP.")).toEqual([1, 2]);
+    expect(personalQuestions("1. What is your major? 2. Have you ever led a team?")).toEqual([1, 2]);
+  });
+  it("the spot is checked per question, not by counting spots", () => {
+    const body = "1. I am a finance major because my dad works at a bank.\n2. [YOUR EXAMPLE: not sure]\n3. [ADD: the table]";
+    expect(unmarked(body, [1, 3])).toEqual([1]);
+    expect(unmarked("1. [YOUR EXAMPLE: your major]\n2. GDP is...", [1])).toEqual([]);
+  });
   it("the rule is always in the writer's instructions, and the personal numbers are named", async () => {
     writes("1. Groupthink is...\n2. [YOUR EXAMPLE: a team you were on that struggled, and what happened]\n3. A leader can...");
     const r = await solveText({ text: SET });
@@ -119,6 +156,29 @@ describe("3. never a made-up personal answer on a worksheet", () => {
     const r = await solveText({ text: SET });
     expect(r.ok && r.body).toMatch(/^\[CHECK: question 2 asks about you\./);
     expect(r.ok && r.spots).toBe(1);
+  });
+  it("two spots but question 1 still made up: asked again (the old count check missed this)", async () => {
+    writes("1. I'm a finance major because my dad...\n2. GDP is...\n3. [YOUR EXAMPLE: your goal]\n4. [ADD: the chart]", "1. [YOUR EXAMPLE: your major and why]\n2. GDP is...\n3. [YOUR EXAMPLE: your goal]\n4. [ADD: the chart]");
+    const r = await solveText({ text: "1. What is your major? 2. Define GDP. 3. What are your career goals? 4. Read the chart." });
+    expect(claude).toHaveBeenCalledTimes(2);
+    expect(r.ok && r.body).not.toMatch(/my dad/);
+  });
+  it("a second try that drops a question is not kept; the note names only the question still made up", async () => {
+    writes("1. My major is finance.\n2. GDP is...\n3. [YOUR EXAMPLE: your goal]", "1. [YOUR EXAMPLE: your major]\n3. [YOUR EXAMPLE: your goal]");
+    const r = await solveText({ text: "1. What is your major? 2. Define GDP. 3. What are your career goals?" });
+    expect(r.ok && r.body).toMatch(/GDP is/);
+    expect(r.ok && r.body).toMatch(/^\[CHECK: question 1 asks about you\./);
+  });
+  it("missing material is a marked spot too ([ADD: ...]), so the student is told", async () => {
+    writes("1. [ADD: the assigned article]\n2. Social loafing is...");
+    await solveText({ text: "1. What is the author's main claim? 2. Define social loafing." });
+    expect(sent(0)).toMatch(/\[ADD: \.\.\.\]/);
+    expect(spotCount("1. [ADD: the assigned article]")).toBe(1);
+  });
+  it("Windows line ends are cleaned so the highlight lines up in the doc", async () => {
+    writes("1. A\r\n2. [YOUR EXAMPLE: you]\r\n");
+    const r = await solveText({ text: "1. Define X. 2. Tell us about yourself." });
+    expect(r.ok && r.body).not.toMatch(/\r/);
   });
   it("no personal questions: one call, nothing added", async () => {
     writes("1. Groupthink is...\n2. Social loafing is...");

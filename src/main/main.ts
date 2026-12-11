@@ -1992,7 +1992,7 @@ ipcMain.handle("milo:assignment-solve", async (_e, portal: string) => {
     if (!r.ok) return r;
     openInChrome(r.url);
     did({ kind: "doc", title: `Answered ${o.a.name}`, detail: `${r.answered || "All"} questions, with the work shown`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
-    const spots = r.spots ? ` ${r.spots === 1 ? "One spot is" : `${r.spots} spots are`} highlighted in yellow for you to fill in.` : "";
+    const spots = r.spots ? ` ${r.spots === 1 ? "One spot needs" : `${r.spots} spots need`} you${r.highlighted ? " (highlighted in yellow)" : " (in square brackets)"}.` : "";
     return { ok: true, url: r.url, text: `Done. Every answer for ${o.a.name} is in a Google Doc with the work shown.${spots} Check it over, then put your answers in and turn it in on D2L.` };
   } catch (e) {
     if (e instanceof GoogleNotConnected) return gerr(e);

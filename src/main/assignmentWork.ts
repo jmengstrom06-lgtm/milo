@@ -66,16 +66,20 @@ const NOT_WRITTEN = /\b(slides?|presentation|powerpoint|video|record(ing)?|podca
 // solveText never makes up the student's own life (personal questions get a highlighted spot) and says what's
 // missing when a question needs a reading, figure or data it doesn't have.
 const SHORT_ANSWER_NAME = /\bshort[- ]answers?\b/i;
-const LENGTH = /\b\d{2,4}\s*(?:-|to)?\s*(?:\d{2,4}\s*)?(?:words?|pages?)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)[- ]pages?\b|\bdouble[- ]spaced\b|\b(?:word|page) (?:count|limit)\b/i;
+const LENGTH = /\b\d{1,4}\+?\s*(?:-|–|to)?\s*(?:\d{1,4}\+?\s*)?(?:words?|pages?)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)[- ]pages?\b|\bdouble[- ]spaced\b|\b(?:word|page) (?:count|limit)\b/i;
+// Never "beyond doubt" (left to the AI, asked twice): graded or timed exams, and work about other people. Leaving a case
+// to the AI only costs a call, so this list errs wide. (Dec 11 review)
+const NOT_SURE = /\b(exams?|midterms?|finals?|quiz(zes)?|tests?|closed[- ]book|open[- ]book|proctor(ed|ing)?|timed|time limit|peers?|partners?|classmates?|group members?|your group|your team)\b/i;
 const NUMBER_MARK = /(?:^|\n|\s)(\d{1,2})[.)]\s+/g;
-const QUESTION_START = /^(?:what|why|how|when|where|who|whom|which|is|are|was|were|does|do|did|can|could|should|would|will|define|explain|describe|name|list|give|identify|compare|contrast|state|summarize|distinguish|outline|calculate|determine|discuss)\b/i;
+// A printed question: it has a "?", or it opens with an asking verb ("Define...", "Explain..."). "Do not use notes" is a rule.
+const ASKING_VERB = /^(?:define|explain|describe|identify|compare|contrast|summarize|distinguish|outline|calculate|determine|discuss|list|name|give)\b/i;
 /** Items 1 and 2 printed in the text, each one a question. One pass over the number marks. (pure) */
 export function printedQuestions(body: string): boolean {
   const marks = [...body.matchAll(NUMBER_MARK)].map((m) => ({ n: Number(m[1]), at: m.index! + m[0].length }));
   const i = marks.findIndex((m, k) => m.n === 1 && marks[k + 1]?.n === 2);
   if (i < 0) return false;
   const item = (k: number) => body.slice(marks[k].at, Math.min(marks[k + 1] ? marks[k + 1].at : body.length, marks[k].at + 400)).trim();
-  const isQuestion = (t: string) => QUESTION_START.test(t) || /\?/.test(t.split("\n")[0]);
+  const isQuestion = (t: string) => ASKING_VERB.test(t) || /\?/.test(t.split("\n")[0]);
   return isQuestion(item(i)) && isQuestion(item(i + 1));
 }
 /** Sure cases decided by rules, so one flaky AI answer can't send Milo down the wrong path. Null = needs a look. (pure) */
@@ -87,7 +91,8 @@ export function ruleSort(name: string, text: string): WorkType | null {
   if (PROBLEMS.test(name)) return "problems";
   if (WRITING.test(head) && !PROBLEMS.test(head) && !NOT_WRITTEN.test(head)) return "writing";
   if (PROBLEMS.test(head) && !WRITING.test(head)) return "problems";
-  if (SHORT_ANSWER_NAME.test(name) && printedQuestions(text.slice(0, 8000)) && !LENGTH.test(head)) return "problems";
+  const body = text.slice(0, 8000);
+  if (SHORT_ANSWER_NAME.test(name) && printedQuestions(body) && !LENGTH.test(`${name} ${body}`) && !NOT_SURE.test(`${name} ${body}`) && !NOT_WRITTEN.test(body) && !personalQuestions(body).length) return "problems";
   return null;
 }
 
@@ -131,6 +136,7 @@ export async function aiSort(a: OpenedAssignment): Promise<Sorted> {
   }
   const z = await askSorter(a, models.smart());
   const votes = [x, y, z].filter((v): v is Raw => !!v);
+  // (if the tie-breaker is down too, the one fast answer there is beats a blind default)
   const pick = votes.find((v) => votes.filter((w) => w.type === v.type).length >= 2) ?? z ?? x ?? y;
   // nobody answered: a D2L assignment with no sign of being anything else is written work (the spec decides the rest)
   const s = sortedFrom(a, pick ?? { type: "writing", topic: a.name, why: "default (sorter didn't answer)" });
@@ -140,7 +146,7 @@ export async function aiSort(a: OpenedAssignment): Promise<Sorted> {
 
 /** Problem sets and worksheets: every answer with the work shown, in a Google Doc. Spots only the student can
  *  fill ([YOUR EXAMPLE: ...], [CHECK: ...]) are bright yellow and bold, like in papers. */
-export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{ ok: true; url: string; title: string; answered: number; spots: number } | { ok: false; text: string }> {
+export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{ ok: true; url: string; title: string; answered: number; spots: number; highlighted: boolean } | { ok: false; text: string }> {
   const docs: unknown[] = [];
   for (const u of a.pdfs ?? []) {
     const b64 = await fileBase64(portal, u, 8e6).catch(() => null);
@@ -153,10 +159,11 @@ export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{
   const text = `${a.name}\n${a.course.name}\n\n${body}\n`;
   const d = await docsCreate(title, text);
   const marks = markerRequests(text, 1);
-  if (marks.length) await docsBatch(d.id, marks).catch(() => {}); // (the words are there either way; only the color is lost)
+  // (the bracketed words are there either way; only the color can be lost)
+  const highlighted = marks.length ? await docsBatch(d.id, marks).then(() => true, () => false) : false;
   const answered = answeredCount(body);
   bb("assignment", "solved", { chars: body.length, answered, pdfs: docs.length, spots: s.spots });
-  return { ok: true, url: d.url, title, answered, spots: s.spots };
+  return { ok: true, url: d.url, title, answered, spots: s.spots, highlighted };
 }
 /** Yellow, bold highlights for every spot the student must look at, for text inserted at `start`. (pure) */
 export function markerRequests(text: string, start: number): unknown[] {
@@ -170,20 +177,48 @@ export const answeredCount = (body: string) => (body.match(/^\s*(?:\d+[.)]|[a-z]
 export const spotCount = (body: string) => (body.match(MARKER) ?? []).length;
 
 // A question about the student's own life: Milo can't know it, so it gets a highlighted spot, never a made-up answer
-// (CLAUDE.md: never invent anything personal). Clear cases only; the writer's rule below covers the rest. (Dec 11)
-const PERSONAL_Q = /\b(your own (?:life|experiences?|story|words about yourself|goals?|career|plans?|background|family)|you personally|describe a time|a time (?:when|you)|have you ever|in your (?:own )?(?:life|experience|family|job|workplace|hometown|childhood)|your (?:family|parents?|childhood|hometown|background|personal|career goals?|future plans?|major|job|current job|workplace|hobbies|strengths|weaknesses|values)|introduce yourself|about yourself|tell (?:us|me|the class) about you)\b/i;
+// (CLAUDE.md: never invent anything personal). Only phrasings that are about the student ("a time YOU", "why did you
+// choose"), never a bare "your" ("your major finding", "your values for x", "a time when the ball lands" are
+// schoolwork: Dec 11 review). The writer's own rule below covers whatever this misses.
+const PERSONAL_Q = new RegExp(
+  [
+    String.raw`\b(?:describe|tell (?:us|me|the class) about|share|recall|think (?:of|about)|give an example of) (?:a|one) (?:time|situation|moment|experience|day)(?: (?:when|where|that|in which))? you\b`,
+    String.raw`\b(?:a|one) time (?:when )?you\b`,
+    String.raw`\bhave you (?:ever|personally)\b`,
+    String.raw`\b(?:introduce yourself|about yourself|tell (?:us|me|the class) about you)\b`,
+    String.raw`\byour own (?:life|experiences?|story|family|background|childhood|goals?|career|plans?|values|beliefs)\b`,
+    String.raw`\bin your (?:own )?(?:life|experience|family|childhood|current job|workplace)\b`,
+    String.raw`\bwhy did you (?:choose|decide|pick|enroll|come|join|transfer)\b`,
+    String.raw`\bwhat (?:do|did) you hope\b`,
+    String.raw`\bhow (?:do|did) you feel\b`,
+    String.raw`\bwhat(?:'s| is| are) your (?:major|minor|hometown|dream job|career goals?|goals? for|hobbies|strengths|weaknesses)\b(?! (?:finding|takeaway|point|claim|result|argument|conclusion))`,
+  ].join("|"),
+  "i"
+);
+// numbers a worksheet prints: "1." "1)" "(1)" "Q1." "Q1:"
+const ITEM_MARK = /(?:^|\n|\s)(?:Q\s?)?\(?(\d{1,2})[.):]\s+/g;
+/** Items as printed: number and text. A repeated number (Part A 1-2, Part B 1-2) is a new item. (pure) */
+function items(text: string): { n: number; text: string }[] {
+  const marks = [...text.matchAll(ITEM_MARK)].map((m) => ({ n: Number(m[1]), at: m.index! + m[0].length, from: m.index! }));
+  return marks.map((m, k) => ({ n: m.n, text: text.slice(m.at, marks[k + 1] ? marks[k + 1].from : Math.min(text.length, m.at + 800)) }));
+}
 /** The printed question numbers that ask about the student's own life. (pure) */
 export function personalQuestions(text: string): number[] {
-  const marks = [...text.matchAll(NUMBER_MARK)].map((m) => ({ n: Number(m[1]), at: m.index! + m[0].length }));
   const out: number[] = [];
-  marks.forEach((m, k) => {
-    const item = text.slice(m.at, marks[k + 1] ? marks[k + 1].at : Math.min(text.length, m.at + 600));
-    if (PERSONAL_Q.test(item) && !out.includes(m.n)) out.push(m.n);
-  });
+  for (const it of items(text)) if (PERSONAL_Q.test(it.text) && !out.includes(it.n)) out.push(it.n);
   return out;
 }
+/** Of the personal questions, the ones whose answer has no spot for the student. A missing answer counts as
+ *  covered only if it's not there at all (nothing made up). (pure) */
+export function unmarked(body: string, personal: number[]): number[] {
+  const answers = items(body);
+  return personal.filter((n) => {
+    const mine = answers.filter((a) => a.n === n);
+    return mine.length > 0 && mine.some((a) => !new RegExp(MARKER.source).test(a.text));
+  });
+}
 const SOLVE_RULES = `You complete a college student's problem set / worksheet. Answer EVERY question in order, numbered exactly like the assignment. For each: the answer first, then the work or reasoning a professor expects (formulas, steps, units). Plain text, no markdown symbols; math written out plainly (x^2, sqrt(…)).
-If a question needs something you don't have (a reading, article, case, video, figure, dataset, lab measurement), say exactly what's needed instead of making it up.
+If a question needs something you don't have (a reading, article, case, video, figure, dataset, lab measurement), never make it up: write "[ADD: ...]" saying exactly what's needed, and answer as much as you can around it.
 NEVER invent anything about the student: their life, experiences, family, job, school, plans, goals or feelings. For a question about them, write a placeholder starting with "[YOUR EXAMPLE:" and ending with "]" that tells them exactly what to write, and answer everything else.`;
 /** The worked answers, as plain text. (exported for the bench) */
 export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown[] = []): Promise<{ ok: true; body: string; spots: number } | { ok: false; text: string }> {
@@ -203,15 +238,18 @@ export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown
   const r = await ask(personal.length ? `${about(personal)}\n\n` : "");
   if (!r.ok) return { ok: false, text: r.text };
   if (!r.body) return { ok: false, text: "I couldn't work that one out." };
-  let body = r.body;
-  // a personal question came back answered anyway: once more, firmly. Still answered: the answers stay, but
-  // highlighted at the top so the student replaces them (made-up personal answers are never handed in unmarked).
-  if (personal.length && spotCount(body) < personal.length) {
-    bb("assignment", "personal_answered", { questions: personal.length, spots: spotCount(body) });
+  let body = r.body.replace(/\r\n?/g, "\n");
+  // a personal question came back answered anyway: once more, firmly. Kept only if it fixes more of them and answers
+  // as many questions. Still answered: kept, but a highlighted note at the top names those questions, so a made-up
+  // personal answer is never handed over unmarked.
+  let left = unmarked(body, personal);
+  if (left.length) {
+    bb("assignment", "personal_answered", { questions: personal.length, unmarked: left.length });
     const again = await ask(`IMPORTANT: ${about(personal)} One placeholder per question.\n\n`);
-    const second = again.ok ? again.body : "";
-    if (spotCount(second) > spotCount(body)) body = second;
-    if (spotCount(body) < personal.length) body = `[CHECK: question${personal.length > 1 ? "s" : ""} ${personal.join(", ")} ask${personal.length > 1 ? "" : "s"} about you. Milo can't know your answer, so replace what's written there with your own.]\n\n${body}`;
+    const second = again.ok ? again.body.replace(/\r\n?/g, "\n") : "";
+    if (second && unmarked(second, personal).length < left.length && answeredCount(second) >= answeredCount(body)) body = second;
+    left = unmarked(body, personal);
+    if (left.length) body = `[CHECK: question${left.length > 1 ? "s" : ""} ${left.join(", ")} ask${left.length > 1 ? "" : "s"} about you. Milo can't know your answer, so replace what's written there with your own.]\n\n${body}`;
   }
   return { ok: true, body, spots: spotCount(body) };
 }

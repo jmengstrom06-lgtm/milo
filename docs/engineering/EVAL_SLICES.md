@@ -297,7 +297,7 @@ Not run on PRs (nightly and by hand).
 | x | one-class-read | what's my grade in bio |
 |  | one-class-read | what's my stats grade |
 
-## assignments: 13 of 27
+## assignments: 13 of 28
 
 `writing-eval` on PRs that touch its code.
 
@@ -329,7 +329,8 @@ Not run on PRs (nightly and by hand).
 | x | stop-and-finish | stop and finish |
 | x | research-down | research down |
 | x | self-check | self-check |
-| x | problem-set | problem set |
+|  | problem-set | problem set |
+| x | problem-set | problem set: a question about the student |
 
 ## guide: 3 of 6
 
