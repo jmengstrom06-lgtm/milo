@@ -10,7 +10,8 @@ import { log as bb } from "./blackbox";
 import { callClaude, callTool, persona } from "./brain";
 import { fileBase64 } from "./d2l";
 import { models } from "./gateway";
-import { docsCreate } from "./google";
+import { docsBatch, docsCreate } from "./google";
+import { MARKER } from "./paperFormat";
 import type { OpenedAssignment } from "./assignmentOpen";
 import type { Style } from "./paperFormat";
 
@@ -58,6 +59,25 @@ export const OUTSIDE_SITE = /\b(mylab|mastering (physics|chemistry|biology|a&p|e
 const WRITING = /\b(journal(ing)?|essay|paper|reflection|reflective|report|memo|summary|response paper|analysis paper|proposal|policy brief|literature review|annotated bibliography|narrative|letter|blog post|op-?ed|case (study|analysis)|research assignment|write[- ]?up|position paper|critique|book review|article review)\b/i;
 const PROBLEMS = /\b(problem set|problems? \d|worksheet|exercises?\s+[a-z]?\d|homework \d+|questions? \d+(\s*-\s*\d+)?|calculat(e|ions)|solve|show (all )?(your )?work|journal entries and the trial balance)\b/i;
 const NOT_WRITTEN = /\b(slides?|presentation|powerpoint|video|record(ing)?|podcast|poster|in[- ]class|in person|lab (practical|session)|spreadsheet|excel)\b/i;
+// A short-answer question set, only when it is beyond doubt (Dec 11, Jake chose "sure cases only" + "ask twice"):
+// the NAME says short answer AND items 1 and 2 are printed on the page as questions, with no page or word count
+// (a word count is a written piece). Anything less sure goes to the AI, asked twice. No word lists about the topic:
+// three rounds of review showed those keep leaking (Dec 11 agent team). Whatever lands here is safe either way:
+// solveText never makes up the student's own life (personal questions get a highlighted spot) and says what's
+// missing when a question needs a reading, figure or data it doesn't have.
+const SHORT_ANSWER_NAME = /\bshort[- ]answers?\b/i;
+const LENGTH = /\b\d{2,4}\s*(?:-|to)?\s*(?:\d{2,4}\s*)?(?:words?|pages?)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)[- ]pages?\b|\bdouble[- ]spaced\b|\b(?:word|page) (?:count|limit)\b/i;
+const NUMBER_MARK = /(?:^|\n|\s)(\d{1,2})[.)]\s+/g;
+const QUESTION_START = /^(?:what|why|how|when|where|who|whom|which|is|are|was|were|does|do|did|can|could|should|would|will|define|explain|describe|name|list|give|identify|compare|contrast|state|summarize|distinguish|outline|calculate|determine|discuss)\b/i;
+/** Items 1 and 2 printed in the text, each one a question. One pass over the number marks. (pure) */
+export function printedQuestions(body: string): boolean {
+  const marks = [...body.matchAll(NUMBER_MARK)].map((m) => ({ n: Number(m[1]), at: m.index! + m[0].length }));
+  const i = marks.findIndex((m, k) => m.n === 1 && marks[k + 1]?.n === 2);
+  if (i < 0) return false;
+  const item = (k: number) => body.slice(marks[k].at, Math.min(marks[k + 1] ? marks[k + 1].at : body.length, marks[k].at + 400)).trim();
+  const isQuestion = (t: string) => QUESTION_START.test(t) || /\?/.test(t.split("\n")[0]);
+  return isQuestion(item(i)) && isQuestion(item(i + 1));
+}
 /** Sure cases decided by rules, so one flaky AI answer can't send Milo down the wrong path. Null = needs a look. (pure) */
 export function ruleSort(name: string, text: string): WorkType | null {
   const head = `${name} ${text.slice(0, 4000)}`;
@@ -67,6 +87,7 @@ export function ruleSort(name: string, text: string): WorkType | null {
   if (PROBLEMS.test(name)) return "problems";
   if (WRITING.test(head) && !PROBLEMS.test(head) && !NOT_WRITTEN.test(head)) return "writing";
   if (PROBLEMS.test(head) && !WRITING.test(head)) return "problems";
+  if (SHORT_ANSWER_NAME.test(name) && printedQuestions(text.slice(0, 8000)) && !LENGTH.test(head)) return "problems";
   return null;
 }
 
@@ -78,9 +99,15 @@ export async function sortAssignment(a: OpenedAssignment): Promise<Sorted> {
     bb("assignment", "sorted", { type: sure, by: "rules" });
     return sortedFrom(a, { type: sure, topic: a.name, why: "rules" });
   }
+  return aiSort(a);
+}
+
+type Raw = Partial<Record<keyof Sorted, unknown>>;
+/** One sorter answer, or null if it didn't answer. */
+async function askSorter(a: OpenedAssignment, model: string): Promise<Raw | null> {
   const r = await callTool<Record<string, unknown>>(
     {
-      model: models.fast(),
+      model,
       max_tokens: 500,
       system: "You sort a college assignment by the kind of work it needs. Read what it asks for, not just its title.",
       tools: [SORT_TOOL],
@@ -89,14 +116,31 @@ export async function sortAssignment(a: OpenedAssignment): Promise<Sorted> {
     },
     SORT_TOOL.name
   ).catch(() => null);
-  // the AI couldn't answer: a D2L assignment with no sign of being anything else is written work (the spec decides the rest)
-  const s = sortedFrom(a, r?.ok ? (r.data as Partial<Record<keyof Sorted, unknown>>) : { type: "writing", topic: a.name, why: "default (sorter didn't answer)" });
-  bb("assignment", "sorted", { type: s.type, by: r?.ok ? "ai" : "default", why: s.why.slice(0, 80) });
+  const d = r?.ok ? (r.data as Raw) : null;
+  return d && (["writing", "problems", "other"] as const).includes(d.type as never) ? d : null;
+}
+/** The AI decides, but never on one answer (Dec 11: one flaky answer sent a short-answer set to "other" in 2 of 10
+ *  runs). Two fast answers at once (no extra wait); when they agree, that's it. When they don't, or one is missing,
+ *  the stronger model breaks the tie and the type with two votes wins. (exported for tests) */
+export async function aiSort(a: OpenedAssignment): Promise<Sorted> {
+  const [x, y] = await Promise.all([askSorter(a, models.fast()), askSorter(a, models.fast())]);
+  if (x && y && x.type === y.type) {
+    const s = sortedFrom(a, x);
+    bb("assignment", "sorted", { type: s.type, by: "ai-agree", why: s.why.slice(0, 80) });
+    return s;
+  }
+  const z = await askSorter(a, models.smart());
+  const votes = [x, y, z].filter((v): v is Raw => !!v);
+  const pick = votes.find((v) => votes.filter((w) => w.type === v.type).length >= 2) ?? z ?? x ?? y;
+  // nobody answered: a D2L assignment with no sign of being anything else is written work (the spec decides the rest)
+  const s = sortedFrom(a, pick ?? { type: "writing", topic: a.name, why: "default (sorter didn't answer)" });
+  bb("assignment", "sorted", { type: s.type, by: pick ? "ai-tiebreak" : "default", votes: [x, y, z].map((v) => (v ? String(v.type) : "none")).join(","), why: s.why.slice(0, 80) });
   return s;
 }
 
-/** Problem sets and worksheets: every answer with the work shown, in a Google Doc. */
-export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{ ok: true; url: string; title: string; answered: number } | { ok: false; text: string }> {
+/** Problem sets and worksheets: every answer with the work shown, in a Google Doc. Spots only the student can
+ *  fill ([YOUR EXAMPLE: ...], [CHECK: ...]) are bright yellow and bold, like in papers. */
+export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{ ok: true; url: string; title: string; answered: number; spots: number } | { ok: false; text: string }> {
   const docs: unknown[] = [];
   for (const u of a.pdfs ?? []) {
     const b64 = await fileBase64(portal, u, 8e6).catch(() => null);
@@ -106,23 +150,68 @@ export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{
   if (!s.ok) return s;
   const body = s.body;
   const title = `${a.name} (answers)`;
-  const d = await docsCreate(title, `${a.name}\n${a.course.name}\n\n${body}\n`);
+  const text = `${a.name}\n${a.course.name}\n\n${body}\n`;
+  const d = await docsCreate(title, text);
+  const marks = markerRequests(text, 1);
+  if (marks.length) await docsBatch(d.id, marks).catch(() => {}); // (the words are there either way; only the color is lost)
   const answered = answeredCount(body);
-  bb("assignment", "solved", { chars: body.length, answered, pdfs: docs.length });
-  return { ok: true, url: d.url, title, answered };
+  bb("assignment", "solved", { chars: body.length, answered, pdfs: docs.length, spots: s.spots });
+  return { ok: true, url: d.url, title, answered, spots: s.spots };
+}
+/** Yellow, bold highlights for every spot the student must look at, for text inserted at `start`. (pure) */
+export function markerRequests(text: string, start: number): unknown[] {
+  return [...text.matchAll(MARKER)].map((m) => ({
+    updateTextStyle: { range: { startIndex: start + (m.index ?? 0), endIndex: start + (m.index ?? 0) + m[0].length }, textStyle: { bold: true, backgroundColor: { color: { rgbColor: { red: 1, green: 0.9, blue: 0.2 } } } }, fields: "bold,backgroundColor" },
+  }));
 }
 /** How many numbered answers the work has. (pure) */
 export const answeredCount = (body: string) => (body.match(/^\s*(?:\d+[.)]|[a-z][.)]|Q\d+)/gim) ?? []).length;
-/** The worked answers, as plain text. (exported for the bench) */
-export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown[] = []): Promise<{ ok: true; body: string } | { ok: false; text: string }> {
-  const r = await callClaude({
-    model: models.smart(),
-    max_tokens: 12000,
-    system: `${persona()}\nYou complete a college student's problem set / worksheet. Answer EVERY question in order, numbered exactly like the assignment. For each: the answer first, then the work or reasoning a professor expects (formulas, steps, units). Plain text, no markdown symbols; math written out plainly (x^2, sqrt(…)). If a question needs something you don't have (a dataset, a figure, a lab measurement), say exactly what's needed instead of making it up.`,
-    messages: [{ role: "user", content: [...docs, { type: "text", text: `${a.text.slice(0, 12000)}\n\nComplete it.` }] }],
+/** How many spots the student has to fill or check. (pure) */
+export const spotCount = (body: string) => (body.match(MARKER) ?? []).length;
+
+// A question about the student's own life: Milo can't know it, so it gets a highlighted spot, never a made-up answer
+// (CLAUDE.md: never invent anything personal). Clear cases only; the writer's rule below covers the rest. (Dec 11)
+const PERSONAL_Q = /\b(your own (?:life|experiences?|story|words about yourself|goals?|career|plans?|background|family)|you personally|describe a time|a time (?:when|you)|have you ever|in your (?:own )?(?:life|experience|family|job|workplace|hometown|childhood)|your (?:family|parents?|childhood|hometown|background|personal|career goals?|future plans?|major|job|current job|workplace|hobbies|strengths|weaknesses|values)|introduce yourself|about yourself|tell (?:us|me|the class) about you)\b/i;
+/** The printed question numbers that ask about the student's own life. (pure) */
+export function personalQuestions(text: string): number[] {
+  const marks = [...text.matchAll(NUMBER_MARK)].map((m) => ({ n: Number(m[1]), at: m.index! + m[0].length }));
+  const out: number[] = [];
+  marks.forEach((m, k) => {
+    const item = text.slice(m.at, marks[k + 1] ? marks[k + 1].at : Math.min(text.length, m.at + 600));
+    if (PERSONAL_Q.test(item) && !out.includes(m.n)) out.push(m.n);
   });
+  return out;
+}
+const SOLVE_RULES = `You complete a college student's problem set / worksheet. Answer EVERY question in order, numbered exactly like the assignment. For each: the answer first, then the work or reasoning a professor expects (formulas, steps, units). Plain text, no markdown symbols; math written out plainly (x^2, sqrt(…)).
+If a question needs something you don't have (a reading, article, case, video, figure, dataset, lab measurement), say exactly what's needed instead of making it up.
+NEVER invent anything about the student: their life, experiences, family, job, school, plans, goals or feelings. For a question about them, write a placeholder starting with "[YOUR EXAMPLE:" and ending with "]" that tells them exactly what to write, and answer everything else.`;
+/** The worked answers, as plain text. (exported for the bench) */
+export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown[] = []): Promise<{ ok: true; body: string; spots: number } | { ok: false; text: string }> {
+  const text = a.text.slice(0, 12000);
+  const personal = personalQuestions(text);
+  const about = (ns: number[]) => `Question${ns.length > 1 ? "s" : ""} ${ns.join(", ")} ask${ns.length > 1 ? "" : "s"} about the student's own life: write a "[YOUR EXAMPLE: ...]" placeholder there, never an answer.`;
+  const ask = async (extra: string) => {
+    const r = await callClaude({
+      model: models.smart(),
+      max_tokens: 12000,
+      system: `${persona()}\n${SOLVE_RULES}`,
+      messages: [{ role: "user", content: [...docs, { type: "text", text: `${text}\n\n${extra}Complete it.` }] }],
+    });
+    if (!r.ok) return r;
+    return { ok: true as const, body: r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim() };
+  };
+  const r = await ask(personal.length ? `${about(personal)}\n\n` : "");
   if (!r.ok) return { ok: false, text: r.text };
-  const body = r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim();
-  if (!body) return { ok: false, text: "I couldn't work that one out." };
-  return { ok: true, body };
+  if (!r.body) return { ok: false, text: "I couldn't work that one out." };
+  let body = r.body;
+  // a personal question came back answered anyway: once more, firmly. Still answered: the answers stay, but
+  // highlighted at the top so the student replaces them (made-up personal answers are never handed in unmarked).
+  if (personal.length && spotCount(body) < personal.length) {
+    bb("assignment", "personal_answered", { questions: personal.length, spots: spotCount(body) });
+    const again = await ask(`IMPORTANT: ${about(personal)} One placeholder per question.\n\n`);
+    const second = again.ok ? again.body : "";
+    if (spotCount(second) > spotCount(body)) body = second;
+    if (spotCount(body) < personal.length) body = `[CHECK: question${personal.length > 1 ? "s" : ""} ${personal.join(", ")} ask${personal.length > 1 ? "" : "s"} about you. Milo can't know your answer, so replace what's written there with your own.]\n\n${body}`;
+  }
+  return { ok: true, body, spots: spotCount(body) };
 }
