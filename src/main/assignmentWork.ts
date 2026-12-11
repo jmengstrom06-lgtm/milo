@@ -58,8 +58,18 @@ export const OUTSIDE_SITE = /\b(mylab|mastering (physics|chemistry|biology|a&p|e
 const WRITING = /\b(journal(ing)?|essay|paper|reflection|reflective|report|memo|summary|response paper|analysis paper|proposal|policy brief|literature review|annotated bibliography|narrative|letter|blog post|op-?ed|case (study|analysis)|research assignment|write[- ]?up|position paper|critique|book review|article review)\b/i;
 const PROBLEMS = /\b(problem set|problems? \d|worksheet|exercises?\s+[a-z]?\d|homework \d+|questions? \d+(\s*-\s*\d+)?|calculat(e|ions)|solve|show (all )?(your )?work|journal entries and the trial balance)\b/i;
 const NOT_WRITTEN = /\b(slides?|presentation|powerpoint|video|record(ing)?|podcast|poster|in[- ]class|in person|lab (practical|session)|spreadsheet|excel)\b/i;
-// Short-answer question sets: "short answer" by name, or "answer ... in N sentences" in the text. Never a quiz, test, exam or discussion.
-const SHORT_ANSWER = /\bshort[- ]answers?\b|\banswer\b[^.?!:]{0,60}\b(sentences?|a few sentences)\b|\b\d+\s*(-|to)\s*\d+\s+sentences\b/i;
+// Short-answer question sets. Sure only with positive proof of a set of questions: the name says "short answer", or the
+// text says to answer the questions ("answer each question", "answer the following questions", "short-answer questions"),
+// or the text says "answer" and prints numbered questions ("1. What is ...? 2. ..."). A sentence count alone ("in 3-4
+// sentences") proves nothing: writing prompts, pitches and check-ins use it too. Never a quiz, test, exam or discussion,
+// and never work that needs the student's own life or other people (survey, interview, peer feedback, introduce yourself,
+// self-evaluation, "your experience"): Milo can't answer those, so they go to the closer look.
+const SHORT_ANSWER_NAME = /\bshort[- ]answers?\b/i;
+const QUESTION_SET = /\bshort[- ]answer questions?\b|\banswer\s+(?:(?:each|every|all|both|the|these|those)\s+)?(?:of\s+the\s+)?(?:(?:following|below|[a-z]+)\s+)?questions?\b/i;
+const NUMBERED_QUESTIONS = /(?:^|\s)1[.)]\s[^?\n]{2,200}\?[\s\S]{0,600}?(?:^|\s)2[.)]\s/;
+// Personal: other people, or "you"/"your" anywhere except how to answer ("in your own words", "your answers", "your textbook").
+const PERSONAL = /\b(surveys?|interview(s|ed|ing)?|feedback|peer review|classmates?|peers?|introduce|self[- ]?(evaluation|assessment|reflection)|tell us|you|your|yours|yourself)\b/i;
+const HOW_TO_ANSWER = /\b(in your own words|your (answers?|responses?|work|(text)?books?|notes|readings?|sources?)|you (may|can|should|must) (use|cite|consult|refer to))\b/gi;
 const GRADED_OR_TALK = /\b(quiz(zes)?|tests?|exams?|midterms?|finals?|discussions?)\b/i;
 /** Sure cases decided by rules, so one flaky AI answer can't send Milo down the wrong path. Null = needs a look. (pure) */
 export function ruleSort(name: string, text: string): WorkType | null {
@@ -71,7 +81,9 @@ export function ruleSort(name: string, text: string): WorkType | null {
   if (WRITING.test(head) && !PROBLEMS.test(head) && !NOT_WRITTEN.test(head)) return "writing";
   if (PROBLEMS.test(head) && !WRITING.test(head)) return "problems";
   // Dec 10 bench: a short-answer question set came back "other" in 2 of 10 runs when one AI answer decided it. Last, so no earlier result changes.
-  if (SHORT_ANSWER.test(head) && !GRADED_OR_TALK.test(head) && !WRITING.test(head) && !NOT_WRITTEN.test(head)) return "problems";
+  const body = text.slice(0, 4000);
+  const questionSet = SHORT_ANSWER_NAME.test(name) || QUESTION_SET.test(body) || (NUMBERED_QUESTIONS.test(body) && /\banswer\b/i.test(body));
+  if (questionSet && !GRADED_OR_TALK.test(head) && !WRITING.test(head) && !NOT_WRITTEN.test(head) && !PERSONAL.test(head.replace(HOW_TO_ANSWER, ""))) return "problems";
   return null;
 }
 
