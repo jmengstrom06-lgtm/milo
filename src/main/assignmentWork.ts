@@ -58,19 +58,38 @@ export const OUTSIDE_SITE = /\b(mylab|mastering (physics|chemistry|biology|a&p|e
 const WRITING = /\b(journal(ing)?|essay|paper|reflection|reflective|report|memo|summary|response paper|analysis paper|proposal|policy brief|literature review|annotated bibliography|narrative|letter|blog post|op-?ed|case (study|analysis)|research assignment|write[- ]?up|position paper|critique|book review|article review)\b/i;
 const PROBLEMS = /\b(problem set|problems? \d|worksheet|exercises?\s+[a-z]?\d|homework \d+|questions? \d+(\s*-\s*\d+)?|calculat(e|ions)|solve|show (all )?(your )?work|journal entries and the trial balance)\b/i;
 const NOT_WRITTEN = /\b(slides?|presentation|powerpoint|video|record(ing)?|podcast|poster|in[- ]class|in person|lab (practical|session)|spreadsheet|excel)\b/i;
-// Short-answer question sets. Sure only with positive proof of a set of questions: the name says "short answer", or the
-// text says to answer the questions ("answer each question", "answer the following questions", "short-answer questions"),
-// or the text says "answer" and prints numbered questions ("1. What is ...? 2. ..."). A sentence count alone ("in 3-4
-// sentences") proves nothing: writing prompts, pitches and check-ins use it too. Never a quiz, test, exam or discussion,
-// and never work that needs the student's own life or other people (survey, interview, peer feedback, introduce yourself,
-// self-evaluation, "your experience"): Milo can't answer those, so they go to the closer look.
+// Short-answer question sets. "problems" is final (answers go straight into a doc), so it needs positive proof that the
+// questions are on the page and Milo can do them from it: either the text prints numbered questions (items 1 and 2, each
+// with a "?" or starting with a question word like what/how/define/explain) and the name says "short answer" or the text
+// says to answer ("answer each question", "answer the following questions", "answer in 2-3 sentences"); or the name says
+// "short answer" and the text says to answer the questions below or following. "Answer the question" alone proves nothing
+// (a dashboard, a study, a lab handout, the end of a chapter). Then it is never: a quiz, test, exam, assessment or
+// discussion, or timed, proctored or graded-as-a-share work; anything personal or about other people (survey, interview,
+// feedback, family, "a time", experience, my/we, "you"/"your" except how to answer); work done elsewhere or by doing (lab,
+// measure, visit, team, program, dashboard, log in, handout, end of chapter); a page or word count. In doubt: null.
 const SHORT_ANSWER_NAME = /\bshort[- ]answers?\b/i;
-const QUESTION_SET = /\bshort[- ]answer questions?\b|\banswer\s+(?:(?:each|every|all|both|the|these|those)\s+)?(?:of\s+the\s+)?(?:(?:following|below|[a-z]+)\s+)?questions?\b/i;
-const NUMBERED_QUESTIONS = /(?:^|\s)1[.)]\s[^?\n]{2,200}\?[\s\S]{0,600}?(?:^|\s)2[.)]\s/;
-// Personal: other people, or "you"/"your" anywhere except how to answer ("in your own words", "your answers", "your textbook").
-const PERSONAL = /\b(surveys?|interview(s|ed|ing)?|feedback|peer review|classmates?|peers?|introduce|self[- ]?(evaluation|assessment|reflection)|tell us|you|your|yours|yourself)\b/i;
-const HOW_TO_ANSWER = /\b(in your own words|your (answers?|responses?|work|(text)?books?|notes|readings?|sources?)|you (may|can|should|must) (use|cite|consult|refer to))\b/gi;
-const GRADED_OR_TALK = /\b(quiz(zes)?|tests?|exams?|midterms?|finals?|discussions?)\b/i;
+const ANSWER_INSTRUCTION = /\bshort[- ]answer questions?\b|\banswer\s+(?:(?:each|every|all|both|the\s+following|these|the)\s+)?(?:questions?\b|in\s|each\b)/i;
+const ANSWER_BELOW = /\banswer\s+(?:each|every|all|both|these|the)\s+questions?\s+(?:below|listed)\b|\banswer\s+the\s+following\s+questions?\b/i;
+const NUMBER_MARK = /(?:^|\s)(\d{1,2})[.)]\s/g;
+const QUESTION_START = /^(?:what|why|how|when|where|who|whom|which|is|are|does|do|can|should|define|explain|describe|name|list|give|identify|compare|contrast|state|summarize|distinguish|outline|provide)\b/i;
+// Items 1 and 2 printed in the text, each one a question. Linear: one pass over the number marks.
+function printedQuestions(body: string): boolean {
+  const marks = [...body.matchAll(NUMBER_MARK)].map((m) => ({ n: Number(m[1]), at: m.index! + m[0].length }));
+  const i = marks.findIndex((m, k) => m.n === 1 && marks[k + 1]?.n === 2);
+  if (i < 0) return false;
+  const item = (k: number) => body.slice(marks[k].at, Math.min(marks[k + 1] ? marks[k + 1].at : body.length, marks[k].at + 300)).trim();
+  const isQuestion = (s: string) => QUESTION_START.test(s) || /\?/.test(s.split("\n")[0]);
+  return isQuestion(item(i)) && isQuestion(item(i + 1));
+}
+const GRADED_OR_TALK = /\b(quiz(zes)?|tests?|exams?|midterms?|finals?|discussions?|assessments?|timed|closed[- ]book|time limit|attempts?|proctor(ed|ing)?|respondus|lockdown|without notes|outside help)\b|%\s*of\s+(?:the\s+|your\s+)?(?:course\s+|final\s+)?grade\b|\bworth\s+\d+\s*(?:%|percent)/i;
+// Personal: other people, the student's life, or "you"/"your" anywhere except how to answer ("in your own words", "your
+// answers", "your textbook"). The strong words are checked on the whole text, so stripping how-to-answer can't hide them.
+const PERSONAL_WORDS = /\b(personal(ly)?|experiences?|family|parents?|friends?|a time|my|me|mine|myself|we|our|us|own (life|experiences?|opinions?|views?|beliefs?|values?|goals?|career)|opinions?|feel|believe|surveys?|interview(s|ed|ing)?|feedback|peer review|classmates?|peers?|introduce|self[- ]?(evaluation|assessment|reflection)|tell us)\b/i;
+const YOU = /\b(you|your|yours|yourself)\b/i;
+const HOW_TO_ANSWER = /\b(in your own words|your (answers?|responses?|(text)?books?|notes|readings?|sources?)|you (may|can|should|must) (use|cite|consult|refer to))\b/gi;
+// Done elsewhere or by doing, or with no printed questions to work from.
+const ELSEWHERE = /\b(labs?|measure(ment)?s?|visit|interview|meet(ing)?|teams?|groups?|together|program(ming)?|code|coding|python|java|dashboard|tableau|log ?in|sign ?in|website|online|handout|end of (?:the\s+)?chapter|data ?set|csv|observe|observation|experiment)\b/i;
+const LENGTH = /\b(?:\d{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\s*(?:-|to)?\s*(?:\d{1,4}\s*)?(?:pages?|words?)\b|\bdouble[- ]spaced\b|\b(?:word|page) (?:count|limit)\b/i;
 /** Sure cases decided by rules, so one flaky AI answer can't send Milo down the wrong path. Null = needs a look. (pure) */
 export function ruleSort(name: string, text: string): WorkType | null {
   const head = `${name} ${text.slice(0, 4000)}`;
@@ -82,8 +101,10 @@ export function ruleSort(name: string, text: string): WorkType | null {
   if (PROBLEMS.test(head) && !WRITING.test(head)) return "problems";
   // Dec 10 bench: a short-answer question set came back "other" in 2 of 10 runs when one AI answer decided it. Last, so no earlier result changes.
   const body = text.slice(0, 4000);
-  const questionSet = SHORT_ANSWER_NAME.test(name) || QUESTION_SET.test(body) || (NUMBERED_QUESTIONS.test(body) && /\banswer\b/i.test(body));
-  if (questionSet && !GRADED_OR_TALK.test(head) && !WRITING.test(head) && !NOT_WRITTEN.test(head) && !PERSONAL.test(head.replace(HOW_TO_ANSWER, ""))) return "problems";
+  const shortName = SHORT_ANSWER_NAME.test(name);
+  const questionSet = (printedQuestions(body) && (shortName || ANSWER_INSTRUCTION.test(body))) || (shortName && ANSWER_BELOW.test(body));
+  const personal = PERSONAL_WORDS.test(head) || YOU.test(head.replace(HOW_TO_ANSWER, ""));
+  if (questionSet && !GRADED_OR_TALK.test(head) && !WRITING.test(head) && !NOT_WRITTEN.test(head) && !personal && !ELSEWHERE.test(head) && !LENGTH.test(head)) return "problems";
   return null;
 }
 
