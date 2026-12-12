@@ -31,7 +31,12 @@ export type RadarItem = {
    *  the item is dropped only when no source lists it any more. */
   sources?: Record<string, number>;
 };
-export type Radar = { items: RadarItem[]; scans: number; lastScan: number };
+/** `turnedIn`: what D2L said is turned in (posted in, taken), by keyOf, with its due time and when D2L last said so.
+ *  Saved with the radar, so after a restart a scan that couldn't read turn-in status never brings one back as due or
+ *  new. A scan that reads it as not turned in (a submission taken back) clears it. */
+export type Radar = { items: RadarItem[]; scans: number; lastScan: number; turnedIn?: Record<string, { dueAt: number | null; at: number }> };
+/** What a scan's source says it covers: the date range it lists in full, and the items in it D2L said are turned in. */
+export type Covers = { from: number; to: number; turnedIn?: { title: string; course: string; due_iso?: string }[] };
 export type Alert = { item: RadarItem; why: Warn[] };
 
 export const emptyRadar = (): Radar => ({ items: [], scans: 0, lastScan: 0 });
@@ -130,8 +135,15 @@ const pastKnown = (x: Pick<RadarItem, "done" | "doneAt" | "sources">, now: numbe
  *  in full (D2L's calendar: yesterday through 60 days out; a calendar feed: everything). An item that source listed
  *  before, dated inside that range, and no longer lists is dropped. Turn-in status is taken only from items the
  *  scan `checked`, stamped with the time. */
-export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?: string; covers?: { from: number; to: number } } = {}): Radar {
+export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?: string; covers?: Covers } = {}): Radar {
   const first = r.scans === 0;
+  // turned in, as D2L said: kept until two weeks past due; a scan that read it as not turned in clears it
+  const turnedIn: NonNullable<Radar["turnedIn"]> = {};
+  for (const [k, v] of Object.entries(r.turnedIn ?? {})) if (v && (v.dueAt == null ? now - v.at < 30 * DAY : v.dueAt > now - 14 * DAY)) turnedIn[k] = v;
+  for (const t of opts.covers?.turnedIn ?? []) if (t && t.title) turnedIn[keyOf(t.course, t.title, t.due_iso)] = { dueAt: parseDue(t.due_iso), at: now };
+  for (const s of scan) if (s && s.title && s.checked && s.done === false) delete turnedIn[keyOf(s.course, s.title, s.due_iso)];
+  // a scan that couldn't read an item's status doesn't bring back what D2L said was turned in
+  scan = scan.filter((s) => !(s && s.title && !s.checked && turnedIn[keyOf(s.course, s.title, s.due_iso)]));
   const items = r.items.map((x) => ({ ...x, warned: { ...x.warned }, ...(x.sources ? { sources: { ...x.sources } } : {}) }));
   const via = opts.via;
   const cv = opts.covers;
@@ -217,7 +229,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   const kept = dedupe(items.filter((x) => !dropped(x))).filter((x) =>
     x.dueAt == null ? now - x.lastSeen < 14 * DAY : x.dueAt > now - (pastKnown(x, now) === false ? PAST_SHOWN.notTurnedIn : PAST_SHOWN.unknown)
   );
-  return { items: kept, scans: r.scans + 1, lastScan: now };
+  return { items: kept, scans: r.scans + 1, lastScan: now, ...(Object.keys(turnedIn).length ? { turnedIn } : {}) };
 }
 
 /** What Milo should warn about right now (each item once per reason). Soonest first. */
@@ -353,4 +365,60 @@ export function morningBrief<T extends ScanItem>(items: T[], now: number, opts: 
   const byId = new Map(items.filter((s) => s && s.title).map((s) => [keyOf(s.course, s.title, s.due_iso), s]));
   const back = (xs: RadarItem[]) => xs.map((x) => byId.get(x.id)).filter((s): s is T => !!s);
   return { week: back(week), pastDue: back(past), spoken: week.length || past.length ? listLine(week, 7, now, past) : "" };
+}
+
+// ---------- a spoken "what's due" while D2L answers ----------
+/** After "D2L is slow": the second line by this long from the ask's start, and the end (the last list, or "I couldn't
+ *  reach D2L") by this long. Never silent more than ~8 s after a spoken line, never left thinking. */
+export const ASK_STILL_MS = 9000;
+export const ASK_END_MS = 14000;
+export const SLOW_LINE = "D2L is slow right now. I'll show you as soon as it answers.";
+export const STILL_LINE = "Still waiting on D2L.";
+export const UNREACHABLE_LINE = "I couldn't reach D2L right now. Ask me again in a minute.";
+export const lastCheckLine = (list: string) => `I couldn't reach D2L just now, so this is from my last check. ${list}`;
+export type RadarAskOut = { say(line: string): void; thinking(on: boolean): void; lastList(): string | null };
+export type RadarAskHandle = { slow(): void; landed(line: string | null): void; moved(): void };
+/** One spoken ask, made the moment it starts. slow(): main said "D2L is slow" (say so now; then "Still waiting" and,
+ *  if nothing lands, the last list "from my last check" or "I couldn't reach D2L right now", on a fixed clock).
+ *  landed(line): the read came back (the list line, or null if it failed). moved(): the conversation moved on (end
+ *  silently). After it ends, nothing more is said for this ask. (timers only; no I/O) */
+export function radarAsk(out: RadarAskOut): RadarAskHandle {
+  const t0 = Date.now();
+  let over = false;
+  let thinking = false;
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  const think = (on: boolean) => {
+    if (thinking === on) return;
+    thinking = on;
+    out.thinking(on);
+  };
+  const finish = (line: string | null) => {
+    if (over) return;
+    over = true;
+    for (const t of timers) clearTimeout(t);
+    think(false);
+    if (line) out.say(line);
+  };
+  const fallback = () => {
+    const last = out.lastList();
+    return last ? lastCheckLine(last) : UNREACHABLE_LINE;
+  };
+  return {
+    slow() {
+      if (over || timers.length) return;
+      out.say(SLOW_LINE);
+      think(true);
+      const at = (ms: number) => Math.max(0, t0 + ms - Date.now());
+      const still = Math.max(at(ASK_STILL_MS), 3000);
+      timers.push(setTimeout(() => !over && out.say(STILL_LINE), still));
+      timers.push(setTimeout(() => finish(fallback()), Math.max(at(ASK_END_MS), still + 4000)));
+    },
+    landed(line) {
+      if (over) return;
+      finish(line ?? fallback());
+    },
+    moved() {
+      finish(null);
+    },
+  };
 }

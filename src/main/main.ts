@@ -2175,11 +2175,12 @@ ipcMain.handle("milo:d2l-courses", async (_e, portal: string) => {
     return { ok: false as const, signin: e instanceof SignInNeeded, text: (e as Error).message };
   }
 });
-ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolean } | null) => {
+ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolean; brief?: boolean } | null) => {
   // quick = a spoken "what's due": "Checking D2L…" within a second, and an honest answer by 3 s ("D2L is slow": the
-  // read goes on, and asking again gets that same read the moment it lands)
+  // read goes on, and asking again gets that same read the moment it lands). brief = the morning brief. Both are a
+  // student asking: anything due within 48 h gets its turn-in status read again (classData ASK_FRESH_MS).
   const quick = !!opts?.quick;
-  const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000 } : {};
+  const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000 } : opts?.brief ? { ask: true } : {};
   try {
     const r = await dueRead(String(portal), Date.now(), o); // the class store: same items and counts as every other answer
     return { ok: true as const, items: r.items, covers: r.covers };

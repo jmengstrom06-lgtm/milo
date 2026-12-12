@@ -322,9 +322,12 @@ export async function dueList(portal: string, now = Date.now()): Promise<Assignm
 // calendar), so a past copy of a weekly item never speaks for this week's.
 /** A status D2L gave is reused this long (the brief and the radar asking back to back, a re-ask a few minutes later). */
 export const TURN_IN_KEEP_MS = 10 * 60e3;
-/** A read with a deadline (a spoken ask) waits this long past its deadline for status, then answers with what it
- *  has (the rest is "unknown"; the reads go on and fill the cache). */
-const QUICK_STATUS_MS = 1000;
+/** A read with a deadline (a spoken ask) stops waiting for status this long before its deadline and answers with what
+ *  it has (the rest is "unknown"; the reads go on and fill the cache), so a normal D2L is never "slow". */
+const QUICK_MARGIN_MS = 350;
+/** A student who is asking (a voice ask, the brief) gets the status of anything due this close re-read, whatever
+ *  the cache says: work turned in a minute ago is never listed with a day-before warning. */
+export const ASK_FRESH_MS = 48 * 3600e3;
 /** A background read waits this long for status once D2L's calendar is in. */
 const STATUS_WAIT_MS = 15000;
 const PER_CLASS = { folders: 10, quizzes: 10, topics: 8 };
@@ -352,6 +355,9 @@ function entOf(courseId: string, w: WorkItem, calendar: CalendarDue[]): Ent | un
   const t = w.due ?? w.closes;
   return calendar.find((e) => String(e.courseId) === courseId && e.entity && t != null && normT(e.title) === normT(w.title) && Math.abs(Date.parse(e.end) - t) <= SAME_ITEM_MS)?.entity;
 }
+type Attempt = { UserId?: number | string | null; Completed?: boolean | null; SubmittedDate?: string | null; IsGraded?: boolean | null; Score?: number | null };
+/** A quiz attempt that clearly shows it was finished (submitted, completed or graded). One only started is not. (pure) */
+export const attemptFinished = (a: Attempt): boolean => !!a && a.Completed !== false && (a.Completed === true || !!a.SubmittedDate || a.IsGraded === true);
 const nearestFirst = (now: number) => (a: Row, b: Row) => Math.abs(a.t - now) - Math.abs(b.t - now);
 
 /** One class's status reads for the items that need one: dropbox folder list then "my submissions", quiz attempts,
@@ -378,14 +384,16 @@ async function readCourseStatus(portal: string, courseId: string, rows: Row[], n
       })
     );
   };
-  type Attempt = { UserId?: number | string | null };
   const quizzes = rows.filter((r) => r.ent?.type === "quiz").sort(order).slice(0, PER_CLASS.quizzes);
   const attempts = (r: Row) => async () => {
     const raw = await get<{ Objects?: Attempt[] } | Attempt[]>(`/quizzes/${r.ent!.id}/attempts/`);
     if (raw === undefined) return;
     const list: Attempt[] = Array.isArray(raw) ? raw : Array.isArray(raw?.Objects) ? raw.Objects : [];
-    const id = list.length ? await me() : null;
-    remember(r.key, list.some((a) => id == null || a.UserId == null || Number(a.UserId) === id), Date.now());
+    const finished = list.filter(attemptFinished);
+    if (!finished.length) return remember(r.key, false, Date.now()); // none, or only started: still to take
+    const id = await me();
+    if (id == null) return; // can't tell whose attempt it is: status unknown, never "taken"
+    remember(r.key, finished.some((a) => a.UserId == null || Number(a.UserId) === id), Date.now());
   };
   type F = { ForumId: number; IsHidden?: boolean };
   type T = { TopicId: number; IsHidden?: boolean };
@@ -411,10 +419,17 @@ async function readCourseStatus(portal: string, courseId: string, rows: Row[], n
 export type DueReadOpts = {
   /** Called once ("Checking D2L…") if the read is still going after PROGRESS_MS, so a voice ask is never silent. */
   progress?: (t: string) => void;
-  /** Give up waiting after this long with an honest "D2L is slow" (the read goes on: ask again to get it). */
+  /** Give up waiting after this long with an honest "D2L is slow" (the read goes on: ask again to get it). A read with
+   *  a deadline is a voice ask (see `ask`). */
   deadlineMs?: number;
+  /** A student is asking (the brief; a voice ask too): re-read the status of anything due within ASK_FRESH_MS. */
+  ask?: boolean;
 };
-export type DueResult = { items: Assignment[]; covers: { from: number; to: number } };
+/** An item D2L said is turned in (posted in, taken), as the radar keys it, so a restart that can't read status never
+ *  brings it back as due or new (radar.ts mergeScan). */
+export type TurnedIn = { title: string; course: string; due_iso?: string };
+/** `covers`: the date range D2L's calendar lists in full, and the items in it D2L said are turned in. */
+export type DueResult = { items: Assignment[]; covers: { from: number; to: number; turnedIn?: TurnedIn[] } };
 export const PROGRESS_MS = 700;
 /** What a read with a deadline rejects with when D2L hasn't answered by then (it is still being read). */
 export const SLOW_D2L = "D2L is slow right now.";
@@ -428,7 +443,8 @@ export async function dueRead(portal: string, now = Date.now(), opts: DueReadOpt
   let run: Promise<DueResult>;
   if (running && running.portal === portal) run = running.p;
   else {
-    const mine = { portal, p: dueReadInner(portal, now, opts.deadlineMs ? Date.now() + opts.deadlineMs + QUICK_STATUS_MS : undefined) };
+    const t0 = Date.now();
+    const mine = { portal, p: dueReadInner(portal, now, { quickUntil: opts.deadlineMs ? t0 + opts.deadlineMs - QUICK_MARGIN_MS : undefined, ask: !!opts.ask || !!opts.deadlineMs }) };
     running = mine;
     const clear = () => {
       if (running === mine) running = null;
@@ -439,16 +455,18 @@ export async function dueRead(portal: string, now = Date.now(), opts: DueReadOpt
   if (!opts.progress && !opts.deadlineMs) return run;
   let done = false;
   const tick = opts.progress ? setTimeout(() => !done && opts.progress!("Checking D2L…"), PROGRESS_MS) : null;
+  let cut: ReturnType<typeof setTimeout> | undefined;
   try {
     if (!opts.deadlineMs) return await run;
     run.catch(() => {}); // still going after the deadline: never an unhandled rejection
-    return await Promise.race([run, new Promise<never>((_, no) => setTimeout(() => no(new Error(SLOW_D2L)), opts.deadlineMs))]);
+    return await Promise.race([run, new Promise<never>((_, no) => (cut = setTimeout(() => no(new Error(SLOW_D2L)), opts.deadlineMs)))]);
   } finally {
     done = true;
     if (tick) clearTimeout(tick);
+    clearTimeout(cut);
   }
 }
-async function dueReadInner(portal: string, now: number, quickUntil?: number): Promise<DueResult> {
+async function dueReadInner(portal: string, now: number, o: { quickUntil?: number; ask: boolean }): Promise<DueResult> {
   const calendar = await calendarDue(portal, 60, now, CALENDAR_BACK_DAYS);
   const calAt = Date.now();
   const snap = cachedSnapshot(portal);
@@ -464,15 +482,17 @@ async function dueReadInner(portal: string, now: number, quickUntil?: number): P
       return [{ courseId: c.course.id, w, t, ent, key }];
     })
   );
-  const need = rows.filter((r) => !freshStatus(r.key));
+  // a student asking: anything due within ASK_FRESH_MS is read again (a cached "not turned in" may be minutes old)
+  const askFresh = (r: Row) => o.ask && Math.abs(r.t - now) <= ASK_FRESH_MS;
+  const need = rows.filter((r) => !freshStatus(r.key) || askFresh(r));
   if (need.length) {
     const byCourse = new Map<string, Row[]>();
     for (const r of need) byCourse.set(r.courseId, [...(byCourse.get(r.courseId) ?? []), r]);
     let meP: Promise<number | null> | null = null;
     const me = () => (meP ??= myUserIdQuiet(portal));
     const reads = Promise.all([...byCourse].map(([id, rs]) => readCourseStatus(portal, id, rs, now, me))).catch(() => {});
-    // a read with a deadline answers soon after it with what it has; the rest of the status lands in the cache
-    const until = quickUntil ? Math.max(quickUntil, calAt + 250) : calAt + STATUS_WAIT_MS;
+    // a read with a deadline answers before it with what it has; the rest of the status lands in the cache
+    const until = o.quickUntil ? Math.min(Math.max(o.quickUntil, calAt + 250), o.quickUntil + QUICK_MARGIN_MS - 100) : calAt + STATUS_WAIT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([reads, new Promise<void>((ok) => (timer = setTimeout(ok, Math.max(0, until - Date.now()))))]);
     clearTimeout(timer);
@@ -480,18 +500,23 @@ async function dueReadInner(portal: string, now: number, quickUntil?: number): P
   const urlAt = new Map(calendar.map((e) => [`${e.courseId}|${e.title}|${Date.parse(e.end)}`, e.url]));
   const urlOf = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
   const short = new Map(store.courses.map((c) => [c.course.id, c.course.short]));
+  const turnedIn: TurnedIn[] = [];
   const items = rows
     .flatMap((r) => {
       const s = freshStatus(r.key);
       const done = s ? s.done : everDone.has(r.key) ? true : null;
-      if (done === true) return []; // turned in: never "due"
       const url = urlAt.get(`${r.courseId}|${r.w.title}|${r.t}`) ?? urlOf.get(`${r.courseId}|${r.w.title}`);
-      return [calendarAssignment({ title: r.w.title, courseId: Number(r.courseId), course: short.get(r.courseId) ?? "", end: new Date(r.t).toISOString(), kind: r.w.kind, url }, s ? s.done : null, !!s)];
+      const a = calendarAssignment({ title: r.w.title, courseId: Number(r.courseId), course: short.get(r.courseId) ?? "", end: new Date(r.t).toISOString(), kind: r.w.kind, url }, s ? s.done : null, !!s);
+      if (done === true) {
+        turnedIn.push({ title: a.title, course: a.course, due_iso: a.due_iso });
+        return []; // turned in: never "due"
+      }
+      return [a];
     })
     .sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
   // the range the radar may drop from when D2L stops listing something: yesterday on (older work is past due and
   // leaves the radar by the shared rule anyway)
-  return { items, covers: { from: now - 86400e3, to: now + 60 * 86400e3 } };
+  return { items, covers: { from: now - 86400e3, to: now + 60 * 86400e3, turnedIn } };
 }
 
 /** "What's my grade in calc": D2L's own number, or the running grade worked out from the scored items and weights

@@ -380,7 +380,7 @@ declare global {
       d2lSubscribeUrl: (portal: string) => Promise<string | null>;
       d2lCourses: (portal: string) => Promise<{ ok: true; courses: { name: string; short: string }[] } | { ok: false; signin: boolean; text: string }>;
       accountEnsure: () => Promise<boolean>;
-      d2lDue: (portal: string, opts?: { quick?: boolean }) => Promise<{ ok: true; items: { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean }[]; covers?: { from: number; to: number } } | { ok: false; signin: boolean; text: string; timeout?: true }>;
+      d2lDue: (portal: string, opts?: { quick?: boolean; brief?: boolean }) => Promise<{ ok: true; items: { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean }[]; covers?: { from: number; to: number; turnedIn?: { title: string; course: string; due_iso?: string }[] } } | { ok: false; signin: boolean; text: string; timeout?: true }>;
       /** "Checking D2L…" from a quick (spoken) due read still going after a moment. Returns an unsubscribe. */
       onD2lDueProgress: (fn: (t: string) => void) => () => void;
       syllabus: (course: string) => Promise<{ ok: boolean; text: string }>;

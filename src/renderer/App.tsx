@@ -33,7 +33,7 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertBatch, alertLine, dedupe, DONE_TRUSTED_MS, listDue, listLine, morningBrief, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertBatch, alertLine, dedupe, DONE_TRUSTED_MS, listDue, listLine, morningBrief, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, radarAsk, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
@@ -3361,11 +3361,13 @@ export default function App() {
   radarViewRef.current = radarView;
   const [radarScan, setRadarScan] = useState(0); // > 0 while the hidden D2L view is reading
   const radarAfter = useRef<((ok: boolean) => void) | null>(null);
+  /** The spoken "what's due" still waiting on D2L (radar.ts radarAsk): told when the conversation moves on. */
+  const radarAskRef = useRef<RadarAskHandle | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const radarBusy = useRef(false); // is now a bad moment to interrupt? (kept fresh every render, below)
   // each source drops what it stops listing in the range it covers (D2L's read: yesterday to 60 days; a feed: all)
   // (a page-reading scan names no source: it never drops anything)
-  const ingest = (items: ScanItem[], via?: string, covers?: { from: number; to: number }) => setRadar(mergeScan(radarRef.current, items, Date.now(), via ? { via, covers } : {}));
+  const ingest = (items: ScanItem[], via?: string, covers?: Covers) => setRadar(mergeScan(radarRef.current, items, Date.now(), via ? { via, covers } : {}));
   /** Read the calendar feed (if connected) into the radar. Resolves true if it worked. */
   const scanFeed = async (): Promise<boolean> => {
     if (!feed) return false;
@@ -3495,6 +3497,30 @@ export default function App() {
     }
     setMood("looking");
     setBubble("Checking D2L…");
+    // one spoken ask on a fixed clock (radar.ts radarAsk): "D2L is slow" at 3 s, "Still waiting" by 10 s, and by 15 s
+    // the last list ("from my last check") or "I couldn't reach D2L right now"; nothing said once the student moves on
+    radarAskRef.current?.moved();
+    const ask = radarAsk({
+      say: (line) => void say(line).then(() => setBubble(null)),
+      thinking: (on) => {
+        setMood(on ? "thinking" : "idle");
+        setBubble(on ? "D2L is slow right now…" : null);
+      },
+      lastList: () => {
+        const now = Date.now();
+        if (!radarRef.current.scans || !radarRef.current.items.length) return null;
+        showRadarList(days, false);
+        return listLine(listDue(radarRef.current, now, days), days, now, days <= 7 ? pastDue(radarRef.current, now) : []);
+      },
+    });
+    radarAskRef.current = ask;
+    const mine = () => radarAskRef.current === ask;
+    /** The read landed ok: the card, and the list said (unless the student moved on). */
+    const speakList = () => {
+      const now = Date.now();
+      showRadarList(days, false);
+      ask.landed(listLine(listDue(radarRef.current, now, days), days, now, days <= 7 ? pastDue(radarRef.current, now) : []));
+    };
     let spoke = false;
     // never silent: "Checking D2L" out loud within a second if the read takes a moment
     const onProgress = () => {
@@ -3503,32 +3529,32 @@ export default function App() {
       void say("Checking D2L.");
     };
     scanRadar((ok, why) => {
+      if (!mine()) return; // the student moved on: this ask is over
       setBubble(null);
       if (why === "timeout") {
-        // D2L didn't answer within 3 s: say so (it's slow, not gone), then the list the moment that same read lands
-        // (never "all caught up" from a read that didn't finish)
+        // D2L didn't answer within 3 s: say so (it's slow, not gone); the list the moment that same read lands, or the
+        // radarAsk clock ends it (never "all caught up" from a read that didn't finish)
         bb("radar_slow", { days });
-        setMood("thinking");
-        setBubble("D2L is slow right now…");
-        const said = say("D2L is slow right now. I'll show you as soon as it answers.");
+        ask.slow();
         return (ok2: boolean) => {
-          void said.then(() => {
-            setBubble(null);
-            if (ok2 || upcoming(radarRef.current, Date.now(), days).length) return showRadarList(days, true, !ok2);
-            bb("radar_unreachable", { days });
-            void fixD2l().then((fixed) => fixed && askRadar(days)); // never "all caught up" when he couldn't check
-          });
+          if (!mine()) return;
+          if (ok2) return speakList();
+          bb("radar_unreachable", { days });
+          ask.landed(null); // the last list "from my last check", or "I couldn't reach D2L right now"
         };
       }
-      if (!ok && radarRef.current.scans === 0) return startBrief(true); // probably needs to sign in
-      if (!ok && !upcoming(radarRef.current, Date.now(), days).length) {
+      if (ok) return speakList();
+      ask.moved(); // the fallbacks below speak for themselves
+      radarAskRef.current = null;
+      if (radarRef.current.scans === 0) return startBrief(true); // probably needs to sign in
+      if (!upcoming(radarRef.current, Date.now(), days).length) {
         // Never say "all caught up" when he couldn't actually check.
         bb("radar_unchecked", { days });
         setMood("thinking");
         void fixD2l().then((ok) => ok && askRadar(days)); // never "all caught up" when he couldn't check
         return;
       }
-      showRadarList(days, true, !ok);
+      showRadarList(days, true, true);
     }, portal ? { onProgress } : undefined);
   };
   const startFromRadar = (x?: RadarItem) => {
@@ -3975,7 +4001,7 @@ export default function App() {
     setBrief({ phase: "loading" });
     if (spoken) setMood("looking");
     // D2L's own data first: uses the sign-in in Chrome, about a second, no AI. Reading the page only if that fails.
-    void window.milo.d2lDue(portal).then((r) => {
+    void window.milo.d2lDue(portal, { brief: true }).then((r) => {
       bb("brief_d2l", r.ok ? { ok: true, items: r.items.length } : { ok: false, signin: r.signin });
       if (!r.ok) return setBriefRun(Date.now());
       const now = Date.now();
@@ -4612,6 +4638,9 @@ export default function App() {
     return false;
   };
   const routeNow = (text: string, spoken = true) => {
+    // the conversation moved on: a spoken "what's due" still waiting on D2L ends without another word
+    radarAskRef.current?.moved();
+    radarAskRef.current = null;
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
     // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
     const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
@@ -6568,6 +6597,8 @@ export default function App() {
   const controlRef = useRef<(c: Control, spoken: boolean) => void>(() => {});
   controlRef.current = (c, spoken) => {
     bb("control", { control: c, spoken });
+    radarAskRef.current?.moved(); // "stop", "mute", "quit": a "what's due" still waiting on D2L ends quietly
+    radarAskRef.current = null;
     if (c === "quit") {
       setBubble("Bye! Quitting now.");
       window.milo.quit();
