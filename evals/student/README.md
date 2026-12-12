@@ -50,21 +50,27 @@ speaks it part by part ("Ready for part B?"), and every line while it is open go
 decideLesson (next, a part, explain it again with the old explanation, do part B from the problem's text, a
 question about the step, then back to the lesson). "Teach me z-scores" (router kit/study) runs Kit Study.
 
-It matches the app in three more places:
+It matches the app in four more places:
 - Chat history: what App.tsx sends. The student's lines and Milo's chat answers, never the lesson's spoken lines.
   A question during a lesson goes as `(We're working on "<topic>" on my screen.) <words>` plus the lesson note
   (`lessonDecider.ts` lessonQuestionNote).
-- The calculator check: every lesson call goes through `src/main/mathFlow.ts` checkLessonMath (main.ts lookFull)
-  and "do part B" through checkPartMath (main.ts milo:part-do), the same code the app runs, with the real
-  sandboxed calculator. A mismatch redoes the lesson once with the computed value; a part that fails the check
-  is looked at the full way; a check that can't run says so.
+- The calculator check: the same code the app runs (`src/main/mathFlow.ts`), with the real sandboxed calculator.
+  A plain first look at one problem (no hovered box or area, not "explain it again", not a set or a range: the
+  app's fast look, App.tsx `streamable` -> main.ts lookStreamed) goes through checkStreamedMath: the steps he said
+  stay, and a fix is one more line ("Quick fix: ...") with "Corrected answer: X" in the notebook. Every other
+  lesson call (explain it again, a retry, the page look for a part) goes through checkLessonMath (main.ts
+  lookFull): a mismatch redoes the lesson once with the computed value. "Do part B" goes through checkPartMath
+  (main.ts milo:part-do): a part that fails the check is looked at the full way. A check that can't run says so.
+- The time limits on "do part B" (App.tsx doPart): the text call and its check get 20 s, then he says "I need to
+  look at the page for that one." and looks at the page; the page look gets 75 s, then he says "I couldn't work
+  part B out from the page. Say keep going, or ask me another way." A late answer is dropped, never said.
 - "Teach it, or do it?": a router look with no teach / do said (`modeIsClear`), no lesson open, and a problem named
   by its number (`lessonParts.ts` PROBLEM_NUMBER) gets the app's question (TEACH_OR_DO) and no lesson yet. The
   answer is read with the app's OpeningAsk / openingAnswer, and the lesson starts in that mode for the words they
   first said. Not mirrored: an ask with no problem number (the app's suggest call and helpOpening offers; here
   it goes straight to the lesson), queued problem sets (problemQ), a whole section ("teach me lab 2", sectionAsk),
-  the box going up early (lookPrepare) and his "That's problem 3." line, and the fast look (the headless look is
-  always lookFull, so a calculator fix replaces the lesson instead of adding a "Quick fix" line).
+  the box going up early (lookPrepare) and his "That's problem 3." line, and the fast look's streaming itself (the
+  headless fast look gets the whole lesson, then runs its calculator finish; no "Let me look again." restart).
 
 ## Scenarios (`scenarios.ts`)
 

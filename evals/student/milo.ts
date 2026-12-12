@@ -11,7 +11,7 @@ import { askMilo, askScreen, checkAnswer, classify, doPartFromText, findOption, 
 import { makeStudySet, refersToScreen, studyCount } from "../../src/main/kit";
 import { afterQuestion, decideLesson, lessonQuestionNote, NOTHING_TO_RESUME, resumeSpot, type LessonDo, type RouteSeen } from "../../src/main/lessonDecider";
 import { isMulti, lessonRoute, modeIsClear, OpeningAsk, orderedLesson, partIndex, PartSession, previousExplanation, PROBLEM_NUMBER, replanAfterRetry, RetryCount, spliceRetry, TEACH_OR_DO, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, workedExampleAnswer, wrapUpLine, type LessonPlan, type Nav, type PBox, type PStep } from "../../src/main/lessonParts";
-import { checkLessonMath, checkPartMath } from "../../src/main/mathFlow";
+import { checkLessonMath, checkPartMath, checkStreamedMath } from "../../src/main/mathFlow";
 import { answerClasses } from "../../src/main/classesAsk";
 import { dueList, dueRead, readClasses, syllabusFor } from "../../src/main/classData";
 import { courses, discussionTopics, links, matchCourse, myUserId, SignInNeeded, topicPosts, type Course, type DPost, type DTopic } from "../../src/main/d2l";
@@ -28,6 +28,7 @@ import { runWebTask } from "../../src/main/webagent";
 import { parse, SHOW_ONLY } from "../../src/renderer/commands";
 import { parseHomework, parseRadar, parseSyllabus } from "../../src/renderer/decide";
 import { isSure, pickSpoken, whereGoes } from "../../src/renderer/exact";
+import { wantsAll } from "../../src/renderer/problemQueue";
 import { studyModeFor } from "../../src/renderer/kit/studyMode";
 import { emptyRadar, listDue, listLine, mergeScan, pastDue, upcoming, whenText } from "../../src/renderer/radar";
 import { fixWeek } from "../../src/renderer/home/weekFix";
@@ -42,6 +43,19 @@ type Out = { said: string; shown: string[]; route: string; artifacts: Artifact[]
 type Lesson = { L: TeachResult; plan: LessonPlan; whole: PBox; mode: Mode; request: string; key: number; session: PartSession; finished: boolean; revealed: number; resume: (() => Promise<void>) | null };
 const out = (route: string, said: string, shown: string[] = [], artifacts: Artifact[] = []): Out => ({ route, said, shown, artifacts });
 const SIGNIN = "Your D2L sign-in ran out. Sign in to D2L in Chrome and ask me again.";
+/** App.tsx doPart: how long "do part B" waits for milo:part-do (the text call and its calculator check), and for
+ *  the look at the page; and his lines when he gives up on each. */
+const PART_DO_MS = 20_000;
+const PAGE_LOOK_MS = 75_000;
+const LOOK_AT_PAGE = "I need to look at the page for that one.";
+const pageFailed = (label: string) => `I couldn't work part ${label} out from the page. Say keep going, or ask me another way.`;
+/** App.tsx doPart's Promise.race with window.setTimeout: the answer, or null once `ms` is up (a late answer is
+ *  dropped). Plain setTimeout, so vitest's fake timers run it. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((res) => (timer = setTimeout(() => res(null), ms)));
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
 
 export function headlessMilo(env: { portal: string; page: () => Page }) {
   classMem.forget(); // a new student session: nothing talked about yet
@@ -300,21 +314,35 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     return out(route, said, shown, [{ kind: "lesson", text: shown.join("\n") }]);
   };
 
-  /** One lesson call the way main.ts lookFull makes it (every window.milo.look): the lesson, then the calculator
+  /** One lesson call the way main.ts lookFull makes it (window.milo.look without the fast look): the lesson, then the calculator
    *  check with the app's own code (src/main/mathFlow.ts: one redo with the computed value, or a line saying it
    *  isn't confirmed). */
-  async function lookCall(mode: Mode, text: string, hints: Parameters<typeof teachFromScreen>[4] = {}) {
+  async function lookCall(mode: Mode, text: string, hints: Parameters<typeof teachFromScreen>[4] = {}, alive: () => boolean = () => true) {
     const jpeg = await shot();
     const r = await teachFromScreen(jpeg, { width: W, height: H }, mode, text, hints);
     if (!r.ok) return r;
+    if (!alive()) return r; // (timed out: the caller drops it, so no calculator check is paid for)
     // (the redo keeps the hints but not "explain it differently": main.ts lookFull sends pointer, focus and area)
     const keep = { ...hints };
     delete keep.again;
     return checkLessonMath(r, text, jpeg, (ask) => teachFromScreen(jpeg, { width: W, height: H }, mode, ask, keep));
   }
-  /** The app's look: one picture, the lesson, its parts (kept only when printed), then speak it part by part. */
+  /** The app's fast look (App.tsx lookLive -> main.ts lookStreamed): he speaks the lesson while it is written, so
+   *  the calculator check comes at the end (src/main/mathFlow.ts checkStreamedMath). The steps he said stay; a fix
+   *  or a "not confirmed" note is one more line after them, with the answer and summary from the check. */
+  async function fastLookCall(mode: Mode, text: string) {
+    const jpeg = await shot();
+    const r = await teachFromScreen(jpeg, { width: W, height: H }, mode, text, {});
+    if (!r.ok) return r;
+    const c = await checkStreamedMath(r.data, text, jpeg, (ask) => teachFromScreen(jpeg, { width: W, height: H }, mode, ask, {}));
+    return { ok: true as const, data: { ...c.lesson, steps: [...c.lesson.steps, ...c.extra] } };
+  }
+  /** The app's look: one picture, the lesson, its parts (kept only when printed), then speak it part by part. A
+   *  plain ask for one problem (no hovered box or area, not "explain it again", not a set or a range: App.tsx look
+   *  `streamable`) is the fast look; the rest go the full way (main.ts lookFull). */
   async function look(text: string, mode: Mode, hints: Parameters<typeof teachFromScreen>[4] = {}): Promise<Out> {
-    const r = await lookCall(mode, text, hints);
+    const plain = !hints.focus && !hints.area && !hints.again && !wantsAll(text) && !wantedRange(text);
+    const r = plain ? await fastLookCall(mode, text) : await lookCall(mode, text, hints);
     if (!r.ok) return out("look", r.text);
     const b = r.data.found && r.data.target ? r.data.target : null;
     if (!r.data.found || !b) return out("look", WHICH_PROBLEM);
@@ -421,9 +449,12 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     const fromPage = async () => {
       const ask = label ? `Do part ${label}${plan.problem ? ` of problem ${plan.problem}` : ""}` : me.request;
       if (part < 0 || plan.parts.length < 2) return void (await look(ask, "do", { focus: me.whole }));
-      speak("I need to look at the page for that one.");
-      const r = await lookCall("do", ask, { focus: me.whole });
-      if (!r.ok || !r.data.found || !r.data.steps.length) return speak(`I couldn't work part ${label} out from the page. Say keep going, or ask me another way.`);
+      speak(LOOK_AT_PAGE);
+      // App.tsx doPart: the page look gets 75 s; after that he says so, and a late lesson is dropped
+      let timedOut = false;
+      const r = await within(lookCall("do", ask, { focus: me.whole }, () => !timedOut), PAGE_LOOK_MS);
+      timedOut = r === null;
+      if (!r || !r.ok || !r.data.found || !r.data.steps.length) return speak(pageFailed(label));
       await into(r.data.steps as PStep[], r.data.intro);
     };
     if (me.session.waiting !== null) pauseLesson(me);
@@ -432,14 +463,20 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     speak(`Okay, part ${label}.`);
     const taught = plan.parts[part].steps.map((i) => me.L.steps[i]?.say ?? "").join(" ");
     // main.ts milo:part-do: the part from the text, then always the calculator (src/main/mathFlow.ts); a mismatch
-    // (or nothing usable) looks at the page the full way
+    // (or nothing usable) looks at the page the full way. App.tsx doPart gives the two together 20 s, then looks
+    // at the page; a late answer is dropped.
     const part4 = label.slice(0, 4);
-    const r = await doPartFromText({ problem, topic: me.L.topic ?? "", part: part4, taught });
-    if (!r.ok || !r.data?.ok || !Array.isArray(r.data.steps) || !r.data.steps.length) return fromPage();
-    const steps = r.data.steps.filter((x) => x && typeof x.say === "string" && x.say.trim()).slice(0, 5).map((x) => ({ say: String(x.say), write: String(x.write ?? "") }));
-    const checked = await checkPartMath(me.L.topic ?? "", problem, part4, steps, String(r.data.answer ?? ""));
-    if (!checked.steps) return fromPage();
-    await into(checked.steps);
+    let timedOut = false;
+    const fromText = async (): Promise<PStep[] | null> => {
+      const r = await doPartFromText({ problem, topic: me.L.topic ?? "", part: part4, taught });
+      if (timedOut || !r.ok || !r.data?.ok || !Array.isArray(r.data.steps) || !r.data.steps.length) return null; // (late: no check is paid for)
+      const steps = r.data.steps.filter((x) => x && typeof x.say === "string" && x.say.trim()).slice(0, 5).map((x) => ({ say: String(x.say), write: String(x.write ?? "") }));
+      return (await checkPartMath(me.L.topic ?? "", problem, part4, steps, String(r.data.answer ?? ""))).steps;
+    };
+    const steps = await within(fromText(), PART_DO_MS);
+    if (steps === null) timedOut = true;
+    if (!steps) return fromPage();
+    await into(steps);
   }
   /** A question about the lesson: answered about the open problem and the part he is on, then back to the lesson. */
   async function lessonQuestion(me: Lesson, text: string) {
