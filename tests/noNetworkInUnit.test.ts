@@ -66,7 +66,16 @@ describe("W5 round 3: the fake-student harness's unit tests make zero network ca
       if (was === undefined) delete process.env.ANTHROPIC_API_KEY;
       else process.env.ANTHROPIC_API_KEY = was;
     }
-    expect(takeBlocked().join("\n"), "the gateway's call to api.anthropic.com was not caught by the blocker").toMatch(/api\.anthropic\.com/);
+    // each blocked entry is "<how> <url>" (e.g. "fetch https://api.anthropic.com/v1/messages"): parse the url, match its host exactly
+    const blocked = takeBlocked();
+    const hostOf = (entry: string) => {
+      try {
+        return new URL(entry.slice(entry.indexOf(" ") + 1)).host;
+      } catch {
+        return "";
+      }
+    };
+    expect(blocked.map(hostOf), `the gateway's call to api.anthropic.com was not caught by the blocker: ${JSON.stringify(blocked)}`).toContain("api.anthropic.com");
   });
 
   it("every harness test file runs (lesson, do part, explain again, question, Kit Study, teach-or-do, calculator check) and none reaches the network", () => {
