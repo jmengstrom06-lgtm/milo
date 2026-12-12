@@ -43,7 +43,7 @@ jobs:
       modes: ${{ steps.budget.outputs.modes }}
       whys: ${{ steps.budget.outputs.whys }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         continue-on-error: true # a failed checkout must not skip the night: the check falls back to 5 hours
         with:
           sparse-checkout: tools
@@ -137,7 +137,7 @@ jobs:
       MILO_SUPABASE_ANON: ${{ secrets.MILO_SUPABASE_TEST_ANON_KEY }}
       MILO_SUPABASE_TEST_REF: ${{ secrets.MILO_SUPABASE_TEST_REF }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -262,7 +262,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -327,7 +327,7 @@ jobs:
       # the report and the dashboard both read it: a suite missing from a night shows as a failure
       NIGHTLY_EXPECTED: unit,router,preflight,sweep,writing,doc,classes,assignments,area,guide,student,crowd,mac-build,mac-smoke,on-device
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           path: art
