@@ -19,18 +19,8 @@ import { isDoIt, isResume, isStop } from "./lessonDecider";
 import { isQuestion } from "./lessonKeeper";
 import { isReexplain, parseLessonNav, wantedPart } from "./lessonParts";
 
-const STOP = new Set(
-  "the a an and or but so of to in on at for with from by is are was were be been it its this that these those i you we he she they me my your our do does did have has had not no yes can could would should will just like about what why how when where which who there here then than them him her his as if up out into over very really some any all one two also get got go going want know think mean say said tell make made let see look need use time thing things".split(" ")
-);
-const content = (t: string) =>
-  String(t ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]+/g, " ")
-    .split(/\s+/)
-    .filter((w) => w.length >= 4 && !STOP.has(w));
-
 /** Pointing at the lesson: a step, a part, the answer, the number he just gave. */
-const POINTS = /\b(?:step|part [a-h1-9]\b|this part|that part|the answer|that number|this number|(?:the|that|this|same) formula|p bar|p hat)\b/;
+const POINTS = /\b(?:(?:the|that|this|next|last|first|second|third|which|what|each|every|same|one|a|previous) steps?|steps|step \d|part [a-h1-9]\b|this part|that part|the answer|that number|this number|(?:the|that|this|same) formula|p bar|p hat)\b/;
 /** A question that opens the way questions about a step do. */
 const OPENS = /^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*(?:why|how|where|what|which)\b/;
 /** "where did 1.96 come from": a number, asked about. */
@@ -58,14 +48,19 @@ const OUTSIDE = /\b(?:he|she|him|her|mom|dad|mother|father|brother|sister|friend
  *  Tightened after the Dec 8 review: every sentence it found passing wrongly is a test now. */
 export function lessonLine(text: string, about: string): boolean {
   const raw = String(text ?? "").trim();
-  const t = raw.toLowerCase().replace(/[^a-z0-9.' ]+/g, " ").replace(/\s+/g, " ").trim();
+  // a letter outside a-z (a name in another script, "Zoë") can't be checked word by word: it needs his name
+  // (Dec 12, third review: "why did 李明 get that number" passed with the name deleted before the check)
+  if (/\p{L}/u.test(raw.replace(/[a-z]/gi, ""))) return false;
+  // "4,500" stays one number ("why is it 4,500" with $4,500 on the page; whisper writes the comma)
+  const t = raw.toLowerCase().replace(/(\d),(\d)/g, "$1$2").replace(/[^a-z0-9.' ]+/g, " ").replace(/\s+/g, " ").trim();
   const n = t.split(" ").filter(Boolean).length;
   if (n < 1 || n > 30) return false;
-  // a control: stop, keep going, a move, explain again, do it, a part by name
+  // a control: stop, keep going, a move, explain again, do it, a part by name (a part by name only when every word is
+  // a word of moving through the work: "do part b for me", not "why is part b so expensive". Dec 12, third review)
   // (the moves added Dec 9, "skip this one" / "skip ahead" / "go back a step", are made on this Mac or not at all:
   //  they never go on as text. "skip that one" is music talk too. Final review, Dec 9.)
   const macOnly = /\bskip (?:(?:this|that) (?:one|step)|ahead)\b|\b(?:go back a step|go back one step|back a step|previous step|the step before)\b/.test(t);
-  if (isStop(raw) || isResume(raw) || isReexplain(raw) || isDoIt(raw) || (!macOnly && parseLessonNav(raw, {})) || (wantedPart(raw) && n <= 8)) return true;
+  if (isStop(raw) || isResume(raw) || isReexplain(raw) || isDoIt(raw) || (!macOnly && parseLessonNav(raw, {})) || (wantedPart(raw) && n <= 8 && onlyControlWords(t))) return true;
   // "explain that again" / "can you go over that part one more time" (the whole line, nothing after it)
   if (/^(?:(?:can|could|would) you |please )?(?:explain|go over) (?:that|this|it)(?: part| step)?(?: again| one more time| differently| a different way| slower)?$/.test(t.replace(/[.']/g, ""))) return true;
   // a question, and it is about the work
@@ -98,22 +93,34 @@ export function lessonLine(text: string, about: string): boolean {
   return false;
 }
 /** Words about studying any problem (not about life): allowed in a pointing question besides the problem's own.
- *  (No "work": "what's the next step at work". No "i" / "my" / "me": they name the speaker's own life.) */
-const STUDY = new Set("step steps part parts answer answers formula number numbers come came from again same before final right mean means plug plugged divide divided multiply multiplied subtract subtracted add added round rounded square root next last first second third explain show check write down find found figure figured calculate calculated compute computed solve solved use used using apply applied get got over times minus plus per out p bar hat a b c d e f g h".split(" "));
+ *  (No "work": "what's the next step at work". No "i" / "my" / "me": they name the speaker's own life.)
+ *  Dec 12, third review: no word here may also name a place or a thing in everyday talk ("at the bar", "on the
+ *  check", "in the show", "on the final", "on the hat"). Those words count only in the pairs in PAIRS. */
+const STUDY = new Set("step steps part parts answer answers formula number numbers come came from again same before right mean means plug plugged divide divided multiply multiplied subtract subtracted add added rounded next last first second third explain write down find found figure figured calculate calculated compute computed solve solved use used using apply applied get got over times minus plus per out".split(" "));
+/** Study words that only count as a pair: "p bar", "p hat", "square root", "final answer", "round to", "part b". */
+const PAIRS = /\bp (?:bar|hat|value)\b|\bsquare roots?\b|\bfinal answers?\b|\bround (?:(?:it|that|this|them) )?(?:to|up|down)\b|\bround (?:it|that|this|them)\b|\bparts? [a-h](?:(?: and| or|,)? [a-h])*\b|\bparts? (?:\d|one|two|three|four|five|six|ii|iii|iv)\b/g;
 /** Small words that carry no topic of their own. An explicit list, so short outside words ("IRS", "ex", "job", "cop",
  *  "DUI", "VA") are checked like any other word (Dec 11, second review). */
-const GLUE = new Set("wait so ok okay but and um uh hey why how what whats where which is was are were do does did we you it its this that these those the to of in for on at with by be been just then there here".split(" "));
+const GLUE = new Set("wait so ok okay but and um uh hey why how what whats where which is was are were do does did we you it its this that thats these those the a an to of in for on at with by be been just then there here as".split(" "));
+/** Words of moving through the work, for a part named as a control ("skip to part c", "no, I said part C"). */
+const CONTROL = new Set("do go to skip lets let us me for just only actually no wait i said mean meant start begin teach show explain walk through read now please can could you we the a part next back on onto move jump over with help work solve answer finish try want wanna need ok okay so and then one two three four five six ii iii iv vi vii viii".split(" "));
+/** The text with every PAIRS pair taken out (lowercase, apostrophes dropped, "p-bar" read as "p bar"). (pure) */
+const pairsOut = (x: string) => String(x ?? "").toLowerCase().replace(/(\d),(\d)/g, "$1$2").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").replace(/\s+/g, " ").replace(PAIRS, " ");
+function onlyControlWords(t: string): boolean {
+  return pairsOut(t).split(/[\s.]+/).filter(Boolean).every((w) => CONTROL.has(w) || /^\d$/.test(w));
+}
 /** Every word of the line is the problem's own (or a plain form of it), a study word, a glue word, or a number
  *  (numbers are checked against the page separately). (pure) */
 function onlyLessonWords(t: string, about: string): boolean {
-  const words = (x: string) => String(x ?? "").toLowerCase().replace(/(\d),(\d)/g, "$1$2").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").split(/\s+/).map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
-  const page = new Set(words(about));
+  const words = (x: string) => String(x ?? "").toLowerCase().replace(/(\d),(\d)/g, "$1$2").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").split(/\s+/).map((w) => w.replace(/\.+$/, "").replace(/^\.+(?!\d)/, "")).filter(Boolean);
+  // (pair words printed on the page count only as the pair there too: "p-bar" on the page doesn't make "bar" a page word)
+  const page = new Set(words(pairsOut(about)));
   const forms = (w: string) => [w, w.replace(/(?:es|s|ed|ing)$/, ""), w.replace(/ing$/, "e"), w.replace(/ed$/, "e")];
   const onPage = (w: string) => forms(w).some((f) => f.length >= 3 && (page.has(f) || ["s", "es", "ed", "ing"].some((x) => page.has(f + x))));
   const num = (w: string) => String(Number(w));
   const pageNums = new Set([...page].filter((w) => /^\d*\.?\d+$/.test(w)).map(num));
   // (a number counts only if the problem prints it: "how did 911 get that number" has 911, which isn't there)
-  return words(t).every((w) => (/^\d*\.?\d+$/.test(w) ? pageNums.has(num(w)) : GLUE.has(w) || STUDY.has(w) || onPage(w)));
+  return words(pairsOut(t)).every((w) => (/^\d*\.?\d+$/.test(w) ? pageNums.has(num(w)) : GLUE.has(w) || STUDY.has(w) || onPage(w)));
 }
 /** A number in the line that is printed in the problem ("where did 4,500 come from" with $4,500 on the page). (pure) */
 function numberInAbout(t: string, about: string): boolean {

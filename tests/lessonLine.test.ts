@@ -14,6 +14,9 @@ const ABOUT = "Proportion confidence interval. 38. Franchise Profits. In the sam
 // Dec 11 review of PR #176: room talk with pointing words or numbers that got through the first version of the
 // narrowed rule (or main). None may pass, in either kind of lesson.
 const REVIEW_DEC11 = ["Did that number call you back?", "Is this number spam?", "is this number yours", "Did it fix the problem?", "Is that the problem?", "is this the problem with the dishwasher", "did that fix the problem with the wifi", "was that the answer on the chem quiz", "Is that the final answer from the landlord?", "should that be the next step with the lease", "Is that part 2 of the show?", "is part a of the movie good", "dude it's 3 am why are you still up?", "are you serious, why is it 95 degrees in here?", "is that why you got 3 tickets", "did you see how they scored 38", "you owe me 20 bucks how are you broke?", "it's already 2, how are you not ready?", "why did you give that answer to the cop", "what was that answer you gave in the interview", "what's the final answer on the apartment", "what's the problem with the wifi", "what's the problem with jessica", "what's the next step with the lease", "what was the answer on the chem quiz", "what's the answer to the venmo request", "how do I fix the problem with my paycheck", "what's that number on the fridge", "which step are you on in the recipe", "why is the answer always no with you", "why is it 3 already", "how are there 142 people at this party", "why did they lose by 38", "What's the next step with the IRS?", "what's the next step with my ex", "What's the next step for the job?", "what's the next step at work", "why do I owe the IRS that number?", "how do I pay the IRS that number", "Why did the cop want that number?", "why did my ex ask for that number", "why did Sam get that number", "What did the lab say the answer was?", "what's the answer on the DUI", "What was the answer from the VA?", "why is that number on my tax", "how did 911 get that number"];
+// Dec 12, third review of PR #176: study words that also name everyday places and things, initials and grades,
+// names in another script, "step" the verb, and short lines with a part name that aren't moves. None may pass.
+const REVIEW_DEC12 = ["why did you get that number at the bar", "what's the next step at the bar", "why is that number on the check", "why did you write a check for that number", "how did you get that part in the show", "what's the next step for the show", "what was the answer on the final", "what's the next step for the final round", "what's that number on the hat", "how are there 142 at the bar", "why did you get 142 at the bar", "why did 李明 get that number", "why did мама get that number", "what's the next step with 妈妈", "why did Zoë get that number", "why did D get that number", "how did h get that number", "why did you get a b on that part", "how did we get a b on that step", "why did you step out", "where did you step out to", "why did you step out of the final", "was part a pregnant", "did you see part 2 yet", "why is part b so expensive", "there's no part c", "is two problems enough for part a"];
 const src = (f: string) => readFileSync(join(__dirname, "..", "src", f), "utf8");
 const BOX = { x: 0, y: 0, width: 10, height: 10 };
 const plan: LessonPlan = { parts: ["A", "B", "C"].map((label, i) => ({ label, box: BOX, steps: [i], answer: "" })), order: [0, 1, 2], problem: "38", total: 3, note: "", why: "ok" };
@@ -64,7 +67,7 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
     ])
       expect(lessonLine(t, ABOUT), t).toBe(false);
   });
-  it("questions about the people IN the word problem are still about the lesson", () => {
+  it("questions about the people in the word problem, and room talk with study words, need his name for now", () => {
     const MARIA = "Accrual accounting. Maria runs a bakery. Her net income is revenue minus her expenses; her drawings reduce her capital. Compute her net income and ending capital for the 142 orders.";
     // (Dec 11: these need his name until the sorter is ready: "her" / "he" can't be told from room talk by words)
     for (const t of REVIEW_DEC11) {
@@ -75,6 +78,14 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
     // or without the comma
     expect(lessonLine("Where did 4,500 come from?", "Wages of $4,500 were earned but not paid.")).toBe(true);
     expect(lessonLine("why is it 4500?", "Wages of $4,500 were earned but not paid.")).toBe(true);
+    expect(lessonLine("why is it 4,500", "Wages of $4,500 were earned but not paid.")).toBe(true);
+    expect(lessonLine("why is the profit 50,000 last year", ABOUT)).toBe(true);
+    // Dec 12: none of the third review's lines pass, in either lesson, or with no lesson words at all (a "p-bar"
+    // printed on the page doesn't make "at the bar" a lesson word)
+    for (const t of REVIEW_DEC12)
+      for (const a of [ABOUT, MARIA, "Wages of $4,500 were earned but not paid.", "", "Use p-bar and the square root. Round to the final answer."]) expect(lessonLine(t, a), `${t} | ${a.slice(0, 20)}`).toBe(false);
+    // ...and the pairs still work where they mean the work
+    for (const t of ["why do we plug in p-bar", "is that your final answer", "why did we round that number", "why is that number the same as before", "why is it the same formula as before", "what's the next step for part b"]) expect(lessonLine(t, ABOUT), t).toBe(true);
     // a word that only starts like a page word is not that word ("expensive" is not "expenses")
     expect(lessonLine("why is that part so expensive", MARIA)).toBe(false);
     // (known limit, Dec 11 review: room talk built from the page's own words, e.g. "why did you order that part" when
@@ -84,7 +95,7 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
     for (const t of ["how do we calculate her net income", "why do we add her drawings", "why do we subtract her expenses", "why does he divide by 142"]) expect(lessonLine(t, MARIA), t).toBe(false);
   });
   it("controls: stop, keep going, a move, explain again, do it", () => {
-    for (const t of ["stop", "hold on", "keep going", "next", "go back", "go back to A", "explain that again", "can you go over that part one more time", "I don't get it, explain it a different way", "do part b for me", "just give me the answer", "teach me part c"]) expect(lessonLine(t, ABOUT), t).toBe(true);
+    for (const t of ["stop", "hold on", "keep going", "next", "go back", "go back to A", "explain that again", "can you go over that part one more time", "I don't get it, explain it a different way", "do part b for me", "just give me the answer", "teach me part c", "Skip to part C.", "No, I said part C.", "Actually, just do part C.", "go to part 2"]) expect(lessonLine(t, ABOUT), t).toBe(true);
   });
   it("talk that is not about the lesson is dropped here, on the Mac: it never leaves it", () => {
     for (const t of [
