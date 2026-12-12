@@ -214,7 +214,7 @@ jobs:
           name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'writing-${{ matrix.bench }}') || name=""
           if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && steps.costname.outcome == 'success'
         with:
           name: ${{ steps.costname.outputs.name }}
