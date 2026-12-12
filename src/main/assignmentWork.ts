@@ -10,7 +10,8 @@ import { log as bb } from "./blackbox";
 import { callClaude, callTool, persona } from "./brain";
 import { fileBase64 } from "./d2l";
 import { models } from "./gateway";
-import { docsCreate } from "./google";
+import { docsBatch, docsCreate } from "./google";
+import { MARKER } from "./paperFormat";
 import type { OpenedAssignment } from "./assignmentOpen";
 import type { Style } from "./paperFormat";
 
@@ -58,6 +59,34 @@ export const OUTSIDE_SITE = /\b(mylab|mastering (physics|chemistry|biology|a&p|e
 const WRITING = /\b(journal(ing)?|essay|paper|reflection|reflective|report|memo|summary|response paper|analysis paper|proposal|policy brief|literature review|annotated bibliography|narrative|letter|blog post|op-?ed|case (study|analysis)|research assignment|write[- ]?up|position paper|critique|book review|article review)\b/i;
 const PROBLEMS = /\b(problem set|problems? \d|worksheet|exercises?\s+[a-z]?\d|homework \d+|questions? \d+(\s*-\s*\d+)?|calculat(e|ions)|solve|show (all )?(your )?work|journal entries and the trial balance)\b/i;
 const NOT_WRITTEN = /\b(slides?|presentation|powerpoint|video|record(ing)?|podcast|poster|in[- ]class|in person|lab (practical|session)|spreadsheet|excel)\b/i;
+// A short-answer question set, only when it is beyond doubt (Dec 11, Jake chose "sure cases only" + "ask twice"):
+// the NAME says short answer AND items 1 and 2 are printed on the page as questions, with no page or word count
+// (a word count is a written piece). Anything less sure goes to the AI, asked twice. No word lists about the topic:
+// three rounds of review showed those keep leaking (Dec 11 agent team). Whatever lands here is safe either way:
+// solveText never makes up the student's own life (personal questions get a highlighted spot) and says what's
+// missing when a question needs a reading, figure or data it doesn't have.
+// (Two review rounds, Dec 11: a word list can't tell "describe a time you led a team" from "describe a time you would
+// use a t-test". So nothing here decides what's personal; the rule only steps aside, and the check after writing is AI.)
+const SHORT_ANSWER_NAME = /\bshort[- ]answers?\b/i;
+const LENGTH = /\b\d{1,4}\+?\s*(?:-|–|to)?\s*(?:\d{1,4}\+?\s*)?(?:words?|pages?)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)[- ]pages?\b|\bdouble[- ]spaced\b|\b(?:word|page) (?:count|limit)\b/i;
+// Never "beyond doubt" (left to the AI, asked twice): graded or timed exams, and work about other people. Leaving a case
+// to the AI only costs a call, so this list errs wide. (Dec 11 review)
+const NOT_SURE = /\b(exams?|midterms?|finals?|quiz(zes)?|tests?|closed[- ]book|open[- ]book|proctor(ed|ing)?|timed|time limit|peers?|partners?|classmates?|group members?|your group|your team|discussion board|post (?:your|it|them)|reply to|handwrit(e|ten)|bring (?:it|them|your)|interview|in connect)\b/i;
+// Anything said to the student ("you", "your") other than how to answer: maybe about them, so not beyond doubt.
+const HOW_TO_ANSWER = /\b(?:in your own words|your (?:answers?|responses?|work|(?:text)?books?|notes|readings?|sources?)|you (?:may|can|should|must) (?:use|cite|consult|refer to|show))\b/gi;
+const TO_STUDENT = /\b(?:you|your|yours|yourself|you've|you're)\b/i;
+const NUMBER_MARK = /(?:^|\n|\s)(\d{1,2})[.)]\s+/g;
+// A printed question: it has a "?", or it opens with an asking verb ("Define...", "Explain..."). "Do not use notes" is a rule.
+const ASKING_VERB = /^(?:define|explain|describe|identify|compare|contrast|summarize|distinguish|outline|calculate|determine|discuss|list|name|give)\b/i;
+/** Items 1 and 2 printed in the text, each one a question. One pass over the number marks. (pure) */
+export function printedQuestions(body: string): boolean {
+  const marks = [...body.matchAll(NUMBER_MARK)].map((m) => ({ n: Number(m[1]), at: m.index! + m[0].length }));
+  const i = marks.findIndex((m, k) => m.n === 1 && marks[k + 1]?.n === 2);
+  if (i < 0) return false;
+  const item = (k: number) => body.slice(marks[k].at, Math.min(marks[k + 1] ? marks[k + 1].at : body.length, marks[k].at + 400)).trim();
+  const isQuestion = (t: string) => ASKING_VERB.test(t) || /\?/.test(t.split("\n")[0]);
+  return isQuestion(item(i)) && isQuestion(item(i + 1));
+}
 /** Sure cases decided by rules, so one flaky AI answer can't send Milo down the wrong path. Null = needs a look. (pure) */
 export function ruleSort(name: string, text: string): WorkType | null {
   const head = `${name} ${text.slice(0, 4000)}`;
@@ -67,6 +96,8 @@ export function ruleSort(name: string, text: string): WorkType | null {
   if (PROBLEMS.test(name)) return "problems";
   if (WRITING.test(head) && !PROBLEMS.test(head) && !NOT_WRITTEN.test(head)) return "writing";
   if (PROBLEMS.test(head) && !WRITING.test(head)) return "problems";
+  const body = text.slice(0, 8000);
+  if (SHORT_ANSWER_NAME.test(name) && printedQuestions(body) && !LENGTH.test(`${name} ${body}`) && !NOT_SURE.test(`${name} ${body}`) && !NOT_WRITTEN.test(body) && !TO_STUDENT.test(body.replace(HOW_TO_ANSWER, ""))) return "problems";
   return null;
 }
 
@@ -78,9 +109,15 @@ export async function sortAssignment(a: OpenedAssignment): Promise<Sorted> {
     bb("assignment", "sorted", { type: sure, by: "rules" });
     return sortedFrom(a, { type: sure, topic: a.name, why: "rules" });
   }
+  return aiSort(a);
+}
+
+type Raw = Partial<Record<keyof Sorted, unknown>>;
+/** One sorter answer, or null if it didn't answer. */
+async function askSorter(a: OpenedAssignment, model: string): Promise<Raw | null> {
   const r = await callTool<Record<string, unknown>>(
     {
-      model: models.fast(),
+      model,
       max_tokens: 500,
       system: "You sort a college assignment by the kind of work it needs. Read what it asks for, not just its title.",
       tools: [SORT_TOOL],
@@ -89,14 +126,32 @@ export async function sortAssignment(a: OpenedAssignment): Promise<Sorted> {
     },
     SORT_TOOL.name
   ).catch(() => null);
-  // the AI couldn't answer: a D2L assignment with no sign of being anything else is written work (the spec decides the rest)
-  const s = sortedFrom(a, r?.ok ? (r.data as Partial<Record<keyof Sorted, unknown>>) : { type: "writing", topic: a.name, why: "default (sorter didn't answer)" });
-  bb("assignment", "sorted", { type: s.type, by: r?.ok ? "ai" : "default", why: s.why.slice(0, 80) });
+  const d = r?.ok ? (r.data as Raw) : null;
+  return d && (["writing", "problems", "other"] as const).includes(d.type as never) ? d : null;
+}
+/** The AI decides, but never on one answer (Dec 11: one flaky answer sent a short-answer set to "other" in 2 of 10
+ *  runs). Two fast answers at once (no extra wait); when they agree, that's it. When they don't, or one is missing,
+ *  the stronger model breaks the tie and the type with two votes wins. (exported for tests) */
+export async function aiSort(a: OpenedAssignment): Promise<Sorted> {
+  const [x, y] = await Promise.all([askSorter(a, models.fast()), askSorter(a, models.fast())]);
+  if (x && y && x.type === y.type) {
+    const s = sortedFrom(a, x);
+    bb("assignment", "sorted", { type: s.type, by: "ai-agree", why: s.why.slice(0, 80) });
+    return s;
+  }
+  const z = await askSorter(a, models.smart());
+  const votes = [x, y, z].filter((v): v is Raw => !!v);
+  // (if the tie-breaker is down too, the one fast answer there is beats a blind default)
+  const pick = votes.find((v) => votes.filter((w) => w.type === v.type).length >= 2) ?? z ?? x ?? y;
+  // nobody answered: a D2L assignment with no sign of being anything else is written work (the spec decides the rest)
+  const s = sortedFrom(a, pick ?? { type: "writing", topic: a.name, why: "default (sorter didn't answer)" });
+  bb("assignment", "sorted", { type: s.type, by: pick ? "ai-tiebreak" : "default", votes: [x, y, z].map((v) => (v ? String(v.type) : "none")).join(","), why: s.why.slice(0, 80) });
   return s;
 }
 
-/** Problem sets and worksheets: every answer with the work shown, in a Google Doc. */
-export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{ ok: true; url: string; title: string; answered: number } | { ok: false; text: string }> {
+/** Problem sets and worksheets: every answer with the work shown, in a Google Doc. Spots only the student can
+ *  fill ([YOUR EXAMPLE: ...], [CHECK: ...]) are bright yellow and bold, like in papers. */
+export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{ ok: true; url: string; title: string; answered: number; spots: number; highlighted: boolean } | { ok: false; text: string }> {
   const docs: unknown[] = [];
   for (const u of a.pdfs ?? []) {
     const b64 = await fileBase64(portal, u, 8e6).catch(() => null);
@@ -106,23 +161,163 @@ export async function solveToDoc(portal: string, a: OpenedAssignment): Promise<{
   if (!s.ok) return s;
   const body = s.body;
   const title = `${a.name} (answers)`;
-  const d = await docsCreate(title, `${a.name}\n${a.course.name}\n\n${body}\n`);
+  const text = `${a.name}\n${a.course.name}\n\n${body}\n`;
+  const d = await docsCreate(title, text);
+  const marks = markerRequests(text, 1);
+  // (the bracketed words are there either way; only the color can be lost)
+  const highlighted = marks.length ? await docsBatch(d.id, marks).then(() => true, () => false) : false;
   const answered = answeredCount(body);
-  bb("assignment", "solved", { chars: body.length, answered, pdfs: docs.length });
-  return { ok: true, url: d.url, title, answered };
+  bb("assignment", "solved", { chars: body.length, answered, pdfs: docs.length, spots: s.spots });
+  return { ok: true, url: d.url, title, answered, spots: s.spots, highlighted };
+}
+/** Yellow, bold highlights for every spot the student must look at, for text inserted at `start`. (pure) */
+export function markerRequests(text: string, start: number): unknown[] {
+  return [...text.matchAll(MARKER)].map((m) => ({
+    updateTextStyle: { range: { startIndex: start + (m.index ?? 0), endIndex: start + (m.index ?? 0) + m[0].length }, textStyle: { bold: true, backgroundColor: { color: { rgbColor: { red: 1, green: 0.9, blue: 0.2 } } } }, fields: "bold,backgroundColor" },
+  }));
 }
 /** How many numbered answers the work has. (pure) */
-export const answeredCount = (body: string) => (body.match(/^\s*(?:\d+[.)]|[a-z][.)]|Q\d+)/gim) ?? []).length;
+export const answeredCount = (body: string) => (body.match(/^\s*(?:\*\*)?\s*(?:\d+[.)]|[a-z][.)]|Q\d+)/gim) ?? []).length;
+/** How many spots the student has to fill or check. (pure) */
+export const spotCount = (body: string) => (body.match(MARKER) ?? []).length;
+
+// Never a made-up personal answer (CLAUDE.md: never invent anything personal). Word lists failed two reviews (Dec 11),
+// so after writing, an AI reads the answers and copies out, word for word, any sentence that states something about
+// the student's own life. Each one stays where it is, inside a yellow [CHECK: ...]. Made-up personal facts are almost
+// always first person ("I", "my", "we"), so the check only runs when the answers say that outside a [...] spot.
+// (capitals too: "My team fell apart", "We fell behind". Lowercase "us" only: "US" is the country.)
+const FIRST_PERSON = /\b(?:I|I'm|I've|I'd|I'll|[Mm]e|[Mm]y|[Mm]ine|[Mm]yself|[Ww]e|[Ww]e're|[Ww]e've|[Oo]ur|[Oo]urs|us)\b/;
+/** The answers outside any [...] spot. (pure) */
+const outsideSpots = (t: string) => t.replace(/\[[^\]]*\]/g, " ");
+/** Does the work say anything in first person outside a spot? (pure) */
+export const speaksAsStudent = (body: string) => FIRST_PERSON.test(outsideSpots(body));
+/** Run the after-writing check? When the answers speak as the student, or the questions talk to the student (a made-up
+ *  answer can be written with no "I": "As a finance major at TCU, ..."). (pure) */
+export const needsPersonalCheck = (questions: string, body: string) => speaksAsStudent(body) || TO_STUDENT.test(questions.replace(HOW_TO_ANSWER, ""));
+export const MADE_UP_CHECK = "[CHECK: Milo can't know this about you. Keep it only if it's true, or replace it with your own: ";
+// What a quote and the answers are compared on: curly quotes straight, every run of spaces or line breaks one space,
+// no leading "2." or "**2.**", no trailing "..." (a model quoting text rarely copies those exactly: Dec 11 review).
+const SPACE = /[\s\u00a0]/;
+const straight = (c: string) => (c === "\u2018" || c === "\u2019" ? "'" : c === "\u201c" || c === "\u201d" ? '"' : c);
+/** The text compared, and for each of its characters the index in the original. (pure) */
+function normalized(t: string): { s: string; at: number[] } {
+  let s = "";
+  const at: number[] = [];
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (SPACE.test(c)) {
+      if (s && s[s.length - 1] !== " ") (s += " "), at.push(i);
+      continue;
+    }
+    s += straight(c);
+    at.push(i);
+  }
+  return { s, at };
+}
+const quoteText = (q: string) => normalized(q.replace(/^\s*(?:\*\*)?\s*(?:Q\s?)?\(?\d{1,2}[.):]\)?\s*(?:\*\*)?\s*/i, "").replace(/(?:\.\.\.|\u2026)\s*$/, "")).s.trim();
+/** Wrap every place each copied sentence appears in the answers (outside an existing spot) in a yellow CHECK. Returns
+ *  how many were placed and which quotes could not be found. (pure) */
+export function markMadeUp(body: string, sentences: string[]): { body: string; marked: number; missed: string[] } {
+  let out = body;
+  let marked = 0;
+  const missed: string[] = [];
+  for (const raw of [...new Set(sentences.map((x) => String(x).trim()))].sort((a, b) => b.length - a.length)) {
+    const q = quoteText(raw);
+    if (q.length < 6) continue;
+    const n = normalized(out);
+    const spots = [...out.matchAll(MARKER)].map((m) => [m.index ?? 0, (m.index ?? 0) + m[0].length] as const);
+    const inSpot = (i: number) => spots.some(([a, b]) => i >= a && i < b);
+    const hits: [number, number][] = [];
+    for (let k = n.s.indexOf(q); k >= 0; k = n.s.indexOf(q, k + q.length)) {
+      const from = n.at[k];
+      const to = n.at[k + q.length - 1] + 1;
+      if (!inSpot(from)) hits.push([from, to]);
+    }
+    if (!hits.length) {
+      if (!spots.some(([a, b]) => normalized(out.slice(a, b)).s.includes(q))) missed.push(raw); // (already in a spot: fine)
+      continue;
+    }
+    for (const [from, to] of hits.reverse()) {
+      const said = out.slice(from, to).replace(/[[\]]/g, (c) => (c === "[" ? "(" : ")")); // (its own brackets would end the spot)
+      out = `${out.slice(0, from)}${MADE_UP_CHECK}${said}]${out.slice(to)}`;
+      marked++;
+    }
+  }
+  return { body: out, marked, missed };
+}
+const MADE_UP_TOOL = {
+  name: "made_up_about_student",
+  description: "Sentences in the answers that state things about the student as fact.",
+  input_schema: {
+    type: "object",
+    properties: {
+      sentences: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "Each sentence copied EXACTLY, word for word, from the ANSWERS, that states something about the student who will hand this in, as fact: their own experiences or past events, family, job, school, major, classes, plans, goals, feelings or views about themselves. NOT: textbook or hypothetical examples ('a manager might', 'suppose you'), general facts, worked math, or anything inside [square brackets]. Empty list if none.",
+      },
+    },
+    required: ["sentences"],
+  },
+};
+/** The sentences an AI finds stating the student's own life as fact, or null if the check couldn't run. Long work is
+ *  checked in pieces (at line breaks) so nothing at the end is skipped. */
+async function madeUpAboutStudent(questions: string, body: string): Promise<string[] | null> {
+  const pieces: string[] = [];
+  let rest = body;
+  while (rest.length > 12000) {
+    const cut = Math.max(rest.lastIndexOf("\n", 12000), 6000);
+    pieces.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  pieces.push(rest);
+  const one = async (piece: string): Promise<string[] | null> => {
+    const r = await callTool<{ sentences?: unknown }>(
+      {
+        model: models.fast(),
+        max_tokens: 1500,
+        system: "You check a finished college worksheet that an AI wrote for a student. The AI knows nothing about the student, so anything it states about the student's own life is made up.",
+        tools: [MADE_UP_TOOL],
+        tool_choice: { type: "tool", name: MADE_UP_TOOL.name },
+        messages: [{ role: "user", content: `QUESTIONS:\n${questions.slice(0, 12000)}\n\nANSWERS${pieces.length > 1 ? " (one part)" : ""}:\n${piece}` }],
+      },
+      MADE_UP_TOOL.name
+    ).catch(() => null);
+    const list = r?.ok ? (r.data as { sentences?: unknown }).sentences : undefined;
+    return Array.isArray(list) ? list.map(String) : null; // (no list = the check didn't really answer)
+  };
+  const all = await Promise.all(pieces.map(one));
+  return all.some((x) => x === null) ? null : all.flat() as string[];
+}
+const SOLVE_RULES = `You complete a college student's problem set / worksheet. Answer EVERY question in order, numbered exactly like the assignment. For each: the answer first, then the work or reasoning a professor expects (formulas, steps, units). Plain text, no markdown symbols; math written out plainly (x^2, sqrt(…)).
+If a question needs something you don't have (a reading, article, case, video, figure, dataset, lab measurement), never make it up: write "[ADD: ...]" saying exactly what's needed, and answer as much as you can around it.
+NEVER invent anything about the student: their life, experiences, family, job, school, plans, goals or feelings. For a question about them, write a placeholder starting with "[YOUR EXAMPLE:" and ending with "]" that tells them exactly what to write, and answer everything else.`;
 /** The worked answers, as plain text. (exported for the bench) */
-export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown[] = []): Promise<{ ok: true; body: string } | { ok: false; text: string }> {
+export async function solveText(a: Pick<OpenedAssignment, "text">, docs: unknown[] = []): Promise<{ ok: true; body: string; spots: number } | { ok: false; text: string }> {
+  const text = a.text.slice(0, 12000);
   const r = await callClaude({
     model: models.smart(),
     max_tokens: 12000,
-    system: `${persona()}\nYou complete a college student's problem set / worksheet. Answer EVERY question in order, numbered exactly like the assignment. For each: the answer first, then the work or reasoning a professor expects (formulas, steps, units). Plain text, no markdown symbols; math written out plainly (x^2, sqrt(…)). If a question needs something you don't have (a dataset, a figure, a lab measurement), say exactly what's needed instead of making it up.`,
-    messages: [{ role: "user", content: [...docs, { type: "text", text: `${a.text.slice(0, 12000)}\n\nComplete it.` }] }],
+    system: `${persona()}\n${SOLVE_RULES}`,
+    messages: [{ role: "user", content: [...docs, { type: "text", text: `${text}\n\nComplete it.` }] }],
   });
   if (!r.ok) return { ok: false, text: r.text };
-  const body = r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim();
+  let body = r.data.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim().replace(/\r\n?/g, "\n");
   if (!body) return { ok: false, text: "I couldn't work that one out." };
-  return { ok: true, body };
+  if (needsPersonalCheck(text, body)) {
+    const found = (await madeUpAboutStudent(text, body)) ?? (await madeUpAboutStudent(text, body));
+    if (found) {
+      const m = markMadeUp(body, found);
+      body = m.body;
+      if (m.marked || m.missed.length) bb("assignment", "personal_flagged", { sentences: m.marked, unplaced: m.missed.length });
+      // found but not placed (quoted differently): never unmarked
+      if (m.missed.length) body = `[CHECK: Milo may have written something about you that isn't from you (${m.missed.length === 1 ? "one sentence" : `${m.missed.length} sentences`}, starting "${m.missed[0].slice(0, 60).replace(/[[\]]/g, "")}"). Keep it only if it's true.]\n\n${body}`;
+    } else {
+      // the check couldn't run: never hand over first-person answers unmarked
+      bb("assignment", "personal_check_down", {});
+      body = `[CHECK: Milo couldn't double-check this. Anything here about you (your life, experiences, plans) is not from you: keep it only if it's true.]\n\n${body}`;
+    }
+  }
+  return { ok: true, body, spots: spotCount(body) };
 }

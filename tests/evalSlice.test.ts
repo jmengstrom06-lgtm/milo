@@ -104,7 +104,7 @@ describe("every real bench's PR slice and nightly sample", () => {
     expect(new Set(all.sweep.map((e) => e.cat))).toEqual(new Set(["column", "grid", "cards", "plain", "hard"]));
     expect(all.classes).toHaveLength(40);
     expect(all.sweep).toHaveLength(14);
-    expect(all.assignments).toHaveLength(27);
+    expect(all.assignments).toHaveLength(28); // (+1 Dec 11: problem set with a question about the student)
   });
   it("docs/engineering/EVAL_SLICES.md is up to date (run `npm run eval:slices`)", () => {
     const file = fs.readFileSync(path.join(__dirname, "..", "docs", "engineering", "EVAL_SLICES.md"), "utf8");

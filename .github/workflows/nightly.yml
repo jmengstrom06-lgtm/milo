@@ -77,7 +77,7 @@ jobs:
         if: steps.check.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "8"
+          MILO_DAILY_MAX_USD: "15"
           MILO_MONTH_MAX_USD: "250"
           FORCE_FULL: ${{ github.event.inputs.full == 'true' || github.ref != 'refs/heads/main' }}
         shell: bash
@@ -152,7 +152,7 @@ jobs:
         if: matrix.suite != 'unit'
         env:
           GH_TOKEN: ${{ github.token }}
-          MILO_DAILY_MAX_USD: "8"
+          MILO_DAILY_MAX_USD: "15"
           MILO_MONTH_MAX_USD: "250"
           MODES: ${{ needs.gate.outputs.modes }}
           WHYS: ${{ needs.gate.outputs.whys }}
