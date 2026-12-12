@@ -17,7 +17,11 @@ const st = { plan, cur: 1, waiting: false, canResume: true };
 
 describe("guard 1: this Mac lets a line through only when it is plainly about the lesson", () => {
   it("questions about the work, in the words students use", () => {
-    for (const t of ["Wait, why do we divide?", "why do we plug in p-bar", "Where did 1.96 come from?", "how did you get that number", "What does the margin of error mean?", "why the square root", "what is a point estimate?", "is that the same formula as before?", "How many restaurants were in the sample again?", "why is the proportion 81 over 142?", "what's the formula for part b", "How do you get the margin?", "wait why do we multiply by that"]) expect(lessonLine(t, ABOUT), t).toBe(true);
+    // Dec 11 (Jake): until the sorter is ready, only questions that point at the step or ask about a number pass
+    for (const t of ["why do we plug in p-bar", "Where did 1.96 come from?", "how did you get that number", "is that the same formula as before?", "why is the proportion 81 over 142?", "what's the formula for part b", "is that the final answer?", "why that step"]) expect(lessonLine(t, ABOUT), t).toBe(true);
+    // ...and general questions about the work need his name for now (they shared words with the problem, which also
+    // let room talk through: "how much did my car depreciate this year" in an accounting lesson)
+    for (const t of ["Wait, why do we divide?", "What does the margin of error mean?", "why the square root", "what is a point estimate?", "How many restaurants were in the sample again?", "How do you get the margin?", "wait why do we multiply by that"]) expect(lessonLine(t, ABOUT), t).toBe(false);
   });
   it("Dec 8 review: every sentence the reviewer found passing wrongly is dropped now", () => {
     for (const t of [
@@ -58,7 +62,8 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
   });
   it("questions about the people IN the word problem are still about the lesson", () => {
     const MARIA = "Accrual accounting. Maria runs a bakery. Her net income is revenue minus her expenses; her drawings reduce her capital. Compute her net income and ending capital for the 142 orders.";
-    for (const t of ["how do we calculate her net income", "why do we add her drawings", "why do we subtract her expenses", "why does he divide by 142"]) expect(lessonLine(t, MARIA), t).toBe(true);
+    // (Dec 11: these need his name until the sorter is ready: "her" / "he" can't be told from room talk by words)
+    for (const t of ["how do we calculate her net income", "why do we add her drawings", "why do we subtract her expenses", "why does he divide by 142"]) expect(lessonLine(t, MARIA), t).toBe(false);
   });
   it("controls: stop, keep going, a move, explain again, do it", () => {
     for (const t of ["stop", "hold on", "keep going", "next", "go back", "go back to A", "explain that again", "can you go over that part one more time", "I don't get it, explain it a different way", "do part b for me", "just give me the answer", "teach me part c"]) expect(lessonLine(t, ABOUT), t).toBe(true);
@@ -209,7 +214,8 @@ describe("the problem that is open is recognised however its number was written 
 describe("the fake student talks over him: 6,000 lines, any router answer, and nothing ever gets out of the lesson", () => {
   it("off-topic talk never passes the Mac; what passes can only act inside the lesson, whatever the router says", () => {
     const rng = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-    const ABOUT_IT = ["why do we divide", "wait why do we plug in p-bar", "where did 1.96 come from?", "how did you get that", "what does the margin of error mean?", "is that the same formula?", "why the square root"];
+    // (Dec 11: only the kinds that still pass without his name: pointing at the step or at a number)
+    const ABOUT_IT = ["wait why do we plug in p-bar", "where did 1.96 come from?", "how did you get that", "is that the same formula?", "is that the final answer", "why that step", "what's the formula for part b"];
     const CONTROL = ["stop", "hold on", "keep going", "next", "go back", "go back to a", "explain that again", "do part b for me", "just give me the answer", "teach me part c"];
     const OTHER = ["what do you want for dinner?", "are you coming tonight", "did you see what she posted?", "we should leave around six", "that movie was so good", "turn the music down", "what time is practice tomorrow?", "who's driving", "open spotify", "text mom i'm running late", "order a pizza", "close the lesson and open my email", "search the web for concert tickets", "what's due tomorrow"];
     const ROUTES = [null, { kind: "lesson", lesson_action: "question" }, { kind: "lesson", lesson_action: "next" }, { kind: "lesson", lesson_action: "do_it", part: "b" }, { kind: "lesson", lesson_action: "part", part: "c" }, { kind: "look", mode: "do" }, { kind: "look", mode: "teach" }, { kind: "chat" }, { kind: "task" }, { kind: "research" }, { kind: "close" }, { kind: "in_app" }, { kind: "classes" }, { kind: "move" }];

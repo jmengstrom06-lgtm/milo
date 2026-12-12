@@ -34,7 +34,7 @@ const content = (t: string) =>
 const MATH =
   /\b(?:divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|square root|percent\w*|decimals?|rounded|rounding|estimate|solv\w*|calculat\w*|proportion|interval|margin|z value|z score|standard|deviation|variance|probabilit\w*|fraction|exponent|slope|derivative|integral|equals?|numerator|denominator|coefficient|variable)\b/;
 /** Pointing at the lesson: a step, a part, the answer, the number he just gave. */
-const POINTS = /\b(?:step|part [a-h1-9]\b|this part|that part|the answer|that number|this number|(?:the|that|this|same) formula|the problem|this problem|p bar|p hat)\b/;
+const POINTS = /\b(?:step|part [a-h1-9]\b|this part|that part|(?:the|that|this) (?:final )?answer|that number|this number|(?:the|that|this|same) formula|the problem|this problem|p bar|p hat)\b/;
 /** A question that opens the way questions about a step do. */
 const OPENS = /^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*(?:why|how|where|what|which)\b/;
 /** "where did 1.96 come from": a number, asked about. */
@@ -77,19 +77,26 @@ export function lessonLine(text: string, about: string): boolean {
   // the plain question about the step he just did, the whole line and nothing after it: "how did you get that",
   // "where did that come from", "why did we do that"
   if (/^(?:(?:wait|so|ok|okay|but|and|um|uh) )*(?:how|where|why) (?:did|do|does) (?:you|we|that|it|this) (?:get|do|come from|come up with)(?: (?:that|this|it))?(?: number| answer| part| step)?$/.test(t.replace(/[.']/g, ""))) return true;
-  const theirs = new Set(content(about));
-  const shared = new Set(content(raw).filter((w) => theirs.has(w))).size;
-  const points = POINTS.test(t);
+  // Dec 11 (Jake): until the sorter (a judge of meaning on this Mac) is ready, a no-name question passes only when it
+  // POINTS at the step he is on ("why that step", "where did that number come from", "is that the final answer") or
+  // asks about a number printed in the problem, and never when it names something from outside the work. The paths
+  // that let a line through for sharing words with the problem or for using a math word are gone: pairing the
+  // review's room-talk lines with their closest lesson, they let 18 of 61 through ("how much did my car depreciate
+  // this year" in an accounting lesson). Anything else needs his name. Controls above are unchanged.
+  if (OUTSIDE.test(t)) return false;
+  // (and it opens the way a question about the step does: "why that step", "is that the final answer". Not "do you
+  //  understand what I said about the answer to the text", which only mentions "the answer".)
+  if (POINTS.test(t) && (OPENS.test(t) || /^(?:(?:wait|so|ok|okay|but|um|uh) )*(?:is|was|does|did|should|can) (?:that|this|it|the answer|part [a-h1-9])\b/.test(t))) return true;
   const nu = NUM_UNIT.exec(t.replace(/[.']/g, ""));
-  const numUnit = !!nu && !OUTSIDE.test(t) && unitInAbout(nu[1], about);
-  // (Class words such as "debit" or "depreciation" are not here on purpose: four reviews, Dec 9, found everyday
-  //  talk ("why did the bank debit me twice") passing every word rule tried. That needs a judge of meaning on this
-  //  Mac, not a list. Until then such a question needs his name.)
-  const math = MATH.test(t);
-  // (Review, Dec 8, second pass: one math word alone let "how do I add you on snapchat" and "what percent is your
-  // phone at" through. A math word with nothing else tying the line to the lesson does not count when the line
-  // names a person or a thing from outside the work.)
-  const mathAlone = math && !points && shared < 1 && OUTSIDE.test(t);
-  if (OPENS.test(t) && ((math && !mathAlone) || points || shared >= 2 || ((NUMBER_ASKED.test(t) || numUnit) && ASKS_ABOUT.test(t)))) return true;
-  return math && (points || shared >= 1);
+  if (nu && unitInAbout(nu[1], about)) return true;
+  if (NUMBER_ASKED.test(t) && ASKS_ABOUT.test(t) && numberInAbout(t, about)) return true;
+  // "where did 1.96 come from": the whole line, about a number (one he just said may not be printed in the problem)
+  if (/^(?:(?:wait|so|ok|okay|but|um|uh) )*where did (?:the |that )?\d[\d.,]* (?:come from|come in)$/.test(t.replace(/[']/g, "").replace(/\.$/, ""))) return true;
+  return false;
+}
+/** A number in the line that is printed in the problem ("where did 4,500 come from" with $4,500 on the page). (pure) */
+function numberInAbout(t: string, about: string): boolean {
+  const nums = (x: string) => new Set((x.replace(/(\d),(\d)/g, "$1$2").match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(Number(n))));
+  const page = nums(about);
+  return [...nums(t)].some((n) => page.has(n));
 }
