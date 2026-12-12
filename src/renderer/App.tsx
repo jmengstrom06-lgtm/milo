@@ -11,7 +11,7 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
-import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isResume, isStop, MISSED, NO_OFFER, NO_WAIT, NOTHING_TO_RESUME, otherProblem, resumeSpot, walkOffer, walkReply, type AnswerWait, type LessonDo, type WaitEvent, type WalkOffer } from "../main/lessonDecider";
+import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isResume, isStop, isThinkingTalk, MISSED, NO_OFFER, NO_TURN, NO_WAIT, NOTHING_TO_RESUME, otherProblem, resumeSpot, turnPending, walkOffer, walkReply, yourTurn, type AnswerWait, type LessonDo, type TurnState, type WaitEvent, type WalkOffer } from "../main/lessonDecider";
 import { isEcho, isEchoOfAny } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
@@ -591,6 +591,22 @@ export default function App() {
    *  finish / skip ahead time (lessonDecider.finishEvent, W2 round 4): the fast look fills check_question late, on
    *  this same lesson object, so it is never saved when the lesson starts. */
   const finishCtx = useRef<{ lesson: MiloLesson | null; mode: MiloMode; outro?: string }>({ lesson: null, mode: "teach" });
+  /** "Your turn" (lessonDecider.yourTurn, W2 round 5): said once when the lesson is finished AND its check question is
+   *  known, whichever comes first (the fast look can fill check_question only after finish() ran). A move or a new
+   *  lesson in between cancels it. */
+  const turnRef = useRef<TurnState>(NO_TURN);
+  /** The event yourTurn gives for the wait (and the walk-through offer, which a finish closes). */
+  const turnWait = (w: WaitEvent | null) => {
+    if (!w) return;
+    awaitNote(w);
+    walkRef.current = walkOffer(walkRef.current, w);
+  };
+  /** The last skip ahead: the run it ended and the run it started. The fast look's merge still fills in the check
+   *  question and the answer of the lesson that is up when the only change since was this skip (W2 round 5). */
+  const skipFrom = useRef<{ from: number; to: number } | null>(null);
+  /** (for the log: did the lesson have a check question at that moment) */
+  const checkKnown = (fe: WaitEvent) => fe.kind === "finish" && fe.check;
+  const skippedOnly = (id: number) => id !== runId.current && skipFrom.current?.from === id && skipFrom.current.to === runId.current;
   /** "Want me to walk through it?" after a second wrong answer: a short spoken yes gets a new explanation. Any lesson
    *  move closes it (lessonDecider.walkOffer). */
   const walkRef = useRef<WalkOffer>(NO_OFFER);
@@ -1180,6 +1196,7 @@ export default function App() {
       setLesson(L);
       awaitNote({ kind: "start" }); // (a new lesson: no answer is waited on yet)
       walkRef.current = walkOffer(walkRef.current, { kind: "start" });
+      turnRef.current = yourTurn(turnRef.current, { kind: "start", live: !!more }).state; // (live: its check question may come after finish)
       // (finish() and skip ahead work out the one finish event from the LIVE lesson at that moment: it arms the wait
       // only in teach / help with a check question, never for a whole section's wrap-up)
       finishCtx.current = { lesson: L, mode: m, outro: opts.outro };
@@ -1195,12 +1212,18 @@ export default function App() {
         const mine = () => id === runId.current && tok === partRun.current;
         keepNow();
         setFinished(true);
-        // the lesson's own finish: the ONE place (with skip ahead) the wait for his check question starts (W2 round 3),
-        // from the check question as it is now (W2 round 4)
+        // the lesson's own finish: with skip ahead and the fast look's merge, the only places the wait for his check
+        // question starts (W2 round 3), from the check question as it is now (W2 round 4). "Your turn" is said once,
+        // when the lesson is finished AND the check question is known: the fast look may bring it only after this,
+        // and its merge asks yourTurn again (W2 round 5).
+        let turn: { say: string | null } = { say: null };
         if (mine()) {
-          const fe = finishEvent(L, m, { outro: opts.outro });
-          awaitNote(fe);
-          walkRef.current = walkOffer(walkRef.current, fe);
+          const o = yourTurn(turnRef.current, { kind: "finish", lesson: L, mode: m, outro: opts.outro, byVoice });
+          turnRef.current = o.state;
+          turnWait(o.wait);
+          turn = o;
+          // (whether the check question was known at finish time, and what was said: never the words)
+          bb("lesson_turn", { at: "finish", check: checkKnown(finishEvent(L, m, { outro: opts.outro })), asked: !!o.state.asked, pending: turnPending(o.state) });
         }
         if (m === "do") {
           setMood("celebrating");
@@ -1213,11 +1236,13 @@ export default function App() {
           if (mine()) await say(opts.outro);
         } else {
           setMood("happy");
-          await say(L.check_question ? (byVoice ? "Your turn. What do you get?" : "Your turn. Give the last part a shot.") : "That's the move!");
+          if (turn.say) await say(turn.say); // ("Your turn. What do you get?", or "That's the move!" with no check question)
         }
         if (!mine()) return;
         setBubble(null);
         if (opts.inQueue && problemQ.current) return void problemsAfter();
+        // (the fast look's whole lesson is still coming: its merge says "Your turn" and opens the mic, W2 round 5)
+        if (turnPending(turnRef.current)) return;
         // Keep the conversation going: listen for an answer or a follow-up without needing a key.
         hearMe();
       };
@@ -1302,6 +1327,7 @@ export default function App() {
         const tok = ++partRun.current;
         const mine = () => id === runId.current && tok === partRun.current;
         awaitNote({ kind: "move" }); // (nav, replay, resume, start over: the check question is no longer waited on)
+        turnRef.current = yourTurn(turnRef.current, { kind: "move" }).state; // (...and a late "Your turn" is off)
         walkRef.current = walkOffer(walkRef.current, { kind: "move" }); // (...and "Want me to walk through it?" is over)
         interrupted.current = false;
         cutRef.current = null; // (a new run: an older cut is not this line)
@@ -1516,7 +1542,8 @@ export default function App() {
       await speakLesson(id, m, request, byVoice, {}, liveL, lv.plan, box, perch, (p, k) => lv.waitFor(p, k));
     };
     const off = window.milo.onLookProgress((ev) => {
-      if (id !== runId.current) return;
+      // (after a skip ahead on this lesson, its last lines still come in, so the whole lesson shows; nothing else)
+      if (id !== runId.current && !(skippedOnly(id) && (ev.kind === "step" || ev.kind === "steps_done" || ev.kind === "done"))) return;
       if (ev.kind === "captured") sw.mark("capture_done");
       else if (ev.kind === "located" && !live && !dropped) {
         sw.mark("locate_done", { how: ev.from });
@@ -1534,7 +1561,7 @@ export default function App() {
         bb("look_live_parts", { offered: ev.parts.length, took, parts: live.plan.parts.length, was });
       } else if (ev.kind === "step" && live && !dropped) {
         live.add(ev.step);
-        if (voiceRef.current) tts.prefetch(ev.step.say);
+        if (voiceRef.current && id === runId.current) tts.prefetch(ev.step.say);
         if (live.steps.length === 1) {
           sw.mark("first_step_ready");
           firstStep();
@@ -1553,7 +1580,11 @@ export default function App() {
     } finally {
       off();
     }
-    if (id !== runId.current) {
+    // A skip ahead bumps the run, but the lesson that is up is still this one: its check question and answer are still
+    // merged in, or the wait could never start (W2 round 5). Anything else that bumped the run (a new look, a close, a
+    // task) cancels: nothing here touches the screen.
+    const skipped = skippedOnly(id) && !!liveL && finishCtx.current.lesson === liveL;
+    if (id !== runId.current && !skipped) {
       drop();
       return LIVE_DONE;
     }
@@ -1571,7 +1602,28 @@ export default function App() {
       const now = (cur ?? merged) as MiloLesson;
       setOthers(r.others ?? []);
       setLesson((l) => (l ? { ...now, steps: [...lv.steps] } : l));
-      await shown;
+      if (skipped) setRevealed(lv.steps.length); // (skipped ahead: every line shows, the late ones too)
+      // "Your turn": the check question may have come in only now, after finish() ran on the "done" event. yourTurn
+      // says it once, whichever came first, and never after a move or for another lesson (W2 round 5).
+      if (cur && finishCtx.current.lesson === cur) {
+        const o = yourTurn(turnRef.current, { kind: "lesson_in", lesson: cur, mode: m, byVoice });
+        turnRef.current = o.state;
+        turnWait(o.wait);
+        bb("lesson_turn", { at: "merge", check: !!String(cur.check_question ?? "").trim(), said: !!o.say, skipped });
+        if (o.say && id === runId.current) {
+          setMood("happy");
+          await say(o.say);
+          if (id === runId.current && finishCtx.current.lesson === cur) {
+            setBubble(null);
+            if (byVoice || ears.current?.mode === "always") listen();
+          }
+        }
+      }
+      if (!skipped) await shown;
+      return LIVE_DONE;
+    }
+    if (skipped) {
+      drop();
       return LIVE_DONE;
     }
     // nothing live was shown, or it couldn't stand: the finished result, the usual way
@@ -1776,17 +1828,23 @@ export default function App() {
 
   const skipAhead = () => {
     if (!lesson) return;
+    const from = runId.current;
     runId.current++;
+    skipFrom.current = { from, to: runId.current };
     hush();
     setBubble(null);
     setRevealed(lesson.steps.length);
     setFinished(true);
     setMood("happy");
-    // (the same event as finish(), from the lesson as it is now: a finished teach lesson with a check question waits)
+    // (the same as finish(), from the lesson as it is now, but quiet: a finished teach lesson with a check question
+    // waits. With no check question yet (the fast look), the merge starts the wait when it comes, W2 round 5.)
     const fc = finishCtx.current;
-    const fe = finishEvent(fc.lesson ?? lessonRef.current, fc.lesson ? fc.mode : lessonModeRef.current, { outro: fc.outro });
-    awaitNote(fe);
-    walkRef.current = walkOffer(walkRef.current, fe);
+    const L = fc.lesson ?? lessonRef.current;
+    const mode = fc.lesson ? fc.mode : lessonModeRef.current;
+    const o = yourTurn(turnRef.current, { kind: "finish", lesson: L, mode, outro: fc.outro, byVoice: false, quiet: true });
+    turnRef.current = o.state;
+    turnWait(o.wait);
+    bb("lesson_turn", { at: "skip", check: checkKnown(finishEvent(L, mode, { outro: fc.outro })), asked: !!o.state.asked });
   };
 
   /** His check question and the lesson's answer: what a spoken answer is read against (W2 round 2). */
@@ -1802,9 +1860,10 @@ export default function App() {
   };
   const answerCtx = (awaiting: boolean) => (awaiting ? { answerKey: answerKey(), problemText: lessonText.current } : {});
   /** An answer to his check question goes to the grader (the AI judge). The wait moves only when the grade comes back
-   *  (onFeedback, through afterCheck). */
-  const gradeAnswer = (text: string) => {
-    notebookRef.current?.check(text);
+   *  (onFeedback, through afterCheck). spoken false = typed in the chat box: the notebook grades it as typed, so "that
+   *  wasn't an answer" gets a line, never silence (W2 round 5). */
+  const gradeAnswer = (text: string, spoken: boolean) => {
+    notebookRef.current?.check(text, { typed: !spoken });
   };
   /** The grader's reply (typed in the notebook, or said). afterCheck (src/main/lessonDecider.ts) says what it means:
    *  "that wasn't an answer" grades nothing and keeps the wait; a wrong answer leaves one more spoken try; a second
@@ -5367,7 +5426,7 @@ export default function App() {
         look(intent.mode, intent.request, null, spoken);
         return;
       case "answer":
-        gradeAnswer(intent.text);
+        gradeAnswer(intent.text, spoken);
         return;
       case "show":
         nb?.showAnswer();
@@ -5646,7 +5705,7 @@ export default function App() {
         const act = d.do === "nav" ? d.nav.kind : d.do;
         bb("lesson_decide", { act, router: rt.lesson_action ?? "", restart: rt.lesson_action === "restart", part: rt.part ?? "", on: cur?.label ?? "", open: !!ctl });
         if (act === "leave") return void ((sure && openNamedProblem(text, spoken)) || chat(text, spoken));
-        if (d.do === "answer") return void gradeAnswer(d.text); // (his check question, answered: graded)
+        if (d.do === "answer") return void gradeAnswer(d.text, spoken); // (his check question, answered: graded)
         if (act === "stop") return void pauseLesson();
         if (act === "resume") {
           const r = resumeRef.current;
@@ -5961,7 +6020,7 @@ export default function App() {
     e.prepareCheck = () => void window.milo.wakePrepare?.().catch(() => {});
     // A lesson's parts are up: "next", "go back", "repeat that", "just do part C" work with no "Milo", heard ON this
     // Mac (Dec 6: hands-free dropped "next" after "Ready for part B?" and Jake had to click). Nothing is sent.
-    e.commands = () => commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
+    e.commands = () => commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting(), answering: awaitingRef.current.on });
     // What a line said over him is judged against, on this Mac: the lesson's own words (its topic, the problem's
     // text, his last line). And what happens when the Mac says the line is for him.
     // (not his own last line: his own words coming back must never count as "about the lesson")
@@ -6277,7 +6336,10 @@ export default function App() {
           // part B?" his answer window was open when the line began, so the line went to live words; by the time
           // the words came back the window had closed, and "Next." was thrown away as "no wake word".
           const ctx = commandCtx({ lesson: !!lessonRef.current && !!partCtl.current, multi: !!partCtl.current?.multi, waiting: !!partCtl.current?.waiting() });
-          if (ctx && text.trim().split(/\s+/).length <= 4 && isStop(text)) {
+          // (while he waits on the answer to his check question, "wait" / "hold on" is the student thinking, not a stop,
+          // as in the lesson decider: it is ignored like any other line with no name. W2 round 5)
+          const thinking = awaitingRef.current.on && isThinkingTalk(text);
+          if (ctx && !thinking && text.trim().split(/\s+/).length <= 4 && isStop(text)) {
             // ("Stop." is a control too: it stops him here, as it does when the Mac hears it by itself)
             bb("route_instant", { kind: "hush", how: "heard_no_name" });
             return void pauseLessonRef.current();
@@ -7532,6 +7594,10 @@ export default function App() {
               const tok = partRun.current;
               const L = lessonRef.current;
               return () => id === runId.current && tok === partRun.current && L === lessonRef.current;
+            },
+            // after his give-up line ("Try it again?") the mic opens again, as after his other lines in a voice lesson
+            listen: () => {
+              if (voiceSession.current) void listen();
             },
           }}
           onMic={talk}

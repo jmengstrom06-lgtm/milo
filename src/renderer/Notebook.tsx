@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useState } from "react";
 import MathText, { stripMath } from "./MathText";
-import { gradeFlow } from "../main/lessonParts";
+import { GRADE_BUSY_LINE, gradeFlow } from "../main/lessonParts";
 
 type Props = {
   lesson: MiloLesson;
@@ -18,8 +18,9 @@ type Props = {
    *  how.typed: the answer was typed here (not said) */
   onFeedback: (text: string, correct: boolean, how?: { not_an_answer?: boolean; graded?: boolean; typed?: boolean }) => void;
   /** How a check sounds while it runs (lessonParts.gradeFlow, W2 round 4): his lines, his look, and alive() taken when
-   *  the check starts, which says whether that lesson is still the one up. */
-  grading?: { say: (text: string) => unknown; mood: (m: string) => void; alive: () => () => boolean };
+   *  the check starts, which says whether that lesson is still the one up. listen (W2 round 5): the mic opens again
+   *  after his give-up line ("Try it again?"). */
+  grading?: { say: (text: string) => unknown; mood: (m: string) => void; alive: () => () => boolean; listen?: () => void };
   onMic: () => void;
   listening: boolean;
 };
@@ -28,7 +29,8 @@ export type NotebookHandle = {
   showAnswer: () => void;
   copy: () => void;
   practice: () => void;
-  check: (answer: string) => void;
+  /** how.typed: typed in the chat box (not said), so a "that wasn't an answer" gets a line, never silence (W2 round 5) */
+  check: (answer: string, how?: { typed?: boolean }) => void;
 };
 
 const MODE_LABEL: Record<MiloMode, string> = { teach: "Teach me", help: "Hint", do: "Do it for me" };
@@ -43,20 +45,43 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
   const [practiceBusy, setPracticeBusy] = useState(false);
   const [openPractice, setOpenPractice] = useState<Record<number, boolean>>({});
   const [copied, setCopied] = useState(false);
+  // (one check at a time, known at once: a second answer said while one is graded is acknowledged, W2 round 5. A box
+  // kept in state, so it is the same object on every render and set before React re-renders.)
+  const [grade] = useState(() => ({ running: false, busySaid: false }));
 
-  const check = async (spoken?: string) => {
+  const check = async (spoken?: string, how: { typed?: boolean } = {}) => {
     const a = (spoken ?? answer).trim();
-    if (!a || checking) return;
+    if (!a) return;
+    if (checking || grade.running) {
+      // an answer while the last one is still being graded: never dropped in silence. He says so (once per check);
+      // it is not queued (W2 round 5)
+      if (!grade.busySaid) {
+        grade.busySaid = true;
+        try {
+          void Promise.resolve(p.grading?.say(GRADE_BUSY_LINE)).catch(() => {});
+        } catch {
+          /* a line that can't be said never stops the grade */
+        }
+      }
+      return;
+    }
     if (spoken) setAnswer(spoken);
-    const typed = spoken === undefined; // (typed in the box here, not said)
-    // (thinking at once, a short line at ~2 s, a spoken give-up at ~8 s, and never stuck "checking"; a grade that
-    // comes back after the lesson changed is dropped)
+    // (typed in the box here, or typed in the chat box and handed on with how.typed; else said)
+    const typed = spoken === undefined || !!how.typed;
+    // (thinking at once, a short line at ~2 s, a keep-alive at ~5 s, a spoken give-up at ~8 s and the mic open again
+    // after it, and never stuck "checking"; a grade that comes back after the lesson changed is dropped)
     const g = p.grading;
+    grade.running = true;
+    grade.busySaid = false;
     const r = await gradeFlow(() => window.milo.check(lesson, a), {
       say: g?.say ?? (() => undefined),
+      still: g?.say ?? (() => undefined),
       mood: g?.mood ?? (() => undefined),
       checking: setChecking,
       alive: g ? g.alive() : () => true,
+      ...(g?.listen ? { listen: g.listen } : {}),
+    }).finally(() => {
+      grade.running = false;
     });
     if (!r) return; // (gave up or the lesson changed: gradeFlow already said what was needed)
     if (!r.ok) {
@@ -95,7 +120,7 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
       copy();
     },
     practice: () => loadPractice(),
-    check: (a: string) => check(a),
+    check: (a: string, how?: { typed?: boolean }) => check(a, how),
   }));
 
   return (

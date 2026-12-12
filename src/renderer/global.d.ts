@@ -206,7 +206,7 @@ declare global {
       saveClip: (wav: ArrayBuffer, addressed: boolean) => void;
       wakePrepare: () => Promise<void>;
       partDo: (a: { problem: string; topic: string; part: string; taught: string; mode?: "teach" | "help" | "do" }) => Promise<{ ok: true; steps: { say: string; write: string }[]; answer: string } | { ok: false; why: string }>;
-      wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string } | null) => Promise<"woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}` | `said:${string}`>;
+      wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; single?: boolean; answering?: boolean; barged?: boolean; about?: string } | null) => Promise<"woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}` | `said:${string}`>;
       wakeFeed: (pcm: ArrayBuffer, at: number) => Promise<import("./ears").EngineReply>;
       wakeReset: () => void;
       micLive: (on: boolean) => void;

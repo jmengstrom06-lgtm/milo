@@ -310,6 +310,13 @@ export const GRADE_SLOW_MS = 2000;
 export const GRADE_GIVE_UP_MS = 8000;
 export const GRADE_SLOW_LINE = "Checking your answer.";
 export const GRADE_GIVE_UP_LINE = "Sorry, I couldn't check that one. Try it again?";
+/** The keep-alive while a grade is still slow (W2 round 5): between the ~2 s line and the ~8 s give-up, so he is never
+ *  quiet much longer than GRADE_SLOW_MS. Said only through the hook that asks for it (the notebook's grading.say). */
+export const GRADE_STILL_MS = 5000;
+export const GRADE_STILL_LINE = "Still checking, one sec.";
+/** His line when an answer comes in while the last one is still being graded (W2 round 5): acknowledged, not queued
+ *  (one check at a time; the wait counts one grade per answer). */
+export const GRADE_BUSY_LINE = "Hang on, I'm still checking your last answer.";
 /**
  * Grade the student's answer with the timing a person expects (W2 round 4): the notebook shows "checking" and he
  * looks thoughtful at once; nothing is said in the first second; a short line at ~2 s if the grade is not back; at
@@ -317,7 +324,20 @@ export const GRADE_GIVE_UP_LINE = "Sorry, I couldn't check that one. Try it agai
  * changed (alive() false), is dropped and nothing is said. A check that fails: back to idle, no grade. "checking"
  * always ends off.
  */
-export function gradeFlow<R>(check: () => Promise<R>, h: { say: (text: string) => unknown; mood: (m: string) => void; checking: (on: boolean) => void; alive: () => boolean }, t: { slowMs?: number; giveUpMs?: number } = {}): Promise<R | null> {
+export function gradeFlow<R>(
+  check: () => Promise<R>,
+  h: {
+    say: (text: string) => unknown;
+    mood: (m: string) => void;
+    checking: (on: boolean) => void;
+    alive: () => boolean;
+    /** (W2 round 5) the keep-alive line at ~5 s goes through this hook, only when it is given */
+    still?: (text: string) => unknown;
+    /** (W2 round 5) the mic opens again: called once after the give-up line has been said, if the lesson is still up */
+    listen?: () => void;
+  },
+  t: { slowMs?: number; giveUpMs?: number; stillMs?: number } = {}
+): Promise<R | null> {
   const live = () => {
     try {
       return h.alive();
@@ -340,6 +360,7 @@ export function gradeFlow<R>(check: () => Promise<R>, h: { say: (text: string) =
       if (done) return;
       done = true;
       clearTimeout(slow);
+      clearTimeout(still);
       clearTimeout(giveUp);
       h.checking(false);
       resolve(v);
@@ -347,11 +368,37 @@ export function gradeFlow<R>(check: () => Promise<R>, h: { say: (text: string) =
     const slow = setTimeout(() => {
       if (!done && live()) say(GRADE_SLOW_LINE);
     }, t.slowMs ?? GRADE_SLOW_MS);
+    // (W2 round 5: no 4.5 s of quiet between "Checking your answer." and the give-up. Never once the grade is back.)
+    const keep = h.still;
+    const still = keep
+      ? setTimeout(() => {
+          if (done || !live()) return;
+          try {
+            void Promise.resolve(keep(GRADE_STILL_LINE)).catch(() => {});
+          } catch {
+            /* a line that can't be said never stops the grade */
+          }
+        }, t.stillMs ?? GRADE_STILL_MS)
+      : undefined;
     const giveUp = setTimeout(() => {
       if (done) return;
       if (live()) {
-        say(GRADE_GIVE_UP_LINE);
+        // (the mic opens again once the line is said, W2 round 5: as after any line of his that asks something)
+        let said: Promise<unknown>;
+        try {
+          said = Promise.resolve(h.say(GRADE_GIVE_UP_LINE));
+        } catch {
+          said = Promise.resolve();
+        }
         h.mood("idle");
+        const listen = h.listen;
+        if (listen)
+          void said
+            .catch(() => {})
+            .then(() => {
+              if (live()) listen();
+            });
+        else void said.catch(() => {});
       }
       end(null);
     }, t.giveUpMs ?? GRADE_GIVE_UP_MS);
@@ -746,7 +793,7 @@ export class PartSession {
   }
 }
 
-export type LessonGate = { lesson: boolean; multi: boolean; waiting: boolean };
+export type LessonGate = { lesson: boolean; multi: boolean; waiting: boolean; /** his check question waits on the student's answer (W2 round 5) */ answering?: boolean };
 /**
  * What a spoken line means to the lesson that is up: a part control, "explain it differently", or nothing.
  * With no lesson up it is ALWAYS nothing: "next" and "what do you mean" go wherever they normally go, and
@@ -764,8 +811,9 @@ export function lessonRoute(text: string, g: LessonGate): { kind: "reexplain" } 
 /** With a lesson up. `single` = it has no parts to move between: "stop", "keep going", "repeat" and a question
  *  said over him still work; "next" / "go back" / "part B" are not commands there. (Dec 8, Jake's Mac: a lesson
  *  that came back with one part switched every lesson command off, and he could not be stopped or asked.) */
-export function commandCtx(g: LessonGate): { lesson: boolean; waiting: boolean; single?: boolean } | null {
-  return g.lesson ? { lesson: true, waiting: !!g.waiting, ...(g.multi ? {} : { single: true }) } : null;
+/** `answering` (W2 round 5): his check question waits on the answer, so "wait" / "hold on" is thinking, not a stop. */
+export function commandCtx(g: LessonGate): { lesson: boolean; waiting: boolean; single?: boolean; answering?: boolean } | null {
+  return g.lesson ? { lesson: true, waiting: !!g.waiting, ...(g.multi ? {} : { single: true }), ...(g.answering ? { answering: true } : {}) } : null;
 }
 /** A whole short line that is nothing but a lesson control ("Next.", "go back", "part B"), as a lesson move.
  *  For a line the live words gave back with no "Milo" in it while a lesson with parts is up. Anything longer, or

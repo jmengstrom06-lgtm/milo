@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import type { LocalEars } from "./whisper";
 import { parseLessonNav } from "./lessonParts";
-import { isResume, isStop } from "./lessonDecider";
+import { isResume, isStop, isThinkingTalk } from "./lessonDecider";
 
 /** "Milo" as a word, anywhere in the line ("hey Milo", "Milo's"). Strict on purpose: a near miss ("my low",
  *  "mylo", "mila") is a "no", so the room's talk is never sent on a guess. Any line that carries a request needs
@@ -39,7 +39,9 @@ export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavaila
  *  Jake had to click. The words never leave this Mac: only the control does (it moves the box, nothing else). */
 export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | "resume" | "slower" | "faster" | "normal_speed" | `part:${string}` | `only:${string}`}`;
 import { lessonLine } from "./lessonLine";
-export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; barged?: boolean; about?: string };
+/** answering (W2 round 5): his check question waits on the student's answer; then "wait" / "hold on" is thinking talk,
+ *  never a stop (as in the lesson decider). */
+export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; barged?: boolean; about?: string; answering?: boolean };
 /** A line said over him during a lesson that this Mac judged to be for him and about the lesson (lessonLine.ts):
  *  its words, read here. Only ever made for a line that interrupted him while a lesson was up. */
 export type SaidLine = `said:${string}`;
@@ -69,6 +71,10 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // back is one phrase.
   t = collapseRepeats(t);
   if (!t || t.split(" ").length > 7) return null;
+  // (W2 round 5: while his check question waits on the answer, "wait" / "hold on" / "one sec" is the student thinking,
+  // never a stop, as in the lesson decider. Not a control: the line goes the way of any line with no name, and nothing
+  // more leaves this Mac than before.)
+  if (ctx.answering && isThinkingTalk(t)) return null;
   // "skip this one" right after "Ready for part B?" most likely means skip B, not "go to B": not a move made here
   // (with padding around it either). The lesson, which knows where it is, decides. (Dec 9 review.)
   if (ctx.waiting && /\bskip (?:(?:this|that) (?:one|step)|ahead)\b/.test(t)) return null;

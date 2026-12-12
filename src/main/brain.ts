@@ -492,14 +492,45 @@ Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Ne
 }
 /** The numbers in a line ("$3,200" = 3200, "0.94"). */
 const numbersIn = (s: string) => (String(s ?? "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
-/** The part's final value (W2 round 4): the number after the last "=" (or "≈") in the answer ("3 days × $950 =
- *  $2,850" -> 2850, "... = 600 s = 10 minutes" -> 10), else its first number. null = no number. (pure) */
-export function finalValue(answer: string): number | null {
+/** A money or count scale after a number (W2 round 5): "thousand", "million", "billion", "trillion", or one capital
+ *  letter (or a small "k") right after it: "$130.2M", "5K", "$1.2B", "5k". Never any other unit: "36,000 Mb" is
+ *  megabits and "5m" is metres, so those stay as written. */
+const SCALE: Record<string, number> = { thousand: 1e3, k: 1e3, million: 1e6, m: 1e6, billion: 1e9, b: 1e9, trillion: 1e12 };
+type Num = { value: number; raw: number; scale: number };
+const exact = (n: number) => Number(n.toPrecision(12));
+/** The numbers in a line with their scale: "$130.2M" = 130,200,000 (raw 130.2, scale 1e6), "about 11.7 million"
+ *  = 11,700,000, "36,000 Mb" = 36,000 (no scale). (pure) */
+function valuesIn(s: string): Num[] {
+  const t = String(s ?? "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "");
+  const out: Num[] = [];
+  for (const m of t.matchAll(/(\d+(?:\.\d+)?)(?:\s*([Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion)\b|(M|K|B|k)(?![A-Za-z]))?/g)) {
+    const raw = Number(m[1]);
+    if (!Number.isFinite(raw)) continue;
+    const scale = SCALE[String(m[2] ?? m[3] ?? "").toLowerCase()] ?? 1;
+    out.push({ value: exact(raw * scale), raw, scale });
+  }
+  return out;
+}
+/** The part's final value, with the scale it was written in (W2 rounds 4 and 5): the first number after the last
+ *  "=", "≈", arrow ("→", "->", "=>"), colon, or the ")" that closes working in parentheses ("3 days × $950 →
+ *  $2,850", "(3 days × $950) $2,850", "Wages (3 days × $950): $2,850", "... = 600 s = 10 minutes" -> 10). With
+ *  none of those: the last number outside parentheses ("$2,850 (3 days × $950)"), else the last number. (pure) */
+function finalOf(answer: string): Num | null {
   const a = String(answer ?? "");
-  const cut = Math.max(a.lastIndexOf("="), a.lastIndexOf("≈"));
-  const after = cut >= 0 ? numbersIn(a.slice(cut + 1)) : [];
-  const n = after.length ? after[0] : numbersIn(a)[0];
-  return n === undefined || !Number.isFinite(n) ? null : n;
+  const cuts = [...a.matchAll(/=>|->|⇒|→|=|≈|:(?=\s)|\)/g)].map((m) => (m.index ?? 0) + m[0].length).sort((x, y) => y - x);
+  for (const c of cuts) {
+    const after = valuesIn(a.slice(c));
+    if (after.length) return after[0];
+  }
+  const outside = valuesIn(a.replace(/\([^()]*\)/g, " "));
+  if (outside.length) return outside[outside.length - 1];
+  const all = valuesIn(a);
+  return all.length ? all[all.length - 1] : null;
+}
+/** The part's final value as a plain number ("$130.2M" -> 130200000). null = no number. (pure) */
+export function finalValue(answer: string): number | null {
+  const f = finalOf(answer);
+  return f && Number.isFinite(f.value) ? f.value : null;
 }
 const W_ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
 const W_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
@@ -532,20 +563,75 @@ function roundedForms(v: number): number[] {
   return [...out];
 }
 const wordsOf = (s: string) => ` ${String(s ?? "").toLowerCase().replace(/-/g, " ").replace(/[^a-z ]+/g, " ").replace(/\band\b/g, " ").replace(/\s+/g, " ").trim()} `;
-/** The steps with every step that shows the part's FINAL value left out (W2 round 4): the value itself, its rounded
- *  forms or its words. The working (other numbers in the answer) always stays, and nothing is hidden when the final
+const SCALE_NAME: [number, string][] = [
+  [1e3, "thousand"],
+  [1e6, "million"],
+  [1e9, "billion"],
+];
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A choice or word answer (W2 round 5): "B", "(B) SAM", "B. SAM", "SAM", "WHERE". The letter (a capital), and the
+ *  word(s) after it or the short word answer itself. null = not one. (pure) */
+function choiceOf(answer: string): { letter: string; words: string } | null {
+  const a = String(answer ?? "").trim().replace(/[.!]+$/, "");
+  if (!a || /\d/.test(a)) return null;
+  const m = a.match(/^(?:(?:the\s+)?(?:answer|option|choice|letter)\s*(?:is|:)?\s*)?\(?([A-Ha-h])\)?(?:(?:[.):]\s*|\s+)([A-Za-z][\w' -]{0,40}))?$/i);
+  if (m && (m[1] === m[1].toUpperCase() || /^\(?[a-h]\)/i.test(a))) return { letter: m[1].toUpperCase(), words: String(m[2] ?? "").trim() };
+  return a.split(/\s+/).length <= 3 ? { letter: "", words: a } : null;
+}
+/** Does the line state this choice as the answer ("(answer: B)", "So the answer is B.", "the answer is SAM",
+ *  "it's B.")? A "Part B" heading or "option B" in the working is not that. A choice letter counts only as a
+ *  capital ("the answer is a bit off" is not A); an answer word in any case. (pure) */
+function statesChoice(line: string, c: { letter: string; words: string }): boolean {
+  const LEADS = [String.raw`\banswer\s*(?:is|:|=|would be|will be|should be)\s*`, String.raw`\b(?:pick|choose|select|circle)\s+`, String.raw`(?:^|[.!?;]\s+)(?:so,?\s+)?(?:it'?s|it is|that'?s|that is)\s+`];
+  const forms: [string, string][] = [];
+  if (c.letter) forms.push([String.raw`\(?(${c.letter})\)?`, c.letter]);
+  if (c.words) forms.push([`(${escRe(c.words)})`, ""]);
+  for (const [body, mustBe] of forms) {
+    for (const lead of LEADS) {
+      const tail = lead.startsWith("(?:^") ? String.raw`\s*[.!]?\s*(?=$|[.!?;]\s)` : "";
+      const re = new RegExp(`${lead}${body}(?![A-Za-z0-9])${tail}`, "gi");
+      for (const m of line.matchAll(re)) if (!mustBe || m[1] === mustBe) return true;
+    }
+  }
+  return false;
+}
+/** The steps with every step that shows the part's FINAL value left out (W2 rounds 4 and 5): the value itself, its
+ *  rounded forms, its words, and the same value in another scale ("$130.2M", "130.2 million", "$130,200,000"; "about
+ *  $11.7 million" for $11,718,000). A choice or word answer stated as the answer ("(answer: B)") goes too. The
+ *  working (other numbers in the answer, "Part B", "36,000 Mb") always stays, and nothing is hidden when the final
  *  value is printed in the problem. (pure) */
 export function hideAnswer<S extends { say: string; write: string }>(steps: S[], answer: string, problem: string): S[] {
-  const v = finalValue(answer);
-  if (v === null) return steps;
-  const printed = new Set(numbersIn(problem));
+  const f = finalOf(answer);
+  const choice = f ? null : choiceOf(answer);
+  if (!f) return choice ? steps.filter((s) => !statesChoice(s.say, choice) && !statesChoice(s.write, choice)) : steps;
+  const v = f.value;
+  const printed = new Set([...numbersIn(problem), ...valuesIn(problem).map((x) => x.value)]);
   if (printed.has(v)) return steps;
   const forms = roundedForms(v).filter((n) => !printed.has(n));
-  const said = valueWords(v);
+  // the value in a scale ("about 11.7 million" for 11,718,000): its rounded forms in that scale, matched only against
+  // a number written with that scale, so a plain "2,900" in the working never stands for 2,850
+  const scaled = new Map<number, Set<number>>();
+  const said = [valueWords(v)];
+  for (const [sc, name] of SCALE_NAME) {
+    if (v < sc) continue;
+    const ms = roundedForms(exact(v / sc)).filter((m) => !printed.has(exact(m * sc)));
+    scaled.set(sc, new Set(ms));
+    if (sc >= 1e6) for (const m of ms) said.push(`${valueWords(m)} ${name}`);
+  }
+  // the answer's own number as written ("130.2" of "$130.2M"), when the answer gave it a scale
+  const bare = f.scale > 1 && !printed.has(f.raw) ? f.raw : null;
+  // a more exact form of a final the answer rounded ("0.5603" for "$0.56"): only for a final with decimals
+  const dv = (String(v).split(".")[1] ?? "").length;
+  const finer = (n: Num) => dv > 0 && n.scale === 1 && (String(n.raw).split(".")[1] ?? "").length > dv && Number(n.raw.toFixed(dv)) === v && !printed.has(n.raw);
   return steps.filter((s) => {
     const line = `${s.say} ${s.write}`;
-    if (numbersIn(line).some((n) => forms.includes(n))) return false;
-    return !(said && wordsOf(line).includes(` ${said} `));
+    for (const n of valuesIn(line)) {
+      if (forms.includes(n.value) || finer(n)) return false;
+      if (n.scale > 1 && scaled.get(n.scale)?.has(n.raw)) return false;
+      if (n.scale === 1 && bare !== null && n.raw === bare) return false;
+    }
+    const w = wordsOf(line);
+    return !said.some((x) => x && w.includes(` ${x} `));
   });
 }
 

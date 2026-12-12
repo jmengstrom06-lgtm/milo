@@ -217,7 +217,7 @@ export class Ears {
   private fallbackAt = 0; // we finished a turn ourselves: ignore Flux's late copy of it
 
   /** Did this audio say "Milo"? Checked ON this Mac. Not set = nothing can pass the hands-free gate. */
-  wakeCheck: ((wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string } | null) => Promise<WakeResult>) | null = null;
+  wakeCheck: ((wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; single?: boolean; answering?: boolean; barged?: boolean; about?: string } | null) => Promise<WakeResult>) | null = null;
   /** The lesson's own recent words (topic, his last lines) for judging a line said over him. Stays on this Mac. */
   lessonAbout: () => string = () => "";
   /** A line said over him during a lesson that this Mac judged to be for him: its words (read here). */
@@ -249,7 +249,7 @@ export class Ears {
     this.onDebug("echo_floor", { floor: +this.echoFloor.toFixed(4) });
   }
   /** While a lesson's parts are up: listen ON this Mac for its controls too (null = only the wake word). */
-  commands: () => { lesson: boolean; waiting: boolean } | null = () => null;
+  commands: () => { lesson: boolean; waiting: boolean; single?: boolean; answering?: boolean } | null = () => null;
   /** A control heard on this Mac (see isCommand): "next", "back", "repeat", "part:B", "only:B". */
   onLocalCommand: (cmd: string) => void = () => {};
   /** The app knows the student is talking to Milo right now (a follow-up, a card waiting): no gate. */

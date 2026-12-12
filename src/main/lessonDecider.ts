@@ -245,7 +245,9 @@ export function givesUp(text: string): boolean {
 function neverAnswer(lower: string): boolean {
   const t = lower.replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (givesUp(t)) return true;
-  if (/^(?:(?:hold on|hang on|wait|uh|um|hmm|ok|okay|so|oh)\s*)*(?:let me (?:think|see|check|look|figure|work|try|do)|let me think about it|i'?m (?:still )?(?:thinking|working|figuring|trying|not ready|not done|getting there)|i am (?:still )?(?:thinking|working)|(?:still )?(?:thinking|working on it|working it out|figuring it out)|give me (?:a )?(?:sec|second|minute|moment|bit)|just a (?:sec|second|minute|moment)|one (?:sec|second|moment|minute)|not yet|almost|hold on|hang on)\b/.test(t)) return true;
+  // (a thinking lead with a number after it is the answer: "hold on, 2850", W2 round 5)
+  const think = t.match(/^(?:(?:hold on|hang on|wait|uh|um|hmm|ok|okay|so|oh)\s*)*(?:let me (?:think|see|check|look|figure|work|try|do)|let me think about it|i'?m (?:still )?(?:thinking|working|figuring|trying|not ready|not done|getting there)|i am (?:still )?(?:thinking|working)|(?:still )?(?:thinking|working on it|working it out|figuring it out)|give me (?:a )?(?:sec|second|minute|moment|bit)|just a (?:sec|second|minute|moment)|one (?:sec|second|moment|minute)|not yet|almost|hold on|hang on)\b/);
+  if (think && !/\d/.test(t.slice(think[0].length))) return true;
   if (/^(?:sorry|pardon|excuse me|my bad)\b|\b(?:thanks|thank you|thx|ty)\b|\bmakes sense\b|^i think so$|^i guess so$|^brb$|^be right back\b/.test(t)) return true;
   // (asks about his voice: "louder", "speak up")
   if (/^(?:louder|quieter|softer|speak up|talk louder|turn (?:it )?(?:up|down)|volume (?:up|down)|i can'?t hear you|can'?t hear you)$/.test(t)) return true;
@@ -332,6 +334,8 @@ export function spokenAnswer(raw: string, key: { answerKey?: string; problemText
   // question. "where is that?" still asks.)
   if (lower && String(key.answerKey ?? "").trim() && keywordAnswer(lower, key) !== null) return text;
   if (!lower || isQuestion(text) || isStop(text) || isResume(text) || isReexplain(text) || isDoIt(text) || parseLessonNav(text, {})) return null;
+  // ("lol", "that's crazy", "wow": a reaction, never an answer, W2 round 5)
+  if (reactionTalk(lower, `${key.answerKey ?? ""} ${key.problemText ?? ""}`, yesNoCheck(key.answerKey ?? ""))) return null;
   if (/\b(?:problem|question|exercise|next|previous|another)\b/.test(lower) || askedNumbers(text)) return null; // ("now 77", "and 77": another problem asked for)
   const keyed = !!String(key.answerKey ?? "").trim();
   // ("sure" answers a yes / no check question, W2 round 4; to any other it is a nod)
@@ -344,7 +348,8 @@ export function spokenAnswer(raw: string, key: { answerKey?: string; problemText
   if (strong && !neverAnswer(strong[1])) return text.slice(text.length - strong[1].length).trim();
   if (neverAnswer(lower) || roomTalk(lower, keyText)) return null;
   if (/\bpart\b/.test(lower)) return null; // ("part c" moves; "I got 4500 for part d" above still answers)
-  const body = lower.replace(/^(?:(?:so|ok|okay|um|uh|well|yeah|hmm|alright|oh|milo|i think|i guess|maybe|probably),? )*/, "");
+  // (W2 round 5: "I'd say 2850", "I believe it's 2,850", "hold on, 2850": the answer after the lead)
+  const body = lower.replace(/^(?:(?:so|ok|okay|um|uh|well|yeah|hmm|alright|oh|milo|i think|i guess|maybe|probably|i'?d say|i would say|i believe|i reckon|i'?m guessing|i'?d guess|my guess is|i'?m thinking|wait|hold on|hang on),? )*/, "");
   const weak = body.match(/^(?:it'?s|it is|that'?s|that is|equals)\s+(.+)/);
   const ans = weak ? weak[1] : body;
   // (with his question known, a bare yes or no goes to the grader: "does a lower churn rate raise CLV?")
@@ -366,13 +371,38 @@ function move(st: LessonState, nav: Nav): LessonDo {
   return "go" in mv ? { do: "nav", nav } : { do: "say", say: mv.say };
 }
 
-/** Thinking talk while he waits on the answer: "let me think", "hmm", "okay", "one sec", "hmm, let me think". A whole
- *  line of it and nothing else (W2 round 4). (pure) */
+/** Thinking talk while he waits on the answer: "let me think", "hmm", "okay", "one sec", "hmm, let me think", and
+ *  "wait" / "hold on" (W2 round 5: while he waits on the answer they are the student thinking, never a stop). A whole
+ *  line of it and nothing else (W2 round 4). A line with a digit in it ("Um, 2850", "okay 2,850") is never thinking
+ *  talk: it is the answer (W2 round 5); a number in words is not a piece of thinking talk either ("hmm, twelve"). (pure) */
 export function isThinkingTalk(text: string): boolean {
+  if (/\d/.test(String(text ?? ""))) return false;
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t) return false;
-  const BIT = String.raw`(?:hmm+|hm+|mm+|um+|uh+|uhh+|er+|okay|ok|alright|all right|so|well|oh|let me think|let me see|let me think about it|let me figure it out|let me work it out|one sec|one second|one moment|a sec|just a sec|just a second|give me a sec|give me a second|give me a minute|thinking|i'?m thinking|still thinking|i'?m still thinking|i'?m working on it|working on it)`;
+  const BIT = String.raw`(?:hmm+|hm+|mm+|um+|uh+|uhh+|er+|okay|ok|alright|all right|so|well|oh|let me think|let me see|let me think about it|let me figure it out|let me work it out|one sec|one second|one moment|a sec|a second|just a sec|just a second|give me a sec|give me a second|give me a minute|thinking|i'?m thinking|still thinking|i'?m still thinking|i'?m working on it|working on it|wait|hold on|hang on|hold up|let me check|let me check that|let me do the math|let me do the maths|let me calculate|let me calculate it|let me count|let me try|let me look|let me figure this out|let me work this out|let me think about that|let me see here|one minute|just a minute|give me a moment|give me one sec|give me one second)`;
   return new RegExp(`^${BIT}(?: ${BIT})*$`).test(t);
+}
+/** Words a reaction is made of that could, in some lesson, be the answer itself ("wild" type, "cool" slowly). */
+const REACTION_ADJ = "crazy wild cool insane nuts funny weird interesting awesome amazing neat sick dope hilarious great nice lit fire wack whack cursed dumb hard difficult confusing annoying boring tough".split(" ");
+/** A reaction or small talk, never an answer (W2 round 5): "lol", "haha", "wow", "that's crazy", "that's so cool",
+ *  "omg", "bruh", "this is hard". A whole line of it. An adjective his check question, the lesson's answer or the
+ *  problem uses is never taken for one ("wild" can answer a question about wild type). yesNo: his check question is a
+ *  yes / no one, so "no way" and "for real" may answer it. (pure) */
+export function reactionTalk(text: string, keyText = "", yesNo = false): boolean {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!t || /\d/.test(String(text ?? ""))) return false;
+  const LEAD = String.raw`(?:oh|ah|aw|aww+|man|dude|bro|yo|ok|okay|um|uh|wow|omg|haha+|lol|ugh+)`;
+  const ADJ = String.raw`(?:crazy|wild|cool|insane|nuts|funny|weird|interesting|awesome|amazing|neat|sick|dope|hilarious|great|nice|lit|fire|wack|whack|cursed|messed up|dumb|wild man|crazy man)`;
+  const MOOD = String.raw`(?:hard|difficult|confusing|annoying|boring|tough|a lot|so much)`;
+  const SUBJ = String.raw`(?:this|that|it|math|accounting|marketing|finance|economics|stats|statistics|this class|this problem|this one|homework|school)`;
+  const VERY = String.raw`(?:so |really |pretty |kinda |kind of |super |actually |lowkey |honestly |too )*`;
+  const ODD = yesNo ? "" : String.raw`|no way|for real|fr|seriously|no shot`;
+  const CORE = String.raw`(?:lo+l+|lmf?ao+|rofl|ha(?:ha)+h?|hah|ha(?: ha)+|he(?:he)+|wo+w+|whoa+|woah+|o+h+|omg|oh my god|oh my gosh|oh my|omfg|bru+h+|bro+|dude|damn|dang|geez|jeez|yikes|oo+f|ugh+|ew+|sheesh|holy (?:cow|crap|moly|smokes)|what the heck|wtf|cringe${ODD}|that'?s ${VERY}${ADJ}|that is ${VERY}${ADJ}|(?:so|really|pretty|super|kinda) ${ADJ}|${ADJ}|that'?s (?:a lot|so much|a lot of money|a lot of work)|${SUBJ} (?:is|was|'s) ${VERY}${MOOD}|${SUBJ}'s ${VERY}${MOOD}|ugh+ ${SUBJ})`;
+  const TAIL = String.raw`(?:lol|haha+|man|dude|bro|tho|though|honestly|ngl|okay|ok|what)`;
+  if (!new RegExp(`^(?:${LEAD} )*${CORE}(?: ${TAIL})*$`).test(t)) return false;
+  // (an adjective of his question, the lesson's answer or the problem: it may be the answer)
+  const key = new Set(String(keyText ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").split(" ").filter(Boolean));
+  return !t.split(" ").some((w) => REACTION_ADJ.includes(w) && key.has(w));
 }
 
 /** What a line surely means, decided on this Mac with no AI. null = the wording needs the router.
@@ -381,6 +411,9 @@ export function decideOnMac(text: string, st: LessonState, trusted = false): Les
   // thinking talk while his check question waits: nothing at all, no router (W2 round 4: "one sec" here is the
   // student thinking, not a stop; not waiting, it still stops)
   if (st.awaitingAnswer && isThinkingTalk(text)) return { do: "none" };
+  // a reaction while he waits ("lol", "that's crazy", "wow"): nothing at all either, never the checking flow and never
+  // the router (W2 round 5)
+  if (st.awaitingAnswer && reactionTalk(text, `${st.answerKey ?? ""} ${st.problemText ?? ""}`, yesNoCheck(st.answerKey ?? ""))) return { do: "none" };
   if (isStop(text)) return { do: "stop" };
   if (isReexplain(text)) return { do: "explain_again" };
   // "I don't know" / "I give up" while his check question waits: help (a new explanation), never a grade (W2 round 2)
@@ -524,6 +557,73 @@ export function answerWait(prev: AnswerWait, ev: WaitEvent): AnswerWait {
 export function finishEvent(lesson: { check_question?: string | null } | null | undefined, mode: "teach" | "help" | "do", opts: { outro?: string } = {}): WaitEvent {
   return { kind: "finish", mode, check: !!String(lesson?.check_question ?? "").trim(), section: !!opts.outro };
 }
+/** "Your turn" and the wait for his check question (W2 round 5). The lesson is finished by finish() (the run ended),
+ *  and its check question can be known before that or only after it: the fast look's run can end on its "done"
+ *  event before the whole lesson (with check_question) is merged in. Whichever comes first, "Your turn..." is said
+ *  exactly once, when BOTH hold: the lesson is finished and it has a check question (teach or help, never a section's
+ *  wrap-up, never do mode). A move or a new lesson in between cancels it. */
+export type TurnState = {
+  /** finish() ran for this lesson (and no move since) */
+  readonly finished: boolean;
+  /** "Your turn" was asked (or, quiet, the wait started) for this finish */
+  readonly asked: boolean;
+  /** the plain wrap-up ("That's the move!") was said for this finish */
+  readonly wrapped: boolean;
+  /** the lesson is a live one (the fast look) whose whole lesson has not been merged in yet */
+  readonly pending: boolean;
+  readonly mode: "teach" | "help" | "do";
+  readonly section: boolean;
+  readonly byVoice: boolean;
+  /** skip ahead: the wait starts, nothing is said */
+  readonly quiet: boolean;
+};
+export const NO_TURN: TurnState = Object.freeze({ finished: false, asked: false, wrapped: false, pending: false, mode: "teach", section: false, byVoice: false, quiet: false });
+type TurnLesson = { check_question?: string | null } | null | undefined;
+export type TurnEvent =
+  | { kind: "start"; live?: boolean } // a new lesson (live: the fast look, its whole lesson still to come)
+  | { kind: "finish"; lesson: TurnLesson; mode: "teach" | "help" | "do"; outro?: string; byVoice: boolean; quiet?: boolean } // finish() or skip ahead
+  | { kind: "lesson_in"; lesson: TurnLesson; mode: "teach" | "help" | "do"; outro?: string; byVoice: boolean } // the fast look merged the whole lesson in
+  | { kind: "move" }; // nav, replay, resume, start over
+/** "Your turn." as he says it. */
+export const yourTurnLine = (byVoice: boolean) => (byVoice ? "Your turn. What do you get?" : "Your turn. Give the last part a shot.");
+/** His wrap-up when a finished teach / help lesson has no check question. */
+export const THATS_THE_MOVE = "That's the move!";
+/** The one place "Your turn" is decided (W2 round 5). say: the line to say now (null = nothing); wait: the event for
+ *  answerWait / walkOffer now (null = leave them). (pure) */
+export function yourTurn(prev: TurnState, ev: TurnEvent): { state: TurnState; say: string | null; wait: WaitEvent | null } {
+  const hasCheck = (l: TurnLesson) => !!String(l?.check_question ?? "").trim();
+  switch (ev.kind) {
+    case "start":
+      return { state: { ...NO_TURN, pending: !!ev.live }, say: null, wait: null };
+    case "move":
+      return { state: { ...prev, finished: false, asked: false, wrapped: false, quiet: false }, say: null, wait: null };
+    case "finish": {
+      if (prev.finished && prev.asked) return { state: prev, say: null, wait: null }; // (never twice)
+      const section = !!ev.outro;
+      const base: TurnState = { ...prev, finished: true, asked: false, wrapped: false, mode: ev.mode, section, byVoice: ev.byVoice, quiet: !!ev.quiet };
+      const fe = finishEvent(ev.lesson, ev.mode, { outro: ev.outro });
+      if (ev.mode === "do" || section) return { state: base, say: null, wait: fe };
+      if (hasCheck(ev.lesson)) return { state: { ...base, asked: true }, say: ev.quiet ? null : yourTurnLine(ev.byVoice), wait: fe };
+      // no check question yet: the fast look may still bring one (then lesson_in asks); else the plain wrap-up
+      if (prev.pending || ev.quiet) return { state: base, say: null, wait: fe };
+      return { state: { ...base, wrapped: true }, say: THATS_THE_MOVE, wait: fe };
+    }
+    case "lesson_in": {
+      const state: TurnState = { ...prev, pending: false };
+      // not finished yet (still teaching), asked already, or moved on: nothing now (finish() asks, once)
+      if (!prev.finished || prev.asked || prev.mode === "do" || prev.section) return { state, say: null, wait: null };
+      if (hasCheck(ev.lesson)) {
+        const fe = finishEvent(ev.lesson, prev.mode, {});
+        return { state: { ...state, asked: true }, say: prev.quiet ? null : yourTurnLine(prev.byVoice), wait: fe };
+      }
+      // the whole lesson came in with no check question: the wrap-up he held back at finish()
+      if (prev.wrapped || prev.quiet) return { state, say: null, wait: null };
+      return { state: { ...state, wrapped: true }, say: THATS_THE_MOVE, wait: null };
+    }
+  }
+}
+/** finish() said nothing because the fast look's whole lesson (and its check question) is still to come. (pure) */
+export const turnPending = (s: TurnState) => s.finished && s.pending && !s.asked && !s.wrapped && !s.quiet && s.mode !== "do" && !s.section;
 /** His line after a second wrong answer. */
 export const OFFER_WALKTHROUGH = "Want me to walk through it?";
 /** "Want me to walk through it?": open from the offer until any lesson move (W2 round 4). */
