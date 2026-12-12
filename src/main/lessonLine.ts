@@ -97,12 +97,23 @@ export function lessonLine(text: string, about: string): boolean {
   if (new RegExp(`${lead}where did (?:the |that )?\\d[\\d.]* (?:come from|come in)$`).test(said.replace(/[^a-z0-9. ]+/g, " ").replace(/\s+/g, " ").trim().replace(/\.$/, ""))) return true;
   return false;
 }
-/** Words about studying any problem (not about life): allowed in a pointing question besides the problem's own. */
-const STUDY = new Set("wait okay step steps part parts answer answers formula number numbers come from again same before final right mean means plug plugged divide divided multiply multiplied subtract subtracted add added round rounded square root this that next last first second third explain show work check write down find found figure figured calculate calculated compute computed solve solved used using apply applied".split(" "));
-/** Every main word of the line is the problem's own or a STUDY word. (pure) */
+/** Words about studying any problem (not about life): allowed in a pointing question besides the problem's own.
+ *  (No "work": "what's the next step at work". No "i" / "my" / "me": they name the speaker's own life.) */
+const STUDY = new Set("step steps part parts answer answers formula number numbers come came from again same before final right mean means plug plugged divide divided multiply multiplied subtract subtracted add added round rounded square root next last first second third explain show check write down find found figure figured calculate calculated compute computed solve solved use used using apply applied get got over times minus plus per out p bar hat a b c d e f g h".split(" "));
+/** Small words that carry no topic of their own. An explicit list, so short outside words ("IRS", "ex", "job", "cop",
+ *  "DUI", "VA") are checked like any other word (Dec 11, second review). */
+const GLUE = new Set("wait so ok okay but and um uh hey why how what whats where which is was are were do does did we you it its this that these those the to of in for on at with by be been just then there here".split(" "));
+/** Every word of the line is the problem's own (or a plain form of it), a study word, a glue word, or a number
+ *  (numbers are checked against the page separately). (pure) */
 function onlyLessonWords(t: string, about: string): boolean {
-  const page = new Set(content(about));
-  return content(t).every((w) => page.has(w) || STUDY.has(w) || [...page].some((p) => p.startsWith(w.slice(0, 5)) && w.length >= 5));
+  const words = (x: string) => String(x ?? "").toLowerCase().replace(/(\d),(\d)/g, "$1$2").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").split(/\s+/).map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
+  const page = new Set(words(about));
+  const forms = (w: string) => [w, w.replace(/(?:es|s|ed|ing)$/, ""), w.replace(/ing$/, "e"), w.replace(/ed$/, "e")];
+  const onPage = (w: string) => forms(w).some((f) => f.length >= 3 && (page.has(f) || ["s", "es", "ed", "ing"].some((x) => page.has(f + x))));
+  const num = (w: string) => String(Number(w));
+  const pageNums = new Set([...page].filter((w) => /^\d*\.?\d+$/.test(w)).map(num));
+  // (a number counts only if the problem prints it: "how did 911 get that number" has 911, which isn't there)
+  return words(t).every((w) => (/^\d*\.?\d+$/.test(w) ? pageNums.has(num(w)) : GLUE.has(w) || STUDY.has(w) || onPage(w)));
 }
 /** A number in the line that is printed in the problem ("where did 4,500 come from" with $4,500 on the page). (pure) */
 function numberInAbout(t: string, about: string): boolean {
