@@ -31,7 +31,7 @@ export type TeachResult = {
   summary: string;
   others?: { label: string; x: number; y: number; width: number; height: number }[];
 };
-export type CheckResult = { correct: boolean; feedback: string };
+export type CheckResult = { correct: boolean; feedback: string; not_an_answer?: boolean };
 export type Practice = { problems: { question: string; answer: string }[] };
 
 let characterDesc = "a small purple horned frog (a horned lizard) with a spiky crown";
@@ -169,6 +169,7 @@ const CHECK_TOOL = {
     properties: {
       correct: { type: "boolean" },
       feedback: { type: "string", description: "One or two short sentences in Milo's voice. If wrong, a hint, not the answer." },
+      not_an_answer: { type: "boolean", description: "true when what the student said was not an attempt at the question at all (talk to someone else, a name, a filler, a comment): then it is not graded." },
     },
     required: ["correct", "feedback"],
   },
@@ -472,7 +473,7 @@ export async function doPartFromText(a: { problem: string; topic: string; part: 
 ${task}
 Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Never mention screenshots, and never say you can't see the problem.`;
   const tool = partToolFor(mode);
-  return callTool(
+  const r = await callTool<{ ok: boolean; steps: { say: string; write: string }[]; answer: string }>(
     {
       max_tokens: 800,
       system,
@@ -482,6 +483,21 @@ Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Ne
     },
     tool.name
   );
+  if (!r.ok || mode === "do") return r;
+  // (W2 round 3: teach and hint keep the part's answer hidden. A step that shows it anyway is dropped, unless that
+  // number is printed in the problem.)
+  const steps = hideAnswer(Array.isArray(r.data?.steps) ? r.data.steps : [], String(r.data?.answer ?? ""), a.problem);
+  if (!steps.length) return { ok: false, text: "the part came back with only its answer" };
+  return { ok: true, data: { ...r.data, steps } };
+}
+/** The numbers in a line ("$3,200" = 3200, "0.94"). */
+const numbersIn = (s: string) => (String(s ?? "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+/** The steps with every step that shows a number of the hidden answer (one not printed in the problem) left out. (pure) */
+export function hideAnswer<S extends { say: string; write: string }>(steps: S[], answer: string, problem: string): S[] {
+  const printed = new Set(numbersIn(problem));
+  const hidden = numbersIn(answer).filter((n) => !printed.has(n));
+  if (!hidden.length) return steps;
+  return steps.filter((s) => !numbersIn(`${s.say} ${s.write}`).some((n) => hidden.includes(n)));
 }
 
 export async function teachFromScreen(
@@ -705,7 +721,7 @@ export async function checkAnswer(lesson: TeachResult, studentAnswer: string): P
   return callTool<CheckResult>({
     model: models.fast(), // grading against a known answer is quick work
     max_tokens: 1000,
-    system: `${persona()}\nYou are checking a student's answer to your own lesson. Accept equivalent forms and reasonable rounding.`,
+    system: `${persona()}\nYou are checking a student's answer to your own lesson. Accept equivalent forms and reasonable rounding. What was heard may not be an answer at all (talk to someone in the room, a name, a filler): then set not_an_answer to true, correct to false, and leave feedback empty.`,
     tools: [CHECK_TOOL],
     tool_choice: { type: "auto" },
     messages: [
@@ -718,7 +734,7 @@ Correct answer: ${lesson.answer}
 Student answered: ${studentAnswer}`,
       },
     ],
-  }, CHECK_TOOL.name);
+  }, CHECK_TOOL.name).then((r) => (r.ok ? { ok: true as const, data: { ...r.data, correct: r.data?.correct === true, not_an_answer: r.data?.not_an_answer === true } } : r));
 }
 
 export async function makePractice(lesson: TeachResult): Promise<ApiOk<Practice> | ApiErr> {

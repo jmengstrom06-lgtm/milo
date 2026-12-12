@@ -13,7 +13,8 @@ type Props = {
   onSkip: () => void;
   onClose: () => void;
   onSwitchMode: (m: MiloMode) => void;
-  onFeedback: (text: string, correct: boolean) => void;
+  /** how.not_an_answer: the grader said it was not an answer (nothing graded); how.graded false: not a grade at all */
+  onFeedback: (text: string, correct: boolean, how?: { not_an_answer?: boolean; graded?: boolean }) => void;
   onMic: () => void;
   listening: boolean;
 };
@@ -45,11 +46,18 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
     setChecking(true);
     const r = await window.milo.check(lesson, a);
     setChecking(false);
-    const fb = r.ok ? r.data : { text: r.text, correct: false };
-    const text = "feedback" in fb ? fb.feedback : fb.text;
-    setFeedback({ text, correct: fb.correct });
-    if (fb.correct) setShowAnswer(true);
-    p.onFeedback(text, fb.correct);
+    if (!r.ok) {
+      setFeedback({ text: r.text, correct: false });
+      return p.onFeedback(r.text, false, { graded: false }); // (the check failed: nothing was graded)
+    }
+    if (r.data.not_an_answer) {
+      // the grader (the AI judge) heard no answer in it: nothing graded, nothing shown (W2 round 3)
+      if (spoken) setAnswer("");
+      return p.onFeedback(r.data.feedback ?? "", false, { not_an_answer: true });
+    }
+    setFeedback({ text: r.data.feedback, correct: r.data.correct });
+    if (r.data.correct) setShowAnswer(true);
+    p.onFeedback(r.data.feedback, r.data.correct);
   };
 
   const loadPractice = async () => {
@@ -58,7 +66,7 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
     const r = await window.milo.practice(lesson);
     setPracticeBusy(false);
     if (r.ok) setPractice(r.data.problems);
-    else p.onFeedback(r.text, false);
+    else p.onFeedback(r.text, false, { graded: false });
   };
 
   const copy = () => {

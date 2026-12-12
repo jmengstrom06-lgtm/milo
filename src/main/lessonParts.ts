@@ -266,15 +266,28 @@ export type RunDeps = {
   fillPart?: (part: number) => Promise<boolean>;
 };
 export const readyLine = (label: string) => `Ready for part ${label}?`;
-/** How long a part may be worked out in silence before he says he is still on it. */
+/** How long a part may be worked out in silence before he says he is still on it (and again after as long). */
 export const FILL_NUDGE_MS = 7000;
+/** What he says while a part is still being worked out: at FILL_NUDGE_MS, then at twice it. */
+export const FILL_NUDGES = ["Still working on it.", "Almost there."];
 /**
  * Work out a part out loud (W2 round 2: "Let me work out part C." and then nothing for up to 20 s). He says so right
- * away and looks like he is thinking; if the fill has not come back within FILL_NUDGE_MS he says "Still working on
- * it." once. Returns what the fill returns (a failed fill fails here too).
+ * away and looks like he is thinking; if the fill has not come back he says "Still working on it." at 7 s and
+ * "Almost there." at 14 s, so he is never quiet for more than 8 s before the app's 20 s timeout (W2 round 3).
+ * Once `alive()` is false (stopped, closed, replaced) he says nothing more. Returns what the fill returns (a failed
+ * fill fails here too).
  */
-export async function fillAloud<T>(label: string, fill: () => Promise<T>, h: { say: (text: string) => unknown; mood: (m: string) => void }, nudgeMs = FILL_NUDGE_MS): Promise<T> {
+export async function fillAloud<T>(label: string, fill: () => Promise<T>, h: { say: (text: string) => unknown; mood: (m: string) => void; alive?: () => boolean }, nudgeMs = FILL_NUDGE_MS): Promise<T> {
+  let done = false;
+  const live = () => {
+    try {
+      return !done && (h.alive ? h.alive() : true);
+    } catch {
+      return false;
+    }
+  };
   const say = (t: string) => {
+    if (!live()) return;
     try {
       void Promise.resolve(h.say(t)).catch(() => {});
     } catch {
@@ -282,16 +295,13 @@ export async function fillAloud<T>(label: string, fill: () => Promise<T>, h: { s
     }
   };
   say(`Let me work out part ${label}.`);
-  h.mood("thinking");
-  let done = false;
-  const timer = setTimeout(() => {
-    if (!done) say("Still working on it.");
-  }, nudgeMs);
+  if (live()) h.mood("thinking");
+  const timers = FILL_NUDGES.map((line, i) => setTimeout(() => say(line), nudgeMs * (i + 1)));
   try {
     return await fill();
   } finally {
     done = true;
-    clearTimeout(timer);
+    for (const t of timers) clearTimeout(t);
   }
 }
 
@@ -356,9 +366,9 @@ export async function runParts(
       if (!next.steps.length && !(d.more && (await d.more(p + 1, 0)))) {
         if (!d.alive()) return { end: "cancelled" };
         if (!asked()) continue;
-        const got = await fill(p + 1);
-        if (!d.alive()) return { end: "cancelled" };
-        if (!got) return { end: "missing", part: p + 1 }; // (never B straight into D)
+        // (W2 round 3: "Ready for part C?" first; C is worked out once they say next, by the run from C. With no
+        // way to work it out, the run ends naming it: never B straight into D.)
+        if (!d.fillPart) return { end: "missing", part: p + 1 };
       }
       if (!d.alive()) return { end: "cancelled" };
       await d.sleep(PART_PAUSE_MS);
@@ -637,11 +647,18 @@ export class PartSession {
     const tok = ++this.run;
     this.waiting = null;
     this.h.hush();
-    const fillPart = this.h.fillPart ? (p: number) => this.fillOnce(p) : undefined;
+    const fillPart = this.h.fillPart ? (p: number) => this.fill(p) : undefined;
     const end = await runParts(this.plan, this.steps, this.director, { mode: this.mode, fromPart: part, fromStep, only, flow: this.h.flow?.() }, { ...this.h, fillPart, alive: () => this.h.alive() && tok === this.run });
     if (tok !== this.run || !this.h.alive()) return { end: "cancelled" };
     if (end.end === "waiting") this.waiting = end.next;
     return end;
+  }
+  /** Work out part p: THE one fill per part, shared by the run (runParts) and the app's nav ("next" while it is being
+   *  worked out). A fill already running is shared; a part that already has lines needs none. (W2 round 3) */
+  fill(p: number): Promise<boolean> {
+    if ((this.plan.parts[p]?.steps.length ?? 0) > 0) return Promise.resolve(true);
+    if (!this.h.fillPart) return Promise.resolve(false);
+    return this.fillOnce(p);
   }
   /** One fill per part at a time: the one already running is shared. */
   private fillOnce(p: number): Promise<boolean> {

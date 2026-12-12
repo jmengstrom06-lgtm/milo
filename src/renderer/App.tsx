@@ -11,7 +11,7 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
-import { afterQuestion, awaitingAfter, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, isResume, isStop, MISSED, NOTHING_TO_RESUME, otherProblem, resumeSpot, type AwaitEvent, type LessonDo } from "../main/lessonDecider";
+import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, isResume, isStop, MISSED, NO_WAIT, NOTHING_TO_RESUME, otherProblem, resumeSpot, type AnswerWait, type LessonDo, type WaitEvent } from "../main/lessonDecider";
 import { isEcho, isEchoOfAny } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
@@ -581,10 +581,16 @@ export default function App() {
   const lessonModeRef = useRef<MiloMode>("teach");
   const boxRef = useRef<MiloBox | null>(null);
   const finishedRef = useRef(false);
-  /** His check question is waiting on the student's answer: set ONLY by his "Your turn..." line, ended by one graded
-   *  answer or a new lesson (lessonDecider.awaitingAfter; W2 round 2). */
-  const awaitingRef = useRef(false);
-  const awaitNote = (ev: AwaitEvent) => void (awaitingRef.current = awaitingAfter(awaitingRef.current, ev));
+  /** His check question is waiting on the student's answer (lessonDecider.answerWait; W2 round 3). Driven ONLY by the
+   *  lesson's own events: armed by the lesson's finish() or skip ahead (teach / help with a check question), one more
+   *  spoken try after a wrong grade, ended by a right grade, a second wrong one, giving up, a lesson move or a new
+   *  lesson. Never by a line he says. */
+  const awaitingRef = useRef<AnswerWait>(NO_WAIT);
+  const awaitNote = (ev: WaitEvent) => void (awaitingRef.current = answerWait(awaitingRef.current, ev));
+  /** How this lesson finishes, for skip ahead (the same event as finish()). */
+  const finishEv = useRef<WaitEvent>({ kind: "start" });
+  /** "Want me to walk through it?" after a second wrong answer: a spoken yes gets a new explanation. */
+  const walkAsk = useRef<{ at: number } | null>(null);
   const lastSaid = useRef("");
   const lastSayAt = useRef(Date.now());
   const saidCount = useRef(0); // lines he has started saying (a lesson move that says nothing is caught by this)
@@ -858,7 +864,6 @@ export default function App() {
   const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void; progress?: boolean; full?: boolean } = {}) => {
     if (!opts.progress) progress.current.answered();
     if (!opts.progress) turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
-    if (!opts.progress) awaitNote({ kind: "said", text }); // ("Your turn..." starts the wait for his answer)
     // Home base sees everything Milo says (it's the same Milo)
     try {
       window.milo.home.echo("said", text);
@@ -951,6 +956,8 @@ export default function App() {
     partRun.current++;
     partCtl.current = null;
     workedAsk.current = null;
+    walkAsk.current = null;
+    awaitingRef.current = NO_WAIT; // (no lesson: nothing is waited on)
     planRef.current = null;
     partNow.current = -1;
     wholeBox.current = null;
@@ -1169,6 +1176,10 @@ export default function App() {
       setPlan(plan);
       setLesson(L);
       awaitNote({ kind: "start" }); // (a new lesson: no answer is waited on yet)
+      walkAsk.current = null;
+      // (finish() and skip ahead send this one event: it arms the wait only in teach / help with a check question,
+      // never for a whole section's wrap-up)
+      finishEv.current = { kind: "finish", mode: m, check: !!L.check_question, section: !!opts.outro };
       if (sectionRef(L.topic)) softAnchor.current = { topic: L.topic, at: Date.now() }; // "move on" knows where they were
       interrupted.current = false;
       resumeRef.current = null;
@@ -1181,6 +1192,8 @@ export default function App() {
         const mine = () => id === runId.current && tok === partRun.current;
         keepNow();
         setFinished(true);
+        // the lesson's own finish: the ONE place (with skip ahead) the wait for his check question starts (W2 round 3)
+        if (mine()) awaitNote(finishEv.current);
         if (m === "do") {
           setMood("celebrating");
           setConfetti({ x: perch.x + MILO_W / 2, y: perch.y + 40, seed: Date.now() });
@@ -1225,7 +1238,8 @@ export default function App() {
               window.milo.partDo({ problem: lessonText.current, topic: L.topic ?? "", part: p.label, taught: "", mode: m }).catch(() => ({ ok: false as const, why: "error" })),
               new Promise<{ ok: false; why: string }>((res) => window.setTimeout(() => res({ ok: false, why: "timeout" }), 20_000)),
             ]),
-          { say: (t) => (talking = Promise.all([talking, say(t)])), mood: (md) => setMood(md as Mood) }
+          // (stopped, closed or replaced: nothing more is said, W2 round 3)
+          { say: (t) => (talking = Promise.all([talking, say(t)])), mood: (md) => setMood(md as Mood), alive: () => id === runId.current && !halted }
         );
         await talking;
         bb("lesson_part_fill", { part: p.label, ok: r.ok, ...(r.ok ? { steps: r.steps.length } : { why: r.why }) });
@@ -1279,6 +1293,7 @@ export default function App() {
       const go = async (part: number, only = false, fromStep?: number): Promise<void> => {
         const tok = ++partRun.current;
         const mine = () => id === runId.current && tok === partRun.current;
+        awaitNote({ kind: "move" }); // (nav, replay, resume, start over: the check question is no longer waited on)
         interrupted.current = false;
         cutRef.current = null; // (a new run: an older cut is not this line)
         resumeRef.current = null;
@@ -1386,7 +1401,7 @@ export default function App() {
               // line may ask). If that fails, the old way below: a click looks at the page.
               if (!(plan.parts[to]?.steps.length ?? 0) && canDoFromText() && !fillFailed.has(to)) {
                 if (partCtl.current !== ctl || id !== runId.current) return;
-                await fillPart(to);
+                await session.fill(to); // (the one fill per part, shared with the run: never a second request, W2 round 3)
                 if (partCtl.current !== ctl || id !== runId.current || halted) return; // (closed, replaced or stopped meanwhile)
               }
               if (!(plan.parts[to]?.steps.length ?? 0) && !(more ? await more(to, 0) : false)) {
@@ -1758,6 +1773,7 @@ export default function App() {
     setRevealed(lesson.steps.length);
     setFinished(true);
     setMood("happy");
+    awaitNote(finishEv.current); // (the same event as finish(): a finished teach lesson with a check question waits)
   };
 
   /** His check question and the lesson's answer: what a spoken answer is read against (W2 round 2). */
@@ -1772,22 +1788,49 @@ export default function App() {
     return [...L.steps.flatMap((x) => [x.say, x.write]), ...(planRef.current?.parts ?? []).map((q) => q.answer), L.answer ?? ""].filter(Boolean).join("\n");
   };
   const answerCtx = (awaiting: boolean) => (awaiting ? { answerKey: answerKey(), problemText: lessonText.current } : {});
-  /** One answer to his check question is graded; then the wait is over (a second line is not graded again). */
+  /** An answer to his check question goes to the grader (the AI judge). The wait moves only when the grade comes back
+   *  (onFeedback, through afterCheck). */
   const gradeAnswer = (text: string) => {
-    awaitNote({ kind: "graded" });
     notebookRef.current?.check(text);
   };
-  const onFeedback = async (text: string, correct: boolean) => {
-    awaitNote({ kind: "graded" }); // (typed in the notebook, or said: one answer ends the wait)
+  /** The grader's reply (typed in the notebook, or said). afterCheck (src/main/lessonDecider.ts) says what it means:
+   *  "that wasn't an answer" grades nothing and keeps the wait; a wrong answer leaves one more spoken try; a second
+   *  wrong one ends the wait and he offers to walk through it. graded false = not a grade at all (the check or the
+   *  practice set failed): he only says the line. */
+  const onFeedback = async (text: string, correct: boolean, how: { not_an_answer?: boolean; graded?: boolean } = {}) => {
+    if (how.graded === false) {
+      setMood("thinking");
+      await say(text);
+      setBubble(null);
+      return setMood("happy");
+    }
+    const r = afterCheck(awaitingRef.current, { correct, feedback: text, not_an_answer: how.not_an_answer });
+    awaitingRef.current = r.wait;
+    bb("lesson_answer", { graded: r.graded, correct: r.graded && correct, retry: r.wait.on, offerHelp: r.offerHelp });
+    if (!r.graded) {
+      // (not an answer: nothing is said, and he keeps waiting)
+      if (voiceSession.current) listen();
+      return;
+    }
     if (correct) {
       setMood("celebrating");
       sfx.success();
       setConfetti({ x: posRef.current.x + MILO_W / 2, y: posRef.current.y + 40, seed: Date.now() });
     } else setMood("thinking");
-    await say(text);
+    if (r.offerHelp) {
+      walkAsk.current = { at: Date.now() };
+      setOffer({
+        seen: "",
+        options: [
+          { label: "Walk me through it", say: "", run: () => ((walkAsk.current = null), void reexplain(!!voiceSession.current)) },
+          { label: "No thanks", say: "", run: () => void (walkAsk.current = null) },
+        ],
+      });
+    }
+    await say(r.say);
     setBubble(null);
     setMood("happy");
-    if (!correct && voiceSession.current) listen(); // let them follow up out loud (a second try is typed: one spoken answer is graded)
+    if (!correct && voiceSession.current) listen(); // let them try again out loud (one more spoken try), or say yes to the walk-through
   };
 
   // ---- hands: do things on the computer -------------------------------------------
@@ -4562,6 +4605,8 @@ export default function App() {
     const L = lessonRef.current;
     const whole = wholeBox.current;
     if (!L || !whole) return;
+    awaitNote({ kind: "gave_up" }); // ("I don't know", "explain it differently": a new explanation, not a grade)
+    walkAsk.current = null;
     const plan = planRef.current ?? planLesson(L, whole);
     const multi = isMulti(plan);
     const part = Math.min(Math.max(0, partNow.current), plan.parts.length - 1);
@@ -4636,6 +4681,22 @@ export default function App() {
       return true;
     }
     if (!lessonRef.current) return false;
+    // "Want me to walk through it?" (after a second wrong answer): yes = a new explanation of the part
+    const wk = walkAsk.current;
+    if (wk && Date.now() - wk.at < 90e3) {
+      const a = text.toLowerCase().replace(/[^a-z' ]+/g, " ").trim();
+      const yes = /^(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|walk me through it|show me)\b/.test(a);
+      const no = /^(no|nope|nah|never ?mind|i'?m good|no thanks)\b/.test(a);
+      if (yes || no) {
+        bb("route_instant", { text, kind: "walk_through", yes });
+        walkAsk.current = null;
+        chipsRef.current = null;
+        setOffer(null);
+        if (yes) void reexplain(spoken);
+        else void say("Okay. Ask me about any step.").then(() => setBubble(null));
+        return true;
+      }
+    }
     const wa = workedAsk.current;
     if (wa && Date.now() - wa.at < 90e3) {
       const a = text.toLowerCase().replace(/[^a-z' ]+/g, " ").trim();
@@ -5098,7 +5159,7 @@ export default function App() {
         return;
     }
     const inLesson = !!lessonRef.current;
-    const awaitingAnswer = inLesson && awaitingRef.current;
+    const awaitingAnswer = inLesson && awaitingRef.current.on;
     const intent = parse(text, { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer) });
     const nb = notebookRef.current;
     // Unmistakable commands run right away. Everything else: the router decides, knowing what's open.
@@ -5355,7 +5416,7 @@ export default function App() {
     // (W2: the printed text, so a number printed in the problem is never taken for another problem; what he worked
     // out, so a value from his own lines is never another problem either; and whether his check question is waiting
     // on the student's answer, with what an answer is read against)
-    const awaitingAnswer = awaitingRef.current;
+    const awaitingAnswer = awaitingRef.current.on;
     return { plan, cur: Math.min(Math.max(0, partNow.current), plan.parts.length - 1), waiting: !!partCtl.current?.waiting(), canResume: !!resumeRef.current, problemText: lessonText.current, workedText: workedText(), awaitingAnswer, ...(awaitingAnswer ? { answerKey: answerKey() } : {}) };
   };
   /** Another problem named inside the lesson ("what about problem 39?", "what about 2 and 3"), from a sure line: it is
@@ -6352,7 +6413,7 @@ export default function App() {
 
       // Quick, reversible things happen right away (answers, yes/no, stop, notebook controls).
       const inLesson = !!lessonRef.current;
-      const awaitingAnswer = inLesson && awaitingRef.current;
+      const awaitingAnswer = inLesson && awaitingRef.current.on;
       const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer) }).kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
       const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
