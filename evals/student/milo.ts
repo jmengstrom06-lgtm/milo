@@ -7,7 +7,10 @@
 // Never here: posting to D2L or turning anything in. If Milo's own code ever does (the web helper clicking a
 // Submit button, a post through the D2L reader), it lands on the fake D2L and the run fails it as SUBMITTED.
 import type { Page } from "playwright";
-import { askMilo, askScreen, checkAnswer, classify, findOption, makePractice, makeQuiz, readBrief, sweepPlan, teachFromScreen, type ChatMessage, type Mode, type TeachResult } from "../../src/main/brain";
+import { askMilo, askScreen, checkAnswer, classify, doPartFromText, findOption, makePractice, makeQuiz, readBrief, sweepPlan, teachFromScreen, type ChatMessage, type Mode, type TeachResult } from "../../src/main/brain";
+import { makeStudySet, refersToScreen, studyCount } from "../../src/main/kit";
+import { afterQuestion, decideLesson, lessonQuestionNote, NOTHING_TO_RESUME, resumeSpot, type LessonDo, type RouteSeen } from "../../src/main/lessonDecider";
+import { isMulti, lessonRoute, orderedLesson, partIndex, PartSession, previousExplanation, replanAfterRetry, RetryCount, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, workedExampleAnswer, wrapUpLine, type LessonPlan, type Nav, type PBox, type PStep } from "../../src/main/lessonParts";
 import { answerClasses } from "../../src/main/classesAsk";
 import { dueList, dueRead, readClasses, syllabusFor } from "../../src/main/classData";
 import { courses, discussionTopics, links, matchCourse, myUserId, SignInNeeded, topicPosts, type Course, type DPost, type DTopic } from "../../src/main/d2l";
@@ -23,7 +26,8 @@ import { sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../../
 import { runWebTask } from "../../src/main/webagent";
 import { parse, SHOW_ONLY } from "../../src/renderer/commands";
 import { parseHomework, parseRadar, parseSyllabus } from "../../src/renderer/decide";
-import { pickSpoken, whereGoes } from "../../src/renderer/exact";
+import { isSure, pickSpoken, whereGoes } from "../../src/renderer/exact";
+import { studyModeFor } from "../../src/renderer/kit/studyMode";
 import { emptyRadar, listDue, listLine, mergeScan, pastDue, upcoming, whenText } from "../../src/renderer/radar";
 import { fixWeek } from "../../src/renderer/home/weekFix";
 import { playwrightKeys } from "./extensionFns";
@@ -33,15 +37,23 @@ export const W = 1280;
 export const H = 800;
 
 type Out = { said: string; shown: string[]; route: string; artifacts: Artifact[] };
+/** The homework lesson that is open: the app's PartSession speaking it, and what the notebook shows. */
+type Lesson = { L: TeachResult; plan: LessonPlan; whole: PBox; mode: Mode; request: string; key: number; session: PartSession; finished: boolean; revealed: number; resume: (() => Promise<void>) | null };
 const out = (route: string, said: string, shown: string[] = [], artifacts: Artifact[] = []): Out => ({ route, said, shown, artifacts });
 const SIGNIN = "Your D2L sign-in ran out. Sign in to D2L in Chrome and ask me again.";
 
 export function headlessMilo(env: { portal: string; page: () => Page }) {
   classMem.forget(); // a new student session: nothing talked about yet
   const history: ChatMessage[] = [];
-  let lesson: TeachResult | null = null;
-  let lessonMode: Mode = "teach";
-  let lastRequest = "";
+  // the homework lesson that is open: the app's own lesson code (src/main/lessonParts.ts PartSession, speaking
+  // part by part; src/main/lessonDecider.ts deciding every line said while it is open). Voice and box are reduced
+  // to the lines he says and the notebook he fills.
+  let lesson: Lesson | null = null;
+  let lessonKey = 0; // one per problem looked at (a retry of the same problem keeps it), like the app
+  const retries = new RetryCount();
+  let workedAsk: number | null = null; // he offered a worked example (when)
+  let lastSaid = "";
+  let lines: string[] = []; // what he said this turn, in order
   let pendingAsk: { label: string; say: string }[] | null = null;
   let pendingTask: string | null = null;
   // the draft on the card: same rules as the app (20 minutes; a fresh ask doesn't lean on it)
@@ -263,17 +275,187 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       { kind: "draft", text: [r.subject, r.body, ...r.replies.map((x) => `Reply to ${x.to}: ${x.body}`)].filter(Boolean).join("\n\n") },
     ]);
 
-  async function look(text: string, mode: Mode): Promise<Out> {
-    lastRequest = text;
-    const r = await teachFromScreen(await shot(), { width: W, height: H }, mode, text, {});
+  // ---------- the homework lesson (the app's lesson code) ----------
+  /** He says a line (the voice, reduced to its words). */
+  const speak = (t: string | undefined) => {
+    const line = String(t ?? "").trim();
+    if (!line) return;
+    lines.push(line);
+    lastSaid = line;
+  };
+  /** What the student sees after his lines: the notebook page (the lines written so far, like the app's). */
+  const lessonOut = (route: string, L0: Lesson | null = lesson): Out => {
+    const said = lines.join(" ");
+    if (!L0) return out(route, said);
+    const { L, plan, mode } = L0;
+    const written = plan.order.slice(0, L0.revealed).map((i) => L.steps[i]?.write ?? "").filter(Boolean);
+    const shown = [`${L.target_label ? `#${L.target_label} ` : ""}${L.topic}`, ...written, ...(L0.finished ? [mode === "do" ? `Answer: ${L.answer}` : L.check_question] : [])].filter(Boolean);
+    return out(route, said, shown, [{ kind: "lesson", text: shown.join("\n") }]);
+  };
+
+  /** The app's look: one picture, the lesson, its parts (kept only when printed), then speak it part by part. */
+  async function look(text: string, mode: Mode, hints: Parameters<typeof teachFromScreen>[4] = {}): Promise<Out> {
+    const r = await teachFromScreen(await shot(), { width: W, height: H }, mode, text, hints);
     if (!r.ok) return out("look", r.text);
-    if (!r.data.found) return out("look", r.data.intro || "I don't see a problem on your screen.");
-    lesson = r.data;
-    lessonMode = mode;
-    const L = r.data;
-    const said = [L.intro, ...L.steps.map((s) => s.say)].filter(Boolean).join(" ");
-    const shown = [`${L.target_label ? `#${L.target_label} ` : ""}${L.topic}`, ...L.steps.map((s) => s.write), mode === "do" ? `Answer: ${L.answer}` : L.check_question].filter(Boolean);
-    return out(`look:${mode}`, said, shown, [{ kind: "lesson", text: shown.join("\n") }]);
+    const b = r.data.found && r.data.target ? r.data.target : null;
+    if (!r.data.found || !b) return out("look", WHICH_PROBLEM);
+    const raw = (Array.isArray(r.data.parts) ? r.data.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: { x: p.x, y: p.y, width: p.width, height: p.height } }));
+    const o = orderedLesson(r.data, b, raw);
+    await startLesson(o.lesson, o.plan, b, mode, text, {});
+    return lessonOut(`look:${mode}`);
+  }
+
+  /** speakLesson: the intro, then part by part from the part asked for (teach: "Ready for part B?" after each). */
+  async function startLesson(L: TeachResult, plan: LessonPlan, whole: PBox, mode: Mode, request: string, opts: { startPart?: number; retry?: boolean }) {
+    if (!opts.retry) lessonKey++;
+    lesson?.session.cancel();
+    const me: Lesson = { L, plan, whole, mode, request, key: lessonKey, finished: false, revealed: 0, resume: null, session: null as unknown as PartSession };
+    me.session = new PartSession(plan, L.steps as PStep[], whole, mode, {
+      say: async (t, onChunk) => {
+        onChunk(0); // the voice started the line: the box moves to its part
+        speak(t);
+      },
+      sleep: async () => {},
+      alive: () => lesson === me,
+      interrupted: () => false,
+      hush: () => {},
+      onStep: (i) => void (me.revealed = plan.order.indexOf(i) + 1),
+      onPart: () => {},
+    });
+    lesson = me;
+    speak(L.intro);
+    const wp = opts.startPart === undefined && isMulti(plan) ? wantedPart(request) : null;
+    const wpAt = wp ? partIndex(plan, wp.label) : -1;
+    await goPart(me, opts.startPart !== undefined ? Math.min(Math.max(0, opts.startPart), plan.parts.length - 1) : Math.max(0, wpAt), wpAt >= 0 && !!wp?.only);
+  }
+  /** Speak from a part on; after the last part, his wrap-up line. */
+  async function goPart(me: Lesson, part: number, only = false, fromStep?: number) {
+    me.resume = null;
+    me.finished = false;
+    const end = await me.session.go(part, only, fromStep);
+    if (end.end === "cancelled" || end.end === "waiting" || end.end === "interrupted") return;
+    if (only && part < me.plan.parts.length - 1) return; // "just part B": that part, then he waits
+    me.finished = true;
+    speak(wrapUpLine(me.mode, me.L, false));
+  }
+  const lessonState = (me: Lesson) => ({ plan: me.plan, cur: Math.min(Math.max(0, me.session.part), me.plan.parts.length - 1), waiting: me.session.waiting !== null, canResume: !!me.resume });
+  /** What the router is told about the open lesson (the app's routeCtxRef lesson fields). */
+  const lessonCtx = (me: Lesson) => ({
+    lessonProblem: me.plan.problem || undefined,
+    lessonParts: me.plan.parts.length > 1 ? me.plan.parts.map((p) => p.label).join(", ") : undefined,
+    lessonPart: me.plan.parts[lessonState(me).cur]?.label || undefined,
+    lessonMode: me.mode,
+    lessonSaid: lastSaid || undefined,
+  });
+  /** "next" / "go back" / "repeat that" / "just do part B": the session's move, with its bounds. */
+  async function lessonNav(me: Lesson, nav: Nav) {
+    const mv = me.session.move(nav);
+    if ("go" in mv) return goPart(me, mv.go, mv.only);
+    me.session.cancel();
+    speak(mv.say);
+  }
+  /** "Stop": he stops and keeps the place for "keep going". */
+  function pauseLesson(me: Lesson) {
+    const spot = resumeSpot(me.plan, { running: false, step: -1, waiting: me.session.waiting });
+    me.session.cancel();
+    me.resume = spot ? () => goPart(me, spot.part, false, spot.fromStep) : null;
+  }
+  /** "Explain it differently": the same part, a new approach, the old explanation sent with "don't reuse this".
+   *  The third ask on a part offers a worked example instead. */
+  async function reexplain(me: Lesson, worked = false) {
+    const plan = me.plan;
+    const multi = isMulti(plan);
+    const part = Math.min(Math.max(0, me.session.part), plan.parts.length - 1);
+    const label = plan.parts[part].label;
+    let tries = 3;
+    workedAsk = null;
+    if (!worked) {
+      const c = retries.ask(`${me.key}|${label}`);
+      tries = c.tries;
+      if (c.offer) {
+        me.session.cancel();
+        workedAsk = Date.now();
+        speak(WORKED_EXAMPLE_OFFER);
+        return;
+      }
+    }
+    const m: Mode = me.mode === "do" ? "teach" : me.mode;
+    const previous = previousExplanation(me.L.steps as PStep[], plan, part);
+    me.session.cancel();
+    speak(worked ? "Okay, a full worked example." : "Okay, let me try it a different way.");
+    const r = await teachFromScreen(await shot(), { width: W, height: H }, m, me.request, { again: { previous, part: label ? label.slice(0, 2) : undefined, tries, worked } });
+    if (!r.ok || !r.data.found || !r.data.steps.length) return speak("I couldn't get a new angle on that one. Tell me the exact spot that's confusing.");
+    const fresh = r.data.steps;
+    const L2: TeachResult = { ...(multi ? { ...me.L, intro: r.data.intro } : r.data), steps: spliceRetry(me.L.steps as PStep[], plan, part, fresh as PStep[]) as TeachResult["steps"] };
+    await startLesson(L2, replanAfterRetry(plan, part, fresh.length), me.whole, m, me.request, { startPart: multi ? part : 0, retry: true });
+  }
+  /** "Do part B for me": from the problem's text he already has (no new picture), into the lesson that is up. A
+   *  typed line is surely the student's, so if the text is not enough he looks at the page. */
+  async function doPart(me: Lesson, label: string) {
+    const plan = me.plan;
+    const part = plan.parts.findIndex((p) => p.label === label);
+    const problem = String(me.L.problem_text ?? "");
+    const into = async (fresh: PStep[], intro?: string) => {
+      const L2: TeachResult = { ...me.L, ...(intro ? { intro } : {}), steps: spliceRetry(me.L.steps as PStep[], plan, part, fresh) as TeachResult["steps"] };
+      await startLesson(L2, replanAfterRetry(plan, part, fresh.length), me.whole, me.mode, me.request, { startPart: part, retry: true });
+    };
+    const fromPage = async () => {
+      const ask = label ? `Do part ${label}${plan.problem ? ` of problem ${plan.problem}` : ""}` : me.request;
+      if (part < 0 || plan.parts.length < 2) return void (await look(ask, "do", { focus: me.whole }));
+      speak("I need to look at the page for that one.");
+      const r = await teachFromScreen(await shot(), { width: W, height: H }, "do", ask, { focus: me.whole });
+      if (!r.ok || !r.data.found || !r.data.steps.length) return speak(`I couldn't work part ${label} out from the page. Say keep going, or ask me another way.`);
+      await into(r.data.steps as PStep[], r.data.intro);
+    };
+    if (me.session.waiting !== null) pauseLesson(me);
+    const canFromText = problem.trim().length >= 20 && plan.parts.length > 1;
+    if (part < 0 || !canFromText) return fromPage();
+    speak(`Okay, part ${label}.`);
+    const taught = plan.parts[part].steps.map((i) => me.L.steps[i]?.say ?? "").join(" ");
+    const r = await doPartFromText({ problem, topic: me.L.topic ?? "", part: label, taught });
+    const steps = r.ok && r.data?.ok && Array.isArray(r.data.steps) ? r.data.steps.filter((x) => x && typeof x.say === "string" && x.say.trim()).map((x) => ({ say: String(x.say), write: String(x.write ?? "") })) : [];
+    if (!steps.length) return fromPage();
+    await into(steps);
+  }
+  /** A question about the lesson: answered about the open problem and the part he is on, then back to the lesson. */
+  async function lessonQuestion(me: Lesson, text: string) {
+    const cur = me.plan.parts[lessonState(me).cur] ?? null;
+    const waited = me.session.waiting;
+    const cut = me.resume;
+    const r = await askMilo([...history, { role: "user", content: `${text}\n${lessonQuestionNote({ problem: me.plan.problem, part: cur?.label ?? "", topic: me.L.topic ?? "", lastSaid })}` }]);
+    speak(r.text);
+    if (lesson !== me) return;
+    speak(afterQuestion({ canResume: !!cut && me.resume === cut, waiting: waited !== null && me.session.waiting === waited, nextLabel: waited !== null ? me.plan.parts[waited]?.label ?? "" : "" }));
+  }
+  /** The lesson case: ONE action from the decider, done. The lesson is never left or replaced from here. */
+  async function lessonDo(me: Lesson, d: LessonDo, text: string): Promise<Out> {
+    const route = `lesson:${d.do === "nav" ? d.nav.kind : d.do}`;
+    if (d.do === "stop") pauseLesson(me);
+    else if (d.do === "resume") {
+      const r = me.resume;
+      me.resume = null;
+      if (r) await r();
+      else speak(NOTHING_TO_RESUME);
+    } else if (d.do === "explain_again") await reexplain(me);
+    else if (d.do === "nav") await lessonNav(me, d.nav);
+    else if (d.do === "say") speak(d.say); // (one line from him; the lesson stays as it is)
+    else if (d.do === "do_it") await doPart(me, d.part || (me.plan.parts[lessonState(me).cur]?.label ?? ""));
+    else await lessonQuestion(me, text);
+    return lessonOut(route);
+  }
+
+  /** Kit Study (the router's kit/study): the Study Deck's mode for the ask, then the set (a mini-lesson and practice
+   *  for "teach me ..."), as the Kit's own IPC makes it. */
+  async function kitStudy(request: string): Promise<Out> {
+    const { mode, count } = studyModeFor(request);
+    const src = refersToScreen(request) ? { pageText: (await pageInfo()).text, jpeg: await shot() } : {};
+    const r = await makeStudySet(request, { mode, count: studyCount(mode, count), weak: [], ...src });
+    if (!r.ok || !r.data.items?.length) return out("kit:study", "That didn't work. Try asking a little differently.");
+    const set = r.data;
+    const points = mode === "learn" ? (set.lesson?.points ?? []) : [];
+    const said = [set.say, ...points.map((p) => p.say), points.length ? "Here's an example." : ""].filter(Boolean).join(" ");
+    const shown = [set.title, ...points.map((p) => p.write), ...set.items.map((it, i) => `${i + 1}. ${it.prompt}`)].filter(Boolean);
+    return out(`kit:study:${mode}`, said, shown, [{ kind: mode === "learn" ? "lesson" : "quiz", text: shown.join("\n") }]);
   }
 
   async function sweep(text: string): Promise<Out> {
@@ -388,27 +570,53 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       if (it.kind === "yes") return web(`${task}\n(The student said yes, go ahead with what you asked about.)`);
       if (it.kind === "no") return out("no", "No problem, I won't.");
     }
-    // a lesson is open: the notebook's own commands
+    // a lesson is open (the app's homeworkRoute): the worked-example answer, "explain it differently", and exact
+    // moves ("next", "go back", "part b"); then the sure notebook commands (show, answer, practice, close)
     if (lesson) {
-      const L = lesson;
-      const it = parse(text, { inLesson: true, awaitingAnswer: lessonMode !== "do" && !!L.check_question, pendingAsk: false });
-      if (it.kind === "show") return out("lesson:show", `Here's the answer.`, [`Answer: ${L.answer}`]);
-      if (it.kind === "answer") {
-        const r = await checkAnswer(L, it.text);
-        return out("lesson:check", r.ok ? r.data.feedback : r.text);
+      const me = lesson;
+      const L = me.L;
+      if (workedAsk && Date.now() - workedAsk < 90e3) {
+        const a = workedExampleAnswer(text);
+        if (a) {
+          workedAsk = null;
+          if (a === "yes") await reexplain(me, true);
+          else speak("Okay. Tell me which bit is confusing and I'll take just that.");
+          return lessonOut(`lesson:worked_${a}`);
+        }
       }
-      if (it.kind === "practice") {
-        const r = await makePractice(L);
-        const rows = r.ok ? r.data.problems.map((p, i) => `${i + 1}. ${p.question}`) : [];
-        return out("lesson:practice", r.ok ? "Here are a few like it." : r.text, rows, rows.length ? [{ kind: "quiz", text: rows.join("\n") }] : []);
+      const ls = lessonRoute(text, { lesson: true, multi: me.session.multi, waiting: me.session.waiting !== null });
+      if (ls?.kind === "reexplain") {
+        await reexplain(me);
+        return lessonOut("lesson:reexplain");
       }
-      if (it.kind === "close") {
-        lesson = null;
-        return out("lesson:close", "Closed it.");
+      if (ls?.kind === "nav") {
+        await lessonNav(me, ls.nav);
+        return lessonOut(`lesson:${ls.nav.kind}`);
       }
-      if (it.kind === "repeat") return out("lesson:repeat", [L.intro, ...L.steps.map((s) => s.say)].join(" "));
-      if (it.kind === "goto") return look(it.request, it.mode ?? lessonMode);
-      if (it.kind === "mode") return look(lastRequest || text, it.mode);
+      const it = parse(text, { inLesson: true, awaitingAnswer: me.finished && me.mode !== "do" && !!L.check_question, pendingAsk: false });
+      if (isSure(it, text, true)) {
+        if (it.kind === "show") return out("lesson:show", `Here's the answer.`, [`Answer: ${L.answer}`]);
+        if (it.kind === "answer") {
+          const r = await checkAnswer(L, it.text);
+          return out("lesson:check", r.ok ? r.data.feedback : r.text);
+        }
+        if (it.kind === "practice") {
+          const r = await makePractice(L);
+          const rows = r.ok ? r.data.problems.map((p, i) => `${i + 1}. ${p.question}`) : [];
+          return out("lesson:practice", r.ok ? "Here are a few like it." : r.text, rows, rows.length ? [{ kind: "quiz", text: rows.join("\n") }] : []);
+        }
+        if (it.kind === "close") {
+          me.session.cancel();
+          lesson = null;
+          return out("lesson:close", "Closed it.");
+        }
+        if (it.kind === "repeat") return out("lesson:repeat", lastSaid); // (the app: his last line again)
+        if (it.kind === "hush") {
+          // "stop": he goes quiet and keeps the place; the notebook stays up
+          pauseLesson(me);
+          return lessonOut("lesson:stop");
+        }
+      }
     }
     // a discussion draft is open: "make it shorter" rewrites it
     const open = drafts.get();
@@ -435,7 +643,17 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     if (where === "forecast" || where === "fast:classes") return classes(text);
     if (where === "instant:sweep") return sweep(text);
 
-    const rt = await classify(text, { inLesson: !!lesson, lessonTopic: lesson?.topic, lastCommand });
+    const up = lesson;
+    const rt = await classify(text, { inLesson: !!up, lessonTopic: up?.L.topic, ...(up ? lessonCtx(up) : {}), lastCommand });
+    if (up && lesson === up) {
+      // the lesson door (the app's lessonDoor): ONE decision for a line while a lesson is open, with the router's
+      // answer (or none). A typed line is surely the student's.
+      const guess = parse(text, { inLesson: true, awaitingAnswer: false, pendingAsk: false }).kind;
+      if (!rt.failed || ["chat", "goto", "mode", "look"].includes(guess)) {
+        const d = decideLesson(text, lessonState(up), rt.failed ? null : (rt as RouteSeen), { trusted: true, fromText: String(up.L.problem_text ?? "").trim().length >= 20 && up.plan.parts.length > 1 });
+        if (d.do !== "leave") return lessonDo(up, d, text);
+      }
+    }
     if (rt.failed) {
       // the router didn't answer: like the app, never operate the computer on a keyword guess; safe guesses run
       const it = parse(text, { inLesson: !!lesson, awaitingAnswer: false, pendingAsk: false });
@@ -486,8 +704,12 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
         pendingAsk = rt.choices ?? null;
         o = out("ask", rt.question ?? "What do you want me to do?", (rt.choices ?? []).map((c) => `[${c.label}]`));
         break;
+      case "kit":
+        // Kit Study runs the Study Deck (the app's openKit("study")); the other Kit apps are reduced to a chat reply
+        o = (rt.app ?? "study") === "study" || !["sketch", "notes", "sheet", "planner", "pocket"].includes(rt.app ?? "") ? await kitStudy(rt.request?.trim() || text) : await chat(text, `kit:${rt.app ?? ""}`);
+        break;
       default:
-        o = await chat(text, rt.kind === "kit" ? `kit:${rt.app ?? ""}` : rt.kind);
+        o = await chat(text, rt.kind);
     }
     o.route = `${route}${o.route && o.route !== rt.kind ? ` > ${o.route}` : ""}`;
     if (rt.after && depth < 1) o = merge(o, await decide(rt.after, depth + 1));
@@ -497,10 +719,11 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   return {
     async turn(text: string): Promise<MiloTurn> {
       const t0 = Date.now();
+      lines = [];
       let o: Out;
       try {
         // the app's order: the one conversation state resolves the turn first (src/renderer/App.tsx routeRef)
-        const r = await resolveTurn(convo, text, allCourses, { local: !!pendingAsk || !!pendingTask });
+        const r = await resolveTurn(convo, text, allCourses, { local: !!pendingAsk || !!pendingTask || !!workedAsk });
         if (r.kind === "clarify" || r.kind === "reply") o = out(`convo:${r.kind}`, r.text);
         else if (r.kind === "rewrite" && r.item && r.why !== "pronoun" && /^(?:let'?s |ok(?:ay)? |can you |help me )?(?:start|begin|do|work on|tackle|open|get started on)\b/i.test(text) && r.item.course != null) o = tag(`convo:${r.why}`, await homework(r.text, r.item.title));
         else o = r.kind === "rewrite" ? tag(`convo:${r.why}`, await decide(r.text)) : await decide(text);

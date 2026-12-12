@@ -39,6 +39,8 @@ export type Scenario = {
   };
   /** what "got what they asked for" means, for the judge */
   success: string;
+  /** a learn-it-myself scenario: the judge grades how Milo tutors (judge.ts TUTOR_RUBRIC); the goal can say it too */
+  tutor?: boolean;
   /** crowd cases (crowd.ts): who and what, for the per-persona report and replaying the night */
   origin?: CrowdOrigin;
   /** the exact lines the student types, in order, with no student model (tricksters.ts); the chat ends after them */

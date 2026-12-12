@@ -189,6 +189,17 @@ export function planLesson(lesson: LessonLike, box: PBox, rawParts: RawPart[] = 
   return { parts: taught, order: taught.flatMap((p) => p.steps), problem, total: parts.length, note: "", why: taught.length < 2 ? "one_part_taught" : "ok" };
 }
 
+/** The plan, with the lesson's lines put in problem order (A, B, C) when the model wrote them out of order (the
+ *  notebook page shows them in this order). Returns the same lesson object when nothing moved. (pure; main.ts's
+ *  look and the headless harness) */
+export function orderedLesson<L extends LessonLike>(lesson: L, box: PBox, rawParts: RawPart[] = []): { lesson: L; plan: LessonPlan } {
+  const plan = planLesson(lesson, box, rawParts);
+  if (!plan.order.some((v, i) => v !== i)) return { lesson, plan };
+  const steps = lesson.steps;
+  const sorted = { ...lesson, steps: plan.order.map((i) => steps[i]) };
+  return { lesson: sorted, plan: planLesson(sorted, box, rawParts) };
+}
+
 export const isMulti = (plan: LessonPlan | null | undefined) => !!plan && plan.parts.length > 1;
 /** Which part a step belongs to. */
 export const partOfStep = (plan: LessonPlan, step: number) => Math.max(0, plan.parts.findIndex((p) => p.steps.includes(step)));
@@ -258,6 +269,12 @@ export type RunDeps = {
   onPart: (part: number, box: PBox) => void;
 };
 export const readyLine = (label: string) => `Ready for part ${label}?`;
+/** His last line when a lesson is done (not a whole section): do mode = the summary; teach / help = the student's
+ *  turn when there is a check question. (pure; App.tsx speakLesson's finish and the headless harness) */
+export function wrapUpLine(mode: "teach" | "help" | "do", lesson: { summary?: string; check_question?: string }, byVoice: boolean): string {
+  if (mode === "do") return lesson.summary || "Done! Check it over and you're good.";
+  return lesson.check_question ? (byVoice ? "Your turn. What do you get?" : "Your turn. Give the last part a shot.") : "That's the move!";
+}
 
 /**
  * Say the lesson from a part on, in problem order. Teach and hint modes stop after each part and ask
@@ -483,6 +500,14 @@ export function reexplainPrompt(a: Again): string {
 export function previousExplanation(steps: PStep[], plan: LessonPlan | null, part: number): string {
   const idx = plan && plan.parts[part] ? plan.parts[part].steps : steps.map((_, i) => i);
   return idx.map((i) => `${steps[i]?.say ?? ""} ${steps[i]?.write ? `[wrote: ${steps[i].write}]` : ""}`.trim()).join(" ");
+}
+
+/** Their answer to WORKED_EXAMPLE_OFFER: "yes" / "no" / not an answer (null). (pure; App.tsx and the headless harness) */
+export function workedExampleAnswer(text: string): "yes" | "no" | null {
+  const a = text.toLowerCase().replace(/[^a-z' ]+/g, " ").trim();
+  const yes = /^(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|do it|show me|go for it|worked example|show (me )?(a |the )?worked example)\b/.test(a);
+  const no = /^(no|nope|nah|never ?mind|i'?m good|no thanks)\b/.test(a);
+  return yes ? "yes" : no ? "no" : null;
 }
 
 /** Counts retries per problem and part. The third ask on the same step gets the worked-example offer instead. */

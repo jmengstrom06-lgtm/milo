@@ -86,7 +86,7 @@ import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
 import { callTool, doPartFromText } from "./brain";
-import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
+import { locateLine, orderedLesson, planLesson, regionMoved, type Again } from "./lessonParts";
 import { ReplayRecorder } from "./replayRecord";
 import { coarseW, fineW, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
@@ -981,14 +981,12 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
     .slice(0, 30)
     .map((o) => ({ label: String(o.label).slice(0, 12), box: toPt(o) }));
   // Parts (A, B, C): kept only when they are really printed in the problem and each has its own place. Else one problem.
-  let plan = box
-    ? planLesson(lesson.data, box, (Array.isArray(lesson.data.parts) ? lesson.data.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })))
-    : null;
-  if (plan && box && plan.order.some((v, i) => v !== i)) {
-    // the model wrote the lines out of problem order: put them in A, B, C order (the notebook page shows them in this order)
-    const steps = lesson.data.steps;
-    lesson = { ...lesson, data: { ...lesson.data, steps: plan.order.map((i) => steps[i]) } };
-    plan = planLesson(lesson.data, box, (lesson.data.parts ?? []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })));
+  let plan: ReturnType<typeof planLesson> | null = null;
+  if (box) {
+    // (the model wrote the lines out of problem order: they are put in A, B, C order, as the notebook page shows them)
+    const o = orderedLesson(lesson.data, box, (Array.isArray(lesson.data.parts) ? lesson.data.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })));
+    if (o.lesson !== lesson.data) lesson = { ...lesson, data: o.lesson };
+    plan = o.plan;
   }
   setRegion(shot, box, String(lesson.data.target_label ?? "").slice(0, 12), String(request ?? ""));
   if (plan) bb("lesson", "parts", { claimed: lesson.data.parts?.length ?? 0, kept: plan.parts.length, why: plan.why, again: !!again });

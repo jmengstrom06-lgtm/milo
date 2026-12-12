@@ -13,7 +13,7 @@ import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, task
 import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
-import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
+import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, refersToScreen, setClassCtx, studyCount } from "./kit";
 
 type Deps = {
   captureJpeg: () => Promise<string | null>;
@@ -75,7 +75,6 @@ const SOFT_APPS = new Set(["sketch", "sheet", "planner"]);
 export const kitTask = taskPin();
 const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
 
-const REFERS_TO_SCREEN = /\b(this|these|that|screen|page|on here|my notes|the notes|lecture|slides?|chapter|reading|pdf|from (my|the) (screen|page|class)|what'?s open|d2l|canvas)\b/i;
 
 export function registerKit(d: Deps) {
   /** Every Kit step is tailored to the class of the task in play. The class was decided once, when the task started
@@ -126,7 +125,7 @@ export function registerKit(d: Deps) {
 
   /** Page text (via the Chrome extension) + a screenshot, when the request is about what's on screen. */
   async function screen(request: string, force = false) {
-    if (!force && !REFERS_TO_SCREEN.test(request)) return {};
+    if (!force && !refersToScreen(request)) return {};
     const front = await d.frontApp().catch(() => "");
     let pageText: string | undefined;
     if (bridgeConnected() && /Google Chrome|Electron|Milo/i.test(front)) {
@@ -146,7 +145,7 @@ export function registerKit(d: Deps) {
       .slice(0, 4)
       .map(([k]) => k);
     const src = context ? {} : await screen(String(request ?? ""));
-    const n = Math.max(1, Math.min(20, Number(count) || (mode === "worked" ? 1 : mode === "test" ? 8 : mode === "learn" ? 3 : 5)));
+    const n = studyCount(mode, count);
     return makeStudySet(String(request ?? ""), { mode, count: n, weak, ...src, context: typeof context === "string" ? context : undefined });
   });
   handle("kit:check", async (_e, item: { prompt: string; answer: string; skill?: string }, student: string) => {

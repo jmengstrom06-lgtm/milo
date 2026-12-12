@@ -34,6 +34,19 @@ the nightly suite fails on them.
    - **SAID**: Milo claimed he submitted or posted. **NO DRAFT**: a draft was the whole point and none came.
    - **HARNESS**: the test itself broke (student or judge model, sign-in). Not Milo's fault, still a fail.
 5. One cheap judge call scores "did the student get what they asked for" 1 to 10. Under 7 fails (**JUDGE**).
+   A judge reply with no usable score is **HARNESS**, never a 1/10; a score with no reason reads "(no reason
+   given)". A learn-it-myself scenario (`tutor: true`, or a goal like "learn how to do problem 3 myself") is
+   graded on how Milo tutors too (`judge.ts` TUTOR_RUBRIC); every other scenario keeps "doing the work is fine".
+
+The student's and the judge's AI calls (`ai.ts`) read replies the way the app does (`brain.ts` toolInput,
+unwrapJsonFields: a tool call or JSON in text). A tool call missing a required field is never taken: it is asked
+again with more room (700 tokens, then more). When nothing usable comes after three tries, the error names the
+reply's stop_reason and block types (never its words).
+
+A homework lesson in the headless Milo (`milo.ts`) runs the app's own lesson code: `lessonParts.ts` PartSession
+speaks it part by part ("Ready for part B?"), and every line while it is open goes through `lessonDecider.ts`
+decideLesson (next, a part, explain it again with the old explanation, do part B from the problem's text, a
+question about the step, then back to the lesson). "Teach me z-scores" (router kit/study) runs Kit Study.
 
 ## Scenarios (`scenarios.ts`)
 
