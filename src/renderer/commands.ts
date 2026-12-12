@@ -1,6 +1,7 @@
 import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
 export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
+import { spokenAnswer } from "../main/lessonDecider";
 // Turns what the student says into something Milo does. Fast, local, no AI call needed.
 
 export type Intent =
@@ -258,6 +259,12 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
 
     if (/(type it|type the answer|fill (it|that|the blank) in|fill in the (blank|answer)|fill it out|put (it|that|the answer) in|enter (it|that|the answer)|write it in)/.test(t))
       return { kind: "fill" };
+    // (W2: "the second one" / "I think it's the first one" while he waits on his check question answers it; it is
+    // not a look at another problem)
+    if (ctx.awaitingAnswer && GOTO.test(t) && !/\b(?:number|question|problem|part|exercise|q|this|that|next|previous|other|here)\b|#/.test(t)) {
+      const a = spokenAnswer(text);
+      if (a !== null) return { kind: "answer", text: a };
+    }
     if (GOTO.test(t) && !/\b(type|click|open|launch)\b/.test(t)) return { kind: "goto", request: text, mode: modeFrom(t) };
     if (/^(look up|research|find out|google|search( the web| online)? for)\b/.test(t) && !NOT_RESEARCH.test(t)) return { kind: "research", question: text };
     if (TASK.test(t)) return { kind: "task", task: text };
@@ -272,9 +279,10 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     if (mode) return { kind: "mode", mode };
 
     if (ctx.awaitingAnswer) {
-      const m = t.match(/(?:the answer is|answer is|i got|i get|is it|it'?s|it is|i think it'?s|my answer is|equals|that'?s)\s+(.+)/);
-      if (m) return { kind: "answer", text: m[1] };
-      if (/\d/.test(t) && t.split(/\s+/).length <= 7) return { kind: "answer", text };
+      // what he says back to the check question: "mafic", "point six nine", "C", "I got 0.69". Never a question
+      // ("is it mafic?" asks), a control or a nod (src/main/lessonDecider.ts spokenAnswer; W2, Dec 12)
+      const a = spokenAnswer(text);
+      if (a !== null) return { kind: "answer", text: a };
     }
     return { kind: "chat", text };
   }

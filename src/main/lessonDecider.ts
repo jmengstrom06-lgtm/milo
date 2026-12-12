@@ -30,6 +30,10 @@ export type LessonState = {
   waiting: boolean;
   /** there is a place to pick up from (he was stopped or interrupted) */
   canResume: boolean;
+  /** the problem as printed (W2): a number printed in it is a value in the problem, never another problem */
+  problemText?: string;
+  /** he asked his check question ("Your turn. What do you get?") and is waiting for the student's answer */
+  awaitingAnswer?: boolean;
 };
 /** How the line reached Milo. trusted = surely the student's: "Milo" heard on this Mac, push-to-talk, typed, a
  *  click. Not trusted = a line in a window he opened (it could be anyone near the mic). */
@@ -51,7 +55,8 @@ export type LessonDo =
   | { do: "question" }
   | { do: "do_it"; part: string } // part = the label to do ("" = the part he is on)
   | { do: "say"; say: string } // he says one line and the lesson stays as it is
-  | { do: "leave" }; // not about this lesson: the usual road (another problem, research, close...)
+  | { do: "answer"; text: string } // the student's answer to his check question: graded
+  | { do: "leave" }; // not about this lesson: the usual road (another problem, research, close...; otherProblem says which problem was named)
 
 /** His line when "do it" came from a line that may not be the student's. */
 export const DO_NEEDS_NAME = "To have me do it, say “Milo, do it”, or tap Do it.";
@@ -92,11 +97,83 @@ export function isDoIt(text: string): boolean {
   return /\b(?:do|solve|finish|answer|complete|work out)\b.*\bfor me\b|\b(?:just )?(?:give|tell) me the answer\b|^(?:just )?(?:do|solve) (?:it|this|that|this one|the problem)$|\bdo it and show my work\b/.test(t);
 }
 /** Another problem or page is named ("problem 39", "the next problem"): not this lesson. (pure) */
-export function namesOther(text: string, plan: LessonPlan): boolean {
+export function namesOther(text: string, plan: LessonPlan, problemText?: string): boolean {
+  return otherProblem(text, plan, problemText) !== null;
+}
+/** The numbers printed in the problem ("$6,000" = 6000, "0.94", "Route 6"). (pure) */
+function printedNumbers(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of String(text ?? "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").matchAll(/\d+(?:\.\d+)?/g)) out.add(String(Number(m[0])));
+  return out;
+}
+const NUMS = String.raw`\d{1,3}(?:,? (?:and|or|&) \d{1,3}| \d{1,3})*`;
+const TAIL = String.raw`(?: (?:now|next|instead|then|too|please))*`;
+/** A bare number asked for as a problem: "what about 17", "can we do 39", "do 22 next", "2 and 3". */
+const BARE_ASK = [
+  new RegExp(`^(?:what|how) about (?:number )?(${NUMS})${TAIL}$`),
+  new RegExp(`^(?:can|could|should|shall) (?:we|you|i) (?:do|try|go to|go on to|move to|move on to|look at|work on|start|start on) (?:number )?(${NUMS})${TAIL}$`),
+  new RegExp(`^(?:(?:let'?s|lets) )?(?:do|try) (?:number )?(${NUMS}) next${TAIL}$`),
+  new RegExp(`^(?:let'?s|lets) (?:do|try) (?:number )?(${NUMS})${TAIL}$`),
+  new RegExp(String.raw`^(\d{1,3}(?:,? (?:and|or|&) \d{1,3})+)` + `${TAIL}$`),
+];
+/** Which other problem the line names, or null when it names none. "" = another one with no number ("the next
+ *  problem"). A bare number counts only when it is not a value printed in the problem, the problem's own number or
+ *  a part's name ("what about 12" in a problem about a 12-month policy asks about the 12). (pure) */
+export function otherProblem(text: string, plan: LessonPlan, problemText?: string): string | null {
   const t = numberWords(norm(text)); // ("problem thirty nine" is another problem; "problem thirty eight" is this one)
-  if (/\b(?:next|other|another|previous|different) (?:problem|question|exercise|page|one)\b/.test(t)) return true;
-  for (const m of t.matchAll(/(?:\b(?:number|problem|question|exercise)|#)\s*(\d+[a-z]?)\b/g)) if (m[1] !== plan.problem.toLowerCase()) return true;
-  return false;
+  if (/\b(?:next|other|another|previous|different) (?:problem|question|exercise|page|one)\b/.test(t)) return "";
+  for (const m of t.matchAll(/(?:\b(?:number|problem|question|exercise)|#)\s*(\d+[a-z]?)\b/g)) if (m[1] !== plan.problem.toLowerCase()) return m[1];
+  if (!String(problemText ?? "").trim()) return null; // (without the printed text a bare number can't be told from a value in it)
+  const own = new Set([plan.problem.toLowerCase(), ...plan.parts.map((p) => p.label.toLowerCase())].filter(Boolean));
+  const printed = printedNumbers(problemText ?? "");
+  // each sentence on its own ("ok I got it. what about 2 and 3?")
+  const said = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "");
+  for (const part of said.split(/[.!?;]+(?!\d)/)) {
+    const c = norm(part.replace(/,/g, " , ").replace(/\s+,/g, ","));
+    for (const re of BARE_ASK) {
+      const m = c.match(re);
+      if (!m) continue;
+      const nums = m[1].match(/\d{1,3}/g) ?? [];
+      if (nums.some((n) => !own.has(String(Number(n))) && !printed.has(String(Number(n))))) return nums.join(" and ");
+    }
+  }
+  return null;
+}
+/** "Start over" / "from the top": the lesson again from its first part. A whole short line and nothing else. (pure) */
+export function isStartOver(text: string): boolean {
+  if (isQuestion(text)) return false;
+  return /^(?:(?:let'?s|lets|i want to|i wanna) )?(?:start (?:it |this |this one |that )?over|start again|start (?:it |this )?from the (?:top|beginning|start)|start at the (?:top|beginning)|restart|take it from the top|from the top|back to the (?:top|beginning|start)|go back to the (?:top|beginning|start))(?: again)?(?: from the (?:top|beginning|start))?$/.test(norm(text));
+}
+/** "Skip it" / "skip that": on to the next part. Said by anyone it is music talk, so only a sure line. (pure) */
+export function isSkip(text: string): boolean {
+  return /^(?:(?:just|let'?s|lets) )?skip(?: it| that| this| past it| that part)?$/.test(norm(text));
+}
+const named = (text: string) => /^\s*(?:(?:hey|ok|okay|yo)[\s,]+)?(?:milo|mylo)\b/i.test(String(text ?? ""));
+
+/** Short replies that are not an answer (a nod, a filler, "I don't know"). */
+const NOT_AN_ANSWER = /^(?:ok|okay|k|yes|yeah|yep|yup|ya|no|nope|nah|sure|cool|alright|all right|right|hmm+|mm+|um+|uh+|huh|oh|ah|what|wait|thanks|thank you|got it|i see|nice|great|sounds good|i don'?t know|idk|no idea|not sure|i'?m not sure|hold on|one sec|never ?mind|good|perfect|awesome)$/;
+/** Words that start a request or a question rather than an answer. */
+const ASKS = /^(?:do|teach|explain|show|tell|give|go|move|skip|jump|open|look|let'?s|lets|please|can|could|would|will|help|hint|stop|start|repeat|say|read|type|fill|write|close|check|try|make|find|use|put|take|walk|break|why|how|what|where|when|which|who|is|are|was|were|does|did|should|shall|am|isn'?t|aren'?t)\b/;
+/** The student's answer to his check question, as said ("mafic", "point six nine", "the second one", "C",
+ *  "I got 0.69"), or null when the line is not one: a question ("is it mafic?"), a control ("part c", "next",
+ *  "explain it differently"), a nod, a request, or another problem. Only asked while he waits on that question. (pure) */
+export function spokenAnswer(raw: string): string | null {
+  const said = String(raw ?? "").trim();
+  if (!said || /\?\s*$/.test(said)) return null;
+  const text = said.replace(/[.!]+$/, "").trim();
+  const lower = text.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ");
+  if (!lower || isQuestion(text) || isStop(text) || isResume(text) || isReexplain(text) || isDoIt(text) || parseLessonNav(text, {})) return null;
+  if (/\b(?:problem|question|exercise|next|previous|another)\b/.test(lower)) return null;
+  // "the answer is 42 because…" / "I got 0.69": what comes after it, whatever the length (as before)
+  const strong = lower.match(/(?:the answer is|answer is|my answer is|i got|i get)\s+(.+)/);
+  if (strong) return text.slice(text.length - strong[1].length).trim();
+  if (/\bpart\b/.test(lower)) return null; // ("part c" moves; "I got 4500 for part d" above still answers)
+  const body = lower.replace(/^(?:(?:so|ok|okay|um|uh|well|yeah|hmm|alright|oh|milo|i think|i guess|maybe|probably),? )*/, "");
+  const weak = body.match(/^(?:it'?s|it is|that'?s|that is|equals)\s+(.+)/);
+  const ans = weak ? weak[1] : body;
+  if (!ans || NOT_AN_ANSWER.test(ans) || ASKS.test(ans)) return null;
+  if (ans.split(" ").length > 7) return null; // (a longer line is talk, not an answer)
+  return text.slice(text.length - ans.length).trim();
 }
 
 const multi = (st: LessonState) => st.plan.parts.length > 1;
@@ -108,22 +185,32 @@ function move(st: LessonState, nav: Nav): LessonDo {
 
 /** What a line surely means, decided on this Mac with no AI. null = the wording needs the router.
  *  (The same parsers the app has always used for exact controls; this is only the one place they are asked.) */
-export function decideOnMac(text: string, st: LessonState): LessonDo | null {
+export function decideOnMac(text: string, st: LessonState, trusted = false): LessonDo | null {
   if (isStop(text)) return { do: "stop" };
   if (isReexplain(text)) return { do: "explain_again" };
   // (only whole-line controls: "next", "go back to a". A line that merely mentions a part is not one.)
   const nav = multi(st) ? parseLessonNav(text, { waiting: st.waiting }) : null;
   if (nav) return move(st, nav);
   if (isResume(text)) return st.canResume ? { do: "resume" } : st.waiting ? move(st, { kind: "next" }) : { do: "say", say: NOTHING_TO_RESUME };
+  // (W2, Dec 12: these needed the router; with it slow or down he said "Sorry, I missed that". Only from a sure line:
+  // "start over" and "skip it" are everyday talk near a mic.)
+  if ((trusted || named(text)) && isStartOver(text)) return move(st, multi(st) ? { kind: "part", label: st.plan.parts[0].label, only: false } : { kind: "repeat" });
+  if (trusted && multi(st) && !st.waiting && isSkip(text)) return move(st, { kind: "next" });
   return null;
 }
 
 /** The one decision. `route` = the router's answer for this line (null = none came). */
 export function decideLesson(text: string, st: LessonState, route: RouteSeen, how: How): LessonDo {
-  const local = decideOnMac(text, st);
+  const local = decideOnMac(text, st, how.trusted);
   if (local) return local;
   const question = isQuestion(text);
-  const other = namesOther(text, st.plan);
+  const other = otherProblem(text, st.plan, st.problemText) !== null;
+  // his check question is pending: a short reply that is not a question or a control is the answer (W2, Dec 12:
+  // "mafic", "point six nine", "C" went to chat as questions; the router has no "answer")
+  if (st.awaitingAnswer && !other) {
+    const ans = spokenAnswer(text);
+    if (ans !== null) return { do: "answer", text: ans };
+  }
   const doIt = (label: string): LessonDo => {
     if (!how.trusted && !how.fromText) return { do: "say", say: DO_NEEDS_NAME };
     const at = label ? partIndex(st.plan, label.toUpperCase()) : -1;
@@ -148,6 +235,9 @@ export function decideLesson(text: string, st: LessonState, route: RouteSeen, ho
 
   // ---- the router says it is about the lesson: its pick, held to the rules ----
   if (route.kind === "lesson") {
+    // another problem named ("what about problem 39?", "what about 2 and 3"): not this lesson, whatever the router
+    // called it (W2, Dec 12: it was answered as a question about the open problem)
+    if (other) return { do: "leave" };
     const a = String(route.lesson_action ?? "question");
     if (a === "stop") return isQuestion(text) ? { do: "question" } : { do: "stop" };
     if (a === "explain_again") return { do: "explain_again" };

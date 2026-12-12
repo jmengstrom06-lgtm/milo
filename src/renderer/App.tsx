@@ -11,7 +11,7 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
-import { afterQuestion, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, isResume, isStop, MISSED, NOTHING_TO_RESUME, resumeSpot, type LessonDo } from "../main/lessonDecider";
+import { afterQuestion, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, isResume, isStop, MISSED, NOTHING_TO_RESUME, otherProblem, resumeSpot, type LessonDo } from "../main/lessonDecider";
 import { isEcho, isEchoOfAny } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
@@ -1194,11 +1194,47 @@ export default function App() {
         // Keep the conversation going: listen for an answer or a follow-up without needing a key.
         hearMe();
       };
+      // A printed part the lesson has no lines for (W2, Dec 12: B went straight into D, and "part C" got "I only see
+      // parts A to E"). The lines he worked out before on this problem go back in; else he works the part out from
+      // the problem text he already read (doPartFromText: no new picture of the screen). The lines join this lesson
+      // in place. false = it could not be done (then the run ends naming the part, never skipping it).
+      const fillFailed = new Set<number>();
+      const fillPart = async (pi: number): Promise<boolean> => {
+        const p = plan.parts[pi];
+        if (!p?.label) return false;
+        if (p.steps.length) return true;
+        const back = keeper.current.fill(keepKey(), plan, L.steps, pi, Date.now());
+        if (back) {
+          bb("lesson_kept_fill", { part: p.label, lines: back });
+          return true;
+        }
+        if (fillFailed.has(pi) || lessonText.current.trim().length < 20 || id !== runId.current) return false;
+        const said = say(`Let me work out part ${p.label}.`); // (never quiet while it is worked out)
+        const r = await Promise.race([
+          window.milo.partDo({ problem: lessonText.current, topic: L.topic ?? "", part: p.label, taught: "" }).catch(() => ({ ok: false as const, why: "error" })),
+          new Promise<{ ok: false; why: string }>((res) => window.setTimeout(() => res({ ok: false, why: "timeout" }), 20_000)),
+        ]);
+        await said;
+        bb("lesson_part_fill", { part: p.label, ok: r.ok, ...(r.ok ? { steps: r.steps.length } : { why: r.why }) });
+        if (id !== runId.current) return false;
+        if (p.steps.length) return true; // (filled meanwhile)
+        if (!r.ok || !r.steps.length) {
+          fillFailed.add(pi);
+          return false;
+        }
+        for (const st of r.steps) {
+          p.steps.push(L.steps.length);
+          L.steps.push({ say: st.say, write: st.write, part: p.label.toLowerCase() });
+        }
+        plan.order = plan.parts.flatMap((q) => q.steps);
+        return true;
+      };
       // The moves live in PartSession (src/main/lessonParts.ts, tested there); this wires it to the screen.
       const heard = () => voiceRef.current && !inClassRef.current && Date.now() >= homeQuietUntil.current;
       staleSet.current = (gone) => void (session.stale = gone); // (the page watcher tells the lesson when the problem is off screen)
       const session = new PartSession(plan, L.steps, whole, m, {
         more,
+        fillPart,
         say: (t, onChunk) => sayLine(say, heard(), t, onChunk),
         sleep: (ms) => sleep(ms).then(() => undefined),
         alive: () => id === runId.current,
@@ -1261,6 +1297,18 @@ export default function App() {
           setBubble(null);
           return hearMe();
         }
+        if (end.end === "missing") {
+          // a printed part he could not work out from the text: he names it and stays where he is (never a silent
+          // skip). A click on Next looks at the page for it (the nav below); "part D" goes on.
+          const label = plan.parts[end.part]?.label ?? "";
+          const after = plan.parts[end.part + 1]?.label ?? "";
+          bb("lesson_part_missing", { part: label, parts: plan.parts.map((p) => `${p.label}:${p.steps.length}`).join(",") });
+          setMood("idle");
+          await say(`I couldn't work out part ${label} from what I read. Tap Next and I'll look at the page${after ? `, or say part ${after} to go on` : ""}.`);
+          if (!mine()) return;
+          setBubble(null);
+          return hearMe();
+        }
         if (only && part < plan.parts.length - 1) {
           // "just part B": that part, then he waits
           setMood("happy");
@@ -1320,6 +1368,13 @@ export default function App() {
                 // ...unless he worked this part out earlier on this same problem: those lines go back in
                 const back = keeper.current.fill(keepKey(), plan, L.steps, to, Date.now());
                 if (back) bb("lesson_kept_fill", { part: plan.parts[to]?.label ?? "", lines: back });
+              }
+              // ...else worked out from the problem text he already read (W2: no new picture of the screen, so any
+              // line may ask). If that fails, the old way below: a click looks at the page.
+              if (!(plan.parts[to]?.steps.length ?? 0) && canDoFromText() && !fillFailed.has(to)) {
+                if (partCtl.current !== ctl || id !== runId.current) return;
+                await fillPart(to);
+                if (partCtl.current !== ctl || id !== runId.current || halted) return; // (closed, replaced or stopped meanwhile)
               }
               if (!(plan.parts[to]?.steps.length ?? 0) && !(more ? await more(to, 0) : false)) {
                 if (partCtl.current !== ctl || id !== runId.current) return;
@@ -5266,7 +5321,22 @@ export default function App() {
   const lessonState = () => {
     const plan = planRef.current;
     if (!lessonRef.current || !plan) return null;
-    return { plan, cur: Math.min(Math.max(0, partNow.current), plan.parts.length - 1), waiting: !!partCtl.current?.waiting(), canResume: !!resumeRef.current };
+    // (W2: the printed text, so a number printed in the problem is never taken for another problem; and whether
+    // his check question is waiting on the student's answer)
+    const awaitingAnswer = finishedRef.current && lessonModeRef.current !== "do" && !!lessonRef.current?.check_question;
+    return { plan, cur: Math.min(Math.max(0, partNow.current), plan.parts.length - 1), waiting: !!partCtl.current?.waiting(), canResume: !!resumeRef.current, problemText: lessonText.current, awaitingAnswer };
+  };
+  /** Another problem named inside the lesson ("what about problem 39?", "what about 2 and 3"), from a sure line: it is
+   *  opened as a new homework request (a look at the screen for that problem), never a chat answer about this one.
+   *  False = no problem is named. (W2, Dec 12) */
+  const openNamedProblem = (text: string, spoken: boolean): boolean => {
+    const plan = planRef.current;
+    const n = plan ? otherProblem(text, plan, lessonText.current) : null;
+    if (!n) return false;
+    bb("lesson_other_problem", { problem: n });
+    const asked = /\b(?:problem|question|number|exercise)\b|#/i.test(text) ? text : `${text.replace(/[\s.?!]+$/, "")} (problem ${n})`;
+    look(lessonModeRef.current, asked, null, spoken);
+    return true;
   };
   /** The lesson door: ONE decision for a line while a lesson is open (src/main/lessonDecider.ts). rt = the
    *  router's answer, null when it gave none. False = the line is not about the lesson: the usual road. */
@@ -5386,6 +5456,11 @@ export default function App() {
     window.milo.quietLog(60_000);
     let d = decideOnMac(text, st);
     let rt: MiloRoute | null = null;
+    // his check question is waiting: a short reply that is an answer is graded on this Mac, with no router call (W2)
+    if (!d && st.awaitingAnswer) {
+      const a = decideLesson(text, st, null, { trusted: false, fromText: canDoFromText() });
+      if (a.do === "answer") d = a;
+    }
     if (!d) {
       setMood("thinking");
       const got = await window.milo.route(text, routeCtxRef.current()).catch(() => null);
@@ -5413,6 +5488,8 @@ export default function App() {
     if (!st) return false;
     // trusted = surely the student: typed, clicked, "Milo" heard on this Mac, push-to-talk
     const d = decideLesson(text, st, rt, { trusted: !spoken || turnTrusted.current, fromText: canDoFromText() });
+    // another problem named ("what about problem 39?"): opened as a new homework request, only from a sure line (W2)
+    if (d.do === "leave" && (!spoken || turnTrusted.current) && openNamedProblem(text, spoken)) return true;
     if (d.do === "leave") return false;
     lessonDecision.current = d;
     applyRoute({ kind: "lesson", ...(rt?.lesson_action ? { lesson_action: rt.lesson_action } : {}), ...(rt?.part ? { part: rt.part } : {}) }, text, spoken, local);
@@ -5451,7 +5528,8 @@ export default function App() {
         // "restart" comes out of the decider as a move to the first part)
         const act = d.do === "nav" ? d.nav.kind : d.do;
         bb("lesson_decide", { act, router: rt.lesson_action ?? "", restart: rt.lesson_action === "restart", part: rt.part ?? "", on: cur?.label ?? "", open: !!ctl });
-        if (act === "leave") return void chat(text, spoken);
+        if (act === "leave") return void ((sure && openNamedProblem(text, spoken)) || chat(text, spoken));
+        if (d.do === "answer") return void notebookRef.current?.check(d.text); // (his check question, answered: graded)
         if (act === "stop") return void pauseLesson();
         if (act === "resume") {
           const r = resumeRef.current;
