@@ -55,13 +55,39 @@ export function controlShape(text: string): string | null {
   if (!w.some((x) => CONTROL_WORDS.has(x))) return null;
   return w.slice(0, 10).map((x) => (CONTROL_WORDS.has(x) ? "c" : PADDING.has(x) ? "p" : "_")).join("");
 }
+/** A short line as the on-device check wrote it, made plain: no brackets or punctuation, lower case, the fillers
+ *  whisper puts around a short clip taken off, and a stuck run of the same phrase said once. (pure) */
+function plainLine(text: string): string {
+  const t = tidy(text).toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, " ").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  return t.replace(/^(?:(?:ok|okay|um|uh|alright|all right|so|and|now|please) )+/, "").replace(/(?: (?:please|now|thanks|thank you))+$/, "");
+}
+/** L2 (Dec 12, Jake: "I want Milo to be accurate and more private"): everyday words people say to someone else.
+ *  With no "Milo" they are a control only while he waits on his own question ("Ready for part B?"). Day 1 (job 1a,
+ *  F4): "what was that", "back up", "start over", "yeah" said to a roommate moved the lesson. Commands that name
+ *  the lesson ("next part", "go to part C", "go back", "repeat that") and "stop" / "hold on" are not in it. (pure) */
+const EVERYDAY = /^(?:what was that|what did you say|come again|again|huh|what|back up|start over|let'?s start over|go on|(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright|all right) )*(?:yes|yeah|yep|yup|sure|ok|okay|alright|all right|sounds good))$/;
+const everyday = (phrase: string) => EVERYDAY.test(phrase);
+/** Side talk: a line with no "Milo" that is only everyday words (with whisper's padding around them), during a
+ *  lesson, while he is NOT waiting on an answer. Never a control, and never handed to the lesson. (pure) */
+export function sideTalk(text: string, ctx: CommandCtx | null | undefined): boolean {
+  if (!ctx?.lesson || ctx.waiting || heardWake(text)) return false;
+  const t = collapseRepeats(plainLine(text));
+  if (!t) return false;
+  if (everyday(t)) return true;
+  // (the everyday phrase at the start or the end of the line, and everything else only padding: "what was that thank you")
+  const w = t.split(" ");
+  if (w.length > 7) return false;
+  for (let n = Math.min(5, w.length - 1); n >= 1; n--)
+    for (const [phrase, rest] of [[w.slice(0, n), w.slice(n)], [w.slice(w.length - n), w.slice(0, w.length - n)]])
+      if (rest.length <= 4 && rest.every((x) => PADDING.has(x) || phrase.includes(x)) && everyday(phrase.join(" "))) return true;
+  return false;
+}
 /** A short line that is only a lesson control (5 words at most, no "Milo": that line wakes him as usual). (pure) */
 export function localCommand(text: string, ctx: CommandCtx | null | undefined): LocalCommand | null {
   if (!ctx?.lesson) return null;
   if (heardWake(text)) return null;
   // what whisper makes of a short, quiet word: fillers around it, and the usual near misses of "next" / "go back"
-  let t = tidy(text).toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, " ").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
-  t = t.replace(/^(?:(?:ok|okay|um|uh|alright|all right|so|and|now|please) )+/, "").replace(/(?: (?:please|now|thanks|thank you))+$/, "");
+  let t = plainLine(text);
   if (/^(?:necks|nex|nexts|next up|next please|next 1|the next one|next question|next problem)$/.test(t)) t = "next";
   if (/^(?:goback|go bak|go bac|go backward|go backwards|go back please|go back 1|back 1)$/.test(t)) t = "go back";
   // Dec 9, Jake's 150 recorded lines: on a short clip whisper can get stuck and write the same words over and over
@@ -69,6 +95,10 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // back is one phrase.
   t = collapseRepeats(t);
   if (!t || t.split(" ").length > 7) return null;
+  // L2 (Dec 12): everyday words need "Milo" unless he is waiting on his own question. While he waits, "huh" /
+  // "what" ask him to say it again (as "what was that" already did).
+  if (sideTalk(text, ctx)) return null;
+  if (ctx.waiting && /^(?:huh|what)$/.test(t)) return "cmd:repeat";
   // "skip this one" right after "Ready for part B?" most likely means skip B, not "go to B": not a move made here
   // (with padding around it either). The lesson, which knows where it is, decides. (Dec 9 review.)
   if (ctx.waiting && /\bskip (?:(?:this|that) (?:one|step)|ahead)\b/.test(t)) return null;
@@ -108,6 +138,7 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
     for (let n = Math.min(5, w.length - 1); n >= 1 && !nav; n--) {
       for (const [phrase, rest] of [[w.slice(0, n), w.slice(n)], [w.slice(w.length - n), w.slice(0, w.length - n)]]) {
         if (rest.length > 4 || !rest.every((x) => PADDING.has(x) || phrase.includes(x))) continue;
+        if (!ctx.waiting && everyday(phrase.join(" "))) continue; // (L2: side talk, see sideTalk)
         if (isStop(phrase.join(" "))) return "cmd:stop";
         if (isResume(phrase.join(" "))) return "cmd:resume";
         const got = parseLessonNav(phrase.join(" "), {}); // (a bare "yes" / "ok" never counts with padding around it)
@@ -219,7 +250,9 @@ async function once(wav: Buffer, d: Deps, cmds?: CommandCtx | null): Promise<Wak
     let r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : (localCommand(text, cmds) ?? "no");
     // He was talked over during a lesson and the line has no name in it: let through only if this Mac judges it
     // is for him and about the lesson (src/main/lessonLine.ts). Its words go back to the app, nowhere else here.
-    const said = r === "no" && cmds?.lesson && cmds.barged === true && lessonLine(text, cmds.about ?? "");
+    // (L2, Dec 12: everyday words with no name while he is not waiting on an answer are side talk: not read as a
+    // lesson line either, so "what was that" / "back up" to a roommate never reach the lesson by this road.)
+    const said = r === "no" && cmds?.lesson && cmds.barged === true && !sideTalk(text, cmds) && lessonLine(text, cmds.about ?? "");
     if (said) r = `said:${text.replace(/\s+/g, " ").trim().slice(0, 300)}`;
     // never the words (a control is a label); how many words, and whether controls were listened for, are counts
     d.log?.("wake_check", { result: said ? "said" : r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length, ...(r === "no" && controlShape(text) ? { shape: controlShape(text) } : {}) } : {}) });

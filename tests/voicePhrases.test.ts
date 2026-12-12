@@ -10,8 +10,11 @@ const waiting = { lesson: true, waiting: true };
 
 describe("lines from Jake's recordings", () => {
   it("start over goes back to the first part", () => {
-    for (const s of ["Start over.", "start over", "Okay, start over.", "Start from the beginning.", "Let's start over."]) expect(localCommand(s, lesson)).toBe("cmd:part:A");
-    expect(localCommand("Start over.", { ...lesson, single: true })).toBe("cmd:repeat");
+    // (L2, Dec 12, Jake: a bare "start over" is everyday talk; it needs "Milo" unless he is waiting on his own question)
+    for (const s of ["Start over.", "start over", "Okay, start over.", "Start from the beginning.", "Let's start over."]) expect(localCommand(s, waiting)).toBe("cmd:part:A");
+    for (const s of ["Start over.", "start over", "Okay, start over.", "Let's start over."]) expect(localCommand(s, lesson), s).toBeNull();
+    expect(localCommand("Start from the beginning.", lesson)).toBe("cmd:part:A");
+    expect(localCommand("Start over.", { ...waiting, single: true })).toBe("cmd:repeat");
     expect(localCommand("Start over.", null)).toBeNull(); // no lesson: nothing
   });
   it("skip this one is next", () => {
@@ -38,7 +41,8 @@ describe("lines from Jake's recordings", () => {
   it("whisper stuck on a short line: one phrase", () => {
     const hold = Array(70).fill("Hold on.").join(" ") + " Hold";
     expect(localCommand(hold, lesson)).toBe("cmd:stop");
-    expect(localCommand(Array(60).fill("Start over.").join(" ") + " Start", lesson)).toBe("cmd:part:A");
+    expect(localCommand(Array(60).fill("Start over.").join(" ") + " Start", waiting)).toBe("cmd:part:A");
+    expect(localCommand(Array(60).fill("Start over.").join(" ") + " Start", lesson)).toBeNull(); // (L2, Dec 12: needs "Milo" unless he is waiting)
     expect(collapseRepeats("hold on hold on hold on")).toBe("hold on");
     expect(collapseRepeats("go to the store")).toBe("go to the store");
     expect(collapseRepeats("no no")).toBe("no");
@@ -85,7 +89,8 @@ describe("Dec 9 review: room talk that must still do nothing", () => {
     expect(localCommand("Okay skip this one.", waiting)).toBeNull();
   });
   it("a short stuck run collapses too", () => {
-    expect(localCommand("start over start over start", lesson)).toBe("cmd:part:A");
+    expect(localCommand("start over start over start", waiting)).toBe("cmd:part:A");
+    expect(localCommand("start over start over start", lesson)).toBeNull(); // (L2, Dec 12: needs "Milo" unless he is waiting)
     expect(localCommand("hold on hold on hold", lesson)).toBe("cmd:stop");
   });
 });
