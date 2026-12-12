@@ -33,7 +33,7 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertLine, dedupe, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertBatch, alertLine, dedupe, DONE_TRUSTED_MS, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
@@ -3382,16 +3382,26 @@ export default function App() {
     } else ingest(items, "feed", { from: -Infinity, to: Infinity });
     return true;
   };
-  const scanRadar = (after?: (ok: boolean) => void) => {
+  /** quick: a spoken ask is waiting. onProgress gets "Checking D2L…" if the read takes a moment; past 3 s it answers
+   *  `after(false)` at once (an honest "can't reach D2L right now", never the slow page-reading fallback) and the
+   *  normal scan goes on in the background. */
+  const scanRadar = (after?: (ok: boolean, why?: "timeout") => void, quick?: { onProgress: (t: string) => void }) => {
     const fed = scanFeed();
     if (portal) {
       // D2L's own calendar data first: every class, about a second, no AI. Only if that fails, the page-reading scan.
-      void window.milo.d2lDue(portal).then((r) => {
-        bb("radar_d2l", r.ok ? { ok: true, items: r.items.length } : { ok: false, signin: r.signin });
+      const off = quick ? window.milo.onD2lDueProgress(quick.onProgress) : null;
+      void window.milo.d2lDue(portal, quick ? { quick: true } : undefined).then((r) => {
+        off?.();
+        bb("radar_d2l", r.ok ? { ok: true, items: r.items.length } : { ok: false, signin: r.signin, timeout: !!r.timeout });
         if (r.ok) {
           ingest(r.items, "d2l", r.covers ?? { from: 0, to: 0 }); // turn-in status only where D2L just said it
           if (after) after(true);
           else checkAlerts();
+          return;
+        }
+        if (r.timeout) {
+          if (after) after(false, "timeout");
+          window.setTimeout(() => scanRadar(), 1000); // the read is still going in main: pick it up quietly
           return;
         }
         radarAfter.current = after ?? null;
@@ -3448,11 +3458,12 @@ export default function App() {
     setClock(now);
     const h = new Date(now).getHours();
     if (!force && (h < 8 || h >= 23 || radarBusy.current)) return;
-    const pa = pendingAlerts(radarRef.current, now);
+    // only what fits on the card is marked warned; the rest stay pending for the next check
+    const { shown: pa, radar: next } = alertBatch(radarRef.current, now, 5);
     if (!pa.length) return;
-    setRadar(markWarned(radarRef.current, pa, now));
+    setRadar(next);
     setBrief((b) => (b?.phase === "ready" ? null : b)); // the warning takes the morning card's place
-    setRadarView({ mode: "alert", rows: pa.slice(0, 5).map((a) => ({ item: a.item, why: a.why })), title: pa.length === 1 ? "Heads up" : `${pa.length} things coming up` });
+    setRadarView({ mode: "alert", rows: pa.map((a) => ({ item: a.item, why: a.why })), title: pa.length === 1 ? "Heads up" : `${pa.length} things coming up` });
     bb("radar_alert", { items: pa.map((a) => ({ title: a.item.title, why: a.why })) });
     sfx.chime();
     setMood("happy");
@@ -3464,7 +3475,7 @@ export default function App() {
     // the whole list counts (the card shows the first 8); "tomorrow" is tomorrow only
     const all = listDue(radarRef.current, now, days);
     const rows = all.slice(0, 8).map((item) => ({ item, why: badges(item, now) }));
-    setRadarView({ mode: "list", rows, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
+    setRadarView({ mode: "list", rows, more: all.length - rows.length, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
     // the conversation knows what was listed and for which window ("the second one", "how many is that")
     window.milo.convo.note({ type: "list", kind: "due", portal, items: all.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: all.length, days: Number.isFinite(days) ? days : null });
     if (!speak) return;
@@ -3473,16 +3484,33 @@ export default function App() {
   };
   /** "what's due this week": answer instantly from the radar; re-check D2L first only if it's stale. */
   const askRadar = (days: number) => {
-    // Fresh enough: answer instantly from what the radar already knows.
-    if (radarRef.current.scans > 0 && Date.now() - radarRef.current.lastScan < 3 * 3600e3) return showRadarList(days);
+    // Fresh enough: answer instantly from what the radar already knows. With D2L, "fresh" is as long as its turn-in
+    // status is trusted (DONE_TRUSTED_MS), so the voice list is the same list the brief just read.
+    const fresh = portal ? DONE_TRUSTED_MS : 3 * 3600e3;
+    if (radarRef.current.scans > 0 && Date.now() - radarRef.current.lastScan < fresh) return showRadarList(days);
     if (!portal && !feed) {
       if (radarRef.current.items.length) return showRadarList(days); // a bit old, but better than nothing
       return startBrief(true); // walks them through adding D2L
     }
     setMood("looking");
     setBubble("Checking D2L…");
-    scanRadar((ok) => {
+    let spoke = false;
+    // never silent: "Checking D2L" out loud within a second if the read takes a moment
+    const onProgress = () => {
+      if (spoke) return;
+      spoke = true;
+      void say("Checking D2L.");
+    };
+    scanRadar((ok, why) => {
       setBubble(null);
+      if (why === "timeout") {
+        // D2L didn't answer within 3 s: the last check, said as such, or a plain "can't reach" (never "all caught up")
+        if (upcoming(radarRef.current, Date.now(), days).length) return showRadarList(days, true, true);
+        bb("radar_unreachable", { days });
+        setMood("thinking");
+        say("I can't reach D2L right now. I'll keep trying.").then(() => setBubble(null));
+        return;
+      }
       if (!ok && radarRef.current.scans === 0) return startBrief(true); // probably needs to sign in
       if (!ok && !upcoming(radarRef.current, Date.now(), days).length) {
         // Never say "all caught up" when he couldn't actually check.
@@ -3492,7 +3520,7 @@ export default function App() {
         return;
       }
       showRadarList(days, true, !ok);
-    });
+    }, portal ? { onProgress } : undefined);
   };
   const startFromRadar = (x?: RadarItem) => {
     const item = x ?? radarViewRef.current?.rows[0]?.item ?? upcoming(radarRef.current, Date.now())[0];

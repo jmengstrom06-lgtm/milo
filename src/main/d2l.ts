@@ -84,6 +84,13 @@ async function openD2lPage(portal: string): Promise<BrowserWindow> {
 type Via = "chrome" | "milo";
 let via: Via | null = null;
 let chromeOutUntil = 0; // after Chrome says "signed out", don't ask it again for a few seconds
+/** Chrome's extension timed out once: don't wait on it for a while (Milo's own D2L page answers meanwhile). */
+let chromeSlowUntil = 0;
+const CHROME_SLOW_MS = 5 * 60e3;
+let chromeOkAt = 0; // the last time Chrome answered with real data
+/** Milo's own D2L page said "sign in": don't open it alongside Chrome for a while (it would only say so again). */
+let miloOutUntil = 0;
+const MILO_OUT_MS = 10 * 60e3;
 let lastChrome: { status: number; type: string; where: string } | null = null;
 /** What Chrome said last time (for the self-test and the log). */
 export const lastChromeAnswer = () => lastChrome;
@@ -131,7 +138,7 @@ async function chromeFetch(portal: string, path: string, binary = false, maxByte
   return second;
 }
 async function chromeFetchOnce(portal: string, path: string, binary = false, maxBytes = 12e6, text = false): Promise<Raw | null> {
-  if (!bridgeConnected() || Date.now() < chromeOutUntil) return null;
+  if (!bridgeConnected() || Date.now() < chromeOutUntil || Date.now() < chromeSlowUntil) return null;
   const url = /^https?:/.test(path) ? path : `${originOf(portal)}${path}`;
   try {
     const r = await ext<Raw>("d2l_fetch", { url, binary, maxBytes, text }, binary ? 30000 : 12000);
@@ -149,9 +156,15 @@ async function chromeFetchOnce(portal: string, path: string, binary = false, max
       return null;
     }
     lastChrome = { status: r.s, type: r.t.slice(0, 40), where: "" };
+    if (r.s === 200) chromeOkAt = Date.now();
     return r;
   } catch (e) {
     lastChrome = { status: -1, type: "", where: (e as Error).message.slice(0, 80) };
+    if (/time ?d? ?out|timeout/i.test(lastChrome.where)) {
+      // it timed out once: stop waiting on it for a while (Milo's own page answers), until it reconnects
+      chromeSlowUntil = Date.now() + CHROME_SLOW_MS;
+      bb("d2l", "chrome_slow", { forS: CHROME_SLOW_MS / 1000 });
+    }
     bb("d2l", "chrome_failed", { error: lastChrome.where }); // an old extension without d2l_fetch, or Chrome busy
     return null;
   }
@@ -222,6 +235,7 @@ function watchSignIn() {
 }
 /** The Chrome extension just (re)connected: if Milo thought D2L was signed out, look again right away. */
 export function recheckOnConnect() {
+  chromeSlowUntil = 0; // it's back: worth asking again
   if (d2lState !== "signin" || !statePortal) return;
   chromeOutUntil = 0;
   chromeAbsentAt = 0;
@@ -252,22 +266,90 @@ async function api<T>(portal: string, path: string): Promise<T> {
     throw e;
   }
 }
-async function apiInner<T>(portal: string, path: string): Promise<T> {
-  const c = await chromeFetch(portal, path);
-  if (c) {
-    if (c.s === 200 && c.b) {
-      using("chrome");
-      return JSON.parse(c.b) as T;
+type Ans<T> = { ok: true; v: T } | { ok: false; e: unknown };
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Chrome's answer as data: real data, a definite "not there" (404) / D2L error, or nothing (null). */
+function chromeAns<T>(c: Raw | null, path: string): Ans<T> | null {
+  if (!c) return null;
+  if (c.s === 200 && c.b) {
+    try {
+      return { ok: true, v: JSON.parse(c.b) as T };
+    } catch {
+      return null;
     }
-    if (c.s === 404 || c.s >= 500) throw new Error(`D2L said ${c.s} for ${path}`);
   }
+  if (c.s === 404 || c.s >= 500) return { ok: false, e: new Error(`D2L said ${c.s} for ${path}`) };
+  return null;
+}
+const unwrap = <T>(a: Ans<T>): T => {
+  if (a.ok) return a.v;
+  throw a.e;
+};
+/** Chrome's extension and Milo's own D2L page, asked at the same time: whichever answers first with real data
+ *  wins, so a napping or stuck extension never adds seconds of silence. When Chrome answered recently it gets a
+ *  short head start (most reads then never open Milo's page). Read-only GETs either way. */
+async function apiInner<T>(portal: string, path: string): Promise<T> {
+  const now = Date.now();
+  const chromeOn = now >= chromeSlowUntil && now >= chromeOutUntil && (bridgeConnected() || now - chromeAbsentAt >= 60e3);
+  if (!chromeOn) return miloGet<T>(portal, path);
+  const chromeP: Promise<Ans<T> | null> = chromeFetch(portal, path).then((c) => chromeAns<T>(c, path), () => null);
+  const raceMilo = now >= miloOutUntil;
+  if (!raceMilo) {
+    // Milo's own page just said "sign in": Chrome alone, then Milo's page (it re-checks sign-in) only if Chrome had nothing
+    const c = await chromeP;
+    if (c?.ok) using("chrome");
+    if (c) return unwrap(c);
+    return miloGet<T>(portal, path);
+  }
+  if (now - chromeOkAt < 10 * 60e3) {
+    const early = await Promise.race([chromeP, sleep(800).then(() => "late" as const)]);
+    if (early !== "late") {
+      if (early?.ok) using("chrome");
+      if (early) return unwrap(early);
+      return miloGet<T>(portal, path);
+    }
+  }
+  const miloP: Promise<Ans<T>> = miloGet<T>(portal, path, false).then(
+    (v) => ({ ok: true as const, v }),
+    (e) => {
+      if (e instanceof SignInNeeded) miloOutUntil = Date.now() + MILO_OUT_MS;
+      return { ok: false as const, e };
+    }
+  );
+  const won = await new Promise<{ from: Via; a: Ans<T> }>((resolve) => {
+    let c: Ans<T> | null | undefined;
+    let m: Ans<T> | undefined;
+    const both = () => {
+      if (c === undefined || m === undefined) return;
+      // neither had data: Chrome's definite answer ("not there") over Milo's, else Milo's (it knows about sign-in)
+      resolve(c && !c.ok ? { from: "chrome", a: c } : { from: "milo", a: m });
+    };
+    chromeP.then((x) => {
+      c = x;
+      if (x?.ok) resolve({ from: "chrome", a: x });
+      else both();
+    });
+    miloP.then((x) => {
+      m = x;
+      if (x.ok) resolve({ from: "milo", a: x });
+      else both();
+    });
+  });
+  if (won.a.ok) {
+    using(won.from);
+    if (won.from === "milo") miloOutUntil = 0;
+  }
+  return unwrap(won.a);
+}
+/** Milo's own signed-in D2L page (the hidden window). */
+async function miloGet<T>(portal: string, path: string, mark = true): Promise<T> {
   type R = { s: number; t: string; b: string; at: string };
   const ask = async (): Promise<R> => {
     const w = await d2lPage(portal).catch((e) => {
       if (e instanceof SignInNeeded) bb("d2l", "signin_needed", { chrome: bridgeConnected() });
       throw e;
     });
-    using("milo");
+    if (mark) using("milo");
     // absolute URL: the hidden page may have wandered off D2L (a session refresh, the school's login), and a
     // relative fetch from there hits the wrong site and looks like "signed out"
     const url = /^https?:/.test(path) ? path : `${origin || originOf(portal)}${path}`;
@@ -377,12 +459,16 @@ const kindOf = (t: string) => (/\b(final exam|midterm|exam|test)\b/i.test(t) ? "
 
 /** A due date from D2L's calendar, as D2L gives it (the instant, not yet in anyone's time zone). */
 export type CalendarDue = { title: string; courseId: number; course: string; end: string; kind: string; url?: string };
-/** Every due-date event across all classes in D2L's calendar (yesterday through `days` ahead), one per course+title. */
-export async function calendarDue(portal: string, days = 60, now = Date.now()): Promise<CalendarDue[]> {
+/** How far back the due list (classData.dueRead) reads D2L's calendar: past-due work not turned in is shown for a
+ *  week (lms/when.ts PAST_SHOWN), so a bit further back than that. Everything else reads from yesterday. */
+export const CALENDAR_BACK_DAYS = 14;
+/** Every due-date event across all classes in D2L's calendar (`back` days back, yesterday by default, through
+ *  `days` ahead), one per course+title. */
+export async function calendarDue(portal: string, days = 60, now = Date.now(), back = 1): Promise<CalendarDue[]> {
   const cs = await courses(portal);
   if (!cs.length) return [];
   type Ev = { Title: string; OrgUnitId: number; EndDateTime: string; EventType: number; CalendarEventViewUrl?: string };
-  const from = new Date(now - 86400e3).toISOString();
+  const from = new Date(now - back * 86400e3).toISOString();
   const to = new Date(now + days * 86400e3).toISOString();
   const r = await api<{ Objects: Ev[] }>(portal, `/d2l/api/le/${LE}/calendar/events/myEvents/?orgUnitIdsCSV=${cs.map((c) => c.id).join(",")}&startDateTime=${from}&endDateTime=${to}`);
   const byId = new Map(cs.map((c) => [c.id, c]));

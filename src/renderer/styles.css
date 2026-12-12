@@ -1806,6 +1806,7 @@ body,
 .rd-badge--moved { background: #fb923c; color: #3b1503; }
 .rd-start { flex: none; }
 .rd-empty { padding: 18px 6px; text-align: center; font: 600 13.5px -apple-system, sans-serif; color: rgba(255,255,255,0.75); }
+.rd-more { list-style: none; padding: 4px 10px 0; font: 600 12.5px -apple-system, sans-serif; color: rgba(255,255,255,0.6); }
 .rd-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font: 500 11px -apple-system, sans-serif; color: rgba(255,255,255,0.42); }
 .rd-refresh { border: none; background: none; color: #c4b5fd; font: 600 11.5px -apple-system, sans-serif; cursor: pointer; }
 .rd-refresh:disabled { opacity: .5; cursor: default; }

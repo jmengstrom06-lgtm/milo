@@ -1,6 +1,6 @@
 // Milo speaks first: short heads-ups from the desktop frog, only when they're worth it.
 // Pure: the frog decides *when* (calm moment, not paused, not quiet hours); this decides *what*.
-import { fixWeek, type WItem } from "./home/weekFix";
+import { fixWeek, pileLabel, piles, type WItem } from "./home/weekFix";
 
 export type Nudge = { id: string; text: string; actions: ("week" | "did" | "start" | "checkup" | "dismiss")[]; start?: string };
 
@@ -13,9 +13,20 @@ export function weekNudge(items: WItem[], now: number, lastShown: number): Nudge
   if (h < 10 || h >= 21) return null;
   if (now - lastShown < 20 * HOUR) return null;
   const f = fixWeek(items, [], now);
+  const id = `week-${new Date(now).toDateString()}`;
+  // the biggest same-night pile (not just the first day with two things), and where to start: the week planner's
+  // own order (its first study block for that night's work)
+  const big = piles(items, now)[0];
+  if (big) {
+    const ids = new Set(big.items.map((i) => i.id));
+    const firstBlock = f.blocks.filter((b) => ids.has(b.itemId)).sort((a, b) => a.start - b.start)[0];
+    const first = big.items.find((i) => i.id === firstBlock?.itemId) ?? big.items[0];
+    const exam = big.items.find((i) => i.kind === "exam");
+    return { id, text: `Heads up: ${big.items.length} things due ${pileLabel(big)}${exam ? `, including ${exam.title}` : ""}. Start with ${first.title}. Want me to spread the work out?`, actions: ["week", "dismiss"] };
+  }
   const p = f.problems.find((x) => x.kind === "crunch" || x.kind === "tight");
   if (!p) return null;
-  return { id: `week-${new Date(now).toDateString()}`, text: `Heads up: ${p.text} Want me to spread the work out?`, actions: ["week", "dismiss"] };
+  return { id, text: `Heads up: ${p.text} Want me to spread the work out?`, actions: ["week", "dismiss"] };
 }
 
 type Act = { at: number; title: string; undone?: number };

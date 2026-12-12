@@ -2,7 +2,7 @@
 // and decides when to warn (3 days out, the day before, the morning of). Pure logic: no React, no I/O.
 // Its date windows ("tomorrow" = the next calendar day only) are the class store's (src/main/lms/when.ts).
 
-import { inWindow, PAST_SHOWN, SAME_ITEM_MS, stillShown, windowForDays, windowOf } from "../main/lms/when";
+import { dayOffset, dueText, inWindow, PAST_SHOWN, SAME_ITEM_MS, stillShown, windowForDays, windowOf } from "../main/lms/when";
 
 export type Warn = "new" | "moved" | "d3" | "d1" | "today";
 /** `checked`: this scan read the class's turn-in status just now; then `done` is what D2L said (missing = D2L
@@ -49,14 +49,10 @@ export function parseDue(iso?: string): number | null {
   return isNaN(d.getTime()) ? null : d.getTime();
 }
 
-const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
-const startOfDay = (t: number) => {
-  const d = new Date(t);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
-/** Calendar days from today to the due date (0 = today, 1 = tomorrow). */
-export const daysUntil = (dueAt: number, now: number) => Math.round((startOfDay(dueAt) - startOfDay(now)) / DAY);
+const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+/** Calendar days from today to the due date (0 = today, 1 = tomorrow), in the Mac's zone, by the class store's
+ *  one rule (lms/when.ts dayOffset): due at exactly 12:00 AM belongs to the night before. */
+export const daysUntil = (dueAt: number, now: number, tz = localZone()) => dayOffset(dueAt, now, tz);
 
 /** Two titles are the same assignment if they share most of their words (D2L sometimes adds "(Due …)", "Submission", etc.). */
 function similar(a: string, b: string) {
@@ -255,6 +251,13 @@ export function markWarned(r: Radar, alerts: Alert[], now: number): Radar {
   };
 }
 
+/** One alert check: the alerts to show now (at most `max`, soonest first) and the radar with ONLY those marked
+ *  warned, so whatever didn't fit stays pending for the next check (a crunch night never loses a warning). (pure) */
+export function alertBatch(r: Radar, now: number, max: number): { shown: Alert[]; radar: Radar } {
+  const shown = pendingAlerts(r, now).slice(0, Math.max(0, max));
+  return { shown, radar: shown.length ? markWarned(r, shown, now) : r };
+}
+
 /** Coming up and not turned in, soonest first. range: days ahead (Infinity = everything). */
 export function upcoming(r: Radar, now: number, range = Infinity): RadarItem[] {
   return dedupe(r.items)
@@ -262,26 +265,25 @@ export function upcoming(r: Radar, now: number, range = Infinity): RadarItem[] {
     .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
 }
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-/** "today at 11:59 PM", "tomorrow", "Friday", "Nov 28". */
-export function whenText(dueAt: number | null, now: number, fallback = ""): string {
+/** "today at 11:59 PM", "tonight at midnight", "tomorrow at 9:00 AM", "Friday", "Nov 28": the class store's words
+ *  (lms/when.ts dueText) for today, tomorrow and anything due at midnight; the weekday or date further out. */
+export function whenText(dueAt: number | null, now: number, fallback = "", tz = localZone()): string {
   if (dueAt == null) return fallback;
-  const d = new Date(dueAt);
-  const time = d.getHours() === 23 && d.getMinutes() === 59 ? "11:59 PM" : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  const days = daysUntil(dueAt, now);
-  if (days === 0) return `today at ${time}`;
-  if (days === 1) return `tomorrow at ${time}`;
-  if (days < 7) return DAYS[d.getDay()];
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const days = daysUntil(dueAt, now, tz);
+  const words = dueText(dueAt, now, tz);
+  if (days >= -1 && days <= 1) return words;
+  if (/ at midnight$/.test(words)) return words; // "Friday at midnight": never a bare day that reads as the next one
+  if (days > 1 && days < 7) return new Date(dueAt).toLocaleDateString("en-US", { timeZone: tz, weekday: "long" });
+  return new Date(dueAt).toLocaleDateString("en-US", { timeZone: tz, month: "short", day: "numeric" });
 }
 /** Short chip: "Today", "Tomorrow", "3 days", "Nov 28". */
-export function chipText(dueAt: number | null, now: number, fallback = ""): string {
+export function chipText(dueAt: number | null, now: number, fallback = "", tz = localZone()): string {
   if (dueAt == null) return fallback || "No date";
-  const days = daysUntil(dueAt, now);
+  const days = daysUntil(dueAt, now, tz);
   if (days <= 0) return "Today";
   if (days === 1) return "Tomorrow";
   if (days < 7) return `${days} days`;
-  return new Date(dueAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return new Date(dueAt).toLocaleDateString("en-US", { timeZone: tz, month: "short", day: "numeric" });
 }
 
 /** What Milo says when he warns. One item: specific. Several: the most urgent, plus a count. */
@@ -301,7 +303,6 @@ export function alertLine(alerts: Alert[], now: number): string {
   return `${one}${more ? ` Plus ${more} more coming up.` : ""} Want to start it?`;
 }
 
-const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 /** "What's due today / tomorrow / this week": the whole list (never cut short, so the count is the real count).
  *  days 0 = the rest of today, 1 = tomorrow only (never today's things), 7 = now through 7 days out. (pure) */
 export function listDue(r: Radar, now: number, days: number, tz = localZone()): RadarItem[] {

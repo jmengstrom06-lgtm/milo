@@ -5,14 +5,14 @@
 // The builders are pure (tested); readClasses does the fetching.
 
 import { log as bb } from "./blackbox";
-import { calendarAssignment, calendarDue, courses, d2lGet, D2L_LE as LE, d2lStrip, matchCourse, myUserId, type CalendarDue, type Course } from "./d2l";
+import { CALENDAR_BACK_DAYS, calendarAssignment, calendarDue, courses, d2lGet, D2L_LE as LE, d2lStrip, matchCourse, myUserId, type CalendarDue, type Course } from "./d2l";
 import { asksSyllabus, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
 import { syllabusSource } from "./syllabus";
 import { loadSyllabus, saveSyllabus } from "./syllabusStore";
 import type { Assignment } from "./school";
 import { buildD2lStore } from "./lms/d2lAdapter";
 import { localTz, type ClassStore, type Syllabus } from "./lms/model";
-import { stillShown } from "./lms/when";
+import { SAME_ITEM_MS, stillShown } from "./lms/when";
 
 export type GItem = { id: number; name: string; category: string; score: number | null; outOf: number | null; pct: number | null; shown: string; weight: number | null; feedback: string; when: string | null; bonus?: boolean; excluded?: boolean };
 export type QuizInfo = { id: number; name: string; due: string | null; start: string | null; end: string | null; minutes: number | null; attempts: number | null; about: string };
@@ -288,32 +288,114 @@ export async function readClasses(portal: string, ask = "", opts: { fresh?: bool
 /** The last full read of every class, if it's still fresh (5 minutes): no new D2L requests. */
 export const cachedSnapshot = (portal: string): Snapshot | null => (cache && cache.key.startsWith(`${portal}|`) && Date.now() - cache.snap.at < 5 * 60e3 ? cache.snap : null);
 /** Something changed (a post, a submission): read fresh next time. */
-export const forgetClasses = () => (cache = null);
+export const forgetClasses = () => {
+  cache = null;
+  turnInCache = null;
+};
 
-/** What's due, for the deadline radar and the brief: the class store's work (D2L's calendar for every class,
- *  plus turn-in status from the last full read if it's fresh), yesterday through 60 days out. The same items and
- *  dates the classes answer counts, so the two can't disagree. Throws SignInNeeded like any D2L read. */
+/** What's due, for the deadline radar, the brief and "what's due this week" (one list, so they always agree): the
+ *  class store's work (D2L's calendar for every class, with turn-in status), CALENDAR_BACK_DAYS back through 60 days
+ *  out. Work already turned in is never listed (not even future work); past-due work by the shared rule (not turned
+ *  in: a week; unknown: a day). Throws SignInNeeded like any D2L read. */
 export async function dueList(portal: string, now = Date.now()): Promise<Assignment[]> {
   return (await dueRead(portal, now)).items;
 }
+
+/** Turn-in status of one class's dropbox folders due around now (14 days back, 30 ahead, at most 10): the same
+ *  read-only GETs readClass makes. Null when the folder list couldn't be read (then nothing is known). */
+export async function turnInsOf(get: Get, courseId: number, now = Date.now()): Promise<AsgInfo[] | null> {
+  type Folder = { Id: number; Name: string; DueDate?: string | null; IsHidden?: boolean };
+  const L = `/d2l/api/le/${LE}/${courseId}`;
+  const folders = await within(get<Folder[]>(`${L}/dropbox/folders/`), 12000).catch(() => null);
+  if (!Array.isArray(folders)) return null;
+  const near_ = folders.filter((f) => !f.IsHidden && f.DueDate && near(f.DueDate, now, 14, 30)).slice(0, 10);
+  return Promise.all(
+    near_.map(async (f) => {
+      const r = await within(get<unknown>(`${L}/dropbox/folders/${f.Id}/submissions/mysubmissions/`), 12000).catch(() => undefined);
+      return { id: f.Id, name: f.Name, due: f.DueDate ?? null, ...(r === undefined ? { submitted: null, at: null } : submittedOf(r)) };
+    })
+  );
+}
+
+/** Put turn-in status on the store's work, for the classes whose folders were just read (same name, due within
+ *  SAME_ITEM_MS). Returns the ids of those classes: their items' status is fresh news. (pure) */
+export function applyTurnIns(store: ClassStore, turnIns: Map<string, AsgInfo[]>): Set<string> {
+  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const read = new Set<string>();
+  for (const c of store.courses) {
+    const list = turnIns.get(c.course.id);
+    if (!list) continue;
+    read.add(c.course.id);
+    for (const w of c.work) {
+      if (w.done != null) continue; // the class's own full read already said
+      const t = w.due ?? w.closes;
+      const a = list.find((x) => norm(x.name) === norm(w.title) && x.due && t != null && Math.abs(Date.parse(x.due) - t) <= SAME_ITEM_MS);
+      if (a && a.submitted != null) w.done = a.submitted;
+    }
+  }
+  return read;
+}
+
+let turnInCache: { portal: string; at: number; map: Map<string, AsgInfo[]> } | null = null;
+/** Turn-in status for every class not read in full in the last 5 minutes (kept a minute, so the brief and the
+ *  radar asking back to back read D2L once). */
+async function coldTurnIns(portal: string, ids: number[], now: number): Promise<Map<string, AsgInfo[]>> {
+  if (turnInCache && turnInCache.portal === portal && Date.now() - turnInCache.at < 60e3 && ids.every((id) => turnInCache!.map.has(String(id)))) return turnInCache.map;
+  const get: Get = (p) => d2lGet(portal, p);
+  const lists = await Promise.all(ids.map((id) => turnInsOf(get, id, now)));
+  const map = new Map<string, AsgInfo[]>();
+  ids.forEach((id, i) => lists[i] && map.set(String(id), lists[i]!));
+  turnInCache = { portal, at: Date.now(), map };
+  return map;
+}
+
+export type DueReadOpts = {
+  /** Called once ("Checking D2L…") if the read is still going after PROGRESS_MS, so a voice ask is never silent. */
+  progress?: (t: string) => void;
+  /** Give up after this long with an honest "can't reach D2L right now" (the read goes on and warms the caches). */
+  deadlineMs?: number;
+};
+export const PROGRESS_MS = 700;
+export const CANT_REACH = "I can't reach D2L right now.";
+
 /** dueList, plus the date range D2L's calendar lists in full (so the radar can drop what D2L removed). Each item is
- *  `checked` when its class's turn-in status was read in the last 5 minutes (per class); only then is `done` news.
- *  No extra D2L reads: turn-in status comes from the last class read, if it's fresh. */
-export async function dueRead(portal: string, now = Date.now()): Promise<{ items: Assignment[]; covers: { from: number; to: number } }> {
-  const calendar = await calendarDue(portal, 60, now);
+ *  `checked` when its class's turn-in status was read just now (a class read in the last 5 minutes, or this read's
+ *  own look at the class's dropbox folders); only then is `done` news. Only GETs: nothing is posted or changed. */
+export async function dueRead(portal: string, now = Date.now(), opts: DueReadOpts = {}): Promise<{ items: Assignment[]; covers: { from: number; to: number } }> {
+  const run = dueReadInner(portal, now);
+  if (!opts.progress && !opts.deadlineMs) return run;
+  let done = false;
+  const tick = opts.progress ? setTimeout(() => !done && opts.progress!("Checking D2L…"), PROGRESS_MS) : null;
+  try {
+    if (!opts.deadlineMs) return await run;
+    run.catch(() => {}); // still going after the deadline: never an unhandled rejection
+    return await Promise.race([run, new Promise<never>((_, no) => setTimeout(() => no(new Error(CANT_REACH)), opts.deadlineMs))]);
+  } finally {
+    done = true;
+    if (tick) clearTimeout(tick);
+  }
+}
+async function dueReadInner(portal: string, now: number): Promise<{ items: Assignment[]; covers: { from: number; to: number } }> {
+  const calendar = await calendarDue(portal, 60, now, CALENDAR_BACK_DAYS);
   const snap = cachedSnapshot(portal);
   const store = storeOf({ at: now, classes: snap?.classes ?? [], all: false, calendar }, now);
+  // classes not read in full just now: read their turn-in status (dropbox folders due around now)
+  const cold = store.courses.filter((c) => !c.detail && c.work.length).map((c) => Number(c.course.id));
+  const fresh = cold.length ? applyTurnIns(store, await coldTurnIns(portal, cold, now)) : new Set<string>();
   const url = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
   const items = store.courses
     .flatMap((c) =>
       c.work
         .filter((w) => {
           const t = dueAt(w);
-          return t != null && t < now + 60 * 86400e3 && (t >= now || stillShown(t, w.done, now)); // past: the shared rule
+          if (t == null || t >= now + 60 * 86400e3 || w.done === true) return false; // turned in: never "due"
+          return t >= now || stillShown(t, w.done, now); // past: the shared rule
         })
-        .map((w) => calendarAssignment({ title: w.title, courseId: Number(c.course.id), course: c.course.short, end: new Date(dueAt(w)!).toISOString(), kind: w.kind, url: url.get(`${c.course.id}|${w.title}`) }, w.done, c.detail))
+        .map((w) => calendarAssignment({ title: w.title, courseId: Number(c.course.id), course: c.course.short, end: new Date(dueAt(w)!).toISOString(), kind: w.kind, url: url.get(`${c.course.id}|${w.title}`) }, w.done, c.detail || fresh.has(c.course.id)))
     )
     .sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
+  // the range the radar may drop from when D2L stops listing something: yesterday on (older work is past due and
+  // leaves the radar by the shared rule anyway)
   return { items, covers: { from: now - 86400e3, to: now + 60 * 86400e3 } };
 }
 
