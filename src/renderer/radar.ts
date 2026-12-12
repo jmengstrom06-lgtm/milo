@@ -30,13 +30,18 @@ export type RadarItem = {
   /** Each source that lists it ("d2l", "feed") and when it last did. A source that stops listing it removes itself;
    *  the item is dropped only when no source lists it any more. */
   sources?: Record<string, number>;
+  /** D2L lists it, but its turn-in status was still being read when the last scan answered (a quick voice ask): when
+   *  that was. Until a scan lists it again it is never listed, counted or warned about (nothing is stated as due
+   *  without its status). */
+  unsure?: number;
 };
 /** `turnedIn`: what D2L said is turned in (posted in, taken), by keyOf, with its due time and when D2L last said so.
  *  Saved with the radar, so after a restart a scan that couldn't read turn-in status never brings one back as due or
  *  new. A scan that reads it as not turned in (a submission taken back) clears it. */
-export type Radar = { items: RadarItem[]; scans: number; lastScan: number; turnedIn?: Record<string, { dueAt: number | null; at: number }> };
-/** What a scan's source says it covers: the date range it lists in full, and the items in it D2L said are turned in. */
-export type Covers = { from: number; to: number; turnedIn?: { title: string; course: string; due_iso?: string }[] };
+export type Radar = { items: RadarItem[]; scans: number; lastScan: number; turnedIn?: Record<string, { dueAt: number | null; at: number }>; covered?: Record<string, { from: number; to: number }> };
+/** What a scan's source says it covers: the date range it lists in full, the items in it D2L said are turned in, and
+ *  (`checking`) the items in it whose status was still being read: kept, never listed, never news. */
+export type Covers = { from: number; to: number; turnedIn?: { title: string; course: string; due_iso?: string }[]; checking?: { title: string; course: string; due_iso?: string }[] };
 export type Alert = { item: RadarItem; why: Warn[] };
 
 export const emptyRadar = (): Radar => ({ items: [], scans: 0, lastScan: 0 });
@@ -115,6 +120,11 @@ export function dedupe(list: RadarItem[]): RadarItem[] {
   return items.filter((x) => out.includes(x));
 }
 
+/** Listed and counted (not waiting on its turn-in status). (pure) */
+const sure = (x: Pick<RadarItem, "unsure">) => x.unsure == null;
+/** What can be listed, counted and warned about: everything but items still waiting on their status. (pure) */
+export const shown = (items: RadarItem[]): RadarItem[] => items.filter(sure);
+
 /** Turn-in status right now: what D2L said, if it said so within DONE_TRUSTED_MS; otherwise unknown. (pure) */
 export const doneNow = (x: Pick<RadarItem, "done" | "doneAt">, now: number): boolean | undefined =>
   x.done !== undefined && x.doneAt != null && now - x.doneAt <= DONE_TRUSTED_MS ? x.done : undefined;
@@ -150,8 +160,15 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   const inCover = (x: RadarItem) => !!cv && x.dueAt != null && x.dueAt >= cv.from && x.dueAt <= cv.to;
   // a scan that comes back empty, or far smaller than what this source listed before, failed: it never drops anything
   const before = via ? items.filter((x) => x.sources?.[via] != null && inCover(x)).length : 0;
-  const trusted = !!via && !!cv && scan.length > 0 && !(before >= 4 && scan.length < before * 0.5);
-  const list = scan.filter((s) => s && s.title).map((s) => ({ s, dueAt: parseDue(s.due_iso) }));
+  // items whose status D2L was still reading: kept apart (below), never listed as due or news from this scan
+  const checkKeys = new Set((cv?.checking ?? []).filter((c) => c && c.title).map((c) => keyOf(c.course, c.title, c.due_iso)));
+  const held = new Map(scan.filter((s) => s && s.title && checkKeys.has(keyOf(s.course, s.title, s.due_iso))).map((s) => [keyOf(s.course, s.title, s.due_iso), s]));
+  const list = scan.filter((s) => s && s.title && !checkKeys.has(keyOf(s.course, s.title, s.due_iso))).map((s) => ({ s, dueAt: parseDue(s.due_iso) }));
+  const listed = list.length + checkKeys.size;
+  const trusted = !!via && !!cv && listed > 0 && !(before >= 4 && listed < before * 0.5);
+  // an item that comes into the range only now (due just past what the last scan covered) was always there: not news
+  const prev = via ? r.covered?.[via] : undefined;
+  const wasOutside = (dueAt: number | null) => !!prev && !!cv && dueAt != null && (dueAt < prev.from || dueAt > prev.to);
   // 1) the same item (same name, due within 2 hours); 2) a future item whose date moved
   const claimed = new Map<(typeof list)[number], RadarItem>();
   const taken = new Set<RadarItem>();
@@ -186,14 +203,15 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
         ...(via ? { sources: { [via]: now } } : {}),
         firstSeen: now,
         lastSeen: now,
-        // the very first scan is "what's already there", not news
-        warned: first ? { new: now } : {},
+        // the very first scan is "what's already there", not news; so is an item that only now came into range
+        warned: first || wasOutside(dueAt) ? { new: now } : {},
       });
       taken.add(items[items.length - 1]);
       continue;
     }
     if (via) old.sources = { ...old.sources, [via]: now };
     old.lastSeen = now;
+    delete old.unsure;
     if (s.checked) {
       if (s.done === undefined) delete old.done;
       else old.done = s.done;
@@ -216,6 +234,36 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
     old.due = s.due || old.due;
     old.id = keyOf(old.course, old.title, s.due_iso);
   }
+  // still listed by D2L but its status was being read: kept (never dropped, never news), not listed until a scan
+  // lists it again
+  for (const c of cv?.checking ?? []) {
+    if (!c || !c.title) continue;
+    const dueAt = parseDue(c.due_iso);
+    const id = keyOf(c.course, c.title, c.due_iso);
+    const old = items.find((x) => !taken.has(x) && x.id === id) ?? items.find((x) => !taken.has(x) && sameItem(x, { course: c.course, title: c.title, dueAt }));
+    if (old) {
+      taken.add(old);
+      if (via) old.sources = { ...old.sources, [via]: now };
+      old.lastSeen = now;
+      old.unsure = now;
+      continue;
+    }
+    const s = held.get(id);
+    items.push({
+      id,
+      title: c.title,
+      course: c.course,
+      due: s?.due || c.due_iso || "",
+      dueAt,
+      kind: s?.kind || "assignment",
+      ...(via ? { sources: { [via]: now } } : {}),
+      firstSeen: now,
+      lastSeen: now,
+      unsure: now,
+      warned: first || wasOutside(dueAt) ? { new: now } : {},
+    });
+    taken.add(items[items.length - 1]);
+  }
   // this source stopped listing it (a trusted scan, in the dates it covers): it no longer counts as a source;
   // dropped only when no source lists it any more
   if (trusted && via)
@@ -229,13 +277,16 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   const kept = dedupe(items.filter((x) => !dropped(x))).filter((x) =>
     x.dueAt == null ? now - x.lastSeen < 14 * DAY : x.dueAt > now - (pastKnown(x, now) === false ? PAST_SHOWN.notTurnedIn : PAST_SHOWN.unknown)
   );
-  return { items: kept, scans: r.scans + 1, lastScan: now, ...(Object.keys(turnedIn).length ? { turnedIn } : {}) };
+  // the range this source listed in full, so the next scan can tell an item really added from one only now in range
+  const covered = { ...r.covered, ...(trusted && via && cv && isFinite(cv.from) && isFinite(cv.to) ? { [via]: { from: cv.from, to: cv.to } } : {}) };
+  return { items: kept, scans: r.scans + 1, lastScan: now, ...(Object.keys(turnedIn).length ? { turnedIn } : {}), ...(Object.keys(covered).length ? { covered } : {}) };
 }
 
 /** What Milo should warn about right now (each item once per reason). Soonest first. */
 export function pendingAlerts(r: Radar, now: number): Alert[] {
   const out: Alert[] = [];
   for (const x of dedupe(r.items)) {
+    if (!sure(x)) continue; // its status is still being read: nothing is said about it yet
     if (doneNow(x, now) || (x.dueAt != null && x.dueAt < now)) continue; // turned in, or past due: nothing to warn about
     const why: Warn[] = [];
     if (!x.warned.new && now - x.firstSeen < 3 * DAY) why.push("new");
@@ -285,7 +336,7 @@ export function alertBatch(r: Radar, now: number, max: number): { shown: Alert[]
 /** Coming up and not turned in, soonest first. range: days ahead (Infinity = everything). */
 export function upcoming(r: Radar, now: number, range = Infinity): RadarItem[] {
   return dedupe(r.items)
-    .filter((x) => !doneNow(x, now) && (x.dueAt == null || (x.dueAt >= now - HOUR && daysUntil(x.dueAt, now) <= range)))
+    .filter((x) => sure(x) && !doneNow(x, now) && (x.dueAt == null || (x.dueAt >= now - HOUR && daysUntil(x.dueAt, now) <= range)))
     .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
 }
 
@@ -339,18 +390,20 @@ export function listDue(r: Radar, now: number, days: number, tz = localZone()): 
  *  list, which shows past-due work not known turned in for a week), the last 7 days; unknown, the last day. (pure) */
 export function pastDue(r: Radar, now: number): RadarItem[] {
   return dedupe(r.items)
-    .filter((x) => x.dueAt != null && stillShown(x.dueAt, pastKnown(x, now), now))
+    .filter((x) => sure(x) && x.dueAt != null && stillShown(x.dueAt, pastKnown(x, now), now))
     .sort((a, b) => a.dueAt! - b.dueAt!);
 }
-/** The spoken line for that list: the full count, then the first one, then anything just past due. (pure) */
-export function listLine(items: RadarItem[], days: number, now: number, past: RadarItem[] = []): string {
+/** The spoken line for that list: the full count, then the first one, then anything just past due. `pending`: items
+ *  whose turn-in status is still being read (not in the list): "I'm still checking N more." (pure) */
+export function listLine(items: RadarItem[], days: number, now: number, past: RadarItem[] = [], pending = 0): string {
   const late = past.length ? ` Also past due: ${past[0].title}${past.length > 1 ? ` and ${past.length - 1} more` : ""}${past.every((x) => doneNow(x, now) === false) ? ", not turned in yet" : ", I couldn't check if you turned it in"}.` : "";
-  return listLineOnly(items, days, now) + late;
+  const more = pending > 0 ? ` I'm still checking ${pending} more.` : "";
+  return listLineOnly(items, days, now, pending > 0) + late + more;
 }
-function listLineOnly(items: RadarItem[], days: number, now: number): string {
+function listLineOnly(items: RadarItem[], days: number, now: number, checking = false): string {
   const range = days <= 0 ? "today" : days === 1 ? "tomorrow" : days <= 7 ? "this week" : days <= 14 ? "in the next two weeks" : "coming up";
   const x = items[0];
-  if (!x) return `Nothing due ${range}. You're all caught up.`;
+  if (!x) return checking ? `Nothing due ${range} so far.` : `Nothing due ${range}. You're all caught up.`;
   return `${items.length === 1 ? "One thing" : `${items.length} things`} ${range === "tomorrow" ? "due tomorrow" : range}. First up: ${x.title}${x.course ? ` for ${x.course}` : ""}, due ${whenText(x.dueAt, now, x.due)}.`;
 }
 
@@ -377,7 +430,17 @@ export const STILL_LINE = "Still waiting on D2L.";
 export const UNREACHABLE_LINE = "I couldn't reach D2L right now. Ask me again in a minute.";
 export const lastCheckLine = (list: string) => `I couldn't reach D2L just now, so this is from my last check. ${list}`;
 export type RadarAskOut = { say(line: string): void; thinking(on: boolean): void; lastList(): string | null };
-export type RadarAskHandle = { slow(): void; landed(line: string | null): void; moved(): void };
+export type RadarAskHandle = { slow(): void; landed(line: string | null): void; moved(): void; progress(): void };
+export const CHECKING_LINE = "Checking D2L.";
+/** main's answer to a spoken "what's due" (milo:d2l-due), as the ask should take it: "list" (it landed), "slow" (D2L
+ *  hasn't answered yet: the read goes on), "failed" (a D2L error: end the ask now with the last list or "I couldn't
+ *  reach D2L"), "signin" (only a real sign-in problem leaves the ask's clock). (pure) */
+export function askOutcome(r: { ok: boolean; signin?: boolean; timeout?: boolean; text?: string }): "list" | "slow" | "failed" | "signin" {
+  if (r.ok) return "list";
+  if (r.signin === true) return "signin";
+  if (r.timeout) return "slow";
+  return "failed";
+}
 /** One spoken ask, made the moment it starts. slow(): main said "D2L is slow" (say so now; then "Still waiting" and,
  *  if nothing lands, the last list "from my last check" or "I couldn't reach D2L right now", on a fixed clock).
  *  landed(line): the read came back (the list line, or null if it failed). moved(): the conversation moved on (end
@@ -386,6 +449,7 @@ export function radarAsk(out: RadarAskOut): RadarAskHandle {
   const t0 = Date.now();
   let over = false;
   let thinking = false;
+  let checking = false;
   const timers: ReturnType<typeof setTimeout>[] = [];
   const think = (on: boolean) => {
     if (thinking === on) return;
@@ -419,6 +483,12 @@ export function radarAsk(out: RadarAskOut): RadarAskHandle {
     },
     moved() {
       finish(null);
+    },
+    progress() {
+      // "Checking D2L." once, and only while the ask is live
+      if (over || checking) return;
+      checking = true;
+      out.say(CHECKING_LINE);
     },
   };
 }

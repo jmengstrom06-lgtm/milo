@@ -237,6 +237,11 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:d2l-due-progress", h);
     return () => ipcRenderer.removeListener("milo:d2l-due-progress", h);
   },
+  onD2lDueLater: (fn: (r: unknown) => void) => {
+    const h = (_e: unknown, r: unknown) => fn(r);
+    ipcRenderer.on("milo:d2l-due-later", h);
+    return () => ipcRenderer.removeListener("milo:d2l-due-later", h);
+  },
   d2lCourses: (portal: string) => ipcRenderer.invoke("milo:d2l-courses", portal),
   accountEnsure: () => ipcRenderer.invoke("milo:account-ensure"),
   d2lCheck: (portal: string) => ipcRenderer.invoke("milo:d2l-check", portal),
