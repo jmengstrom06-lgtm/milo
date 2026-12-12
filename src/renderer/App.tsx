@@ -5364,9 +5364,9 @@ export default function App() {
     // (Third pass, Dec 9: "stop" means the whole line is a stop, not a line that starts with "wait" (his own
     // "Wait, why do we divide by n minus one?" came back and was let through); and a line he began to speak
     // during is checked like one said over him.)
-    // (L1, Dec 12: the rule is one pure function, lessonLineEcho in ./echo.ts. A reply in the first 1.5 s that
-    // quotes a few of his words with a word of its own in front, or answers his question, is the student's; his
-    // whole sentence or five of his words in a row is still his echo.)
+    // (L1, Dec 12: the rule is one pure function, lessonLineEcho in ./echo.ts. A reply in the first 1.5 s that is
+    // only a piece of one of his recent lines is his echo, whatever his last line was; one that quotes him after a
+    // word of its own ("wait", "yes"), or picks one of the two things he offered, is the student's.)
     const over = heard ? heard.over || !!heard.hisVoice : true;
     // His own words coming back through the mic are not the student's (this road has no other echo check). He
     // was not really interrupted: he finishes his line and goes on, and the bar to interrupt him goes above how
@@ -5386,7 +5386,8 @@ export default function App() {
       return;
     }
     window.milo.quietLog(60_000);
-    // ("ok, ready for part c" while he waits on "Ready for part C?": a yes said back with his words. L1, Dec 12.)
+    // ("ok, ready for part c" while he waits on "Ready for part C?": a yes said back with his words. Only his ready
+    // line: after "What's the next step?" an "okay, what's the next step" is no yes. L1, Dec 12.)
     let d = decideOnMac(how === "barge" && affirmsHisQuestion(text, saidRecent.current, st) ? "yes" : text, st);
     let rt: MiloRoute | null = null;
     if (!d) {
@@ -6090,6 +6091,8 @@ export default function App() {
             bb("route_instant", { kind: "hush", how: "heard_no_name" });
             return void pauseLessonRef.current();
           }
+          // (L2, Dec 12: controlLine keeps the side-talk rule itself: "back up" / "again" with no name move nothing
+          // unless he is waiting on his own question)
           const ctl0 = ctx ? controlLine(text, ctx.waiting) : null;
           const ctl = ctl0 && (!ctx?.single || ctl0.kind === "repeat") ? ctl0 : null; // (no parts: no moves)
           if (ctl && partCtl.current) {
