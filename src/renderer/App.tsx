@@ -11,7 +11,7 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
-import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, isResume, isStop, MISSED, NO_WAIT, NOTHING_TO_RESUME, otherProblem, resumeSpot, type AnswerWait, type LessonDo, type WaitEvent } from "../main/lessonDecider";
+import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isResume, isStop, MISSED, NO_OFFER, NO_WAIT, NOTHING_TO_RESUME, otherProblem, resumeSpot, walkOffer, walkReply, type AnswerWait, type LessonDo, type WaitEvent, type WalkOffer } from "../main/lessonDecider";
 import { isEcho, isEchoOfAny } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
@@ -587,10 +587,13 @@ export default function App() {
    *  lesson. Never by a line he says. */
   const awaitingRef = useRef<AnswerWait>(NO_WAIT);
   const awaitNote = (ev: WaitEvent) => void (awaitingRef.current = answerWait(awaitingRef.current, ev));
-  /** How this lesson finishes, for skip ahead (the same event as finish()). */
-  const finishEv = useRef<WaitEvent>({ kind: "start" });
-  /** "Want me to walk through it?" after a second wrong answer: a spoken yes gets a new explanation. */
-  const walkAsk = useRef<{ at: number } | null>(null);
+  /** The lesson that is up, its mode and its wrap-up, for skip ahead. The finish event is worked out from it at
+   *  finish / skip ahead time (lessonDecider.finishEvent, W2 round 4): the fast look fills check_question late, on
+   *  this same lesson object, so it is never saved when the lesson starts. */
+  const finishCtx = useRef<{ lesson: MiloLesson | null; mode: MiloMode; outro?: string }>({ lesson: null, mode: "teach" });
+  /** "Want me to walk through it?" after a second wrong answer: a short spoken yes gets a new explanation. Any lesson
+   *  move closes it (lessonDecider.walkOffer). */
+  const walkRef = useRef<WalkOffer>(NO_OFFER);
   const lastSaid = useRef("");
   const lastSayAt = useRef(Date.now());
   const saidCount = useRef(0); // lines he has started saying (a lesson move that says nothing is caught by this)
@@ -956,7 +959,7 @@ export default function App() {
     partRun.current++;
     partCtl.current = null;
     workedAsk.current = null;
-    walkAsk.current = null;
+    walkRef.current = NO_OFFER;
     awaitingRef.current = NO_WAIT; // (no lesson: nothing is waited on)
     planRef.current = null;
     partNow.current = -1;
@@ -1176,10 +1179,10 @@ export default function App() {
       setPlan(plan);
       setLesson(L);
       awaitNote({ kind: "start" }); // (a new lesson: no answer is waited on yet)
-      walkAsk.current = null;
-      // (finish() and skip ahead send this one event: it arms the wait only in teach / help with a check question,
-      // never for a whole section's wrap-up)
-      finishEv.current = { kind: "finish", mode: m, check: !!L.check_question, section: !!opts.outro };
+      walkRef.current = walkOffer(walkRef.current, { kind: "start" });
+      // (finish() and skip ahead work out the one finish event from the LIVE lesson at that moment: it arms the wait
+      // only in teach / help with a check question, never for a whole section's wrap-up)
+      finishCtx.current = { lesson: L, mode: m, outro: opts.outro };
       if (sectionRef(L.topic)) softAnchor.current = { topic: L.topic, at: Date.now() }; // "move on" knows where they were
       interrupted.current = false;
       resumeRef.current = null;
@@ -1192,8 +1195,13 @@ export default function App() {
         const mine = () => id === runId.current && tok === partRun.current;
         keepNow();
         setFinished(true);
-        // the lesson's own finish: the ONE place (with skip ahead) the wait for his check question starts (W2 round 3)
-        if (mine()) awaitNote(finishEv.current);
+        // the lesson's own finish: the ONE place (with skip ahead) the wait for his check question starts (W2 round 3),
+        // from the check question as it is now (W2 round 4)
+        if (mine()) {
+          const fe = finishEvent(L, m, { outro: opts.outro });
+          awaitNote(fe);
+          walkRef.current = walkOffer(walkRef.current, fe);
+        }
         if (m === "do") {
           setMood("celebrating");
           setConfetti({ x: perch.x + MILO_W / 2, y: perch.y + 40, seed: Date.now() });
@@ -1294,6 +1302,7 @@ export default function App() {
         const tok = ++partRun.current;
         const mine = () => id === runId.current && tok === partRun.current;
         awaitNote({ kind: "move" }); // (nav, replay, resume, start over: the check question is no longer waited on)
+        walkRef.current = walkOffer(walkRef.current, { kind: "move" }); // (...and "Want me to walk through it?" is over)
         interrupted.current = false;
         cutRef.current = null; // (a new run: an older cut is not this line)
         resumeRef.current = null;
@@ -1773,7 +1782,11 @@ export default function App() {
     setRevealed(lesson.steps.length);
     setFinished(true);
     setMood("happy");
-    awaitNote(finishEv.current); // (the same event as finish(): a finished teach lesson with a check question waits)
+    // (the same event as finish(), from the lesson as it is now: a finished teach lesson with a check question waits)
+    const fc = finishCtx.current;
+    const fe = finishEvent(fc.lesson ?? lessonRef.current, fc.lesson ? fc.mode : lessonModeRef.current, { outro: fc.outro });
+    awaitNote(fe);
+    walkRef.current = walkOffer(walkRef.current, fe);
   };
 
   /** His check question and the lesson's answer: what a spoken answer is read against (W2 round 2). */
@@ -1797,18 +1810,23 @@ export default function App() {
    *  "that wasn't an answer" grades nothing and keeps the wait; a wrong answer leaves one more spoken try; a second
    *  wrong one ends the wait and he offers to walk through it. graded false = not a grade at all (the check or the
    *  practice set failed): he only says the line. */
-  const onFeedback = async (text: string, correct: boolean, how: { not_an_answer?: boolean; graded?: boolean } = {}) => {
+  const onFeedback = async (text: string, correct: boolean, how: { not_an_answer?: boolean; graded?: boolean; typed?: boolean } = {}) => {
     if (how.graded === false) {
       setMood("thinking");
       await say(text);
       setBubble(null);
       return setMood("happy");
     }
-    const r = afterCheck(awaitingRef.current, { correct, feedback: text, not_an_answer: how.not_an_answer });
+    const r = afterCheck(awaitingRef.current, { correct, feedback: text, not_an_answer: how.not_an_answer }, { typed: !!how.typed });
     awaitingRef.current = r.wait;
-    bb("lesson_answer", { graded: r.graded, correct: r.graded && correct, retry: r.wait.on, offerHelp: r.offerHelp });
+    bb("lesson_answer", { graded: r.graded, correct: r.graded && correct, retry: r.wait.on, offerHelp: r.offerHelp, typed: !!how.typed });
     if (!r.graded) {
-      // (not an answer: nothing is said, and he keeps waiting)
+      // (not an answer: he keeps waiting. Said, nothing is said (it may have been room talk); typed, one short line.)
+      if (r.say) {
+        await say(r.say);
+        setBubble(null);
+      }
+      setMood("happy"); // (back from the checking look)
       if (voiceSession.current) listen();
       return;
     }
@@ -1818,12 +1836,12 @@ export default function App() {
       setConfetti({ x: posRef.current.x + MILO_W / 2, y: posRef.current.y + 40, seed: Date.now() });
     } else setMood("thinking");
     if (r.offerHelp) {
-      walkAsk.current = { at: Date.now() };
+      walkRef.current = walkOffer(walkRef.current, { kind: "offer", at: Date.now() });
       setOffer({
         seen: "",
         options: [
-          { label: "Walk me through it", say: "", run: () => ((walkAsk.current = null), void reexplain(!!voiceSession.current)) },
-          { label: "No thanks", say: "", run: () => void (walkAsk.current = null) },
+          { label: "Walk me through it", say: "", run: () => ((walkRef.current = NO_OFFER), void reexplain(!!voiceSession.current)) },
+          { label: "No thanks", say: "", run: () => void (walkRef.current = NO_OFFER) },
         ],
       });
     }
@@ -4606,7 +4624,7 @@ export default function App() {
     const whole = wholeBox.current;
     if (!L || !whole) return;
     awaitNote({ kind: "gave_up" }); // ("I don't know", "explain it differently": a new explanation, not a grade)
-    walkAsk.current = null;
+    walkRef.current = walkOffer(walkRef.current, { kind: "gave_up" });
     const plan = planRef.current ?? planLesson(L, whole);
     const multi = isMulti(plan);
     const part = Math.min(Math.max(0, partNow.current), plan.parts.length - 1);
@@ -4681,34 +4699,38 @@ export default function App() {
       return true;
     }
     if (!lessonRef.current) return false;
-    // "Want me to walk through it?" (after a second wrong answer): yes = a new explanation of the part
-    const wk = walkAsk.current;
-    if (wk && Date.now() - wk.at < 90e3) {
-      const a = text.toLowerCase().replace(/[^a-z' ]+/g, " ").trim();
-      const yes = /^(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|walk me through it|show me)\b/.test(a);
-      const no = /^(no|nope|nah|never ?mind|i'?m good|no thanks)\b/.test(a);
-      if (yes || no) {
-        bb("route_instant", { text, kind: "walk_through", yes });
-        walkAsk.current = null;
-        chipsRef.current = null;
-        setOffer(null);
-        if (yes) void reexplain(spoken);
-        else void say("Okay. Ask me about any step.").then(() => setBubble(null));
-        return true;
-      }
+    // "Want me to walk through it?" (after a second wrong answer): yes = a new explanation of the part. Only a short
+    // reply while the offer is open (lessonDecider.walkReply, W2 round 4): "yes but why is it three days" is a question.
+    const wk = walkRef.current;
+    const wr = walkReply(text, wk.open && Date.now() - wk.at < 90e3);
+    if (wr) {
+      const yes = wr === "yes";
+      bb("route_instant", { text, kind: "walk_through", yes });
+      walkRef.current = NO_OFFER;
+      chipsRef.current = null;
+      setOffer(null);
+      if (yes) void reexplain(spoken);
+      else void say("Okay. Ask me about any step.").then(() => setBubble(null));
+      return true;
     }
     const wa = workedAsk.current;
-    if (wa && Date.now() - wa.at < 90e3) {
-      const a = text.toLowerCase().replace(/[^a-z' ]+/g, " ").trim();
-      const yes = /^(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|do it|show me|go for it|worked example|show (me )?(a |the )?worked example)\b/.test(a);
-      const no = /^(no|nope|nah|never ?mind|i'?m good|no thanks)\b/.test(a);
-      if (yes || no) {
-        bb("route_instant", { text, kind: "worked_example", yes });
-        workedAsk.current = null;
-        chipsRef.current = null;
-        setOffer(null);
-        if (yes) void reexplain(spoken, true);
-        else void say("Okay. Tell me which bit is confusing and I'll take just that.").then(() => setBubble(null));
+    const wr2 = walkReply(text, !!wa && Date.now() - wa.at < 90e3); // (the same short-reply rule as the walk-through)
+    if (wr2) {
+      const yes = wr2 === "yes";
+      bb("route_instant", { text, kind: "worked_example", yes });
+      workedAsk.current = null;
+      chipsRef.current = null;
+      setOffer(null);
+      if (yes) void reexplain(spoken, true);
+      else void say("Okay. Tell me which bit is confusing and I'll take just that.").then(() => setBubble(null));
+      return true;
+    }
+    // thinking talk while his check question waits ("let me think", "hmm", "one sec"): nothing at all, decided on
+    // this Mac with no router call (lessonDecider.decideOnMac, W2 round 4)
+    if (awaitingRef.current.on) {
+      const st0 = lessonState();
+      if (st0 && decideOnMac(text, st0)?.do === "none") {
+        bb("route_instant", { kind: "lesson_thinking", chars: text.length });
         return true;
       }
     }
@@ -5563,6 +5585,7 @@ export default function App() {
       d = decideLesson(text, st, rt, { trusted: false, fromText: canDoFromText() });
     }
     bb("lesson_line", { how, do: d.do, chars: text.length }); // (never the words)
+    if (d.do === "none") return; // (thinking talk while he waits on the answer: nothing at all, not even a mood)
     if (d.do === "leave") {
       // not about this lesson after all: nothing happens with it. If he was talked over (he stopped), he says how
       // to reach him; if he was only waiting, he keeps waiting.
@@ -5614,6 +5637,7 @@ export default function App() {
         lessonSure.current = null;
         const d = lessonDecision.current ?? decideLesson(text, st, rt, { trusted: sure, fromText: canDoFromText() });
         lessonDecision.current = null;
+        if (d.do === "none") return; // (thinking talk while he waits on the answer: nothing at all, W2 round 4)
         const plan = st.plan;
         const ctl = partCtl.current;
         const cur = plan.parts[st.cur] ?? null;
@@ -7499,6 +7523,17 @@ export default function App() {
             look(m, lastRequest.current, wholeBox.current ?? box);
           }}
           onFeedback={onFeedback}
+          grading={{
+            say: (t: string) => say(t).then(() => setBubble(null)),
+            mood: (md: string) => setMood(md as Mood),
+            // (captured when the check starts: a grade that comes back after a move, a new lesson or a close is dropped)
+            alive: () => {
+              const id = runId.current;
+              const tok = partRun.current;
+              const L = lessonRef.current;
+              return () => id === runId.current && tok === partRun.current && L === lessonRef.current;
+            },
+          }}
           onMic={talk}
           listening={earState === "hearing" || (earState === "waiting" && ears.current?.mode === "once")}
         />

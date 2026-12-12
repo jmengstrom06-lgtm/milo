@@ -1,5 +1,6 @@
 import { forwardRef, useImperativeHandle, useState } from "react";
 import MathText, { stripMath } from "./MathText";
+import { gradeFlow } from "../main/lessonParts";
 
 type Props = {
   lesson: MiloLesson;
@@ -13,8 +14,12 @@ type Props = {
   onSkip: () => void;
   onClose: () => void;
   onSwitchMode: (m: MiloMode) => void;
-  /** how.not_an_answer: the grader said it was not an answer (nothing graded); how.graded false: not a grade at all */
-  onFeedback: (text: string, correct: boolean, how?: { not_an_answer?: boolean; graded?: boolean }) => void;
+  /** how.not_an_answer: the grader said it was not an answer (nothing graded); how.graded false: not a grade at all;
+   *  how.typed: the answer was typed here (not said) */
+  onFeedback: (text: string, correct: boolean, how?: { not_an_answer?: boolean; graded?: boolean; typed?: boolean }) => void;
+  /** How a check sounds while it runs (lessonParts.gradeFlow, W2 round 4): his lines, his look, and alive() taken when
+   *  the check starts, which says whether that lesson is still the one up. */
+  grading?: { say: (text: string) => unknown; mood: (m: string) => void; alive: () => () => boolean };
   onMic: () => void;
   listening: boolean;
 };
@@ -43,9 +48,17 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
     const a = (spoken ?? answer).trim();
     if (!a || checking) return;
     if (spoken) setAnswer(spoken);
-    setChecking(true);
-    const r = await window.milo.check(lesson, a);
-    setChecking(false);
+    const typed = spoken === undefined; // (typed in the box here, not said)
+    // (thinking at once, a short line at ~2 s, a spoken give-up at ~8 s, and never stuck "checking"; a grade that
+    // comes back after the lesson changed is dropped)
+    const g = p.grading;
+    const r = await gradeFlow(() => window.milo.check(lesson, a), {
+      say: g?.say ?? (() => undefined),
+      mood: g?.mood ?? (() => undefined),
+      checking: setChecking,
+      alive: g ? g.alive() : () => true,
+    });
+    if (!r) return; // (gave up or the lesson changed: gradeFlow already said what was needed)
     if (!r.ok) {
       setFeedback({ text: r.text, correct: false });
       return p.onFeedback(r.text, false, { graded: false }); // (the check failed: nothing was graded)
@@ -53,11 +66,11 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
     if (r.data.not_an_answer) {
       // the grader (the AI judge) heard no answer in it: nothing graded, nothing shown (W2 round 3)
       if (spoken) setAnswer("");
-      return p.onFeedback(r.data.feedback ?? "", false, { not_an_answer: true });
+      return p.onFeedback(r.data.feedback ?? "", false, { not_an_answer: true, typed });
     }
     setFeedback({ text: r.data.feedback, correct: r.data.correct });
     if (r.data.correct) setShowAnswer(true);
-    p.onFeedback(r.data.feedback, r.data.correct);
+    p.onFeedback(r.data.feedback, r.data.correct, { typed });
   };
 
   const loadPractice = async () => {

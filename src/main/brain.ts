@@ -492,12 +492,61 @@ Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Ne
 }
 /** The numbers in a line ("$3,200" = 3200, "0.94"). */
 const numbersIn = (s: string) => (String(s ?? "").replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
-/** The steps with every step that shows a number of the hidden answer (one not printed in the problem) left out. (pure) */
+/** The part's final value (W2 round 4): the number after the last "=" (or "≈") in the answer ("3 days × $950 =
+ *  $2,850" -> 2850, "... = 600 s = 10 minutes" -> 10), else its first number. null = no number. (pure) */
+export function finalValue(answer: string): number | null {
+  const a = String(answer ?? "");
+  const cut = Math.max(a.lastIndexOf("="), a.lastIndexOf("≈"));
+  const after = cut >= 0 ? numbersIn(a.slice(cut + 1)) : [];
+  const n = after.length ? after[0] : numbersIn(a)[0];
+  return n === undefined || !Number.isFinite(n) ? null : n;
+}
+const W_ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const W_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+/** A whole number in words ("six hundred seventy" for 670), up to the billions. (pure) */
+function intWords(n: number): string {
+  if (n < 20) return W_ONES[n];
+  if (n < 100) return `${W_TENS[Math.floor(n / 10)]}${n % 10 ? ` ${W_ONES[n % 10]}` : ""}`;
+  if (n < 1000) return `${W_ONES[Math.floor(n / 100)]} hundred${n % 100 ? ` ${intWords(n % 100)}` : ""}`;
+  for (const [size, name] of [[1e9, "billion"], [1e6, "million"], [1e3, "thousand"]] as const) {
+    if (n >= size) return `${intWords(Math.floor(n / size))} ${name}${n % size ? ` ${intWords(n % size)}` : ""}`;
+  }
+  return String(n);
+}
+/** The value in words, as it may be said ("twenty four point one eight"). "" when it can't be said that way. */
+function valueWords(v: number): string {
+  if (!Number.isFinite(v) || v < 0 || v >= 1e12) return "";
+  const [i, d] = String(v).split(".");
+  const whole = intWords(Number(i));
+  return d ? `${whole} point ${d.split("").map((c) => W_ONES[Number(c)]).join(" ")}` : whole;
+}
+/** The rounded forms of a value that still give it away (24.2 and 24 for 24.18; a small value is not rounded to a
+ *  whole number, which would be any count in the working). (pure) */
+function roundedForms(v: number): number[] {
+  const dec = (String(v).split(".")[1] ?? "").length;
+  const out = new Set<number>([v]);
+  for (let d = dec - 1; d >= 0; d--) {
+    if (d === 0 && Math.abs(v) < 10) continue;
+    out.add(Number(v.toFixed(d)));
+  }
+  return [...out];
+}
+const wordsOf = (s: string) => ` ${String(s ?? "").toLowerCase().replace(/-/g, " ").replace(/[^a-z ]+/g, " ").replace(/\band\b/g, " ").replace(/\s+/g, " ").trim()} `;
+/** The steps with every step that shows the part's FINAL value left out (W2 round 4): the value itself, its rounded
+ *  forms or its words. The working (other numbers in the answer) always stays, and nothing is hidden when the final
+ *  value is printed in the problem. (pure) */
 export function hideAnswer<S extends { say: string; write: string }>(steps: S[], answer: string, problem: string): S[] {
+  const v = finalValue(answer);
+  if (v === null) return steps;
   const printed = new Set(numbersIn(problem));
-  const hidden = numbersIn(answer).filter((n) => !printed.has(n));
-  if (!hidden.length) return steps;
-  return steps.filter((s) => !numbersIn(`${s.say} ${s.write}`).some((n) => hidden.includes(n)));
+  if (printed.has(v)) return steps;
+  const forms = roundedForms(v).filter((n) => !printed.has(n));
+  const said = valueWords(v);
+  return steps.filter((s) => {
+    const line = `${s.say} ${s.write}`;
+    if (numbersIn(line).some((n) => forms.includes(n))) return false;
+    return !(said && wordsOf(line).includes(` ${said} `));
+  });
 }
 
 export async function teachFromScreen(

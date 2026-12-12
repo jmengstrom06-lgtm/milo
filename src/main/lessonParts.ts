@@ -305,6 +305,72 @@ export async function fillAloud<T>(label: string, fill: () => Promise<T>, h: { s
   }
 }
 
+/** When the grade of his check question is slow: a short line, then he gives up (W2 round 4). */
+export const GRADE_SLOW_MS = 2000;
+export const GRADE_GIVE_UP_MS = 8000;
+export const GRADE_SLOW_LINE = "Checking your answer.";
+export const GRADE_GIVE_UP_LINE = "Sorry, I couldn't check that one. Try it again?";
+/**
+ * Grade the student's answer with the timing a person expects (W2 round 4): the notebook shows "checking" and he
+ * looks thoughtful at once; nothing is said in the first second; a short line at ~2 s if the grade is not back; at
+ * ~8 s a spoken give-up, "checking" off and no grade (null). A grade that comes back after that, or after the lesson
+ * changed (alive() false), is dropped and nothing is said. A check that fails: back to idle, no grade. "checking"
+ * always ends off.
+ */
+export function gradeFlow<R>(check: () => Promise<R>, h: { say: (text: string) => unknown; mood: (m: string) => void; checking: (on: boolean) => void; alive: () => boolean }, t: { slowMs?: number; giveUpMs?: number } = {}): Promise<R | null> {
+  const live = () => {
+    try {
+      return h.alive();
+    } catch {
+      return false;
+    }
+  };
+  const say = (line: string) => {
+    try {
+      void Promise.resolve(h.say(line)).catch(() => {});
+    } catch {
+      /* a line that can't be said never stops the grade */
+    }
+  };
+  h.checking(true);
+  h.mood("thinking");
+  return new Promise<R | null>((resolve) => {
+    let done = false;
+    const end = (v: R | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(slow);
+      clearTimeout(giveUp);
+      h.checking(false);
+      resolve(v);
+    };
+    const slow = setTimeout(() => {
+      if (!done && live()) say(GRADE_SLOW_LINE);
+    }, t.slowMs ?? GRADE_SLOW_MS);
+    const giveUp = setTimeout(() => {
+      if (done) return;
+      if (live()) {
+        say(GRADE_GIVE_UP_LINE);
+        h.mood("idle");
+      }
+      end(null);
+    }, t.giveUpMs ?? GRADE_GIVE_UP_MS);
+    let work: Promise<R>;
+    try {
+      work = Promise.resolve(check());
+    } catch (e) {
+      work = Promise.reject(e);
+    }
+    work.then(
+      (v) => end(live() ? v : null),
+      () => {
+        if (!done && live()) h.mood("idle");
+        end(null);
+      }
+    );
+  });
+}
+
 /**
  * Say the lesson from a part on, in problem order. Teach and hint modes stop after each part and ask
  * "Ready for part B?"; do mode (and a nonstop set) flows on through the parts.

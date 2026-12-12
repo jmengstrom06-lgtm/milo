@@ -63,6 +63,7 @@ export type LessonDo =
   | { do: "do_it"; part: string } // part = the label to do ("" = the part he is on)
   | { do: "say"; say: string } // he says one line and the lesson stays as it is
   | { do: "answer"; text: string } // the student's answer to his check question: graded
+  | { do: "none" } // thinking talk while he waits on the answer ("let me think", "hmm", "one sec"): nothing at all
   | { do: "leave" }; // not about this lesson: the usual road (another problem, research, close...; otherProblem says which problem was named)
 
 /** His line when "do it" came from a line that may not be the student's. */
@@ -238,7 +239,7 @@ const giveUpNorm = (t: string) =>
  *  grade. (pure) */
 export function givesUp(text: string): boolean {
   const t = giveUpNorm(text);
-  return /^(?:(?:um|uh|honestly|sorry|man|ugh) )*(?:i (?:really |honestly |just )?(?:don'?t|do not) know(?: how(?: to do (?:it|this|that|this one))?)?|(?:i'?m |i am )?(?:really |honestly )?not (?:really |too |totally )?sure|(?:i'?ll |i )?pass|i don'?t know (?:it|that|this|the answer)|idk|dunno|no idea|i (?:have|got) no idea|no clue|i (?:have|got) no clue|i (?:have|got) nothing|i give up|i quit|give up|i'?m stuck|i am stuck|stuck|i'?m lost on this one|i (?:really )?(?:don'?t|do not) remember|i forgot|i forget|i can'?t remember|i'?m blanking|blanking)$/.test(t);
+  return /^(?:(?:um|uh|honestly|sorry|man|ugh) )*(?:i (?:really |honestly |just )?(?:don'?t|do not) know(?: how(?: to do (?:it|this|that|this one))?)?|(?:i'?m |i am )?(?:really |honestly )?not (?:really |too |totally )?sure|(?:i'?ll |i )?pass|i don'?t know (?:it|that|this|the answer)|idk|dunno|no idea|i (?:have|got) no idea|no clue|i (?:have|got) no clue|i (?:have|got) nothing|i give up|i quit|give up|i'?m stuck|i am stuck|stuck|i'?m lost on this one|i (?:really )?(?:don'?t|do not) remember|i forgot|i forget|i can'?t remember|i'?m blanking|blanking|beats me|search me|no idea honestly|no clue honestly)(?: (?:honestly|really|tbh|to be honest|man|dude))?$/.test(t);
 }
 /** Talk that is never an answer, whatever was asked: thinking, stalling, giving up, sorry, thanks, room talk. (pure) */
 function neverAnswer(lower: string): boolean {
@@ -253,11 +254,46 @@ function neverAnswer(lower: string): boolean {
 /** Room talk (W2 round 3): a name called across the room ("Jessica"), or the time and plans ("it's 5 o'clock",
  *  "pizza tonight"). Never a candidate answer, with a digit or without. (pure) */
 const NAME_CALLS = new Set("jessica jess sarah emily emma olivia ava sophia mia abigail ashley hannah lauren megan rachel samantha alexis kayla brianna chloe natalie zoe ella anna isabella amanda nicole stephanie jennifer michelle kelly brittany tyler jacob michael matthew joshua christopher andrew daniel ethan joseph ryan nicholas anthony david james john robert william logan noah liam mason jayden aiden lucas caleb nathan brandon justin kevin jason eric adam alex sam ben jake josh chris matt mike nick dan tom tim zach kyle sean cody evan connor luke owen hunter mom mommy mama dad daddy papa bro dude sis grandma grandpa babe".split(" "));
-function roomTalk(lower: string): boolean {
+function roomTalk(lower: string, keyText = ""): boolean {
   const t = lower.replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (/\b(?:o'?clock|tonight|tomorrow|yesterday|this weekend|later today|for dinner|for lunch)\b/.test(t)) return true;
   const w = t.replace(/^(?:hey|yo|hi|oh|um|uh) /, "").replace(/ (?:stop|wait|hold on|come here|one sec|one second|hi|hey)$/, "").split(" ");
-  return w.length === 1 && NAME_CALLS.has(w[0].replace(/'s$/, ""));
+  if (w.length !== 1) return false;
+  const name = w[0].replace(/'s$/, "");
+  // (W2 round 4: a word in his check question, the lesson's answer or the problem is never a name: "SAM" answers
+  // "TAM, SAM, or SOM?")
+  return NAME_CALLS.has(name) && !keyWords(keyText).has(name);
+}
+/** The words of his check question, the lesson's answer and the problem, lower case. */
+function keyWords(keyText: string): Set<string> {
+  return new Set(String(keyText ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").split(" ").filter(Boolean));
+}
+/** Is his check question a yes / no one ("does a lower churn rate raise CLV? Yes")? Its answer is yes or no, or it
+ *  starts like one ("does", "is", "can"...). (pure) */
+function yesNoCheck(answerKey: string): boolean {
+  const k = String(answerKey ?? "").trim();
+  if (!k) return false;
+  const q = k.includes("?") ? k.slice(0, k.lastIndexOf("?")) : k;
+  const ans = k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "";
+  if (/^\s*(?:yes|no)\b/i.test(ans)) return true;
+  const last = q.split(/[.!:;]\s+/).pop() ?? q;
+  return /^\s*(?:so,? |and |now,? |then,? )?(?:does|do|did|is|are|was|were|can|could|will|would|should|has|have|had)\b/i.test(last);
+}
+/** The lesson's answer is a word the line names ("WHERE", "where clause", "it's WHERE" to "which SQL clause...?
+ *  WHERE"): the word is the lesson's answer (after his question) or printed in capitals in his question or the
+ *  problem. Then a word that would start a question ("where") is the answer itself. (pure) */
+function keywordAnswer(lower: string, key: { answerKey?: string; problemText?: string }): string | null {
+  const t = lower.replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const m = t.match(/^(?:(?:it'?s|it is|that'?s|i think it'?s|the)\s+)?(?:the\s+)?([a-z]+)(?:\s+(?:clause|keyword|statement|command|one))?$/);
+  if (!m) return null;
+  const w = m[1];
+  // (only a word that would otherwise start a question or a request: anything else takes the usual road)
+  if (!ASKS.test(w) || isStop(w) || isResume(w) || parseLessonNav(w, {})) return null;
+  const k = String(key.answerKey ?? "");
+  const ans = k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "";
+  const inAnswer = keyWords(ans).has(w);
+  const caps = new RegExp(`\\b${w.toUpperCase()}\\b`).test(`${k} ${key.problemText ?? ""}`) && w.length >= 2;
+  return inAnswer || caps ? w : null;
 }
 /** A real signal that a line answers his check question (W2 round 2): a number (digits or words), a letter or
  *  option, "the second one", true / false, or a word from his question, the lesson's answer or the problem. */
@@ -292,23 +328,27 @@ export function spokenAnswer(raw: string, key: { answerKey?: string; problemText
   }
   const text = said.replace(/[.!]+$/, "").trim();
   const lower = text.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ");
+  // (W2 round 4: "WHERE" / "where clause" / "it's WHERE" when WHERE is the lesson's answer word: the answer, not a
+  // question. "where is that?" still asks.)
+  if (lower && String(key.answerKey ?? "").trim() && keywordAnswer(lower, key) !== null) return text;
   if (!lower || isQuestion(text) || isStop(text) || isResume(text) || isReexplain(text) || isDoIt(text) || parseLessonNav(text, {})) return null;
   if (/\b(?:problem|question|exercise|next|previous|another)\b/.test(lower) || askedNumbers(text)) return null; // ("now 77", "and 77": another problem asked for)
   const keyed = !!String(key.answerKey ?? "").trim();
-  const YES_NO = /^(?:yes|yeah|yep|yup|no|nope|nah)$/;
+  // ("sure" answers a yes / no check question, W2 round 4; to any other it is a nod)
+  const YES_NO = yesNoCheck(key.answerKey ?? "") ? /^(?:yes|yeah|yep|yup|sure|no|nope|nah)$/ : /^(?:yes|yeah|yep|yup|no|nope|nah)$/;
   const keyText = `${key.answerKey ?? ""} ${key.problemText ?? ""}`;
   // "slower" may BE the answer ("faster or slower?"): with a key, only when his question or the problem has the word
   if (talkSpeedAsked(lower) !== null && !(isBareSpeed(lower) && (!keyed || hasSignal(lower.replace(/^too /, ""), keyText)))) return null;
   // "the answer is 42 because…" / "I got 0.69": what comes after it, whatever the length (as before)
   const strong = lower.match(/(?:the answer is|answer is|my answer is|i got|i get)\s+(.+)/);
   if (strong && !neverAnswer(strong[1])) return text.slice(text.length - strong[1].length).trim();
-  if (neverAnswer(lower) || roomTalk(lower)) return null;
+  if (neverAnswer(lower) || roomTalk(lower, keyText)) return null;
   if (/\bpart\b/.test(lower)) return null; // ("part c" moves; "I got 4500 for part d" above still answers)
   const body = lower.replace(/^(?:(?:so|ok|okay|um|uh|well|yeah|hmm|alright|oh|milo|i think|i guess|maybe|probably),? )*/, "");
   const weak = body.match(/^(?:it'?s|it is|that'?s|that is|equals)\s+(.+)/);
   const ans = weak ? weak[1] : body;
   // (with his question known, a bare yes or no goes to the grader: "does a lower churn rate raise CLV?")
-  if (!ans || (NOT_AN_ANSWER.test(ans) && !(keyed && YES_NO.test(ans))) || ASKS.test(ans) || neverAnswer(ans) || roomTalk(ans)) return null;
+  if (!ans || (NOT_AN_ANSWER.test(ans) && !(keyed && YES_NO.test(ans))) || ASKS.test(ans) || neverAnswer(ans) || roomTalk(ans, keyText)) return null;
   // room talk about himself or someone else ("I hate accounting", "my mom's calling", "we're getting pizza")
   if (!weak && /^(?:i|i'm|im|i've|i'll|i'd|me|my|mine|we|we're|you|you're|he|she|they|mom|mom's|dad|dad's|bro|dude)\b/.test(ans)) return null;
   if (ans.split(" ").length > 7) return null; // (a longer line is talk, not an answer)
@@ -326,9 +366,21 @@ function move(st: LessonState, nav: Nav): LessonDo {
   return "go" in mv ? { do: "nav", nav } : { do: "say", say: mv.say };
 }
 
+/** Thinking talk while he waits on the answer: "let me think", "hmm", "okay", "one sec", "hmm, let me think". A whole
+ *  line of it and nothing else (W2 round 4). (pure) */
+export function isThinkingTalk(text: string): boolean {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!t) return false;
+  const BIT = String.raw`(?:hmm+|hm+|mm+|um+|uh+|uhh+|er+|okay|ok|alright|all right|so|well|oh|let me think|let me see|let me think about it|let me figure it out|let me work it out|one sec|one second|one moment|a sec|just a sec|just a second|give me a sec|give me a second|give me a minute|thinking|i'?m thinking|still thinking|i'?m still thinking|i'?m working on it|working on it)`;
+  return new RegExp(`^${BIT}(?: ${BIT})*$`).test(t);
+}
+
 /** What a line surely means, decided on this Mac with no AI. null = the wording needs the router.
  *  (The same parsers the app has always used for exact controls; this is only the one place they are asked.) */
 export function decideOnMac(text: string, st: LessonState, trusted = false): LessonDo | null {
+  // thinking talk while his check question waits: nothing at all, no router (W2 round 4: "one sec" here is the
+  // student thinking, not a stop; not waiting, it still stops)
+  if (st.awaitingAnswer && isThinkingTalk(text)) return { do: "none" };
   if (isStop(text)) return { do: "stop" };
   if (isReexplain(text)) return { do: "explain_again" };
   // "I don't know" / "I give up" while his check question waits: help (a new explanation), never a grade (W2 round 2)
@@ -467,13 +519,58 @@ export function answerWait(prev: AnswerWait, ev: WaitEvent): AnswerWait {
       return prev;
   }
 }
+/** The lesson's finish event, worked out at finish() / skip ahead time from the LIVE lesson (W2 round 4: the fast
+ *  look fills check_question late, on the same object, so it is never saved when the lesson starts). (pure) */
+export function finishEvent(lesson: { check_question?: string | null } | null | undefined, mode: "teach" | "help" | "do", opts: { outro?: string } = {}): WaitEvent {
+  return { kind: "finish", mode, check: !!String(lesson?.check_question ?? "").trim(), section: !!opts.outro };
+}
 /** His line after a second wrong answer. */
 export const OFFER_WALKTHROUGH = "Want me to walk through it?";
+/** "Want me to walk through it?": open from the offer until any lesson move (W2 round 4). */
+export type WalkOffer = { readonly open: boolean; readonly at: number };
+export const NO_OFFER: WalkOffer = Object.freeze({ open: false, at: 0 });
+/** The offer after an event: { kind: "offer" } opens it; a move, a new lesson, giving up or a finish closes it; a
+ *  said line (or a grade) never changes it. (pure) */
+export function walkOffer(prev: WalkOffer, ev: WaitEvent | { kind: "offer"; at: number }): WalkOffer {
+  switch (ev.kind) {
+    case "offer":
+      return { open: true, at: ev.at };
+    case "move":
+    case "start":
+    case "gave_up":
+    case "finish":
+      return NO_OFFER;
+    default:
+      return prev;
+  }
+}
+/** A yes or a no to "Want me to walk through it?" (or to the worked-example offer): only a short reply (4 words at
+ *  most, never a question) while the offer is open. "Yeah, walk me through it" is a yes; "yes but why is it three
+ *  days" is not a reply to it. (pure) */
+export function walkReply(text: string, offerOpen: boolean): "yes" | "no" | null {
+  if (!offerOpen) return null;
+  const raw = String(text ?? "").trim();
+  if (!raw || /\?\s*$/.test(raw)) return null;
+  const t = raw.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim().replace(/^(?:(?:hey|ok|okay) )?(?:milo|mylo) /, "").replace(/ (?:milo|mylo)$/, "");
+  if (!t || isQuestion(t)) return null;
+  const YES_WORD = String.raw`(?:yes|yeah|yep|yup|ya|sure|ok|okay|alright|all right|please)`;
+  const YES_PHRASE = String.raw`(?:walk me through it|walk me through|walk through it|go through it|show me|show me how|go ahead|do it|go for it|let'?s do it|lets do it|yes please|please do|sounds good|worked example|show me a worked example|show a worked example|show me the worked example)`;
+  const NO = /^(?:no|nope|nah|no thanks|no thank you|nah thanks|never ?mind|i'?m good|i'?m okay|i'?m ok|not now|that'?s okay|that'?s ok|it'?s okay|i got it|i'?m fine)$/;
+  const yes = new RegExp(`^(?:${YES_WORD}(?: ${YES_WORD})?|(?:${YES_WORD} )?${YES_PHRASE}(?: please)?)$`);
+  const words = t.split(" ").length;
+  // ("yeah walk me through it": a yes word and the offer's own words; anything else must be 4 words at most)
+  if (yes.test(t) && (words <= 4 || new RegExp(`^${YES_WORD} ${YES_PHRASE}$`).test(t))) return "yes";
+  if (words <= 4 && NO.test(t)) return "no";
+  return null;
+}
+/** His line when a TYPED answer was not an answer (W2 round 4): a short line, never silence. */
+export const NOT_HEARD_ANSWER = "I didn't catch an answer there. What do you get?";
 /** What the app does with the grader's reply (W2 round 3). "That wasn't an answer" (not_an_answer): nothing is
- *  graded, nothing is said, and the wait (and the retry) stays. Otherwise the grade moves the wait, he says the
- *  feedback, and after the second wrong answer he offers to walk through it. (pure) */
-export function afterCheck(prev: AnswerWait, r: { correct: boolean; feedback: string; not_an_answer?: boolean }): { wait: AnswerWait; graded: boolean; say: string; offerHelp: boolean } {
-  if (r.not_an_answer) return { wait: prev, graded: false, say: "", offerHelp: false };
+ *  graded and the wait (and the retry) stays; said, nothing is said (it may have been room talk), typed, he says
+ *  NOT_HEARD_ANSWER (W2 round 4). Otherwise the grade moves the wait, he says the feedback, and after the second
+ *  wrong answer he offers to walk through it. (pure) */
+export function afterCheck(prev: AnswerWait, r: { correct: boolean; feedback: string; not_an_answer?: boolean }, how: { typed?: boolean } = {}): { wait: AnswerWait; graded: boolean; say: string; offerHelp: boolean } {
+  if (r.not_an_answer) return { wait: prev, graded: false, say: how.typed ? NOT_HEARD_ANSWER : "", offerHelp: false };
   const wait = answerWait(prev, { kind: "graded", correct: !!r.correct });
   const offerHelp = !r.correct && prev.on && !wait.on;
   const feedback = String(r.feedback ?? "").trim();
