@@ -185,8 +185,12 @@ export function planLesson(lesson: LessonLike, box: PBox, rawParts: RawPart[] = 
     parts[0].steps = [];
   }
   const taught = parts.filter((p) => p.steps.length);
-  // one part taught ("just do part b"): the box sits on that part and still reads "Part B of 3"
-  return { parts: taught, order: taught.flatMap((p) => p.steps), problem, total: parts.length, note: "", why: taught.length < 2 ? "one_part_taught" : "ok" };
+  // One part taught ("just do part b"): the box sits on that part and still reads "Part B of 3".
+  if (taught.length < 2) return { parts: taught, order: taught.flatMap((p) => p.steps), problem, total: parts.length, note: "", why: "one_part_taught" };
+  // A lesson on several parts keeps every printed part, with or without lines (W2, Dec 12: a part the AI wrote no
+  // lines for was dropped here, so "next" from B went to D and "part C" got "I only see parts A to E"). A part with
+  // no lines is worked out when he gets to it (runParts: fillPart, or the run ends naming it), never skipped.
+  return { parts, order: parts.flatMap((p) => p.steps), problem, total: parts.length, note: "", why: taught.length < parts.length ? "part_without_lines" : "ok" };
 }
 
 export const isMulti = (plan: LessonPlan | null | undefined) => !!plan && plan.parts.length > 1;
@@ -241,6 +245,7 @@ export type RunEnd =
   | { end: "done" } // every part said
   | { end: "waiting"; next: number } // teach: "Ready for part B?" asked, waiting for "next"
   | { end: "interrupted"; step: number } // they barged in: `step` is where to pick back up
+  | { end: "missing"; part: number } // a printed part has no lines and fillPart could not work it out (or there is none): the caller says so or works it out
   | { end: "cancelled" };
 export type RunDeps = {
   /** A lesson still being written (LiveLesson.waitFor): resolves true once step k of part p exists, false when
@@ -256,8 +261,39 @@ export type RunDeps = {
   onStep: (step: number) => void;
   /** the box moved to a part (called from a chunk-start event only) */
   onPart: (part: number, box: PBox) => void;
+  /** A printed part has no lines and none are coming: work it out (the lines are added to plan.parts[part].steps
+   *  and to steps, in place). true = it now has lines. Without it, the run ends naming the part ("missing"). */
+  fillPart?: (part: number) => Promise<boolean>;
 };
 export const readyLine = (label: string) => `Ready for part ${label}?`;
+/** How long a part may be worked out in silence before he says he is still on it. */
+export const FILL_NUDGE_MS = 7000;
+/**
+ * Work out a part out loud (W2 round 2: "Let me work out part C." and then nothing for up to 20 s). He says so right
+ * away and looks like he is thinking; if the fill has not come back within FILL_NUDGE_MS he says "Still working on
+ * it." once. Returns what the fill returns (a failed fill fails here too).
+ */
+export async function fillAloud<T>(label: string, fill: () => Promise<T>, h: { say: (text: string) => unknown; mood: (m: string) => void }, nudgeMs = FILL_NUDGE_MS): Promise<T> {
+  const say = (t: string) => {
+    try {
+      void Promise.resolve(h.say(t)).catch(() => {});
+    } catch {
+      /* a line that can't be said never stops the fill */
+    }
+  };
+  say(`Let me work out part ${label}.`);
+  h.mood("thinking");
+  let done = false;
+  const timer = setTimeout(() => {
+    if (!done) say("Still working on it.");
+  }, nudgeMs);
+  try {
+    return await fill();
+  } finally {
+    done = true;
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Say the lesson from a part on, in problem order. Teach and hint modes stop after each part and ask
@@ -270,6 +306,18 @@ export async function runParts(
   o: { mode: "teach" | "help" | "do"; fromPart: number; fromStep?: number; only?: boolean; flow?: boolean },
   d: RunDeps
 ): Promise<RunEnd> {
+  // A part with no lines is never skipped in silence when the lesson is on several parts (W2, Dec 12: B went
+  // straight into D). A lesson for ONE part ("teach me part b") has nothing else to say: the other printed parts
+  // were not asked for, as before.
+  const asked = () => plan.parts.filter((q) => q.steps.length > 0).length >= 2;
+  const tried = new Set<number>();
+  /** Work out part p (once). true = it has lines now. */
+  const fill = async (p: number): Promise<boolean> => {
+    if (!d.fillPart || tried.has(p)) return false;
+    tried.add(p);
+    const ok = await d.fillPart(p).catch(() => false);
+    return ok && (plan.parts[p]?.steps.length ?? 0) > 0;
+  };
   for (let p = Math.max(0, o.fromPart); p < plan.parts.length; p++) {
     // (a lesson still being written: the next line of this part may not exist yet; wait for it, or for the part to
     // end. The part is read afresh each time: a live plan can drop parts the lesson never tagged.)
@@ -290,12 +338,28 @@ export async function runParts(
     }
     const part = plan.parts[p];
     if (!part) break;
+    if (!part.steps.length) {
+      // a printed part with no lines (the part he was sent to, or one the lesson left out): worked out, or named
+      if (!asked()) continue;
+      const got = await fill(p);
+      if (!d.alive()) return { end: "cancelled" };
+      if (got) {
+        p--; // (now it has lines: say them)
+        continue;
+      }
+      return { end: "missing", part: p };
+    }
     if (o.only) return { end: "done" };
-    if (!part.steps.length) continue; // (a live part that got no lines: nothing was said, so no "Ready for…?")
     const next = plan.parts[p + 1];
     if (next && o.mode !== "do" && !o.flow) {
       // a lesson still being written: ask about part B only once part B really has a line (never about nothing)
-      if (d.more && !(await d.more(p + 1, 0))) continue;
+      if (!next.steps.length && !(d.more && (await d.more(p + 1, 0)))) {
+        if (!d.alive()) return { end: "cancelled" };
+        if (!asked()) continue;
+        const got = await fill(p + 1);
+        if (!d.alive()) return { end: "cancelled" };
+        if (!got) return { end: "missing", part: p + 1 }; // (never B straight into D)
+      }
       if (!d.alive()) return { end: "cancelled" };
       await d.sleep(PART_PAUSE_MS);
       if (!d.alive()) return { end: "cancelled" };
@@ -455,6 +519,10 @@ export function isReexplain(raw: string): boolean {
     /\b(?:explain|say|put|teach|show|try) (?:it|that|this|me)?\s*(?:to me )?(?:again )?(?:differently|another way|a different way|in a different way|in another way|some other way|in simpler (?:terms|words)|more simply|simpler|like i'?m (?:five|5|a kid|ten|10))\b/.test(t) ||
     /\b(?:a |another |different )(?:different |other )?(?:way|approach|explanation)\b.*\b(?:explain|please|try|show)\b|\b(?:try|use|give me) (?:a |an)?(?:different|another|other) (?:way|approach|explanation|example|analogy)\b/.test(t) ||
     /\bi (?:still |really |just )*(?:don'?t|do not|didn'?t|did not) (?:really |quite )?(?:get|understand|follow|see) (?:it|that|this|any of (?:it|that))\b|\bi (?:still |really |just )*(?:don'?t|do not|didn'?t) (?:really |quite )?(?:get|understand|follow)$/.test(t) ||
+    // (W2, Dec 12: "explain that again", "go over that again", "still don't get it" needed the router, which could
+    // pick repeat: the same words again)
+    /^(?:(?:can|could|would) you |please )?(?:explain|go over|go through|walk me through) (?:that|it|this|this part|that part|this step|that step) (?:again|one more time)(?: please)?$/.test(t) ||
+    /^(?:i )?still (?:don'?t|do not|didn'?t|did not) (?:really |quite )?(?:get|understand|follow)(?: it| that| this)?$/.test(t) ||
     /^(?:simpler|more simply|simpler please|make it simpler|can you (?:make|say) (?:it|that) simpler|dumb it down|break it down more|smaller steps|in english|eli5|i'?m (?:lost|confused)|i am (?:lost|confused)|that (?:didn'?t|doesn'?t|did not|does not) make (?:any )?sense|that makes no sense|huh i'?m lost|still (?:lost|confused)|what do you mean)$/.test(t)
   );
 }
@@ -546,6 +614,8 @@ export class PartSession {
   /** the page moved since he looked (scrolled, another window): the regions are stale, so no box is shown */
   stale = false;
   private run = 0;
+  /** a part being worked out right now: a newer go() (another "next") waits on the same fill, never starts a second */
+  private filling = new Map<number, Promise<boolean>>();
   constructor(readonly plan: LessonPlan, readonly steps: PStep[], whole: PBox, readonly mode: "teach" | "help" | "do", private h: SessionHooks) {
     this.director = new BoxDirector(plan, whole);
   }
@@ -567,10 +637,21 @@ export class PartSession {
     const tok = ++this.run;
     this.waiting = null;
     this.h.hush();
-    const end = await runParts(this.plan, this.steps, this.director, { mode: this.mode, fromPart: part, fromStep, only, flow: this.h.flow?.() }, { ...this.h, alive: () => this.h.alive() && tok === this.run });
+    const fillPart = this.h.fillPart ? (p: number) => this.fillOnce(p) : undefined;
+    const end = await runParts(this.plan, this.steps, this.director, { mode: this.mode, fromPart: part, fromStep, only, flow: this.h.flow?.() }, { ...this.h, fillPart, alive: () => this.h.alive() && tok === this.run });
     if (tok !== this.run || !this.h.alive()) return { end: "cancelled" };
     if (end.end === "waiting") this.waiting = end.next;
     return end;
+  }
+  /** One fill per part at a time: the one already running is shared. */
+  private fillOnce(p: number): Promise<boolean> {
+    let f = this.filling.get(p);
+    if (!f) {
+      const fill = this.h.fillPart!;
+      f = (async () => fill(p))().finally(() => this.filling.delete(p));
+      this.filling.set(p, f);
+    }
+    return f;
   }
   /** Where a control lands from where he is now (bounds included). */
   move(nav: Nav): NavMove {

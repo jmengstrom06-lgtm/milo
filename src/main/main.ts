@@ -854,12 +854,13 @@ type LookResult = { ok: true; lesson: TeachResult; box: Box | null; others: { la
 const lookCache = new LessonCache<LookResult>();
 
 // "Do part B for me" inside a lesson: from the problem text he already has. No screenshot is taken here.
-ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknown; part?: unknown; taught?: unknown }) => {
+ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknown; part?: unknown; taught?: unknown; mode?: unknown }) => {
   const problem = typeof a?.problem === "string" ? a.problem : "";
   const part = typeof a?.part === "string" ? a.part.slice(0, 4) : "";
   if (problem.trim().length < 20 || !part) return { ok: false as const, why: "no_text" };
   const t0 = Date.now();
-  const r = await doPartFromText({ problem, topic: typeof a.topic === "string" ? a.topic : "", part, taught: typeof a.taught === "string" ? a.taught : "" });
+  const mode = a.mode === "teach" || a.mode === "help" ? a.mode : "do"; // (a part filled in a teach / hint lesson keeps its mode)
+  const r = await doPartFromText({ problem, topic: typeof a.topic === "string" ? a.topic : "", part, taught: typeof a.taught === "string" ? a.taught : "", mode });
   if (!r.ok || !r.data?.ok || !Array.isArray(r.data.steps) || !r.data.steps.length) {
     bb("lesson", "part_do", { ok: false, part, ms: Date.now() - t0, why: r.ok ? "not_enough_text" : "ai" });
     return { ok: false as const, why: r.ok ? "not_enough_text" : "ai" };
@@ -875,7 +876,7 @@ ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknow
   bb("lesson", "part_do", { ok: v.status !== "mismatch", part, steps: steps.length, math: v.status, ms: Date.now() - t0 });
   if (v.status === "mismatch" || !steps.length) return { ok: false as const, why: "math" };
   // could not be checked (the calculator was not available): he says so, as a lesson does
-  if (v.status === "unchecked") steps.push({ say: "I couldn't double-check that one with my calculator, so check the last number yourself.", write: "" });
+  if (v.status === "unchecked") steps.push({ say: mode === "do" ? "I couldn't double-check that one with my calculator, so check the last number yourself." : "I couldn't double-check this part with my calculator, so check your last step.", write: "" });
   return { ok: true as const, steps, answer };
 });
 ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null, opts?: { stream?: boolean } | null) => {

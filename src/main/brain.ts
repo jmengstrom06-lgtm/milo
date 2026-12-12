@@ -438,19 +438,49 @@ export const DO_PART_TOOL = {
     required: ["ok", "steps", "answer"],
   },
 };
-export async function doPartFromText(a: { problem: string; topic: string; part: string; taught: string }): Promise<ApiOk<{ ok: boolean; steps: { say: string; write: string }[]; answer: string }> | ApiErr> {
+/** The same tool for a part filled in a TEACH or HINT lesson (W2 round 2): the steps stop before the final answer,
+ *  which comes back hidden (for the calculator check), never said. */
+const partToolFor = (mode: Mode) =>
+  mode === "do"
+    ? DO_PART_TOOL
+    : {
+        ...DO_PART_TOOL,
+        description: mode === "teach" ? "Teach one part of the problem, leaving the last move to the student." : "Give hints for one part of the problem, not the solution.",
+        input_schema: {
+          ...DO_PART_TOOL.input_schema,
+          properties: {
+            ...DO_PART_TOOL.input_schema.properties,
+            steps: {
+              ...DO_PART_TOOL.input_schema.properties.steps,
+              description:
+                mode === "teach"
+                  ? "2 or 3 short steps, in order, that teach the part. Stop one move before the final answer: the last move is the student's own."
+                  : "2 or 3 short hints, in order, each nudging the student toward the next move. Never the final answer.",
+            },
+            answer: { type: "string", description: "The final answer for this part, with its number. Kept hidden from the student (it is only checked)." },
+          },
+        },
+      };
+export async function doPartFromText(a: { problem: string; topic: string; part: string; taught: string; mode?: Mode }): Promise<ApiOk<{ ok: boolean; steps: { say: string; write: string }[]; answer: string }> | ApiErr> {
+  const mode: Mode = a.mode === "teach" || a.mode === "help" ? a.mode : "do";
+  // (a part filled in a teach or hint lesson keeps that lesson's mode: the student still makes the last move)
+  const task =
+    mode === "do"
+      ? `The student is in a lesson on one homework problem and asked you to DO one part of it for them. You already read the problem; its text is below. Do ONLY part ${a.part}: show the work with the problem's own numbers and end with the final answer. Other parts' results may be used if the part needs them (compute them, don't explain them).`
+      : `The student is in a lesson on one homework problem, and the lesson has reached part ${a.part}. You already read the problem; its text is below. Write the lines for part ${a.part} alone, in this lesson's mode. Other parts' results may be used if the part needs them.\n${MODE_RULES[mode]}\nFor this part: do not state its final answer in the steps; the last move is left to the student. Put the final answer only in "answer" (it stays hidden).`;
   const system = `${persona()}
-The student is in a lesson on one homework problem and asked you to DO one part of it for them. You already read the problem; its text is below. Do ONLY part ${a.part}: show the work with the problem's own numbers and end with the final answer. Other parts' results may be used if the part needs them (compute them, don't explain them).
+${task}
 Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Never mention screenshots, and never say you can't see the problem.`;
+  const tool = partToolFor(mode);
   return callTool(
     {
       max_tokens: 800,
       system,
-      tools: [DO_PART_TOOL],
+      tools: [tool],
       tool_choice: { type: "auto" },
-      messages: [{ role: "user", content: [{ type: "text", text: `Topic: ${a.topic.slice(0, 200)}\nThe problem, as printed:\n${a.problem.slice(0, 3000)}\n\nWhat you have already said about part ${a.part} (don't repeat it word for word):\n${a.taught.slice(0, 1200) || "(nothing yet)"}\n\nDo part ${a.part} now.` }] }],
+      messages: [{ role: "user", content: [{ type: "text", text: `Topic: ${a.topic.slice(0, 200)}\nThe problem, as printed:\n${a.problem.slice(0, 3000)}\n\nWhat you have already said about part ${a.part} (don't repeat it word for word):\n${a.taught.slice(0, 1200) || "(nothing yet)"}\n\n${mode === "do" ? "Do" : mode === "teach" ? "Teach" : "Give hints for"} part ${a.part} now.` }] }],
     },
-    DO_PART_TOOL.name
+    tool.name
   );
 }
 
