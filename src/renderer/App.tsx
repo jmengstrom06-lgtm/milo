@@ -19,7 +19,7 @@ import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLin
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
-import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, workedExampleAnswer, wrapUpLine, type Nav } from "../main/lessonParts";
+import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, PROBLEM_NUMBER, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, TEACH_OR_DO, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, workedExampleAnswer, wrapUpLine, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import { speedLine, stepSpeed } from "../main/talkSpeed";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
@@ -128,8 +128,6 @@ const FEED_QUIET_MS = 120_000;
 const LESSON_SILENT_MS = 2500;
 /** The fast look taught the lesson itself (look() has nothing left to do). */
 const LIVE_DONE = Symbol("live_done");
-/** The bare ask's question, said at once (the problem's number follows when the box lands). */
-const TEACH_OR_DO = "Want me to teach it, or do it and show my work?";
 type LookResultR = Awaited<ReturnType<Window["milo"]["look"]>>;
 
 /** A chat answer arriving a piece at a time: first = its first complete sentence (his voice starts on it). */
@@ -2726,7 +2724,7 @@ export default function App() {
     // "Look at problem 37" (a problem by its number, no teach / do): the question right away, no screen call for
     // it. The picture and the small locate call run meanwhile; the box goes up when they land, with the number.
     // The lesson (the expensive call) starts only once they answer (src/main/main.ts milo:look-prepare).
-    const num = said.match(/\b(?:problem|question|number|exercise|#|q)\s*#?\s*(\d{1,3}[a-z]?)\b/i)?.[1];
+    const num = said.match(PROBLEM_NUMBER)?.[1];
     if (num) return void askTeachOrDo(said, num, ticket);
     setMood("looking");
     say("Let me look.").then(() => undefined);

@@ -441,6 +441,11 @@ export function openingLine(seen: HomeworkSeen): string {
   const what = num ? `This is problem ${num}${span ? `, ${span}` : ""}.` : span ? `This one has ${span}.` : "I see the problem.";
   return `${what} Want me to teach it, or do it and show my work?`;
 }
+/** "Look at problem 37" (a problem by its number, no teach / do): he asks this at once, before any screen call
+ *  (App.tsx askTeachOrDo; the problem's number follows when the box lands). */
+export const TEACH_OR_DO = "Want me to teach it, or do it and show my work?";
+/** A problem named by its number in the ask ("problem 37", "#4", "q 2b"): group 1 is the number. */
+export const PROBLEM_NUMBER = /\b(?:problem|question|number|exercise|#|q)\s*#?\s*(\d{1,3}[a-z]?)\b/i;
 /** Their answer to the opening line. */
 export function openingAnswer(raw: string): "teach" | "do" | null {
   const t = raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();

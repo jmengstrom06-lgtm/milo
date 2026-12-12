@@ -10,7 +10,8 @@ import type { Page } from "playwright";
 import { askMilo, askScreen, checkAnswer, classify, doPartFromText, findOption, makePractice, makeQuiz, readBrief, sweepPlan, teachFromScreen, type ChatMessage, type Mode, type TeachResult } from "../../src/main/brain";
 import { makeStudySet, refersToScreen, studyCount } from "../../src/main/kit";
 import { afterQuestion, decideLesson, lessonQuestionNote, NOTHING_TO_RESUME, resumeSpot, type LessonDo, type RouteSeen } from "../../src/main/lessonDecider";
-import { isMulti, lessonRoute, orderedLesson, partIndex, PartSession, previousExplanation, replanAfterRetry, RetryCount, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, workedExampleAnswer, wrapUpLine, type LessonPlan, type Nav, type PBox, type PStep } from "../../src/main/lessonParts";
+import { isMulti, lessonRoute, modeIsClear, OpeningAsk, orderedLesson, partIndex, PartSession, previousExplanation, PROBLEM_NUMBER, replanAfterRetry, RetryCount, spliceRetry, TEACH_OR_DO, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, workedExampleAnswer, wrapUpLine, type LessonPlan, type Nav, type PBox, type PStep } from "../../src/main/lessonParts";
+import { checkLessonMath, checkPartMath } from "../../src/main/mathFlow";
 import { answerClasses } from "../../src/main/classesAsk";
 import { dueList, dueRead, readClasses, syllabusFor } from "../../src/main/classData";
 import { courses, discussionTopics, links, matchCourse, myUserId, SignInNeeded, topicPosts, type Course, type DPost, type DTopic } from "../../src/main/d2l";
@@ -44,7 +45,10 @@ const SIGNIN = "Your D2L sign-in ran out. Sign in to D2L in Chrome and ask me ag
 
 export function headlessMilo(env: { portal: string; page: () => Page }) {
   classMem.forget(); // a new student session: nothing talked about yet
+  // the app's chat (App.tsx messages): what the student typed, and Milo's chat answers. Never the lesson's lines:
+  // he says those and the notebook shows them, they are not chat messages.
   const history: ChatMessage[] = [];
+  let chatSaid: string[] | null = null; // this turn was the lesson's: only these chat answers join the history
   // the homework lesson that is open: the app's own lesson code (src/main/lessonParts.ts PartSession, speaking
   // part by part; src/main/lessonDecider.ts deciding every line said while it is open). Voice and box are reduced
   // to the lines he says and the notebook he fills.
@@ -56,6 +60,8 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   let lines: string[] = []; // what he said this turn, in order
   let pendingAsk: { label: string; say: string }[] | null = null;
   let pendingTask: string | null = null;
+  // his "teach it, or do it?" (App.tsx opening): an answer picks the mode; any other request ends the question
+  const opening = new OpeningAsk();
   // the draft on the card: same rules as the app (20 minutes; a fresh ask doesn't lean on it)
   const drafts = draftHolder<{ course: Course; topic: DTopic; posts: DPost[]; me: number | null; voice: string[]; plan: DiscPlan; draft: Draft } & OpenDraft>();
   let lastCommand = "";
@@ -285,6 +291,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   };
   /** What the student sees after his lines: the notebook page (the lines written so far, like the app's). */
   const lessonOut = (route: string, L0: Lesson | null = lesson): Out => {
+    chatSaid ??= [];
     const said = lines.join(" ");
     if (!L0) return out(route, said);
     const { L, plan, mode } = L0;
@@ -293,9 +300,21 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     return out(route, said, shown, [{ kind: "lesson", text: shown.join("\n") }]);
   };
 
+  /** One lesson call the way main.ts lookFull makes it (every window.milo.look): the lesson, then the calculator
+   *  check with the app's own code (src/main/mathFlow.ts: one redo with the computed value, or a line saying it
+   *  isn't confirmed). */
+  async function lookCall(mode: Mode, text: string, hints: Parameters<typeof teachFromScreen>[4] = {}) {
+    const jpeg = await shot();
+    const r = await teachFromScreen(jpeg, { width: W, height: H }, mode, text, hints);
+    if (!r.ok) return r;
+    // (the redo keeps the hints but not "explain it differently": main.ts lookFull sends pointer, focus and area)
+    const keep = { ...hints };
+    delete keep.again;
+    return checkLessonMath(r, text, jpeg, (ask) => teachFromScreen(jpeg, { width: W, height: H }, mode, ask, keep));
+  }
   /** The app's look: one picture, the lesson, its parts (kept only when printed), then speak it part by part. */
   async function look(text: string, mode: Mode, hints: Parameters<typeof teachFromScreen>[4] = {}): Promise<Out> {
-    const r = await teachFromScreen(await shot(), { width: W, height: H }, mode, text, hints);
+    const r = await lookCall(mode, text, hints);
     if (!r.ok) return out("look", r.text);
     const b = r.data.found && r.data.target ? r.data.target : null;
     if (!r.data.found || !b) return out("look", WHICH_PROBLEM);
@@ -383,7 +402,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     const previous = previousExplanation(me.L.steps as PStep[], plan, part);
     me.session.cancel();
     speak(worked ? "Okay, a full worked example." : "Okay, let me try it a different way.");
-    const r = await teachFromScreen(await shot(), { width: W, height: H }, m, me.request, { again: { previous, part: label ? label.slice(0, 2) : undefined, tries, worked } });
+    const r = await lookCall(m, me.request, { again: { previous, part: label ? label.slice(0, 2) : undefined, tries, worked } });
     if (!r.ok || !r.data.found || !r.data.steps.length) return speak("I couldn't get a new angle on that one. Tell me the exact spot that's confusing.");
     const fresh = r.data.steps;
     const L2: TeachResult = { ...(multi ? { ...me.L, intro: r.data.intro } : r.data), steps: spliceRetry(me.L.steps as PStep[], plan, part, fresh as PStep[]) as TeachResult["steps"] };
@@ -403,7 +422,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       const ask = label ? `Do part ${label}${plan.problem ? ` of problem ${plan.problem}` : ""}` : me.request;
       if (part < 0 || plan.parts.length < 2) return void (await look(ask, "do", { focus: me.whole }));
       speak("I need to look at the page for that one.");
-      const r = await teachFromScreen(await shot(), { width: W, height: H }, "do", ask, { focus: me.whole });
+      const r = await lookCall("do", ask, { focus: me.whole });
       if (!r.ok || !r.data.found || !r.data.steps.length) return speak(`I couldn't work part ${label} out from the page. Say keep going, or ask me another way.`);
       await into(r.data.steps as PStep[], r.data.intro);
     };
@@ -412,17 +431,24 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     if (part < 0 || !canFromText) return fromPage();
     speak(`Okay, part ${label}.`);
     const taught = plan.parts[part].steps.map((i) => me.L.steps[i]?.say ?? "").join(" ");
-    const r = await doPartFromText({ problem, topic: me.L.topic ?? "", part: label, taught });
-    const steps = r.ok && r.data?.ok && Array.isArray(r.data.steps) ? r.data.steps.filter((x) => x && typeof x.say === "string" && x.say.trim()).map((x) => ({ say: String(x.say), write: String(x.write ?? "") })) : [];
-    if (!steps.length) return fromPage();
-    await into(steps);
+    // main.ts milo:part-do: the part from the text, then always the calculator (src/main/mathFlow.ts); a mismatch
+    // (or nothing usable) looks at the page the full way
+    const part4 = label.slice(0, 4);
+    const r = await doPartFromText({ problem, topic: me.L.topic ?? "", part: part4, taught });
+    if (!r.ok || !r.data?.ok || !Array.isArray(r.data.steps) || !r.data.steps.length) return fromPage();
+    const steps = r.data.steps.filter((x) => x && typeof x.say === "string" && x.say.trim()).slice(0, 5).map((x) => ({ say: String(x.say), write: String(x.write ?? "") }));
+    const checked = await checkPartMath(me.L.topic ?? "", problem, part4, steps, String(r.data.answer ?? ""));
+    if (!checked.steps) return fromPage();
+    await into(checked.steps);
   }
   /** A question about the lesson: answered about the open problem and the part he is on, then back to the lesson. */
   async function lessonQuestion(me: Lesson, text: string) {
     const cur = me.plan.parts[lessonState(me).cur] ?? null;
     const waited = me.session.waiting;
     const cut = me.resume;
-    const r = await askMilo([...history, { role: "user", content: `${text}\n${lessonQuestionNote({ problem: me.plan.problem, part: cur?.label ?? "", topic: me.L.topic ?? "", lastSaid })}` }]);
+    // the app's chat(): the words with the lesson note, sent the way chatHistory sends them during a lesson
+    const r = await askMilo(chatHistory(`${text}\n${lessonQuestionNote({ problem: me.plan.problem, part: cur?.label ?? "", topic: me.L.topic ?? "", lastSaid })}`));
+    (chatSaid ??= []).push(r.text);
     speak(r.text);
     if (lesson !== me) return;
     speak(afterQuestion({ canResume: !!cut && me.resume === cut, waiting: waited !== null && me.session.waiting === waited, nextLabel: waited !== null ? me.plan.parts[waited]?.label ?? "" : "" }));
@@ -542,9 +568,20 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     return out(`task:${r.status}`, said, steps, steps.length ? [{ kind: "web", text: steps.join("\n") }] : []);
   }
 
+  /** App.tsx chatHistory: the chat so far, then these words; during a lesson they go as
+   *  (We're working on "<topic>" on my screen.) <words>. (The app's chat starts with his greeting, an assistant
+   *  line it drops: here the chat starts with the student.) */
+  const chatHistory = (text: string): ChatMessage[] => [...history, { role: "user", content: lesson ? `(We're working on "${lesson.L.topic}" on my screen.) ${text}` : text }];
   async function chat(text: string, route: string): Promise<Out> {
-    const r = await askMilo([...history, { role: "user", content: text }]);
+    const r = await askMilo(chatHistory(text));
     return out(route, r.text);
+  }
+
+  /** App.tsx askTeachOrDo: "look at problem 3" (a problem by its number, no teach / do said): the question at once,
+   *  two buttons, and no lesson yet. The lesson (the expensive call) starts once they answer. */
+  function askTeachOrDo(said: string): Out {
+    opening.set(said, TEACH_OR_DO, Date.now(), opening.ticket());
+    return out("look:teach_or_do", TEACH_OR_DO, ["[Teach it]", "[Do it and show my work]"]);
   }
 
   const tag = (route: string, o: Out): Out => ({ ...o, route: `${route} > ${o.route}` });
@@ -555,6 +592,12 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   // ---------- the decision, in the app's order ----------
   async function decide(text: string, depth = 0): Promise<Out> {
     const lower = text.toLowerCase().trim();
+    // his "teach it, or do it?" (App.tsx routeNow -> homeworkRoute): an answer starts the lesson for the words they
+    // first said, in the mode they chose; saying the same ask again gets the question again. A typed line is
+    // surely the student's.
+    const oa = opening.route(text, Date.now(), true);
+    if (oa?.kind === "mode") return tag(`opening:${oa.mode}`, await look(oa.said, oa.mode));
+    if (oa?.kind === "repeat") return out("opening:repeat", oa.say);
     // an open question with buttons: "the first one", "quiz me"
     if (pendingAsk) {
       const i = pickSpoken(text, pendingAsk);
@@ -610,7 +653,10 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
           lesson = null;
           return out("lesson:close", "Closed it.");
         }
-        if (it.kind === "repeat") return out("lesson:repeat", lastSaid); // (the app: his last line again)
+        if (it.kind === "repeat") {
+          chatSaid ??= []; // (his lesson line again: said, not a chat message)
+          return out("lesson:repeat", lastSaid); // (the app: his last line again)
+        }
         if (it.kind === "hush") {
           // "stop": he goes quiet and keeps the place; the notebook stays up
           pauseLesson(me);
@@ -659,7 +705,7 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       const it = parse(text, { inLesson: !!lesson, awaitingAnswer: false, pendingAsk: false });
       const r = `router:failed>${it.kind}`;
       if (it.kind === "task" || it.kind === "chain") return out(r, "Sorry, I missed that. Can you say it one more time?");
-      if (it.kind === "look") return tag(r, await look(it.request, it.mode));
+      if (it.kind === "look") return tag(r, !modeIsClear(text) && PROBLEM_NUMBER.test(text) ? askTeachOrDo(text) : await look(it.request, it.mode));
       if (it.kind === "sweep") return tag(r, await sweep(text));
       if (it.kind === "brief") return tag(r, await briefOrRadar(text));
       if (it.kind === "classes") return tag(r, await classes(text));
@@ -680,7 +726,9 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
         o = await discussion(text);
         break;
       case "look":
-        o = await look(text, rt.mode ?? "teach");
+        // homework, but they didn't say how to help (App.tsx look case -> handleThis): a problem named by its
+        // number gets "teach it, or do it?" first (README: the cases not mirrored)
+        o = !modeIsClear(text) && !lesson && PROBLEM_NUMBER.test(text) ? askTeachOrDo(text) : await look(text, rt.mode ?? "teach");
         break;
       case "sweep":
         o = await sweep(text);
@@ -720,10 +768,11 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     async turn(text: string): Promise<MiloTurn> {
       const t0 = Date.now();
       lines = [];
+      chatSaid = null;
       let o: Out;
       try {
         // the app's order: the one conversation state resolves the turn first (src/renderer/App.tsx routeRef)
-        const r = await resolveTurn(convo, text, allCourses, { local: !!pendingAsk || !!pendingTask || !!workedAsk });
+        const r = await resolveTurn(convo, text, allCourses, { local: !!pendingAsk || !!pendingTask || !!workedAsk || opening.pending(Date.now()) });
         if (r.kind === "clarify" || r.kind === "reply") o = out(`convo:${r.kind}`, r.text);
         else if (r.kind === "rewrite" && r.item && r.why !== "pronoun" && /^(?:let'?s |ok(?:ay)? |can you |help me )?(?:start|begin|do|work on|tackle|open|get started on)\b/i.test(text) && r.item.course != null) o = tag(`convo:${r.why}`, await homework(r.text, r.item.title));
         else o = r.kind === "rewrite" ? tag(`convo:${r.why}`, await decide(r.text)) : await decide(text);
@@ -733,7 +782,11 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
       }
       lastCommand = text;
       convo.said(o.said || o.shown.join("\n"));
-      history.push({ role: "user", content: text }, { role: "assistant", content: o.said || o.shown.join("\n") || "(showed a card)" });
+      // the app's messages: the typed line, then his chat answers (a lesson turn adds only the questions it answered)
+      history.push({ role: "user", content: text });
+      const answered = chatSaid as string[] | null; // (set by the lesson code during the turn)
+      if (answered) history.push(...answered.map((content) => ({ role: "assistant" as const, content })));
+      else history.push({ role: "assistant", content: o.said || o.shown.join("\n") || "(showed a card)" });
       return { ...o, ms: Date.now() - t0 };
     },
   };

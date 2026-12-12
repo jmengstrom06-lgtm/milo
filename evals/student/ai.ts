@@ -38,10 +38,12 @@ export function toolAnswer(input: Record<string, unknown>, tool: Tool): Record<s
 }
 
 /** The required fields that are missing, or not a number where the schema wants one. (An empty string is an
- *  answer: the student's "done" turn has an empty message.) (pure) */
+ *  answer: the student's "done" turn has an empty message. So is no message at all when done is true: the student
+ *  tool says "Then message is empty", so { done: true } is a whole answer, never a cut-off one.) (pure) */
 export function missingFields(input: Record<string, unknown>, schema: Record<string, unknown>): string[] {
   const s = schema as Schema;
   return (s.required ?? []).filter((k) => {
+    if (k === "message" && input.done === true) return false;
     const v = input[k];
     if (v === undefined || v === null) return true;
     const t = s.properties?.[k]?.type;
@@ -50,6 +52,11 @@ export function missingFields(input: Record<string, unknown>, schema: Record<str
     return false;
   });
 }
+
+/** Fields that only explain an answer (the judge's one-line reason). Missing on the first tries, the answer may be
+ *  cut off, so it is asked again with more room; still missing on the last try, the answer is taken without it
+ *  (the caller writes "(no reason given)"). The answer itself (a score) is never made up. */
+export const EXPLAINS = new Set(["reason"]);
 
 type Reply = { content?: { type: string; text?: string; name?: string; input?: unknown }[]; usage?: Usage; stop_reason?: string };
 
@@ -80,7 +87,7 @@ export function realModel(model = studentModel()): ModelCall {
       if (raw && typeof raw === "object" && !Array.isArray(raw)) {
         const input = toolAnswer(raw, tool);
         const missing = missingFields(input, tool.input_schema);
-        if (!missing.length) return { input, usage, usd: spent };
+        if (!missing.length || (attempt === 2 && missing.every((k) => EXPLAINS.has(k)))) return { input, usage, usd: spent };
         last = `the ${tool.name} answer was missing ${missing.join(", ")}`;
       } else last = "no tool call in the answer";
       room = Math.min(MAX_TOKENS, room * 2); // most likely cut off at the limit: the next try gets more room

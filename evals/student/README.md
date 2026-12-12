@@ -40,13 +40,31 @@ the nightly suite fails on them.
 
 The student's and the judge's AI calls (`ai.ts`) read replies the way the app does (`brain.ts` toolInput,
 unwrapJsonFields: a tool call or JSON in text). A tool call missing a required field is never taken: it is asked
-again with more room (700 tokens, then more). When nothing usable comes after three tries, the error names the
-reply's stop_reason and block types (never its words).
+again with more room (700 tokens, then more). Two answers are whole even without every field: the student's
+`{ done: true }` (no message needed when they're done), and, on the last try only, a judge score with no reason
+(scored, reason "(no reason given)"). A verdict with no score is never scored. When nothing usable comes after
+three tries, the error names the reply's stop_reason and block types (never its words).
 
 A homework lesson in the headless Milo (`milo.ts`) runs the app's own lesson code: `lessonParts.ts` PartSession
 speaks it part by part ("Ready for part B?"), and every line while it is open goes through `lessonDecider.ts`
 decideLesson (next, a part, explain it again with the old explanation, do part B from the problem's text, a
 question about the step, then back to the lesson). "Teach me z-scores" (router kit/study) runs Kit Study.
+
+It matches the app in three more places:
+- Chat history: what App.tsx sends. The student's lines and Milo's chat answers, never the lesson's spoken lines.
+  A question during a lesson goes as `(We're working on "<topic>" on my screen.) <words>` plus the lesson note
+  (`lessonDecider.ts` lessonQuestionNote).
+- The calculator check: every lesson call goes through `src/main/mathFlow.ts` checkLessonMath (main.ts lookFull)
+  and "do part B" through checkPartMath (main.ts milo:part-do), the same code the app runs, with the real
+  sandboxed calculator. A mismatch redoes the lesson once with the computed value; a part that fails the check
+  is looked at the full way; a check that can't run says so.
+- "Teach it, or do it?": a router look with no teach / do said (`modeIsClear`), no lesson open, and a problem named
+  by its number (`lessonParts.ts` PROBLEM_NUMBER) gets the app's question (TEACH_OR_DO) and no lesson yet. The
+  answer is read with the app's OpeningAsk / openingAnswer, and the lesson starts in that mode for the words they
+  first said. Not mirrored: an ask with no problem number (the app's suggest call and helpOpening offers; here
+  it goes straight to the lesson), queued problem sets (problemQ), a whole section ("teach me lab 2", sectionAsk),
+  the box going up early (lookPrepare) and his "That's problem 3." line, and the fast look (the headless look is
+  always lookFull, so a calculator fix replaces the lesson instead of adding a "Quick fix" line).
 
 ## Scenarios (`scenarios.ts`)
 
