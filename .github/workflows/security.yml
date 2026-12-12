@@ -43,7 +43,10 @@ jobs:
         with:
           languages: javascript-typescript
           build-mode: none
+          # (+ the alert-suppression query, so a `// codeql[rule-id]` marker shows up in the results; it only counts
+          # when also approved in .github/codeql-reviewed.json, see tools/security-report.cjs)
           queries: security-extended
+          packs: codeql/javascript-queries:AlertSuppression.ql
       # Uploading results needs security-events: write. Every pull_request run may upload, forks and Dependabot
       # included (code scanning always accepts pull_request uploads). The one gap: a push to main made by
       # Dependabot (for example a squash-merged Dependabot PR) runs with a read-only token, so that run
@@ -56,9 +59,23 @@ jobs:
       - name: Results
         if: always()
         shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.base_ref }}
         run: |
+          # Reviewed findings: on a PR, main's .github/codeql-reviewed.json, so a PR can't approve itself. Only when
+          # main has none yet (the PR that sets this up) is the PR's own copy used.
+          APPROVED=.github/codeql-reviewed.json
+          if [ "$EVENT" = pull_request ]; then
+            if git fetch -q --depth=1 origin "$PR_BASE" && git show "FETCH_HEAD:.github/codeql-reviewed.json" > "$RUNNER_TEMP/codeql-reviewed.json" 2>/dev/null; then
+              APPROVED="$RUNNER_TEMP/codeql-reviewed.json"
+              echo "Using $PR_BASE's .github/codeql-reviewed.json."
+            else
+              echo "$PR_BASE has no .github/codeql-reviewed.json yet: using this PR's copy (first setup only)."
+            fi
+          fi
           set +e
-          node tools/security-report.cjs codeql codeql-sarif --fail-on critical 2>&1 | tee run.log
+          node tools/security-report.cjs codeql codeql-sarif --fail-on critical --approved "$APPROVED" 2>&1 | tee run.log
           CODE=${PIPESTATUS[0]}
           set -e
           node tools/write-status.cjs --suite codeql --code "$CODE" --seconds "$(( $(date +%s) - START ))" --score "$(head -1 run.log)" --log run.log

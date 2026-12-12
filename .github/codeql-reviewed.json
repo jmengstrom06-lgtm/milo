@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "js/request-forgery",
+    "file": "extension/background.js",
+    "line": "const r = await fetch(href, { method: \"GET\"",
+    "why": "d2l_fetch: the address is checked right before the fetch to be an https D2L page (/d2l/ or /content/), read with GET only, and the command comes over the extension's local connection to Milo (127.0.0.1, per-launch secret). Known gap, tracked separately: the extension does not yet prove it is talking to Milo itself (stale config.json after a quit), see the progress notes. CodeQL alert #11.",
+    "approvedBy": "Jake",
+    "date": "2026-12-11"
+  }
+]
