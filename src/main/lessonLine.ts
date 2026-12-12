@@ -50,17 +50,22 @@ export function lessonLine(text: string, about: string): boolean {
   const raw = String(text ?? "").trim();
   // a letter outside a-z (a name in another script, "Zoë") can't be checked word by word: it needs his name
   // (Dec 12, third review: "why did 李明 get that number" passed with the name deleted before the check)
-  if (/\p{L}/u.test(raw.replace(/[a-z]/gi, ""))) return false;
+  // (and any other character outside plain text, like an emoji: "why did 🍺 get that number". Curly quotes, dashes
+  //  and "…" are fine. Dec 12, fourth review)
+  if (/[^\x00-\x7f]/.test(raw.replace(/[\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u00a0]/g, " "))) return false;
   // "4,500" stays one number ("why is it 4,500" with $4,500 on the page; whisper writes the comma)
-  const t = raw.toLowerCase().replace(/(\d),(\d)/g, "$1$2").replace(/[^a-z0-9.' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const t = raw.toLowerCase().replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(/[^a-z0-9.' ]+/g, " ").replace(/\s+/g, " ").trim();
   const n = t.split(" ").filter(Boolean).length;
   if (n < 1 || n > 30) return false;
+  // (isDoIt / isReexplain match a piece of a line, which is right when he was named; here every word must be a word of
+  //  asking him to do or explain the work: "do the dishes for me" / "I don't get it, why is my mom so mad" need his
+  //  name. Dec 12, fourth review)
   // a control: stop, keep going, a move, explain again, do it, a part by name (a part by name only when every word is
   // a word of moving through the work: "do part b for me", not "why is part b so expensive". Dec 12, third review)
   // (the moves added Dec 9, "skip this one" / "skip ahead" / "go back a step", are made on this Mac or not at all:
   //  they never go on as text. "skip that one" is music talk too. Final review, Dec 9.)
   const macOnly = /\bskip (?:(?:this|that) (?:one|step)|ahead)\b|\b(?:go back a step|go back one step|back a step|previous step|the step before)\b/.test(t);
-  if (isStop(raw) || isResume(raw) || isReexplain(raw) || isDoIt(raw) || (!macOnly && parseLessonNav(raw, {})) || (wantedPart(raw) && n <= 8 && onlyControlWords(t))) return true;
+  if (isStop(raw) || isResume(raw) || ((isReexplain(raw) || isDoIt(raw)) && onlyAskWords(t)) || (!macOnly && parseLessonNav(raw, {})) || (wantedPart(raw) && n <= 8 && partMove(t))) return true;
   // "explain that again" / "can you go over that part one more time" (the whole line, nothing after it)
   if (/^(?:(?:can|could|would) you |please )?(?:explain|go over) (?:that|this|it)(?: part| step)?(?: again| one more time| differently| a different way| slower)?$/.test(t.replace(/[.']/g, ""))) return true;
   // a question, and it is about the work
@@ -86,7 +91,7 @@ export function lessonLine(text: string, about: string): boolean {
   const nu = NUM_UNIT.exec(plain);
   if (nu && unitInAbout(nu[1], about)) return true;
   // numbers: read from the line as said, with "4,500" kept whole (t has commas turned into spaces)
-  const said = raw.toLowerCase().replace(/(\d),(\d)/g, "$1$2");
+  const said = raw.toLowerCase().replace(/(?<=\d),(?=\d{3}(?!\d))/g, "");
   if (OPENS.test(t) && NUMBER_ASKED.test(t) && ASKS_ABOUT.test(t) && numberInAbout(said, about) && onlyLessonWords(t, about)) return true;
   // "where did 1.96 come from": the whole line, about a number (one he just said may not be printed in the problem)
   if (new RegExp(`${lead}where did (?:the |that )?\\d[\\d.]* (?:come from|come in)$`).test(said.replace(/[^a-z0-9. ]+/g, " ").replace(/\s+/g, " ").trim().replace(/\.$/, ""))) return true;
@@ -103,16 +108,25 @@ const PAIRS = /\bp (?:bar|hat|value)\b|\bsquare roots?\b|\bfinal answers?\b|\bro
  *  "DUI", "VA") are checked like any other word (Dec 11, second review). */
 const GLUE = new Set("wait so ok okay but and um uh hey why how what whats where which is was are were do does did we you it its this that thats these those the a an to of in for on at with by be been just then there here as".split(" "));
 /** Words of moving through the work, for a part named as a control ("skip to part c", "no, I said part C"). */
-const CONTROL = new Set("do go to skip lets let us me for just only actually no wait i said mean meant start begin teach show explain walk through read now please can could you we the a part next back on onto move jump over with help work solve answer finish try want wanna need ok okay so and then one two three four five six ii iii iv vi vii viii".split(" "));
+const CONTROL = new Set("do go to skip lets let us me for just only actually no wait i said mean meant start begin teach show explain walk through read now please can could you we the a part next back on onto move jump over with solve answer finish try ok okay so and then one two three four five six ii iii iv vi vii viii".split(" "));
 /** The text with every PAIRS pair taken out (lowercase, apostrophes dropped, "p-bar" read as "p bar"). (pure) */
-const pairsOut = (x: string) => String(x ?? "").toLowerCase().replace(/(\d),(\d)/g, "$1$2").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").replace(/\s+/g, " ").replace(PAIRS, " ");
-function onlyControlWords(t: string): boolean {
-  return pairsOut(t).split(/[\s.]+/).filter(Boolean).every((w) => CONTROL.has(w) || /^\d$/.test(w));
+const pairsOut = (x: string) => String(x ?? "").toLowerCase().replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").replace(/\s+/g, " ").replace(PAIRS, " ");
+/** ...and the line starts like a move ("do part b", "skip to part c", "no, I said part C"), not like talk between
+ *  people ("can i help you with part b", "do you want part b", "i need part a". Dec 12, fourth review). (pure) */
+const PART_MOVE = /^(?:(?:no|actually|wait|ok|okay|so|then|and|um|uh|please|just|now) )*(?:do part|do the part|go|skip|jump|move|start|begin|teach|explain|show me|walk me|read|solve|finish|try|lets|let us|part|on to|onto|back to|i said|i mean|can you|could you|next)\b/;
+function partMove(t: string): boolean {
+  const line = t.replace(/'/g, "").replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+  return PART_MOVE.test(line) && pairsOut(t).split(/[\s.]+/).filter(Boolean).every((w) => CONTROL.has(w) || /^\d$/.test(w));
+}
+/** Words of asking him to do or explain the work again, for isDoIt / isReexplain without his name. (pure) */
+const ASK = new Set([...CONTROL, ..."it this that them again differently different another other way approach explanation example analogy simpler simply more terms words like im five kid ten break down smaller steps make sense doesnt didnt does did not any huh what get understand follow see still really quite lost confused give tell problem question homework my work show say put in some one time slower am dont step number answer formula".split(" ")]);
+function onlyAskWords(t: string): boolean {
+  return pairsOut(t).split(/[\s.]+/).filter(Boolean).every((w) => ASK.has(w) || /^\d$/.test(w));
 }
 /** Every word of the line is the problem's own (or a plain form of it), a study word, a glue word, or a number
  *  (numbers are checked against the page separately). (pure) */
 function onlyLessonWords(t: string, about: string): boolean {
-  const words = (x: string) => String(x ?? "").toLowerCase().replace(/(\d),(\d)/g, "$1$2").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").split(/\s+/).map((w) => w.replace(/\.+$/, "").replace(/^\.+(?!\d)/, "")).filter(Boolean);
+  const words = (x: string) => String(x ?? "").toLowerCase().replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").split(/\s+/).map((w) => w.replace(/\.+$/, "").replace(/^\.+(?!\d)/, "")).filter(Boolean);
   // (pair words printed on the page count only as the pair there too: "p-bar" on the page doesn't make "bar" a page word)
   const page = new Set(words(pairsOut(about)));
   const forms = (w: string) => [w, w.replace(/(?:es|s|ed|ing)$/, ""), w.replace(/ing$/, "e"), w.replace(/ed$/, "e")];
@@ -125,7 +139,7 @@ function onlyLessonWords(t: string, about: string): boolean {
 /** A number in the line that is printed in the problem ("where did 4,500 come from" with $4,500 on the page). (pure) */
 function numberInAbout(t: string, about: string): boolean {
   // decimals like ".03" read as 0.03; a 1 or 2 digit whole number doesn't count (times, scores, prices, problem numbers)
-  const nums = (x: string) => new Set((x.replace(/(\d),(\d)/g, "$1$2").match(/\d*\.\d+|\d+/g) ?? []).filter((n) => n.includes(".") || n.length >= 3).map((n) => String(Number(n))));
+  const nums = (x: string) => new Set((x.replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").match(/\d*\.\d+|\d+/g) ?? []).filter((n) => n.includes(".") || n.length >= 3).map((n) => String(Number(n))));
   const page = nums(about);
   return [...nums(t)].some((n) => page.has(n));
 }
