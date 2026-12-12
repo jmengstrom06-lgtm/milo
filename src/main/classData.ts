@@ -5,14 +5,14 @@
 // The builders are pure (tested); readClasses does the fetching.
 
 import { log as bb } from "./blackbox";
-import { CALENDAR_BACK_DAYS, calendarAssignment, calendarDue, courses, d2lGet, D2L_LE as LE, d2lStrip, matchCourse, myUserId, type CalendarDue, type Course } from "./d2l";
+import { CALENDAR_BACK_DAYS, calendarAssignment, calendarDue, courses, d2lGet, D2L_LE as LE, d2lStatus, d2lStrip, matchCourse, myUserId, myUserIdQuiet, type CalendarDue, type Course } from "./d2l";
 import { asksSyllabus, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
 import { syllabusSource } from "./syllabus";
 import { loadSyllabus, saveSyllabus } from "./syllabusStore";
 import type { Assignment } from "./school";
 import { buildD2lStore } from "./lms/d2lAdapter";
-import { localTz, type ClassStore, type Syllabus } from "./lms/model";
-import { SAME_ITEM_MS, stillShown } from "./lms/when";
+import { localTz, type ClassStore, type Syllabus, type WorkItem } from "./lms/model";
+import { PAST_SHOWN, SAME_ITEM_MS } from "./lms/when";
 
 export type GItem = { id: number; name: string; category: string; score: number | null; outOf: number | null; pct: number | null; shown: string; weight: number | null; feedback: string; when: string | null; bonus?: boolean; excluded?: boolean };
 export type QuizInfo = { id: number; name: string; due: string | null; start: string | null; end: string | null; minutes: number | null; attempts: number | null; about: string };
@@ -126,14 +126,17 @@ export function quizzesOf(raw: unknown): QuizInfo[] {
 }
 
 type Sub = { Status?: number; Submissions?: { SubmissionDate?: string; Files?: unknown[] }[]; CompletionDate?: string | null };
-/** Did the student turn it in? From D2L's "my submissions" answer (it comes in a few shapes). Null = can't tell. (pure) */
+/** Did the student turn it in? From D2L's "my submissions" answer (it comes in a few shapes). Null = can't tell.
+ *  Status 1 = submitted. Status 3 = feedback published: that alone is no turn-in when D2L lists the submissions and
+ *  there are none (and no completion date). (pure) */
 export function submittedOf(raw: unknown): { submitted: boolean | null; at: string | null } {
   if (raw == null) return { submitted: null, at: null };
   const list: Sub[] = Array.isArray(raw) ? raw : [raw as Sub];
   const subs = list.flatMap((e) => e?.Submissions ?? []);
   const dates = subs.map((s) => s.SubmissionDate ?? "").filter(Boolean).sort();
   if (subs.length) return { submitted: true, at: dates[dates.length - 1] ?? null };
-  if (list.some((e) => e?.Status === 1 || e?.Status === 3)) return { submitted: true, at: list.find((e) => e?.CompletionDate)?.CompletionDate ?? null };
+  const said = (e: Sub) => e?.Status === 1 || (e?.Status === 3 && (!Array.isArray(e.Submissions) || !!e.CompletionDate));
+  if (list.some(said)) return { submitted: true, at: list.find((e) => e?.CompletionDate)?.CompletionDate ?? null };
   return { submitted: false, at: null };
 }
 
@@ -210,8 +213,10 @@ type Get = <T>(path: string) => Promise<T>;
 const within = <T>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error("slow")), ms))]);
 const near = (iso: string | null | undefined, now: number, back: number, ahead: number) => !iso || (Date.parse(iso) > now - back * 86400e3 && Date.parse(iso) < now + ahead * 86400e3);
 
-/** One class, everything at once. A part that fails goes in `unread`; the rest still comes back. */
-export async function readClass(get: Get, c: Course, me: number | null, now = Date.now()): Promise<ClassInfo> {
+/** One class, everything at once. A part that fails goes in `unread`; the rest still comes back. `status` reads the
+ *  turn-in and posting status (dropbox folders, "my submissions", posts): a failure there is "unknown", never a
+ *  sign-out (d2l.ts d2lStatus). */
+export async function readClass(get: Get, c: Course, me: number | null, now = Date.now(), status: Get = get): Promise<ClassInfo> {
   const L = `/d2l/api/le/${LE}/${c.id}`;
   const unread: string[] = [];
   const safe = <T>(what: string, p: Promise<T>, fallback: T, quiet = false) =>
@@ -228,7 +233,7 @@ export async function readClass(get: Get, c: Course, me: number | null, now = Da
     safe("grades", get<GVal[]>(`${L}/grades/values/myGradeValues/`), [] as GVal[]),
     safe("final grade", get<{ DisplayedGrade?: string; PointsNumerator?: number; PointsDenominator?: number }>(`${L}/grades/final/values/myGradeValue`), null, true),
     safe("quizzes", get<unknown>(`${L}/quizzes/`), [] as unknown),
-    safe("assignments", get<Folder[]>(`${L}/dropbox/folders/`), [] as Folder[]),
+    safe("assignments", status<Folder[]>(`${L}/dropbox/folders/`), [] as Folder[]),
     safe("discussions", get<F[]>(`${L}/discussions/forums/`), [] as F[]),
   ]);
   const g = gradesOf(objs ?? [], cats ?? [], vals ?? [], fin);
@@ -243,7 +248,7 @@ export async function readClass(get: Get, c: Course, me: number | null, now = Da
   if (me)
     await Promise.all(
       check.map(({ f, t }) =>
-        safe("discussion posts", get<P[]>(`${L}/discussions/forums/${f.ForumId}/topics/${t.TopicId}/posts/`), null as P[] | null, true).then((ps) => posts.set(t.TopicId, ps))
+        safe("discussion posts", status<P[]>(`${L}/discussions/forums/${f.ForumId}/topics/${t.TopicId}/posts/`), null as P[] | null, true).then((ps) => posts.set(t.TopicId, ps))
       )
     );
   const discussions: DiscInfo[] = topics.map(({ f, t }) => {
@@ -258,7 +263,7 @@ export async function readClass(get: Get, c: Course, me: number | null, now = Da
     fs
       .filter((f) => near(f.DueDate, now, 14, 30))
       .slice(0, 10)
-      .map((f) => safe("turn-in status", get<unknown>(`${L}/dropbox/folders/${f.Id}/submissions/mysubmissions/`), undefined as unknown, true).then((r) => r !== undefined && subs.set(f.Id, submittedOf(r))))
+      .map((f) => safe("turn-in status", status<unknown>(`${L}/dropbox/folders/${f.Id}/submissions/mysubmissions/`), undefined as unknown, true).then((r) => r !== undefined && subs.set(f.Id, submittedOf(r))))
   );
   const assignments: AsgInfo[] = fs.map((f) => ({ id: f.Id, name: f.Name, due: f.DueDate ?? null, ...(subs.get(f.Id) ?? { submitted: null, at: null }) }));
   const byDue = <X extends { due: string | null; end?: string | null }>(a: X, b: X) => (Date.parse(a.due ?? a.end ?? "") || 9e15) - (Date.parse(b.due ?? b.end ?? "") || 9e15);
@@ -279,7 +284,7 @@ export async function readClasses(portal: string, ask = "", opts: { fresh?: bool
   const t0 = Date.now();
   const me = await myUserId(portal).catch(() => null);
   const get: Get = (p) => d2lGet(portal, p);
-  const [classes, calendar] = await Promise.all([Promise.all((one ? [one] : all).map((c) => readClass(get, c, me))), calendarDue(portal).catch(() => null)]);
+  const [classes, calendar] = await Promise.all([Promise.all((one ? [one] : all).map((c) => readClass(get, c, me, Date.now(), quietGet(portal)))), calendarDue(portal).catch(() => null)]);
   const snap: Snapshot = { at: Date.now(), classes, all: !one, calendar };
   cache = { key, snap };
   bb("classes", "read", { classes: classes.length, ms: Date.now() - t0, unread: classes.flatMap((c) => c.unread.map((u) => `${c.course.short}:${u}`)).slice(0, 10) });
@@ -290,109 +295,199 @@ export const cachedSnapshot = (portal: string): Snapshot | null => (cache && cac
 /** Something changed (a post, a submission): read fresh next time. */
 export const forgetClasses = () => {
   cache = null;
-  turnInCache = null;
+  statusCache.clear();
 };
+/** A status read as a getter that throws on "status unknown" (for readClass's fallbacks). */
+const quietGet =
+  (portal: string): Get =>
+  async <T>(p: string) => {
+    const v = await d2lStatus<T>(portal, p);
+    if (v === undefined) throw new Error("status unknown");
+    return v;
+  };
 
 /** What's due, for the deadline radar, the brief and "what's due this week" (one list, so they always agree): the
  *  class store's work (D2L's calendar for every class, with turn-in status), CALENDAR_BACK_DAYS back through 60 days
- *  out. Work already turned in is never listed (not even future work); past-due work by the shared rule (not turned
- *  in: a week; unknown: a day). Throws SignInNeeded like any D2L read. */
+ *  out. Work turned in (or a quiz taken, a discussion posted in) is never listed, not even future work, and work D2L
+ *  ever said was turned in stays that way when a later status read fails. Past-due work not known to be turned in is
+ *  listed for a week (PAST_SHOWN.notTurnedIn), whether D2L said "not turned in" or the status couldn't be read: a
+ *  failed status read never hides real overdue work. Throws SignInNeeded like any main D2L read. */
 export async function dueList(portal: string, now = Date.now()): Promise<Assignment[]> {
   return (await dueRead(portal, now)).items;
 }
 
-/** Turn-in status of one class's dropbox folders due around now (14 days back, 30 ahead, at most 10): the same
- *  read-only GETs readClass makes. Null when the folder list couldn't be read (then nothing is known). */
-export async function turnInsOf(get: Get, courseId: number, now = Date.now()): Promise<AsgInfo[] | null> {
-  type Folder = { Id: number; Name: string; DueDate?: string | null; IsHidden?: boolean };
+// ---------- turn-in status for the due list ----------
+// Read with background status reads (d2l.ts d2lStatus): a dropbox folder list, "my submissions", discussion posts or
+// quiz attempts that fail are "status unknown", never a sign-out. Read for exactly the item (its D2L id from the
+// calendar), so a past copy of a weekly item never speaks for this week's.
+/** A status D2L gave is reused this long (the brief and the radar asking back to back, a re-ask a few minutes later). */
+export const TURN_IN_KEEP_MS = 10 * 60e3;
+/** A read with a deadline (a spoken ask) waits this long past its deadline for status, then answers with what it
+ *  has (the rest is "unknown"; the reads go on and fill the cache). */
+const QUICK_STATUS_MS = 1000;
+/** A background read waits this long for status once D2L's calendar is in. */
+const STATUS_WAIT_MS = 15000;
+const PER_CLASS = { folders: 10, quizzes: 10, topics: 8 };
+type Ent = NonNullable<CalendarDue["entity"]>;
+type Row = { courseId: string; w: WorkItem; t: number; ent?: Ent; key: string };
+const statusCache = new Map<string, { done: boolean; at: number }>();
+/** Items D2L said were turned in (posted in, taken) this session: a later failed status read doesn't bring them back. */
+const everDone = new Set<string>();
+function remember(key: string, done: boolean, at: number) {
+  const had = statusCache.get(key);
+  if (had && had.at > at) return;
+  statusCache.set(key, { done, at });
+  if (done) everDone.add(key);
+  else everDone.delete(key);
+}
+const freshStatus = (key: string) => {
+  const s = statusCache.get(key);
+  return s && Date.now() - s.at < TURN_IN_KEEP_MS ? s : null;
+};
+const normT = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** The D2L item behind a store entry: its own id (a class read in full), else the calendar entry's. (pure) */
+function entOf(courseId: string, w: WorkItem, calendar: CalendarDue[]): Ent | undefined {
+  const m = w.id.match(/^(assignment|quiz|discussion):(\d+)$/);
+  if (m) return { type: m[1] === "assignment" ? "dropbox" : m[1] === "quiz" ? "quiz" : "topic", id: Number(m[2]) };
+  const t = w.due ?? w.closes;
+  return calendar.find((e) => String(e.courseId) === courseId && e.entity && t != null && normT(e.title) === normT(w.title) && Math.abs(Date.parse(e.end) - t) <= SAME_ITEM_MS)?.entity;
+}
+const nearestFirst = (now: number) => (a: Row, b: Row) => Math.abs(a.t - now) - Math.abs(b.t - now);
+
+/** One class's status reads for the items that need one: dropbox folder list then "my submissions", quiz attempts,
+ *  discussion posts. Nearest to now first; each result is kept the moment it lands. Never throws. */
+async function readCourseStatus(portal: string, courseId: string, rows: Row[], now: number, me: () => Promise<number | null>): Promise<void> {
   const L = `/d2l/api/le/${LE}/${courseId}`;
-  const folders = await within(get<Folder[]>(`${L}/dropbox/folders/`), 12000).catch(() => null);
-  if (!Array.isArray(folders)) return null;
-  const near_ = folders.filter((f) => !f.IsHidden && f.DueDate && near(f.DueDate, now, 14, 30)).slice(0, 10);
-  return Promise.all(
-    near_.map(async (f) => {
-      const r = await within(get<unknown>(`${L}/dropbox/folders/${f.Id}/submissions/mysubmissions/`), 12000).catch(() => undefined);
-      return { id: f.Id, name: f.Name, due: f.DueDate ?? null, ...(r === undefined ? { submitted: null, at: null } : submittedOf(r)) };
-    })
-  );
-}
-
-/** Put turn-in status on the store's work, for the classes whose folders were just read (same name, due within
- *  SAME_ITEM_MS). Returns the ids of those classes: their items' status is fresh news. (pure) */
-export function applyTurnIns(store: ClassStore, turnIns: Map<string, AsgInfo[]>): Set<string> {
-  const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const read = new Set<string>();
-  for (const c of store.courses) {
-    const list = turnIns.get(c.course.id);
-    if (!list) continue;
-    read.add(c.course.id);
-    for (const w of c.work) {
-      if (w.done != null) continue; // the class's own full read already said
-      const t = w.due ?? w.closes;
-      const a = list.find((x) => norm(x.name) === norm(w.title) && x.due && t != null && Math.abs(Date.parse(x.due) - t) <= SAME_ITEM_MS);
-      if (a && a.submitted != null) w.done = a.submitted;
-    }
-  }
-  return read;
-}
-
-let turnInCache: { portal: string; at: number; map: Map<string, AsgInfo[]> } | null = null;
-/** Turn-in status for every class not read in full in the last 5 minutes (kept a minute, so the brief and the
- *  radar asking back to back read D2L once). */
-async function coldTurnIns(portal: string, ids: number[], now: number): Promise<Map<string, AsgInfo[]>> {
-  if (turnInCache && turnInCache.portal === portal && Date.now() - turnInCache.at < 60e3 && ids.every((id) => turnInCache!.map.has(String(id)))) return turnInCache.map;
-  const get: Get = (p) => d2lGet(portal, p);
-  const lists = await Promise.all(ids.map((id) => turnInsOf(get, id, now)));
-  const map = new Map<string, AsgInfo[]>();
-  ids.forEach((id, i) => lists[i] && map.set(String(id), lists[i]!));
-  turnInCache = { portal, at: Date.now(), map };
-  return map;
+  const get = <T>(p: string) => d2lStatus<T>(portal, `${L}${p}`);
+  const order = nearestFirst(now);
+  type Folder = { Id: number; Name: string; DueDate?: string | null; IsHidden?: boolean };
+  const asg = rows.filter((r) => (r.ent ? r.ent.type === "dropbox" : r.w.kind === "assignment" || r.w.kind === "exam"));
+  const folders = async () => {
+    const list = await get<Folder[]>(`/dropbox/folders/`);
+    if (!Array.isArray(list)) return;
+    const pairs = asg
+      .map((r) => ({ r, f: list.find((f) => !f.IsHidden && (r.ent ? f.Id === r.ent.id : normT(f.Name) === normT(r.w.title) && !!f.DueDate && Math.abs(Date.parse(f.DueDate) - r.t) <= SAME_ITEM_MS)) }))
+      .filter((x): x is { r: Row; f: Folder } => !!x.f)
+      .sort((a, b) => order(a.r, b.r))
+      .slice(0, PER_CLASS.folders);
+    await Promise.all(
+      pairs.map(async ({ r, f }) => {
+        const raw = await get<unknown>(`/dropbox/folders/${f.Id}/submissions/mysubmissions/`);
+        const s = raw === undefined ? null : submittedOf(raw).submitted;
+        if (s != null) remember(r.key, s, Date.now());
+      })
+    );
+  };
+  type Attempt = { UserId?: number | string | null };
+  const quizzes = rows.filter((r) => r.ent?.type === "quiz").sort(order).slice(0, PER_CLASS.quizzes);
+  const attempts = (r: Row) => async () => {
+    const raw = await get<{ Objects?: Attempt[] } | Attempt[]>(`/quizzes/${r.ent!.id}/attempts/`);
+    if (raw === undefined) return;
+    const list: Attempt[] = Array.isArray(raw) ? raw : Array.isArray(raw?.Objects) ? raw.Objects : [];
+    const id = list.length ? await me() : null;
+    remember(r.key, list.some((a) => id == null || a.UserId == null || Number(a.UserId) === id), Date.now());
+  };
+  type F = { ForumId: number; IsHidden?: boolean };
+  type T = { TopicId: number; IsHidden?: boolean };
+  type P = { PostingUserId?: number; ParentPostId?: number | null; IsDeleted?: boolean };
+  const topics = rows.filter((r) => r.ent?.type === "topic");
+  const posts = async () => {
+    const [forums, id] = await Promise.all([get<F[]>(`/discussions/forums/`), me()]);
+    if (!Array.isArray(forums) || id == null) return;
+    const lists = await Promise.all(forums.filter((f) => !f.IsHidden).slice(0, 15).map((f) => get<T[]>(`/discussions/forums/${f.ForumId}/topics/`).then((ts) => (Array.isArray(ts) ? ts : []).map((t) => [t.TopicId, f.ForumId] as const))));
+    const forumOf = new Map(lists.flat());
+    const pick = topics.filter((r) => forumOf.has(r.ent!.id)).sort(order).slice(0, PER_CLASS.topics);
+    await Promise.all(
+      pick.map(async (r) => {
+        const ps = await get<P[]>(`/discussions/forums/${forumOf.get(r.ent!.id)}/topics/${r.ent!.id}/posts/`);
+        if (Array.isArray(ps)) remember(r.key, ps.some((p) => !p.IsDeleted && p.PostingUserId === id && !p.ParentPostId), Date.now());
+      })
+    );
+  };
+  const jobs = [folders(), ...quizzes.map((r) => attempts(r)()), ...(topics.length ? [posts()] : [])];
+  await Promise.all(jobs.map((j) => j.catch(() => {})));
 }
 
 export type DueReadOpts = {
   /** Called once ("Checking D2L…") if the read is still going after PROGRESS_MS, so a voice ask is never silent. */
   progress?: (t: string) => void;
-  /** Give up after this long with an honest "can't reach D2L right now" (the read goes on and warms the caches). */
+  /** Give up waiting after this long with an honest "D2L is slow" (the read goes on: ask again to get it). */
   deadlineMs?: number;
 };
+export type DueResult = { items: Assignment[]; covers: { from: number; to: number } };
 export const PROGRESS_MS = 700;
-export const CANT_REACH = "I can't reach D2L right now.";
+/** What a read with a deadline rejects with when D2L hasn't answered by then (it is still being read). */
+export const SLOW_D2L = "D2L is slow right now.";
 
+let running: { portal: string; p: Promise<DueResult> } | null = null;
 /** dueList, plus the date range D2L's calendar lists in full (so the radar can drop what D2L removed). Each item is
- *  `checked` when its class's turn-in status was read just now (a class read in the last 5 minutes, or this read's
- *  own look at the class's dropbox folders); only then is `done` news. Only GETs: nothing is posted or changed. */
-export async function dueRead(portal: string, now = Date.now(), opts: DueReadOpts = {}): Promise<{ items: Assignment[]; covers: { from: number; to: number } }> {
-  const run = dueReadInner(portal, now);
+ *  `checked` when its own status was read (just now, or within TURN_IN_KEEP_MS); only then is `done` news. One read
+ *  at a time: a dueRead while one is running (the brief and the radar, a re-ask after "D2L is slow") gets that same
+ *  read. Only GETs: nothing is posted or changed. */
+export async function dueRead(portal: string, now = Date.now(), opts: DueReadOpts = {}): Promise<DueResult> {
+  let run: Promise<DueResult>;
+  if (running && running.portal === portal) run = running.p;
+  else {
+    const mine = { portal, p: dueReadInner(portal, now, opts.deadlineMs ? Date.now() + opts.deadlineMs + QUICK_STATUS_MS : undefined) };
+    running = mine;
+    const clear = () => {
+      if (running === mine) running = null;
+    };
+    mine.p.then(clear, clear);
+    run = mine.p;
+  }
   if (!opts.progress && !opts.deadlineMs) return run;
   let done = false;
   const tick = opts.progress ? setTimeout(() => !done && opts.progress!("Checking D2L…"), PROGRESS_MS) : null;
   try {
     if (!opts.deadlineMs) return await run;
     run.catch(() => {}); // still going after the deadline: never an unhandled rejection
-    return await Promise.race([run, new Promise<never>((_, no) => setTimeout(() => no(new Error(CANT_REACH)), opts.deadlineMs))]);
+    return await Promise.race([run, new Promise<never>((_, no) => setTimeout(() => no(new Error(SLOW_D2L)), opts.deadlineMs))]);
   } finally {
     done = true;
     if (tick) clearTimeout(tick);
   }
 }
-async function dueReadInner(portal: string, now: number): Promise<{ items: Assignment[]; covers: { from: number; to: number } }> {
+async function dueReadInner(portal: string, now: number, quickUntil?: number): Promise<DueResult> {
   const calendar = await calendarDue(portal, 60, now, CALENDAR_BACK_DAYS);
+  const calAt = Date.now();
   const snap = cachedSnapshot(portal);
   const store = storeOf({ at: now, classes: snap?.classes ?? [], all: false, calendar }, now);
-  // classes not read in full just now: read their turn-in status (dropbox folders due around now)
-  const cold = store.courses.filter((c) => !c.detail && c.work.length).map((c) => Number(c.course.id));
-  const fresh = cold.length ? applyTurnIns(store, await coldTurnIns(portal, cold, now)) : new Set<string>();
-  const url = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
-  const items = store.courses
-    .flatMap((c) =>
-      c.work
-        .filter((w) => {
-          const t = dueAt(w);
-          if (t == null || t >= now + 60 * 86400e3 || w.done === true) return false; // turned in: never "due"
-          return t >= now || stillShown(t, w.done, now); // past: the shared rule
-        })
-        .map((w) => calendarAssignment({ title: w.title, courseId: Number(c.course.id), course: c.course.short, end: new Date(dueAt(w)!).toISOString(), kind: w.kind, url: url.get(`${c.course.id}|${w.title}`) }, w.done, c.detail || fresh.has(c.course.id)))
-    )
+  // what can be listed: due in the next 60 days, or past due within the week
+  const rows: Row[] = store.courses.flatMap((c) =>
+    c.work.flatMap((w) => {
+      const t = dueAt(w);
+      if (t == null || t >= now + 60 * 86400e3 || t < now - PAST_SHOWN.notTurnedIn) return [];
+      const ent = entOf(c.course.id, w, calendar);
+      const key = `${portal}|${c.course.id}|${ent ? `${ent.type}:${ent.id}` : `${normT(w.title)}@${t}`}`;
+      if (w.done != null) remember(key, w.done, snap?.at ?? now); // the class's own full read just said
+      return [{ courseId: c.course.id, w, t, ent, key }];
+    })
+  );
+  const need = rows.filter((r) => !freshStatus(r.key));
+  if (need.length) {
+    const byCourse = new Map<string, Row[]>();
+    for (const r of need) byCourse.set(r.courseId, [...(byCourse.get(r.courseId) ?? []), r]);
+    let meP: Promise<number | null> | null = null;
+    const me = () => (meP ??= myUserIdQuiet(portal));
+    const reads = Promise.all([...byCourse].map(([id, rs]) => readCourseStatus(portal, id, rs, now, me))).catch(() => {});
+    // a read with a deadline answers soon after it with what it has; the rest of the status lands in the cache
+    const until = quickUntil ? Math.max(quickUntil, calAt + 250) : calAt + STATUS_WAIT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([reads, new Promise<void>((ok) => (timer = setTimeout(ok, Math.max(0, until - Date.now()))))]);
+    clearTimeout(timer);
+  }
+  const urlAt = new Map(calendar.map((e) => [`${e.courseId}|${e.title}|${Date.parse(e.end)}`, e.url]));
+  const urlOf = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
+  const short = new Map(store.courses.map((c) => [c.course.id, c.course.short]));
+  const items = rows
+    .flatMap((r) => {
+      const s = freshStatus(r.key);
+      const done = s ? s.done : everDone.has(r.key) ? true : null;
+      if (done === true) return []; // turned in: never "due"
+      const url = urlAt.get(`${r.courseId}|${r.w.title}|${r.t}`) ?? urlOf.get(`${r.courseId}|${r.w.title}`);
+      return [calendarAssignment({ title: r.w.title, courseId: Number(r.courseId), course: short.get(r.courseId) ?? "", end: new Date(r.t).toISOString(), kind: r.w.kind, url }, s ? s.done : null, !!s)];
+    })
     .sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
   // the range the radar may drop from when D2L stops listing something: yesterday on (older work is past due and
   // leaves the radar by the shared rule anyway)

@@ -74,7 +74,7 @@ import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, t
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
 import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
-import { CANT_REACH, dueRead, forgetClasses, gradeAnswer, readClasses, syllabusFor } from "./classData";
+import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusFor } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
@@ -2176,7 +2176,8 @@ ipcMain.handle("milo:d2l-courses", async (_e, portal: string) => {
   }
 });
 ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolean } | null) => {
-  // quick = a spoken "what's due": "Checking D2L…" within a second, and an honest answer by 3 s
+  // quick = a spoken "what's due": "Checking D2L…" within a second, and an honest answer by 3 s ("D2L is slow": the
+  // read goes on, and asking again gets that same read the moment it lands)
   const quick = !!opts?.quick;
   const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000 } : {};
   try {
@@ -2184,7 +2185,7 @@ ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolea
     return { ok: true as const, items: r.items, covers: r.covers };
   } catch (err) {
     const text = (err as Error).message;
-    return { ok: false as const, signin: err instanceof SignInNeeded, text, ...(text === CANT_REACH ? { timeout: true as const } : {}) };
+    return { ok: false as const, signin: err instanceof SignInNeeded, text, ...(text === SLOW_D2L ? { timeout: true as const } : {}) };
   }
 });
 ipcMain.handle("milo:syllabus", async (_e, course: string) => {

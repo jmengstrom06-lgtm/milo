@@ -33,7 +33,7 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertBatch, alertLine, dedupe, DONE_TRUSTED_MS, listDue, listLine, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertBatch, alertLine, dedupe, DONE_TRUSTED_MS, listDue, listLine, morningBrief, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, upcoming, whenText, type Radar, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
@@ -3383,9 +3383,9 @@ export default function App() {
     return true;
   };
   /** quick: a spoken ask is waiting. onProgress gets "Checking D2L…" if the read takes a moment; past 3 s it answers
-   *  `after(false)` at once (an honest "can't reach D2L right now", never the slow page-reading fallback) and the
-   *  normal scan goes on in the background. */
-  const scanRadar = (after?: (ok: boolean, why?: "timeout") => void, quick?: { onProgress: (t: string) => void }) => {
+   *  `after(false, "timeout")` at once ("D2L is slow", never the slow page-reading fallback) and the read goes on in
+   *  main. A function `after` returns then is called when that same read lands (ok or not). */
+  const scanRadar = (after?: (ok: boolean, why?: "timeout") => unknown, quick?: { onProgress: (t: string) => void }) => {
     const fed = scanFeed();
     if (portal) {
       // D2L's own calendar data first: every class, about a second, no AI. Only if that fails, the page-reading scan.
@@ -3400,8 +3400,9 @@ export default function App() {
           return;
         }
         if (r.timeout) {
-          if (after) after(false, "timeout");
-          window.setTimeout(() => scanRadar(), 1000); // the read is still going in main: pick it up quietly
+          const landed = after ? after(false, "timeout") : undefined;
+          // the read is still going in main: asking again gets that same read the moment it lands
+          window.setTimeout(() => scanRadar(typeof landed === "function" ? (landed as (ok: boolean) => void) : undefined), 1000);
           return;
         }
         radarAfter.current = after ?? null;
@@ -3504,12 +3505,20 @@ export default function App() {
     scanRadar((ok, why) => {
       setBubble(null);
       if (why === "timeout") {
-        // D2L didn't answer within 3 s: the last check, said as such, or a plain "can't reach" (never "all caught up")
-        if (upcoming(radarRef.current, Date.now(), days).length) return showRadarList(days, true, true);
-        bb("radar_unreachable", { days });
+        // D2L didn't answer within 3 s: say so (it's slow, not gone), then the list the moment that same read lands
+        // (never "all caught up" from a read that didn't finish)
+        bb("radar_slow", { days });
         setMood("thinking");
-        say("I can't reach D2L right now. I'll keep trying.").then(() => setBubble(null));
-        return;
+        setBubble("D2L is slow right now…");
+        const said = say("D2L is slow right now. I'll show you as soon as it answers.");
+        return (ok2: boolean) => {
+          void said.then(() => {
+            setBubble(null);
+            if (ok2 || upcoming(radarRef.current, Date.now(), days).length) return showRadarList(days, true, !ok2);
+            bb("radar_unreachable", { days });
+            void fixD2l().then((fixed) => fixed && askRadar(days)); // never "all caught up" when he couldn't check
+          });
+        };
       }
       if (!ok && radarRef.current.scans === 0) return startBrief(true); // probably needs to sign in
       if (!ok && !upcoming(radarRef.current, Date.now(), days).length) {
@@ -3970,15 +3979,10 @@ export default function App() {
       bb("brief_d2l", r.ok ? { ok: true, items: r.items.length } : { ok: false, signin: r.signin });
       if (!r.ok) return setBriefRun(Date.now());
       const now = Date.now();
-      const week = r.items
-        .filter((x) => {
-          const t = x.due_iso ? new Date(x.due_iso).getTime() : NaN;
-          return !isNaN(t) && t > now - 6 * 3600e3 && t < now + 7 * 86400e3;
-        })
-        .map((x) => ({ ...x, urgent: new Date(x.due_iso!).getTime() - now < 48 * 3600e3 }));
-      const first = week[0];
-      const spokenLine = first ? `You've got ${week.length === 1 ? "one thing" : `${week.length} things`} due this week. First up: ${first.title}${first.course ? ` for ${first.course}` : ""}, due ${first.due}.` : "";
-      void onBrief({ phase: "ready", items: week, spoken: spokenLine });
+      // the voice's own lists (this week, and past due) and its words: the brief and "what's due" always agree
+      const b = morningBrief(r.items, now);
+      const card = [...b.pastDue.map((x) => ({ ...x, urgent: true })), ...b.week.map((x) => ({ ...x, urgent: new Date(x.due_iso!).getTime() - now < 48 * 3600e3 }))];
+      void onBrief({ phase: "ready", items: card, spoken: b.spoken });
     });
   };
   /** Save D2L's calendar link once (quietly), so "what's due" works even when every sign-in has run out. */

@@ -114,6 +114,18 @@ export function dedupe(list: RadarItem[]): RadarItem[] {
 export const doneNow = (x: Pick<RadarItem, "done" | "doneAt">, now: number): boolean | undefined =>
   x.done !== undefined && x.doneAt != null && now - x.doneAt <= DONE_TRUSTED_MS ? x.done : undefined;
 
+/** D2L's own due list (main's dueRead, source "d2l") listed it within DONE_TRUSTED_MS. That list already applies the
+ *  past-due rule itself: past-due work not known to be turned in is listed for a week (a failed status read never
+ *  hides real overdue work), and work D2L ever said was turned in is never listed. (pure) */
+const listedByD2l = (x: Pick<RadarItem, "sources">, now: number) => x.sources?.d2l != null && now - x.sources.d2l <= DONE_TRUSTED_MS;
+/** Turn-in status for how long past-due work stays shown (PAST_SHOWN): what D2L said within DONE_TRUSTED_MS, else
+ *  "not turned in yet" while D2L's own due list still lists it, else unknown. Only for the window: the words ("not
+ *  turned in yet" / "I couldn't check") still come from doneNow. (pure) */
+const pastKnown = (x: Pick<RadarItem, "done" | "doneAt" | "sources">, now: number): boolean | undefined => {
+  const d = doneNow(x, now);
+  return d !== undefined ? d : listedByD2l(x, now) ? false : undefined;
+};
+
 /** Fold one scan into what Milo already knows. `via` names the source; `covers` is the date range that source lists
  *  in full (D2L's calendar: yesterday through 60 days out; a calendar feed: everything). An item that source listed
  *  before, dated inside that range, and no longer lists is dropped. Turn-in status is taken only from items the
@@ -203,7 +215,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   const dropped = (x: RadarItem) => !!x.sources && Object.keys(x.sources).length === 0;
   // forget what no source lists, things not seen for 2 weeks, and past due beyond the shared rule
   const kept = dedupe(items.filter((x) => !dropped(x))).filter((x) =>
-    x.dueAt == null ? now - x.lastSeen < 14 * DAY : x.dueAt > now - (doneNow(x, now) === false ? PAST_SHOWN.notTurnedIn : PAST_SHOWN.unknown)
+    x.dueAt == null ? now - x.lastSeen < 14 * DAY : x.dueAt > now - (pastKnown(x, now) === false ? PAST_SHOWN.notTurnedIn : PAST_SHOWN.unknown)
   );
   return { items: kept, scans: r.scans + 1, lastScan: now };
 }
@@ -311,11 +323,11 @@ export function listDue(r: Radar, now: number, days: number, tz = localZone()): 
   const win = windowOf(w, now, tz); // the class store's own window, so this count is the store's count
   return upcoming(r, now).filter((x) => inWindow(x.dueAt, win));
 }
-/** Past due and still shown by the class store's rule (PAST_SHOWN): not turned in, the last 7 days; unknown, the
- *  last day. Same items as the store's overdue + past_day. (pure) */
+/** Past due and still shown by the class store's rule (PAST_SHOWN): not turned in (or still listed by D2L's own due
+ *  list, which shows past-due work not known turned in for a week), the last 7 days; unknown, the last day. (pure) */
 export function pastDue(r: Radar, now: number): RadarItem[] {
   return dedupe(r.items)
-    .filter((x) => x.dueAt != null && stillShown(x.dueAt, doneNow(x, now), now))
+    .filter((x) => x.dueAt != null && stillShown(x.dueAt, pastKnown(x, now), now))
     .sort((a, b) => a.dueAt! - b.dueAt!);
 }
 /** The spoken line for that list: the full count, then the first one, then anything just past due. (pure) */
@@ -328,4 +340,17 @@ function listLineOnly(items: RadarItem[], days: number, now: number): string {
   const x = items[0];
   if (!x) return `Nothing due ${range}. You're all caught up.`;
   return `${items.length === 1 ? "One thing" : `${items.length} things`} ${range === "tomorrow" ? "due tomorrow" : range}. First up: ${x.title}${x.course ? ` for ${x.course}` : ""}, due ${whenText(x.dueAt, now, x.due)}.`;
+}
+
+/** The morning brief, from D2L's due list (main's dueRead items): this week's work and the past-due work, the same
+ *  lists the voice gives ("what's due this week": listDue(…, 7), "Also past due": pastDue), and the line said.
+ *  `week` and `pastDue` are the items as given (with their due_iso), soonest first. (pure) */
+export function morningBrief<T extends ScanItem>(items: T[], now: number, opts: { via?: string } = {}): { week: T[]; pastDue: T[]; spoken: string } {
+  const via = opts.via ?? "d2l";
+  const r = mergeScan(emptyRadar(), items, now, { via, covers: { from: now - DAY, to: now + 60 * DAY } });
+  const week = listDue(r, now, 7);
+  const past = pastDue(r, now);
+  const byId = new Map(items.filter((s) => s && s.title).map((s) => [keyOf(s.course, s.title, s.due_iso), s]));
+  const back = (xs: RadarItem[]) => xs.map((x) => byId.get(x.id)).filter((s): s is T => !!s);
+  return { week: back(week), pastDue: back(past), spoken: week.length || past.length ? listLine(week, 7, now, past) : "" };
 }
