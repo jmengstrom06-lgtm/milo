@@ -274,17 +274,31 @@ export async function startFakeD2L(opts: { port?: number; seed?: FakeD2LSeed; no
     Password: null,
     ActivityId: `https://ids.brightspace.com/activities/quiz/FAKE-${c.ou}-${q.id}`,
   });
-  /** The student's attempts on a quiz (D2L's QuizAttemptData, paged): the seed's `taken`, plus any submitted here. */
+  /** The student's attempts on a quiz, in D2L's real QuizAttemptData shape (Valence quiz.html, an ObjectListPage):
+   *  `Started` and `Completed` are UTC date strings, `Completed` null while the attempt is still in progress (every
+   *  attempt here is finished: the seed's `taken`, plus any submitted here). D2L has no `SubmittedDate`, `IsGraded`
+   *  or boolean `Completed`. */
   const attemptsOf = (c: SeedCourse, q: SeedQuiz) =>
     [...(q.taken ? [at(q.taken)] : []), ...st.quizAttempts.filter((x) => x.ou === c.ou && x.quizId === q.id).map((x) => x.at)].map((d, i) => ({
       AttemptId: q.id * 10 + i,
-      UserId: seed.user.id,
       QuizId: q.id,
+      UserId: seed.user.id,
       AttemptNumber: i + 1,
       Score: null,
-      IsGraded: false,
-      Completed: true,
-      SubmittedDate: d,
+      Started: new Date(Date.parse(d) - (q.minutes ?? 10) * 60e3).toISOString(),
+      Completed: d,
+      AttemptFeedback: richText(""),
+      FeedbackLastModified: null,
+      IsPublished: false,
+      IsRetakeIncorrectOnly: false,
+      AttemptDueDate: null,
+      AttemptEnforceTimeLimit: q.minutes != null,
+      AttemptSubmissionTimeLimit: q.minutes ?? 0,
+      AttemptSubmissionGraceLimit: 0,
+      AttemptSubmissionLateTypeId: 0,
+      AttemptSubmissionLateData: 0,
+      AttemptIsSynchronous: false,
+      DeductionPercentage: null,
     }));
   const topicJson = (f: SeedForum, t: SeedDTopic) => ({
     ForumId: f.id,
