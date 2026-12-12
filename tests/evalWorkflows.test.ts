@@ -118,7 +118,7 @@ describe("PR bench workflows", () => {
       // once for the whole run (in the plan job), and again in each bench job (a re-run skips the plan job)
       expect(y).toContain(f === "student-eval.yml" ? `node tools/daily-spend.cjs check "\${{ steps.c.outputs.mode }}" '["student","crowd"]'` : `node tools/daily-spend.cjs check "\${{ steps.c.outputs.mode }}" '\${{ steps.c.outputs.run }}'`);
       expect(y).toMatch(/node tools\/daily-spend\.cjs check "\$\{\{ needs\.changes\.outputs\.mode \}\}" '\["[^']+"\]'/);
-      expect(y.match(/MILO_DAILY_MAX_USD: "8"/g)?.length).toBe(2);
+      expect(y.match(/MILO_DAILY_MAX_USD: "15"/g)?.length).toBe(2);
       expect(y.match(/MILO_MONTH_MAX_USD: "250"/g)?.length).toBe(2);
       // the per-job check is for re-runs (the first attempt was checked by the plan job)
       expect(y).toMatch(/- name: Daily real-AI budget\n\s+if: github\.run_attempt > 1\n/);
@@ -145,13 +145,13 @@ describe("PR bench workflows", () => {
     expect(checks.indexOf("Real-AI budget")).toBeLessThan(checks.indexOf("run: npm run eval\n"));
     // typecheck and unit tests come first and don't depend on the budget
     expect(checks.indexOf("run: npm run typecheck")).toBeLessThan(checks.indexOf("Real-AI budget"));
-    expect(checks).toMatch(/MILO_DAILY_MAX_USD: "8"\n\s+MILO_MONTH_MAX_USD: "250"/);
+    expect(checks).toMatch(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/);
     const pre = wf("preflight-eval.yml");
     expect(pre).toContain("node tools/daily-spend.cjs check full '[\"preflight\"]'");
     expect(pre).toContain("node tools/daily-spend.cjs name cost.jsonl");
     const nightly = wf("nightly.yml");
     expect(nightly).toContain("node tools/daily-spend.cjs nightly");
-    expect(nightly).toMatch(/MILO_DAILY_MAX_USD: "8"\n\s+MILO_MONTH_MAX_USD: "250"/);
+    expect(nightly).toMatch(/MILO_DAILY_MAX_USD: "15"\n\s+MILO_MONTH_MAX_USD: "250"/);
     // off nights pay for nothing; the gate's plan within the budget decides each suite's mode
     expect(nightly).toContain('if [ "$SUITE_MODE" = "off" ]; then');
     expect(nightly).toContain('node tools/daily-spend.cjs nightly "$RUNNER_TEMP/plan.json" >> "$GITHUB_OUTPUT"');
