@@ -34,6 +34,9 @@ export type RadarItem = {
    *  that was. Until a scan lists it again it is never listed, counted or warned about (nothing is stated as due
    *  without its status). */
   unsure?: number;
+  /** Already in D2L when Milo first saw it (the first scan, an item that only now came into the scanned range, or the
+   *  first scan of a radar saved before `covered` existed): never news, on the card or out loud. */
+  seeded?: true;
 };
 /** `turnedIn`: what D2L said is turned in (posted in, taken), by keyOf, with its due time and when D2L last said so.
  *  Saved with the radar, so after a restart a scan that couldn't read turn-in status never brings one back as due or
@@ -168,7 +171,10 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   const trusted = !!via && !!cv && listed > 0 && !(before >= 4 && listed < before * 0.5);
   // an item that comes into the range only now (due just past what the last scan covered) was always there: not news
   const prev = via ? r.covered?.[via] : undefined;
-  const wasOutside = (dueAt: number | null) => !!prev && !!cv && dueAt != null && (dueAt < prev.from || dueAt > prev.to);
+  // a radar that has scanned before but never saved this source's range (saved before `covered` existed): this scan
+  // can't tell an item really added from one only now in range, so it seeds what it finds (no "New in D2L" from it)
+  const rangeUnknown = !first && !!via && !!cv && !prev;
+  const wasOutside = (dueAt: number | null) => rangeUnknown || (!!prev && !!cv && dueAt != null && (dueAt < prev.from || dueAt > prev.to));
   // 1) the same item (same name, due within 2 hours); 2) a future item whose date moved
   const claimed = new Map<(typeof list)[number], RadarItem>();
   const taken = new Set<RadarItem>();
@@ -204,7 +210,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
         firstSeen: now,
         lastSeen: now,
         // the very first scan is "what's already there", not news; so is an item that only now came into range
-        warned: first || wasOutside(dueAt) ? { new: now } : {},
+        ...(first || wasOutside(dueAt) ? { warned: { new: now }, seeded: true as const } : { warned: {} }),
       });
       taken.add(items[items.length - 1]);
       continue;
@@ -260,7 +266,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
       firstSeen: now,
       lastSeen: now,
       unsure: now,
-      warned: first || wasOutside(dueAt) ? { new: now } : {},
+      ...(first || wasOutside(dueAt) ? { warned: { new: now }, seeded: true as const } : { warned: {} }),
     });
     taken.add(items[items.length - 1]);
   }
@@ -301,6 +307,18 @@ export function pendingAlerts(r: Radar, now: number): Alert[] {
     if (why.length) out.push({ item: x, why });
   }
   return out.sort((a, b) => (a.item.dueAt ?? Infinity) - (b.item.dueAt ?? Infinity));
+}
+
+/** "NEW" on the card: the same rule as the "new" alert. Only an item really added in D2L since an earlier scan (seen
+ *  in the last 3 days, after the first scan), never one that was already there: the first scan's items, or one that
+ *  only came into the scanned range (seeded, or, in a radar saved before `seeded` existed, warned "new" the moment it
+ *  was first seen). "MOVED" for 3 days after its date changed. (pure) */
+export function cardBadges(r: Radar, x: RadarItem, now: number): Warn[] {
+  const w: Warn[] = [];
+  const already = !!x.seeded || x.warned.new === x.firstSeen;
+  if (r.scans > 1 && !already && now - x.firstSeen < 3 * DAY) w.push("new");
+  if (x.movedAt && now - x.movedAt < 3 * DAY) w.push("moved");
+  return w;
 }
 
 /** After warning: remember it, so it's never said twice. A closer warning also covers the farther ones. */
@@ -400,11 +418,38 @@ export function listLine(items: RadarItem[], days: number, now: number, past: Ra
   const more = pending > 0 ? ` I'm still checking ${pending} more.` : "";
   return listLineOnly(items, days, now, pending > 0) + late + more;
 }
+const rangeWords = (days: number) => (days <= 0 ? "today" : days === 1 ? "tomorrow" : days <= 7 ? "this week" : days <= 14 ? "in the next two weeks" : "coming up");
+/** While some items' status is still being read (`checking`), the count would be wrong and "Nothing due" or "all
+ *  caught up" could be false: the line names only the first known item, never a count. (pure) */
 function listLineOnly(items: RadarItem[], days: number, now: number, checking = false): string {
-  const range = days <= 0 ? "today" : days === 1 ? "tomorrow" : days <= 7 ? "this week" : days <= 14 ? "in the next two weeks" : "coming up";
+  const range = rangeWords(days);
   const x = items[0];
-  if (!x) return checking ? `Nothing due ${range} so far.` : `Nothing due ${range}. You're all caught up.`;
+  if (checking) {
+    if (!x) return `I don't have the full list ${range === "coming up" ? "yet" : `for ${range} yet`}.`;
+    return `First up so far: ${x.title}${x.course ? ` for ${x.course}` : ""}, due ${whenText(x.dueAt, now, x.due)}.`;
+  }
+  if (!x) return `Nothing due ${range}. You're all caught up.`;
   return `${items.length === 1 ? "One thing" : `${items.length} things`} ${range === "tomorrow" ? "due tomorrow" : range}. First up: ${x.title}${x.course ? ` for ${x.course}` : ""}, due ${whenText(x.dueAt, now, x.due)}.`;
+}
+/** Items in the list's range whose turn-in status was still being read when the last scan answered (`unsure`, kept
+ *  across a restart): due in the window, or (for a week or less) past due and still shown. Each is counted as
+ *  pending, so no line states a count, "Nothing due" or "all caught up" while one is unknown. (pure) */
+export function unsureIn(r: Radar, now: number, days: number, tz = localZone()): RadarItem[] {
+  const open = dedupe(r.items).filter((x) => !sure(x) && !doneNow(x, now));
+  const w = windowForDays(days);
+  const ahead = (x: RadarItem) => {
+    if (x.dueAt == null) return w === "all";
+    if (x.dueAt < now - HOUR) return false;
+    return w === "all" ? daysUntil(x.dueAt, now, tz) <= days : inWindow(x.dueAt, windowOf(w, now, tz));
+  };
+  const late = (x: RadarItem) => days <= 7 && x.dueAt != null && x.dueAt < now && stillShown(x.dueAt, pastKnown(x, now), now);
+  return open.filter((x) => ahead(x) || late(x));
+}
+/** The one spoken line for the radar's list ("what's due this week", the last list "from my last check", the full
+ *  list when it lands): the known items, past due (a week or less), and every unsure item in range as "I'm still
+ *  checking N more". (pure) */
+export function dueLine(r: Radar, now: number, days: number, tz = localZone()): string {
+  return listLine(listDue(r, now, days, tz), days, now, days <= 7 ? pastDue(r, now) : [], unsureIn(r, now, days, tz).length);
 }
 
 /** The morning brief, from D2L's due list (main's dueRead items): this week's work and the past-due work, the same
@@ -432,11 +477,14 @@ export const lastCheckLine = (list: string) => `I couldn't reach D2L just now, s
 export type RadarAskOut = { say(line: string): void; thinking(on: boolean): void; lastList(): string | null };
 export type RadarAskHandle = { slow(): void; landed(line: string | null): void; moved(): void; progress(): void };
 export const CHECKING_LINE = "Checking D2L.";
-/** main's answer to a spoken "what's due" (milo:d2l-due), as the ask should take it: "list" (it landed), "slow" (D2L
+/** main's answer to a spoken "what's due" (milo:d2l-due), as the ask should take it: "list" (it landed, whole),
+ *  "pending" (it landed with items whose status is still being read: wait for the full list, like "slow"), "slow" (D2L
  *  hasn't answered yet: the read goes on), "failed" (a D2L error: end the ask now with the last list or "I couldn't
  *  reach D2L"), "signin" (only a real sign-in problem leaves the ask's clock). (pure) */
-export function askOutcome(r: { ok: boolean; signin?: boolean; timeout?: boolean; text?: string }): "list" | "slow" | "failed" | "signin" {
-  if (r.ok) return "list";
+export function askOutcome(r: { ok: boolean; signin?: boolean; timeout?: boolean; text?: string; pending?: number }): "list" | "pending" | "slow" | "failed" | "signin" {
+  // answered, but some items' status is still being read: never spoken as a list (the count could be wrong); the ask
+  // waits like "slow" and the full list ("milo:d2l-due-later") is spoken through it, if it is still live
+  if (r.ok) return (r.pending ?? 0) > 0 ? "pending" : "list";
   if (r.signin === true) return "signin";
   if (r.timeout) return "slow";
   return "failed";

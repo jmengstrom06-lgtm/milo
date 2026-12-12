@@ -369,10 +369,23 @@ const nearestFirst = (now: number) => (a: Row, b: Row) => Math.abs(a.t - now) - 
 /** One class's status reads for the items that need one: dropbox folder list then "my submissions", quiz attempts,
  *  discussion posts. Nearest to now first; each result is kept the moment it lands. `settle(key)` is told the moment
  *  an item's status read is over (landed, failed, or not read at all). Never throws. */
+/** Status GETs in flight, by portal and path: a second read that needs the same one waits for it instead of asking
+ *  D2L again. Gone the moment it lands, so a later ask re-reads (ASK_FRESH_MS) as usual. */
+const statusInFlight = new Map<string, Promise<unknown>>();
+function sharedStatus<T>(portal: string, path: string, prio?: number): Promise<T | undefined> {
+  const k = `${portal}|${path}`;
+  const had = statusInFlight.get(k);
+  if (had) return had as Promise<T | undefined>;
+  const p = d2lStatus<T>(portal, path, undefined, prio).finally(() => {
+    if (statusInFlight.get(k) === p) statusInFlight.delete(k);
+  });
+  statusInFlight.set(k, p);
+  return p;
+}
 async function readCourseStatus(portal: string, courseId: string, rows: Row[], now: number, me: (prio?: number) => Promise<number | null>, settle: (key: string) => void = () => {}): Promise<void> {
   const L = `/d2l/api/le/${LE}/${courseId}`;
   // each read's place in line: how far its item is from now (the nearest work's status lands first)
-  const get = <T>(p: string, prio?: number) => d2lStatus<T>(portal, `${L}${p}`, undefined, prio);
+  const get = <T>(p: string, prio?: number) => sharedStatus<T>(portal, `${L}${p}`, prio);
   const prio = (r: Row) => Math.abs(r.t - now);
   const nearest = (rs: Row[]) => (rs.length ? Math.min(...rs.map(prio)) : undefined);
   const order = nearestFirst(now);
@@ -491,33 +504,45 @@ export const PROGRESS_MS = 700;
 /** What a read with a deadline rejects with when D2L hasn't answered by then (it is still being read). */
 export const SLOW_D2L = "D2L is slow right now.";
 
-/** A read's answer, and (when it answered before every status read was over) the full list once they are. */
-type Inner = { result: DueResult; full?: Promise<DueResult> };
+/** A read's answer, and (when it answered before every status read was over) the full list once they are; `peek` is
+ *  the list as it stands right now (what has landed so far), `laterTaken` that a caller's `later` is already waiting
+ *  on `full` (one later per read). */
+type Inner = { result: DueResult; full?: Promise<DueResult>; peek?: () => DueResult; laterTaken?: boolean };
+/** The read going on, until its last status read is over (its full list, when a quick answer went first): a dueRead
+ *  meanwhile joins it and never starts the same status reads again. */
 let running: { portal: string; p: Promise<Inner> } | null = null;
 /** dueList, plus the date range D2L's calendar lists in full (so the radar can drop what D2L removed). Each item is
  *  `checked` when its own status was read (just now, or within TURN_IN_KEEP_MS); only then is `done` news. One read
- *  at a time: a dueRead while one is running (the brief and the radar, a re-ask after "D2L is slow") gets that same
- *  read. A quick read (a deadline) never states as due an item whose status read is still going: it is named in
- *  covers.checking and counted in `pending`, and `later` gets the full list when those reads are over. Only GETs: nothing is posted or
- *  changed. */
+ *  at a time, until its last status read is over: a dueRead meanwhile (the brief and the radar, a re-ask after "D2L
+ *  is slow", a second "what's due") joins it and starts no status read of its own. A joiner with no deadline gets the
+ *  full list (never pending items); one with a deadline gets the full list if it lands in time, else the list as it
+ *  stands. A quick read (a deadline) never states as due an item whose status read is still going: it is named in
+ *  covers.checking and counted in `pending`, and `later` gets the full list when those reads are over (once per
+ *  read). Only GETs: nothing is posted or changed. */
 export async function dueRead(portal: string, now = Date.now(), opts: DueReadOpts = {}): Promise<DueResult> {
   let inner: Promise<Inner>;
-  if (running && running.portal === portal) inner = running.p;
+  const t0 = Date.now();
+  const quickUntil = opts.deadlineMs ? t0 + opts.deadlineMs - QUICK_MARGIN_MS : undefined;
+  const joined = !!running && running.portal === portal;
+  if (running && joined) inner = running.p;
   else {
-    const t0 = Date.now();
-    const mine = { portal, p: dueReadInner(portal, now, { quickUntil: opts.deadlineMs ? t0 + opts.deadlineMs - QUICK_MARGIN_MS : undefined, ask: !!opts.ask || !!opts.deadlineMs }) };
+    const mine = { portal, p: dueReadInner(portal, now, { quickUntil, ask: !!opts.ask || !!opts.deadlineMs }) };
     running = mine;
     const clear = () => {
       if (running === mine) running = null;
     };
-    mine.p.then(clear, clear);
+    // still "running" until the last status read is over: a second ask joins those reads (and that full list)
+    mine.p.then((x) => (x.full ? x.full.then(clear, clear) : clear()), clear);
     inner = mine.p;
   }
   if (opts.later) {
     const later = opts.later;
     inner.then(
-      (x) =>
-        x.full?.then(
+      (x) => {
+        // one later per read: a caller that joins a read whose later is already waiting gets no second one
+        if (!x.full || x.laterTaken) return;
+        x.laterTaken = true;
+        x.full.then(
           (full) => {
             try {
               later(full);
@@ -526,11 +551,12 @@ export async function dueRead(portal: string, now = Date.now(), opts: DueReadOpt
             }
           },
           () => {}
-        ),
+        );
+      },
       () => {}
     );
   }
-  const run = inner.then((x) => x.result);
+  const run = inner.then((x) => (joined ? joinedAnswer(x, quickUntil) : x.result));
   if (!opts.progress && !opts.deadlineMs) return run;
   let done = false;
   const tick = opts.progress ? setTimeout(() => !done && opts.progress!("Checking D2L…"), PROGRESS_MS) : null;
@@ -543,6 +569,22 @@ export async function dueRead(portal: string, now = Date.now(), opts: DueReadOpt
     done = true;
     if (tick) clearTimeout(tick);
     clearTimeout(cut);
+  }
+}
+/** What a read that joined a running one answers with. No deadline (the brief, the first run, a background scan): the
+ *  full list, never pending items. A deadline (a spoken ask): the full list if it lands by this ask's own quick
+ *  cutoff, else the list as it stands then (what is still being read counted in `pending`; the read's one later
+ *  brings the rest). */
+async function joinedAnswer(x: Inner, quickUntil?: number): Promise<DueResult> {
+  if (!x.full) return x.result;
+  if (quickUntil == null) return x.full.catch(() => x.result);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cut = new Promise<null>((ok) => (timer = setTimeout(() => ok(null), Math.max(0, quickUntil - Date.now()))));
+  try {
+    const full = await Promise.race([x.full.catch(() => null), cut]);
+    return full ?? (x.peek ? x.peek() : x.result);
+  } finally {
+    clearTimeout(timer);
   }
 }
 async function dueReadInner(portal: string, now: number, o: { quickUntil?: number; ask: boolean }): Promise<Inner> {
@@ -567,13 +609,15 @@ async function dueReadInner(portal: string, now: number, o: { quickUntil?: numbe
   /** Items whose status read is still going (a quick read answering before they are over). */
   let open = new Set<string>();
   let reads: Promise<unknown> | null = null;
+  const settled = new Set<string>();
+  let over = false;
+  /** Items whose status read is not over yet. */
+  const openNow = () => (over ? new Set<string>() : new Set(need.filter((r) => !settled.has(r.key)).map((r) => r.key)));
   if (need.length) {
     const byCourse = new Map<string, Row[]>();
     for (const r of need) byCourse.set(r.courseId, [...(byCourse.get(r.courseId) ?? []), r]);
     let meP: Promise<number | null> | null = null;
     const me = (prio?: number) => (meP ??= myUserIdQuiet(portal, prio));
-    const settled = new Set<string>();
-    let over = false;
     reads = Promise.all([...byCourse].map(([id, rs]) => readCourseStatus(portal, id, rs, now, me, (k) => settled.add(k))))
       .catch(() => {})
       .then(() => (over = true));
@@ -582,7 +626,7 @@ async function dueReadInner(portal: string, now: number, o: { quickUntil?: numbe
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([reads, new Promise<void>((ok) => (timer = setTimeout(ok, Math.max(0, until - Date.now()))))]);
     clearTimeout(timer);
-    if (o.quickUntil && !over) open = new Set(need.filter((r) => !settled.has(r.key)).map((r) => r.key));
+    if (o.quickUntil && !over) open = openNow();
   }
   const urlAt = new Map(calendar.map((e) => [`${e.courseId}|${e.title}|${Date.parse(e.end)}`, e.url]));
   const urlOf = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
@@ -613,7 +657,7 @@ async function dueReadInner(portal: string, now: number, o: { quickUntil?: numbe
   const result = build(open);
   if (!result.pending || !reads) return { result };
   bb("classes", "due_pending", { pending: result.pending });
-  return { result, full: reads.then(() => build(new Set())) };
+  return { result, full: reads.then(() => build(new Set())), peek: () => build(openNow()) };
 }
 
 /** "What's my grade in calc": D2L's own number, or the running grade worked out from the scored items and weights

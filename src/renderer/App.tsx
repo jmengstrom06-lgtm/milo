@@ -33,7 +33,7 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertBatch, alertLine, askOutcome, dedupe, DONE_TRUSTED_MS, listDue, listLine, morningBrief, pastDue, emptyRadar, markWarned, mergeScan, pendingAlerts, radarAsk, shown, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, dueLine, listDue, morningBrief, emptyRadar, markWarned, mergeScan, pendingAlerts, radarAsk, shown, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
@@ -3363,6 +3363,9 @@ export default function App() {
   const radarAfter = useRef<((ok: boolean) => void) | null>(null);
   /** The spoken "what's due" still waiting on D2L (radar.ts radarAsk): told when the conversation moves on. */
   const radarAskRef = useRef<RadarAskHandle | null>(null);
+  /** A spoken ask that main answered with items still pending: waits for main's full list ("milo:d2l-due-later") and
+   *  speaks it through that same ask, only if the ask is still live. */
+  const radarWaitRef = useRef<((ask: RadarAskHandle) => void) | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const radarBusy = useRef(false); // is now a bad moment to interrupt? (kept fresh every render, below)
   // each source drops what it stops listing in the range it covers (D2L's read: yesterday to 60 days; a feed: all)
@@ -3388,8 +3391,10 @@ export default function App() {
    *  answers `after(false, "timeout")` at once ("D2L is slow") and the read goes on in main. A function `after` returns
    *  then is called when that same read lands (ok or not). A spoken ask never falls into the page-reading scan: main's
    *  answer goes through askOutcome, and a D2L error is `after(false, "failed")`, a sign-in problem `after(false,
-   *  "signin")`. `pending`: items whose status D2L is still reading (main sends the full list when it lands). */
-  const scanRadar = (after?: (ok: boolean, why?: "timeout" | "failed" | "signin", pending?: number) => unknown, quick?: { onProgress?: (t: string) => void; again?: boolean }) => {
+   *  "signin")`. An answer with items whose status D2L is still reading (askOutcome "pending") is never spoken as a
+   *  list: it goes in the radar (those items unsure) and `after(false, "pending", n)`; main sends the full list
+   *  ("milo:d2l-due-later") when those reads are over. */
+  const scanRadar = (after?: (ok: boolean, why?: "timeout" | "failed" | "signin" | "pending", pending?: number) => unknown, quick?: { onProgress?: (t: string) => void; again?: boolean }) => {
     const fed = scanFeed();
     if (portal) {
       // D2L's own calendar data first: every class, about a second, no AI. Only if that fails, the page-reading scan.
@@ -3398,9 +3403,14 @@ export default function App() {
         off?.();
         bb("radar_d2l", r.ok ? { ok: true, items: r.items.length, pending: r.pending ?? 0 } : { ok: false, signin: r.signin, timeout: !!r.timeout });
         const how = askOutcome(r);
-        if (r.ok) {
-          ingest(r.items, "d2l", r.covers ?? { from: 0, to: 0 }); // turn-in status only where D2L just said it
-          if (after) after(true, undefined, r.pending ?? 0);
+        if (r.ok) ingest(r.items, "d2l", r.covers ?? { from: 0, to: 0 }); // turn-in status only where D2L just said it
+        if (how === "pending" && r.ok) {
+          // some items' status is still being read: no count, no list yet; the full list comes on milo:d2l-due-later
+          if (after) after(false, "pending", r.pending ?? 0);
+          return;
+        }
+        if (how === "list" && r.ok) {
+          if (after) after(true, undefined, 0);
           else checkAlerts();
           return;
         }
@@ -3408,7 +3418,7 @@ export default function App() {
           const landed = after ? after(false, "timeout") : undefined;
           // the read is still going in main: asking again gets that same read the moment it lands (still a voice ask:
           // never the page-reading scan)
-          window.setTimeout(() => scanRadar(typeof landed === "function" ? (landed as (ok: boolean, why?: "timeout" | "failed" | "signin", pending?: number) => void) : undefined, quick ? { again: true } : undefined), 1000);
+          window.setTimeout(() => scanRadar(typeof landed === "function" ? (landed as (ok: boolean, why?: "timeout" | "failed" | "signin" | "pending", pending?: number) => void) : undefined, quick ? { again: true } : undefined), 1000);
           return;
         }
         if (quick && after) {
@@ -3458,12 +3468,8 @@ export default function App() {
     if (after) after(ok);
     else if (ok) checkAlerts();
   };
-  const badges = (x: RadarItem, now: number): Warn[] => {
-    const w: Warn[] = [];
-    if (radarRef.current.scans > 1 && now - x.firstSeen < 3 * 86400e3) w.push("new");
-    if (x.movedAt && now - x.movedAt < 3 * 86400e3) w.push("moved");
-    return w;
-  };
+  // NEW and MOVED on the card: the same rule as the alerts (never NEW for an item that only came into range)
+  const badges = (x: RadarItem, now: number): Warn[] => cardBadges(radarRef.current, x, now);
   /** Warn about what's due, if there's anything to say and it's a calm moment. */
   const checkAlerts = (force = false) => {
     const now = Date.now();
@@ -3490,19 +3496,23 @@ export default function App() {
     // the whole list counts (the card shows the first 8); "tomorrow" is tomorrow only
     const all = listDue(radarRef.current, now, days);
     const rows = all.slice(0, 8).map((item) => ({ item, why: badges(item, now) }));
-    setRadarView({ mode: "list", rows, more: all.length - rows.length, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
+    // items still being checked: the card never says "all caught up" while one is unknown
+    const checking = unsureIn(radarRef.current, now, days).length;
+    setRadarView({ mode: "list", rows, more: all.length - rows.length, checking, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
     // the conversation knows what was listed and for which window ("the second one", "how many is that")
     window.milo.convo.note({ type: "list", kind: "due", portal, items: all.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: all.length, days: Number.isFinite(days) ? days : null });
     if (!speak) return;
-    const line = listLine(all, days, now, days <= 7 ? pastDue(radarRef.current, now) : []);
+    const line = dueLine(radarRef.current, now, days);
     say(old ? `I couldn't reach D2L just now, so this is from my last check. ${line}` : line).then(() => setBubble(null));
   };
   /** "what's due this week": answer instantly from the radar; re-check D2L first only if it's stale. */
   const askRadar = (days: number) => {
     // Fresh enough: answer instantly from what the radar already knows. With D2L, "fresh" is as long as its turn-in
-    // status is trusted (DONE_TRUSTED_MS), so the voice list is the same list the brief just read.
+    // status is trusted (DONE_TRUSTED_MS), so the voice list is the same list the brief just read. Never while an item
+    // in range is unsure (its status was still being read, pending at the last scan): then D2L is asked.
     const fresh = portal ? DONE_TRUSTED_MS : 3 * 3600e3;
-    if (radarRef.current.scans > 0 && Date.now() - radarRef.current.lastScan < fresh) return showRadarList(days);
+    const unsureNow = portal ? unsureIn(radarRef.current, Date.now(), days).length : 0;
+    if (radarRef.current.scans > 0 && Date.now() - radarRef.current.lastScan < fresh && unsureNow === 0) return showRadarList(days);
     if (!portal && !feed) {
       if (radarRef.current.items.length) return showRadarList(days); // a bit old, but better than nothing
       return startBrief(true); // walks them through adding D2L
@@ -3522,17 +3532,17 @@ export default function App() {
         const now = Date.now();
         if (!radarRef.current.scans || !radarRef.current.items.length) return null;
         showRadarList(days, false);
-        return listLine(listDue(radarRef.current, now, days), days, now, days <= 7 ? pastDue(radarRef.current, now) : []);
+        return dueLine(radarRef.current, now, days);
       },
     });
     radarAskRef.current = ask;
+    radarWaitRef.current = null; // a new ask: an older one's wait for main's full list is over
     const mine = () => radarAskRef.current === ask;
-    /** The read landed ok: the card, and the list said (unless the student moved on). */
-    const speakList = (pending = 0) => {
+    /** The read landed whole: the card, and the list said (unless the student moved on). */
+    const speakList = () => {
       const now = Date.now();
       showRadarList(days, false);
-      // items whose status D2L is still reading are not stated as due: "I'm still checking N more"
-      ask.landed(listLine(listDue(radarRef.current, now, days), days, now, days <= 7 ? pastDue(radarRef.current, now) : [], pending));
+      ask.landed(dueLine(radarRef.current, now, days));
     };
     // never silent: "Checking D2L" out loud within a second if the read takes a moment (once, only while the ask is live)
     const onProgress = () => {
@@ -3542,19 +3552,40 @@ export default function App() {
     scanRadar((ok, why, pending) => {
       if (!mine()) return; // the student moved on: this ask is over
       setBubble(null);
+      if (why === "pending") {
+        // main answered, but some items' status is still being read: no count, no "Nothing due". The slow line now;
+        // main's full list (milo:d2l-due-later) is spoken through this same ask if it lands while the ask is live
+        // (the radarAsk clock still ends it by ASK_END_MS with the last list or "I couldn't reach D2L")
+        bb("radar_pending", { days, pending: pending ?? 0 });
+        ask.slow();
+        radarWaitRef.current = (live) => {
+          if (live !== ask || !mine()) return;
+          speakList();
+        };
+        return;
+      }
       if (why === "timeout") {
         // D2L didn't answer within 3 s: say so (it's slow, not gone); the list the moment that same read lands, or the
         // radarAsk clock ends it (never "all caught up" from a read that didn't finish)
         bb("radar_slow", { days });
         ask.slow();
-        return (ok2: boolean, _why?: string, pending2?: number) => {
+        return (ok2: boolean, why2?: string, pending2?: number) => {
           if (!mine()) return;
-          if (ok2) return speakList(pending2 ?? 0);
+          if (ok2) return speakList();
+          if (why2 === "pending") {
+            // the re-ask got the list with items still being read: wait for main's full list, as above
+            bb("radar_pending", { days, pending: pending2 ?? 0 });
+            radarWaitRef.current = (live) => {
+              if (live !== ask || !mine()) return;
+              speakList();
+            };
+            return;
+          }
           bb("radar_unreachable", { days });
           ask.landed(null); // the last list "from my last check", or "I couldn't reach D2L right now"
         };
       }
-      if (ok) return speakList(pending ?? 0);
+      if (ok) return speakList();
       if (why === "failed") {
         // a D2L error: on the ask's clock, now (the last list "from my last check", or "I couldn't reach D2L right now")
         bb("radar_unreachable", { days, fast: true });
@@ -3576,11 +3607,16 @@ export default function App() {
   };
   /** main's full due list, once the status reads a quick ask didn't wait for are over: the radar and the card. */
   const dueLaterRef = useRef<((r: { items: ScanItem[]; covers?: Covers; pending?: number }) => void) | null>(null);
+  // never checkAlerts here ("Heads up" during another turn) and never a line of its own: it fills the radar, refreshes
+  // the card, and a spoken ask still waiting on it says the full list (radarWaitRef: only while that ask is live)
   dueLaterRef.current = (r) => {
     ingest(r.items, "d2l", r.covers ?? { from: 0, to: 0 });
     bb("radar_d2l_later", { items: r.items.length });
-    if (radarViewRef.current?.mode === "list") showRadarList(radarListDays.current, false);
-    else checkAlerts();
+    const wait = radarWaitRef.current;
+    radarWaitRef.current = null;
+    const ask = radarAskRef.current;
+    if (wait && ask) wait(ask);
+    else if (radarViewRef.current?.mode === "list") showRadarList(radarListDays.current, false);
   };
   useEffect(() => window.milo.onD2lDueLater?.((r) => dueLaterRef.current?.(r)), []);
   const startFromRadar = (x?: RadarItem) => {

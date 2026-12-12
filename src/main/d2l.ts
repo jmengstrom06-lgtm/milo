@@ -143,8 +143,8 @@ export const D2L_NOT_ANSWERING = "D2L isn't answering right now.";
 export const PAGE_FETCH_ABORT_MS = 25000;
 /** The JavaScript for one read-only GET on Milo's D2L page, aborted after `ms` (AbortController). `then` is what to
  *  make of the response `r` (an expression). */
-const pageGetJs = (url: string, then: string, ms = PAGE_FETCH_ABORT_MS) =>
-  `(() => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ${Math.max(1000, Math.round(ms))}); return fetch(${JSON.stringify(url)}, { headers: { Accept: "application/json" }, credentials: "include", signal: c.signal }).then(${then}).finally(() => clearTimeout(t)); })()`;
+const pageGetJs = (url: string, then: string, ms = PAGE_FETCH_ABORT_MS, json = true) =>
+  `(() => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ${Math.max(1000, Math.round(ms))}); return fetch(${JSON.stringify(url)}, { ${json ? `headers: { Accept: "application/json" }, ` : ""}credentials: "include", signal: c.signal }).then(${then}).finally(() => clearTimeout(t)); })()`;
 
 let opening: Promise<BrowserWindow> | null = null;
 function d2lPage(portal: string): Promise<BrowserWindow> {
@@ -535,7 +535,8 @@ export async function calendarFeedUrl(portal: string): Promise<string | null> {
   if (c && c.s === 200) html = c.b;
   else {
     const w = await d2lPage(portal);
-    html = (await w.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, { credentials: "include" }).then((r) => (r.ok ? r.text() : null)).catch(() => null)`, true)) as string | null;
+    // aborted after PAGE_FETCH_ABORT_MS like every page fetch: a stuck Subscribe page ends as "no link"
+    html = (await w.webContents.executeJavaScript(`${pageGetJs(path, "(r) => (r.ok ? r.text() : null)", PAGE_FETCH_ABORT_MS, false)}.catch(() => null)`, true)) as string | null;
   }
   const url = findFeedUrl(html ?? "", originOf(portal));
   bb("d2l", "feed_link", { found: !!url });
@@ -787,17 +788,16 @@ export async function fileBase64(portal: string, url: string, maxBytes = 12e6): 
   const c = await chromeFetch(portal, url, true, maxBytes);
   if (c) return c.s === 200 ? c.b : null;
   const w = await d2lPage(portal);
-  const b64 = (await w.webContents.executeJavaScript(
-    `fetch(${JSON.stringify(url)}, { credentials: "include" }).then(async (r) => {
+  // aborted after PAGE_FETCH_ABORT_MS like every page fetch (the body read too): a stuck download ends as null
+  const read = `async (r) => {
       if (!r.ok) return null;
       const u = new Uint8Array(await r.arrayBuffer());
       if (u.length > ${maxBytes}) return null;
       let s = "";
       for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
       return btoa(s);
-    }).catch(() => null)`,
-    true
-  )) as string | null;
+    }`;
+  const b64 = (await w.webContents.executeJavaScript(`${pageGetJs(url, read, PAGE_FETCH_ABORT_MS, false)}.catch(() => null)`, true)) as string | null;
   return b64;
 }
 
