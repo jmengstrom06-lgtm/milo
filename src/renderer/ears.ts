@@ -37,6 +37,7 @@ const RATE = 16000;
 const FRAME = 1024; // 64 ms per frame at 16 kHz
 const PRE_ROLL = 12; // ~770 ms kept from before speech starts (so soft first words aren't lost)
 import { bargeBar, BARGE_HITS, BARGE_WINDOW, talkedOver } from "./bargeRule";
+import { answerLine } from "../main/answerLine"; // (pure: L3 round 2 asks it which window lines were short answers)
 const WARMUP_FRAMES = 13; // ~830 ms at the start of each line: just learn Milo's own loudness
 const BARGE_FRAMES_LOUD = 3; // ~190 ms if you're clearly louder than usual
 const START_FRAMES = 4; // ~256 ms of voice to count as speech
@@ -225,7 +226,7 @@ export class Ears {
   private fallbackAt = 0; // we finished a turn ourselves: ignore Flux's late copy of it
 
   /** Did this audio say "Milo"? Checked ON this Mac. Not set = nothing can pass the hands-free gate. */
-  wakeCheck: ((wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string; answer?: AnswerAsk } | null) => Promise<WakeResult>) | null = null;
+  wakeCheck: ((wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string; answer?: AnswerAsk; answerOnly?: boolean } | null) => Promise<WakeResult>) | null = null;
   /** The lesson's own recent words (topic, his last lines) for judging a line said over him. Stays on this Mac. */
   lessonAbout: () => string = () => "";
   /** A line said over him during a lesson that this Mac judged to be for him: its words (read here). */
@@ -275,10 +276,11 @@ export class Ears {
   /** L3 (Dec 12, Jake, option B): "a short answer within 5 seconds after Milo asks 'Your turn' counts without
    *  'Milo'; short answers only, only right after he asks". The app calls answerAsked right before it says the check
    *  line, with the check question and the lesson's answer. Armed for his NEXT line only; the window opens when that
-   *  line ends (mute(false)) and lasts 5 s from there. Any later line of his, one accepted answer, or
-   *  answerAsked(null) closes it. A check line said over (a barge-in), or begun while a line of the room was still
-   *  open, opens nothing. Only a line that BEGAN inside the window, not over him and with none of his voice in it, is
-   *  read with the window (see finish()); the words and the window never leave this Mac to decide. */
+   *  line ends (mute(false)), only if it was played aloud (started()), and lasts 5 s from there. Any later line of
+   *  his, one accepted answer, or answerAsked(null) closes it. A check line said over (a barge-in), or begun while a
+   *  line of the room was still open, opens nothing. Only a line that BEGAN inside the window, not over him and with
+   *  none of his voice in it, is read with the window (see finish()); the words and the window never leave this Mac
+   *  to decide. */
   answerAsked(ask: AnswerAsk | null) {
     this.answerWin = null;
     this.answerLineAsk = null;
@@ -288,6 +290,8 @@ export class Ears {
   private answerArm: { ask: AnswerAsk; at: number } | null = null;
   /** The line of his now playing is the check line. */
   private answerLineAsk: AnswerAsk | null = null;
+  /** ...and its audio actually started (started()): with his voice off it is on screen only, and opens nothing. */
+  private answerLineAloud = false;
   /** The open answer window: from his check line's end, for ANSWER_WINDOW_MS. */
   private answerWin: { from: number; until: number; ask: AnswerAsk } | null = null;
   /** While a lesson's parts are up: listen ON this Mac for its controls too (null = only the wake word). */
@@ -716,6 +720,7 @@ export class Ears {
       this.answerArm = null;
       this.answerWin = null;
       this.answerLineAsk = arm && !this.speaking && Date.now() - arm.at <= ANSWER_ARM_MS ? arm.ask : null;
+      this.answerLineAloud = false;
     }
     if (!on && wasTalking && !this.muted) this.spokeEndAt = this.commands() ? Date.now() : 0;
     if (on && this.speaking) return; // already listening to you (you talked over Milo): don't cut that off
@@ -728,7 +733,8 @@ export class Ears {
     // (he just finished a line, and a lesson with parts is open: only then is "right after he spoke" a thing)
     if (!on && this.muted) this.spokeEndAt = this.commands() ? Date.now() : 0;
     // (L3: his check line ended as said, not talked over, with a lesson up: the answer window opens now)
-    if (!on && this.muted && this.answerLineAsk && this.spokeEndAt) {
+    // (round 2: and only if it was said aloud: his voice setting off, or no audio played, means he did not "ask")
+    if (!on && this.muted && this.answerLineAsk && this.answerLineAloud && this.spokeEndAt) {
       this.answerWin = { from: this.spokeEndAt, until: this.spokeEndAt + ANSWER_WINDOW_MS, ask: this.answerLineAsk };
       this.onDebug("answer_window", { open: true, ms: ANSWER_WINDOW_MS });
     }
@@ -748,6 +754,7 @@ export class Ears {
   /** Milo's audio just started playing: measure his loudness for a moment, then allow interrupting. */
   started() {
     if (this.muted) this.warmup = WARMUP_FRAMES;
+    if (this.muted && this.answerLineAsk) this.answerLineAloud = true; // (L3: the check line is playing aloud)
   }
   /** While he talks: frames heard, frames loud enough to count toward interrupting, the longest run of them. */
   private bargeSeen = { frames: 0, over: 0, run: 0, peak: 0, thresh: 0 };
@@ -1519,11 +1526,17 @@ export class Ears {
         // (L1, Dec 12: judged by the stamp this line began under, so his next line starting and ending while the
         // reply is still open does not push the reply out of the window it began in)
         // (L3, Dec 12, Jake: a line begun inside the 5 s after his check line is read too, with the check question
-        // and the lesson's answer, so a short answer counts. Its own allowance: the two no-name replies don't limit
-        // it, and it doesn't use one.)
+        // and the lesson's answer, so a short answer counts. A short answer is its own allowance: the two no-name
+        // replies don't limit it, and it doesn't use one.)
+        // (L3 round 2: anything else in the window keeps today's rule. `replyOk` is today's reply rule on its own;
+        // when it says no, the window may pass a short answer only (`answerOnly`: the gate skips the lesson-line
+        // judge), so the window never gets around the reply chain. afterHim = inAnswer || replyOk, spelled out as it
+        // was: tests/lessonLine.test.ts reads that line.)
+        const replyOk = began > 0 && spokeEnd > 0 && began >= spokeEnd && began - spokeEnd < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;
         const afterHim = inAnswer || (began > 0 && spokeEnd > 0 && began >= spokeEnd && began - spokeEnd < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX);
         if (!isWoke(r) && (barged || afterHim) && ctx && !tooFar && this.userLevel > 0 && seconds <= BARGE_LINE_MAX_S && this.wakeCheck) {
-          const s = await this.wakeCheck(encodeWav(frames, RATE), { ...ctx, barged: true, about: this.lessonAbout(), ...(inAnswer && win ? { answer: win.ask } : {}) }).catch(() => "no" as const);
+          const about = this.lessonAbout();
+          const s = await this.wakeCheck(encodeWav(frames, RATE), { ...ctx, barged: true, about, ...(inAnswer && win ? { answer: win.ask, ...(replyOk ? {} : { answerOnly: true }) } : {}) }).catch(() => "no" as const);
           if ((this.mode as string) === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");
           // (one answer only: another line took the window, or it was cancelled, while this one was being read)
           if (inAnswer && isSaid(s) && this.answerWin !== win) return drop("no_wake_word");
@@ -1532,10 +1545,14 @@ export class Ears {
               this.answerWin = null; // (one accepted line closes the window)
               this.onDebug("answer_window", { used: true, ms: began - (win?.from ?? began) }); // (never the words)
             }
-            if (!barged && !inAnswer) this.replyChain++;
+            // (L3 round 2: only a short answer in the window is free. A window line passed by the lesson-line judge
+            // is a no-name reply like any other: it uses one, and echoed() gives it back. The gate does not say which
+            // judge passed it, so the same pure answer rule is asked again here, on the same words.)
+            const free = inAnswer && !!win && answerLine(s.slice(5), win.ask, about);
+            if (!barged && !free) this.replyChain++;
             this.onDebug("barge_line", { seconds, chars: s.length - 5, how: barged ? "over" : "reply" }); // (never the words)
             // (L1-b: the app may call echoed() in this same call, when it throws the line away as his own echo)
-            this.replyRefundable = !barged && !inAnswer; // (a line read in the answer window used no reply)
+            this.replyRefundable = !barged && !free; // (a short answer in the window used no reply)
             try {
               return this.onLessonLine(s.slice(5), { over: barged, sinceHim: barged ? 0 : began - spokeEnd, hisVoice });
             } finally {

@@ -39,10 +39,13 @@ export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | "resume"
 import { lessonLine } from "./lessonLine";
 import { answerLine, type AnswerAsk } from "./answerLine";
 /** `answer`: L3 (Dec 12, Jake): the line began inside the 5 s after he asked "Your turn. What do you get?" (the mic
- *  sets it, src/renderer/ears.ts): his check question and the lesson's answer, for judging a short answer here. */
-export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; barged?: boolean; about?: string; answer?: AnswerAsk };
+ *  sets it, src/renderer/ears.ts): his check question and the lesson's answer, for judging a short answer here.
+ *  `answerOnly`: (L3 round 2) the two no-name replies are used up, so the window may pass a short answer and
+ *  nothing else: the lesson-line judge is skipped (stop, controls and "Milo" are unchanged). */
+export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; barged?: boolean; about?: string; answer?: AnswerAsk; answerOnly?: boolean };
 /** The ctx as it comes over IPC from the renderer ("milo:wake-check" in main.ts), rebuilt field by field: the five
- *  fields it always had, and `answer` only when both its parts are text (each capped). Anything else: null. (pure) */
+ *  fields it always had, `answer` only when both its parts are text (each capped), `answerOnly` only as `true`.
+ *  Anything else: null. (pure) */
 export function ctxFromIpc(raw: unknown): CommandCtx | null {
   if (!raw || typeof raw !== "object") return null;
   const c = raw as Record<string, unknown>;
@@ -52,6 +55,7 @@ export function ctxFromIpc(raw: unknown): CommandCtx | null {
     const { question, answer } = a as Record<string, unknown>;
     if (typeof question === "string" && typeof answer === "string") ctx.answer = { question: question.slice(0, 2000), answer: answer.slice(0, 2000) };
   }
+  if (c.answerOnly === true) ctx.answerOnly = true; // (kept even with no answer: then nothing passes as a reply)
   return ctx;
 }
 /** A line said over him during a lesson that this Mac judged to be for him and about the lesson (lessonLine.ts):
@@ -216,7 +220,11 @@ async function once(wav: Buffer, d: Deps, cmds?: CommandCtx | null): Promise<Wak
     // lesson line either, so "what was that" / "back up" to a roommate never reach the lesson by this road.)
     // (L3, Dec 12, Jake: a line begun in the 5 s after "Your turn. What do you get?" also passes when it is a short
     // answer, src/main/answerLine.ts. Only the mic sets `answer`, and only for such a line.)
-    const said = r === "no" && cmds?.lesson && cmds.barged === true && ((!sideTalk(text, cmds) && lessonLine(text, cmds.about ?? "")) || (!!cmds.answer && answerLine(text, cmds.answer, cmds.about ?? "")));
+    // (L3 round 2: with `answerOnly`, the two no-name replies are used up: a short answer, or nothing. Never the
+    // lesson-line judge, so the window never gets around the reply chain.)
+    const said = cmds?.answerOnly
+      ? r === "no" && cmds.lesson && cmds.barged === true && !!cmds.answer && answerLine(text, cmds.answer, cmds.about ?? "")
+      : r === "no" && cmds?.lesson && cmds.barged === true && ((!sideTalk(text, cmds) && lessonLine(text, cmds.about ?? "")) || (!!cmds.answer && answerLine(text, cmds.answer, cmds.about ?? "")));
     if (said) r = `said:${text.replace(/\s+/g, " ").trim().slice(0, 300)}`;
     // never the words (a control is a label); how many words, and whether controls were listened for, are counts
     d.log?.("wake_check", { result: said ? "said" : r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length, ...(r === "no" && controlShape(text) ? { shape: controlShape(text) } : {}) } : {}) });
