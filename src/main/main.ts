@@ -971,7 +971,7 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
     }
     // not confirmed (couldn't check, or the redo still disagrees): he says so, in the lesson itself (RC4)
     // the lesson as it now stands (after a redo, the new steps) is checked part by part again, with no new AI call
-    const note = mathNote(v, lesson.data.answer, `${lesson.data.topic}. ${lesson.data.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`);
+    const note = mathNote(v, lesson.data.answer, `${lesson.data.topic}. ${lesson.data.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, lesson.data.steps);
     if (note) lesson = { ...lesson, data: { ...lesson.data, steps: [...lesson.data.steps, note], summary: [lesson.data.summary, note.say].filter(Boolean).join(" ") } };
   }
 
@@ -1032,14 +1032,14 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
         if (v.status === "mismatch" && v.computed) {
           bb("cost", "extra_call", { why: "math_redo", call: "lesson" });
           const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${mathHint(v)}, which doesn't match the lesson or "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, { pointer });
-          if (redo.ok && redo.data.found && redo.data.answer && !mathNote(v, redo.data.answer, `${redo.data.topic}. ${redo.data.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`)) {
+          if (redo.ok && redo.data.found && redo.data.answer && !mathNote(v, redo.data.answer, `${redo.data.topic}. ${redo.data.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, redo.data.steps)) {
             fixed = true;
             // a slip in a part's steps (already said): name the part and write its checked value
             extra.push(fixNote(v, redo.data.answer));
             L = { ...L, answer: redo.data.answer, summary: redo.data.summary || L.summary };
           }
         }
-        const note = fixed ? null : mathNote(v, L.answer, `${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`);
+        const note = fixed ? null : mathNote(v, L.answer, `${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.steps);
         if (note) {
           extra.push(note);
           L = { ...L, summary: [L.summary, note.say].filter(Boolean).join(" ") };

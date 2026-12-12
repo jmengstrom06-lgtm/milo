@@ -249,9 +249,13 @@ function latex(text: string): string {
     const ds: number[] = [];
     for (let i = 0; i < t.length; i++) if (t[i] === "$") ds.push(i);
     const drop = new Set<number>();
+    // W1 round 3: a span that holds only a number ("$182$", "$\$24.18$", "$-6{,}550$") is math too, so "a) $182$
+    // b) $47$" keeps its labels. TeX's own rule tells it from two prices: no space just inside either "$" ("$5 and
+    // $6" stays money) and no digit right after the closing one.
+    const numberSpan = (inner: string, after: string) => /^-?¤?-?\d[\d,.]*$/.test(inner) && !/^\d/.test(after);
     for (let i = 0; i + 1 < ds.length; ) {
       const inner = t.slice(ds[i] + 1, ds[i + 1]);
-      if (/[\\{}^_]/.test(inner) && inner.length < 400) {
+      if ((/[\\{}^_]/.test(inner) && inner.length < 400) || numberSpan(inner, t.slice(ds[i + 1] + 1, ds[i + 1] + 2))) {
         drop.add(ds[i]);
         drop.add(ds[i + 1]);
         i += 2;
@@ -285,10 +289,16 @@ function normalize(text: string, words: boolean): string {
   if (/=\s*[A-Z]{2,}\s*\(/.test(t)) t = t.replace(/\b\$?[A-Z]{1,3}\$?\d{1,7}\b/g, " ");
   t = t
     .replace(/[−‒–—]/g, "-") // typographic minus and dashes: a sign before a number, a range between two
+    // a ratio to one is its first number ("3.22:1" is 3.22; "Part 2: 1 cup" is not a ratio)
+    .replace(/(\d+(?:\.\d+)?):1(?![\d.,])/g, "$1")
+    // "(about $4,750)" states $4,750: the parentheses are not an aside when they hold the value itself
+    .replace(/\(\s*(?:about|approximately|approx\.?|roughly|around|nearly|~|≈)\s*([-$]*\s*\d[\d,]*(?:\.\d+)?\s*[A-Za-z%]*)\s*\)/gi, " about $1 ")
     // accounting parentheses: money, or a comma-grouped amount standing alone (a "(2)" label or "students (1,674)" stays positive)
     .replace(/\(\s*\$\s*(\d[\d,]*(?:\.\d+)?)\s*\)/g, ` ${NEG}$$$1 `)
+    .replace(/\$\s*\(\s*(\d[\d,]*(?:\.\d+)?)\s*\)/g, ` ${NEG}$$$1 `) // "$(4,750)"
     .replace(/(^|[=:;\n]\s*|\b[a-h]\)\s*)\(\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s*\)/g, `$1 ${NEG}$2 `)
-    .replace(/(\d),(?=\d{3}\b)/g, "$1")
+    // thousands commas go, except in a lone "1,900" to "2,100": written with a comma it is an amount, never a year
+    .replace(/(\d),(?=\d{3}\b)/g, (m, d: string, off: number, str: string) => (/[\d,]/.test(str[off - 1] ?? "") || !/^[12],\d{3}(?![\d,]|\.\d)/.test(str.slice(off)) || +(d + str.slice(off + 2, off + 5)) < 1900 || +(d + str.slice(off + 2, off + 5)) > 2100 ? d : m))
     .replace(/(^|[^\w.])\.(\d)/g, "$10.$2") // ".03" is 0.03, never 3, in the problem AND in the answer (not "No.5", "p.12", "a.0.57")
     .replace(/\\d?frac\s*\{\s*(-?\d+(?:\.\d+)?)\s*\}\s*\{\s*(\d+(?:\.\d+)?)\s*\}/g, "$1/$2") // \frac{4}{3}
     .replace(/(\d+(?:\.\d+)?)\s+over\s+(\d+(?:\.\d+)?)/gi, "$1/$2") // "4 over 3"
@@ -302,7 +312,7 @@ function normalize(text: string, words: boolean): string {
   return t;
 }
 
-const NUM_RE = /(\d+(?:\.\d+)?)(?:e([+-]?\d+))?(?:\/(\d+(?:\.\d+)?)(?![\d.]))?/gi; // "9/12" is a fraction; "48,000 / 8" is a division
+const NUM_RE = /(\d,\d{3}(?![\d,]|\.\d)|\d+(?:\.\d+)?)(?:e([+-]?\d+))?(?:\/(\d+(?:\.\d+)?)(?![\d.]))?/gi; // "9/12" is a fraction; "48,000 / 8" is a division
 const SCALE_AFTER = /^\s*(thousand|million|billion|trillion)\b/i;
 const SHORT_SCALE: Record<string, number> = { k: 1e3, m: 1e6, mm: 1e6, mn: 1e6, b: 1e9, bn: 1e9 };
 const DOLLARS_AFTER = /^\s*(?:dollars?|usd)\b/i;
@@ -311,8 +321,10 @@ const ORD_BEFORE = /(?:\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec
 /** Every number in an already normalized text, with its sign, written precision and kind. */
 function scan(t: string): Num[] {
   const out: Num[] = [];
-  for (const m of t.matchAll(NUM_RE)) {
-    const at = m.index ?? 0;
+  for (const m0 of t.matchAll(NUM_RE)) {
+    const commaYear = m0[1].includes(","); // "2,000": an amount, never a year
+    const m = [m0[0], m0[1].replace(",", ""), m0[2], m0[3]] as const;
+    const at = m0.index ?? 0;
     let j = at - 1;
     const skipSpace = () => {
       while (j >= 0 && /\s/.test(t[j])) j--;
@@ -374,8 +386,10 @@ function scan(t: string): Num[] {
     const pc = /^\s*(?:%|percent\b)/i.exec(rest);
     if (pc) end += pc[0].length;
     const before = t.slice(Math.max(0, at - 14), at);
-    const year = whole && !money && !pc && v >= 1900 && v <= 2100 && !neg && !/[=≈→:$]\s*$/.test(before);
-    const ord = (whole && ORD_BEFORE.test(before)) || year;
+    // a value right after a part label ("a) 2,000 cups", "b) 2026") is that part's value, never a date
+    const afterLabel = /\u0002[\s$-]*$/.test(before);
+    const year = whole && !money && !pc && !commaYear && !afterLabel && v >= 1900 && v <= 2100 && !neg && !/[=≈→:$]\s*$/.test(before);
+    const ord = (whole && !afterLabel && ORD_BEFORE.test(before)) || year;
     // "$2,000" may be rounded to the thousand: its trailing zeros are an unsure precision (never a match, never a false alarm)
     const zeros = whole && scale === 1 ? (/0+$/.exec(m[1])?.[0].length ?? 0) : 0;
     out.push({ v: neg ? -v : v, half, at, end, whole: whole && !pc, pct: !!pc, money, dec, ord, zeros: zeros && zeros < m[1].length ? zeros : 0 });
@@ -492,6 +506,9 @@ function analyze(t: string, all: Num[], start: number, stop: number) {
   return { ns, op, marker, rangeEnd, inParen, gap: ns.map((_, i) => before(i)) };
 }
 type An = ReturnType<typeof analyze>;
+/** Words before a value that state it as a result in prose ("The mean is 16", "She averaged 90 mph", "comes to
+ *  about $1,020"), with an adverb or two between. */
+const RESULT_WORD = /\b(?:is|are|was|were|be|been|equals?|equall?ed|gives?|gave|gets?|got|(?:comes?|came)\s+(?:out\s+)?to|averag(?:e|es|ed)|totals?|totall?ed|reach(?:es|ed)?|yields?|becomes?|became)(?:\s+(?:about|approximately|roughly|around|nearly|almost|just|only|exactly|now|then|still|also))*[\s$\u0001-]*$/i;
 /** y is x rounded ("= 1,164.2, so 1,165 cups", "= 44.8, so 45"): y is the stated result, x a middle value. */
 const roundingOf = (x: Num, y: Num) => y.half > x.half && Math.abs(x.v - y.v) <= 2 * y.half + 1e-12 * Math.max(1, Math.abs(x.v));
 /** What a stretch states as results: what follows "=", "≈", "→" or ":" (not an operand of a later "="), with the
@@ -511,12 +528,14 @@ function resultsOf(a: An, final: boolean, printed: number[] = []): number[] {
     // profit": a printed number after words) gives way to the value before it
     const can = ns.map((n, i) => i).filter((i) => !op[i] && !ns[i].ord && !inParen[i]);
     const qualifier = (i: number) => /\b(?:for|of|per|over|during|within|across|than|from|each)[ \t]*[-$]*[ \t]*$/i.test(gap[i]) || (printed.includes(ns[i].v) && /[A-Za-z]/.test(gap[i].replace(/\b(?:or|and)\b/gi, "")));
+    // "$4,800 or $2,400", "2,850 dollars or 4,750 dollars": every alternative is a stated result. The "or" is read
+    // before the qualifier skip, so a printed alternative after a unit word is never taken for a qualifier.
+    const hedge = (j: number) => /^[ \t]*(?:[A-Za-z]+\.?[ \t]*)?[ \t,]*\bor[ \t]*[-$]*[ \t]*$/i.test(gap[can[j]]) || /^[ \t,]*or[ \t]*[-$]*[ \t]*$/i.test(gap[can[j]]);
     let k = can.length - 1;
-    while (k > 0 && qualifier(can[k])) k--;
+    if (!(k > 0 && hedge(k))) while (k > 0 && qualifier(can[k])) k--;
     if (k >= 0) {
       R.add(can[k]);
-      // "$4,800 or $2,400": every alternative is a stated result
-      for (let j = k; j > 0 && /^[ \t,]*or[ \t]*[-$]*[ \t]*$/i.test(gap[can[j]]); j--) R.add(can[j - 1]);
+      for (let j = k; j > 0 && hedge(j); j--) R.add(can[j - 1]);
     }
   }
   for (const i of [...R]) if (i + 1 < ns.length && rangeEnd[i + 1]) R.add(i + 1);
@@ -608,9 +627,10 @@ function roundingIn(t: string, printed: Printed | null): { all: Rounding; byPart
   };
   for (const m of t.matchAll(/\bround(?:ed|ing)?\s+(up|down)\b/gi)) put(m.index ?? 0, { dir: m[1].toLowerCase() as Dir });
   for (const m of t.matchAll(/\b(\d|one|two|three|four|five|six)\s+decimal(?:\s+place)?s?\b/gi)) put(m.index ?? 0, { places: /\d/.test(m[1]) ? +m[1] : PLACE_WORDS[m[1].toLowerCase()] });
-  for (const m of t.matchAll(/\bnearest\s+(cent|penny|tenth|hundredth|thousandth|whole|dollar|integer)\b|\bto\s+a\s+whole\b/gi)) {
+  for (const m of t.matchAll(/\bnearest\s+(cent|penny|tenth|hundredth|thousandth|whole|dollar|integer|ten|hundred|thousand|million)\b|\bto\s+a\s+whole\b/gi)) {
     const w = (m[1] ?? "whole").toLowerCase();
-    put(m.index ?? 0, { places: w === "cent" || w === "penny" || w === "hundredth" ? 2 : w === "tenth" ? 1 : w === "thousandth" ? 3 : 0 });
+    const big: Record<string, number> = { ten: -1, hundred: -2, thousand: -3, million: -6 };
+    put(m.index ?? 0, { places: w in big ? big[w] : w === "cent" || w === "penny" || w === "hundredth" ? 2 : w === "tenth" ? 1 : w === "thousandth" ? 3 : 0 });
   }
   return { all, byPart };
 }
@@ -657,14 +677,20 @@ function compare(r: Num, c: number, how: Rounding, unit: string | undefined, car
   for (const [v, half] of cands) {
     let s: Status;
     if (Math.abs(v - c) <= tiny) s = "match";
-    else if (how.dir && r.whole && !r.pct) s = Math.abs(v - (how.dir === "up" ? Math.ceil(c - 1e-7 * Math.max(1, Math.abs(c))) : Math.floor(c + 1e-7 * Math.max(1, Math.abs(c))))) <= tiny ? "match" : "mismatch";
+    else if (how.places !== undefined && how.places < 0 && r.whole && !r.pct) {
+      // the problem asks for the nearest ten, hundred, thousand...: the stated number is that rounding, or wrong
+      const step = 10 ** -how.places;
+      s = Math.abs(v - Math.round(c / step) * step) <= tiny ? "match" : "mismatch";
+    } else if (how.dir && r.whole && !r.pct) s = Math.abs(v - (how.dir === "up" ? Math.ceil(c - 1e-7 * Math.max(1, Math.abs(c))) : Math.floor(c + 1e-7 * Math.max(1, Math.abs(c))))) <= tiny ? "match" : "mismatch";
     else {
       const money = r.money || unit === "$";
       const need = how.places !== undefined ? 0.5 * 10 ** -how.places : money && cents(c) ? 0.005 : 0.005 * Math.abs(c);
       const within = Math.abs(v - c) <= half + tiny;
       s = within ? (half <= need + tiny ? "match" : "coarse") : "mismatch";
     }
-    if (s === "mismatch" && r.zeros && !(how.dir && r.whole) && Math.abs(v - c) <= 0.5 * 10 ** r.zeros * (half / r.half || 1) + tiny) s = "coarse";
+    // "$2,000" may be rounded to the thousand, but only a close round number gets that doubt (about 5%): "-$10,000"
+    // for -$6,550 or "$5,000" for $4,500 is wrong, not rounded
+    if (s === "mismatch" && r.zeros && !(how.dir && r.whole) && !(how.places !== undefined && how.places < 0) && Math.abs(v - c) <= Math.min(0.5 * 10 ** r.zeros * (half / r.half || 1), 0.05 * Math.abs(c)) + tiny) s = "coarse";
     if (s === "mismatch" && carry > 0 && Math.abs(v - c) <= carry * Math.abs(c) + half) s = "carried";
     if (RANK[s] > RANK[best]) best = s;
   }
@@ -678,7 +704,12 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
   const gt = given.trim() ? normalize(given, false) : "";
   const printed = gt ? printedParts(gt) : null;
   const rounding = gt ? roundingIn(gt, printed) : { all: {} as Rounding, byPart: new Map<number, Rounding>() };
-  const printedNums = gt ? scan(gt).map((n) => n.v) : [];
+  const printedScan = gt ? scan(gt) : [];
+  const printedNums = printedScan.map((n) => n.v);
+  // the word printed right after each given ("12-month policy" -> "mont"): the same value with the same word in a
+  // prose answer is the given restated ("the policy is 12 months long"), not a result
+  const stem = (rest: string) => /^[\s-]*([A-Za-z]{2,})/.exec(rest)?.[1].slice(0, 4).toLowerCase() ?? "";
+  const printedWord = new Set(printedScan.map((n) => `${n.v}|${stem(gt.slice(n.end))}`).filter((k) => !k.endsWith("|")));
   const units: (string | undefined)[] = Array.isArray(o.units) && o.units.length === computed.length ? o.units.map((u) => (typeof u === "string" ? u.trim() : undefined)) : [];
 
   // the lesson: its steps (each step one line, its own `part` field first), or its text without the printed problem
@@ -762,7 +793,12 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
 
   const results = new Map<number, Eval[]>();
   const put = (ord: number, e: Eval) => results.set(ord, [...(results.get(ord) ?? []), e]);
-  for (const [ord, s] of answerBy) if (s.R.length) put(ord, evalPart(ord, s.R, s.all, true));
+  for (const [ord, s] of answerBy) {
+    if (s.R.length) put(ord, evalPart(ord, s.R, s.all, true));
+    // a part that writes a value but states no result (only an aside in parentheses) is said as not checked, never
+    // skipped in silence while the rest passes
+    else if (map.has(ord) && s.all.some((x) => !x.ord)) put(ord, { ok: null, shown: s.all.find((x) => !x.ord) ?? null, why: "not stated" });
+  }
   for (const [ord, s] of lessonBy) if (s.R.length) put(ord, evalPart(ord, s.R, s.all, false));
 
   // an unlabeled answer
@@ -787,22 +823,59 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
       }
       return { worst, shown };
     };
+    let looseBad = false; // a value stated as a result in prose equals no computed value
     /** No part structure: every stated result was computed and the calculator's final result is stated. With the
      *  problem's text, a restated given (a printed number, not after "=" and not the answer's last number) is not a
-     *  result, and a final result that is not stated leaves the answer not checked. */
+     *  result, and a final result that is not stated leaves the answer not checked.
+     *  W1 round 3: every value stated as a result in prose ("The mean is 17 and the sd is 12.32": after "is",
+     *  "averaged", "comes to"...) is compared, printed or not, unless it is a given restated with its printed word
+     *  ("is 12 months"). Any other value that equals no computed number may be a middle step: not checked. */
     const looseOk = (items: [number, number][]): boolean | null => {
-      const R: Num[] = [];
+      const R: Num[] = []; // stated results: each must be a computed value
+      const U: Num[] = []; // other values in the prose: one equal to no computed value may be a middle step (not checked)
       const lastAt = A.nums[A.nums.length - 1]?.at;
+      const near = (x: Num, y: Num) => Math.abs(x.v - y.v) <= Math.max(x.half, y.half) + 1e-12 * Math.max(1, Math.abs(x.v));
       for (const [s, e] of items) {
         const an = analyze(t, A.nums, s, e);
-        for (const i of resultsOf(an, true, printedNums)) if (!(gt && !an.marker[i] && an.ns[i].at !== lastAt && printedNums.some((g) => g === an.ns[i].v))) R.push(an.ns[i]);
+        const res = new Set(resultsOf(an, true, printedNums));
+        an.ns.forEach((x, i) => {
+          if (an.op[i] || (x.ord && !x.money) || an.inParen[i]) return;
+          // W1 round 3: a value stated as a result in prose ("The mean is 16", "averaged 90 mph") is compared even
+          // when it is printed in the problem; a printed number in any other place ("a margin of .03", "95%
+          // interval") is a restated given
+          const worded = an.marker[i] || RESULT_WORD.test(an.gap[i]);
+          const printedV = !!gt && printedNums.some((g) => g === x.v);
+          const restated = printedV && (!worded || printedWord.has(`${x.v}|${stem(t.slice(x.end))}`));
+          if (res.has(i)) {
+            if (!(restated && x.at !== lastAt)) R.push(x);
+            return;
+          }
+          // working: a middle value rounded right after ("= 1,164.2, so 1,165"), or used again in a later sum
+          const j = i + 1;
+          if (j < an.ns.length && !an.op[j] && !an.inParen[j] && roundingOf(x, an.ns[j]) && (an.gap[j].match(/[A-Za-z]+/g)?.length ?? 0) <= 3) return;
+          if (an.ns.some((m, k) => k > i && an.op[k] && near(m, x))) return;
+          if (worded && !restated) R.push(x);
+          else if (!printedV) U.push(x);
+        });
       }
       const w = worstAny(R);
       if (!freeShown) freeShown = w.shown;
+      if (R.length && w.worst === "mismatch") looseBad = true;
       if (!R.length || w.worst === "mismatch") return false;
+      if (worstAny(U).worst === "mismatch") return null;
       const finalSaid = R.some((x) => RANK[compare(x, computed[n - 1], rounding.all, units[n - 1], 0)] >= RANK.coarse);
       const strict = computed.every((c, i) => A.nums.some((x) => RANK[compare(x, c, rounding.all, units[i], 0)] >= RANK.coarse));
       if (gt ? !finalSaid : !strict) return gt ? null : false;
+      // an answer that states as many results as were computed answers every part: each computed value must be
+      // one of them ("$4,500 ... $4,500" for parts a and b, with part a's $2,400 missing, is not checked)
+      if (R.length >= n && !computed.every((c, i) => R.some((x) => RANK[compare(x, c, rounding.all, units[i], 0)] >= RANK.coarse))) return null;
+      // S5: one lone value equal to the last computed one could be any part's answer. With a lesson, it is the
+      // whole problem's final only when the lesson (or the answer) works through every computed value; otherwise
+      // nothing says which part it is for, so it is not checked.
+      if (n >= 2 && R.length === 1 && L) {
+        const said = [...A.nums, ...L.nums];
+        if (!computed.every((c, i) => said.some((x) => RANK[compare(x, c, rounding.all, units[i], 0)] >= RANK.coarse))) return null;
+      }
       return w.worst === "match" ? true : null;
     };
     const whole = analyze(t, A.nums, 0, t.length);
@@ -845,6 +918,8 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
         const w = worstAny(R);
         freeShown = w.shown;
         free = R.length && w.worst === "mismatch" ? false : null;
+        // it equals no part's value: wrong, and the part it answers is the last one (named, with its value)
+        if (free === false && e.ok === false) put(last, e);
       }
     } else if (printed && items.length === n && n >= 2) {
       // a list with one item per computed number and no labels to place them: checked in the calculator's order
@@ -866,7 +941,8 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
       const R = R1();
       const w = worstAny(R);
       freeShown = w.shown;
-      free = R.length && w.worst === "mismatch" ? false : lessonOne === null && told === null && w.worst === "match" && gt && looseOk(items) ? true : null;
+      const lo = R.length && w.worst === "mismatch" ? false : looseOk(items);
+      free = R.length && w.worst === "mismatch" ? false : lo === false && looseBad ? false : lessonOne === null && told === null && w.worst === "match" && gt && lo ? true : null;
     } else {
       free = looseOk(items);
       if (free === false && !freeShown) freeShown = R1().pop() ?? null;
@@ -996,7 +1072,20 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
   return { status, computed, given, parts: j.parts, ...(j.labels ? { labels: j.labels } : {}), ...(units ? { units } : {}), ...(answerPart ? { answerPart } : {}), ...(why ? { why } : {}) };
 }
 
-const show = (xs: number[]) => xs.slice(0, 3).map((x) => String(Math.round(x * 10000) / 10000)).join(", ");
+/** The calculator's values for the general "doesn't match" line, written like the problem, each with its part when
+ *  the parts are known (the last three). */
+const showAll = (v: MathVerdict) => {
+  const xs = v.computed ?? [];
+  const from = Math.max(0, xs.length - 3);
+  return xs
+    .slice(from)
+    .map((x, k) => {
+      const i = from + k;
+      const label = v.labels?.[i];
+      return `${writeValue(x, v.units?.[i])}${label ? ` for part ${label}` : ""}`;
+    })
+    .join(", ");
+};
 const showOne = (x: number) => String(Math.round(x * 10000) / 10000);
 const partList = (ls: string[]) => (ls.length === 1 ? `part ${ls[0]}` : `parts ${ls.slice(0, -1).join(", ")} and ${ls[ls.length - 1]}`);
 /** A computed value written like the problem writes it: money to the cent ("$1.71", "$324.70", "$2,400"), a
@@ -1007,19 +1096,23 @@ export function writeValue(x: number, unit?: string, dec?: number): string {
     const c = cents(x);
     return `${x < 0 ? "-" : ""}$${Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: c ? 2 : 0, maximumFractionDigits: c ? 2 : 0 })}`;
   }
-  if (u === "%") return `${Math.round(x * 100) / 100}%`;
+  // never a nonzero value written as "0": enough places to show its first digit, and one more
+  const shown = (want: number) => (x === 0 ? want : Math.max(want, Math.min(20, Math.ceil(-Math.log10(Math.abs(x))) + 1)));
+  if (u === "%") return `${x.toLocaleString("en-US", { useGrouping: false, minimumFractionDigits: 0, maximumFractionDigits: Math.abs(x) >= 1 ? 2 : shown(2) })}%`;
   if (Math.abs(x - Math.round(x)) < 1e-9 * Math.max(1, Math.abs(x))) return Math.round(x).toLocaleString("en-US");
-  const places = Math.min(6, Math.max(dec ?? 0, Math.abs(x) >= 100 ? 1 : Math.abs(x) >= 1 ? 2 : 4));
-  return x.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: places });
+  // the places the student wrote (a whole count stays whole: "421,218"), else a sensible default
+  const want = dec !== undefined && dec >= 0 ? Math.min(6, Math.floor(dec)) : Math.abs(x) >= 100 ? 1 : Math.abs(x) >= 1 ? 2 : 4;
+  return x.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: Math.abs(x) >= 1 ? want : shown(want) });
 }
 const partValue = (p: PartCheck) => writeValue(p.computed!, p.unit, p.dec);
 
 /** Which parts are still wrong (or not checked) once Milo's final answer, and the lesson as it now stands, are
- *  taken into account. With `lesson` (the lesson's text after a redo) the whole check is done again on it. */
-function stillWrong(v: MathVerdict, finalAnswer: string, lesson?: string): { bad: boolean; wrong: PartCheck[]; unchecked: string[] } {
+ *  taken into account. With `lesson` (the lesson's text after a redo) the whole check is done again on it; with
+ *  `steps` (the redo's steps, each with its own `part` field) it is done on those, like checkMath's opts.steps. */
+function stillWrong(v: MathVerdict, finalAnswer: string, lesson?: string, steps?: Step[]): { bad: boolean; wrong: PartCheck[]; unchecked: string[] } {
   const computed = v.computed ?? [];
-  const re = judge(computed, finalAnswer, { given: v.given, lesson, labels: v.labels, units: v.units, answerPart: v.answerPart });
-  if (lesson !== undefined) return { bad: !re.ok, wrong: re.parts.filter((p) => p.ok === false), unchecked: re.unchecked };
+  const re = judge(computed, finalAnswer, { given: v.given, lesson, labels: v.labels, units: v.units, answerPart: v.answerPart, steps: Array.isArray(steps) && steps.length ? steps : undefined });
+  if (lesson !== undefined || (Array.isArray(steps) && steps.length)) return { bad: !re.ok, wrong: re.parts.filter((p) => p.ok === false), unchecked: re.unchecked };
   // no new lesson: a part the lesson got wrong stays wrong unless the final answer states it again, right
   const kept = (v.parts ?? []).filter((p) => p.ok === false && !re.parts.some((q) => q.label === p.label && q.ok === true));
   const wrong = [...kept, ...re.parts.filter((p) => p.ok === false && !kept.some((k) => k.label === p.label))];
@@ -1035,11 +1128,13 @@ export function mathHint(v: MathVerdict): string {
 
 /** The step Milo adds to a lesson when its answer isn't confirmed: said out loud and written in the notebook, so an
  *  unchecked or disputed answer is never shown as plain fact. null = nothing to add. (pure)
- *  `lesson` (optional): the lesson's text as it now stands (after a redo), so a redo that fixed a part clears it. */
-export function mathNote(v: MathVerdict, finalAnswer: string, lesson?: string): { say: string; write: string } | null {
+ *  `lesson` (optional): the lesson's text as it now stands (after a redo), so a redo that fixed a part clears it.
+ *  `steps` (optional): the lesson's steps as they now stand, with their own `part` field, so a step labeled only by
+ *  its field is re-checked too (a redo that repeats a wrong part d is still named). */
+export function mathNote(v: MathVerdict, finalAnswer: string, lesson?: string, steps?: Step[]): { say: string; write: string } | null {
   if (v.status === "match" || v.status === "not_math") return null;
   if (v.status === "mismatch" && v.computed?.length) {
-    const s = stillWrong(v, finalAnswer, lesson);
+    const s = stillWrong(v, finalAnswer, lesson, steps);
     if (!s.bad) return null; // the redo fixed it
     if (s.wrong.length) {
       const ls = s.wrong.map((p) => p.label);
@@ -1049,7 +1144,8 @@ export function mathNote(v: MathVerdict, finalAnswer: string, lesson?: string): 
         write: got.length ? `Calculator check got ${got.join(", ")}. Check ${partList(ls)}.` : `Calculator check doesn't match ${partList(ls)}. Check it.`,
       };
     }
-    return { say: `Heads up: my calculator check got ${show(v.computed)}, which doesn't match this answer. Check this one before you use it.`, write: `Calculator check got ${show(v.computed)}. Check this answer.` };
+    const got = showAll(v);
+    return { say: `Heads up: my calculator check got ${got}, which doesn't match this answer. Check this one before you use it.`, write: `Calculator check got ${got}. Check this answer.` };
   }
   const open = (v.parts ?? []).filter((p) => p.ok === null);
   const ls = open.map((p) => p.label);
