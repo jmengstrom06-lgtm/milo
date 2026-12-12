@@ -121,7 +121,8 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
   });
   it("it is only ever asked for a line that talked over him during a lesson", () => {
     const gate = src("main/wakeGate.ts");
-    expect(gate).toMatch(/r === "no" && cmds\?\.lesson && cmds\.barged === true && lessonLine\(/);
+    // (L2, Dec 12: everyday side talk is filtered out before the lesson-line judge)
+    expect(gate).toMatch(/r === "no" && cmds\?\.lesson && cmds\.barged === true && !sideTalk\(text, cmds\) && lessonLine\(/);
     expect(gate).toContain('result: said ? "said" : r'); // (the log never shows the words)
     const ears = src("renderer/ears.ts");
     const pend = ears.slice(ears.indexOf("He was talked over during a lesson, by a voice at the student's usual level"), ears.indexOf('if (!isWoke(r)) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");\n        if (r === "woke_alone"'));
@@ -129,7 +130,8 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
     // (a short line IS read: "wait, why?" is under a second. Dec 8: a two-word interruption was thrown away unread.)
     expect(pend).toContain("!isWoke(r) && (barged || afterHim) && ctx && !tooFar && this.userLevel > 0 && seconds <= BARGE_LINE_MAX_S");
     // ...or it began within 20 s of him finishing a line: "Ready for part B?" ... "do part b for me" (dropped 4 times)
-    expect(pend).toContain("const afterHim = began > 0 && this.spokeEndAt > 0 && began >= this.spokeEndAt && began - this.spokeEndAt < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;");
+    // (L1, Dec 12: judged by "he just finished" as it was when the line began)
+    expect(pend).toContain("const afterHim = began > 0 && spokeEnd > 0 && began >= spokeEnd && began - spokeEnd < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;");
     expect(ears).toContain("const LESSON_REPLY_MS = 20_000;");
     expect(pend).toContain("barged: true");
     expect(pend).toContain('this.onDebug("barge_line", { seconds, chars: s.length - 5, how: barged ? "over" : "reply" })');
@@ -164,18 +166,24 @@ describe("guard 2: a line that came this way can only act inside the lesson", ()
     expect(app).toContain("const sure = lessonSure.current ?? (!spoken || turnTrusted.current);");
     expect(app).toContain("return void doPart(label, spoken, sure);");
     // his own words coming back are not the student's, and the lesson must be the same one after the wait
-    expect(f).toContain('if (how === "barge" && echoPossible && isEchoOfAny(text, saidRecent.current)) {');
+    // (L1, Dec 12: the echo rule is one pure function in src/renderer/echo.ts, lessonLineEcho)
+    expect(f).toContain('if (how === "barge" && lessonLineEcho(text, saidRecent.current, heard, st)) {');
+    const echoSrc = src("renderer/echo.ts");
+    const rule = echoSrc.slice(echoSrc.indexOf("export function lessonLineEcho("));
     // second review: a line said over him is always checked for echo; a later reply is the student's; and only an
     // "over him" echo says anything about how loud his own voice is
-    expect(f).toContain("const echoPossible = over ? !stopWord : (heard?.sinceHim ?? 0) < 1500 && !stopWord && !decideOnMac(text, st);");
+    expect(rule).toContain("if (over) return !stopWord && isEchoOfAny(text, his);");
+    expect(rule).toContain("if ((heard?.sinceHim ?? 0) >= 1500 || stopWord || decideOnMac(text, st)) return false;");
     expect(f).toContain("if (heard ? heard.over : true) ears.current?.selfInterrupted();");
     // third pass: "stop" is the whole line, and a line he began to speak during is checked like one said over him
-    expect(f).toContain("const stopWord = isStop(text);");
+    expect(rule).toContain("const stopWord = isStop(text);");
+    expect(rule).toContain("const over = heard ? heard.over || !!heard.hisVoice : true;");
     expect(f).toContain("const over = heard ? heard.over || !!heard.hisVoice : true;");
     const { isStop } = await import("../src/main/lessonDecider");
     for (const t of ["wait why do we divide by n minus one", "pause and check the sample size", "stop and think about the margin", "hold on to that 0.5704"]) expect(isStop(t), t).toBe(false);
     for (const t of ["stop", "wait", "hold on", "Milo, stop"]) expect(isStop(t), t).toBe(true);
-    expect(f.indexOf("isEchoOfAny(")).toBeLessThan(f.indexOf("window.milo.route("));
+    expect(f.indexOf("lessonLineEcho(")).toBeGreaterThan(-1);
+    expect(f.indexOf("lessonLineEcho(")).toBeLessThan(f.indexOf("window.milo.route("));
     expect(f).toContain("if (!st || lessonKey.current !== mineL) return;");
     expect(app).toContain('e.lessonAbout = () => `${lessonRef.current?.topic ?? ""} ${lessonText.current.slice(0, 900)}`;');
     expect(f).toMatch(/if \(d\.do === "leave"\) \{[\s\S]*?BARGE_HINT/);
@@ -198,7 +206,10 @@ describe("guard 2: a line that came this way can only act inside the lesson", ()
 describe("'keep going' is a command the Mac hears (it sat on a card for 4 s twice, and was missed once)", () => {
   it("heard with no name while a lesson is up, alone or with whisper's padding", () => {
     const ctx = { lesson: true, waiting: false };
-    for (const t of ["Keep going.", "keep going", "Continue.", "go on", "okay keep going", "Keep going! Thank you."]) expect(localCommand(t, ctx), t).toBe("cmd:resume");
+    for (const t of ["Keep going.", "keep going", "Continue.", "okay keep going", "Keep going! Thank you."]) expect(localCommand(t, ctx), t).toBe("cmd:resume");
+    // (L2, Dec 12, Jake: a bare "go on" is everyday talk; it needs "Milo" unless he is waiting on his own question)
+    expect(localCommand("go on", ctx)).toBeNull();
+    expect(localCommand("go on", { lesson: true, waiting: true })).toBe("cmd:resume");
     for (const t of ["keep going to the store", "I'll continue later tonight"]) expect(localCommand(t, ctx), t).toBeNull();
     expect(localCommand("keep going", null)).toBeNull();
   });

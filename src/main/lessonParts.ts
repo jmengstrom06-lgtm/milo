@@ -1,6 +1,7 @@
 // A homework lesson as an ordered list of parts (A, B, C…), each with its own place on screen and its own lines.
 // Pure logic (no Electron, no AI): the plan, the box that follows Milo's voice, the voice controls, the opening
 // line, and "explain it differently". The renderer and the main process both use it; tests/lessonParts.test.ts.
+import { sideTalk } from "./sideTalk";
 
 export type PBox = { x: number; y: number; width: number; height: number };
 export type PStep = { say: string; write: string; part?: string };
@@ -605,10 +606,14 @@ export function commandCtx(g: LessonGate): { lesson: boolean; waiting: boolean; 
 }
 /** A whole short line that is nothing but a lesson control ("Next.", "go back", "part B"), as a lesson move.
  *  For a line the live words gave back with no "Milo" in it while a lesson with parts is up. Anything longer, or
- *  with any other word in it, is not a control. (pure) */
+ *  with any other word in it, is not a control. The L2 side-talk rule holds here as on the Mac's own road
+ *  (sideTalk.ts, one rule): everyday words ("back up", "again", "what was that", "yeah") move nothing unless he
+ *  is waiting on his own question; while he waits, "huh" / "what" ask him to say it again. (pure) */
 export function controlLine(text: string, waiting: boolean): Nav | null {
+  if (sideTalk(text, { lesson: true, waiting })) return null;
   const t = String(text ?? "").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t || t.split(" ").length > 4) return null;
+  if (waiting && /^(?:huh|what)$/.test(t)) return { kind: "repeat" };
   return parseLessonNav(t, { waiting });
 }
 /** A control heard on the Mac ("next", "back", "repeat", "part:B", "only:B") as a lesson move. (pure) */
