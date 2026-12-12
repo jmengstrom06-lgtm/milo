@@ -1,7 +1,7 @@
 import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
 export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
-import { spokenAnswer } from "../main/lessonDecider";
+import { askedNumbers, spokenAnswer } from "../main/lessonDecider";
 // Turns what the student says into something Milo does. Fast, local, no AI call needed.
 
 export type Intent =
@@ -153,7 +153,15 @@ const FILL_BOXES =
 const BUILD =
   /^(?:can you |could you |please )?(make|build|create|code|design|whip up|throw together) (me )?(a|an|my|some)?\s*.*\b(calculator|tool|app|tracker|timer|planner|converter|generator|flash ?cards?|game|dashboard|widget|checklist|budget|countdown|stopwatch|scheduler|organizer|randomizer|visualizer|simulator|grapher|graphing)\b/;
 
-type Ctx = { inLesson: boolean; awaitingAnswer: boolean; pendingAsk?: boolean };
+type Ctx = {
+  inLesson: boolean;
+  awaitingAnswer: boolean;
+  pendingAsk?: boolean;
+  /** his check question and the lesson's answer, while he waits on it: an answer then needs a real signal (W2 round 2) */
+  answerKey?: string;
+  /** the open problem's printed text (its words count as a signal for an answer) */
+  problemText?: string;
+};
 
 const SCREEN_KINDS = new Set(["sweep", "quiz", "look", "checkwork", "watch"]);
 const COMPUTER =
@@ -187,6 +195,9 @@ function splitChain(text: string, ctx: Ctx): Intent | null {
   };
 }
 
+/** What spokenAnswer reads an answer against (nothing when no check question is known: as before). */
+const key = (ctx: Ctx) => ({ answerKey: ctx.answerKey, problemText: ctx.problemText });
+
 export function parse(raw: string, ctx: Ctx): Intent {
   const text = raw.trim().replace(/[.!?]+$/, "");
   if (!text) return { kind: "chat", text };
@@ -199,8 +210,9 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   if (!t) return { kind: "chat", text };
   // How fast he TALKS, anywhere (Dec 9). In a lesson "go faster" / "speed it up" stay what they were: skip ahead.
   const speed = talkSpeedAsked(t);
-  // (a bare "slower" / "too fast" while he waits for an answer may BE the answer: "faster or slower?")
-  if (speed !== null && !(ctx.awaitingAnswer && isBareSpeed(t))) return { kind: "talk_speed", dir: speed };
+  // (a bare "slower" / "too fast" while he waits for an answer may BE the answer: "faster or slower?". With his
+  // question known, only when it is one: spokenAnswer reads the word against it)
+  if (speed !== null && !(ctx.awaitingAnswer && isBareSpeed(t) && spokenAnswer(text, key(ctx)) !== null)) return { kind: "talk_speed", dir: speed };
   if (/^(keep going|continue|go on|resume|carry on|where were we|pick up where you left off|finish what you were (doing|saying)|ok(ay)? continue)$/.test(t))
     return { kind: "resume" };
   // "write (me) a 5 page paper on…", "draft an essay about…", "help me write a research paper on…"
@@ -262,11 +274,14 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     // (W2: "the second one" / "I think it's the first one" while he waits on his check question answers it; it is
     // not a look at another problem)
     if (ctx.awaitingAnswer && GOTO.test(t) && !/\b(?:number|question|problem|part|exercise|q|this|that|next|previous|other|here)\b|#/.test(t)) {
-      const a = spokenAnswer(text);
+      const a = spokenAnswer(text, key(ctx));
       if (a !== null) return { kind: "answer", text: a };
     }
     if (GOTO.test(t) && !/\b(type|click|open|launch)\b/.test(t)) return { kind: "goto", request: text, mode: modeFrom(t) };
     if (/^(look up|research|find out|google|search( the web| online)? for)\b/.test(t) && !NOT_RESEARCH.test(t)) return { kind: "research", question: text };
+    // "let's go to 77", "do 77": another problem asked for by its number. The lesson door reads it (it knows what is
+    // printed and what he worked out), never a computer task (W2 round 2)
+    if (askedNumbers(text)) return { kind: "chat", text };
     if (TASK.test(t)) return { kind: "task", task: text };
 
     if (/(more like (this|that)|practice|another one like|more problems|quiz me|give me (some )?more)/.test(t)) return { kind: "practice" };
@@ -281,7 +296,7 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     if (ctx.awaitingAnswer) {
       // what he says back to the check question: "mafic", "point six nine", "C", "I got 0.69". Never a question
       // ("is it mafic?" asks), a control or a nod (src/main/lessonDecider.ts spokenAnswer; W2, Dec 12)
-      const a = spokenAnswer(text);
+      const a = spokenAnswer(text, key(ctx));
       if (a !== null) return { kind: "answer", text: a };
     }
     return { kind: "chat", text };

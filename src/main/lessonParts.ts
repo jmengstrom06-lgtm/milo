@@ -266,6 +266,34 @@ export type RunDeps = {
   fillPart?: (part: number) => Promise<boolean>;
 };
 export const readyLine = (label: string) => `Ready for part ${label}?`;
+/** How long a part may be worked out in silence before he says he is still on it. */
+export const FILL_NUDGE_MS = 7000;
+/**
+ * Work out a part out loud (W2 round 2: "Let me work out part C." and then nothing for up to 20 s). He says so right
+ * away and looks like he is thinking; if the fill has not come back within FILL_NUDGE_MS he says "Still working on
+ * it." once. Returns what the fill returns (a failed fill fails here too).
+ */
+export async function fillAloud<T>(label: string, fill: () => Promise<T>, h: { say: (text: string) => unknown; mood: (m: string) => void }, nudgeMs = FILL_NUDGE_MS): Promise<T> {
+  const say = (t: string) => {
+    try {
+      void Promise.resolve(h.say(t)).catch(() => {});
+    } catch {
+      /* a line that can't be said never stops the fill */
+    }
+  };
+  say(`Let me work out part ${label}.`);
+  h.mood("thinking");
+  let done = false;
+  const timer = setTimeout(() => {
+    if (!done) say("Still working on it.");
+  }, nudgeMs);
+  try {
+    return await fill();
+  } finally {
+    done = true;
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Say the lesson from a part on, in problem order. Teach and hint modes stop after each part and ask
@@ -586,6 +614,8 @@ export class PartSession {
   /** the page moved since he looked (scrolled, another window): the regions are stale, so no box is shown */
   stale = false;
   private run = 0;
+  /** a part being worked out right now: a newer go() (another "next") waits on the same fill, never starts a second */
+  private filling = new Map<number, Promise<boolean>>();
   constructor(readonly plan: LessonPlan, readonly steps: PStep[], whole: PBox, readonly mode: "teach" | "help" | "do", private h: SessionHooks) {
     this.director = new BoxDirector(plan, whole);
   }
@@ -607,10 +637,21 @@ export class PartSession {
     const tok = ++this.run;
     this.waiting = null;
     this.h.hush();
-    const end = await runParts(this.plan, this.steps, this.director, { mode: this.mode, fromPart: part, fromStep, only, flow: this.h.flow?.() }, { ...this.h, alive: () => this.h.alive() && tok === this.run });
+    const fillPart = this.h.fillPart ? (p: number) => this.fillOnce(p) : undefined;
+    const end = await runParts(this.plan, this.steps, this.director, { mode: this.mode, fromPart: part, fromStep, only, flow: this.h.flow?.() }, { ...this.h, fillPart, alive: () => this.h.alive() && tok === this.run });
     if (tok !== this.run || !this.h.alive()) return { end: "cancelled" };
     if (end.end === "waiting") this.waiting = end.next;
     return end;
+  }
+  /** One fill per part at a time: the one already running is shared. */
+  private fillOnce(p: number): Promise<boolean> {
+    let f = this.filling.get(p);
+    if (!f) {
+      const fill = this.h.fillPart!;
+      f = (async () => fill(p))().finally(() => this.filling.delete(p));
+      this.filling.set(p, f);
+    }
+    return f;
   }
   /** Where a control lands from where he is now (bounds included). */
   move(nav: Nav): NavMove {
