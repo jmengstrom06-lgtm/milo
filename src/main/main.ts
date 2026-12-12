@@ -60,7 +60,7 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
-import { checkMath, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
+import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
 import { postProof } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
@@ -871,7 +871,7 @@ ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknow
   // handed over as checked: matching sets of numbers cannot tell a right answer from a wrong one built from the
   // same numbers. It is gone. Speed for this comes from somewhere that cannot be wrong.)
   // the same calculator check a lesson gets; a mismatch means the caller looks again the full way (never a wrong answer said as checked)
-  const v = await checkMath(`${a.topic ?? ""}\n${problem}\nPart ${part}:\n${steps.map((s) => s.write || s.say).join("\n")}`, answer, undefined, undefined, problem).catch(() => ({ status: "unchecked" as const }));
+  const v = await checkMath(`${a.topic ?? ""}\n${problem}\nPart ${part}:\n${steps.map((s) => s.write || s.say).join("\n")}`, answer, undefined, undefined, problem, { steps: steps.map((s) => ({ ...s, part })) }).catch(() => ({ status: "unchecked" as const }));
   bb("lesson", "part_do", { ok: v.status !== "mismatch", part, steps: steps.length, math: v.status, ms: Date.now() - t0 });
   if (v.status === "mismatch" || !steps.length) return { ok: false as const, why: "math" };
   // could not be checked (the calculator was not available): he says so, as a lesson does
@@ -960,7 +960,7 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
   // Math and science checker: work the answer out in code before saying it. Wrong? Redo it with the computed value.
   const L = lesson.data;
   if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
-    const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? "")).catch(() => ({ status: "unchecked" as const }));
+    const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? ""), { steps: L.steps }).catch(() => ({ status: "unchecked" as const }));
     if (v.status === "mismatch" && v.computed) {
       const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${mathHint(v)}, which doesn't match the lesson or "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, {
         pointer,
@@ -1027,7 +1027,7 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
       const extra: { say: string; write: string }[] = [];
       // the math checker, as today; he is already talking, so a fix is said as one more line, never a silent swap
       if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
-        const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? "")).catch(() => ({ status: "unchecked" as const }));
+        const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? ""), { steps: L.steps }).catch(() => ({ status: "unchecked" as const }));
         let fixed = false;
         if (v.status === "mismatch" && v.computed) {
           bb("cost", "extra_call", { why: "math_redo", call: "lesson" });
@@ -1035,12 +1035,7 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
           if (redo.ok && redo.data.found && redo.data.answer && !mathNote(v, redo.data.answer, `${redo.data.topic}. ${redo.data.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`)) {
             fixed = true;
             // a slip in a part's steps (already said): name the part and write its checked value
-            const slips = (v.parts ?? []).filter((p) => p.ok === false);
-            const named = slips.map((p) => `part ${p.label}`).join(" and ");
-            extra.push({
-              say: named ? `Quick fix: my calculator check caught a slip in ${named}. The corrected work is in your notebook.` : "Quick fix: my calculator check caught a slip, so the final answer changed. The corrected one is in your notebook.",
-              write: [...slips.filter((p) => p.computed !== null).map((p) => `Part ${p.label} corrected: ${Math.round(p.computed! * 10000) / 10000}`), `Corrected answer: ${redo.data.answer}`].join(" "),
-            });
+            extra.push(fixNote(v, redo.data.answer));
             L = { ...L, answer: redo.data.answer, summary: redo.data.summary || L.summary };
           }
         }
