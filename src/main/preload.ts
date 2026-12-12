@@ -231,7 +231,12 @@ contextBridge.exposeInMainWorld("milo", {
   finalWeight: (course: string, weight: number) => ipcRenderer.invoke("milo:final-weight", course, weight),
   gradeScore: (q: { course: string; name: string; earned: number; possible?: number }) => ipcRenderer.invoke("milo:grade-score", q),
   gradeNow: (course: string, portal?: string) => ipcRenderer.invoke("milo:grade-now", course, portal),
-  d2lDue: (portal: string) => ipcRenderer.invoke("milo:d2l-due", portal),
+  d2lDue: (portal: string, opts?: { quick?: boolean }) => ipcRenderer.invoke("milo:d2l-due", portal, opts ?? null),
+  onD2lDueProgress: (fn: (t: string) => void) => {
+    const h = (_e: unknown, t: string) => fn(t);
+    ipcRenderer.on("milo:d2l-due-progress", h);
+    return () => ipcRenderer.removeListener("milo:d2l-due-progress", h);
+  },
   d2lCourses: (portal: string) => ipcRenderer.invoke("milo:d2l-courses", portal),
   accountEnsure: () => ipcRenderer.invoke("milo:account-ensure"),
   d2lCheck: (portal: string) => ipcRenderer.invoke("milo:d2l-check", portal),

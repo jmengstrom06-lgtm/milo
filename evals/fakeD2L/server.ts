@@ -274,6 +274,18 @@ export async function startFakeD2L(opts: { port?: number; seed?: FakeD2LSeed; no
     Password: null,
     ActivityId: `https://ids.brightspace.com/activities/quiz/FAKE-${c.ou}-${q.id}`,
   });
+  /** The student's attempts on a quiz (D2L's QuizAttemptData, paged): the seed's `taken`, plus any submitted here. */
+  const attemptsOf = (c: SeedCourse, q: SeedQuiz) =>
+    [...(q.taken ? [at(q.taken)] : []), ...st.quizAttempts.filter((x) => x.ou === c.ou && x.quizId === q.id).map((x) => x.at)].map((d, i) => ({
+      AttemptId: q.id * 10 + i,
+      UserId: seed.user.id,
+      QuizId: q.id,
+      AttemptNumber: i + 1,
+      Score: null,
+      IsGraded: false,
+      Completed: true,
+      SubmittedDate: d,
+    }));
   const topicJson = (f: SeedForum, t: SeedDTopic) => ({
     ForumId: f.id,
     TopicId: t.id,
@@ -801,6 +813,12 @@ ${t.locked ? empty("This topic is locked.") : `<h2>Start a New Thread</h2><form 
           if ((r = rest.match(/^quizzes\/(\d+)$/))) {
             const q = c.quizzes.find((x) => x.id === Number(r![1]));
             return q ? json(quizJson(c, q)) : notFound(true);
+          }
+          if ((r = rest.match(/^quizzes\/(\d+)\/attempts$/))) {
+            const q = c.quizzes.find((x) => x.id === Number(r![1]));
+            if (!q) return notFound(true);
+            if (isWrite) return json({ Message: "Saved (fake)." });
+            return json({ Objects: attemptsOf(c, q), Next: null });
           }
           if (rest === "dropbox/folders") return json(c.assignments.map((a) => folderJson(c, a)));
           if ((r = rest.match(/^dropbox\/folders\/(\d+)(\/.*)?$/))) {

@@ -5,7 +5,8 @@ import { chipText, type Alert, type RadarItem } from "./radar";
 
 const KIND: Record<string, string> = { quiz: "Quiz", exam: "Exam", discussion: "Discussion", project: "Project", reading: "Reading" };
 
-export type RadarView = { mode: "alert" | "list"; rows: { item: RadarItem; why: Alert["why"] }[]; title: string };
+/** `more`: how many more the list has than the card shows (said as "and N more", never a silent cut). */
+export type RadarView = { mode: "alert" | "list"; rows: { item: RadarItem; why: Alert["why"] }[]; title: string; more?: number };
 
 const ago = (t: number, now: number) => {
   const m = Math.round((now - t) / 60000);
@@ -79,6 +80,7 @@ export default function RadarCard({
               </li>
             );
           })}
+          {view.more ? <li className="rd-more">and {view.more} more</li> : null}
         </ul>
       )}
       <div className="rd-foot">

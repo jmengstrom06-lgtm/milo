@@ -74,7 +74,7 @@ import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, t
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
 import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
-import { dueRead, forgetClasses, gradeAnswer, readClasses, syllabusFor } from "./classData";
+import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusFor } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
@@ -2175,12 +2175,17 @@ ipcMain.handle("milo:d2l-courses", async (_e, portal: string) => {
     return { ok: false as const, signin: e instanceof SignInNeeded, text: (e as Error).message };
   }
 });
-ipcMain.handle("milo:d2l-due", async (_e, portal: string) => {
+ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolean } | null) => {
+  // quick = a spoken "what's due": "Checking D2L…" within a second, and an honest answer by 3 s ("D2L is slow": the
+  // read goes on, and asking again gets that same read the moment it lands)
+  const quick = !!opts?.quick;
+  const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000 } : {};
   try {
-    const r = await dueRead(String(portal)); // the class store: same items and counts as every other answer
+    const r = await dueRead(String(portal), Date.now(), o); // the class store: same items and counts as every other answer
     return { ok: true as const, items: r.items, covers: r.covers };
-  } catch (e) {
-    return { ok: false as const, signin: e instanceof SignInNeeded, text: (e as Error).message };
+  } catch (err) {
+    const text = (err as Error).message;
+    return { ok: false as const, signin: err instanceof SignInNeeded, text, ...(text === SLOW_D2L ? { timeout: true as const } : {}) };
   }
 });
 ipcMain.handle("milo:syllabus", async (_e, course: string) => {
