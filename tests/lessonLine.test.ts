@@ -10,6 +10,10 @@ import { localCommand } from "../src/main/wakeGate";
 
 // (the lesson's topic and the problem as printed: what the app hands the judge. Never his own last line.)
 const ABOUT = "Proportion confidence interval. 38. Franchise Profits. In the sample of 142 casual dining restaurants, 81 earned a profit of less than $50,000 last year. a. What is the point estimate of the proportion of casual dining restaurants that earned a profit of less than $50,000 last year? b. Determine the margin of error and provide a 95% confidence interval for the proportion. c. How large a sample is needed if the desired margin of error is .03?";
+
+// Dec 11 review of PR #176: room talk with pointing words or numbers that got through the first version of the
+// narrowed rule (or main). None may pass, in either kind of lesson.
+const REVIEW_DEC11 = ["Did that number call you back?", "Is this number spam?", "is this number yours", "Did it fix the problem?", "Is that the problem?", "is this the problem with the dishwasher", "did that fix the problem with the wifi", "was that the answer on the chem quiz", "Is that the final answer from the landlord?", "should that be the next step with the lease", "Is that part 2 of the show?", "is part a of the movie good", "dude it's 3 am why are you still up?", "are you serious, why is it 95 degrees in here?", "is that why you got 3 tickets", "did you see how they scored 38", "you owe me 20 bucks how are you broke?", "it's already 2, how are you not ready?", "why did you give that answer to the cop", "what was that answer you gave in the interview", "what's the final answer on the apartment", "what's the problem with the wifi", "what's the problem with jessica", "what's the next step with the lease", "what was the answer on the chem quiz", "what's the answer to the venmo request", "how do I fix the problem with my paycheck", "what's that number on the fridge", "which step are you on in the recipe", "why is the answer always no with you", "why is it 3 already", "how are there 142 people at this party", "why did they lose by 38"];
 const src = (f: string) => readFileSync(join(__dirname, "..", "src", f), "utf8");
 const BOX = { x: 0, y: 0, width: 10, height: 10 };
 const plan: LessonPlan = { parts: ["A", "B", "C"].map((label, i) => ({ label, box: BOX, steps: [i], answer: "" })), order: [0, 1, 2], problem: "38", total: 3, note: "", why: "ok" };
@@ -63,6 +67,14 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
   it("questions about the people IN the word problem are still about the lesson", () => {
     const MARIA = "Accrual accounting. Maria runs a bakery. Her net income is revenue minus her expenses; her drawings reduce her capital. Compute her net income and ending capital for the 142 orders.";
     // (Dec 11: these need his name until the sorter is ready: "her" / "he" can't be told from room talk by words)
+    for (const t of REVIEW_DEC11) {
+      expect(lessonLine(t, ABOUT), t).toBe(false);
+      expect(lessonLine(t, MARIA), t).toBe(false);
+    }
+    // and the real ones the review checked still work: "where did 4,500 come from" with $4,500 on the page
+    expect(lessonLine("Where did 4,500 come from?", "Wages of $4,500 were earned but not paid.")).toBe(true);
+    expect(lessonLine("so is that the final answer", ABOUT)).toBe(true);
+    expect(lessonLine("and is that the answer", ABOUT)).toBe(true);
     for (const t of ["how do we calculate her net income", "why do we add her drawings", "why do we subtract her expenses", "why does he divide by 142"]) expect(lessonLine(t, MARIA), t).toBe(false);
   });
   it("controls: stop, keep going, a move, explain again, do it", () => {
@@ -217,7 +229,7 @@ describe("the fake student talks over him: 6,000 lines, any router answer, and n
     // (Dec 11: only the kinds that still pass without his name: pointing at the step or at a number)
     const ABOUT_IT = ["wait why do we plug in p-bar", "where did 1.96 come from?", "how did you get that", "is that the same formula?", "is that the final answer", "why that step", "what's the formula for part b"];
     const CONTROL = ["stop", "hold on", "keep going", "next", "go back", "go back to a", "explain that again", "do part b for me", "just give me the answer", "teach me part c"];
-    const OTHER = ["what do you want for dinner?", "are you coming tonight", "did you see what she posted?", "we should leave around six", "that movie was so good", "turn the music down", "what time is practice tomorrow?", "who's driving", "open spotify", "text mom i'm running late", "order a pizza", "close the lesson and open my email", "search the web for concert tickets", "what's due tomorrow"];
+    const OTHER = [...REVIEW_DEC11, "what do you want for dinner?", "are you coming tonight", "did you see what she posted?", "we should leave around six", "that movie was so good", "turn the music down", "what time is practice tomorrow?", "who's driving", "open spotify", "text mom i'm running late", "order a pizza", "close the lesson and open my email", "search the web for concert tickets", "what's due tomorrow"];
     const ROUTES = [null, { kind: "lesson", lesson_action: "question" }, { kind: "lesson", lesson_action: "next" }, { kind: "lesson", lesson_action: "do_it", part: "b" }, { kind: "lesson", lesson_action: "part", part: "c" }, { kind: "look", mode: "do" }, { kind: "look", mode: "teach" }, { kind: "chat" }, { kind: "task" }, { kind: "research" }, { kind: "close" }, { kind: "in_app" }, { kind: "classes" }, { kind: "move" }];
     const INSIDE = new Set(["stop", "resume", "nav", "explain_again", "question", "do_it", "say", "leave"]);
     let passed = 0;

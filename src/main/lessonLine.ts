@@ -29,12 +29,8 @@ const content = (t: string) =>
     .split(/\s+/)
     .filter((w) => w.length >= 4 && !STOP.has(w));
 
-/** Words of the work itself, whatever the subject. (Not "again", "mean", "example", or any digit: the review
- *  found "what does that mean for the game" and "is the game at 7 or 8?" passing on those.) */
-const MATH =
-  /\b(?:divid\w*|multipl\w*|add(?:ed|ing)?|subtract\w*|plug\w*|formula|equation|square root|percent\w*|decimals?|rounded|rounding|estimate|solv\w*|calculat\w*|proportion|interval|margin|z value|z score|standard|deviation|variance|probabilit\w*|fraction|exponent|slope|derivative|integral|equals?|numerator|denominator|coefficient|variable)\b/;
 /** Pointing at the lesson: a step, a part, the answer, the number he just gave. */
-const POINTS = /\b(?:step|part [a-h1-9]\b|this part|that part|(?:the|that|this) (?:final )?answer|that number|this number|(?:the|that|this|same) formula|the problem|this problem|p bar|p hat)\b/;
+const POINTS = /\b(?:step|part [a-h1-9]\b|this part|that part|the answer|that number|this number|(?:the|that|this|same) formula|p bar|p hat)\b/;
 /** A question that opens the way questions about a step do. */
 const OPENS = /^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*(?:why|how|where|what|which)\b/;
 /** "where did 1.96 come from": a number, asked about. */
@@ -84,19 +80,34 @@ export function lessonLine(text: string, about: string): boolean {
   // review's room-talk lines with their closest lesson, they let 18 of 61 through ("how much did my car depreciate
   // this year" in an accounting lesson). Anything else needs his name. Controls above are unchanged.
   if (OUTSIDE.test(t)) return false;
-  // (and it opens the way a question about the step does: "why that step", "is that the final answer". Not "do you
-  //  understand what I said about the answer to the text", which only mentions "the answer".)
-  if (POINTS.test(t) && (OPENS.test(t) || /^(?:(?:wait|so|ok|okay|but|um|uh) )*(?:is|was|does|did|should|can) (?:that|this|it|the answer|part [a-h1-9])\b/.test(t))) return true;
-  const nu = NUM_UNIT.exec(t.replace(/[.']/g, ""));
+  const lead = "^(?:(?:wait|so|ok|okay|but|and|um|uh|hey) )*";
+  const plain = t.replace(/[.']/g, "");
+  // whole-line yes/no questions about his answer (nothing after them: "is that the problem with the wifi" is not one)
+  if (new RegExp(`${lead}(?:is|was) (?:that|this|it) (?:the |your )?(?:final |right )?answer$`).test(plain)) return true;
+  if (new RegExp(`${lead}(?:is|was) (?:that|this|it) the same formula(?: as before)?$`).test(plain)) return true;
+  // a why/how/what question pointing at the step, and every main word in it is the problem's own or a word about
+  // studying it ("what's the next step with the lease" has "lease"; "which step are you on in the recipe" has "recipe")
+  if (OPENS.test(t) && POINTS.test(t) && onlyLessonWords(t, about)) return true;
+  const nu = NUM_UNIT.exec(plain);
   if (nu && unitInAbout(nu[1], about)) return true;
-  if (NUMBER_ASKED.test(t) && ASKS_ABOUT.test(t) && numberInAbout(t, about)) return true;
+  // numbers: read from the line as said, with "4,500" kept whole (t has commas turned into spaces)
+  const said = raw.toLowerCase().replace(/(\d),(\d)/g, "$1$2");
+  if (OPENS.test(t) && NUMBER_ASKED.test(t) && ASKS_ABOUT.test(t) && numberInAbout(said, about) && onlyLessonWords(t, about)) return true;
   // "where did 1.96 come from": the whole line, about a number (one he just said may not be printed in the problem)
-  if (/^(?:(?:wait|so|ok|okay|but|um|uh) )*where did (?:the |that )?\d[\d.,]* (?:come from|come in)$/.test(t.replace(/[']/g, "").replace(/\.$/, ""))) return true;
+  if (new RegExp(`${lead}where did (?:the |that )?\\d[\\d.]* (?:come from|come in)$`).test(said.replace(/[^a-z0-9. ]+/g, " ").replace(/\s+/g, " ").trim().replace(/\.$/, ""))) return true;
   return false;
+}
+/** Words about studying any problem (not about life): allowed in a pointing question besides the problem's own. */
+const STUDY = new Set("wait okay step steps part parts answer answers formula number numbers come from again same before final right mean means plug plugged divide divided multiply multiplied subtract subtracted add added round rounded square root this that next last first second third explain show work check write down find found figure figured calculate calculated compute computed solve solved used using apply applied".split(" "));
+/** Every main word of the line is the problem's own or a STUDY word. (pure) */
+function onlyLessonWords(t: string, about: string): boolean {
+  const page = new Set(content(about));
+  return content(t).every((w) => page.has(w) || STUDY.has(w) || [...page].some((p) => p.startsWith(w.slice(0, 5)) && w.length >= 5));
 }
 /** A number in the line that is printed in the problem ("where did 4,500 come from" with $4,500 on the page). (pure) */
 function numberInAbout(t: string, about: string): boolean {
-  const nums = (x: string) => new Set((x.replace(/(\d),(\d)/g, "$1$2").match(/\d+(?:\.\d+)?/g) ?? []).map((n) => String(Number(n))));
+  // decimals like ".03" read as 0.03; a 1 or 2 digit whole number doesn't count (times, scores, prices, problem numbers)
+  const nums = (x: string) => new Set((x.replace(/(\d),(\d)/g, "$1$2").match(/\d*\.\d+|\d+/g) ?? []).filter((n) => n.includes(".") || n.length >= 3).map((n) => String(Number(n))));
   const page = nums(about);
   return [...nums(t)].some((n) => page.has(n));
 }
