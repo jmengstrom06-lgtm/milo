@@ -26,6 +26,17 @@ vi.mock("../src/main/brain", async (orig) => {
     },
     doPartFromText: async (a: { part: string; problem: string }) => (ai.doPart.push(a), { ok: true, data: { ok: true, steps: [{ say: "Part B done: v squared over 2 g is 20.4 meters.", write: "h = 20.4 m" }], answer: "20.4 m" } }),
     checkAnswer: async () => ({ ok: true, data: { correct: true, feedback: "Right." } }),
+    // the calculator check's AI step (src/main/mathcheck.ts checkMath -> callTool "compute"), stubbed the way
+    // tests/harnessFidelity.test.ts does: the code it writes AGREES with each stubbed lesson (the real sandbox runs
+    // it), so every check here is a match and the assertions below mean what they meant. Without this the lesson and
+    // do-part calls reached the real gateway (paid calls whenever ANTHROPIC_API_KEY is set; tests/noNetworkInUnit).
+    callTool: async (body: { messages?: { content?: unknown }[] }, name: string) => {
+      if (name !== "compute") return { ok: false, text: "no network in tests" };
+      const c = body.messages?.[0]?.content;
+      const asked = Array.isArray(c) ? c.map((x: { text?: string }) => x?.text ?? "").join("\n") : String(c ?? "");
+      const part = /\nPart [A-Z]{1,2}:\n/.test(asked); // a part's check (milo:part-do): part B's 20.4 m
+      return { ok: true, data: { code: part ? "return 20.4;" : "return [2.04, 20.4, 4.08];", checkable: true } };
+    },
   };
 });
 vi.mock("../src/main/kit", async (orig) => ({
