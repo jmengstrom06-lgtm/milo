@@ -276,7 +276,9 @@ async function callClaude(body: Record<string, unknown>): Promise<ApiOk<Block[]>
   }
 }
 
-function toolInput<T>(blocks: Block[], name: string): T | null {
+/** The tool's answer in a reply: the tool call, else JSON written as text (some models answer that way). Exported
+ *  for the paid fake-student harness (evals/student/ai.ts), so it reads replies exactly as the app does. */
+export function toolInput<T>(blocks: Block[], name: string): T | null {
   const b = blocks.find((x) => x.type === "tool_use" && x.name === name);
   if (b?.input) return b.input as T;
   // Fallback: some models answer with JSON text instead of a tool call.

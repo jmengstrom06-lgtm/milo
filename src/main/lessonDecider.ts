@@ -199,6 +199,14 @@ export function afterQuestion(st: { canResume: boolean; waiting: boolean; nextLa
   return "";
 }
 
+/** What goes with a question asked during a lesson (after the question itself, on a new line): the problem, the
+ *  part he is on, the topic and the line he said last, so it is answered about that step. (pure; App.tsx's lesson
+ *  case and the headless harness) */
+export function lessonQuestionNote(at: { problem: string; part: string; topic: string; lastSaid: string }): string {
+  const about = `${at.problem ? `problem ${at.problem}` : "the problem on screen"}${at.part ? `, part ${at.part}` : ""}`;
+  return `(Asked during a homework lesson on ${about}: "${at.topic}". You just said: "${at.lastSaid.slice(0, 240)}". Answer exactly this, about that step, with the problem's own numbers, in two or three short sentences. No greeting, no new topic. Their words came through speech recognition: if they make no sense for this step (for example "I'd be denied" for "why do we divide"), they were misheard. Then work out the question about this step that sounds most like them, say "I think you asked" and that question in a few words, and answer that.)`;
+}
+
 /** Is the router's answer for a lesson line harmless enough to run with no OK? Everything inside the lesson is,
  *  except do mode (it shows answers). (pure) */
 export function lessonActionHarmless(action: string | undefined): boolean {

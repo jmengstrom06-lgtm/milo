@@ -11,7 +11,7 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
-import { afterQuestion, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, isResume, isStop, MISSED, NOTHING_TO_RESUME, resumeSpot, type LessonDo } from "../main/lessonDecider";
+import { afterQuestion, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, isResume, isStop, lessonQuestionNote, MISSED, NOTHING_TO_RESUME, resumeSpot, type LessonDo } from "../main/lessonDecider";
 import { isEcho, isEchoOfAny } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
@@ -19,7 +19,7 @@ import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLin
 import { Stopwatch } from "../main/latency";
 import { earlyLookOk, localRoute, likelyScreen } from "./localRoute";
 import { firstSentence, mayInterject, ProgressWatch, progressText, spokenPart } from "./progressLine";
-import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, type Nav } from "../main/lessonParts";
+import { acceptRefine, adoptLessonParts, bindArrowKeys, commandCtx, commandNav, controlLine, hasParts, helpOpening, isMulti, lessonRoute, modeIsClear, OpeningAsk, partIndex, PROBLEM_NUMBER, partLabel, PartSession, planLesson, previousExplanation, replanAfterRetry, RetryCount, sayLine, spliceRetry, TEACH_OR_DO, wantedPart, WHICH_PROBLEM, WORKED_EXAMPLE_OFFER, workedExampleAnswer, wrapUpLine, type Nav } from "../main/lessonParts";
 import * as tts from "./voice";
 import { speedLine, stepSpeed } from "../main/talkSpeed";
 import ResearchPanel, { PanelSize } from "./ResearchPanel";
@@ -128,8 +128,6 @@ const FEED_QUIET_MS = 120_000;
 const LESSON_SILENT_MS = 2500;
 /** The fast look taught the lesson itself (look() has nothing left to do). */
 const LIVE_DONE = Symbol("live_done");
-/** The bare ask's question, said at once (the problem's number follows when the box lands). */
-const TEACH_OR_DO = "Want me to teach it, or do it and show my work?";
 type LookResultR = Awaited<ReturnType<Window["milo"]["look"]>>;
 
 /** A chat answer arriving a piece at a time: first = its first complete sentence (his voice starts on it). */
@@ -1178,7 +1176,7 @@ export default function App() {
         if (m === "do") {
           setMood("celebrating");
           setConfetti({ x: perch.x + MILO_W / 2, y: perch.y + 40, seed: Date.now() });
-          await say(L.summary || "Done! Check it over and you're good.");
+          await say(wrapUpLine("do", L, byVoice));
         } else if (opts.outro) {
           // a whole section taught: the takeaways, then what's next by name
           setMood("happy");
@@ -1186,7 +1184,7 @@ export default function App() {
           if (mine()) await say(opts.outro);
         } else {
           setMood("happy");
-          await say(L.check_question ? (byVoice ? "Your turn. What do you get?" : "Your turn. Give the last part a shot.") : "That's the move!");
+          await say(wrapUpLine(m, L, byVoice));
         }
         if (!mine()) return;
         setBubble(null);
@@ -2726,7 +2724,7 @@ export default function App() {
     // "Look at problem 37" (a problem by its number, no teach / do): the question right away, no screen call for
     // it. The picture and the small locate call run meanwhile; the box goes up when they land, with the number.
     // The lesson (the expensive call) starts only once they answer (src/main/main.ts milo:look-prepare).
-    const num = said.match(/\b(?:problem|question|number|exercise|#|q)\s*#?\s*(\d{1,3}[a-z]?)\b/i)?.[1];
+    const num = said.match(PROBLEM_NUMBER)?.[1];
     if (num) return void askTeachOrDo(said, num, ticket);
     setMood("looking");
     say("Let me look.").then(() => undefined);
@@ -4552,10 +4550,9 @@ export default function App() {
     if (!lessonRef.current) return false;
     const wa = workedAsk.current;
     if (wa && Date.now() - wa.at < 90e3) {
-      const a = text.toLowerCase().replace(/[^a-z' ]+/g, " ").trim();
-      const yes = /^(yes|yeah|yep|yup|sure|ok|okay|please|go ahead|do it|show me|go for it|worked example|show (me )?(a |the )?worked example)\b/.test(a);
-      const no = /^(no|nope|nah|never ?mind|i'?m good|no thanks)\b/.test(a);
-      if (yes || no) {
+      const wa2 = workedExampleAnswer(text);
+      const yes = wa2 === "yes";
+      if (wa2) {
         bb("route_instant", { text, kind: "worked_example", yes });
         workedAsk.current = null;
         chipsRef.current = null;
@@ -5475,7 +5472,6 @@ export default function App() {
           return void doPart(label, spoken, sure);
         }
         // a question about it: answered about the part he is on, and the lesson stays open
-        const about = `${plan.problem ? `problem ${plan.problem}` : "the problem on screen"}${cur?.label ? `, part ${cur.label}` : ""}`;
         const waited = ctl?.waitingPart() ?? null; // (he had asked "Ready for part B?")
         if (ctl?.talking()) {
           // asked while he was talking (typed, or said in a gap): he stops at that line and the place is kept
@@ -5484,7 +5480,7 @@ export default function App() {
         }
         const cut = resumeRef.current; // (he was in the middle of a line when they asked)
         const mineL = lessonKey.current;
-        return void chat(`${text}\n(Asked during a homework lesson on ${about}: "${lessonRef.current?.topic ?? ""}". You just said: "${lastSaid.current.slice(0, 240)}". Answer exactly this, about that step, with the problem's own numbers, in two or three short sentences. No greeting, no new topic. Their words came through speech recognition: if they make no sense for this step (for example "I'd be denied" for "why do we divide"), they were misheard. Then work out the question about this step that sounds most like them, say "I think you asked" and that question in a few words, and answer that.)`, spoken, { inLesson: true }).then(async () => {
+        return void chat(`${text}\n${lessonQuestionNote({ problem: plan.problem, part: cur?.label ?? "", topic: lessonRef.current?.topic ?? "", lastSaid: lastSaid.current })}`, spoken, { inLesson: true }).then(async () => {
           // ...and then back to the lesson, never just silence and never a restart: "Say keep going when you're
           // ready." when he was cut off mid-line, or "Ready for part B?" again when he was waiting on that.
           if (lessonKey.current !== mineL || !lessonRef.current || interrupted.current) return;

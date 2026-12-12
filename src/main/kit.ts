@@ -173,6 +173,11 @@ const STUDY_TOOL = {
   },
 };
 
+/** A Kit request about what is on screen ("this page", "my notes", "the lecture"): the page and a picture go with it. (pure) */
+export const refersToScreen = (request: string) => /\b(this|these|that|screen|page|on here|my notes|the notes|lecture|slides?|chapter|reading|pdf|from (my|the) (screen|page|class)|what'?s open|d2l|canvas)\b/i.test(request);
+/** How many Study Deck items to make: the count asked for, else the mode's usual, 1 to 20. (pure) */
+export const studyCount = (mode: "worked" | "practice" | "cards" | "test" | "learn", count: unknown) => Math.max(1, Math.min(20, Number(count) || (mode === "worked" ? 1 : mode === "test" ? 8 : mode === "learn" ? 3 : 5)));
+
 export async function makeStudySet(
   request: string,
   opts: { mode: "worked" | "practice" | "cards" | "test" | "learn"; count: number; weak: string[]; pageText?: string; jpeg?: string; context?: string }

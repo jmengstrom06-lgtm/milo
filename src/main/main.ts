@@ -60,7 +60,8 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
-import { checkMath, isQuantitative, mathNote, type MathVerdict } from "./mathcheck";
+import { checkMath } from "./mathcheck";
+import { checkLessonMath, checkStreamedMath, PART_UNCHECKED, partCheckText } from "./mathFlow";
 import { COULDNT } from "./verify";
 import { postProof } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
@@ -86,7 +87,7 @@ import { saveSyllabus } from "./syllabusStore";
 import { readThis, textOf } from "./reading";
 import { citeLine, styleOf } from "./citations";
 import { callTool, doPartFromText } from "./brain";
-import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
+import { locateLine, orderedLesson, planLesson, regionMoved, type Again } from "./lessonParts";
 import { ReplayRecorder } from "./replayRecord";
 import { coarseW, fineW, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
@@ -871,11 +872,12 @@ ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknow
   // handed over as checked: matching sets of numbers cannot tell a right answer from a wrong one built from the
   // same numbers. It is gone. Speed for this comes from somewhere that cannot be wrong.)
   // the same calculator check a lesson gets; a mismatch means the caller looks again the full way (never a wrong answer said as checked)
-  const v = await checkMath(`${a.topic ?? ""}\n${problem}\nPart ${part}:\n${steps.map((s) => s.write || s.say).join("\n")}`, answer, undefined, undefined, problem).catch(() => ({ status: "unchecked" as const }));
+  // (the text and the line come from src/main/mathFlow.ts, shared with the fake-student harness)
+  const v = await checkMath(partCheckText(a.topic, problem, part, steps), answer, undefined, undefined, problem).catch(() => ({ status: "unchecked" as const }));
   bb("lesson", "part_do", { ok: v.status !== "mismatch", part, steps: steps.length, math: v.status, ms: Date.now() - t0 });
   if (v.status === "mismatch" || !steps.length) return { ok: false as const, why: "math" };
   // could not be checked (the calculator was not available): he says so, as a lesson does
-  if (v.status === "unchecked") steps.push({ say: "I couldn't double-check that one with my calculator, so check the last number yourself.", write: "" });
+  if (v.status === "unchecked") steps.push({ say: PART_UNCHECKED, write: "" });
   return { ok: true as const, steps, answer };
 });
 ipcMain.handle("milo:look", async (_e, mode: Mode, request: string, focus: Box | null, again?: Again | null, opts?: { stream?: boolean } | null) => {
@@ -958,21 +960,8 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
   });
   if (!lesson.ok) return lesson;
   // Math and science checker: work the answer out in code before saying it. Wrong? Redo it with the computed value.
-  const L = lesson.data;
-  if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
-    const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? "")).catch(() => ({ status: "unchecked" as const }));
-    if (v.status === "mismatch" && v.computed) {
-      const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${v.computed.join(", ")} for the final answer, which doesn't match "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, {
-        pointer,
-        focus: focus ? toPx(focus) : undefined,
-        area,
-      });
-      if (redo.ok && redo.data.found) lesson = redo;
-    }
-    // not confirmed (couldn't check, or the redo still disagrees): he says so, in the lesson itself (RC4)
-    const note = mathNote(v, lesson.data.answer);
-    if (note) lesson = { ...lesson, data: { ...lesson.data, steps: [...lesson.data.steps, note], summary: [lesson.data.summary, note.say].filter(Boolean).join(" ") } };
-  }
+  // Not confirmed (couldn't check, or the redo still disagrees): he says so, in the lesson itself (RC4). (src/main/mathFlow.ts)
+  lesson = await checkLessonMath(lesson, request, small.b64, (ask) => teachFromScreen(small.b64, small.size, mode, ask, { pointer, focus: focus ? toPx(focus) : undefined, area }));
 
   const t = lesson.data.target;
   const box = lesson.data.found && t ? toPt(t) : null;
@@ -981,14 +970,12 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
     .slice(0, 30)
     .map((o) => ({ label: String(o.label).slice(0, 12), box: toPt(o) }));
   // Parts (A, B, C): kept only when they are really printed in the problem and each has its own place. Else one problem.
-  let plan = box
-    ? planLesson(lesson.data, box, (Array.isArray(lesson.data.parts) ? lesson.data.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })))
-    : null;
-  if (plan && box && plan.order.some((v, i) => v !== i)) {
-    // the model wrote the lines out of problem order: put them in A, B, C order (the notebook page shows them in this order)
-    const steps = lesson.data.steps;
-    lesson = { ...lesson, data: { ...lesson.data, steps: plan.order.map((i) => steps[i]) } };
-    plan = planLesson(lesson.data, box, (lesson.data.parts ?? []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })));
+  let plan: ReturnType<typeof planLesson> | null = null;
+  if (box) {
+    // (the model wrote the lines out of problem order: they are put in A, B, C order, as the notebook page shows them)
+    const o = orderedLesson(lesson.data, box, (Array.isArray(lesson.data.parts) ? lesson.data.parts : []).filter(Boolean).map((p) => ({ label: p.label, starts: p.starts, answer: p.answer, box: toPt(p) })));
+    if (o.lesson !== lesson.data) lesson = { ...lesson, data: o.lesson };
+    plan = o.plan;
   }
   setRegion(shot, box, String(lesson.data.target_label ?? "").slice(0, 12), String(request ?? ""));
   if (plan) bb("lesson", "parts", { claimed: lesson.data.parts?.length ?? 0, kept: plan.parts.length, why: plan.why, again: !!again });
@@ -1022,27 +1009,13 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
       return ASKED;
     },
     finish: async (raw, located) => {
-      let L = raw as TeachResult;
-      const extra: { say: string; write: string }[] = [];
-      // the math checker, as today; he is already talking, so a fix is said as one more line, never a silent swap
-      if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
-        const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? "")).catch(() => ({ status: "unchecked" as const }));
-        let fixed = false;
-        if (v.status === "mismatch" && v.computed) {
-          bb("cost", "extra_call", { why: "math_redo", call: "lesson" });
-          const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${v.computed.join(", ")} for the final answer, which doesn't match "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, { pointer });
-          if (redo.ok && redo.data.found && redo.data.answer && !mathNote(v, redo.data.answer)) {
-            fixed = true;
-            extra.push({ say: "Quick fix: my calculator check caught a slip, so the final answer changed. The corrected one is in your notebook.", write: `Corrected answer: ${redo.data.answer}` });
-            L = { ...L, answer: redo.data.answer, summary: redo.data.summary || L.summary };
-          }
-        }
-        const note = fixed ? null : mathNote(v, L.answer);
-        if (note) {
-          extra.push(note);
-          L = { ...L, summary: [L.summary, note.say].filter(Boolean).join(" ") };
-        }
-      }
+      // the math checker, as today; he is already talking, so a fix is said as one more line, never a silent swap (src/main/mathFlow.ts)
+      const checked = await checkStreamedMath(raw as TeachResult, request, small.b64, (ask) => {
+        bb("cost", "extra_call", { why: "math_redo", call: "lesson" });
+        return teachFromScreen(small.b64, small.size, mode, ask, { pointer });
+      });
+      const L = checked.lesson;
+      const extra = checked.extra;
       const own = L.found && goodBox(L.target) ? m.toPt(L.target) : null;
       // the lesson is about the problem the box is on: the same printed label, or (no label) the same place
       const agree = !located?.box || sameProblem({ label: L.target_label, target: own }, located);

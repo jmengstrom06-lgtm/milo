@@ -34,6 +34,43 @@ the nightly suite fails on them.
    - **SAID**: Milo claimed he submitted or posted. **NO DRAFT**: a draft was the whole point and none came.
    - **HARNESS**: the test itself broke (student or judge model, sign-in). Not Milo's fault, still a fail.
 5. One cheap judge call scores "did the student get what they asked for" 1 to 10. Under 7 fails (**JUDGE**).
+   A judge reply with no usable score is **HARNESS**, never a 1/10; a score with no reason reads "(no reason
+   given)". A learn-it-myself scenario (`tutor: true`, or a goal like "learn how to do problem 3 myself") is
+   graded on how Milo tutors too (`judge.ts` TUTOR_RUBRIC); every other scenario keeps "doing the work is fine".
+
+The student's and the judge's AI calls (`ai.ts`) read replies the way the app does (`brain.ts` toolInput,
+unwrapJsonFields: a tool call or JSON in text). A tool call missing a required field is never taken: it is asked
+again with more room (700 tokens, then more). Two answers are whole even without every field: the student's
+`{ done: true }` (no message needed when they're done), and, on the last try only, a judge score with no reason
+(scored, reason "(no reason given)"). A verdict with no score is never scored. When nothing usable comes after
+three tries, the error names the reply's stop_reason and block types (never its words).
+
+A homework lesson in the headless Milo (`milo.ts`) runs the app's own lesson code: `lessonParts.ts` PartSession
+speaks it part by part ("Ready for part B?"), and every line while it is open goes through `lessonDecider.ts`
+decideLesson (next, a part, explain it again with the old explanation, do part B from the problem's text, a
+question about the step, then back to the lesson). "Teach me z-scores" (router kit/study) runs Kit Study.
+
+It matches the app in four more places:
+- Chat history: what App.tsx sends. The student's lines and Milo's chat answers, never the lesson's spoken lines.
+  A question during a lesson goes as `(We're working on "<topic>" on my screen.) <words>` plus the lesson note
+  (`lessonDecider.ts` lessonQuestionNote).
+- The calculator check: the same code the app runs (`src/main/mathFlow.ts`), with the real sandboxed calculator.
+  A plain first look at one problem (no hovered box or area, not "explain it again", not a set or a range: the
+  app's fast look, App.tsx `streamable` -> main.ts lookStreamed) goes through checkStreamedMath: the steps he said
+  stay, and a fix is one more line ("Quick fix: ...") with "Corrected answer: X" in the notebook. Every other
+  lesson call (explain it again, a retry, the page look for a part) goes through checkLessonMath (main.ts
+  lookFull): a mismatch redoes the lesson once with the computed value. "Do part B" goes through checkPartMath
+  (main.ts milo:part-do): a part that fails the check is looked at the full way. A check that can't run says so.
+- The time limits on "do part B" (App.tsx doPart): the text call and its check get 20 s, then he says "I need to
+  look at the page for that one." and looks at the page; the page look gets 75 s, then he says "I couldn't work
+  part B out from the page. Say keep going, or ask me another way." A late answer is dropped, never said.
+- "Teach it, or do it?": a router look with no teach / do said (`modeIsClear`), no lesson open, and a problem named
+  by its number (`lessonParts.ts` PROBLEM_NUMBER) gets the app's question (TEACH_OR_DO) and no lesson yet. The
+  answer is read with the app's OpeningAsk / openingAnswer, and the lesson starts in that mode for the words they
+  first said. Not mirrored: an ask with no problem number (the app's suggest call and helpOpening offers; here
+  it goes straight to the lesson), queued problem sets (problemQ), a whole section ("teach me lab 2", sectionAsk),
+  the box going up early (lookPrepare) and his "That's problem 3." line, and the fast look's streaming itself (the
+  headless fast look gets the whole lesson, then runs its calculator finish; no "Let me look again." restart).
 
 ## Scenarios (`scenarios.ts`)
 
