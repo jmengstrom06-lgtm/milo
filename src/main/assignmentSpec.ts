@@ -136,6 +136,38 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
   };
 }
 
+const NUM_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30 };
+/**
+ * The total source minimum and the peer-review rule the instructions state in plain words ("at least 12 distinct
+ * qualifying sources", "a minimum of five scholarly articles"). Per-part counts ("2 sources per topic") are not a
+ * total. Only sentences that state a minimum are read. (pure)
+ */
+export function statedSourceRule(brief: string): { minTotal: number; scholarly: boolean } {
+  let minTotal = 0, scholarly = false;
+  const MIN = /\b(?:at least|a minimum of|minimum of|no fewer than)\s+(\d{1,2}|[a-z]+)\s+((?:[a-z][a-z-]*\s+){0,3}?)(?:sources|references|articles|citations)\b(?!\s+(?:per|for each|in each|each|for every|in every|from each)\b)/gi;
+  for (const sentence of String(brief || "").split(/(?<=[.!?;\n])\s+/)) {
+    if (!/\b(?:at least|a minimum of|minimum of|no fewer than)\b/i.test(sentence)) continue;
+    if (/(?<!non-|non |not )\b(?:peer[- ]reviewed|scholarly)\b/i.test(sentence) && /\b(?:sources|references|articles|journals?)\b/i.test(sentence)) scholarly = true;
+    for (const m of sentence.matchAll(MIN)) {
+      const n = /^\d+$/.test(m[1]) ? Number(m[1]) : NUM_WORDS[m[1].toLowerCase()] ?? 0;
+      if (n > minTotal && n <= 60) minTotal = n;
+    }
+  }
+  return { minTotal, scholarly };
+}
+
+/**
+ * The spec never asks for fewer sources than the instructions state, and keeps "peer-reviewed" when they say it
+ * (Dec 5: a journal that says "at least 12 distinct qualifying sources" came back from the model as 0 sources, not
+ * peer-reviewed). Only ever raises. (pure)
+ */
+export function floorSources(spec: Spec, brief: string): Spec {
+  const stated = statedSourceRule(brief);
+  const sr = spec.sourceRule;
+  if (stated.minTotal <= sr.minTotal && (!stated.scholarly || sr.scholarly)) return spec;
+  return { ...spec, sourceRule: { ...sr, minTotal: Math.max(sr.minTotal, stated.minTotal), scholarly: sr.scholarly || stated.scholarly } };
+}
+
 const PARTS_TOOL = {
   name: "assignment_parts",
   description: "Each required part in detail.",
@@ -198,7 +230,9 @@ export async function buildSpec(brief: string): Promise<Spec | null> {
     return null;
   }
   const parts = arr(pr.data.parts).map((p) => ({ ...p, components: typeof p.structure === "string" ? (p.structure as string).split(/\s*\|\s*/).filter(Boolean) : p.components }));
-  const s = cleanSpec({ ...r.data, parts });
+  const model = cleanSpec({ ...r.data, parts });
+  const s = floorSources(model, brief);
+  if (s !== model) bb("assignment", "spec_sources_floor", { from: model.sourceRule.minTotal, to: s.sourceRule.minTotal, scholarly: s.sourceRule.scholarly });
   if (!s.parts.length) lastSpecError = `no parts in the answer (headings: ${heads.length}, parts: ${typeof pr.data.parts})`;
   bb("assignment", "spec", { parts: s.parts.length, words: s.totalWords, minSources: s.sourceRule.minTotal, choices: s.choices.length, questions: s.questions.length, style: s.style });
   return s.parts.length ? s : null;
