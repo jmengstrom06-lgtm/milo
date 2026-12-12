@@ -512,9 +512,11 @@ async function main() {
     });
     while (!exit && Date.now() - start < 10000) await sleep(50);
     const ms = Date.now() - start;
-    if (!exit) throw new Error("Cmd+Q did not quit Milo while listening (still running after 10s)");
-    if (exit.code !== 0 || exit.signal) throw new Error(`Milo quit with code ${exit.code}, signal ${exit.signal}`);
+    // (Dec 11: the quit timeline goes in EVERY failure message: artifacts can't be read from the agents' sessions,
+    // and the ~1 in 6 SIGKILL never showed where the shutdown stalls)
     const steps = quitTimeline(start);
+    if (!exit) throw new Error(`Cmd+Q did not quit Milo while listening (still running after 10s): ${steps}`);
+    if (exit.code !== 0 || exit.signal) throw new Error(`Milo quit with code ${exit.code}, signal ${exit.signal} after ${secs(ms)}: ${steps}`);
     if (ms > 3000) throw new Error(`Cmd+Q while listening took ${secs(ms)} (must be under 3s): ${steps}`);
     return `exit code 0 in ${secs(ms)}: ${steps}`;
   });
