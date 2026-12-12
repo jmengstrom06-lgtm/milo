@@ -60,7 +60,7 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
-import { checkMath, isQuantitative, mathNote, type MathVerdict } from "./mathcheck";
+import { checkMath, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
 import { postProof } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
@@ -962,7 +962,7 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
   if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
     const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? "")).catch(() => ({ status: "unchecked" as const }));
     if (v.status === "mismatch" && v.computed) {
-      const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${v.computed.join(", ")} for the final answer, which doesn't match "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, {
+      const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${mathHint(v)}, which doesn't match the lesson or "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, {
         pointer,
         focus: focus ? toPx(focus) : undefined,
         area,
@@ -970,7 +970,8 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
       if (redo.ok && redo.data.found) lesson = redo;
     }
     // not confirmed (couldn't check, or the redo still disagrees): he says so, in the lesson itself (RC4)
-    const note = mathNote(v, lesson.data.answer);
+    // the lesson as it now stands (after a redo, the new steps) is checked part by part again, with no new AI call
+    const note = mathNote(v, lesson.data.answer, `${lesson.data.topic}. ${lesson.data.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`);
     if (note) lesson = { ...lesson, data: { ...lesson.data, steps: [...lesson.data.steps, note], summary: [lesson.data.summary, note.say].filter(Boolean).join(" ") } };
   }
 
@@ -1030,14 +1031,20 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
         let fixed = false;
         if (v.status === "mismatch" && v.computed) {
           bb("cost", "extra_call", { why: "math_redo", call: "lesson" });
-          const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${v.computed.join(", ")} for the final answer, which doesn't match "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, { pointer });
-          if (redo.ok && redo.data.found && redo.data.answer && !mathNote(v, redo.data.answer)) {
+          const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${mathHint(v)}, which doesn't match the lesson or "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, { pointer });
+          if (redo.ok && redo.data.found && redo.data.answer && !mathNote(v, redo.data.answer, `${redo.data.topic}. ${redo.data.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`)) {
             fixed = true;
-            extra.push({ say: "Quick fix: my calculator check caught a slip, so the final answer changed. The corrected one is in your notebook.", write: `Corrected answer: ${redo.data.answer}` });
+            // a slip in a part's steps (already said): name the part and write its checked value
+            const slips = (v.parts ?? []).filter((p) => p.ok === false);
+            const named = slips.map((p) => `part ${p.label}`).join(" and ");
+            extra.push({
+              say: named ? `Quick fix: my calculator check caught a slip in ${named}. The corrected work is in your notebook.` : "Quick fix: my calculator check caught a slip, so the final answer changed. The corrected one is in your notebook.",
+              write: [...slips.filter((p) => p.computed !== null).map((p) => `Part ${p.label} corrected: ${Math.round(p.computed! * 10000) / 10000}`), `Corrected answer: ${redo.data.answer}`].join(" "),
+            });
             L = { ...L, answer: redo.data.answer, summary: redo.data.summary || L.summary };
           }
         }
-        const note = fixed ? null : mathNote(v, L.answer);
+        const note = fixed ? null : mathNote(v, L.answer, `${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`);
         if (note) {
           extra.push(note);
           L = { ...L, summary: [L.summary, note.say].filter(Boolean).join(" ") };
