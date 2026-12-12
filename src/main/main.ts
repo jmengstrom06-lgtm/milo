@@ -26,7 +26,7 @@ import { closeLocalVoice, exitSafely } from "./onDevice";
 import { log as bb, saveClip, timer, LOG_DIR, LOG_FILE, clipCount, clipsOn, deleteClips, oldLogCount, deleteOldLogs, quietWords, stamp as logStamp } from "./blackbox";
 import { startRecord } from "./sessionRecord";
 import { Quitter, startQuitWatchdog } from "./quit";
-import { checkWake, sweepWakeTemp } from "./wakeGate";
+import { checkWake, ctxFromIpc, sweepWakeTemp } from "./wakeGate";
 import { WakeEngine, wakeModelDir } from "./wakeEngine";
 import { localEars, onQuickFail, onQuickProven } from "./onDevice";
 import { quickProof, quickProofOk, quickState } from "./whisper";
@@ -2820,9 +2820,9 @@ onQuickProven(() => {
 });
 // hands-free just turned on: ready the on-device name check now (it re-checks its model once per launch)
 ipcMain.handle("milo:wake-prepare", () => void localEars.prepare());
-ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer, cmds?: { lesson?: unknown; waiting?: unknown; barged?: unknown; about?: unknown }) => {
+ipcMain.handle("milo:wake-check", async (_e, wav: ArrayBuffer, cmds?: unknown) => {
   if (!(wav instanceof ArrayBuffer)) return "no";
-  const ctx = cmds && typeof cmds === "object" ? { lesson: cmds.lesson === true, waiting: cmds.waiting === true, single: (cmds as { single?: unknown }).single === true, barged: cmds.barged === true, about: typeof cmds.about === "string" ? cmds.about.slice(0, 2000) : "" } : null;
+  const ctx = ctxFromIpc(cmds); // (src/main/wakeGate.ts: the same five fields, plus L3's answer window when the mic sent one)
   const r = await checkWake(Buffer.from(new Uint8Array(wav)), { local: localEars, log: (ev, d) => bb("ears", ev, d) }, ctx);
   if (r === "unavailable") localEars.prepare(); // first hands-free use: fetch the on-device model in the background
   return r;

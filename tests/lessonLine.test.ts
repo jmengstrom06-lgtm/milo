@@ -122,7 +122,7 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
   it("it is only ever asked for a line that talked over him during a lesson", () => {
     const gate = src("main/wakeGate.ts");
     // (L2, Dec 12: everyday side talk is filtered out before the lesson-line judge)
-    expect(gate).toMatch(/r === "no" && cmds\?\.lesson && cmds\.barged === true && !sideTalk\(text, cmds\) && lessonLine\(/);
+    expect(gate).toMatch(/r === "no" && cmds\?\.lesson && cmds\.barged === true && \(\(!sideTalk\(text, cmds\) && lessonLine\(text, cmds\.about \?\? ""\)\) \|\| \(!!cmds\.answer && answerLine\(/);
     expect(gate).toContain('result: said ? "said" : r'); // (the log never shows the words)
     const ears = src("renderer/ears.ts");
     const pend = ears.slice(ears.indexOf("He was talked over during a lesson, by a voice at the student's usual level"), ears.indexOf('if (!isWoke(r)) return drop(tooShort ? "too_short" : tooFar ? "too_quiet_not_you" : "no_wake_word");\n        if (r === "woke_alone"'));
@@ -131,7 +131,7 @@ describe("guard 1: this Mac lets a line through only when it is plainly about th
     expect(pend).toContain("!isWoke(r) && (barged || afterHim) && ctx && !tooFar && this.userLevel > 0 && seconds <= BARGE_LINE_MAX_S");
     // ...or it began within 20 s of him finishing a line: "Ready for part B?" ... "do part b for me" (dropped 4 times)
     // (L1, Dec 12: judged by "he just finished" as it was when the line began)
-    expect(pend).toContain("const afterHim = began > 0 && spokeEnd > 0 && began >= spokeEnd && began - spokeEnd < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;");
+    expect(pend).toContain("const afterHim = inAnswer || (began > 0 && spokeEnd > 0 && began >= spokeEnd && began - spokeEnd < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX);");
     expect(ears).toContain("const LESSON_REPLY_MS = 20_000;");
     expect(pend).toContain("barged: true");
     expect(pend).toContain('this.onDebug("barge_line", { seconds, chars: s.length - 5, how: barged ? "over" : "reply" })');

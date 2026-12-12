@@ -163,6 +163,11 @@ gets the right result. For each area below: run its check, and only call it done
   read as a lesson line either (`sideTalk` in src/main/wakeGate.ts). Unchanged with no name: stop / hold on / pause /
   wait, and commands that name the lesson (next, next part, go back, go to part C, repeat that, keep going).
   Tests: `tests/listenL2.test.ts`. The student's reply right after he talks (L1): `tests/listenL1.test.ts`.
+- **Dec 12 (L3, Jake, option B):** a short answer begun within 5 s after "Your turn. What do you get?" ends counts
+  with no "Milo" (a number, a letter, yes/no only for a yes/no question, true/false only for a true-or-false one, or
+  a word as written in the question or answer; 5 words at most; `src/main/answerLine.ts`). One answer, then the
+  window closes; any line of his closes it too. Tests: `tests/listenL3.test.ts`. **Real check:** `"ears",
+  "answer_window"` (`open`, then `used` with its ms: never words).
 - **Real check:** `"ears","local_command"` (the control label only) then `"route_instant"` with `how: "on_mac"`.
 
 - **Real check (a Mac):** in the session log, the `"lat"` marks for each request (heard_final, route_start,

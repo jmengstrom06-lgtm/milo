@@ -1186,6 +1186,8 @@ export default function App() {
           if (mine()) await say(opts.outro);
         } else {
           setMood("happy");
+          // (L3, Dec 12, Jake: a short answer within 5 s after "Your turn" counts without "Milo")
+          if (L.check_question && byVoice) ears.current?.answerAsked({ question: L.check_question, answer: String(L.answer ?? "") });
           await say(L.check_question ? (byVoice ? "Your turn. What do you get?" : "Your turn. Give the last part a shot.") : "That's the move!");
         }
         if (!mine()) return;
