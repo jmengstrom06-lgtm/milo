@@ -161,7 +161,7 @@ describe("guard 2: a line that came this way can only act inside the lesson", ()
     expect(f).toContain("decideLesson(text, st, rt, { trusted: false, fromText: canDoFromText() })");
     // not sure, set in the same tick it is applied (no wait in between for a "Milo, ..." turn to change it)
     expect(f).toMatch(/lessonSure\.current = false;[^\n]*\n\s*applyRoute\(/);
-    expect(app).toContain("const sure = lessonSure.current ?? (!spoken || turnTrusted.current);");
+    expect(app).toContain("const sure = lessonSure.current ?? sureLine;");
     expect(app).toContain("return void doPart(label, spoken, sure);");
     // his own words coming back are not the student's, and the lesson must be the same one after the wait
     expect(f).toContain('if (how === "barge" && echoPossible && isEchoOfAny(text, saidRecent.current)) {');
