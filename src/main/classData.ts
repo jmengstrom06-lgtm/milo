@@ -572,12 +572,13 @@ export async function dueRead(portal: string, now = Date.now(), opts: DueReadOpt
   }
 }
 /** What a read that joined a running one answers with. No deadline (the brief, the first run, a background scan): the
- *  full list, never pending items. A deadline (a spoken ask): the full list if it lands by this ask's own quick
- *  cutoff, else the list as it stands then (what is still being read counted in `pending`; the read's one later
- *  brings the rest). */
+ *  full list, never pending items; if the full list fails, the first answer without the items whose status was never
+ *  read, still counted in `pending` (so the list says it is not whole: never "N things", "Nothing due" or "caught
+ *  up"). A deadline (a spoken ask): the full list if it lands by this ask's own quick cutoff, else the list as it
+ *  stands then (what is still being read counted in `pending`; the read's one later brings the rest). */
 async function joinedAnswer(x: Inner, quickUntil?: number): Promise<DueResult> {
   if (!x.full) return x.result;
-  if (quickUntil == null) return x.full.catch(() => x.result);
+  if (quickUntil == null) return x.full.catch(() => withoutUnread(x.result));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cut = new Promise<null>((ok) => (timer = setTimeout(() => ok(null), Math.max(0, quickUntil - Date.now()))));
   try {
@@ -586,6 +587,15 @@ async function joinedAnswer(x: Inner, quickUntil?: number): Promise<DueResult> {
   } finally {
     clearTimeout(timer);
   }
+}
+/** A list without the items whose status was still being read (covers.checking): they stay named there and counted in
+ *  `pending`, never in `items`, where a caller that ignores `pending` (morningBrief, weekOf) would show them as due. */
+function withoutUnread(r: DueResult): DueResult {
+  const unread = r.covers.checking ?? [];
+  if (!unread.length) return r;
+  const k = (t: { title: string; course: string; due_iso?: string }) => `${t.course}|${t.title}|${t.due_iso ?? ""}`;
+  const out = new Set(unread.map(k));
+  return { ...r, items: r.items.filter((a) => !out.has(k(a))), pending: unread.length };
 }
 async function dueReadInner(portal: string, now: number, o: { quickUntil?: number; ask: boolean }): Promise<Inner> {
   const calendar = await calendarDue(portal, 60, now, CALENDAR_BACK_DAYS);

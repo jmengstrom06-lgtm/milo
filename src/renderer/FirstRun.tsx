@@ -199,7 +199,9 @@ export default function FirstRun({
 
   // ---- reading: live, one class at a time ----
   const [found, setFound] = useState<string[]>([]);
-  const data = useRef<{ courses: Course[]; week: DueItem[]; grade: { name: string; pct: number } | null; gradesIn: boolean }>({ courses: [], week: [], grade: null, gradesIn: false });
+  // whole: D2L's due list came back in full (it answered, and no item's status was left unread): only then is the week
+  // stated as a count or "all caught up"
+  const data = useRef<{ courses: Course[]; week: DueItem[]; whole: boolean; grade: { name: string; pct: number } | null; gradesIn: boolean }>({ courses: [], week: [], whole: false, grade: null, gradesIn: false });
   useEffect(() => {
     if (step !== "reading") return;
     const r = run.current;
@@ -239,18 +241,20 @@ export default function FirstRun({
         await sleep(260);
       }
       const week = dr && dr.ok ? weekOf(dr.items) : [];
+      const whole = !!dr && dr.ok && !((dr.pending ?? 0) > 0);
       data.current.courses = courses;
       data.current.week = week;
+      data.current.whole = whole;
       // the lines he's about to say, made now so the reveal never waits on his voice
       void prefetch(LINES.classes(courses.length));
-      if (week.length) void prefetch(LINES.due(week.length));
+      if (week.length) void prefetch(whole ? LINES.due(week.length) : LINES.dueSoFar);
       const next = firstOffer(week);
       if (next) void prefetch(LINES.offer(sayTitle(next.title, sayCourse(next.course)), dayWord(next.due_iso)));
       await sleep(Math.max(0, 1600 - (Date.now() - started))); // long enough to see him read
       clearTimeout(slow);
       clearTimeout(giveUp);
       if (r !== run.current) return;
-      log("firstrun_read", { classes: courses.length, week: week.length, s: Math.round((Date.now() - t0.current) / 1000) });
+      log("firstrun_read", { classes: courses.length, week: week.length, whole, s:  Math.round((Date.now() - t0.current) / 1000) });
       setStep("reveal");
     })();
     return () => {
@@ -267,7 +271,7 @@ export default function FirstRun({
   useEffect(() => {
     if (step !== "reveal") return;
     const r = run.current;
-    const { courses, week } = data.current;
+    const { courses, week, whole } = data.current;
     void (async () => {
       setShownClasses(0);
       setShownDue(0);
@@ -286,7 +290,7 @@ export default function FirstRun({
           setShownDue(i);
           sfx.tick();
         }
-        if (!(await talk(LINES.due(week.length), r))) return;
+        if (!(await talk(whole ? LINES.due(week.length) : LINES.dueSoFar, r))) return;
       }
       const g = data.current.grade;
       if (g) {
@@ -308,8 +312,8 @@ export default function FirstRun({
       void talk(LINES.offer(sayTitle(offerItem.title, sayCourse(offerItem.course)), dayWord(offerItem.due_iso)));
     }
     if (step === "clear") {
-      setPose("happy");
-      void talk(LINES.clear);
+      setPose(data.current.whole ? "happy" : "idle");
+      void talk(data.current.whole ? LINES.clear : LINES.notWhole);
     }
     if (step === "unsupported") {
       setPose("idle");
@@ -499,10 +503,16 @@ export default function FirstRun({
 
           {(step === "reveal" || step === "offer" || step === "clear") && (
             <div className="fr-step">
-              {step === "clear" && (
+              {step === "clear" && data.current.whole && (
                 <>
                   <div className="fr-big">You're all caught up</div>
                   <p className="fr-sub">Nothing's due in the next 7 days.</p>
+                </>
+              )}
+              {step === "clear" && !data.current.whole && (
+                <>
+                  <div className="fr-big">I couldn't read all your due dates yet</div>
+                  <p className="fr-sub">Ask me &ldquo;what&rsquo;s due&rdquo; in a minute.</p>
                 </>
               )}
               {courses.length > 0 && <div className="fr-kicker">YOUR CLASSES</div>}

@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from "react";
 export type Item = { title: string; course: string; due: string; urgent: boolean; due_iso?: string; kind?: string };
 export type BriefState =
   | { phase: "loading" }
-  | { phase: "ready"; items: Item[]; spoken: string }
+  /** `pending`: items D2L's list left out because their status couldn't be read: the list is not whole (never "all
+   *  caught up") */
+  | { phase: "ready"; items: Item[]; spoken: string; pending?: number }
   | { phase: "signin" }
   | { phase: "setup" }
   | { phase: "error"; text: string };
@@ -121,7 +123,7 @@ export function BriefCard({
           {state.phase === "ready" && (
             <>
               {state.items.length === 0 ? (
-                <div className="brief-empty">Nothing due soon. You're all caught up.</div>
+                <div className="brief-empty">{(state.pending ?? 0) > 0 ? "I couldn't read all your due dates yet. Ask me again in a minute." : "Nothing due soon. You're all caught up."}</div>
               ) : (
                 <div className="brief-list">
                   {state.items.map((it, i) => (

@@ -783,21 +783,58 @@ export async function contentTopics(portal: string, c: Course): Promise<(Topic &
   walk(toc.Modules);
   return out;
 }
+/** A file download on Milo's D2L page ends when nothing has arrived for this long (a stalled one ends in about 25 s;
+ *  one still arriving is never cut off), and in any case by FILE_MAX_MS. */
+export const FILE_IDLE_MS = PAGE_FETCH_ABORT_MS;
+export const FILE_MAX_MS = 180000;
+/** The JavaScript for one read-only file GET on Milo's D2L page: base64, or null if it isn't there or is over `maxBytes`.
+ *  Aborted (AbortController) when nothing arrives for `idleMs`, or after `maxMs` in all; read chunk by chunk, so the
+ *  idle clock restarts with every chunk and a file over the cap stops as soon as it passes it. */
+const fileGetJs = (url: string, maxBytes: number, idleMs = FILE_IDLE_MS, maxMs = FILE_MAX_MS) =>
+  `(() => {
+    const c = new AbortController();
+    let idle;
+    const kick = () => { clearTimeout(idle); idle = setTimeout(() => c.abort(), ${Math.max(1000, Math.round(idleMs))}); };
+    const all = setTimeout(() => c.abort(), ${Math.max(1000, Math.round(maxMs))});
+    kick();
+    return fetch(${JSON.stringify(url)}, { credentials: "include", signal: c.signal })
+      .then(async (r) => {
+        if (!r.ok) return null;
+        kick();
+        const parts = [];
+        let n = 0;
+        if (r.body && r.body.getReader) {
+          const rd = r.body.getReader();
+          for (;;) {
+            const { done, value } = await rd.read();
+            if (done) break;
+            kick();
+            n += value.length;
+            if (n > ${maxBytes}) { c.abort(); return null; }
+            parts.push(value);
+          }
+        } else {
+          const u = new Uint8Array(await r.arrayBuffer());
+          n = u.length;
+          if (n > ${maxBytes}) return null;
+          parts.push(u);
+        }
+        const u = new Uint8Array(n);
+        let o = 0;
+        for (const p of parts) { u.set(p, o); o += p.length; }
+        let s = "";
+        for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+        return btoa(s);
+      })
+      .finally(() => { clearTimeout(idle); clearTimeout(all); });
+  })()`;
 /** Download a course file through the signed-in D2L page. Base64, or null if too big / not there. */
 export async function fileBase64(portal: string, url: string, maxBytes = 12e6): Promise<string | null> {
   const c = await chromeFetch(portal, url, true, maxBytes);
   if (c) return c.s === 200 ? c.b : null;
   const w = await d2lPage(portal);
-  // aborted after PAGE_FETCH_ABORT_MS like every page fetch (the body read too): a stuck download ends as null
-  const read = `async (r) => {
-      if (!r.ok) return null;
-      const u = new Uint8Array(await r.arrayBuffer());
-      if (u.length > ${maxBytes}) return null;
-      let s = "";
-      for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
-      return btoa(s);
-    }`;
-  const b64 = (await w.webContents.executeJavaScript(`${pageGetJs(url, read, PAGE_FETCH_ABORT_MS, false)}.catch(() => null)`, true)) as string | null;
+  // a slow download that keeps arriving completes; one that stalls ends as null about FILE_IDLE_MS after its last chunk
+  const b64 = (await w.webContents.executeJavaScript(`${fileGetJs(url, maxBytes)}.catch(() => null)`, true)) as string | null;
   return b64;
 }
 

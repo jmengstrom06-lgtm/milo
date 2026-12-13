@@ -100,6 +100,9 @@ export const LINES = {
   grade: (pct: number, course: string) => `And a ${pct}% in ${course}. Nice.`,
   offer: (title: string, day: string) => `Your ${title} is due ${day}. Want me to start it?`,
   clear: "You're all caught up. Want a plan for next week?",
+  /** D2L's due list wasn't whole (it failed, or some items' status couldn't be read): never a count, never "caught up". */
+  dueSoFar: "Here's what I've found due this week so far.",
+  notWhole: "I couldn't read all your due dates yet. Ask me what's due in a minute.",
   failed: "No worries, we can do that later.",
   failed2: "Got homework open right now? I can help with it.",
   later: "No problem. Just say Milo, or press Cmd Shift Space.",

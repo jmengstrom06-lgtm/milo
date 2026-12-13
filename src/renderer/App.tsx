@@ -3384,7 +3384,12 @@ export default function App() {
     if (!portal) {
       // no hidden D2L scan to bump the scan count: count this one
       setRadar({ ...mergeScan(radarRef.current, items, Date.now(), { via: "feed", covers: { from: -Infinity, to: Infinity } }) });
-    } else ingest(items, "feed", { from: -Infinity, to: Infinity });
+    } else {
+      // with D2L, lastScan stays the last D2L read: a feed scan never makes the radar look fresh to askRadar's
+      // shortcut (or "Checked D2L just now") while D2L itself hasn't been read
+      const lastScan = radarRef.current.lastScan;
+      setRadar({ ...mergeScan(radarRef.current, items, Date.now(), { via: "feed", covers: { from: -Infinity, to: Infinity } }), lastScan });
+    }
     return true;
   };
   /** quick: a spoken ask is waiting (voice). onProgress gets "Checking D2L…" if the read takes a moment; past 3 s it
@@ -3500,7 +3505,8 @@ export default function App() {
     const checking = unsureIn(radarRef.current, now, days).length;
     setRadarView({ mode: "list", rows, more: all.length - rows.length, checking, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
     // the conversation knows what was listed and for which window ("the second one", "how many is that")
-    window.milo.convo.note({ type: "list", kind: "due", portal, items: all.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: all.length, days: Number.isFinite(days) ? days : null });
+    // `checking`: items in range still being checked, so the known count is never taken as the whole count
+    window.milo.convo.note({ type: "list", kind: "due", portal, items: all.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: all.length, checking, days: Number.isFinite(days) ? days : null });
     if (!speak) return;
     const line = dueLine(radarRef.current, now, days);
     say(old ? `I couldn't reach D2L just now, so this is from my last check. ${line}` : line).then(() => setBubble(null));
@@ -4068,9 +4074,10 @@ export default function App() {
       if (!r.ok) return setBriefRun(Date.now());
       const now = Date.now();
       // the voice's own lists (this week, and past due) and its words: the brief and "what's due" always agree
-      const b = morningBrief(r.items, now);
+      // `pending`: items D2L's list left out because their status couldn't be read: no count stated as whole
+      const b = morningBrief(r.items, now, { pending: r.pending ?? 0 });
       const card = [...b.pastDue.map((x) => ({ ...x, urgent: true })), ...b.week.map((x) => ({ ...x, urgent: new Date(x.due_iso!).getTime() - now < 48 * 3600e3 }))];
-      void onBrief({ phase: "ready", items: card, spoken: b.spoken });
+      void onBrief({ phase: "ready", items: card, spoken: b.spoken, pending: r.pending ?? 0 });
     });
   };
   /** Save D2L's calendar link once (quietly), so "what's due" works even when every sign-in has run out. */
@@ -4218,7 +4225,7 @@ export default function App() {
     setBriefRun(0);
     if (st.phase === "ready") {
       setMood("happy");
-      await say(`${greeting()} ${st.spoken || (st.items.length ? "" : "Nothing due soon. You're all caught up.")}`.trim());
+      await say(`${greeting()} ${st.spoken || (st.items.length || (st.pending ?? 0) > 0 ? "" : "Nothing due soon. You're all caught up.")}`.trim());
       setBubble(null);
       if (firstBrief.current) {
         firstBrief.current = false;

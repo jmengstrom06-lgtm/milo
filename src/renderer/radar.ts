@@ -37,11 +37,18 @@ export type RadarItem = {
   /** Already in D2L when Milo first saw it (the first scan, an item that only now came into the scanned range, or the
    *  first scan of a radar saved before `covered` existed): never news, on the card or out loud. */
   seeded?: true;
+  /** Really added in D2L since an earlier scan (not `seeded`): set when it first came in. With `seeded`, it says
+   *  outright whether the card's NEW badge applies, so a "new" alert at the very ms it came in never hides it. Items
+   *  saved before this existed have neither, and fall back to the old rule (warned "new" the moment it was seen). */
+  added?: true;
 };
 /** `turnedIn`: what D2L said is turned in (posted in, taken), by keyOf, with its due time and when D2L last said so.
  *  Saved with the radar, so after a restart a scan that couldn't read turn-in status never brings one back as due or
  *  new. A scan that reads it as not turned in (a submission taken back) clears it. */
-export type Radar = { items: RadarItem[]; scans: number; lastScan: number; turnedIn?: Record<string, { dueAt: number | null; at: number }>; covered?: Record<string, { from: number; to: number }> };
+export type Radar = { items: RadarItem[]; scans: number; lastScan: number; turnedIn?: Record<string, TurnedInMark>; covered?: Record<string, { from: number; to: number }> };
+/** One item D2L said is turned in: its due time, when D2L said so, and (since round 6) its title and class, so the same
+ *  item from another source (a feed that spells the class differently) is matched the way the radar matches items. */
+export type TurnedInMark = { dueAt: number | null; at: number; title?: string; course?: string };
 /** What a scan's source says it covers: the date range it lists in full, the items in it D2L said are turned in, and
  *  (`checking`) the items in it whose status was still being read: kept, never listed, never news. */
 export type Covers = { from: number; to: number; turnedIn?: { title: string; course: string; due_iso?: string }[]; checking?: { title: string; course: string; due_iso?: string }[] };
@@ -106,6 +113,15 @@ function sameItem(x: Ident, y: Ident) {
   const near = x.dueAt == null || y.dueAt == null || Math.abs(x.dueAt - y.dueAt) <= SAME_ITEM_MS;
   return near && sameName(x, y);
 }
+/** The turned-in marks that name this item: its own key, or (a mark with its title and class) the same item as the
+ *  radar matches items, so a source that spells the class differently ("Fundamentals of Accounting 030 (Ledgerman)")
+ *  still matches. The loose match needs the same title and both due times (never "Quiz 1" for "Quiz 2", never a weekly
+ *  repeat). */
+function turnedInKeys(marks: Record<string, TurnedInMark>, x: Ident, key: string): string[] {
+  return Object.entries(marks)
+    .filter(([k, v]) => k === key || (!!v.title && v.dueAt != null && x.dueAt != null && norm(v.title) === norm(x.title) && sameItem({ course: v.course ?? "", title: v.title, dueAt: v.dueAt }, x)))
+    .map(([k]) => k);
+}
 /** Fold copies of the same assignment into one (keeps the most recently seen version's wording). (pure) */
 export function dedupe(list: RadarItem[]): RadarItem[] {
   const items = list.map((x) => ({ ...x, warned: { ...x.warned } }));
@@ -153,10 +169,14 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   // turned in, as D2L said: kept until two weeks past due; a scan that read it as not turned in clears it
   const turnedIn: NonNullable<Radar["turnedIn"]> = {};
   for (const [k, v] of Object.entries(r.turnedIn ?? {})) if (v && (v.dueAt == null ? now - v.at < 30 * DAY : v.dueAt > now - 14 * DAY)) turnedIn[k] = v;
-  for (const t of opts.covers?.turnedIn ?? []) if (t && t.title) turnedIn[keyOf(t.course, t.title, t.due_iso)] = { dueAt: parseDue(t.due_iso), at: now };
-  for (const s of scan) if (s && s.title && s.checked && s.done === false) delete turnedIn[keyOf(s.course, s.title, s.due_iso)];
-  // a scan that couldn't read an item's status doesn't bring back what D2L said was turned in
-  scan = scan.filter((s) => !(s && s.title && !s.checked && turnedIn[keyOf(s.course, s.title, s.due_iso)]));
+  for (const t of opts.covers?.turnedIn ?? []) if (t && t.title) turnedIn[keyOf(t.course, t.title, t.due_iso)] = { dueAt: parseDue(t.due_iso), at: now, title: t.title, course: t.course };
+  for (const s of scan)
+    if (s && s.title && s.checked && s.done === false)
+      for (const k of turnedInKeys(turnedIn, { course: s.course, title: s.title, dueAt: parseDue(s.due_iso) }, keyOf(s.course, s.title, s.due_iso))) delete turnedIn[k];
+  const isTurnedIn = (x: Ident, key: string) => turnedInKeys(turnedIn, x, key).length > 0;
+  // a scan that couldn't read an item's status (the feed, a page read) doesn't bring back what D2L said was turned in,
+  // however it spells the class
+  scan = scan.filter((s) => !(s && s.title && !s.checked && isTurnedIn({ course: s.course, title: s.title, dueAt: parseDue(s.due_iso) }, keyOf(s.course, s.title, s.due_iso))));
   const items = r.items.map((x) => ({ ...x, warned: { ...x.warned }, ...(x.sources ? { sources: { ...x.sources } } : {}) }));
   const via = opts.via;
   const cv = opts.covers;
@@ -210,14 +230,15 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
         firstSeen: now,
         lastSeen: now,
         // the very first scan is "what's already there", not news; so is an item that only now came into range
-        ...(first || wasOutside(dueAt) ? { warned: { new: now }, seeded: true as const } : { warned: {} }),
+        ...(first || wasOutside(dueAt) ? { warned: { new: now }, seeded: true as const } : { warned: {}, added: true as const }),
       });
       taken.add(items[items.length - 1]);
       continue;
     }
     if (via) old.sources = { ...old.sources, [via]: now };
     old.lastSeen = now;
-    delete old.unsure;
+    // only D2L (the source that left it unsure) settles its status: a feed lists it but never says if it's turned in
+    if (via == null || via === "d2l") delete old.unsure;
     if (s.checked) {
       if (s.done === undefined) delete old.done;
       else old.done = s.done;
@@ -266,7 +287,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
       firstSeen: now,
       lastSeen: now,
       unsure: now,
-      ...(first || wasOutside(dueAt) ? { warned: { new: now }, seeded: true as const } : { warned: {} }),
+      ...(first || wasOutside(dueAt) ? { warned: { new: now }, seeded: true as const } : { warned: {}, added: true as const }),
     });
     taken.add(items[items.length - 1]);
   }
@@ -278,7 +299,8 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
         const { [via]: _gone, ...rest } = x.sources;
         x.sources = rest;
       }
-  const dropped = (x: RadarItem) => !!x.sources && Object.keys(x.sources).length === 0;
+  // D2L said it is turned in: gone from the radar whatever other source (the feed) still lists it
+  const dropped = (x: RadarItem) => (!!x.sources && Object.keys(x.sources).length === 0) || isTurnedIn(x, x.id);
   // forget what no source lists, things not seen for 2 weeks, and past due beyond the shared rule
   const kept = dedupe(items.filter((x) => !dropped(x))).filter((x) =>
     x.dueAt == null ? now - x.lastSeen < 14 * DAY : x.dueAt > now - (pastKnown(x, now) === false ? PAST_SHOWN.notTurnedIn : PAST_SHOWN.unknown)
@@ -315,7 +337,7 @@ export function pendingAlerts(r: Radar, now: number): Alert[] {
  *  was first seen). "MOVED" for 3 days after its date changed. (pure) */
 export function cardBadges(r: Radar, x: RadarItem, now: number): Warn[] {
   const w: Warn[] = [];
-  const already = !!x.seeded || x.warned.new === x.firstSeen;
+  const already = !!x.seeded || (!x.added && x.warned.new === x.firstSeen);
   if (r.scans > 1 && !already && now - x.firstSeen < 3 * DAY) w.push("new");
   if (x.movedAt && now - x.movedAt < 3 * DAY) w.push("moved");
   return w;
@@ -412,10 +434,11 @@ export function pastDue(r: Radar, now: number): RadarItem[] {
     .sort((a, b) => a.dueAt! - b.dueAt!);
 }
 /** The spoken line for that list: the full count, then the first one, then anything just past due. `pending`: items
- *  whose turn-in status is still being read (not in the list): "I'm still checking N more." (pure) */
-export function listLine(items: RadarItem[], days: number, now: number, past: RadarItem[] = [], pending = 0): string {
+ *  whose turn-in status is still being read (not in the list): "I'm still checking N more"; with `unread`, nothing
+ *  more is coming for them (a read that failed): "I couldn't check N more yet." (pure) */
+export function listLine(items: RadarItem[], days: number, now: number, past: RadarItem[] = [], pending = 0, unread = false): string {
   const late = past.length ? ` Also past due: ${past[0].title}${past.length > 1 ? ` and ${past.length - 1} more` : ""}${past.every((x) => doneNow(x, now) === false) ? ", not turned in yet" : ", I couldn't check if you turned it in"}.` : "";
-  const more = pending > 0 ? ` I'm still checking ${pending} more.` : "";
+  const more = pending > 0 ? (unread ? ` I couldn't check ${pending} more yet. Ask me again in a minute.` : ` I'm still checking ${pending} more.`) : "";
   return listLineOnly(items, days, now, pending > 0) + late + more;
 }
 const rangeWords = (days: number) => (days <= 0 ? "today" : days === 1 ? "tomorrow" : days <= 7 ? "this week" : days <= 14 ? "in the next two weeks" : "coming up");
@@ -454,15 +477,18 @@ export function dueLine(r: Radar, now: number, days: number, tz = localZone()): 
 
 /** The morning brief, from D2L's due list (main's dueRead items): this week's work and the past-due work, the same
  *  lists the voice gives ("what's due this week": listDue(…, 7), "Also past due": pastDue), and the line said.
- *  `week` and `pastDue` are the items as given (with their due_iso), soonest first. (pure) */
-export function morningBrief<T extends ScanItem>(items: T[], now: number, opts: { via?: string } = {}): { week: T[]; pastDue: T[]; spoken: string } {
+ *  `week` and `pastDue` are the items as given (with their due_iso), soonest first. `pending`: items D2L's list left
+ *  out because their status couldn't be read (main's `pending`): the line never states a count, "Nothing due" or
+ *  "all caught up" then. (pure) */
+export function morningBrief<T extends ScanItem>(items: T[], now: number, opts: { via?: string; pending?: number } = {}): { week: T[]; pastDue: T[]; spoken: string } {
   const via = opts.via ?? "d2l";
   const r = mergeScan(emptyRadar(), items, now, { via, covers: { from: now - DAY, to: now + 60 * DAY } });
   const week = listDue(r, now, 7);
   const past = pastDue(r, now);
   const byId = new Map(items.filter((s) => s && s.title).map((s) => [keyOf(s.course, s.title, s.due_iso), s]));
   const back = (xs: RadarItem[]) => xs.map((x) => byId.get(x.id)).filter((s): s is T => !!s);
-  return { week: back(week), pastDue: back(past), spoken: week.length || past.length ? listLine(week, 7, now, past) : "" };
+  const pending = Math.max(0, opts.pending ?? 0);
+  return { week: back(week), pastDue: back(past), spoken: week.length || past.length || pending ? listLine(week, 7, now, past, pending, true) : "" };
 }
 
 // ---------- a spoken "what's due" while D2L answers ----------

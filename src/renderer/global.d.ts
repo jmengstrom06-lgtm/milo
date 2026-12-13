@@ -254,7 +254,7 @@ declare global {
         >;
         note: (
           n: { portal?: string } & (
-            | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; days?: number | null }
+            | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; checking?: number; days?: number | null }
             | { type: "did"; what: string }
             | { type: "doc"; kind: "doc" | "worksheet" | "guide" | "paper"; title: string; url?: string }
             | { type: "item"; title: string; course?: string; due?: string }

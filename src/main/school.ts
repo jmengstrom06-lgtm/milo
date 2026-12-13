@@ -110,6 +110,8 @@ export function splitCourse(summary: string, fallback = ""): { title: string; co
 export function parseIcs(text: string, now = Date.now()): Assignment[] {
   const lines = text.replace(/\r\n/g, "\n").replace(/\n[ \t]/g, "").split("\n"); // unfold wrapped lines
   const out: Assignment[] = [];
+  /** Events that only say when something closes ("Exam 2 - Availability Ends"), not when it is due. */
+  const closing = new Set<Assignment>();
   let ev: Record<string, string> | null = null;
   for (const raw of lines) {
     const line = raw.trimEnd();
@@ -120,7 +122,9 @@ export function parseIcs(text: string, now = Date.now()): Assignment[] {
         const summary = unescape(ev.SUMMARY ?? "");
         if (when && summary && when.date.getTime() > now - 86400e3 && when.date.getTime() < now + 120 * 86400e3) {
           const { title, course } = splitCourse(summary, unescape(ev.LOCATION ?? ev.CATEGORIES ?? ""));
-          out.push({ title, course, due: human(when.date, when.timed), due_iso: localIso(when.date), kind: kindOf(title), url: ev.URL ? unescape(ev.URL) : undefined, source: "feed" });
+          const a: Assignment = { title, course, due: human(when.date, when.timed), due_iso: localIso(when.date), kind: kindOf(title), url: ev.URL ? unescape(ev.URL) : undefined, source: "feed" };
+          out.push(a);
+          if (/\s*[-–(]\s*(availability ends|ends)\)?\s*$/i.test(summary)) closing.add(a);
         }
       }
       ev = null;
@@ -131,12 +135,15 @@ export function parseIcs(text: string, now = Date.now()): Assignment[] {
       if (!(name in ev)) ev[name] = line.slice(i + 1);
     }
   }
-  // the same assignment can show up twice (start + due): keep one, the later time
+  // the same assignment can show up twice (start + due): keep one, the later time. Its due event always beats the
+  // event for when it closes ("Exam 2 - Due" 9:30 over "Exam 2 - Availability Ends" 10:50), as D2L's own due list
+  // (d2l.ts calendarDue) reads it, so the two sources agree and neither marks it "moved"
   const seen = new Map<string, Assignment>();
   for (const a of out) {
     const k = `${a.course.toLowerCase()}|${a.title.toLowerCase()}`;
     const prev = seen.get(k);
-    if (!prev || (a.due_iso ?? "") > (prev.due_iso ?? "")) seen.set(k, a);
+    const better = !prev || (closing.has(prev) && !closing.has(a)) || (closing.has(prev) === closing.has(a) && (a.due_iso ?? "") > (prev.due_iso ?? ""));
+    if (better) seen.set(k, a);
   }
   return [...seen.values()].sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
 }

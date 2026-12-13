@@ -486,7 +486,7 @@ ipcMain.handle("milo:convo-resolve", (_e, text: string, portal?: string, local?:
   });
 });
 type ConvoNote = { portal?: string } & (
-  | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; days?: number | null }
+  | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; checking?: number; days?: number | null }
   | { type: "did"; what: string }
   | { type: "doc"; kind: "doc" | "worksheet" | "guide" | "paper"; title: string; url?: string }
   | { type: "item"; title: string; course?: string; due?: string });
@@ -502,7 +502,7 @@ ipcMain.on("milo:convo-note", async (_e, n: ConvoNote) => {
   else if (n.type === "doc") convo.focusDoc(n.kind, String(n.title ?? ""), n.url ?? null);
   else if (n.type === "list" && Array.isArray(n.items)) {
     const id = await ids(n.items.map((x) => x?.course));
-    convo.showed({ kind: n.kind === "rows" ? "rows" : "due", items: n.items.map((x) => ({ title: String(x.title ?? ""), course: x.course ?? null, courseId: id(x.course), due: x.due ?? null, kind: x.kind ?? null })), total: Number(n.total) || undefined, days: n.days === null || n.days === undefined ? null : Number(n.days) });
+    convo.showed({ kind: n.kind === "rows" ? "rows" : "due", items: n.items.map((x) => ({ title: String(x.title ?? ""), course: x.course ?? null, courseId: id(x.course), due: x.due ?? null, kind: x.kind ?? null })), total: Number(n.total) || undefined, checking: Number(n.checking) || undefined, days: n.days === null || n.days === undefined ? null : Number(n.days) });
   } else if (n.type === "item") {
     const id = await ids([n.course]);
     convo.focusItem({ title: String(n.title ?? ""), course: n.course ?? null, courseId: id(n.course), due: n.due ?? null });
