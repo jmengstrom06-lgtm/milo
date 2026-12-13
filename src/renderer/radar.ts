@@ -3,6 +3,7 @@
 // Its date windows ("tomorrow" = the next calendar day only) are the class store's (src/main/lms/when.ts).
 
 import { dayOffset, dueText, inWindow, PAST_SHOWN, SAME_ITEM_MS, stillShown, windowForDays, windowOf } from "../main/lms/when";
+import { deptCodesOf } from "../main/classResolve";
 
 export type Warn = "new" | "moved" | "d3" | "d1" | "today";
 /** `checked`: this scan read the class's turn-in status just now; then `done` is what D2L said (missing = D2L
@@ -148,37 +149,75 @@ function sameClass(a: string, b: string): boolean {
   return A.words.length === B.words.length && A.words.every((w, i) => wordFits(w, B.words[i]));
 }
 type Ident = { course: string; title: string; dueAt: number | null };
-/** Same name in the same class, whatever the date. (pure) */
-function sameName(x: Ident, y: Ident) {
-  return similar(x.title, y.title) && sameCourse(x.course, y.course);
+/** A class written only as its code ("ACCT 20353", "ENGL 20803-041") or not at all (a feed with no LOCATION). */
+const COURSE_CODE = /^([A-Za-z]{2,5})[- ]?\d{3,5}[A-Za-z]?(?:[- ]\d{2,3})?$/;
+const bareCourse = (c: string) => !c.trim() || COURSE_CODE.test(c.trim());
+const sameMinute = (a: number | null, b: number | null) => a != null && b != null && Math.abs(a - b) < 60e3;
+/** A code's subject and a class name: true / false when the name's words say its department (classResolve's
+ *  department words: "Accounting" -> ACCT), null when they don't ("Business Information Systems") or there is no
+ *  code (an empty class). (pure) */
+function subjectAgrees(bare: string, name: string): boolean | null {
+  const m = bare.trim().match(COURSE_CODE);
+  if (!m) return null;
+  const codes = deptCodesOf(name);
+  return codes.length ? codes.includes(m[1].toUpperCase()) : null;
+}
+/** The same item from a source that names the class by its code or not at all ("ACCT 20353", ""): the same title,
+ *  the same due minute, a code whose subject doesn't disagree with the class's name, and exactly one class (by its
+ *  full name, in `pool`: everything known) with that title at that minute. Two different classes are never merged
+ *  through a code ("Accounting I" and "Accounting II" both due then: no match). (pure) */
+function codeMatch(x: Ident, y: Ident, pool: Ident[]): boolean {
+  const xb = bareCourse(x.course);
+  if (xb === bareCourse(y.course)) return false; // both full names (sameCourse decides) or both bare
+  const [bare, full] = xb ? [x, y] : [y, x];
+  if (!sameMinute(bare.dueAt, full.dueAt) || !similar(bare.title, full.title)) return false;
+  if (subjectAgrees(bare.course, full.course) === false) return false;
+  const classes: string[] = [];
+  for (const p of pool) if (!bareCourse(p.course) && sameMinute(p.dueAt, bare.dueAt) && similar(p.title, bare.title) && !classes.some((c) => sameClass(c, p.course))) classes.push(p.course);
+  return classes.length === 1;
+}
+/** Same name in the same class, whatever the date; or (with `pool`) the same item from a source that names the class
+ *  by its code or not at all (codeMatch). (pure) */
+function sameName(x: Ident, y: Ident, pool?: Ident[]) {
+  return (similar(x.title, y.title) && sameCourse(x.course, y.course)) || (!!pool && codeMatch(x, y, pool));
 }
 /** One assignment seen twice: same name, and due within SAME_ITEM_MS (a weekly repeat is another item). (pure) */
-function sameItem(x: Ident, y: Ident) {
+function sameItem(x: Ident, y: Ident, pool?: Ident[]) {
   const near = x.dueAt == null || y.dueAt == null || Math.abs(x.dueAt - y.dueAt) <= SAME_ITEM_MS;
-  return near && sameName(x, y);
+  return near && sameName(x, y, pool);
 }
 /** The turned-in marks that name this item: its own key, or (a mark with its title and class) the very same item from
  *  a source that spells the class differently ("Fundamentals of Accounting 030 (Ledgerman)"). The loose match needs
  *  the same title, the same class (sameClass: never another class or section) and both due times within
  *  SAME_ITEM_MS (never "Quiz 1" for "Quiz 2", never a weekly repeat). Only for keeping a turned-in item out: a mark
  *  is cleared only by its own key. */
-function turnedInKeys(marks: Record<string, TurnedInMark>, x: Ident, key: string): string[] {
+function turnedInKeys(marks: Record<string, TurnedInMark>, x: Ident, key: string, pool: Ident[] = []): string[] {
+  const all = [...pool, ...markIdents(marks)];
   return Object.entries(marks)
-    .filter(([k, v]) => k === key || (!!v.title && v.dueAt != null && x.dueAt != null && norm(v.title) === norm(x.title) && Math.abs(v.dueAt - x.dueAt) <= SAME_ITEM_MS && sameClass(v.course ?? "", x.course)))
+    .filter(([k, v]) => {
+      if (k === key) return true;
+      if (!v.title || v.dueAt == null || x.dueAt == null) return false;
+      if (norm(v.title) === norm(x.title) && Math.abs(v.dueAt - x.dueAt) <= SAME_ITEM_MS && sameClass(v.course ?? "", x.course)) return true;
+      // a source that names the class by its code or not at all: same title, same minute, one class (codeMatch)
+      return codeMatch(x, { course: v.course ?? "", title: v.title, dueAt: v.dueAt }, all);
+    })
     .map(([k]) => k);
 }
+const markIdents = (marks: Record<string, TurnedInMark>): Ident[] => Object.values(marks).flatMap((v) => (v?.title ? [{ course: v.course ?? "", title: v.title, dueAt: v.dueAt }] : []));
 /** Fold copies of the same assignment into one (keeps the most recently seen version's wording). (pure) */
 export function dedupe(list: RadarItem[]): RadarItem[] {
   const items = list.map((x) => ({ ...x, warned: { ...x.warned } }));
   const out: RadarItem[] = [];
   for (const x of [...items].sort((a, b) => b.lastSeen - a.lastSeen)) {
-    const twin = out.find((y) => sameItem(x, y));
+    const twin = out.find((y) => sameItem(x, y, items));
     if (!twin) out.push(x);
     else {
       twin.firstSeen = Math.min(twin.firstSeen, x.firstSeen);
       twin.warned = { ...x.warned, ...twin.warned }; // never warn twice for one thing
       twin.sources = { ...x.sources, ...twin.sources };
       if (twin.dueAt == null) twin.dueAt = x.dueAt;
+      if (isEvent(twin) && !isEvent(x)) twin.kind = x.kind; // work wins over a calendar event
+      if (bareCourse(twin.course) && !bareCourse(x.course)) twin.course = x.course; // the class's full name wins over its code
     }
   }
   return items.filter((x) => out.includes(x));
@@ -186,12 +225,17 @@ export function dedupe(list: RadarItem[]): RadarItem[] {
 
 /** Listed and counted (not waiting on its turn-in status). (pure) */
 const sure = (x: Pick<RadarItem, "unsure">) => x.unsure == null;
-/** A calendar event that isn't work ("Guest founder visit": parseIcs kind "event"): on the card, as an event, but
- *  never counted, warned about or nudged as homework. (pure) */
-export const isEvent = (x: { kind?: string }) => x.kind === "event";
-/** What can be listed, counted and warned about as work: everything but items still waiting on their status and
- *  calendar events. (pure) */
-export const shown = (items: RadarItem[]): RadarItem[] => items.filter((x) => sure(x) && !isEvent(x));
+/** A calendar event that isn't work ("Guest founder visit": parseIcs kind "event"), or an item that only says when it
+ *  closes ("Quiz 9 - Availability Ends" with no due date: parseIcs kind "closes"): on the card, as an event, but
+ *  never counted, warned about or nudged as homework, and never "due". (pure) */
+export const isEvent = (x: { kind?: string }) => x.kind === "event" || x.kind === "closes";
+/** What can be listed, counted and warned about as work (App's nudges read it): everything but items still waiting
+ *  on their status and calendar events; with a portal (`portal`, or D2L has listed something), only work D2L itself
+ *  lists (work only the calendar feed lists has a turn-in status D2L never read). (pure) */
+export const shown = (items: RadarItem[], opts: { portal?: boolean } = {}): RadarItem[] => {
+  const portal = opts.portal ?? items.some((x) => x.sources?.d2l != null);
+  return items.filter((x) => sure(x) && !isEvent(x) && !(portal && x.sources && x.sources.d2l == null));
+};
 /** The radar is fed by D2L itself (a D2L scan has read it): a portal. Then work only a calendar feed lists has a
  *  status D2L never checked. (pure) */
 const d2lFed = (r: Radar) => !!r.covered?.d2l;
@@ -226,7 +270,9 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   for (const t of opts.covers?.turnedIn ?? []) if (t && t.title) turnedIn[keyOf(t.course, t.title, t.due_iso)] = { dueAt: parseDue(t.due_iso), at: now, title: t.title, course: t.course };
   // only the item's own key: another class's (or section's) item read as not turned in never clears this one's mark
   for (const s of scan) if (s && s.title && s.checked && s.done === false) delete turnedIn[keyOf(s.course, s.title, s.due_iso)];
-  const isTurnedIn = (x: Ident, key: string) => turnedInKeys(turnedIn, x, key).length > 0;
+  // everything known by its full class name, for a source that names the class by its code or not at all (codeMatch)
+  const pool: Ident[] = [...r.items, ...scan.filter((s) => s && s.title).map((s) => ({ course: s.course, title: s.title, dueAt: parseDue(s.due_iso) }))];
+  const isTurnedIn = (x: Ident, key: string) => turnedInKeys(turnedIn, x, key, pool).length > 0;
   // a scan that couldn't read an item's status (the feed, a page read) doesn't bring back what D2L said was turned in,
   // however it spells the class
   scan = scan.filter((s) => !(s && s.title && !s.checked && isTurnedIn({ course: s.course, title: s.title, dueAt: parseDue(s.due_iso) }, keyOf(s.course, s.title, s.due_iso))));
@@ -253,7 +299,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   const taken = new Set<RadarItem>();
   for (const e of list) {
     const id = keyOf(e.s.course, e.s.title, e.s.due_iso);
-    const old = items.find((x) => !taken.has(x) && x.id === id) ?? items.find((x) => !taken.has(x) && sameItem(x, { course: e.s.course, title: e.s.title, dueAt: e.dueAt }));
+    const old = items.find((x) => !taken.has(x) && x.id === id) ?? items.find((x) => !taken.has(x) && sameItem(x, { course: e.s.course, title: e.s.title, dueAt: e.dueAt }, pool));
     if (old) {
       claimed.set(e, old);
       taken.add(old);
@@ -261,7 +307,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
   }
   for (const e of list) {
     if (claimed.has(e)) continue;
-    const old = items.find((x) => !taken.has(x) && (x.dueAt == null || x.dueAt >= now) && sameName(x, { course: e.s.course, title: e.s.title, dueAt: e.dueAt }));
+    const old = items.find((x) => !taken.has(x) && (x.dueAt == null || x.dueAt >= now) && sameName(x, { course: e.s.course, title: e.s.title, dueAt: e.dueAt }, pool));
     if (old) {
       claimed.set(e, old);
       taken.add(old);
@@ -299,9 +345,16 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
       old.doneAt = now;
     }
     old.title = s.title;
-    // a calendar event (kind "event") vs work: the newest source says (a radar saved before events had a kind too)
-    if (s.kind && (s.kind === "event" || old.kind === "event")) old.kind = s.kind;
-    old.course = s.course || old.course; // the newest source's spelling of the class
+    // a calendar event (kind "event" / "closes") vs work: work wins, so the kind never flips between scans. A scan
+    // that lists it as work makes it work; one that calls it an event changes it only while D2L's own due list (only
+    // work) has never listed it (a radar saved before events had a kind, or before the work words)
+    if (s.kind && s.kind !== old.kind) {
+      if (!isEvent(s)) {
+        if (isEvent(old)) old.kind = s.kind;
+      } else if (isEvent(old) || old.sources?.d2l == null) old.kind = s.kind;
+    }
+    // the newest source's spelling of the class, but never a code or nothing over its full name
+    if (s.course && (!bareCourse(s.course) || bareCourse(old.course))) old.course = s.course;
     if (dueAt != null && old.dueAt != null && Math.abs(dueAt - old.dueAt) > 30 * 60e3) {
       old.prevDue = old.due;
       old.movedAt = now;
@@ -323,7 +376,7 @@ export function mergeScan(r: Radar, scan: ScanItem[], now: number, opts: { via?:
     if (!c || !c.title) continue;
     const dueAt = parseDue(c.due_iso);
     const id = keyOf(c.course, c.title, c.due_iso);
-    const old = items.find((x) => !taken.has(x) && x.id === id) ?? items.find((x) => !taken.has(x) && sameItem(x, { course: c.course, title: c.title, dueAt }));
+    const old = items.find((x) => !taken.has(x) && x.id === id) ?? items.find((x) => !taken.has(x) && sameItem(x, { course: c.course, title: c.title, dueAt }, pool));
     if (old) {
       taken.add(old);
       if (via) old.sources = { ...old.sources, [via]: now };
@@ -574,7 +627,7 @@ export function dueLine(r: Radar, now: number, days: number, tz = localZone()): 
  *  `week` and `pastDue` are the items as given (with their due_iso), soonest first. `pending`: items D2L's list left
  *  out because their status couldn't be read (main's `pending`): the line never states a count, "Nothing due" or
  *  "all caught up" then. (pure) */
-export function morningBrief<T extends ScanItem>(items: T[], now: number, opts: { via?: string; pending?: number } = {}): { week: T[]; pastDue: T[]; spoken: string } {
+export function morningBrief<T extends ScanItem>(items: T[], now: number, opts: { via?: string; pending?: number; unread?: boolean } = {}): { week: T[]; pastDue: T[]; spoken: string } {
   const via = opts.via ?? "d2l";
   const r = mergeScan(emptyRadar(), items, now, { via, covers: { from: now - DAY, to: now + 60 * DAY } });
   const week = listDue(r, now, 7).filter((x) => !isEvent(x));
@@ -582,7 +635,9 @@ export function morningBrief<T extends ScanItem>(items: T[], now: number, opts: 
   const byId = new Map(items.filter((s) => s && s.title).map((s) => [keyOf(s.course, s.title, s.due_iso), s]));
   const back = (xs: RadarItem[]) => xs.map((x) => byId.get(x.id)).filter((s): s is T => !!s);
   const pending = Math.max(0, opts.pending ?? 0);
-  return { week: back(week), pastDue: back(past), spoken: week.length || past.length || pending ? listLine(week, 7, now, past, pending, true) : "" };
+  // pending: the full list follows by itself (main's "milo:d2l-due-later"): "I'm still checking N more". `unread`:
+  // that full list is this one, and still not whole: "I couldn't check N more yet"
+  return { week: back(week), pastDue: back(past), spoken: week.length || past.length || pending ? listLine(week, 7, now, past, pending, !!opts.unread) : "" };
 }
 
 // ---------- a spoken "what's due" while D2L answers ----------

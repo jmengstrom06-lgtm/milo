@@ -53,8 +53,10 @@ export default function FirstRun({
   const [ready, setReady] = useState(false); // account up, so his real voice works
   const t0 = useRef(Date.now());
   const run = useRef(0); // bumps when the step changes, so an old sequence stops talking
+  const stepNow = useRef<Step>("hi"); // the step right now, for handlers made once (the full list)
   const setStep = (s: Step) => {
     run.current++;
+    stepNow.current = s;
     setStepState(s);
     log("firstrun_step", { step: s, s: Math.round((Date.now() - t0.current) / 1000) });
   };
@@ -265,7 +267,9 @@ export default function FirstRun({
   }, [step]);
 
   // the full list, when the read above answered before every status read was over (`pending`): the week and "whole"
-  // catch up (the card only; nothing more is said), so a list said as "so far" is never later counted as whole
+  // catch up, so a list said as "so far" is never later counted as whole. A step already picked (offer or clear) is
+  // picked again from the NEW week: work that just landed is offered, never shown under "You're all caught up". During
+  // the reading and the reveal nothing changes here: the reveal picks from data.current when it ends.
   const [, setFull] = useState(0);
   useEffect(
     () =>
@@ -274,6 +278,9 @@ export default function FirstRun({
         data.current.whole = !((full.pending ?? 0) > 0);
         log("firstrun_full_list", { week: data.current.week.length, whole: data.current.whole });
         setFull((n) => n + 1);
+        const was = stepNow.current;
+        const now: Step = firstOffer(data.current.week) ? "offer" : "clear";
+        if ((was === "offer" || was === "clear") && now !== was) setStep(now);
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
@@ -314,7 +321,8 @@ export default function FirstRun({
         sfx.chime();
         if (!(await talk(LINES.grade(g.pct, sayCourse(g.name)), r))) return;
       }
-      setStep(firstOffer(week) ? "offer" : "clear");
+      // the week as it is now: a full list that landed during the reveal is the one picked from
+      setStep(firstOffer(data.current.week) ? "offer" : "clear");
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
@@ -327,8 +335,10 @@ export default function FirstRun({
       void talk(LINES.offer(sayTitle(offerItem.title, sayCourse(offerItem.course)), dayWord(offerItem.due_iso)));
     }
     if (step === "clear") {
-      setPose(data.current.whole ? "happy" : "idle");
-      void talk(data.current.whole ? LINES.clear : LINES.notWhole);
+      // "all caught up" only when the list is whole AND the week has no work
+      const caughtUp = data.current.whole && !data.current.week.length;
+      setPose(caughtUp ? "happy" : "idle");
+      void talk(caughtUp ? LINES.clear : LINES.notWhole);
     }
     if (step === "unsupported") {
       setPose("idle");
@@ -518,13 +528,13 @@ export default function FirstRun({
 
           {(step === "reveal" || step === "offer" || step === "clear") && (
             <div className="fr-step">
-              {step === "clear" && data.current.whole && (
+              {step === "clear" && data.current.whole && !data.current.week.length && (
                 <>
                   <div className="fr-big">You're all caught up</div>
                   <p className="fr-sub">Nothing's due in the next 7 days.</p>
                 </>
               )}
-              {step === "clear" && !data.current.whole && (
+              {step === "clear" && !(data.current.whole && !data.current.week.length) && (
                 <>
                   <div className="fr-big">I couldn't read all your due dates yet</div>
                   <p className="fr-sub">Ask me &ldquo;what&rsquo;s due&rdquo; in a minute.</p>

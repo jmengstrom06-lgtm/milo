@@ -4,8 +4,9 @@ export type Item = { title: string; course: string; due: string; urgent: boolean
 export type BriefState =
   | { phase: "loading" }
   /** `pending`: items D2L's list left out because their status couldn't be read: the list is not whole (never "all
-   *  caught up") */
-  | { phase: "ready"; items: Item[]; spoken: string; pending?: number }
+   *  caught up"). `unread`: this is the full list already, so nothing more follows for them; without it, main's full
+   *  list follows by itself ("I'm still checking N more"). */
+  | { phase: "ready"; items: Item[]; spoken: string; pending?: number; unread?: boolean }
   | { phase: "signin" }
   | { phase: "setup" }
   | { phase: "error"; text: string };
@@ -123,7 +124,13 @@ export function BriefCard({
           {state.phase === "ready" && (
             <>
               {state.items.length === 0 ? (
-                <div className="brief-empty">{(state.pending ?? 0) > 0 ? "I couldn't read all your due dates yet. Ask me again in a minute." : "Nothing due soon. You're all caught up."}</div>
+                <div className="brief-empty">
+                  {(state.pending ?? 0) > 0
+                    ? state.unread
+                      ? `I couldn't check ${state.pending} of your due dates yet.`
+                      : `I'm still checking ${state.pending} of your due dates…`
+                    : "Nothing due soon. You're all caught up."}
+                </div>
               ) : (
                 <div className="brief-list">
                   {state.items.map((it, i) => (
@@ -136,6 +143,7 @@ export function BriefCard({
                       <span className={`brief-due ${it.urgent ? "brief-due--hot" : ""}`}>{it.due}</span>
                     </div>
                   ))}
+                  {(state.pending ?? 0) > 0 && <div className="brief-more">{state.unread ? `I couldn't check ${state.pending} more yet.` : `Still checking ${state.pending} more…`}</div>}
                 </div>
               )}
               <div className="tool-bar">

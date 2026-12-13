@@ -119,6 +119,9 @@ export default function HomeApp() {
   const [classId, setClassId] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<null | "cmdk" | "voice">(null);
   const [due, setDue] = useState<Due[] | null>(null);
+  // items D2L's list left out because their turn-in status was still being read (main's `pending`): the list is not
+  // whole, so no count, "Nothing due" or "all caught up" until the full list (milo:d2l-due-later) lands
+  const [duePending, setDuePending] = useState(0);
   // "Milo, what's next?": the week planner panel (opened from Today, chat, or the desktop frog)
   // the frog's "Fix it" on a checkup heads-up opens Settings, where the checkup list is
   useEffect(() => {
@@ -198,10 +201,20 @@ export default function HomeApp() {
     const r = await M.d2lDue(portal).catch(() => null);
     if (r && r.ok) {
       setDue(r.items);
+      setDuePending(r.pending ?? 0); // a cut list (items still being read) is never taken as the whole list
       setDueErr(null);
       void M.home.grades(portal).then(setGrades); // D2L is answering: make sure the grades are there too (cached = instant)
     } else setDueErr(r && !r.ok && r.signin ? "signin" : "offline");
   }, [portal]);
+  // the full list, once the status reads the first answer didn't wait for are over
+  useEffect(
+    () =>
+      M.onD2lDueLater?.((r) => {
+        setDue(r.items as Due[]);
+        setDuePending(r.pending ?? 0);
+      }),
+    []
+  );
   useEffect(() => {
     void loadDue();
     void M.kit.classes().then((s: { classes?: Klass[] }) => setClasses(s?.classes ?? []));
@@ -443,6 +456,10 @@ export default function HomeApp() {
       ? "Connect your school's D2L and I'll keep track of everything due."
       : !due
         ? "Checking D2L…"
+        : duePending > 0
+          ? thisWeek.length
+            ? `Here's what I've found due this week so far. I'm still checking ${duePending} more.`
+            : `I'm still checking ${duePending} of your due dates in D2L…`
         : thisWeek.length
           ? `${thisWeek.length} thing${thisWeek.length > 1 ? "s" : ""} due this week.${next?.due_iso ? ` The first one is ${whenShort(next.due_iso) === "TODAY" ? "today" : whenShort(next.due_iso) === "TMRW" ? "tomorrow" : new Date(next.due_iso).toLocaleDateString("en-US", { weekday: "long" })}.` : ""}`
           : "Nothing due this week. You're all caught up.";
@@ -779,7 +796,9 @@ export default function HomeApp() {
                   <div className="hb-wowtext">
                     <div className="hb-kicker hb-purple">I JUST READ YOUR D2L</div>
                     <h2>
-                      {thisWeek.length
+                      {duePending > 0
+                        ? "I'm still checking some of your due dates."
+                        : thisWeek.length
                         ? `You've got ${thisWeek.length} thing${thisWeek.length > 1 ? "s" : ""} due this week.${next ? ` The first one is ${next.title}.` : ""}`
                         : "Nothing due this week. Nice."}
                     </h2>
@@ -830,7 +849,7 @@ export default function HomeApp() {
                 </div>
               </div>
 
-              {online && welcomed && !dueErr && due && !thisWeek.length && (
+              {online && welcomed && !dueErr && due && duePending === 0 && !thisWeek.length && (
                 <section className="hb-clear" aria-label="Nothing due this week">
                   <MiloFrog size={96} mood="happy" outfit={outfit} />
                   <div className="hb-cleartext">
@@ -930,7 +949,7 @@ export default function HomeApp() {
                     <i />
                     <span>NOW</span>
                   </div>
-                  {due && !marks.length && <div className="hb-timeempty">Nothing due this week</div>}
+                  {due && !marks.length && <div className="hb-timeempty">{duePending > 0 ? "Still checking D2L…" : "Nothing due this week"}</div>}
                   {marks.map(({ d, left }, i) => (
                     <button key={i} className="hb-mark" style={{ left: `${left}%`, top: i % 2 ? 58 : 41 }} onClick={() => send(`Make a game plan for ${d.title} in ${d.course}`)} title={`${d.title} · ${d.course}`}>
                       <i style={{ borderColor: dotFor(classOf(d.course)) }} />
@@ -978,8 +997,8 @@ export default function HomeApp() {
                   ) : (
                     <div className="hb-nextmain">
                       <div className="hb-kicker hb-purple">NEXT UP</div>
-                      <h2>{dueErr ? "Connect D2L" : due ? "You're all caught up" : "Checking D2L…"}</h2>
-                      <p>{dueErr ? sub : "Nothing due soon. Want to get ahead? Ask me to quiz you on your last lecture."}</p>
+                      <h2>{dueErr ? "Connect D2L" : due && duePending > 0 ? "Still checking D2L…" : due ? "You're all caught up" : "Checking D2L…"}</h2>
+                      <p>{dueErr ? sub : duePending > 0 ? `I'm still checking ${duePending} of your due dates.` : "Nothing due soon. Want to get ahead? Ask me to quiz you on your last lecture."}</p>
                     </div>
                   )}
                 </section>
@@ -1028,7 +1047,7 @@ export default function HomeApp() {
                     {picking === `${d.course}|${d.title}` && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={startItem} />}
                     </div>
                   ))}
-                  {due && !week.length && <p className="hb-empty">Nothing due in the next 10 days.</p>}
+                  {due && !week.length && <p className="hb-empty">{duePending > 0 ? "Still checking D2L…" : "Nothing due in the next 10 days."}</p>}
                 </section>
                 <ActList acts={acts.slice(0, 5)} title="WHAT MILO DID" onAll={() => setView("did")} />
               </div>

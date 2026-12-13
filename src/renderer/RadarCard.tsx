@@ -1,7 +1,8 @@
 // The deadline radar card: slides in beside Milo with what's due ("Heads up") or everything coming up ("what's due").
-// Every row has a Start button that goes straight into the Game Plan.
+// Every work row has a Start button that goes straight into the Game Plan; a calendar event ("Guest founder visit") or
+// an item that only says when it closes shows "Event" / "Closes" instead, and no Start button.
 
-import { chipText, type Alert, type RadarItem } from "./radar";
+import { chipText, isEvent, type Alert, type RadarItem } from "./radar";
 
 const KIND: Record<string, string> = { quiz: "Quiz", exam: "Exam", discussion: "Discussion", project: "Project", reading: "Reading" };
 
@@ -77,9 +78,13 @@ export default function RadarCard({
                     </div>
                   ) : null}
                 </div>
-                <button className="kit-btn kit-btn--sm kit-btn--primary rd-start" onClick={() => onStart(x)} title="Open it and make a game plan">
-                  ▶ Start
-                </button>
+                {isEvent(x) ? (
+                  <span className="rd-event">{x.kind === "closes" ? "Closes" : "Event"}</span>
+                ) : (
+                  <button className="kit-btn kit-btn--sm kit-btn--primary rd-start" onClick={() => onStart(x)} title="Open it and make a game plan">
+                    ▶ Start
+                  </button>
+                )}
               </li>
             );
           })}

@@ -7,8 +7,12 @@ export type Nudge = { id: string; text: string; actions: ("week" | "did" | "star
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
 
-/** "Thursday's stacked": once a day, if the coming week has a real problem, offer to fix it. */
-export function weekNudge(items: WItem[], now: number, lastShown: number): Nudge | null {
+/** "Thursday's stacked": once a day, if the coming week has a real problem, offer to fix it. `portal`: the student has
+ *  D2L (App passes it), so the items are work D2L itself lists as not turned in: "Heads up", "Start with". Without one
+ *  (a calendar feed only, `portal: false`) the turn-in status is unknown: neutral words, what the calendar says ("On
+ *  your calendar: ..."), never "Heads up" or a nudge to start. */
+export function weekNudge(items: WItem[], now: number, lastShown: number, opts: { portal?: boolean } = {}): Nudge | null {
+  const calm = opts.portal === false;
   const h = new Date(now).getHours();
   if (h < 10 || h >= 21) return null;
   if (now - lastShown < 20 * HOUR) return null;
@@ -22,10 +26,13 @@ export function weekNudge(items: WItem[], now: number, lastShown: number): Nudge
     const firstBlock = f.blocks.filter((b) => ids.has(b.itemId)).sort((a, b) => a.start - b.start)[0];
     const first = big.items.find((i) => i.id === firstBlock?.itemId) ?? big.items[0];
     const exam = big.items.find((i) => i.kind === "exam");
-    return { id, text: `Heads up: ${big.items.length} things due ${pileLabel(big)}${exam ? `, including ${exam.title}` : ""}. Start with ${first.title}. Want me to spread the work out?`, actions: ["week", "dismiss"] };
+    const pile = `${big.items.length} things due ${pileLabel(big)}${exam ? `, including ${exam.title}` : ""}.`;
+    if (calm) return { id, text: `On your calendar: ${pile} Want me to plan the week around them?`, actions: ["week", "dismiss"] };
+    return { id, text: `Heads up: ${pile} Start with ${first.title}. Want me to spread the work out?`, actions: ["week", "dismiss"] };
   }
   const p = f.problems.find((x) => x.kind === "crunch" || x.kind === "tight");
   if (!p) return null;
+  if (calm) return { id, text: `On your calendar: ${p.text} Want me to plan the week around it?`, actions: ["week", "dismiss"] };
   return { id, text: `Heads up: ${p.text} Want me to spread the work out?`, actions: ["week", "dismiss"] };
 }
 

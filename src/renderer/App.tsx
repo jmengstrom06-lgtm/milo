@@ -3546,15 +3546,20 @@ export default function App() {
     // the whole list counts (the card shows the first 8); "tomorrow" is tomorrow only
     const all = listDue(radarRef.current, now, days);
     const rows = all.slice(0, 8).map((item) => ({ item, why: badges(item, now) }));
-    // items still being checked, or never checked by D2L (only the feed lists them): the card never says "all caught up"
-    // while one is unknown
-    const checking = unsureIn(radarRef.current, now, days).length + uncheckedIn(radarRef.current, now, days).length;
-    setRadarView({ mode: "list", rows, more: all.length - rows.length, checking, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
+    // items whose status is still being read (never rows): the card never says "all caught up" while one is unknown.
+    // Work only the feed lists (never checked by D2L) is already a row, so it is not counted here again
+    const checking = unsureIn(radarRef.current, now, days).length;
+    // "and N more": work only, never a calendar event past the card's first 8
+    const moreWork = all.slice(rows.length).filter((x) => !isEvent(x)).length;
+    // an events-only list is never titled "Due …" (the voice says nothing is due)
+    const cardTitle = all.length > 0 && all.every((x) => isEvent(x)) ? (days === 0 ? "On your calendar today" : days === 1 ? "On your calendar tomorrow" : "On your calendar") : days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up";
+    setRadarView({ mode: "list", rows, more: moreWork, checking, title: cardTitle });
     // the conversation knows what was listed and for which window ("the second one", "how many is that")
-    // `checking`: items in range still being checked, so the known count is never taken as the whole count
-    // work only: a calendar event (on the card) is never counted as something due
-    const known = all.filter((x) => !isEvent(x) && !uncheckedIn(radarRef.current, now, days).includes(x));
-    window.milo.convo.note({ type: "list", kind: "due", portal, items: known.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: known.length, checking, days: Number.isFinite(days) ? days : null });
+    // `checking`: items in range still being checked or never checked by D2L, so the known count is never taken as the
+    // whole count. Work only: a calendar event (on the card) is never counted as something due
+    const unchecked = uncheckedIn(radarRef.current, now, days);
+    const known = all.filter((x) => !isEvent(x) && !unchecked.includes(x));
+    window.milo.convo.note({ type: "list", kind: "due", portal, items: known.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: known.length, checking: checking + unchecked.length, days: Number.isFinite(days) ? days : null });
     if (!speak) return;
     const line = dueLine(radarRef.current, now, days);
     say(old ? `I couldn't reach D2L just now, so this is from my last check. ${line}` : line).then(() => setBubble(null));
@@ -3670,8 +3675,9 @@ export default function App() {
       // the brief's card catches up (nothing said: the brief already spoke, without a count)
       briefLaterRef.current = false;
       const now = Date.now();
-      const b = morningBrief(r.items, now, { pending: r.pending ?? 0 });
-      setBrief((cur) => (cur?.phase === "ready" ? { ...cur, items: briefCard(b, now), spoken: b.spoken, pending: r.pending ?? 0 } : cur));
+      // this is the full list: anything still pending now was not read ("I couldn't check N more yet")
+      const b = morningBrief(r.items, now, { pending: r.pending ?? 0, unread: true });
+      setBrief((cur) => (cur?.phase === "ready" ? { ...cur, items: briefCard(b, now), spoken: b.spoken, pending: r.pending ?? 0, unread: true } : cur));
     }
     const wait = radarWaitRef.current;
     radarWaitRef.current = null;
@@ -3690,7 +3696,20 @@ export default function App() {
   // Background scans: shortly after startup if the last one is old, then every 3 hours. Warnings checked every minute.
   useEffect(() => {
     if (!portal && !feed) return;
-    const stale = () => Date.now() - radarRef.current.lastScan > 3 * 3600e3 || radarRef.current.items.some((x) => x.unsure != null);
+    // unsure items (status still being read at the last scan) are re-read every 10 min, but only 3 times in a row:
+    // then every 30 min, so a status D2L can't give never means a D2L read every 10 min forever
+    let unsureReReads = 0;
+    const stale = () => {
+      const unsure = radarRef.current.items.some((x) => x.unsure != null);
+      if (Date.now() - radarRef.current.lastScan > 3 * 3600e3) return true;
+      if (!unsure) {
+        unsureReReads = 0;
+        return false;
+      }
+      if (unsureReReads >= 3 && Date.now() - radarRef.current.lastScan < 30 * 60e3) return false; // back off
+      unsureReReads++;
+      return true;
+    };
     const first = window.setTimeout(() => stale() && !radarScan && scanRadar(), 90e3);
     const every = window.setInterval(() => stale() && scanRadar(), 10 * 60e3);
     const alerts = window.setInterval(() => checkAlerts(), 60e3);
@@ -7147,12 +7166,15 @@ export default function App() {
     setMood("happy");
     say(n.text, { aside: true }).then(() => setBubble(null)); // a heads-up, not an answer ("that's wrong" skips it)
   };
+  // the portal right now, for the nudges' timers (made once)
+  const portalLive = useRef(portal);
+  portalLive.current = portal;
   // welcome back after class / time away
   useEffect(
     () =>
       window.milo.onBack((awayMs) => {
         void window.milo.activity.list().then((acts) => {
-          const n = backNudge(awayMs, Date.now(), acts, shown(radarRef.current.items));
+          const n = backNudge(awayMs, Date.now(), acts, shown(radarRef.current.items, { portal: !!portalLive.current }));
           if (!n || radarBusy.current) return;
           showNudge(n);
         });
@@ -7165,8 +7187,9 @@ export default function App() {
     const tick = async () => {
       if (radarBusy.current || (await window.milo.pause.get().catch(() => null))?.on) return;
       const last = Number(localStorage.getItem("milo.weekNudge") || 0);
-      const items = shown(radarRef.current.items).filter((x) => x.dueAt != null).map((x) => ({ id: x.id, title: x.title, course: x.course, dueAt: x.dueAt!, kind: x.kind === "exam" ? ("exam" as const) : undefined }));
-      const n = weekNudge(items, Date.now(), last);
+      // with a portal, only work D2L itself lists (shown); without one (a calendar feed only), neutral words (J1)
+      const items = shown(radarRef.current.items, { portal: !!portalLive.current }).filter((x) => x.dueAt != null).map((x) => ({ id: x.id, title: x.title, course: x.course, dueAt: x.dueAt!, kind: x.kind === "exam" ? ("exam" as const) : undefined }));
+      const n = weekNudge(items, Date.now(), last, { portal: !!portalLive.current });
       if (!n) return;
       localStorage.setItem("milo.weekNudge", String(Date.now()));
       showNudge(n);

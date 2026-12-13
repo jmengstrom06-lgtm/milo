@@ -74,6 +74,12 @@ const NICK: Record<string, string[]> = {
   econ: ["ECON"], economics: ["ECON"], history: ["HIST"], stats: ["STAT"], statistics: ["STAT"],
   crim: ["CRJU"], philosophy: ["PHIL"], spanish: ["SPAN"], accounting: ["ACCT"],
 };
+/** The department codes a class's name stands for, by the words in it ("Fundamentals of Accounting" -> ACCT,
+ *  "Marketing Management" -> MARK, MKTG, MANA, MGMT; "Business Information Systems" -> none). Exact words only, as
+ *  NICK. (pure) */
+export function deptCodesOf(name: string): string[] {
+  return [...new Set(words(name).flatMap((w) => NICK[w] ?? []))];
+}
 /** What voice-to-text writes for a class word. */
 const VOICE: [RegExp, string][] = [
   [/\b(sike|syke|sych|psyche|psychs)\b/g, "psych"],
