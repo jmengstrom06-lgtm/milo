@@ -143,6 +143,9 @@ const WAIT_NEEDS_NAME = "I'm waiting on your answer. To have me do something els
 const WAIT_NUDGE_EVERY_MS = 30_000;
 /** His line to a bare go (by name or push-to-talk) with no card while he waits (W2 round 14): nothing is replayed. */
 const WAIT_GO_NO_CARD = "I'm waiting on your answer. Tell me what you got.";
+/** How a card is approved, said when an OK can't approve it (W2 round 14 / 15: a bare yes to a card that is not sure
+ *  while he waits, or a go that may not confirm it). One line for both places. */
+const CARD_GO_HOW = "Click Go, or say “Milo, go”.";
 /** A bare yes / ok: while he waits, never the go of a card that is not sure (W2 round 14: only a go word or a click). */
 const BARE_OK = /^(?:yes|yeah|yep|yup|yes please|sure|ok|okay|alright|all right)[.!]*$/i;
 /** A spoken OK to the "Got it" card ("copy that" only with a card up: with none it is the copy command). */
@@ -6263,6 +6266,9 @@ export default function App() {
     };
     // a card waiting for the student's OK: lines are checked on this Mac for the exact wake word ("Milo, go")
     e.needCheck = () => !!pendingRef.current?.needsOk;
+    // (W2 round 15) he waits on an answer: a line on the mic he reopened himself is checked on this Mac for "Milo"
+    // too, so "Milo, ..." said there counts as by name. The check runs here; nothing more is sent.
+    e.autoCheck = () => !!lessonRef.current && awaitingRef.current.on;
     // He was talked over during a lesson (he stopped at once, on this Mac) and the line was not for him: no
     // "Milo" in it, so it went nowhere. Before, he then sat silent in the middle of the lesson for good. Now one
     // short line says how to reach him. Nothing about what was said is known here, and nothing is sent.
@@ -6429,7 +6435,8 @@ export default function App() {
        *  most once per 30 s (a noisy room never hears it over and over). */
       const waitNudge = () => {
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
-        if (Date.now() - waitNudgedAt < WAIT_NUDGE_EVERY_MS) return void bb("wait_needs_name_quiet", { chars: text.length }); // (never the words)
+        // (W2 round 15: a line with "Milo" in it always gets his reply, never the limit's silence)
+        if (!addressed && Date.now() - waitNudgedAt < WAIT_NUDGE_EVERY_MS) return void bb("wait_needs_name_quiet", { chars: text.length }); // (never the words)
         waitNudgedAt = Date.now();
         bb("wait_needs_name", { chars: text.length }); // (never the words)
         void say(WAIT_NEEDS_NAME).then(() => setBubble((b) => (b === WAIT_NEEDS_NAME ? null : b)));
@@ -6648,18 +6655,16 @@ export default function App() {
         if (waitingNow && !P.sure && BARE_OK.test(text.trim())) {
           bb("card_needs_go_word", {});
           turnTrusted.current = false; // (nothing runs from this line)
-          const msg = "Click Go, or say “Milo, go”.";
-          setBubble(msg);
-          setTimeout(() => setBubble((b) => (b === msg ? null : b)), 4000);
+          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+          void say(CARD_GO_HOW).then(() => setBubble((b) => (b === CARD_GO_HOW ? null : b))); // (said, not only shown: W2 round 15)
           return;
         }
         if (isBareGo(text) || CARD_GO.test(text.trim())) {
           // a card that came in the go-ahead window takes its "go" only from a line surely the student's
           if (!mayConfirm(P, { heardWake, pushToTalk })) {
             bb("card_needs_ok", {});
-            const msg = "Click Go, or say “Milo, go”.";
-            setBubble(msg);
-            setTimeout(() => setBubble((b) => (b === msg ? null : b)), 4000);
+            setBubble(CARD_GO_HOW);
+            setTimeout(() => setBubble((b) => (b === CARD_GO_HOW ? null : b)), 4000);
             return;
           }
           confirmPending(trusted, shownCard);
@@ -6712,11 +6717,20 @@ export default function App() {
       // Quick, reversible things happen right away (answers, yes/no, stop, notebook controls).
       const inLesson = !!lessonRef.current;
       const awaitingAnswer = inLesson && awaitingRef.current.on;
-      const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted }).kind;
+      const intent = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted });
+      const kind = intent.kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
       const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
       // (W2 round 14: while he waits, a line with no name that is not his answer never reaches the router, the
       // lesson chat road or a quick command: it gets what the lesson decider gives it on this Mac, or his "say Milo" line)
+      // (W2 round 15: but "repeat that" / "slow down" with no name still work while he waits, as before round 14:
+      // routeNow repeats his last line or changes his talk speed, on this Mac, never the router: isSure)
+      if (waitHold && !answersHim(text) && (kind === "repeat" || kind === "talk_speed") && isSure(intent, stripGo(text), inLesson)) {
+        const t = stripGo(text);
+        setBubble(null);
+        routeRef.current(t);
+        return;
+      }
       if (waitHold && !answersHim(text)) return waitRoad();
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
