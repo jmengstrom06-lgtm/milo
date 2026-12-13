@@ -98,11 +98,12 @@ export function isResume(text: string): boolean {
   const t = norm(text);
   return /^(?:keep going|keep on going|keep it going|continue|go on|go ahead|carry on|resume|keep going from there|pick (?:it )?back up|where were we|you can (?:keep going|continue|go on)|back to (?:the |my )?(?:homework|lesson|problem)|back to it|let'?s keep going|let'?s continue)$/.test(t);
 }
-/** "Do it for me" / "just give me the answer" / "solve part b for me": he should DO it. (pure) */
+/** "Do it for me" / "just give me the answer" / "solve part b for me" / "just tell me" (W2 round 6): he should DO
+ *  it. (pure) */
 export function isDoIt(text: string): boolean {
   const t = norm(text);
   if (isQuestion(text)) return false;
-  return /\b(?:do|solve|finish|answer|complete|work out)\b.*\bfor me\b|\b(?:just )?(?:give|tell) me the answer\b|^(?:just )?(?:do|solve) (?:it|this|that|this one|the problem)$|\bdo it and show my work\b/.test(t);
+  return /\b(?:do|solve|finish|answer|complete|work out)\b.*\bfor me\b|\b(?:just )?(?:give|tell) me the answer\b|^(?:just )?(?:do|solve) (?:it|this|that|this one|the problem)$|\bdo it and show my work\b|^just (?:tell|give) me(?: it| that| already)?$|^tell me already$/.test(t);
 }
 /** Another problem or page is named ("problem 39", "the next problem"): not this lesson. (pure) */
 export function namesOther(text: string, plan: LessonPlan, problemText?: string): boolean {
@@ -241,13 +242,37 @@ export function givesUp(text: string): boolean {
   const t = giveUpNorm(text);
   return /^(?:(?:um|uh|honestly|sorry|man|ugh) )*(?:i (?:really |honestly |just )?(?:don'?t|do not) know(?: how(?: to do (?:it|this|that|this one))?)?|(?:i'?m |i am )?(?:really |honestly )?not (?:really |too |totally )?sure|(?:i'?ll |i )?pass|i don'?t know (?:it|that|this|the answer)|idk|dunno|no idea|i (?:have|got) no idea|no clue|i (?:have|got) no clue|i (?:have|got) nothing|i give up|i quit|give up|i'?m stuck|i am stuck|stuck|i'?m lost on this one|i (?:really )?(?:don'?t|do not) remember|i forgot|i forget|i can'?t remember|i'?m blanking|blanking|beats me|search me|no idea honestly|no clue honestly)(?: (?:honestly|really|tbh|to be honest|man|dude))?$/.test(t);
 }
+/** Number words a spoken answer is made of ("negative three", "two thousand eight hundred fifty", "point five"). */
+const NUM_WORD = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|point|and|a|half|quarter|percent|negative|minus|dollars?|cents?)$/;
+/** What follows a thinking lead ("hold on, ___"), when it is an answer (W2 round 6): a number in digits or words
+ *  (negatives too), a letter, yes or no, or a short word of the lesson's answer, alone or as "it's X" / "I think it's
+ *  X". Anything else (more filler, talk) keeps the line thinking talk. (pure) */
+function answerAfterLead(rest: string, answerKey = ""): boolean {
+  let r = rest.trim().replace(/^(?:please )+|(?: please)+$/g, "").trim();
+  r = r.replace(/^(?:(?:um|uh|hmm+|ok|okay|so|oh|well) )+/, "").replace(/^(?:i think |i guess |maybe |probably )?(?:it'?s |it is |that'?s |that is )?/, "").trim();
+  if (!r || isThinkingTalk(r)) return false;
+  if (/\d/.test(r)) return true;
+  const w = r.split(" ");
+  if (w.some((x) => /^[a-z]/.test(x)) && w.every((x) => NUM_WORD.test(x)) && w.some((x) => !/^(?:and|a|point|percent|negative|minus|dollars?|cents?)$/.test(x))) return true;
+  if (/^[a-h]$/.test(r)) return true;
+  if (/^(?:yes|yeah|yep|yup|no|nope|nah)$/.test(r)) return true;
+  // (a short word of the lesson's answer: "hold on, price" to "...? Price")
+  const k = String(answerKey ?? "");
+  const ans = k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "";
+  if (w.length <= 3 && ans.trim()) {
+    const kw = keyWords(ans);
+    if (w.some((x) => x.length >= 2 && kw.has(x))) return true;
+  }
+  return false;
+}
 /** Talk that is never an answer, whatever was asked: thinking, stalling, giving up, sorry, thanks, room talk. (pure) */
-function neverAnswer(lower: string): boolean {
+function neverAnswer(lower: string, answerKey = ""): boolean {
   const t = lower.replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (givesUp(t)) return true;
-  // (a thinking lead with a number after it is the answer: "hold on, 2850", W2 round 5)
+  // (a thinking lead with an answer after it is the answer: "hold on, 2850", W2 round 5; "hold on, twelve", "let me
+  // think, price", "hold on, b", W2 round 6)
   const think = t.match(/^(?:(?:hold on|hang on|wait|uh|um|hmm|ok|okay|so|oh)\s*)*(?:let me (?:think|see|check|look|figure|work|try|do)|let me think about it|i'?m (?:still )?(?:thinking|working|figuring|trying|not ready|not done|getting there)|i am (?:still )?(?:thinking|working)|(?:still )?(?:thinking|working on it|working it out|figuring it out)|give me (?:a )?(?:sec|second|minute|moment|bit)|just a (?:sec|second|minute|moment)|one (?:sec|second|moment|minute)|not yet|almost|hold on|hang on)\b/);
-  if (think && !/\d/.test(t.slice(think[0].length))) return true;
+  if (think && !answerAfterLead(t.slice(think[0].length), answerKey)) return true;
   if (/^(?:sorry|pardon|excuse me|my bad)\b|\b(?:thanks|thank you|thx|ty)\b|\bmakes sense\b|^i think so$|^i guess so$|^brb$|^be right back\b/.test(t)) return true;
   // (asks about his voice: "louder", "speak up")
   if (/^(?:louder|quieter|softer|speak up|talk louder|turn (?:it )?(?:up|down)|volume (?:up|down)|i can'?t hear you|can'?t hear you)$/.test(t)) return true;
@@ -345,15 +370,18 @@ export function spokenAnswer(raw: string, key: { answerKey?: string; problemText
   if (talkSpeedAsked(lower) !== null && !(isBareSpeed(lower) && (!keyed || hasSignal(lower.replace(/^too /, ""), keyText)))) return null;
   // "the answer is 42 because…" / "I got 0.69": what comes after it, whatever the length (as before)
   const strong = lower.match(/(?:the answer is|answer is|my answer is|i got|i get)\s+(.+)/);
-  if (strong && !neverAnswer(strong[1])) return text.slice(text.length - strong[1].length).trim();
-  if (neverAnswer(lower) || roomTalk(lower, keyText)) return null;
+  if (strong && !neverAnswer(strong[1], key.answerKey)) return text.slice(text.length - strong[1].length).trim();
+  if (neverAnswer(lower, key.answerKey) || roomTalk(lower, keyText)) return null;
   if (/\bpart\b/.test(lower)) return null; // ("part c" moves; "I got 4500 for part d" above still answers)
-  // (W2 round 5: "I'd say 2850", "I believe it's 2,850", "hold on, 2850": the answer after the lead)
-  const body = lower.replace(/^(?:(?:so|ok|okay|um|uh|well|yeah|hmm|alright|oh|milo|i think|i guess|maybe|probably|i'?d say|i would say|i believe|i reckon|i'?m guessing|i'?d guess|my guess is|i'?m thinking|wait|hold on|hang on),? )*/, "");
+  // (W2 round 5: "I'd say 2850", "I believe it's 2,850", "hold on, 2850": the answer after the lead; round 6: "let me
+  // think, price", "one sec, twelve", "not yet, twelve")
+  const body = lower.replace(/^(?:(?:so|ok|okay|um|uh|well|yeah|hmm|alright|oh|milo|i think|i guess|maybe|probably|i'?d say|i would say|i believe|i reckon|i'?m guessing|i'?d guess|my guess is|i'?m thinking|wait|hold on|hang on|let me (?:think|see)|one (?:sec|second)|give me (?:a )?(?:sec|second)|just a (?:sec|second)|not yet),? )*/, "");
   const weak = body.match(/^(?:it'?s|it is|that'?s|that is|equals)\s+(.+)/);
   const ans = weak ? weak[1] : body;
+  // (a reaction after a lead is still a reaction: "wait, lol", "hmm, that's crazy", W2 round 6)
+  if (ans !== lower && reactionTalk(ans, keyText, yesNoCheck(key.answerKey ?? ""))) return null;
   // (with his question known, a bare yes or no goes to the grader: "does a lower churn rate raise CLV?")
-  if (!ans || (NOT_AN_ANSWER.test(ans) && !(keyed && YES_NO.test(ans))) || ASKS.test(ans) || neverAnswer(ans) || roomTalk(ans, keyText)) return null;
+  if (!ans || (NOT_AN_ANSWER.test(ans) && !(keyed && YES_NO.test(ans))) || ASKS.test(ans) || neverAnswer(ans, key.answerKey) || roomTalk(ans, keyText)) return null;
   // room talk about himself or someone else ("I hate accounting", "my mom's calling", "we're getting pizza")
   if (!weak && /^(?:i|i'm|im|i've|i'll|i'd|me|my|mine|we|we're|you|you're|he|she|they|mom|mom's|dad|dad's|bro|dude)\b/.test(ans)) return null;
   if (ans.split(" ").length > 7) return null; // (a longer line is talk, not an answer)
@@ -377,11 +405,14 @@ function move(st: LessonState, nav: Nav): LessonDo {
  *  talk: it is the answer (W2 round 5); a number in words is not a piece of thinking talk either ("hmm, twelve"). (pure) */
 export function isThinkingTalk(text: string): boolean {
   if (/\d/.test(String(text ?? ""))) return false;
-  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!t) return false;
-  const BIT = String.raw`(?:hmm+|hm+|mm+|um+|uh+|uhh+|er+|okay|ok|alright|all right|so|well|oh|let me think|let me see|let me think about it|let me figure it out|let me work it out|one sec|one second|one moment|a sec|a second|just a sec|just a second|give me a sec|give me a second|give me a minute|thinking|i'?m thinking|still thinking|i'?m still thinking|i'?m working on it|working on it|wait|hold on|hang on|hold up|let me check|let me check that|let me do the math|let me do the maths|let me calculate|let me calculate it|let me count|let me try|let me look|let me figure this out|let me work this out|let me think about that|let me see here|one minute|just a minute|give me a moment|give me one sec|give me one second)`;
+  // ("please" at either end is trimmed, as isStop and the Mac's command check do: "hold on please", W2 round 6)
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim().replace(/^(?:please )+/, "").replace(/(?: please)+$/, "");
+  if (!t || t === "please") return false;
+  const BIT = String.raw`(?:hmm+|hm+|mm+|um+|uh+|uhh+|er+|okay|ok|alright|all right|so|well|oh|let me think|let me see|let me think about it|let me figure it out|let me work it out|one sec|one second|one moment|a sec|a second|just a sec|just a second|give me a sec|give me a second|give me a minute|thinking|i'?m thinking|still thinking|i'?m still thinking|i'?m working on it|working on it|wait|hold on|hang on|hold up|let me check|let me check that|let me do the math|let me do the maths|let me calculate|let me calculate it|let me count|let me try|let me look|let me figure this out|let me work this out|let me think about that|let me see here|one minute|just a minute|give me a moment|give me one sec|give me one second|not yet|not ready yet|i'?m not ready)`;
   return new RegExp(`^${BIT}(?: ${BIT})*$`).test(t);
 }
+/** Reaction phrases that could, in some lesson, be the answer itself ("a little or a lot? A lot", W2 round 6). */
+const REACTION_PHRASES = ["a lot of money", "a lot of work", "a lot", "so much", "messed up"];
 /** Words a reaction is made of that could, in some lesson, be the answer itself ("wild" type, "cool" slowly). */
 const REACTION_ADJ = "crazy wild cool insane nuts funny weird interesting awesome amazing neat sick dope hilarious great nice lit fire wack whack cursed dumb hard difficult confusing annoying boring tough".split(" ");
 /** A reaction or small talk, never an answer (W2 round 5): "lol", "haha", "wow", "that's crazy", "that's so cool",
@@ -391,7 +422,7 @@ const REACTION_ADJ = "crazy wild cool insane nuts funny weird interesting awesom
 export function reactionTalk(text: string, keyText = "", yesNo = false): boolean {
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t || /\d/.test(String(text ?? ""))) return false;
-  const LEAD = String.raw`(?:oh|ah|aw|aww+|man|dude|bro|yo|ok|okay|um|uh|wow|omg|haha+|lol|ugh+)`;
+  const LEAD = String.raw`(?:oh|ah|aw|aww+|man|dude|bro|yo|ok|okay|um|uh|wow|omg|haha+|lol|ugh+|wait|hmm+|hm+|hold on|hang on|well)`; // ("wait, lol", W2 round 6)
   const ADJ = String.raw`(?:crazy|wild|cool|insane|nuts|funny|weird|interesting|awesome|amazing|neat|sick|dope|hilarious|great|nice|lit|fire|wack|whack|cursed|messed up|dumb|wild man|crazy man)`;
   const MOOD = String.raw`(?:hard|difficult|confusing|annoying|boring|tough|a lot|so much)`;
   const SUBJ = String.raw`(?:this|that|it|math|accounting|marketing|finance|economics|stats|statistics|this class|this problem|this one|homework|school)`;
@@ -401,8 +432,11 @@ export function reactionTalk(text: string, keyText = "", yesNo = false): boolean
   const TAIL = String.raw`(?:lol|haha+|man|dude|bro|tho|though|honestly|ngl|okay|ok|what)`;
   if (!new RegExp(`^(?:${LEAD} )*${CORE}(?: ${TAIL})*$`).test(t)) return false;
   // (an adjective of his question, the lesson's answer or the problem: it may be the answer)
-  const key = new Set(String(keyText ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").split(" ").filter(Boolean));
-  return !t.split(" ").some((w) => REACTION_ADJ.includes(w) && key.has(w));
+  const keyLine = String(keyText ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const key = new Set(keyLine.split(" ").filter(Boolean));
+  if (t.split(" ").some((w) => REACTION_ADJ.includes(w) && key.has(w))) return false;
+  // (a whole reaction phrase the key uses, W2 round 6: "that's a lot" when the answer is "a lot")
+  return !REACTION_PHRASES.some((p) => ` ${t} `.includes(` ${p} `) && ` ${keyLine} `.includes(` ${p} `));
 }
 
 /** What a line surely means, decided on this Mac with no AI. null = the wording needs the router.
@@ -556,6 +590,21 @@ export function answerWait(prev: AnswerWait, ev: WaitEvent): AnswerWait {
  *  look fills check_question late, on the same object, so it is never saved when the lesson starts). (pure) */
 export function finishEvent(lesson: { check_question?: string | null } | null | undefined, mode: "teach" | "help" | "do", opts: { outro?: string } = {}): WaitEvent {
   return { kind: "finish", mode, check: !!String(lesson?.check_question ?? "").trim(), section: !!opts.outro };
+}
+/** The skips ahead in a row (W2 round 6): the runs each one ended, and the run the last one started. Any other run
+ *  change between two skips (a new look, a close) breaks the chain: the next skip starts a new one. */
+export type SkipChain = { readonly runs: readonly number[]; readonly end: number };
+export const NO_SKIPS: SkipChain = Object.freeze({ runs: Object.freeze([]) as readonly number[], end: -1 });
+/** A skip ahead ended run `from` and started run `to`. It joins the chain when the chain's last skip started `from`
+ *  (nothing else changed the run in between); otherwise it starts a new chain. (pure) */
+export function skipChain(prev: SkipChain, from: number, to: number): SkipChain {
+  const runs = prev && prev.end === from ? [...prev.runs, from] : [from];
+  return Object.freeze({ runs: Object.freeze(runs), end: to });
+}
+/** Is run `id` one the lesson up now (`now`) only skipped ahead from? True when id !== now and every run change from
+ *  id to now was a skip ahead: the fast look's merge may still fill in that lesson's check question and answer. (pure) */
+export function onlySkips(chain: SkipChain, id: number, now: number): boolean {
+  return id !== now && !!chain && chain.end === now && chain.runs.includes(id);
 }
 /** "Your turn" and the wait for his check question (W2 round 5). The lesson is finished by finish() (the run ended),
  *  and its check question can be known before that or only after it: the fast look's run can end on its "done"

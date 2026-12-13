@@ -11,7 +11,7 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
-import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isResume, isStop, isThinkingTalk, MISSED, NO_OFFER, NO_TURN, NO_WAIT, NOTHING_TO_RESUME, otherProblem, resumeSpot, turnPending, walkOffer, walkReply, yourTurn, type AnswerWait, type LessonDo, type TurnState, type WaitEvent, type WalkOffer } from "../main/lessonDecider";
+import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isDoIt, isResume, isStop, isThinkingTalk, MISSED, NO_OFFER, NO_SKIPS, NO_TURN, NO_WAIT, NOTHING_TO_RESUME, onlySkips, otherProblem, resumeSpot, skipChain, turnPending, walkOffer, walkReply, yourTurn, type AnswerWait, type LessonDo, type SkipChain, type TurnState, type WaitEvent, type WalkOffer } from "../main/lessonDecider";
 import { isEcho, isEchoOfAny } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
@@ -601,12 +601,13 @@ export default function App() {
     awaitNote(w);
     walkRef.current = walkOffer(walkRef.current, w);
   };
-  /** The last skip ahead: the run it ended and the run it started. The fast look's merge still fills in the check
-   *  question and the answer of the lesson that is up when the only change since was this skip (W2 round 5). */
-  const skipFrom = useRef<{ from: number; to: number } | null>(null);
+  /** The skips ahead in a row: the runs they ended and the run the last one started. The fast look's merge still
+   *  fills in the check question and the answer of the lesson that is up when every run change since its look was a
+   *  skip ahead (W2 round 5; round 6: two skips in a row, lessonDecider.skipChain). */
+  const skipFrom = useRef<SkipChain>(NO_SKIPS);
   /** (for the log: did the lesson have a check question at that moment) */
   const checkKnown = (fe: WaitEvent) => fe.kind === "finish" && fe.check;
-  const skippedOnly = (id: number) => id !== runId.current && skipFrom.current?.from === id && skipFrom.current.to === runId.current;
+  const skippedOnly = (id: number) => onlySkips(skipFrom.current, id, runId.current);
   /** "Want me to walk through it?" after a second wrong answer: a short spoken yes gets a new explanation. Any lesson
    *  move closes it (lessonDecider.walkOffer). */
   const walkRef = useRef<WalkOffer>(NO_OFFER);
@@ -1830,7 +1831,7 @@ export default function App() {
     if (!lesson) return;
     const from = runId.current;
     runId.current++;
-    skipFrom.current = { from, to: runId.current };
+    skipFrom.current = skipChain(skipFrom.current, from, runId.current);
     hush();
     setBubble(null);
     setRevealed(lesson.steps.length);
@@ -5630,10 +5631,12 @@ export default function App() {
     window.milo.quietLog(60_000);
     let d = decideOnMac(text, st);
     let rt: MiloRoute | null = null;
-    // his check question is waiting: a short reply that is an answer is graded on this Mac, with no router call (W2)
+    // his check question is waiting: a short reply that is an answer is graded on this Mac, with no router call (W2).
+    // A request for the answer ("just tell me", "just tell me the answer") is decided here too: with no name it can
+    // only be "say Milo, do it" (or do it, from typed text), whatever the router said (W2 round 6: no new router call)
     if (!d && st.awaitingAnswer) {
       const a = decideLesson(text, st, null, { trusted: false, fromText: canDoFromText() });
-      if (a.do === "answer") d = a;
+      if (a.do === "answer" || (isDoIt(text) && (a.do === "say" || a.do === "do_it"))) d = a;
     }
     if (!d) {
       setMood("thinking");

@@ -263,7 +263,9 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     if (short && /^(no|nope|nah|don'?t|cancel|stop|never ?mind|wait)\b/.test(t)) return { kind: "no" };
   }
 
-  if (/^(stop|shh+|quiet|be quiet|pause|hold on|wait)\b/.test(t) && t.split(/\s+/).length <= 3) return { kind: "hush" };
+  // (W2 round 6: while he waits on the answer, a thinking lead with an answer after it, "hold on, twelve" / "hold on,
+  // 2850", is the answer, never a hush. A bare "hold on" is still a hush; outside the wait, as before.)
+  if (/^(stop|shh+|quiet|be quiet|pause|hold on|wait)\b/.test(t) && t.split(/\s+/).length <= 3 && !(ctx.inLesson && ctx.awaitingAnswer && /^(hold on|wait)\b/.test(t) && spokenAnswer(text, key(ctx)) !== null)) return { kind: "hush" };
 
   if (ctx.inLesson) {
     if (/^(close|done|that'?s (all|it)|thanks|thank you|go away|bye|never ?mind|i'?m good|all good|got it)\b/.test(t))
@@ -286,7 +288,7 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
 
     if (/(more like (this|that)|practice|another one like|more problems|quiz me|give me (some )?more)/.test(t)) return { kind: "practice" };
     if (/\bcopy\b/.test(t)) return { kind: "copy" };
-    if (/((show|tell|give) me the answer|what'?s the answer|reveal|just the answer)/.test(t)) return { kind: "show" };
+    if (/((show|tell|give) me the answer|what'?s the answer|reveal|just the answer)/.test(t) || /^(?:(?:ok|okay|so|please) )*just (?:tell|give) me(?: it| that| already)?$/.test(t)) return { kind: "show" }; // ("just tell me": as "just tell me the answer", W2 round 6)
     if (/(repeat|say (that|it) again|come again|what did you say|one more time)/.test(t)) return { kind: "repeat" };
     if (/(^skip|next step|go faster|hurry|speed (it )?up|keep going)/.test(t)) return { kind: "skip" };
 
