@@ -12,7 +12,7 @@ import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
 import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isDoIt, isResume, isStop, isThinkingTalk, MISSED, NO_OFFER, NO_SKIPS, NO_TURN, NO_WAIT, NOTHING_TO_RESUME, onlySkips, otherProblem, resumeSpot, skipChain, turnPending, walkOffer, walkReply, yesNoCheck, yourTurn, type AnswerWait, type LessonDo, type SkipChain, type TurnState, type WaitEvent, type WalkOffer } from "../main/lessonDecider";
-import { isEcho, isEchoOfAny } from "./echo";
+import { affirmsHisQuestion, isEcho, isEchoOfAny, lessonLineEcho } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
 import { BoxFollower, PAGE_CHANGED_LINE, placed, scrollBackLine, scrollToPartLine, seen, type FollowView } from "./boxFollow";
@@ -917,6 +917,7 @@ export default function App() {
     if ((inClassRef.current && !opts.loud) || Date.now() < homeQuietUntil.current) {
       setBubble(text);
       bb("say_quiet", { text: text.slice(0, 80) });
+      ears.current?.answerAsked(null); // (L3: a check line shown on screen only opens no answer window, now or later)
       await sleep(Math.max(opts.minMs ?? 1400, text.split(/\s+/).length * 300));
       return;
     }
@@ -1263,6 +1264,9 @@ export default function App() {
           if (mine()) await say(opts.outro);
         } else {
           setMood("happy");
+          // (L3, Dec 12, Jake: a short answer within 5 s after "Your turn" counts without "Milo": the window opens right
+          // before his check line, by voice only, as before the W2 merge)
+          if (turn.say && L.check_question && byVoice && /^Your turn/.test(turn.say)) ears.current?.answerAsked({ question: L.check_question, answer: String(L.answer ?? "") });
           if (turn.say) await say(turn.say); // ("Your turn. What do you get?", or "That's the move!" with no check question)
         }
         if (!mine()) return;
@@ -1639,6 +1643,8 @@ export default function App() {
         bb("lesson_turn", { at: "merge", check: !!String(cur.check_question ?? "").trim(), said: !!o.say, skipped });
         if (o.say && id === runId.current) {
           setMood("happy");
+          // (L3: the late "Your turn" opens the same 5 s answer window, right before the check line, by voice only)
+          if (cur.check_question && byVoice && /^Your turn/.test(o.say)) ears.current?.answerAsked({ question: cur.check_question, answer: String(cur.answer ?? "") });
           await say(o.say);
           if (id === runId.current && finishCtx.current.lesson === cur) {
             setBubble(null);
@@ -5682,14 +5688,16 @@ export default function App() {
     // (Third pass, Dec 9: "stop" means the whole line is a stop, not a line that starts with "wait" (his own
     // "Wait, why do we divide by n minus one?" came back and was let through); and a line he began to speak
     // during is checked like one said over him.)
+    // (L1, Dec 12: the rule is one pure function, lessonLineEcho in ./echo.ts. A reply in the first 1.5 s that is
+    // only a piece of one of his recent lines is his echo, whatever his last line was; one that quotes him after a
+    // word of its own ("wait", "yes"), or picks one of the two things he offered, is the student's.)
     const over = heard ? heard.over || !!heard.hisVoice : true;
-    const stopWord = isStop(text);
-    const echoPossible = over ? !stopWord : (heard?.sinceHim ?? 0) < 1500 && !stopWord && !decideOnMac(text, st);
     // His own words coming back through the mic are not the student's (this road has no other echo check). He
     // was not really interrupted: he finishes his line and goes on, and the bar to interrupt him goes above how
     // loud his own voice just proved to be.
-    if (how === "barge" && echoPossible && isEchoOfAny(text, saidRecent.current)) {
+    if (how === "barge" && lessonLineEcho(text, saidRecent.current, heard, st)) {
       bb("ignored_own_echo", { how: "lesson_line", chars: text.length, over });
+      ears.current?.echoed(); // (same tick: that line gives back the no-name reply it used; L1-b)
       if (heard ? heard.over : true) ears.current?.selfInterrupted(); // (only a line said over him says anything about how loud his voice is here)
       if (!interrupted.current) return;
       interrupted.current = false;
@@ -5702,7 +5710,9 @@ export default function App() {
       return;
     }
     window.milo.quietLog(60_000);
-    let d = decideOnMac(text, st);
+    // ("ok, ready for part c" while he waits on "Ready for part C?": a yes said back with his words. Only his ready
+    // line: after "What's the next step?" an "okay, what's the next step" is no yes. L1, Dec 12.)
+    let d = decideOnMac(how === "barge" && affirmsHisQuestion(text, saidRecent.current, st) ? "yes" : text, st);
     let rt: MiloRoute | null = null;
     // his check question is waiting: a short reply that is an answer is graded on this Mac, with no router call (W2).
     // A request for the answer ("just tell me", "just tell me the answer") is decided here too: with no name it can
@@ -6507,6 +6517,8 @@ export default function App() {
             bb("route_instant", { kind: "hush", how: "heard_no_name" });
             return void pauseLessonRef.current();
           }
+          // (L2, Dec 12: controlLine keeps the side-talk rule itself: "back up" / "again" with no name move nothing
+          // unless he is waiting on his own question)
           const ctl0 = ctx ? controlLine(text, ctx.waiting) : null;
           const ctl = ctl0 && (!ctx?.single || ctl0.kind === "repeat") ? ctl0 : null; // (no parts: no moves)
           if (ctl && partCtl.current) {

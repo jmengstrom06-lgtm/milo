@@ -73,7 +73,7 @@ contextBridge.exposeInMainWorld("milo", {
   saveClip: (wav: ArrayBuffer, addressed: boolean) => ipcRenderer.send("milo:save-clip", wav, "", addressed),
   /** "Hey Milo" checked ON this Mac: "woke" | "no" | "unavailable". */
   wakePrepare: () => ipcRenderer.invoke("milo:wake-prepare"),
-  wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; single?: boolean; answering?: boolean; barged?: boolean; about?: string } | null) => ipcRenderer.invoke("milo:wake-check", wav, cmds ?? null),
+  wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; single?: boolean; answering?: boolean; barged?: boolean; about?: string; answer?: { question: string; answer: string }; answerOnly?: boolean } | null) => ipcRenderer.invoke("milo:wake-check", wav, cmds ?? null),
   partDo: (a: { problem: string; topic: string; part: string; taught: string; mode?: "teach" | "help" | "do" }) => ipcRenderer.invoke("milo:part-do", a),
   /** One mic frame for the wake engine on this Mac (16 kHz float); answers a hit, if "Milo" just ended. */
   wakeFeed: (pcm: ArrayBuffer, at: number) => ipcRenderer.invoke("milo:wake-feed", pcm, at),
