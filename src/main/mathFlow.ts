@@ -75,8 +75,9 @@ export const partCheckOpts = (part: string, steps: Step[]) => ({ steps: steps.ma
 /** milo:part-do's check, for the headless Milo: always the calculator (Dec 8 to 9: a shortcut that let a part's
  *  answer stand on its lesson's check handed over wrong answers as checked; it is gone). steps = null: a mismatch
  *  (or no steps), so the caller looks again the full way, never a wrong answer said as checked. Could not be
- *  checked: he says so, as a lesson does. main.ts milo:part-do runs the same three lines with the same text, steps and
- *  line from here; its own copy of them stays in the handler, where tests/lessonLine.test.ts pins them. */
+ *  checked: he says so, as a lesson does. main.ts milo:part-do imports partCheckText, partCheckOpts and PART_UNCHECKED
+ *  from here and runs the same three steps (check, mismatch, unchecked line) in its own handler, where
+ *  tests/lessonLine.test.ts pins them. */
 export async function checkPartMath(topic: unknown, problem: string, part: string, steps: Step[], answer: string): Promise<{ status: MathVerdict["status"]; steps: Step[] | null }> {
   const v = await checkMath(partCheckText(topic, problem, part, steps), answer, undefined, undefined, problem, partCheckOpts(part, steps)).catch(() => ({ status: "unchecked" as const }));
   if (v.status === "mismatch" || !steps.length) return { status: v.status, steps: null };

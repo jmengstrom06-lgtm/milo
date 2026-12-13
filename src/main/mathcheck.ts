@@ -900,12 +900,20 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
         const an = analyze(t, A.nums, s, e);
         put(ords[k], evalPart(ords[k], resultsOf(an, true, printedNums).map((i) => an.ns[i]), an.ns, true));
       });
-    // with a lesson on exactly one part, a list may speak for the OTHER parts only when every item is a bare value (a
-    // number with an optional sign, currency, percent or one unit word: "2.04 s; 20.4 m; 4.08 s", "$407, $800"). A
-    // comma or semicolon inside a one-part answer ("$800, which is 8% of $10,000", "rise 2.04 s; fall 2.04 s; total
-    // 4.08 s") is not a list: the lesson's own part decides
-    const BARE = /^\s*[-+\u0001]?\s*\$?\s*[-+\u0001]?\s*\d[\d.,]*(?:e[+-]?\d+)?\s*(?:%|[A-Za-z]+(?:\/[A-Za-z]+)?\.?)?\s*$/;
-    const allBare = items.every(([s, e]) => BARE.test(t.slice(s, e)));
+    // with a lesson on exactly one part, a list may speak for the OTHER parts only when every item is a bare value: an
+    // optional approximate prefix ("about", "≈", "~"...), an optional sign and "$", a number, then nothing, "%" or a
+    // REAL unit word ("2.04 s; 20.4 m; 4.08 s", "$407, $800", "about $2,400; about $4,500"). A word that describes the
+    // value ("$800 commission", "2.04 up", "$791 net") is not a unit, and with the lesson on one part a "%" item is
+    // not bare ("8%; $800" is that part's rate and amount). A comma or semicolon inside a one-part answer ("$800,
+    // which is 8% of $10,000", "rise 2.04 s; fall 2.04 s; total 4.08 s") is not a list: the lesson's own part decides.
+    // The prefix is only read here: the value compared is the number ("≈ 4.08" is 4.08).
+    const pctBare = lessonOne === null;
+    const allBare = items.every(([s, e]) => {
+      const m = BARE.exec(t.slice(s, e));
+      if (!m) return false;
+      const u = m[1];
+      return !u || (u === "%" ? pctBare : isUnit(u.replace(/\.$/, "")));
+    });
     if (lined && told === null && (lessonOne === null || allBare)) {
       checkList(idxOrd!);
     } else if (n === 1 && !idxOrd) {
@@ -1109,6 +1117,15 @@ const ownPlaces = (x: number, cap: number) => {
 };
 /** A unit that counts whole things: a count the student wrote whole stays whole ("421,218 units"). */
 const COUNT_UNIT = /^(units?|items?|pieces?|people|persons?|students?|customers?|employees?|workers?|shares?)$/i;
+/** A list item that is a bare value (judge): an optional approximate prefix, sign and "$", a number, then nothing, "%"
+ *  or one word (or "word/word"), which must be a real unit (isUnit). */
+const BARE = /^\s*(?:(?:about|approximately|roughly|around|nearly)\s+|approx\.?\s*|[~≈]\s*)?[-+\u0001]?\s*\$?\s*[-+\u0001]?\s*\d[\d.,]*(?:e[+-]?\d+)?\s*(%|[A-Za-z]+(?:\/[A-Za-z]+)?\.?)?\s*$/i;
+/** The unit words mathcheck knows (the calculator's units, COUNT_UNIT, the scale words, DOLLARS_AFTER) and the time,
+ *  length and data units. Never a word that describes the value ("total", "up", "net", "commission", "increase"). */
+const CALC_UNIT = /^(?:units?|months?|minutes?|ratios?)$/i;
+const MEASURE_UNIT = /^(?:s|secs?|seconds?|ms|min|mins|h|hrs?|hours?|days?|weeks?|wks?|months?|mos?|years?|yrs?|m|meters?|metres?|cm|mm|km|ft|feet|foot|inch(?:es)?|mi|miles?|yds?|yards?|mph|kph|cups?|cans?|bits?|bytes?|kb|mb|gb|tb|kbps|mbps|gbps)$/i;
+const isUnit = (u: string) =>
+  u.split("/").every((w) => CALC_UNIT.test(w) || COUNT_UNIT.test(w) || w.toLowerCase() in SCALES || w.toLowerCase() in SHORT_SCALE || DOLLARS_AFTER.test(w) || MEASURE_UNIT.test(w));
 /** A computed value written like the problem writes it: money to the cent ("$1.71", "$324.70", "$2,400"), a
  *  percent with its sign, other numbers with commas and their own places, up to 4 (4.08, never 4.1 because the
  *  student wrote 4.5), or the places the student wrote when there are more (never a raw float). A count the student
