@@ -347,15 +347,51 @@ describe("S2: discussions and quizzes on a cold read", () => {
 });
 
 // =====================================================================================================
+/** radarAsk (the spoken ask) with every timer faked, as in tests/deadlinesTruth5.test.ts. Times are from the ask's start. */
+async function askRig(last: () => string | null) {
+  vi.useRealTimers();
+  vi.resetModules();
+  vi.useFakeTimers();
+  vi.setSystemTime(MON_NOON);
+  const R = await import("../src/renderer/radar");
+  const t0 = Date.now();
+  const said: { t: number; line: string }[] = [];
+  const think: { t: number; on: boolean }[] = [];
+  const h = R.radarAsk({ say: (line) => said.push({ t: Date.now() - t0, line }), thinking: (on) => think.push({ t: Date.now() - t0, on }), lastList: last });
+  const at = async (ms: number) => vi.advanceTimersByTimeAsync(Math.max(0, ms - (Date.now() - t0)));
+  const notThinking = () => think.length === 0 || think[think.length - 1].on === false;
+  return { R, h, said, at, notThinking };
+}
+/** No count, no "Nothing due", no "all caught up" (Truth5's noClaim). */
+function noClaim(line: string, why: string) {
+  expect(line, `${why}: states a count while items are pending`).not.toMatch(/\b(\d+ things|one thing)\b/i);
+  expect(line, `${why}: says "Nothing due" while items are pending`).not.toMatch(/nothing due/i);
+  expect(line, `${why}: says "all caught up" while items are pending`).not.toMatch(/caught up/i);
+}
+
 describe("S3: a slow D2L at the 3 s cutoff", () => {
+  // Why the time bound moved (Dec 12): this case used to ask the no-deadline re-ask to land within 5 s. Round 5's rule
+  // (tests/deadlinesTruth5.test.ts B2) says a no-deadline read that joins a running one waits for the FULL list and
+  // never gets pending items; at 700 ms per GET the full list lands at about 9.6 s, so both could not pass. Jake
+  // approved the change on Dec 12 at 6:49 pm. The 5 s raw-latency bound is replaced by two stricter ones:
+  //   (a) correctness: the re-ask gets the whole truth (no pending, nothing still being checked, turned-in Homework 6
+  //       not listed, everything due listed), from the same shared read (no extra GETs), within 15 s;
+  //   (b) what the student hears (radarAsk, the clock Truth5 uses): the slow line by 3.5 s, then the full list through
+  //       the live ask before its 14 s end, and never a count or "Nothing due" while items are pending.
   it("each GET takes 700 ms: at 3 s the answer says D2L is slow (not 'can't reach'); the read already running is used when it lands", async () => {
     const full = await oneReadGets();
-    const b = await boot();
+    const seed = copy(springSeed);
+    course(seed, "ACCT").assignments.find((a) => a.name === HW6)!.submitted = { day: -1, at: "20:00" }; // turned in Sunday
+    const b = await boot(seed);
     net.slowMs = 700;
     const t0 = performance.now();
-    const first = await b.CD.dueRead(b.portal, b.now, { progress: () => {}, deadlineMs: 3000 }).then(
-      () => ({ ok: true as const, msg: "", ms: performance.now() - t0 }),
-      (e: Error) => ({ ok: false as const, msg: String(e?.message ?? e), ms: performance.now() - t0 })
+    let checkingAt = -1;
+    const progress = () => {
+      if (checkingAt < 0) checkingAt = performance.now() - t0;
+    };
+    const first = await b.CD.dueRead(b.portal, b.now, { progress, deadlineMs: 3000 }).then(
+      (r) => ({ ok: true as const, msg: "", ms: performance.now() - t0, pending: r.pending }),
+      (e: Error) => ({ ok: false as const, msg: String(e?.message ?? e), ms: performance.now() - t0, pending: 0 })
     );
     if (!first.ok) {
       expect(first.ms, "the quick answer comes by the 3 s bar").toBeLessThan(3400);
@@ -366,10 +402,45 @@ describe("S3: a slow D2L at the 3 s cutoff", () => {
     // the App asks again right away (scanRadar after a timeout): that must be the same read, not a new one
     const again = await b.CD.dueRead(b.portal, b.now);
     const landed = performance.now() - t0;
-    for (const t of springTruth.dueThisWeek) expect(titles(again.items), "the full list").toContain(t);
+    for (const t of springTruth.dueThisWeek.filter((x) => x !== HW6)) expect(titles(again.items), "the full list").toContain(t);
     expect(titles(again.items)).toContain(HW3);
-    expect(landed, "the list lands when the first read does (~3.5 s), not after a second full read (~6.5 s)").toBeLessThan(5000);
+    // (a) correctness: the re-ask has no deadline, so it waits for the full list (Truth5 B2)
+    expect(again.pending, "the re-ask never gets pending items").toBe(0);
+    expect(again.covers.checking ?? [], "nothing still being checked").toEqual([]);
+    expect(titles(again.items), "Homework 6 is turned in: not listed").not.toContain(HW6);
+    for (const t of springTruth.testsThisWeek) expect(titles(again.items), "the full list (tests)").toContain(t);
+    expect(again.items.find((x) => x.title === HW3)!.checked, "Homework 3's status was read").toBe(true);
+    expect(landed, `the full list lands with the shared read (~9.6 s at 700 ms per GET; took ${Math.round(landed)} ms), not after a second full read`).toBeLessThan(15000);
     expect(net.log.length, `D2L GETs for the cutoff + the re-ask (one read is ${full})`).toBeLessThanOrEqual(full);
+
+    // (b) what the student hears: App's spoken ask on radarAsk's clock, replayed at the times measured above
+    const r = b.R.mergeScan(b.R.emptyRadar(), again.items, b.now, { via: "d2l", covers: again.covers });
+    const k = await askRig(() => null);
+    const line = k.R.dueLine(r, b.now, 7);
+    expect(line, "the full line: the truth, 12 things this week (Homework 6 turned in)").toMatch(/^12 things this week/);
+    expect(line, "Homework 3: past due").toMatch(new RegExp(`Also past due: ${HW3}`));
+    expect(line).not.toMatch(/couldn'?t check|still checking/i);
+    if (checkingAt >= 0) {
+      await k.at(checkingAt);
+      k.h.progress();
+    }
+    await k.at(first.ms);
+    const how = k.R.askOutcome(first.ok ? { ok: true, pending: first.pending } : { ok: false, timeout: /slow/i.test(first.msg), text: first.msg });
+    expect(["slow", "pending"], `askOutcome at ${Math.round(first.ms)} ms`).toContain(how);
+    k.h.slow(); // App: "slow" re-asks (scanRadar again), "pending" waits for later; either way the ask waits
+    await k.at(landed);
+    k.h.landed(line); // the re-ask (or later) hands the full list to the live ask
+    await k.at(30000);
+    const slow = k.said.find((s) => s.line === k.R.SLOW_LINE);
+    expect(slow, "the slow line is said").toBeTruthy();
+    expect(slow!.t, "the slow line by 3.5 s").toBeLessThanOrEqual(3500);
+    const spoken = k.said.filter((s) => s.line === line);
+    expect(spoken.length, "the full list is spoken once").toBe(1);
+    expect(spoken[0].t, "the full list is spoken inside the ask's clock").toBeLessThan(k.R.ASK_END_MS);
+    for (const s of k.said.filter((x) => x.line !== line)) noClaim(s.line, `said at ${s.t} ms: "${s.line}"`);
+    const still = landed >= k.R.ASK_STILL_MS ? [k.R.STILL_LINE] : [];
+    expect(k.said.map((s) => s.line), "Checking D2L, the slow line, then the full list; nothing else").toEqual([...(checkingAt >= 0 ? [k.R.CHECKING_LINE] : []), k.R.SLOW_LINE, ...still, line]);
+    expect(k.notThinking(), "not left thinking").toBe(true);
   }, 60000);
 
   it("guard: when D2L's calendar can't be read the read fails (never an empty list read as 'all caught up')", async () => {
