@@ -61,7 +61,7 @@ import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
 import { checkMath } from "./mathcheck";
-import { checkLessonMath, checkStreamedMath, PART_UNCHECKED, partCheckText } from "./mathFlow";
+import { checkLessonMath, checkStreamedMath, PART_UNCHECKED, partCheckOpts, partCheckText } from "./mathFlow";
 import { COULDNT } from "./verify";
 import { postProof } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
@@ -873,7 +873,7 @@ ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknow
   // same numbers. It is gone. Speed for this comes from somewhere that cannot be wrong.)
   // the same calculator check a lesson gets; a mismatch means the caller looks again the full way (never a wrong answer said as checked)
   // (the text and the line come from src/main/mathFlow.ts, shared with the fake-student harness)
-  const v = await checkMath(partCheckText(a.topic, problem, part, steps), answer, undefined, undefined, problem).catch(() => ({ status: "unchecked" as const }));
+  const v = await checkMath(partCheckText(a.topic, problem, part, steps), answer, undefined, undefined, problem, partCheckOpts(part, steps)).catch(() => ({ status: "unchecked" as const }));
   bb("lesson", "part_do", { ok: v.status !== "mismatch", part, steps: steps.length, math: v.status, ms: Date.now() - t0 });
   if (v.status === "mismatch" || !steps.length) return { ok: false as const, why: "math" };
   // could not be checked (the calculator was not available): he says so, as a lesson does
