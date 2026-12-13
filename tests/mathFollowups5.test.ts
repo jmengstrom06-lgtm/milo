@@ -216,8 +216,12 @@ function wrongRoads(k: Case, bad: string, describeWhy: string) {
       const redo = spyRedo(L);
       await checkLessonMath({ ok: true, data: L as never }, `do part ${k.part} for me`, undefined, redo.fn);
       expect(redo.calls, describeWhy).toHaveLength(1);
-      expect(redo.calls[0]).toMatch(new RegExp(`part ${bad}\\b`));
-      expect(redo.calls[0]).not.toMatch(other);
+      // the request starts with the student's own words ("do part e for me"), so only the calculator's added
+      // "(A calculator check ... computed <hint>, which doesn't match ...)" is checked: it names the wrong part only
+      const hint = /\(A calculator check of this problem computed ([\s\S]*?), which doesn't match/.exec(redo.calls[0])?.[1] ?? "";
+      expect(hint, `no calculator check in the redo request: ${redo.calls[0]}`).not.toBe("");
+      expect(hint, describeWhy).toMatch(new RegExp(`\\bpart ${bad}: `));
+      expect(hint, describeWhy).not.toMatch(other);
     }, 30_000);
 
     it(`${tag}: milo:part-do is a mismatch on part ${bad} only`, async () => {
@@ -275,7 +279,7 @@ describe('blocker: a markdown "- " bullet list is read as positive values', () =
 
   // a wrong bullet list is caught on its own wrong part only (never on every part)
   const WRONG: [Case, string][] = [
-    [mk("acct-bankrec, lesson on part b", BANK, BANK_CALC, "b", BANK_B_STEPS, [bullets(["$17,655", "$800"])], [""], true)[0], "b"],
+    [mk("acct-bankrec, lesson on part b", BANK, BANK_CALC, "b", BANK_B_STEPS, [bullets(["$17,655", "$891"])], [""], true)[0], "b"],
     [mk("3-part ball, lesson on part c", BALL, BALL_CALC, "c", BALL_C_STEPS, [bullets(["2.04 s", "25 m", "4.08 s"])], [""], true)[0], "b"],
     [mk("insc-bits, lesson on part c", BITS, BITS_CALC, "c", BITS_C_STEPS, [bullets(["182", "45", "10 minutes", "62"])], [""], true)[0], "b"],
   ];
