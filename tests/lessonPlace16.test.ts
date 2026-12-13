@@ -37,6 +37,16 @@
 //       never starts the on-Mac model download (main.ts:2830: a wake-check that answers "unavailable" fetches it)
 //       from an answer on the reopened mic.
 //   Nit The card_needs_ok refusal (a go the card may not take, App.tsx:6665-6668) is spoken too, with CARD_GO_HOW.
+//   B3  (round 16b; the builder found it, there since d403422) While he waits, spokenAnswer reads room lines such as
+//       "email my professor", "flag that", "call me Jake" as answers; answersHim says yes, so handle sends them to
+//       routeRef, and routeNow runs its own roads first: googleVoice (App.tsx:5054) drafts the email, the flag road
+//       (:4991) flags, the name road (:5247) renames the student, LOCKIN_START starts a lock-in, and every one of them
+//       (the real answers too) is echoed to Home base (window.milo.home.echo) before the answer step (:5510).
+//       CONTRACT: while he waits, an UNTRUSTED line that counts as an answer goes ONLY to grading (gradeAnswer ->
+//       notebook check / window.milo.check): no other window.milo call (home.echo included), no askClasses, getRoute,
+//       name / profile setter, lock-in, flag box or card, and nothing said. (A line that no longer counts as an answer
+//       gets the wait road: decideOnMac's verdict or WAIT_NEEDS_NAME, same no-harm list.) Trusted lines (by name,
+//       push-to-talk, typed) do what they do today.
 //   Guards: everything in lessonPlace3-15 and listenL3 / listenL3b.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -440,6 +450,10 @@ const mount = async (o: { waiting?: boolean; key?: string; problem?: string; noP
     setNameState: rec("setNameState"),
     askClasses: rec("askClasses", async () => {}),
     setFeedback: rec("setFeedback"),
+    // (round 16b: grading (App.tsx gradeAnswer -> notebookRef.current.check) and the lock-in timer, recorded; no lock-in on)
+    notebookRef: ref({ check: rec("grade") }),
+    lockRef: ref({ start: rec("lockStart") }),
+    lockOn: false,
     portal: "https://portal.example.test",
     controlRef: ref(rec("control")),
     startResearchRef: ref(rec("research")),
@@ -996,4 +1010,84 @@ describe("Nit the card_needs_ok refusal is spoken (CARD_GO_HOW)", () => {
     expect(w.pendingRef.current?.text, roads16(w)).toBe("open my notes");
     expect(saysOf(w), `the refusal was not spoken: ${roads16(w)}`).toEqual([CARD_GO_HOW]);
   });
+});
+
+// =================================================================================================================
+// B3 (round 16b). While he waits, a room line read as an answer goes ONLY to grading
+// =================================================================================================================
+/** Room talk that spokenAnswer reads as an answer while he waits (round 16b). */
+const ROOM_ANSWERISH = ["email my professor", "flag that", "call me Jake", "lock in for 25 minutes", "it's like 40 bucks", "so anyway"];
+/** Everything but grading that a line could reach: any window.milo call but the grader's own (milo.check), and App's
+ *  own side effects recorded here. */
+const notGrading = (w: World) => ({
+  milo: w.calls("milo").map((a) => String(a[0])).filter((p) => p !== "milo.check"),
+  askClasses: w.calls("askClasses").map((a) => a[0]),
+  getRoute: w.calls("getRoute").map((a) => a[0]),
+  aiRoute: w.calls("ai_route").map((a) => a[0]),
+  setName: w.calls("setNameState").map((a) => a[0]),
+  lockIn: w.calls("lockStart").map((a) => a[0]),
+  flagBox: w.calls("setFeedback").map((a) => a[0]),
+  card: w.calls("setPendingCmd").map((a) => a[0]),
+});
+const ONLY_GRADING = { milo: [], askClasses: [], getRoute: [], aiRoute: [], setName: [], lockIn: [], flagBox: [], card: [] };
+const roads16b = (w: World) => `${roads16(w)} grade=${JSON.stringify(w.calls("grade").map((a) => a[0]))} lock=${w.calls("lockStart").length}`;
+
+describe("B3 guard: these room lines count as answers while he waits today (spokenAnswer)", () => {
+  it.each(ROOM_ANSWERISH)("'%s'", (line) => {
+    expect(intentOf(line).kind).toBe("answer");
+  });
+});
+
+describe("B3 while he waits, the room's line read as an answer goes ONLY to grading (nothing else on window.milo, no name, no lock-in, no flag, no card)", () => {
+  for (const [plan, multi] of PLANS)
+    it.each(ROOM_ANSWERISH)(`${plan} | 4,500 | '%s'`, async (line) => {
+      // today: answersHim -> handle's answer road -> routeRef -> routeNow, which echoes it to Home base and runs
+      // googleVoice (:5054) / flag (:4991) / name (:5247) / lock-in before the answer step (:5510)
+      const w = await waitingMount(K_NUM, undefined, multi);
+      await roomLine(w, line);
+      await flush();
+      expect(w.calls("routeNow_threw"), "App's routeNow ran without a harness error").toEqual([]);
+      expect(notGrading(w), `'${line}' reached more than grading: ${roads16b(w)}`).toEqual(ONLY_GRADING);
+      const it0 = intentOf(line) as { kind: string; text?: string };
+      if (it0.kind === "answer") {
+        expect(w.calls("grade").map((a) => a[0]), `'${line}' counts as an answer: graded once: ${roads16b(w)}`).toEqual([it0.text]);
+        expect(saysOf(w), `nothing said while it is graded: ${roads16b(w)}`).toEqual([]);
+      } else {
+        // (no longer an answer: the wait road, as any no-name line)
+        const mac = decideOnMac(line, stateOf(w) as St, false);
+        if (mac) expect(w.calls("lessonLine").filter((a) => a[0] === line && a[1] === "mac").length, roads16b(w)).toBe(1);
+        else expect(saysOf(w), roads16b(w)).toEqual([WAIT_LINE]);
+        expect(w.calls("grade"), roads16b(w)).toEqual([]);
+      }
+    });
+});
+
+describe("B3 guards: real answers are still graded; the trusted lines still do their work", () => {
+  for (const [plan, multi] of PLANS) {
+    it.each(["4500", "three", "five hundred"])(`guard: ${plan} | the room's '%s' is graded`, async (line) => {
+      const w = await waitingMount(K_NUM, undefined, multi);
+      await roomLine(w, line);
+      await flush();
+      expect(w.calls("grade").map((a) => a[0]), roads16b(w)).toEqual([line]);
+      expect(routed(w, line), roads16b(w)).toBe(true);
+      expect(waitSays(w), roads16b(w)).toEqual([]);
+    });
+    const work: [string, (w: World) => unknown, unknown][] = [
+      ["email my professor", (w) => w.calls("milo").some((a) => a[0] === "milo.google.draft"), true],
+      ["flag that", (w) => w.calls("milo").some((a) => a[0] === "milo.flag"), true],
+      ["call me Jake", (w) => w.calls("setNameState").map((a) => a[0]), ["Jake"]],
+      ["lock in for 25 minutes", (w) => w.calls("lockStart").length, 1],
+      ["it's like 40 bucks", (w) => w.calls("grade").map((a) => a[0]), ["like 40 bucks"]],
+      ["so anyway", (w) => w.calls("grade").map((a) => a[0]), ["anyway"]],
+    ];
+    for (const how of ["push-to-talk", "by name", "typed"] as const)
+      it.each(work)(`guard: ${plan} | ${how}: '%s' does what it does today`, async (line, did, want) => {
+        const w = await waitingMount(K_NUM, undefined, multi);
+        if (how === "push-to-talk") await pttLine(w, line);
+        else if (how === "by name") await namedLine(w, `Milo, ${line}`);
+        else (w.env.routeRef as { current: (t: string, spoken: boolean) => void }).current(line, false);
+        await flush();
+        expect(did(w), roads16b(w)).toEqual(want);
+      });
+  }
 });
