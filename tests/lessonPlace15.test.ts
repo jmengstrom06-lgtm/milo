@@ -25,6 +25,9 @@
 //         (b) the wording on that mic tells him to press the mic (every nudge said there), and a "Milo" line there
 //             always gets a reply (never the rate limit's silence).
 //       (In this harness the Mac's own check says "woke" for a line with "Milo" in it, and "no" for any other line.)
+//       NOTE for (b): lessonPlace14 B1 pins the reopened mic's nudge as exactly WAIT_NEEDS_NAME (read from App.tsx), so
+//       (b) is reached by changing WAIT_NEEDS_NAME's own words (a separate press-the-mic line only on that mic would
+//       trip lessonPlace14). Both (a) and (b) were tried against lessonPlace3-15 here: all green.
 //       Cases (single-part, reopened mic): "can you repeat that" repeats the question; "Milo, repeat that" repeats it
 //       too; "what time is dinner", then "Milo, what time is dinner": the second is never silent.
 //   S1  The BARE_OK refusal (App.tsx:6648-6655: a bare yes / ok / sure to a card that is not sure, while he waits) is
