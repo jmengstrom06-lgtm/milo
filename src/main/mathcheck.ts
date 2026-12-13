@@ -321,6 +321,8 @@ const ORD_BEFORE = /(?:\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec
 /** Every number in an already normalized text, with its sign, written precision and kind. */
 function scan(t: string): Num[] {
   const out: Num[] = [];
+  // a markdown bullet list: 2 or more lines (or the text) start with "- " ("- $7,200\n- $2,400")
+  const bulleted = (t.match(/(?:^|\n)[ \t]*-[ \t]/g)?.length ?? 0) >= 2;
   for (const m0 of t.matchAll(NUM_RE)) {
     const commaYear = m0[1].includes(","); // "2,000": an amount, never a year
     const m = [m0[0], m0[1].replace(",", ""), m0[2], m0[3]] as const;
@@ -344,8 +346,11 @@ function scan(t: string): Num[] {
         if (/[\n\r\u2028\u2029\v\f\u0085]/.test(t[k])) br = true;
         k--;
       }
+      // a "- " that starts a line (or the text) of a bullet list is a bullet, never a sign ("- $2,400\n- $791"); a
+      // "-" with no space after it is a sign ("- -$6,550", "\n-$6,550"), and so is one lone "- " line
+      const bullet = bulleted && (k < 0 || br) && /[ \t]/.test(t[j + 1] ?? "");
       // a minus right after a number (or a percent) on the same line is a range or a subtraction, never a sign
-      if (k < 0 || br || !/[\d%]/.test(t[k])) {
+      if (!bullet && (k < 0 || br || !/[\d%]/.test(t[k]))) {
         neg = true;
         j = k;
         if (!money && t[j] === "$") {
@@ -919,8 +924,10 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
     // which is 8% of $10,000", "rise 2.04 s; fall 2.04 s; total 4.08 s") is not a list: the lesson's own part decides.
     // The prefix is only read here: the value compared is the number ("≈ 4.08" is 4.08).
     const pctBare = lessonOne === null;
+    // a markdown bullet ("- ") is not part of the item: "- -$6,550" is the bare -$6,550 (as scan() reads it)
+    const bulleted = (t.match(/(?:^|\n)[ \t]*-[ \t]/g)?.length ?? 0) >= 2;
     const allBare = items.every(([s, e]) => {
-      const m = BARE.exec(t.slice(s, e));
+      const m = BARE.exec(bulleted ? t.slice(s, e).replace(/^\s*-[ \t]/, "") : t.slice(s, e));
       if (!m) return false;
       const u = m[1];
       return !u || (u === "%" ? pctBare : isUnit(u.replace(/\.$/, "")));
@@ -932,8 +939,10 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
     const same = (x: number, y: number) => Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x), Math.abs(y));
     const restates = itemVals.some((vs) => vs.some((v) => printedNums.some((g) => same(g, v))));
     const repeats = lined && itemVals.some((vs, k) => itemVals.some((ws, j) => j > k && !same(computed[k], computed[j]) && vs.some((v) => ws.some((w) => same(v, w)))));
-    const listOk = lessonOne === null || (allBare && !restates && !repeats);
-    if (lined && told === null && listOk) {
+    // #180 follow-ups round 5: with answer_part set, the same gate: a full bare list (nothing restated, nothing
+    // repeated) is still judged item by item, so a wrong item on another part is caught on its own part
+    const listOk = (lessonOne === null && told === null) || (allBare && !restates && !repeats);
+    if (lined && listOk) {
       checkList(idxOrd!);
     } else if (n === 1 && !idxOrd) {
       // one computed value and no part structure: the answer states it
