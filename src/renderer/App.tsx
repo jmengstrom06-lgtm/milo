@@ -4809,6 +4809,9 @@ export default function App() {
     return false;
   };
   const routeNow = (text: string, spoken = true) => {
+    // (surely the student's, read once now: typed, clicked, push-to-talk or "Milo" heard. Only such a line may show
+    // or type the answer, W2 round 7)
+    const sureTurn = !spoken || turnTrusted.current;
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
     // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
     const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
@@ -5394,6 +5397,8 @@ export default function App() {
       case "fill": {
         const L = lessonRef.current;
         if (!L) return;
+        // (types the answer: only from a sure line. With no name it could be anyone near the mic, W2 round 7)
+        if (!sureTurn) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
         const ans = L.answer.replace(/\$([^$]+)\$/g, "$1");
         runTask(
           `On the screen, find the answer blank/box for the homework question about "${L.topic}" and type this answer into it (don't submit): ${ans}`
@@ -5430,6 +5435,9 @@ export default function App() {
         gradeAnswer(intent.text, spoken);
         return;
       case "show":
+        // (reveals the answer: only from a sure line, typed, clicked or "Milo, ...". "just tell me" said with no name
+        // could be anyone near the mic, W2 round 7: he says how to ask, and shows nothing)
+        if (!sureTurn) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
         nb?.showAnswer();
         say("Here you go!").then(() => setBubble(null));
         return;

@@ -244,26 +244,88 @@ export function givesUp(text: string): boolean {
 }
 /** Number words a spoken answer is made of ("negative three", "two thousand eight hundred fifty", "point five"). */
 const NUM_WORD = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|point|and|a|half|quarter|percent|negative|minus|dollars?|cents?)$/;
-/** What follows a thinking lead ("hold on, ___"), when it is an answer (W2 round 6): a number in digits or words
- *  (negatives too), a letter, yes or no, or a short word of the lesson's answer, alone or as "it's X" / "I think it's
- *  X". Anything else (more filler, talk) keeps the line thinking talk. (pure) */
-function answerAfterLead(rest: string, answerKey = ""): boolean {
-  let r = rest.trim().replace(/^(?:please )+|(?: please)+$/g, "").trim();
-  r = r.replace(/^(?:(?:um|uh|hmm+|ok|okay|so|oh|well) )+/, "").replace(/^(?:i think |i guess |maybe |probably )?(?:it'?s |it is |that'?s |that is )?/, "").trim();
-  if (!r || isThinkingTalk(r)) return false;
-  if (/\d/.test(r)) return true;
-  const w = r.split(" ");
-  if (w.some((x) => /^[a-z]/.test(x)) && w.every((x) => NUM_WORD.test(x)) && w.some((x) => !/^(?:and|a|point|percent|negative|minus|dollars?|cents?)$/.test(x))) return true;
-  if (/^[a-h]$/.test(r)) return true;
-  if (/^(?:yes|yeah|yep|yup|no|nope|nah)$/.test(r)) return true;
-  // (a short word of the lesson's answer: "hold on, price" to "...? Price")
+/** A stop or hush word anywhere in the line ("stop", "shh", "be quiet", "hush", "no wait", "pause"). While he waits
+ *  on the answer such a line is a hush on this Mac, never an answer (W2 round 7). A word that is the lesson's own
+ *  answer ("loud or quiet? Quiet") does not count. (pure) */
+const STOP_WORD = /\b(?:stop|stop it|stop talking|shh+|shush|hush|quiet|be quiet|pause|shut up)\b|\bno,? wait\b/g;
+function hasStopWord(text: string, answerKey = ""): boolean {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const hits = t.match(STOP_WORD);
+  if (!hits) return false;
   const k = String(answerKey ?? "");
-  const ans = k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "";
-  if (w.length <= 3 && ans.trim()) {
-    const kw = keyWords(ans);
-    if (w.some((x) => x.length >= 2 && kw.has(x))) return true;
+  const ans = keyWords(k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "");
+  return hits.some((h) => !h.split(" ").every((w) => ans.has(w)));
+}
+/** Small words a number may be said with ("about 12", "12 i think"). */
+const NUM_GLUE = /^(?:about|around|roughly|approximately|exactly|like|maybe|probably|bucks|usd)$/;
+/** What follows a thinking lead ("hold on, ___", "wait, ___", "hmm, ___"), when it is an answer (W2 round 6; strict
+ *  since round 7): the WHOLE remainder must be answer-shaped. A number in digits or words (negatives too), with only
+ *  a unit his check question uses ("12 months" to "how many months...?"); a lone letter option; yes / no (or "sure")
+ *  for a yes / no check question only; or a short word of the lesson's answer ("price", "SAM"). "please" is trimmed
+ *  at either end, and "it's X" / "I think it's X" is X. Anything else ("door", "two minutes", "yes I'm coming", a
+ *  stop word) keeps the line on this Mac. (pure) */
+function answerAfterLead(rest: string, answerKey = ""): boolean {
+  if (hasStopWord(rest, answerKey)) return false;
+  let r = String(rest ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/(?<=\d),(?=\d)/g, "").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  r = r.replace(/^(?:please )+|(?: please)+$/g, "").replace(/^please$/, "").trim();
+  r = r.replace(/^(?:(?:um|uh|hmm+|ok|okay|so|oh|well|please) )+/, "").replace(/^(?:the answer is |answer is |my answer is |i got |i get |i think |i guess |maybe |probably |i'?d say |i would say |i believe |my guess is )?(?:it'?s |it is |that'?s |that is |equals )?/, "").trim();
+  r = r.replace(/(?: (?:i think|i guess|maybe|probably|i believe|please))+$/, "").trim();
+  if (!r || isThinkingTalk(r)) return false;
+  const w = r.split(" ");
+  const k = String(answerKey ?? "");
+  const ansPart = k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "";
+  // a number: digits or number words, with only glue and a unit his question or the lesson's answer uses
+  const unit = keyWords(k);
+  const isNum = (x: string) => /^\d+$/.test(x) || (NUM_WORD.test(x) && !/^(?:and|a|point|percent|negative|minus|dollars?|cents?)$/.test(x));
+  if (w.some(isNum) && w.every((x) => isNum(x) || NUM_WORD.test(x) || NUM_GLUE.test(x) || (x.length >= 3 && unit.has(x)))) return true;
+  // a lone letter option ("b", "option b")
+  if (/^(?:(?:option|letter|choice) )?[a-h]$/.test(r)) return true;
+  // yes / no, only to a yes / no check question
+  if (yesNoCheck(k) && /^(?:yes|yeah|yep|yup|sure|no|nope|nah)$/.test(r)) return true;
+  // a short word of the lesson's answer ("hold on, price" to "...? Price"): every word is the answer's own
+  if (w.length <= 3 && ansPart.trim()) {
+    const kw = keyWords(ansPart);
+    if (w.some((x) => x.length >= 2 && kw.has(x)) && w.every((x) => kw.has(x) || /^(?:the|a|an)$/.test(x))) return true;
   }
   return false;
+}
+/** A line that starts with a thinking lead ("wait", "hold on", "hang on", "hold up", "hmm", "oh wait", "hold on
+ *  please"), read while he waits on the answer (W2 round 7):
+ *  "stop"   = a stop or hush word anywhere in it ("wait, shh", "hold on, be quiet", "oh wait, no stop"): a hush.
+ *  "answer" = the rest is strictly answer-shaped (answerAfterLead): it may go to the grader.
+ *  "hush"   = "wait" / "hold on" + 3 words at most that are not an answer ("wait, door", "wait, two minutes"), or a
+ *             few words of plain room talk after any lead ("hmm, pizza's here", "hold on, yes I'm coming"): a hush on
+ *             this Mac (as a short "wait ..." line always was).
+ *  null     = no lead, a bare lead, or anything else (a question, a request, talk about the work): the usual checks.
+ *  (pure) */
+export function afterLead(text: string, answerKey = ""): "stop" | "answer" | "hush" | null {
+  const raw = String(text ?? "").trim();
+  const t = raw.toLowerCase().replace(/[’‘]/g, "'").replace(/(?<=\d),(?=\d)/g, "").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const m = t.match(/^(?:(?:oh|um+|uh+|ok|okay|so|well|please) )*(?:(?:wait|hold on|hang on|hold up|hmm+|hm+|let me think|let me see|one sec|one second|give me a sec|give me a second|just a sec|just a second|not yet)(?: please)*(?: |$))+/);
+  if (!m) return null;
+  const rest = t.slice(m[0].length).trim();
+  if (hasStopWord(t, answerKey)) return "stop";
+  if (!rest) return null;
+  if (answerAfterLead(rest, answerKey)) return "answer";
+  const pause = /\b(?:wait|hold on|hang on|hold up)\b/.test(m[0]);
+  if (pause && raw.split(/\s+/).length <= 3) return "hush";
+  // (a few words of plain room talk after any lead, "wait, yes I'm coming", "hold on, my mom is calling", "hmm, door":
+  // a hush too. Never a question, a request, a control, giving up, or talk about the work: those go the usual way)
+  const work = /\b(?:part|step|answer|problem|question|explain|hint|help|formula|number|times|divided|plus|minus|multiply|divide|subtract|add|percent|dollars?|wrong|correct|mean|get it|understand|confused|lost|again)\b/;
+  const digits = /\d/.test(rest.replace(/\d+ (?:more )?(?:minutes?|mins?|seconds?|secs?|hours?|o'?clock)\b/g, ""));
+  const plain = rest.split(" ").length <= 5 && !digits && !work.test(rest) && !ASKS.test(rest) && !isQuestion(raw) && !isQuestion(rest) && !isReexplain(rest) && !isDoIt(rest) && !asksForAnswer(rest) && !isResume(rest) && !givesUp(rest) && !parseLessonNav(rest, {});
+  return plain ? "hush" : null;
+}
+/** "just tell me" / "ok just tell me" / "just give me it" / "please just tell me" / "tell me already": asking for the
+ *  answer with no other word (W2 round 6). Said over him with no name it never leaves this Mac and never does the
+ *  part (W2 round 7): only typed or "Milo, ..." does. (pure) */
+export function isBareTellMe(text: string): boolean {
+  return /^(?:just )?(?:tell|give) me(?: it| that| already)?$|^tell me already$/.test(norm(text));
+}
+/** A line that asks for the answer itself ("just give me the answer", "just tell me", "what's the answer"): with no
+ *  name it never reveals it (W2 round 7). (pure) */
+export function asksForAnswer(text: string): boolean {
+  return isBareTellMe(text) || /\b(?:give|tell|show) me the answer\b|\bjust the answer\b|\bwhat'?s the answer\b/.test(norm(text));
 }
 /** Talk that is never an answer, whatever was asked: thinking, stalling, giving up, sorry, thanks, room talk. (pure) */
 function neverAnswer(lower: string, answerKey = ""): boolean {
@@ -271,7 +333,9 @@ function neverAnswer(lower: string, answerKey = ""): boolean {
   if (givesUp(t)) return true;
   // (a thinking lead with an answer after it is the answer: "hold on, 2850", W2 round 5; "hold on, twelve", "let me
   // think, price", "hold on, b", W2 round 6)
-  const think = t.match(/^(?:(?:hold on|hang on|wait|uh|um|hmm|ok|okay|so|oh)\s*)*(?:let me (?:think|see|check|look|figure|work|try|do)|let me think about it|i'?m (?:still )?(?:thinking|working|figuring|trying|not ready|not done|getting there)|i am (?:still )?(?:thinking|working)|(?:still )?(?:thinking|working on it|working it out|figuring it out)|give me (?:a )?(?:sec|second|minute|moment|bit)|just a (?:sec|second|minute|moment)|one (?:sec|second|moment|minute)|not yet|almost|hold on|hang on)\b/);
+  // (W2 round 7: a bare "wait" / "hold up" / "hmm" is a lead too, so "wait, door" / "hmm, shh" get the same strict
+  // check on what follows)
+  const think = t.match(/^(?:(?:hold on|hang on|hold up|wait|uh|um|hmm+|hm+|ok|okay|so|oh)\s*)*(?:let me (?:think|see|check|look|figure|work|try|do)|let me think about it|i'?m (?:still )?(?:thinking|working|figuring|trying|not ready|not done|getting there)|i am (?:still )?(?:thinking|working)|(?:still )?(?:thinking|working on it|working it out|figuring it out)|give me (?:a )?(?:sec|second|minute|moment|bit)|just a (?:sec|second|minute|moment)|one (?:sec|second|moment|minute)|not yet|almost|hold on|hang on|hold up|wait|hmm+|hm+)\b/);
   if (think && !answerAfterLead(t.slice(think[0].length), answerKey)) return true;
   if (/^(?:sorry|pardon|excuse me|my bad)\b|\b(?:thanks|thank you|thx|ty)\b|\bmakes sense\b|^i think so$|^i guess so$|^brb$|^be right back\b/.test(t)) return true;
   // (asks about his voice: "louder", "speak up")
@@ -359,6 +423,10 @@ export function spokenAnswer(raw: string, key: { answerKey?: string; problemText
   // question. "where is that?" still asks.)
   if (lower && String(key.answerKey ?? "").trim() && keywordAnswer(lower, key) !== null) return text;
   if (!lower || isQuestion(text) || isStop(text) || isResume(text) || isReexplain(text) || isDoIt(text) || parseLessonNav(text, {})) return null;
+  // (W2 round 7: a stop or hush word anywhere, "hmm, shh" / "oh wait, no stop", is a hush, never an answer; and a
+  // request for the answer, "just tell me bro", is never one either)
+  if (hasStopWord(lower, key.answerKey)) return null;
+  if (/^(?:(?:just|please|ok|okay|so|now|come on|bro|dude) )*(?:tell|give|show) me\b(?! (?:a |one )?(?:sec|second|minute|moment|bit)\b)/.test(lower.replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim())) return null;
   // ("lol", "that's crazy", "wow": a reaction, never an answer, W2 round 5)
   if (reactionTalk(lower, `${key.answerKey ?? ""} ${key.problemText ?? ""}`, yesNoCheck(key.answerKey ?? ""))) return null;
   if (/\b(?:problem|question|exercise|next|previous|another)\b/.test(lower) || askedNumbers(text)) return null; // ("now 77", "and 77": another problem asked for)
@@ -375,7 +443,7 @@ export function spokenAnswer(raw: string, key: { answerKey?: string; problemText
   if (/\bpart\b/.test(lower)) return null; // ("part c" moves; "I got 4500 for part d" above still answers)
   // (W2 round 5: "I'd say 2850", "I believe it's 2,850", "hold on, 2850": the answer after the lead; round 6: "let me
   // think, price", "one sec, twelve", "not yet, twelve")
-  const body = lower.replace(/^(?:(?:so|ok|okay|um|uh|well|yeah|hmm|alright|oh|milo|i think|i guess|maybe|probably|i'?d say|i would say|i believe|i reckon|i'?m guessing|i'?d guess|my guess is|i'?m thinking|wait|hold on|hang on|let me (?:think|see)|one (?:sec|second)|give me (?:a )?(?:sec|second)|just a (?:sec|second)|not yet),? )*/, "");
+  const body = lower.replace(/^(?:(?:so|ok|okay|um|uh|well|yeah|hmm|alright|oh|milo|i think|i guess|maybe|probably|i'?d say|i would say|i believe|i reckon|i'?m guessing|i'?d guess|my guess is|i'?m thinking|(?:wait|hold on|hang on|hold up)(?:,? please)?|let me (?:think|see)|one (?:sec|second)|give me (?:a )?(?:sec|second)|just a (?:sec|second)|not yet),? )*/, "");
   const weak = body.match(/^(?:it'?s|it is|that'?s|that is|equals)\s+(.+)/);
   const ans = weak ? weak[1] : body;
   // (a reaction after a lead is still a reaction: "wait, lol", "hmm, that's crazy", W2 round 6)
@@ -422,7 +490,7 @@ const REACTION_ADJ = "crazy wild cool insane nuts funny weird interesting awesom
 export function reactionTalk(text: string, keyText = "", yesNo = false): boolean {
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t || /\d/.test(String(text ?? ""))) return false;
-  const LEAD = String.raw`(?:oh|ah|aw|aww+|man|dude|bro|yo|ok|okay|um|uh|wow|omg|haha+|lol|ugh+|wait|hmm+|hm+|hold on|hang on|well)`; // ("wait, lol", W2 round 6)
+  const LEAD = String.raw`(?:oh|ah|aw|aww+|man|dude|bro|yo|ok|okay|um|uh|wow|omg|haha+|lol|ugh+|wait|hmm+|hm+|hold on|hang on|well|so)`; // ("wait, lol", W2 round 6; "so, that's a lot", round 7)
   const ADJ = String.raw`(?:crazy|wild|cool|insane|nuts|funny|weird|interesting|awesome|amazing|neat|sick|dope|hilarious|great|nice|lit|fire|wack|whack|cursed|messed up|dumb|wild man|crazy man)`;
   const MOOD = String.raw`(?:hard|difficult|confusing|annoying|boring|tough|a lot|so much)`;
   const SUBJ = String.raw`(?:this|that|it|math|accounting|marketing|finance|economics|stats|statistics|this class|this problem|this one|homework|school)`;
@@ -449,6 +517,12 @@ export function decideOnMac(text: string, st: LessonState, trusted = false): Les
   // the router (W2 round 5)
   if (st.awaitingAnswer && reactionTalk(text, `${st.answerKey ?? ""} ${st.problemText ?? ""}`, yesNoCheck(st.answerKey ?? ""))) return { do: "none" };
   if (isStop(text)) return { do: "stop" };
+  // (W2 round 7: a lead and then a stop or hush word, "hold on, stop" / "wait, be quiet" / "hmm, shh", is a stop; and
+  // while he waits on the answer, "wait" / "hold on" + a few words that are not an answer, "wait, door", is nothing)
+  const lead = afterLead(text, st.answerKey ?? "");
+  // (not waiting, a question with a stop word in it, "wait, why do we stop at part b?", still goes the usual way)
+  if (lead === "stop" && (st.awaitingAnswer || !isQuestion(text))) return { do: "stop" };
+  if (st.awaitingAnswer && lead === "hush") return { do: "none" };
   if (isReexplain(text)) return { do: "explain_again" };
   // "I don't know" / "I give up" while his check question waits: help (a new explanation), never a grade (W2 round 2)
   if (st.awaitingAnswer && givesUp(text)) return { do: "explain_again" };
@@ -481,6 +555,10 @@ export function decideLesson(text: string, st: LessonState, route: RouteSeen, ho
   const nums = !other && numberTalk(text);
   const doIt = (label: string): LessonDo => {
     if (!how.trusted && !how.fromText) return { do: "say", say: DO_NEEDS_NAME };
+    // (W2 round 7: with no name, a line that asks for the answer itself, "just tell me" / "just give me the answer",
+    // never does the part, even from text he already has: doing it shows the answer. Nor does any no-name "do it"
+    // while he waits on the answer to his check question. Typed or "Milo, ..." still does.)
+    if (!how.trusted && (asksForAnswer(text) || st.awaitingAnswer)) return { do: "say", say: DO_NEEDS_NAME };
     const at = label ? partIndex(st.plan, label.toUpperCase()) : -1;
     if (label && at < 0) return move(st, { kind: "part", label: label.toUpperCase(), only: false }); // (no such part: he says which parts there are)
     return { do: "do_it", part: at >= 0 ? st.plan.parts[at].label : "" };

@@ -1,7 +1,7 @@
 import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
 export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
-import { askedNumbers, spokenAnswer } from "../main/lessonDecider";
+import { afterLead, askedNumbers, spokenAnswer } from "../main/lessonDecider";
 // Turns what the student says into something Milo does. Fast, local, no AI call needed.
 
 export type Intent =
@@ -263,9 +263,20 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     if (short && /^(no|nope|nah|don'?t|cancel|stop|never ?mind|wait)\b/.test(t)) return { kind: "no" };
   }
 
-  // (W2 round 6: while he waits on the answer, a thinking lead with an answer after it, "hold on, twelve" / "hold on,
-  // 2850", is the answer, never a hush. A bare "hold on" is still a hush; outside the wait, as before.)
-  if (/^(stop|shh+|quiet|be quiet|pause|hold on|wait)\b/.test(t) && t.split(/\s+/).length <= 3 && !(ctx.inLesson && ctx.awaitingAnswer && /^(hold on|wait)\b/.test(t) && spokenAnswer(text, key(ctx)) !== null)) return { kind: "hush" };
+  // While he waits on the answer, a line that starts with a thinking lead ("wait", "hold on", "hmm", "oh wait") is
+  // read strictly (lessonDecider.afterLead, W2 round 7): a stop or hush word anywhere in it is a hush; the answer
+  // after it ("hold on, twelve", "hold on please, 2850", "wait, b") is the answer; room talk after it ("wait, door",
+  // "wait, two minutes", "hmm, pizza's here") is a hush. Nothing else after a lead is an answer: a question or a
+  // request after it goes the usual way.
+  const lead = ctx.inLesson && ctx.awaitingAnswer ? afterLead(text, ctx.answerKey ?? "") : null;
+  if (lead === "stop" || lead === "hush") return { kind: "hush" };
+  if (lead === "answer") {
+    const a = spokenAnswer(text, key(ctx));
+    return a !== null ? { kind: "answer", text: a } : { kind: "hush" };
+  }
+  if (/^(stop|shh+|quiet|be quiet|pause|hold on|wait)\b/.test(t) && t.split(/\s+/).length <= 3) return { kind: "hush" };
+  // (a lead and only stop or hush words, at any length: "hold on, be quiet", "oh wait, no, stop", "hmm, shh")
+  if (/^(?:(?:oh|um|uh|ok|okay|so|well|please|wait|hold on|hang on|hold up|hmm+|hm+|no|stop|stop it|stop talking|shh+|shush|hush|quiet|be quiet|pause|shut up)[\s,.!]*)+$/.test(t) && /\b(?:stop|shh+|shush|hush|quiet|pause|shut up)\b|\bno,? wait\b/.test(t)) return { kind: "hush" };
 
   if (ctx.inLesson) {
     if (/^(close|done|that'?s (all|it)|thanks|thank you|go away|bye|never ?mind|i'?m good|all good|got it)\b/.test(t))
@@ -288,7 +299,7 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
 
     if (/(more like (this|that)|practice|another one like|more problems|quiz me|give me (some )?more)/.test(t)) return { kind: "practice" };
     if (/\bcopy\b/.test(t)) return { kind: "copy" };
-    if (/((show|tell|give) me the answer|what'?s the answer|reveal|just the answer)/.test(t) || /^(?:(?:ok|okay|so|please) )*just (?:tell|give) me(?: it| that| already)?$/.test(t)) return { kind: "show" }; // ("just tell me": as "just tell me the answer", W2 round 6)
+    if (/((show|tell|give) me the answer|what'?s the answer|reveal|just the answer)/.test(t) || /^(?:(?:ok|okay|so|please|um|uh|hmm+|oh|wait|hold on|hang on)[\s,]+)*just (?:tell|give) me(?: it| that| already)?(?:[\s,]+(?:please|bro|dude|man))?$/.test(t)) return { kind: "show" }; // ("just tell me": as "just tell me the answer", W2 round 6. Never graded, and with no name App shows nothing: round 7)
     if (/(repeat|say (that|it) again|come again|what did you say|one more time)/.test(t)) return { kind: "repeat" };
     if (/(^skip|next step|go faster|hurry|speed (it )?up|keep going)/.test(t)) return { kind: "skip" };
 

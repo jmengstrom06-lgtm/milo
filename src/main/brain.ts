@@ -516,25 +516,54 @@ function valuesIn(s: string): Num[] {
 /** A final value, and whether the answer gave it as a percent ("40%": its decimal form 0.4 gives it away too). */
 type Fin = Num & { pct: boolean };
 /** An operator, or a word that makes a number working: "3 days × $950", "at $950", "per day", "for 3 days". */
-const OP_AFTER = /^\s*(?:[A-Za-z]+\s+)?(?:[×*÷/+−]|x(?=\s*[$€£]?\d)|-\s|times\b|divided\b|multiplied\b|at\b|per\b|@|(?:a|an|each|every)\s+(?:day|week|month|year|hour|unit|share|item|customer|student|person)\b)/i;
-const OP_BEFORE = /(?:[×*÷/+−]|\bx|\s-|\btimes|\bby|\bat|\bper|\bfor|@)\s*[$€£]?\s*$/i;
+const OP_AFTER = /^\s*(?:[A-Za-z]+\s+)?(?:[×*÷/+−]|x(?=\s*[$€£]?\d)|-\s|times\b|divided\b|multiplied\b|minus\b|plus\b|less\b|at\b|per\b|@|(?:a|an|each|every)\s+(?:day|week|month|year|hour|unit|share|item|customer|student|person)\b)/i;
+const OP_BEFORE = /(?:[×*÷/+]|\bx|\btimes|\bby|\bminus|\bplus|\bless|\bat|\bper|\bfor|@)\s*[$€£]?\s*$/i; // ("3,200 earned minus 9,750", W2 round 7)
+/** A minus sign right before the number: subtraction ("9,750 - 3,200", "$54,000 − $6,000", "9,750−3,200") or the
+ *  number's own sign ("-6,550", "-$6,550", "−6,550", "gives -$6,550", "is - 6,550", "= -6,550"). W2 round 7: the
+ *  sign is the number's own at the start of the line or after "is", "gives", "equals", "=" (spaced or not), and when
+ *  it sits right against the figure after a word ("expenses -6,550"). After another figure it is subtraction, as
+ *  before. (pure) */
+function minusIsOp(before: string): boolean {
+  const m = before.match(/(\S*)(\s*)([-−])(\s*)[$€£]?\s*$/);
+  if (!m) return false;
+  const prev = m[1].toLowerCase();
+  if (!prev || /^(?:is|was|gives|gave|give|equals|equal|be|of|to|:|=|≈|→|->|=>|\()$/.test(prev) || /[=:(≈→]$/.test(prev)) return false;
+  if (m[4]) return true; // ("9,750 - 3,200": a sign with space after it, after a figure or a word, is an operator)
+  // attached to the figure: after another figure it is still an operator ("9,750−3,200", "9,750 -3,200", as before;
+  // a "-" with no space on either side never was one: "Dec 29-31"); after a word it is the figure's own sign
+  if (!/[\d)]$/.test(prev)) return false;
+  return m[3] === "−" || !!m[2];
+}
 /** Is the number at [at, end) of `s` only working ("3 days × $950", "at $950", "for 3 days")? (pure) */
 function isWorking(s: string, n: Num): boolean {
-  return OP_AFTER.test(s.slice(n.end ?? 0)) || OP_BEFORE.test(s.slice(0, n.at ?? 0));
+  const before = s.slice(0, n.at ?? 0);
+  return OP_AFTER.test(s.slice(n.end ?? 0)) || OP_BEFORE.test(before) || minusIsOp(before);
 }
 const pctOf = (s: string, n: Num): Fin => ({ ...n, pct: /^\s*(?:%|percent\b|per cent\b)/i.test(s.slice(n.end ?? 0)) });
+/** A count after a number ("3 days", "12 months", "18,000 units"): in a prose answer, working rather than the final
+ *  where another figure will do (W2 round 7). */
+const COUNT_AFTER = /^\s*(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?|units?|items?|times|people|persons?|students?|customers?|employees?|shares?|campuses|nights?|periods?|quarters?)\b/i;
+/** A date: a month's name right before the number ("Dec 31", "December 31"). */
+const DATE_BEFORE = /\b(?:jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)\.?\s*$/i;
 /** The final value of an answer with no cut (W2 round 6): the answer's own figure when it leads with it ("$2,850,
  *  which is 3 days at $950", "$2,850 for 3 days", "2,850 dollars, 3 days times 950"); else the last number outside
  *  parentheses that is not working and, when the problem is known, not printed in it; else the last number outside
  *  parentheses, else the last number. (pure) */
-function statedValue(s: string, printed: Set<number> | null): Fin | null {
+function statedValue(s: string, printed: Set<number> | null, strict = false): Fin | null {
   const outside = s.replace(/\([^()]*\)/g, (m) => " ".repeat(m.length));
   const nums = valuesIn(outside);
   const fresh = (n: Num) => !printed || !printed.has(n.value);
   if (nums.length && /^\s*(?:about|approximately|approx\.?|roughly|around|~|≈)?\s*[-−]?\s*[$€£]?\s*\d/i.test(outside) && !isWorking(outside, nums[0]) && fresh(nums[0])) return pctOf(outside, nums[0]);
   const stated = nums.filter((n) => !isWorking(outside, n));
-  const pick = stated.filter(fresh).pop() ?? stated.pop() ?? nums[nums.length - 1];
+  // (W2 round 7: a count or a date, "3 days", "Dec 31", is passed over where another fresh figure will do; and a
+  // figure that only "for" made working, "Wages Payable for $2,850" (a money one first), is taken before a count or a
+  // date)
+  const countOrDate = (n: Num) => COUNT_AFTER.test(outside.slice(n.end ?? 0)) || DATE_BEFORE.test(outside.slice(0, n.at ?? 0)) || /^(?:st|nd|rd|th)\b/i.test(outside.slice(n.end ?? 0));
+  const money = (n: Num) => /[$€£]\s*$/.test(outside.slice(0, n.at ?? 0)) || /^\s*(?:dollars?|usd|euros?|pounds?)\b/i.test(outside.slice(n.end ?? 0)) || n.scale > 1;
+  const onlyFor = (n: Num) => !OP_AFTER.test(outside.slice(n.end ?? 0)) && !minusIsOp(outside.slice(0, n.at ?? 0)) && !OP_BEFORE.test(outside.slice(0, n.at ?? 0).replace(/\bfor(\s*[$€£]?\s*)$/i, "$1"));
+  const pick = stated.filter((n) => fresh(n) && !countOrDate(n)).pop() ?? nums.filter((n) => fresh(n) && money(n) && !countOrDate(n) && onlyFor(n)).pop() ?? nums.filter((n) => fresh(n) && !countOrDate(n) && onlyFor(n)).pop() ?? stated.filter(fresh).pop() ?? stated.pop() ?? (strict ? undefined : nums[nums.length - 1]);
   if (pick) return pctOf(outside, pick);
+  if (strict) return null; // (a piece of a list that is all working, "3 days x $950", gives no final)
   const all = valuesIn(s);
   return all.length ? pctOf(s, all[all.length - 1]) : null;
 }
@@ -543,7 +572,15 @@ function statedValue(s: string, printed: Set<number> | null): Fin | null {
  *  cut ("3 days × $950 → $2,850", "(3 days × $950) $2,850", "Wages (3 days × $950): $2,850", "... = 600 s = 10
  *  minutes" -> 10). A cut inside parentheses after a stated value ("12,000 units (= $600,000 in sales)") gives both.
  *  With no cut: statedValue. `problem` (when known): its printed numbers are passed over where another one will do. (pure) */
-function finalsOf(answer: string, problem?: string): Fin[] {
+function finalsOf(answer: string, problem?: string, strict = false): Fin[] {
+  // (W2 round 7: a list of values, "$4,500 depreciation; $2,850 wages", or one value in two forms, "0.4, or 40%":
+  // each piece's final is a final, outside parentheses)
+  const pieces = splitFinals(answer);
+  if (pieces.length > 1) {
+    const out: Fin[] = [];
+    for (const p of pieces) for (const f of finalsOf(p, problem, true)) if (!out.some((o) => o.value === f.value && o.pct === f.pct)) out.push(f);
+    if (out.length) return out;
+  }
   const a = noThousands(answer);
   const printed = problem === undefined ? null : new Set([...numbersIn(problem), ...valuesIn(problem).map((x) => x.value)]);
   const cuts = [...a.matchAll(/=>|->|⇒|→|=|≈|:(?=\s)|\)/g)].map((m) => ({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length })).sort((x, y) => y.end - x.end);
@@ -566,8 +603,35 @@ function finalsOf(answer: string, problem?: string): Fin[] {
     }
     return out;
   }
-  const v = statedValue(a, printed);
+  const v = statedValue(a, printed, strict);
   return v ? [v] : [];
+}
+/** An answer cut into its listed values: at a ";" or at ", or" / " or" right before a figure, never inside
+ *  parentheses. One piece when there is no such cut. (pure) */
+function splitFinals(answer: string): string[] {
+  const a = String(answer ?? "");
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < a.length; i++) {
+    const ch = a[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    if (depth) continue;
+    if (ch === ";") {
+      out.push(a.slice(from, i));
+      from = i + 1;
+      continue;
+    }
+    const m = /^,?\s+or\s+(?=[-−]?\s*[$€£]?\s*\d)/i.exec(a.slice(i));
+    if (m && (ch === "," || /\s/.test(ch)) && /\d[%A-Za-z]*\s*$/.test(a.slice(from, i))) {
+      out.push(a.slice(from, i));
+      from = i + m[0].length;
+      i = from - 1;
+    }
+  }
+  out.push(a.slice(from));
+  return out.map((x) => x.trim()).filter((x) => /\d/.test(x));
 }
 /** The part's final value (the first of finalsOf). (pure) */
 function finalOf(answer: string): Num | null {
@@ -635,9 +699,13 @@ function statesChoice(line: string, c: { letter: string; words: string }): boole
     String.raw`\b(?:pick|choose|select|circle)\s+`,
     String.raw`\b(?:correct|right|best|true)\s+(?:choice|option|letter|one|pick|answer)\s*(?:is|:|=|would be|will be|should be)\s+`,
     String.raw`(?:^|[.!?;]\s+)(?:so,?\s+)?(?:it'?s|it is|that'?s|that is)\s+`,
+    // (W2 round 7: "Go with B.", "It has to be B.", "→ B")
+    String.raw`\bgo(?:ing)?\s+with\s+`,
+    String.raw`\b(?:has|have|had|got|needs?)\s+to\s+be\s+`,
+    String.raw`(?:→|->|=>|⇒)\s*`,
   ];
   // after the choice: it said to be the answer ("B is right", "(B) is the one", "SAM is correct")
-  const AFTER = String.raw`\s+(?:is|'s|would be|will be)\s+(?:the\s+)?(?:right|correct|answer|one|right one|correct one|right answer|correct answer|best one|best answer|best choice|right choice|correct choice)\b`;
+  const AFTER = String.raw`(?:\s+(?:is|'s|would be|will be)\s+(?:the\s+)?(?:right|correct|answer|one|right one|correct one|right answer|correct answer|best one|best answer|best choice|right choice|correct choice)\b|\s+it\s+is\b)`; // ("B it is", W2 round 7)
   // not a heading or a step of the working ("Part B is the one we do next")
   const NOT_AFTER = String.raw`(?<!\b(?:part|step|option|row|column|case|section|table|figure|exhibit|plan|campus|type)\s)`;
   const forms: [string, string][] = [];
@@ -655,6 +723,8 @@ function statesChoice(line: string, c: { letter: string; words: string }): boole
   }
   // the letter as an option line with its words ("B. SAM", "(B) SAM"): the whole line, and no other option in it
   if (c.letter) {
+    // ("B, the serviceable market.": the letter starts the line, then a comma and the option's name. W2 round 7)
+    if (new RegExp(String.raw`^\(?${c.letter}\)?,\s+(?:the|a|an)\s+[A-Za-z]`).test(line.trim())) return true;
     const m = line.trim().match(new RegExp(String.raw`^\(?(${c.letter})[.)]\s+(\S.{0,40})$`));
     if (m && !/(?:^|\s)\(?[A-H][.)]\s/.test(m[2])) return true;
   }
