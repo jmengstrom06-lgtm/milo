@@ -2178,12 +2178,14 @@ ipcMain.handle("milo:d2l-courses", async (_e, portal: string) => {
 ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolean; brief?: boolean } | null) => {
   // quick = a spoken "what's due": "Checking D2L…" within a second, and an honest answer by 3 s ("D2L is slow": the
   // read goes on, and asking again gets that same read the moment it lands). brief = the morning brief. Both are a
-  // student asking: anything due within 48 h gets its turn-in status read again (classData ASK_FRESH_MS). A quick
-  // answer leaves out the items whose status is still being read (`pending`); the full list follows on
-  // "milo:d2l-due-later" when those reads are over.
+  // student asking: anything due within 48 h gets its turn-in status read again (classData ASK_FRESH_MS). An answer
+  // with items whose status is still being read (`pending`: a quick read's deadline, or any read's status cutoff)
+  // never states them as due; the full list follows on "milo:d2l-due-later" when those reads are over.
   const quick = !!opts?.quick;
   const later = (full: DueResult) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-later", { items: full.items, covers: full.covers, pending: full.pending });
-  const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000, later } : opts?.brief ? { ask: true } : {};
+  // a read with no deadline (the brief, the first run, a background scan) that hits the status cutoff answers with
+  // `pending` too (never stating its list as whole): its full list follows the same way
+  const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000, later } : opts?.brief ? { ask: true, later } : { later };
   try {
     const r = await dueRead(String(portal), Date.now(), o); // the class store: same items and counts as every other answer
     return { ok: true as const, items: r.items, covers: r.covers, pending: r.pending };

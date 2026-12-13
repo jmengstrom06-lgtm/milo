@@ -264,6 +264,21 @@ export default function FirstRun({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
+  // the full list, when the read above answered before every status read was over (`pending`): the week and "whole"
+  // catch up (the card only; nothing more is said), so a list said as "so far" is never later counted as whole
+  const [, setFull] = useState(0);
+  useEffect(
+    () =>
+      window.milo.onD2lDueLater?.((full) => {
+        data.current.week = weekOf(full.items);
+        data.current.whole = !((full.pending ?? 0) > 0);
+        log("firstrun_full_list", { week: data.current.week.length, whole: data.current.whole });
+        setFull((n) => n + 1);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   // ---- the reveal ----
   const [shownClasses, setShownClasses] = useState(0);
   const [shownDue, setShownDue] = useState(0);
@@ -376,7 +391,7 @@ export default function FirstRun({
     return i < 0 ? 100 : Math.round(((i + 1) / order.length) * 100);
   })();
 
-  const { courses, week } = data.current;
+  const { courses, week, whole } = data.current;
   return (
     <div className={`fr ${shifted ? "fr--left" : ""}`} style={{ "--fr-accent": accent } as React.CSSProperties}>
       <div className="fr-glow" />
@@ -542,7 +557,7 @@ export default function FirstRun({
                         </div>
                       );
                     })}
-                    {week.length > 5 && step !== "reveal" && <div className="fr-more">+{week.length - 5} more</div>}
+                    {whole && week.length > 5 && step !== "reveal" && <div className="fr-more">+{week.length - 5} more</div>}
                   </div>
                 </>
               )}

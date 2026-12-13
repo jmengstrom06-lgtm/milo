@@ -106,12 +106,28 @@ export function splitCourse(summary: string, fallback = ""): { title: string; co
   return { title: s.trim() || summary.trim(), course: course.trim() };
 }
 
-/** Turn a calendar feed into assignments (yesterday through the next 4 months). */
+/** D2L's own words for a dated item in its calendar feed: "Homework 6 - Due", "Quiz 5 - Availability Ends",
+ *  "Quiz 8 - Availability Starts". */
+const D2L_DUE = /\s[-–]\s*due\s*$/i;
+const D2L_ENDS = /\s*[-–(]\s*(availability ends|ends)\)?\s*$/i;
+const D2L_STARTS = /\s*[-–(]\s*(availability starts|starts)\)?\s*$/i;
+/** How far after its due time an "Availability Ends" event still belongs to that same item (a quiz due Wednesday that
+ *  closes Friday). */
+const CLOSES_WITHIN_MS = 7 * 86400e3;
+
+/** Turn a calendar feed into assignments (yesterday through the next 4 months). In a D2L feed, a class's plain
+ *  calendar event ("Guest founder visit": no "- Due" / "- Availability Ends", in a class whose feed has them) is not
+ *  work: kind "event" (kept for the card, never counted, warned about or nudged as homework). "- Availability Starts"
+ *  only says when something opens: never an item. */
 export function parseIcs(text: string, now = Date.now()): Assignment[] {
   const lines = text.replace(/\r\n/g, "\n").replace(/\n[ \t]/g, "").split("\n"); // unfold wrapped lines
   const out: Assignment[] = [];
   /** Events that only say when something closes ("Exam 2 - Availability Ends"), not when it is due. */
   const closing = new Set<Assignment>();
+  /** Events in D2L's own due words ("- Due", "- Availability Ends"). */
+  const d2lWords = new Set<Assignment>();
+  /** The classes whose feed uses D2L's due words (read over the whole feed, past and far-off events too). */
+  const d2lClasses = new Set<string>();
   let ev: Record<string, string> | null = null;
   for (const raw of lines) {
     const line = raw.trimEnd();
@@ -120,11 +136,16 @@ export function parseIcs(text: string, now = Date.now()): Assignment[] {
       if (ev) {
         const when = icsDate(ev.DUE ?? ev.DTEND ?? ev.DTSTART ?? "");
         const summary = unescape(ev.SUMMARY ?? "");
-        if (when && summary && when.date.getTime() > now - 86400e3 && when.date.getTime() < now + 120 * 86400e3) {
-          const { title, course } = splitCourse(summary, unescape(ev.LOCATION ?? ev.CATEGORIES ?? ""));
+        const fallback = unescape(ev.LOCATION ?? ev.CATEGORIES ?? "");
+        const starts = D2L_STARTS.test(summary);
+        const due = D2L_DUE.test(summary) || D2L_ENDS.test(summary);
+        if (summary && (due || starts)) d2lClasses.add(splitCourse(summary.replace(D2L_STARTS, ""), fallback).course.toLowerCase());
+        if (!starts && when && summary && when.date.getTime() > now - 86400e3 && when.date.getTime() < now + 120 * 86400e3) {
+          const { title, course } = splitCourse(summary, fallback);
           const a: Assignment = { title, course, due: human(when.date, when.timed), due_iso: localIso(when.date), kind: kindOf(title), url: ev.URL ? unescape(ev.URL) : undefined, source: "feed" };
           out.push(a);
-          if (/\s*[-–(]\s*(availability ends|ends)\)?\s*$/i.test(summary)) closing.add(a);
+          if (D2L_ENDS.test(summary)) closing.add(a);
+          if (due) d2lWords.add(a);
         }
       }
       ev = null;
@@ -135,12 +156,21 @@ export function parseIcs(text: string, now = Date.now()): Assignment[] {
       if (!(name in ev)) ev[name] = line.slice(i + 1);
     }
   }
-  // the same assignment can show up twice (start + due): keep one, the later time. Its due event always beats the
-  // event for when it closes ("Exam 2 - Due" 9:30 over "Exam 2 - Availability Ends" 10:50), as D2L's own due list
-  // (d2l.ts calendarDue) reads it, so the two sources agree and neither marks it "moved"
+  // a class's plain event in a D2L feed (the class has "- Due" events, this one doesn't): a calendar event, not work.
+  // A feed that never uses D2L's words (Canvas, "Homework 5 [STAT 2001]") keeps every item as work.
+  for (const a of out) if (!d2lWords.has(a) && a.course && d2lClasses.has(a.course.toLowerCase())) a.kind = "event";
+  // one item per class + title + due date: the same title on two dates ("Weekly Reflection" this week and next) is
+  // two items; on one date (start + due) it is one, the later time. An "Availability Ends" event belongs to the due
+  // event of the same item before it (within CLOSES_WITHIN_MS): the due event always wins ("Exam 2 - Due" 9:30 over
+  // "Exam 2 - Availability Ends" 10:50), as D2L's own due list (d2l.ts calendarDue) reads it, so the two sources agree
+  // and neither marks it "moved"
+  const id = (a: Assignment) => `${a.course.toLowerCase()}|${a.title.toLowerCase()}`;
+  const at = (a: Assignment) => new Date(a.due_iso ?? "").getTime();
+  const dues = out.filter((a) => !closing.has(a));
   const seen = new Map<string, Assignment>();
   for (const a of out) {
-    const k = `${a.course.toLowerCase()}|${a.title.toLowerCase()}`;
+    if (closing.has(a) && dues.some((d) => id(d) === id(a) && at(d) <= at(a) && at(a) - at(d) <= CLOSES_WITHIN_MS)) continue;
+    const k = `${id(a)}|${(a.due_iso ?? "").slice(0, 10)}`;
     const prev = seen.get(k);
     const better = !prev || (closing.has(prev) && !closing.has(a)) || (closing.has(prev) === closing.has(a) && (a.due_iso ?? "") > (prev.due_iso ?? ""));
     if (better) seen.set(k, a);

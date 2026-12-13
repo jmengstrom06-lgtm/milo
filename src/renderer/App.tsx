@@ -33,7 +33,7 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
-import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, dueLine, listDue, morningBrief, emptyRadar, markWarned, mergeScan, pendingAlerts, radarAsk, shown, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
+import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
 import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, styleOf as panelStyleOf } from "./panelLayout";
@@ -126,6 +126,9 @@ const FEED_IDLE_MS = 100;
 const FEED_QUIET_MS = 120_000;
 /** A lesson move ("next", "go back", "part C") must have him talking within this long, or it is picked up again. */
 const LESSON_SILENT_MS = 2500;
+/** The deadline radar's page-reading scan (an AI vision read of the D2L page, only when D2L's own data fails) runs at
+ *  most this often, whether or not it works. */
+const PAGE_READ_EVERY_MS = 3 * 3600e3;
 /** The fast look taught the lesson itself (look() has nothing left to do). */
 const LIVE_DONE = Symbol("live_done");
 /** The bare ask's question, said at once (the problem's number follows when the box lands). */
@@ -3361,11 +3364,20 @@ export default function App() {
   radarViewRef.current = radarView;
   const [radarScan, setRadarScan] = useState(0); // > 0 while the hidden D2L view is reading
   const radarAfter = useRef<((ok: boolean) => void) | null>(null);
+  /** When the page-reading scan (an AI vision read of the D2L page) last started, ok or not: it runs at most once per
+   *  PAGE_READ_EVERY_MS, whatever moves lastScan (a sign-in that ran out fails D2L's own read every time). */
+  const pageReadAt = useRef(0);
+  /** With a portal: when checkAlerts last asked D2L for fresh status before warning (at most once per
+   *  DONE_TRUSTED_MS: never a loop of reads when D2L can't say). */
+  const alertScanAt = useRef(0);
   /** The spoken "what's due" still waiting on D2L (radar.ts radarAsk): told when the conversation moves on. */
   const radarAskRef = useRef<RadarAskHandle | null>(null);
   /** A spoken ask that main answered with items still pending: waits for main's full list ("milo:d2l-due-later") and
    *  speaks it through that same ask, only if the ask is still live. */
   const radarWaitRef = useRef<((ask: RadarAskHandle) => void) | null>(null);
+  /** The morning brief answered with items whose status was still being read (`pending`, never stated as a count): its
+   *  card catches up, quietly, when main's full list ("milo:d2l-due-later") lands. */
+  const briefLaterRef = useRef(false);
   const [clock, setClock] = useState(() => Date.now());
   const radarBusy = useRef(false); // is now a bad moment to interrupt? (kept fresh every render, below)
   // each source drops what it stops listing in the range it covers (D2L's read: yesterday to 60 days; a feed: all)
@@ -3431,6 +3443,13 @@ export default function App() {
           after(false, how === "signin" ? "signin" : "failed");
           return;
         }
+        // cost: the page read is an AI call. Once per PAGE_READ_EVERY_MS, whether or not it works
+        if (Date.now() - pageReadAt.current < PAGE_READ_EVERY_MS) {
+          bb("radar_page_skip", { lastMin: Math.round((Date.now() - pageReadAt.current) / 60e3) });
+          if (after) after(false, how === "signin" ? "signin" : "failed");
+          return;
+        }
+        pageReadAt.current = Date.now();
         radarAfter.current = after ?? null;
         setRadarScan(Date.now());
       });
@@ -3440,6 +3459,11 @@ export default function App() {
       void fed.then((ok) => (after ? after(ok) : ok && checkAlerts()));
       return;
     }
+    if (Date.now() - pageReadAt.current < PAGE_READ_EVERY_MS) {
+      if (after) after(false, "failed");
+      return;
+    }
+    pageReadAt.current = Date.now();
     radarAfter.current = after ?? null;
     setRadarScan(Date.now());
   };
@@ -3456,12 +3480,18 @@ export default function App() {
     localStorage.setItem("milo.feed", r.url);
     setFeed(r.url);
     const items = parseIcs(r.text);
-    setRadar(mergeScan(radarRef.current, items, Date.now()));
+    const now = Date.now();
+    // with D2L, lastScan stays the last D2L read (as in scanFeed): the calendar never makes D2L's status look fresh
+    const lastScan = radarRef.current.lastScan;
+    const merged = mergeScan(radarRef.current, items, now);
+    setRadar(portal && radarRef.current.scans > 0 ? { ...merged, lastScan } : merged);
     bb("feed_connected", { items: items.length, lms: detectLms(r.url) });
     sfx.success();
     setMood("happy");
-    const soon = items.filter((x) => x.due_iso && x.due_iso < new Date(Date.now() + 7 * 86400e3).toISOString().slice(0, 16)).length;
-    say(`Connected! I can see ${items.length} things on your calendar${soon ? `, ${soon} due this week` : ""}. I'll warn you before anything's due.`).then(() => setBubble(null));
+    // never the raw feed's count (turned-in work, work whose status is unknown and plain events are all in it): with
+    // D2L, no count at all (D2L says what's open); a calendar only, the radar's own line (work only, events left out)
+    const week = portal ? "" : ` ${dueLine(radarRef.current, now, 7)}`;
+    say(`Connected! I'll warn you before anything's due.${week}`).then(() => setBubble(null));
   };
   const onRadarScan = (st: BriefState) => {
     setRadarScan(0);
@@ -3475,18 +3505,33 @@ export default function App() {
   };
   // NEW and MOVED on the card: the same rule as the alerts (never NEW for an item that only came into range)
   const badges = (x: RadarItem, now: number): Warn[] => cardBadges(radarRef.current, x, now);
-  /** Warn about what's due, if there's anything to say and it's a calm moment. */
-  const checkAlerts = (force = false) => {
+  /** Warn about what's due, if there's anything to say and it's a calm moment. With a portal, only work D2L read as
+   *  not turned in within DONE_TRUSTED_MS is warned about (never from a status read hours ago, never work only the
+   *  calendar feed lists): if work D2L lists would be warned about but its status isn't fresh, D2L is read first
+   *  (scanRadar: D2L's own data, no AI unless D2L fails, and then at most every PAGE_READ_EVERY_MS) and the warning
+   *  comes from what it says (`fresh`: that read's own check, which never starts another). At most one such read per
+   *  DONE_TRUSTED_MS. A calendar feed only (no portal): warned in neutral words (alertLine, ON_CALENDAR). */
+  const checkAlerts = (force = false, fresh = false) => {
     const now = Date.now();
     setClock(now);
     const h = new Date(now).getHours();
     if (!force && (h < 8 || h >= 23 || radarBusy.current)) return;
+    if (portal && !fresh) {
+      const oldStatus = pendingAlerts(radarRef.current, now).some((a) => a.item.sources?.d2l != null && doneNow(a.item, now) !== false);
+      if (oldStatus && now - alertScanAt.current >= DONE_TRUSTED_MS) {
+        alertScanAt.current = now;
+        bb("radar_alert_check", {});
+        scanRadar(() => void checkAlerts(false, true));
+        return;
+      }
+    }
     // only what fits on the card is marked warned; the rest stay pending for the next check
-    const { shown: pa, radar: next } = alertBatch(radarRef.current, now, 5);
+    const { shown: pa, radar: next } = alertBatch(radarRef.current, now, 5, { portal: !!portal });
     if (!pa.length) return;
     setRadar(next);
     setBrief((b) => (b?.phase === "ready" ? null : b)); // the warning takes the morning card's place
-    setRadarView({ mode: "alert", rows: pa.map((a) => ({ item: a.item, why: a.why })), title: pa.length === 1 ? "Heads up" : `${pa.length} things coming up` });
+    const open = pa.every((a) => doneNow(a.item, now) === false); // D2L just said not turned in: "Heads up"
+    setRadarView({ mode: "alert", rows: pa.map((a) => ({ item: a.item, why: a.why })), title: pa.length > 1 ? `${pa.length} things coming up` : open ? "Heads up" : ON_CALENDAR.replace(/:$/, "") });
     bb("radar_alert", { items: pa.map((a) => ({ title: a.item.title, why: a.why })) });
     sfx.chime();
     setMood("happy");
@@ -3501,12 +3546,15 @@ export default function App() {
     // the whole list counts (the card shows the first 8); "tomorrow" is tomorrow only
     const all = listDue(radarRef.current, now, days);
     const rows = all.slice(0, 8).map((item) => ({ item, why: badges(item, now) }));
-    // items still being checked: the card never says "all caught up" while one is unknown
-    const checking = unsureIn(radarRef.current, now, days).length;
+    // items still being checked, or never checked by D2L (only the feed lists them): the card never says "all caught up"
+    // while one is unknown
+    const checking = unsureIn(radarRef.current, now, days).length + uncheckedIn(radarRef.current, now, days).length;
     setRadarView({ mode: "list", rows, more: all.length - rows.length, checking, title: days === 0 ? "Due today" : days === 1 ? "Due tomorrow" : days <= 7 ? "Due this week" : "Coming up" });
     // the conversation knows what was listed and for which window ("the second one", "how many is that")
     // `checking`: items in range still being checked, so the known count is never taken as the whole count
-    window.milo.convo.note({ type: "list", kind: "due", portal, items: all.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: all.length, checking, days: Number.isFinite(days) ? days : null });
+    // work only: a calendar event (on the card) is never counted as something due
+    const known = all.filter((x) => !isEvent(x) && !uncheckedIn(radarRef.current, now, days).includes(x));
+    window.milo.convo.note({ type: "list", kind: "due", portal, items: known.slice(0, 25).map((x) => ({ title: x.title, course: x.course, due: x.due, kind: x.kind })), total: known.length, checking, days: Number.isFinite(days) ? days : null });
     if (!speak) return;
     const line = dueLine(radarRef.current, now, days);
     say(old ? `I couldn't reach D2L just now, so this is from my last check. ${line}` : line).then(() => setBubble(null));
@@ -3618,6 +3666,13 @@ export default function App() {
   dueLaterRef.current = (r) => {
     ingest(r.items, "d2l", r.covers ?? { from: 0, to: 0 });
     bb("radar_d2l_later", { items: r.items.length });
+    if (briefLaterRef.current) {
+      // the brief's card catches up (nothing said: the brief already spoke, without a count)
+      briefLaterRef.current = false;
+      const now = Date.now();
+      const b = morningBrief(r.items, now, { pending: r.pending ?? 0 });
+      setBrief((cur) => (cur?.phase === "ready" ? { ...cur, items: briefCard(b, now), spoken: b.spoken, pending: r.pending ?? 0 } : cur));
+    }
     const wait = radarWaitRef.current;
     radarWaitRef.current = null;
     const ask = radarAskRef.current;
@@ -3626,7 +3681,7 @@ export default function App() {
   };
   useEffect(() => window.milo.onD2lDueLater?.((r) => dueLaterRef.current?.(r)), []);
   const startFromRadar = (x?: RadarItem) => {
-    const item = x ?? radarViewRef.current?.rows[0]?.item ?? upcoming(radarRef.current, Date.now())[0];
+    const item = x ?? radarViewRef.current?.rows.find((w) => !isEvent(w.item))?.item ?? upcoming(radarRef.current, Date.now())[0];
     setRadarView(null);
     if (!item) return askRadar(Infinity);
     bb("radar_start", { title: item.title, course: item.course });
@@ -3635,7 +3690,7 @@ export default function App() {
   // Background scans: shortly after startup if the last one is old, then every 3 hours. Warnings checked every minute.
   useEffect(() => {
     if (!portal && !feed) return;
-    const stale = () => Date.now() - radarRef.current.lastScan > 3 * 3600e3;
+    const stale = () => Date.now() - radarRef.current.lastScan > 3 * 3600e3 || radarRef.current.items.some((x) => x.unsure != null);
     const first = window.setTimeout(() => stale() && !radarScan && scanRadar(), 90e3);
     const every = window.setInterval(() => stale() && scanRadar(), 10 * 60e3);
     const alerts = window.setInterval(() => checkAlerts(), 60e3);
@@ -4060,6 +4115,11 @@ export default function App() {
     const part = h < 5 ? "Hey" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
     return `${part}${name ? `, ${name}` : ""}.`;
   };
+  /** The brief's card: past due first, then this week (due within 48 h marked urgent). */
+  const briefCard = <T extends { due_iso?: string }>(b: { week: T[]; pastDue: T[] }, now: number) => [
+    ...b.pastDue.map((x) => ({ ...x, urgent: true })),
+    ...b.week.map((x) => ({ ...x, urgent: new Date(x.due_iso!).getTime() - now < 48 * 3600e3 })),
+  ];
   const startBrief = (spoken: boolean) => {
     if (!portal) {
       setBrief({ phase: "setup" });
@@ -4076,8 +4136,8 @@ export default function App() {
       // the voice's own lists (this week, and past due) and its words: the brief and "what's due" always agree
       // `pending`: items D2L's list left out because their status couldn't be read: no count stated as whole
       const b = morningBrief(r.items, now, { pending: r.pending ?? 0 });
-      const card = [...b.pastDue.map((x) => ({ ...x, urgent: true })), ...b.week.map((x) => ({ ...x, urgent: new Date(x.due_iso!).getTime() - now < 48 * 3600e3 }))];
-      void onBrief({ phase: "ready", items: card, spoken: b.spoken, pending: r.pending ?? 0 });
+      briefLaterRef.current = (r.pending ?? 0) > 0;
+      void onBrief({ phase: "ready", items: briefCard(b, now), spoken: b.spoken, pending: r.pending ?? 0 });
     });
   };
   /** Save D2L's calendar link once (quietly), so "what's due" works even when every sign-in has run out. */

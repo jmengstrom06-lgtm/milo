@@ -488,8 +488,8 @@ export type DueReadOpts = {
   deadlineMs?: number;
   /** A student is asking (the brief; a voice ask too): re-read the status of anything due within ASK_FRESH_MS. */
   ask?: boolean;
-  /** A read with a deadline that answered while some status reads were still going (`pending` > 0): called once, when
-   *  those reads are over, with the full list (`pending` 0). */
+  /** A read that answered while some status reads were still going (`pending` > 0: a deadline, or the status cutoff
+   *  of a read with none): called once, when those reads are over, with the full list (`pending` 0). */
   later?: (full: DueResult) => void;
 };
 /** An item D2L said is turned in (posted in, taken), as the radar keys it, so a restart that can't read status never
@@ -636,7 +636,9 @@ async function dueReadInner(portal: string, now: number, o: { quickUntil?: numbe
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([reads, new Promise<void>((ok) => (timer = setTimeout(ok, Math.max(0, until - Date.now()))))]);
     clearTimeout(timer);
-    if (o.quickUntil && !over) open = openNow();
+    // past the cutoff (a quick read's deadline, or the status cutoff of a read with none): what is still being read is
+    // pending, never stated as due or as not turned in
+    if (!over) open = openNow();
   }
   const urlAt = new Map(calendar.map((e) => [`${e.courseId}|${e.title}|${Date.parse(e.end)}`, e.url]));
   const urlOf = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
@@ -666,8 +668,11 @@ async function dueReadInner(portal: string, now: number, o: { quickUntil?: numbe
   };
   const result = build(open);
   if (!result.pending || !reads) return { result };
-  bb("classes", "due_pending", { pending: result.pending });
-  return { result, full: reads.then(() => build(new Set())), peek: () => build(openNow()) };
+  bb("classes", "due_pending", { pending: result.pending, quick: !!o.quickUntil });
+  // a read with no deadline (the brief, the first run, a background scan) answers without the items still being
+  // read: its callers (morningBrief, weekOf) read `items` as the list; they stay named in covers.checking and counted
+  // in `pending`, and the full list goes to `later`
+  return { result: o.quickUntil ? result : withoutUnread(result), full: reads.then(() => build(new Set())), peek: () => build(openNow()) };
 }
 
 /** "What's my grade in calc": D2L's own number, or the running grade worked out from the scored items and weights
