@@ -462,15 +462,18 @@ describe("B2: work D2L says is turned in is never listed, counted, alerted or nu
     never(b.R, later, t3, "after a feed scan 1 h later");
   }, 90000);
 
-  it("guard: work not turned in that only the feed lists stays listed (the feed is still a source)", async () => {
+  it("guard: a calendar event that only the feed lists stays on the card as an event, not counted as work", async () => {
+    // Jake approved Dec 12 9:40 pm: feed events are not homework.
     vi.resetModules();
     const R = await import("../src/renderer/radar");
     const now = MON_NOON.getTime();
     const d2l = [item("Problem Set 2: Marketing Math", "Marketing Management", now + 2 * DAY)];
     let r = R.mergeScan(R.emptyRadar(), d2l, now, { via: "d2l", covers: d2lCovers(now) });
-    r = R.mergeScan(r, [...d2l, { title: "Guest founder visit", course: "Entrepreneurship and New Ventures 020 (Founderson)", due: "", due_iso: iso(now + 6 * DAY) }], now + 1000, { via: "feed", covers: FEED_ALL });
+    r = R.mergeScan(r, [...d2l, { title: "Guest founder visit", course: "Entrepreneurship and New Ventures 020 (Founderson)", due: "", due_iso: iso(now + 6 * DAY), kind: "event" }], now + 1000, { via: "feed", covers: FEED_ALL });
     r = R.mergeScan(r, d2l, now + 2000, { via: "d2l", covers: { ...d2lCovers(now + 2000), turnedIn: [] } });
     expect(titles(R.listDue(r, now + 2000, 7))).toContain("Guest founder visit");
+    expect(R.listDue(r, now + 2000, 7).find((x) => x.title === "Guest founder visit")?.kind).toBe("event");
+    expect(R.dueLine(r, now + 2000, 7)).toMatch(/^One thing this week/);
   });
 });
 
