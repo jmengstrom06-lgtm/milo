@@ -12,13 +12,11 @@ import path from "node:path";
 import type { LocalEars } from "./whisper";
 import { parseLessonNav } from "./lessonParts";
 import { isResume, isStop } from "./lessonDecider";
+import { collapseRepeats, heardWake, PADDING, paddedPhrases, plainLine, sideTalk, tidy } from "./sideTalk";
 
-/** "Milo" as a word, anywhere in the line ("hey Milo", "Milo's"). Strict on purpose: a near miss ("my low",
- *  "mylo", "mila") is a "no", so the room's talk is never sent on a guess. Any line that carries a request needs
- *  this exact match. (pure) */
-const WAKE = /\bmilo(?:'s)?\b/i;
-const tidy = (text: string) => text.replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();
-export const heardWake = (text: string) => WAKE.test(tidy(text));
+// ("Milo" as a word, the plain words of a short line, and side talk live in ./sideTalk.ts: pure, no Node, so the
+// renderer's lesson controls use the very same rule.)
+export { collapseRepeats, heardWake, sideTalk };
 
 /** The name said ALONE: the whole (short) utterance is just "Milo", optionally after hey/ok/hi/yo. Only here are
  *  the common mishearings accepted too (mylo, mylow, milow, miloh, myelo, mielo, meelo, "my lo", "mi lo",
@@ -43,8 +41,6 @@ export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; 
 /** A line said over him during a lesson that this Mac judged to be for him and about the lesson (lessonLine.ts):
  *  its words, read here. Only ever made for a line that interrupted him while a lesson was up. */
 export type SaidLine = `said:${string}`;
-/** What whisper adds around a very short clip, and the fillers people say: never a request of their own. */
-const PADDING = new Set("thank you thanks bye okay ok please um uh so yeah oh well and the a now hey hi alright right just".split(" "));
 /** The words of lesson controls. With PADDING: all a log line may show of a line that was not understood. */
 const CONTROL_WORDS = new Set("next go back up previous part one step repeat that it this again say on to forward skip move last before continue keep going ahead only do teach explain show solve".split(" "));
 /** The line's shape for the log, when a line with a control word in it was not understood: "c" for a control
@@ -60,8 +56,7 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   if (!ctx?.lesson) return null;
   if (heardWake(text)) return null;
   // what whisper makes of a short, quiet word: fillers around it, and the usual near misses of "next" / "go back"
-  let t = tidy(text).toLowerCase().replace(/\[[^\]]*\]|\([^)]*\)/g, " ").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
-  t = t.replace(/^(?:(?:ok|okay|um|uh|alright|all right|so|and|now|please) )+/, "").replace(/(?: (?:please|now|thanks|thank you))+$/, "");
+  let t = plainLine(text);
   if (/^(?:necks|nex|nexts|next up|next please|next 1|the next one|next question|next problem)$/.test(t)) t = "next";
   if (/^(?:goback|go bak|go bac|go backward|go backwards|go back please|go back 1|back 1)$/.test(t)) t = "go back";
   // Dec 9, Jake's 150 recorded lines: on a short clip whisper can get stuck and write the same words over and over
@@ -69,6 +64,10 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // back is one phrase.
   t = collapseRepeats(t);
   if (!t || t.split(" ").length > 7) return null;
+  // L2 (Dec 12): everyday words need "Milo" unless he is waiting on his own question. While he waits, "huh" /
+  // "what" ask him to say it again (as "what was that" already did).
+  if (sideTalk(text, ctx)) return null;
+  if (ctx.waiting && /^(?:huh|what)$/.test(t)) return "cmd:repeat";
   // "skip this one" right after "Ready for part B?" most likely means skip B, not "go to B": not a move made here
   // (with padding around it either). The lesson, which knows where it is, decides. (Dec 9 review.)
   if (ctx.waiting && /\bskip (?:(?:this|that) (?:one|step)|ahead)\b/.test(t)) return null;
@@ -104,17 +103,14 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // "thank you" on the end, the phrase twice, a stray word before it). So: the control at the start or the end
   // of the line, and everything else only padding. Any other word in the line = not a control.
   if (!nav) {
-    const w = t.split(" ");
-    for (let n = Math.min(5, w.length - 1); n >= 1 && !nav; n--) {
-      for (const [phrase, rest] of [[w.slice(0, n), w.slice(n)], [w.slice(w.length - n), w.slice(0, w.length - n)]]) {
-        if (rest.length > 4 || !rest.every((x) => PADDING.has(x) || phrase.includes(x))) continue;
-        if (isStop(phrase.join(" "))) return "cmd:stop";
-        if (isResume(phrase.join(" "))) return "cmd:resume";
-        const got = parseLessonNav(phrase.join(" "), {}); // (a bare "yes" / "ok" never counts with padding around it)
-        if (got) {
-          nav = got;
-          break;
-        }
+    // (side talk with padding around it was already turned away above: sideTalk runs the same loop)
+    for (const phrase of paddedPhrases(t.split(" "))) {
+      if (isStop(phrase)) return "cmd:stop";
+      if (isResume(phrase)) return "cmd:resume";
+      const got = parseLessonNav(phrase, {}); // (a bare "yes" / "ok" never counts with padding around it)
+      if (got) {
+        nav = got;
+        break;
       }
     }
   }
@@ -123,25 +119,6 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   if (ctx.single && nav.kind !== "repeat") return null;
   if (nav.kind === "part") return `cmd:${nav.only ? "only" : "part"}:${nav.label.slice(0, 4)}`;
   return `cmd:${nav.kind}`;
-}
-/** The same phrase said (or written by whisper) back to back, once: "hold on hold on hold on" -> "hold on". (pure) */
-export function collapseRepeats(t: string): string {
-  const w = t.split(" ").filter(Boolean);
-  for (let n = 1; n <= Math.min(6, Math.floor(w.length / 2)); n++) {
-    if (w.length % n) continue;
-    const head = w.slice(0, n).join(" ");
-    let same = true;
-    for (let i = n; i < w.length && same; i += n) same = w.slice(i, i + n).join(" ") === head;
-    if (same) return head;
-  }
-  // a stuck run cut off mid-phrase at the end ("start over start over ... start"): drop the stray tail
-  for (let n = 1; n <= 6 && n * 2 < w.length; n++) {
-    const head = w.slice(0, n).join(" ");
-    let i = n;
-    while (i + n <= w.length && w.slice(i, i + n).join(" ") === head) i += n;
-    if (i >= n * 2 && w.length - i < n && w.slice(i).every((x, k) => x === w[k])) return head;
-  }
-  return w.join(" ");
 }
 export const WAKE_CHECK_MS = 8000; // a wake check that takes longer than this counts as "no"
 
@@ -219,7 +196,9 @@ async function once(wav: Buffer, d: Deps, cmds?: CommandCtx | null): Promise<Wak
     let r: WakeResult = wakeAlone(text) ? (wakeAloneStrict(text) ? "woke_alone" : "woke_fuzzy") : heardWake(text) ? "woke" : (localCommand(text, cmds) ?? "no");
     // He was talked over during a lesson and the line has no name in it: let through only if this Mac judges it
     // is for him and about the lesson (src/main/lessonLine.ts). Its words go back to the app, nowhere else here.
-    const said = r === "no" && cmds?.lesson && cmds.barged === true && lessonLine(text, cmds.about ?? "");
+    // (L2, Dec 12: everyday words with no name while he is not waiting on an answer are side talk: not read as a
+    // lesson line either, so "what was that" / "back up" to a roommate never reach the lesson by this road.)
+    const said = r === "no" && cmds?.lesson && cmds.barged === true && !sideTalk(text, cmds) && lessonLine(text, cmds.about ?? "");
     if (said) r = `said:${text.replace(/\s+/g, " ").trim().slice(0, 300)}`;
     // never the words (a control is a label); how many words, and whether controls were listened for, are counts
     d.log?.("wake_check", { result: said ? "said" : r, secs, ms: Date.now() - t0, ...(cmds?.lesson ? { cmds: true, words: tidy(text).split(" ").filter(Boolean).length, ...(r === "no" && controlShape(text) ? { shape: controlShape(text) } : {}) } : {}) });

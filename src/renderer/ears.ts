@@ -230,6 +230,11 @@ export class Ears {
   private spokeEndAt = 0;
   /** When the line being heard began. */
   private lineStartAt = 0;
+  /** "He just finished" as it was when the line being heard began (L1, Dec 12). His next line can start and end
+   *  while a reply is still open (mute() restamps spokeEndAt then); the open reply is still judged by the stamp it
+   *  began under, so a reply begun inside the window is not dropped for it. A line that began outside the window
+   *  is never let in this way (its own stamp is old or 0). */
+  private lineSpokeEndAt = 0;
   /** He began to speak while this line was open (his voice may be in it). */
   private hisVoiceInLine = false;
   /** He is speaking right now (set by mute(true), cleared by mute(false) or when he is interrupted). */
@@ -237,6 +242,8 @@ export class Ears {
   /** How many lines in a row were let through with no name because they began right after he spoke. Two at most:
    *  then the name is needed again (so talk near the mic can't keep a no-name exchange going). */
   private replyChain = 0;
+  /** The no-name reply just handed to the app used up one of the two (set only while onLessonLine runs). */
+  private replyRefundable = false;
   /** How loud the sound was that last interrupted him, and how loud his own voice has proven to be (see
    *  selfInterrupted). */
   private bargeRms = 0;
@@ -247,6 +254,15 @@ export class Ears {
     if (this.bargeRms > this.echoFloor) this.echoFloor = this.bargeRms;
     this.bargeRms = 0; // (used once: a later call never raises the bar to an older, real interruption's loudness)
     this.onDebug("echo_floor", { floor: +this.echoFloor.toFixed(4) });
+  }
+  /** The app threw the no-name reply it was just handed away as his own echo (L1, Dec 12). Called in the same tick
+   *  as onLessonLine: that line never reached the lesson, so it gives back the reply it used. Lines the app keeps
+   *  still count; nothing else changes (a line said over him never used one). */
+  echoed() {
+    if (!this.replyRefundable) return;
+    this.replyRefundable = false;
+    if (this.replyChain > 0) this.replyChain--;
+    this.onDebug("reply_echo", { chain: this.replyChain });
   }
   /** While a lesson's parts are up: listen ON this Mac for its controls too (null = only the wake word). */
   commands: () => { lesson: boolean; waiting: boolean } | null = () => null;
@@ -935,6 +951,7 @@ export class Ears {
     // (Review, Dec 8: this start left the stamp alone, so a line opened here minutes later still carried an old
     // line's start time and counted as "within 20 s of him finishing".)
     this.lineStartAt = Date.now();
+    this.lineSpokeEndAt = this.spokeEndAt;
     if (this.hisTalking) this.hisVoiceInLine = true;
     this.speaking = true;
     this.uttExpected = false;
@@ -1138,6 +1155,7 @@ export class Ears {
         this.bargeRms = Math.max(rms, this.bargeSeen.peak);
         this.bargeRun = 0;
         this.lineStartAt = Date.now();
+        this.lineSpokeEndAt = this.spokeEndAt;
         this.muted = false;
         this.hisTalking = false; // (he is cut off here; this line is marked as said over him)
         this.onBargeIn(); // Milo stops talking right away (on this Mac)
@@ -1196,6 +1214,7 @@ export class Ears {
       if (this.loudRun >= (expecting ? 2 : cmdEar ? CMD_START_FRAMES : START_FRAMES)) {
         this.uttExpected = expecting;
         this.lineStartAt = Date.now();
+        this.lineSpokeEndAt = this.spokeEndAt;
         if (this.hisTalking) this.hisVoiceInLine = true;
         this.onDebug("start", { mode: this.mode, rms: +rms.toFixed(4), on: +on.toFixed(4), floor: +this.floor.toFixed(4), smart: this.smart, expecting });
         this.speaking = true;
@@ -1323,6 +1342,8 @@ export class Ears {
     this.bargeLine = false;
     const began = this.lineStartAt; // (when this line began: not worked out later from how long the checks took)
     this.lineStartAt = 0; // (one line's start never stands in for the next line's: review, Dec 8)
+    const spokeEnd = this.lineSpokeEndAt; // ("he just finished" as it was when this line began: L1, Dec 12)
+    this.lineSpokeEndAt = 0;
     const hisVoice = this.hisVoiceInLine || this.hisTalking;
     this.hisVoiceInLine = false;
     const gate = this.gate;
@@ -1451,14 +1472,22 @@ export class Ears {
         // (A short line is read too: "wait, why?" is under a second. The judge on the Mac drops noise.)
         // (the line's own start time, taken when it began; two such lines in a row at most; and only once this
         // Mac knows how loud the student is, so "not much quieter than the student" means something)
-        const afterHim = began > 0 && this.spokeEndAt > 0 && began >= this.spokeEndAt && began - this.spokeEndAt < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;
+        // (L1, Dec 12: judged by the stamp this line began under, so his next line starting and ending while the
+        // reply is still open does not push the reply out of the window it began in)
+        const afterHim = began > 0 && spokeEnd > 0 && began >= spokeEnd && began - spokeEnd < LESSON_REPLY_MS && this.replyChain < REPLY_CHAIN_MAX;
         if (!isWoke(r) && (barged || afterHim) && ctx && !tooFar && this.userLevel > 0 && seconds <= BARGE_LINE_MAX_S && this.wakeCheck) {
           const s = await this.wakeCheck(encodeWav(frames, RATE), { ...ctx, barged: true, about: this.lessonAbout() }).catch(() => "no" as const);
           if ((this.mode as string) === "off" || this.muted || gen !== this.micGen) return drop("mic_closed");
           if (isSaid(s) && this.commands()) {
             if (!barged) this.replyChain++;
             this.onDebug("barge_line", { seconds, chars: s.length - 5, how: barged ? "over" : "reply" }); // (never the words)
-            return this.onLessonLine(s.slice(5), { over: barged, sinceHim: barged ? 0 : began - this.spokeEndAt, hisVoice });
+            // (L1-b: the app may call echoed() in this same call, when it throws the line away as his own echo)
+            this.replyRefundable = !barged;
+            try {
+              return this.onLessonLine(s.slice(5), { over: barged, sinceHim: barged ? 0 : began - spokeEnd, hisVoice });
+            } finally {
+              this.replyRefundable = false;
+            }
           }
           if (isCommand(s)) return this.localCommand(s, seconds);
           // (this one read of the whole line heard the name after all: it is handled as any line with the name)

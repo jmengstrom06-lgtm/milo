@@ -157,7 +157,12 @@ gets the right result. For each area below: run its check, and only call it done
   "Milo" wakes him as usual; a late answer after the lesson closed does nothing; nothing reaches the cloud) and
   `tests/openingAnswerHeard.test.ts` ("Teach it, please." right after "teach it, or do it?" is never room talk).
 - **Known limit:** while he waits on "Ready for part B?", any short "yes", "ok", "go" or "ready" in the room moves
-  on, and "back" or "again" works the same during the lesson. It only moves the box; no words leave the Mac.
+  on, and "huh" / "what was that" repeats. It only moves the box; no words leave the Mac.
+- **Dec 12 (L2, Jake: "accurate and more private"):** when he is NOT waiting, everyday words ("yeah", "ok", "what
+  was that", "come again", "what did you say", "again", "back up", "start over", "go on") need "Milo", and are not
+  read as a lesson line either (`sideTalk` in src/main/wakeGate.ts). Unchanged with no name: stop / hold on / pause /
+  wait, and commands that name the lesson (next, next part, go back, go to part C, repeat that, keep going).
+  Tests: `tests/listenL2.test.ts`. The student's reply right after he talks (L1): `tests/listenL1.test.ts`.
 - **Real check:** `"ears","local_command"` (the control label only) then `"route_instant"` with `how: "on_mac"`.
 
 - **Real check (a Mac):** in the session log, the `"lat"` marks for each request (heard_final, route_start,
