@@ -115,3 +115,16 @@ describe("the whole on-Mac gate (checkWake with a fake whisper), lesson open, no
     expect(await gate("how do i add you on snapchat, i don’t know")).toBe("no");
   });
 });
+
+describe("the problem's own text is read as before", () => {
+  // A made-up problem whose own text has curly contractions. On main ("He’ll" -> the page words "he" and "ll"),
+  // the problem's text is not made straight, so these lines are judged exactly as they were.
+  const ABOUT_CURLY = `12. A tutor says He${R}ll sign the form. We${R}ll check it. She${R}ll use straight-line depreciation. Don${R}t round the answer. They${R}re paid $4,500 on 30 units. a) Find the cost per unit. b) Find the total.`;
+  const rejected = ["what the hell is that step", "why did the shell get that number", "why is well in that step", "why dont we use that formula"];
+  for (const t of rejected) it(`"${t}" is still rejected (no page word "hell", "shell", "well" or "dont" from a contraction)`, () => expect(lessonLine(t, ABOUT_CURLY)).toBe(false));
+  const accepted = ["why did don get that number", "how does they get that number"];
+  for (const t of accepted) it(`"${t}" is still accepted (page words "don" and "they" from "Don’t" and "They’re")`, () => expect(lessonLine(t, ABOUT_CURLY)).toBe(true));
+  // controls: the same on main and on this branch
+  for (const t of ["what is that step", "why did we round the answer", "where did 4,500 come from"]) it(`control: "${t}" is accepted`, () => expect(lessonLine(t, ABOUT_CURLY)).toBe(true));
+  it("control: \"what the hell is going on\" is rejected", () => expect(lessonLine("what the hell is going on", ABOUT_CURLY)).toBe(false));
+});
