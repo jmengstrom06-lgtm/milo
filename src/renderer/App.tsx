@@ -11,7 +11,7 @@ import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, i
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
-import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isDoIt, isResume, isStop, isThinkingTalk, MISSED, NO_OFFER, NO_SKIPS, NO_TURN, NO_WAIT, NOTHING_TO_RESUME, onlySkips, otherProblem, resumeSpot, skipChain, turnPending, walkOffer, walkReply, yourTurn, type AnswerWait, type LessonDo, type SkipChain, type TurnState, type WaitEvent, type WalkOffer } from "../main/lessonDecider";
+import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isDoIt, isResume, isStop, isThinkingTalk, MISSED, NO_OFFER, NO_SKIPS, NO_TURN, NO_WAIT, NOTHING_TO_RESUME, onlySkips, otherProblem, resumeSpot, skipChain, turnPending, walkOffer, walkReply, yesNoCheck, yourTurn, type AnswerWait, type LessonDo, type SkipChain, type TurnState, type WaitEvent, type WalkOffer } from "../main/lessonDecider";
 import { isEcho, isEchoOfAny } from "./echo";
 import { FeedFollower, feedDelay } from "./feedFollow";
 import { startScreenFeed, type ScreenFeed } from "./screenFeed";
@@ -139,6 +139,12 @@ const CARD_CHANGED = "The card changed. Click Go or say “Milo, go” again.";
 /** His line while he waits on the answer to his check question, when a line with no name asks for something that
  *  would go on the "Got it" card (W2 round 12): nothing is made, added or sent; the student is told how. */
 const WAIT_NEEDS_NAME = "I'm waiting on your answer. To have me do something else, say “Milo” first.";
+/** At most one WAIT_NEEDS_NAME per this long (W2 round 13: a noisy room hears it at most twice a minute). */
+const WAIT_NUDGE_EVERY_MS = 30_000;
+/** A spoken OK to the "Got it" card ("copy that" only with a card up: with none it is the copy command). */
+const CARD_GO = /^(yes|yeah|yep|do it|send it|run it|start|okay|ok|copy that)\b[.!]*$/i;
+/** A bare yes or no: an answer only to a yes / no check question (W2 round 13). */
+const BARE_YES_NO = /^(?:yes|yeah|yep|yup|yes please|sure|no|nope|nah)[.!]*$/i;
 /** The "Got it" card: its width, the least height it is given (its label, a line of its text and the Go row), and how
  *  much of its text its place is worked out from (past that, the text scrolls inside a card of the same size). */
 const CARD_W = 270;
@@ -6101,6 +6107,7 @@ export default function App() {
       }
     };
     let inFlight = false;
+    let waitNudgedAt = 0; // (his "say Milo" line while he waits: when it was last said, W2 round 13)
     /** opened: the line came on a mic Milo opened to hear it ("once" mode, his own reopen included): it is for him,
      *  but only push-to-talk (the student's own press) or "Milo" heard makes it trusted (W2 round 9). */
     /** pendingShown: the card's text when this line began (shownFor), carried with the line to the go (W2 round 12). */
@@ -6392,20 +6399,49 @@ export default function App() {
       // a yes / no, "no it doesn't") is never glued onto a card or taken as its go, cancel or correction: it goes on
       // alone and is graded. (waitHold: this line keeps off every card road below.)
       const waitingNow = !!lessonRef.current && awaitingRef.current.on;
-      const answersHim = (t: string) => waitingNow && ["answer", "yes", "no"].includes(parse(stripGo(t), { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted }).kind);
-      const waitHold = waitingNow && (!trusted || answersHim(text));
-      /** Such a line that would have gone on a card: nothing is made or sent, and he says how (never silence). */
+      // (W2 round 13: read on the line with the name already stripped, "Milo, go" is "go". A go word is never an
+      // answer, nor is "copy that" with a card up (the card's go). A bare yes / no is an answer only to a yes / no
+      // check question: to "what is the expense?" a "yes" is the card's go, never graded.)
+      const answersHim = (t: string) => {
+        if (!waitingNow || isBareGo(t) || (!!pendingRef.current && /^copy that[.!]*$/i.test(t.trim()))) return false;
+        const kind = parse(stripGo(t), { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted }).kind;
+        if (!["answer", "yes", "no"].includes(kind)) return false;
+        return yesNoCheck(answerKey()) || (kind === "answer" && !BARE_YES_NO.test(t.trim()));
+      };
+      // (set again once the name is stripped from the line, below)
+      let waitHold = waitingNow && (!trusted || answersHim(text));
+      /** Such a line that would have gone on a card: nothing is made or sent, and he says how (never silence). At
+       *  most once per 30 s (a noisy room never hears it over and over). */
       const waitNudge = () => {
-        bb("wait_needs_name", { chars: text.length }); // (never the words)
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+        if (Date.now() - waitNudgedAt < WAIT_NUDGE_EVERY_MS) return void bb("wait_needs_name_quiet", { chars: text.length }); // (never the words)
+        waitNudgedAt = Date.now();
+        bb("wait_needs_name", { chars: text.length }); // (never the words)
         void say(WAIT_NEEDS_NAME).then(() => setBubble((b) => (b === WAIT_NEEDS_NAME ? null : b)));
+      };
+      /** While he waits, a line with no name (or not his answer) that would have gone on a card, joined or merged: it
+       *  gets what it gets with no card and no recent command, what the lesson decider gives it on this Mac
+       *  (decideOnMac, as a line with no name): his "say Milo, then your answer", a new explanation, nothing, or a
+       *  stop (that also takes the card down), all decided on this Mac. The card is never changed or approved. Only
+       *  a line the decider has nothing for gets his "say Milo" line (W2 round 13). */
+      const waitRoad = () => {
+        const st = (lessonState() ?? { plan: { problem: "", parts: [] }, cur: 0, waiting: false, canResume: false, awaitingAnswer: true, ...answerCtx(true) }) as Parameters<typeof decideOnMac>[1];
+        const mac = decideOnMac(text, st, false);
+        // (a line the decider has nothing for is never sent on to be graded from here: its words stay on this Mac.
+        // His answers, read above, are graded on their own road)
+        if (!mac) return waitNudge();
+        bb("wait_to_lesson", { do: mac.do, cardUp: !!pendingRef.current });
+        if (mac.do === "stop" && pendingRef.current) cancelPending();
+        followUntil.current = 0;
+        turnTrusted.current = false;
+        return void lessonLineRef.current(text, "mac");
       };
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
       if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && (lastCommandSure.current || !trusted)) {
         // (W2 round 12: while he waits, an answer never joins: it goes on alone and is graded; a line with no name that
         // is not one never joins either: he says how, and nothing of it leaves this Mac)
-        if (waitHold && !answersHim(text)) return waitNudge();
+        if (waitHold && !answersHim(text)) return waitRoad();
         if (!waitHold) {
           const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${text}`.trim();
           bb("joined_rest", { first: lastCommand.current.slice(0, 80), rest: text.slice(0, 80) });
@@ -6517,6 +6553,8 @@ export default function App() {
         if (c) return void controlRef.current(c, true);
       }
       e.bargedAt = 0; // (they said something after talking over him: nothing later is "his own echo" of that line)
+      // (W2 round 13: the answer check reads the line with the name stripped: "Milo, go" is a go, never an answer)
+      waitHold = waitingNow && (!trusted || answersHim(text));
       // E) "...never mind" / "cancel that" at the end cancels the whole thing.
       if (/(never ?mind|forget it|scratch that|cancel( that| it)?|don'?t do (it|that))[.!]*$/i.test(text.trim())) {
         bb("cancelled_by_speaker", { text });
@@ -6565,7 +6603,7 @@ export default function App() {
         // (W2 round 11: a trusted line never merges into an untrusted one: it goes on alone with its own trust)
         if (!isStop && !standalone && !isBareGo(tt) && (connects || soundsUnfinished(LR.text) || Date.now() - LR.at < 5000) && (LR.sure || !trusted)) {
           // (W2 round 12: while he waits, the same as for joining: an answer goes on alone, other no-name lines get his line)
-          if (waitHold && !answersHim(text)) return waitNudge();
+          if (waitHold && !answersHim(text)) return waitRoad();
           if (!waitHold) {
             lastRun.current = null;
             bb("merged_into_last_command", { was: LR.text, added: text, msSinceStart: Date.now() - LR.at, stoppedTask: workingRef.current });
@@ -6586,9 +6624,9 @@ export default function App() {
       // (W2 round 12: while he waits, his answer skips the card and is graded below; a line with no name leaves the
       // card as it is and gets his "say Milo" line)
       const answer = answersHim(text);
-      if (P && waitHold && !answer) return waitNudge();
+      if (P && waitHold && !answer) return waitRoad();
       if (P && !answer) {
-        if (isBareGo(text) || /^(yes|yeah|yep|do it|send it|run it|start|okay|ok)\b[.!]*$/i.test(text.trim())) {
+        if (isBareGo(text) || CARD_GO.test(text.trim())) {
           // a card that came in the go-ahead window takes its "go" only from a line surely the student's
           if (!mayConfirm(P, { heardWake, pushToTalk })) {
             bb("card_needs_ok", {});
@@ -6622,7 +6660,7 @@ export default function App() {
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
-        if (waitHold) return waitNudge(); // (while he waits, a "go" with no name redoes nothing: W2 round 12)
+        if (waitHold) return waitRoad(); // (while he waits, a "go" with no name redoes nothing: W2 round 12)
         if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {
           // (the replay keeps the command's own sure: a "Milo, go" never makes a room line sure. W2 round 10)
           if (goAhead) return void setPendingCmd(lastCommand.current, false, trusted && lastCommandSure.current); // (through the card: it may need the student's OK)
@@ -6670,7 +6708,7 @@ export default function App() {
         bb("card_skipped", { text: cleaned, do: sure?.do ?? (planWords ? "plan_voice" : parseRadar(cleaned, !!radarViewRef.current) ? "radar" : loc?.skipCard ? `local_${loc.kind}` : "homework") });
         return runPending(cleaned, trusted);
       }
-      if (waitHold) return waitNudge(); // (while he waits, no card from a line with no name: W2 round 12)
+      if (waitHold) return waitRoad(); // (while he waits, no card from a line with no name: W2 round 12)
       setPendingCmd(cleaned, cleaned !== text.trim(), trusted);
     };
     heardRef.current = (t: string, ptt: boolean) => void handle(new ArrayBuffer(0), ptt, false, t, false, false, pendingRef.current?.text ?? ""); // (handed in whole: the card it saw is the card now)

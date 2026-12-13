@@ -463,7 +463,7 @@ function keyWords(keyText: string): Set<string> {
 }
 /** Is his check question a yes / no one ("does a lower churn rate raise CLV? Yes")? Its answer is yes or no, or it
  *  starts like one ("does", "is", "can"...). (pure) */
-function yesNoCheck(answerKey: string): boolean {
+export function yesNoCheck(answerKey: string): boolean {
   const k = String(answerKey ?? "").trim();
   if (!k) return false;
   const q = k.includes("?") ? k.slice(0, k.lastIndexOf("?")) : k;
