@@ -5262,7 +5262,7 @@ export default function App() {
         // without one. Dec 8 review: with the router slow or down the keyword guess ran, so a question that
         // mentioned a part became a move, and one that guessed "look" replaced the lesson. (A guess that is plainly
         // something else, like a task or research, keeps its own fallback.)
-        if ((!rt.failed || ["chat", "goto", "mode", "look"].includes(intent.kind)) && lessonDoor(text, spoken, rt.failed ? null : rt, intent)) return;
+        if ((!rt.failed || ["chat", "goto", "mode", "look"].includes(intent.kind)) && lessonDoor(text, spoken, rt.failed ? null : rt, intent, sureTurn)) return;
         if (rt.failed) {
           // the router didn't answer in time: never operate the computer on a keyword guess (Nov 30: it typed a
           // study request into ChatGPT). Safe guesses run; anything that would click or type asks first.
@@ -5274,7 +5274,7 @@ export default function App() {
           return runIntent(intent.kind === "chat" ? { kind: "chat", text } : intent);
         }
         if (rt.kind === "look" && doLookNoName(rt.mode)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
-        applyRoute(rt, text, spoken, intent);
+        applyRoute(rt, text, spoken, intent, sureTurn);
       });
       return;
     }
@@ -5677,23 +5677,24 @@ export default function App() {
     }
     lessonDecision.current = d;
     lessonSure.current = false; // (read and cleared by the lesson case below, in this same tick)
-    applyRoute({ kind: "lesson", ...(rt?.lesson_action ? { lesson_action: rt.lesson_action } : {}), ...(rt?.part ? { part: rt.part } : {}) }, text, true, { kind: "chat", text } as unknown as Intent);
+    applyRoute({ kind: "lesson", ...(rt?.lesson_action ? { lesson_action: rt.lesson_action } : {}), ...(rt?.part ? { part: rt.part } : {}) }, text, true, { kind: "chat", text } as unknown as Intent, false);
   };
   const lessonLineRef = useRef(lessonLineIn);
   lessonLineRef.current = lessonLineIn;
-  const lessonDoor = (text: string, spoken: boolean, rt: MiloRoute | null, local: Intent): boolean => {
+  const lessonDoor = (text: string, spoken: boolean, rt: MiloRoute | null, local: Intent, sure: boolean): boolean => {
     const st = lessonState();
     if (!st) return false;
-    // trusted = surely the student: typed, clicked, "Milo" heard on this Mac, push-to-talk
-    const d = decideLesson(text, st, rt, { trusted: !spoken || turnTrusted.current, fromText: canDoFromText() });
+    // sure = surely the student (typed, clicked, "Milo" heard on this Mac, push-to-talk), read ONCE by routeNow before
+    // it asked the router: a "Milo, ..." turn while the router answered never makes this line sure (W2 round 8)
+    const d = decideLesson(text, st, rt, { trusted: sure, fromText: canDoFromText() });
     // another problem named ("what about problem 39?"): opened as a new homework request, only from a sure line (W2)
-    if (d.do === "leave" && (!spoken || turnTrusted.current) && openNamedProblem(text, spoken)) return true;
+    if (d.do === "leave" && sure && openNamedProblem(text, spoken)) return true;
     if (d.do === "leave") return false;
     lessonDecision.current = d;
-    applyRoute({ kind: "lesson", ...(rt?.lesson_action ? { lesson_action: rt.lesson_action } : {}), ...(rt?.part ? { part: rt.part } : {}) }, text, spoken, local);
+    applyRoute({ kind: "lesson", ...(rt?.lesson_action ? { lesson_action: rt.lesson_action } : {}), ...(rt?.part ? { part: rt.part } : {}) }, text, spoken, local, sure);
     return true;
   };
-  const applyRoute = (rt: MiloRoute, text: string, spoken: boolean, local: Intent) => {
+  const applyRoute = (rt: MiloRoute, text: string, spoken: boolean, local: Intent, sureLine: boolean) => {
     switch (rt.kind) {
       case "edit_paper":
         if (discussion && followsUpDraft(text)) return void startDiscussion(text); // the open draft, not a doc
@@ -5715,7 +5716,7 @@ export default function App() {
         // lesson is never left or replaced from here.
         const st = lessonState();
         if (!st) return void chat(text, spoken);
-        const sure = lessonSure.current ?? (!spoken || turnTrusted.current); // (a no-name lesson line: never sure)
+        const sure = lessonSure.current ?? sureLine; // (a no-name lesson line: never sure; sureLine was read before the router was asked)
         lessonSure.current = null;
         const d = lessonDecision.current ?? decideLesson(text, st, rt, { trusted: sure, fromText: canDoFromText() });
         lessonDecision.current = null;
