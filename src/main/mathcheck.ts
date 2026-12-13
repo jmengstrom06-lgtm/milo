@@ -891,7 +891,18 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
     const lessonOne = L?.labeled && lessonBy.size === 1 ? [...lessonBy.keys()][0] : null;
     const told = cleanOrds([o.answerPart], 1)?.[0] ?? null;
     const R1 = () => resultsOf(whole, true, printedNums).map((i) => whole.ns[i]);
-    if (n === 1 && !idxOrd) {
+    // a list with one item per computed part, in the printed order (each a printed part with one computed value; a
+    // written part has no number, so no item): it answers every part, even when the lesson's steps cover only one
+    // ("explain it again" on part a, then "2.04 s; 20.4 m; 4.08 s"), so each item is checked as its own part's
+    const lined = !!printed && !!idxOrd && n >= 2 && items.length === n && idxOrd.every((x, i) => printed.ords.includes(x) && (i === 0 || x > idxOrd![i - 1]));
+    const checkList = (ords: number[]) =>
+      items.forEach(([s, e], k) => {
+        const an = analyze(t, A.nums, s, e);
+        put(ords[k], evalPart(ords[k], resultsOf(an, true, printedNums).map((i) => an.ns[i]), an.ns, true));
+      });
+    if (lined && told === null) {
+      checkList(idxOrd!);
+    } else if (n === 1 && !idxOrd) {
       // one computed value and no part structure: the answer states it
       map.set(0, [0]);
       const e = evalPart(0, R1(), whole.ns, true);
@@ -904,10 +915,7 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
       put(key, evalPart(key, R1(), whole.ns, true));
     } else if (order && items.length >= 2) {
       // a list: checked in the printed order (a swap or a wrong item is caught, a printed number gets no pass)
-      items.forEach(([s, e], k) => {
-        const an = analyze(t, A.nums, s, e);
-        put(order[k], evalPart(order[k], resultsOf(an, true, printedNums).map((i) => an.ns[i]), an.ns, true));
-      });
+      checkList(order);
     } else if (idxOrd && mapped.length) {
       // a final answer: it is the last part's, or it must at least be one of the computed values
       const R = R1();
@@ -1088,8 +1096,17 @@ const showAll = (v: MathVerdict) => {
 };
 const showOne = (x: number) => String(Math.round(x * 10000) / 10000);
 const partList = (ls: string[]) => (ls.length === 1 ? `part ${ls[0]}` : `parts ${ls.slice(0, -1).join(", ")} and ${ls[ls.length - 1]}`);
+/** The places a value really has, up to `cap` (4.08 -> 2, 12 -> 0, 20/9.8 -> cap). */
+const ownPlaces = (x: number, cap: number) => {
+  for (let d = 0; d < cap; d++) if (Math.abs(x - Math.round(x * 10 ** d) / 10 ** d) < 1e-9 * Math.max(1, Math.abs(x))) return d;
+  return cap;
+};
+/** A unit that counts whole things: a count the student wrote whole stays whole ("421,218 units"). */
+const COUNT_UNIT = /^(units?|items?|pieces?|people|persons?|students?|customers?|employees?|workers?|shares?)$/i;
 /** A computed value written like the problem writes it: money to the cent ("$1.71", "$324.70", "$2,400"), a
- *  percent with its sign, other numbers with commas and the places the student wrote (never a raw float). */
+ *  percent with its sign, other numbers with commas and their own places, up to 4 (4.08, never 4.1 because the
+ *  student wrote 4.5), or the places the student wrote when there are more (never a raw float). A count the student
+ *  wrote whole stays whole. */
 export function writeValue(x: number, unit?: string, dec?: number): string {
   const u = (unit ?? "").trim();
   if (u === "$") {
@@ -1100,8 +1117,9 @@ export function writeValue(x: number, unit?: string, dec?: number): string {
   const shown = (want: number) => (x === 0 ? want : Math.max(want, Math.min(20, Math.ceil(-Math.log10(Math.abs(x))) + 1)));
   if (u === "%") return `${x.toLocaleString("en-US", { useGrouping: false, minimumFractionDigits: 0, maximumFractionDigits: Math.abs(x) >= 1 ? 2 : shown(2) })}%`;
   if (Math.abs(x - Math.round(x)) < 1e-9 * Math.max(1, Math.abs(x))) return Math.round(x).toLocaleString("en-US");
-  // the places the student wrote (a whole count stays whole: "421,218"), else a sensible default
-  const want = dec !== undefined && dec >= 0 ? Math.min(6, Math.floor(dec)) : Math.abs(x) >= 100 ? 1 : Math.abs(x) >= 1 ? 2 : 4;
+  // its own places (up to 4), or the student's when more (up to 6); a count the student wrote whole stays whole
+  const said = dec !== undefined && dec >= 0 ? Math.min(6, Math.floor(dec)) : 0;
+  const want = said === 0 && dec !== undefined && COUNT_UNIT.test(u) ? 0 : Math.max(ownPlaces(x, 4), said);
   return x.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: Math.abs(x) >= 1 ? want : shown(want) });
 }
 const partValue = (p: PartCheck) => writeValue(p.computed!, p.unit, p.dec);

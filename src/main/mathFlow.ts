@@ -35,14 +35,16 @@ export async function checkLessonMath(lesson: Lesson, request: string, jpeg: str
     const r = await redo(mathRedoRequest(request, v, L.answer));
     if (r.ok && r.data.found) lesson = r;
   }
-  // the lesson as it now stands (after a redo, the new steps) is checked part by part again, with no new AI call
+  // the lesson as it now stands (after a redo, the new steps) is checked part by part again, with no new AI call.
+  // The note is one more step, said and written once: not added to the summary too (do mode's wrap-up says the
+  // summary, so it would be said twice)
   const note = noteFor(v, lesson.data);
-  if (note) lesson = { ...lesson, data: { ...lesson.data, steps: [...lesson.data.steps, note], summary: [lesson.data.summary, note.say].filter(Boolean).join(" ") } };
+  if (note) lesson = { ...lesson, data: { ...lesson.data, steps: [...lesson.data.steps, note] } };
   return lesson;
 }
 
 /** The fast look's finish: he is already talking, so a fix is said as one more line, never a silent swap. Returns
- *  the lesson (answer and summary fixed) and the lines to add. */
+ *  the lesson (answer and summary fixed by a redo) and the lines to add. */
 export async function checkStreamedMath(L: TeachResult, request: string, jpeg: string | undefined, redo: Teach): Promise<{ lesson: TeachResult; extra: Step[] }> {
   const extra: Step[] = [];
   if (!checkable(L)) return { lesson: L, extra };
@@ -57,11 +59,9 @@ export async function checkStreamedMath(L: TeachResult, request: string, jpeg: s
       L = { ...L, answer: r.data.answer, summary: r.data.summary || L.summary };
     }
   }
+  // (the note is one more line, said once: not in the summary too, which do mode's wrap-up says)
   const note = fixed ? null : noteFor(v, L);
-  if (note) {
-    extra.push(note);
-    L = { ...L, summary: [L.summary, note.say].filter(Boolean).join(" ") };
-  }
+  if (note) extra.push(note);
   return { lesson: L, extra };
 }
 
