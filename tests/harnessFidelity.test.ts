@@ -294,7 +294,17 @@ describe("W5 round 2: the headless Milo runs the app's calculator check (checkMa
   it("after a lesson: a mismatch the redo doesn't fix is flagged in the lesson ('Heads up: my calculator check got ...')", async () => {
     ai.lessonFor = () => LESSON_SLIP;
     const t = await fresh().turn("do problem 3 for me");
-    expect(text(t)).toMatch(/calculator check got 2\.04, 20\.4, 4\.08/i);
+    // the app's line for this lesson (main.ts lookStreamed -> src/main/mathFlow.ts checkStreamedMath, #180's
+    // part-by-part mathNote), built with the app's own code so this pin follows the app's wording
+    const { checkStreamedMath } = await import("../src/main/mathFlow");
+    const app = await checkStreamedMath(LESSON_SLIP as never, "do problem 3 for me", undefined, async () => ({ ok: true as const, data: LESSON_SLIP as never }));
+    const note = app.extra.at(-1)!;
+    // #180: the wrong part is named with the calculator's value for it (part c: about 4.08, never the lesson's 4.5)
+    const m = /^Heads up: my calculator check got (\d+(?:\.\d+)?) for part c, which doesn't match\. Check part c before you use it\.$/.exec(note.say);
+    expect(m, `the app's line: ${note.say}`).toBeTruthy();
+    expect(Math.abs(Number(m![1]) - 4.08)).toBeLessThan(0.05);
+    expect(t.said).toContain(note.say);
+    expect(text(t)).toContain(note.write);
   }, 30_000);
 
   it("after a lesson: a check that can't run is said ('couldn't double-check'), never a silent pass", async () => {

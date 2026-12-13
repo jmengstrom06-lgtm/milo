@@ -95,9 +95,19 @@ const LESSON = {
 /** The same lesson with a slip in part C (the calculator gets 4.08, the lesson says 4.5). */
 const SLIP = "Part C: it lands after 4.5 seconds.";
 const LESSON_SLIP = { ...LESSON, steps: [...LESSON.steps.slice(0, 4), { say: SLIP, write: "t = 4.5 s", part: "c" }], answer: "2.04 s; 20.4 m; 4.5 s" };
-/** checkStreamedMath's line when the redo fixes it (src/main/mathFlow.ts), and its notebook line. */
-const QUICK_FIX = "Quick fix: my calculator check caught a slip, so the final answer changed. The corrected one is in your notebook.";
-const CORRECTED = `Corrected answer: ${LESSON.answer}`;
+/** checkStreamedMath's line when the redo fixes it (src/main/mathFlow.ts, #180's fixNote: the slip's part named),
+ *  and its notebook line ("Part c corrected: <value> Corrected answer: ..."). Built with the app's own code on the
+ *  same slip and redo, so these pins follow the app's wording. */
+async function appFix(): Promise<{ QUICK_FIX: string; CORRECTED: string }> {
+  const { checkStreamedMath } = await import("../src/main/mathFlow");
+  const c = await checkStreamedMath(LESSON_SLIP as never, "do problem 3 for me", undefined, async () => ({ ok: true as const, data: LESSON as never }));
+  expect(c.extra, "the app adds exactly one line: the fix").toHaveLength(1);
+  const { say, write } = c.extra[0];
+  expect(say).toBe("Quick fix: my calculator check caught a slip in part c. The corrected work is in your notebook.");
+  expect(write.startsWith("Part c corrected: "), write).toBe(true);
+  expect(write.endsWith(` Corrected answer: ${LESSON.answer}`), write).toBe(true);
+  return { QUICK_FIX: say, CORRECTED: write };
+}
 /** "Explain it again" on part A: a new angle with a slip, and the calculator-fixed redo of it. */
 const AGAIN_SLIP_LINE = "Think of it like a car braking: it takes 20 over 9.8, about 2.5 seconds, to stop.";
 const AGAIN_RIGHT_LINE = "Think of it like a car braking: it takes 20 over 9.8, about 2.04 seconds, to stop.";
@@ -156,6 +166,7 @@ describe("W5 round 3: the plain first look is the app's fast look: a calculator 
     const t = await fresh().turn("do problem 3 for me");
     expect(ai.computeAsks.length, "the lesson's answer was never checked").toBeGreaterThan(0);
     expect(ai.teach.length, "one look, then one redo with the computed value").toBe(2);
+    const { QUICK_FIX, CORRECTED } = await appFix();
     expect(ai.teach[1].request).toMatch(/calculator check/i);
     // he was already talking when the check came back: what he said stays said
     expect(t.said, "the steps he already said (the slip) must stay: the fast look speaks while it writes").toContain(SLIP);
@@ -176,6 +187,7 @@ describe("W5 round 3: the plain first look is the app's fast look: a calculator 
     expect(ai.teach.length).toBe(2);
     await m.turn("ok next");
     const t3 = await m.turn("ok next");
+    const { QUICK_FIX, CORRECTED } = await appFix();
     expect(t3.said, "part C as the fast look spoke it: the slip, then the fix").toContain(SLIP);
     expect(t3.said).not.toContain(C1);
     expect(t3.said).toContain(QUICK_FIX);
