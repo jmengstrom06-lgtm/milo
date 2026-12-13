@@ -6327,6 +6327,9 @@ export default function App() {
         setMood("thinking");
       }
       smartTurn.current = already != null;
+      // the card as it stood when this line began: a spoken "go" approves only that text, never a card that came or
+      // changed during the STT await (W2 round 11)
+      const shownCard = pendingRef.current?.text ?? "";
       const r = already != null ? { ok: true as const, text: already } : await window.milo.stt(wav);
       // (W2 round 9: another line's handle may have run during that await and set the turn's trust for itself: from
       // here on this line's own trust is the live one again)
@@ -6352,7 +6355,8 @@ export default function App() {
       // ...and an answer to his "teach it, or do it?" is for him too, with or without "Milo"
       const answering = (!!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!offerRef.current && !!parseOfferAnswer(text)))) || opening.current.answers(text, Date.now());
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
-      if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim())) {
+      // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
+      if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && (lastCommandSure.current || !trusted)) {
         const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${text}`.trim();
         bb("joined_rest", { first: lastCommand.current.slice(0, 80), rest: text.slice(0, 80) });
         hush();
@@ -6507,7 +6511,8 @@ export default function App() {
             (!!gpRef.current && !!parsePlanVoice(tt, !!lessonRef.current)) ||
             /^(save|put|move|file|keep) (this|it|that)\b.*\b(to|in|into|under)\b/.test(tt) ||
             /^(close|hide|later|not now|show me|open|switch to|go to|what'?s|how|why|who|when|where|can you|could you)\b/.test(tt));
-        if (!isStop && !standalone && !isBareGo(tt) && (connects || soundsUnfinished(LR.text) || Date.now() - LR.at < 5000)) {
+        // (W2 round 11: a trusted line never merges into an untrusted one: it goes on alone with its own trust)
+        if (!isStop && !standalone && !isBareGo(tt) && (connects || soundsUnfinished(LR.text) || Date.now() - LR.at < 5000) && (LR.sure || !trusted)) {
           lastRun.current = null;
           bb("merged_into_last_command", { was: LR.text, added: text, msSinceStart: Date.now() - LR.at, stoppedTask: workingRef.current });
           if (workingRef.current) {
@@ -6533,7 +6538,7 @@ export default function App() {
             setTimeout(() => setBubble((b) => (b === msg ? null : b)), 4000);
             return;
           }
-          confirmPending(trusted, P.text);
+          confirmPending(trusted, shownCard);
           return;
         }
         // "No, I meant open the Dictionary app": a correction. Replace the command instead of cancelling it.
@@ -6692,6 +6697,7 @@ export default function App() {
     setMood(unfinished ? "listening" : "thinking"); // you stopped: he's on it (still listening only for the rest of a sentence)
     armFollow(10000); // no need to say "Milo" again while the card is up (only after a line surely for Milo)
     pendingRef.current.sure = sure; // (the card's runs, its Go and its countdown, pass this sure: W2 round 9)
+    runNowSure.current = false; // (only the run-now road reads runNowSure: the card keeps its own sure, W2 round 11)
     if (!unfinished) startEarly(text); // the screenshot (or a quick answer) while the card counts down
     if (ears.current?.mode === "off") listen();
   }
@@ -7252,12 +7258,12 @@ export default function App() {
 
   // Speech bubble: never on top of Milo. Above him (growing upward) if there's room,
   // otherwise beside him on the side away from the notebook, otherwise below.
-  const bubblePos = (): React.CSSProperties => {
+  const bubblePos = (text = short(bubble ?? heard ?? live ?? "…")): React.CSSProperties => {
     const maxW = 280;
     // His apps are fanned out around him: stack the bubble above the ring (or below it, near the top), centered.
     if (ringOpen) {
       const L = ringLayout({ x: pos.x + MILO_W / 2, y: pos.y + MILO_H / 2 }, W, H);
-      return bubbleNearRing(L, { x: pos.x, y: pos.y, w: MILO_W, h: MILO_H }, W, H, short(bubble ?? heard ?? live ?? "…"));
+      return bubbleNearRing(L, { x: pos.x, y: pos.y, w: MILO_W, h: MILO_H }, W, H, text);
     }
     // A card is open beside him (radar, game plan, research, writing): the bubble goes where it hides none of it.
     const cards: Rect[] = [];
@@ -7270,7 +7276,7 @@ export default function App() {
       if (gp && !gpMini) addCard(gpStyle, Math.min(H - 32, 190 + (gp.plan.steps.length ?? 4) * 46));
       if (researchQ || paper || edits || sources || discussion || classes) addCard(rpStyle, H);
     }
-    if (cards.length) return fitBubble({ x: pos.x, y: pos.y, w: MILO_W, h: MILO_H }, cards, short(bubble ?? heard ?? live ?? "…"), W, H, MARGIN, maxW);
+    if (cards.length) return fitBubble({ x: pos.x, y: pos.y, w: MILO_W, h: MILO_H }, cards, text, W, H, MARGIN, maxW);
     if (pos.y > 170) {
       return { left: clamp(pos.x + MILO_W / 2 - maxW / 2, MARGIN, W - maxW - MARGIN), bottom: H - pos.y + 4, maxWidth: maxW };
     }
@@ -7287,6 +7293,16 @@ export default function App() {
       : { left: pos.x + MILO_W + 10, top: pos.y + 8, maxWidth: w };
   };
   const short = (t: string) => (t.length > 170 ? t.slice(0, 167).trimEnd() + "…" : t);
+  // The "Got it" card: placed from the text it shows (in full, never short()), and never taller than the room on its
+  // side of its anchor (it scrolls inside that), so its top or bottom never runs off the screen (W2 round 11)
+  const cardPos = (text: string): React.CSSProperties => {
+    const st = bubblePos(text);
+    const num = (v: unknown) => (typeof v === "number" ? v : null);
+    const bottom = num(st.bottom);
+    const top = num(st.top);
+    const room = bottom != null ? H - bottom - MARGIN : top != null ? H - top - MARGIN : H - 2 * MARGIN;
+    return { ...st, maxHeight: Math.max(0, room) };
+  };
   // ---- Milo speaks first ----
   const showNudge = (n: Nudge, tries = 0) => {
     // a heads-up never starts while a wake waits for whisper or the student is mid-line: it waits (up to ~20 s)
@@ -7874,7 +7890,7 @@ export default function App() {
         </button>
       )}
       {pending && (
-        <div className="got-it" style={bStyle} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+        <div className="got-it" style={cardPos(pending.text)} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           <div className="got-it__label">{pending.unfinished ? "Keep going…" : "Got it"}</div>
           <div className="got-it__text">“{pending.text}{pending.unfinished ? "…" : ""}”</div>
           <div className="got-it__row">

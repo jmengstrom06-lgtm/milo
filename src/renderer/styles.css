@@ -751,6 +751,7 @@ body,
   border-radius: 14px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
   animation: pop 0.16s ease-out;
+  overflow-y: auto; /* capped to the room above (or below) its anchor: it scrolls inside, never off the screen */
 }
 .got-it__label { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
 .got-it__text { margin: 4px 0 8px; font-family: "Caveat", cursive; font-size: 22px; line-height: 1.15; color: #1f2a44; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }

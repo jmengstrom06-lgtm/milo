@@ -56,6 +56,7 @@ const MAX_FRAMES = Math.round((25 * RATE) / FRAME); // 25 s cap (push-to-talk)
 const MAX_FRAMES_HF = Math.round((20 * RATE) / FRAME); // 20 s cap in hands-free so background chatter can't hang him
 const FOLLOW_FRAMES = Math.round((5 * RATE) / FRAME); // after you finish a sentence, keep listening 5 s more for the rest
 const ONCE_TIMEOUT = Math.round((7 * RATE) / FRAME); // give up after 7 s of nothing
+const ONCE_TIMEOUT_MS = (ONCE_TIMEOUT * FRAME * 1000) / RATE; // (the same 7 s on the clock: how long a claim lasts)
 // Smart ears (Deepgram Flux): the mic still notices when you START talking (so we only stream, and pay,
 // while you're talking), but Flux decides when you're DONE from what you said.
 const STREAM_IDLE = Math.round((6 * RATE) / FRAME); // close the stream after 6 s with nobody talking
@@ -637,8 +638,10 @@ export class Ears {
    *  his give-up line), not because the student pressed it (W2 round 9): what it hears is not push-to-talk. */
   private autoOnce = false;
   /** The student pressed the mic for this turn (claim()). An auto reopen never takes that back (W2 round 10): it
-   *  lasts until the next line ends, or the mic goes off. */
+   *  lasts until the next line ends, or the mic goes off, or the once-timeout (7 s) after the press passes with no
+   *  line begun (W2 round 11: a press is never a standing pass for the room's later lines). */
   private claimed = false;
+  private claimTimer: ReturnType<typeof setTimeout> | null = null;
   /** What the ears report as push-to-talk: "once" mode the student opened (button, hotkey, click) or claimed. */
   private get pushToTalk(): boolean {
     return this.mode === "once" && (!this.autoOnce || this.claimed);
@@ -649,6 +652,15 @@ export class Ears {
     if (this.mode !== "once") return;
     this.autoOnce = false;
     this.claimed = true;
+    if (this.claimTimer) clearTimeout(this.claimTimer);
+    // 7 s after the press it is gone, except that a line already under way keeps it to that line's end (only that
+    // line: every line's end, kept or dropped, resets the utterance and so moves uttId on)
+    const expire = (line: number) => {
+      if (this.speaking && this.uttId === line) return void (this.claimTimer = setTimeout(() => expire(line), 250));
+      this.claimTimer = null;
+      this.claimed = false;
+    };
+    this.claimTimer = setTimeout(() => expire(this.uttId), ONCE_TIMEOUT_MS);
   }
   /** opts.auto: Milo opened it himself ("once" only). With no flag, or { auto: false }, it is the student's. The last
    *  open wins, except that an auto reopen keeps a claim the student made for this turn. */
