@@ -157,7 +157,25 @@ gets the right result. For each area below: run its check, and only call it done
   "Milo" wakes him as usual; a late answer after the lesson closed does nothing; nothing reaches the cloud) and
   `tests/openingAnswerHeard.test.ts` ("Teach it, please." right after "teach it, or do it?" is never room talk).
 - **Known limit:** while he waits on "Ready for part B?", any short "yes", "ok", "go" or "ready" in the room moves
-  on, and "back" or "again" works the same during the lesson. It only moves the box; no words leave the Mac.
+  on, and "huh" / "what was that" repeats. It only moves the box; no words leave the Mac.
+- **Dec 12 (L2, Jake: "accurate and more private"):** when he is NOT waiting, everyday words ("yeah", "ok", "what
+  was that", "come again", "what did you say", "again", "back up", "start over", "go on") need "Milo", and are not
+  read as a lesson line either (`sideTalk` in src/main/wakeGate.ts). Unchanged with no name: stop / hold on / pause /
+  wait, and commands that name the lesson (next, next part, go back, go to part C, repeat that, keep going).
+  Tests: `tests/listenL2.test.ts`. The student's reply right after he talks (L1): `tests/listenL1.test.ts`.
+- **Dec 12 (L3, Jake, option B):** a short answer begun within 5 s after "Your turn. What do you get?" ends counts
+  with no "Milo" (5 words at most; `src/main/answerLine.ts`). The window opens only when that line was played aloud
+  (voice off, or shown on screen only: no window). What counts, matched to the lesson's ANSWER (round 2):
+  a number only within 10x of a number in the answer (percents and decimals both ways, cents, "one seventy one" =
+  1.71, word numbers in the answer; no number in the answer, no number counts); a letter, "option B" or "the second
+  one" only when 2+ lettered options ("A. ... B. ..." / "A) ... B) ...") are printed in the problem or his question;
+  a word or phrase only from the answer, or one of the two things his question offers ("mafic or felsic?"); a term
+  in capitals from the problem ("SAM") only when heard in capitals or in the answer ("Sam" drops); yes/no only for a
+  yes/no question, true/false only for a true-or-false one; a lone "turn" never. Only a short answer is free: any
+  other window line keeps today's rule and uses one of the two no-name replies, and once both are used the mic sends
+  `answerOnly` and the gate skips the lesson-line judge. One answer, then the window closes; any line of his closes
+  it too. Tests: `tests/listenL3.test.ts`, `tests/listenL3b.test.ts`. **Real check:** `"ears", "answer_window"`
+  (`open`, then `used` with its ms: never words).
 - **Real check:** `"ears","local_command"` (the control label only) then `"route_instant"` with `how: "on_mac"`.
 
 - **Real check (a Mac):** in the session log, the `"lat"` marks for each request (heard_final, route_start,
