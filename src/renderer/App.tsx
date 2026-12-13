@@ -141,6 +141,10 @@ const CARD_CHANGED = "The card changed. Click Go or say “Milo, go” again.";
 const WAIT_NEEDS_NAME = "I'm waiting on your answer. To have me do something else, say “Milo” first.";
 /** At most one WAIT_NEEDS_NAME per this long (W2 round 13: a noisy room hears it at most twice a minute). */
 const WAIT_NUDGE_EVERY_MS = 30_000;
+/** His line to a bare go (by name or push-to-talk) with no card while he waits (W2 round 14): nothing is replayed. */
+const WAIT_GO_NO_CARD = "I'm waiting on your answer. Tell me what you got.";
+/** A bare yes / ok: while he waits, never the go of a card that is not sure (W2 round 14: only a go word or a click). */
+const BARE_OK = /^(?:yes|yeah|yep|yup|yes please|sure|ok|okay|alright|all right)[.!]*$/i;
 /** A spoken OK to the "Got it" card ("copy that" only with a card up: with none it is the copy command). */
 const CARD_GO = /^(yes|yeah|yep|do it|send it|run it|start|okay|ok|copy that)\b[.!]*$/i;
 /** A bare yes or no: an answer only to a yes / no check question (W2 round 13). */
@@ -1054,6 +1058,7 @@ export default function App() {
       workedAsk.current = null;
       opening.current.clear();
       if (!opts.retry) lessonKey.current++;
+      awaitingRef.current = NO_WAIT; // (a new look ends the wait in the same tick its plan goes: never "waiting, no plan". W2 round 14)
       planRef.current = null;
       partNow.current = -1;
       setPlan(null);
@@ -6638,6 +6643,16 @@ export default function App() {
       const answer = answersHim(text);
       if (P && waitHold && !answer) return waitRoad();
       if (P && !answer) {
+        // (W2 round 14: while he waits, a card that is not sure takes its go only from a go word or a click: a bare
+        // yes / ok / sure approves nothing and is never added to the card)
+        if (waitingNow && !P.sure && BARE_OK.test(text.trim())) {
+          bb("card_needs_go_word", {});
+          turnTrusted.current = false; // (nothing runs from this line)
+          const msg = "Click Go, or say “Milo, go”.";
+          setBubble(msg);
+          setTimeout(() => setBubble((b) => (b === msg ? null : b)), 4000);
+          return;
+        }
         if (isBareGo(text) || CARD_GO.test(text.trim())) {
           // a card that came in the go-ahead window takes its "go" only from a line surely the student's
           if (!mayConfirm(P, { heardWake, pushToTalk })) {
@@ -6673,6 +6688,14 @@ export default function App() {
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
         if (waitHold) return waitRoad(); // (while he waits, a "go" with no name redoes nothing: W2 round 12)
+        if (waitingNow) {
+          // (W2 round 14: while he waits, his own bare go with no card replays nothing either: he asks for the answer)
+          bb("wait_go_no_card", {});
+          turnTrusted.current = false; // (nothing runs from this line)
+          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+          void say(WAIT_GO_NO_CARD).then(() => setBubble((b) => (b === WAIT_GO_NO_CARD ? null : b)));
+          return;
+        }
         if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {
           // (the replay keeps the command's own sure: a "Milo, go" never makes a room line sure. W2 round 10)
           if (goAhead) return void setPendingCmd(lastCommand.current, false, trusted && lastCommandSure.current); // (through the card: it may need the student's OK)
@@ -6692,6 +6715,9 @@ export default function App() {
       const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted }).kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
       const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
+      // (W2 round 14: while he waits, a line with no name that is not his answer never reaches the router, the
+      // lesson chat road or a quick command: it gets what the lesson decider gives it on this Mac, or his "say Milo" line)
+      if (waitHold && !answersHim(text)) return waitRoad();
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
         lastCommand.current = t;
