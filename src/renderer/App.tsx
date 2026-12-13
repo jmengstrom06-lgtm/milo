@@ -130,6 +130,9 @@ const LESSON_SILENT_MS = 2500;
 const LIVE_DONE = Symbol("live_done");
 /** The bare ask's question, said at once (the problem's number follows when the box lands). */
 const TEACH_OR_DO = "Want me to teach it, or do it and show my work?";
+/** His line when a line with no name asks him to fill in the whole sheet (W2 round 9): a sweep types answers, so it
+ *  runs only from a sure line (typed, a click, push-to-talk or "Milo, ..."). */
+const SWEEP_NEEDS_NAME = "To have me do the whole sheet, say “Milo” first, or type it.";
 type LookResultR = Awaited<ReturnType<Window["milo"]["look"]>>;
 
 /** A chat answer arriving a piece at a time: first = its first complete sentence (his voice starts on it). */
@@ -690,7 +693,7 @@ export default function App() {
   const wokeAt = useRef(0); // when a bare "Hey Milo" got the chime and "Yeah?"
   // The "Got it" card: what Milo heard, waiting for go / cancel / more.
   const [pending, setPending] = useState<{ text: string; progress: number; unfinished: boolean; secondsLeft?: number; needsOk?: boolean } | null>(null);
-  const pendingRef = useRef<{ text: string; started: number; unfinished: boolean; first?: number; smart?: boolean; needsOk?: boolean } | null>(null);
+  const pendingRef = useRef<{ text: string; started: number; unfinished: boolean; first?: number; smart?: boolean; needsOk?: boolean; sure?: boolean } | null>(null);
   const smartTurn = useRef(false); // the last thing you said was ended by smart ears (Flux), not a pause timer
   const levelRef = useRef(0); // live mic loudness (0..1)
   const lastRun = useRef<{ text: string; at: number } | null>(null); // the command that just started
@@ -946,10 +949,13 @@ export default function App() {
   const listen = useCallback(async (pushToTalk = false) => {
     if (testDeaf.current) return;
     const e = ears.current!;
+    // (W2 round 9: listen() with no `true` is Milo reopening the mic himself, after "Your turn", a graded answer or
+    // his give-up line: anyone near the mic may speak then, so what it hears is not push-to-talk trust)
+    const auto = !pushToTalk;
     if (e.mode === "always" && pushToTalk) {
       // Push-to-talk beats hands-free: listen to just you right now, then go back to hands-free.
       restoreHandsFree.current = true;
-      await e.setMode("once");
+      await e.setMode("once", { auto: false });
       return;
     }
     if (e.mode === "always") {
@@ -963,7 +969,7 @@ export default function App() {
       return;
     }
     try {
-      await e.setMode("once");
+      await e.setMode("once", { auto });
     } catch {
       say("I couldn't open the microphone.");
     }
@@ -3781,7 +3787,10 @@ export default function App() {
   };
 
   /** "Open chrome, find a worksheet, and complete it": the computer part first, then the screen job on what's open. */
-  const runChain = async (steps: Intent[], spoken: boolean) => {
+  const runChain = async (steps: Intent[], spoken: boolean, sure: boolean) => {
+    // (a chain that ends in the whole sheet, "open chrome, find the worksheet and complete it", fills answers: only
+    // from a sure line, checked before any step runs. W2 round 9)
+    if (steps.some((st) => st.kind === "sweep") && !sure) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));
     const last = steps[steps.length - 1];
     const what =
       last.kind === "sweep" ? "do the whole thing" : last.kind === "quiz" ? "quiz you on it" : last.kind === "look" ? "work through it" : "take a look";
@@ -4655,10 +4664,13 @@ export default function App() {
       startProgress(raw);
     }
     const said = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
+    // (W2 round 9: the line's own trust, read once now that it is accepted, before it waits behind earlier turns.
+    // It goes with the line: a line heard while it waits never lends it its trust, or takes it away)
+    const sure = !spoken || turnTrusted.current;
     // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
-    turnChain.current = turnChain.current.then(() => resolveAndRoute(said, spoken)).catch(() => {});
+    turnChain.current = turnChain.current.then(() => resolveAndRoute(said, spoken, sure)).catch(() => {});
   };
-  const resolveAndRoute = (said: string, spoken: boolean) =>
+  const resolveAndRoute = (said: string, spoken: boolean, sure: boolean) =>
     window.milo.convo
       .resolve(said, portal || "", localQuestion())
       .catch(() => ({ kind: "none" as const }))
@@ -4675,8 +4687,15 @@ export default function App() {
             return void chooseHow({ title: r.item.title, course: r.item.course ?? "", due: r.item.due ?? "" }, spoken);
           }
         }
-        routeNow(r.kind === "rewrite" ? r.text : said, spoken);
+        routeNow(r.kind === "rewrite" ? r.text : said, spoken, sure);
       });
+  /** A line routed again later (after a pause, after the step before it, or "continue") with the trust of the turn
+   *  that asked for it, never the live trust when it fires (W2 round 9). routeRef reads the trust when it accepts a
+   *  line, so the turn's own is put back first. */
+  const routeAgain = (text: string, spoken: boolean, sure: boolean) => {
+    turnTrusted.current = sure;
+    routeRef.current(text, spoken);
+  };
   /** "Explain it differently" / "I don't get it" / "simpler": the same problem and part, a NEW approach. The old
    *  explanation goes to the model with "don't reuse this". The third ask on a part offers a worked example. */
   const reexplain = async (spoken: boolean, worked = false) => {
@@ -4789,8 +4808,16 @@ export default function App() {
     // this Mac with no router call (lessonDecider.decideOnMac, W2 round 4)
     if (awaitingRef.current.on) {
       const st0 = lessonState();
-      if (st0 && decideOnMac(text, st0, sure)?.do === "none") {
+      const mac = st0 ? decideOnMac(text, st0, sure) : null;
+      if (mac?.do === "none") {
         bb("route_instant", { kind: "lesson_thinking", chars: text.length });
+        return true;
+      }
+      // (W2 round 9: a line he can't take as the answer with no name, "no, it loses money", is never dropped in
+      // silence: he says his one line on this Mac, and nothing more happens. Never the router)
+      if (mac?.do === "say") {
+        bb("route_instant", { kind: "lesson_say_on_mac", chars: text.length });
+        void say(mac.say).then(() => setBubble(null));
         return true;
       }
     }
@@ -4808,10 +4835,12 @@ export default function App() {
     }
     return false;
   };
-  const routeNow = (text: string, spoken = true) => {
-    // (surely the student's, read once now: typed, clicked, push-to-talk or "Milo" heard. Only such a line may show
-    // or type the answer, W2 round 7)
-    const sureTurn = !spoken || turnTrusted.current;
+  const routeNow = (text: string, spoken: boolean, sure: boolean) => {
+    // (surely the student's: typed, clicked, push-to-talk or "Milo" heard. Only such a line may show or type the
+    // answer, W2 round 7. W2 round 9: captured when the line was accepted (routeRef) and passed in; it is put back
+    // as the live trust first, so what reads that below sees this line's own)
+    turnTrusted.current = sure;
+    const sureTurn = sure ?? (!spoken || turnTrusted.current);
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
     // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
     const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
@@ -4851,6 +4880,8 @@ export default function App() {
     }
     // Right after a worksheet: "you missed 7 and 8", "number 4 is wrong", "you didn't put my name" = go back over it
     if (Date.now() - sweepDoneAt.current < 15 * 60e3 && /\b(didn'?t|did not|missed|forgot|skipped|wrong|incorrect|look (back|over)|go back|fix|redo|again)\b/i.test(text) && /\b(number|question|name|answer|blank|\d+|those|them|it)\b/i.test(text)) {
+      // (it fills the sheet again: only from a sure line. W2 round 9)
+      if (!sureTurn) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));
       bb("route_instant", { text, kind: "sweep_redo" });
       void runSweep(true, true);
       return;
@@ -5228,13 +5259,13 @@ export default function App() {
         openKit(f.app as KitApp);
         return;
       case "close_chrome_then":
-        runTask("close this Chrome tab", spoken).then(() => routeRef.current(f.rest, spoken));
+        runTask("close this Chrome tab", spoken).then(() => routeAgain(f.rest, spoken, sureTurn));
         return;
       case "close_own":
         if (kitApp) kitRef.current?.close();
         else if (tool) closeTool();
         else closeResearch();
-        if (f.then) setTimeout(() => routeRef.current(f.then!, spoken), 400);
+        if (f.then) setTimeout(() => routeAgain(f.then!, spoken, sureTurn), 400);
         return;
       case "resize":
         setRpSize(f.size);
@@ -5273,7 +5304,7 @@ export default function App() {
           }
           return runIntent(intent.kind === "chat" ? { kind: "chat", text } : intent);
         }
-        if (rt.kind === "look" && doLookNoName(rt.mode)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
+        if (rt.kind === "look" && doLookNoName(rt.mode ?? lessonModeRef.current)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
         applyRoute(rt, text, spoken, intent, sureTurn);
       });
       return;
@@ -5306,6 +5337,8 @@ export default function App() {
         return;
       case "sweep":
         if (areaAll(text)) return;
+        // (fills in the whole sheet: only from a sure line, lesson up or not. W2 round 9)
+        if (!sureTurn) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));
         runSweep(intent.show ? false : intent.fill ? true : undefined);
         return;
       case "build":
@@ -5326,7 +5359,7 @@ export default function App() {
         else startBrief(spoken);
         return;
       case "chain":
-        runChain(intent.steps, spoken);
+        runChain(intent.steps, spoken, sureTurn);
         return;
       case "paper":
         void startPaper(intent.text);
@@ -5392,7 +5425,7 @@ export default function App() {
         else if (canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current)) {
           resumeDepth.current++;
           try {
-            routeRef.current(prev);
+            routeAgain(prev, true, sureTurn);
           } finally {
             resumeDepth.current--;
           }
@@ -5788,7 +5821,7 @@ export default function App() {
         startResearch(rt.question?.trim() || text, spoken, !!researchQ && rt.followUp === true);
         return;
       case "task":
-        if (local.kind === "chain") runChain(local.steps, spoken);
+        if (local.kind === "chain") runChain(local.steps, spoken, sureLine);
         else void work(text, spoken);
         return;
       case "look": {
@@ -5803,7 +5836,7 @@ export default function App() {
       }
       case "move":
         moveMilo(rt.where ?? "away");
-        if (rt.after) setTimeout(() => routeRef.current(rt.after!, spoken), 900);
+        if (rt.after) setTimeout(() => routeAgain(rt.after!, spoken, sureLine), 900);
         return;
       case "screen_question":
         askAboutScreen(text, spoken);
@@ -5814,7 +5847,7 @@ export default function App() {
         if (kitApp === app && rt.request && kitRef.current?.direct(rt.request)) {
           /* handled in the open app */
         } else openKit(app, rt.request?.trim() || text);
-        if (rt.after) setTimeout(() => routeRef.current(rt.after!, spoken), 1200);
+        if (rt.after) setTimeout(() => routeAgain(rt.after!, spoken, sureLine), 1200);
         return;
       }
       case "in_app": {
@@ -5823,7 +5856,7 @@ export default function App() {
           /* the open app handles it */
         } else if (kitApp || rt.app) openKit(((rt.app as KitApp) || kitApp) as KitApp, req);
         else chat(text, spoken);
-        if (rt.after) setTimeout(() => routeRef.current(rt.after!, spoken), 1200);
+        if (rt.after) setTimeout(() => routeAgain(rt.after!, spoken, sureLine), 1200);
         return;
       }
       case "kit_menu":
@@ -5844,7 +5877,7 @@ export default function App() {
         else if (lessonRef.current) closeLesson();
         else setMood("idle");
         setHeard(null);
-        if (rt.after) setTimeout(() => routeRef.current(rt.after!, spoken), 400);
+        if (rt.after) setTimeout(() => routeAgain(rt.after!, spoken, sureLine), 400);
         return;
       case "open_result":
         if (researchTop.current) {
@@ -5854,6 +5887,8 @@ export default function App() {
         return;
       case "sweep":
         if (areaAll(text)) return;
+        // (the router said sweep: only from a sure line, as in runIntent. W2 round 9)
+        if (!sureLine) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));
         runSweep(SHOW_ONLY.test(text.toLowerCase()) ? false : FILL_IN.test(text.toLowerCase()) ? true : undefined);
         return;
       case "build":
@@ -6035,7 +6070,9 @@ export default function App() {
       }
     };
     let inFlight = false;
-    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean };
+    /** opened: the line came on a mic Milo opened to hear it ("once" mode, his own reopen included): it is for him,
+     *  but only push-to-talk (the student's own press) or "Milo" heard makes it trusted (W2 round 9). */
+    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean; opened?: boolean };
     const queued: Heard[] = []; // waiting utterances, in order (never drop any)
     e.onPause = (p) => setPause(p);
     e.onDebug = (ev, d) => window.milo.log("ears", ev, d);
@@ -6216,7 +6253,7 @@ export default function App() {
       }
       inFlight = true;
       try {
-        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake);
+        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake, h.opened);
       } finally {
         inFlight = false;
         goAheadTurn.current = false;
@@ -6225,7 +6262,7 @@ export default function App() {
       }
     };
     e.onUtterance = (wav, pushToTalk, forced, heardWake) => {
-      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake });
+      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake, opened: e.mode === "once" });
     };
     // Smart ears: the words are already transcribed (and Flux decided you were done).
     e.onTranscript = (text, pushToTalk, forced, wav, heardWake) => {
@@ -6237,7 +6274,7 @@ export default function App() {
       } else setLive(null);
       liveShown.current = false;
       if (testDeaf.current) return;
-      take({ wav, text, pushToTalk, forced, heardWake });
+      take({ wav, text, pushToTalk, forced, heardWake, opened: e.mode === "once" });
     };
     // Your words, live, while you're still talking: only after a wake ("Milo" heard on this Mac in this line, or the
     // request said in the window it opened) or push-to-talk. Nothing for a line without a wake.
@@ -6263,7 +6300,7 @@ export default function App() {
         setTimeout(() => setLive(null), ms);
       }
     });
-    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false) => {
+    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false, opened = false) => {
       // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
       // may be someone else in the room: it can't open new windows, and its words stay out of the log.
       // The request said right after "Hey Milo" (the go-ahead window): it goes straight through, once. It has no
@@ -6280,7 +6317,8 @@ export default function App() {
         window.milo.quietLog(60_000);
       }
       // you were clearly talking to Milo ("Milo" heard on this Mac counts even if the cloud spells it differently)
-      const direct = pushToTalk || !!pendingRef.current || inFollow() || heardWake || goAhead;
+      // (opened: a mic Milo reopened himself to hear the answer. The line is for him, as before, but not trusted)
+      const direct = pushToTalk || opened || !!pendingRef.current || inFollow() || heardWake || goAhead;
       const longEnough = e.voicedFrames * 1024 > 16000 * 1.0; // over ~1s of real talking
       if (direct) {
         setEarState("thinking");
@@ -6288,6 +6326,9 @@ export default function App() {
       }
       smartTurn.current = already != null;
       const r = already != null ? { ok: true as const, text: already } : await window.milo.stt(wav);
+      // (W2 round 9: another line's handle may have run during that await and set the turn's trust for itself: from
+      // here on this line's own trust is the live one again)
+      turnTrusted.current = trusted;
       setEarState(e.mode === "off" ? "off" : "waiting");
       if (!r.ok) {
         setMood((m) => (m === "thinking" ? "idle" : m));
@@ -6310,10 +6351,12 @@ export default function App() {
         const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${text}`.trim();
         bb("joined_rest", { first: lastCommand.current.slice(0, 80), rest: text.slice(0, 80) });
         hush();
-        setPendingCmd(joined, true);
+        setPendingCmd(joined, true, trusted);
         return;
       }
-      if (ignoreAsBackground(text, { direct, pushToTalk, forced, heardWake, goAhead, pending: !!pendingRef.current, addressed, answering, justWoke: Date.now() - wokeAt.current < 15000 })) {
+      // (a line on a mic Milo reopened himself to hear the answer is never let go as background: before W2 round 9 it
+      // counted as push-to-talk, so "2400" said there was always heard. It is still not trusted)
+      if (ignoreAsBackground(text, { direct, pushToTalk, forced, heardWake, goAhead, pending: !!pendingRef.current, addressed, answering: answering || opened, justWoke: Date.now() - wokeAt.current < 15000 })) {
         bb("ignored_background", { chars: text.length }); // not for Milo: never what was said
         followUntil.current = 0;
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
@@ -6468,7 +6511,7 @@ export default function App() {
           }
           runId.current++; // cancels a lesson/look that was starting
           hush();
-          setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), stripGo(text) !== text.trim());
+          setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), stripGo(text) !== text.trim(), trusted);
           return;
         }
       }
@@ -6485,7 +6528,7 @@ export default function App() {
             setTimeout(() => setBubble((b) => (b === msg ? null : b)), 4000);
             return;
           }
-          confirmPending();
+          confirmPending(trusted);
           return;
         }
         // "No, I meant open the Dictionary app": a correction. Replace the command instead of cancelling it.
@@ -6493,7 +6536,7 @@ export default function App() {
         if (corr && corr[1].replace(/[^a-z0-9 ]+/gi, " ").trim().split(/\s+/).length >= 2) {
           bb("card_corrected", { was: P.text, now: corr[1] });
           lastTry.current = { text: P.text, at: Date.now() }; // so the rephrase counts as a retry
-          setPendingCmd(stripGo(corr[1]), stripGo(corr[1]) !== corr[1].trim());
+          setPendingCmd(stripGo(corr[1]), stripGo(corr[1]) !== corr[1].trim(), trusted);
           return;
         }
         if (/^(cancel|no|nope|never ?mind|forget it|scratch that|stop)\b/i.test(text.trim())) {
@@ -6502,7 +6545,7 @@ export default function App() {
         }
         const added = stripGo(text);
         bb("card_added", { was: P.text, added });
-        setPendingCmd(`${P.text} ${added}`.trim(), added !== text.trim()); // ended with "go" -> run now
+        setPendingCmd(`${P.text} ${added}`.trim(), added !== text.trim(), !!P.sure && trusted); // ended with "go" -> run now (sure only if both lines were)
         return;
       }
 
@@ -6511,7 +6554,7 @@ export default function App() {
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
         if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {
-          if (goAhead) return void setPendingCmd(lastCommand.current); // (through the card: it may need the student's OK)
+          if (goAhead) return void setPendingCmd(lastCommand.current, false, trusted); // (through the card: it may need the student's OK)
           routeRef.current(lastCommand.current);
         } else {
           setBubble("Tell me what to do first, then say go.");
@@ -6524,7 +6567,7 @@ export default function App() {
       // Quick, reversible things happen right away (answers, yes/no, stop, notebook controls).
       const inLesson = !!lessonRef.current;
       const awaitingAnswer = inLesson && awaitingRef.current.on;
-      const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted: turnTrusted.current }).kind;
+      const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted }).kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
       const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
       if (forced || (instant && !(goAhead && kind === "fill"))) {
@@ -6548,13 +6591,13 @@ export default function App() {
       // decider reads it now. (Dec 7 and 8, Jake: a question during a lesson sat on a card for 4 s first.)
       if (!goAhead && inLesson && ["chat", "goto", "mode", "look"].includes(kind)) {
         bb("card_skipped", { do: "lesson", guess: kind });
-        return runPending(cleaned);
+        return runPending(cleaned, trusted);
       }
       if (!goAhead && ((answerUntil.current && Date.now() < answerUntil.current && parseAnswer(cleaned)) || (sure && ["kit_menu", "open_kit", "hold", "flag"].includes(sure.do)) || parseHomework(cleaned) || planWords || parseRadar(cleaned, !!radarViewRef.current) || !!loc?.skipCard)) {
         bb("card_skipped", { text: cleaned, do: sure?.do ?? (planWords ? "plan_voice" : parseRadar(cleaned, !!radarViewRef.current) ? "radar" : loc?.skipCard ? `local_${loc.kind}` : "homework") });
-        return runPending(cleaned);
+        return runPending(cleaned, trusted);
       }
-      setPendingCmd(cleaned, cleaned !== text.trim());
+      setPendingCmd(cleaned, cleaned !== text.trim(), trusted);
     };
     heardRef.current = (t: string, ptt: boolean) => void handle(new ArrayBuffer(0), ptt, false, t);
     return () => {
@@ -6596,7 +6639,10 @@ export default function App() {
     bb("progress_line", { line });
     void say(line, { progress: true, aside: true });
   };
-  const runPending = (text: string) => {
+  /** Run the card's line. `sure` = that line's own trust, kept from when it was heard (W2 round 9): put back before it
+   *  routes or opens a window, so a line heard since (the room, or "Milo, ...") never lends it its trust. */
+  const runPending = (text: string, sure?: boolean) => {
+    if (sure !== undefined) turnTrusted.current = sure; // (no sure: called in the line's own turn, which set it)
     if (isFrustrated(text)) {
       bb("frustration", { was: lastTry.current?.text, now: text, secondsLater: Math.round((Date.now() - (lastTry.current?.at ?? Date.now())) / 1000) });
       retryHint.current = { was: lastTry.current!.text, at: Date.now() };
@@ -6616,13 +6662,13 @@ export default function App() {
     setBubble(null);
     routeRef.current(text);
   };
-  function setPendingCmd(text: string, goNow = false) {
+  function setPendingCmd(text: string, goNow: boolean, sure: boolean) {
     if (!text) return;
-    // From the go-ahead window (or added to a card that was): it runs on its own only if the router says harmless.
-    const needsOk = goAheadTurn.current || (!!pendingRef.current?.needsOk && !turnTrusted.current);
+    turnTrusted.current = sure; // (the line's own trust: the card keeps it)
+    // From the go-ahead window (or added to a card that was): runs on its own only if the router says harmless.
+    const needsOk = goAheadTurn.current || (!!pendingRef.current?.needsOk && !sure);
     if (goNow && !needsOk && !soundsUnfinished(text)) return runPending(text);
-    // Smart ears already judged that you finished; only an obvious dangling word ("…and", "…then") holds the card.
-    // ("…right now. Um," = still thinking: hold the card for the rest)
+    // Smart ears judged you finished; only a dangling word ("…and", "…then", "Um,") holds the card.
     const unfinished = smartTurn.current ? /(?:\b(and|and then|then|to|the|a|an|my|or|with|for|of|um+|uh+|uhm|er|like|so)[.,!?]*|,)$/i.test(text.trim()) : soundsUnfinished(text);
     if (!unfinished) getRoute(text); // think about it now, so it's ready when the card runs
     bb("card_shown", { text, unfinished, goNow });
@@ -6632,6 +6678,7 @@ export default function App() {
     setBubble(null);
     setMood(unfinished ? "listening" : "thinking"); // you stopped: he's on it (still listening only for the rest of a sentence)
     armFollow(10000); // no need to say "Milo" again while the card is up (only after a line surely for Milo)
+    pendingRef.current.sure = sure; // (the card's runs, its Go and its countdown, pass this sure: W2 round 9)
     if (!unfinished) startEarly(text); // the screenshot (or a quick answer) while the card counts down
     if (ears.current?.mode === "off") listen();
   }
@@ -6660,9 +6707,11 @@ export default function App() {
       }
     }
   }
-  function confirmPending() {
+  /** Go on the card (a click, or "go"). It runs with the sure the card kept from its own line; a click or a "Milo,
+   *  go" (okSure) is the student's own OK on top of it. */
+  function confirmPending(okSure = false) {
     const P = pendingRef.current;
-    if (P) runPending(P.text);
+    if (P) runPending(P.text, !!P.sure || okSure);
   }
   function cancelPending() {
     bb("card_cancel", { text: pendingRef.current?.text });
@@ -6688,7 +6737,7 @@ export default function App() {
       // (Smart ears already decided you finished; this only covers a real pause.)
       const st = cardStep(P, { now: Date.now(), stillTalking, route: routeKnown.current.get(P.text.trim().toLowerCase()) });
       if (st.do === "cancel") cancelPending(); // gave up waiting for the rest
-      else if (st.do === "run") runPending(P.text);
+      else if (st.do === "run") runPending(P.text, !!P.sure);
       else if (st.do === "confirm") {
         // waits for the student's OK: a click, or "Milo, go" (the ref too, so a bare "go" from the room can't run it)
         P.needsOk = true;
@@ -6704,6 +6753,7 @@ export default function App() {
     const e = ears.current!;
     // Pressed again while listening: send what you said right now (push-to-talk in loud rooms).
     if (e.mode === "once") {
+      e.claim(); // (the student pressed it: a mic Milo reopened is theirs now, so this line is push-to-talk. W2 round 9)
       e.flush();
       return;
     }
@@ -7810,7 +7860,7 @@ export default function App() {
           <div className="got-it__label">{pending.unfinished ? "Keep going…" : "Got it"}</div>
           <div className="got-it__text">“{short(pending.text)}{pending.unfinished ? "…" : ""}”</div>
           <div className="got-it__row">
-            <button className="got-it__go" onClick={confirmPending}>
+            <button className="got-it__go" onClick={() => confirmPending(true)}>
               <span className="got-it__fill" style={{ width: `${Math.round(pending.progress * 100)}%` }} />
               <b>Go</b>
             </button>

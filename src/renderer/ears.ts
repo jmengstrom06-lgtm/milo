@@ -616,23 +616,38 @@ export class Ears {
       return;
     }
     const once = this.mode === "once";
+    const ptt = this.pushToTalk; // (a mic Milo reopened himself is "once" too, but never push-to-talk: W2 round 9)
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
     this.onState("waiting");
     if (confirm && !woke) {
       // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac; the wake
       // engine's own opinion is never enough for this)
       void this.ask(frames).then((r) => {
-        if (this.mode !== "off") this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), r === "woke" || r === "woke_alone");
+        if (this.mode !== "off") this.onTranscript(text.trim(), ptt, forced, encodeWav(frames, RATE), r === "woke" || r === "woke_alone");
       });
       return;
     }
-    this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), woke);
+    this.onTranscript(text.trim(), ptt, forced, encodeWav(frames, RATE), woke);
   }
 
   /** Get the on-device name check ready (it re-checks its model once per launch, which takes seconds). */
   prepareCheck: (() => void) | null = null;
-  async setMode(mode: EarMode) {
+  /** The mic is open in "once" mode because Milo reopened it himself (after "Your turn", after a graded answer, after
+   *  his give-up line), not because the student pressed it (W2 round 9): what it hears is not push-to-talk. */
+  private autoOnce = false;
+  /** What the ears report as push-to-talk: "once" mode the student opened (button, hotkey, click). */
+  private get pushToTalk(): boolean {
+    return this.mode === "once" && !this.autoOnce;
+  }
+  /** The student pressed the mic while it was open: from now on what it hears is theirs (push-to-talk). */
+  claim() {
+    this.autoOnce = false;
+  }
+  /** opts.auto: Milo opened it himself ("once" only). With no flag, or { auto: false }, it is the student's. The last
+   *  open wins. */
+  async setMode(mode: EarMode, opts: { auto?: boolean } = {}) {
     this.mode = mode;
+    this.autoOnce = mode === "once" && !!opts.auto;
     // Hands-free on: start that now, not at the first "Milo" (Dec 6: a 0.998 "Hey Milo" 8 s after launch was
     // refused because the check wasn't ready yet; with no check nothing may be sent, so he just didn't answer).
     if (mode === "always") this.prepareCheck?.();
@@ -1391,7 +1406,7 @@ export class Ears {
       if (!verdict) return drop("after_name");
       void verdict.then((ok) => {
         if (!ok || this.mode === "off" || this.muted || gen !== this.micGen) return drop("after_name");
-        this.onUtterance(encodeWav(frames, RATE), this.mode === "once", forced, engineWoke);
+        this.onUtterance(encodeWav(frames, RATE), this.pushToTalk, forced, engineWoke);
       });
       return;
     }
@@ -1489,17 +1504,18 @@ export class Ears {
     }
     const wav = encodeWav(frames, RATE);
     const once = this.mode === "once";
+    const ptt = this.pushToTalk; // (a mic Milo reopened himself is "once" too, but never push-to-talk: W2 round 9)
     // Push-to-talk: DON'T close the mic yet. Keep it open a few more seconds in case you keep going.
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
     if (confirm && gate !== "open") {
       // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac; the wake
       // engine's own opinion is never enough for this)
       void this.ask(frames).then((r) => {
-        if (this.mode !== "off") this.onUtterance(wav, once, forced, r === "woke" || r === "woke_alone");
+        if (this.mode !== "off") this.onUtterance(wav, ptt, forced, r === "woke" || r === "woke_alone");
       });
       return;
     }
-    this.onUtterance(wav, once, forced, gate === "open");
+    this.onUtterance(wav, ptt, forced, gate === "open");
   }
 }
 

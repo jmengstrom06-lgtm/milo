@@ -200,8 +200,16 @@ function splitChain(text: string, ctx: Ctx): Intent | null {
   };
 }
 
+/** The copy command (W2 round 9): "copy", "copy that / it / this / the answer", with a polite lead or end. */
+const COPY_CMD = /^(?:(?:ok|okay|so|now|please|just|um+|uh+|hey|yo|wait|hold on|hang on|hm+|oh|yeah|yes|no|dude|bro|actually|honestly|and|then|can you|could you|will you|would you|go ahead and) )*copy(?: (?:that|it|this|the answer|that answer|this answer|the work|my answer|my work))?(?: (?:down|over))?(?: (?:please|for me|now|lol|real quick|again))*$/;
+/** Is `w` a word of the lesson's answer (after his check question's "?")? */
+const answerWord = (answerKey: string, w: string) => {
+  const k = String(answerKey ?? "");
+  const ans = k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "";
+  return new RegExp(`\\b${w}\\b`, "i").test(ans);
+};
 /** What spokenAnswer reads an answer against (nothing when no check question is known: as before). */
-const key = (ctx: Ctx) => ({ answerKey: ctx.answerKey, problemText: ctx.problemText });
+const key = (ctx: Ctx) => ({ answerKey: ctx.answerKey, problemText: ctx.problemText, trusted: !!ctx.trusted });
 
 export function parse(raw: string, ctx: Ctx): Intent {
   const text = raw.trim().replace(/[.!?]+$/, "");
@@ -325,7 +333,10 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     if (TASK.test(t)) return { kind: "task", task: text };
 
     if (/(more like (this|that)|practice|another one like|more problems|quiz me|give me (some )?more)/.test(t)) return { kind: "practice" };
-    if (/\bcopy\b/.test(t)) return { kind: "copy" };
+    // (W2 round 9: only a line that asks to copy, "copy", "copy that", "copy the answer", "can you copy it"; never "a
+    // copy of the statement". And "copy" is the answer itself when the lesson's answer is "copy": a copywriting lesson)
+    const tc = t.replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+    if (COPY_CMD.test(tc) && !(ctx.awaitingAnswer && tc === "copy" && answerWord(ctx.answerKey ?? "", "copy"))) return { kind: "copy" };
     if (/((show|tell|give) me the answer|what'?s the answer|reveal|just the answer)/.test(t) || /^(?:(?:ok|okay|so|please|um|uh|hmm+|oh|wait|hold on|hang on)[\s,]+)*just (?:tell|give) me(?: it| that| already)?(?:[\s,]+(?:please|bro|dude|man))?$/.test(t)) return { kind: "show" }; // ("just tell me": as "just tell me the answer", W2 round 6. Never graded, and with no name App shows nothing: round 7)
     if (/(repeat|say (that|it) again|come again|what did you say|one more time)/.test(t)) return { kind: "repeat" };
     if (/(^skip|next step|go faster|hurry|speed (it )?up|keep going)/.test(t)) return { kind: "skip" };

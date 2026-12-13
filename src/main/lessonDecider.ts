@@ -75,6 +75,9 @@ export const MISSED = "Sorry, I missed that. Say it one more time?";
 export const BARGE_HINT = "I stopped. Say Milo, then your question, or Milo, keep going.";
 /** His line when there is nothing to pick back up. */
 export const NOTHING_TO_RESUME = "We're at a stopping point. Say next, or ask me anything about it.";
+/** His line when a yes / no answer with a reason came with no name while he waits, and its words are not the
+ *  problem's (W2 round 9): it may be room talk, so it is not graded, but it is never dropped in silence either. */
+export const ANSWER_NEEDS_NAME = "If that's your answer, say Milo, then your answer.";
 
 const norm = (t: string) =>
   String(t ?? "")
@@ -370,6 +373,11 @@ export function isBareTellMe(text: string): boolean {
 export function asksForAnswer(text: string): boolean {
   return isBareTellMe(text) || /\b(?:give|tell|show) me the answer\b|\bjust the answer\b|\bwhat'?s the answer\b/.test(norm(text));
 }
+/** "can I get a hint", "could I have a hint", "give me a hint", "I need a clue": asks for a hint (W2 round 9). (pure) */
+export function asksForHint(text: string): boolean {
+  const t = norm(text);
+  return /\b(?:hints?|clues?)\b/.test(t) && /\b(?:can|could|may|might|give|get|have|need|want|got|any|another|one more|a little)\b/.test(t);
+}
 /** Talk that is never an answer, whatever was asked: thinking, stalling, giving up, sorry, thanks, room talk. (pure) */
 function neverAnswer(lower: string, answerKey = ""): boolean {
   const t = lower.replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
@@ -402,9 +410,16 @@ function roomTalk(lower: string, keyText = ""): boolean {
 /** Everyday words said across a room (W2 round 8): "door", "pizza", "hello", "my phone". */
 const ROOM_WORDS = new Set("door doorbell pizza food dinner lunch breakfast snack snacks coffee water hello hi hey hiya bye goodbye coming phone charger dog cat keys car uber ride package delivery mail roommate shower bathroom laundry upstairs downstairs outside busy later".split(" "));
 /** Words that carry nothing in a room line ("the door", "my phone", "pizza's here"). */
-const ROOM_GLUE = /^(?:the|a|an|my|our|your|oh|um|uh|hey|yo|ok|okay|so|is|are|here|there|at|it's|its|that's)$/;
+const ROOM_GLUE = /^(?:the|a|an|my|our|your|oh|um|uh|hey|yo|ok|okay|so|is|are|here|there|at|it's|its|that's|please|lol|haha|lmao)$/;
 /** Whole room phrases ("turn that down", "copy that", "come in", "I'm coming"). */
-const ROOM_PHRASE = /^(?:turn (?:that|it|this|the (?:music|tv|volume|sound)) (?:down|up|off)|shut the door|close the door|come in|come on in|come here|on my way|be right there|be there soon|in a minute|ten four|roger that|who is it|who'?s there|what'?s for dinner|i'?m coming|leave me alone|not now|i'?m busy)$/;
+const ROOM_PHRASE = /^(?:turn (?:that|it|this|the (?:music|tv|volume|sound)) (?:down|up|off)|shut the door|close the door|come in|come on in|come here|on my way|be right there|be there soon|in a minute|ten four|roger that|who is it|who'?s there|what'?s for dinner|i'?m coming|leave me alone|not now|i'?m busy|hey|yo|hi|hiya|sup|what'?s up|hey there|(?:i'?m |i am |(?:she|he|mom|dad)'?s )?on the phone|feed the (?:cat|dog|fish)|(?:dinner|lunch|breakfast|food|pizza)(?:'s| is) (?:ready|here)|where'?s my (?:charger|phone|keys|wallet|bag|backpack|headphones|airpods)|where are my (?:keys|headphones|airpods)|(?:go |can you )?(?:check|get) the (?:mail|door))$/;
+/** A whole room phrase, with a filler or a yes / no around it ("so, dinner's ready", "oh, hey?", "yeah, on the phone
+ *  lol", "ok feed the cat please": W2 round 9). (pure) */
+function roomPhrase(t: string): boolean {
+  if (ROOM_PHRASE.test(t)) return true;
+  const core = t.replace(/^(?:(?:so|ok|okay|um+|uh+|oh|well|hey|yo|hm+|actually|honestly|dude|bro|yes|yeah|yep|yup|no|nope|nah) )+/, "").replace(/(?: (?:please|now|lol|haha|again))+$/, "");
+  return !!core && ROOM_PHRASE.test(core);
+}
 /** The words after "yes" / "no" that still leave it a plain yes or no ("yes I think", "yes it does", "yes please"). */
 const YES_HEDGE = /^(?:i|i'?m|it|it'?s|is|does|do|did|think|guess|believe|so|please|sure|definitely|totally|probably|maybe|that|that'?s|right|correct|the|a|an|you|bet|yes|yeah)$/;
 /** A short reply that is room talk, never an answer (W2 round 8): only everyday room words ("door", "pizza",
@@ -415,8 +430,10 @@ export function roomReply(text: string, keyText = ""): boolean {
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t || /\d/.test(t) || givesUp(t)) return false; // ("no idea", "no clue": he gives up, help comes)
   const key = keyWords(keyText);
-  if (/\bcopy\b/.test(t) && !key.has("copy")) return true;
-  if (ROOM_PHRASE.test(t)) return true;
+  // ("copy that", "copy my notes", "I'll copy it later": room talk. When the lesson's answer is "copy", only a line of
+  // the answer's own words is not: "copy", "the copy", "ad copy". W2 round 9)
+  if (/\bcopy\b/.test(t) && (!key.has("copy") || t.split(" ").some((w) => w !== "copy" && !ROOM_GLUE.test(w) && !key.has(w)))) return true;
+  if (roomPhrase(t)) return true;
   const words = t.split(" ").map((w) => w.replace(/'s$/, ""));
   const content = words.filter((w) => !ROOM_GLUE.test(w));
   if (content.length && content.every((w) => ROOM_WORDS.has(w) || NAME_CALLS.has(w)) && !content.some((w) => key.has(w))) return true;
@@ -426,6 +443,19 @@ export function roomReply(text: string, keyText = ""): boolean {
     if (rest.length && !rest.some((w) => key.has(w) || NUM_WORD.test(w))) return true;
   }
   return false;
+}
+/** "no, it loses money" / "yes the margin drops" to his yes / no check question: a yes or no and then a reason that is
+ *  not plain room talk about the speaker or someone called ("yes I'm coming", "no I'm good", "yes mom", "no, the
+ *  door"). (pure) */
+function yesNoWithReason(text: string, answerKey: string): boolean {
+  if (!yesNoCheck(answerKey)) return false;
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const yx = t.match(/^(?:yes|yeah|yep|yup|no|nope|nah) (.+)$/);
+  if (!yx) return false;
+  const rest = yx[1];
+  if (/^(?:i|i'm|im|i am|i'll|i've|i'd|me|my|we|we're|we'll|our|ok|okay|thanks|thank you|please|sorry|not now|in a)\b/.test(rest) || roomPhrase(rest)) return false;
+  const content = rest.split(" ").map((w) => w.replace(/'s$/, "")).filter((w) => !ROOM_GLUE.test(w));
+  return content.length > 0 && !content.every((w) => ROOM_WORDS.has(w) || NAME_CALLS.has(w));
 }
 /** The words of his check question, the lesson's answer and the problem, lower case. */
 function keyWords(keyText: string): Set<string> {
@@ -481,7 +511,7 @@ function hasSignal(ans: string, key: string): boolean {
  *  signal (hasSignal), or any other short reply of 4 words at most ("SUMIF", "slippery slope", "yes"), is a
  *  candidate for the grader, which decides what is an answer (W2 round 3). "2850?" is an answer; "is it 2850?" asks.
  *  Without a key, any short reply as before. (pure) */
-export function spokenAnswer(raw: string, key: { answerKey?: string; problemText?: string } = {}): string | null {
+export function spokenAnswer(raw: string, key: { answerKey?: string; problemText?: string; trusted?: boolean } = {}): string | null {
   let said = String(raw ?? "").trim();
   if (!said) return null;
   // ("2200, no wait, 2400" / "no wait, it's 2400": a correction, the answer is what follows the last "no wait", W2
@@ -507,6 +537,8 @@ export function spokenAnswer(raw: string, key: { answerKey?: string; problemText
   // request for the answer, "just tell me bro", is never one either)
   if (hasStopWord(lower, key.answerKey)) return null;
   if (/^(?:(?:just|please|ok|okay|so|now|come on|bro|dude) )*(?:tell|give|show) me\b(?! (?:a |one )?(?:sec|second|minute|moment|bit)\b)/.test(lower.replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim())) return null;
+  // ("can I get a hint", "could I get a hint": asks for a hint, never an answer, W2 round 9)
+  if (asksForHint(lower)) return null;
   // ("lol", "that's crazy", "wow": a reaction, never an answer, W2 round 5)
   if (reactionTalk(lower, `${key.answerKey ?? ""} ${key.problemText ?? ""}`, yesNoCheck(key.answerKey ?? ""))) return null;
   if (/\b(?:problem|question|exercise|next|previous|another)\b/.test(lower) || askedNumbers(text)) return null; // ("now 77", "and 77": another problem asked for)
@@ -519,7 +551,9 @@ export function spokenAnswer(raw: string, key: { answerKey?: string; problemText
   // "the answer is 42 because…" / "I got 0.69": what comes after it, whatever the length (as before)
   const strong = lower.match(/(?:the answer is|answer is|my answer is|i got|i get)\s+(.+)/);
   if (strong && !neverAnswer(strong[1], key.answerKey)) return text.slice(text.length - strong[1].length).trim();
-  if (neverAnswer(lower, key.answerKey) || roomTalk(lower, keyText)) return null;
+  // (W2 round 9: a trusted line, typed or "Milo, ...", never goes through the room-talk check: it is the student's)
+  const room = (x: string) => !key.trusted && roomTalk(x, keyText);
+  if (neverAnswer(lower, key.answerKey) || room(lower)) return null;
   if (/\bpart\b/.test(lower)) return null; // ("part c" moves; "I got 4500 for part d" above still answers)
   // (W2 round 5: "I'd say 2850", "I believe it's 2,850", "hold on, 2850": the answer after the lead; round 6: "let me
   // think, price", "one sec, twelve", "not yet, twelve")
@@ -529,10 +563,12 @@ export function spokenAnswer(raw: string, key: { answerKey?: string; problemText
   // (a reaction after a lead is still a reaction: "wait, lol", "hmm, that's crazy", W2 round 6)
   if (ans !== lower && reactionTalk(ans, keyText, yesNoCheck(key.answerKey ?? ""))) return null;
   // (with his question known, a bare yes or no goes to the grader: "does a lower churn rate raise CLV?")
-  if (!ans || (NOT_AN_ANSWER.test(ans) && !(keyed && YES_NO.test(ans))) || ASKS.test(ans) || neverAnswer(ans, key.answerKey) || roomTalk(ans, keyText)) return null;
+  if (!ans || (NOT_AN_ANSWER.test(ans) && !(keyed && YES_NO.test(ans))) || ASKS.test(ans) || neverAnswer(ans, key.answerKey) || room(ans)) return null;
   // room talk about himself or someone else ("I hate accounting", "my mom's calling", "we're getting pizza")
   if (!weak && /^(?:i|i'm|im|i've|i'll|i'd|me|my|mine|we|we're|you|you're|he|she|they|mom|mom's|dad|dad's|bro|dude)\b/.test(ans)) return null;
-  if (ans.split(" ").length > 7) return null; // (a longer line is talk, not an answer)
+  // (a longer line is talk, not an answer; but a number said in words is one answer however long it is: "three
+  // hundred thirty one thousand nine hundred seventy seven", W2 round 9)
+  if (ans.split(" ").length > 7 && !ans.split(" ").every((x) => NUM_WORD.test(x))) return null;
   // With his question known: a real signal, or a short reply (4 words at most) that is not never-answer talk or room
   // talk. It goes to the grader, and the AI judge decides; it may say it was not an answer (not_an_answer), and then
   // nothing is graded (W2 round 3: "SUMIF", "slippery slope", "felsic" are real wrong answers in words).
@@ -612,7 +648,9 @@ export function decideOnMac(text: string, st: LessonState, trusted = false): Les
   if (st.awaitingAnswer && !askedSure && hasStopWord(text, st.answerKey ?? "")) return { do: "stop" };
   // (W2 round 8: room talk with no name while he waits, "door", "hello", "turn that down", "yes I'm coming": nothing
   // at all, on this Mac. Never graded, never the router)
-  if (st.awaitingAnswer && !trusted && roomReply(text, `${st.answerKey ?? ""} ${st.problemText ?? ""}`)) return { do: "none" };
+  // (W2 round 9: but a yes or no with a reason to his yes / no question, "no, it loses money", may be the answer: it is
+  // never dropped in silence. He asks for it with his name, on this Mac.)
+  if (st.awaitingAnswer && !trusted && roomReply(text, `${st.answerKey ?? ""} ${st.problemText ?? ""}`)) return yesNoWithReason(text, st.answerKey ?? "") ? { do: "say", say: ANSWER_NEEDS_NAME } : { do: "none" };
   if (isReexplain(text)) return { do: "explain_again" };
   // "I don't know" / "I give up" while his check question waits: help (a new explanation), never a grade (W2 round 2)
   if (st.awaitingAnswer && givesUp(text)) return { do: "explain_again" };
@@ -637,7 +675,7 @@ export function decideLesson(text: string, st: LessonState, route: RouteSeen, ho
   // does: "3 and 5" said back to his question is the answer, never another problem. ("what about problem 39" is
   // never an answer: it names a problem.)
   if (st.awaitingAnswer) {
-    const ans = spokenAnswer(text, { answerKey: st.answerKey, problemText: st.problemText });
+    const ans = spokenAnswer(text, { answerKey: st.answerKey, problemText: st.problemText, trusted: how.trusted });
     if (ans !== null) return { do: "answer", text: ans };
   }
   const other = otherProblem(text, st.plan, st.problemText, st.workedText) !== null;
