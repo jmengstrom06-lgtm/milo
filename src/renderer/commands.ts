@@ -1,7 +1,7 @@
 import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
 export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
-import { afterLead, askedNumbers, spokenAnswer } from "../main/lessonDecider";
+import { afterLead, askedNumbers, hasStopWord, spokenAnswer, workQuestion } from "../main/lessonDecider";
 // Turns what the student says into something Milo does. Fast, local, no AI call needed.
 
 export type Intent =
@@ -161,6 +161,11 @@ type Ctx = {
   answerKey?: string;
   /** the open problem's printed text (its words count as a signal for an answer) */
   problemText?: string;
+  /** the line is surely the student's: typed, clicked, push-to-talk or "Milo" heard (App passes sureTurn). Absent =
+   *  not trusted. A trusted question about the work with a stop word in it is not hushed while he waits (W2 round 8) */
+  trusted?: boolean;
+  /** (set by parse: a trusted question about the work, read from the line as said, with its "?") */
+  sureQuestion?: boolean;
 };
 
 const SCREEN_KINDS = new Set(["sweep", "quiz", "look", "checkwork", "watch"]);
@@ -201,7 +206,24 @@ const key = (ctx: Ctx) => ({ answerKey: ctx.answerKey, problemText: ctx.problemT
 export function parse(raw: string, ctx: Ctx): Intent {
   const text = raw.trim().replace(/[.!?]+$/, "");
   if (!text) return { kind: "chat", text };
-  return splitChain(text, ctx) ?? parseSingle(text, ctx);
+  const c: Ctx = { ...ctx, sureQuestion: !!ctx.trusted && workQuestion(raw.trim()) };
+  return splitChain(text, c) ?? parseSingle(text, c);
+}
+/** Words a line of only lead and stop or hush words is made of ("hold on, be quiet", "oh wait, no, stop", "hmm, shh"). */
+const HUSH_PHRASES = new Set(["hold on", "hang on", "hold up", "stop it", "stop talking", "be quiet", "shut up"]);
+const HUSH_WORDS = /^(?:oh|um|uh|ok|okay|so|well|please|wait|hm+|no|stop|shh+|shush|hush|quiet|pause)$/;
+/** The whole line is lead and stop or hush words, read word by word (W2 round 8: one regex with overlapping repeats,
+ *  "hmm+|hm+" inside "(...[\s,.!]*)+", took hours on a long line of "hmm"). (pure) */
+function onlyHushWords(t: string): boolean {
+  if (/[^a-z\s,.!]/.test(t) || /^[\s,.!]/.test(t)) return false;
+  const w = t.split(/[\s,.!]+/).filter(Boolean);
+  if (!w.length) return false;
+  for (let i = 0; i < w.length; ) {
+    if (i + 1 < w.length && HUSH_PHRASES.has(`${w[i]} ${w[i + 1]}`)) i += 2;
+    else if (HUSH_WORDS.test(w[i])) i++;
+    else return false;
+  }
+  return true;
 }
 
 function parseSingle(raw: string, ctx: Ctx): Intent {
@@ -269,14 +291,19 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   // "wait, two minutes", "hmm, pizza's here") is a hush. Nothing else after a lead is an answer: a question or a
   // request after it goes the usual way.
   const lead = ctx.inLesson && ctx.awaitingAnswer ? afterLead(text, ctx.answerKey ?? "") : null;
-  if (lead === "stop" || lead === "hush") return { kind: "hush" };
+  // (W2 round 8: a trusted question about the work, "Milo, wait, why does depreciation stop in December?", is answered)
+  if ((lead === "stop" && !ctx.sureQuestion) || lead === "hush") return { kind: "hush" };
   if (lead === "answer") {
     const a = spokenAnswer(text, key(ctx));
     return a !== null ? { kind: "answer", text: a } : { kind: "hush" };
   }
+  // (W2 round 8: while he waits, a stop or hush word with NO lead hushes him too, on this Mac: "can you be quiet", "shh
+  // I'm on the phone", "just stop", and a no-name question with one in it. Only a trusted question about the work
+  // goes on. Not waiting: as before)
+  if (ctx.inLesson && ctx.awaitingAnswer && !ctx.sureQuestion && hasStopWord(text, ctx.answerKey ?? "")) return { kind: "hush" };
   if (/^(stop|shh+|quiet|be quiet|pause|hold on|wait)\b/.test(t) && t.split(/\s+/).length <= 3) return { kind: "hush" };
   // (a lead and only stop or hush words, at any length: "hold on, be quiet", "oh wait, no, stop", "hmm, shh")
-  if (/^(?:(?:oh|um|uh|ok|okay|so|well|please|wait|hold on|hang on|hold up|hmm+|hm+|no|stop|stop it|stop talking|shh+|shush|hush|quiet|be quiet|pause|shut up)[\s,.!]*)+$/.test(t) && /\b(?:stop|shh+|shush|hush|quiet|pause|shut up)\b|\bno,? wait\b/.test(t)) return { kind: "hush" };
+  if (onlyHushWords(t) && /\b(?:stop|shh+|shush|hush|quiet|pause|shut up)\b|\bno,? wait\b/.test(t)) return { kind: "hush" };
 
   if (ctx.inLesson) {
     if (/^(close|done|that'?s (all|it)|thanks|thank you|go away|bye|never ?mind|i'?m good|all good|got it)\b/.test(t))

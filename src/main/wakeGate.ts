@@ -100,6 +100,9 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   const sp = isBareSpeed(t) ? null : talkSpeedAsked(t);
   if (sp !== null) return sp < 0 ? "cmd:slower" : sp > 0 ? "cmd:faster" : "cmd:normal_speed";
   if (isStop(t)) return "cmd:stop";
+  // (W2 round 8: a lead and then a stop or hush word, "wait stop", "wait, stop", "hold on stop", "hold on, be quiet":
+  // he stops, on this Mac. Only a stop: nothing is sent anywhere)
+  if (leadThenStop(t)) return "cmd:stop";
   // "Keep going" / "continue": he picks up where he stopped. Heard on this Mac, no name needed, nothing sent.
   // (Dec 8, Jake: "Milo, keep going" was missed once and sat on a card for 4 s twice.)
   if (isResume(t)) return "cmd:resume";
@@ -129,6 +132,25 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   if (ctx.single && nav.kind !== "repeat") return null;
   if (nav.kind === "part") return `cmd:${nav.only ? "only" : "part"}:${nav.label.slice(0, 4)}`;
   return `cmd:${nav.kind}`;
+}
+const LEAD_PHRASES = new Set(["hold on", "hang on", "hold up", "no wait"]);
+const STOP_PHRASES = new Set(["stop it", "stop talking", "be quiet", "shut up"]);
+const LEAD_WORD = /^(?:oh|um|uh|ok|okay|so|well|wait|hm+|no)$/;
+const STOP_ONE = /^(?:stop|shh+|shush|hush|quiet|pause)$/;
+/** Lead words ("wait", "hold on", "oh", "no") and stop or hush words only, with at least one stop or hush word:
+ *  "wait stop", "hold on be quiet", "oh wait no stop". Read word by word (no repeated regex). (pure) */
+function leadThenStop(t: string): boolean {
+  const w = t.split(" ").filter(Boolean);
+  let stops = 0;
+  for (let i = 0; i < w.length; ) {
+    const two = i + 1 < w.length ? `${w[i]} ${w[i + 1]}` : "";
+    if (STOP_PHRASES.has(two)) (stops++, (i += 2));
+    else if (LEAD_PHRASES.has(two)) i += 2;
+    else if (STOP_ONE.test(w[i])) (stops++, i++);
+    else if (LEAD_WORD.test(w[i])) i++;
+    else return false;
+  }
+  return stops > 0;
 }
 /** The same phrase said (or written by whisper) back to back, once: "hold on hold on hold on" -> "hold on". (pure) */
 export function collapseRepeats(t: string): string {

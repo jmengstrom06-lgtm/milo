@@ -4742,7 +4742,7 @@ export default function App() {
   };
   /** Homework steering said out loud: the answer to "teach it, or do it?", "explain it differently", and
    *  "next" / "go back" / "repeat that" / "just do part B". True when it was one of those. */
-  const homeworkRoute = (text: string, spoken: boolean, oa: ReturnType<OpeningAsk["route"]>): boolean => {
+  const homeworkRoute = (text: string, spoken: boolean, oa: ReturnType<OpeningAsk["route"]>, sure: boolean): boolean => {
     // "teach it" / "do it for me" answers his question. Saying the same ask again just gets the question again:
     // do mode starts only from an explicit do phrase or the "Do it and show my work" button.
     if (oa?.kind === "mode") {
@@ -4789,7 +4789,7 @@ export default function App() {
     // this Mac with no router call (lessonDecider.decideOnMac, W2 round 4)
     if (awaitingRef.current.on) {
       const st0 = lessonState();
-      if (st0 && decideOnMac(text, st0)?.do === "none") {
+      if (st0 && decideOnMac(text, st0, sure)?.do === "none") {
         bb("route_instant", { kind: "lesson_thinking", chars: text.length });
         return true;
       }
@@ -4833,7 +4833,7 @@ export default function App() {
       }
     }
     // a homework lesson is up (or he just asked "teach it, or do it?"): next / go back / repeat / part B / explain it differently
-    if (homeworkRoute(text, spoken, openAnswer)) return;
+    if (homeworkRoute(text, spoken, openAnswer, sureTurn)) return;
     // the paper panel is waiting: "accept" / "keep it" writes it, "cancel" closes it
     if (paperRef.current?.phase === "review") {
       const a = text.trim().toLowerCase().replace(/^(?:hey |ok |okay )?milo[,.!]?\s*/, "");
@@ -5245,8 +5245,13 @@ export default function App() {
     }
     const inLesson = !!lessonRef.current;
     const awaitingAnswer = inLesson && awaitingRef.current.on;
-    const intent = parse(text, { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer) });
+    // (trusted: a question about the work with a stop word in it is answered while he waits, W2 round 8)
+    const intent = parse(text, { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted: sureTurn });
     const nb = notebookRef.current;
+    /** A look in do mode while a lesson is up (a new picture of the screen, the problem worked and its answer shown):
+     *  only from a sure line. With no name, "do number 5 for me" with the router down became a goto in do mode, and
+     *  the router's "look" in do mode went the same way (W2 round 8). */
+    const doLookNoName = (m: string | undefined) => !!lessonRef.current && !sureTurn && m === "do";
     // Unmistakable commands run right away. Everything else: the router decides, knowing what's open.
     if (!isSure(intent, text, inLesson)) {
       setMood("thinking");
@@ -5268,6 +5273,7 @@ export default function App() {
           }
           return runIntent(intent.kind === "chat" ? { kind: "chat", text } : intent);
         }
+        if (rt.kind === "look" && doLookNoName(rt.mode)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
         applyRoute(rt, text, spoken, intent);
       });
       return;
@@ -5419,15 +5425,18 @@ export default function App() {
         setHeard(null);
         return;
       case "goto":
+        if (doLookNoName(intent.mode ?? lessonModeRef.current)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
         look(intent.mode ?? lessonModeRef.current, intent.request, null, spoken);
         return;
       case "mode":
+        if (doLookNoName(intent.mode)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
         setMode(intent.mode);
         look(intent.mode, lastRequest.current, wholeBox.current ?? boxRef.current, spoken);
         return;
       case "look":
         // homework, but they didn't say how to help: one line first ("teach it, or do it and show my work?")
         if (!modeIsClear(text)) return void handleThis(text);
+        if (doLookNoName(intent.mode)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
         setMode(intent.mode);
         look(intent.mode, intent.request, null, spoken);
         return;
@@ -5442,6 +5451,9 @@ export default function App() {
         say("Here you go!").then(() => setBubble(null));
         return;
       case "copy":
+        // (shows the answer and puts it on the clipboard: only from a sure line, as show and fill. "copy that" said
+        // with no name could be anyone near the mic, W2 round 8)
+        if (!sureTurn) return void say(DO_NEEDS_NAME).then(() => setBubble(null));
         nb?.copy();
         say("Copied. Paste it wherever you need it.").then(() => setBubble(null));
         return;
@@ -6511,7 +6523,7 @@ export default function App() {
       // Quick, reversible things happen right away (answers, yes/no, stop, notebook controls).
       const inLesson = !!lessonRef.current;
       const awaitingAnswer = inLesson && awaitingRef.current.on;
-      const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer) }).kind;
+      const kind = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted: turnTrusted.current }).kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
       const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
       if (forced || (instant && !(goAhead && kind === "fill"))) {

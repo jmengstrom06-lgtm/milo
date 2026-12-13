@@ -606,7 +606,7 @@ function finalsOf(answer: string, problem?: string, strict = false): Fin[] {
   const v = statedValue(a, printed, strict);
   return v ? [v] : [];
 }
-/** An answer cut into its listed values: at a ";" or at ", or" / " or" right before a figure, never inside
+/** An answer cut into its listed values: at a ";" or at ", or" / " or" / " and" right before a figure, never inside
  *  parentheses. One piece when there is no such cut. (pure) */
 function splitFinals(answer: string): string[] {
   const a = String(answer ?? "");
@@ -623,7 +623,8 @@ function splitFinals(answer: string): string[] {
       from = i + 1;
       continue;
     }
-    const m = /^,?\s+or\s+(?=[-−]?\s*[$€£]?\s*\d)/i.exec(a.slice(i));
+    // (W2 round 8: "and" too, "$4,500 and $2,850": each value is a final)
+    const m = /^,?\s+(?:or|and)\s+(?=[-−]?\s*[$€£]?\s*\d)/i.exec(a.slice(i));
     if (m && (ch === "," || /\s/.test(ch)) && /\d[%A-Za-z]*\s*$/.test(a.slice(from, i))) {
       out.push(a.slice(from, i));
       from = i + m[0].length;

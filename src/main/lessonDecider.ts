@@ -248,16 +248,52 @@ const NUM_WORD = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|elev
  *  on the answer such a line is a hush on this Mac, never an answer (W2 round 7). A word that is the lesson's own
  *  answer ("loud or quiet? Quiet") does not count. (pure) */
 const STOP_WORD = /\b(?:stop|stop it|stop talking|shh+|shush|hush|quiet|be quiet|pause|shut up)\b|\bno,? wait\b/g;
-function hasStopWord(text: string, answerKey = ""): boolean {
+/** "No wait" as a correction ("2200, no wait, 2400", "no wait, it's 2400"): what follows the LAST one, or null when
+ *  there is none (W2 round 8). (pure) */
+function afterNoWait(lower: string): string | null {
+  let end = -1;
+  for (const m of lower.matchAll(/\bno,? wait\b/g)) end = (m.index ?? 0) + m[0].length;
+  return end < 0 ? null : lower.slice(end).trim();
+}
+/** A stop or hush word in the line that counts (W2 round 7). Not one that is the lesson's own answer, and (W2 round
+ *  8) not "no wait" when an answer follows it: "no wait, it's 2400" corrects the answer, it does not stop him. Any
+ *  other stop word still counts ("no wait, stop", "shh, no wait, 2400"). Exported for parse(). (pure) */
+export function hasStopWord(text: string, answerKey = ""): boolean {
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
   const hits = t.match(STOP_WORD);
   if (!hits) return false;
   const k = String(answerKey ?? "");
   const ans = keyWords(k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "");
-  return hits.some((h) => !h.split(" ").every((w) => ans.has(w)));
+  const real = hits.filter((h) => !h.split(" ").every((w) => ans.has(w)));
+  if (!real.length) return false;
+  if (real.every((h) => /^no,? wait$/.test(h))) {
+    // (one call on the words after the last "no wait": they hold no "no wait", so this never recurses further)
+    const tail = afterNoWait(String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9.' ]+/g, " ").replace(/\s+/g, " ").trim());
+    if (tail && answerAfterLead(tail, answerKey)) return false;
+  }
+  return true;
+}
+/** The line asks HIM to stop ("can you be quiet?", "could you stop?") or starts with a stop word: never a question
+ *  about the work. (pure) */
+function asksToStop(text: string): boolean {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  return /\b(?:can|could|would|will) you (?:please |just )*(?:stop|be quiet|quiet down|hush|shush|shh+|pause|shut up)\b/.test(t) || /^(?:(?:oh|um|uh|ok|okay|so|hey|yo|please|just|milo) )*(?:stop|shh+|shush|hush|quiet|be quiet|pause|shut up)\b/.test(t);
+}
+/** A question about the work that has a stop word in it ("why does depreciation stop in December?", "wait, when do
+ *  we stop counting days?"), not a request to him to stop. From a trusted line (typed, or "Milo, ...") it is answered
+ *  as a question, while he waits too (W2 round 8). Takes the line as said, with its "?". (pure) */
+export function workQuestion(text: string): boolean {
+  return isQuestion(text) && !asksToStop(text);
 }
 /** Small words a number may be said with ("about 12", "12 i think"). */
 const NUM_GLUE = /^(?:about|around|roughly|approximately|exactly|like|maybe|probably|bucks|usd)$/;
+/** Filler said with a number after a lead (W2 round 8): "2400 right", "2400 or so", "4 of them", "1.71 each", "45
+ *  daily", "down 6550", "a decrease of 6550", "it drops 6550", "yeah 2400", "2400 total". ("per X" / "for X" are read
+ *  apart: any one word may follow them.) */
+const NUM_FILLER = /^(?:yeah|yep|yup|yes|right|total|each|daily|k|up|down|drops?|dropped|decrease|decreases|increase|increases|less|of|them|or|so|far|it|an|even)$/;
+/** Units an answer may carry even when his question does not use them ("12 months" to a $ question, W2 round 8).
+ *  Never clock time ("two minutes", "a minute", "5 o'clock" are room talk), unless his question uses it. */
+const ANSWER_UNIT = /^(?:days?|weeks?|months?|years?|quarters?|units?|items?)$/;
 /** What follows a thinking lead ("hold on, ___", "wait, ___", "hmm, ___"), when it is an answer (W2 round 6; strict
  *  since round 7): the WHOLE remainder must be answer-shaped. A number in digits or words (negatives too), with only
  *  a unit his check question uses ("12 months" to "how many months...?"); a lone letter option; yes / no (or "sure")
@@ -265,8 +301,12 @@ const NUM_GLUE = /^(?:about|around|roughly|approximately|exactly|like|maybe|prob
  *  at either end, and "it's X" / "I think it's X" is X. Anything else ("door", "two minutes", "yes I'm coming", a
  *  stop word) keeps the line on this Mac. (pure) */
 function answerAfterLead(rest: string, answerKey = ""): boolean {
+  // ("hmm no wait it's 2400": the answer is what follows the last "no wait", W2 round 8)
+  const corrected = afterNoWait(String(rest ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9.' ]+/g, " ").replace(/\s+/g, " ").trim());
+  if (corrected !== null) rest = corrected;
   if (hasStopWord(rest, answerKey)) return false;
-  let r = String(rest ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/(?<=\d),(?=\d)/g, "").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  // (a decimal, "1.71" / "2.4k", stays one number: W2 round 8)
+  let r = String(rest ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/(?<=\d),(?=\d)/g, "").replace(/(?<=\d)\.(?=\d)/g, "\u0000").replace(/[^a-z0-9'\u0000 ]+/g, " ").replace(/\u0000/g, ".").replace(/\s+/g, " ").trim();
   r = r.replace(/^(?:please )+|(?: please)+$/g, "").replace(/^please$/, "").trim();
   r = r.replace(/^(?:(?:um|uh|hmm+|ok|okay|so|oh|well|please) )+/, "").replace(/^(?:the answer is |answer is |my answer is |i got |i get |i think |i guess |maybe |probably |i'?d say |i would say |i believe |my guess is )?(?:it'?s |it is |that'?s |that is |equals )?/, "").trim();
   r = r.replace(/(?: (?:i think|i guess|maybe|probably|i believe|please))+$/, "").trim();
@@ -276,8 +316,11 @@ function answerAfterLead(rest: string, answerKey = ""): boolean {
   const ansPart = k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "";
   // a number: digits or number words, with only glue and a unit his question or the lesson's answer uses
   const unit = keyWords(k);
-  const isNum = (x: string) => /^\d+$/.test(x) || (NUM_WORD.test(x) && !/^(?:and|a|point|percent|negative|minus|dollars?|cents?)$/.test(x));
-  if (w.some(isNum) && w.every((x) => isNum(x) || NUM_WORD.test(x) || NUM_GLUE.test(x) || (x.length >= 3 && unit.has(x)))) return true;
+  const isNum = (x: string) => /^\d+(?:\.\d+)?k?$/.test(x) || (NUM_WORD.test(x) && !/^(?:and|a|point|percent|negative|minus|dollars?|cents?)$/.test(x));
+  // (W2 round 8: filler with the number, "2400 right", "4 of them", "a decrease of 6550", "1040 per customer", and an
+  // answer's unit, "12 months")
+  const okWord = (x: string, i: number) => isNum(x) || NUM_WORD.test(x) || NUM_GLUE.test(x) || NUM_FILLER.test(x) || ANSWER_UNIT.test(x) || /^(?:per|for)$/.test(x) || (i > 0 && /^(?:per|for)$/.test(w[i - 1])) || (x.length >= 3 && unit.has(x));
+  if (w.some(isNum) && w.every(okWord)) return true;
   // a lone letter option ("b", "option b")
   if (/^(?:(?:option|letter|choice) )?[a-h]$/.test(r)) return true;
   // yes / no, only to a yes / no check question
@@ -301,7 +344,7 @@ function answerAfterLead(rest: string, answerKey = ""): boolean {
 export function afterLead(text: string, answerKey = ""): "stop" | "answer" | "hush" | null {
   const raw = String(text ?? "").trim();
   const t = raw.toLowerCase().replace(/[’‘]/g, "'").replace(/(?<=\d),(?=\d)/g, "").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
-  const m = t.match(/^(?:(?:oh|um+|uh+|ok|okay|so|well|please) )*(?:(?:wait|hold on|hang on|hold up|hmm+|hm+|let me think|let me see|one sec|one second|give me a sec|give me a second|just a sec|just a second|not yet)(?: please)*(?: |$))+/);
+  const m = t.match(/^(?:(?:oh|um+|uh+|ok|okay|so|well|please) )*(?:(?:wait|hold on|hang on|hold up|hm+|let me think|let me see|one sec|one second|give me a sec|give me a second|just a sec|just a second|not yet)(?: please)*(?: |$))+/);
   if (!m) return null;
   const rest = t.slice(m[0].length).trim();
   if (hasStopWord(t, answerKey)) return "stop";
@@ -335,7 +378,7 @@ function neverAnswer(lower: string, answerKey = ""): boolean {
   // think, price", "hold on, b", W2 round 6)
   // (W2 round 7: a bare "wait" / "hold up" / "hmm" is a lead too, so "wait, door" / "hmm, shh" get the same strict
   // check on what follows)
-  const think = t.match(/^(?:(?:hold on|hang on|hold up|wait|uh|um|hmm+|hm+|ok|okay|so|oh)\s*)*(?:let me (?:think|see|check|look|figure|work|try|do)|let me think about it|i'?m (?:still )?(?:thinking|working|figuring|trying|not ready|not done|getting there)|i am (?:still )?(?:thinking|working)|(?:still )?(?:thinking|working on it|working it out|figuring it out)|give me (?:a )?(?:sec|second|minute|moment|bit)|just a (?:sec|second|minute|moment)|one (?:sec|second|moment|minute)|not yet|almost|hold on|hang on|hold up|wait|hmm+|hm+)\b/);
+  const think = t.match(/^(?:(?:hold on|hang on|hold up|wait|uh|um|hm+|ok|okay|so|oh) )*(?:let me (?:think|see|check|look|figure|work|try|do)|let me think about it|i'?m (?:still )?(?:thinking|working|figuring|trying|not ready|not done|getting there)|i am (?:still )?(?:thinking|working)|(?:still )?(?:thinking|working on it|working it out|figuring it out)|give me (?:a )?(?:sec|second|minute|moment|bit)|just a (?:sec|second|minute|moment)|one (?:sec|second|moment|minute)|not yet|almost|hold on|hang on|hold up|wait|hm+)\b/);
   if (think && !answerAfterLead(t.slice(think[0].length), answerKey)) return true;
   if (/^(?:sorry|pardon|excuse me|my bad)\b|\b(?:thanks|thank you|thx|ty)\b|\bmakes sense\b|^i think so$|^i guess so$|^brb$|^be right back\b/.test(t)) return true;
   // (asks about his voice: "louder", "speak up")
@@ -347,6 +390,7 @@ function neverAnswer(lower: string, answerKey = ""): boolean {
 const NAME_CALLS = new Set("jessica jess sarah emily emma olivia ava sophia mia abigail ashley hannah lauren megan rachel samantha alexis kayla brianna chloe natalie zoe ella anna isabella amanda nicole stephanie jennifer michelle kelly brittany tyler jacob michael matthew joshua christopher andrew daniel ethan joseph ryan nicholas anthony david james john robert william logan noah liam mason jayden aiden lucas caleb nathan brandon justin kevin jason eric adam alex sam ben jake josh chris matt mike nick dan tom tim zach kyle sean cody evan connor luke owen hunter mom mommy mama dad daddy papa bro dude sis grandma grandpa babe".split(" "));
 function roomTalk(lower: string, keyText = ""): boolean {
   const t = lower.replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (roomReply(t, keyText)) return true;
   if (/\b(?:o'?clock|tonight|tomorrow|yesterday|this weekend|later today|for dinner|for lunch)\b/.test(t)) return true;
   const w = t.replace(/^(?:hey|yo|hi|oh|um|uh) /, "").replace(/ (?:stop|wait|hold on|come here|one sec|one second|hi|hey)$/, "").split(" ");
   if (w.length !== 1) return false;
@@ -354,6 +398,34 @@ function roomTalk(lower: string, keyText = ""): boolean {
   // (W2 round 4: a word in his check question, the lesson's answer or the problem is never a name: "SAM" answers
   // "TAM, SAM, or SOM?")
   return NAME_CALLS.has(name) && !keyWords(keyText).has(name);
+}
+/** Everyday words said across a room (W2 round 8): "door", "pizza", "hello", "my phone". */
+const ROOM_WORDS = new Set("door doorbell pizza food dinner lunch breakfast snack snacks coffee water hello hi hey hiya bye goodbye coming phone charger dog cat keys car uber ride package delivery mail roommate shower bathroom laundry upstairs downstairs outside busy later".split(" "));
+/** Words that carry nothing in a room line ("the door", "my phone", "pizza's here"). */
+const ROOM_GLUE = /^(?:the|a|an|my|our|your|oh|um|uh|hey|yo|ok|okay|so|is|are|here|there|at|it's|its|that's)$/;
+/** Whole room phrases ("turn that down", "copy that", "come in", "I'm coming"). */
+const ROOM_PHRASE = /^(?:turn (?:that|it|this|the (?:music|tv|volume|sound)) (?:down|up|off)|shut the door|close the door|come in|come on in|come here|on my way|be right there|be there soon|in a minute|ten four|roger that|who is it|who'?s there|what'?s for dinner|i'?m coming|leave me alone|not now|i'?m busy)$/;
+/** The words after "yes" / "no" that still leave it a plain yes or no ("yes I think", "yes it does", "yes please"). */
+const YES_HEDGE = /^(?:i|i'?m|it|it'?s|is|does|do|did|think|guess|believe|so|please|sure|definitely|totally|probably|maybe|that|that'?s|right|correct|the|a|an|you|bet|yes|yeah)$/;
+/** A short reply that is room talk, never an answer (W2 round 8): only everyday room words ("door", "pizza",
+ *  "hello", "um, pizza"), a room phrase ("turn that down"), "copy" ("copy that"), or "yes" / "no" + words that are
+ *  not his question's, the lesson's answer's or the problem's ("yes I'm coming", "no I'm good"). A word of his
+ *  question, the lesson's answer or the problem is never room talk ("coffee" to the coffee cart problem). (pure) */
+export function roomReply(text: string, keyText = ""): boolean {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!t || /\d/.test(t) || givesUp(t)) return false; // ("no idea", "no clue": he gives up, help comes)
+  const key = keyWords(keyText);
+  if (/\bcopy\b/.test(t) && !key.has("copy")) return true;
+  if (ROOM_PHRASE.test(t)) return true;
+  const words = t.split(" ").map((w) => w.replace(/'s$/, ""));
+  const content = words.filter((w) => !ROOM_GLUE.test(w));
+  if (content.length && content.every((w) => ROOM_WORDS.has(w) || NAME_CALLS.has(w)) && !content.some((w) => key.has(w))) return true;
+  const yx = t.match(/^(?:yes|yeah|yep|yup|no|nope|nah),? (.+)$/);
+  if (yx) {
+    const rest = yx[1].split(" ").map((w) => w.replace(/'s$/, "")).filter((w) => !YES_HEDGE.test(w));
+    if (rest.length && !rest.some((w) => key.has(w) || NUM_WORD.test(w))) return true;
+  }
+  return false;
 }
 /** The words of his check question, the lesson's answer and the problem, lower case. */
 function keyWords(keyText: string): Set<string> {
@@ -412,6 +484,14 @@ function hasSignal(ans: string, key: string): boolean {
 export function spokenAnswer(raw: string, key: { answerKey?: string; problemText?: string } = {}): string | null {
   let said = String(raw ?? "").trim();
   if (!said) return null;
+  // ("2200, no wait, 2400" / "no wait, it's 2400": a correction, the answer is what follows the last "no wait", W2
+  // round 8. Only an answer-shaped one; anything else after it keeps the stop word, below.)
+  {
+    let end = -1;
+    for (const m of said.matchAll(/\bno[\s,]*wait\b[\s,.!:;-]*/gi)) end = (m.index ?? 0) + m[0].length;
+    const tail = end < 0 ? "" : said.slice(end).trim();
+    if (tail && !hasStopWord(said, key.answerKey) && answerAfterLead(tail, key.answerKey)) return spokenAnswer(tail, key);
+  }
   if (/\?\s*$/.test(said)) {
     // "2850?" is an answer said unsure; "is it 2850?" asks (W2 round 3). Only a short line, never one that asks.
     said = said.replace(/[?\s]+$/, "");
@@ -476,7 +556,7 @@ export function isThinkingTalk(text: string): boolean {
   // ("please" at either end is trimmed, as isStop and the Mac's command check do: "hold on please", W2 round 6)
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim().replace(/^(?:please )+/, "").replace(/(?: please)+$/, "");
   if (!t || t === "please") return false;
-  const BIT = String.raw`(?:hmm+|hm+|mm+|um+|uh+|uhh+|er+|okay|ok|alright|all right|so|well|oh|let me think|let me see|let me think about it|let me figure it out|let me work it out|one sec|one second|one moment|a sec|a second|just a sec|just a second|give me a sec|give me a second|give me a minute|thinking|i'?m thinking|still thinking|i'?m still thinking|i'?m working on it|working on it|wait|hold on|hang on|hold up|let me check|let me check that|let me do the math|let me do the maths|let me calculate|let me calculate it|let me count|let me try|let me look|let me figure this out|let me work this out|let me think about that|let me see here|one minute|just a minute|give me a moment|give me one sec|give me one second|not yet|not ready yet|i'?m not ready)`;
+  const BIT = String.raw`(?:hm+|mm+|um+|uh+|er+|okay|ok|alright|all right|so|well|oh|let me think|let me see|let me think about it|let me figure it out|let me work it out|one sec|one second|one moment|a sec|a second|just a sec|just a second|give me a sec|give me a second|give me a minute|thinking|i'?m thinking|still thinking|i'?m still thinking|i'?m working on it|working on it|wait|hold on|hang on|hold up|let me check|let me check that|let me do the math|let me do the maths|let me calculate|let me calculate it|let me count|let me try|let me look|let me figure this out|let me work this out|let me think about that|let me see here|one minute|just a minute|give me a moment|give me one sec|give me one second|not yet|not ready yet|i'?m not ready)`;
   return new RegExp(`^${BIT}(?: ${BIT})*$`).test(t);
 }
 /** Reaction phrases that could, in some lesson, be the answer itself ("a little or a lot? A lot", W2 round 6). */
@@ -490,7 +570,7 @@ const REACTION_ADJ = "crazy wild cool insane nuts funny weird interesting awesom
 export function reactionTalk(text: string, keyText = "", yesNo = false): boolean {
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t || /\d/.test(String(text ?? ""))) return false;
-  const LEAD = String.raw`(?:oh|ah|aw|aww+|man|dude|bro|yo|ok|okay|um|uh|wow|omg|haha+|lol|ugh+|wait|hmm+|hm+|hold on|hang on|well|so)`; // ("wait, lol", W2 round 6; "so, that's a lot", round 7)
+  const LEAD = String.raw`(?:oh|ah|aw|aww+|man|dude|bro|yo|ok|okay|um|uh|wow|omg|haha+|lol|ugh+|wait|hm+|hold on|hang on|well|so)`; // ("wait, lol", W2 round 6; "so, that's a lot", round 7)
   const ADJ = String.raw`(?:crazy|wild|cool|insane|nuts|funny|weird|interesting|awesome|amazing|neat|sick|dope|hilarious|great|nice|lit|fire|wack|whack|cursed|messed up|dumb|wild man|crazy man)`;
   const MOOD = String.raw`(?:hard|difficult|confusing|annoying|boring|tough|a lot|so much)`;
   const SUBJ = String.raw`(?:this|that|it|math|accounting|marketing|finance|economics|stats|statistics|this class|this problem|this one|homework|school)`;
@@ -520,9 +600,19 @@ export function decideOnMac(text: string, st: LessonState, trusted = false): Les
   // (W2 round 7: a lead and then a stop or hush word, "hold on, stop" / "wait, be quiet" / "hmm, shh", is a stop; and
   // while he waits on the answer, "wait" / "hold on" + a few words that are not an answer, "wait, door", is nothing)
   const lead = afterLead(text, st.answerKey ?? "");
+  // (W2 round 8: a question about the work from a TRUSTED line, "Milo, wait, why does depreciation stop in
+  // December?", is answered, waiting or not. Checked before any stop.)
+  const askedSure = trusted && workQuestion(text);
   // (not waiting, a question with a stop word in it, "wait, why do we stop at part b?", still goes the usual way)
-  if (lead === "stop" && (st.awaitingAnswer || !isQuestion(text))) return { do: "stop" };
+  if (lead === "stop" && !askedSure && (st.awaitingAnswer || !isQuestion(text))) return { do: "stop" };
   if (st.awaitingAnswer && lead === "hush") return { do: "none" };
+  // (W2 round 8: while he waits, a stop or hush word with NO lead stops him here too, with no router call: "can you
+  // be quiet", "shh I'm on the phone", "just stop", and a no-name question with one in it, "why does depreciation stop
+  // in December?". Only a trusted question about the work goes on.)
+  if (st.awaitingAnswer && !askedSure && hasStopWord(text, st.answerKey ?? "")) return { do: "stop" };
+  // (W2 round 8: room talk with no name while he waits, "door", "hello", "turn that down", "yes I'm coming": nothing
+  // at all, on this Mac. Never graded, never the router)
+  if (st.awaitingAnswer && !trusted && roomReply(text, `${st.answerKey ?? ""} ${st.problemText ?? ""}`)) return { do: "none" };
   if (isReexplain(text)) return { do: "explain_again" };
   // "I don't know" / "I give up" while his check question waits: help (a new explanation), never a grade (W2 round 2)
   if (st.awaitingAnswer && givesUp(text)) return { do: "explain_again" };
