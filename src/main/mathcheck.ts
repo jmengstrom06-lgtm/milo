@@ -900,7 +900,13 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
         const an = analyze(t, A.nums, s, e);
         put(ords[k], evalPart(ords[k], resultsOf(an, true, printedNums).map((i) => an.ns[i]), an.ns, true));
       });
-    if (lined && told === null) {
+    // with a lesson on exactly one part, a list may speak for the OTHER parts only when every item is a bare value (a
+    // number with an optional sign, currency, percent or one unit word: "2.04 s; 20.4 m; 4.08 s", "$407, $800"). A
+    // comma or semicolon inside a one-part answer ("$800, which is 8% of $10,000", "rise 2.04 s; fall 2.04 s; total
+    // 4.08 s") is not a list: the lesson's own part decides
+    const BARE = /^\s*[-+\u0001]?\s*\$?\s*[-+\u0001]?\s*\d[\d.,]*(?:e[+-]?\d+)?\s*(?:%|[A-Za-z]+(?:\/[A-Za-z]+)?\.?)?\s*$/;
+    const allBare = items.every(([s, e]) => BARE.test(t.slice(s, e)));
+    if (lined && told === null && (lessonOne === null || allBare)) {
       checkList(idxOrd!);
     } else if (n === 1 && !idxOrd) {
       // one computed value and no part structure: the answer states it
