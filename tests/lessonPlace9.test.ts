@@ -257,9 +257,11 @@ function splitTop(args: string): string[] {
   if (cur.trim()) out.push(cur);
   return out.map((x) => x.trim()).filter(Boolean);
 }
+/** A string as a literal regex (every special character escaped, not just "."). */
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Every call `name(...)` in `body` (not its definition): where it is and its arguments. */
 const callsOf = (body: string, name: string) => {
-  const re = new RegExp(`(?<![\\w.])${name.replace(/\./g, "\\.")}\\(`, "g");
+  const re = new RegExp(`(?<![\\w.])${escapeRe(name)}\\(`, "g");
   const out: { at: number; line: number; args: string[]; text: string }[] = [];
   for (const m of body.matchAll(re)) {
     const at = m.index ?? 0;
