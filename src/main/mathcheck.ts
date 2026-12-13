@@ -339,9 +339,13 @@ function scan(t: string): Num[] {
     let neg = false;
     if (t[j] === "-") {
       let k = j - 1;
-      while (k >= 0 && /\s/.test(t[k])) k--;
-      // a minus right after a number (or a percent) is a range or a subtraction, never a sign
-      if (k < 0 || !/[\d%]/.test(t[k])) {
+      let br = false; // a line break before the "-": it starts its own line, so it is a sign ("$2,850\n-$6,550")
+      while (k >= 0 && /\s/.test(t[k])) {
+        if (/[\n\r\u2028\u2029\v\f\u0085]/.test(t[k])) br = true;
+        k--;
+      }
+      // a minus right after a number (or a percent) on the same line is a range or a subtraction, never a sign
+      if (k < 0 || br || !/[\d%]/.test(t[k])) {
         neg = true;
         j = k;
         if (!money && t[j] === "$") {
@@ -549,6 +553,8 @@ function resultsOf(a: An, final: boolean, printed: number[] = []): number[] {
   }
   return [...R].sort((x, y) => x - y);
 }
+/** Only a part label's punctuation (the label itself is marked \u0002) before a value: "Part c: 4.5", "(b): $600". */
+const LABEL_LEAD = /^[\s\u0002]*[.:)](?:[\s\u0002]*[.:)])*[\s$(\u0001-]*$/;
 /** A lesson part's stated results: those of its last step (line) that states any. Earlier steps are its working. */
 function lessonResults(r: Reading, segs: Seg[]): { R: Num[]; all: Num[] } {
   const lines: [number, number][] = [];
@@ -563,7 +569,12 @@ function lessonResults(r: Reading, segs: Seg[]): { R: Num[]; all: Num[] } {
   }
   for (let k = lines.length - 1; k >= 0; k--) {
     const an = analyze(r.t, r.nums, lines[k][0], lines[k][1]);
-    const R = resultsOf(an, false).map((i) => an.ns[i]);
+    let idx = resultsOf(an, false);
+    // the first value right after the part's own label ("Part c: 4.5 GB is 4,500 MB ... = 10 minutes", "Part a: $600 a
+    // month ... = $2,400") opens the working: the label's colon is not an "=". It stays a result only when the line
+    // states no other one ("Part b: $4,500").
+    if (idx.length > 1 && idx[0] === 0 && LABEL_LEAD.test(an.gap[0])) idx = idx.slice(1);
+    const R = idx.map((i) => an.ns[i]);
     if (R.length) return { R, all: an.ns };
   }
   return { R: [], all: [] };
@@ -914,7 +925,15 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
       const u = m[1];
       return !u || (u === "%" ? pctBare : isUnit(u.replace(/\.$/, "")));
     });
-    if (lined && told === null && (lessonOne === null || allBare)) {
+    // #180 follow-ups round 4: with the lesson on one part, bare values are still not a list when an item restates a
+    // printed number ("$10,000; $800": the sale, then part e's commission) or two items share a value while their
+    // parts' computed values differ ("2.04 s; 2.04 s; 4.08 s": up, down, total). Then the lesson's part decides.
+    const itemVals = items.map(([s, e]) => A.nums.filter((x) => x.at >= s && x.at < e).map((x) => x.v));
+    const same = (x: number, y: number) => Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x), Math.abs(y));
+    const restates = itemVals.some((vs) => vs.some((v) => printedNums.some((g) => same(g, v))));
+    const repeats = lined && itemVals.some((vs, k) => itemVals.some((ws, j) => j > k && !same(computed[k], computed[j]) && vs.some((v) => ws.some((w) => same(v, w)))));
+    const listOk = lessonOne === null || (allBare && !restates && !repeats);
+    if (lined && told === null && listOk) {
       checkList(idxOrd!);
     } else if (n === 1 && !idxOrd) {
       // one computed value and no part structure: the answer states it
