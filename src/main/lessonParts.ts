@@ -316,8 +316,11 @@ function nextStep(plan: LessonPlan, step: number) {
 // ---- steering: "next", "go back", "repeat that", "just do part B", arrow keys ---------------------------------
 
 export type Nav = { kind: "next" } | { kind: "back" } | { kind: "repeat" } | { kind: "part"; label: string; only: boolean };
+/** A curly apostrophe or single quote (U+2018, U+2019) read as a straight one, and nothing else changed:
+ *  a phone, a keyboard or the on-device transcript may write "don’t", and the cleanups below would turn it into "don t". (pure) */
+export const straightApostrophes = (x: string) => String(x ?? "").replace(/[\u2018\u2019]/g, "'");
 const clean = (raw: string) =>
-  raw
+  straightApostrophes(raw)
     .toLowerCase()
     .replace(/[^a-z0-9' ]+/g, " ")
     .replace(/\s+/g, " ")
@@ -343,7 +346,7 @@ export function parseLessonNav(raw: string, ctx: { waiting?: boolean } = {}): Na
   if (ctx.waiting && /^(?:what'?s next|sounds good|let'?s move on)$/.test(t)) return { kind: "next" };
   // "keep going" / "continue" mean next only when he is waiting on "Ready for part B?" (mid-part they resume the line he was on)
   if (ctx.waiting && /^(?:go on|go ahead|continue|keep going|carry on)$/.test(t)) return { kind: "next" };
-  if (ctx.waiting && /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright) )*(?:yes|yeah|yep|yup|sure|ready|i'?m ready|ok|okay|go|do it|let'?s go|go for it|i am ready|let'?s do it)$/.test(raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim())) return { kind: "next" };
+  if (ctx.waiting && /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright) )*(?:yes|yeah|yep|yup|sure|ready|i'?m ready|ok|okay|go|do it|let'?s go|go for it|i am ready|let'?s do it)$/.test(straightApostrophes(raw).toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim())) return { kind: "next" };
   if (/^(?:go back|back|back up|go back one|go back a step|go back one step|back a step|previous step|the step before|go back a part|previous|previous (?:part|one)|the (?:part|one) before|last part again|go to the previous (?:part|one))$/.test(t)) return { kind: "back" };
   if (/^(?:repeat|repeat that|repeat (?:it|this|this part|that part)|say (?:that|it) again|again|one more time|come again|what was that|what did you say|can you repeat that|do that (?:part )?again|that part again)$/.test(t)) return { kind: "repeat" };
   const m = t.match(/^(just |only )?(?:(?:do|teach|explain|show|solve|go to|move to|move on to|back to|skip to|jump to|take me to|go back to|start (?:with|at|on)|let'?s do|i want|what about|how about) )?(just |only )?(?:me )?(?:the )?part (ii|iii|iv|vi|vii|viii|[a-z]|\d|one|two|three|four|five|six|be|bee|see|sea|dee|ay|eh)(?: only| alone)?$/) ?? t.match(/^(just |only )?()(?:do|teach|explain|show|solve|go to|skip to|jump to) (?:the )?(first|second|third|fourth|fifth) (?:part|one)$/);
@@ -427,7 +430,7 @@ export function openingLine(seen: HomeworkSeen): string {
 }
 /** Their answer to the opening line. */
 export function openingAnswer(raw: string): "teach" | "do" | null {
-  const t = raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const t = straightApostrophes(raw).toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t || t.split(" ").length > 10) return null;
   if (/^(?:the )?(?:first|top|left) (?:one|option|choice)$|^(?:option )?one$/.test(t)) return "teach"; // the buttons, in order
   if (/^(?:the )?(?:second|last|other|bottom|right) (?:one|option|choice)$|^(?:option )?two$/.test(t)) return "do";
@@ -450,7 +453,7 @@ export function helpOpening(seen: (HomeworkSeen & { seen?: string; options?: { l
 
 /** "Explain it differently", "I don't get it", "simpler", "that didn't make sense"… (pure) */
 export function isReexplain(raw: string): boolean {
-  const t = raw.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim().replace(/^(?:(?:hey|ok|okay) )?milo /, "");
+  const t = straightApostrophes(raw).toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim().replace(/^(?:(?:hey|ok|okay) )?milo /, "");
   if (!t || t.split(" ").length > 16) return false;
   return (
     /\b(?:explain|say|put|teach|show|try) (?:it|that|this|me)?\s*(?:to me )?(?:again )?(?:differently|another way|a different way|in a different way|in another way|some other way|in simpler (?:terms|words)|more simply|simpler|like i'?m (?:five|5|a kid|ten|10))\b/.test(t) ||
@@ -611,7 +614,7 @@ export function commandCtx(g: LessonGate): { lesson: boolean; waiting: boolean; 
  *  is waiting on his own question; while he waits, "huh" / "what" ask him to say it again. (pure) */
 export function controlLine(text: string, waiting: boolean): Nav | null {
   if (sideTalk(text, { lesson: true, waiting })) return null;
-  const t = String(text ?? "").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const t = straightApostrophes(String(text ?? "")).toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t || t.split(" ").length > 4) return null;
   if (waiting && /^(?:huh|what)$/.test(t)) return { kind: "repeat" };
   return parseLessonNav(t, { waiting });
