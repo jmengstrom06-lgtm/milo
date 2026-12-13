@@ -583,6 +583,8 @@ export class Ears {
 
   private pttSend = false; // you pressed the talk key again = "send it now"
   private finishSmart(text: string, forced: boolean) {
+    const ptt = this.pushToTalk; // (a mic Milo reopened himself is "once" too, but never push-to-talk: W2 round 9)
+    this.claimed = false; // (a claim is for one line: W2 round 10)
     this.forcing = false;
     this.pttSend = false;
     const frames = this.speech;
@@ -616,7 +618,6 @@ export class Ears {
       return;
     }
     const once = this.mode === "once";
-    const ptt = this.pushToTalk; // (a mic Milo reopened himself is "once" too, but never push-to-talk: W2 round 9)
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
     this.onState("waiting");
     if (confirm && !woke) {
@@ -635,19 +636,26 @@ export class Ears {
   /** The mic is open in "once" mode because Milo reopened it himself (after "Your turn", after a graded answer, after
    *  his give-up line), not because the student pressed it (W2 round 9): what it hears is not push-to-talk. */
   private autoOnce = false;
-  /** What the ears report as push-to-talk: "once" mode the student opened (button, hotkey, click). */
+  /** The student pressed the mic for this turn (claim()). An auto reopen never takes that back (W2 round 10): it
+   *  lasts until the next line ends, or the mic goes off. */
+  private claimed = false;
+  /** What the ears report as push-to-talk: "once" mode the student opened (button, hotkey, click) or claimed. */
   private get pushToTalk(): boolean {
-    return this.mode === "once" && !this.autoOnce;
+    return this.mode === "once" && (!this.autoOnce || this.claimed);
   }
-  /** The student pressed the mic while it was open: from now on what it hears is theirs (push-to-talk). */
+  /** The student pressed the mic while it was open: what it hears next is theirs (push-to-talk), even if Milo
+   *  reopens it himself before that line ends. Only an open ("once") mic can be claimed. */
   claim() {
+    if (this.mode !== "once") return;
     this.autoOnce = false;
+    this.claimed = true;
   }
   /** opts.auto: Milo opened it himself ("once" only). With no flag, or { auto: false }, it is the student's. The last
-   *  open wins. */
+   *  open wins, except that an auto reopen keeps a claim the student made for this turn. */
   async setMode(mode: EarMode, opts: { auto?: boolean } = {}) {
     this.mode = mode;
     this.autoOnce = mode === "once" && !!opts.auto;
+    if (mode !== "once") this.claimed = false; // (the mic off, or hands-free: no claim carries over)
     // Hands-free on: start that now, not at the first "Milo" (Dec 6: a 0.998 "Hey Milo" 8 s after launch was
     // refused because the check wasn't ready yet; with no check nothing may be sent, so he just didn't answer).
     if (mode === "always") this.prepareCheck?.();
@@ -1334,6 +1342,8 @@ export class Ears {
   }
 
   private finish(forced = false, reason = "silence") {
+    const ptt = this.pushToTalk; // (a mic Milo reopened himself is "once" too, but never push-to-talk: W2 round 9)
+    this.claimed = false; // (a claim is for one line: W2 round 10)
     const barged = this.bargeLine; // (this line began by talking over him)
     this.bargeLine = false;
     const began = this.lineStartAt; // (when this line began: not worked out later from how long the checks took)
@@ -1504,7 +1514,6 @@ export class Ears {
     }
     const wav = encodeWav(frames, RATE);
     const once = this.mode === "once";
-    const ptt = this.pushToTalk; // (a mic Milo reopened himself is "once" too, but never push-to-talk: W2 round 9)
     // Push-to-talk: DON'T close the mic yet. Keep it open a few more seconds in case you keep going.
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
     if (confirm && gate !== "open") {

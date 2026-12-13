@@ -690,13 +690,15 @@ export default function App() {
   const resumeDepth = useRef(0);
   const lastCommand = useRef<string | null>(null);
   const lastCommandAt = useRef(0);
+  const lastCommandSure = useRef(false); // that command's own trust (W2 round 10: a replay or a join never borrows another line's)
   const wokeAt = useRef(0); // when a bare "Hey Milo" got the chime and "Yeah?"
   // The "Got it" card: what Milo heard, waiting for go / cancel / more.
   const [pending, setPending] = useState<{ text: string; progress: number; unfinished: boolean; secondsLeft?: number; needsOk?: boolean } | null>(null);
   const pendingRef = useRef<{ text: string; started: number; unfinished: boolean; first?: number; smart?: boolean; needsOk?: boolean; sure?: boolean } | null>(null);
   const smartTurn = useRef(false); // the last thing you said was ended by smart ears (Flux), not a pause timer
   const levelRef = useRef(0); // live mic loudness (0..1)
-  const lastRun = useRef<{ text: string; at: number } | null>(null); // the command that just started
+  const lastRun = useRef<{ text: string; at: number; sure: boolean } | null>(null); // the command that just started (and its own trust)
+  const runNowSure = useRef(false); // a line's own sure, from setPendingCmd to the run it starts at once (W2 round 10; read once, then false)
   const quietStop = useRef(false); // stopping a task to restart it with more words: don't say "Stopped!"
   const earStateRef = useRef<string>("off"); // last thing you asked for (so a bare "go" can redo it)
   const restoreHandsFree = useRef(false);
@@ -5825,7 +5827,7 @@ export default function App() {
         else void work(text, spoken);
         return;
       case "look": {
-        const m = rt.mode ?? "teach";
+        const m = rt.mode ?? (lessonRef.current ? lessonModeRef.current : "teach"); // (the mode the do-mode nudge checked: W2 round 10)
         // a whole section of what's open ("go through lab one ... teach me everything"): the section teacher
         const sec = m !== "do" ? sectionAsk(text) : null;
         if (sec) return void studyGo({ name: sec }, text);
@@ -6336,7 +6338,10 @@ export default function App() {
         if (direct || longEnough) {
           await say(r.text === "busy" ? "Sorry, I missed that. Say it one more time?" : r.text);
           setBubble(null);
-          if (r.text === "busy") listen();
+          if (r.text === "busy") {
+            await listen();
+            if (pushToTalk) e.claim(); // (the student's own retry stays push-to-talk; a line that was not stays auto)
+          }
         }
         return;
       }
@@ -6351,7 +6356,7 @@ export default function App() {
         const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${text}`.trim();
         bb("joined_rest", { first: lastCommand.current.slice(0, 80), rest: text.slice(0, 80) });
         hush();
-        setPendingCmd(joined, true, trusted);
+        setPendingCmd(joined, true, trusted && lastCommandSure.current); // (sure only if both halves were)
         return;
       }
       // (a line on a mic Milo reopened himself to hear the answer is never let go as background: before W2 round 9 it
@@ -6511,7 +6516,7 @@ export default function App() {
           }
           runId.current++; // cancels a lesson/look that was starting
           hush();
-          setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), stripGo(text) !== text.trim(), trusted);
+          setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
           return;
         }
       }
@@ -6528,7 +6533,7 @@ export default function App() {
             setTimeout(() => setBubble((b) => (b === msg ? null : b)), 4000);
             return;
           }
-          confirmPending(trusted);
+          confirmPending(trusted, P.text);
           return;
         }
         // "No, I meant open the Dictionary app": a correction. Replace the command instead of cancelling it.
@@ -6554,7 +6559,9 @@ export default function App() {
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
         if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {
-          if (goAhead) return void setPendingCmd(lastCommand.current, false, trusted); // (through the card: it may need the student's OK)
+          // (the replay keeps the command's own sure: a "Milo, go" never makes a room line sure. W2 round 10)
+          if (goAhead) return void setPendingCmd(lastCommand.current, false, trusted && lastCommandSure.current); // (through the card: it may need the student's OK)
+          turnTrusted.current = trusted && lastCommandSure.current;
           routeRef.current(lastCommand.current);
         } else {
           setBubble("Tell me what to do first, then say go.");
@@ -6574,6 +6581,7 @@ export default function App() {
         const t = stripGo(text);
         lastCommand.current = t;
         lastCommandAt.current = Date.now();
+        lastCommandSure.current = trusted;
         setHeard(t);
         setBubble(null);
         routeRef.current(t);
@@ -6643,6 +6651,10 @@ export default function App() {
    *  routes or opens a window, so a line heard since (the room, or "Milo, ...") never lends it its trust. */
   const runPending = (text: string, sure?: boolean) => {
     if (sure !== undefined) turnTrusted.current = sure; // (no sure: called in the line's own turn, which set it)
+    // the line's own trust, kept with lastRun and lastCommand for a later merge or replay (W2 round 10). With no sure
+    // passed, setPendingCmd handed it over in runNowSure; anything else is false, never true by default.
+    const own = sure ?? runNowSure.current;
+    runNowSure.current = false;
     if (isFrustrated(text)) {
       bb("frustration", { was: lastTry.current?.text, now: text, secondsLater: Math.round((Date.now() - (lastTry.current?.at ?? Date.now())) / 1000) });
       retryHint.current = { was: lastTry.current!.text, at: Date.now() };
@@ -6657,14 +6669,15 @@ export default function App() {
     armFollow(8000); // if you keep talking, the rest still counts (no "Milo" needed)
     lastCommand.current = text;
     lastCommandAt.current = Date.now();
-    lastRun.current = { text, at: Date.now() };
+    lastCommandSure.current = own;
+    lastRun.current = { text, at: Date.now(), sure: own };
     setHeard(text);
     setBubble(null);
     routeRef.current(text);
   };
   function setPendingCmd(text: string, goNow: boolean, sure: boolean) {
     if (!text) return;
-    turnTrusted.current = sure; // (the line's own trust: the card keeps it)
+    turnTrusted.current = runNowSure.current = sure; // (the line's own trust: the card keeps it)
     // From the go-ahead window (or added to a card that was): runs on its own only if the router says harmless.
     const needsOk = goAheadTurn.current || (!!pendingRef.current?.needsOk && !sure);
     if (goNow && !needsOk && !soundsUnfinished(text)) return runPending(text);
@@ -6708,10 +6721,13 @@ export default function App() {
     }
   }
   /** Go on the card (a click, or "go"). It runs with the sure the card kept from its own line; a click or a "Milo,
-   *  go" (okSure) is the student's own OK on top of it. */
-  function confirmPending(okSure = false) {
+   *  go" (okSure) is the student's own OK on top of it, and only for `shown`, the text the card showed (W2 round 10).
+   *  If the card changed since then, the OK approves nothing: the card stays up with its new text. */
+  function confirmPending(okSure = false, shown?: string) {
     const P = pendingRef.current;
-    if (P) runPending(P.text, !!P.sure || okSure);
+    if (!P) return;
+    if (P.text !== shown) return void bb("card_changed_before_ok", {});
+    runPending(P.text, !!P.sure || (okSure && P.text === shown));
   }
   function cancelPending() {
     bb("card_cancel", { text: pendingRef.current?.text });
@@ -6765,7 +6781,9 @@ export default function App() {
     setHeard(null);
     setBubble("I'm listening… (pause or say \"go\" to send)");
     setMood("listening");
-    listen(true);
+    // (the student's press claims the mic for this line: Milo's own reopen after the line it cut off never takes it
+    // back. W2 round 10)
+    void listen(true).then(() => e.claim());
   }, [listen]);
 
   // "Hey Milo" is OFF until the student turns it on (then remembered). (micPolicy.ts)
@@ -7858,9 +7876,9 @@ export default function App() {
       {pending && (
         <div className="got-it" style={bStyle} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           <div className="got-it__label">{pending.unfinished ? "Keep going…" : "Got it"}</div>
-          <div className="got-it__text">“{short(pending.text)}{pending.unfinished ? "…" : ""}”</div>
+          <div className="got-it__text">“{pending.text}{pending.unfinished ? "…" : ""}”</div>
           <div className="got-it__row">
-            <button className="got-it__go" onClick={() => confirmPending(true)}>
+            <button className="got-it__go" onClick={() => confirmPending(true, pending.text)}>
               <span className="got-it__fill" style={{ width: `${Math.round(pending.progress * 100)}%` }} />
               <b>Go</b>
             </button>
