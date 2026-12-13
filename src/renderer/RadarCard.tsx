@@ -1,6 +1,7 @@
 // The deadline radar card: slides in beside Milo with what's due ("Heads up") or everything coming up ("what's due").
-// Every work row has a Start button that goes straight into the Game Plan; a calendar event ("Guest founder visit") or
-// an item that only says when it closes shows "Event" / "Closes" instead, and no Start button.
+// Every work row has a Start button that goes straight into the Game Plan (an item that only says when it closes, "Quiz
+// 9", is work too); a calendar event ("Guest founder visit") or an instructor's entry with nothing to turn in ("Exam 2
+// (in class)", noTurnIn) shows "Event" / "Calendar" instead, and no Start button.
 
 import { chipText, isEvent, type Alert, type RadarItem } from "./radar";
 
@@ -78,8 +79,9 @@ export default function RadarCard({
                     </div>
                   ) : null}
                 </div>
-                {isEvent(x) ? (
-                  <span className="rd-event">{x.kind === "closes" ? "Closes" : "Event"}</span>
+                {isEvent(x) || x.noTurnIn ? (
+                  // a calendar event, or an instructor's entry with nothing to turn in ("Exam 2 (in class)"): no Start
+                  <span className="rd-event">{x.noTurnIn ? "Calendar" : "Event"}</span>
                 ) : (
                   <button className="kit-btn kit-btn--sm kit-btn--primary rd-start" onClick={() => onStart(x)} title="Open it and make a game plan">
                     ▶ Start

@@ -5,7 +5,7 @@
 // The builders are pure (tested); readClasses does the fetching.
 
 import { log as bb } from "./blackbox";
-import { CALENDAR_BACK_DAYS, calendarAssignment, calendarDue, courses, d2lGet, D2L_LE as LE, d2lStatus, d2lStrip, matchCourse, myUserId, myUserIdQuiet, type CalendarDue, type Course } from "./d2l";
+import { CALENDAR_BACK_DAYS, calendarAssignment, calendarDue, calendarRead, courses, d2lGet, D2L_LE as LE, d2lStatus, d2lStrip, matchCourse, myUserId, myUserIdQuiet, type CalendarDue, type Course } from "./d2l";
 import { asksSyllabus, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
 import { syllabusSource } from "./syllabus";
 import { loadSyllabus, saveSyllabus } from "./syllabusStore";
@@ -332,7 +332,9 @@ export const ASK_FRESH_MS = 48 * 3600e3;
 const STATUS_WAIT_MS = 15000;
 const PER_CLASS = { folders: 10, quizzes: 10, topics: 8 };
 type Ent = NonNullable<CalendarDue["entity"]>;
-type Row = { courseId: string; w: WorkItem; t: number; ent?: Ent; key: string };
+/** `closes`: a quiz that only says when it closes (no due date): its attempts are read like any quiz's, and it goes in
+ *  dueRead's `closing`, never in `items`. */
+type Row = { courseId: string; w: WorkItem; t: number; ent?: Ent; key: string; closes?: boolean };
 const statusCache = new Map<string, { done: boolean; at: number }>();
 /** Items D2L said were turned in (posted in, taken) this session: a later failed status read doesn't bring them back. */
 const everDone = new Set<string>();
@@ -494,12 +496,15 @@ export type DueReadOpts = {
 };
 /** An item D2L said is turned in (posted in, taken), as the radar keys it, so a restart that can't read status never
  *  brings it back as due or new (radar.ts mergeScan). */
-export type TurnedIn = { title: string; course: string; due_iso?: string };
+export type TurnedIn = { title: string; course: string; due_iso?: string; code?: string };
 /** `covers`: the date range D2L's calendar lists in full, the items in it D2L said are turned in, and (`checking`) the
  *  items whose status was still being read when a quick read answered: in `items` with status unknown, but the radar
  *  never lists them, drops them or calls them news (radar.ts mergeScan). `pending`: how many items those are (0 = the
  *  list is whole). */
-export type DueResult = { items: Assignment[]; covers: { from: number; to: number; turnedIn?: TurnedIn[]; checking?: TurnedIn[] }; pending: number };
+/** `closing`: quizzes that only say when they close (no due date: "Quiz 9: Networks" closes Wednesday), still open
+ *  and not taken (their attempts read the same way as any quiz's; a taken one is in covers.turnedIn, one still being
+ *  read in covers.checking), kind "closes": work, worded "closes", never in `items` (D2L's due list). */
+export type DueResult = { items: Assignment[]; covers: { from: number; to: number; turnedIn?: TurnedIn[]; checking?: TurnedIn[] }; pending: number; closing?: Assignment[] };
 export const PROGRESS_MS = 700;
 /** What a read with a deadline rejects with when D2L hasn't answered by then (it is still being read). */
 export const SLOW_D2L = "D2L is slow right now.";
@@ -595,10 +600,10 @@ function withoutUnread(r: DueResult): DueResult {
   if (!unread.length) return r;
   const k = (t: { title: string; course: string; due_iso?: string }) => `${t.course}|${t.title}|${t.due_iso ?? ""}`;
   const out = new Set(unread.map(k));
-  return { ...r, items: r.items.filter((a) => !out.has(k(a))), pending: unread.length };
+  return { ...r, items: r.items.filter((a) => !out.has(k(a))), ...(r.closing ? { closing: r.closing.filter((a) => !out.has(k(a))) } : {}), pending: unread.length };
 }
 async function dueReadInner(portal: string, now: number, o: { quickUntil?: number; ask: boolean }): Promise<Inner> {
-  const calendar = await calendarDue(portal, 60, now, CALENDAR_BACK_DAYS);
+  const { due: calendar, closes: closeOnly } = await calendarRead(portal, 60, now, CALENDAR_BACK_DAYS);
   const calAt = Date.now();
   const snap = cachedSnapshot(portal);
   const store = storeOf({ at: now, classes: snap?.classes ?? [], all: false, calendar }, now);
@@ -607,12 +612,23 @@ async function dueReadInner(portal: string, now: number, o: { quickUntil?: numbe
     c.work.flatMap((w) => {
       const t = dueAt(w);
       if (t == null || t >= now + 60 * 86400e3 || t < now - PAST_SHOWN.notTurnedIn) return [];
-      const ent = entOf(c.course.id, w, calendar);
+      const closes = w.due == null && w.closes != null;
+      if (closes && t < now) return []; // closed: nothing left to do
+      const ent = entOf(c.course.id, w, closes ? closeOnly : calendar);
       const key = `${portal}|${c.course.id}|${ent ? `${ent.type}:${ent.id}` : `${normT(w.title)}@${t}`}`;
       if (w.done != null) remember(key, w.done, snap?.at ?? now); // the class's own full read just said
-      return [{ courseId: c.course.id, w, t, ent, key }];
+      return [{ courseId: c.course.id, w, t, ent, key, ...(closes ? { closes: true } : {}) }];
     })
   );
+  // a quiz that only says when it closes, from D2L's calendar (not already a row from a class read in full): read its
+  // attempts like any quiz's, and list it apart (closing)
+  for (const e of closeOnly) {
+    const t = Date.parse(e.end);
+    const courseId = String(e.courseId);
+    if (!e.entity || rows.some((r) => r.courseId === courseId && r.ent?.type === e.entity!.type && r.ent.id === e.entity!.id)) continue;
+    const w: WorkItem = { id: `quiz:${e.entity.id}`, courseId, kind: "quiz", title: e.title, due: null, closes: t, opens: null, done: null, from: "calendar" };
+    rows.push({ courseId, w, t, ent: e.entity, key: `${portal}|${courseId}|${e.entity.type}:${e.entity.id}`, closes: true });
+  }
   // a student asking: anything due within ASK_FRESH_MS is read again (a cached "not turned in" may be minutes old)
   const askFresh = (r: Row) => o.ask && Math.abs(r.t - now) <= ASK_FRESH_MS;
   const need = rows.filter((r) => !freshStatus(r.key) || askFresh(r));
@@ -640,31 +656,45 @@ async function dueReadInner(portal: string, now: number, o: { quickUntil?: numbe
     // pending, never stated as due or as not turned in
     if (!over) open = openNow();
   }
-  const urlAt = new Map(calendar.map((e) => [`${e.courseId}|${e.title}|${Date.parse(e.end)}`, e.url]));
+  const urlAt = new Map([...calendar, ...closeOnly].map((e) => [`${e.courseId}|${e.title}|${Date.parse(e.end)}`, e.url]));
   const urlOf = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
   const short = new Map(store.courses.map((c) => [c.course.id, c.course.short]));
+  // D2L's own course code for each class ("MARK30153-015"; courses().code), carried with every item so the radar
+  // matches a calendar feed's "MARK 30153" to exactly this class
+  const codeOf = new Map<string, string>();
+  for (const e of [...calendar, ...closeOnly]) if (e.code) codeOf.set(String(e.courseId), e.code);
+  for (const c of snap?.classes ?? []) if (c.course.code) codeOf.set(String(c.course.id), c.course.code);
   const build = (pending: Set<string>): DueResult => {
     const turnedIn: TurnedIn[] = [];
     const checking: TurnedIn[] = [];
+    const closing: Assignment[] = [];
     const items = rows
       .flatMap((r) => {
         const s = freshStatus(r.key);
         const done = s ? s.done : everDone.has(r.key) ? true : null;
         const url = urlAt.get(`${r.courseId}|${r.w.title}|${r.t}`) ?? urlOf.get(`${r.courseId}|${r.w.title}`);
-        const a = calendarAssignment({ title: r.w.title, courseId: Number(r.courseId), course: short.get(r.courseId) ?? "", end: new Date(r.t).toISOString(), kind: r.w.kind, url }, s ? s.done : null, !!s);
+        const code = codeOf.get(r.courseId);
+        const a = calendarAssignment({ title: r.w.title, courseId: Number(r.courseId), course: short.get(r.courseId) ?? "", end: new Date(r.t).toISOString(), kind: r.closes ? "closes" : r.w.kind, url, ...(code ? { code } : {}) }, s ? s.done : null, !!s);
+        const mark = { title: a.title, course: a.course, due_iso: a.due_iso, ...(code ? { code } : {}) };
         if (done === true) {
-          turnedIn.push({ title: a.title, course: a.course, due_iso: a.due_iso });
-          return []; // turned in: never "due"
+          turnedIn.push(mark);
+          return []; // turned in (a quiz taken): never "due", never listed
         }
         // its status is still being read: listed as unknown, and named in covers.checking so the radar (and so the voice
         // list and the alerts) never states it as due until its status lands
-        if (pending.has(r.key)) checking.push({ title: a.title, course: a.course, due_iso: a.due_iso });
+        if (pending.has(r.key)) checking.push(mark);
+        // a quiz that only closes: apart from D2L's due list
+        if (r.closes) {
+          closing.push(a);
+          return [];
+        }
         return [a];
       })
       .sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
+    closing.sort((a, b) => (a.due_iso ?? "").localeCompare(b.due_iso ?? ""));
     // the range the radar may drop from when D2L stops listing something: yesterday on (older work is past due and
     // leaves the radar by the shared rule anyway)
-    return { items, covers: { from: now - 86400e3, to: now + 60 * 86400e3, turnedIn, ...(checking.length ? { checking } : {}) }, pending: checking.length };
+    return { items, covers: { from: now - 86400e3, to: now + 60 * 86400e3, turnedIn, ...(checking.length ? { checking } : {}) }, pending: checking.length, ...(closing.length ? { closing } : {}) };
   };
   const result = build(open);
   if (!result.pending || !reads) return { result };

@@ -141,10 +141,13 @@ export const D2L_NOT_ANSWERING = "D2L isn't answering right now.";
 /** A data request on Milo's D2L page is aborted after this long, so a stuck one always ends and gives its place in
  *  the request pool back (the pool's own time limit only stops waiting on it). */
 export const PAGE_FETCH_ABORT_MS = 25000;
+/** A string as a JavaScript string literal that is safe inside generated code: JSON.stringify, then the characters it
+ *  leaves as they are that can end a script or a line (`<`, `>`, U+2028, U+2029) as \u escapes. (pure) */
+export const jsString = (s: string) => JSON.stringify(String(s)).replace(/[<>\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
 /** The JavaScript for one read-only GET on Milo's D2L page, aborted after `ms` (AbortController). `then` is what to
  *  make of the response `r` (an expression). */
 const pageGetJs = (url: string, then: string, ms = PAGE_FETCH_ABORT_MS, json = true) =>
-  `(() => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ${Math.max(1000, Math.round(ms))}); return fetch(${JSON.stringify(url)}, { ${json ? `headers: { Accept: "application/json" }, ` : ""}credentials: "include", signal: c.signal }).then(${then}).finally(() => clearTimeout(t)); })()`;
+  `(() => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ${Math.max(1000, Math.round(ms))}); return fetch(${jsString(url)}, { ${json ? `headers: { Accept: "application/json" }, ` : ""}credentials: "include", signal: c.signal }).then(${then}).finally(() => clearTimeout(t)); })()`;
 
 let opening: Promise<BrowserWindow> | null = null;
 function d2lPage(portal: string): Promise<BrowserWindow> {
@@ -600,7 +603,7 @@ const kindOf = (t: string) => (/\b(final exam|midterm|exam|test)\b/i.test(t) ? "
 /** A due date from D2L's calendar, as D2L gives it (the instant, not yet in anyone's time zone). `entity`: the
  *  dropbox folder, quiz or discussion topic it belongs to (D2L's AssociatedEntity), so its status is read for
  *  exactly this item, never another with the same name. */
-export type CalendarDue = { title: string; courseId: number; course: string; end: string; kind: string; url?: string; entity?: { type: "dropbox" | "quiz" | "topic"; id: number } };
+export type CalendarDue = { title: string; courseId: number; course: string; end: string; kind: string; url?: string; entity?: { type: "dropbox" | "quiz" | "topic"; id: number }; code?: string };
 const entityOf = (a?: { AssociatedEntityType?: string; AssociatedEntityId?: number } | null): CalendarDue["entity"] => {
   const type = /dropbox/i.test(a?.AssociatedEntityType ?? "") ? "dropbox" : /quiz/i.test(a?.AssociatedEntityType ?? "") ? "quiz" : /topic/i.test(a?.AssociatedEntityType ?? "") ? "topic" : null;
   return type && a?.AssociatedEntityId ? { type, id: Number(a.AssociatedEntityId) } : undefined;
@@ -611,27 +614,45 @@ export const CALENDAR_BACK_DAYS = 14;
 /** Every due-date event across all classes in D2L's calendar (`back` days back, yesterday by default, through
  *  `days` ahead), one per course + title + due time (a weekly "Reflection" is one entry per week). */
 export async function calendarDue(portal: string, days = 60, now = Date.now(), back = 1): Promise<CalendarDue[]> {
+  return (await calendarRead(portal, days, now, back)).due;
+}
+/** D2L's calendar, read once: the due dates (calendarDue), and (`closes`) every quiz that only says when it closes
+ *  (EventType 3, "Quiz 9 - Availability Ends", with no due event of its own): work, but never in the due list, so it
+ *  is read apart (classData.dueRead's `closing`). Only GETs. */
+export async function calendarRead(portal: string, days = 60, now = Date.now(), back = 1): Promise<{ due: CalendarDue[]; closes: CalendarDue[] }> {
   const cs = await courses(portal);
-  if (!cs.length) return [];
+  if (!cs.length) return { due: [], closes: [] };
   type Ev = { Title: string; OrgUnitId: number; EndDateTime: string; EventType: number; CalendarEventViewUrl?: string; AssociatedEntity?: { AssociatedEntityType?: string; AssociatedEntityId?: number } | null };
   const from = new Date(now - back * 86400e3).toISOString();
   const to = new Date(now + days * 86400e3).toISOString();
   const r = await api<{ Objects: Ev[] }>(portal, `/d2l/api/le/${LE}/calendar/events/myEvents/?orgUnitIdsCSV=${cs.map((c) => c.id).join(",")}&startDateTime=${from}&endDateTime=${to}`);
   const byId = new Map(cs.map((c) => [c.id, c]));
   const out = new Map<string, CalendarDue>();
+  const ends: CalendarDue[] = [];
   for (const e of r.Objects ?? []) {
-    if (e.EventType !== 6 && !/\bdue\b/i.test(e.Title)) continue; // 6 = a due date (3 = when it closes)
-    const title = e.Title.replace(/\s*[-–]\s*due$/i, "").trim();
-    const course = byId.get(e.OrgUnitId)?.short ?? "";
+    const c = byId.get(e.OrgUnitId);
+    const course = c?.short ?? "";
     const entity = entityOf(e.AssociatedEntity);
-    out.set(`${course}|${title}|${Date.parse(e.EndDateTime)}`.toLowerCase(), { title, courseId: e.OrgUnitId, course, end: e.EndDateTime, kind: kindOf(title), url: e.CalendarEventViewUrl, ...(entity ? { entity } : {}) });
+    // D2L's own course code ("MARK30153-015"): a calendar feed that names the class by its code is matched exactly
+    const code = c?.code ? { code: c.code } : {};
+    if (e.EventType !== 6 && !/\bdue\b/i.test(e.Title)) {
+      // 3 = when it closes: a quiz's close date, kept apart (a due date of its own wins below)
+      if (e.EventType === 3 && entity?.type === "quiz") ends.push({ title: e.Title.replace(/\s*[-–(]\s*(availability ends|ends)\)?\s*$/i, "").trim(), courseId: e.OrgUnitId, course, end: e.EndDateTime, kind: "closes", url: e.CalendarEventViewUrl, entity, ...code });
+      continue; // 6 = a due date
+    }
+    const title = e.Title.replace(/\s*[-–]\s*due$/i, "").trim();
+    out.set(`${course}|${title}|${Date.parse(e.EndDateTime)}`.toLowerCase(), { title, courseId: e.OrgUnitId, course, end: e.EndDateTime, kind: kindOf(title), url: e.CalendarEventViewUrl, ...(entity ? { entity } : {}), ...code });
   }
-  return [...out.values()].sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
+  const due = [...out.values()].sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
+  // a close with no due event of its own (by its quiz, else its class and title), still open
+  const own = (x: CalendarDue, y: CalendarDue) => x.courseId === y.courseId && (x.entity && y.entity ? x.entity.type === y.entity.type && x.entity.id === y.entity.id : x.title.toLowerCase() === y.title.toLowerCase());
+  const closes = ends.filter((x, i) => Date.parse(x.end) >= now && !due.some((d) => own(d, x)) && ends.findIndex((y) => own(y, x)) === i).sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
+  return { due, closes };
 }
 /** The calendar entry as the radar's item (local wall-clock date). (pure) */
 export function calendarAssignment(e: CalendarDue, done?: boolean | null, checked = false): Assignment {
   const d = new Date(e.end);
-  return { title: e.title, course: e.course, due: human(d), due_iso: localIso(d), kind: e.kind, url: e.url, source: "feed", ...(done != null ? { done } : {}), ...(checked ? { checked: true } : {}) };
+  return { title: e.title, course: e.course, due: human(d), due_iso: localIso(d), kind: e.kind, url: e.url, source: "feed", ...(e.code ? { code: e.code } : {}), ...(done != null ? { done } : {}), ...(checked ? { checked: true } : {}) };
 }
 /** Everything due across all classes, from D2L's calendar (yesterday through `days` ahead). */
 export async function dueSoon(portal: string, days = 60): Promise<Assignment[]> {

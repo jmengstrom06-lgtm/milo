@@ -3420,7 +3420,8 @@ export default function App() {
         off?.();
         bb("radar_d2l", r.ok ? { ok: true, items: r.items.length, pending: r.pending ?? 0 } : { ok: false, signin: r.signin, timeout: !!r.timeout });
         const how = askOutcome(r);
-        if (r.ok) ingest(r.items, "d2l", r.covers ?? { from: 0, to: 0 }); // turn-in status only where D2L just said it
+        // turn-in status only where D2L just said it; a quiz that only closes (closing) is work D2L read too
+        if (r.ok) ingest([...r.items, ...(r.closing ?? [])], "d2l", r.covers ?? { from: 0, to: 0 });
         if (how === "pending" && r.ok) {
           // some items' status is still being read: no count, no list yet; the full list comes on milo:d2l-due-later
           if (after) after(false, "pending", r.pending ?? 0);
@@ -3665,18 +3666,18 @@ export default function App() {
     }, portal ? { onProgress } : undefined);
   };
   /** main's full due list, once the status reads a quick ask didn't wait for are over: the radar and the card. */
-  const dueLaterRef = useRef<((r: { items: ScanItem[]; covers?: Covers; pending?: number }) => void) | null>(null);
+  const dueLaterRef = useRef<((r: { items: ScanItem[]; covers?: Covers; pending?: number; closing?: ScanItem[] }) => void) | null>(null);
   // never checkAlerts here ("Heads up" during another turn) and never a line of its own: it fills the radar, refreshes
   // the card, and a spoken ask still waiting on it says the full list (radarWaitRef: only while that ask is live)
   dueLaterRef.current = (r) => {
-    ingest(r.items, "d2l", r.covers ?? { from: 0, to: 0 });
-    bb("radar_d2l_later", { items: r.items.length });
+    ingest([...r.items, ...(r.closing ?? [])], "d2l", r.covers ?? { from: 0, to: 0 });
+    bb("radar_d2l_later", { items: r.items.length, closing: r.closing?.length ?? 0 });
     if (briefLaterRef.current) {
       // the brief's card catches up (nothing said: the brief already spoke, without a count)
       briefLaterRef.current = false;
       const now = Date.now();
       // this is the full list: anything still pending now was not read ("I couldn't check N more yet")
-      const b = morningBrief(r.items, now, { pending: r.pending ?? 0, unread: true });
+      const b = morningBrief([...r.items, ...(r.closing ?? [])], now, { pending: r.pending ?? 0, unread: true });
       setBrief((cur) => (cur?.phase === "ready" ? { ...cur, items: briefCard(b, now), spoken: b.spoken, pending: r.pending ?? 0, unread: true } : cur));
     }
     const wait = radarWaitRef.current;
@@ -4154,7 +4155,7 @@ export default function App() {
       const now = Date.now();
       // the voice's own lists (this week, and past due) and its words: the brief and "what's due" always agree
       // `pending`: items D2L's list left out because their status couldn't be read: no count stated as whole
-      const b = morningBrief(r.items, now, { pending: r.pending ?? 0 });
+      const b = morningBrief([...r.items, ...(r.closing ?? [])], now, { pending: r.pending ?? 0 });
       briefLaterRef.current = (r.pending ?? 0) > 0;
       void onBrief({ phase: "ready", items: briefCard(b, now), spoken: b.spoken, pending: r.pending ?? 0 });
     });
@@ -7174,7 +7175,8 @@ export default function App() {
     () =>
       window.milo.onBack((awayMs) => {
         void window.milo.activity.list().then((acts) => {
-          const n = backNudge(awayMs, Date.now(), acts, shown(radarRef.current.items, { portal: !!portalLive.current }));
+          // no portal (a calendar feed only): no "Start" offer (J1)
+          const n = backNudge(awayMs, Date.now(), acts, shown(radarRef.current.items, { portal: !!portalLive.current }), { portal: !!portalLive.current });
           if (!n || radarBusy.current) return;
           showNudge(n);
         });

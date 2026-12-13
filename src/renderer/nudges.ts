@@ -37,10 +37,14 @@ export function weekNudge(items: WItem[], now: number, lastShown: number, opts: 
 }
 
 type Act = { at: number; title: string; undone?: number };
-type Due = { title: string; course?: string; dueAt: number | null; firstSeen: number };
+type Due = { title: string; course?: string; dueAt: number | null; firstSeen: number; kind?: string };
 
-/** Welcome back after being away a while: what Milo did, what's new, what's next. Null if there's nothing worth saying. */
-export function backNudge(awayMs: number, now: number, acts: Act[], due: Due[]): Nudge | null {
+/** Welcome back after being away a while: what Milo did, what's new, what's next. Null if there's nothing worth saying.
+ *  `portal`: the student has D2L (App passes it), so the work is what D2L lists: a "Start" button for the next thing
+ *  due. Without one (`portal: false`, a calendar feed only) the turn-in status is unknown: what the calendar says, and
+ *  no "Start" (J1). */
+export function backNudge(awayMs: number, now: number, acts: Act[], due: Due[], opts: { portal?: boolean } = {}): Nudge | null {
+  const calm = opts.portal === false;
   if (awayMs < 30 * 60e3) return null;
   const since = now - awayMs;
   const did = acts.filter((a) => a.at >= since && !a.undone);
@@ -52,12 +56,13 @@ export function backNudge(awayMs: number, now: number, acts: Act[], due: Due[]):
   const others = did.filter((a) => a !== lecture);
   if (others.length) bits.push(`I did ${others.length} thing${others.length > 1 ? "s" : ""} for you`);
   if (fresh.length) bits.push(`${fresh.length} new thing${fresh.length > 1 ? "s" : ""} got posted${fresh[0].course ? ` (${fresh[0].course})` : ""}`);
-  if (soon.length) bits.push(`${soon[0].title} is due in ${Math.max(1, Math.round((soon[0].dueAt! - now) / HOUR))} hours`);
+  if (soon.length) bits.push(`${soon[0].title} ${soon[0].kind === "closes" ? "closes" : "is due"} in ${Math.max(1, Math.round((soon[0].dueAt! - now) / HOUR))} hours`);
   if (!bits.length) return null;
   const where = awayMs >= 50 * 60e3 && awayMs < 4 * HOUR ? "While you were in class" : "While you were away";
   const actions: Nudge["actions"] = [];
   if (did.length) actions.push("did");
-  if (soon.length) actions.push("start");
+  const start = !calm && soon.length ? soon[0].title : undefined;
+  if (start) actions.push("start");
   actions.push("dismiss");
-  return { id: `back-${Math.round(now / 60e3)}`, text: `${where}: ${bits.join(". ")}.`, actions, start: soon[0]?.title };
+  return { id: `back-${Math.round(now / 60e3)}`, text: `${where}: ${bits.join(". ")}.`, actions, ...(start ? { start } : {}) };
 }

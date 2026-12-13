@@ -203,7 +203,8 @@ export default function FirstRun({
   const [found, setFound] = useState<string[]>([]);
   // whole: D2L's due list came back in full (it answered, and no item's status was left unread): only then is the week
   // stated as a count or "all caught up"
-  const data = useRef<{ courses: Course[]; week: DueItem[]; whole: boolean; grade: { name: string; pct: number } | null; gradesIn: boolean }>({ courses: [], week: [], whole: false, grade: null, gradesIn: false });
+  /** `fullIn`: the full list (onD2lDueLater) has landed: the course read-out never overwrites it with the cut answer. */
+  const data = useRef<{ courses: Course[]; week: DueItem[]; whole: boolean; grade: { name: string; pct: number } | null; gradesIn: boolean; fullIn?: boolean }>({ courses: [], week: [], whole: false, grade: null, gradesIn: false });
   useEffect(() => {
     if (step !== "reading") return;
     const r = run.current;
@@ -242,21 +243,27 @@ export default function FirstRun({
         sfx.tick();
         await sleep(260);
       }
+      data.current.courses = courses;
+      // the first answer's week, unless the full list (onD2lDueLater) landed while he was reading the classes out: a
+      // cut list never overwrites the whole one
       const week = dr && dr.ok ? weekOf(dr.items) : [];
       const whole = !!dr && dr.ok && !((dr.pending ?? 0) > 0);
-      data.current.courses = courses;
-      data.current.week = week;
-      data.current.whole = whole;
+      if (!data.current.fullIn) {
+        data.current.week = week;
+        data.current.whole = whole;
+      }
+      // what the reveal will say: the full list if it already landed
+      const said = data.current;
       // the lines he's about to say, made now so the reveal never waits on his voice
       void prefetch(LINES.classes(courses.length));
-      if (week.length) void prefetch(whole ? LINES.due(week.length) : LINES.dueSoFar);
-      const next = firstOffer(week);
+      if (said.week.length) void prefetch(said.whole ? LINES.due(said.week.length) : LINES.dueSoFar);
+      const next = firstOffer(said.week);
       if (next) void prefetch(LINES.offer(sayTitle(next.title, sayCourse(next.course)), dayWord(next.due_iso)));
       await sleep(Math.max(0, 1600 - (Date.now() - started))); // long enough to see him read
       clearTimeout(slow);
       clearTimeout(giveUp);
       if (r !== run.current) return;
-      log("firstrun_read", { classes: courses.length, week: week.length, whole, s:  Math.round((Date.now() - t0.current) / 1000) });
+      log("firstrun_read", { classes: courses.length, week: said.week.length, whole: said.whole, s:  Math.round((Date.now() - t0.current) / 1000) });
       setStep("reveal");
     })();
     return () => {
@@ -276,6 +283,7 @@ export default function FirstRun({
       window.milo.onD2lDueLater?.((full) => {
         data.current.week = weekOf(full.items);
         data.current.whole = !((full.pending ?? 0) > 0);
+        data.current.fullIn = true;
         log("firstrun_full_list", { week: data.current.week.length, whole: data.current.whole });
         setFull((n) => n + 1);
         const was = stepNow.current;

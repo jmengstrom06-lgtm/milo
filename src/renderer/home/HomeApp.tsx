@@ -122,6 +122,13 @@ export default function HomeApp() {
   // items D2L's list left out because their turn-in status was still being read (main's `pending`): the list is not
   // whole, so no count, "Nothing due" or "all caught up" until the full list (milo:d2l-due-later) lands
   const [duePending, setDuePending] = useState(0);
+  /** The items whose status D2L was still reading when the list answered (covers.checking): no class page says
+   *  "Nothing due" while one of its items is among them. */
+  const [dueChecking, setDueChecking] = useState<{ title: string; course: string }[]>([]);
+  /** The read whose full list is still to come (main's "milo:d2l-due-later"), by when it started: an older full list
+   *  never replaces what a newer load already showed. */
+  const dueLaterFor = useRef<number | null>(null);
+  const dueLoadAt = useRef(0);
   // "Milo, what's next?": the week planner panel (opened from Today, chat, or the desktop frog)
   // the frog's "Fix it" on a checkup heads-up opens Settings, where the checkup list is
   useEffect(() => {
@@ -198,10 +205,16 @@ export default function HomeApp() {
   // ---------------- data ----------------
   const loadDue = useCallback(async () => {
     if (!portal) return setDueErr("setup");
+    const started = Date.now();
     const r = await M.d2lDue(portal).catch(() => null);
     if (r && r.ok) {
-      setDue(r.items);
+      if (started < dueLoadAt.current) return; // a newer load already answered
+      dueLoadAt.current = started;
+      // a quiz that only says when it closes (closing) is work too
+      setDue([...r.items, ...(r.closing ?? [])]);
       setDuePending(r.pending ?? 0); // a cut list (items still being read) is never taken as the whole list
+      setDueChecking(r.covers?.checking ?? []);
+      dueLaterFor.current = (r.pending ?? 0) > 0 ? started : null; // its full list follows on onD2lDueLater
       setDueErr(null);
       void M.home.grades(portal).then(setGrades); // D2L is answering: make sure the grades are there too (cached = instant)
     } else setDueErr(r && !r.ok && r.signin ? "signin" : "offline");
@@ -210,8 +223,13 @@ export default function HomeApp() {
   useEffect(
     () =>
       M.onD2lDueLater?.((r) => {
-        setDue(r.items as Due[]);
+        // only the full list of the newest load still waiting for one: an older full list (a load since answered whole,
+        // or another read's) never overwrites a newer load
+        if (dueLaterFor.current == null || dueLaterFor.current < dueLoadAt.current) return;
+        dueLaterFor.current = null;
+        setDue([...(r.items as Due[]), ...((r.closing ?? []) as Due[])]);
         setDuePending(r.pending ?? 0);
+        setDueChecking(r.covers?.checking ?? []);
       }),
     []
   );
@@ -508,7 +526,7 @@ export default function HomeApp() {
         ? "think"
         : exam
           ? "focus"
-          : due && !thisWeek.length
+          : due && duePending === 0 && !thisWeek.length
             ? "happy"
             : "wave";
   const shareMoments: Moment[] = [
@@ -596,7 +614,7 @@ export default function HomeApp() {
           <button className={view === "today" ? "on" : ""} onClick={() => setView("today")}>
             <Ico d={I.cal} />
             <span>Today</span>
-            {thisWeek.length > 0 && <em>{thisWeek.length}</em>}
+            {duePending === 0 && thisWeek.length > 0 && <em>{thisWeek.length}</em>}
           </button>
           <button className={view === "chat" ? "on" : ""} onClick={() => setView("chat")}>
             <Ico d={I.chat} />
@@ -702,7 +720,7 @@ export default function HomeApp() {
                 color={dotFor(examCls)}
                 notes={examNotes}
                 sets={examSets}
-                hidden={Math.max(0, thisWeek.length - 1)}
+                hidden={duePending > 0 ? 0 : Math.max(0, thisWeek.length - 1)}
                 outfit={outfit}
                 onSend={send}
                 onShowAll={() => setShowAll(true)}
@@ -738,6 +756,7 @@ export default function HomeApp() {
                 <WeekPanel
                   M={M}
                   due={due}
+                  pending={duePending}
                   demo={DEMO}
                   googleOn={!!google?.connected}
                   dueErr={dueErr}
@@ -832,7 +851,7 @@ export default function HomeApp() {
                 </div>
                 <div className="hb-stats">
                   <div>
-                    <b>{due ? thisWeek.length : "—"}</b>
+                    <b>{due && duePending === 0 ? thisWeek.length : "—"}</b>
                     <span>DUE THIS WEEK</span>
                   </div>
                   <div>
@@ -1142,7 +1161,7 @@ export default function HomeApp() {
           )}
 
           {/* ================= CLASS ================= */}
-          {view === "class" && cls && <ClassPage cls={cls} grade={gradeOf(cls.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls.id)} chats={chats.filter((c) => c.title.toLowerCase().includes(cls.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />}
+          {view === "class" && cls && <ClassPage cls={cls} grade={gradeOf(cls.name)} due={(due ?? []).filter((d) => classOf(d.course)?.id === cls.id)} checking={dueChecking.filter((d) => classOf(d.course)?.id === cls.id).length} chats={chats.filter((c) => c.title.toLowerCase().includes(cls.name.split(" ")[0].toLowerCase()))} onAsk={send} onChat={(id) => (setChatId(id), setView("chat"))} />}
 
           {/* ================= WHAT MILO DID ================= */}
           {view === "did" && (
@@ -2309,7 +2328,8 @@ function StartChoice({ item, onPick }: { item: { title: string; course: string; 
   );
 }
 
-function ClassPage({ cls, grade, due, chats, onAsk, onChat }: { cls: Klass; grade: number | null; due: Due[]; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
+/** `checking`: how many of this class's items D2L was still reading when the list answered (never "Nothing due"). */
+function ClassPage({ cls, grade, due, checking = 0, chats, onAsk, onChat }: { cls: Klass; grade: number | null; due: Due[]; checking?: number; chats: Chat[]; onAsk: (t: string) => void; onChat: (id: string) => void }) {
   const [pick, setPick] = useState<number | null>(null);
   const [notes, setNotes] = useState<{ id: string; title: string; updated: number }[]>([]);
   const [sets, setSets] = useState<{ id: string; title: string; data: unknown }[]>([]);
@@ -2364,7 +2384,7 @@ function ClassPage({ cls, grade, due, chats, onAsk, onChat }: { cls: Klass; grad
               {pick === i && <StartChoice item={{ title: d.title, course: d.course, due: d.due }} onPick={(kind, item) => (setPick(null), M.home.action({ kind, item }))} />}
             </div>
           ))}
-          {!due.length && <p className="hb-empty">Nothing due right now.</p>}
+          {!due.length && <p className="hb-empty">{checking > 0 ? "Still checking D2L…" : "Nothing due right now."}</p>}
         </section>
         <section className="hb-card">
           <div className="hb-cardhead">

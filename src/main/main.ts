@@ -2182,13 +2182,14 @@ ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolea
   // with items whose status is still being read (`pending`: a quick read's deadline, or any read's status cutoff)
   // never states them as due; the full list follows on "milo:d2l-due-later" when those reads are over.
   const quick = !!opts?.quick;
-  const later = (full: DueResult) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-later", { items: full.items, covers: full.covers, pending: full.pending });
+  // `closing`: quizzes that only say when they close (their attempts read), apart from the due list
+  const later = (full: DueResult) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-later", { items: full.items, covers: full.covers, pending: full.pending, ...(full.closing ? { closing: full.closing } : {}) });
   // a read with no deadline (the brief, the first run, a background scan) that hits the status cutoff answers with
   // `pending` too (never stating its list as whole): its full list follows the same way
   const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000, later } : opts?.brief ? { ask: true, later } : { later };
   try {
     const r = await dueRead(String(portal), Date.now(), o); // the class store: same items and counts as every other answer
-    return { ok: true as const, items: r.items, covers: r.covers, pending: r.pending };
+    return { ok: true as const, items: r.items, covers: r.covers, pending: r.pending, ...(r.closing ? { closing: r.closing } : {}) };
   } catch (err) {
     const text = (err as Error).message;
     return { ok: false as const, signin: err instanceof SignInNeeded, text, ...(text === SLOW_D2L ? { timeout: true as const } : {}) };
