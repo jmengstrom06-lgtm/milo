@@ -110,7 +110,7 @@ const GLUE = new Set("wait so ok okay but and um uh hey why how what whats where
 /** Words of moving through the work, for a part named as a control ("skip to part c", "no, I said part C"). */
 const CONTROL = new Set("do go to skip lets let us me for just only actually no wait i said mean meant start begin teach show explain walk through read now please can could you we the a part next back on onto move jump over with solve answer finish try ok okay so and then one two three four five six ii iii iv vi vii viii".split(" "));
 /** The text with every PAIRS pair taken out (lowercase, apostrophes dropped, "p-bar" read as "p bar"). (pure) */
-const pairsOut = (x: string) => straightApostrophes(x).toLowerCase().replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").replace(/\s+/g, " ").replace(PAIRS, " ");
+const pairsOut = (x: string) => String(x ?? "").toLowerCase().replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").replace(/\s+/g, " ").replace(PAIRS, " ");
 /** ...and the line starts like a move ("do part b", "skip to part c", "no, I said part C"), not like talk between
  *  people ("can i help you with part b", "do you want part b", "i need part a". Dec 12, fourth review). (pure) */
 const PART_MOVE = /^(?:(?:no|actually|wait|ok|okay|so|then|and|um|uh|please|just|now) )*(?:do part|do the part|go|skip|jump|move|start|begin|teach|explain|show me|walk me|read|solve|finish|try|lets|let us|part|on to|onto|back to|i said|i mean|can you|could you|next)\b/;
@@ -126,7 +126,7 @@ function onlyAskWords(t: string): boolean {
 /** Every word of the line is the problem's own (or a plain form of it), a study word, a glue word, or a number
  *  (numbers are checked against the page separately). (pure) */
 function onlyLessonWords(t: string, about: string): boolean {
-  const words = (x: string) => straightApostrophes(x).toLowerCase().replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").split(/\s+/).map((w) => w.replace(/\.+$/, "").replace(/^\.+(?!\d)/, "")).filter(Boolean);
+  const words = (x: string) => String(x ?? "").toLowerCase().replace(/(?<=\d),(?=\d{3}(?!\d))/g, "").replace(/'/g, "").replace(/[^a-z0-9. ]+/g, " ").split(/\s+/).map((w) => w.replace(/\.+$/, "").replace(/^\.+(?!\d)/, "")).filter(Boolean);
   // (pair words printed on the page count only as the pair there too: "p-bar" on the page doesn't make "bar" a page word)
   const page = new Set(words(pairsOut(about)));
   const forms = (w: string) => [w, w.replace(/(?:es|s|ed|ing)$/, ""), w.replace(/ing$/, "e"), w.replace(/ed$/, "e")];
