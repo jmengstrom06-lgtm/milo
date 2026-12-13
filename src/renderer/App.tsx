@@ -139,6 +139,9 @@ const CARD_CHANGED = "The card changed. Click Go or say “Milo, go” again.";
 /** His line while he waits on the answer to his check question, when a line with no name asks for something that
  *  would go on the "Got it" card (W2 round 12): nothing is made, added or sent; the student is told how. */
 const WAIT_NEEDS_NAME = "I'm waiting on your answer. To have me do something else, say “Milo” or press the mic.";
+/** His line when the grader says a spoken line while he waits was not an answer (W2 round 17: never silence). The
+ *  wait stays on. (A typed one gets afterCheck's NOT_HEARD_ANSWER.) */
+const WAIT_NOT_ANSWER = "That didn't sound like an answer. What did you get?";
 /** At most one WAIT_NEEDS_NAME per this long (W2 round 13: a noisy room hears it at most twice a minute). */
 const WAIT_NUDGE_EVERY_MS = 30_000;
 /** His line to a bare go (by name or push-to-talk) with no card while he waits (W2 round 14): nothing is replayed. */
@@ -676,6 +679,12 @@ export default function App() {
   const followUntil = useRef(0); // hands-free: no need to say "Milo" until this time
   const voiceSession = useRef(false); // the current lesson was started by voice
   const routeRef = useRef<(text: string, spoken?: boolean) => void>(() => {});
+  // (W2 round 17) "This is his wait answer", decided ONCE in handle on the exact string it hands routeRef, and carried
+  // with that line: handle sets waitAnswerLine to the string just before routeRef.current(it); routeRef takes it (only
+  // for that same string) and the line goes on its own road, never convo.resolve; waitAnswerCall is set for the one
+  // routeNow call that line makes, so routeNow's top check grades it even if the wait has ended since.
+  const waitAnswerLine = useRef<string | null>(null);
+  const waitAnswerCall = useRef(false);
   const routeCache = useRef(new Map<string, Promise<MiloRoute>>()); // AI routing started early (while the card counts down)
   const routeCtxRef = useRef<() => Record<string, unknown>>(() => ({}));
   const getRoute = (text: string) => {
@@ -1921,9 +1930,11 @@ export default function App() {
     awaitingRef.current = r.wait;
     bb("lesson_answer", { graded: r.graded, correct: r.graded && correct, retry: r.wait.on, offerHelp: r.offerHelp, typed: !!how.typed });
     if (!r.graded) {
-      // (not an answer: he keeps waiting. Said, nothing is said (it may have been room talk); typed, one short line.)
-      if (r.say) {
-        await say(r.say);
+      // (not an answer: he keeps waiting. Typed, afterCheck's short line. W2 round 17: said, never silence either:
+      // one short line that he is still waiting on the answer)
+      const line = r.say || (how.not_an_answer && !how.typed && r.wait.on ? WAIT_NOT_ANSWER : "");
+      if (line) {
+        await say(line);
         setBubble(null);
       }
       setMood("happy"); // (back from the checking look)
@@ -4688,8 +4699,11 @@ export default function App() {
     // "quit", "stop listening", "mute": answered at once (typed or said), never queued behind a slow turn
     {
       const c = controlWords(raw);
-      if (c) return void controlRef.current(c, spoken);
+      if (c) return void controlRef.current(c, spoken); // (a wait-answer flag set for it is cleared by handle)
     }
+    // (W2 round 17: handle's "this is his wait answer" for this exact line, taken now so no later line can use it)
+    const waitAnswer = spoken && waitAnswerLine.current !== null && waitAnswerLine.current === raw;
+    waitAnswerLine.current = null;
     if (!spoken) {
       // typed: the request (and its timing marks, and its progress watch) starts here
       progress.current.stop();
@@ -4702,7 +4716,18 @@ export default function App() {
     // It goes with the line: a line heard while it waits never lends it its trust, or takes it away)
     const sure = !spoken || turnTrusted.current;
     // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
-    turnChain.current = turnChain.current.then(() => resolveAndRoute(said, spoken, sure)).catch(() => {});
+    // (W2 round 17: his wait answer never goes through convo.resolve: a "yes", "2" or "no" is graded as said, never
+    // rewritten into Milo's own pending question)
+    turnChain.current = turnChain.current.then(() => (waitAnswer ? routeWaitAnswer(said, spoken, sure) : resolveAndRoute(said, spoken, sure))).catch(() => {});
+  };
+  /** His wait answer, carried from handle: routeNow's top check grades it on the carried flag (W2 round 17). */
+  const routeWaitAnswer = (said: string, spoken: boolean, sure: boolean) => {
+    waitAnswerCall.current = true;
+    try {
+      routeNow(said, spoken, sure);
+    } finally {
+      waitAnswerCall.current = false;
+    }
   };
   const resolveAndRoute = (said: string, spoken: boolean, sure: boolean) =>
     window.milo.convo
@@ -4878,6 +4903,17 @@ export default function App() {
     // (W2 round 16b) While he waits, a line that is not surely the student's and reads as his answer goes ONLY to
     // grading: none of the roads below (email, flag, name, lock-in, Home base's echo, ...) ever runs on it. Room talk
     // such as "email my professor" can read as an answer. Trusted lines go on as before.
+    // (W2 round 17) A line handle took as his wait answer carries that decision here (waitAnswerCall, set for this
+    // one call by routeRef's own road for it): graded on its own words and nothing else, even if the wait ended while
+    // it queued. No re-parse decides it, no live read of the wait.
+    const carriedWaitAnswer = waitAnswerCall.current;
+    waitAnswerCall.current = false;
+    if (carriedWaitAnswer) {
+      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted: false });
+      bb("route_instant", { kind: "wait_answer_only", chars: text.length }); // (never the words)
+      return gradeAnswer(a.kind === "answer" && a.text ? a.text : text, spoken);
+    }
+    // (the old check, kept only for a line that carried no flag: routeNow called on another road)
     if (!sureTurn && lessonRef.current && awaitingRef.current.on) {
       const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted: false });
       if (a.kind === "answer") {
@@ -6431,11 +6467,18 @@ export default function App() {
       // (W2 round 13: read on the line with the name already stripped, "Milo, go" is "go". A go word is never an
       // answer, nor is "copy that" with a card up (the card's go). A bare yes / no is an answer only to a yes / no
       // check question: to "what is the expense?" a "yes" is the card's go, never graded.)
+      // (W2 round 17: read on the line as said AND on the string routeRef will route, stripFiller(stripGo(t)): "um
+      // opened my email" is "open my email" to routeRef, so it is not his answer. One decision, made here, carried
+      // with the line to routeNow: waitAnswerLine)
+      const answerRead = (s: string, whole: string) => {
+        const kind = parse(s, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted }).kind;
+        if (!["answer", "yes", "no"].includes(kind)) return false;
+        return yesNoCheck(answerKey()) || (kind === "answer" && !BARE_YES_NO.test(whole.trim()));
+      };
       const answersHim = (t: string) => {
         if (!waitingNow || isBareGo(t) || (!!pendingRef.current && /^copy that[.!]*$/i.test(t.trim()))) return false;
-        const kind = parse(stripGo(t), { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted }).kind;
-        if (!["answer", "yes", "no"].includes(kind)) return false;
-        return yesNoCheck(answerKey()) || (kind === "answer" && !BARE_YES_NO.test(t.trim()));
+        const routed = stripFiller(stripGo(t));
+        return answerRead(stripGo(t), t) && !!routed && answerRead(routed, routed);
       };
       // (set again once the name is stripped from the line, below)
       let waitHold = waitingNow && (!trusted || answersHim(text));
@@ -6754,6 +6797,8 @@ export default function App() {
         }
         if (kind === "repeat" && wholeRepeat(t)) {
           setBubble(null);
+          // (W2 round 17: with a multi-part plan it replays the part, the same as "Milo, repeat that")
+          if (partCtl.current?.multi) return void partCtl.current.nav({ kind: "repeat" });
           if (lastSaid.current) void say(lastSaid.current).then(() => setBubble(null));
           return;
         }
@@ -6766,7 +6811,11 @@ export default function App() {
         lastCommandSure.current = trusted;
         setHeard(t);
         setBubble(null);
+        // (W2 round 17: an untrusted line that is his answer while he waits carries that decision with it, keyed to
+        // this exact string: routeRef takes it at once, and routeNow only grades it)
+        waitAnswerLine.current = waitingNow && !trusted && answersHim(text) ? t : null;
         routeRef.current(t);
+        waitAnswerLine.current = null;
         return;
       }
 

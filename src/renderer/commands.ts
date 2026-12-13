@@ -241,7 +241,7 @@ const REPEAT_WHOLE = /^(?:repeat(?: that| it| what you said)?|say (?:that|it) ag
  *  "what did you say to mom"): in a lesson parse reads those as repeat too (W2 round 16). (pure) */
 export function wholeRepeat(text: string): boolean {
   const t = text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
-  const m = /^(?:(?:can|could|would) you |please )?(.+?)(?: please)?$/.exec(t);
+  const m = /^(?:(?:can|could|would) you (?:please )?|please )?(.+?)(?: please)?$/.exec(t);
   return !!m && REPEAT_WHOLE.test(m[1]);
 }
 
