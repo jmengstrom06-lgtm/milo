@@ -864,6 +864,7 @@ export default function App() {
     if ((inClassRef.current && !opts.loud) || Date.now() < homeQuietUntil.current) {
       setBubble(text);
       bb("say_quiet", { text: text.slice(0, 80) });
+      ears.current?.answerAsked(null); // (L3: a check line shown on screen only opens no answer window, now or later)
       await sleep(Math.max(opts.minMs ?? 1400, text.split(/\s+/).length * 300));
       return;
     }
@@ -1186,6 +1187,8 @@ export default function App() {
           if (mine()) await say(opts.outro);
         } else {
           setMood("happy");
+          // (L3, Dec 12, Jake: a short answer within 5 s after "Your turn" counts without "Milo")
+          if (L.check_question && byVoice) ears.current?.answerAsked({ question: L.check_question, answer: String(L.answer ?? "") });
           await say(L.check_question ? (byVoice ? "Your turn. What do you get?" : "Your turn. Give the last part a shot.") : "That's the move!");
         }
         if (!mine()) return;
