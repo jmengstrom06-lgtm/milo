@@ -751,11 +751,14 @@ body,
   border-radius: 14px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
   animation: pop 0.16s ease-out;
-  overflow-y: auto; /* capped to the room above (or below) its anchor: it scrolls inside, never off the screen */
+  /* capped to the room on its anchor's side (App.tsx cardPos): a column whose text is the part that gives way and
+     scrolls, so the label, the Go / Cancel row and the hint always show (the card itself never scrolls) */
+  display: flex;
+  flex-direction: column;
 }
-.got-it__label { font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
-.got-it__text { margin: 4px 0 8px; font-family: "Caveat", cursive; font-size: 22px; line-height: 1.15; color: #1f2a44; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }
-.got-it__row { display: flex; gap: 8px; }
+.got-it__label { flex-shrink: 0; font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
+.got-it__text { flex: 0 1 auto; min-height: 0; margin: 4px 0 8px; font-family: "Caveat", cursive; font-size: 22px; line-height: 1.15; color: #1f2a44; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }
+.got-it__row { flex-shrink: 0; display: flex; gap: 8px; }
 .got-it__go {
   position: relative;
   flex: 1;
@@ -780,7 +783,7 @@ body,
   font-weight: 600;
   cursor: pointer;
 }
-.got-it__hint { margin-top: 6px; font-size: 10.5px; color: #8a8a8a; text-align: center; }
+.got-it__hint { flex-shrink: 0; margin-top: 6px; font-size: 10.5px; color: #8a8a8a; text-align: center; }
 
 /* ======================= Research panel ======================= */
 @property --rp-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }

@@ -133,6 +133,18 @@ const TEACH_OR_DO = "Want me to teach it, or do it and show my work?";
 /** His line when a line with no name asks him to fill in the whole sheet (W2 round 9): a sweep types answers, so it
  *  runs only from a sure line (typed, a click, push-to-talk or "Milo, ..."). */
 const SWEEP_NEEDS_NAME = "To have me do the whole sheet, say “Milo” first, or type it.";
+/** His line when a spoken go reaches a card that changed since the student started speaking (W2 round 12): the OK
+ *  approves nothing, and the student is told so (never a go dropped with nothing said). */
+const CARD_CHANGED = "The card changed. Click Go or say “Milo, go” again.";
+/** His line while he waits on the answer to his check question, when a line with no name asks for something that
+ *  would go on the "Got it" card (W2 round 12): nothing is made, added or sent; the student is told how. */
+const WAIT_NEEDS_NAME = "I'm waiting on your answer. To have me do something else, say “Milo” first.";
+/** The "Got it" card: its width, the least height it is given (its label, a line of its text and the Go row), and how
+ *  much of its text its place is worked out from (past that, the text scrolls inside a card of the same size). */
+const CARD_W = 270;
+const CARD_MIN_H = 130;
+const CARD_MEASURE = 300;
+const CARD_LINE = 40;
 type LookResultR = Awaited<ReturnType<Window["milo"]["look"]>>;
 
 /** A chat answer arriving a piece at a time: first = its first complete sentence (his voice starts on it). */
@@ -6050,6 +6062,23 @@ export default function App() {
       levelRef.current = l;
       setLevel(l);
     };
+    // The card each line saw (W2 round 12): when a line STARTS (the Ears report its start with its number), the text on
+    // the "Got it" card is noted under that number; the line's words come back with the same number and carry that
+    // text through take and handle to the go. A card that came or changed while the student talked, while the line
+    // waited in the queue, or during its name check, is never what that line's "go" approves.
+    const shownAt = new Map<number, string>();
+    e.onLineStart = (line) => {
+      if (shownAt.has(line)) return;
+      shownAt.set(line, pendingRef.current?.text ?? "");
+      if (shownAt.size > 16) shownAt.delete(shownAt.keys().next().value as number); // (lines that never came back)
+    };
+    /** The card text noted when this line began ("" = none, or the start was never reported: the go approves nothing). */
+    const shownFor = (line?: number): string => {
+      if (!line) return "";
+      const t = shownAt.get(line) ?? "";
+      shownAt.delete(line);
+      return t;
+    };
     e.onState = (st) => {
       // mic off, hands-free off, auto-pause, quit: all end in "off", and no go-ahead window survives that
       if (st === "off") wakeFlow.current?.cancel();
@@ -6074,7 +6103,8 @@ export default function App() {
     let inFlight = false;
     /** opened: the line came on a mic Milo opened to hear it ("once" mode, his own reopen included): it is for him,
      *  but only push-to-talk (the student's own press) or "Milo" heard makes it trusted (W2 round 9). */
-    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean; opened?: boolean };
+    /** pendingShown: the card's text when this line began (shownFor), carried with the line to the go (W2 round 12). */
+    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean; opened?: boolean; pendingShown?: string };
     const queued: Heard[] = []; // waiting utterances, in order (never drop any)
     e.onPause = (p) => setPause(p);
     e.onDebug = (ev, d) => window.milo.log("ears", ev, d);
@@ -6255,7 +6285,7 @@ export default function App() {
       }
       inFlight = true;
       try {
-        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake, h.opened);
+        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake, h.opened, h.pendingShown);
       } finally {
         inFlight = false;
         goAheadTurn.current = false;
@@ -6263,11 +6293,13 @@ export default function App() {
         if (q) take(q);
       }
     };
-    e.onUtterance = (wav, pushToTalk, forced, heardWake) => {
-      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake, opened: e.mode === "once" });
+    e.onUtterance = (wav, pushToTalk, forced, heardWake, line) => {
+      const pendingShown = shownFor(line);
+      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown });
     };
     // Smart ears: the words are already transcribed (and Flux decided you were done).
-    e.onTranscript = (text, pushToTalk, forced, wav, heardWake) => {
+    e.onTranscript = (text, pushToTalk, forced, wav, heardWake, line) => {
+      const pendingShown = shownFor(line);
       // the live words (if they were showing) turn solid: that's the whole line
       if (liveShown.current && text.trim()) {
         setLive(text.length > 140 ? "…" + text.slice(-140) : text);
@@ -6276,7 +6308,7 @@ export default function App() {
       } else setLive(null);
       liveShown.current = false;
       if (testDeaf.current) return;
-      take({ wav, text, pushToTalk, forced, heardWake, opened: e.mode === "once" });
+      take({ wav, text, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown });
     };
     // Your words, live, while you're still talking: only after a wake ("Milo" heard on this Mac in this line, or the
     // request said in the window it opened) or push-to-talk. Nothing for a line without a wake.
@@ -6302,7 +6334,7 @@ export default function App() {
         setTimeout(() => setLive(null), ms);
       }
     });
-    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false, opened = false) => {
+    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false, opened = false, pendingShown = "") => {
       // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
       // may be someone else in the room: it can't open new windows, and its words stay out of the log.
       // The request said right after "Hey Milo" (the go-ahead window): it goes straight through, once. It has no
@@ -6327,9 +6359,10 @@ export default function App() {
         setMood("thinking");
       }
       smartTurn.current = already != null;
-      // the card as it stood when this line began: a spoken "go" approves only that text, never a card that came or
-      // changed during the STT await (W2 round 11)
-      const shownCard = pendingRef.current?.text ?? "";
+      // the card's text captured when this line STARTED (the Ears' start report) and carried with the line through
+      // take's queue to here: a spoken "go" approves only that text, never a card that came or changed while the
+      // student talked, while the line waited, during its name check or during the STT await (W2 round 12)
+      const shownCard = pendingShown;
       const r = already != null ? { ok: true as const, text: already } : await window.milo.stt(wav);
       // (W2 round 9: another line's handle may have run during that await and set the turn's trust for itself: from
       // here on this line's own trust is the live one again)
@@ -6354,14 +6387,32 @@ export default function App() {
       // Right after his ding, a short answer ("not now", "do it for me") is for him, never background.
       // ...and an answer to his "teach it, or do it?" is for him too, with or without "Milo"
       const answering = (!!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!offerRef.current && !!parseOfferAnswer(text)))) || opening.current.answers(text, Date.now());
+      // While he waits on the answer to his check question (W2 round 12): an untrusted line (no "Milo" heard on this
+      // Mac, no press of the student's) never makes, adds to, corrects, merges or joins a card, and an answer (a number,
+      // a yes / no, "no it doesn't") is never glued onto a card or taken as its go, cancel or correction: it goes on
+      // alone and is graded. (waitHold: this line keeps off every card road below.)
+      const waitingNow = !!lessonRef.current && awaitingRef.current.on;
+      const answersHim = (t: string) => waitingNow && ["answer", "yes", "no"].includes(parse(stripGo(t), { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted }).kind);
+      const waitHold = waitingNow && (!trusted || answersHim(text));
+      /** Such a line that would have gone on a card: nothing is made or sent, and he says how (never silence). */
+      const waitNudge = () => {
+        bb("wait_needs_name", { chars: text.length }); // (never the words)
+        setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+        void say(WAIT_NEEDS_NAME).then(() => setBubble((b) => (b === WAIT_NEEDS_NAME ? null : b)));
+      };
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
       if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && (lastCommandSure.current || !trusted)) {
-        const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${text}`.trim();
-        bb("joined_rest", { first: lastCommand.current.slice(0, 80), rest: text.slice(0, 80) });
-        hush();
-        setPendingCmd(joined, true, trusted && lastCommandSure.current); // (sure only if both halves were)
-        return;
+        // (W2 round 12: while he waits, an answer never joins: it goes on alone and is graded; a line with no name that
+        // is not one never joins either: he says how, and nothing of it leaves this Mac)
+        if (waitHold && !answersHim(text)) return waitNudge();
+        if (!waitHold) {
+          const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${text}`.trim();
+          bb("joined_rest", { first: lastCommand.current.slice(0, 80), rest: text.slice(0, 80) });
+          hush();
+          setPendingCmd(joined, true, trusted && lastCommandSure.current); // (sure only if both halves were)
+          return;
+        }
       }
       // (a line on a mic Milo reopened himself to hear the answer is never let go as background: before W2 round 9 it
       // counted as push-to-talk, so "2400" said there was always heard. It is still not trusted)
@@ -6513,22 +6564,30 @@ export default function App() {
             /^(close|hide|later|not now|show me|open|switch to|go to|what'?s|how|why|who|when|where|can you|could you)\b/.test(tt));
         // (W2 round 11: a trusted line never merges into an untrusted one: it goes on alone with its own trust)
         if (!isStop && !standalone && !isBareGo(tt) && (connects || soundsUnfinished(LR.text) || Date.now() - LR.at < 5000) && (LR.sure || !trusted)) {
-          lastRun.current = null;
-          bb("merged_into_last_command", { was: LR.text, added: text, msSinceStart: Date.now() - LR.at, stoppedTask: workingRef.current });
-          if (workingRef.current) {
-            quietStop.current = true;
-            window.milo.stopTask();
+          // (W2 round 12: while he waits, the same as for joining: an answer goes on alone, other no-name lines get his line)
+          if (waitHold && !answersHim(text)) return waitNudge();
+          if (!waitHold) {
+            lastRun.current = null;
+            bb("merged_into_last_command", { was: LR.text, added: text, msSinceStart: Date.now() - LR.at, stoppedTask: workingRef.current });
+            if (workingRef.current) {
+              quietStop.current = true;
+              window.milo.stopTask();
+            }
+            runId.current++; // cancels a lesson/look that was starting
+            hush();
+            setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
+            return;
           }
-          runId.current++; // cancels a lesson/look that was starting
-          hush();
-          setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
-          return;
         }
       }
 
       // ---- A command is waiting on the "Got it" card: go / cancel / keep adding.
       const P = pendingRef.current;
-      if (P) {
+      // (W2 round 12: while he waits, his answer skips the card and is graded below; a line with no name leaves the
+      // card as it is and gets his "say Milo" line)
+      const answer = answersHim(text);
+      if (P && waitHold && !answer) return waitNudge();
+      if (P && !answer) {
         if (isBareGo(text) || /^(yes|yeah|yep|do it|send it|run it|start|okay|ok)\b[.!]*$/i.test(text.trim())) {
           // a card that came in the go-ahead window takes its "go" only from a line surely the student's
           if (!mayConfirm(P, { heardWake, pushToTalk })) {
@@ -6563,6 +6622,7 @@ export default function App() {
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
+        if (waitHold) return waitNudge(); // (while he waits, a "go" with no name redoes nothing: W2 round 12)
         if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {
           // (the replay keeps the command's own sure: a "Milo, go" never makes a room line sure. W2 round 10)
           if (goAhead) return void setPendingCmd(lastCommand.current, false, trusted && lastCommandSure.current); // (through the card: it may need the student's OK)
@@ -6610,9 +6670,10 @@ export default function App() {
         bb("card_skipped", { text: cleaned, do: sure?.do ?? (planWords ? "plan_voice" : parseRadar(cleaned, !!radarViewRef.current) ? "radar" : loc?.skipCard ? `local_${loc.kind}` : "homework") });
         return runPending(cleaned, trusted);
       }
+      if (waitHold) return waitNudge(); // (while he waits, no card from a line with no name: W2 round 12)
       setPendingCmd(cleaned, cleaned !== text.trim(), trusted);
     };
-    heardRef.current = (t: string, ptt: boolean) => void handle(new ArrayBuffer(0), ptt, false, t);
+    heardRef.current = (t: string, ptt: boolean) => void handle(new ArrayBuffer(0), ptt, false, t, false, false, pendingRef.current?.text ?? ""); // (handed in whole: the card it saw is the card now)
     return () => {
       offFlux();
       e.setMode("off");
@@ -6732,7 +6793,11 @@ export default function App() {
   function confirmPending(okSure = false, shown?: string) {
     const P = pendingRef.current;
     if (!P) return;
-    if (P.text !== shown) return void bb("card_changed_before_ok", {});
+    if (P.text !== shown) {
+      bb("card_changed_before_ok", {});
+      void say(CARD_CHANGED).then(() => setBubble((b) => (b === CARD_CHANGED ? null : b)));
+      return;
+    }
     runPending(P.text, !!P.sure || (okSure && P.text === shown));
   }
   function cancelPending() {
@@ -7293,15 +7358,42 @@ export default function App() {
       : { left: pos.x + MILO_W + 10, top: pos.y + 8, maxWidth: w };
   };
   const short = (t: string) => (t.length > 170 ? t.slice(0, 167).trimEnd() + "…" : t);
-  // The "Got it" card: placed from the text it shows (in full, never short()), and never taller than the room on its
-  // side of its anchor (it scrolls inside that), so its top or bottom never runs off the screen (W2 round 11)
+  // The "Got it" card (W2 round 12): placed from the text it shows, up to CARD_MEASURE characters (a longer text
+  // scrolls inside a card of the same size, so it never moves the card), and given the room on its anchor's side as
+  // its height cap. With under CARD_MIN_H there, it flips to Milo's other side (above him / below him), or else is
+  // moved on screen until it has that much. Its text is the part that shrinks and scrolls (styles.css .got-it__text):
+  // the Go / Cancel row always shows. It always stays on screen, side to side too.
   const cardPos = (text: string): React.CSSProperties => {
-    const st = bubblePos(text);
+    // (measured at least a full line long: the card is CARD_W wide even for "go", so a spot only a short bubble fits
+    // beside Milo is never picked for it)
+    const st = bubblePos(text.length > CARD_MEASURE ? text.slice(0, CARD_MEASURE) : text.padEnd(CARD_LINE));
     const num = (v: unknown) => (typeof v === "number" ? v : null);
+    const w = Math.min(CARD_W, num(st.maxWidth) ?? CARD_W);
+    const fitX = (v: number) => clamp(v, MARGIN, W - w - MARGIN);
+    const x: React.CSSProperties = num(st.left) != null ? { left: fitX(num(st.left)!) } : num(st.right) != null ? { right: fitX(num(st.right)!) } : { left: fitX(pos.x + MILO_W / 2 - w / 2) };
+    const out = (y: React.CSSProperties, cap: number): React.CSSProperties => ({ ...x, ...y, maxWidth: st.maxWidth ?? w, maxHeight: Math.max(CARD_MIN_H, Math.floor(cap)) });
+    // (in Milo's column: a card that starts above him stops above him, and one that ends below him starts below him,
+    // when that still leaves it CARD_MIN_H)
+    const cardL = x.left != null ? (x.left as number) : W - (x.right as number) - w;
+    const inColumn = cardL < pos.x + MILO_W && cardL + w > pos.x;
+    const spare = (room: number, beside: number) => (inColumn && beside >= CARD_MIN_H ? Math.min(room, beside) : room);
+    // grows up from its bottom edge (`bottom`), or down from its top (`top`): the room it has on that side
+    const below = (t: number) => out({ top: t }, t < pos.y ? spare(H - t - MARGIN, pos.y - 4 - t) : H - t - MARGIN);
+    const above = (b: number) => out({ bottom: b }, H - b > pos.y + MILO_H ? spare(H - b - MARGIN, H - b - (pos.y + MILO_H + 4)) : H - b - MARGIN);
+    const under = pos.y + MILO_H + 6; // (just below Milo)
+    const over = H - pos.y + 4; // (just above Milo, growing up)
     const bottom = num(st.bottom);
     const top = num(st.top);
-    const room = bottom != null ? H - bottom - MARGIN : top != null ? H - top - MARGIN : H - 2 * MARGIN;
-    return { ...st, maxHeight: Math.max(0, room) };
+    if (bottom != null) {
+      const b = Math.max(MARGIN, bottom);
+      if (H - b - MARGIN >= CARD_MIN_H) return above(b);
+      if (H - under - MARGIN >= CARD_MIN_H) return below(under); // (flipped: under Milo)
+      return above(clamp(bottom, MARGIN, H - MARGIN - CARD_MIN_H)); // (moved on screen)
+    }
+    const t = Math.max(MARGIN, top ?? MARGIN);
+    if (H - t - MARGIN >= CARD_MIN_H) return below(t);
+    if (H - over - MARGIN >= CARD_MIN_H) return above(over); // (flipped: over Milo)
+    return below(clamp(t, MARGIN, H - MARGIN - CARD_MIN_H)); // (moved on screen)
   };
   // ---- Milo speaks first ----
   const showNudge = (n: Nudge, tries = 0) => {
