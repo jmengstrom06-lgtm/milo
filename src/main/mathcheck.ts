@@ -941,7 +941,17 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
     const repeats = lined && itemVals.some((vs, k) => itemVals.some((ws, j) => j > k && !same(computed[k], computed[j]) && vs.some((v) => ws.some((w) => same(v, w)))));
     // #180 follow-ups round 5: with answer_part set, the same gate: a full bare list (nothing restated, nothing
     // repeated) is still judged item by item, so a wrong item on another part is caught on its own part
-    const listOk = (lessonOne === null && told === null) || (allBare && !restates && !repeats);
+    // #180 follow-ups round 6: and with the lesson on one part or answer_part set, the list reading may judge the
+    // other parts only when every item but at most one equals its own part's computed value (the same compare the
+    // list uses). Working that holds n bare values ("2.04 s; 10 m/s; 20.4 m", "$3,200\n- $2,400\n...\n-$6,550") has
+    // two or more items that are not their own part's value: it is not a list, and the named part decides. One slip
+    // is still a list, caught on its own part.
+    const wrongItems = () =>
+      items.filter(([s, e], k) => {
+        const an = analyze(t, A.nums, s, e);
+        return evalPart(idxOrd![k], resultsOf(an, true, printedNums).map((i) => an.ns[i]), an.ns, true).ok === false;
+      }).length;
+    const listOk = (lessonOne === null && told === null) || (allBare && !restates && !repeats && lined && wrongItems() <= 1);
     if (lined && listOk) {
       checkList(idxOrd!);
     } else if (n === 1 && !idxOrd) {
