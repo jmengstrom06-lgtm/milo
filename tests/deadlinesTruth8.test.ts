@@ -269,9 +269,11 @@ function countOf(line: string): number {
 }
 /** Source with every "…" and '…' string blanked out (same length, so indices line up). */
 const blankStrings = (s: string) => s.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (m) => " ".repeat(m.length));
+/** Every regex metacharacter escaped (a full escape, for building a RegExp from a name). */
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** `const id = …;` in src (its first statement). */
 function defOf(src: string, id: string): string {
-  const m = new RegExp(`\\b(?:const|let)\\s+${id.replace(/\$/g, "\\$")}\\s*=`).exec(src);
+  const m = new RegExp(`\\b(?:const|let)\\s+${escapeRe(id)}\\s*=`).exec(src);
   if (!m) return "";
   const end = src.indexOf(";", m.index);
   return src.slice(m.index, end < 0 ? undefined : end);
@@ -451,11 +453,13 @@ describe("B3: what is work and what is an event (parseIcs, a 46-title table)", (
     const d = new Date(ms);
     return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
   };
+  /** Text for an iCalendar TEXT value (RFC 5545 3.3.11): the backslash first, then newlines, commas and semicolons. */
+  const icsText = (v: string) => v.replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/([,;])/g, "\\$1");
   const icsOf = (evs: { summary: string; at: number; location: string }[]) =>
     [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
-      ...evs.flatMap((e, i) => ["BEGIN:VEVENT", `UID:t8-${i}@test`, `DTSTART:${stampOf(e.at)}`, `DTEND:${stampOf(e.at)}`, `SUMMARY:${e.summary.replace(/([,;])/g, "\\$1")}`, `LOCATION:${e.location.replace(/([,;])/g, "\\$1")}`, "END:VEVENT"]),
+      ...evs.flatMap((e, i) => ["BEGIN:VEVENT", `UID:t8-${i}@test`, `DTSTART:${stampOf(e.at)}`, `DTEND:${stampOf(e.at)}`, `SUMMARY:${icsText(e.summary)}`, `LOCATION:${icsText(e.location)}`, "END:VEVENT"]),
       "END:VCALENDAR",
     ].join("\r\n") + "\r\n";
 
