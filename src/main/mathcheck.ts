@@ -946,14 +946,35 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
     // list uses). Working that holds n bare values ("2.04 s; 10 m/s; 20.4 m", "$3,200\n- $2,400\n...\n-$6,550") has
     // two or more items that are not their own part's value: it is not a list, and the named part decides. One slip
     // is still a list, caught on its own part.
-    const wrongItems = () =>
-      items.filter(([s, e], k) => {
-        const an = analyze(t, A.nums, s, e);
-        return evalPart(idxOrd![k], resultsOf(an, true, printedNums).map((i) => an.ns[i]), an.ns, true).ok === false;
-      }).length;
-    const listOk = (lessonOne === null && told === null) || (allBare && !restates && !repeats && lined && wrongItems() <= 1);
+    // #180 follow-ups round 7: a wrong item on a part other than the named one whose value is among the lesson's own
+    // numbers (its steps' working: "$2.40; $32.40", "36,000 Mb; 600 s", "19.6; 20.4 m") is working, not a list item:
+    // it is not a list, and the named part decides. A wrong item whose value is not in the lesson is a slip, caught on
+    // its own part ("$33; $32.40").
+    const oneKey = lessonOne ?? told;
+    const inLesson = (k: number) => !!L && (itemVals[k] ?? []).some((v) => L.nums.some((x) => same(x.v, v)));
+    const wrongs = () =>
+      items
+        .map(([s, e], k) => {
+          const an = analyze(t, A.nums, s, e);
+          return evalPart(idxOrd![k], resultsOf(an, true, printedNums).map((i) => an.ns[i]), an.ns, true).ok === false ? k : -1;
+        })
+        .filter((k) => k >= 0);
+    const slipsOnly = () => {
+      const w = wrongs();
+      return w.length <= 1 && !w.some((k) => idxOrd![k] !== oneKey && inLesson(k));
+    };
+    const listOk = (lessonOne === null && told === null) || (allBare && !restates && !repeats && lined && slipsOnly());
     if (lined && listOk) {
-      checkList(idxOrd!);
+      // #180 follow-ups round 7: under the one-part gate, a "rounded" verdict on a part nobody named is skipped (that
+      // part is not what the answer is for); every other unchecked reason stays, and the named part's own stays
+      if (oneKey === null) checkList(idxOrd!);
+      else
+        items.forEach(([s, e], k) => {
+          const an = analyze(t, A.nums, s, e);
+          const ev = evalPart(idxOrd![k], resultsOf(an, true, printedNums).map((i) => an.ns[i]), an.ns, true);
+          if (idxOrd![k] !== oneKey && ev.ok === null && ev.why === "rounded") return;
+          put(idxOrd![k], ev);
+        });
     } else if (n === 1 && !idxOrd) {
       // one computed value and no part structure: the answer states it
       map.set(0, [0]);
