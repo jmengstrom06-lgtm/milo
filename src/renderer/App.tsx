@@ -4875,6 +4875,16 @@ export default function App() {
     // as the live trust first, so what reads that below sees this line's own)
     turnTrusted.current = sure;
     const sureTurn = sure ?? (!spoken || turnTrusted.current);
+    // (W2 round 16b) While he waits, a line that is not surely the student's and reads as his answer goes ONLY to
+    // grading: none of the roads below (email, flag, name, lock-in, Home base's echo, ...) ever runs on it. Room talk
+    // such as "email my professor" can read as an answer. Trusted lines go on as before.
+    if (!sureTurn && lessonRef.current && awaitingRef.current.on) {
+      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted: false });
+      if (a.kind === "answer") {
+        bb("route_instant", { kind: "wait_answer_only", chars: text.length }); // (never the words)
+        return gradeAnswer(a.text, spoken);
+      }
+    }
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
     // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
     const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
