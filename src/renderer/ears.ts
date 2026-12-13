@@ -220,17 +220,7 @@ export class Ears {
   /** A card is waiting for the student's own OK: even a line inside a window is checked ON this Mac for the exact
    *  wake word when it ends, so "Milo, go" can confirm it (and "go" from anyone else can't). */
   needCheck: () => boolean = () => false;
-  /** On a mic Milo reopened himself (W2 round 15: while he waits on an answer): each line is checked ON this Mac for
-   *  "Milo" too, as with a card, so "Milo, ..." said there counts as by name. Only the same audio this mic already
-   *  sends is involved: the check itself runs here and sends nothing. */
-  autoCheck: () => boolean = () => false;
   private confirmLine = false;
-  /** Whether a line starting now is checked on this Mac for "Milo" when it ends (a card waits for an OK, or he waits
-   *  on an answer on a mic he reopened himself). Never for push-to-talk: that line is already the student's. */
-  private wantsCheck(): boolean {
-    if (this.mode === "always") return this.needCheck();
-    return this.mode === "once" && !this.pushToTalk && this.autoCheck();
-  }
   /** Hands-free: a line was dropped (never its words): why, and how loud it was next to the student's own level. */
   onDropped: (d: DropInfo) => void = () => {};
   /** Smart ears: your words so far, live, while you talk. */
@@ -612,7 +602,7 @@ export class Ears {
         }
         if (!this.muted && !this.speaking && this.streaming) {
           this.uttAddressed = true;
-          this.confirmLine = this.wantsCheck(); // (as for a line the mic starts itself)
+          this.confirmLine = this.mode === "always" && this.needCheck(); // (as for a line the mic starts itself)
           this.newLine();
           this.speaking = true;
           this.speech = [...this.ring];
@@ -695,9 +685,9 @@ export class Ears {
     const once = this.mode === "once";
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
     this.onState("waiting");
-    if (confirm && !woke && !ptt) {
-      // a card is waiting for the student's OK (or he waits on an answer on a mic he reopened himself): was the exact
-      // wake word in this line? (asked on this Mac; the wake engine's own opinion is never enough for this)
+    if (confirm && !woke) {
+      // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac; the wake
+      // engine's own opinion is never enough for this)
       void this.ask(frames).then((r) => {
         if (this.mode !== "off") this.onTranscript(text.trim(), ptt, forced, encodeWav(frames, RATE), r === "woke" || r === "woke_alone", line);
       });
@@ -1337,7 +1327,7 @@ export class Ears {
         this.uttAddressed = !this.gated();
         this.lineCovered = this.engineCovers(this.sampleAt - this.speech.length * FRAME);
         this.uttAfterWake = this.uttAddressed && this.mode === "always" && this.afterWake();
-        this.confirmLine = this.uttAddressed && this.wantsCheck();
+        this.confirmLine = this.uttAddressed && this.mode === "always" && this.needCheck();
         if (this.uttAddressed && this.mode === "always" && this.verdict) {
           // a line said while a strict hit still waits for whisper (the go-ahead window it opened): held here too
           this.uttAddressed = false;
@@ -1663,9 +1653,9 @@ export class Ears {
     const once = this.mode === "once";
     // Push-to-talk: DON'T close the mic yet. Keep it open a few more seconds in case you keep going.
     if (once) this.idleFrames = Math.max(0, ONCE_TIMEOUT - FOLLOW_FRAMES);
-    if (confirm && gate !== "open" && !ptt) {
-      // a card is waiting for the student's OK (or he waits on an answer on a mic he reopened himself): was the exact
-      // wake word in this line? (asked on this Mac; the wake engine's own opinion is never enough for this)
+    if (confirm && gate !== "open") {
+      // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac; the wake
+      // engine's own opinion is never enough for this)
       void this.ask(frames).then((r) => {
         if (this.mode !== "off") this.onUtterance(wav, ptt, forced, r === "woke" || r === "woke_alone", line);
       });

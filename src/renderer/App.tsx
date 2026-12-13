@@ -7,7 +7,7 @@ import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
-import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY } from "./commands";
+import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
@@ -138,7 +138,7 @@ const SWEEP_NEEDS_NAME = "To have me do the whole sheet, say “Milo” first, o
 const CARD_CHANGED = "The card changed. Click Go or say “Milo, go” again.";
 /** His line while he waits on the answer to his check question, when a line with no name asks for something that
  *  would go on the "Got it" card (W2 round 12): nothing is made, added or sent; the student is told how. */
-const WAIT_NEEDS_NAME = "I'm waiting on your answer. To have me do something else, say “Milo” first.";
+const WAIT_NEEDS_NAME = "I'm waiting on your answer. To have me do something else, say “Milo” or press the mic.";
 /** At most one WAIT_NEEDS_NAME per this long (W2 round 13: a noisy room hears it at most twice a minute). */
 const WAIT_NUDGE_EVERY_MS = 30_000;
 /** His line to a bare go (by name or push-to-talk) with no card while he waits (W2 round 14): nothing is replayed. */
@@ -6126,6 +6126,7 @@ export default function App() {
     };
     let inFlight = false;
     let waitNudgedAt = 0; // (his "say Milo" line while he waits: when it was last said, W2 round 13)
+    let waitSkipAt = 0; // (W2 round 16: when a line with "Milo" in it last skipped that limit: at most once per 30 s)
     /** opened: the line came on a mic Milo opened to hear it ("once" mode, his own reopen included): it is for him,
      *  but only push-to-talk (the student's own press) or "Milo" heard makes it trusted (W2 round 9). */
     /** pendingShown: the card's text when this line began (shownFor), carried with the line to the go (W2 round 12). */
@@ -6266,9 +6267,6 @@ export default function App() {
     };
     // a card waiting for the student's OK: lines are checked on this Mac for the exact wake word ("Milo, go")
     e.needCheck = () => !!pendingRef.current?.needsOk;
-    // (W2 round 15) he waits on an answer: a line on the mic he reopened himself is checked on this Mac for "Milo"
-    // too, so "Milo, ..." said there counts as by name. The check runs here; nothing more is sent.
-    e.autoCheck = () => !!lessonRef.current && awaitingRef.current.on;
     // He was talked over during a lesson (he stopped at once, on this Mac) and the line was not for him: no
     // "Milo" in it, so it went nowhere. Before, he then sat silent in the middle of the lesson for good. Now one
     // short line says how to reach him. Nothing about what was said is known here, and nothing is sent.
@@ -6435,8 +6433,19 @@ export default function App() {
        *  most once per 30 s (a noisy room never hears it over and over). */
       const waitNudge = () => {
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
-        // (W2 round 15: a line with "Milo" in it always gets his reply, never the limit's silence)
-        if (!addressed && Date.now() - waitNudgedAt < WAIT_NUDGE_EVERY_MS) return void bb("wait_needs_name_quiet", { chars: text.length }); // (never the words)
+        if (Date.now() - waitNudgedAt < WAIT_NUDGE_EVERY_MS) {
+          // (W2 round 16: a line with "Milo" in it may skip the limit at most once per 30 s, so a noisy room saying
+          // "Milo" never hears it over and over; one that may not skip still shows the line, never silence)
+          if (!addressed || Date.now() - waitSkipAt < WAIT_NUDGE_EVERY_MS) {
+            bb("wait_needs_name_quiet", { chars: text.length }); // (never the words)
+            if (addressed) {
+              setBubble(WAIT_NEEDS_NAME);
+              setTimeout(() => setBubble((b) => (b === WAIT_NEEDS_NAME ? null : b)), 5000);
+            }
+            return;
+          }
+          waitSkipAt = Date.now();
+        }
         waitNudgedAt = Date.now();
         bb("wait_needs_name", { chars: text.length }); // (never the words)
         void say(WAIT_NEEDS_NAME).then(() => setBubble((b) => (b === WAIT_NEEDS_NAME ? null : b)));
@@ -6663,8 +6672,8 @@ export default function App() {
           // a card that came in the go-ahead window takes its "go" only from a line surely the student's
           if (!mayConfirm(P, { heardWake, pushToTalk })) {
             bb("card_needs_ok", {});
-            setBubble(CARD_GO_HOW);
-            setTimeout(() => setBubble((b) => (b === CARD_GO_HOW ? null : b)), 4000);
+            setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+            void say(CARD_GO_HOW).then(() => setBubble((b) => (b === CARD_GO_HOW ? null : b))); // (said, not only shown: W2 round 16)
             return;
           }
           confirmPending(trusted, shownCard);
@@ -6723,13 +6732,21 @@ export default function App() {
       const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
       // (W2 round 14: while he waits, a line with no name that is not his answer never reaches the router, the
       // lesson chat road or a quick command: it gets what the lesson decider gives it on this Mac, or his "say Milo" line)
-      // (W2 round 15: but "repeat that" / "slow down" with no name still work while he waits, as before round 14:
-      // routeNow repeats his last line or changes his talk speed, on this Mac, never the router: isSure)
-      if (waitHold && !answersHim(text) && (kind === "repeat" || kind === "talk_speed") && isSure(intent, stripGo(text), inLesson)) {
+      // (W2 round 16: but a line that is WHOLLY "repeat that" / "slow down", with no name, still works while he waits:
+      // done right here on this Mac, never through routeRef (whose side roads would take room chat that only has a
+      // repeat word in it, "email my professor one more time"). Any other such line goes on to the wait road below)
+      if (waitHold && !answersHim(text)) {
         const t = stripGo(text);
-        setBubble(null);
-        routeRef.current(t);
-        return;
+        if (intent.kind === "talk_speed" && talkSpeedAsked(t) === intent.dir) {
+          setBubble(null);
+          void setTalkSpeed(intent.dir).then((line) => afterSpeedChange(line));
+          return;
+        }
+        if (kind === "repeat" && wholeRepeat(t)) {
+          setBubble(null);
+          if (lastSaid.current) void say(lastSaid.current).then(() => setBubble(null));
+          return;
+        }
       }
       if (waitHold && !answersHim(text)) return waitRoad();
       if (forced || (instant && !(goAhead && kind === "fill"))) {

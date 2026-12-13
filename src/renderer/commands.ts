@@ -234,6 +234,17 @@ function onlyHushWords(t: string): boolean {
   return true;
 }
 
+/** "Say that again" as the whole line (outside a lesson, parse's own repeat). */
+const REPEAT_WHOLE = /^(?:repeat(?: that| it| what you said)?|say (?:that|it) again|come again|what did you (?:just )?say|one more time)$/;
+/** The WHOLE line asks him to say his last line again: REPEAT_WHOLE, with a lead-in ("can you", "please") and a
+ *  "please" at the end allowed. Never a line that only has a repeat word in it ("email my professor one more time",
+ *  "what did you say to mom"): in a lesson parse reads those as repeat too (W2 round 16). (pure) */
+export function wholeRepeat(text: string): boolean {
+  const t = text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const m = /^(?:(?:can|could|would) you |please )?(.+?)(?: please)?$/.exec(t);
+  return !!m && REPEAT_WHOLE.test(m[1]);
+}
+
 function parseSingle(raw: string, ctx: Ctx): Intent {
   const text = raw.trim().replace(/[.!?]+$/, "");
   const t = text.toLowerCase();
@@ -354,7 +365,7 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   }
 
   // "Say that again": his last line, instantly (Dec 4: it went to the AI router first).
-  if (/^(?:repeat(?: that| it| what you said)?|say (?:that|it) again|come again|what did you (?:just )?say|one more time)$/.test(t)) return { kind: "repeat" };
+  if (REPEAT_WHOLE.test(t)) return { kind: "repeat" };
   // Not in a lesson: live research, then computer actions, then anything about the screen / homework starts a lesson.
   if (RESEARCH.test(t) && !NOT_RESEARCH.test(t)) return { kind: "research", question: text };
   if (TASK.test(t)) return { kind: "task", task: text };
