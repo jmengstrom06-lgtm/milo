@@ -6763,11 +6763,15 @@ export default function App() {
           void say(WAIT_GO_NO_CARD).then(() => setBubble((b) => (b === WAIT_GO_NO_CARD ? null : b)));
           return;
         }
-        if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {
+        if (lastCommand.current && lastCommandSure.current && Date.now() - lastCommandAt.current < 60000) {
           // (the replay keeps the command's own sure: a "Milo, go" never makes a room line sure. W2 round 10)
           if (goAhead) return void setPendingCmd(lastCommand.current, false, trusted && lastCommandSure.current); // (through the card: it may need the student's OK)
           turnTrusted.current = trusted && lastCommandSure.current;
           routeRef.current(lastCommand.current);
+        } else if (lastCommand.current && Date.now() - lastCommandAt.current < 60000 && parse(lastCommand.current, { inLesson: false, awaitingAnswer: false }).kind === "sweep") {
+          // (an untrusted stored whole-sheet line: refused again by the local parser alone, its words go nowhere. W2 round 3)
+          turnTrusted.current = false;
+          void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));
         } else {
           setBubble("Tell me what to do first, then say go.");
           setTimeout(() => setBubble(null), 3000);
