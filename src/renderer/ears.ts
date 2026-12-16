@@ -57,6 +57,7 @@ const MAX_FRAMES = Math.round((25 * RATE) / FRAME); // 25 s cap (push-to-talk)
 const MAX_FRAMES_HF = Math.round((20 * RATE) / FRAME); // 20 s cap in hands-free so background chatter can't hang him
 const FOLLOW_FRAMES = Math.round((5 * RATE) / FRAME); // after you finish a sentence, keep listening 5 s more for the rest
 const ONCE_TIMEOUT = Math.round((7 * RATE) / FRAME); // give up after 7 s of nothing
+const ONCE_TIMEOUT_MS = (ONCE_TIMEOUT * FRAME * 1000) / RATE; // (the same 7 s on the clock: how long a claim lasts)
 // Smart ears (Deepgram Flux): the mic still notices when you START talking (so we only stream, and pay,
 // while you're talking), but Flux decides when you're DONE from what you said.
 const STREAM_IDLE = Math.round((6 * RATE) / FRAME); // close the stream after 6 s with nobody talking
@@ -186,7 +187,12 @@ export class Ears {
   })();
 
   onLevel: (level: number) => void = () => {};
-  onState: (s: EarState) => void = () => {};
+  /** line: with "hearing", the number of the line being heard (W2 round 12). Each line gets its own when it starts,
+   *  and its words are handed on with the same number (onUtterance / onTranscript `line`), so the app can keep what
+   *  was on screen when that line began, even if the next line starts while this one is still being checked. */
+  onState: (s: EarState, line?: number) => void = () => {};
+  /** A line just began (every line, kept or not, before anything about it is decided): its number (W2 round 12). */
+  onLineStart: (line: number) => void = () => {};
   /** 0..1 while waiting for you to finish (drives the "sending…" bar). */
   onPause: (progress: number) => void = () => {};
   /** You started talking over Milo: he should stop and listen. */
@@ -198,9 +204,10 @@ export class Ears {
   private bargeOk = true;
   private bargeRun = 0;
   /** heardWake: this line passed the on-device "Milo" check (hands-free). */
-  onUtterance: (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, heardWake?: boolean) => void = () => {};
-  /** Smart ears: a finished turn, already transcribed (plus the audio, for the log). heardWake as above. */
-  onTranscript: (text: string, pushToTalk: boolean, forced: boolean, wav: ArrayBuffer, heardWake?: boolean) => void = () => {};
+  /** line: the number its start was reported with (onState("hearing", line)). */
+  onUtterance: (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, heardWake?: boolean, line?: number) => void = () => {};
+  /** Smart ears: a finished turn, already transcribed (plus the audio, for the log). heardWake and line as above. */
+  onTranscript: (text: string, pushToTalk: boolean, forced: boolean, wav: ArrayBuffer, heardWake?: boolean, line?: number) => void = () => {};
   /** Hands-free: "Milo" was just heard ON this Mac. alone = only "(hey) Milo" was said: nothing goes to the cloud,
    *  the app chimes and waits for the request. Otherwise the line goes on (onUtterance / onTranscript follow). */
   onWake: (alone: boolean, fuzzy?: boolean, unproven?: boolean) => void = () => {};
@@ -226,7 +233,7 @@ export class Ears {
   private fallbackAt = 0; // we finished a turn ourselves: ignore Flux's late copy of it
 
   /** Did this audio say "Milo"? Checked ON this Mac. Not set = nothing can pass the hands-free gate. */
-  wakeCheck: ((wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string; answer?: AnswerAsk; answerOnly?: boolean } | null) => Promise<WakeResult>) | null = null;
+  wakeCheck: ((wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; single?: boolean; answering?: boolean; barged?: boolean; about?: string; answer?: AnswerAsk; answerOnly?: boolean } | null) => Promise<WakeResult>) | null = null;
   /** The lesson's own recent words (topic, his last lines) for judging a line said over him. Stays on this Mac. */
   lessonAbout: () => string = () => "";
   /** A line said over him during a lesson that this Mac judged to be for him: its words (read here). */
@@ -239,6 +246,15 @@ export class Ears {
   private spokeEndAt = 0;
   /** When the line being heard began. */
   private lineStartAt = 0;
+  /** The number of the line being heard (0 = none), and the last one given out (W2 round 12). */
+  private lineNo = 0;
+  private lineSeq = 0;
+  /** A new line begins: it gets the next number, reported at once (before any check on it), so the app can note
+   *  what was on screen when the student started speaking. */
+  private newLine() {
+    this.lineNo = ++this.lineSeq;
+    this.onLineStart(this.lineNo);
+  }
   /** "He just finished" as it was when the line being heard began (L1, Dec 12). His next line can start and end
    *  while a reply is still open (mute() restamps spokeEndAt then); the open reply is still judged by the stamp it
    *  began under, so a reply begun inside the window is not dropped for it. A line that began outside the window
@@ -295,7 +311,7 @@ export class Ears {
   /** The open answer window: from his check line's end, for ANSWER_WINDOW_MS. */
   private answerWin: { from: number; until: number; ask: AnswerAsk } | null = null;
   /** While a lesson's parts are up: listen ON this Mac for its controls too (null = only the wake word). */
-  commands: () => { lesson: boolean; waiting: boolean } | null = () => null;
+  commands: () => { lesson: boolean; waiting: boolean; single?: boolean; answering?: boolean } | null = () => null;
   /** A control heard on this Mac (see isCommand): "next", "back", "repeat", "part:B", "only:B". */
   onLocalCommand: (cmd: string) => void = () => {};
   /** The app knows the student is talking to Milo right now (a follow-up, a card waiting): no gate. */
@@ -455,7 +471,7 @@ export class Ears {
       this.gate = "none";
       this.uttAddressed = true;
       this.lineWoke = true; // (the whisper gate's wake counts like the engine's: live words may show)
-      this.onState("hearing");
+      this.onState("hearing", this.lineNo);
     } else {
       // "Milo" with a request: the line goes on from the window that heard it (or, if the engine also hit inside that
       // window, from its hit). Earlier audio is let go here.
@@ -587,11 +603,12 @@ export class Ears {
         if (!this.muted && !this.speaking && this.streaming) {
           this.uttAddressed = true;
           this.confirmLine = this.mode === "always" && this.needCheck(); // (as for a line the mic starts itself)
+          this.newLine();
           this.speaking = true;
           this.speech = [...this.ring];
           this.ring = [];
           this.quietRun = 0;
-          this.onState("hearing");
+          this.onState("hearing", this.lineNo);
         }
         break;
       case "update":
@@ -629,6 +646,8 @@ export class Ears {
 
   private pttSend = false; // you pressed the talk key again = "send it now"
   private finishSmart(text: string, forced: boolean) {
+    const ptt = this.pushToTalk; // (a mic Milo reopened himself is "once" too, but never push-to-talk: W2 round 9)
+    this.claimed = false; // (a claim is for one line: W2 round 10)
     this.forcing = false;
     this.pttSend = false;
     const frames = this.speech;
@@ -638,6 +657,8 @@ export class Ears {
     const discarded = this.gate === "discard";
     const confirm = this.confirmLine;
     this.confirmLine = false;
+    const line = this.lineNo; // (this line's number, from its start: it goes out with its words, W2 round 12)
+    this.lineNo = 0;
     this.resetUtterance();
     this.streamIdle = 0; // keep the stream open a bit: you might keep going
     const voiced = energy.length;
@@ -668,17 +689,49 @@ export class Ears {
       // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac; the wake
       // engine's own opinion is never enough for this)
       void this.ask(frames).then((r) => {
-        if (this.mode !== "off") this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), r === "woke" || r === "woke_alone");
+        if (this.mode !== "off") this.onTranscript(text.trim(), ptt, forced, encodeWav(frames, RATE), r === "woke" || r === "woke_alone", line);
       });
       return;
     }
-    this.onTranscript(text.trim(), once, forced, encodeWav(frames, RATE), woke);
+    this.onTranscript(text.trim(), ptt, forced, encodeWav(frames, RATE), woke, line);
   }
 
   /** Get the on-device name check ready (it re-checks its model once per launch, which takes seconds). */
   prepareCheck: (() => void) | null = null;
-  async setMode(mode: EarMode) {
+  /** The mic is open in "once" mode because Milo reopened it himself (after "Your turn", after a graded answer, after
+   *  his give-up line), not because the student pressed it (W2 round 9): what it hears is not push-to-talk. */
+  private autoOnce = false;
+  /** The student pressed the mic for this turn (claim()). An auto reopen never takes that back (W2 round 10): it
+   *  lasts until the next line ends, or the mic goes off, or the once-timeout (7 s) after the press passes with no
+   *  line begun (W2 round 11: a press is never a standing pass for the room's later lines). */
+  private claimed = false;
+  private claimTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What the ears report as push-to-talk: "once" mode the student opened (button, hotkey, click) or claimed. */
+  private get pushToTalk(): boolean {
+    return this.mode === "once" && (!this.autoOnce || this.claimed);
+  }
+  /** The student pressed the mic while it was open: what it hears next is theirs (push-to-talk), even if Milo
+   *  reopens it himself before that line ends. Only an open ("once") mic can be claimed. */
+  claim() {
+    if (this.mode !== "once") return;
+    this.autoOnce = false;
+    this.claimed = true;
+    if (this.claimTimer) clearTimeout(this.claimTimer);
+    // 7 s after the press it is gone, except that a line already under way keeps it to that line's end (only that
+    // line: every line's end, kept or dropped, resets the utterance and so moves uttId on)
+    const expire = (line: number) => {
+      if (this.speaking && this.uttId === line) return void (this.claimTimer = setTimeout(() => expire(line), 250));
+      this.claimTimer = null;
+      this.claimed = false;
+    };
+    this.claimTimer = setTimeout(() => expire(this.uttId), ONCE_TIMEOUT_MS);
+  }
+  /** opts.auto: Milo opened it himself ("once" only). With no flag, or { auto: false }, it is the student's. The last
+   *  open wins, except that an auto reopen keeps a claim the student made for this turn. */
+  async setMode(mode: EarMode, opts: { auto?: boolean } = {}) {
     this.mode = mode;
+    this.autoOnce = mode === "once" && !!opts.auto;
+    if (mode !== "once") this.claimed = false; // (the mic off, or hands-free: no claim carries over)
     // Hands-free on: start that now, not at the first "Milo" (Dec 6: a 0.998 "Hey Milo" 8 s after launch was
     // refused because the check wasn't ready yet; with no check nothing may be sent, so he just didn't answer).
     if (mode === "always") this.prepareCheck?.();
@@ -830,6 +883,7 @@ export class Ears {
 
   private resetUtterance() {
     this.uttId++; // a wake check still running belongs to the old line
+    this.lineNo = 0; // (and so does its number: the next line gets a new one when it starts)
     this.bargeLine = false; // (a line given up any other way never leaves the next one marked as an interruption)
     this.hisVoiceInLine = false; // (nor marked as having his voice in it)
     this.gate = "none";
@@ -998,6 +1052,7 @@ export class Ears {
     // (Review, Dec 8: this start left the stamp alone, so a line opened here minutes later still carried an old
     // line's start time and counted as "within 20 s of him finishing".)
     this.lineStartAt = Date.now();
+    this.newLine();
     this.lineSpokeEndAt = this.spokeEndAt;
     if (this.hisTalking) this.hisVoiceInLine = true;
     this.speaking = true;
@@ -1034,7 +1089,7 @@ export class Ears {
     this.quietRun = 0;
     this.noVoiceRun = 0;
     this.onWake(true, false);
-    this.onState("hearing");
+    this.onState("hearing", this.lineNo);
     if (this.smart && !this.streaming && !this.muted) {
       this.startStream();
       this.send(this.speech);
@@ -1057,7 +1112,7 @@ export class Ears {
     this.quietRun = 0;
     this.noVoiceRun = 0;
     this.onWake(true, false, true);
-    this.onState("hearing");
+    this.onState("hearing", this.lineNo);
     this.confirmStrict(at, firedAt);
   }
   /** Whisper on this Mac, with a firm time limit. true = it heard the exact name in time. (never throws) */
@@ -1202,6 +1257,7 @@ export class Ears {
         this.bargeRms = Math.max(rms, this.bargeSeen.peak);
         this.bargeRun = 0;
         this.lineStartAt = Date.now();
+        this.newLine();
         this.lineSpokeEndAt = this.spokeEndAt;
         this.muted = false;
         this.hisTalking = false; // (he is cut off here; this line is marked as said over him)
@@ -1224,7 +1280,7 @@ export class Ears {
             this.send(this.speech);
           }
         }
-        this.onState("hearing");
+        this.onState("hearing", this.lineNo);
       }
       return;
     }
@@ -1262,6 +1318,7 @@ export class Ears {
       if (this.loudRun >= (expecting ? 2 : cmdEar ? CMD_START_FRAMES : START_FRAMES)) {
         this.uttExpected = expecting;
         this.lineStartAt = Date.now();
+        this.newLine();
         this.lineSpokeEndAt = this.spokeEndAt;
         if (this.hisTalking) this.hisVoiceInLine = true;
         this.onDebug("start", { mode: this.mode, rms: +rms.toFixed(4), on: +on.toFixed(4), floor: +this.floor.toFixed(4), smart: this.smart, expecting });
@@ -1284,7 +1341,7 @@ export class Ears {
         }
         this.ring = [];
         this.quietRun = 0;
-        this.onState("hearing");
+        this.onState("hearing", this.lineNo);
       } else if (this.mode === "once" && ++this.idleFrames > ONCE_TIMEOUT) {
         this.setMode("off");
         this.onState("timeout");
@@ -1373,7 +1430,7 @@ export class Ears {
     this.gate = "none";
     this.uttAddressed = true;
     this.lineWoke = true;
-    this.onState("hearing");
+    this.onState("hearing", this.lineNo);
     if (this.smart && !this.streaming) {
       this.startStream();
       this.send(this.speech);
@@ -1386,10 +1443,16 @@ export class Ears {
   }
 
   private finish(forced = false, reason = "silence") {
+    const ptt = this.pushToTalk; // (a mic Milo reopened himself is "once" too, but never push-to-talk: W2 round 9)
+    this.claimed = false; // (a claim is for one line: W2 round 10)
     const barged = this.bargeLine; // (this line began by talking over him)
     this.bargeLine = false;
     const began = this.lineStartAt; // (when this line began: not worked out later from how long the checks took)
     this.lineStartAt = 0; // (one line's start never stands in for the next line's: review, Dec 8)
+    // (this line's number, from its start: it goes out with its words, also after a name check during which the next
+    // line may already have started. W2 round 12)
+    const line = this.lineNo;
+    this.lineNo = 0;
     const spokeEnd = this.lineSpokeEndAt; // ("he just finished" as it was when this line began: L1, Dec 12)
     this.lineSpokeEndAt = 0;
     const hisVoice = this.hisVoiceInLine || this.hisTalking;
@@ -1447,7 +1510,7 @@ export class Ears {
         if (r !== "woke" && r !== "woke_alone") return this.dropUnaddressed(seconds, { why: "no_wake_word", level, userLevel, gated: true });
         this.onWake(true);
         const after = fromSample(frames, startAt, confirmAt); // (not even the part of the hit's frame before it)
-        if (this.voicedAfter(after)) this.onUtterance(encodeWav(after, RATE), false, forced, true);
+        if (this.voicedAfter(after)) this.onUtterance(encodeWav(after, RATE), false, forced, true, line);
       });
       return;
     }
@@ -1463,7 +1526,7 @@ export class Ears {
       if (!verdict) return drop("after_name");
       void verdict.then((ok) => {
         if (!ok || this.mode === "off" || this.muted || gen !== this.micGen) return drop("after_name");
-        this.onUtterance(encodeWav(frames, RATE), this.mode === "once", forced, engineWoke);
+        this.onUtterance(encodeWav(frames, RATE), this.pushToTalk, forced, engineWoke, line);
       });
       return;
     }
@@ -1570,12 +1633,12 @@ export class Ears {
           if (r === "woke_alone") this.promoteLine();
           // Said after the exact name: the request, if the app really opened its window. After a mishearing
           // (a guess): nothing of this line goes anywhere.
-          if (r === "woke_alone" && frames.length - to > quietAtEnd + 1 && this.isAddressed()) this.onUtterance(encodeWav(frames.slice(to), RATE), false, forced, false);
+          if (r === "woke_alone" && frames.length - to > quietAtEnd + 1 && this.isAddressed()) this.onUtterance(encodeWav(frames.slice(to), RATE), false, forced, false, line);
           return;
         }
         // "Milo" with a request: handed on from the window that heard it. Earlier audio stays here.
         this.onWake(false);
-        this.onUtterance(encodeWav(this.fromName(frames, startAt, from, to, lineHitAt), RATE), false, forced, true);
+        this.onUtterance(encodeWav(this.fromName(frames, startAt, from, to, lineHitAt), RATE), false, forced, true, line);
       })();
       return;
     }
@@ -1594,11 +1657,11 @@ export class Ears {
       // a card is waiting for the student's OK: was the exact wake word in this line? (asked on this Mac; the wake
       // engine's own opinion is never enough for this)
       void this.ask(frames).then((r) => {
-        if (this.mode !== "off") this.onUtterance(wav, once, forced, r === "woke" || r === "woke_alone");
+        if (this.mode !== "off") this.onUtterance(wav, ptt, forced, r === "woke" || r === "woke_alone", line);
       });
       return;
     }
-    this.onUtterance(wav, once, forced, gate === "open");
+    this.onUtterance(wav, ptt, forced, gate === "open", line);
   }
 }
 

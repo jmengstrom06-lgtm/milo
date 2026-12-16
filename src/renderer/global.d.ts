@@ -205,8 +205,8 @@ declare global {
       onFlux: (fn: (e: MiloFluxEvent) => void) => () => void;
       saveClip: (wav: ArrayBuffer, addressed: boolean) => void;
       wakePrepare: () => Promise<void>;
-      partDo: (a: { problem: string; topic: string; part: string; taught: string }) => Promise<{ ok: true; steps: { say: string; write: string }[]; answer: string } | { ok: false; why: string }>;
-      wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; barged?: boolean; about?: string; answer?: { question: string; answer: string }; answerOnly?: boolean } | null) => Promise<"woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}` | `said:${string}`>;
+      partDo: (a: { problem: string; topic: string; part: string; taught: string; mode?: "teach" | "help" | "do" }) => Promise<{ ok: true; steps: { say: string; write: string }[]; answer: string } | { ok: false; why: string }>;
+      wakeCheck: (wav: ArrayBuffer, cmds?: { lesson: boolean; waiting: boolean; single?: boolean; answering?: boolean; barged?: boolean; about?: string; answer?: { question: string; answer: string }; answerOnly?: boolean } | null) => Promise<"woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavailable" | "busy" | `cmd:${string}` | `said:${string}`>;
       wakeFeed: (pcm: ArrayBuffer, at: number) => Promise<import("./ears").EngineReply>;
       wakeReset: () => void;
       micLive: (on: boolean) => void;
@@ -288,7 +288,7 @@ declare global {
       /** A lesson made earlier is shown now: follow its problem from the screen as it is at this moment (local). */
       regionSet: (box: MiloBox, label: string, request: string) => Promise<{ ok: boolean }>;
       refine: (box: MiloBox, topic: string) => Promise<{ ok: true; box: MiloBox } | Err>;
-      check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string } } | Err>;
+      check: (lesson: MiloLesson, answer: string) => Promise<{ ok: true; data: { correct: boolean; feedback: string; not_an_answer?: boolean } } | Err>;
       practice: (lesson: MiloLesson) => Promise<{ ok: true; data: { problems: { question: string; answer: string }[] } } | Err>;
       stt: (audio: ArrayBuffer) => Promise<{ ok: true; text: string } | Err>;
       micAccess: () => Promise<boolean>;

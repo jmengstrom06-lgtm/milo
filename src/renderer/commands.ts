@@ -1,6 +1,7 @@
 import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
 export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
+import { afterLead, askedNumbers, hasStopWord, spokenAnswer, workQuestion } from "../main/lessonDecider";
 // Turns what the student says into something Milo does. Fast, local, no AI call needed.
 
 export type Intent =
@@ -152,7 +153,20 @@ const FILL_BOXES =
 const BUILD =
   /^(?:can you |could you |please )?(make|build|create|code|design|whip up|throw together) (me )?(a|an|my|some)?\s*.*\b(calculator|tool|app|tracker|timer|planner|converter|generator|flash ?cards?|game|dashboard|widget|checklist|budget|countdown|stopwatch|scheduler|organizer|randomizer|visualizer|simulator|grapher|graphing)\b/;
 
-type Ctx = { inLesson: boolean; awaitingAnswer: boolean; pendingAsk?: boolean };
+type Ctx = {
+  inLesson: boolean;
+  awaitingAnswer: boolean;
+  pendingAsk?: boolean;
+  /** his check question and the lesson's answer, while he waits on it: an answer then needs a real signal (W2 round 2) */
+  answerKey?: string;
+  /** the open problem's printed text (its words count as a signal for an answer) */
+  problemText?: string;
+  /** the line is surely the student's: typed, clicked, push-to-talk or "Milo" heard (App passes sureTurn). Absent =
+   *  not trusted. A trusted question about the work with a stop word in it is not hushed while he waits (W2 round 8) */
+  trusted?: boolean;
+  /** (set by parse: a trusted question about the work, read from the line as said, with its "?") */
+  sureQuestion?: boolean;
+};
 
 const SCREEN_KINDS = new Set(["sweep", "quiz", "look", "checkwork", "watch"]);
 const COMPUTER =
@@ -186,10 +200,49 @@ function splitChain(text: string, ctx: Ctx): Intent | null {
   };
 }
 
+/** The copy command (W2 round 9): "copy", "copy that / it / this / the answer", with a polite lead or end. */
+const COPY_CMD = /^(?:(?:ok|okay|so|now|please|just|um+|uh+|hey|yo|wait|hold on|hang on|hm+|oh|yeah|yes|no|dude|bro|actually|honestly|and|then|can you|could you|will you|would you|go ahead and) )*copy(?: (?:that|it|this|the answer|that answer|this answer|the work|my answer|my work))?(?: (?:down|over))?(?: (?:please|for me|now|lol|real quick|again))*$/;
+/** Is `w` a word of the lesson's answer (after his check question's "?")? */
+const answerWord = (answerKey: string, w: string) => {
+  const k = String(answerKey ?? "");
+  const ans = k.includes("?") ? k.slice(k.lastIndexOf("?") + 1) : "";
+  return new RegExp(`\\b${w}\\b`, "i").test(ans);
+};
+/** What spokenAnswer reads an answer against (nothing when no check question is known: as before). */
+const key = (ctx: Ctx) => ({ answerKey: ctx.answerKey, problemText: ctx.problemText, trusted: !!ctx.trusted });
+
 export function parse(raw: string, ctx: Ctx): Intent {
   const text = raw.trim().replace(/[.!?]+$/, "");
   if (!text) return { kind: "chat", text };
-  return splitChain(text, ctx) ?? parseSingle(text, ctx);
+  const c: Ctx = { ...ctx, sureQuestion: !!ctx.trusted && workQuestion(raw.trim()) };
+  return splitChain(text, c) ?? parseSingle(text, c);
+}
+/** Words a line of only lead and stop or hush words is made of ("hold on, be quiet", "oh wait, no, stop", "hmm, shh"). */
+const HUSH_PHRASES = new Set(["hold on", "hang on", "hold up", "stop it", "stop talking", "be quiet", "shut up"]);
+const HUSH_WORDS = /^(?:oh|um|uh|ok|okay|so|well|please|wait|hm+|no|stop|shh+|shush|hush|quiet|pause)$/;
+/** The whole line is lead and stop or hush words, read word by word (W2 round 8: one regex with overlapping repeats,
+ *  "hmm+|hm+" inside "(...[\s,.!]*)+", took hours on a long line of "hmm"). (pure) */
+function onlyHushWords(t: string): boolean {
+  if (/[^a-z\s,.!]/.test(t) || /^[\s,.!]/.test(t)) return false;
+  const w = t.split(/[\s,.!]+/).filter(Boolean);
+  if (!w.length) return false;
+  for (let i = 0; i < w.length; ) {
+    if (i + 1 < w.length && HUSH_PHRASES.has(`${w[i]} ${w[i + 1]}`)) i += 2;
+    else if (HUSH_WORDS.test(w[i])) i++;
+    else return false;
+  }
+  return true;
+}
+
+/** "Say that again" as the whole line (outside a lesson, parse's own repeat). */
+const REPEAT_WHOLE = /^(?:repeat(?: that| it| what you said)?|say (?:that|it) again|come again|what did you (?:just )?say|one more time)$/;
+/** The WHOLE line asks him to say his last line again: REPEAT_WHOLE, with a lead-in ("can you", "please") and a
+ *  "please" at the end allowed. Never a line that only has a repeat word in it ("email my professor one more time",
+ *  "what did you say to mom"): in a lesson parse reads those as repeat too (W2 round 16). (pure) */
+export function wholeRepeat(text: string): boolean {
+  const t = text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+  const m = /^(?:(?:can|could|would) you (?:please )?|please )?(.+?)(?: please)?$/.exec(t);
+  return !!m && REPEAT_WHOLE.test(m[1]);
 }
 
 function parseSingle(raw: string, ctx: Ctx): Intent {
@@ -198,8 +251,9 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   if (!t) return { kind: "chat", text };
   // How fast he TALKS, anywhere (Dec 9). In a lesson "go faster" / "speed it up" stay what they were: skip ahead.
   const speed = talkSpeedAsked(t);
-  // (a bare "slower" / "too fast" while he waits for an answer may BE the answer: "faster or slower?")
-  if (speed !== null && !(ctx.awaitingAnswer && isBareSpeed(t))) return { kind: "talk_speed", dir: speed };
+  // (a bare "slower" / "too fast" while he waits for an answer may BE the answer: "faster or slower?". With his
+  // question known, only when it is one: spokenAnswer reads the word against it)
+  if (speed !== null && !(ctx.awaitingAnswer && isBareSpeed(t) && spokenAnswer(text, key(ctx)) !== null)) return { kind: "talk_speed", dir: speed };
   if (/^(keep going|continue|go on|resume|carry on|where were we|pick up where you left off|finish what you were (doing|saying)|ok(ay)? continue)$/.test(t))
     return { kind: "resume" };
   // "write (me) a 5 page paper on…", "draft an essay about…", "help me write a research paper on…"
@@ -250,7 +304,25 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     if (short && /^(no|nope|nah|don'?t|cancel|stop|never ?mind|wait)\b/.test(t)) return { kind: "no" };
   }
 
+  // While he waits on the answer, a line that starts with a thinking lead ("wait", "hold on", "hmm", "oh wait") is
+  // read strictly (lessonDecider.afterLead, W2 round 7): a stop or hush word anywhere in it is a hush; the answer
+  // after it ("hold on, twelve", "hold on please, 2850", "wait, b") is the answer; room talk after it ("wait, door",
+  // "wait, two minutes", "hmm, pizza's here") is a hush. Nothing else after a lead is an answer: a question or a
+  // request after it goes the usual way.
+  const lead = ctx.inLesson && ctx.awaitingAnswer ? afterLead(text, ctx.answerKey ?? "") : null;
+  // (W2 round 8: a trusted question about the work, "Milo, wait, why does depreciation stop in December?", is answered)
+  if ((lead === "stop" && !ctx.sureQuestion) || lead === "hush") return { kind: "hush" };
+  if (lead === "answer") {
+    const a = spokenAnswer(text, key(ctx));
+    return a !== null ? { kind: "answer", text: a } : { kind: "hush" };
+  }
+  // (W2 round 8: while he waits, a stop or hush word with NO lead hushes him too, on this Mac: "can you be quiet", "shh
+  // I'm on the phone", "just stop", and a no-name question with one in it. Only a trusted question about the work
+  // goes on. Not waiting: as before)
+  if (ctx.inLesson && ctx.awaitingAnswer && !ctx.sureQuestion && hasStopWord(text, ctx.answerKey ?? "")) return { kind: "hush" };
   if (/^(stop|shh+|quiet|be quiet|pause|hold on|wait)\b/.test(t) && t.split(/\s+/).length <= 3) return { kind: "hush" };
+  // (a lead and only stop or hush words, at any length: "hold on, be quiet", "oh wait, no, stop", "hmm, shh")
+  if (onlyHushWords(t) && /\b(?:stop|shh+|shush|hush|quiet|pause|shut up)\b|\bno,? wait\b/.test(t)) return { kind: "hush" };
 
   if (ctx.inLesson) {
     if (/^(close|done|that'?s (all|it)|thanks|thank you|go away|bye|never ?mind|i'?m good|all good|got it)\b/.test(t))
@@ -258,13 +330,25 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
 
     if (/(type it|type the answer|fill (it|that|the blank) in|fill in the (blank|answer)|fill it out|put (it|that|the answer) in|enter (it|that|the answer)|write it in)/.test(t))
       return { kind: "fill" };
+    // (W2: "the second one" / "I think it's the first one" while he waits on his check question answers it; it is
+    // not a look at another problem)
+    if (ctx.awaitingAnswer && GOTO.test(t) && !/\b(?:number|question|problem|part|exercise|q|this|that|next|previous|other|here)\b|#/.test(t)) {
+      const a = spokenAnswer(text, key(ctx));
+      if (a !== null) return { kind: "answer", text: a };
+    }
     if (GOTO.test(t) && !/\b(type|click|open|launch)\b/.test(t)) return { kind: "goto", request: text, mode: modeFrom(t) };
     if (/^(look up|research|find out|google|search( the web| online)? for)\b/.test(t) && !NOT_RESEARCH.test(t)) return { kind: "research", question: text };
+    // "let's go to 77", "do 77": another problem asked for by its number. The lesson door reads it (it knows what is
+    // printed and what he worked out), never a computer task (W2 round 2)
+    if (askedNumbers(text)) return { kind: "chat", text };
     if (TASK.test(t)) return { kind: "task", task: text };
 
     if (/(more like (this|that)|practice|another one like|more problems|quiz me|give me (some )?more)/.test(t)) return { kind: "practice" };
-    if (/\bcopy\b/.test(t)) return { kind: "copy" };
-    if (/((show|tell|give) me the answer|what'?s the answer|reveal|just the answer)/.test(t)) return { kind: "show" };
+    // (W2 round 9: only a line that asks to copy, "copy", "copy that", "copy the answer", "can you copy it"; never "a
+    // copy of the statement". And "copy" is the answer itself when the lesson's answer is "copy": a copywriting lesson)
+    const tc = t.replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
+    if (COPY_CMD.test(tc) && !(ctx.awaitingAnswer && tc === "copy" && answerWord(ctx.answerKey ?? "", "copy"))) return { kind: "copy" };
+    if (/((show|tell|give) me the answer|what'?s the answer|reveal|just the answer)/.test(t) || /^(?:(?:ok|okay|so|please|um|uh|hmm+|oh|wait|hold on|hang on)[\s,]+)*just (?:tell|give) me(?: it| that| already)?(?:[\s,]+(?:please|bro|dude|man))?$/.test(t)) return { kind: "show" }; // ("just tell me": as "just tell me the answer", W2 round 6. Never graded, and with no name App shows nothing: round 7)
     if (/(repeat|say (that|it) again|come again|what did you say|one more time)/.test(t)) return { kind: "repeat" };
     if (/(^skip|next step|go faster|hurry|speed (it )?up|keep going)/.test(t)) return { kind: "skip" };
 
@@ -272,15 +356,16 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
     if (mode) return { kind: "mode", mode };
 
     if (ctx.awaitingAnswer) {
-      const m = t.match(/(?:the answer is|answer is|i got|i get|is it|it'?s|it is|i think it'?s|my answer is|equals|that'?s)\s+(.+)/);
-      if (m) return { kind: "answer", text: m[1] };
-      if (/\d/.test(t) && t.split(/\s+/).length <= 7) return { kind: "answer", text };
+      // what he says back to the check question: "mafic", "point six nine", "C", "I got 0.69". Never a question
+      // ("is it mafic?" asks), a control or a nod (src/main/lessonDecider.ts spokenAnswer; W2, Dec 12)
+      const a = spokenAnswer(text, key(ctx));
+      if (a !== null) return { kind: "answer", text: a };
     }
     return { kind: "chat", text };
   }
 
   // "Say that again": his last line, instantly (Dec 4: it went to the AI router first).
-  if (/^(?:repeat(?: that| it| what you said)?|say (?:that|it) again|come again|what did you (?:just )?say|one more time)$/.test(t)) return { kind: "repeat" };
+  if (REPEAT_WHOLE.test(t)) return { kind: "repeat" };
   // Not in a lesson: live research, then computer actions, then anything about the screen / homework starts a lesson.
   if (RESEARCH.test(t) && !NOT_RESEARCH.test(t)) return { kind: "research", question: text };
   if (TASK.test(t)) return { kind: "task", task: text };

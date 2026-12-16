@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import type { LocalEars } from "./whisper";
 import { parseLessonNav } from "./lessonParts";
-import { isResume, isStop } from "./lessonDecider";
+import { isResume, isStop, isThinkingTalk } from "./lessonDecider";
 import { collapseRepeats, heardWake, PADDING, paddedPhrases, plainLine, sideTalk, tidy } from "./sideTalk";
 
 // ("Milo" as a word, the plain words of a short line, and side talk live in ./sideTalk.ts: pure, no Node, so the
@@ -38,13 +38,15 @@ export type WakeResult = "woke" | "woke_alone" | "woke_fuzzy" | "no" | "unavaila
 export type LocalCommand = `cmd:${"next" | "back" | "repeat" | "stop" | "resume" | "slower" | "faster" | "normal_speed" | `part:${string}` | `only:${string}`}`;
 import { lessonLine } from "./lessonLine";
 import { answerLine, type AnswerAsk } from "./answerLine";
-/** `answer`: L3 (Dec 12, Jake): the line began inside the 5 s after he asked "Your turn. What do you get?" (the mic
+/** answering (W2 round 5): his check question waits on the student's answer; then "wait" / "hold on" is thinking talk,
+ *  never a stop (as in the lesson decider). Carried only as `true`.
+ *  `answer`: L3 (Dec 12, Jake): the line began inside the 5 s after he asked "Your turn. What do you get?" (the mic
  *  sets it, src/renderer/ears.ts): his check question and the lesson's answer, for judging a short answer here.
  *  `answerOnly`: (L3 round 2) the two no-name replies are used up, so the window may pass a short answer and
  *  nothing else: the lesson-line judge is skipped (stop, controls and "Milo" are unchanged). */
-export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; barged?: boolean; about?: string; answer?: AnswerAsk; answerOnly?: boolean };
+export type CommandCtx = { lesson: boolean; waiting: boolean; single?: boolean; barged?: boolean; about?: string; answering?: boolean; answer?: AnswerAsk; answerOnly?: boolean };
 /** The ctx as it comes over IPC from the renderer ("milo:wake-check" in main.ts), rebuilt field by field: the five
- *  fields it always had, `answer` only when both its parts are text (each capped), `answerOnly` only as `true`.
+ *  fields it always had, `answer` only when both its parts are text (each capped), `answerOnly` and `answering` (W2) only as `true`.
  *  Anything else: null. (pure) */
 export function ctxFromIpc(raw: unknown): CommandCtx | null {
   if (!raw || typeof raw !== "object") return null;
@@ -56,6 +58,7 @@ export function ctxFromIpc(raw: unknown): CommandCtx | null {
     if (typeof question === "string" && typeof answer === "string") ctx.answer = { question: question.slice(0, 2000), answer: answer.slice(0, 2000) };
   }
   if (c.answerOnly === true) ctx.answerOnly = true; // (kept even with no answer: then nothing passes as a reply)
+  if (c.answering === true) ctx.answering = true; // (W2: only as true, never an extra field otherwise)
   return ctx;
 }
 /** A line said over him during a lesson that this Mac judged to be for him and about the lesson (lessonLine.ts):
@@ -84,6 +87,10 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   // back is one phrase.
   t = collapseRepeats(t);
   if (!t || t.split(" ").length > 7) return null;
+  // (W2 round 5: while his check question waits on the answer, "wait" / "hold on" / "one sec" is the student thinking,
+  // never a stop, as in the lesson decider. Not a control: the line goes the way of any line with no name, and nothing
+  // more leaves this Mac than before.)
+  if (ctx.answering && isThinkingTalk(t)) return null;
   // L2 (Dec 12): everyday words need "Milo" unless he is waiting on his own question. While he waits, "huh" /
   // "what" ask him to say it again (as "what was that" already did).
   if (sideTalk(text, ctx)) return null;
@@ -113,6 +120,9 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   const sp = isBareSpeed(t) ? null : talkSpeedAsked(t);
   if (sp !== null) return sp < 0 ? "cmd:slower" : sp > 0 ? "cmd:faster" : "cmd:normal_speed";
   if (isStop(t)) return "cmd:stop";
+  // (W2 round 8: a lead and then a stop or hush word, "wait stop", "wait, stop", "hold on stop", "hold on, be quiet":
+  // he stops, on this Mac. Only a stop: nothing is sent anywhere)
+  if (leadThenStop(t)) return "cmd:stop";
   // "Keep going" / "continue": he picks up where he stopped. Heard on this Mac, no name needed, nothing sent.
   // (Dec 8, Jake: "Milo, keep going" was missed once and sat on a card for 4 s twice.)
   if (isResume(t)) return "cmd:resume";
@@ -139,6 +149,25 @@ export function localCommand(text: string, ctx: CommandCtx | null | undefined): 
   if (ctx.single && nav.kind !== "repeat") return null;
   if (nav.kind === "part") return `cmd:${nav.only ? "only" : "part"}:${nav.label.slice(0, 4)}`;
   return `cmd:${nav.kind}`;
+}
+const LEAD_PHRASES = new Set(["hold on", "hang on", "hold up", "no wait"]);
+const STOP_PHRASES = new Set(["stop it", "stop talking", "be quiet", "shut up"]);
+const LEAD_WORD = /^(?:oh|um|uh|ok|okay|so|well|wait|hm+|no)$/;
+const STOP_ONE = /^(?:stop|shh+|shush|hush|quiet|pause)$/;
+/** Lead words ("wait", "hold on", "oh", "no") and stop or hush words only, with at least one stop or hush word:
+ *  "wait stop", "hold on be quiet", "oh wait no stop". Read word by word (no repeated regex). (pure) */
+function leadThenStop(t: string): boolean {
+  const w = t.split(" ").filter(Boolean);
+  let stops = 0;
+  for (let i = 0; i < w.length; ) {
+    const two = i + 1 < w.length ? `${w[i]} ${w[i + 1]}` : "";
+    if (STOP_PHRASES.has(two)) (stops++, (i += 2));
+    else if (LEAD_PHRASES.has(two)) i += 2;
+    else if (STOP_ONE.test(w[i])) (stops++, i++);
+    else if (LEAD_WORD.test(w[i])) i++;
+    else return false;
+  }
+  return stops > 0;
 }
 export const WAKE_CHECK_MS = 8000; // a wake check that takes longer than this counts as "no"
 
