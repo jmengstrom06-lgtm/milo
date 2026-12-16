@@ -246,7 +246,7 @@ export default function FirstRun({
       data.current.courses = courses;
       // the first answer's week, unless the full list (onD2lDueLater) landed while he was reading the classes out: a
       // cut list never overwrites the whole one
-      const week = dr && dr.ok ? weekOf(dr.items) : [];
+      const week = dr && dr.ok ? weekOf([...dr.items, ...(dr.closing ?? [])]) : [];
       const whole = !!dr && dr.ok && !((dr.pending ?? 0) > 0);
       if (!data.current.fullIn) {
         data.current.week = week;
@@ -258,7 +258,7 @@ export default function FirstRun({
       void prefetch(LINES.classes(courses.length));
       if (said.week.length) void prefetch(said.whole ? LINES.due(said.week.length) : LINES.dueSoFar);
       const next = firstOffer(said.week);
-      if (next) void prefetch(LINES.offer(sayTitle(next.title, sayCourse(next.course)), dayWord(next.due_iso)));
+      if (next) void prefetch(LINES.offer(sayTitle(next.title, sayCourse(next.course)), dayWord(next.due_iso), next.kind === "closes"));
       await sleep(Math.max(0, 1600 - (Date.now() - started))); // long enough to see him read
       clearTimeout(slow);
       clearTimeout(giveUp);
@@ -281,7 +281,7 @@ export default function FirstRun({
   useEffect(
     () =>
       window.milo.onD2lDueLater?.((full) => {
-        data.current.week = weekOf(full.items);
+        data.current.week = weekOf([...full.items, ...(full.closing ?? [])]);
         data.current.whole = !((full.pending ?? 0) > 0);
         data.current.fullIn = true;
         log("firstrun_full_list", { week: data.current.week.length, whole: data.current.whole });
@@ -340,7 +340,7 @@ export default function FirstRun({
   useEffect(() => {
     if (step === "offer" && offerItem) {
       setPose("point");
-      void talk(LINES.offer(sayTitle(offerItem.title, sayCourse(offerItem.course)), dayWord(offerItem.due_iso)));
+      void talk(LINES.offer(sayTitle(offerItem.title, sayCourse(offerItem.course)), dayWord(offerItem.due_iso), offerItem.kind === "closes"));
     }
     if (step === "clear") {
       // "all caught up" only when the list is whole AND the week has no work

@@ -435,7 +435,9 @@ async function readCourseStatus(portal: string, courseId: string, rows: Row[], n
     try {
       const raw = await get<{ Objects?: Attempt[] } | Attempt[]>(`/quizzes/${r.ent!.id}/attempts/`, prio(r));
       if (raw === undefined) return;
-      const list: Attempt[] = Array.isArray(raw) ? raw : Array.isArray(raw?.Objects) ? raw.Objects : [];
+      // an answer that is not an attempts list (an error body, {}) is no answer: status unknown, never "not taken"
+      const list: Attempt[] | undefined = Array.isArray(raw) ? raw : Array.isArray(raw?.Objects) ? raw.Objects : undefined;
+      if (!list) return;
       const finished = list.filter(attemptFinished);
       if (!finished.length) return remember(r.key, false, Date.now()); // none, or only started: still to take
       const id = await me(prio(r));
@@ -659,6 +661,8 @@ async function dueReadInner(portal: string, now: number, o: { quickUntil?: numbe
   const urlAt = new Map([...calendar, ...closeOnly].map((e) => [`${e.courseId}|${e.title}|${Date.parse(e.end)}`, e.url]));
   const urlOf = new Map(calendar.map((e) => [`${e.courseId}|${e.title}`, e.url]));
   const short = new Map(store.courses.map((c) => [c.course.id, c.course.short]));
+  // a class with no snapshot and no due event (only a close-only quiz) is named by its own calendar entry
+  for (const e of [...calendar, ...closeOnly]) if (e.course && !short.get(String(e.courseId))) short.set(String(e.courseId), e.course);
   // D2L's own course code for each class ("MARK30153-015"; courses().code), carried with every item so the radar
   // matches a calendar feed's "MARK 30153" to exactly this class
   const codeOf = new Map<string, string>();

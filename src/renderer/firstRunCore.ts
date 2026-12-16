@@ -98,7 +98,7 @@ export const LINES = {
   classes: (n: number) => (n === 1 ? "Got it. You're in one class." : `Got it. You're in ${num(n)} classes.`),
   due: (n: number) => (n === 1 ? "You've got one thing due this week." : `You've got ${num(n)} things due this week.`),
   grade: (pct: number, course: string) => `And a ${pct}% in ${course}. Nice.`,
-  offer: (title: string, day: string) => `Your ${title} is due ${day}. Want me to start it?`,
+  offer: (title: string, day: string, closes = false) => `Your ${title} ${closes ? "closes" : "is due"} ${day}. Want me to start it?`,
   clear: "You're all caught up. Want a plan for next week?",
   /** D2L's due list wasn't whole (it failed, or some items' status couldn't be read): never a count, never "caught up". */
   dueSoFar: "Here's what I've found due this week so far.",

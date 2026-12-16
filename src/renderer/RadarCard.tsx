@@ -79,9 +79,9 @@ export default function RadarCard({
                     </div>
                   ) : null}
                 </div>
-                {isEvent(x) || x.noTurnIn ? (
+                {isEvent(x) || x.noTurnIn || (x.kind === "closes" && x.sources && x.sources.d2l == null) ? (
                   // a calendar event, or an instructor's entry with nothing to turn in ("Exam 2 (in class)"): no Start
-                  <span className="rd-event">{x.noTurnIn ? "Calendar" : "Event"}</span>
+                  <span className="rd-event">{x.noTurnIn || x.kind === "closes" ? "Calendar" : "Event"}</span>
                 ) : (
                   <button className="kit-btn kit-btn--sm kit-btn--primary rd-start" onClick={() => onStart(x)} title="Open it and make a game plan">
                     ▶ Start

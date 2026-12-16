@@ -119,15 +119,15 @@ const D2L_STARTS = /\s*[-–(]\s*(availability starts|starts)\)?\s*$/i;
  *  an event. A bare "final", "lab", "project", "draft", "report" or "journal" is no work word ("Draft day", "Annual
  *  report"); "test", "lab", "project" and "speech" are work with a number ("Test 2", "Lab 5", "Project 2", "Speech 1"). */
 export const EVENT_WORDS =
-  /\b(review sessions?|(?:exam|midterm|final|test|quiz)s? reviews?|study (?:sessions?|halls?|groups?)|office hours?|part(?:y|ies)|socials?|orientations?|kick-?offs?|workshops?|fairs?|open houses?|pick-?ups?|report cards?|cancell?ed|no class(?:es)?|break|holidays?|last day to|guests?|speakers?|visits?|fireside|contests?|exam week|finals week)\b/i;
+  /\b(review sessions?|(?:exam|midterm|final|test|quiz)s?(?:\s+#?\d+)?\s+reviews?|reviews?\s+(?:for|of)\s+(?:the\s+)?(?:exam|midterm|final|test|quiz)|grades?|reading days?|quiz bowls?|help sessions?|conferences?|study (?:sessions?|halls?|groups?)|office hours?|part(?:y|ies)|socials?|orientations?|kick-?offs?|workshops?|fairs?|open houses?|pick-?ups?|report cards?|cancell?ed|no class(?:es)?|break|holidays?|last day to|guests?|speakers?|visits?|fireside|contests?|exam week|finals week)\b/i;
 export const WORK_WORDS =
   /\b(due|exams?|midterms?|quiz(?:zes)?|final (?:exams?|papers?|projects?|drafts?)|papers?|essays?|assignments?|homework|problem sets?|problems|lab (?:reports?|practicals?)|presentations?|project (?:proposals?|milestones?)|(?:rough|first|second|final) drafts?|reflections?|discussions?|readings?|responses?|worksheets?|case stud(?:y|ies)|peer reviews?|bibliograph(?:y|ies)|portfolios?|deliverables?|submissions?)\b/i;
 /** Work only with a number: "Test 2", "Unit 3 Test" (a number anywhere), "Lab 5", "Project 2", "Speech 2 (in class)". */
-const NUMBERED_WORK = /\b(?:labs?|projects?|speech(?:es)?)\s*#?\d/i;
+const NUMBERED_WORK = /\b(?:labs?|projects?|speech(?:es)?|journals?|reports?|hw|psets?)\s*#?\d|\bread\s+(?:ch\.?|chapters?)\s*\d|\b(?:persuasive|informative|informational|demonstration|impromptu) speech/i;
 /** A plain calendar event's title names work (the rule above). (pure) */
 export function isWorkTitle(title: string): boolean {
   if (EVENT_WORDS.test(title)) return false;
-  return WORK_WORDS.test(title) || NUMBERED_WORK.test(title) || (/\btests?\b/i.test(title) && /\d/.test(title));
+  return WORK_WORDS.test(title) || NUMBERED_WORK.test(title) || /\btests?\b/i.test(title);
 }
 /** The kind of an item that only says when it closes ("Quiz 9 - Availability Ends", no due event): work, counted and
  *  warned about, worded "closes Wednesday", never "is due" (radar.ts). */
