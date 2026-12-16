@@ -1,9 +1,18 @@
-# Runs on every push: nothing reaches Jake's Mac unless it passes.
+# Runs once per PR commit (pull_request), on every push to main, and by hand: nothing reaches Jake's Mac unless
+# it passes. Branch pushes are covered by their PR (Dec 12 2026: push + pull_request ran every PR push twice,
+# router eval included, and drained the backend test account's daily AI limit).
 name: checks
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# One group per PR: a newer push cancels that PR's older run. Pushes to main and runs by hand get their own
+# group (the run id), so they are never cancelled or dropped while queued.
+concurrency:
+  group: checks-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -91,10 +100,15 @@ jobs:
       SHELLCHECK_OPTS: -S warning # warnings and errors block; style/info notes don't
     steps:
       - uses: actions/checkout@v4
+      # Installed from the GitHub release (the Docker Hub image hit 429 pull limits). shellcheck comes preinstalled
+      # on ubuntu-latest, so actionlint still lints the shell inside run: blocks.
       - name: actionlint
-        uses: docker://rhysd/actionlint:1.7.7
-        with:
-          args: -color
+        run: |
+          set -euo pipefail
+          curl -fsSL -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint -color
 
   # After the checks pass on main: GitHub builds Milo.app on a Mac, signs it, and publishes a release.
   # The installed app sees the release and updates itself.

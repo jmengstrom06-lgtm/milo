@@ -15,7 +15,7 @@
 //   4. Everything it can do is undone with "go back" or "keep going".
 // Unchanged: with no lesson open, or when nobody talked over him, a line with no "Milo" goes nowhere.
 // Pure.
-import { isDoIt, isResume, isStop } from "./lessonDecider";
+import { isBareTellMe, isDoIt, isResume, isStop } from "./lessonDecider";
 import { isQuestion } from "./lessonKeeper";
 import { isReexplain, parseLessonNav, wantedPart } from "./lessonParts";
 
@@ -65,6 +65,9 @@ export function lessonLine(text: string, about: string): boolean {
   // (the moves added Dec 9, "skip this one" / "skip ahead" / "go back a step", are made on this Mac or not at all:
   //  they never go on as text. "skip that one" is music talk too. Final review, Dec 9.)
   const macOnly = /\bskip (?:(?:this|that) (?:one|step)|ahead)\b|\b(?:go back a step|go back one step|back a step|previous step|the step before)\b/.test(t);
+  // ("just tell me" / "just give me it" with no other word: never let through with no name, as on db3cc83. Said over
+  //  him it could be anyone near the mic asking him to give the answer away. W2 round 7)
+  if (isBareTellMe(raw)) return false;
   if (isStop(raw) || isResume(raw) || ((isReexplain(raw) || isDoIt(raw)) && onlyAskWords(t)) || (!macOnly && parseLessonNav(raw, {})) || (wantedPart(raw) && n <= 8 && partMove(t))) return true;
   // "explain that again" / "can you go over that part one more time" (the whole line, nothing after it)
   if (/^(?:(?:can|could|would) you |please )?(?:explain|go over) (?:that|this|it)(?: part| step)?(?: again| one more time| differently| a different way| slower)?$/.test(t.replace(/[.']/g, ""))) return true;

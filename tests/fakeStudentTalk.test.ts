@@ -527,11 +527,11 @@ describe("the fake student: stop-and-explain, every rule after every move", () =
     expect(app).toContain('from "../main/lessonDecider"');
     const routed = app.slice(app.indexOf("getRoute(text).then((rt) => {"), app.indexOf('bb("route_instant", { text, kind: intent.kind });'));
     expect(routed).toContain("lessonDoor(");
-    expect(routed.indexOf("lessonDoor(")).toBeLessThan(routed.indexOf("applyRoute(rt, text, spoken, intent)"));
+    expect(routed.indexOf("lessonDoor(")).toBeLessThan(routed.indexOf("applyRoute(rt, text, spoken, intent, sureTurn)"));
     expect(routed.indexOf("lessonDoor(")).toBeLessThan(routed.indexOf("runIntent("));
     const door = app.slice(app.indexOf("const lessonDoor = "), app.indexOf("const applyRoute = "));
     expect(door).toContain("decideLesson(");
-    expect(door).toContain("trusted: !spoken || turnTrusted.current");
+    expect(door).toContain("{ trusted: sure, fromText: canDoFromText() }");
     expect(door).toContain('if (d.do === "leave") return false;');
     // ...and the one place that does the decided action
     const c = app.slice(app.indexOf('case "lesson": {'), app.indexOf('case "ask": {'));
