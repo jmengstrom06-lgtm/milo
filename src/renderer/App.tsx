@@ -5505,7 +5505,7 @@ export default function App() {
         else if (canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current)) {
           resumeDepth.current++;
           try {
-            routeAgain(prev, true, sureTurn);
+            routeAgain(prev, true, sureTurn && lastCommandSure.current);
           } finally {
             resumeDepth.current--;
           }
