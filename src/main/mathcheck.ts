@@ -560,6 +560,21 @@ function resultsOf(a: An, final: boolean, printed: number[] = []): number[] {
 }
 /** Only a part label's punctuation (the label itself is marked \u0002) before a value: "Part c: 4.5", "(b): $600". */
 const LABEL_LEAD = /^[\s\u0002]*[.:)](?:[\s\u0002]*[.:)])*[\s$(\u0001-]*$/;
+/** Is the first number of a line an operand of that line's working: reused later as an operand, or combined with the line's
+ *  other numbers into a later stated result (600 x 4 = 2,400)? */
+function usedAsOperand(an: An, idx: number[]): boolean {
+  const v = an.ns[0].v;
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)) + 1e-12;
+  if (an.ns.some((m, j) => j > 0 && an.op[j] && near(m.v, v))) return true;
+  const targets = idx.slice(1).map((i) => an.ns[i]);
+  const others = an.ns.map((m, j) => (j > 0 && !idx.includes(j) ? m.v : null)).filter((x): x is number => x !== null);
+  const hit = (x: number) => targets.some((t) => Math.abs(t.v - x) <= Math.max(t.half, 1e-4 * Math.abs(t.v)) + 1e-9);
+  for (const a of others) {
+    if (hit(v * a) || hit(v + a) || hit(Math.abs(v - a)) || (a !== 0 && hit(v / a)) || hit(a / v)) return true;
+    for (const b of others) if (b !== a && (hit(v * a * b) || (b !== 0 && hit((v * a) / b)))) return true;
+  }
+  return false;
+}
 /** A lesson part's stated results: those of its last step (line) that states any. Earlier steps are its working. */
 function lessonResults(r: Reading, segs: Seg[]): { R: Num[]; all: Num[] } {
   const lines: [number, number][] = [];
@@ -578,9 +593,9 @@ function lessonResults(r: Reading, segs: Seg[]): { R: Num[]; all: Num[] } {
     // the first value right after the part's own label ("Part c: 4.5 GB is 4,500 MB ... = 10 minutes", "Part a: $600 a
     // month ... = $2,400") opens the working: the label's colon is not an "=". It stays a result only when the line
     // states no other one ("Part b: $4,500").
-    // #179 round 8: unless that value is itself stated as a result (a result word right after it: "Part a: $2,300 is the
-    // expense, since 7,200 / 12 x 4 = $2,400"): then it is checked
-    if (idx.length > 1 && idx[0] === 0 && LABEL_LEAD.test(an.gap[0]) && !/^[\s,]*(?:is|are|was|were|equals?)\b/i.test(an.gap[1] ?? "")) idx = idx.slice(1);
+    // #179 round 9: it is dropped only when it is working: the same number reused as an operand later in the line, or an
+    // operand that builds a later stated result ("$600 a month for 4 months = $2,400"). Otherwise it is checked.
+    if (idx.length > 1 && idx[0] === 0 && LABEL_LEAD.test(an.gap[0]) && usedAsOperand(an, idx)) idx = idx.slice(1);
     const R = idx.map((i) => an.ns[i]);
     if (R.length) return { R, all: an.ns };
   }
@@ -690,6 +705,8 @@ function compare(r: Num, c: number, how: Rounding, unit: string | undefined, car
   } else {
     cands.push([r.v, r.half]);
     if (unit === "%") cands.push([r.v * 100, r.half * 100]);
+    // #179 round 9: no unit known, a decimal fraction ("0.56") for a computed percent-sized value (56.03): at best unchecked
+    else if (unit === undefined && r.dec >= 1 && Math.abs(r.v) < 1 && Math.abs(c) >= 1) cands.push([r.v * 100, r.half * 100]);
   }
   let best: Status = "mismatch";
   for (const [v, half] of cands) {
@@ -715,6 +732,30 @@ function compare(r: Num, c: number, how: Rounding, unit: string | undefined, car
   return best;
 }
 
+/** #179 round 9: is the stated value a TRUE rounding (half up, away from zero, float error removed) of the computed one at its
+ *  own decimals? Checked on the scales compare() uses (calculator unit, percent as x100 and /100). A whole number must
+ *  also be within 0.5% of the computed value ("$1,046" for 1,046.40 yes, "4" for 4.08 or "-6,500" for -6,550 no). */
+function trueRounding(r: Num, c: number, unit: string | undefined): boolean {
+  const scales: number[] = [];
+  if (r.pct) {
+    if (unit === "%") scales.push(c);
+    else {
+      scales.push(c * 100);
+      if (unit === undefined && Math.abs(c) >= 1) scales.push(c);
+    }
+  } else {
+    scales.push(c);
+    if (unit === "%") scales.push(c / 100);
+    else if (unit === undefined && Math.abs(c) >= 1 && Math.abs(r.v) < 1) scales.push(c / 100);
+  }
+  return scales.some((x) => {
+    if (!Number.isFinite(x) || x === 0) return false;
+    const f = 10 ** r.dec;
+    const rounded = (Math.sign(x) * Math.round(Number((Math.abs(x) * f).toPrecision(12)))) / f;
+    if (Math.abs(r.v - rounded) > 1e-9 * Math.max(1, Math.abs(r.v))) return false;
+    return r.dec >= 1 || Math.abs(r.v - x) <= 0.005 * Math.abs(x);
+  });
+}
 /** The whole comparison: every part the lesson or the answer states, compared only with that part's computed
  *  values; then an unlabeled answer (a list in printed order, the one part it is for, or a free answer). (pure) */
 function judge(computed: number[], answer: string, o: { given?: string; lesson?: string; labels?: unknown; units?: unknown; answerPart?: unknown; steps?: { part?: unknown; say?: unknown; write?: unknown }[] } = {}): Judged {
@@ -978,7 +1019,7 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
             // #179 round 8: skipped only when every stated result is a true decimal rounding of that part's computed
             // value (0.56 for 0.5603); a round number or whole number near it ("-6,500" for -6,550, "4" for 4.08) is a doubt
             const rs = resultsOf(an, true, printedNums).map((i) => an.ns[i]);
-            const isRound = (r: Num) => r.dec > 0 && !r.pct && (map.get(idxOrd![k]) ?? []).some((i) => Math.abs(r.v - Number(computed[i].toFixed(r.dec))) <= 1e-9 * Math.max(1, Math.abs(r.v)));
+            const isRound = (r: Num) => (map.get(idxOrd![k]) ?? []).some((i) => trueRounding(r, computed[i], units[i]));
             if (rs.length && rs.every(isRound)) return;
           }
           put(idxOrd![k], ev);
