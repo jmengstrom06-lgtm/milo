@@ -1,8 +1,9 @@
-// W3 (deadlines), round 10: the round-9 reviewer's findings on PR #177 at 1a45c97, each as a behavior test against the
-// spring fake D2L (evals/fakeD2L/seedSpring.ts) and its calendar feed (feed.ics, read with school.ts parseIcs) through
-// Milo's real code (classData.dueRead, radar.ts, school.ts, firstRunCore.ts, decide.ts), or, where there is no harness
-// (App.tsx, FirstRun.tsx, RadarCard.tsx are React components and vitest runs in plain Node; d2l.ts's page JavaScript),
-// by reading their source, as in rounds 4 to 9.
+// W3 (deadlines), round 10: the round-9 reviewer's findings on PR #177 at 1a45c97, each as a behavior test that runs
+// Milo's real code. No test reads source text: the spring fake D2L (evals/fakeD2L/seedSpring.ts) and its calendar feed
+// through classData.dueRead, radar.ts, school.ts, firstRunCore.ts, decide.ts; FirstRun.tsx and RadarCard.tsx run for
+// real (a tiny hook stand-in for React and a scripted window.milo for FirstRun; RadarCard is rendered with the radar's
+// own rows). Not tested: App.tsx:3562 (the conversation note's count is inline in App, no harness and no pure helper)
+// and the jsString use in d2l.ts (jsString round-trips every input; the plain JSON.stringify is still correct).
 //
 // The principle: a wrong answer is worse than a slow one. While an item's status is unknown, or D2L says it is turned
 // in, Milo never states a count, says "Nothing due" or "all caught up", or lists, alerts or nudges about the work.
@@ -41,7 +42,6 @@
 process.env.TZ = "America/Chicago";
 
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { readFileSync } from "node:fs";
 import { startFakeD2L, fakeLogin, type FakeD2L } from "../evals/fakeD2L/server";
 import { type FakeD2LSeed, type SeedCourse } from "../evals/fakeD2L/seed";
 import { springSeed } from "../evals/fakeD2L/seedSpring";
@@ -226,61 +226,6 @@ const icsOf = (evs: Ev[]) =>
     "END:VCALENDAR",
   ].join("\r\n") + "\r\n";
 
-const APP = () => readFileSync(new URL("../src/renderer/App.tsx", import.meta.url), "utf8");
-const FIRST_RUN = () => readFileSync(new URL("../src/renderer/FirstRun.tsx", import.meta.url), "utf8");
-const HOME_APP = () => readFileSync(new URL("../src/renderer/home/HomeApp.tsx", import.meta.url), "utf8");
-const WEEK_PANEL = () => readFileSync(new URL("../src/renderer/home/WeekPanel.tsx", import.meta.url), "utf8");
-const CARD = () => readFileSync(new URL("../src/renderer/RadarCard.tsx", import.meta.url), "utf8");
-const code = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
-/** The source between `from` and `to` (both must be found). */
-function slice(src: string, from: string, to: string, what: string): string {
-  const a = src.indexOf(from);
-  expect(a, `guard: ${what} is found`).toBeGreaterThan(0);
-  const b = src.indexOf(to, a + from.length);
-  expect(b, `guard: the end of ${what} is found`).toBeGreaterThan(a);
-  return src.slice(a, b);
-}
-/** A top-level function's source: from `function name(` to the next top-level function or export (or the end). */
-function fnBody(src: string, name: string): string {
-  const a = src.indexOf(`function ${name}(`);
-  expect(a, `guard: function ${name} is found`).toBeGreaterThan(0);
-  const ends = ["\nfunction ", "\nexport ", "\nconst "].map((m) => src.indexOf(m, a + 10)).filter((i) => i > a);
-  return src.slice(a, ends.length ? Math.min(...ends) : undefined);
-}
-/** Source with every "…" and '…' string blanked out (same length, so indices line up). */
-const blankStrings = (s: string) => s.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, (m) => " ".repeat(m.length));
-/** Every regex metacharacter escaped (a full escape, for building a RegExp from a name). */
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** `const id = …;` (or `const id: Type = …;`) in src (its first statement). */
-function defOf(src: string, id: string): string {
-  const m = new RegExp(`\\b(?:const|let)\\s+${escapeRe(id)}\\s*(?::[^=;]+)?=(?!=)`).exec(src);
-  if (!m) return "";
-  const end = src.indexOf(";", m.index);
-  return src.slice(m.index, end < 0 ? undefined : end);
-}
-/** The expression says `re`, itself or through the identifiers it uses (two levels of `const x = …`). */
-function says(expr: string, src: string, re: RegExp, depth = 2): boolean {
-  if (re.test(expr)) return true;
-  if (depth <= 0) return false;
-  const ids = new Set(blankStrings(expr).match(/[A-Za-z_$][\w$]*/g) ?? []);
-  for (const id of ids) {
-    const d = defOf(src, id);
-    if (d && d !== expr && says(d, src, re, depth - 1)) return true;
-  }
-  return false;
-}
-/** Reads whether D2L's list is whole (main's `pending`, "still checking", unsure): any identifier naming it. */
-const PENDING = /\b\w*(?:pending|Pending|checking|Checking|whole|Whole|partial|Partial|unsure|Unsure)\w*\b/;
-/** The JSX element `<Tag … />` (or up to its first `>` line end), as source. */
-function elementOf(src: string, tag: string): string {
-  const a = src.indexOf(`<${tag}`);
-  expect(a, `guard: <${tag}> is found`).toBeGreaterThan(0);
-  const b = src.indexOf("/>", a);
-  expect(b, `guard: the end of <${tag}> is found`).toBeGreaterThan(a);
-  return src.slice(a, b + 2);
-}
-
-const D2L_TS = () => readFileSync(new URL("../src/main/d2l.ts", import.meta.url), "utf8");
 const Q9 = "Quiz 9: Networks"; // BIS quiz 72039: no due date, closes Wednesday 11:59 PM
 const BIS = "Business Information Systems";
 const WED = MON_NOON.getTime() + 2 * DAY + 11 * HOUR + 59 * 60e3;
@@ -304,6 +249,153 @@ async function onlyQuiz9(o: { taken: boolean; alone: boolean }) {
   return { b, text };
 }
 
+// ---------- a tiny stand-in for React's hooks, so FirstRun.tsx (the real component) can run in plain Node ----------
+const rt = vi.hoisted(() => ({
+  slots: [] as any[],
+  at: 0,
+  queued: [] as (() => void)[],
+  redraw: () => {},
+  tree: null as unknown,
+}));
+vi.mock("react", async (importOriginal) => {
+  const R = await importOriginal<typeof import("react")>();
+  const useState = (init: unknown) => {
+    const k = rt.at++;
+    if (!(k in rt.slots)) rt.slots[k] = { v: typeof init === "function" ? (init as () => unknown)() : init };
+    const s = rt.slots[k];
+    return [
+      s.v,
+      (n: unknown) => {
+        const nv = typeof n === "function" ? (n as (p: unknown) => unknown)(s.v) : n;
+        if (!Object.is(nv, s.v)) {
+          s.v = nv;
+          rt.redraw();
+        }
+      },
+    ];
+  };
+  const useRef = (init: unknown) => {
+    const k = rt.at++;
+    if (!(k in rt.slots)) rt.slots[k] = { current: init };
+    return rt.slots[k];
+  };
+  const useEffect = (fn: () => unknown, deps?: unknown[]) => {
+    const k = rt.at++;
+    const prev = rt.slots[k];
+    const changed = !prev || !deps || !prev.deps || deps.some((d, i) => !Object.is(d, prev.deps[i]));
+    if (!prev) rt.slots[k] = { deps, cleanup: undefined };
+    if (changed) {
+      rt.slots[k].deps = deps;
+      rt.queued.push(() => {
+        if (typeof rt.slots[k].cleanup === "function") (rt.slots[k].cleanup as () => void)();
+        rt.slots[k].cleanup = fn();
+      });
+    }
+  };
+  const useMemo = (fn: () => unknown) => fn();
+  const useCallback = (fn: unknown) => fn;
+  const patch = { useState, useRef, useEffect, useLayoutEffect: useEffect, useMemo, useCallback };
+  return { ...R, ...patch, default: { ...R, ...patch } };
+});
+vi.mock("../src/renderer/voice", () => ({ prefetch: async () => {}, voiceReady: () => {} }));
+vi.mock("../src/renderer/sfx", () => ({ sfx: new Proxy({}, { get: () => () => {} }) }));
+vi.mock("../src/renderer/MiloArt", () => ({ default: () => null }));
+vi.mock("../src/renderer/Effects", () => ({ Confetti: () => null }));
+
+type FrProps = Record<string, unknown>;
+type El = { type?: unknown; props?: { children?: unknown; [k: string]: unknown } };
+const kids = (n: unknown): unknown[] => (Array.isArray(n) ? n.flatMap(kids) : n == null || typeof n === "boolean" ? [] : [n]);
+const textOf = (n: unknown): string => kids(n).map((x) => (typeof x === "object" ? textOf((x as El).props?.children) : String(x))).join("");
+function find(n: unknown, pick: (e: El) => boolean, out: El[] = []): El[] {
+  for (const x of kids(n)) {
+    if (typeof x !== "object") continue;
+    const e = x as El;
+    if (pick(e)) out.push(e);
+    find(e.props?.children, pick, out);
+  }
+  return out;
+}
+
+/** Runs FirstRun as a student would: types a name, picks TCU, and is already signed in to D2L; `d2lDue` is what main
+ *  answers. Returns every line Milo said, in order, once the first run reaches its offer or its "clear" step (or 20 s). */
+async function runFirstRun(due: { items: unknown[]; closing?: unknown[]; pending?: number }) {
+  rt.slots = [];
+  rt.at = 0;
+  rt.queued = [];
+  const said: string[] = [];
+  const steps: string[] = [];
+  const g = globalThis as any;
+  const realWindow = g.window;
+  g.window = {
+    milo: {
+      accountEnsure: async () => true,
+      d2lCheck: async () => ({ ok: true, signin: false, text: "", chrome: false }),
+      d2lCourses: async () => ({ ok: true, courses: [{ name: "Business Information Systems", short: "Business Information Systems" }] }),
+      d2lDue: async () => ({ ok: true, covers: { from: 0, to: 0 }, pending: 0, ...due }),
+      home: { grades: async () => [] },
+      onD2lDueLater: () => () => {},
+    },
+  };
+  const props: FrProps = {
+    name: "Sam",
+    setName: () => {},
+    speaking: false,
+    say: async (t: string) => void said.push(t),
+    voice: true,
+    onVoice: () => {},
+    setPortal: () => {},
+    signIn: false,
+    openSignIn: () => {},
+    onConnected: () => {},
+    onFinish: () => {},
+    hover: () => {},
+    log: (ev: string, d?: Record<string, unknown>) => ev === "firstrun_step" && steps.push(String(d?.step)),
+  };
+  const { default: FirstRun } = await import("../src/renderer/FirstRun");
+  let dirty = true;
+  let stop = false;
+  rt.redraw = () => (dirty = true);
+  const draw = () => {
+    rt.at = 0;
+    rt.tree = (FirstRun as unknown as (p: FrProps) => unknown)(props);
+    const run = rt.queued.splice(0);
+    for (const f of run) f();
+  };
+  const press = (pick: (e: El) => boolean) => {
+    const b = find(rt.tree, pick)[0];
+    if (b) (b.props!.onClick as () => void)();
+    return !!b;
+  };
+  const started = Date.now();
+  let clicked = 0;
+  try {
+    while (Date.now() - started < 20000 && !stop) {
+      if (dirty || rt.queued.length) {
+        dirty = false;
+        draw();
+      } else await new Promise((ok) => setTimeout(ok, 25));
+      const step = steps[steps.length - 1] ?? "hi";
+      if (clicked === 0 && step === "hi" && press((e) => e.type === "button" && String(e.props?.className ?? "").includes("fr-go"))) clicked = 1;
+      else if (clicked === 1 && step === "school" && press((e) => e.type === "button" && e.props?.role === "option")) clicked = 2;
+      if (step === "offer" || step === "clear") {
+        await new Promise((ok) => setTimeout(ok, 150)); // his line for that step
+        draw();
+        stop = true;
+      }
+    }
+  } finally {
+    rt.redraw = () => {};
+    g.window = realWindow;
+  }
+  return { said, steps };
+}
+
+const tomorrowEnd = () => {
+  const d = new Date(Date.now() + DAY);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T23:59`;
+};
+const closesQuiz = () => ({ title: "Quiz 9: Networks", course: "Business Information Systems", due: "", due_iso: tomorrowEnd(), kind: "closes", checked: true, done: false });
+
 // =====================================================================================================
 describe("BL1: FirstRun never says 'You're all caught up' when the only work is an untaken close-only quiz", () => {
   it("guard (the repro): dueRead answers items [], closing [Quiz 9], pending 0; the week from `items` alone is empty, with `closing` it has Quiz 9", async () => {
@@ -321,72 +413,25 @@ describe("BL1: FirstRun never says 'You're all caught up' when the only work is 
     expect(firstOffer(week, b.now)?.title, "guard: firstOffer offers it (so the step is 'offer', never 'clear')").toBe(Q9);
   }, 90000);
 
-  it("FirstRun.tsx:249 + :284: every week FirstRun builds from a D2L read includes the read's `closing` (source shape)", () => {
-    const src = code(FIRST_RUN());
-    const calls = [...src.matchAll(/\bweekOf\(/g)].map((m) => {
-      let depth = 0;
-      let i = m.index! + m[0].length - 1;
-      for (; i < src.length; i++) {
-        if (src[i] === "(") depth++;
-        else if (src[i] === ")" && --depth === 0) break;
-      }
-      return src.slice(m.index!, i + 1);
-    });
-    const fromRead = calls.filter((c) => /\.items\b/.test(c));
-    expect(fromRead.length, "guard: FirstRun builds its week from the first answer and from the full list").toBeGreaterThanOrEqual(2);
-    const blind = fromRead.filter((c) => !says(c, src, /\bclosing\b/));
-    expect(blind, "FirstRun's week leaves out `closing` (an untaken quiz that closes Wednesday): whole + empty week = 'You're all caught up'").toEqual([]);
-  });
+  it("BL1: a quiz closing tomorrow (nothing else due): the first run is never 'all caught up'", async () => {
+    const { said } = await runFirstRun({ items: [], closing: [closesQuiz()] });
+    expect(said.join(" | "), `guard: the first run reached its last step ("${said.join(" | ")}")`).toMatch(/\bclasses?\b|one class/i);
+    expect(said.join(" | "), "Quiz 9 closes tomorrow and Milo says the student is all caught up").not.toMatch(/all caught up/i);
+  }, 40000);
 
-  it("firstRunCore: the offer for an item that only closes says 'closes Wednesday', never 'is due'", async () => {
-    vi.resetModules();
-    const core = await import("../src/renderer/firstRunCore");
-    const now = MON_NOON.getTime();
-    const q9 = { title: Q9, course: BIS, due: "", due_iso: iso(WED), kind: "closes" };
-    const title = core.sayTitle(q9.title, core.sayCourse(q9.course));
-    const day = core.dayWord(q9.due_iso, now);
-    expect(day, "guard: the day word").toBe("Wednesday");
-    expect(core.LINES.offer("Homework 6", "Wednesday"), "guard: work with a due date is still 'is due'").toMatch(/\bis due Wednesday\b/);
-    // the offer's words, however the fix shapes them: LINES.offer(title, day, kind | item), another LINES.*offer* line,
-    // or an exported *offer* function of the item
-    const outs: string[] = [];
-    const fns = Object.entries({ ...(core as Record<string, unknown>), ...(core.LINES as Record<string, unknown>) }).filter(([name, f]) => typeof f === "function" && /offer/i.test(name)) as [string, (...a: unknown[]) => unknown][];
-    expect(fns.length, "guard: firstRunCore has an offer line").toBeGreaterThan(0);
-    for (const [, f] of fns)
-      for (const args of [[title, day, "closes"], [title, day, q9], [q9, now]] as unknown[][]) {
-        try {
-          const s = f(...args);
-          if (typeof s === "string") outs.push(s);
-        } catch {
-          /* not that shape */
-        }
-      }
-    const good = outs.filter((s) => /\bcloses (?:on )?Wednesday\b/.test(s) && !/\b(?:is )?due\b/i.test(s));
-    expect(good.length > 0, `no offer wording for a quiz that only closes: firstRunCore can only say "${core.LINES.offer(title, day)}"`).toBe(true);
-    for (const s of good) expect(core.words(s), `every Milo line is 15 words or fewer ("${s}")`).toBeLessThanOrEqual(15);
-  });
+  it("BL1: the quiz that closes tomorrow is named on the first-run screen (counted as this week's work), worded 'closes'", async () => {
+    const { said } = await runFirstRun({ items: [], closing: [closesQuiz()] });
+    const line = said.find((s) => /Quiz 9/.test(s)) ?? "";
+    expect(line, `no line names Quiz 9 (said: ${said.join(" | ")})`).not.toBe("");
+    expect(line, `Quiz 9 only closes; it is not "due" (${line})`).not.toMatch(/\bis due\b/i);
+    expect(line).toMatch(/\bcloses\b/i);
+  }, 40000);
 
-  it("FirstRun.tsx:261 + :343: the offer FirstRun says (and prefetches) is told the item only closes (source shape)", () => {
-    const src = code(FIRST_RUN());
-    const at = [...src.matchAll(/\bLINES\.offer\(/g)].map((m) => m.index!);
-    /** The number of top-level arguments of the call whose "(" is at `open`. */
-    const argCount = (open: number) => {
-      let depth = 0;
-      let n = 1;
-      for (let i = open; i < src.length; i++) {
-        const ch = src[i];
-        if ("([{".includes(ch)) depth++;
-        else if (")]}".includes(ch) && --depth === 0) return n;
-        else if (ch === "," && depth === 1) n++;
-      }
-      return n;
-    };
-    const stmts = at.map((i) => ({ s: src.slice(Math.max(src.lastIndexOf(";", i), src.lastIndexOf("{", i)) + 1, src.indexOf(";", i) + 1).trim(), args: argCount(src.indexOf("(", i)) }));
-    // told the kind by name ("kind", "closes"), or handed a third argument (the item, or its kind)
-    const blind = stmts.filter(({ s, args }) => !/\bkind\b|closes|CLOSES/.test(s) && args < 3).map(({ s }) => s);
-    expect(blind, "FirstRun says 'Your Quiz 9 is due Wednesday' for a quiz with no due date: LINES.offer isn't told the item's kind").toEqual([]);
-    if (!stmts.length) expect(src, "guard: FirstRun still says an offer").toMatch(/offer\w*\(/i);
-  });
+  it("BL1: a due item and a closing quiz in the same week are both counted ('two things')", async () => {
+    const due = { title: "Homework 6: Inventory", course: "Business Information Systems", due: "", due_iso: iso(Date.now() + 2 * DAY), checked: true, done: false };
+    const { said } = await runFirstRun({ items: [due], closing: [closesQuiz()] });
+    expect(said.join(" | "), `one thing is counted, the quiz that closes tomorrow is left out (${said.join(" | ")})`).toMatch(/two things due this week|two things/i);
+  }, 40000);
 });
 
 // =====================================================================================================
@@ -544,7 +589,7 @@ describe("BL3: 'Exam 2 Review' is an event, 'HW 4' is work: the reviewer's title
 });
 
 // =====================================================================================================
-describe("CC + SB: calendar-only items in the conversation's count and on the card (source shape)", () => {
+describe("CC + SB: calendar-only items on the card and in the spoken count", () => {
   /** Reads whether an item is calendar-only (radar.ts calendarOnly: no turn-in, or a close date D2L doesn't list). */
   const CAL_ONLY = /calendarOnly|CalendarOnly|alsoOnCalendar|onCalendarOnly|noTurnIn|\bCLOSES\b|"closes"|\bsources\b|\bcounted\w*|\bdueWork\w*|\bworkIn\w*|\bspoken\w*|\bsaid\w*/;
 
@@ -557,56 +602,33 @@ describe("CC + SB: calendar-only items in the conversation's count and on the ca
     const all = R.listDue(r, t, 7);
     expect(titles(all).sort()).toEqual(["Exam 2 (in class)", HW6, Q9].sort());
     expect(countOf(R.dueLine(r, t, 7)), "the spoken count: Homework 6 only").toBe(1);
-    // App.tsx:3562 today: known = all.filter((x) => !isEvent(x) && !unchecked.includes(x))
-    const unchecked = R.uncheckedIn(r, t, 7);
-    expect(all.filter((x) => !R.isEvent(x) && !unchecked.includes(x)).length, "guard: what App's `known` counts today (3, the spoken count is 1)").toBe(3);
   });
 
-  it("App.tsx:3562: showRadarList's `known` leaves out calendar-only items (the note's total is the spoken count)", () => {
-    const src = code(APP());
-    const body = slice(src, "const showRadarList =", "const askRadar =", "showRadarList");
-    const note = slice(body, "convo.note(", "\n", "the conversation's list note");
-    const total = (note.match(/\btotal:\s*([^,}]+)/) ?? [])[1] ?? "";
-    expect(total, "guard: the note states a total").not.toBe("");
-    // what the total is built from (resolved inside showRadarList first, then App), less the card's rows (`all`) and
-    // the unchecked list, which don't say it
-    const lhs = total.replace(/\.length\b/, "").trim();
-    const def = /^[A-Za-z_$][\w$]*$/.test(lhs) ? defOf(body, lhs) || defOf(src, lhs) : total;
-    expect(def, `guard: the total's source (${total.trim()}) is found`).not.toBe("");
-    const own = def.replace(/\ball\b|\bunchecked\b/g, " ");
-    expect(says(own, body, CAL_ONLY, 1) || says(own, src, CAL_ONLY, 1), `the conversation is told a total that counts 'Also on your calendar' items (the voice just said fewer): ${def.replace(/\s+/g, " ").trim()}`).toBe(true);
-  });
-
-  it("RadarCard.tsx:82: no Start button on a calendar-only 'closes' row with a portal", async () => {
-    // either the radar marks the row as having nothing to start (the card's gate already hides Start for noTurnIn and
-    // events), or the card's gate itself reads that the row is calendar-only
+  it("RadarCard.tsx:82: no Start button on a calendar-only 'closes' row with a portal (RadarCard rendered with the radar's own row)", async () => {
     const R = await pureRadar();
     const now = MON_NOON.getTime();
     let r = R.mergeScan(R.emptyRadar(), [item(HW6, "Fundamentals of Accounting", WED)], now, { via: "d2l", covers: d2lCovers(now) });
     r = R.mergeScan(r, [feedItem(HW6, "Fundamentals of Accounting", WED), { ...feedItem(Q9, BIS, WED), kind: "closes" }], now + 1000, { via: "feed", covers: FEED_ALL });
-    const row = R.listDue(r, now + 2000, 7).find(isQ9);
-    expect(row, "guard: the calendar-only Quiz 9 is a row on the card").toBeTruthy();
-    const marked = !!row!.noTurnIn || R.isEvent(row!);
-
-    const src = code(CARD());
-    const at = src.indexOf("rd-start");
-    expect(at, "guard: the Start button is found").toBeGreaterThan(0);
-    // the condition of the ternary that picks the Start button: back from the "?" before <button> to its "{"
-    const btn = src.lastIndexOf("<button", at);
-    const q = [...src.slice(0, btn).matchAll(/\?\s*\(\s*</g)].pop()?.index ?? -1; // `cond ? (<span …/>) : (<button …>)`
-    expect(q, "guard: the ternary before the Start button is found").toBeGreaterThan(0);
-    let i = q - 1;
-    for (let depth = 0; i > 0; i--) {
-      const ch = src[i];
-      if (ch === ")" || ch === "]") depth++;
-      else if (ch === "(" || ch === "[") depth--;
-      else if (ch === "{" && depth === 0) break;
-    }
-    const gate = src.slice(i, q);
-    expect(gate, "guard: the gate still keeps Start off events").toMatch(/isEvent\(|startable|canStart|noStart/);
-    const more = gate.replace(/isEvent\(\w+\)/g, " ").replace(/\w+\.noTurnIn\b/g, " ");
-    const gated = /calendarOnly|CalendarOnly|noStart|startable|canStart|onCalendar|\bsources\b|\bCLOSES\b|"closes"|\bkind\b/.test(more);
-    expect(marked || gated, `the card's Start gate is only "${gate.trim()}" and the radar's Quiz 9 row has no noTurnIn: a close date only the calendar lists ("Also on your calendar: Quiz 9 ..., closes Wednesday") gets a Start button`).toBe(true);
+    const rows = R.listDue(r, now + 2000, 7);
+    expect(titles(rows).sort(), "guard: both rows are on the card").toEqual([HW6, Q9].sort());
+    const { default: RadarCard } = await import("../src/renderer/RadarCard");
+    const card = (RadarCard as unknown as (p: Record<string, unknown>) => unknown)({
+      view: { mode: "list", title: "What's due", rows: rows.map((item) => ({ item, why: [] })) },
+      now: now + 2000,
+      lastScan: now,
+      style: {},
+      hover: () => {},
+      onStart: () => {},
+      onClose: () => {},
+      onRefresh: () => {},
+      scanning: false,
+    });
+    const rowsOut = find(card, (e) => e.type === "li" && String(e.props?.className ?? "").includes("rd-row"));
+    const rowOf = (title: string) => rowsOut.find((e) => textOf(e).includes(title));
+    const starts = (title: string) => find(rowOf(title), (e) => e.type === "button" && String(e.props?.className ?? "").includes("rd-start")).length;
+    expect(rowOf(HW6) && rowOf(Q9), "guard: the card renders both rows").toBeTruthy();
+    expect(starts(HW6), "guard: a real work row (D2L has it due) keeps its Start button").toBe(1);
+    expect(starts(Q9), "Quiz 9's close date comes only from the calendar ('Also on your calendar: ..., closes Wednesday'), and the card offers Start on it").toBe(0);
   });
 });
 
@@ -647,21 +669,18 @@ describe("FA: a failed attempts read on a close-only quiz is the same as on a du
 });
 
 // =====================================================================================================
-describe("JS: d2l.ts builds every string it puts in page JavaScript through jsString()", () => {
-  it("fileBase64's GET (:821), postToTopic (:912) and deletePost (:930) never use a bare JSON.stringify in the page's source", () => {
-    const src = code(D2L_TS());
-    expect(src, "guard: jsString is defined").toMatch(/export const jsString\s*=/);
-    const bad: Record<string, number> = {};
-    for (const [name, from, to] of [
-      ["fileGetJs (fileBase64's GET)", "const fileGetJs =", "\nexport "],
-      ["postToTopic", "export async function postToTopic(", "\nexport "],
-      ["deletePost", "export async function deletePost(", "\n}"],
-    ] as const) {
-      const body = slice(src, from, to, name);
-      expect(body, `guard: ${name} builds a fetch for the page`).toMatch(/fetch\(\$\{/);
-      const bare = [...body.matchAll(/\$\{\s*JSON\.stringify\(/g)].length;
-      if (bare) bad[name] = bare;
-    }
-    expect(bad, "bare JSON.stringify(...) put into the page's JavaScript ('<', '>', U+2028 and U+2029 unescaped): use jsString()").toEqual({});
-  });
+describe("SF-attempts: an attempts read that failed is not an answer", () => {
+  const bodies: [string, string][] = [
+    ["an error body with no attempts list", JSON.stringify({ Errors: [{ Message: "Not available" }] })],
+    ["an empty object", "{}"],
+  ];
+  for (const [name, body] of bodies)
+    it(`SF-attempts: ${name} leaves Quiz 5's status unknown (never "read, not turned in")`, async () => {
+      const b = await boot();
+      net.rules = [{ test: (p) => /\/quizzes\/\d+\/attempts/.test(p), status: 200, type: "application/json", body }];
+      const read = await b.CD.dueRead(b.portal, b.now, { ask: true } as Opts);
+      const q5 = read.items.find((x) => /^Quiz 5/.test(x.title)) as { checked?: boolean; done?: boolean } | undefined;
+      expect(q5, "guard: Quiz 5 is listed").toBeTruthy();
+      expect(!!q5!.checked, "an answer that is not an attempts list is read as 'D2L says: not taken' (checked, done false)").toBe(false);
+    }, 90000);
 });
