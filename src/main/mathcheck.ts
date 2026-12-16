@@ -578,7 +578,9 @@ function lessonResults(r: Reading, segs: Seg[]): { R: Num[]; all: Num[] } {
     // the first value right after the part's own label ("Part c: 4.5 GB is 4,500 MB ... = 10 minutes", "Part a: $600 a
     // month ... = $2,400") opens the working: the label's colon is not an "=". It stays a result only when the line
     // states no other one ("Part b: $4,500").
-    if (idx.length > 1 && idx[0] === 0 && LABEL_LEAD.test(an.gap[0])) idx = idx.slice(1);
+    // #179 round 8: unless that value is itself stated as a result (a result word right after it: "Part a: $2,300 is the
+    // expense, since 7,200 / 12 x 4 = $2,400"): then it is checked
+    if (idx.length > 1 && idx[0] === 0 && LABEL_LEAD.test(an.gap[0]) && !/^[\s,]*(?:is|are|was|were|equals?)\b/i.test(an.gap[1] ?? "")) idx = idx.slice(1);
     const R = idx.map((i) => an.ns[i]);
     if (R.length) return { R, all: an.ns };
   }
@@ -972,7 +974,13 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
         items.forEach(([s, e], k) => {
           const an = analyze(t, A.nums, s, e);
           const ev = evalPart(idxOrd![k], resultsOf(an, true, printedNums).map((i) => an.ns[i]), an.ns, true);
-          if (idxOrd![k] !== oneKey && ev.ok === null && ev.why === "rounded") return;
+          if (idxOrd![k] !== oneKey && ev.ok === null && ev.why === "rounded") {
+            // #179 round 8: skipped only when every stated result is a true decimal rounding of that part's computed
+            // value (0.56 for 0.5603); a round number or whole number near it ("-6,500" for -6,550, "4" for 4.08) is a doubt
+            const rs = resultsOf(an, true, printedNums).map((i) => an.ns[i]);
+            const isRound = (r: Num) => r.dec > 0 && !r.pct && (map.get(idxOrd![k]) ?? []).some((i) => Math.abs(r.v - Number(computed[i].toFixed(r.dec))) <= 1e-9 * Math.max(1, Math.abs(r.v)));
+            if (rs.length && rs.every(isRound)) return;
+          }
           put(idxOrd![k], ev);
         });
     } else if (n === 1 && !idxOrd) {
