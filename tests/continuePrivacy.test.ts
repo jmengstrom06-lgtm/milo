@@ -905,3 +905,66 @@ describe("a bare go never replays an untrusted last command (round 3)", () => {
     expect(leaked(w, from, /problem 3/).length, `go replays the named line: ${roads(w)}`).toBeGreaterThan(0);
   });
 });
+
+describe("a room go never joins room words (round 4)", () => {
+  const NEEDLE = /dad lost his job/;
+  for (const tail of [", um", ",", " and"]) {
+    for (const open of [true, false]) {
+      it(`room 'skip the part where dad lost his job${tail}', then a room 'go' 2 s later, lesson ${open ? "open" : "closed"}: none of the room words go anywhere`, async () => {
+        const w = await lessonUpNotWaiting();
+        const own = `skip the part where dad lost his job${tail}`;
+        await roomLine(w, own);
+        await flush();
+        if (w.pendingRef.current) await cardCountsDown(w); // (the line's own card runs first: that send is the line's, not the go's)
+        if (!open) closeLesson(w);
+        vi.advanceTimersByTime(2000);
+        const from = w.log.length;
+        await roomLine(w, "go", 1);
+        await flush();
+        if (w.pendingRef.current) await cardCountsDown(w);
+        await flush();
+        // (the line's own send, exactly as said, is the line's: only what the go adds is checked)
+        const rest = w.log.slice(from).filter((l) => !(l.args.length === 1 && l.args[0] === own));
+        const hit = (l: (typeof rest)[number]) => NEEDLE.test(JSON.stringify(l.args.filter((a) => typeof a !== "function")));
+        const out = rest.filter(hit);
+        expect(out.map((l) => l.what + " " + JSON.stringify(l.args).slice(0, 80)), `no room words go out: ${roads(w)}`).toEqual([]);
+        expect(rest.filter((l) => ["route", "runPending", "getRoute", "ai_route", "convo", "echo"].includes(l.what) && hit(l)), "nothing reached route, router, convo or echo").toEqual([]);
+        expect(rest.filter((l) => l.what === "milo" && hit(l)), "no milo.* call (ask, askStream, google.draft) carries the words").toEqual([]);
+        expect(rest.filter((l) => l.what === "joined_rest" || hit(l)), "no log line (joined_rest too) has the words").toEqual([]);
+      });
+    }
+  }
+});
+
+describe("a refused room sweep stays refused (round 4)", () => {
+  for (const how of ["named", "ptt", "room"] as GoHow[]) {
+    it(`after a refused room 'do the whole worksheet', a ${how} go only says the fixed refusal: 0 sweeps, nothing sent`, async () => {
+      const w = await refusedRoomSweep();
+      vi.advanceTimersByTime(2000);
+      const from = w.log.length;
+      const sent = sentOn(w).length;
+      const says = saysOf(w).length;
+      if (how === "named") await namedLine(w, "Milo, go", 1);
+      else if (how === "ptt") await pttLine(w, "go", 1);
+      else await roomLine(w, "go", 1);
+      await flush();
+      if (w.pendingRef.current) await cardCountsDown(w);
+      await flush();
+      expect(sweeps(w), `no sweep: ${roads(w)}`).toBe(0);
+      expect(sentOn(w).length, `nothing sent on: ${roads(w)}`).toBe(sent);
+      expect(leaked(w, from, /worksheet/), "the words go nowhere").toEqual([]);
+      expect(saysOf(w).slice(says).filter((s) => s !== SWEEP_LINE), "it only says the fixed refusal").toEqual([]);
+    });
+  }
+  it("guard: 'Milo, do problem 3' then a room 'go' 2 s later still replays it", async () => {
+    const w = await mount();
+    await namedLine(w, "Milo, do problem 3");
+    if (w.pendingRef.current) await cardCountsDown(w);
+    vi.advanceTimersByTime(2000);
+    const from = w.log.length;
+    await roomLine(w, "go", 1);
+    await flush();
+    if (w.pendingRef.current) await cardCountsDown(w);
+    expect(leaked(w, from, /problem 3/).length, `go replays the named line: ${roads(w)}`).toBeGreaterThan(0);
+  });
+});
