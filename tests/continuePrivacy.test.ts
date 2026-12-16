@@ -760,6 +760,60 @@ describe("a typed 'continue' never replays room words", () => {
   });
 });
 
+
+/** Typed "continue" (and its kin) after the room line; nothing of the room words may go anywhere. `needle` is the words. */
+const typedContinueSendsNothing = async (w: World, needle: RegExp, word = "continue") => {
+  vi.advanceTimersByTime(30000);
+  const from = w.log.length;
+  w.env.routeRef.current(word, false);
+  await flush();
+  const out = leaked(w, from, needle);
+  expect(out.map((l) => l.what + " " + JSON.stringify(l.args).slice(0, 80)), `no room words go out on a typed ${word}: ${roads(w)}`).toEqual([]);
+  expect(w.log.slice(from).filter((l) => ["getRoute", "ai_route"].includes(l.what) && needle.test(JSON.stringify(l.args))), "nothing reached the router").toEqual([]);
+};
+/** Everything a lesson is, but no answer is awaited (a lesson up, the student not asked a question right now). */
+const lessonUpNotWaiting = async () => {
+  const w = await waitingMount(K_NUM);
+  w.awaiting.current.on = false;
+  return w;
+};
+
+describe("an untrusted last command is never replayed by a typed continue (round 2)", () => {
+  it("lesson up, not waiting: room 'skip the part where dad lost his job', lesson closes, typed continue sends nothing", async () => {
+    const w = await lessonUpNotWaiting();
+    await roomLine(w, "skip the part where dad lost his job");
+    await flush();
+    closeLesson(w);
+    await typedContinueSendsNothing(w, /dad lost his job/);
+  });
+  it("lesson up, not waiting: room 'email my professor one more time about my grade', typed continue does not draft again or send the words", async () => {
+    const w = await lessonUpNotWaiting();
+    await roomLine(w, "email my professor one more time about my grade");
+    await flush();
+    closeLesson(w);
+    const draftsBefore = w.calls("milo").filter((a) => /google\.draft/.test(String(a[0]))).length;
+    await typedContinueSendsNothing(w, /email my professor|my grade/);
+    const draftsAfter = w.calls("milo").filter((a) => /google\.draft/.test(String(a[0]))).length;
+    expect(draftsAfter, "google.draft is not called again").toBe(draftsBefore);
+  });
+  it("wait ended just before: room 'um 4,500 and email my professor about it', lesson closes, typed continue sends nothing", async () => {
+    const w = await waitingMount(K_NUM);
+    w.awaiting.current.on = false; // the wait ended just before the line
+    await roomLine(w, ROOM_WORDS);
+    await flush();
+    closeLesson(w);
+    await typedContinueSendsNothing(w, /email my professor|4,500/);
+  });
+  it("no lesson: room 'tell sarah i failed the chem exam' on the reopened mic, typed continue sends nothing", async () => {
+    const w = await mount();
+    await setMode(w.e, "once", { auto: true });
+    await flush();
+    await roomLine(w, "tell sarah i failed the chem exam");
+    await flush();
+    await typedContinueSendsNothing(w, /sarah|chem exam/);
+  });
+});
+
 describe("guards", () => {
   it("said 'Milo, do the next problem' then typed 'continue' still replays it", async () => {
     const w = await mount();
@@ -772,11 +826,31 @@ describe("guards", () => {
     await flush();
     expect(leaked(w, from, /next problem/).length, `continue replays the typed line: ${roads(w)}`).toBeGreaterThan(0);
   });
-  it("a refused room 'do the whole worksheet' then typed 'continue' never sweeps", async () => {
-    const w = await refusedRoomSweep();
+  it("a room 'do the whole worksheet': typed continue / keep going / go on / resume / carry on never sweep and never send the words anywhere", async () => {
+    for (const word of ["continue", "keep going", "go on", "resume", "carry on"]) {
+      const w = await mount();
+      await setMode(w.e, "once", { auto: true });
+      await flush();
+      await roomLine(w, "do the whole worksheet");
+      if (w.pendingRef.current) await cardCountsDown(w);
+      const before = sweeps(w);
+      await typedContinueSendsNothing(w, /whole worksheet/, word);
+      expect(sweeps(w), `no sweep on a typed ${word}: ${roads(w)}`).toBe(before);
+      expect(before, "the room line itself ran no sweep").toBe(0);
+      vi.useRealTimers();
+    }
+  });
+  it("push-to-talk 'do problem 3' then typed 'continue' replays it", async () => {
+    const w = await mount();
+    await setMode(w.e, "once"); // the student's own press: not an auto reopen
+    await flush();
+    await pttLine(w, "do problem 3");
+    if (w.pendingRef.current) await cardCountsDown(w);
+    expect(w.env.lastCommandSure.current, "kept as the last command, sure").toBe(true);
     vi.advanceTimersByTime(20000);
+    const from = w.log.length;
     w.env.routeRef.current("continue", false);
     await flush();
-    expect(sweeps(w), `no sweep: ${roads(w)}`).toBe(0);
+    expect(leaked(w, from, /problem 3/).length, `continue replays the push-to-talk line: ${roads(w)}`).toBeGreaterThan(0);
   });
 });
