@@ -4675,7 +4675,7 @@ export default function App() {
     kitOpen: kitApp ? kitRef.current?.describe() || `Milo's ${kitApp} app` : undefined,
     quizOpen: !!quiz,
     lockinOn: lockOn,
-    lastCommand: lastCommand.current || undefined,
+    lastCommand: (lastCommandSure.current && lastCommand.current) || undefined, // (an untrusted line never rides in the router context)
   });
   /** Something on screen is already waiting for an answer of its own (Milo's buttons, the radar card, a problem
    *  set, the paper panel, "which class was that?"): those answer "yes" / "the second one", not the conversation. */
@@ -5502,7 +5502,7 @@ export default function App() {
         // (a lesson is open and there is no place to pick up: say so. Replaying the last request here asked for
         // the same problem again, which started the lesson over from part A.)
         else if (lessonRef.current && planRef.current) say(NOTHING_TO_RESUME).then(() => setBubble(null));
-        else if (canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current)) {
+        else if (lastCommandSure.current && canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current)) {
           resumeDepth.current++;
           try {
             routeAgain(prev, true, sureTurn && lastCommandSure.current);
