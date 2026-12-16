@@ -6806,9 +6806,12 @@ export default function App() {
       if (waitHold && !answersHim(text)) return waitRoad();
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
-        lastCommand.current = t;
-        lastCommandAt.current = Date.now();
-        lastCommandSure.current = trusted;
+        // (a no-name room line graded as his lesson answer is never kept: a typed "continue" must not replay it)
+        if (!(waitingNow && !trusted && answersHim(text))) {
+          lastCommand.current = t;
+          lastCommandAt.current = Date.now();
+          lastCommandSure.current = trusted;
+        }
         setHeard(t);
         setBubble(null);
         // (W2 round 17: an untrusted line that is his answer while he waits carries that decision with it, keyed to
