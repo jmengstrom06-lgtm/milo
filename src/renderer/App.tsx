@@ -6522,7 +6522,7 @@ export default function App() {
       };
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
-      if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && (lastCommandSure.current || !trusted)) {
+      if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && (lastCommandSure.current || !trusted)) {
         // (W2 round 12: while he waits, an answer never joins: it goes on alone and is graded; a line with no name that
         // is not one never joins either: he says how, and nothing of it leaves this Mac)
         if (waitHold && !answersHim(text)) return waitRoad();
