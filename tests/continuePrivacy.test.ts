@@ -854,3 +854,54 @@ describe("guards", () => {
     expect(leaked(w, from, /problem 3/).length, `continue replays the push-to-talk line: ${roads(w)}`).toBeGreaterThan(0);
   });
 });
+
+// ---- round 3: a bare "go" is the same road as a typed continue (App.tsx isBareGo: replays lastCommand within 60 s) ----
+type GoHow = "named" | "ptt" | "room";
+/** The "go" line on the mic, as the student or the room gives it; `i` is its line number on the mic. Nothing of the stored
+ *  room line may go anywhere after it (convo.resolve, echo, getRoute, route logs, ask, askStream, google.draft, milo.*). */
+const goSendsNothing = async (w: World, how: GoHow, needle: RegExp, i = 1) => {
+  vi.advanceTimersByTime(20000);
+  const from = w.log.length;
+  if (how === "named") await namedLine(w, "Milo, go", i);
+  else if (how === "ptt") await pttLine(w, "go", i);
+  else await roomLine(w, "go", i);
+  await flush();
+  if (w.pendingRef.current) await cardCountsDown(w);
+  const out = leaked(w, from, needle);
+  expect(out.map((l) => l.what + " " + JSON.stringify(l.args).slice(0, 80)), `no stored room words go out on a ${how} go: ${roads(w)}`).toEqual([]);
+  expect(w.log.slice(from).filter((l) => ["getRoute", "ai_route", "convo"].includes(l.what) && needle.test(JSON.stringify(l.args))), "nothing reached the router or convo").toEqual([]);
+  expect(w.log.slice(from).filter((l) => l.what === "milo" && /ask|askStream|google\.draft/.test(String(l.args[0])) && needle.test(JSON.stringify(l.args))), "no ask / askStream / google.draft").toEqual([]);
+};
+
+describe("a bare go never replays an untrusted last command (round 3)", () => {
+  it("lesson up, not waiting: room 'skip the part where dad lost his job', lesson closes, 'Milo, go' 20 s later sends nothing", async () => {
+    const w = await lessonUpNotWaiting();
+    await roomLine(w, "skip the part where dad lost his job");
+    await flush();
+    closeLesson(w);
+    await goSendsNothing(w, "named", /dad lost his job/);
+  });
+  for (const how of ["named", "ptt", "room"] as GoHow[]) {
+    it(`no lesson: room 'tell sarah i failed the chem exam' on the reopened mic, then a ${how} go sends nothing`, async () => {
+      const w = await mount();
+      await setMode(w.e, "once", { auto: true });
+      await flush();
+      await roomLine(w, "tell sarah i failed the chem exam");
+      await flush();
+      if (w.pendingRef.current) await cardCountsDown(w); // (the line's own card runs first: that send is the line's, not the go's)
+      await goSendsNothing(w, how, /sarah|chem exam/);
+    });
+  }
+  it("guard: 'Milo, do problem 3' then 'Milo, go' within 60 s replays it", async () => {
+    const w = await mount();
+    await namedLine(w, "Milo, do problem 3");
+    if (w.pendingRef.current) await cardCountsDown(w);
+    expect(w.env.lastCommandSure.current, "kept as the last command, sure").toBe(true);
+    vi.advanceTimersByTime(20000);
+    const from = w.log.length;
+    await namedLine(w, "Milo, go", 1);
+    await flush();
+    if (w.pendingRef.current) await cardCountsDown(w);
+    expect(leaked(w, from, /problem 3/).length, `go replays the named line: ${roads(w)}`).toBeGreaterThan(0);
+  });
+});
