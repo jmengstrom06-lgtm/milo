@@ -100,10 +100,15 @@ jobs:
       SHELLCHECK_OPTS: -S warning # warnings and errors block; style/info notes don't
     steps:
       - uses: actions/checkout@v4
+      # Installed from the GitHub release (the Docker Hub image hit 429 pull limits). shellcheck comes preinstalled
+      # on ubuntu-latest, so actionlint still lints the shell inside run: blocks.
       - name: actionlint
-        uses: docker://rhysd/actionlint:1.7.7
-        with:
-          args: -color
+        run: |
+          set -euo pipefail
+          curl -fsSL -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          ./actionlint -color
 
   # After the checks pass on main: GitHub builds Milo.app on a Mac, signs it, and publishes a release.
   # The installed app sees the release and updates itself.
