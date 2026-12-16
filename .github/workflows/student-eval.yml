@@ -42,7 +42,7 @@ jobs:
       run: ${{ steps.c.outputs.run }}
       mode: ${{ steps.c.outputs.mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -112,7 +112,7 @@ jobs:
       # both runs (student, then crowd) write here; the cap counts them together
       MILO_COST_LOG: ${{ github.workspace }}/cost.jsonl
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
