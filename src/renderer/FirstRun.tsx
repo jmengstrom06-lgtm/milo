@@ -6,10 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import MiloArt, { type Pose } from "./MiloArt";
 import { Confetti } from "./Effects";
 import { firstOffer } from "./decide";
-import { dayWord, goodGrade, LINES, sayCourse, sayTitle, schoolMatches, weekOf, type DueItem } from "./firstRunCore";
+import { dayWord, goodGrade, LINES, sayCourse, sayTitle, countLine, isLate, schoolMatches, weekOf, type DueItem } from "./firstRunCore";
 import { readSchool, saveSchool, scarfColor, type School } from "./schools";
 import { sfx } from "./sfx";
 import { prefetch, voiceReady } from "./voice";
+
+/** The offer: the soonest live item, else a past-due one that is not turned in (never "all caught up" over it). */
+const pickOffer = (week: DueItem[]): DueItem | null => firstOffer(week) ?? week.find((x) => isLate(x)) ?? null;
 
 export type FirstRunChoice = "do" | "help" | "teach" | "later" | "plan" | "screen";
 type Step = "hi" | "school" | "connect" | "reading" | "reveal" | "offer" | "clear" | "failed" | "unsupported";
@@ -256,8 +259,9 @@ export default function FirstRun({
       const said = data.current;
       // the lines he's about to say, made now so the reveal never waits on his voice
       void prefetch(LINES.classes(courses.length));
-      if (said.week.length) void prefetch(said.whole ? LINES.due(said.week.length) : LINES.dueSoFar);
-      const next = firstOffer(said.week);
+      const soon0 = said.week.filter((x) => !isLate(x));
+      if (soon0.length) void prefetch(said.whole ? countLine(soon0) : LINES.dueSoFar);
+      const next = pickOffer(said.week);
       if (next) void prefetch(LINES.offer(sayTitle(next.title, sayCourse(next.course)), dayWord(next.due_iso), next.kind === "closes"));
       await sleep(Math.max(0, 1600 - (Date.now() - started))); // long enough to see him read
       clearTimeout(slow);
@@ -287,7 +291,7 @@ export default function FirstRun({
         log("firstrun_full_list", { week: data.current.week.length, whole: data.current.whole });
         setFull((n) => n + 1);
         const was = stepNow.current;
-        const now: Step = firstOffer(data.current.week) ? "offer" : "clear";
+        const now: Step = pickOffer(data.current.week) ? "offer" : "clear";
         if ((was === "offer" || was === "clear") && now !== was) setStep(now);
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -313,14 +317,15 @@ export default function FirstRun({
       }
       setPose("happy");
       if (courses.length && !(await talk(LINES.classes(courses.length), r))) return;
-      if (week.length) {
-        for (let i = 1; i <= Math.min(week.length, 5); i++) {
+      const soon = week.filter((x) => !isLate(x));
+      if (soon.length) {
+        for (let i = 1; i <= Math.min(soon.length, 5); i++) {
           await sleep(200);
           if (r !== run.current) return;
           setShownDue(i);
           sfx.tick();
         }
-        if (!(await talk(whole ? LINES.due(week.length) : LINES.dueSoFar, r))) return;
+        if (!(await talk(whole ? countLine(soon) : LINES.dueSoFar, r))) return;
       }
       const g = data.current.grade;
       if (g) {
@@ -330,17 +335,21 @@ export default function FirstRun({
         if (!(await talk(LINES.grade(g.pct, sayCourse(g.name)), r))) return;
       }
       // the week as it is now: a full list that landed during the reveal is the one picked from
-      setStep(firstOffer(data.current.week) ? "offer" : "clear");
+      setStep(pickOffer(data.current.week) ? "offer" : "clear");
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
   // ---- the offer ----
-  const offerItem = firstOffer(data.current.week);
+  const offerItem = pickOffer(data.current.week);
   useEffect(() => {
     if (step === "offer" && offerItem) {
       setPose("point");
-      void talk(LINES.offer(sayTitle(offerItem.title, sayCourse(offerItem.course)), dayWord(offerItem.due_iso), offerItem.kind === "closes"));
+      const say1 = (x: DueItem) => sayTitle(x.title, sayCourse(x.course));
+      const late = data.current.week.filter((x) => isLate(x));
+      if (isLate(offerItem)) void talk(LINES.offerLate(say1(offerItem)));
+      else if (late.length) void talk(`${LINES.late(say1(late[0]))} ${LINES.offer(say1(offerItem), dayWord(offerItem.due_iso), offerItem.kind === "closes")}`);
+      else void talk(LINES.offer(say1(offerItem), dayWord(offerItem.due_iso), offerItem.kind === "closes"));
     }
     if (step === "clear") {
       // "all caught up" only when the list is whole AND the week has no work

@@ -1,7 +1,7 @@
 // The first run's words and choices, kept pure so they're tested. Every Milo line is 15 words or fewer.
 import { SCHOOLS, type School } from "./schools";
 
-export type DueItem = { title: string; course: string; due: string; due_iso?: string; kind?: string };
+export type DueItem = { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean };
 export type Grade = { name: string; grade: number | null };
 
 export const setupDone = () => {
@@ -38,14 +38,28 @@ export function schoolMatches(q: string, list: School[] = SCHOOLS, max = 6): Sch
 
 const ms = (x: DueItem) => (x.due_iso ? Date.parse(x.due_iso) : NaN);
 
-/** What's due from a few hours ago through the next 7 days, soonest first. (pure) */
+/** What's due from a few hours ago through the next 7 days, soonest first, plus anything past due that is not turned
+ *  in: a missed deadline is never dropped. (pure) */
 export function weekOf(items: DueItem[], now = Date.now()): DueItem[] {
   return items
     .filter((x) => {
       const t = ms(x);
-      return !isNaN(t) && t > now - 6 * 3600e3 && t < now + 7 * 86400e3;
+      return !isNaN(t) && ((t > now - 6 * 3600e3 && t < now + 7 * 86400e3) || isLate(x, now));
     })
     .sort((a, b) => ms(a) - ms(b));
+}
+
+/** Past due (more than a few hours) and D2L read it as not turned in (done === false; unknown is not listed). (pure) */
+export function isLate(x: DueItem, now = Date.now()): boolean {
+  const t = ms(x);
+  return !isNaN(t) && t <= now - 6 * 3600e3 && x.done === false && x.kind !== "closes";
+}
+
+/** The count line: "due" only when something in it is really due; a list of closing items only says "closing". (pure) */
+export function countLine(items: DueItem[]): string {
+  const n = items.length;
+  if (items.every((x) => x.kind === "closes")) return n === 1 ? "You've got one thing closing this week." : `You've got ${num(n)} things closing this week.`;
+  return LINES.due(n);
 }
 
 /** Their best grade, only if it's worth celebrating (an A). A bad grade is never said out loud. (pure) */
@@ -99,6 +113,8 @@ export const LINES = {
   due: (n: number) => (n === 1 ? "You've got one thing due this week." : `You've got ${num(n)} things due this week.`),
   grade: (pct: number, course: string) => `And a ${pct}% in ${course}. Nice.`,
   offer: (title: string, day: string, closes = false) => `Your ${title} ${closes ? "closes" : "is due"} ${day}. Want me to start it?`,
+  late: (title: string) => `Your ${title} is past due.`,
+  offerLate: (title: string) => `Your ${title} is past due. Want me to start it?`,
   clear: "You're all caught up. Want a plan for next week?",
   /** D2L's due list wasn't whole (it failed, or some items' status couldn't be read): never a count, never "caught up". */
   dueSoFar: "Here's what I've found due this week so far.",
