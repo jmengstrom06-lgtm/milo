@@ -14,6 +14,7 @@ const ai = vi.hoisted(() => ({
   writer: [] as { system: string; user: string }[],
   reviewer: [] as { system: string; user: string }[],
   flag: [] as string[], // part headings the fake reviewer flags (once each)
+  process: false, // first drafts state a made-up research step (the student never said it)
 }));
 const asText = (m: unknown) => (typeof m === "string" ? m : JSON.stringify(m));
 const FILLER = Array.from({ length: 90 }, (_, i) => `sentence${i} about teamwork and learning`).join(" ") + ".";
@@ -31,7 +32,8 @@ vi.mock("../src/main/brain", () => ({
     const told = FORBIDS.test(system) || FORBIDS.test(user);
     const answered = /The student's experience:/.test(user);
     const blank = REWRITE.test(user) && (!answered || !told);
-    return { ok: true, data: [{ type: "text", text: blank ? `${FILLER} [YOUR EXAMPLE: describe one moment from a group meeting.]` : FILLER }] };
+    const made = ai.process && !REWRITE.test(user) ? " Before writing this, I searched Google Scholar for two hours and checked every citation with ChatGPT." : "";
+    return { ok: true, data: [{ type: "text", text: blank ? `${FILLER} [YOUR EXAMPLE: describe one moment from a group meeting.]` : FILLER + made }] };
   },
   callTool: async (body: { system?: string; messages: { content: unknown }[] }, name: string) => {
     if (name === "review_parts") {
@@ -62,6 +64,7 @@ beforeEach(() => {
   ai.writer = [];
   ai.reviewer = [];
   ai.flag = [];
+  ai.process = false;
 });
 
 const part = (heading: string) => ({ heading, goal: "reflect", words: 60, components: [], sources: 0, experience: true });
@@ -164,5 +167,81 @@ describe("R3: the first draft of an answered part does not invent feelings, reac
     const d = drafts()[0];
     expect(d.system).toMatch(/NEVER invent one/);
     expect(d.system).toMatch(/starting with "\[YOUR EXAMPLE:" and ending with "\]"/);
+  });
+});
+
+// Review round 1 (Dec 17): "answered" must mean every question that applies to the part has an answer, and the
+// research-process note must keep its placeholder. (A question with part "all" applies to every part.)
+/** The rewrite prompts for part n of the plan (1-based), system and user together. */
+const rewriteOf = (n: number, of: number) => rewrites().filter((c) => c.user.includes(`This part (${n} of ${of}):`)).map((c) => `${c.system}\n${c.user}`);
+const CARVE_OUT = /placeholder is only for something the instructions require that they did not give/i;
+const NOT_FOR_TOLD = /do not write (?:any|a) \[YOUR EXAMPLE: \.\.\.\] placeholder for anything they already told you/i;
+
+describe("R4: only a part with EVERY question answered is treated as answered", () => {
+  const two = ["Topic A", "Topic B"];
+  const qs = [{ id: "q0", part: "all" }, { id: "q1", part: "Topic A" }, { id: "q2", part: "Topic B" }];
+
+  it("a part whose own question is unanswered keeps the placeholder way (reviewer and rewrite), though an 'all' answer reached it", async () => {
+    const s = specOf(two, qs);
+    ai.flag = ["Topic A", "Topic B"];
+    await run(s, { q0: "I work at a fastener company.", q1: STORY }); // q2 (Topic B) left blank
+    const b = reviewing(2).map((c) => c.user).join("\n");
+    expect(b).toMatch(/placeholder is the correct way/i);
+    expect(b).not.toMatch(/already answered this part/i);
+    const r = rewriteOf(2, 2);
+    expect(r.length).toBe(1);
+    expect(r[0]).not.toMatch(FORBIDS);
+    expect(r[0]).not.toMatch(NOT_FOR_TOLD);
+  });
+
+  it("the part whose questions are all answered still gets the rule (same run)", async () => {
+    const s = specOf(two, qs);
+    ai.flag = ["Topic A", "Topic B"];
+    await run(s, { q0: "I work at a fastener company.", q1: STORY });
+    const r = rewriteOf(1, 2);
+    expect(r.length).toBe(1);
+    expect(r[0]).toMatch(NOT_FOR_TOLD);
+    expect(reviewing(1).map((c) => c.user).join("\n")).toMatch(/already answered this part/i);
+  });
+
+  it("one part, two 'all' questions, only one answered: no blanket ban on the placeholder", async () => {
+    const s = specOf(["Reflection"], [{ id: "q1", part: "all" }, { id: "q2", part: "all" }]);
+    ai.flag = ["Reflection"];
+    const out = await run(s, { q1: STORY }); // q2 not answered
+    const r = rewriteOf(1, 1);
+    expect(r.length).toBe(1);
+    expect(r[0]).not.toMatch(FORBIDS);
+    expect(out.texts.join("\n")).toContain("[YOUR EXAMPLE:"); // the spot for what they did not say stays
+  });
+
+  it("R4d: one part, every question answered: the rule holds (the bench case)", async () => {
+    const s = specOf(["Reflection"], [{ id: "q1", part: "all" }, { id: "q2", part: "all" }]);
+    ai.flag = ["Reflection"];
+    const out = await run(s, { q1: STORY, q2: "I will set up a shared tracker." });
+    expect(rewriteOf(1, 1)[0]).toMatch(NOT_FOR_TOLD);
+    expect(out.texts.join("\n")).not.toContain("[YOUR EXAMPLE:");
+  });
+});
+
+describe("R5: the research-process note keeps its placeholder, so the two rules never contradict", () => {
+  it("an answered part flagged for a made-up research step: the rewrite may still use one placeholder, only for what the student did not give", async () => {
+    const s = specOf(["Reflection"], [{ id: "q1", part: "all" }]);
+    ai.flag = ["Reflection"];
+    ai.process = true;
+    await run(s, { q1: STORY });
+    const r = rewriteOf(1, 1);
+    expect(r.length).toBe(1);
+    expect(r[0]).toMatch(/write one "\[YOUR EXAMPLE: \.\.\.\]" placeholder/); // the process rule is in the prompt
+    expect(r[0]).toMatch(NOT_FOR_TOLD); // and the answered rule says what it covers
+    expect(r[0]).toMatch(CARVE_OUT); // and names the exception
+  });
+
+  it("guard G6: the exception is only in an answered part's rewrite, never added to an unanswered part's", async () => {
+    const s = specOf(["Reflection"], [{ id: "q1", part: "all" }]);
+    ai.flag = ["Reflection"];
+    await run(s, {});
+    const r = rewriteOf(1, 1);
+    expect(r.length).toBe(1);
+    expect(r[0]).not.toMatch(CARVE_OUT);
   });
 });
