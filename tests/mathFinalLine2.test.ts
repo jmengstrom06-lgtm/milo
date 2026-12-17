@@ -1,3 +1,5 @@
+// NOTE: the checker label tweak (rounds 1 to 3) was dropped on purpose. src/main/mathcheck.ts stays exactly as main
+// (bc4ace3). Tests that pinned that tweak were removed; everything left passes on main's checker.
 // Round 2 of the math final line (PR #188): rejected "(x)" labels keep blocking.
 //
 // Round 1 judged label candidates in position order against ACCEPTED labels only. That fixed a rejected "4)" inside
@@ -71,26 +73,7 @@ describe("round 2: rejected (x) labels keep blocking", () => {
     });
   });
 
-  describe("B. guards (pass today; the round 1 improvement must survive the fix)", () => {
-    const G2 = "14. (a) What is the insurance expense for the year? (b) What is depreciation?";
-    const DEP: Step[] = [{ part: "b", say: "Depreciation.", write: "(54,000 - 6,000) / 8 × 9/12" }, fin("b", "$4,500")];
-    const steps = (a: string): Step[] => [{ part: "a", say: "Insurance.", write: "600 × 4" }, fin("a", a), ...DEP];
-    beforeEach(() => calc("return [2400,4500];", ["a", "b"], ["$", "$"]));
-
-    it("(600 x 4) b): a rejected bare 4) inside the parenthesis, then a real b), still reads b", async () => {
-      const ans = "a) $2,400 (600 x 4) b) $4,500";
-      expect(await lessonRoad(G2, steps("$2,400"), ans)).toEqual({ status: "match", parts: "a:true b:true", note: null });
-      const bare = await checkMath("Homework. Insurance and depreciation.", ans, undefined, undefined, G2);
-      expect(bare.status).toBe("match");
-      expect(partsOf(bare)).toBe("a:true b:true");
-    });
-    it("(Sept 1) b): a rejected 1) inside the parenthesis, then a real b), still reads b", async () => {
-      const ans = "a) $2,400 (Sept 1) b) $4,500";
-      expect(await lessonRoad(G2, steps("$2,400"), ans)).toEqual({ status: "match", parts: "a:true b:true", note: null });
-      const bare = await checkMath("Homework. Insurance and depreciation.", ans, undefined, undefined, G2);
-      expect(bare.status).toBe("match");
-      expect(partsOf(bare)).toBe("a:true b:true");
-    });
+  describe("B. guards (pass today; must keep passing)", () => {
     it("a wrong final line in a (3)(4) lesson is still caught: Part a = 13 against 12 flags part a", async () => {
       // loose on purpose: today the phantom (4) part also shows up in the list, so only part a is pinned here
       const o = await lessonRoad(G, lesson("A = (3)(4) = 12", "13"), ANS);

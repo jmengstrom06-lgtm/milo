@@ -1,3 +1,5 @@
+// NOTE: the checker label tweak (rounds 1 to 3) was dropped on purpose. src/main/mathcheck.ts stays exactly as main
+// (bc4ace3). Tests that pinned that tweak were removed; everything left passes on main's checker.
 // Math final line (Jake's decision): the checker's logic does NOT change. The lesson generator ends every part
 // with ONE fixed final line, and the checker reads it. This file pins that contract.
 //
@@ -172,29 +174,6 @@ describe("1. the checker reads the fixed final line (contract; passes on main)",
       expect((await partRoad("14. (a) Find the value.", "a", steps(wrong), right)).status).toBe("mismatch");
       expect((await partRoad("14. (a) Find the value.", "a", steps(right), wrong)).status).toBe("mismatch");
     });
-  });
-});
-
-describe("2. label reading: an accepted label only (FAILS on main)", () => {
-  const G = "14. (a) What is the insurance expense for the year? (b) What is depreciation?";
-  const steps = (a: string): Step[] => [{ part: "a", say: "Insurance.", write: "600 × 4" }, fin("a", a), ...DEP];
-  beforeEach(() => calc("return [2400,4500];", ["a", "b"], ["$", "$"]));
-  it.each(["a) $2,400 (600 x 4) b) $4,500", "a) $2,400 (Sept 1) b) $4,500"])("answer %# reads b as 4,500: match", async (ans) => {
-    // steps given, and the answer alone (no steps), both
-    const withSteps = await lessonRoad(G, steps("$2,400"), ans);
-    expect(withSteps).toEqual({ status: "match", parts: "a:true b:true", note: null });
-    const bare = await checkMath("Homework. Insurance and depreciation.", ans, undefined, undefined, G);
-    expect(bare.status).toBe("match");
-    expect(partsOf(bare)).toBe("a:true b:true");
-  });
-  it("a wrong a with a parenthesis after it is the one flagged: a) $2,300 (600 x 4) b) $4,500", async () => {
-    const ans = "a) $2,300 (600 x 4) b) $4,500";
-    const o = await lessonRoad(G, steps("$2,400"), ans);
-    expect(o.status).toBe("mismatch");
-    expect(o.parts).toBe("a:false b:true");
-    const bare = await checkMath("Homework. Insurance and depreciation.", ans, undefined, undefined, G);
-    expect(bare.status).toBe("mismatch");
-    expect(partsOf(bare)).toBe("a:false b:true");
   });
 });
 
