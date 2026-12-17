@@ -27,7 +27,7 @@ export type ToolEntry = Readonly<{
   run: ToolRun;
   /** always false: none of these tools submits graded work or posts to D2L */
   submits: false;
-  /** true = it writes outside Milo (a calendar) and today only does so after the student's own click */
+  /** About what a tool WRITES or SUBMITS outside Milo, NOT about what is sent to the AI to answer (study and preflight send the screen to the AI). needed=false does NOT mean nothing is written outside Milo: always read `why`. Slice B must not read `needed` alone. */
   studentClick: Readonly<{ needed: boolean; why: string }>;
   /** how Milo reaches it today (all four routing layers) */
   milo: Readonly<{
@@ -81,7 +81,7 @@ export const TOOLS: readonly ToolEntry[] = deepFreeze([
       ],
     },
     submits: false,
-    studentClick: { needed: false, why: "Shows study sets inside Milo. Sends nothing anywhere." },
+    studentClick: { needed: false, why: "Shows study sets inside Milo. Writes nothing outside Milo and never submits anything." },
     milo: { intents: [], routes: [{ kind: "kit", app: "study" }], decide: ["fastDecide"] },
     buttons: [{ file: "src/renderer/kit/KitHost.tsx", calls: "window.milo.kit.study(" }],
   },
@@ -131,11 +131,11 @@ export const TOOLS: readonly ToolEntry[] = deepFreeze([
   {
     id: "preflight",
     title: "Preflight",
-    what: "Checks the work on screen against the rubric before the student submits it. Never submits.",
+    what: "Checks the work on screen, and against a rubric if given, before the student submits. Never submits.",
     workspace: "All Tools",
     run: { channels: ["milo:preflight"], claims: ["milo:preflight"], main: [{ channel: "milo:preflight", file: "src/main/brain.ts", fn: "preflightCheck" }] },
     submits: false,
-    studentClick: { needed: false, why: "Only reads the screen and a rubric the student copied. Never submits." },
+    studentClick: { needed: false, why: "Reads the screen and a rubric the student copied. Never submits or changes the work." },
     milo: { intents: ["checkwork"], routes: [{ kind: "checkwork" }], decide: [] },
     buttons: [],
   },
@@ -146,7 +146,7 @@ export const TOOLS: readonly ToolEntry[] = deepFreeze([
     workspace: "Research",
     run: { channels: ["milo:research", "milo:research-stop"], claims: ["milo:research"], main: [{ channel: "milo:research", file: "src/main/research.ts", fn: "research" }] },
     submits: false,
-    studentClick: { needed: false, why: "Only looks things up. Sends nothing for the student." },
+    studentClick: { needed: false, why: "Only looks things up. Never posts or sends anything as the student." },
     milo: { intents: ["research"], routes: [{ kind: "research" }], decide: [] },
     buttons: [],
   },
