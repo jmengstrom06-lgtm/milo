@@ -865,14 +865,14 @@ ipcMain.handle("milo:part-do", async (_e, a: { problem?: unknown; topic?: unknow
     bb("lesson", "part_do", { ok: false, part, ms: Date.now() - t0, why: r.ok ? "not_enough_text" : "ai" });
     return { ok: false as const, why: r.ok ? "not_enough_text" : "ai" };
   }
-  const steps = r.data.steps.filter((s) => s && typeof s.say === "string" && s.say.trim()).slice(0, 5).map((s) => ({ say: String(s.say), write: String(s.write ?? "") }));
+  const steps = r.data.steps.filter((s) => s && typeof s.say === "string" && s.say.trim()).slice(0, 5).map((s) => ({ say: String(s.say), write: String(s.write ?? ""), ...(s.result !== undefined && s.result !== null && String(s.result).trim() ? { result: String(s.result) } : {}) }));
   const answer = String(r.data.answer ?? "");
   // Always the calculator. (Dec 8 to 9: a shortcut here let a part's answer stand on the check its lesson had
   // already passed, to save about four seconds. Three independent reviews each found wrong answers it would have
   // handed over as checked: matching sets of numbers cannot tell a right answer from a wrong one built from the
   // same numbers. It is gone. Speed for this comes from somewhere that cannot be wrong.)
   // the same calculator check a lesson gets; a mismatch means the caller looks again the full way (never a wrong answer said as checked)
-  const v = await checkMath(`${a.topic ?? ""}\n${problem}\nPart ${part}:\n${steps.map((s) => s.write || s.say).join("\n")}`, answer, undefined, undefined, problem, { steps: steps.map((s) => ({ ...s, part })) }).catch(() => ({ status: "unchecked" as const }));
+  const v = await checkMath(`${a.topic ?? ""}\n${problem}\nPart ${part}:\n${steps.map((s) => s.write || s.say).join("\n")}`, answer, undefined, undefined, problem, { steps: steps.map((s) => ({ ...s, part })), mode }).catch(() => ({ status: "unchecked" as const }));
   bb("lesson", "part_do", { ok: v.status !== "mismatch", part, steps: steps.length, math: v.status, ms: Date.now() - t0 });
   if (v.status === "mismatch" || !steps.length) return { ok: false as const, why: "math" };
   // could not be checked (the calculator was not available): he says so, as a lesson does
@@ -961,7 +961,7 @@ async function lookFull(shot: Shot, cursor: { x: number; y: number }, mode: Mode
   // Math and science checker: work the answer out in code before saying it. Wrong? Redo it with the computed value.
   const L = lesson.data;
   if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
-    const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? ""), { steps: L.steps }).catch(() => ({ status: "unchecked" as const }));
+    const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? ""), { steps: L.steps, mode }).catch(() => ({ status: "unchecked" as const }));
     if (v.status === "mismatch" && v.computed) {
       const redo = await teachFromScreen(small.b64, small.size, mode, `${request}\n(A calculator check of this problem computed ${mathHint(v)}, which doesn't match the lesson or "${L.answer}". Re-work it carefully. If the calculator is right, fix your steps and answer.)`, {
         pointer,
@@ -1028,7 +1028,7 @@ async function lookStreamed(prep: Prep, cursor: { x: number; y: number }, mode: 
       const extra: { say: string; write: string }[] = [];
       // the math checker, as today; he is already talking, so a fix is said as one more line, never a silent swap
       if (L.found && L.answer && isQuantitative(`${L.topic} ${L.steps.map((s) => s.write).join(" ")}`, L.answer)) {
-        const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? ""), { steps: L.steps }).catch(() => ({ status: "unchecked" as const }));
+        const v: MathVerdict = await checkMath(`${L.topic}. ${L.steps.map((s) => `${s.say} ${s.write}`).join(" ")}`, L.answer, small.b64, undefined, String(L.problem_text ?? ""), { steps: L.steps, mode }).catch(() => ({ status: "unchecked" as const }));
         let fixed = false;
         if (v.status === "mismatch" && v.computed) {
           bb("cost", "extra_call", { why: "math_redo", call: "lesson" });

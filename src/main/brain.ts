@@ -108,7 +108,7 @@ export const TEACH_TOOL = {
           type: "object",
           properties: {
             part: { type: "string", description: "The printed label of the part this step covers ('a', 'b', 'c'). Empty when the problem has no printed parts." },
-            result: { type: "string", description: "The number this step concludes, digits only, no units; omit when the step concludes no number." },
+            result: { type: "string", description: "The part's FINAL answer as a number (digits only, no units), only on the step that states it. Omit it on every other step, including steps that conclude a middle number." },
             say: { type: "string", description: "What Milo says out loud for this step. One or two casual sentences." },
             write: {
               type: "string",
@@ -430,7 +430,7 @@ export const DO_PART_TOOL = {
           type: "object",
           properties: {
             part: { type: "string", description: "The printed label of the part this step covers ('a', 'b', 'c'). Empty when the problem has no printed parts." },
-            result: { type: "string", description: "The number this step concludes, digits only, no units; omit when the step concludes no number." },
+            result: { type: "string", description: "The part's FINAL answer as a number (digits only, no units), only on the step that states it. Omit it on every other step, including steps that conclude a middle number." },
             say: { type: "string", description: "One or two short spoken sentences for this step (no symbols, numbers in words if it reads better)." },
             write: { type: "string", description: "What goes in the notebook: the rule in a few words, the formula with the problem's own numbers, and what it gives. Two or three short lines (\\n between)." },
           },
@@ -465,7 +465,7 @@ export const partToolFor = (mode: Mode) =>
           },
         },
       };
-export async function doPartFromText(a: { problem: string; topic: string; part: string; taught: string; mode?: Mode }): Promise<ApiOk<{ ok: boolean; steps: { say: string; write: string }[]; answer: string }> | ApiErr> {
+export async function doPartFromText(a: { problem: string; topic: string; part: string; taught: string; mode?: Mode }): Promise<ApiOk<{ ok: boolean; steps: { say: string; write: string; result?: string }[]; answer: string }> | ApiErr> {
   const mode: Mode = a.mode === "teach" || a.mode === "help" ? a.mode : "do";
   // (a part filled in a teach or hint lesson keeps that lesson's mode: the student still makes the last move)
   const task =
@@ -476,7 +476,7 @@ export async function doPartFromText(a: { problem: string; topic: string; part: 
 ${task}
 Keep "say" lines short and natural for text-to-speech (no LaTeX, no symbols). Never mention screenshots, and never say you can't see the problem.`;
   const tool = partToolFor(mode);
-  const r = await callTool<{ ok: boolean; steps: { say: string; write: string }[]; answer: string }>(
+  const r = await callTool<{ ok: boolean; steps: { say: string; write: string; result?: string }[]; answer: string }>(
     {
       max_tokens: 800,
       system,
