@@ -968,3 +968,92 @@ describe("a refused room sweep stays refused (round 4)", () => {
     expect(leaked(w, from, /problem 3/).length, `go replays the named line: ${roads(w)}`).toBeGreaterThan(0);
   });
 });
+
+// ---- round 5: nothing joins or merges onto an untrusted room line (App.tsx joined_rest, merged_into_last_command) ----
+describe("nothing joins or merges onto an untrusted room line (round 5)", () => {
+  const NEEDLE = /dad lost his job/;
+  const BASE = "skip the part where dad lost his job";
+  const ENDINGS = [", um", " and", " so", ""];
+  const SECONDS = ["continue", "keep going", "just go", "yes", "okay", "do that", "..."];
+  for (const tail of ENDINGS) {
+    for (const second of SECONDS) {
+      for (const ms of [2000, 7000, 12000]) {
+        for (const open of [true, false]) {
+          it(`room '${BASE}${tail}', room '${second}' ${ms / 1000} s later, lesson ${open ? "open" : "closed"}: none of the stored words go anywhere`, async () => {
+            const w = await lessonUpNotWaiting();
+            const own = `${BASE}${tail}`;
+            await roomLine(w, own);
+            await flush();
+            if (w.pendingRef.current) await cardCountsDown(w); // (the line's own card runs first: that send is the line's)
+            if (!open) closeLesson(w);
+            // (the first line is still the running command, as when it is slow: App's merge reads lastRun, which the
+            // harness's instant routeNow clears)
+            w.env.lastRun.current = { text: own, at: Date.now(), sure: false };
+            vi.advanceTimersByTime(ms);
+            const from = w.log.length;
+            await roomLine(w, second, 1);
+            await flush();
+            if (w.pendingRef.current) await cardCountsDown(w);
+            await flush();
+            const rest = w.log.slice(from).filter((l) => !(l.args.length === 1 && l.args[0] === own));
+            const hit = (l: (typeof rest)[number]) => NEEDLE.test(JSON.stringify(l.args.filter((a) => typeof a !== "function")));
+            expect(rest.filter(hit).map((l) => l.what + " " + JSON.stringify(l.args).slice(0, 80)), `no stored room words go out: ${roads(w)}`).toEqual([]);
+            expect(rest.filter((l) => l.what === "joined_rest" || l.what === "merged_into_last_command"), "no join or merge was logged").toEqual([]);
+          });
+        }
+      }
+    }
+  }
+  it("room 'open my chem, um' then room 'notes' 2 s later: 'notes' is handled alone, no stored words are sent", async () => {
+    const w = await mount();
+    await setMode(w.e, "once", { auto: true });
+    await flush();
+    await roomLine(w, "open my chem, um");
+    await flush();
+    if (w.pendingRef.current) await cardCountsDown(w);
+    w.env.lastRun.current = { text: "open my chem, um", at: Date.now(), sure: false };
+    vi.advanceTimersByTime(2000);
+    const from = w.log.length;
+    await roomLine(w, "notes", 1);
+    await flush();
+    if (w.pendingRef.current) await cardCountsDown(w);
+    await flush();
+    const rest = w.log.slice(from);
+    expect(rest.filter((l) => /open my chem/.test(JSON.stringify(l.args.filter((a) => typeof a !== "function")))), `no stored words: ${roads(w)}`).toEqual([]);
+    expect(rest.some((l) => l.args.some((a) => a === "notes")), `'notes' went on alone: ${roads(w)}`).toBe(true);
+  });
+});
+
+describe("guards: a trusted stored line still joins and replays (round 5)", () => {
+  it("push-to-talk 'open my chem, um' + push-to-talk 'notes' joins to 'open my chem notes'", async () => {
+    const w = await mount();
+    await setMode(w.e, "once");
+    await flush();
+    await pttLine(w, "open my chem, um");
+    if (w.pendingRef.current) await cardCountsDown(w);
+    vi.advanceTimersByTime(2000);
+    await pttLine(w, "notes", 1);
+    await flush();
+    expect(w.calls("setPendingCmd").some((a) => a[0] === "open my chem notes"), `joined: ${roads(w)}`).toBe(true);
+  });
+  it("'Milo, open my chem, um' + 'notes' joins to 'open my chem notes'", async () => {
+    const w = await mount();
+    await namedLine(w, "Milo, open my chem, um");
+    if (w.pendingRef.current) await cardCountsDown(w);
+    vi.advanceTimersByTime(2000);
+    await pttLine(w, "notes", 1);
+    await flush();
+    expect(w.calls("setPendingCmd").some((a) => /open my chem notes/.test(String(a[0]))), `joined: ${roads(w)}`).toBe(true);
+  });
+  it("trusted 'Milo, do problem 3' + room 'go' still replays it", async () => {
+    const w = await mount();
+    await namedLine(w, "Milo, do problem 3");
+    if (w.pendingRef.current) await cardCountsDown(w);
+    vi.advanceTimersByTime(2000);
+    const from = w.log.length;
+    await roomLine(w, "go", 1);
+    await flush();
+    if (w.pendingRef.current) await cardCountsDown(w);
+    expect(leaked(w, from, /problem 3/).length, `go replays: ${roads(w)}`).toBeGreaterThan(0);
+  });
+});
