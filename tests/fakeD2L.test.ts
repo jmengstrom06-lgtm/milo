@@ -434,25 +434,53 @@ describe("Milo's D2L code reads the fake D2L", () => {
     expect(snapshotText(all, t)).toContain(`due in the next 7 days (today through a week out) ${counts.week}.`);
   }, 30000);
 
-  it("RC3 due list: turn-in status is marked fresh per class, only for classes just read (no extra reads)", async () => {
+  it("RC3 due list: a cold read knows turn-in status, lists overdue work not turned in, never turned-in work (no extra reads)", async () => {
     const { dueRead, forgetClasses, readClasses } = await import("../src/main/classData");
+    const { shortName } = await import("../src/main/d2l");
+    // the seed's truth: every visible item per class, and what was turned in
+    const seedItems = new Set<string>();
+    const turnedIn: string[] = [];
+    for (const c of COURSES) {
+      const course = shortName(c.name, c.code);
+      for (const a of c.assignments) if (!a.hidden) seedItems.add(`${course}|${a.name}`);
+      for (const a of c.assignments) if (a.submitted) turnedIn.push(a.name);
+      for (const q of c.quizzes) if (q.active !== false) seedItems.add(`${course}|${q.name}`);
+      for (const f of c.forums) for (const tp of f.topics) seedItems.add(`${course}|${tp.name}`);
+    }
+    expect(turnedIn).toEqual(expect.arrayContaining(["Reflection Journal 3"])); // due 2 days ago, turned in
     forgetClasses();
+    const r0 = d2l.state().requests.length;
     const cold = await dueRead(portal);
+    const coldReqs = d2l.state().requests.slice(r0);
     expect(cold.items.length).toBeGreaterThan(0);
-    expect(cold.items.some((x) => x.checked)).toBe(false); // nothing read fresh: no status claimed
+    // turn-in status read with GETs only, from every listed class's dropbox folders
+    expect(coldReqs.every((q) => q.method === "GET")).toBe(true);
+    const folderReads = new Set(coldReqs.map((q) => q.path.match(/\/d2l\/api\/le\/[^/]+\/(\d+)\/dropbox\/folders\/$/)?.[1]).filter(Boolean));
+    expect(folderReads.size).toBe(new Set(cold.items.map((x) => x.course)).size);
+    expect(cold.items.every((x) => x.checked)).toBe(true); // status known for every class whose folders it read
+    // overdue and not turned in: listed as past due on a cold read
+    const lab3 = cold.items.find((x) => x.title === "Lab 3: Minerals Worksheet");
+    expect(lab3).toMatchObject({ course: "Understanding the Earth Lab", done: false, checked: true });
+    expect(lab3!.due_iso! < localIso(new Date())).toBe(true);
+    // turned in: never listed
+    expect(cold.items.some((x) => x.done === true)).toBe(false);
+    expect(cold.items.filter((x) => turnedIn.includes(x.title))).toEqual([]);
+    // nothing invented: every listed item is in the seed, in its own class
+    expect(cold.items.filter((x) => !seedItems.has(`${x.course}|${x.title}`))).toEqual([]);
     const reads = d2l.state().requests.length;
     await dueRead(portal);
     expect(d2l.state().requests.length - reads).toBeLessThanOrEqual(2); // the calendar (and courses), nothing per class
     await readClasses(portal, "calc", { fresh: true });
     const one = await dueRead(portal);
-    expect([...new Set(one.items.filter((x) => x.checked).map((x) => x.course))]).toEqual(["Calculus I"]); // per class
+    expect(one.items.every((x) => x.checked)).toBe(true); // a class read in full keeps its status; the rest stay known
+    expect(one.items.map((x) => x.title).sort()).toEqual(cold.items.map((x) => x.title).sort());
     await readClasses(portal, "all classes", { fresh: true });
     const warm = await dueRead(portal);
     expect(warm.items.every((x) => x.checked)).toBe(true);
     expect(warm.covers.to - warm.covers.from).toBe(61 * 86400e3);
-    // the only additions: past-due work D2L says wasn't turned in (shown for a week once turn-ins are read)
-    const extra = warm.items.filter((x) => !cold.items.some((y) => y.title === x.title));
-    expect(extra.map((x) => [x.title, x.done])).toEqual([["Lab 3: Minerals Worksheet", false]]);
+    // the cold read already showed what a full read of every class shows: nothing added, nothing dropped
+    expect(warm.items.map((x) => x.title).sort()).toEqual(cold.items.map((x) => x.title).sort());
+    expect(warm.items.find((x) => x.title === "Lab 3: Minerals Worksheet")?.done).toBe(false);
   }, 30000);
 
   it("assignments: instructions, rubric (best level), attachment file", async () => {

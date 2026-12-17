@@ -6,10 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import MiloArt, { type Pose } from "./MiloArt";
 import { Confetti } from "./Effects";
 import { firstOffer } from "./decide";
-import { dayWord, goodGrade, LINES, sayCourse, sayTitle, schoolMatches, weekOf, type DueItem } from "./firstRunCore";
+import { dayWord, goodGrade, LINES, sayCourse, sayTitle, countLine, hasUnknownLate, isLate, schoolMatches, weekOf, type DueItem } from "./firstRunCore";
 import { readSchool, saveSchool, scarfColor, type School } from "./schools";
 import { sfx } from "./sfx";
 import { prefetch, voiceReady } from "./voice";
+
+/** The offer: the soonest live item, else a past-due one that is not turned in (never "all caught up" over it). */
+const pickOffer = (week: DueItem[]): DueItem | null => firstOffer(week) ?? week.find((x) => isLate(x)) ?? null;
 
 export type FirstRunChoice = "do" | "help" | "teach" | "later" | "plan" | "screen";
 type Step = "hi" | "school" | "connect" | "reading" | "reveal" | "offer" | "clear" | "failed" | "unsupported";
@@ -53,8 +56,10 @@ export default function FirstRun({
   const [ready, setReady] = useState(false); // account up, so his real voice works
   const t0 = useRef(Date.now());
   const run = useRef(0); // bumps when the step changes, so an old sequence stops talking
+  const stepNow = useRef<Step>("hi"); // the step right now, for handlers made once (the full list)
   const setStep = (s: Step) => {
     run.current++;
+    stepNow.current = s;
     setStepState(s);
     log("firstrun_step", { step: s, s: Math.round((Date.now() - t0.current) / 1000) });
   };
@@ -199,7 +204,10 @@ export default function FirstRun({
 
   // ---- reading: live, one class at a time ----
   const [found, setFound] = useState<string[]>([]);
-  const data = useRef<{ courses: Course[]; week: DueItem[]; grade: { name: string; pct: number } | null; gradesIn: boolean }>({ courses: [], week: [], grade: null, gradesIn: false });
+  // whole: D2L's due list came back in full (it answered, and no item's status was left unread): only then is the week
+  // stated as a count or "all caught up"
+  /** `fullIn`: the full list (onD2lDueLater) has landed: the course read-out never overwrites it with the cut answer. */
+  const data = useRef<{ courses: Course[]; week: DueItem[]; whole: boolean; grade: { name: string; pct: number } | null; gradesIn: boolean; fullIn?: boolean }>({ courses: [], week: [], whole: false, grade: null, gradesIn: false });
   useEffect(() => {
     if (step !== "reading") return;
     const r = run.current;
@@ -238,19 +246,29 @@ export default function FirstRun({
         sfx.tick();
         await sleep(260);
       }
-      const week = dr && dr.ok ? weekOf(dr.items) : [];
       data.current.courses = courses;
-      data.current.week = week;
+      // the first answer's week, unless the full list (onD2lDueLater) landed while he was reading the classes out: a
+      // cut list never overwrites the whole one
+      const week = dr && dr.ok ? weekOf([...dr.items, ...(dr.closing ?? [])]) : [];
+      // a past due item with no status read is unknown: the list is not whole (never "all caught up" over it)
+      const whole = !!dr && dr.ok && !((dr.pending ?? 0) > 0) && !hasUnknownLate([...dr.items, ...(dr.closing ?? [])]);
+      if (!data.current.fullIn) {
+        data.current.week = week;
+        data.current.whole = whole;
+      }
+      // what the reveal will say: the full list if it already landed
+      const said = data.current;
       // the lines he's about to say, made now so the reveal never waits on his voice
       void prefetch(LINES.classes(courses.length));
-      if (week.length) void prefetch(LINES.due(week.length));
-      const next = firstOffer(week);
-      if (next) void prefetch(LINES.offer(sayTitle(next.title, sayCourse(next.course)), dayWord(next.due_iso)));
+      const soon0 = said.week.filter((x) => !isLate(x));
+      if (soon0.length) void prefetch(said.whole ? countLine(soon0) : LINES.dueSoFar);
+      const next = pickOffer(said.week);
+      if (next) void prefetch(LINES.offer(sayTitle(next.title, sayCourse(next.course)), dayWord(next.due_iso), next.kind === "closes"));
       await sleep(Math.max(0, 1600 - (Date.now() - started))); // long enough to see him read
       clearTimeout(slow);
       clearTimeout(giveUp);
       if (r !== run.current) return;
-      log("firstrun_read", { classes: courses.length, week: week.length, s: Math.round((Date.now() - t0.current) / 1000) });
+      log("firstrun_read", { classes: courses.length, week: said.week.length, whole: said.whole, s:  Math.round((Date.now() - t0.current) / 1000) });
       setStep("reveal");
     })();
     return () => {
@@ -260,6 +278,27 @@ export default function FirstRun({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
+  // the full list, when the read above answered before every status read was over (`pending`): the week and "whole"
+  // catch up, so a list said as "so far" is never later counted as whole. A step already picked (offer or clear) is
+  // picked again from the NEW week: work that just landed is offered, never shown under "You're all caught up". During
+  // the reading and the reveal nothing changes here: the reveal picks from data.current when it ends.
+  const [, setFull] = useState(0);
+  useEffect(
+    () =>
+      window.milo.onD2lDueLater?.((full) => {
+        data.current.week = weekOf([...full.items, ...(full.closing ?? [])]);
+        data.current.whole = !((full.pending ?? 0) > 0) && !hasUnknownLate([...full.items, ...(full.closing ?? [])]);
+        data.current.fullIn = true;
+        log("firstrun_full_list", { week: data.current.week.length, whole: data.current.whole });
+        setFull((n) => n + 1);
+        const was = stepNow.current;
+        const now: Step = pickOffer(data.current.week) ? "offer" : "clear";
+        if ((was === "offer" || was === "clear") && now !== was) setStep(now);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   // ---- the reveal ----
   const [shownClasses, setShownClasses] = useState(0);
   const [shownDue, setShownDue] = useState(0);
@@ -267,7 +306,7 @@ export default function FirstRun({
   useEffect(() => {
     if (step !== "reveal") return;
     const r = run.current;
-    const { courses, week } = data.current;
+    const { courses, week, whole } = data.current;
     void (async () => {
       setShownClasses(0);
       setShownDue(0);
@@ -279,14 +318,15 @@ export default function FirstRun({
       }
       setPose("happy");
       if (courses.length && !(await talk(LINES.classes(courses.length), r))) return;
-      if (week.length) {
-        for (let i = 1; i <= Math.min(week.length, 5); i++) {
+      const soon = week.filter((x) => !isLate(x));
+      if (soon.length) {
+        for (let i = 1; i <= Math.min(soon.length, 5); i++) {
           await sleep(200);
           if (r !== run.current) return;
           setShownDue(i);
           sfx.tick();
         }
-        if (!(await talk(LINES.due(week.length), r))) return;
+        if (!(await talk(whole ? countLine(soon) : LINES.dueSoFar, r))) return;
       }
       const g = data.current.grade;
       if (g) {
@@ -295,21 +335,28 @@ export default function FirstRun({
         sfx.chime();
         if (!(await talk(LINES.grade(g.pct, sayCourse(g.name)), r))) return;
       }
-      setStep(firstOffer(week) ? "offer" : "clear");
+      // the week as it is now: a full list that landed during the reveal is the one picked from
+      setStep(pickOffer(data.current.week) ? "offer" : "clear");
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
   // ---- the offer ----
-  const offerItem = firstOffer(data.current.week);
+  const offerItem = pickOffer(data.current.week);
   useEffect(() => {
     if (step === "offer" && offerItem) {
       setPose("point");
-      void talk(LINES.offer(sayTitle(offerItem.title, sayCourse(offerItem.course)), dayWord(offerItem.due_iso)));
+      const say1 = (x: DueItem) => sayTitle(x.title, sayCourse(x.course));
+      const late = data.current.week.filter((x) => isLate(x));
+      if (isLate(offerItem)) void talk(LINES.offerLate(say1(offerItem)));
+      else if (late.length) void talk(`${LINES.late(say1(late[0]))} ${LINES.offer(say1(offerItem), dayWord(offerItem.due_iso), offerItem.kind === "closes")}`);
+      else void talk(LINES.offer(say1(offerItem), dayWord(offerItem.due_iso), offerItem.kind === "closes"));
     }
     if (step === "clear") {
-      setPose("happy");
-      void talk(LINES.clear);
+      // "all caught up" only when the list is whole AND the week has no work
+      const caughtUp = data.current.whole && !data.current.week.length;
+      setPose(caughtUp ? "happy" : "idle");
+      void talk(caughtUp ? LINES.clear : LINES.notWhole);
     }
     if (step === "unsupported") {
       setPose("idle");
@@ -372,7 +419,10 @@ export default function FirstRun({
     return i < 0 ? 100 : Math.round(((i + 1) / order.length) * 100);
   })();
 
-  const { courses, week } = data.current;
+  const { courses, week, whole } = data.current;
+  // the rows match the count line: the count is over the not-late items; late ones are shown apart, as past due
+  const soonRows = week.filter((x) => !isLate(x));
+  const lateRows = week.filter((x) => isLate(x));
   return (
     <div className={`fr ${shifted ? "fr--left" : ""}`} style={{ "--fr-accent": accent } as React.CSSProperties}>
       <div className="fr-glow" />
@@ -499,10 +549,16 @@ export default function FirstRun({
 
           {(step === "reveal" || step === "offer" || step === "clear") && (
             <div className="fr-step">
-              {step === "clear" && (
+              {step === "clear" && data.current.whole && !data.current.week.length && (
                 <>
                   <div className="fr-big">You're all caught up</div>
                   <p className="fr-sub">Nothing's due in the next 7 days.</p>
+                </>
+              )}
+              {step === "clear" && !(data.current.whole && !data.current.week.length) && (
+                <>
+                  <div className="fr-big">I couldn't read all your due dates yet</div>
+                  <p className="fr-sub">Ask me &ldquo;what&rsquo;s due&rdquo; in a minute.</p>
                 </>
               )}
               {courses.length > 0 && <div className="fr-kicker">YOUR CLASSES</div>}
@@ -515,11 +571,11 @@ export default function FirstRun({
                   </div>
                 ))}
               </div>
-              {(shownDue > 0 || step !== "reveal") && week.length > 0 && (
+              {(shownDue > 0 || step !== "reveal") && soonRows.length > 0 && (
                 <>
-                  <div className="fr-kicker">DUE THIS WEEK</div>
+                  <div className="fr-kicker">{soonRows.every((x) => x.kind === "closes") ? LINES.closingHead : LINES.dueHead}</div>
                   <div className="fr-due">
-                    {week.slice(0, step === "reveal" ? shownDue : 5).map((x) => {
+                    {soonRows.slice(0, step === "reveal" ? shownDue : 5).map((x) => {
                       const hot = x.due_iso ? Date.parse(x.due_iso) - Date.now() < 48 * 3600e3 : false;
                       const isOffer = step === "offer" && offerItem && x.title === offerItem.title && x.course === offerItem.course;
                       return (
@@ -532,7 +588,26 @@ export default function FirstRun({
                         </div>
                       );
                     })}
-                    {week.length > 5 && step !== "reveal" && <div className="fr-more">+{week.length - 5} more</div>}
+                    {whole && soonRows.length > 5 && step !== "reveal" && <div className="fr-more">+{soonRows.length - 5} more</div>}
+                  </div>
+                </>
+              )}
+              {(shownDue > 0 || step !== "reveal") && lateRows.length > 0 && (
+                <>
+                  <div className="fr-kicker">{LINES.pastDue}</div>
+                  <div className="fr-due">
+                    {lateRows.map((x) => {
+                      const isOffer = step === "offer" && offerItem && x.title === offerItem.title && x.course === offerItem.course;
+                      return (
+                        <div key={x.course + x.title} className={`fr-due__row ${isOffer ? "fr-due__row--offer" : ""}`}>
+                          <div>
+                            <b>{x.title}</b>
+                            <span>{x.course}</span>
+                          </div>
+                          <em className="fr-hot">past due</em>
+                        </div>
+                      );
+                    })}
                   </div>
                 </>
               )}

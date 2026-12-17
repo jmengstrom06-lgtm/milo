@@ -74,7 +74,7 @@ import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, t
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
 import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
-import { dueRead, forgetClasses, gradeAnswer, readClasses, syllabusFor } from "./classData";
+import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusFor, type DueResult } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
@@ -486,7 +486,7 @@ ipcMain.handle("milo:convo-resolve", (_e, text: string, portal?: string, local?:
   });
 });
 type ConvoNote = { portal?: string } & (
-  | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; days?: number | null }
+  | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; checking?: number; days?: number | null }
   | { type: "did"; what: string }
   | { type: "doc"; kind: "doc" | "worksheet" | "guide" | "paper"; title: string; url?: string }
   | { type: "item"; title: string; course?: string; due?: string });
@@ -502,7 +502,7 @@ ipcMain.on("milo:convo-note", async (_e, n: ConvoNote) => {
   else if (n.type === "doc") convo.focusDoc(n.kind, String(n.title ?? ""), n.url ?? null);
   else if (n.type === "list" && Array.isArray(n.items)) {
     const id = await ids(n.items.map((x) => x?.course));
-    convo.showed({ kind: n.kind === "rows" ? "rows" : "due", items: n.items.map((x) => ({ title: String(x.title ?? ""), course: x.course ?? null, courseId: id(x.course), due: x.due ?? null, kind: x.kind ?? null })), total: Number(n.total) || undefined, days: n.days === null || n.days === undefined ? null : Number(n.days) });
+    convo.showed({ kind: n.kind === "rows" ? "rows" : "due", items: n.items.map((x) => ({ title: String(x.title ?? ""), course: x.course ?? null, courseId: id(x.course), due: x.due ?? null, kind: x.kind ?? null })), total: Number(n.total) || undefined, checking: Number(n.checking) || undefined, days: n.days === null || n.days === undefined ? null : Number(n.days) });
   } else if (n.type === "item") {
     const id = await ids([n.course]);
     convo.focusItem({ title: String(n.title ?? ""), course: n.course ?? null, courseId: id(n.course), due: n.due ?? null });
@@ -2178,12 +2178,24 @@ ipcMain.handle("milo:d2l-courses", async (_e, portal: string) => {
     return { ok: false as const, signin: e instanceof SignInNeeded, text: (e as Error).message };
   }
 });
-ipcMain.handle("milo:d2l-due", async (_e, portal: string) => {
+ipcMain.handle("milo:d2l-due", async (e, portal: string, opts?: { quick?: boolean; brief?: boolean } | null) => {
+  // quick = a spoken "what's due": "Checking D2L…" within a second, and an honest answer by 3 s ("D2L is slow": the
+  // read goes on, and asking again gets that same read the moment it lands). brief = the morning brief. Both are a
+  // student asking: anything due within 48 h gets its turn-in status read again (classData ASK_FRESH_MS). An answer
+  // with items whose status is still being read (`pending`: a quick read's deadline, or any read's status cutoff)
+  // never states them as due; the full list follows on "milo:d2l-due-later" when those reads are over.
+  const quick = !!opts?.quick;
+  // `closing`: quizzes that only say when they close (their attempts read), apart from the due list
+  const later = (full: DueResult) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-later", { items: full.items, covers: full.covers, pending: full.pending, ...(full.closing ? { closing: full.closing } : {}) });
+  // a read with no deadline (the brief, the first run, a background scan) that hits the status cutoff answers with
+  // `pending` too (never stating its list as whole): its full list follows the same way
+  const o = quick ? { progress: (t: string) => !e.sender.isDestroyed() && e.sender.send("milo:d2l-due-progress", t), deadlineMs: 3000, later } : opts?.brief ? { ask: true, later } : { later };
   try {
-    const r = await dueRead(String(portal)); // the class store: same items and counts as every other answer
-    return { ok: true as const, items: r.items, covers: r.covers };
-  } catch (e) {
-    return { ok: false as const, signin: e instanceof SignInNeeded, text: (e as Error).message };
+    const r = await dueRead(String(portal), Date.now(), o); // the class store: same items and counts as every other answer
+    return { ok: true as const, items: r.items, covers: r.covers, pending: r.pending, ...(r.closing ? { closing: r.closing } : {}) };
+  } catch (err) {
+    const text = (err as Error).message;
+    return { ok: false as const, signin: err instanceof SignInNeeded, text, ...(text === SLOW_D2L ? { timeout: true as const } : {}) };
   }
 });
 ipcMain.handle("milo:syllabus", async (_e, course: string) => {

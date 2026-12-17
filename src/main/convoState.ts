@@ -32,7 +32,9 @@ const MAX_ACTIONS = 6;
 export type Entity = { title: string; id?: string | number | null; courseId?: ClassId | null; course?: string | null; kind?: string | null; due?: string | null };
 export type DocKind = "doc" | "worksheet" | "guide" | "draft" | "paper";
 export type Turn = { who: "student" | "milo"; text: string; at: number };
-export type ListShown = { kind: "due" | "rows"; items: Entity[]; total: number; days?: number | null; at: number };
+/** `checking`: items in the list's range whose status was still being checked (not in `total`): the total is then not
+ *  the whole count. */
+export type ListShown = { kind: "due" | "rows"; items: Entity[]; total: number; checking?: number; days?: number | null; at: number };
 /** Milo's open question. `ask` is the request to run once it's answered: "{ref}" marks where the answer goes. */
 export type Pending = { question: string; kind: "choose" | "confirm"; options: Entity[]; ask: string; yes?: string | null; swapFrom?: ClassId | null; writeOk?: boolean; at: number };
 export type ConvoSnapshot = {
@@ -94,9 +96,11 @@ export function makeConvo(opts: { idle?: number; pendingMs?: number; focusMs?: n
       live(at).doc = { kind, title: clip(title, 120), url, at };
     },
     /** A list Milo showed (in order). `total` is the whole count when the card shows only the first few. */
-    showed(l: { kind: ListShown["kind"]; items: Entity[]; total?: number; days?: number | null }, at = Date.now()) {
+    showed(l: { kind: ListShown["kind"]; items: Entity[]; total?: number; checking?: number; days?: number | null }, at = Date.now()) {
       const items = l.items.filter((x) => x && clip(x.title)).slice(0, MAX_LIST);
-      live(at).list = items.length ? { kind: l.kind, items, total: Math.max(l.total ?? items.length, items.length), days: l.days ?? null, at } : null;
+      const checking = Math.max(0, Math.floor(Number(l.checking) || 0));
+      // a list with nothing known yet but some still being checked is still the last list ("3 still being checked")
+      live(at).list = items.length || checking ? { kind: l.kind, items, total: Math.max(l.total ?? items.length, items.length), ...(checking ? { checking } : {}), days: l.days ?? null, at } : null;
     },
     /** Milo's question. It doesn't count as activity: only the student's answer keeps the session going. */
     ask(p: Omit<Pending, "at">, at = Date.now()) {
@@ -164,7 +168,7 @@ export function convoPrompt(st: ConvoSnapshot, now = Date.now()): string {
   if (st.actions.length) lines.push(`What you (Milo) already did in this session, recorded by the app (true, even if the chat below doesn't show it): ${st.actions.map((a) => `${a.what} (${ago(a.at, now)})`).join("; ")}. If they ask whether you did it, say so plainly.`);
   const focus = [st.course?.name ? `class ${st.course.name}` : "", st.item ? `"${st.item.title}"` : "", st.doc ? `the ${st.doc.kind} "${st.doc.title}"` : ""].filter(Boolean);
   if (focus.length) lines.push(`You were just talking about: ${focus.join(", ")}.`);
-  if (st.list) lines.push(`The last list you showed (${st.list.total} in all): ${st.list.items.slice(0, 8).map((e, i) => `${i + 1}. ${labelOf(e)}`).join("; ")}.`);
+  if (st.list) lines.push(`The last list you showed (${st.list.total} ${st.list.checking ? `known so far, plus ${st.list.checking} still being checked: never call ${st.list.total} the full count` : "in all"}): ${st.list.items.slice(0, 8).map((e, i) => `${i + 1}. ${labelOf(e)}`).join("; ") || "none known yet"}.`);
   return lines.length ? `\n${lines.join("\n")}` : "";
 }
 
@@ -173,7 +177,7 @@ export function routeLine(st: ConvoSnapshot, now = Date.now()): string {
   const parts: string[] = [];
   if (st.actions.length) parts.push(`Milo just did: ${st.actions.slice(-2).map((a) => a.what).join("; ")} (${ago(st.actions[st.actions.length - 1].at, now)}).`);
   if (st.item || st.course) parts.push(`The student was just talking about ${st.item ? `"${st.item.title}"${st.course?.name ? ` in ${st.course.name}` : ""}` : st.course!.name ?? "a class"}.`);
-  if (st.list) parts.push(`Milo just showed a list of ${st.list.total}: ${st.list.items.slice(0, 5).map((e, i) => `${i + 1}. ${e.title}`).join("; ")}.`);
+  if (st.list) parts.push(`Milo just showed a list of ${st.list.total}${st.list.checking ? ` (${st.list.checking} more still being checked)` : ""}: ${st.list.items.slice(0, 5).map((e, i) => `${i + 1}. ${e.title}`).join("; ") || "none known yet"}.`);
   return parts.join(" ");
 }
 

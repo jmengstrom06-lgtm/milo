@@ -22,6 +22,7 @@ export default function WeekPanel({
   demo,
   googleOn,
   dueErr,
+  pending = 0,
   outfit,
   onClose,
   onConnect,
@@ -29,6 +30,8 @@ export default function WeekPanel({
 }: {
   M: Bridge;
   due: Due[] | null;
+  /** Items whose status D2L is still reading (HomeApp's duePending): the list is cut, never "Nothing due". */
+  pending?: number;
   demo: boolean;
   googleOn: boolean;
   dueErr?: string | null; // "signin" / "setup" / "offline": D2L isn't giving us due dates
@@ -137,7 +140,9 @@ export default function WeekPanel({
                       : dueErr === "setup"
                         ? "Connect D2L first (Settings → Connections) so I can see what's due."
                         : "I couldn't reach D2L just now, so I can't see what's due. Try again in a minute."
-                    : "Nothing due this week. You're clear."}
+                    : pending > 0
+                      ? "I'm still checking some of your due dates in D2L."
+                      : "Nothing due this week. You're clear."}
               </h2>
               {calNote && <p className="hb-muted">{calNote}</p>}
             </div>

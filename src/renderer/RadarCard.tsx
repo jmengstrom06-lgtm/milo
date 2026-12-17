@@ -1,11 +1,15 @@
 // The deadline radar card: slides in beside Milo with what's due ("Heads up") or everything coming up ("what's due").
-// Every row has a Start button that goes straight into the Game Plan.
+// Every work row has a Start button that goes straight into the Game Plan (an item that only says when it closes, "Quiz
+// 9", is work too); a calendar event ("Guest founder visit") or an instructor's entry with nothing to turn in ("Exam 2
+// (in class)", noTurnIn) shows "Event" / "Calendar" instead, and no Start button.
 
-import { chipText, type Alert, type RadarItem } from "./radar";
+import { chipText, isEvent, type Alert, type RadarItem } from "./radar";
 
 const KIND: Record<string, string> = { quiz: "Quiz", exam: "Exam", discussion: "Discussion", project: "Project", reading: "Reading" };
 
-export type RadarView = { mode: "alert" | "list"; rows: { item: RadarItem; why: Alert["why"] }[]; title: string };
+/** `more`: how many more the list has than the card shows (said as "and N more", never a silent cut). `checking`:
+ *  items in range whose turn-in status is still being read (never "all caught up" while there are any). */
+export type RadarView = { mode: "alert" | "list"; rows: { item: RadarItem; why: Alert["why"] }[]; title: string; more?: number; checking?: number };
 
 const ago = (t: number, now: number) => {
   const m = Math.round((now - t) / 60000);
@@ -46,7 +50,9 @@ export default function RadarCard({
           ×
         </button>
       </div>
-      {view.rows.length === 0 ? (
+      {view.rows.length === 0 && view.checking ? (
+        <div className="rd-empty">Still checking {view.checking} more in D2L…</div>
+      ) : view.rows.length === 0 ? (
         <div className="rd-empty">Nothing due. You're all caught up. 🎉</div>
       ) : (
         <ul className="rd-list">
@@ -73,12 +79,19 @@ export default function RadarCard({
                     </div>
                   ) : null}
                 </div>
-                <button className="kit-btn kit-btn--sm kit-btn--primary rd-start" onClick={() => onStart(x)} title="Open it and make a game plan">
-                  ▶ Start
-                </button>
+                {isEvent(x) || x.noTurnIn || (x.kind === "closes" && x.sources && x.sources.d2l == null) ? (
+                  // a calendar event, or an instructor's entry with nothing to turn in ("Exam 2 (in class)"): no Start
+                  <span className="rd-event">{x.noTurnIn || x.kind === "closes" ? "Calendar" : "Event"}</span>
+                ) : (
+                  <button className="kit-btn kit-btn--sm kit-btn--primary rd-start" onClick={() => onStart(x)} title="Open it and make a game plan">
+                    ▶ Start
+                  </button>
+                )}
               </li>
             );
           })}
+          {view.more ? <li className="rd-more">and {view.more} more</li> : null}
+          {view.checking ? <li className="rd-more">Still checking {view.checking} more in D2L…</li> : null}
         </ul>
       )}
       <div className="rd-foot">

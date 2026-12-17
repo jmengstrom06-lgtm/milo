@@ -38,7 +38,7 @@ export function checklist(p: Probe): CheckItem[] {
   // school
   if (!p.portal) out.push({ id: "d2l", label: "D2L", ok: null, detail: "Not connected yet. Milo can't see what's due.", fix: { kind: "d2l", label: "Connect D2L" } });
   else if (!p.d2l) out.push({ id: "d2l", label: "D2L", ok: null, detail: "Not checked yet." });
-  else out.push({ id: "d2l", label: "D2L", ok: p.d2l.ok, detail: p.d2l.ok ? "Signed in." : p.d2l.signin ? "Your D2L sign-in ran out." : "Can't reach D2L right now.", fix: p.d2l.ok ? undefined : { kind: p.d2l.signin ? "d2l" : "retry", label: p.d2l.signin ? "Sign in to D2L" : "Try again" } });
+  else out.push({ id: "d2l", label: "D2L", ok: p.d2l.ok, detail: p.d2l.ok ? "Signed in." : p.d2l.signin ? "Your D2L sign-in ran out. Deadline alerts are paused until you sign in to D2L again." : "Can't reach D2L right now.", fix: p.d2l.ok ? undefined : { kind: p.d2l.signin ? "d2l" : "retry", label: p.d2l.signin ? "Sign in to D2L" : "Try again" } });
   // google
   const g = p.google;
   if (!g.ready) out.push({ id: "google", label: "Google (Calendar, Docs)", ok: null, detail: "Not available in this copy of Milo yet." });

@@ -54,7 +54,8 @@ course files under `/content/enforced/`, and the calendar feed `/d2l/le/calendar
 
 Data feed (any version number): `lp/.../users/whoami`, `organization/info`, `enrollments/myenrollments/` (paged,
 3 per page), `le/.../calendar/events/myEvents/`, and per class `grades/`, `grades/categories/`,
-`grades/values/myGradeValues/`, `grades/final/values/myGradeValue`, `quizzes/`, `dropbox/folders/` (with
+`grades/values/myGradeValues/`, `grades/final/values/myGradeValue`, `quizzes/` (and each quiz's `attempts/`: the
+student's own, from the seed's `taken` and any submitted here), `dropbox/folders/` (with
 attachments and `submissions/mysubmissions/`), `discussions/forums/.../topics/.../posts/`, `content/toc`,
 `overview/attachment`, `news/`.
 

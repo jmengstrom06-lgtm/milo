@@ -26,6 +26,92 @@ let page: BrowserWindow | null = null;
 let pageAt = 0;
 export class SignInNeeded extends Error {}
 
+// ---------- load on D2L: a hard ceiling on data requests in flight, from every part of Milo together ----------
+// Two pools: the foreground (what a student is waiting on: the class list, the calendar, whoami, a grade) and the
+// background (turn-in and posting status). Each holds at most POOL_MAX requests, and a request keeps its place until
+// D2L really answers (a stuck one keeps counting), so at most 2 x POOL_MAX are ever in flight. A stuck status read can
+// never hold up the foreground: it only fills its own pool. Waiting for a place counts toward a request's own time
+// limit, so nothing waits forever behind stuck requests. A request may carry a priority (lower first: the due list
+// gives each status read how far its item is from now), so the nearest work's status lands first; the rest are
+// first come, first served.
+const POOL_MAX = 4;
+type Waiter = { go: () => void; prio: number };
+type Pool = { busy: number; waiting: Waiter[]; draining?: boolean };
+const FG: Pool = { busy: 0, waiting: [] };
+const BG: Pool = { busy: 0, waiting: [] };
+/** Free places go to the waiting requests, best priority first. Run once the requests made together are all in line. */
+function drainSoon(pool: Pool) {
+  if (pool.draining) return;
+  pool.draining = true;
+  queueMicrotask(() => {
+    pool.draining = false;
+    while (pool.busy < POOL_MAX && pool.waiting.length) {
+      pool.busy++;
+      pool.waiting.shift()!.go();
+    }
+  });
+}
+/** Wait for a place in the pool (by priority, then first come, first served). False = none came within `ms`. */
+function takePlace(pool: Pool, ms: number, prio?: number): Promise<boolean> {
+  if (prio === undefined && pool.busy < POOL_MAX && !pool.waiting.length) {
+    pool.busy++;
+    return Promise.resolve(true);
+  }
+  return new Promise<boolean>((resolve) => {
+    const w: Waiter = {
+      prio: prio ?? Infinity,
+      go: () => {
+        clearTimeout(t);
+        resolve(true);
+      },
+    };
+    const t = setTimeout(() => {
+      const i = pool.waiting.indexOf(w);
+      if (i >= 0) pool.waiting.splice(i, 1);
+      resolve(false);
+    }, Math.max(0, ms));
+    let i = pool.waiting.length;
+    while (i > 0 && pool.waiting[i - 1].prio > w.prio) i--;
+    pool.waiting.splice(i, 0, w);
+    drainSoon(pool);
+  });
+}
+const givePlace = (pool: Pool) => {
+  const next = pool.waiting.shift();
+  if (next) next.go(); // its place goes straight to the next request in line
+  else pool.busy--;
+};
+const NO_ANSWER = Symbol("no answer");
+/** One D2L data request in a pool: waits for a place, holds it until D2L really answers, and gives up waiting on it
+ *  after `ms` in all (place included): NO_ANSWER. */
+async function pooled<T>(pool: Pool, start: () => Promise<T>, ms: number, prio?: number): Promise<T | typeof NO_ANSWER> {
+  const end = Date.now() + ms;
+  if (!(await takePlace(pool, ms, prio))) return NO_ANSWER;
+  let p: Promise<T>;
+  try {
+    p = start();
+  } catch (e) {
+    givePlace(pool);
+    throw e;
+  }
+  p.then(
+    () => givePlace(pool),
+    () => givePlace(pool)
+  );
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p, new Promise<typeof NO_ANSWER>((ok) => (t = setTimeout(() => ok(NO_ANSWER), Math.max(0, end - Date.now()))))]);
+  } finally {
+    clearTimeout(t);
+  }
+}
+/** A foreground request (Chrome's extension has its own time limit): the answer, or an error if it never came. */
+async function limited<T>(fn: () => Promise<T>, ms = 25000): Promise<T> {
+  const r = await pooled(FG, fn, ms);
+  if (r === NO_ANSWER) throw new Error("D2L isn't answering right now.");
+  return r;
+}
+
 /** The sign-in bounces through several pages (school login, then back to D2L). Wait until it has
  *  really landed on a D2L page and stopped loading. */
 async function settle(w: BrowserWindow, ms = 20000): Promise<string> {
@@ -38,18 +124,43 @@ async function settle(w: BrowserWindow, ms = 20000): Promise<string> {
     still = url === last && !w.webContents.isLoading() ? still + 1 : 0;
     last = url;
     if (landed && still >= 2) return url;
-    if (still >= 6 && !w.webContents.isLoading()) return url; // stopped somewhere else (a login page)
+    if (still >= 6 && !w.webContents.isLoading() && url && url !== "about:blank") return url; // stopped somewhere else (a login page)
     await new Promise((r) => setTimeout(r, 400));
   }
   return w.webContents.getURL();
 }
-const feedStatus = async (w: BrowserWindow) =>
-  (await w.webContents.executeJavaScript(`fetch("/d2l/api/lp/${LP}/users/whoami", { headers: { Accept: "application/json" }, credentials: "include" }).then((r) => r.status).catch(() => 0)`, true)) as number;
+/** How long the sign-in check on Milo's D2L page (whoami) may take: no answer = D2L isn't answering (0). */
+const FEED_CHECK_MS = 8000;
+const feedStatus = async (w: BrowserWindow): Promise<number> => {
+  const r = await pooled(FG, () => (w.webContents.executeJavaScript(pageGetJs(`/d2l/api/lp/${LP}/users/whoami`, "(r) => r.status"), true) as Promise<number>).catch(() => 0), FEED_CHECK_MS).catch(() => 0);
+  return r === NO_ANSWER ? 0 : Number(r) || 0;
+};
+/** Opening Milo's D2L page (load, land, the whoami check) never takes longer than this. */
+const OPEN_MS = 30000;
+export const D2L_NOT_ANSWERING = "D2L isn't answering right now.";
+/** A data request on Milo's D2L page is aborted after this long, so a stuck one always ends and gives its place in
+ *  the request pool back (the pool's own time limit only stops waiting on it). */
+export const PAGE_FETCH_ABORT_MS = 25000;
+/** A string as a JavaScript string literal that is safe inside generated code: JSON.stringify, then the characters it
+ *  leaves as they are that can end a script or a line (`<`, `>`, U+2028, U+2029) as \u escapes. (pure) */
+export const jsString = (s: string) => JSON.stringify(String(s)).replace(/[<>\u2028\u2029]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+/** The JavaScript for one read-only GET on Milo's D2L page, aborted after `ms` (AbortController). `then` is what to
+ *  make of the response `r` (an expression). */
+const pageGetJs = (url: string, then: string, ms = PAGE_FETCH_ABORT_MS, json = true) =>
+  `(() => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ${Math.max(1000, Math.round(ms))}); return fetch(${jsString(url)}, { ${json ? `headers: { Accept: "application/json" }, ` : ""}credentials: "include", signal: c.signal }).then(${then}).finally(() => clearTimeout(t)); })()`;
 
 let opening: Promise<BrowserWindow> | null = null;
 function d2lPage(portal: string): Promise<BrowserWindow> {
   if (page && !page.isDestroyed() && Date.now() - pageAt < 30 * 60e3 && /\/d2l\//.test(page.webContents.getURL())) return Promise.resolve(page);
-  if (!opening) opening = openD2lPage(portal).finally(() => (opening = null));
+  if (!opening) {
+    // a page that never finishes opening ends with an honest error (never "sign in"), and the next read opens afresh
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const mine: Promise<BrowserWindow> = Promise.race([openD2lPage(portal), new Promise<never>((_, no) => (t = setTimeout(() => no(new Error(D2L_NOT_ANSWERING)), OPEN_MS)))]).finally(() => {
+      clearTimeout(t);
+      if (opening === mine) opening = null;
+    });
+    opening = mine;
+  }
   return opening;
 }
 async function openD2lPage(portal: string): Promise<BrowserWindow> {
@@ -61,9 +172,18 @@ async function openD2lPage(portal: string): Promise<BrowserWindow> {
   page = new BrowserWindow({ show: false, width: 1000, height: 700, webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   page.webContents.setAudioMuted(true);
   page.loadURL(`${start}/d2l/home`).catch(() => {});
-  const url = await settle(page);
+  const mine = page;
+  const url = await settle(mine);
+  if (!url || url === "about:blank") {
+    // the page never loaded at all (D2L or the school's sign-in is stuck): D2L isn't answering, never "sign in"
+    if (page === mine) page = null;
+    setTimeout(() => !mine.isDestroyed() && mine.destroy(), 60e3);
+    bb("d2l", "page_never_loaded", {});
+    throw new Error(D2L_NOT_ANSWERING);
+  }
+  const status = /\/d2l\//.test(url) ? await feedStatus(mine) : 0;
+  if (page !== mine) throw new Error(D2L_NOT_ANSWERING); // this open ran past its time limit and was replaced
   pageAt = Date.now();
-  const status = /\/d2l\//.test(url) ? await feedStatus(page) : 0;
   const title = page.webContents.getTitle().slice(0, 60);
   bb("d2l", "page", { host: new URL(url || start).host, path: new URL(url || start).pathname.slice(0, 40), title, whoami: status });
   if (status !== 200) {
@@ -72,7 +192,8 @@ async function openD2lPage(portal: string): Promise<BrowserWindow> {
     setTimeout(() => !dead.isDestroyed() && dead.destroy(), 60e3);
     // a login page (or the school's sign-in) = not signed in inside Milo; anything else = D2L is having a moment
     if (status === 401 || status === 403 || !/\/d2l\/(home|lp\/homepage|le\/)/.test(url)) throw new SignInNeeded("Sign in to D2L first.");
-    throw new Error(`D2L's data feed answered ${status} at ${new URL(url).host}`);
+    bb("d2l", "page_no_answer", { status });
+    throw new Error(D2L_NOT_ANSWERING);
   }
   origin = new URL(url).origin;
   return page;
@@ -84,6 +205,13 @@ async function openD2lPage(portal: string): Promise<BrowserWindow> {
 type Via = "chrome" | "milo";
 let via: Via | null = null;
 let chromeOutUntil = 0; // after Chrome says "signed out", don't ask it again for a few seconds
+/** Chrome's extension timed out once: don't wait on it for a while (Milo's own D2L page answers meanwhile). */
+let chromeSlowUntil = 0;
+const CHROME_SLOW_MS = 5 * 60e3;
+let chromeOkAt = 0; // the last time Chrome answered with real data
+/** Milo's own D2L page said "sign in": don't open it alongside Chrome for a while (it would only say so again). */
+let miloOutUntil = 0;
+const MILO_OUT_MS = 10 * 60e3;
 let lastChrome: { status: number; type: string; where: string } | null = null;
 /** What Chrome said last time (for the self-test and the log). */
 export const lastChromeAnswer = () => lastChrome;
@@ -131,10 +259,10 @@ async function chromeFetch(portal: string, path: string, binary = false, maxByte
   return second;
 }
 async function chromeFetchOnce(portal: string, path: string, binary = false, maxBytes = 12e6, text = false): Promise<Raw | null> {
-  if (!bridgeConnected() || Date.now() < chromeOutUntil) return null;
+  if (!bridgeConnected() || Date.now() < chromeOutUntil || Date.now() < chromeSlowUntil) return null;
   const url = /^https?:/.test(path) ? path : `${originOf(portal)}${path}`;
   try {
-    const r = await ext<Raw>("d2l_fetch", { url, binary, maxBytes, text }, binary ? 30000 : 12000);
+    const r = await limited(() => ext<Raw>("d2l_fetch", { url, binary, maxBytes, text }, binary ? 30000 : 12000), binary ? 32000 : 14000);
     const signedOut = r.s === 401 || r.s === 403 || (!binary && !text && r.s === 200 && !r.t.includes("json")) || /okta|login|sso|saml|microsoftonline/i.test(r.url ?? "");
     if (signedOut) {
       chromeOutUntil = Date.now() + 15e3;
@@ -149,9 +277,15 @@ async function chromeFetchOnce(portal: string, path: string, binary = false, max
       return null;
     }
     lastChrome = { status: r.s, type: r.t.slice(0, 40), where: "" };
+    if (r.s === 200) chromeOkAt = Date.now();
     return r;
   } catch (e) {
     lastChrome = { status: -1, type: "", where: (e as Error).message.slice(0, 80) };
+    if (/time ?d? ?out|timeout/i.test(lastChrome.where)) {
+      // it timed out once: stop waiting on it for a while (Milo's own page answers), until it reconnects
+      chromeSlowUntil = Date.now() + CHROME_SLOW_MS;
+      bb("d2l", "chrome_slow", { forS: CHROME_SLOW_MS / 1000 });
+    }
     bb("d2l", "chrome_failed", { error: lastChrome.where }); // an old extension without d2l_fetch, or Chrome busy
     return null;
   }
@@ -222,6 +356,7 @@ function watchSignIn() {
 }
 /** The Chrome extension just (re)connected: if Milo thought D2L was signed out, look again right away. */
 export function recheckOnConnect() {
+  chromeSlowUntil = 0; // it's back: worth asking again
   if (d2lState !== "signin" || !statePortal) return;
   chromeOutUntil = 0;
   chromeAbsentAt = 0;
@@ -252,50 +387,139 @@ async function api<T>(portal: string, path: string): Promise<T> {
     throw e;
   }
 }
-async function apiInner<T>(portal: string, path: string): Promise<T> {
-  const c = await chromeFetch(portal, path);
-  if (c) {
-    if (c.s === 200 && c.b) {
-      using("chrome");
-      return JSON.parse(c.b) as T;
+type Ans<T> = { ok: true; v: T } | { ok: false; e: unknown };
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Chrome's answer as data: real data, a definite "not there" (404) / D2L error, or nothing (null). */
+function chromeAns<T>(c: Raw | null, path: string): Ans<T> | null {
+  if (!c) return null;
+  if (c.s === 200 && c.b) {
+    try {
+      return { ok: true, v: JSON.parse(c.b) as T };
+    } catch {
+      return null;
     }
-    if (c.s === 404 || c.s >= 500) throw new Error(`D2L said ${c.s} for ${path}`);
   }
-  type R = { s: number; t: string; b: string; at: string };
+  if (c.s === 404 || c.s >= 500) return { ok: false, e: new Error(`D2L said ${c.s} for ${path}`) };
+  return null;
+}
+const unwrap = <T>(a: Ans<T>): T => {
+  if (a.ok) return a.v;
+  throw a.e;
+};
+/** Chrome's extension and Milo's own D2L page, asked at the same time: whichever answers first with real data
+ *  wins, so a napping or stuck extension never adds seconds of silence. When Chrome answered recently it gets a
+ *  short head start (most reads then never open Milo's page). Read-only GETs either way. */
+async function apiInner<T>(portal: string, path: string): Promise<T> {
+  const now = Date.now();
+  const chromeOn = now >= chromeSlowUntil && now >= chromeOutUntil && (bridgeConnected() || now - chromeAbsentAt >= 60e3);
+  if (!chromeOn) return miloGet<T>(portal, path);
+  const chromeP: Promise<Ans<T> | null> = chromeFetch(portal, path).then((c) => chromeAns<T>(c, path), () => null);
+  const raceMilo = now >= miloOutUntil;
+  if (!raceMilo) {
+    // Milo's own page just said "sign in": Chrome alone, then Milo's page (it re-checks sign-in) only if Chrome had nothing
+    const c = await chromeP;
+    if (c?.ok) using("chrome");
+    if (c) return unwrap(c);
+    return miloGet<T>(portal, path);
+  }
+  if (now - chromeOkAt < 10 * 60e3) {
+    const early = await Promise.race([chromeP, sleep(800).then(() => "late" as const)]);
+    if (early !== "late") {
+      if (early?.ok) using("chrome");
+      if (early) return unwrap(early);
+      return miloGet<T>(portal, path);
+    }
+  }
+  const miloP: Promise<Ans<T>> = miloGet<T>(portal, path, false).then(
+    (v) => ({ ok: true as const, v }),
+    (e) => {
+      if (e instanceof SignInNeeded) miloOutUntil = Date.now() + MILO_OUT_MS;
+      return { ok: false as const, e };
+    }
+  );
+  const won = await new Promise<{ from: Via; a: Ans<T> }>((resolve) => {
+    let c: Ans<T> | null | undefined;
+    let m: Ans<T> | undefined;
+    const both = () => {
+      if (c === undefined || m === undefined) return;
+      // neither had data: Chrome's definite answer ("not there") over Milo's, else Milo's (it knows about sign-in)
+      resolve(c && !c.ok ? { from: "chrome", a: c } : { from: "milo", a: m });
+    };
+    chromeP.then((x) => {
+      c = x;
+      if (x?.ok) resolve({ from: "chrome", a: x });
+      else both();
+    });
+    miloP.then((x) => {
+      m = x;
+      if (x.ok) resolve({ from: "milo", a: x });
+      else both();
+    });
+  });
+  if (won.a.ok) {
+    using(won.from);
+    if (won.from === "milo") miloOutUntil = 0;
+  }
+  return unwrap(won.a);
+}
+/** A web page where D2L data should be is the school's sign-in page: D2L (or the school) bounced the request to a
+ *  login page, or the page asks for a password. (pure) */
+export function looksLikeLogin(r: { u?: string; t: string; b: string }): boolean {
+  if (/\/d2l\/(lp\/auth\/)?login|okta|\bsso\b|saml|microsoftonline|shibboleth|duosecurity|\/login\b/i.test(r.u ?? "")) return true;
+  return /html/i.test(r.t) && /<input[^>]+type=["']?password|<form[^>]+login/i.test(r.b);
+}
+/** How long one main read on Milo's page waits for D2L (its place in line included). */
+const MILO_GET_MS = 20000;
+/** Milo's own signed-in D2L page (the hidden window). Only a 401, a 403 or a bounce to the login page means "sign in";
+ *  a D2L error (5xx, plain or a web page) or no answer is "D2L isn't answering right now", never a sign-out. */
+async function miloGet<T>(portal: string, path: string, mark = true): Promise<T> {
+  type R = { s: number; t: string; b: string; at: string; u?: string };
   const ask = async (): Promise<R> => {
     const w = await d2lPage(portal).catch((e) => {
       if (e instanceof SignInNeeded) bb("d2l", "signin_needed", { chrome: bridgeConnected() });
       throw e;
     });
-    using("milo");
+    if (mark) using("milo");
     // absolute URL: the hidden page may have wandered off D2L (a session refresh, the school's login), and a
     // relative fetch from there hits the wrong site and looks like "signed out"
     const url = /^https?:/.test(path) ? path : `${origin || originOf(portal)}${path}`;
-    const run = w.webContents.executeJavaScript(
-      `fetch(${JSON.stringify(url)}, { headers: { Accept: "application/json" }, credentials: "include" }).then(async (r) => ({ s: r.status, t: r.headers.get("content-type") || "", b: await r.text(), at: location.host }))`,
-      true
-    ) as Promise<R>;
-    // a request can never hang: a page that went away (or a stuck one) = "no answer"
-    return Promise.race([run.catch(() => ({ s: 0, t: "", b: "", at: "gone" })), new Promise<R>((ok) => setTimeout(() => ok({ s: 0, t: "", b: "", at: "timeout" }), 20000))]);
+    // a request can never hang: a page that went away = "gone", no answer in time = "timeout"
+    const r = await pooled(
+      FG,
+      () =>
+        (w.webContents.executeJavaScript(pageGetJs(url, `async (r) => ({ s: r.status, t: r.headers.get("content-type") || "", b: await r.text(), at: location.host, u: r.url || "" })`), true) as Promise<R>).catch(() => ({ s: 0, t: "", b: "", at: "gone" })),
+      MILO_GET_MS
+    );
+    return r === NO_ANSWER ? { s: 0, t: "", b: "", at: "timeout" } : r;
+  };
+  type Verdict = "data" | "missing" | "signin" | "error" | "unclear";
+  const judge = (r: R): Verdict => {
+    if (r.s === 200 && r.t.includes("json")) return "data";
+    if (r.s === 404) return "missing"; // that thing isn't there (e.g. no final grade yet): an answer, not a sign-in problem
+    if (r.s === 401 || r.s === 403) return "signin";
+    // D2L's own error (even a 5xx web page with a password form on it), or no answer: not a sign-out
+    if (r.s >= 500 || (r.s === 0 && r.at === "timeout")) return "error";
+    if (looksLikeLogin(r)) return "signin";
+    return "unclear"; // a page that went away, a web page where data should be: look once more
   };
   let r = await ask();
-  if (r.s === 404) throw new Error(`D2L said 404 for ${path}`); // that thing isn't there (e.g. no final grade yet): an answer, not a sign-in problem
-  if (r.s !== 200 || !r.t.includes("json")) {
+  let v = judge(r);
+  if (v === "unclear") {
     bb("d2l", "api_miss", { path: path.split("?")[0], status: r.s, type: r.t.slice(0, 40), pageAt: r.at });
-    if (r.s !== 401 && r.s !== 403) {
-      // one fresh look before saying "sign in": reopen the hidden page (re-checks sign-in) and ask again
-      pageAt = 0;
-      r = await ask();
-      bb("d2l", r.s === 200 && r.t.includes("json") ? "api_retry_ok" : "api_retry_miss", { path: path.split("?")[0], status: r.s, pageAt: r.at });
-    }
+    // one fresh look: reopen the hidden page (it re-checks sign-in, and says "sign in" if that's the trouble) and ask again
+    pageAt = 0;
+    r = await ask();
+    v = judge(r);
+    bb("d2l", v === "data" ? "api_retry_ok" : "api_retry_miss", { path: path.split("?")[0], status: r.s, pageAt: r.at });
   }
-  if (r.s === 404) throw new Error(`D2L said 404 for ${path}`);
-  if (r.s === 401 || r.s === 403 || !r.t.includes("json")) {
-    pageAt = 0; // session may have expired: reopen (and re-check sign-in) next time
+  if (v === "data") return JSON.parse(r.b) as T;
+  if (v === "missing") throw new Error(`D2L said 404 for ${path}`);
+  if (v === "signin") {
+    pageAt = 0; // session expired: reopen (and re-check sign-in) next time
     throw new SignInNeeded("Sign in to D2L first.");
   }
-  if (r.s !== 200) throw new Error(`D2L said ${r.s} for ${path}`);
-  return JSON.parse(r.b) as T;
+  bb("d2l", "api_error", { path: path.split("?")[0], status: r.s, pageAt: r.at });
+  throw new Error(D2L_NOT_ANSWERING);
 }
 
 // ---------- calendar link (the backup that never signs out) ----------
@@ -314,7 +538,8 @@ export async function calendarFeedUrl(portal: string): Promise<string | null> {
   if (c && c.s === 200) html = c.b;
   else {
     const w = await d2lPage(portal);
-    html = (await w.webContents.executeJavaScript(`fetch(${JSON.stringify(path)}, { credentials: "include" }).then((r) => (r.ok ? r.text() : null)).catch(() => null)`, true)) as string | null;
+    // aborted after PAGE_FETCH_ABORT_MS like every page fetch: a stuck Subscribe page ends as "no link"
+    html = (await w.webContents.executeJavaScript(`${pageGetJs(path, "(r) => (r.ok ? r.text() : null)", PAGE_FETCH_ABORT_MS, false)}.catch(() => null)`, true)) as string | null;
   }
   const url = findFeedUrl(html ?? "", originOf(portal));
   bb("d2l", "feed_link", { found: !!url });
@@ -375,30 +600,59 @@ const localIso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad
 const human = (d: Date) => d.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const kindOf = (t: string) => (/\b(final exam|midterm|exam|test)\b/i.test(t) ? "exam" : /\bquiz/i.test(t) ? "quiz" : /\b(discussion|post|reply)\b/i.test(t) ? "discussion" : "assignment");
 
-/** A due date from D2L's calendar, as D2L gives it (the instant, not yet in anyone's time zone). */
-export type CalendarDue = { title: string; courseId: number; course: string; end: string; kind: string; url?: string };
-/** Every due-date event across all classes in D2L's calendar (yesterday through `days` ahead), one per course+title. */
-export async function calendarDue(portal: string, days = 60, now = Date.now()): Promise<CalendarDue[]> {
+/** A due date from D2L's calendar, as D2L gives it (the instant, not yet in anyone's time zone). `entity`: the
+ *  dropbox folder, quiz or discussion topic it belongs to (D2L's AssociatedEntity), so its status is read for
+ *  exactly this item, never another with the same name. */
+export type CalendarDue = { title: string; courseId: number; course: string; end: string; kind: string; url?: string; entity?: { type: "dropbox" | "quiz" | "topic"; id: number }; code?: string };
+const entityOf = (a?: { AssociatedEntityType?: string; AssociatedEntityId?: number } | null): CalendarDue["entity"] => {
+  const type = /dropbox/i.test(a?.AssociatedEntityType ?? "") ? "dropbox" : /quiz/i.test(a?.AssociatedEntityType ?? "") ? "quiz" : /topic/i.test(a?.AssociatedEntityType ?? "") ? "topic" : null;
+  return type && a?.AssociatedEntityId ? { type, id: Number(a.AssociatedEntityId) } : undefined;
+};
+/** How far back the due list (classData.dueRead) reads D2L's calendar: past-due work not turned in is shown for a
+ *  week (lms/when.ts PAST_SHOWN), so a bit further back than that. Everything else reads from yesterday. */
+export const CALENDAR_BACK_DAYS = 14;
+/** Every due-date event across all classes in D2L's calendar (`back` days back, yesterday by default, through
+ *  `days` ahead), one per course + title + due time (a weekly "Reflection" is one entry per week). */
+export async function calendarDue(portal: string, days = 60, now = Date.now(), back = 1): Promise<CalendarDue[]> {
+  return (await calendarRead(portal, days, now, back)).due;
+}
+/** D2L's calendar, read once: the due dates (calendarDue), and (`closes`) every quiz that only says when it closes
+ *  (EventType 3, "Quiz 9 - Availability Ends", with no due event of its own): work, but never in the due list, so it
+ *  is read apart (classData.dueRead's `closing`). Only GETs. */
+export async function calendarRead(portal: string, days = 60, now = Date.now(), back = 1): Promise<{ due: CalendarDue[]; closes: CalendarDue[] }> {
   const cs = await courses(portal);
-  if (!cs.length) return [];
-  type Ev = { Title: string; OrgUnitId: number; EndDateTime: string; EventType: number; CalendarEventViewUrl?: string };
-  const from = new Date(now - 86400e3).toISOString();
+  if (!cs.length) return { due: [], closes: [] };
+  type Ev = { Title: string; OrgUnitId: number; EndDateTime: string; EventType: number; CalendarEventViewUrl?: string; AssociatedEntity?: { AssociatedEntityType?: string; AssociatedEntityId?: number } | null };
+  const from = new Date(now - back * 86400e3).toISOString();
   const to = new Date(now + days * 86400e3).toISOString();
   const r = await api<{ Objects: Ev[] }>(portal, `/d2l/api/le/${LE}/calendar/events/myEvents/?orgUnitIdsCSV=${cs.map((c) => c.id).join(",")}&startDateTime=${from}&endDateTime=${to}`);
   const byId = new Map(cs.map((c) => [c.id, c]));
   const out = new Map<string, CalendarDue>();
+  const ends: CalendarDue[] = [];
   for (const e of r.Objects ?? []) {
-    if (e.EventType !== 6 && !/\bdue\b/i.test(e.Title)) continue; // 6 = a due date (3 = when it closes)
+    const c = byId.get(e.OrgUnitId);
+    const course = c?.short ?? "";
+    const entity = entityOf(e.AssociatedEntity);
+    // D2L's own course code ("MARK30153-015"): a calendar feed that names the class by its code is matched exactly
+    const code = c?.code ? { code: c.code } : {};
+    if (e.EventType !== 6 && !/\bdue\b/i.test(e.Title)) {
+      // 3 = when it closes: a quiz's close date, kept apart (a due date of its own wins below)
+      if (e.EventType === 3 && entity?.type === "quiz") ends.push({ title: e.Title.replace(/\s*[-–(]\s*(availability ends|ends)\)?\s*$/i, "").trim(), courseId: e.OrgUnitId, course, end: e.EndDateTime, kind: "closes", url: e.CalendarEventViewUrl, entity, ...code });
+      continue; // 6 = a due date
+    }
     const title = e.Title.replace(/\s*[-–]\s*due$/i, "").trim();
-    const course = byId.get(e.OrgUnitId)?.short ?? "";
-    out.set(`${course}|${title}`.toLowerCase(), { title, courseId: e.OrgUnitId, course, end: e.EndDateTime, kind: kindOf(title), url: e.CalendarEventViewUrl });
+    out.set(`${course}|${title}|${Date.parse(e.EndDateTime)}`.toLowerCase(), { title, courseId: e.OrgUnitId, course, end: e.EndDateTime, kind: kindOf(title), url: e.CalendarEventViewUrl, ...(entity ? { entity } : {}), ...code });
   }
-  return [...out.values()].sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
+  const due = [...out.values()].sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
+  // a close with no due event of its own (by its quiz, else its class and title), still open
+  const own = (x: CalendarDue, y: CalendarDue) => x.courseId === y.courseId && (x.entity && y.entity ? x.entity.type === y.entity.type && x.entity.id === y.entity.id : x.title.toLowerCase() === y.title.toLowerCase());
+  const closes = ends.filter((x, i) => Date.parse(x.end) >= now && !due.some((d) => own(d, x)) && ends.findIndex((y) => own(y, x)) === i).sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
+  return { due, closes };
 }
 /** The calendar entry as the radar's item (local wall-clock date). (pure) */
 export function calendarAssignment(e: CalendarDue, done?: boolean | null, checked = false): Assignment {
   const d = new Date(e.end);
-  return { title: e.title, course: e.course, due: human(d), due_iso: localIso(d), kind: e.kind, url: e.url, source: "feed", ...(done != null ? { done } : {}), ...(checked ? { checked: true } : {}) };
+  return { title: e.title, course: e.course, due: human(d), due_iso: localIso(d), kind: e.kind, url: e.url, source: "feed", ...(e.code ? { code: e.code } : {}), ...(done != null ? { done } : {}), ...(checked ? { checked: true } : {}) };
 }
 /** Everything due across all classes, from D2L's calendar (yesterday through `days` ahead). */
 export async function dueSoon(portal: string, days = 60): Promise<Assignment[]> {
@@ -550,22 +804,58 @@ export async function contentTopics(portal: string, c: Course): Promise<(Topic &
   walk(toc.Modules);
   return out;
 }
+/** A file download on Milo's D2L page ends when nothing has arrived for this long (a stalled one ends in about 25 s;
+ *  one still arriving is never cut off), and in any case by FILE_MAX_MS. */
+export const FILE_IDLE_MS = PAGE_FETCH_ABORT_MS;
+export const FILE_MAX_MS = 180000;
+/** The JavaScript for one read-only file GET on Milo's D2L page: base64, or null if it isn't there or is over `maxBytes`.
+ *  Aborted (AbortController) when nothing arrives for `idleMs`, or after `maxMs` in all; read chunk by chunk, so the
+ *  idle clock restarts with every chunk and a file over the cap stops as soon as it passes it. */
+const fileGetJs = (url: string, maxBytes: number, idleMs = FILE_IDLE_MS, maxMs = FILE_MAX_MS) =>
+  `(() => {
+    const c = new AbortController();
+    let idle;
+    const kick = () => { clearTimeout(idle); idle = setTimeout(() => c.abort(), ${Math.max(1000, Math.round(idleMs))}); };
+    const all = setTimeout(() => c.abort(), ${Math.max(1000, Math.round(maxMs))});
+    kick();
+    return fetch(${JSON.stringify(url)}, { credentials: "include", signal: c.signal })
+      .then(async (r) => {
+        if (!r.ok) return null;
+        kick();
+        const parts = [];
+        let n = 0;
+        if (r.body && r.body.getReader) {
+          const rd = r.body.getReader();
+          for (;;) {
+            const { done, value } = await rd.read();
+            if (done) break;
+            kick();
+            n += value.length;
+            if (n > ${maxBytes}) { c.abort(); return null; }
+            parts.push(value);
+          }
+        } else {
+          const u = new Uint8Array(await r.arrayBuffer());
+          n = u.length;
+          if (n > ${maxBytes}) return null;
+          parts.push(u);
+        }
+        const u = new Uint8Array(n);
+        let o = 0;
+        for (const p of parts) { u.set(p, o); o += p.length; }
+        let s = "";
+        for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+        return btoa(s);
+      })
+      .finally(() => { clearTimeout(idle); clearTimeout(all); });
+  })()`;
 /** Download a course file through the signed-in D2L page. Base64, or null if too big / not there. */
 export async function fileBase64(portal: string, url: string, maxBytes = 12e6): Promise<string | null> {
   const c = await chromeFetch(portal, url, true, maxBytes);
   if (c) return c.s === 200 ? c.b : null;
   const w = await d2lPage(portal);
-  const b64 = (await w.webContents.executeJavaScript(
-    `fetch(${JSON.stringify(url)}, { credentials: "include" }).then(async (r) => {
-      if (!r.ok) return null;
-      const u = new Uint8Array(await r.arrayBuffer());
-      if (u.length > ${maxBytes}) return null;
-      let s = "";
-      for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
-      return btoa(s);
-    }).catch(() => null)`,
-    true
-  )) as string | null;
+  // a slow download that keeps arriving completes; one that stalls ends as null about FILE_IDLE_MS after its last chunk
+  const b64 = (await w.webContents.executeJavaScript(`${fileGetJs(url, maxBytes)}.catch(() => null)`, true)) as string | null;
   return b64;
 }
 
@@ -703,15 +993,64 @@ export async function d2lOptional<T>(portal: string, path: string): Promise<T | 
   type R = { s: number; t: string; b: string | null };
   try {
     let r: R | null = null;
-    if (bridgeConnected() && Date.now() >= chromeOutUntil) r = await ext<Raw>("d2l_fetch", { url, binary: false, maxBytes: 2e6, text: false }, 12000);
+    if (bridgeConnected() && Date.now() >= chromeOutUntil) r = await limited(() => ext<Raw>("d2l_fetch", { url, binary: false, maxBytes: 2e6, text: false }, 12000));
     else if (via === "milo") {
       const w = await d2lPage(portal);
-      r = (await w.webContents.executeJavaScript(`fetch(${JSON.stringify(url)}, { headers: { Accept: "application/json" }, credentials: "include" }).then(async (r) => ({ s: r.status, t: r.headers.get("content-type") || "", b: await r.text() }))`, true)) as R;
+      r = (await limited(() => w.webContents.executeJavaScript(pageGetJs(url, `async (r) => ({ s: r.status, t: r.headers.get("content-type") || "", b: await r.text() })`), true))) as R;
     }
     return r && r.s === 200 && r.t.includes("json") && r.b ? (JSON.parse(r.b) as T) : null;
   } catch {
     return null;
   }
+}
+/** How long one background status read waits for D2L before it counts as "status unknown". */
+export const STATUS_MS = 12000;
+/** A background status read (a class's dropbox folder list, "my submissions", discussion posts, quiz attempts): the
+ *  data, or undefined = "status unknown". A 403, a web page where JSON should be, an error or no answer within `ms`
+ *  is "status unknown" and nothing else: it never changes the sign-in state, never puts Chrome or Milo's page in the
+ *  "signed out" box, never reopens Milo's page. It asks the sign-in that answered last (Chrome's, or Milo's page if
+ *  it is already open), then the other one if it is known good. Read-only GET, under the request cap. */
+export async function d2lStatus<T>(portal: string, path: string, ms = STATUS_MS, prio?: number): Promise<T | undefined> {
+  const url = /^https?:/.test(path) ? path : `${origin || originOf(portal)}${path}`;
+  type R = { s: number; t: string; b: string | null };
+  const data = (r: R | null): T | undefined => {
+    if (!r || r.s !== 200 || !r.t.includes("json") || !r.b) return undefined;
+    try {
+      return JSON.parse(r.b) as T;
+    } catch {
+      return undefined;
+    }
+  };
+  // the whole read (its place in line included) never takes longer than `ms`
+  const end = Date.now() + ms;
+  const left = () => Math.max(0, end - Date.now());
+  const inBg = async (start: () => Promise<R>): Promise<R | null> => {
+    const r = await pooled(BG, () => start().catch(() => null), left(), prio).catch(() => null);
+    return r === NO_ANSWER ? null : r;
+  };
+  const fromChrome = async () => {
+    const now = Date.now();
+    if (!bridgeConnected() || now < chromeOutUntil || now < chromeSlowUntil || !left()) return undefined;
+    return data(await inBg(() => ext<Raw>("d2l_fetch", { url, binary: false, maxBytes: 2e6, text: false }, left())));
+  };
+  const fromMilo = async () => {
+    const w = page && !page.isDestroyed() && /\/d2l\//.test(page.webContents.getURL()) ? page : null;
+    if (!w || !left()) return undefined;
+    const js = pageGetJs(url, `async (r) => ({ s: r.status, t: r.headers.get("content-type") || "", b: await r.text() })`);
+    return data(await inBg(() => w.webContents.executeJavaScript(js, true) as Promise<R>));
+  };
+  const chromeGood = () => Date.now() - chromeOkAt < 10 * 60e3;
+  if (via === "milo") return (await fromMilo()) ?? (chromeGood() ? await fromChrome() : undefined);
+  return (await fromChrome()) ?? (await fromMilo());
+}
+let meCache: { portal: string; id: number } | null = null;
+/** Who the student is in D2L, read once (as a status read: it never signs anyone out). Null if it can't be read. */
+export async function myUserIdQuiet(portal: string, prio?: number): Promise<number | null> {
+  if (meCache?.portal === portal) return meCache.id;
+  const me = await d2lStatus<{ Identifier?: string }>(portal, `/d2l/api/lp/${LP}/users/whoami`, undefined, prio);
+  const id = me?.Identifier ? Number(me.Identifier) : null;
+  if (id) meCache = { portal, id };
+  return id;
 }
 export const D2L_LE = LE;
 export const d2lOrigin = (portal: string) => origin ?? originOf(portal);

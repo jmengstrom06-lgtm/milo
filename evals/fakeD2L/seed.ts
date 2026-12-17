@@ -24,7 +24,8 @@ export type SeedAssignment = {
   hidden?: boolean;
 };
 export type SeedQuestion = { text: string; choices?: string[] };
-export type SeedQuiz = { id: number; name: string; due: When | null; end?: When | null; minutes: number | null; attempts: number | null; description: string; active?: boolean; questions: SeedQuestion[] };
+/** `taken`: the student already took it (when): one attempt in D2L's attempts list. */
+export type SeedQuiz = { id: number; name: string; due: When | null; end?: When | null; minutes: number | null; attempts: number | null; description: string; active?: boolean; questions: SeedQuestion[]; taken?: When };
 export type SeedPost = { id: number; parentId?: number | null; userId: number; who: string; subject: string; text: string; at: When };
 export type SeedDTopic = { id: number; name: string; prompt: string; due: When | null; end?: When | null; locked?: boolean; posts: SeedPost[] };
 export type SeedForum = { id: number; name: string; hidden?: boolean; topics: SeedDTopic[] };

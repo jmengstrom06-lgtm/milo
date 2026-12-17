@@ -31,6 +31,24 @@ const dayStart = (t: number) => {
   return d.getTime();
 };
 const at = (day: number, h: number) => day + h * HOUR;
+/** The night the work really happens: homework due early in the morning (before noon) is done the night before;
+ *  an exam is taken on its own day. Returns the start of that day (local). (pure) */
+export function nightOf(it: Pick<WItem, "title" | "kind" | "minutes" | "dueAt">): number {
+  const d = dayStart(it.dueAt);
+  const h = (it.dueAt - d) / HOUR;
+  return h < 12 && estimate(it) < 180 ? dayStart(d - 12 * HOUR) : d;
+}
+/** Same-night piles (2 or more), biggest first: the most things, then the most work. (pure) */
+export function piles(items: WItem[], now: number): { night: number; items: WItem[]; minutes: number; byMorning: boolean }[] {
+  const by = new Map<number, WItem[]>();
+  for (const i of items.filter((x) => x.dueAt > now && x.dueAt - now < 8 * DAY).sort((a, b) => a.dueAt - b.dueAt)) by.set(nightOf(i), [...(by.get(nightOf(i)) ?? []), i]);
+  return [...by]
+    .filter(([, list]) => list.length >= 2)
+    .map(([night, list]) => ({ night, items: list, minutes: list.reduce((n, i) => n + estimate(i), 0), byMorning: list.some((i) => dayStart(i.dueAt) !== night) }))
+    .sort((a, b) => b.items.length - a.items.length || b.minutes - a.minutes || a.night - b.night);
+}
+/** "Wednesday" or, when some of it is due the next morning, "by Tuesday morning". (pure) */
+export const pileLabel = (p: { night: number; byMorning: boolean }) => (p.byMorning ? `by ${label(p.night + DAY + 12 * HOUR)} morning` : label(p.night));
 const label = (t: number) => new Date(t).toLocaleDateString("en-US", { weekday: "long" });
 
 /** Free time from now through `days`, between wakeHour and sleepHour, around the calendar (15 min buffer). */
@@ -63,12 +81,11 @@ export function fixWeek(items: WItem[], events: WEvent[], now: number, opts: { w
   const slots = freeSlots(now, events, 8, opts.wakeHour, opts.sleepHour);
   const problems: Problem[] = [];
 
-  // 1) pile-ups: two or more things due on the same day, or an exam within a day of something else
-  const byDay = new Map<number, WItem[]>();
-  for (const i of upcoming) byDay.set(dayStart(i.dueAt), [...(byDay.get(dayStart(i.dueAt)) ?? []), i]);
-  for (const [d, list] of byDay) {
-    const exam = list.find((i) => estimate(i) >= 180);
-    if (list.length >= 2) problems.push({ kind: "crunch", text: `${list.length} things due ${label(d)}${exam ? `, including ${exam.title}` : ""}.`, items: list.map((i) => i.id) });
+  // 1) pile-ups: two or more things due the same night, or an exam within a day of something else
+  //    (by the night the work happens: something due at 9 AM is the night before's work)
+  for (const p of piles(upcoming, now).sort((a, b) => a.night - b.night)) {
+    const exam = p.items.find((i) => estimate(i) >= 180);
+    problems.push({ kind: "crunch", text: `${p.items.length} things due ${pileLabel(p)}${exam ? `, including ${exam.title}` : ""}.`, items: p.items.map((i) => i.id) });
   }
   for (const ex of upcoming.filter((i) => estimate(i) >= 180)) {
     const near = upcoming.filter((o) => o.id !== ex.id && Math.abs(o.dueAt - ex.dueAt) < DAY && dayStart(o.dueAt) !== dayStart(ex.dueAt));

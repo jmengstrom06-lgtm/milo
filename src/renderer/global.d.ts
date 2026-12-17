@@ -3,6 +3,10 @@ export {};
 /** What writing an assignment came back with: done, or stopped / cut off with the work saved to finish later. */
 type MiloWriteResult = { ok: boolean; text: string; url?: string; checks?: { ok: boolean; label: string }[]; connect?: boolean; stopped?: boolean; resumable?: boolean };
 declare global {
+  /** One item of main's due list (classData.dueRead), as the radar scans it. */
+  type MiloDueItem = { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean; code?: string; url?: string };
+  /** The range D2L's calendar lists in full, what it said is turned in, and what it is still reading the status of. */
+  type MiloDueCovers = { from: number; to: number; turnedIn?: { title: string; course: string; due_iso?: string; code?: string }[]; checking?: { title: string; course: string; due_iso?: string; code?: string }[] };
   type GoogleReply = { ok: boolean; text: string; connect?: boolean; link?: string; linkLabel?: string };
   type MiloJobStep = { do: string; done_when: string; status: "todo" | "doing" | "retrying" | "done" | "failed" | "skipped"; tries: number; note?: string };
   type MiloJob = {
@@ -250,7 +254,7 @@ declare global {
         >;
         note: (
           n: { portal?: string } & (
-            | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; days?: number | null }
+            | { type: "list"; kind: "due" | "rows"; items: { title: string; course?: string; due?: string; kind?: string }[]; total?: number; checking?: number; days?: number | null }
             | { type: "did"; what: string }
             | { type: "doc"; kind: "doc" | "worksheet" | "guide" | "paper"; title: string; url?: string }
             | { type: "item"; title: string; course?: string; due?: string }
@@ -380,7 +384,12 @@ declare global {
       d2lSubscribeUrl: (portal: string) => Promise<string | null>;
       d2lCourses: (portal: string) => Promise<{ ok: true; courses: { name: string; short: string }[] } | { ok: false; signin: boolean; text: string }>;
       accountEnsure: () => Promise<boolean>;
-      d2lDue: (portal: string) => Promise<{ ok: true; items: { title: string; course: string; due: string; due_iso?: string; kind?: string; done?: boolean; checked?: boolean }[]; covers?: { from: number; to: number } } | { ok: false; signin: boolean; text: string }>;
+      /** `closing`: quizzes that only say when they close (kind "closes", attempts read), never in `items`. */
+      d2lDue: (portal: string, opts?: { quick?: boolean; brief?: boolean }) => Promise<{ ok: true; items: MiloDueItem[]; covers?: MiloDueCovers; pending?: number; closing?: MiloDueItem[] } | { ok: false; signin: boolean; text: string; timeout?: true }>;
+      /** "Checking D2L…" from a quick (spoken) due read still going after a moment. Returns an unsubscribe. */
+      onD2lDueProgress: (fn: (t: string) => void) => () => void;
+      /** The full due list, once the status reads a quick read answered without are over. Returns an unsubscribe. */
+      onD2lDueLater?: (fn: (r: { items: MiloDueItem[]; covers?: MiloDueCovers; pending?: number; closing?: MiloDueItem[] }) => void) => () => void;
       syllabus: (course: string) => Promise<{ ok: boolean; text: string }>;
       exam: (q: { course: string; kind?: string; extra?: string }) => Promise<{ ok: true; topic: string; questions: { q: string; choices: string[]; correct: number; explain: string }[] } | { ok: false; text: string }>;
       classesAsk: (q: { ask: string; portal: string; fresh?: boolean }) => Promise<MiloClassesResult>;
