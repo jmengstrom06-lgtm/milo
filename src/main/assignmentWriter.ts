@@ -292,8 +292,8 @@ export function readReview(raw: unknown, count: number): { n: number; ok: boolea
 }
 /** Reviews some of the parts (`which`, 0-based) in one call. Throws when it can't answer, so the caller can tell an
  *  error (try once more) from a timeout (never call again: it may still be running). */
-async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], which: number[]) {
-  const parts = which.map((i) => { const p = plan.parts[i]; return `### Part ${i + 1}: ${p.heading}\nGoal: ${p.goal}\nRequired structure: ${p.components.join(" | ") || "(as the goal says)"}\n${p.experience ? "Needs the student's own experience (a [YOUR EXAMPLE: ...] placeholder is the correct way to leave it for them).\n" : ""}Text:\n${(texts[i] || "(not written)").slice(0, 6000)}`; }).join("\n\n");
+async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], which: number[], exps: string[]) {
+  const parts = which.map((i) => { const p = plan.parts[i]; return `### Part ${i + 1}: ${p.heading}\nGoal: ${p.goal}\nRequired structure: ${p.components.join(" | ") || "(as the goal says)"}\n${exps[i] ? `What the student gave for this part (so it is NOT invented):\n${exps[i]}\n` : ""}${p.experience ? "Needs the student's own experience (a [YOUR EXAMPLE: ...] placeholder is the correct way to leave it for them).\n" : ""}Text:\n${(texts[i] || "(not written)").slice(0, 6000)}`; }).join("\n\n");
   const others = plan.parts.map((p, i) => (which.includes(i) ? "" : `${i + 1}. ${p.heading}`)).filter(Boolean).join("; ");
   const r = await callTool<{ parts: unknown }>(
     {
@@ -318,16 +318,16 @@ Don't flag length, citation formatting or style preferences. Problems must be sh
 export const REVIEW_BATCH = 3;
 /** The whole self-check: every written part, in batches. A batch that errors is asked once more; one that times out
  *  is not (it may still be running). Returns what was reviewed and the parts no batch answered for. */
-async function selfReview(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], aborted?: () => boolean) {
+async function selfReview(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], exps: string[], aborted?: () => boolean) {
   const written = plan.parts.map((_, i) => i).filter((i) => texts[i]);
   const batches = Array.from({ length: Math.ceil(written.length / REVIEW_BATCH) }, (_, b) => written.slice(b * REVIEW_BATCH, b * REVIEW_BATCH + REVIEW_BATCH));
   const how = { ok: 0, errors: 0, timeouts: 0 };
   const done = await Promise.all(
     batches.map(async (which) => {
-      let r = await settle(reviewParts(brief, spec, plan, texts, which), REVIEW_MS);
+      let r = await settle(reviewParts(brief, spec, plan, texts, which, exps), REVIEW_MS);
       if (r.status === "error" && !aborted?.()) {
         how.errors++;
-        r = await settle(reviewParts(brief, spec, plan, texts, which), REVIEW_MS);
+        r = await settle(reviewParts(brief, spec, plan, texts, which, exps), REVIEW_MS);
       }
       if (r.status === "ok") how.ok++;
       else if (r.status === "timeout") how.timeouts++;
@@ -620,7 +620,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     // student is told plainly which parts weren't checked. Never a silent pass (RC4).
     // in small batches side by side; a batch that errored is tried once more, one that timed out may still be
     // running (and billing), so never twice. Parts no batch answered for are named, never passed.
-    const { review, missing, how } = await selfReview(brief, spec, plan, texts, opts.aborted);
+    const { review, missing, how } = await selfReview(brief, spec, plan, texts, exps, opts.aborted);
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
     const notReviewed = review ? missing.map((i) => plan.parts[i].heading) : [];
     if (!review) unchecked.push(COULDNT.selfCheck);
