@@ -55,6 +55,15 @@ export function isLate(x: DueItem, now = Date.now()): boolean {
   return !isNaN(t) && t <= now - 6 * 3600e3 && x.done === false && x.kind !== "closes";
 }
 
+/** Past due (more than a few hours) with no status read at all (`done` missing): D2L never said it was turned in, so
+ *  the week is not known to be clear. A "closes" item never counts. weekOf still drops it. (pure) */
+export function hasUnknownLate(items: DueItem[], now = Date.now()): boolean {
+  return items.some((x) => {
+    const t = ms(x);
+    return !isNaN(t) && t <= now - 6 * 3600e3 && typeof x.done !== "boolean" && x.kind !== "closes";
+  });
+}
+
 /** The count line: "due" only when something in it is really due; a list of closing items only says "closing". (pure) */
 export function countLine(items: DueItem[]): string {
   const n = items.length;
@@ -113,6 +122,9 @@ export const LINES = {
   due: (n: number) => (n === 1 ? "You've got one thing due this week." : `You've got ${num(n)} things due this week.`),
   grade: (pct: number, course: string) => `And a ${pct}% in ${course}. Nice.`,
   offer: (title: string, day: string, closes = false) => `Your ${title} ${closes ? "closes" : "is due"} ${day}. Want me to start it?`,
+  pastDue: "PAST DUE",
+  dueHead: "DUE THIS WEEK",
+  closingHead: "CLOSING THIS WEEK",
   late: (title: string) => `Your ${title} is past due.`,
   offerLate: (title: string) => `Your ${title} is past due. Want me to start it?`,
   clear: "You're all caught up. Want a plan for next week?",

@@ -124,13 +124,13 @@ export const WORK_WORDS =
   /\b(due|exams?|midterms?|quiz(?:zes)?|final (?:exams?|papers?|projects?|drafts?)|papers?|essays?|assignments?|homework|problem sets?|problems|lab (?:reports?|practicals?)|presentations?|project (?:proposals?|milestones?)|(?:rough|first|second|final) drafts?|reflections?|discussions?|readings?|responses?|worksheets?|case stud(?:y|ies)|peer reviews?|bibliograph(?:y|ies)|portfolios?|deliverables?|submissions?)\b/i;
 /** Work only with a number: "Test 2", "Unit 3 Test" (a number anywhere), "Lab 5", "Project 2", "Speech 2 (in class)". */
 const NUMBERED_WORK = /\b(?:labs?|projects?|speech(?:es)?|journals?|reports?|hw|psets?)\s*#?\d|\bread\s+(?:ch\.?|chapters?)\s*\d|\b(?:persuasive|informative|informational|demonstration|impromptu) speech/i;
-/** A work word: the title is work, whatever event words it also has. An exam-review phrase ("Exam 2 Review", "Quiz 2
- *  review", "Review for Exam 2") is cut out first, so its exam word or quiz is no work word. Exam words alone keep
- *  their old rule below ("Exam 2 (in class)" work; "Midterm grades posted", "Exam week" events). */
+/** A work word: the title is work, whatever event words it also has ("Exam 2 (no class Friday)", "Discussion Post:
+ *  Guest Speaker"). Non-work phrases are cut out first, so their words are no work word: an exam-review phrase ("Exam 2
+ *  Review", "Quiz 2 review", "Review for Exam 2"), "Exam Week" / "Finals Week", "Midterm grades posted", "Study session for Exam 2", "Reading Day". */
 const WORK_WORD_ALWAYS =
-  /\b(papers?|projects?|drafts?|essays?|presentations?|portfolios?|assignments?|homework|hw|problems?|problem sets?|psets?|packets?|worksheets?|quiz(?:zes)?|proposals?|reflections?|reports?|journals?|labs?|responses?|summar(?:y|ies)|outlines?|due)\b/i;
+  /\b(papers?|projects?|drafts?|essays?|presentations?|portfolios?|assignments?|homework|hw|problems?|problem sets?|psets?|packets?|worksheets?|quiz(?:zes)?|proposals?|reflections?|reports?|journals?|labs?|responses?|summar(?:y|ies)|outlines?|due|exams?|midterms?|discussions?|readings?|speech(?:es)?|case stud(?:y|ies)|bibliograph(?:y|ies)|submissions?|deliverables?)\b/i;
 const EXAM_REVIEW_PHRASE =
-  /\b(?:exam|midterm|final|test|quiz)(?:e?s)?(?:\s+#?\d+)?\s+reviews?\b|^\s*reviews?\s+(?:for|of)\s+(?:the\s+)?(?:exam|midterm|final|test|quiz)(?:e?s)?(?:\s+#?\d+)?\b/gi;
+  /\b(?:exam|midterm|final|test|quiz)(?:e?s)?(?:\s+#?\d+)?\s+reviews?\b|^\s*reviews?\s+(?:for|of)\s+(?:the\s+)?(?:exam|midterm|final|test|quiz)(?:e?s)?(?:\s+#?\d+)?\b|\b(?:study|help|review|prep)\s+(?:sessions?|halls?|groups?)\s+(?:for|of)\s+(?:the\s+)?(?:exam|midterm|final|test|quiz)(?:e?s)?(?:\s+#?\d+)?\b|\b(?:exam|finals?)\s+week\b|\b(?:exam|midterm|final)s?\s+grades?\b|\bgrades?\s+(?:posted|released)\b|\breading\s+days?\b/gi;
 function hasWorkWord(t: string): boolean {
   return WORK_WORD_ALWAYS.test(t.replace(EXAM_REVIEW_PHRASE, " "));
 }

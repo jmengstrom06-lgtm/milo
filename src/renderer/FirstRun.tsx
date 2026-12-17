@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import MiloArt, { type Pose } from "./MiloArt";
 import { Confetti } from "./Effects";
 import { firstOffer } from "./decide";
-import { dayWord, goodGrade, LINES, sayCourse, sayTitle, countLine, isLate, schoolMatches, weekOf, type DueItem } from "./firstRunCore";
+import { dayWord, goodGrade, LINES, sayCourse, sayTitle, countLine, hasUnknownLate, isLate, schoolMatches, weekOf, type DueItem } from "./firstRunCore";
 import { readSchool, saveSchool, scarfColor, type School } from "./schools";
 import { sfx } from "./sfx";
 import { prefetch, voiceReady } from "./voice";
@@ -250,7 +250,8 @@ export default function FirstRun({
       // the first answer's week, unless the full list (onD2lDueLater) landed while he was reading the classes out: a
       // cut list never overwrites the whole one
       const week = dr && dr.ok ? weekOf([...dr.items, ...(dr.closing ?? [])]) : [];
-      const whole = !!dr && dr.ok && !((dr.pending ?? 0) > 0);
+      // a past due item with no status read is unknown: the list is not whole (never "all caught up" over it)
+      const whole = !!dr && dr.ok && !((dr.pending ?? 0) > 0) && !hasUnknownLate([...dr.items, ...(dr.closing ?? [])]);
       if (!data.current.fullIn) {
         data.current.week = week;
         data.current.whole = whole;
@@ -286,7 +287,7 @@ export default function FirstRun({
     () =>
       window.milo.onD2lDueLater?.((full) => {
         data.current.week = weekOf([...full.items, ...(full.closing ?? [])]);
-        data.current.whole = !((full.pending ?? 0) > 0);
+        data.current.whole = !((full.pending ?? 0) > 0) && !hasUnknownLate([...full.items, ...(full.closing ?? [])]);
         data.current.fullIn = true;
         log("firstrun_full_list", { week: data.current.week.length, whole: data.current.whole });
         setFull((n) => n + 1);
@@ -419,6 +420,9 @@ export default function FirstRun({
   })();
 
   const { courses, week, whole } = data.current;
+  // the rows match the count line: the count is over the not-late items; late ones are shown apart, as past due
+  const soonRows = week.filter((x) => !isLate(x));
+  const lateRows = week.filter((x) => isLate(x));
   return (
     <div className={`fr ${shifted ? "fr--left" : ""}`} style={{ "--fr-accent": accent } as React.CSSProperties}>
       <div className="fr-glow" />
@@ -567,11 +571,11 @@ export default function FirstRun({
                   </div>
                 ))}
               </div>
-              {(shownDue > 0 || step !== "reveal") && week.length > 0 && (
+              {(shownDue > 0 || step !== "reveal") && soonRows.length > 0 && (
                 <>
-                  <div className="fr-kicker">DUE THIS WEEK</div>
+                  <div className="fr-kicker">{soonRows.every((x) => x.kind === "closes") ? LINES.closingHead : LINES.dueHead}</div>
                   <div className="fr-due">
-                    {week.slice(0, step === "reveal" ? shownDue : 5).map((x) => {
+                    {soonRows.slice(0, step === "reveal" ? shownDue : 5).map((x) => {
                       const hot = x.due_iso ? Date.parse(x.due_iso) - Date.now() < 48 * 3600e3 : false;
                       const isOffer = step === "offer" && offerItem && x.title === offerItem.title && x.course === offerItem.course;
                       return (
@@ -584,7 +588,26 @@ export default function FirstRun({
                         </div>
                       );
                     })}
-                    {whole && week.length > 5 && step !== "reveal" && <div className="fr-more">+{week.length - 5} more</div>}
+                    {whole && soonRows.length > 5 && step !== "reveal" && <div className="fr-more">+{soonRows.length - 5} more</div>}
+                  </div>
+                </>
+              )}
+              {(shownDue > 0 || step !== "reveal") && lateRows.length > 0 && (
+                <>
+                  <div className="fr-kicker">{LINES.pastDue}</div>
+                  <div className="fr-due">
+                    {lateRows.map((x) => {
+                      const isOffer = step === "offer" && offerItem && x.title === offerItem.title && x.course === offerItem.course;
+                      return (
+                        <div key={x.course + x.title} className={`fr-due__row ${isOffer ? "fr-due__row--offer" : ""}`}>
+                          <div>
+                            <b>{x.title}</b>
+                            <span>{x.course}</span>
+                          </div>
+                          <em className="fr-hot">past due</em>
+                        </div>
+                      );
+                    })}
                   </div>
                 </>
               )}
