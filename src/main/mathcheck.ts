@@ -452,7 +452,7 @@ function opens(t: string, l: Label, all: Label[]): boolean {
   if (l.strong && (!word || !CONNECT.has(word)) && !/[=+\-×*/÷^(]$/.test(before)) return true;
   if (/[.!?;:]/.test(last)) return true;
   if (/[\d%]/.test(last)) return true;
-  if (/[)\]"']/.test(last)) return !all.some((o) => o !== l && o.end === before.length); // not right after another accepted label
+  if (/[)\]"']/.test(last)) return !all.some((o) => o !== l && o.end === before.length); // not right after another label
   // a number and its unit ("332,143 cans d)", "130.2M dollars b)")
   const unitEnd = (s: string) => /\d%?\s*(?:[A-Za-z]+\.?\s+)?[A-Za-z]+$/.test(s);
   if (last === ",") {
@@ -469,16 +469,7 @@ type Reading = { t: string; nums: Num[]; segs: Seg[]; kind: Kind | null; labeled
 function read(text: string, words: boolean): Reading {
   const t0 = normalize(text, words);
   const cands = candidates(t0, false);
-  const acc: Label[] = [];
-  // as on main every earlier candidate blocks a label that sits right after it. One exception: a rejected candidate
-  // does not block a letter label (no digit) that follows it after a space, so "(600 x 4) b)" still opens part b.
-  const rej = new Set<Label>();
-  for (const c of cands) {
-    const letter = !/\d/.test(t0.slice(c.at, c.end));
-    const all = cands.filter((o) => !(rej.has(o) && letter && /\s/.test(t0.slice(o.end, c.at))));
-    if (opens(t0, c, all)) acc.push(c);
-    else rej.add(c);
-  }
+  const acc = cands.filter((c) => opens(t0, c, cands));
   let t = t0;
   for (const l of acc) t = t.slice(0, l.at) + "\u0002" + " ".repeat(l.end - l.at - 1) + t.slice(l.end); // a mark, so "e) -$6,550" is never read as 2,850 minus 6,550
   const nums = scan(t);
