@@ -14,7 +14,7 @@ import { streamText, streamTool } from "./toolStream";
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type Mode = "teach" | "help" | "do";
 
-export type TeachStep = { say: string; write: string; part?: string };
+export type TeachStep = { say: string; write: string; part?: string; result?: string };
 /** A lettered part of the problem as printed on the page: (a), (b), (c)… Pixels in the screenshot. */
 export type TeachPart = { label: string; starts?: string; answer?: string; x: number; y: number; width: number; height: number };
 export type TeachResult = {
@@ -108,6 +108,7 @@ export const TEACH_TOOL = {
           type: "object",
           properties: {
             part: { type: "string", description: "The printed label of the part this step covers ('a', 'b', 'c'). Empty when the problem has no printed parts." },
+            result: { type: "string", description: "The number this step concludes, digits only, no units; omit when the step concludes no number." },
             say: { type: "string", description: "What Milo says out loud for this step. One or two casual sentences." },
             write: {
               type: "string",
@@ -428,6 +429,8 @@ export const DO_PART_TOOL = {
         items: {
           type: "object",
           properties: {
+            part: { type: "string", description: "The printed label of the part this step covers ('a', 'b', 'c'). Empty when the problem has no printed parts." },
+            result: { type: "string", description: "The number this step concludes, digits only, no units; omit when the step concludes no number." },
             say: { type: "string", description: "One or two short spoken sentences for this step (no symbols, numbers in words if it reads better)." },
             write: { type: "string", description: "What goes in the notebook: the rule in a few words, the formula with the problem's own numbers, and what it gives. Two or three short lines (\\n between)." },
           },
@@ -441,7 +444,7 @@ export const DO_PART_TOOL = {
 };
 /** The same tool for a part filled in a TEACH or HINT lesson (W2 round 2): the steps stop before the final answer,
  *  which comes back hidden (for the calculator check), never said. */
-const partToolFor = (mode: Mode) =>
+export const partToolFor = (mode: Mode) =>
   mode === "do"
     ? DO_PART_TOOL
     : {

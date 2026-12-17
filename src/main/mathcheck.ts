@@ -322,6 +322,8 @@ const ORD_BEFORE = /(?:\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec
 function scan(t: string): Num[] {
   const out: Num[] = [];
   for (const m0 of t.matchAll(NUM_RE)) {
+    // a digit right after "^" or "**" is an exponent ("cm^2", "cm**2"), never a result
+    if (/(?:\^|\*\*)[ \t]*\(?[ \t]*[-+]?[ \t]*$/.test(t.slice(Math.max(0, (m0.index ?? 0) - 8), m0.index ?? 0))) continue;
     const commaYear = m0[1].includes(","); // "2,000": an amount, never a year
     const m = [m0[0], m0[1].replace(",", ""), m0[2], m0[3]] as const;
     const at = m0.index ?? 0;
@@ -469,7 +471,8 @@ type Reading = { t: string; nums: Num[]; segs: Seg[]; kind: Kind | null; labeled
 function read(text: string, words: boolean): Reading {
   const t0 = normalize(text, words);
   const cands = candidates(t0, false);
-  const acc = cands.filter((c) => opens(t0, c, cands));
+  const acc: Label[] = []; // only labels that opened a part can block the next one ("4)" inside "(600 x 4)" opens nothing)
+  for (const c of cands) if (opens(t0, c, acc)) acc.push(c);
   let t = t0;
   for (const l of acc) t = t.slice(0, l.at) + "\u0002" + " ".repeat(l.end - l.at - 1) + t.slice(l.end); // a mark, so "e) -$6,550" is never read as 2,850 minus 6,550
   const nums = scan(t);
@@ -699,7 +702,7 @@ function compare(r: Num, c: number, how: Rounding, unit: string | undefined, car
 
 /** The whole comparison: every part the lesson or the answer states, compared only with that part's computed
  *  values; then an unlabeled answer (a list in printed order, the one part it is for, or a free answer). (pure) */
-function judge(computed: number[], answer: string, o: { given?: string; lesson?: string; labels?: unknown; units?: unknown; answerPart?: unknown; steps?: { part?: unknown; say?: unknown; write?: unknown }[] } = {}): Judged {
+function judge(computed: number[], answer: string, o: { given?: string; lesson?: string; labels?: unknown; units?: unknown; answerPart?: unknown; steps?: { part?: unknown; say?: unknown; write?: unknown; result?: unknown }[] } = {}): Judged {
   const given = String(o.given ?? "");
   const gt = given.trim() ? normalize(given, false) : "";
   const printed = gt ? printedParts(gt) : null;
@@ -715,7 +718,22 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
   // the lesson: its steps (each step one line, its own `part` field first), or its text without the printed problem
   let lessonText = "";
   const steps = Array.isArray(o.steps) ? o.steps.filter((s) => s && (typeof s.say === "string" || typeof s.write === "string")) : [];
-  if (steps.length)
+  // a step may state the number it concludes (`result`): when any does, ONLY those are compared, per part; numbers in
+  // the say/write prose are ignored. With no `result` anywhere, the prose is read as before.
+  const resultOf = (s: { result?: unknown }) => {
+    const r = typeof s.result === "number" ? String(s.result) : typeof s.result === "string" ? s.result.trim() : "";
+    return /\d/.test(r) ? r : "";
+  };
+  const stepsHaveResult = steps.some((s) => resultOf(s));
+  if (steps.length && stepsHaveResult)
+    lessonText = steps
+      .filter((s) => resultOf(s))
+      .map((s) => {
+        const part = String(s.part ?? "").replace(/^\s*part\s*/i, "").replace(/[().:\s]/g, "");
+        return `${ordOf(part) ? `Part ${part}: ` : ""}= ${resultOf(s)}`;
+      })
+      .join("\n");
+  else if (steps.length)
     lessonText = steps
       .map((s) => {
         const part = String(s.part ?? "").replace(/^\s*part\s*/i, "").replace(/[().:\s]/g, "");
@@ -727,7 +745,11 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
     if (given.trim() && lessonText.includes(given)) lessonText = lessonText.split(given).join(" "); // the printed problem is not a step
   }
   const L = lessonText.trim() ? read(lessonText, false) : null;
-  const A = read(answer, true);
+  // two or more answer lines that all start with "- " or "• " are a bullet list: the markers are not signs
+  const bulletLines = String(answer ?? "").split("\n").filter((x) => x.trim());
+  const answerText = bulletLines.length >= 2 && bulletLines.every((x) => /^\s*[-•]\s/.test(x)) ? String(answer).replace(/^([ \t]*)[-•][ \t]+/gm, "$1") : answer;
+  const A = read(answerText, true);
+  const bulleted = answerText !== answer;
   const kind: Kind | null = printed?.kind ?? (A.labeled ? A.kind : null) ?? (L?.labeled ? L.kind : null);
 
   // what each source states, by part
@@ -890,6 +912,8 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
     const order = printed && idxOrd && printed.ords.length === items.length ? printed.ords : idxOrd && mapped.length === items.length ? mapped : null;
     const lessonOne = L?.labeled && lessonBy.size === 1 ? [...lessonBy.keys()][0] : null;
     const told = cleanOrds([o.answerPart], 1)?.[0] ?? null;
+    // the lesson's part is unknown: steps were given and none is labeled with a part (never guessed as part a)
+    const lessonUnknown = steps.length > 0 && !L?.labeled && told === null && (!!printed || n >= 2);
     const R1 = () => resultsOf(whole, true, printedNums).map((i) => whole.ns[i]);
     if (n === 1 && !idxOrd) {
       // one computed value and no part structure: the answer states it
@@ -898,7 +922,10 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
       free = e.ok;
       freeShown = e.shown;
       map.delete(0);
-    } else if (idxOrd && (lessonOne ?? told) !== null && map.has((lessonOne ?? told)!)) {
+    } else if (idxOrd && told !== null && L?.labeled && !lessonBy.has(told)) {
+      // the calculator says which part this answer is for, but no lesson step is labeled with it: not checked
+      free = null;
+    } else if (idxOrd && (lessonOne ?? told) !== null && map.has((lessonOne ?? told)!) && !(bulleted && order && items.length >= 2)) {
       // the one part this answer is for: the lesson's only part ("Part B:" then its steps), or the calculator's word
       const key = (lessonOne ?? told)!;
       put(key, evalPart(key, R1(), whole.ns, true));
@@ -917,9 +944,11 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
       else {
         const w = worstAny(R);
         freeShown = w.shown;
-        free = R.length && w.worst === "mismatch" ? false : null;
+        free = R.length && w.worst === "mismatch" && !lessonUnknown ? false : null;
         // it equals no part's value: wrong, and the part it answers is the last one (named, with its value)
         if (free === false && e.ok === false) put(last, e);
+        // right to the precision written, but too coarse to confirm: said as that part, not as an unknown answer
+        if (free === null && e.ok === null && e.why === "rounded") put(last, e);
       }
     } else if (printed && items.length === n && n >= 2) {
       // a list with one item per computed number and no labels to place them: checked in the calculator's order
@@ -946,6 +975,11 @@ function judge(computed: number[], answer: string, o: { given?: string; lesson?:
     } else {
       free = looseOk(items);
       if (free === false && !freeShown) freeShown = R1().pop() ?? null;
+    }
+    // a lesson whose steps state results but none names its part: each result must be a value the calculator computed
+    if (L && !L.labeled && stepsHaveResult && told === null && free !== false) {
+      const s = lessonResults(L, L.segs);
+      if (s.R.length && worstAny(s.R).worst === "mismatch") free = false;
     }
     // an unlabeled lesson is the told part's working
     if (L && !L.labeled && told !== null && map.has(told)) {
@@ -1016,7 +1050,7 @@ export type MathVerdict = { status: "match" | "mismatch" | "unchecked" | "not_ma
  *  A false alarm is a spoken "check this one"; a false pass is a wrong answer handed over as checked. */
 export const agrees = (computed: number[], answer: string, given = "") => judge(computed, answer, { given }).ok;
 
-type Step = { part?: string; say: string; write: string };
+type Step = { part?: string; say: string; write: string; result?: string };
 
 /** Work every part out in code and compare it to the lesson's part results and its answer. Never throws.
  *  `problem` is the lesson text (its steps carry each part's result); `given` is the problem as printed.
@@ -1152,7 +1186,7 @@ export function mathNote(v: MathVerdict, finalAnswer: string, lesson?: string, s
   if (ls.length) {
     const rounded = open.every((p) => p.why === "rounded");
     const L = `${partList(ls)[0].toUpperCase()}${partList(ls).slice(1)}`;
-    if (rounded) return { say: `${L} ${ls.length === 1 ? "is" : "are"} rounded more than my calculator can confirm, so check ${ls.length === 1 ? "it" : "them"} before you use it.`, write: `${L} rounded, not double-checked. Check it.` };
+    if (rounded) return { say: `${L} ${ls.length === 1 ? "agrees" : "agree"} with my calculator, but it is rounded more than I can confirm the precision of.`, write: `${L} ${ls.length === 1 ? "agrees" : "agree"}. Rounded: precision not confirmed.` };
     return { say: `I couldn't double-check ${partList(ls)} with my calculator, so check ${ls.length === 1 ? "it" : "them"} before you use it.`, write: `${L} not double-checked. Check it.` };
   }
   return { say: "I couldn't double-check this answer with my calculator, so check it before you use it.", write: "Not double-checked. Check this answer." };
