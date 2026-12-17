@@ -470,7 +470,13 @@ function read(text: string, words: boolean): Reading {
   const t0 = normalize(text, words);
   const cands = candidates(t0, false);
   const acc: Label[] = [];
-  for (const c of cands) if (opens(t0, c, acc)) acc.push(c); // judged in order against accepted labels only, not rejected candidates
+  // judged in order. Accepted labels block the next candidate, and so does a rejected "(x)" (the "(3)" in "(3)(4)"),
+  // but a rejected bare "x)" such as the "4)" inside "(600 x 4)" does not.
+  const block: Label[] = [];
+  for (const c of cands) {
+    if (opens(t0, c, block)) { acc.push(c); block.push(c); }
+    else if (t0[c.at] === "(") block.push(c);
+  }
   let t = t0;
   for (const l of acc) t = t.slice(0, l.at) + "\u0002" + " ".repeat(l.end - l.at - 1) + t.slice(l.end); // a mark, so "e) -$6,550" is never read as 2,850 minus 6,550
   const nums = scan(t);
