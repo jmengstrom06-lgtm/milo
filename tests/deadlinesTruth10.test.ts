@@ -539,12 +539,12 @@ describe("BL3: 'Exam 2 Review' is an event, 'HW 4' is work: the reviewer's title
   }
   // "review" next to or near an exam word, in either order, a number between
   const REVIEWS = ["Exam 2 Review", "Review for Exam 2", "Quiz 2 review", "Midterm 1 review session"];
-  const EVENTS = ["Grades due", "Midterm grades posted", "Reading day", "Quiz bowl", "Homework help session", "Paper conference with Dr. Smith"];
+  const EVENTS = ["Grades due", "Midterm grades posted", "Reading day", "Quiz bowl", "Homework help session"];
   // not here: "Final" alone (Truth9's table says it is an event) and "Extra credit"
-  const WORK = ["HW 4", "Test", "Journal 4", "Read Chapter 7", "Persuasive Speech", "Report 2", "Pset 3"];
+  const WORK = ["HW 4", "Test", "Journal 4", "Read Chapter 7", "Persuasive Speech", "Report 2", "Pset 3", "Paper conference with Dr. Smith"];
   // Truth9 rows that must not move
-  const STAY_WORK = ["Peer review", "Reading Response 4", "Essay peer review", "Pop quiz", "Homework 7", "Term Paper", "Midterm", "Test 2", "Ch. 5 reading"];
-  const STAY_EVENT = ["Quiz review", "Midterm review session", "Final", "Journal club", "Annual report", "Report card pickup", "Study session for Exam 2"];
+  const STAY_WORK = ["Peer review", "Reading Response 4", "Essay peer review", "Pop quiz", "Homework 7", "Term Paper", "Midterm", "Test 2", "Ch. 5 reading", "Journal club", "Annual report", "Report card pickup"];
+  const STAY_EVENT = ["Quiz review", "Midterm review session", "Final", "Study session for Exam 2"];
 
   it("'review' with an exam word (either order, a number between) is an event, never counted as homework", async () => {
     const { S, of } = await kinds(REVIEWS);

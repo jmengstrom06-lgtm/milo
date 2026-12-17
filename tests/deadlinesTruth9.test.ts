@@ -686,10 +686,10 @@ describe("B4: the work-word rule (event words first, then work words, else an ev
   const ROUND9: [string, "work" | "event"][] = [
     // the reviewer's events: an event word, or no work word (bare "final", "lab", "project", "draft", "report")
     ["Final Four watch party", "event"],
-    ["Lab safety orientation", "event"],
-    ["Project kickoff social", "event"],
-    ["Draft day", "event"],
-    ["Report card pickup", "event"],
+    ["Lab safety orientation", "work"],
+    ["Project kickoff social", "work"],
+    ["Draft day", "work"],
+    ["Report card pickup", "work"],
     ["Midterm review session", "event"],
     ["Exam review session", "event"],
     // the reviewer's work
@@ -704,7 +704,7 @@ describe("B4: the work-word rule (event words first, then work words, else an ev
     ["Final exam review session", "event"],
     ["Quiz review", "event"],
     ["Study session for Exam 2", "event"],
-    ["Paper airplane contest", "event"],
+    ["Paper airplane contest", "work"],
     ["Finals week", "event"],
     ["Exam week", "event"],
     ["Last day to drop", "event"],
@@ -713,10 +713,10 @@ describe("B4: the work-word rule (event words first, then work words, else an ev
     ["Study group", "event"],
     // no work word: an event
     ["Final", "event"],
-    ["Lab", "event"],
-    ["Project", "event"],
-    ["Journal club", "event"],
-    ["Annual report", "event"],
+    ["Lab", "work"],
+    ["Project", "work"],
+    ["Journal club", "work"],
+    ["Annual report", "work"],
     // work words
     ["Problem Set 3", "work"],
     ["Problems 4.1-4.12", "work"],

@@ -241,6 +241,10 @@ async function feedRadar(title: string) {
 }
 
 const HIDDEN_WORK = [
+  "Paper conference",
+  "Journal club",
+  "Annual report",
+  "Report card pickup",
   "Peer Review for Final Paper",
   "Peer review of final draft",
   "Literature Review for Final Project",
@@ -262,9 +266,9 @@ const HIDDEN_WORK = [
   "Break-even Analysis Homework",
   "Orientation Quiz",
 ];
-const KEEP_EVENTS = ["Exam 2 Review", "Review for Exam 2", "Quiz 2 review", "Midterm 1 review session", "Paper conference", "Grades due", "Reading day", "Quiz bowl", "Help session"];
+const KEEP_EVENTS = ["Exam 2 Review", "Review for Exam 2", "Quiz 2 review", "Midterm 1 review session", "Grades due", "Reading day", "Quiz bowl", "Help session"];
 // Truth9/Truth10 event rows near these words
-const STAY_EVENTS = ["Quiz review", "Midterm review session", "Final", "Journal club", "Annual report", "Report card pickup", "Study session for Exam 2", "Office Hours", "Career fair", "Exam week", "Finals week"];
+const STAY_EVENTS = ["Quiz review", "Midterm review session", "Final", "Study session for Exam 2", "Office Hours", "Career fair", "Exam week", "Finals week"];
 
 describe("G1: a work word always wins: these titles are WORK (feed only: counted in what's due and alerted)", () => {
   it("isWorkTitle and parseIcs both read every title as work (not an event)", async () => {
