@@ -10,8 +10,9 @@
 // (or after a say that holds a number) it is NOT read right, because the checker takes the first marked value of
 // a step ("12 months -> $7,200 ... Part a = $2,400" reads 7,200): so the final line is a step, never a tail.
 //
-// Groups: 1 the checker with final lines (passes on main: the contract); 2 the label bug (fails on main);
-//         3 the generator tells the model (fails on main); 4 no final line: main's verdicts unchanged.
+// Groups: 1 the checker with final lines (passes on main: the contract); 2 the label bug group was removed with the
+//         label tweak; 3 the generator tells the model (the prompt text; the new printed-parts scoping test fails
+//         until the builder rewords the do bullet); 4 no final line: main's verdicts unchanged.
 // Accepted trade-off (not tested against): a wrong in-between number in prose beside a right final line.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -177,7 +178,7 @@ describe("1. the checker reads the fixed final line (contract; passes on main)",
   });
 });
 
-describe("3. the generator is told to end each part with the final line (FAILS on main)", () => {
+describe("3. the generator is told to end each part with the final line", () => {
   type B = { system?: unknown; tools?: unknown };
   const sysText = (b: B) => (typeof b.system === "string" ? b.system : Array.isArray(b.system) ? (b.system as { text?: string }[]).map((x) => x.text ?? "").join("\n") : "");
   const bodyText = (b: B) => `${sysText(b)}\n${JSON.stringify(b.tools ?? [])}`;
@@ -230,6 +231,42 @@ describe("3. the generator is told to end each part with the final line (FAILS o
     expect(MODE_RULES.do + JSON.stringify(DO_PART_TOOL)).toMatch(SHAPE);
     expect(MODE_RULES.teach).not.toMatch(SHAPE);
     expect(MODE_RULES.help).not.toMatch(SHAPE);
+  });
+
+  // The final-step bullet must be scoped: problems with printed parts get one final step per part, but a problem
+  // with NO printed parts must not get a "Part a = ..." step (it would be one stated part against several
+  // calculator numbers, and the checker would flag a right answer, e.g. "mean 17, sd 12").
+  describe("do-mode final-step bullet is conditional on printed parts", () => {
+    const bullet = () => {
+      const line = MODE_RULES.do.split("\n").find((l) => /final step/i.test(l));
+      expect(line, "MODE_RULES.do has a bullet about each part's final step").toBeTruthy();
+      return line as string;
+    };
+    it("keeps its required pieces (own step, the Part a = $2,400 line, say has no number, =, or arrow)", () => {
+      const b = bullet();
+      expect(b).toMatch(/Part a = \$2,400/);
+      expect(b).toMatch(/\b(own step|separate step|step of its own|its own line|on its own|by itself|alone)\b/i);
+      expect(b).toMatch(/no number/i);
+      expect(b).toMatch(/"="|=/);
+      expect(b).toMatch(/arrow/i);
+    });
+    it("applies only when the problem has printed parts", () => {
+      expect(bullet()).toMatch(/printed parts?/i);
+    });
+    it("with no printed parts, adds no such final step and never invents a part letter", () => {
+      const b = bullet();
+      const NONE = "(?:no|without) printed parts?|has no parts?|have no parts?";
+      const NO_ADD = "(?:add|write) no\\b|do not (?:add|write)|don't (?:add|write)|never invent|not invent|no such (?:final )?step|skip";
+      expect(b).toMatch(new RegExp(NONE, "i"));
+      expect(b).toMatch(new RegExp(`(?:${NONE})[^]{0,200}?(?:${NO_ADD})|(?:${NO_ADD})[^]{0,200}?(?:${NONE})`, "i"));
+    });
+  });
+
+  it("DO_PART_TOOL steps description still carries the Part b = $2,400 example (always a lettered part; unchanged)", () => {
+    const desc = (DO_PART_TOOL as unknown as { input_schema: { properties: { steps: { description: string } } } }).input_schema.properties.steps.description;
+    expect(desc).toContain("Part b = $2,400");
+    expect(desc).toMatch(/step of its own/i);
+    expect(desc).toMatch(/no number/i);
   });
 });
 

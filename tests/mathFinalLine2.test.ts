@@ -7,7 +7,7 @@
 // longer blocks, so a following "(y)" is taken as a part label and the lesson reads a phantom part ("Part d",
 // "Parts d and h"). Every answer below is RIGHT, so each must come out a clean match, as on main bc4ace3.
 //
-// Groups: A the "(x)" false alarm (FAILS until fixed); B guards (pass today, must keep passing).
+// Groups: A the "(x)" false alarm (passes now against the unchanged checker); B guards (pass today, must keep passing).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ai = vi.hoisted(() => ({ code: "return 0;", parts: undefined as unknown, units: undefined as unknown, answer_part: undefined as unknown }));
@@ -61,7 +61,7 @@ describe("round 2: rejected (x) labels keep blocking", () => {
   ];
   beforeEach(() => calc("return [12,14];", ["a", "b"], ["", ""]));
 
-  describe("A. a rejected (x) must not let a following (y) open a part (FAILS until fixed)", () => {
+  describe("A. a rejected (x) must not let a following (y) open a part (passes now)", () => {
     it("A = (3)(4) = 12: clean match", async () => {
       expect(await lessonRoad(G, lesson("A = (3)(4) = 12"), ANS)).toEqual(CLEAN);
     });

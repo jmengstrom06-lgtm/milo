@@ -5,10 +5,10 @@
 // Main bc4ace3 let every earlier candidate (accepted or rejected) block a label sitting right after it. Rounds 1
 // and 2 made only accepted labels (and rejected "(x)" ones) block. That left a hole: the rejected bare "1)" in
 // "(2 + 1)(4)" no longer blocks the "(4)" after it, so "(4)" opens a phantom part d. Every case in group A is a
-// RIGHT answer that main reads as a clean match, so each must come out a clean match (FAILS until fixed).
-// Group B is the wrong-pass case: a real wrong final line must stay flagged (FAILS until fixed).
+// RIGHT answer that main reads as a clean match, so each must come out a clean match (passes now against the unchanged checker).
+// Group B is the wrong-pass case: a real wrong final line must stay flagged (passes now).
 // Group C: guards that pass today and must keep passing. Group D: the space case "(2 + 1) (4)": clean match on main
-// bc4ace3 but unchecked on 828e16c today, so it is a bug test (FAILS until fixed).
+// bc4ace3 and the unchanged checker keeps that verdict (passes now).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ai = vi.hoisted(() => ({ code: "return 0;", parts: undefined as unknown, units: undefined as unknown, answer_part: undefined as unknown }));
@@ -70,7 +70,7 @@ const three = (cWrite: string, aFinal = "12"): Step[] => [
 ];
 
 describe("round 3: a rejected bare x) keeps blocking the (y) after it", () => {
-  describe("A. right answers must be clean matches (FAILS until fixed)", () => {
+  describe("A. right answers must be clean matches (passes now)", () => {
     beforeEach(() => calc("return [12,14];", ["a", "b"], ["", ""]));
 
     it("1. A = (2 + 1)(4) = 12 in a 2-part lesson: clean match", async () => {
@@ -118,7 +118,7 @@ describe("round 3: a rejected bare x) keeps blocking the (y) after it", () => {
     });
   });
 
-  describe("B. a wrong final line must stay flagged (FAILS until fixed, reviewer blocker 2)", () => {
+  describe("B. a wrong final line must stay flagged (passes now, reviewer blocker 2)", () => {
     it("8. Part a = 21 against 12, with (2 + 1)(1) × 4 = 12 written in part c: part a is flagged", async () => {
       calc("return [12,14,5];", ["a", "b", "c"], ["", "", ""]);
       const o = await lessonRoad(G3, three("√25 = 5. Check with the area: (2 + 1)(1) × 4 = 12", "21"), "a) 12 b) 14 c) 5");
@@ -145,7 +145,7 @@ describe("round 3: a rejected bare x) keeps blocking the (y) after it", () => {
     });
   });
 
-  describe("D. the space case: (2 + 1) (4) must read as on main (clean match) (FAILS until fixed)", () => {
+  describe("D. the space case: (2 + 1) (4) must read as on main (clean match) (passes now)", () => {
     it("A = (2 + 1) (4) = 12 in part a: clean match", async () => {
       calc("return [12,14];", ["a", "b"], ["", ""]);
       expect(await lessonRoad(G2, two("A = (2 + 1) (4) = 12"), "a) 12 b) 14")).toEqual(CLEAN2);
