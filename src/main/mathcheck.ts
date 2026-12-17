@@ -452,7 +452,7 @@ function opens(t: string, l: Label, all: Label[]): boolean {
   if (l.strong && (!word || !CONNECT.has(word)) && !/[=+\-×*/÷^(]$/.test(before)) return true;
   if (/[.!?;:]/.test(last)) return true;
   if (/[\d%]/.test(last)) return true;
-  if (/[)\]"']/.test(last)) return !all.some((o) => o !== l && o.end === before.length); // not right after another label
+  if (/[)\]"']/.test(last)) return !all.some((o) => o !== l && o.end === before.length); // not right after another accepted label
   // a number and its unit ("332,143 cans d)", "130.2M dollars b)")
   const unitEnd = (s: string) => /\d%?\s*(?:[A-Za-z]+\.?\s+)?[A-Za-z]+$/.test(s);
   if (last === ",") {
@@ -469,7 +469,8 @@ type Reading = { t: string; nums: Num[]; segs: Seg[]; kind: Kind | null; labeled
 function read(text: string, words: boolean): Reading {
   const t0 = normalize(text, words);
   const cands = candidates(t0, false);
-  const acc = cands.filter((c) => opens(t0, c, cands));
+  const acc: Label[] = [];
+  for (const c of cands) if (opens(t0, c, acc)) acc.push(c); // judged in order against accepted labels only, not rejected candidates
   let t = t0;
   for (const l of acc) t = t.slice(0, l.at) + "\u0002" + " ".repeat(l.end - l.at - 1) + t.slice(l.end); // a mark, so "e) -$6,550" is never read as 2,850 minus 6,550
   const nums = scan(t);
