@@ -294,3 +294,9 @@ smoke test (nobody says Milo, nothing about listening goes to the cloud) is unch
 Check: `npx vitest run tests/lessonLine.test.ts`. On the Mac: interrupt him with "why do we divide?" (answered,
 log shows `barge_line` then `lesson_line`), and with "what do you want for dinner?" (he says how to reach him,
 log shows `barge_dropped`, no `lesson_line`).
+
+### Tool registry (Dec 17, slice A)
+- **Tests:** `tests/toolRegistry.test.ts` (the 6 tools, their lookups both ways, frozen, no digits or links in the text Milo reads) and
+  `tests/toolRegistryDrift.test.ts` (the list is checked against the real source: every Intent kind classified, every claimed
+  IPC channel listed, every function, button and preload call is real). No AI, no network.
+- **Done means:** both files pass; nothing imports the registry until slice B (the drift test checks this too).

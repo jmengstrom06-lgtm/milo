@@ -1,0 +1,293 @@
+import { describe, it, expect } from "vitest";
+import { isDeepStrictEqual } from "node:util";
+import {
+  TOOLS,
+  WORKSPACES,
+  NOT_TOOL_INTENTS,
+  toolById,
+  toolForIntent,
+  toolForRoute,
+  toolForChannel,
+  toolListForMilo,
+} from "../src/main/toolRegistry";
+
+// Slice A of the tool registry (see the spec: tool-registry-spec.md, section 5, checks 1 to 10).
+// Every expected value below is written out from the spec. None of it is computed from the registry.
+
+const IDS = ["homework", "study", "planner", "deadlines", "preflight", "research"];
+
+const EXPECTED_WORKSPACES = ["Writing", "Solve", "Study", "Research", "Notes", "Create", "Planner", "All Tools"];
+
+const EXPECTED_WORKSPACE_OF: Record<string, string> = {
+  homework: "Solve",
+  study: "Study",
+  planner: "Planner",
+  deadlines: "Planner",
+  preflight: "All Tools",
+  research: "Research",
+};
+
+const EXPECTED_ENTRIES = {
+  homework: {
+    id: "homework",
+    title: "Homework help",
+    what: "Reads an assignment and makes a step by step game plan, or writes the work into a Google Doc. Never turns it in.",
+    workspace: "Solve",
+    run: {
+      channels: ["milo:gameplan", "milo:assignment-open", "milo:assignment-route", "milo:assignment-pending", "milo:assignment-discard", "milo:assignment-resume", "milo:assignment-write", "milo:assignment-solve"],
+      claims: ["milo:gameplan", "milo:assignment"],
+      main: [
+        { channel: "milo:gameplan", file: "src/main/homework.ts", fn: "makeGamePlan" },
+        { channel: "milo:assignment-open", file: "src/main/assignmentOpen.ts", fn: "openAssignment" },
+        { channel: "milo:assignment-solve", file: "src/main/assignmentWork.ts", fn: "solveToDoc" },
+      ],
+    },
+    submits: false,
+    studentClick: { needed: false, why: "Writes only into the student's own Google Doc after they ask for it. The student turns it in." },
+    milo: { intents: [], routes: [], decide: ["parseHomework"] },
+    buttons: [{ file: "src/renderer/home/HomeApp.tsx", calls: "M.home.action(" }],
+  },
+  study: {
+    id: "study",
+    title: "Study kit",
+    what: "Makes worked examples, practice problems, flashcards and practice tests, and checks answers.",
+    workspace: "Study",
+    run: {
+      channels: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak"],
+      claims: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak"],
+      main: [
+        { channel: "kit:study", file: "src/main/kit.ts", fn: "makeStudySet" },
+        { channel: "kit:check", file: "src/main/kit.ts", fn: "checkStudy" },
+      ],
+    },
+    submits: false,
+    studentClick: { needed: false, why: "Shows study sets inside Milo. Writes nothing outside Milo and never submits anything." },
+    milo: { intents: [], routes: [{ kind: "kit", app: "study" }], decide: ["fastDecide"] },
+    buttons: [{ file: "src/renderer/kit/KitHost.tsx", calls: "window.milo.kit.study(" }],
+  },
+  planner: {
+    id: "planner",
+    title: "Planner",
+    what: "Plans study time around what is due. Adds blocks to the calendar only after the student approves.",
+    workspace: "Planner",
+    run: {
+      channels: ["milo:week-busy", "milo:week-apply", "kit:plan", "kit:plan-ics"],
+      claims: ["milo:week", "kit:plan"],
+      main: [
+        { channel: "milo:week-busy", file: "src/main/google.ts", fn: "calendarBusy" },
+        { channel: "kit:plan", file: "src/main/kit.ts", fn: "makePlan" },
+      ],
+    },
+    submits: false,
+    studentClick: { needed: true, why: "Calendar blocks are added only when the student taps Approve all or Add to Calendar." },
+    milo: { intents: ["week"], routes: [{ kind: "kit", app: "planner" }], decide: ["fastDecide"] },
+    buttons: [
+      { file: "src/renderer/home/WeekPanel.tsx", calls: "M.week.apply(" },
+      { file: "src/renderer/kit/KitHost.tsx", calls: "window.milo.kit.plan(" },
+      { file: "src/renderer/kit/PlannerView.tsx", calls: "window.milo.kit.planToCalendar(" },
+    ],
+  },
+  deadlines: {
+    id: "deadlines",
+    title: "Deadlines",
+    what: "Lists what is due and what is past due, read from D2L.",
+    workspace: "Planner",
+    run: {
+      channels: ["milo:d2l-due", "milo:brief"],
+      claims: ["milo:d2l-due", "milo:brief"],
+      main: [
+        { channel: "milo:d2l-due", file: "src/main/classData.ts", fn: "dueRead" },
+        { channel: "milo:brief", file: "src/main/brain.ts", fn: "readBrief" },
+      ],
+    },
+    submits: false,
+    studentClick: { needed: false, why: "Only reads D2L. Sends nothing to D2L." },
+    milo: { intents: ["brief"], routes: [{ kind: "brief" }], decide: ["parseRadar"] },
+    buttons: [
+      { file: "src/renderer/home/HomeApp.tsx", calls: "M.d2lDue(" },
+      { file: "src/renderer/Brief.tsx", calls: "window.milo.brief(" },
+    ],
+  },
+  preflight: {
+    id: "preflight",
+    title: "Preflight",
+    what: "Checks the work on screen, and against a rubric if given, before the student submits. Never submits.",
+    workspace: "All Tools",
+    run: {
+      channels: ["milo:preflight"],
+      claims: ["milo:preflight"],
+      main: [{ channel: "milo:preflight", file: "src/main/brain.ts", fn: "preflightCheck" }],
+    },
+    submits: false,
+    studentClick: { needed: false, why: "Reads the screen and a rubric the student copied. Never submits or changes the work." },
+    milo: { intents: ["checkwork"], routes: [{ kind: "checkwork" }], decide: [] },
+    buttons: [],
+  },
+  research: {
+    id: "research",
+    title: "Research",
+    what: "Looks things up live on the web and answers with sources.",
+    workspace: "Research",
+    run: {
+      channels: ["milo:research", "milo:research-stop"],
+      claims: ["milo:research"],
+      main: [{ channel: "milo:research", file: "src/main/research.ts", fn: "research" }],
+    },
+    submits: false,
+    studentClick: { needed: false, why: "Only looks things up. Never posts or sends anything as the student." },
+    milo: { intents: ["research"], routes: [{ kind: "research" }], decide: [] },
+    buttons: [],
+  },
+};
+
+const EXPECTED_LATER = ["look", "sweep", "quiz", "paper", "edit_paper", "cite", "cite_page", "discussion", "classes", "reading", "build", "watch", "d2lclass", "task", "chain"];
+const EXPECTED_MILO = ["goto", "mode", "answer", "show", "copy", "practice", "skip", "repeat", "talk_speed", "close", "hush", "resume", "activity", "handle", "home", "undo", "feedback", "fill", "yes", "no", "chat"];
+
+function deepFrozenProblems(value: unknown, path: string, out: string[]) {
+  if (value === null || typeof value !== "object") return;
+  if (!Object.isFrozen(value)) out.push(path);
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) deepFrozenProblems(v, `${path}.${k}`, out);
+}
+
+describe("tool registry (behavior)", () => {
+  it("check 1: the six ids, in order, each once", () => {
+    const ids = TOOLS.map((t) => t.id);
+    expect(ids).toEqual(IDS);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("check 1b: every entry matches the spec data exactly", () => {
+    const differs: string[] = [];
+    for (const id of IDS) {
+      const entry = TOOLS.find((t) => t.id === id);
+      if (!entry) differs.push(`${id} (missing)`);
+      else if (!isDeepStrictEqual(JSON.parse(JSON.stringify(entry)), (EXPECTED_ENTRIES as Record<string, unknown>)[id])) differs.push(id);
+    }
+    expect(differs, `entries that differ from the spec: ${differs.join(", ")}`).toEqual([]);
+    for (const id of IDS) {
+      const entry = TOOLS.find((t) => t.id === id);
+      expect(JSON.parse(JSON.stringify(entry)), `entry ${id} differs from the spec`).toEqual((EXPECTED_ENTRIES as Record<string, unknown>)[id]);
+    }
+  });
+
+  it("check 2: every entry is filled in and its text is safe for Milo", () => {
+    expect([...WORKSPACES]).toEqual(EXPECTED_WORKSPACES);
+    for (const t of TOOLS) {
+      expect(t.title.length, `${t.id} title`).toBeGreaterThan(0);
+      expect(t.what.length, `${t.id} what`).toBeGreaterThan(0);
+      expect(t.run.channels.length, `${t.id} run.channels`).toBeGreaterThan(0);
+      expect(t.run.claims.length, `${t.id} run.claims`).toBeGreaterThan(0);
+      expect(t.run.main.length, `${t.id} run.main`).toBeGreaterThan(0);
+      expect(t.studentClick.why.length, `${t.id} studentClick.why`).toBeGreaterThan(0);
+      expect(t.what.length, `${t.id} what is at most 120 characters`).toBeLessThanOrEqual(120);
+      expect(t.what.replaceAll("D2L", ""), `${t.id} what has a digit (the name D2L is allowed)`).not.toMatch(/[0-9]/);
+      expect(t.what, `${t.id} what has an @`).not.toContain("@");
+      expect(t.what, `${t.id} what has http`).not.toContain("http");
+      expect(t.what, `${t.id} what has an em dash`).not.toContain("\u2014");
+      expect((WORKSPACES as readonly string[]).includes(t.workspace), `${t.id} workspace ${t.workspace}`).toBe(true);
+    }
+  });
+
+  it("check 3: nothing submits, and only the planner needs the student's click", () => {
+    for (const t of TOOLS) {
+      expect(t.submits, `${t.id} submits`).toBe(false);
+      expect(t.studentClick.needed, `${t.id} studentClick.needed`).toBe(t.id === "planner");
+    }
+    expect(TOOLS.filter((t) => t.studentClick.needed).map((t) => t.id)).toEqual(["planner"]);
+  });
+
+  it("check 4: each tool sits in its workspace", () => {
+    for (const t of TOOLS) expect(t.workspace, `${t.id} workspace`).toBe(EXPECTED_WORKSPACE_OF[t.id]);
+    expect(TOOLS.length).toBe(Object.keys(EXPECTED_WORKSPACE_OF).length);
+  });
+
+  it("check 5: same entry both ways (button and Milo get the very same object)", () => {
+    const pairs: [string, ReturnType<typeof toolById>, ReturnType<typeof toolById>][] = [
+      ["research / intent research", toolById("research"), toolForIntent("research")],
+      ["preflight / intent checkwork", toolById("preflight"), toolForIntent("checkwork")],
+      ["deadlines / intent brief", toolById("deadlines"), toolForIntent("brief")],
+      ["planner / intent week", toolById("planner"), toolForIntent("week")],
+      ["study / route kit study", toolById("study"), toolForRoute("kit", "study")],
+      ["planner / route kit planner", toolById("planner"), toolForRoute("kit", "planner")],
+      ["deadlines / route brief", toolById("deadlines"), toolForRoute("brief")],
+      ["research / channel milo:research-stop", toolById("research"), toolForChannel("milo:research-stop")],
+      ["homework / channel milo:assignment-write", toolById("homework"), toolForChannel("milo:assignment-write")],
+    ];
+    for (const [name, a, b] of pairs) {
+      expect(a, `${name}: button side is null`).not.toBeNull();
+      expect(b, `${name}: Milo side is null`).not.toBeNull();
+      expect(b, `${name}: not the same entry`).toBe(a);
+      expect(b!.run, `${name}: not the same run object`).toBe(a!.run);
+    }
+  });
+
+  it("check 6: misses return null", () => {
+    expect(toolById("x")).toBeNull();
+    expect(toolForIntent("chat")).toBeNull();
+    expect(toolForIntent("look")).toBeNull();
+    expect(toolForRoute("kit")).toBeNull();
+    expect(toolForRoute("kit", "sketch")).toBeNull();
+    expect(toolForChannel("milo:quiz")).toBeNull();
+    expect(toolForChannel("kit:planner")).toBeNull();
+  });
+
+  it("check 7: no intent, route or channel maps to two entries", () => {
+    const intents = new Map<string, string[]>();
+    const routes = new Map<string, string[]>();
+    const channels = new Map<string, string[]>();
+    const add = (m: Map<string, string[]>, key: string, id: string) => m.set(key, [...(m.get(key) ?? []), id]);
+    for (const t of TOOLS) {
+      for (const k of t.milo.intents) add(intents, k, t.id);
+      for (const r of t.milo.routes) add(routes, `${r.kind}|${r.app ?? ""}`, t.id);
+      for (const c of t.run.channels) add(channels, c, t.id);
+    }
+    const twice: string[] = [];
+    for (const [label, m] of [["intent", intents], ["route", routes], ["channel", channels]] as const) {
+      for (const [key, ids] of m) if (ids.length > 1) twice.push(`${label} ${key} is in ${ids.join(" and ")}`);
+    }
+    expect(twice, twice.join("\n")).toEqual([]);
+    // and the lookups agree with the entries
+    for (const t of TOOLS) {
+      for (const k of t.milo.intents) expect(toolForIntent(k), `intent ${k}`).toBe(t);
+      for (const r of t.milo.routes) expect(toolForRoute(r.kind, r.app), `route ${r.kind} ${r.app ?? ""}`).toBe(t);
+      for (const c of t.run.channels) expect(toolForChannel(c), `channel ${c}`).toBe(t);
+    }
+  });
+
+  it("check 8: everything is frozen and cannot be changed", () => {
+    const loose: string[] = [];
+    deepFrozenProblems(TOOLS, "TOOLS", loose);
+    deepFrozenProblems(NOT_TOOL_INTENTS, "NOT_TOOL_INTENTS", loose);
+    expect(Object.isFrozen(TOOLS)).toBe(true);
+    expect(Object.isFrozen(NOT_TOOL_INTENTS)).toBe(true);
+    for (const t of TOOLS) expect(Object.isFrozen(t), `entry ${t.id}`).toBe(true);
+    expect(loose, `not frozen: ${loose.join(", ")}`).toEqual([]);
+    expect(() => {
+      (TOOLS[0] as { title: string }).title = "x";
+    }).toThrow();
+  });
+
+  it("check 9: toolListForMilo is static, short and clean", () => {
+    expect(toolListForMilo.length).toBe(0);
+    const text = toolListForMilo();
+    const lines = text.split("\n");
+    expect(lines.length).toBe(6);
+    lines.forEach((line, i) => expect(line).toBe(`- ${TOOLS[i].title}: ${TOOLS[i].what}`));
+    expect(toolListForMilo()).toBe(text);
+    expect(text.replaceAll("D2L", ""), "list has a digit (the name D2L is allowed)").not.toMatch(/[0-9]/);
+    expect(text).not.toContain("@");
+    expect(text).not.toContain("http");
+    expect(text.length).toBeLessThan(1200);
+  });
+
+  it("check 10: NOT_TOOL_INTENTS has exactly the 36 spec keys", () => {
+    const expected: Record<string, string> = {};
+    for (const k of EXPECTED_LATER) expected[k] = "later";
+    for (const k of EXPECTED_MILO) expected[k] = "milo";
+    expect(Object.keys(expected).length).toBe(36);
+    expect({ ...NOT_TOOL_INTENTS }).toEqual(expected);
+    const toolKinds = new Set(TOOLS.flatMap((t) => [...t.milo.intents]));
+    const both = Object.keys(NOT_TOOL_INTENTS).filter((k) => toolKinds.has(k));
+    expect(both, `in both a tool and NOT_TOOL_INTENTS: ${both.join(", ")}`).toEqual([]);
+  });
+});
