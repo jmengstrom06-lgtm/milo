@@ -76,8 +76,11 @@ const specOf = (headings: string[], questions: { id: string; part: string }[]) =
   });
 const run = (spec: ReturnType<typeof specOf>, answers: Record<string, string | string[]>) =>
   writeToSpec("brief", spec, answers, { onProgress: () => {}, selfCheck: true, citeChecker: null, parallel: 1, makeDoc: async () => ({ url: "doc://x" }) });
-/** The reviewer prompts that review part n (1-based). */
-const reviewing = (n: number) => ai.reviewer.filter((c) => c.user.includes(`### Part ${n}:`));
+/** What the reviewers were told about part n (1-based): only that part's own section of each prompt. */
+const reviewing = (n: number) =>
+  ai.reviewer
+    .filter((c) => c.user.includes(`### Part ${n}:`))
+    .map((c) => ({ ...c, user: c.user.split(/(?=### Part \d+:)/).filter((x) => x.startsWith(`### Part ${n}:`)).join("\n") }));
 /** The rewrite prompts (a reviewer flagged the part). */
 const rewrites = () => ai.writer.filter((c) => REWRITE.test(c.user));
 /** The first drafts. */
