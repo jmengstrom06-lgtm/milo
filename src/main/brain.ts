@@ -68,7 +68,8 @@ export const MODE_RULES: Record<Mode, string> = {
 - 2 to 5 steps showing the full worked solution, ending with the final answer.
 - "answer" = the final answer, ready to copy.
 - "summary" = one or two sentences on what you did and anything the student should double check.
-- "check_question" = empty string.`,
+- "check_question" = empty string.
+- When the problem has printed parts (a, b, c or 1, 2, 3), each part ends with its own final step, the last step of that part, as a step of its own: its "write" is only the line Part a = $2,400 (the part's letter, then its final value with its sign, % or unit as needed) and its "say" has no number, no "=" and no arrow (for example "Final answer for part a."). When the problem has no printed parts, add no such final step and never invent a part letter.`,
 };
 
 /** Problems with printed parts: one region and its own lines per part, in printed order. Exported for tests. */
@@ -424,7 +425,7 @@ export const DO_PART_TOOL = {
       ok: { type: "boolean", description: "False ONLY if the text is not enough to work this part (it needs a figure or table that is not in the text)." },
       steps: {
         type: "array",
-        description: "2 or 3 short steps, in order, that do the part. The last one states the final answer.",
+        description: "2 or 3 short steps, in order, that do the part. The last one states the final answer. The part ends with a final step of its own, its last step: its write is only the line Part b = $2,400 (the part's letter and its final value, with sign, % or unit as needed), and its say has no number, no = and no arrow (for example Final answer for part b).",
         items: {
           type: "object",
           properties: {
