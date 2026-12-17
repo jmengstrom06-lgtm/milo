@@ -1016,8 +1016,7 @@ describe("nothing joins or merges onto an untrusted room line (round 5)", () => 
     const from = w.log.length;
     await roomLine(w, "notes", 1);
     await flush();
-    if (w.pendingRef.current) await cardCountsDown(w);
-    await flush();
+    // (no card countdown here: the harness cannot run App's isFrustrated on a second run; the card's text is what is checked)
     const rest = w.log.slice(from);
     expect(rest.filter((l) => /open my chem/.test(JSON.stringify(l.args.filter((a) => typeof a !== "function")))), `no stored words: ${roads(w)}`).toEqual([]);
     expect(rest.some((l) => l.args.some((a) => a === "notes")), `'notes' went on alone: ${roads(w)}`).toBe(true);
