@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { isDeepStrictEqual } from "node:util";
 import {
   TOOLS,
   WORKSPACES,
@@ -60,7 +61,7 @@ const EXPECTED_ENTRIES = {
       ],
     },
     submits: false,
-    studentClick: { needed: false, why: "Shows study sets inside Milo. Sends nothing anywhere." },
+    studentClick: { needed: false, why: "Shows study sets inside Milo. Writes nothing outside Milo and never submits anything." },
     milo: { intents: [], routes: [{ kind: "kit", app: "study" }], decide: ["fastDecide"] },
     buttons: [{ file: "src/renderer/kit/KitHost.tsx", calls: "window.milo.kit.study(" }],
   },
@@ -110,7 +111,7 @@ const EXPECTED_ENTRIES = {
   preflight: {
     id: "preflight",
     title: "Preflight",
-    what: "Checks the work on screen against the rubric before the student submits it. Never submits.",
+    what: "Checks the work on screen, and against a rubric if given, before the student submits. Never submits.",
     workspace: "All Tools",
     run: {
       channels: ["milo:preflight"],
@@ -118,7 +119,7 @@ const EXPECTED_ENTRIES = {
       main: [{ channel: "milo:preflight", file: "src/main/brain.ts", fn: "preflightCheck" }],
     },
     submits: false,
-    studentClick: { needed: false, why: "Only reads the screen and a rubric the student copied. Never submits." },
+    studentClick: { needed: false, why: "Reads the screen and a rubric the student copied. Never submits or changes the work." },
     milo: { intents: ["checkwork"], routes: [{ kind: "checkwork" }], decide: [] },
     buttons: [],
   },
@@ -133,7 +134,7 @@ const EXPECTED_ENTRIES = {
       main: [{ channel: "milo:research", file: "src/main/research.ts", fn: "research" }],
     },
     submits: false,
-    studentClick: { needed: false, why: "Only looks things up. Sends nothing for the student." },
+    studentClick: { needed: false, why: "Only looks things up. Never posts or sends anything as the student." },
     milo: { intents: ["research"], routes: [{ kind: "research" }], decide: [] },
     buttons: [],
   },
@@ -156,9 +157,15 @@ describe("tool registry (behavior)", () => {
   });
 
   it("check 1b: every entry matches the spec data exactly", () => {
+    const differs: string[] = [];
     for (const id of IDS) {
       const entry = TOOLS.find((t) => t.id === id);
-      expect(entry, `missing entry ${id}`).toBeDefined();
+      if (!entry) differs.push(`${id} (missing)`);
+      else if (!isDeepStrictEqual(JSON.parse(JSON.stringify(entry)), (EXPECTED_ENTRIES as Record<string, unknown>)[id])) differs.push(id);
+    }
+    expect(differs, `entries that differ from the spec: ${differs.join(", ")}`).toEqual([]);
+    for (const id of IDS) {
+      const entry = TOOLS.find((t) => t.id === id);
       expect(JSON.parse(JSON.stringify(entry)), `entry ${id} differs from the spec`).toEqual((EXPECTED_ENTRIES as Record<string, unknown>)[id]);
     }
   });

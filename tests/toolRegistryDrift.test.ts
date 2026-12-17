@@ -23,23 +23,45 @@ const rel = (full: string) => full.slice(ROOT.length + 1).split("\\").join("/");
 // ---- channels registered in src/main ----
 type Registration = { channel: string; file: string; start: number; end: number; body: string };
 
+// Channel finders (spec section 4). Any quote style: ", ' or `. Exported-style helpers so they can be unit tested below.
+const IPC_RE = /ipcMain\.(?:handle|on)\(\s*["'`]([^"'`]+)["'`]/g;
+const WRAP_RE = /^\s*handle\(\s*["'`]([^"'`]+)["'`]/gm;
+
+function findChannelHits(text: string, isKitipc: boolean): { channel: string; index: number }[] {
+  const hits: { channel: string; index: number }[] = [];
+  for (const m of text.matchAll(IPC_RE)) hits.push({ channel: m[1], index: m.index! });
+  if (isKitipc) for (const m of text.matchAll(WRAP_RE)) hits.push({ channel: m[1], index: m.index! });
+  return hits.sort((a, b) => a.index - b.index);
+}
+
 function registrations(): Registration[] {
   const all: Registration[] = [];
   const mainFiles = walk(join(ROOT, "src/main")).filter((f) => f.endsWith(".ts"));
   for (const f of mainFiles) {
     const text = readFileSync(f, "utf8");
-    const hits: { channel: string; index: number }[] = [];
-    for (const m of text.matchAll(/ipcMain\.(?:handle|on)\(\s*"([^"]+)"/g)) hits.push({ channel: m[1], index: m.index! });
-    if (rel(f) === "src/main/kitipc.ts") {
-      for (const m of text.matchAll(/^\s*handle\(\s*"([^"]+)"/gm)) hits.push({ channel: m[1], index: m.index! });
-    }
-    hits.sort((a, b) => a.index - b.index);
+    const hits = findChannelHits(text, rel(f) === "src/main/kitipc.ts");
     hits.forEach((h, i) => {
       const end = i + 1 < hits.length ? hits[i + 1].index : text.length;
       all.push({ channel: h.channel, file: rel(f), start: h.index, end, body: text.slice(h.index, end) });
     });
   }
   return all;
+}
+
+// Purity scan of the registry source (check 17). `window.` is allowed ONLY inside the quoted `calls: "..."` text
+// of a buttons[] entry (those are call texts searched for in the renderer files): remove them, then scan.
+function purityProblems(text: string): string[] {
+  const problems: string[] = [];
+  text.split("\n").forEach((line, i) => {
+    if (/^\s*import\b/.test(line)) problems.push(`src/main/toolRegistry.ts line ${i + 1} is an import. The registry must have zero imports.`);
+  });
+  const scanned = text.replace(/\bcalls:\s*"[^"\n]*"/g, 'calls: ""');
+  for (const bad of ["require(", "electron", 'from "fs"', "node:", "fetch(", "process.", "window.", "document.", "localStorage", "XMLHttpRequest", "WebSocket"]) {
+    if (scanned.includes(bad)) problems.push(`src/main/toolRegistry.ts contains \`${bad}\`. The registry must be pure.`);
+  }
+  if (/\bimport\s*\(/.test(scanned)) problems.push("src/main/toolRegistry.ts has a dynamic import( ). The registry must be pure.");
+  if (/^\s*export\s[^;\n]*\bfrom\b/m.test(scanned)) problems.push("src/main/toolRegistry.ts re-exports from another module (export ... from). The registry must be pure.");
+  return problems;
 }
 
 // ---- kinds from commands.ts and brain.ts ----
@@ -223,18 +245,43 @@ describe("tool registry drift guard", () => {
   });
 
   it("check 17: the registry file is pure (no imports, no outside world)", () => {
-    const text = read("src/main/toolRegistry.ts");
-    const problems: string[] = [];
-    text.split("\n").forEach((line, i) => {
-      if (/^\s*import\b/.test(line)) problems.push(`src/main/toolRegistry.ts line ${i + 1} is an import. The registry must have zero imports.`);
-    });
-    // `window.` is allowed ONLY inside the quoted `calls: "..."` text of a buttons[] entry (those are call texts
-    // searched for in the renderer files). Remove those quoted strings, then scan for everything.
-    const scanned = text.replace(/\bcalls:\s*"[^"\n]*"/g, 'calls: ""');
-    for (const bad of ["require(", "electron", 'from "fs"', "node:", "fetch(", "process.", "window.", "document.", "localStorage", "XMLHttpRequest", "WebSocket"]) {
-      if (scanned.includes(bad)) problems.push(`src/main/toolRegistry.ts contains \`${bad}\`. The registry must be pure.`);
-    }
+    const problems = purityProblems(read("src/main/toolRegistry.ts"));
     fail(problems);
+  });
+
+  // The guard's own finders and bans, tried on small inline strings (so a broken regex cannot hide a real drift).
+  it("check 11.6: the channel finder sees every quote style, and a line break after the bracket", () => {
+    const src = [
+      `ipcMain.handle("dq:one", async () => 1);`,
+      `ipcMain.handle('sq:two', async () => 2);`,
+      "ipcMain.on(`bt:three`, () => 3);",
+      `ipcMain.handle(\n  "nl:four",\n  async () => 4);`,
+    ].join("\n");
+    expect(findChannelHits(src, false).map((h) => h.channel)).toEqual(["dq:one", "sq:two", "bt:three", "nl:four"]);
+    const wrap = [`  handle("w:one", () => 1);`, `  handle('w:two', () => 2);`, "  handle(`w:three`, () => 3);", `  ipcMain.handle("w:four", () => 4);`].join("\n");
+    expect(findChannelHits(wrap, true).map((h) => h.channel)).toEqual(["w:one", "w:two", "w:three", "w:four"]);
+    // the wrapper form is only read in kitipc.ts
+    expect(findChannelHits(wrap, false).map((h) => h.channel)).toEqual(["w:four"]);
+    // sent-only event names are not registrations
+    expect(findChannelHits(`win.webContents.send("milo:research-event", 1);`, true)).toEqual([]);
+  });
+
+  it("check 11.7: the purity scan catches imports, re-exports, dynamic import and the banned words", () => {
+    const clean = [`export const TOOLS = [];`, `// plain comment`, `const x = { calls: "window.milo.kit.study(" };`].join("\n");
+    expect(purityProblems(clean)).toEqual([]);
+    const has = (src: string, needle: RegExp) => purityProblems(src).some((p) => needle.test(p));
+    expect(has(`import { a } from "./x";`, /is an import/)).toBe(true);
+    expect(has(`  import type { A } from "./x";`, /is an import/)).toBe(true);
+    expect(has(`export * from "./x";`, /re-exports/)).toBe(true);
+    expect(has(`export { a, b } from "./x";`, /re-exports/)).toBe(true);
+    expect(has(`const m = (await import("fs")).readFileSync;`, /dynamic import/)).toBe(true);
+    expect(has(`const m = import ("fs");`, /dynamic import/)).toBe(true);
+    expect(has(`const y = window.foo;`, /`window\.`/)).toBe(true);
+    expect(has(`const t = { calls: "window.a(" }; const y = window.foo;`, /`window\.`/)).toBe(true);
+    expect(has(`const t = { calls: "window.a(" };`, /`window\.`/)).toBe(false);
+    for (const bad of ["require(", "electron", 'from "fs"', "node:", "fetch(", "process.", "window.", "document.", "localStorage", "XMLHttpRequest", "WebSocket"]) {
+      expect(purityProblems(`// ${bad}`).some((p) => p.includes("`" + bad + "`")), `ban ${bad}`).toBe(true);
+    }
   });
 
   // Meant to be replaced in slice B (the first wiring), by that slice's own test writer, with Jake's OK.
