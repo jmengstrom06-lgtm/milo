@@ -625,7 +625,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     const notReviewed = review ? missing.map((i) => plan.parts[i].heading) : [];
     if (!review) unchecked.push(COULDNT.selfCheck);
     else if (notReviewed.length) unchecked.push(COULDNT.selfCheckParts(notReviewed));
-    bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n), notReviewed: notReviewed.length, ...how });
+    bb("assignment", "self_check", { reviewed: !!review, flagged: flagged.map((x) => x.n), notReviewed: notReviewed.length, ...how, ...(process.env.MILO_EVAL ? { problems: flagged.map((x) => ({ n: x.n, problems: x.problems })) } : {}) }); // (the reasons are for test runs only: never in a student's log)
     const fixes = new Map<number, string[]>(flagged.map((x) => [x.n - 1, x.problems.map((q) => `- ${q}`)]));
     madeUp.forEach((bad, i) => bad.length && fixes.has(i) && fixes.set(i, [...(fixes.get(i) ?? []), processFix(bad)]));
     await Promise.all(
@@ -639,7 +639,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
             texts[i] = t;
             status[i].words = countWords(t);
             save();
-            bb("assignment", "self_fixed", { n: i + 1, process: !!madeUp[i].length });
+            bb("assignment", "self_fixed", { n: i + 1, process: !!madeUp[i].length, ...(process.env.MILO_EVAL ? { blank: /\[YOUR EXAMPLE:/.test(t), hadAnswers: !!exps[i], fix: problems.join(" ").slice(0, 600) } : {}) });
           } else if (reviewer) leftover.push(`${p.heading}: ${reviewer.problems[0]}`);
         })
       )

@@ -6,7 +6,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { answeredCount, MADE_UP_CHECK, solveText, sortAssignment } from "../src/main/assignmentWork";
 import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
-import { bestFit, notAssignmentText, asStatedFact, partsLeft, PROCESS_CHECKED, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
+import { bestFit, experienceFor, notAssignmentText, asStatedFact, partsLeft, PROCESS_CHECKED, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
 import { onLog } from "../src/main/blackbox";
 import { inTextCitations } from "../src/main/citeCheck";
@@ -92,7 +92,7 @@ export const UNITS: Unit[] = [
 async function main() {
   const want = sliceUnits("assignments", UNITS);
   // show what the writer did in CI (which sources were kept per part, which citations were flagged)
-  onLog((src, ev, d) => { if (src === "assignment" && /source_fit|citations|citations_repaired|part_declined|sources|self_check/.test(ev)) console.log(`   [${ev}] ${JSON.stringify(d).slice(0, 300)}`); });
+  onLog((src, ev, d) => { if (src === "assignment" && /source_fit|citations|citations_repaired|part_declined|sources|self_check|self_fixed|made_up_process/.test(ev)) console.log(`   [${ev}] ${JSON.stringify(d).slice(0, ev === "self_check" || ev === "self_fixed" ? 1500 : 300)}`); });
   let pass = 0;
   const SORT = CASES.filter(([name]) => want.has(`sort: ${name}`));
   const out = await Promise.all(SORT.map(async ([name, text, want]) => {
@@ -236,7 +236,15 @@ async function main() {
       first > 120 ? `first part took ${first}s (the student sees nothing until then)` :
       liveWhy !== true ? liveWhy : extra(body, spec, paras.map((p) => p.text));
     console.log(`${why === true ? "PASS" : "FAIL"} end to end: ${label} -> ${r.words} words, ${r.sources} sources, ${r.placeholders} marked spots, doc open ${opened}s, first text in it ${shown}s, first part ${first}s, all ${secs}s${why === true ? "" : `\n   !! ${why}`}`);
-    if (why !== true) e2eFails.push(label);
+    if (why !== true) {
+      e2eFails.push(label);
+      // what the writer was given, so a failure can be read, not guessed (Dec 17)
+      console.log(`   [debug] parts: ${JSON.stringify(spec.parts.map((p) => p.heading))}`);
+      console.log(`   [debug] questions: ${JSON.stringify(spec.questions.map((q) => ({ id: q.id, part: q.part, answered: !!answers[q.id] })))}`);
+      console.log(`   [debug] experienceFor: ${JSON.stringify(spec.parts.map((p, i) => experienceFor(spec, answers, p.heading, i).slice(0, 60)))}`);
+      const at = body.search(/\[YOUR EXAMPLE:/);
+      if (at >= 0) console.log(`   [debug] blank at: ${JSON.stringify(body.slice(Math.max(0, at - 200), at + 300))}`);
+    }
   }
   // Stopped partway (or Milo quit, or Google signed out), then finished: only what's missing gets written, and
   // what was already written stays exactly as it was.
