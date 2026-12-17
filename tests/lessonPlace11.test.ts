@@ -9,9 +9,9 @@
 //       say "who's at the door" (runs as chat, sure=false); within 15 s the student presses and says "so it's -6550";
 //       the card runs "who's at the door so it's -6550" with sure=false: not graded.
 //       CONTRACT: a trusted line never merges into, or joins, an untrusted earlier line. It goes on alone with its own
-//       trust. The merge condition adds `&& (LR.sure || !trusted)`; joined_rest adds
-//       `&& (lastCommandSure.current || !trusted)`. Two untrusted lines, two trusted lines, and a trusted earlier line
-//       + an untrusted later line (sure false, as round 10 pins) still merge as before.
+//       trust. Privacy rule: nothing joins or merges onto an untrusted stored line,
+//       including another untrusted line. Two trusted lines, and a trusted earlier line + an untrusted later line
+//       (sure false, as round 10 pins) still merge as before.
 //   S1  Voice "Milo, go" binds to what was shown. App.tsx:6536 calls confirmPending(trusted, P.text) with P.text read
 //       after STT returns, so it always matches. CONTRACT: the card text is captured when the go line begins (before
 //       the STT await) and that captured text is passed; a card_added line in between makes the OK not count.
@@ -285,9 +285,9 @@ describe("B1 a trusted line never merges into, or joins, an untrusted earlier li
     // (trusted) merge, and the merged line goes to the card with trusted && false = false: never graded
     expect(mayMerge(ev, true, false), `guards: ${JSON.stringify(trustGuards(ev))}`).toBe(false);
   });
-  it.each(SITES)("guard, %s: two untrusted lines still merge (sure false)", (_n, ev) => {
-    expect(mayMerge(ev, false, false)).toBe(true);
-    expect(mergedSure(ev, false, false)).toBe(false);
+  it.each(SITES)("guard, %s: two untrusted lines do NOT merge or join (privacy rule: nothing joins an untrusted line)", (_n, ev) => {
+    // the second line is handled on its own: no stored words are sent with it
+    expect(mayMerge(ev, false, false), `guards: ${JSON.stringify(trustGuards(ev))}`).toBe(false);
   });
   it.each(SITES)("guard, %s: two trusted lines still merge (sure true)", (_n, ev) => {
     expect(mayMerge(ev, true, true)).toBe(true);
@@ -296,16 +296,6 @@ describe("B1 a trusted line never merges into, or joins, an untrusted earlier li
   it.each(SITES)("guard, %s: a trusted earlier line + an untrusted later line still merges, with sure false (round 10)", (_n, ev) => {
     expect(mayMerge(ev, false, true)).toBe(true);
     expect(mergedSure(ev, false, true)).toBe(false);
-  });
-  it("the merge condition reads `LR.sure || !trusted` and joined_rest `lastCommandSure.current || !trusted` (source shape)", () => {
-    // today: neither condition names the earlier line's sure, so a trust drop never stops the merge
-    const want = (ops: string[], earlier: RegExp) =>
-      ops.some((o) => {
-        const parts = splitAt(stripOuter(o), "||").map(stripOuter);
-        return parts.length === 2 && parts.some((p) => earlier.test(p)) && parts.some((p) => /^!\s*trusted$/.test(p));
-      });
-    expect(want(trustGuards("merged_into_last_command"), /^LR\.sure$|^lastRun\.current\??\.sure$/), JSON.stringify(trustGuards("merged_into_last_command"))).toBe(true);
-    expect(want(trustGuards("joined_rest"), /^lastCommandSure\.current$/), JSON.stringify(trustGuards("joined_rest"))).toBe(true);
   });
 });
 

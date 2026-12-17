@@ -4675,7 +4675,7 @@ export default function App() {
     kitOpen: kitApp ? kitRef.current?.describe() || `Milo's ${kitApp} app` : undefined,
     quizOpen: !!quiz,
     lockinOn: lockOn,
-    lastCommand: lastCommand.current || undefined,
+    lastCommand: (lastCommandSure.current && lastCommand.current) || undefined, // (an untrusted line never rides in the router context)
   });
   /** Something on screen is already waiting for an answer of its own (Milo's buttons, the radar card, a problem
    *  set, the paper panel, "which class was that?"): those answer "yes" / "the second one", not the conversation. */
@@ -5502,7 +5502,7 @@ export default function App() {
         // (a lesson is open and there is no place to pick up: say so. Replaying the last request here asked for
         // the same problem again, which started the lesson over from part A.)
         else if (lessonRef.current && planRef.current) say(NOTHING_TO_RESUME).then(() => setBubble(null));
-        else if (canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current)) {
+        else if (lastCommandSure.current && canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current)) {
           resumeDepth.current++;
           try {
             routeAgain(prev, true, sureTurn && lastCommandSure.current);
@@ -6522,7 +6522,7 @@ export default function App() {
       };
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
-      if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && (lastCommandSure.current || !trusted)) {
+      if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
         // (W2 round 12: while he waits, an answer never joins: it goes on alone and is graded; a line with no name that
         // is not one never joins either: he says how, and nothing of it leaves this Mac)
         if (waitHold && !answersHim(text)) return waitRoad();
@@ -6687,7 +6687,7 @@ export default function App() {
             /^(save|put|move|file|keep) (this|it|that)\b.*\b(to|in|into|under)\b/.test(tt) ||
             /^(close|hide|later|not now|show me|open|switch to|go to|what'?s|how|why|who|when|where|can you|could you)\b/.test(tt));
         // (W2 round 11: a trusted line never merges into an untrusted one: it goes on alone with its own trust)
-        if (!isStop && !standalone && !isBareGo(tt) && (connects || soundsUnfinished(LR.text) || Date.now() - LR.at < 5000) && (LR.sure || !trusted)) {
+        if (!isStop && !standalone && !isBareGo(tt) && (connects || soundsUnfinished(LR.text) || Date.now() - LR.at < 5000) && LR.sure) {
           // (W2 round 12: while he waits, the same as for joining: an answer goes on alone, other no-name lines get his line)
           if (waitHold && !answersHim(text)) return waitRoad();
           if (!waitHold) {
@@ -6763,11 +6763,15 @@ export default function App() {
           void say(WAIT_GO_NO_CARD).then(() => setBubble((b) => (b === WAIT_GO_NO_CARD ? null : b)));
           return;
         }
-        if (lastCommand.current && Date.now() - lastCommandAt.current < 60000) {
+        if (lastCommand.current && lastCommandSure.current && Date.now() - lastCommandAt.current < 60000) {
           // (the replay keeps the command's own sure: a "Milo, go" never makes a room line sure. W2 round 10)
           if (goAhead) return void setPendingCmd(lastCommand.current, false, trusted && lastCommandSure.current); // (through the card: it may need the student's OK)
           turnTrusted.current = trusted && lastCommandSure.current;
           routeRef.current(lastCommand.current);
+        } else if (lastCommand.current && Date.now() - lastCommandAt.current < 60000 && parse(lastCommand.current, { inLesson: false, awaitingAnswer: false }).kind === "sweep") {
+          // (an untrusted stored whole-sheet line: refused again by the local parser alone, its words go nowhere. W2 round 3)
+          turnTrusted.current = false;
+          void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));
         } else {
           setBubble("Tell me what to do first, then say go.");
           setTimeout(() => setBubble(null), 3000);
@@ -6806,9 +6810,12 @@ export default function App() {
       if (waitHold && !answersHim(text)) return waitRoad();
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
-        lastCommand.current = t;
-        lastCommandAt.current = Date.now();
-        lastCommandSure.current = trusted;
+        // (a no-name room line graded as his lesson answer is never kept: a typed "continue" must not replay it)
+        if (!(waitingNow && !trusted && answersHim(text))) {
+          lastCommand.current = t;
+          lastCommandAt.current = Date.now();
+          lastCommandSure.current = trusted;
+        }
         setHeard(t);
         setBubble(null);
         // (W2 round 17: an untrusted line that is his answer while he waits carries that decision with it, keyed to
