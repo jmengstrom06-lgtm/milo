@@ -25,8 +25,7 @@
 //     before or after a feed scan.
 // BL3 "Exam 2 Review" is counted as homework for a feed-only user: school.ts EVENT_WORDS needs "exam" and "review"
 //     side by side. Contract: "review" next to or near an exam word, in either order, a number between, is an event;
-//     plus the reviewer's other events and work titles. Not pinned: "Final" alone as work (Truth9's table row
-//     ["Final", "event"] says the opposite; see the round-10 report).
+//     plus the reviewer's other events and work titles. Rule (round 11): a work word always wins; "Final" alone stays an event.
 // Should-fix
 //  CC App.tsx:3562: the conversation note's `known` leaves out calendar-only items too (its total is the spoken count).
 //  SB RadarCard.tsx:82: no Start button on a calendar-only "closes" item with a portal.
@@ -539,9 +538,9 @@ describe("BL3: 'Exam 2 Review' is an event, 'HW 4' is work: the reviewer's title
   }
   // "review" next to or near an exam word, in either order, a number between
   const REVIEWS = ["Exam 2 Review", "Review for Exam 2", "Quiz 2 review", "Midterm 1 review session"];
-  const EVENTS = ["Grades due", "Midterm grades posted", "Reading day", "Quiz bowl", "Homework help session"];
+  const EVENTS = ["Midterm grades posted", "Reading day"];
   // not here: "Final" alone (Truth9's table says it is an event) and "Extra credit"
-  const WORK = ["HW 4", "Test", "Journal 4", "Read Chapter 7", "Persuasive Speech", "Report 2", "Pset 3", "Paper conference with Dr. Smith"];
+  const WORK = ["HW 4", "Test", "Journal 4", "Read Chapter 7", "Persuasive Speech", "Report 2", "Pset 3", "Paper conference with Dr. Smith", "Grades due", "Quiz bowl", "Homework help session"];
   // Truth9 rows that must not move
   const STAY_WORK = ["Peer review", "Reading Response 4", "Essay peer review", "Pop quiz", "Homework 7", "Term Paper", "Midterm", "Test 2", "Ch. 5 reading", "Journal club", "Annual report", "Report card pickup"];
   const STAY_EVENT = ["Quiz review", "Midterm review session", "Final", "Study session for Exam 2"];

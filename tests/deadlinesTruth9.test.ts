@@ -37,7 +37,7 @@
 //     project + number / proposal / milestone, rough / first / final draft, reflection, discussion, reading(s),
 //     reading response / log / check, response, worksheet, case study, peer review, bibliography, portfolio,
 //     deliverable, submission, chapter / ch. + number + reading | problems, speech + number); anything else is an
-//     event. Bare "final", "lab", "project", "draft", "report", "journal" are not work.
+//     event. A work word always wins: any title containing one (paper, project, lab, draft, report, journal, due, quiz, homework...) is work, except an exam-review phrase.
 // B5  With a portal, a feed-only work event with no turn-in (an in-class exam, a speech) is shown on the card and said
 //     in a separate neutral line ("Also on your calendar: Exam 2 (in class), tomorrow 9:30 AM."), never counted, never
 //     "couldn't check", never past due, never "Heads up ... start it", never a Start button.

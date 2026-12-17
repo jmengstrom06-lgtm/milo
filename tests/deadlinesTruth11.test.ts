@@ -11,9 +11,8 @@
 //   G2 event guards that must stay events (and keep passing).
 //   G3 past due is never "all caught up" (FirstRun drops anything older than 6 h: weekOf).
 //   G4 a close-only item is not worded "due" in FirstRun's count line.
-// Not tested: a bare "test" (kept as is). The Truth9/Truth10 event rows that contain a bare work word ("Paper airplane
-// contest", "Draft day", "Writing workshop", "Lab safety orientation", "Project kickoff social") live in their own files;
-// they sit in tension with "a work word always wins" and are for the reviewer to settle.
+// Not tested: a bare "test" (kept as is). Rule: a title containing a work word is WORK, full stop; an event needs
+// event words and no work word (exam-review phrases like "Exam 2 Review" stay events). Truth9/Truth10 rows follow it.
 process.env.TZ = "America/Chicago";
 
 import { describe, it, expect, vi, afterEach } from "vitest";
@@ -241,6 +240,9 @@ async function feedRadar(title: string) {
 }
 
 const HIDDEN_WORK = [
+  "Grades due",
+  "Quiz bowl",
+  "Homework help session",
   "Paper conference",
   "Journal club",
   "Annual report",
@@ -266,7 +268,7 @@ const HIDDEN_WORK = [
   "Break-even Analysis Homework",
   "Orientation Quiz",
 ];
-const KEEP_EVENTS = ["Exam 2 Review", "Review for Exam 2", "Quiz 2 review", "Midterm 1 review session", "Grades due", "Reading day", "Quiz bowl", "Help session"];
+const KEEP_EVENTS = ["Exam 2 Review", "Review for Exam 2", "Quiz 2 review", "Midterm 1 review session", "Reading day", "Help session"];
 // Truth9/Truth10 event rows near these words
 const STAY_EVENTS = ["Quiz review", "Midterm review session", "Final", "Study session for Exam 2", "Office Hours", "Career fair", "Exam week", "Finals week"];
 
