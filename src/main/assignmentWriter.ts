@@ -61,17 +61,28 @@ export function answersText(spec: Spec, a: Answers): string {
   }
   return lines.join("\n\n");
 }
+/** The questions that belong to this part. (pure) */
+function questionsFor(spec: Spec, heading: string, i: number) {
+  const h = heading.toLowerCase();
+  return spec.questions.filter((q) => {
+    const p = q.part.toLowerCase();
+    return p === "all" || h.includes(p) || p.includes(h) || p.includes(`${i + 1}`) || (spec.parts[i] && p.includes(spec.parts[i].heading.toLowerCase()));
+  });
+}
 /** What the student told Milo that belongs in this part. (pure) */
 export function experienceFor(spec: Spec, a: Answers, heading: string, i: number): string {
-  const h = heading.toLowerCase();
-  return spec.questions
-    .filter((q) => {
-      const p = q.part.toLowerCase();
-      return p === "all" || h.includes(p) || p.includes(h) || p.includes(`${i + 1}`) || (spec.parts[i] && p.includes(spec.parts[i].heading.toLowerCase()));
-    })
+  return questionsFor(spec, heading, i)
     .map((q) => (Array.isArray(a[q.id]) ? (a[q.id] as string[]).join("; ") : String(a[q.id] ?? "")).trim())
     .filter(Boolean)
     .join("\n\n");
+}
+/** True when the part has at least one question and every one of them has an answer. (pure) */
+export function fullyAnswered(spec: Spec, a: Answers, heading: string, i: number): boolean {
+  const qs = questionsFor(spec, heading, i);
+  return qs.length > 0 && qs.every((q) => {
+    const v = a[q.id];
+    return Array.isArray(v) ? v.length > 0 && v.every((x) => String(x ?? "").trim() !== "") : String(v ?? "").trim() !== "";
+  });
 }
 /** "Smith", "Smith & Lee", "Smith et al." with the year, for in-text citations. (pure) */
 export function citeAs(s: Pick<Cite, "authors" | "year">, style: "APA" | "MLA"): string {
@@ -292,8 +303,8 @@ export function readReview(raw: unknown, count: number): { n: number; ok: boolea
 }
 /** Reviews some of the parts (`which`, 0-based) in one call. Throws when it can't answer, so the caller can tell an
  *  error (try once more) from a timeout (never call again: it may still be running). */
-async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], which: number[]) {
-  const parts = which.map((i) => { const p = plan.parts[i]; return `### Part ${i + 1}: ${p.heading}\nGoal: ${p.goal}\nRequired structure: ${p.components.join(" | ") || "(as the goal says)"}\n${p.experience ? "Needs the student's own experience (a [YOUR EXAMPLE: ...] placeholder is the correct way to leave it for them).\n" : ""}Text:\n${(texts[i] || "(not written)").slice(0, 6000)}`; }).join("\n\n");
+async function reviewParts(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], which: number[], exps: string[], fulls: boolean[]) {
+  const parts = which.map((i) => { const p = plan.parts[i]; return `### Part ${i + 1}: ${p.heading}\nGoal: ${p.goal}\nRequired structure: ${p.components.join(" | ") || "(as the goal says)"}\n${exps[i] ? `What the student gave for this part (so it is NOT invented):\n${exps[i]}\n` : ""}${p.experience ? (exps[i] && fulls[i] ? "The student already answered this part (their answer is shown above), so a problem about something they didn't say must be fixed by cutting it, never by asking for a placeholder.\n" : "Needs the student's own experience (a [YOUR EXAMPLE: ...] placeholder is the correct way to leave it for them).\n") : ""}Text:\n${(texts[i] || "(not written)").slice(0, 6000)}`; }).join("\n\n");
   const others = plan.parts.map((p, i) => (which.includes(i) ? "" : `${i + 1}. ${p.heading}`)).filter(Boolean).join("; ");
   const r = await callTool<{ parts: unknown }>(
     {
@@ -318,16 +329,16 @@ Don't flag length, citation formatting or style preferences. Problems must be sh
 export const REVIEW_BATCH = 3;
 /** The whole self-check: every written part, in batches. A batch that errors is asked once more; one that times out
  *  is not (it may still be running). Returns what was reviewed and the parts no batch answered for. */
-async function selfReview(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], aborted?: () => boolean) {
+async function selfReview(brief: string, spec: Spec, plan: { parts: Part[] }, texts: string[], exps: string[], fulls: boolean[], aborted?: () => boolean) {
   const written = plan.parts.map((_, i) => i).filter((i) => texts[i]);
   const batches = Array.from({ length: Math.ceil(written.length / REVIEW_BATCH) }, (_, b) => written.slice(b * REVIEW_BATCH, b * REVIEW_BATCH + REVIEW_BATCH));
   const how = { ok: 0, errors: 0, timeouts: 0 };
   const done = await Promise.all(
     batches.map(async (which) => {
-      let r = await settle(reviewParts(brief, spec, plan, texts, which), REVIEW_MS);
+      let r = await settle(reviewParts(brief, spec, plan, texts, which, exps, fulls), REVIEW_MS);
       if (r.status === "error" && !aborted?.()) {
         how.errors++;
-        r = await settle(reviewParts(brief, spec, plan, texts, which), REVIEW_MS);
+        r = await settle(reviewParts(brief, spec, plan, texts, which, exps, fulls), REVIEW_MS);
       }
       if (r.status === "ok") how.ok++;
       else if (r.status === "timeout") how.timeouts++;
@@ -421,11 +432,11 @@ export const plainText = (t: string) =>
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^\s*[-*•]\s+/gm, "")
     .trim();
-export async function writePartFull(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string, fix = ""): Promise<string> {
+export async function writePartFull(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string, fix = "", answered = false): Promise<string> {
   let text = "";
   for (let round = 0; round < 4 && countWords(text) < p.words * 0.9; round++) {
     const left = Math.max(120, p.words - countWords(text));
-    const more = await writePart(brief, spec, p, i, srcs, experience, soFar, text, round === 0 ? Math.max(12000, p.words * 6 + 6000) : 20000, left, fix).catch((e) => {
+    const more = await writePart(brief, spec, p, i, srcs, experience, soFar, text, round === 0 ? Math.max(12000, p.words * 6 + 6000) : 20000, left, fix, answered).catch((e) => {
       bb("assignment", "part_error", { n: i + 1, round, error: (e as Error).message.slice(0, 100) });
       return "";
     });
@@ -440,7 +451,7 @@ export async function writePartFull(brief: string, spec: Spec, p: Part, i: numbe
   }
   return text;
 }
-async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string, sofarPart = "", room = 12000, left = p.words, fix = ""): Promise<string> {
+async function writePart(brief: string, spec: Spec, p: Part, i: number, srcs: Src[], experience: string, soFar: string, sofarPart = "", room = 12000, left = p.words, fix = "", answered = false): Promise<string> {
   const style = spec.style === "MLA" ? "MLA" : "APA";
   const list = srcs.map((s, n) => `[${n + 1}] cite as ${citeAs(s, style)}: ${s.title} (${s.container || "journal"}, ${s.year ?? ""})\n    abstract: ${s.notes}`).join("\n");
   const books = (spec.textbooks ?? []).map((b) => `- cite as ${citeAs({ authors: b.names, year: b.year }, style)}: ${b.reference}`).join("\n");
@@ -454,11 +465,11 @@ ${p.components.map((c) => `- ${c}`).join("\n") || "- (as the goal says)"}
 Sources: cite ONLY the sources listed, in ${style} in-text style exactly as shown ("cite as"), only for what their abstracts support. ${srcs.length >= 2 ? "Put them in conversation: compare findings, methods, limits; never one paragraph per article." : ""} Never invent sources, quotes, statistics or page numbers. Every in-text citation must be one of the "cite as" forms above (or a textbook below): never cite a work from memory, and never cite a study that an abstract only mentions. Name a theory or classic idea without citing its originator unless that work is in your list.${books ? ` The course textbooks below may also be cited, exactly as shown, for what they cover:\n${books}` : ""}
 Never state as fact anything about how the student worked (their research steps, drafts, tools, AI use, what they checked). Only if THIS part's own goal or structure asks for that, write a "[YOUR EXAMPLE: ...]" placeholder telling them what to describe; otherwise leave it out entirely.
 A made-up organization or scenario must be plainly framed as hypothetical ("Consider a hypothetical..."); never present an invented company, person or event as real or as the student's own.
-${needsMe ? (experience ? `The student's own real experience for this part is below: use it, in first person, faithfully. Don't add events, people or details they didn't give.` : `This part needs the student's own real experience and they haven't given it. NEVER invent one. Where it goes, write a bracketed placeholder paragraph that tells them exactly what to add, starting with "[YOUR EXAMPLE:" and ending with "]", and write everything else around it.`) : "Don't invent personal experiences."}`,
+${needsMe ? (experience ? `The student's own real experience for this part is below: use it, in first person, faithfully. Don't add events, people, feelings, reactions, habits or details they didn't give.` : `This part needs the student's own real experience and they haven't given it. NEVER invent one. Where it goes, write a bracketed placeholder paragraph that tells them exactly what to add, starting with "[YOUR EXAMPLE:" and ending with "]", and write everything else around it.`) : "Don't invent personal experiences."}`,
     messages: [
       {
         role: "user",
-        content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThis part (${i + 1} of ${spec.parts.length}): ${p.heading}\nGoal: ${p.goal}\n\nSources:\n${list || "(none found: write from the course material and don't cite)"}\n\n${experience ? `The student's experience:\n${experience}\n\n` : ""}${soFar.slice(0, 3000)}\n\n${sofarPart ? `What's written of THIS part so far:\n${sofarPart}\n\nContinue it from exactly where it stops (finish a cut-off sentence first), covering the rest of the required structure. Don't repeat anything already written.` : `Write this part now.${fix ? `\n\nA reviewer checked an earlier draft of this part against the requirements and found these problems. Write it fresh and make sure none of them happen again:\n${fix}` : ""}`}`,
+        content: `The assignment's requirements:\n${brief.slice(0, 6000)}\n\nThis part (${i + 1} of ${spec.parts.length}): ${p.heading}\nGoal: ${p.goal}\n\nSources:\n${list || "(none found: write from the course material and don't cite)"}\n\n${experience ? `The student's experience:\n${experience}\n\n` : ""}${soFar.slice(0, 3000)}\n\n${sofarPart ? `What's written of THIS part so far:\n${sofarPart}\n\nContinue it from exactly where it stops (finish a cut-off sentence first), covering the rest of the required structure. Don't repeat anything already written.` : `Write this part now.${fix ? `\n\nA reviewer checked an earlier draft of this part against the requirements and found these problems. Write it fresh and make sure none of them happen again:\n${fix}${experience && answered ? `\nThe student already gave their experience for this part (above). Do not write any [YOUR EXAMPLE: ...] placeholder for anything they already told you: cut any detail they didn't give and keep to what they said; you may still reflect on it in general terms. A placeholder is only for something the instructions require that they did not give, such as how they did their research.` : ""}` : ""}`}`,
       },
     ],
   });
@@ -560,7 +571,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     for (let attempt = 0; attempt < 2 && countWords(texts[i]) < p.words * 0.85; attempt++) {
       if (opts.aborted?.()) return;
       // a second attempt starts fresh (a broken first try isn't patched)
-      const t = await writePartFull(brief, spec, p, i, srcs[i], experienceFor(spec, answers, p.heading, i), outline).catch((e) => {
+      const t = await writePartFull(brief, spec, p, i, srcs[i], experienceFor(spec, answers, p.heading, i), outline, "", fullyAnswered(spec, answers, p.heading, i)).catch((e) => {
         bb("assignment", "part_error", { n: i + 1, attempt, error: (e as Error).message.slice(0, 100) });
         return "";
       });
@@ -606,6 +617,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   // Nothing is ever deleted: each such sentence stays word for word inside a yellow [CHECK: ...] highlight (below).
   // If the reviewer flags the part anyway, its one self-check rewrite is also told about them; no extra AI call.
   const exps = plan.parts.map((p, i) => experienceFor(spec, answers, p.heading, i));
+  const fulls = plan.parts.map((p, i) => fullyAnswered(spec, answers, p.heading, i));
   const madeUp = plan.parts.map((_, i) => (texts[i] ? madeUpProcess(texts[i], exps[i]) : []));
   madeUp.forEach((bad, i) => bad.length && bb("assignment", "made_up_process", { n: i + 1, sentences: bad.length, first: bad[0].slice(0, 120) }));
   const processFix = (bad: string[]) => `- It states as fact how the student did their research, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts or tools; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
@@ -620,7 +632,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     // student is told plainly which parts weren't checked. Never a silent pass (RC4).
     // in small batches side by side; a batch that errored is tried once more, one that timed out may still be
     // running (and billing), so never twice. Parts no batch answered for are named, never passed.
-    const { review, missing, how } = await selfReview(brief, spec, plan, texts, opts.aborted);
+    const { review, missing, how } = await selfReview(brief, spec, plan, texts, exps, fulls, opts.aborted);
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
     const notReviewed = review ? missing.map((i) => plan.parts[i].heading) : [];
     if (!review) unchecked.push(COULDNT.selfCheck);
@@ -634,7 +646,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
           const p = plan.parts[i];
           const reviewer = flagged.find((x) => x.n === i + 1);
           tell("writing", `Fixing ${p.heading}…`);
-          const t = opts.aborted?.() ? "" : plainText(await writePartFull(brief, spec, p, i, srcs[i], exps[i], outline, problems.join("\n")).catch(() => ""));
+          const t = opts.aborted?.() ? "" : plainText(await writePartFull(brief, spec, p, i, srcs[i], exps[i], outline, problems.join("\n"), fulls[i]).catch(() => ""));
           if (t && countWords(t) >= p.words * 0.85 && !notAssignmentText(t)) {
             texts[i] = t;
             status[i].words = countWords(t);
