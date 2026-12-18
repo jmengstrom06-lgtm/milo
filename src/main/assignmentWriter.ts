@@ -56,33 +56,46 @@ export function answersText(spec: Spec, a: Answers): string {
   }
   for (const q of spec.questions) {
     const v = a[q.id];
-    const t = Array.isArray(v) ? v.join("; ") : (v ?? "").trim();
+    const t = answerText(v);
     if (t) lines.push(`[${q.part}] ${q.question}\n${t}`);
   }
   return lines.join("\n\n");
+}
+/** Answers that say nothing: "idk", "n/a", "none", "skip", or only punctuation. (pure) */
+const JUNK_ANSWERS = new Set(["idk", "i dont know", "i do not know", "dont know", "dunno", "n/a", "na", "none", "no", "skip", "nope"]);
+export function isRealAnswer(v: unknown): boolean {
+  const t = String(v ?? "").trim();
+  if (!/[\p{L}\p{N}]/u.test(t)) return false; // empty, or only punctuation and spaces
+  const k = t.toLowerCase().replace(/[\u2018\u2019`]/g, "'").replace(/'/g, "").replace(/[^\p{L}\p{N}/ ]+/gu, " ").replace(/\s+/g, " ").trim();
+  return !JUNK_ANSWERS.has(k);
+}
+/** One answer as text, with the junk parts of a list taken out. (pure) */
+function answerText(v: unknown): string {
+  return (Array.isArray(v) ? v.filter(isRealAnswer).map((x) => String(x).trim()).join("; ") : isRealAnswer(v) ? String(v).trim() : "").trim();
+}
+/** True when `label` has a run of digits equal to `n` (a whole number, not part of a longer one). (pure) */
+function hasNumber(label: string, n: number): boolean {
+  return (label.match(/\d+/g) ?? []).some((d) => Number(d) === n);
 }
 /** The questions that belong to this part. (pure) */
 function questionsFor(spec: Spec, heading: string, i: number) {
   const h = heading.toLowerCase();
   return spec.questions.filter((q) => {
     const p = q.part.toLowerCase();
-    return p === "all" || h.includes(p) || p.includes(h) || p.includes(`${i + 1}`) || (spec.parts[i] && p.includes(spec.parts[i].heading.toLowerCase()));
+    return p === "all" || h.includes(p) || p.includes(h) || hasNumber(p, i + 1) || (spec.parts[i] && p.includes(spec.parts[i].heading.toLowerCase()));
   });
 }
 /** What the student told Milo that belongs in this part. (pure) */
 export function experienceFor(spec: Spec, a: Answers, heading: string, i: number): string {
   return questionsFor(spec, heading, i)
-    .map((q) => (Array.isArray(a[q.id]) ? (a[q.id] as string[]).join("; ") : String(a[q.id] ?? "")).trim())
+    .map((q) => answerText(a[q.id]))
     .filter(Boolean)
     .join("\n\n");
 }
-/** True when the part has at least one question and every one of them has an answer. (pure) */
+/** True when the part has at least one question and every one of them has a real answer. (pure) */
 export function fullyAnswered(spec: Spec, a: Answers, heading: string, i: number): boolean {
   const qs = questionsFor(spec, heading, i);
-  return qs.length > 0 && qs.every((q) => {
-    const v = a[q.id];
-    return Array.isArray(v) ? v.length > 0 && v.every((x) => String(x ?? "").trim() !== "") : String(v ?? "").trim() !== "";
-  });
+  return qs.length > 0 && qs.every((q) => answerText(a[q.id]) !== "");
 }
 /** "Smith", "Smith & Lee", "Smith et al." with the year, for in-text citations. (pure) */
 export function citeAs(s: Pick<Cite, "authors" | "year">, style: "APA" | "MLA"): string {
