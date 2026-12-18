@@ -6,6 +6,8 @@ import dotenv from "dotenv";
 import { preflightCheck } from "../src/main/brain";
 import { CASES } from "./preflight.cases";
 import { runsAsBench, sliceCases } from "./slice";
+import { aiErrorListener } from "./aiErrorReport";
+import { onLog } from "../src/main/blackbox";
 
 /** Category for the PR slice / nightly sample: work that meets everything (must stay quiet) or has real gaps. */
 export const caseCat = (c: { missing: RegExp[] }) => (c.missing.length ? "has-gaps" : "clean");
@@ -13,6 +15,7 @@ export const caseCat = (c: { missing: RegExp[] }) => (c.missing.length ? "has-ga
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 
 async function main() {
+  onLog(aiErrorListener()); // real AI error text in the log; a usage limit stops the run (evals/aiErrorReport.ts)
   if (!process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping Preflight evals.");
   let confirmed = 0;
   let falseWarn = 0;

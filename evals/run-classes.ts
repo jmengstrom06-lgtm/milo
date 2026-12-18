@@ -8,6 +8,8 @@ import { answerClasses, type ClassAnswer } from "../src/main/classesAsk";
 import type { ClassInfo, Snapshot } from "../src/main/classData";
 import { runsAsBench, sliceCases } from "./slice";
 import { classesRegressions } from "./regressions/load";
+import { aiErrorListener } from "./aiErrorReport";
+import { onLog } from "../src/main/blackbox";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const BAR = 0.9;
@@ -170,6 +172,7 @@ export const CASES: Case[] = [
 ];
 
 async function main() {
+  onLog(aiErrorListener()); // real AI error text in the log; a usage limit stops the run (evals/aiErrorReport.ts)
   const only = (process.env.CLASSES_ONLY ?? "").split(",").map((x) => Number(x.trim())).filter((n) => n > 0);
   const numbered = CASES.map((c, i) => ({ c, i: i + 1 })).filter((x) => !only.length || only.includes(x.i));
   // CLASSES_ONLY wins; otherwise the PR slice / nightly sample (evals/slice.ts) picks, full by default

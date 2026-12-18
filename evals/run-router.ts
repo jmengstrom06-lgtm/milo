@@ -7,6 +7,8 @@ import dotenv from "dotenv";
 import { classify } from "../src/main/brain";
 import { CASES, type Case } from "./router.cases";
 import { runsAsBench, sliceCases } from "./slice";
+import { aiErrorListener } from "./aiErrorReport";
+import { onLog } from "../src/main/blackbox";
 
 /** Category for the nightly sample: the decision the router should make (its first accepted kind). */
 export const caseCat = (c: Case) => String(Array.isArray(c.expect.kind) ? c.expect.kind[0] : c.expect.kind);
@@ -28,6 +30,7 @@ function judge(c: Case, got: Record<string, unknown>): { ok: boolean; why: strin
 }
 
 async function main() {
+  onLog(aiErrorListener()); // real AI error text in the log; a usage limit stops the run (evals/aiErrorReport.ts)
   if (!process.env.ANTHROPIC_API_KEY) {
     console.log("No ANTHROPIC_API_KEY: skipping router evals.");
     return;
