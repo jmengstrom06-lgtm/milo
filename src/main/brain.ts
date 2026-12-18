@@ -247,7 +247,7 @@ export function fixImageTypes<T>(body: T): T {
 
 /** Never read raw error JSON out loud: one plain sentence a student can act on. (pure) */
 export function brainTrouble(status: number, detail: string): string {
-  if (/credit balance|billing|purchase credits/i.test(detail)) return "My brain is out of credits right now, so I can't think. Jake needs to top up the AI account. It isn't anything you did.";
+  if (/credit balance|billing|purchase credits|usage limits?/i.test(detail)) return "My brain is out of credits right now, so I can't think. Jake needs to top up the AI account. It isn't anything you did.";
   if (status === 401 || status === 403 || /api.?key|authentication/i.test(detail)) return "My brain's key isn't working right now. Try again in a bit.";
   if (status === 429 || status === 529 || /overloaded|rate.?limit/i.test(detail)) return "My brain is overloaded for a second. Try again in a moment.";
   if (status >= 500) return "My brain service is having a hiccup. Try again in a moment.";
