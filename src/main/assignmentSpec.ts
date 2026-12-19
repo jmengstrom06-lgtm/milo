@@ -148,7 +148,7 @@ const SRC_MOD = "(?:qualifying|distinct|scholarly|peer[- ]reviewed|academic|outs
 const SRC_PATTERNS = [
   new RegExp(`${SRC_CUE}\\s+(${SRC_NUM})\\b([^.;\\n]{0,60}?)\\b${SRC_NOUN}\\b`, "gi"), // at least 5 ... sources
   new RegExp(`\\b${SRC_NOUN}\\b([^.;\\n]{0,60}?)${SRC_CUE}\\s+(${SRC_NUM})\\b(?!\\s*${SRC_UNIT.source})`, "gi"), // sources (minimum 5)
-  new RegExp(`(${SRC_NUM})\\b((?:[\\s-]+${SRC_MOD})*)\\s+${SRC_NOUN}\\b`, "gi"), // 5 scholarly sources
+  new RegExp(`(${SRC_NUM})\\b((?:[\\s-]+${SRC_MOD})*)\\s+${SRC_NOUN}\\b`, "i"), // 5 scholarly sources (no g flag: it is used with .test(), which would keep state between calls)
 ];
 /** Does the brief itself state a source COUNT (a minimum or required number tied to sources)? A count of pages,
  *  words and the like, or "a source or two", is not one. (pure) */
