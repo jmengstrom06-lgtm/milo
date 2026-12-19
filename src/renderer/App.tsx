@@ -42,6 +42,7 @@ import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
 import { sweepCore, sweepSummary, wantedRange } from "../main/sweepCore";
 import { followsUpDraft } from "../main/classResolve";
+import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
 import { aboutSection, onScreen, parseStudyNav, sayHeading, sectionAsk, sectionRef, type StudyThread } from "./studyNav";
@@ -262,7 +263,7 @@ export default function App() {
   speakingRef.current = speaking;
   const [bubble, setBubble] = useState<string | null>(null);
   // "Handle this": what Milo saw + 2-3 things he can do, as tappable chips by the frog
-  const [offer, setOffer] = useState<{ seen: string; options: { label: string; say: string; run?: () => void }[] } | null>(null);
+  const [offer, setOffer] = useState<{ seen: string; options: { label: string; say: string; run?: () => void; plain?: boolean }[] } | null>(null);
   const chipsRef = useRef<typeof offer>(null);
   const lastAsk = useRef("");
   const sweepDoneAt = useRef(0); // when the last worksheet finished (so "you missed 7" goes back over it) // the student's newest request, word for word (the worksheet sweep reads it for "put Jake for the name") // the buttons on screen right now (cleared the instant one is picked)
@@ -3482,17 +3483,17 @@ export default function App() {
     // Not sure what kind of work it is (the two reads differed or didn't come back): ask, never guess. Their tap carries
     // on exactly as that kind would have.
     if (r.route === "ask") {
-      const kinds = r.ask?.length === 2 ? r.ask : (["writing", "problems"] as const);
-      const word = { writing: "writing", problems: "problems", other: "something else" } as const;
-      const question = `Is this ${word[kinds[0]]}, or ${word[kinds[1]]}?`;
+      const kinds = askOrder(r.ask);
+      const question = askQuestion(kinds);
       setWork(null);
       setMood("happy");
       bb("do_ask_kind", { ask: kinds.join(",") });
+      // (no "best" chip: the first choice is only first, never a nudge)
       setOffer({
         seen: question,
-        options: kinds.map((k) => ({ label: k === "other" ? "Something else" : k === "writing" ? "Writing" : "Problems", say: "", run: () => (setOffer(null), void doItForMe(item, { ...opt, chosen: k })) })),
+        options: kinds.map((k) => ({ label: k === "other" ? "Something else" : k === "writing" ? "Writing" : "Problems", say: "", plain: true, run: () => (setOffer(null), void doItForMe(item, { ...opt, chosen: k })) })),
       });
-      await say(`I'm not sure what ${r.name} needs. ${question}`);
+      await say(askLine(r.name, kinds));
       return setBubble(null);
     }
     // it goes in Google Docs: connect first, before the student fills anything in, then carry straight on
@@ -8363,7 +8364,7 @@ export default function App() {
           {offer.seen && <div className="offer__seen">{offer.seen}</div>}
           <div className="offer__row">
             {offer.options.map((o, i) => (
-              <button key={o.label} className={`offer__chip ${i === 0 ? "offer__chip--best" : ""}`} onClick={() => pickOffer(o)}>
+              <button key={o.label} className={`offer__chip ${i === 0 && !o.plain ? "offer__chip--best" : ""}`} onClick={() => pickOffer(o)}>
                 {o.label}
               </button>
             ))}

@@ -105,6 +105,11 @@ export function ruleSort(name: string, text: string): WorkType | null {
   return null;
 }
 
+/** What the app may remember as "the assignment we're working on": nothing while the student is being asked what kind of
+ *  work it is (the sort then holds only a placeholder kind, and write / solve must never run on it). Their tap sends the
+ *  route again with the kind, and that is remembered. (pure) */
+export const keepIfSure = <T>(s: Sorted, opened: T): T | null => (s.ask ? null : opened);
+
 export async function sortAssignment(a: OpenedAssignment): Promise<Sorted> {
   if (a.kind !== "assignment") return sortedFrom(a, null);
   const sure = ruleSort(a.name, a.text);
