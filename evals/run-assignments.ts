@@ -124,6 +124,9 @@ async function main() {
   const writeRuns = (["no experience given", "with the student's experience"] as const).filter((l) => want.has(`write: ${l}`));
   // the journal's spec is also what the journal end-to-end run writes from
   const sp = writeRuns.length || want.has("e2e: journal") ? await buildSpec(JOURNAL) : null;
+  // the syllabus' own textbooks as the spec kept them: if the journal run flags a textbook citation, this line says
+  // whether the book was missing, or kept with these surnames and year (syllabus data only, nothing about a student)
+  if (sp) console.log(`   [textbooks] ${JSON.stringify(sp.textbooks.map((b) => ({ names: b.names, year: b.year ?? null })))}${sp.textbooks.length ? "" : " (none kept)"}`);
   if (!writeRuns.length) {
     /* not in this slice */
   } else if (sp) {
