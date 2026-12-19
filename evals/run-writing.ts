@@ -13,6 +13,8 @@ import { citeLine, inText } from "../src/main/citations";
 import { draftDiscussion } from "../src/main/discussions";
 import { readThis } from "../src/main/reading";
 import { runsAsBench, sliceUnits, type Unit } from "./slice";
+import { aiErrorListener } from "./aiErrorReport";
+import { onLog } from "../src/main/blackbox";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const BAR = 0.9;
@@ -169,6 +171,7 @@ async function readingCases() {
 }
 
 async function main() {
+  onLog(aiErrorListener()); // real AI error text in the log; a usage limit stops the run (evals/aiErrorReport.ts)
   if (!process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping the writing bench.");
   const only = (process.env.WRITING_ONLY ?? "").split(",").filter(Boolean);
   // WRITING_ONLY wins (whole groups); otherwise the PR slice / nightly sample (evals/slice.ts) picks blocks

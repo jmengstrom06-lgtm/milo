@@ -8,6 +8,8 @@ import { chromium } from "playwright";
 import { teachFromScreen } from "../src/main/brain";
 import { inOrder, namedOne } from "../src/renderer/problemQueue";
 import { planLesson } from "../src/main/lessonParts";
+import { aiErrorListener } from "./aiErrorReport";
+import { onLog } from "../src/main/blackbox";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const W = 1280;
@@ -56,6 +58,7 @@ const CASES: Case[] = [
 const norm = (l: string) => l.toLowerCase().replace(/^(question|problem|q|#|part)\s*/, "").replace(/[().\s]/g, "");
 
 async function main() {
+  onLog(aiErrorListener()); // real AI error text in the log; a usage limit stops the run (evals/aiErrorReport.ts)
   const shots = process.env.AREA_SHOTS; // a folder: save what Milo sees for each case (works without a key)
   if (!process.env.ANTHROPIC_API_KEY && !shots) return console.log("No ANTHROPIC_API_KEY: skipping the area bench.");
   const browser = await chromium.launch(process.env.PW_CHROME ? { executablePath: process.env.PW_CHROME } : {});
