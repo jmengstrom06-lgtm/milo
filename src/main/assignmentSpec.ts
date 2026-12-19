@@ -93,6 +93,44 @@ export function arr(x: unknown): Record<string, unknown>[] {
   return [];
 }
 const str = (x: unknown, n = 400) => (typeof x === "string" ? x.trim().slice(0, n) : "");
+/** Textbook surnames and year, read from the printed APA reference (pure). Names in the AI's own fields can come back
+ *  as "Hitt, M. A." or one joined string, which made every textbook citation "not in the reference list". */
+const INITIALS = /\s*(?:\p{Lu}\.\s*-?\s*)+/gu;
+export function surnamesFromReference(reference: string): string[] | null {
+  const m = /\((\d{4})[a-z]?\)/.exec(reference);
+  const block = (m ? reference.slice(0, m.index) : "").trim();
+  if (!block) return null;
+  const names: string[] = [];
+  const re = /(\p{L}[\p{L}'\u2019\- ]*?),\s*(?:\p{Lu}\.\s*-?\s*)+/gu;
+  let hit: RegExpExecArray | null;
+  while ((hit = re.exec(block))) {
+    if (!names.length && hit.index !== 0) return null; // the block must start with an author, not a title
+    names.push(hit[1].replace(/^(?:and|&)\s+/i, "").trim());
+  }
+  return names.filter(Boolean).length ? names : null;
+}
+/** Plain surnames from the AI's list: drop initials, split joined strings on "&", "and", ";" and commas. (pure) */
+export function cleanSurnames(list: unknown[]): string[] {
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    for (const piece of item.split(/\s*(?:&|;|\band\b)\s*/i))
+      for (const n of piece.replace(INITIALS, " ").split(",")) {
+        const name = n.trim().replace(/\s+et al\.?$/i, "");
+        if (name) out.push(name);
+      }
+  }
+  return out;
+}
+const validYear = (x: unknown) => {
+  const n = Math.round(Number(x));
+  return isFinite(n) && n >= 1900 && n <= 2100 ? n : undefined;
+};
+/** The 4-digit year of the reference's first "(YYYY)"; "(6th ed.)" is not a year. */
+const yearFromReference = (reference: string) => {
+  const m = /\((\d{4})[a-z]?\)/.exec(reference);
+  return m ? validYear(m[1]) : undefined;
+};
 /** Clean what the model returned into a usable spec. Parts' words add up to the total. (pure) */
 export function cleanSpec(raw: Record<string, unknown>): Spec {
   const parts = arr(raw.parts).slice(0, 14).map((p: Record<string, unknown>) => ({
@@ -130,7 +168,13 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
     checks: (Array.isArray(raw.checks) ? raw.checks : arr(raw.checks)).map((c) => str(c, 200)).filter(Boolean).slice(0, 14),
     aiPolicy: str(raw.ai_policy, 400),
     textbooks: arr(raw.textbooks)
-      .map((b: Record<string, unknown>) => ({ reference: str(b.reference, 300), names: (Array.isArray(b.author_last_names) ? b.author_last_names : arr(b.author_last_names)).map((n) => str(n, 60)).filter(Boolean).slice(0, 6), year: num(b.year, 1900, 2100, 0) || undefined }))
+      .map((b: Record<string, unknown>) => {
+        const reference = str(b.reference, 300);
+        const aiNames = cleanSurnames(Array.isArray(b.author_last_names) ? b.author_last_names : arr(b.author_last_names));
+        // the printed reference is the truth; the AI's fields are only a fallback (an entry with no AI names is dropped as before)
+        const names = aiNames.length ? (surnamesFromReference(reference) ?? aiNames) : [];
+        return { reference, names: names.map((n) => str(n, 60)).filter(Boolean).slice(0, 6), year: yearFromReference(reference) ?? validYear(b.year) };
+      })
       .filter((b) => b.reference && b.names.length)
       .slice(0, 6),
   };

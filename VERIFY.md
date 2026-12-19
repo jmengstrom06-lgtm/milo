@@ -300,3 +300,10 @@ log shows `barge_dropped`, no `lesson_line`).
   `tests/toolRegistryDrift.test.ts` (the list is checked against the real source: every Intent kind classified, every claimed
   IPC channel listed, every function, button and preload call is real). No AI, no network.
 - **Done means:** both files pass; nothing imports the registry until slice B (the drift test checks this too).
+
+### Tool registry, slice B0 (Dec 19, no behavior change)
+- **Tests:** the two registry files above plus `tests/sliceBPrivacy.test.ts`: the no-name gate lines, the harmless table for all 28
+  router kinds (real `changesSomething`), the card-skip list, `runTool.ts` purity (when the file exists) and the list of every IPC
+  channel. The drift test also holds the import fence: only an allow-list may mention the registry, never `preload.ts` or a listening module.
+- **Done means:** all three pass on main before and after every slice B step. A new router kind, IPC channel or registry user fails
+  one of them on purpose: classify it, or ask Jake. No AI, no network.
