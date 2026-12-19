@@ -179,3 +179,33 @@ describe("buildSpec retries the first step once when the source rule is empty an
     expect(count("assignment_spec")).toBe(2);
   });
 });
+
+describe("statesSourceMinimum gives the same answer every time", () => {
+  it("the same brief called 6 times in a row is true every time", () => {
+    const brief = "Write a 1200-word essay. Use 6 scholarly sources and APA style.";
+    const results = Array.from({ length: 6 }, () => statesSourceMinimum(brief));
+    expect(results).toEqual([true, true, true, true, true, true]);
+  });
+
+  it("briefs that only match the 'number then source word' shape stay true on repeat calls (call order must not matter)", () => {
+    const briefs = [
+      "You need 4 sources.",
+      "Use 5-7 scholarly sources",
+      "Include 3 credible sources",
+      "Use 6 scholarly sources and APA style.",
+      "Bring 8 references.",
+      "Cite 2 articles.",
+    ];
+    for (const brief of briefs) {
+      expect([brief, statesSourceMinimum(brief)]).toEqual([brief, true]);
+      expect([brief, statesSourceMinimum(brief)]).toEqual([brief, true]);
+    }
+  });
+
+  it("interleaving true and false briefs gives true, false, true, false exactly", () => {
+    const yes = "Use 6 scholarly sources and APA style.";
+    const no = "Cite your sources in APA.";
+    const results = [yes, no, yes, no].map((b) => statesSourceMinimum(b));
+    expect(results).toEqual([true, false, true, false]);
+  });
+});
