@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { TOOLS, NOT_TOOL_INTENTS } from "../src/main/toolRegistry";
+import { TOOLS, NOT_TOOL_INTENTS, NOT_TOOL_ROUTES, LATER_CHANNELS, notToolIntent, notToolRoute } from "../src/main/toolRegistry";
 
-// Drift guard for the tool registry (spec section 4 rules 1 to 5, section 5 checks 11 to 18).
+// Drift guard for the tool registry (spec section 4 rules 1 to 5, section 5 checks 11 to 17; slice B0 tightens 14, adds
+// route classification, doors, later channels and the import fence that replaces check 18).
 // This is the one test allowed to read source text: its job is to compare the registry with the code.
 // Free: no network, no paid AI, no Electron.
 
@@ -55,7 +56,8 @@ function purityProblems(text: string): string[] {
   text.split("\n").forEach((line, i) => {
     if (/^\s*import\b/.test(line)) problems.push(`src/main/toolRegistry.ts line ${i + 1} is an import. The registry must have zero imports.`);
   });
-  const scanned = text.replace(/\bcalls:\s*"[^"\n]*"/g, 'calls: ""');
+  // (B0: a door's `at: "..."` text is also source text searched for in a file, so it is removed too)
+  const scanned = text.replace(/\b(?:calls|at):\s*(?:"[^"\n]*"|'[^'\n]*')/g, 'calls: ""');
   for (const bad of ["require(", "electron", 'from "fs"', "node:", "fetch(", "process.", "window.", "document.", "localStorage", "XMLHttpRequest", "WebSocket"]) {
     if (scanned.includes(bad)) problems.push(`src/main/toolRegistry.ts contains \`${bad}\`. The registry must be pure.`);
   }
@@ -65,14 +67,25 @@ function purityProblems(text: string): string[] {
 }
 
 // ---- kinds from commands.ts and brain.ts ----
-function intentKinds(): string[] {
+/** The kinds in an Intent union block, and how many `kind:` fields it has. They must agree: a kind written in a way the
+ *  finder does not read (a hyphen, a new quote style, `readonly kind`) would otherwise be skipped without a sound. (B0) */
+function kindsOfIntentBlock(block: string): { kinds: string[]; fields: number } {
+  const noComments = block.replace(/\/\/[^\n]*/g, "");
+  return {
+    kinds: [...noComments.matchAll(/\{\s*kind:\s*"([A-Za-z0-9_]+)"/g)].map((m) => m[1]),
+    fields: [...noComments.matchAll(/\bkind\s*:/g)].length,
+  };
+}
+function intentBlock(): string {
   const text = read("src/renderer/commands.ts");
   const from = text.indexOf("export type Intent =");
   if (from < 0) throw new Error("commands.ts: `export type Intent =` not found");
   const rest = text.slice(from);
   const stop = rest.search(/;[ \t]*$/m);
-  const block = stop < 0 ? rest : rest.slice(0, stop + 1);
-  return [...block.matchAll(/\{\s*kind:\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  return stop < 0 ? rest : rest.slice(0, stop + 1);
+}
+function intentKinds(): string[] {
+  return kindsOfIntentBlock(intentBlock()).kinds;
 }
 
 function routeKinds(): string[] {
@@ -82,7 +95,7 @@ function routeKinds(): string[] {
   const rest = text.slice(from + "export type RouteKind =".length);
   const stop = rest.indexOf(";");
   const block = stop < 0 ? rest : rest.slice(0, stop);
-  return [...block.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  return [...block.matchAll(/"([A-Za-z0-9_]+)"/g)].map((m) => m[1]);
 }
 
 function kitWordValues(): string[] {
@@ -97,6 +110,23 @@ function kitWordValues(): string[] {
 
 const has = (list: readonly string[], x: string) => list.includes(x);
 
+// ---- the tightened check 14 (B0) ----
+/** Source with block comments and line comments taken out. A `//` right after a colon (a URL) or a quote is kept. */
+function stripComments(src: string): string {
+  return src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:\\"'`\w])\/\/[^\n]*/gm, "$1");
+}
+const escapeRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** `fn(` is called in this handler body: not in a comment, not `x.fn(` and not `otherfn(`. */
+function handlerCalls(body: string, fn: string): boolean {
+  return new RegExp(`(?<![\\w$.])${escapeRe(fn)}\\(`).test(stripComments(body));
+}
+/** The file brings `fn` in with an import (or, when `definedHere`, defines it). */
+function fileHasFn(text: string, fn: string, definedHere: boolean): boolean {
+  const code = stripComments(text);
+  if (definedHere && new RegExp(`export\\s+(?:async\\s+)?function\\s+${escapeRe(fn)}\\s*\\(`).test(code)) return true;
+  return new RegExp(`import\\s+(?:type\\s+)?\\{[^}]*(?<![\\w$])${escapeRe(fn)}(?![\\w$])[^}]*\\}\\s*from`).test(code);
+}
+
 function fail(problems: string[]) {
   expect(problems, problems.join("\n")).toEqual([]);
 }
@@ -109,7 +139,7 @@ describe("tool registry drift guard", () => {
     const problems: string[] = [];
     for (const kind of kinds) {
       const owners = TOOLS.filter((t) => has(t.milo.intents, kind)).map((t) => t.id);
-      const notTool = Object.prototype.hasOwnProperty.call(NOT_TOOL_INTENTS, kind);
+      const notTool = notToolIntent(kind) !== null;
       if (owners.length === 0 && !notTool) {
         problems.push(`Intent kind ${kind} is not classified. Add it to a tool in src/main/toolRegistry.ts or to NOT_TOOL_INTENTS.`);
       } else if (owners.length + (notTool ? 1 : 0) > 1) {
@@ -198,7 +228,7 @@ describe("tool registry drift guard", () => {
     fail(problems);
   });
 
-  it("check 14: every main step is real and its handler calls it", () => {
+  it("check 14: every main step is real, its handler calls it (not a comment, not a member call) and its file imports it", () => {
     const regs = registrations();
     const problems: string[] = [];
     for (const t of TOOLS) {
@@ -214,7 +244,11 @@ describe("tool registry drift guard", () => {
         }
         const bodies = regs.filter((r) => r.channel === s.channel);
         if (bodies.length === 0) problems.push(`Main step ${s.fn} in tool ${t.id}: channel ${s.channel} is not registered in src/main.`);
-        else if (!bodies.some((r) => r.body.includes(`${s.fn}(`))) problems.push(`Main step ${s.fn} in tool ${t.id}: the handler for ${s.channel} never calls ${s.fn}(.`);
+        else {
+          if (!bodies.some((r) => handlerCalls(r.body, s.fn))) problems.push(`Main step ${s.fn} in tool ${t.id}: the handler for ${s.channel} never calls ${s.fn}( (a comment or a member call does not count).`);
+          // the handler's own file must bring the function in (or define it there)
+          if (!bodies.some((r) => fileHasFn(read(r.file), s.fn, r.file === s.file))) problems.push(`Main step ${s.fn} in tool ${t.id}: ${bodies[0].file} (the handler for ${s.channel}) does not import ${s.fn}.`);
+        }
       }
     }
     fail(problems);
@@ -284,13 +318,158 @@ describe("tool registry drift guard", () => {
     }
   });
 
-  // Meant to be replaced in slice B (the first wiring), by that slice's own test writer, with Jake's OK.
-  it("check 18: nothing in src/ uses the registry yet (slice A changes no behavior)", () => {
-    const self = "src/main/toolRegistry.ts";
-    const users = walk(join(ROOT, "src"))
-      .map(rel)
-      .filter((f) => f !== self)
-      .filter((f) => readFileSync(join(ROOT, f), "utf8").includes("toolRegistry"));
-    expect(users, `These files mention toolRegistry before slice B: ${users.join(", ")}`).toEqual([]);
+  // ---------------------------------------------------------------------------------------------------------------
+  // Slice B0 additions
+  // ---------------------------------------------------------------------------------------------------------------
+  it("check 14.1: the handler matcher ignores comments, member calls and look-alike names, and the import reader is exact", () => {
+    expect(handlerCalls("return await makePlan(a, b);", "makePlan")).toBe(true);
+    expect(handlerCalls("const x = makePlan(a);", "makePlan")).toBe(true);
+    expect(handlerCalls("// makePlan(a)\nreturn 1;", "makePlan")).toBe(false);
+    expect(handlerCalls("/* makePlan( */ return 1;", "makePlan")).toBe(false);
+    expect(handlerCalls("return kit.makePlan(a);", "makePlan")).toBe(false);
+    expect(handlerCalls("return remakePlan(a);", "makePlan")).toBe(false);
+    expect(handlerCalls("return $makePlan(a);", "makePlan")).toBe(false);
+    expect(handlerCalls('const u = "https://x.test"; return makePlan(a);', "makePlan")).toBe(true);
+    expect(fileHasFn('import { a, makePlan } from "./kit";', "makePlan", false)).toBe(true);
+    expect(fileHasFn('import {\n  a,\n  makePlan,\n} from "./kit";', "makePlan", false)).toBe(true);
+    expect(fileHasFn('import type { makePlan } from "./kit";', "makePlan", false)).toBe(true);
+    expect(fileHasFn('// import { makePlan } from "./kit";', "makePlan", false)).toBe(false);
+    expect(fileHasFn('import { makePlanner } from "./kit";', "makePlan", false)).toBe(false);
+    expect(fileHasFn('import { remakePlan } from "./kit";', "makePlan", false)).toBe(false);
+    expect(fileHasFn("export async function makePlan(a) {}", "makePlan", true)).toBe(true);
+    expect(fileHasFn("export async function makePlan(a) {}", "makePlan", false)).toBe(false);
+  });
+
+  // ---- Intent kinds: a wider finder and a count, so a kind the finder cannot read fails loudly ----
+  it("check 11.8: the Intent finder reads every kind, and the count of `kind:` fields agrees with what it found", () => {
+    const real = kindsOfIntentBlock(intentBlock());
+    expect(real.kinds.length).toBeGreaterThan(0);
+    expect(real.fields, `commands.ts has ${real.fields} \`kind:\` fields but the finder read ${real.kinds.length} kinds: a kind is written in a way the guard cannot read`).toBe(real.kinds.length);
+    // inline: capitals and digits are read; a field the finder cannot read makes the counts differ
+    const ok = kindsOfIntentBlock('export type Intent =\n  | { kind: "Camel_Case9"; a: 1 } // kind: in a comment\n  | { kind: "b" };');
+    expect(ok.kinds).toEqual(["Camel_Case9", "b"]);
+    expect(ok.fields).toBe(2);
+    const hidden = kindsOfIntentBlock('export type Intent =\n  | { kind: "a" }\n  | { readonly kind: "b" }\n  | { kind: "c-d" };');
+    expect(hidden.kinds).toEqual(["a"]);
+    expect(hidden.fields).toBe(3);
+  });
+
+  // ---- Router kinds: every RouteKind is a tool route or in NOT_TOOL_ROUTES, exactly once ----
+  function routeProblems(kinds: readonly string[]): string[] {
+    const problems: string[] = [];
+    for (const kind of kinds) {
+      const owners = TOOLS.filter((t) => t.milo.routes.some((r) => r.kind === kind)).map((t) => t.id);
+      const notTool = notToolRoute(kind) !== null;
+      if (owners.length === 0 && !notTool) problems.push(`Route kind ${kind} is not classified. Add it to a tool in src/main/toolRegistry.ts or to NOT_TOOL_ROUTES.`);
+      else if (owners.length > 0 && notTool) problems.push(`Route kind ${kind} is both a tool route (${owners.join(", ")}) and in NOT_TOOL_ROUTES. Keep it in one place.`);
+    }
+    return problems;
+  }
+
+  it("check 11.9: every router kind is classified (a tool route or NOT_TOOL_ROUTES), and a new one fails", () => {
+    const kinds = routeKinds();
+    expect(kinds.length, "found no RouteKind values in brain.ts").toBeGreaterThan(0);
+    fail(routeProblems(kinds));
+    // a RouteKind added to brain.ts and not classified must fail, with the fix named
+    const added = routeProblems([...kinds, "brand_new_kind"]);
+    expect(added).toEqual(["Route kind brand_new_kind is not classified. Add it to a tool in src/main/toolRegistry.ts or to NOT_TOOL_ROUTES."]);
+  });
+
+  it("check 11.10: no stale route names in NOT_TOOL_ROUTES or in a tool's routes", () => {
+    const kinds = new Set(routeKinds());
+    const problems: string[] = [];
+    for (const k of Object.keys(NOT_TOOL_ROUTES)) if (!kinds.has(k)) problems.push(`Route kind ${k} in NOT_TOOL_ROUTES is not in RouteKind any more. Remove or rename it in src/main/toolRegistry.ts.`);
+    fail(problems);
+    expect(kinds.size, "RouteKind has 28 values today; if this number changed, classify the new one and update the plan").toBe(28);
+  });
+
+  // ---- Channels the tools now claim, and the later ones that are named but not tools ----
+  const LATER_PREFIXES = ["milo:exam", "milo:quiz", "milo:paper"];
+  it("check 11.11: every exam, quiz and paper channel registered in src/main is in LATER_CHANNELS, and every LATER channel is real", () => {
+    const regs = registrations();
+    const registered = new Set(regs.map((r) => r.channel));
+    const preload = read("src/main/preload.ts");
+    const problems: string[] = [];
+    for (const c of registered) {
+      if (LATER_PREFIXES.some((p) => c === p || c.startsWith(p + "-")) && !Object.prototype.hasOwnProperty.call(LATER_CHANNELS, c)) problems.push(`Channel ${c} looks like a later tool (exam, quiz or paper) but is not in LATER_CHANNELS.`);
+    }
+    for (const c of Object.keys(LATER_CHANNELS)) {
+      if (!registered.has(c)) problems.push(`Channel ${c} in LATER_CHANNELS is not registered in src/main (renamed or removed?).`);
+      if (!preload.includes(`ipcRenderer.invoke("${c}"`) && !preload.includes(`ipcRenderer.send("${c}"`)) problems.push(`Channel ${c} in LATER_CHANNELS is not called in src/main/preload.ts.`);
+    }
+    fail(problems);
+  });
+
+  // ---- Doors: each door is real text in a real file, and both ways for routes and intents ----
+  it("check 16.1: every door's file exists and holds its text", () => {
+    const problems: string[] = [];
+    for (const t of TOOLS) {
+      for (const d of t.doors) {
+        if (!existsSync(join(ROOT, d.file))) problems.push(`Door ${d.via} of tool ${t.id}: file ${d.file} does not exist.`);
+        else if (!read(d.file).includes(d.at)) problems.push(`Door ${d.via} of tool ${t.id}: ${d.file} no longer contains \`${d.at}\`.`);
+      }
+    }
+    fail(problems);
+  });
+
+  it("check 16.2: every route kind and every intent a tool has is a door, and every route or intent door is one the tool has", () => {
+    const problems: string[] = [];
+    const caseKind = (at: string) => at.match(/^case "([A-Za-z0-9_]+)":/)?.[1] ?? null;
+    for (const t of TOOLS) {
+      for (const r of t.milo.routes) if (!t.doors.some((d) => d.via === "route" && caseKind(d.at) === r.kind)) problems.push(`Tool ${t.id} has route ${r.kind} but no door with via "route" for it.`);
+      for (const k of t.milo.intents) if (!t.doors.some((d) => d.via === "intent" && caseKind(d.at) === k)) problems.push(`Tool ${t.id} has intent ${k} but no door with via "intent" for it.`);
+      for (const d of t.doors) {
+        if (d.via === "route" && !t.milo.routes.some((r) => r.kind === caseKind(d.at))) problems.push(`Tool ${t.id} has a route door \`${d.at}\` that is not one of its routes.`);
+        if (d.via === "intent" && !t.milo.intents.includes(caseKind(d.at) ?? "")) problems.push(`Tool ${t.id} has an intent door \`${d.at}\` that is not one of its intents.`);
+      }
+      // a decide function with a door of its own kind is listed by name: parse doors need a decide function
+      if (t.doors.some((d) => d.via === "parse") && t.milo.decide.length === 0) problems.push(`Tool ${t.id} has a parse door but no decide function.`);
+    }
+    fail(problems);
+  });
+
+  // ---- P4: the import fence (replaces check 18) ----
+  // Nothing in src/ may mention the registry except the files on this list. Today: none (tests are outside src/).
+  // B1 will allow src/renderer/runTool.ts and src/renderer/App.tsx. B-router will add src/main/brain.ts.
+  // Never, in any slice: preload.ts (it runs sandboxed and cannot import a local module) or a listening module.
+  const IMPORT_ALLOW: string[] = [];
+  const LISTENING = ["ears", "listenFlow", "micPolicy", "answerLine", "wakeGate", "lessonDecider", "lessonLine", "bargeRule", "echo", "endOfTurn"];
+  const srcFiles = () => walk(join(ROOT, "src")).map(rel).filter((f) => /\.(?:ts|tsx)$/.test(f));
+  const baseOf = (f: string) => f.split("/").pop()!.replace(/\.(?:ts|tsx)$/, "");
+  function importersOf(files: readonly string[], textOf: (f: string) => string): string[] {
+    return files.filter((f) => f !== "src/main/toolRegistry.ts" && textOf(f).includes("toolRegistry")).sort();
+  }
+  function fenceProblems(importers: readonly string[], allow: readonly string[]): string[] {
+    const problems: string[] = [];
+    for (const f of importers) {
+      if (f === "src/main/preload.ts") problems.push(`${f} mentions toolRegistry. The preload runs sandboxed and must never use the registry.`);
+      else if (LISTENING.includes(baseOf(f))) problems.push(`${f} mentions toolRegistry. A listening module must never use the registry.`);
+      else if (!allow.includes(f)) problems.push(`${f} mentions toolRegistry but is not on the allow-list in tests/toolRegistryDrift.test.ts.`);
+    }
+    for (const f of allow) if (!importers.includes(f)) problems.push(`${f} is on the allow-list but does not mention toolRegistry. Take it off the list.`);
+    return problems;
+  }
+
+  it("check 18 (P4): the files that use the registry are exactly the allow-list, and never preload or a listening module", () => {
+    const importers = importersOf(srcFiles(), read);
+    fail(fenceProblems(importers, IMPORT_ALLOW));
+    expect(importers).toEqual([...IMPORT_ALLOW].sort());
+  });
+
+  it("check 18.1 (P4): the fence reads every listening module, and the runTool seam, and it catches a breach", () => {
+    const files = srcFiles();
+    for (const name of LISTENING) expect(files.some((f) => baseOf(f) === name), `listening module ${name} not found under src/ (renamed? update LISTENING)`).toBe(true);
+    // the seam file (B1) is not a listening module either: none of them may import it
+    const seam = files.filter((f) => LISTENING.includes(baseOf(f)) && /runTool/.test(read(f)));
+    expect(seam, `listening modules that mention runTool: ${seam.join(", ")}`).toEqual([]);
+    // a breach is caught
+    expect(fenceProblems(["src/main/preload.ts"], [])[0]).toMatch(/preload/);
+    expect(fenceProblems(["src/renderer/ears.ts"], ["src/renderer/ears.ts"])[0]).toMatch(/listening module/);
+    expect(fenceProblems(["src/main/lessonDecider.ts"], [])[0]).toMatch(/listening module/);
+    expect(fenceProblems(["src/renderer/runTool.ts"], [])[0]).toMatch(/not on the allow-list/);
+    expect(fenceProblems([], ["src/renderer/runTool.ts"])[0]).toMatch(/on the allow-list but/);
+    expect(fenceProblems(["src/renderer/runTool.ts"], ["src/renderer/runTool.ts"])).toEqual([]);
+    const files2 = ["src/renderer/a.ts", "src/main/toolRegistry.ts", "src/renderer/b.ts"];
+    expect(importersOf(files2, (f) => (f === "src/renderer/b.ts" || f === "src/main/toolRegistry.ts" ? 'import { x } from "../main/toolRegistry";' : ""))).toEqual(["src/renderer/b.ts"]);
   });
 });
