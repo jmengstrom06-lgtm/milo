@@ -75,7 +75,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$CODE"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-on-device
           overwrite: true
@@ -169,7 +169,7 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/signed/Milo.app"
           npm run smoke:mac
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: universal-build
           path: test-results/universal-smoke/
