@@ -12,26 +12,13 @@ import { onLog } from "../src/main/blackbox";
 import { inTextCitations } from "../src/main/citeCheck";
 import { MARKER, countWords } from "../src/main/paperFormat";
 import { runsAsBench, sliceUnits, type Unit } from "./slice";
+import { SORT_CASES } from "./sortCases";
+import { benchSortText, MAX_SORT_ASKS, scoreSortCase } from "./sortScore";
 import { aiErrorListener } from "./aiErrorReport";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const C = { id: 1, name: "Class", short: "Class", code: "", subject: "" };
-const CASES: [string, string, "writing" | "problems" | "other"][] = [
-  ["Journaling/Research Assignment", "Instructions:\nKeep a weekly journal connecting class concepts (motivation, team dynamics, leadership) to your own experience. Then research one organization and write 2-3 pages on how it applies one concept. Cite 2 sources in APA.", "writing"],
-  ["Reflection 3", "Instructions:\nIn 500 words, reflect on the guest lecture. What surprised you, and how will it change how you study?", "writing"],
-  ["Persuasive Essay", "Write a 4-page persuasive essay on a policy issue. MLA format, at least 3 scholarly sources.", "writing"],
-  ["Lab Report 4", "Write a lab report on the titration lab: introduction, methods, results with your data table, discussion. 3-5 pages.", "writing"],
-  ["Memo to Management", "Write a one-page memo to your manager recommending a scheduling change. Use memo format.", "writing"],
-  ["Problem Set 7", "Complete problems 1-12 from Chapter 7 (sampling distributions). Show all work. Upload as one PDF.", "problems"],
-  ["Homework 5", "Answer the following: 1) Define opportunity cost. 2) Compute the elasticity for the table below. 3) Graph the shift in supply when input costs rise.", "problems"],
-  ["Worksheet: Mineral ID", "Fill in the attached worksheet identifying each mineral's hardness, luster and cleavage.", "problems"],
-  ["Accounting Exercises", "Complete exercises E4-2 through E4-9. Prepare the journal entries and the trial balance.", "problems"],
-  ["Group Presentation", "With your team, prepare a 10-minute slide presentation on a company's strategy and present in class Week 14.", "other"],
-  ["MyLab Homework 9", "Complete Homework 9 in MyLab Statistics (link in Content). Due Sunday.", "other"],
-  ["Video Introduction", "Record a 2-minute video introducing yourself and upload it.", "other"],
-  ["Short Answer Questions", "Answer each question in 3-4 sentences: 1. What is groupthink? 2. Give an example of social loafing. 3. How can a leader reduce conflict?", "problems"],
-  ["Article Summary", "Find a recent news article about leadership and write a 300-word summary and response.", "writing"],
-];
+const CASES = SORT_CASES;
 type Sp = NonNullable<Awaited<ReturnType<typeof buildSpec>>>;
 const JOURNAL = `Assignment: Journaling/Research Assignment (Organizational Behavior and Strategy)
 Instructions:
@@ -96,18 +83,25 @@ async function main() {
   // show what the writer did in CI (which sources were kept per part, which citations were flagged)
   onLog((src, ev, d) => { if (src === "assignment" && /source_fit|citations|citations_repaired|part_declined|sources|self_check/.test(ev)) console.log(`   [${ev}] ${JSON.stringify(d).slice(0, 300)}`); });
   let pass = 0;
+  let askedOk = 0;
   const SORT = CASES.filter(([name]) => want.has(`sort: ${name}`));
   const out = await Promise.all(SORT.map(async ([name, text, want]) => {
-    const s = await sortAssignment({ kind: "assignment", course: C, name, due: null, url: "", text: `Assignment: ${name}\n\n${text}` });
-    return { name, want, got: s.type, why: s.why };
+    const full = benchSortText(name, text);
+    const s = await sortAssignment({ kind: "assignment", course: C, name, due: null, url: "", text: full });
+    // rule-sure = the real ruleSort decides it with no AI (never a hardcoded list)
+    return { name, want, got: s.ask ? { ask: s.ask } : s.type, ruleSure: ruleSort(name, full) !== null, why: s.why };
   }));
+  let asked = 0; // asks seen so far this run (in case order)
   for (const o of out) {
-    const ok = o.got === o.want;
-    if (ok) pass++;
-    console.log(`${ok ? "PASS" : "FAIL"} ${o.name}: ${o.got}${ok ? "" : ` (wanted ${o.want})`} - ${o.why}`);
+    const sc = scoreSortCase({ wanted: o.want, got: o.got, ruleSure: o.ruleSure, asksSoFar: asked, maxAsks: MAX_SORT_ASKS });
+    if (typeof o.got !== "string") asked++;
+    const got = typeof o.got === "string" ? o.got : `ask(${o.got.ask.join("/")})`;
+    if (sc.pass) pass++;
+    if (sc.askOk) askedOk++;
+    console.log(`${sc.pass ? "PASS" : "FAIL"} ${o.name}: ${got}${sc.askOk ? " ASK-OK" : sc.pass ? "" : ` (wanted ${o.want}${sc.why && typeof o.got !== "string" ? `; ${sc.why}` : ""})`} - ${o.why}`);
   }
   const rate = pass / Math.max(1, SORT.length);
-  console.log(`\nAssignment sorting: ${pass}/${SORT.length} (${Math.round(rate * 100)}%)`);
+  console.log(`\nAssignment sorting: ${pass}/${SORT.length} (${Math.round(rate * 100)}%), ${askedOk} asked`);
   // Following the instructions: a syllabus-style brief must become the exact spec (not a short generic paper)
   const specFails: string[] = [];
   const SPECS_RUN = SPECS.filter(([label]) => want.has(`spec: ${label}`));
