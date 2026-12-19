@@ -3446,7 +3446,7 @@ export default function App() {
     });
     setTimeout(() => !done && ((done = true), off()), 10 * 60e3);
   };
-  const doItForMe = async (item: { title: string; course: string; due: string }, opt: { noSyllabus?: boolean } = {}) => {
+  const doItForMe = async (item: { title: string; course: string; due: string }, opt: { noSyllabus?: boolean; chosen?: "writing" | "problems" | "other" } = {}) => {
     if (await heldBack("write", `${item.course} ${item.title}`)) return; // only if they turned on "follow my syllabus AI rules" for this class
     if (!portal) return void say("Connect your school's D2L first, then I can read the assignment. Open Home base and add it.").then(() => setBubble(null));
     const run = ++hwRun.current;
@@ -3458,7 +3458,7 @@ export default function App() {
     setWork({ phase: "reading", name: item.title, course: item.course, run, text: "Reading the assignment, its files and your syllabus…" });
     void say(`On it. Reading ${item.title}.`);
     // Read it, know what kind of work it is, and use the tool made for that. Never clicking around websites.
-    const r = await window.milo.assignmentRoute({ portal, title: item.title, course: item.course, show: true, noSyllabus: opt.noSyllabus }).catch(() => null);
+    const r = await window.milo.assignmentRoute({ portal, title: item.title, course: item.course, show: !opt.chosen, noSyllabus: opt.noSyllabus, chosen: opt.chosen }).catch(() => null);
     if (run !== hwRun.current) return;
     if (r && !r.ok && r.signin) {
       setWork(null);
@@ -3478,6 +3478,22 @@ export default function App() {
     if (r.need === "syllabus") {
       setWork(null);
       return void askForSyllabus(r.course, () => void doItForMe(item), () => void doItForMe(item, { noSyllabus: true }));
+    }
+    // Not sure what kind of work it is (the two reads differed or didn't come back): ask, never guess. Their tap carries
+    // on exactly as that kind would have.
+    if (r.route === "ask") {
+      const kinds = r.ask?.length === 2 ? r.ask : (["writing", "problems"] as const);
+      const word = { writing: "writing", problems: "problems", other: "something else" } as const;
+      const question = `Is this ${word[kinds[0]]}, or ${word[kinds[1]]}?`;
+      setWork(null);
+      setMood("happy");
+      bb("do_ask_kind", { ask: kinds.join(",") });
+      setOffer({
+        seen: question,
+        options: kinds.map((k) => ({ label: k === "other" ? "Something else" : k === "writing" ? "Writing" : "Problems", say: "", run: () => (setOffer(null), void doItForMe(item, { ...opt, chosen: k })) })),
+      });
+      await say(`I'm not sure what ${r.name} needs. ${question}`);
+      return setBubble(null);
     }
     // it goes in Google Docs: connect first, before the student fills anything in, then carry straight on
     if (r.route === "writing" || r.route === "problems") {

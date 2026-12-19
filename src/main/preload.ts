@@ -105,7 +105,7 @@ contextBridge.exposeInMainWorld("milo", {
   gameplan: (hint: string, brief?: { text: string; url: string; title: string }) => ipcRenderer.invoke("milo:gameplan", hint, brief),
   assignmentOpen: (q: { portal: string; title: string; course: string; show?: boolean }) => ipcRenderer.invoke("milo:assignment-open", q),
   chromeD2lState: (portal: string) => ipcRenderer.invoke("milo:chrome-d2l-state", portal),
-  assignmentRoute: (q: { portal: string; title: string; course: string; show?: boolean; noSyllabus?: boolean }) => ipcRenderer.invoke("milo:assignment-route", q),
+  assignmentRoute: (q: { portal: string; title: string; course: string; show?: boolean; noSyllabus?: boolean; chosen?: "writing" | "problems" | "other" }) => ipcRenderer.invoke("milo:assignment-route", q),
   assignmentPending: () => ipcRenderer.invoke("milo:assignment-pending"),
   assignmentResume: () => ipcRenderer.invoke("milo:assignment-resume"),
   assignmentDiscard: () => ipcRenderer.invoke("milo:assignment-discard"),

@@ -97,7 +97,7 @@ async function main() {
   const SORT = CASES.filter(([name]) => want.has(`sort: ${name}`));
   const out = await Promise.all(SORT.map(async ([name, text, want]) => {
     const s = await sortAssignment({ kind: "assignment", course: C, name, due: null, url: "", text: `Assignment: ${name}\n\n${text}` });
-    return { name, want, got: s.type, why: s.why };
+    return { name, want, got: s.ask ? `ask(${s.ask.join("/")})` : s.type, why: s.why };
   }));
   for (const o of out) {
     const ok = o.got === o.want;

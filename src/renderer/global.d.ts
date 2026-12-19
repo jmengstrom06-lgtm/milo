@@ -227,7 +227,7 @@ declare global {
       assignmentPending: () => Promise<{ name: string; course: string; done: number; of: number } | null>;
       assignmentResume: () => Promise<MiloWriteResult>;
       assignmentDiscard: () => Promise<boolean>;
-      assignmentRoute: (q: { portal: string; title: string; course: string; show?: boolean; noSyllabus?: boolean }) => Promise<{ ok: true; need?: "syllabus"; why?: string; route: "writing" | "problems" | "discussion" | "quiz" | "other"; name: string; course: string; url: string; text: string; words: number; sources: boolean; spec?: MiloSpec | null } | { ok: false; text: string; signin?: boolean }>;
+      assignmentRoute: (q: { portal: string; title: string; course: string; show?: boolean; noSyllabus?: boolean; chosen?: "writing" | "problems" | "other" }) => Promise<{ ok: true; need?: "syllabus"; why?: string; ask?: ("writing" | "problems" | "other")[]; route: "writing" | "problems" | "discussion" | "quiz" | "other" | "ask"; name: string; course: string; url: string; text: string; words: number; sources: boolean; spec?: MiloSpec | null } | { ok: false; text: string; signin?: boolean }>;
       assignmentWrite: (name?: string, answers?: Record<string, string | string[]>) => Promise<MiloWriteResult>;
       syllabusPick: () => Promise<{ ok: boolean; text: string }>;
       assignmentSolve: (portal: string) => Promise<MiloWriteResult>;

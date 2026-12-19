@@ -16,7 +16,11 @@ import type { OpenedAssignment } from "./assignmentOpen";
 import type { Style } from "./paperFormat";
 
 export type WorkType = "writing" | "problems" | "discussion" | "quiz" | "other";
-export type Sorted = { type: WorkType; topic: string; words: number; style: Style; kind: "paper" | "essay" | "report"; sources: boolean; why: string };
+/** The kinds the student can be asked to pick between. */
+export type Choice = "writing" | "problems" | "other";
+/** `ask` set = Milo isn't sure what kind of work this is, so the student is asked (never a guess). `type` is then only a
+ *  placeholder (the first choice) and must not be acted on. */
+export type Sorted = { type: WorkType; topic: string; words: number; style: Style; kind: "paper" | "essay" | "report"; sources: boolean; why: string; ask?: [Choice, Choice] };
 
 const SORT_TOOL = {
   name: "assignment_type",
@@ -129,9 +133,11 @@ async function askSorter(a: OpenedAssignment, model: string): Promise<Raw | null
   const d = r?.ok ? (r.data as Raw) : null;
   return d && (["writing", "problems", "other"] as const).includes(d.type as never) ? d : null;
 }
-/** The AI decides, but never on one answer (Dec 11: one flaky answer sent a short-answer set to "other" in 2 of 10
- *  runs). Two fast answers at once (no extra wait); when they agree, that's it. When they don't, or one is missing,
- *  the stronger model breaks the tie and the type with two votes wins. (exported for tests) */
+/** The most likely other kind, when only one answer came back. (pure) */
+const LIKELY_OTHER: Record<Choice, Choice> = { writing: "problems", problems: "writing", other: "writing" };
+/** The AI decides only when two answers agree (Dec 11: one flaky answer sent a short-answer set to "other" in 2 of 10
+ *  runs). Two fast answers at once (no extra wait). Jake's rule (Dec 19): when they differ, or one or both are missing,
+ *  there is no third call and no silent default: the student is asked, with the two likeliest kinds. (exported for tests) */
 export async function aiSort(a: OpenedAssignment): Promise<Sorted> {
   const [x, y] = await Promise.all([askSorter(a, models.fast()), askSorter(a, models.fast())]);
   if (x && y && x.type === y.type) {
@@ -139,14 +145,10 @@ export async function aiSort(a: OpenedAssignment): Promise<Sorted> {
     bb("assignment", "sorted", { type: s.type, by: "ai-agree", why: s.why.slice(0, 80) });
     return s;
   }
-  const z = await askSorter(a, models.smart());
-  const votes = [x, y, z].filter((v): v is Raw => !!v);
-  // (if the tie-breaker is down too, the one fast answer there is beats a blind default)
-  const pick = votes.find((v) => votes.filter((w) => w.type === v.type).length >= 2) ?? z ?? x ?? y;
-  // nobody answered: a D2L assignment with no sign of being anything else is written work (the spec decides the rest)
-  const s = sortedFrom(a, pick ?? { type: "writing", topic: a.name, why: "default (sorter didn't answer)" });
-  bb("assignment", "sorted", { type: s.type, by: pick ? "ai-tiebreak" : "default", votes: [x, y, z].map((v) => (v ? String(v.type) : "none")).join(","), why: s.why.slice(0, 80) });
-  return s;
+  const heard = [x, y].filter((v): v is Raw => !!v).map((v) => v.type as Choice);
+  const ask: [Choice, Choice] = heard.length === 2 ? [heard[0], heard[1]] : heard.length === 1 ? [heard[0], LIKELY_OTHER[heard[0]]] : ["writing", "problems"];
+  bb("assignment", "sorted", { by: "ask-student", votes: [x, y].map((v) => (v ? String(v.type) : "none")).join(","), ask: ask.join(",") });
+  return { ...sortedFrom(a, { type: ask[0], topic: a.name, why: "not sure" }), ask };
 }
 
 /** Problem sets and worksheets: every answer with the work shown, in a Google Doc. Spots only the student can

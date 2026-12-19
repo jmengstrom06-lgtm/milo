@@ -66,7 +66,7 @@ function answers(...xs: (string | null)[]) {
 }
 const models = () => tool.mock.calls.map((c) => (c[0] as { model: string }).model);
 
-describe("2. the AI never decides on one answer", () => {
+describe("2. the AI never decides on one answer, and never on a disagreement", () => {
   const a = A("Week 6", "Do the following for Monday.");
   beforeEach(() => tool.mockReset());
   it("two fast answers at once; when they agree that's the answer (no third call)", async () => {
@@ -74,27 +74,34 @@ describe("2. the AI never decides on one answer", () => {
     expect((await aiSort(a)).type).toBe("problems");
     expect(models()).toEqual(["fast", "fast"]);
   });
-  it("one flaky 'other' is outvoted: the stronger model breaks the tie", async () => {
-    answers("problems", "other", "problems");
-    expect((await aiSort(a)).type).toBe("problems");
-    expect(models()).toEqual(["fast", "fast", "smart"]);
+  // Jake's rule, Dec 19: act only when both agree, otherwise ask the student (more in tests/assignmentSortAsk.test.ts).
+  // The old "stronger model breaks the tie" and "nobody answers: written work" tests were changed on purpose for it.
+  it("the two disagree: no tie-breaker call, the student is asked", async () => {
+    answers("problems", "other");
+    const s = await aiSort(a);
+    expect(s.ask).toEqual(["problems", "other"]);
+    expect(models()).toEqual(["fast", "fast"]);
   });
-  it("all three differ: the stronger model's answer", async () => {
+  it("all three differ is gone: there is no third answer, only a question for the student", async () => {
     answers("problems", "other", "writing");
-    expect((await aiSort(a)).type).toBe("writing");
+    expect((await aiSort(a)).ask).toEqual(["problems", "other"]);
+    expect(tool).toHaveBeenCalledTimes(2);
   });
-  it("one fast answer missing: not trusted alone, the tie-breaker is asked", async () => {
-    answers(null, "other", "problems");
-    expect((await aiSort(a)).type).toBe("problems");
-    expect(models()).toEqual(["fast", "fast", "smart"]);
+  it("one fast answer missing: not trusted alone, the student is asked (no tie-breaker)", async () => {
+    answers(null, "other");
+    const s = await aiSort(a);
+    expect(s.ask).toEqual(["other", "writing"]);
+    expect(models()).toEqual(["fast", "fast"]);
   });
-  it("nobody answers: written work (as before)", async () => {
+  it("nobody answers: the student is asked, never silently written work", async () => {
     answers(null, null, null);
-    expect((await aiSort(a)).type).toBe("writing");
+    const s = await aiSort(a);
+    expect(s.ask).toEqual(["writing", "problems"]);
+    expect(tool).toHaveBeenCalledTimes(2);
   });
   it("a made-up type from the AI counts as no answer", async () => {
-    answers("essay", "problems", "problems");
-    expect((await aiSort(a)).type).toBe("problems");
+    answers("essay", "problems");
+    expect((await aiSort(a)).ask).toEqual(["problems", "writing"]);
   });
   it("sure cases still skip the AI entirely", async () => {
     answers();
