@@ -131,6 +131,35 @@ const yearFromReference = (reference: string) => {
   const m = /\((\d{4})[a-z]?\)/.exec(reference);
   return m ? validYear(m[1]) : undefined;
 };
+/** The model's source_rule (an object, or JSON text) as a clean rule; anything unreadable is the empty rule. (pure) */
+function readSourceRule(x: unknown): Spec["sourceRule"] {
+  const sr = ((typeof x === "string" ? (() => { try { return JSON.parse(x); } catch { return {}; } })() : x) || {}) as Record<string, unknown>;
+  return { minTotal: num(sr.min_total, 0, 60, 0), perPart: num(sr.per_part, 0, 10, 0), scholarly: !!sr.scholarly, notCounted: str(sr.not_counted, 200) };
+}
+/** True only for the all-empty rule: nothing was read from the brief. (pure) */
+export function sourceRuleUnread(sr: Spec["sourceRule"]): boolean {
+  return sr.minTotal === 0 && sr.perPart === 0 && !sr.scholarly && sr.notCounted === "";
+}
+const SRC_NOUN = "(?:sources?|references?|articles?|citations?|(?:peer[- ]reviewed|scholarly)(?:\\s+works?)?)";
+const SRC_NUM = "(?<![\\d,.])(?:\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?![\\d,])";
+const SRC_CUE = "(?:at\\s+least|(?:not|no)\\s+fewer\\s+than|minimum(?:\\s+of)?|min\\.?|must\\s+(?:include|cite|use|have)|required?)";
+const SRC_UNIT = /\b(?:pages?|words?|paragraphs?|points?|minutes?|hours?|days?|slides?|lines?|sentences?)\b/i;
+const SRC_MOD = "(?:qualifying|distinct|scholarly|peer[- ]reviewed|academic|outside|credible|different|separate|unique|additional|external|primary|secondary)";
+const SRC_PATTERNS = [
+  new RegExp(`${SRC_CUE}\\s+(${SRC_NUM})\\b([^.;\\n]{0,60}?)\\b${SRC_NOUN}\\b`, "gi"), // at least 5 ... sources
+  new RegExp(`\\b${SRC_NOUN}\\b([^.;\\n]{0,60}?)${SRC_CUE}\\s+(${SRC_NUM})\\b(?!\\s*${SRC_UNIT.source})`, "gi"), // sources (minimum 5)
+  new RegExp(`(${SRC_NUM})\\b((?:[\\s-]+${SRC_MOD})*)\\s+${SRC_NOUN}\\b`, "gi"), // 5 scholarly sources
+];
+/** Does the brief itself state a source COUNT (a minimum or required number tied to sources)? A count of pages,
+ *  words and the like, or "a source or two", is not one. (pure) */
+export function statesSourceMinimum(brief: string): boolean {
+  if (!brief) return false;
+  const [a, b, c] = SRC_PATTERNS;
+  for (const m of brief.matchAll(a)) if (!SRC_UNIT.test(m[2])) return true;
+  for (const m of brief.matchAll(b)) if (!SRC_UNIT.test(m[1])) return true;
+  return c.test(brief);
+}
+
 /** Clean what the model returned into a usable spec. Parts' words add up to the total. (pure) */
 export function cleanSpec(raw: Record<string, unknown>): Spec {
   const parts = arr(raw.parts).slice(0, 14).map((p: Record<string, unknown>) => ({
@@ -148,7 +177,6 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
   const total = num(raw.total_words, 100, 15000, sum || 800);
   // the parts' own lengths (worked out from "three pages each") win; a stated total only ever stretches short parts
   if (parts.length && sum && sum < total * 0.85) for (const p of parts) p.words = Math.max(60, Math.round((p.words / sum) * total));
-  const sr = (typeof raw.source_rule === "string" ? (() => { try { return JSON.parse(raw.source_rule as string); } catch { return {}; } })() : raw.source_rule ?? {}) as Record<string, unknown>;
   const style = (["APA", "MLA", "Chicago"] as const).includes(raw.style as never) ? (raw.style as Spec["style"]) : "APA";
   return {
     title: str(raw.title, 160) || "Assignment",
@@ -156,7 +184,7 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
     voice: str(raw.voice, 200),
     totalWords: parts.length ? parts.reduce((n, p) => n + p.words, 0) : total,
     parts,
-    sourceRule: { minTotal: num(sr.min_total, 0, 60, 0), perPart: num(sr.per_part, 0, 10, 0), scholarly: !!sr.scholarly, notCounted: str(sr.not_counted, 200) },
+    sourceRule: readSourceRule(raw.source_rule),
     choices: arr(raw.choices)
       .map((c: Record<string, unknown>, i) => ({ id: str(c.id, 40) || `c${i}`, question: str(c.question, 200), options: (Array.isArray(c.options) ? c.options : []).map((o) => str(o, 120)).filter(Boolean).slice(0, 24), pick: num(c.pick, 1, 12, 1) }))
       .filter((c) => c.question && c.options.length)
@@ -207,7 +235,7 @@ const PARTS_TOOL = {
 };
 export let lastSpecError = "";
 export async function buildSpec(brief: string): Promise<Spec | null> {
-  const r = await callTool<Record<string, unknown>>(
+  const askSpec = () => callTool<Record<string, unknown>>(
     {
       model: models.smart(),
       max_tokens: 16000,
@@ -218,10 +246,19 @@ export async function buildSpec(brief: string): Promise<Spec | null> {
     },
     SPEC_TOOL.name
   ).catch((e) => ({ ok: false as const, text: (e as Error).message }));
+  const r = await askSpec();
   if (!r.ok) {
     lastSpecError = r.text.slice(0, 300);
     bb("assignment", "spec_failed", { error: lastSpecError });
     return null;
+  }
+  // the source rule sometimes comes back empty though the brief states a count: ask once more, take only its source_rule
+  if (sourceRuleUnread(readSourceRule(r.data.source_rule)) && statesSourceMinimum(brief)) {
+    const retry = await askSpec();
+    const sr = retry.ok ? readSourceRule(retry.data.source_rule) : null;
+    const fixed = !!sr && (sr.minTotal > 0 || sr.perPart > 0);
+    if (fixed && retry.ok) r.data.source_rule = retry.data.source_rule;
+    bb("assignment", "spec_source_rule_retry", { fixed });
   }
   // the parts in detail, as their own smaller step (one big nested answer came back garbled on long assignments)
   const heads = (Array.isArray(r.data.part_headings) ? r.data.part_headings : arr(r.data.part_headings)).map((h) => String(h)).filter(Boolean);
