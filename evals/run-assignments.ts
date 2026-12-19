@@ -14,6 +14,7 @@ import { MARKER, countWords } from "../src/main/paperFormat";
 import { runsAsBench, sliceUnits, type Unit } from "./slice";
 import { SORT_CASES } from "./sortCases";
 import { benchSortText, MAX_SORT_ASKS, scoreSortCase } from "./sortScore";
+import { aiErrorListener } from "./aiErrorReport";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const C = { id: 1, name: "Class", short: "Class", code: "", subject: "" };
@@ -77,6 +78,7 @@ export const UNITS: Unit[] = [
 ];
 
 async function main() {
+  onLog(aiErrorListener()); // real AI error text in the log; a usage limit stops the run (evals/aiErrorReport.ts)
   const want = sliceUnits("assignments", UNITS);
   // show what the writer did in CI (which sources were kept per part, which citations were flagged)
   onLog((src, ev, d) => { if (src === "assignment" && /source_fit|citations|citations_repaired|part_declined|sources|self_check/.test(ev)) console.log(`   [${ev}] ${JSON.stringify(d).slice(0, 300)}`); });

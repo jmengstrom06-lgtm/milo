@@ -10,6 +10,7 @@ import { redoChanges, undoChanges } from "../src/main/docAgent";
 import { SimDoc } from "../src/main/docSim";
 import { onLog } from "../src/main/blackbox";
 import { runsAsBench, sliceCases } from "./slice";
+import { aiErrorListener } from "./aiErrorReport";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 const BAR = 0.9;
@@ -155,6 +156,7 @@ export const CASES: Case[] = [
 ];
 
 async function main() {
+  onLog(aiErrorListener()); // real AI error text in the log; a usage limit stops the run (evals/aiErrorReport.ts)
   if (!process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping the doc bench.");
   const only = (process.env.DOC_ONLY ?? "").split(",").map(Number).filter(Boolean);
   let pass = 0;

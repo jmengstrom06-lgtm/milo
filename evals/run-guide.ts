@@ -14,6 +14,8 @@ import { teachSection, type Want } from "../src/main/studySection";
 import { runsAsBench, sliceUnits, type Unit } from "./slice";
 import { inArea, labelNum, sweepCore, wantedRange, type SweepItemCore } from "../src/main/sweepCore";
 import { namedOne, paceFrom, problemSet, wantsAll } from "../src/renderer/problemQueue";
+import { aiErrorListener } from "./aiErrorReport";
+import { onLog } from "../src/main/blackbox";
 
 dotenv.config({ path: path.join(__dirname, "..", ".env") });
 /** The bench's blocks and their categories, for the PR slice and the nightly sample. The lab-by-lab walk is one
@@ -76,6 +78,7 @@ const norm = (l: string) => l.toLowerCase().replace(/^(question|problem|q|#)\s*/
 const nums = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
 
 async function main() {
+  onLog(aiErrorListener()); // real AI error text in the log; a usage limit stops the run (evals/aiErrorReport.ts)
   if (!process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping the study guide bench.");
   const browser = await chromium.launch(process.env.PW_CHROME ? { executablePath: process.env.PW_CHROME } : {});
   const pg = await browser.newPage({ viewport: { width: W, height: H } });

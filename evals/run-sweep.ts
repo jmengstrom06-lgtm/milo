@@ -11,6 +11,8 @@ import { sweepCore, sweepSummary } from "../src/main/sweepCore";
 import { SHEETS, renderSheet } from "./worksheets";
 import { HARD } from "./hardSheets";
 import { runsAsBench, sliceCases } from "./slice";
+import { aiErrorListener } from "./aiErrorReport";
+import { onLog } from "../src/main/blackbox";
 
 /** Every sheet id with its category (its layout; the real-site pages are "hard"), for the PR slice / nightly sample. */
 export const SHEET_CATS: { id: string; cat: string }[] = [...SHEETS.map((s) => ({ id: s.id, cat: s.layout })), ...HARD.map((h) => ({ id: h.id, cat: "hard" }))];
@@ -60,6 +62,7 @@ async function fill(page: Page, it: Item) {
 }
 
 async function main() {
+  onLog(aiErrorListener()); // real AI error text in the log; a usage limit stops the run (evals/aiErrorReport.ts)
   if (!process.env.ANTHROPIC_API_KEY) return console.log("No ANTHROPIC_API_KEY: skipping the worksheet bench.");
   const only = (process.env.SWEEP_ONLY ?? "").split(",").filter(Boolean);
   const all = [...SHEETS.map((s) => ({ id: s.id, ask: s.ask, html: renderSheet(s) })), ...HARD.map((h) => ({ id: h.id, ask: h.ask, html: h.html }))];
