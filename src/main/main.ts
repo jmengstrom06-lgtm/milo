@@ -78,7 +78,7 @@ import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusFor
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
-import { solveToDoc, sortAssignment, sortedFrom, type Sorted } from "./assignmentWork";
+import { keepIfSure, solveToDoc, sortAssignment, sortedFrom, type Sorted } from "./assignmentWork";
 import { buildSpec, type Answers, type Spec } from "./assignmentSpec";
 import { Stopped, writeToSpec, type SpecProgress } from "./assignmentWriter";
 import { clearPaper, loadPaper, pendingOf, saveDir, savePaper } from "./writeSave";
@@ -1890,7 +1890,7 @@ ipcMain.handle("milo:assignment-open", async (_e, q: { portal: string; title: st
 });
 // "Do it for me": what kind of work it is, then the tool made for that kind (never clicking around a site)
 let opened: { key: string; a: OpenedAssignment; sorted: Sorted; spec: Spec | null; portal: string; want: { title: string; course: string } } | null = null;
-ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: string; course: string; show?: boolean; noSyllabus?: boolean }) => {
+ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: string; course: string; show?: boolean; noSyllabus?: boolean; chosen?: string }) => {
   try {
     const a = await openAssignment(String(q.portal), { title: String(q.title ?? ""), course: String(q.course ?? "") });
     if (!a) return { ok: false, text: `I couldn't find “${q.title}” in your D2L.` };
@@ -1900,7 +1900,15 @@ ipcMain.handle("milo:assignment-route", async (_e, q: { portal: string; title: s
       opened = { key: `${a.course.id}|${a.name}`, a, sorted: sortedFrom(a, null), spec: null, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } };
       return { ok: true, need: "syllabus", route: "other", name: a.name, course: a.course.short, url: a.url, text: a.text, words: 0, sources: false };
     }
-    const sorted = await sortAssignment(a);
+    // Not sure what kind of work it is: ask the student (their tap sends the route again with `chosen`), never guess.
+    const chosen = (["writing", "problems", "other"] as const).find((t) => t === q.chosen);
+    const sorted = chosen ? sortedFrom(a, { type: chosen, topic: a.name, why: "you picked it" }) : await sortAssignment(a);
+    if (chosen) bb("assignment", "sorted", { type: chosen, by: "student" });
+    if (sorted.ask) {
+      // remember nothing: the sort is only a placeholder, so assignment-write / assignment-solve must say "pick it again"
+      opened = keepIfSure(sorted, { key: `${a.course.id}|${a.name}`, a, sorted, spec: null, portal: String(q.portal), want: { title: String(q.title), course: String(q.course) } });
+      return { ok: true, route: "ask", ask: sorted.ask, name: a.name, course: a.course.short, url: a.url, text: a.text, words: 0, sources: false };
+    }
     const spec = sorted.type === "writing" ? await buildSpec(a.text) : null;
     // going without the syllabus the instructions point to: say so in the checks the student sees at the end
     if (spec && q.noSyllabus && a.missing?.includes("syllabus")) spec.checks = [...spec.checks, "Your syllabus wasn't used: check its requirements (length, sources, format) before you turn it in"];
