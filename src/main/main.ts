@@ -2064,7 +2064,8 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
   try {
     const asked = await withRecentClass(portal, ask);
     let snap = await readClasses(portal, asked, { fresh: !!q.fresh });
-    const turn = await syllabusTurn(portal, asked, snap, Date.now()); // a syllabus question reads the syllabus itself
+    const all = await courses(portal).catch(() => null); // cached for 6 hours; a failed read just means the plain follow-up rule
+    const turn = await syllabusTurn(portal, asked, snap, Date.now(), all ? { said: ask, all } : undefined); // a syllabus question reads the syllabus itself
     let r = await answerClasses(turn.ask, snap, Date.now(), turn.parts);
     if (r.ok && r.data.needMore && !snap.all) {
       snap = await readClasses(portal, "all classes", {});
