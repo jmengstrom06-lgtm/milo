@@ -6,7 +6,7 @@
 
 import { log as bb } from "./blackbox";
 import { CALENDAR_BACK_DAYS, calendarAssignment, calendarDue, calendarRead, courses, d2lGet, D2L_LE as LE, d2lStatus, d2lStrip, matchCourse, myUserId, myUserIdQuiet, type CalendarDue, type Course } from "./d2l";
-import { asksSyllabus, isQuestionForm, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
+import { asksSyllabus, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
 import { syllabusSource } from "./syllabus";
 import { loadSyllabus, saveSyllabus } from "./syllabusStore";
 import type { Assignment } from "./school";
@@ -296,6 +296,7 @@ export const cachedSnapshot = (portal: string): Snapshot | null => (cache && cac
 export const forgetClasses = () => {
   cache = null;
   statusCache.clear();
+  pendingSyllabus = null;
 };
 /** A status read as a getter that throws on "status unknown" (for readClass's fallbacks). */
 const quietGet =
@@ -739,16 +740,32 @@ export async function syllabusFor(portal: string, ask: string, snap: Snapshot): 
 }
 
 /** The one syllabus question waiting for a class (memory only, never saved or logged). */
-let pendingSyllabus: { q: string; at: number } | null = null;
+let pendingSyllabus: { q: string; portal: string; at: number } | null = null;
 const PENDING_MS = 2 * 60_000;
-/** syllabusFor, plus: a syllabus question asked with no single class is kept; the next ask, if it isn't a question,
- *  is within 2 minutes and picks exactly one class, is answered from the syllabus for the kept question. Every call
- *  reads and clears the slot first, so it is used at most once. */
-export async function syllabusForAsk(portal: string, ask: string, snap: Snapshot, now: number): Promise<SyllabusPart[]> {
+/** The words of a line: lower-cased, curly apostrophes straightened, punctuation dropped. */
+const wordsOf = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+/** Words that may sit beside a class name in an answer to "which class?". */
+const FILLER = new Set(["its", "it's", "it", "is", "for", "the", "my", "in", "on", "of", "and", "a", "class", "course", "content", "syllabus", "lab", "lecture", "one", "that", "i", "mean", "meant", "ok", "okay", "yeah", "yes", "um", "uh", "please", "thanks"]);
+/** Does this line only name the class (at least one word of its name or code, and nothing but filler besides)? */
+function onlyNamesClass(ask: string, c: Course): boolean {
+  const own = new Set([c.name, c.short, c.code].flatMap((x) => wordsOf(String(x ?? ""))));
+  const words = wordsOf(ask);
+  const rest = words.filter((w) => !own.has(w));
+  return rest.length < words.length && rest.every((w) => FILLER.has(w));
+}
+/** One classes ask: syllabusFor, plus: a syllabus question asked with no single class is kept; the next ask, on the
+ *  same portal within 2 minutes, picking exactly one class and only naming that class, is answered as the kept
+ *  question about that class. Every call reads and clears the slot first, so it is used at most once. */
+export async function syllabusTurn(portal: string, ask: string, snap: Snapshot, now: number): Promise<{ ask: string; parts: SyllabusPart[] }> {
   const pending = pendingSyllabus;
   pendingSyllabus = null;
   const one = !snap.all && snap.classes.length === 1;
-  if (pending && now - pending.at < PENDING_MS && !isQuestionForm(ask) && !asksSyllabus(ask) && one) return syllabusFor(portal, pending.q, snap);
-  if (asksSyllabus(ask) && !one) pendingSyllabus = { q: ask, at: now };
-  return syllabusFor(portal, ask, snap);
+  if (pending && pending.portal === portal && now - pending.at >= 0 && now - pending.at < PENDING_MS && one && onlyNamesClass(ask, snap.classes[0].course)) {
+    return { ask: `${pending.q} (${snap.classes[0].course.short})`, parts: await syllabusFor(portal, pending.q, snap) };
+  }
+  if (asksSyllabus(ask) && !one) pendingSyllabus = { q: ask, portal, at: now };
+  return { ask, parts: await syllabusFor(portal, ask, snap) };
+}
+export async function syllabusForAsk(portal: string, ask: string, snap: Snapshot, now: number): Promise<SyllabusPart[]> {
+  return (await syllabusTurn(portal, ask, snap, now)).parts;
 }
