@@ -74,7 +74,7 @@ import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, t
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
 import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
-import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusFor, type DueResult } from "./classData";
+import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusForAsk, type DueResult } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
@@ -2064,7 +2064,7 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
   try {
     const asked = await withRecentClass(portal, ask);
     let snap = await readClasses(portal, asked, { fresh: !!q.fresh });
-    let r = await answerClasses(asked, snap, Date.now(), await syllabusFor(portal, asked, snap)); // a syllabus question reads the syllabus itself
+    let r = await answerClasses(asked, snap, Date.now(), await syllabusForAsk(portal, asked, snap, Date.now())); // a syllabus question reads the syllabus itself
     if (r.ok && r.data.needMore && !snap.all) {
       snap = await readClasses(portal, "all classes", {});
       r = await answerClasses(asked, snap);

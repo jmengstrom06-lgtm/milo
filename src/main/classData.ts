@@ -6,7 +6,7 @@
 
 import { log as bb } from "./blackbox";
 import { CALENDAR_BACK_DAYS, calendarAssignment, calendarDue, calendarRead, courses, d2lGet, D2L_LE as LE, d2lStatus, d2lStrip, matchCourse, myUserId, myUserIdQuiet, type CalendarDue, type Course } from "./d2l";
-import { asksSyllabus, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
+import { asksSyllabus, isQuestionForm, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
 import { syllabusSource } from "./syllabus";
 import { loadSyllabus, saveSyllabus } from "./syllabusStore";
 import type { Assignment } from "./school";
@@ -736,4 +736,19 @@ export async function syllabusFor(portal: string, ask: string, snap: Snapshot): 
   const s = await syllabusOf(portal, c);
   bb("classes", "syllabus", { course: c.short, found: !!s, pdf: !!s?.pdf });
   return [s ? { course: c.short, found: true, ...syllabusLookup(s, ask) } : { course: c.short, found: false }];
+}
+
+/** The one syllabus question waiting for a class (memory only, never saved or logged). */
+let pendingSyllabus: { q: string; at: number } | null = null;
+const PENDING_MS = 2 * 60_000;
+/** syllabusFor, plus: a syllabus question asked with no single class is kept; the next ask, if it isn't a question,
+ *  is within 2 minutes and picks exactly one class, is answered from the syllabus for the kept question. Every call
+ *  reads and clears the slot first, so it is used at most once. */
+export async function syllabusForAsk(portal: string, ask: string, snap: Snapshot, now: number): Promise<SyllabusPart[]> {
+  const pending = pendingSyllabus;
+  pendingSyllabus = null;
+  const one = !snap.all && snap.classes.length === 1;
+  if (pending && now - pending.at < PENDING_MS && !isQuestionForm(ask) && !asksSyllabus(ask) && one) return syllabusFor(portal, pending.q, snap);
+  if (asksSyllabus(ask) && !one) pendingSyllabus = { q: ask, at: now };
+  return syllabusFor(portal, ask, snap);
 }

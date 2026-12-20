@@ -116,12 +116,22 @@ export function openCounts(store: ClassStore, now: number): Counts {
 /** Is this a question about what a syllabus SAYS (a policy, office hours, the grading breakdown)? Only real
  *  questions: requests to do or write something ("do my late assignment", "write my late work email"), to find or
  *  open the syllabus, or to learn it from the screen are not. (pure) */
-export function asksSyllabus(raw: string): boolean {
+function normAsk(raw: string): string {
   let t = raw.toLowerCase().replace(/[’‘]/g, "'").replace(/[.!?]+$/, "").trim();
   t = t.replace(/^(?:(?:hey|ok|okay|so|um|uh|yo)\b[, ]*)*(?:milo\b[, ]*)?/, "").replace(/^(?:can|could|would|will) you (?:please )?(?=tell|explain|read|check)/, "").replace(/^please /, "");
+  return t;
+}
+function questionForm(t: string): boolean {
+  return /^(what|what's|whats|what are|when|when's|whens|how|how's|hows|is|are|does|do i|do we|did|can i|can we|am i|will|tell me|explain|according to)\b/.test(t) || (/^(read|check|look at)\b/.test(t) && /\b(tell me|what|how|when|explain)\b/.test(t));
+}
+/** Does this ask have the form of a question (the check asksSyllabus uses)? (pure) */
+export function isQuestionForm(raw: string): boolean {
+  return questionForm(normAsk(raw));
+}
+export function asksSyllabus(raw: string): boolean {
+  const t = normAsk(raw);
   if (/\b((on|off) (my |the )?screen|this page|in front of me)\b/.test(t)) return false;
-  const question = /^(what|what's|whats|what are|when|when's|whens|how|how's|hows|is|are|does|do i|do we|did|can i|can we|am i|will|tell me|explain|according to)\b/.test(t) || (/^(read|check|look at)\b/.test(t) && /\b(tell me|what|how|when|explain)\b/.test(t));
-  if (!question) return false;
+  if (!questionForm(t)) return false;
   if (/^(where|where's|wheres) (is |are )?(my |the )?syllab/.test(t)) return false; // finding it, not what it says
   // "the syllabus quiz" is an item's name, not the syllabus
   const named = /\bsyllab\w*\s+(quiz|quizzes|assignment|test|exam|activity|acknowledg\w*|check|agreement|scavenger|module)\b/;
