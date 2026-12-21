@@ -13,6 +13,8 @@ export type OpenState = {
   now: number;
   lastSaid: string;
   saidAt: number; // when his last line finished playing (0 = never)
+  saidStartAt?: number; // when his last line STARTED (a question counts as open only once that line has finished: saidAt >= saidStartAt)
+  freeAsk?: number; // a free-text ask is open (paper topic, lecture class, email address): when it was asked (0 = none)
   opening: boolean; // "teach it, or do it?" is pending
   queue: { choosing: boolean } | null; // a set of problems waits on the student
   lesson: { multi: boolean; waiting: boolean; about: string; free: number } | null; // free = no-name lesson lines in a row
@@ -53,6 +55,10 @@ export function quietDrop(text: string): boolean {
   const t = words(text).join(" ");
   return isReaction(text) || /^(?:(?:ok|okay|oh|alright|cool|great|nice|awesome|perfect|yeah|yep|yes|no|nope|sure|got it|gotcha|i got it|makes sense|that makes sense|i see|right|true|sounds good|will do|thanks|thank you|thanks milo|thank you milo|thank you so much|thanks a lot|bye|good night|hm+|mm+|uh huh|mhm)(?: |$))+$/.test(t);
 }
+/** A bare yes-like line (yes, ok, sure, do it ...): the words a room says. While a free-text ask is open it is never the answer. */
+export function yesLike(text: string): boolean {
+  return only(text, YESNO, 5) && parseAnswer(text) === "yes";
+}
 /** Which open question this line answers, or null. First match wins. */
 export function openReply(text: string, s: OpenState): OpenReply | null {
   const t = text.trim();
@@ -60,7 +66,8 @@ export function openReply(text: string, s: OpenState): OpenReply | null {
   if (!n) return null;
   const fresh = (at: number, ms: number) => at > 0 && s.now >= at && s.now - at < ms;
   const L = s.lesson;
-  if (s.queue && fresh(s.saidAt, ASK_MS.queue) && (s.queue.choosing ? !!paceChoice(t) && only(t, PACE, 8) : !!queueVoice(t) && only(t, QUEUE, 6))) return { q: "queue" };
+  const finished = s.saidAt >= (s.saidStartAt ?? 0); // (a line that arrives while he is still asking is no answer to it)
+  if (s.queue && finished && fresh(s.saidAt, ASK_MS.queue) && (s.queue.choosing ? !!paceChoice(t) && only(t, PACE, 8) : !!queueVoice(t) && only(t, QUEUE, 6))) return { q: "queue" };
   if (stopLine(t)) return { q: "stop" };
   const dir = talkSpeedAsked(t);
   if (dir !== null) return { q: "speed", dir };
@@ -69,7 +76,7 @@ export function openReply(text: string, s: OpenState): OpenReply | null {
   if (L && walkReply(t, fresh(s.workedAt, ASK_MS.walk))) return { q: "worked" };
   if (L?.multi && parseLessonNav(t, { waiting: L.waiting })) return { q: "nav" };
   if (wholeRepeat(t) && s.lastSaid) return { q: "repeat" };
-  if (L && fresh(s.saidAt, ASK_MS.lesson) && !sideTalk(t, { lesson: true, waiting: L.waiting }) && lessonLine(t, L.about)) {
+  if (L && finished && fresh(s.saidAt, ASK_MS.lesson) && !sideTalk(t, { lesson: true, waiting: L.waiting }) && lessonLine(t, L.about)) {
     if (isReexplain(t)) return { q: "reexplain" };
     if (isResume(t) || L.free < 2) return { q: "lesson_line" };
   }
@@ -83,6 +90,7 @@ export function openReply(text: string, s: OpenState): OpenReply | null {
   if (s.task) return { q: "task", yes };
   if (fresh(s.googleAt, ASK_MS.google)) return { q: "google", yes };
   if (fresh(s.feedAt, ASK_MS.feed)) return { q: "feed", yes };
-  if (!s.local && n <= 3 && /\?\s*$/.test(s.lastSaid.trim()) && fresh(s.saidAt, ASK_MS.said)) return { q: "said", yes };
+  // (a free-text ask is open: a yes-like word is never its answer and never rides row 14. A "no" still does.)
+  if (!s.local && n <= 3 && finished && !(s.freeAsk && yes) && /\?\s*$/.test(s.lastSaid.trim()) && fresh(s.saidAt, ASK_MS.said)) return { q: "said", yes };
   return null;
 }

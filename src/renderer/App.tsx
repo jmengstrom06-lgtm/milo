@@ -47,7 +47,7 @@ import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
 import { aboutSection, onScreen, parseStudyNav, sayHeading, sectionAsk, sectionRef, type StudyThread } from "./studyNav";
-import { openReply, quietDrop, type OpenReply, type OpenState } from "./openQuestions";
+import { openReply, quietDrop, yesLike, type OpenReply, type OpenState } from "./openQuestions";
 import { inOrder, namedOne, paceFrom, paceChoice, problemSet, QUEUE_LINES, queueVoice, spoken as spokenLabel, wantsAll, type Problem } from "./problemQueue";
 import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard, WorkPanel, type Work } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
@@ -158,6 +158,9 @@ const CARD_GO_HOW = "Click Go, or say “Milo, go”.";
 /** A hands task asked a question and a yes with no name or press comes (B1): he says how, once per question. On a mic
  *  Milo opened himself a spoken "Milo" does not make a line sure, so every how-line says press or tap only. */
 const TASK_YES_HOW = "To go ahead, press the mic and say yes.";
+/** A free-text ask is open (the paper topic, "which class was that?", an email address) and a line that is not surely the
+ *  student's comes (R2-2): he says how once per ask, then shows it. The line is never taken as the answer. */
+const FREE_TEXT_HOW = "To answer that, press the mic and say it.";
 /** A Gmail draft or a calendar event waits on a yes and the yes has no name or press (B5): once per draft. */
 const GOOGLE_YES_HOW = "To do that, press the mic and say yes.";
 /** A card up and a line with no name or press that would change it (reopened mic, B4): he leaves the card as shown. */
@@ -672,6 +675,7 @@ export default function App() {
    *  move closes it (lessonDecider.walkOffer). */
   const walkRef = useRef<WalkOffer>(NO_OFFER);
   const lastSaid = useRef("");
+  const saidStartAt = useRef(0); // when his last line STARTED (set with lastSaid; saidDoneAt is when it finished)
   const lastSayAt = useRef(Date.now());
   const saidCount = useRef(0); // lines he has started saying (a lesson move that says nothing is caught by this)
   // "Milo got this wrong": the last few requests with Milo's answer to each (src/main/wrongReport.ts noteAsk /
@@ -985,7 +989,10 @@ export default function App() {
     }
     setBubble(text);
     setHeard(null);
-    if (!opts.progress) lastSaid.current = text; // ("say that again" never repeats "Reading problem 37")
+    if (!opts.progress) {
+      lastSaid.current = text; // ("say that again" never repeats "Reading problem 37")
+      saidStartAt.current = Date.now();
+    }
     saidRecent.current = [...saidRecent.current.slice(-4), text]; // (his last five lines, for the echo check)
     const t0 = Date.now();
     const myTok = ++sayTok.current; // (a line cut off by the next one must not unmute the mic while that one plays)
@@ -2161,6 +2168,20 @@ export default function App() {
     setBubble(msg);
     setTimeout(() => setBubble((b) => (b === msg ? null : b)), 5000);
   };
+  /** When the newest free-text ask still open was asked (0 = none): the paper topic 90 s, the class 120 s, the address 60 s.
+   *  The refs are never cleared on expiry, so the age is read here. */
+  const freeAskAt = () => {
+    const n = Date.now();
+    const open = (r: { at: number } | null, ms: number) => (r && n - r.at < ms ? r.at : 0);
+    return Math.max(open(paperTopic.current, 90e3), open(lectureClassAsk.current, 120e3), open(pendingAddr.current, 60e3));
+  };
+  const freeTextTold = useRef(0); // the ask (its own time) he has said how to answer (R2-2: once per ask, a new ask hints again)
+  /** A line that is not surely the student's met a free-text ask: said once, then shown. The ask stays open. */
+  const freeTextHint = (at: number) => {
+    if (freeTextTold.current === at) return hintBubble(FREE_TEXT_HOW);
+    freeTextTold.current = at;
+    void say(FREE_TEXT_HOW).then(() => setBubble(null));
+  };
   const offerHowTold = useRef(false); // he has said how to have him do it for this offer (B2: once per offer)
   const googleYesTold = useRef(false); // he has said how to send this draft / add this event (B5: once per draft)
   const ANSWER_MS = 8000;
@@ -2238,6 +2259,11 @@ export default function App() {
         // (B9: an address is only taken from a line surely the student's; the ask stays, he says how once)
         bb("addr_needs_press", {});
         return hintBubble(ADDR_HOW), true;
+      }
+      if (!addr && !sure && yesLike(text)) {
+        // (R2-2: a yes-like line that is not surely the student's is no answer to "what's their address?": one hint, the ask stays)
+        bb("free_text_needs_press", { kind: "address" });
+        return freeTextHint(pa.at), true;
       }
       if (addr) {
         endAnswer("address");
@@ -5351,8 +5377,14 @@ export default function App() {
     // "Which class was that?" -> "stats": file it there (and learn the time slot for next week)
     if (lectureClassAsk.current && Date.now() - lectureClassAsk.current.at < 120e3) {
       const ask = lectureClassAsk.current;
+      const noClass = /^(no|nope|never ?mind|skip|i don'?t know)\b/i.test(text.trim());
+      if (!sureTurn && !noClass) {
+        // (R2-2: a line that is not surely the student's is never the class: the ask stays open, one hint)
+        bb("free_text_needs_press", { kind: "class" });
+        return freeTextHint(ask.at);
+      }
       lectureClassAsk.current = null;
-      if (!/^(no|nope|never ?mind|skip|i don'?t know)\b/i.test(text.trim())) {
+      if (!noClass) {
         endAnswer("class");
         void window.milo.lecture.file(ask.id, text).then((name) =>
           say(name ? `Filed under ${name}. I'll remember this time slot.` : "I don't know that class. You can move the notes in your Notes app.").then(() => setBubble(null))
@@ -5402,6 +5434,11 @@ export default function App() {
     // (a whole new "write a paper on X" is its own request, not the topic of the last one)
     if (paperTopic.current && parse(text, { inLesson: false, awaitingAnswer: false, pendingAsk: false }).kind === "paper") paperTopic.current = null;
     if (paperTopic.current && Date.now() - paperTopic.current.at < 90e3 && text.trim().length > 2 && !/^(no|nope|never ?mind|cancel|stop)\b/i.test(text.trim())) {
+      if (!sureTurn) {
+        // (R2-2: a line that is not surely the student's is never the topic: the ask stays open, one hint)
+        bb("free_text_needs_press", { kind: "topic" });
+        return freeTextHint(paperTopic.current.at);
+      }
       const base = paperTopic.current.base;
       endAnswer("topic");
       void startPaper(`${base} on ${text.trim().replace(/^(it'?s |about |on )/i, "")}`);
@@ -6175,6 +6212,8 @@ export default function App() {
     now: Date.now(),
     lastSaid: lastSaid.current,
     saidAt: saidDoneAt.current,
+    saidStartAt: saidStartAt.current,
+    freeAsk: freeAskAt(),
     opening: opening.current.pending(Date.now()),
     queue: problemQ.current?.waiting ? { choosing: !!problemQ.current.choosing } : null,
     lesson: lessonRef.current && partCtl.current ? { multi: !!partCtl.current.multi, waiting: !!partCtl.current.waiting(), about: `${lessonRef.current.topic ?? ""} ${lessonText.current.slice(0, 900)}`, free: lessonFree.current } : null,
@@ -7178,9 +7217,16 @@ export default function App() {
         turnTrusted.current = false;
         const r = openReply(text, openState());
         if (r) {
-          bb("reopened_reply", { q: r.q, chars: text.length }); // (never the words)
+          bb("reopened_reply", { kind: r.q, chars: text.length }); // (a label key of the quiet log; never the words)
           setBubble(null);
           return void answerOpenRef.current(r, text.trim());
+        }
+        const freeAsk = freeAskAt();
+        if (freeAsk && yesLike(text)) {
+          // (R2-2: a free-text ask is open: a room yes / ok / sure / do it is no answer to it. One fixed hint, the ask stays)
+          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+          bb("reopened_needs_name", { chars: text.length });
+          return void freeTextHint(freeAsk);
         }
         if (!isBareGo(text)) {
           setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
