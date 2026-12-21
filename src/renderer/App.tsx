@@ -5783,7 +5783,6 @@ export default function App() {
     lastFeature.current = intent.kind;
     switch (intent.kind) {
       case "hush":
-        // (stopEverything, above: a lesson that is talking is paused with partCtl.current.pause() and keeps its place)
         stopEverything();
         return;
       case "task":
