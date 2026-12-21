@@ -47,7 +47,8 @@ import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
 import { aboutSection, onScreen, parseStudyNav, sayHeading, sectionAsk, sectionRef, type StudyThread } from "./studyNav";
-import { inOrder, namedOne, paceFrom, problemSet, QUEUE_LINES, queueVoice, spoken as spokenLabel, wantsAll, type Problem } from "./problemQueue";
+import { openReply, quietDrop, type OpenReply, type OpenState } from "./openQuestions";
+import { inOrder, namedOne, paceFrom, paceChoice, problemSet, QUEUE_LINES, queueVoice, spoken as spokenLabel, wantsAll, type Problem } from "./problemQueue";
 import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard, WorkPanel, type Work } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
 import FirstRun, { type FirstRunChoice } from "./FirstRun";
@@ -707,6 +708,9 @@ export default function App() {
   const followUntil = useRef(0); // hands-free: no need to say "Milo" until this time
   const voiceSession = useRef(false); // the current lesson was started by voice
   const routeRef = useRef<(text: string, spoken?: boolean) => void>(() => {});
+  const answerOpenRef = useRef<(r: OpenReply, t: string) => void>(() => {});
+  const saidDoneAt = useRef(0);
+  const lessonFree = useRef(0);
   const toolHost = useRef<ToolHost>({}); // (slice B1: what each tool does when a door calls it through runTool)
   // (W2 round 17) "This is his wait answer", decided ONCE in handle on the exact string it hands routeRef, and carried
   // with that line: handle sets waitAnswerLine to the string just before routeRef.current(it); routeRef takes it (only
@@ -785,6 +789,7 @@ export default function App() {
   const turnTrusted = useRef(false);
   const trustNow = () => {
     turnTrusted.current = true;
+    lessonFree.current = 0;
     lastTrustedAt.current = Date.now();
   };
   /** Open (or extend) the follow-up window: only for a trusted line, never past the chain limit. */
@@ -1008,6 +1013,7 @@ export default function App() {
         if (!opts.progress) sw.mark("first_audio");
       }, opts.onChunk);
     } finally {
+      if (!opts.progress) saidDoneAt.current = Date.now();
       bb("say_done", { ms: Date.now() - t0, text: text.slice(0, 60) });
       if (sayTok.current === myTok) {
         setSpeaking(false);
@@ -5033,6 +5039,7 @@ export default function App() {
     // (W2 round 9: the line's own trust, read once now that it is accepted, before it waits behind earlier turns.
     // It goes with the line: a line heard while it waits never lends it its trust, or takes it away)
     const sure = !spoken || turnTrusted.current;
+    if (!sure) window.milo.quietLog(60_000);
     // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
     // (W2 round 17: his wait answer never goes through convo.resolve: a "yes", "2" or "no" is graded as said, never
     // rewritten into Milo's own pending question)
@@ -5139,6 +5146,34 @@ export default function App() {
     const plan2 = replanAfterRetry(plan, part, fresh.length);
     await lookRef.current(m, req, null, spoken, { preset: { ok: true, lesson: L2, box: whole, others: [], plan: plan2, area: false, label: "" }, startPart: multi ? part : 0, retry: true, inQueue: !!problemQ.current });
   };
+  const stopEverything = () => {
+    stopRun.current++; // an explicit "stop": an answer still being written is dropped
+    cutRef.current = null; // (stopped: nothing to pick back up by itself)
+    // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
+    // line he was on and he went straight on to the next one)
+    if (lessonRef.current && partCtl.current && (partCtl.current.talking() || partCtl.current.waiting())) partCtl.current.pause();
+    problemQ.current = null;
+    studyRun.current++;
+    void window.milo.studyStop();
+    hush();
+    void window.milo.paperStop();
+    sweepStop.current = true;
+    window.milo.stopTask();
+    setBubble(null);
+  };
+  const problemSetAnswer = (text: string): boolean => {
+    const q = problemQ.current;
+    const v = q?.waiting ? (q.choosing ? paceChoice(text) : queueVoice(text)) : null;
+    if (!q || !v) return false;
+    bb("route_instant", { text, kind: "problem_set", v });
+    if (v === "one" || v === "all") void startProblems(q, v === "all");
+    else if (v === "stop") void ((problemQ.current = null), setOffer(null), say("Okay, stopping here.").then(() => setBubble(null)));
+    else {
+      if (v === "nonstop") q.nonstop = true;
+      problemsGo(q.i + 1);
+    }
+    return true;
+  };
   /** Homework steering said out loud: the answer to "teach it, or do it?", "explain it differently", and
    *  "next" / "go back" / "repeat that" / "just do part B". True when it was one of those. */
   const homeworkRoute = (text: string, spoken: boolean, oa: ReturnType<OpeningAsk["route"]>, sure: boolean): boolean => {
@@ -5235,6 +5270,7 @@ export default function App() {
     // as the live trust first, so what reads that below sees this line's own)
     turnTrusted.current = sure;
     const sureTurn = sure ?? (!spoken || turnTrusted.current);
+    if (spoken && !sureTurn) window.milo.quietLog(60_000);
     // (W2 round 16b) While he waits, a line that is not surely the student's and reads as his answer goes ONLY to
     // grading: none of the roads below (email, flag, name, lock-in, Home base's echo, ...) ever runs on it. Room talk
     // such as "email my professor" can read as an answer. Trusted lines go on as before.
@@ -5261,21 +5297,7 @@ export default function App() {
     const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
     lastAsk.current = text;
     turns.current = noteAsk(turns.current, text, Date.now());
-    // a set of problems is waiting on them: "next", "do the rest", "stop", or (when asked) "all" / "one at a time"
-    {
-      const q = problemQ.current;
-      if (q?.waiting) {
-        const t = text.toLowerCase();
-        const v = q.choosing ? (/\b(one at a time|one by one|each one|stop after|wait|continue|next|go ahead|start)\b/.test(t) ? "one" : /\b(all|nonstop|non-stop|every|straight through|the whole|them all)\b/.test(t) ? "all" : null) : queueVoice(text);
-        if (v) {
-          bb("route_instant", { text, kind: "problem_set", v });
-          if (v === "one" || v === "all") return void startProblems(q, v === "all");
-          if (v === "stop") return void ((problemQ.current = null), setOffer(null), say("Okay, stopping here.").then(() => setBubble(null)));
-          if (v === "nonstop") q.nonstop = true;
-          return problemsGo(q.i + 1);
-        }
-      }
-    }
+    if (problemSetAnswer(text)) return;
     // a homework lesson is up (or he just asked "teach it, or do it?"): next / go back / repeat / part B / explain it differently
     if (homeworkRoute(text, spoken, openAnswer, sureTurn)) return;
     // the paper panel is waiting: "accept" / "keep it" writes it, "cancel" closes it
@@ -5761,19 +5783,8 @@ export default function App() {
     lastFeature.current = intent.kind;
     switch (intent.kind) {
       case "hush":
-        stopRun.current++; // an explicit "stop": an answer still being written is dropped
-        cutRef.current = null; // (stopped: nothing to pick back up by itself)
-        // (a lesson that is talking stops at its line and keeps the place: before, a typed "stop" only cut the
-        // line he was on and he went straight on to the next one)
-        if (lessonRef.current && partCtl.current && (partCtl.current.talking() || partCtl.current.waiting())) partCtl.current.pause();
-        problemQ.current = null;
-        studyRun.current++;
-        void window.milo.studyStop();
-        hush();
-        void window.milo.paperStop();
-        sweepStop.current = true;
-        window.milo.stopTask();
-        setBubble(null);
+        // (stopEverything, above: a lesson that is talking is paused with partCtl.current.pause() and keeps its place)
+        stopEverything();
         return;
       case "task":
         void work(intent.task, spoken);
@@ -6161,6 +6172,38 @@ export default function App() {
   };
   const lessonLineRef = useRef(lessonLineIn);
   lessonLineRef.current = lessonLineIn;
+  const openState = (): OpenState => ({
+    now: Date.now(),
+    lastSaid: lastSaid.current,
+    saidAt: saidDoneAt.current,
+    opening: opening.current.pending(Date.now()),
+    queue: problemQ.current?.waiting ? { choosing: !!problemQ.current.choosing } : null,
+    lesson: lessonRef.current && partCtl.current ? { multi: !!partCtl.current.multi, waiting: !!partCtl.current.waiting(), about: `${lessonRef.current.topic ?? ""} ${lessonText.current.slice(0, 900)}`, free: lessonFree.current } : null,
+    walkAt: walkRef.current.open ? walkRef.current.at : 0,
+    workedAt: workedAsk.current?.at ?? 0,
+    offer: offerRef.current ? { at: offerRef.current.at, mode: offerRef.current.mode } : null,
+    task: taskAsked(),
+    googleAt: pendingGoogle.current?.at ?? 0,
+    feedAt: feedOfferRef.current?.at ?? 0,
+    local: paperRef.current?.phase === "review",
+  });
+  /** A no-name line on a mic he reopened himself that answers one of his open questions: handled here and nowhere else. */
+  answerOpenRef.current = (r, t) => {
+    switch (r.q) {
+      case "queue": return void problemSetAnswer(t);
+      case "stop": return stopEverything();
+      case "speed": return void setTalkSpeed(r.dir).then((line) => afterSpeedChange(line));
+      case "repeat": return void say(lastSaid.current).then(() => setBubble(null));
+      case "opening": return void homeworkRoute(t, true, opening.current.route(t, Date.now(), false), false);
+      case "walk": case "worked": case "nav": case "reexplain": return void homeworkRoute(t, true, null, false);
+      case "lesson_line": lessonFree.current++; return void lessonLineIn(t, "mac");
+      case "offer": return void offerAnswer(t, false); // (part B2: "do" asks for the name)
+      case "task": return taskAnswer(r.yes, false); // (part B1: a yes never runs it)
+      case "google": return void googleVoice(t, false); // (part B5: a yes never sends)
+      case "feed": return void feedAnswer(t);
+      case "said": return routeAgain(r.yes ? "yes" : "no", true, false); // (one fixed word, never the line)
+    }
+  };
   const lessonDoor = (text: string, spoken: boolean, rt: MiloRoute | null, local: Intent, sure: boolean): boolean => {
     const st = lessonState();
     if (!st) return false;
@@ -7129,6 +7172,26 @@ export default function App() {
       }
 
       followUntil.current = 0;
+      // A mic Milo reopened himself, no press, no "Milo" in the line: it could be anyone in the room. The line is tested
+      // against the questions he has open right now (openQuestions.ts). One that answers goes ONLY to that question's
+      // own handler. Any other line starts nothing: no card, no router, no words kept. (A bare go: the block below.)
+      if (opened && !trusted && !goAhead && !addressed && !waitingNow) {
+        turnTrusted.current = false;
+        const r = openReply(text, openState());
+        if (r) {
+          bb("reopened_reply", { q: r.q, chars: text.length }); // (never the words)
+          setBubble(null);
+          return void answerOpenRef.current(r, text.trim());
+        }
+        if (!isBareGo(text)) {
+          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+          if (quietDrop(text)) return void bb("reopened_quiet", { chars: text.length });
+          bb("reopened_needs_name", { chars: text.length });
+          setBubble(MISS_HINT);
+          setTimeout(() => setBubble((b) => (b === MISS_HINT ? null : b)), 7000);
+          return;
+        }
+      }
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
