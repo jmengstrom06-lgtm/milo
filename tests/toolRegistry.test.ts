@@ -88,6 +88,7 @@ const EXPECTED_ENTRIES = {
     milo: { intents: [], routes: [{ kind: "kit", app: "study" }, { kind: "in_app", app: "study" }], decide: ["fastDecide"] },
     buttons: [{ file: "src/renderer/kit/KitHost.tsx", calls: "window.milo.kit.study(" }],
     steps: [
+      { name: "open_study", writes: "none", needs: "none" },
       { name: "make_study_set", writes: "none", needs: "none" },
       { name: "check_answers", writes: "none", needs: "none" },
       { name: "record_progress", writes: "none", needs: "none" },
@@ -96,7 +97,7 @@ const EXPECTED_ENTRIES = {
       { name: "guide_to_docs", writes: "google_doc", needs: "click" },
     ],
     doors: [
-      { via: "button", file: APP, at: "onPick={(a) => openKit(a)}" },
+      { via: "button", file: APP, at: "onPick={(a) => openKitVia(" },
       { via: "fastDecide", file: APP, at: 'case "open_kit":' },
       { via: "route", file: APP, at: 'case "kit": {' },
       { via: "route", file: APP, at: 'case "in_app": {' },
@@ -130,7 +131,7 @@ const EXPECTED_ENTRIES = {
       { name: "export_ics", writes: "calendar", needs: "click" },
     ],
     doors: [
-      { via: "button", file: APP, at: "onPick={(a) => openKit(a)}" },
+      { via: "button", file: APP, at: "onPick={(a) => openKitVia(" },
       { via: "fastDecide", file: APP, at: 'case "open_kit":' },
       { via: "route", file: APP, at: 'case "kit": {' },
       { via: "route", file: APP, at: 'case "in_app": {' },
