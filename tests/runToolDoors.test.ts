@@ -809,7 +809,6 @@ const clickRing = (w: World, app: string) => {
   btn!.props!.onClick!();
 };
 
-const SHARED_CTX_VIAS = ["typed", "voice", "route"];
 const fresh = () => cloud.audio.mockClear();
 
 describe("T3: the four study doors reach the same handler through the shared call (real App routing)", () => {
@@ -821,7 +820,7 @@ describe("T3: the four study doors reach the same handler through the shared cal
     await flush();
     expect(host.map((c) => c.tool), `the button reached the study handler (missing names: ${[...w.missing].join(", ")})`).toEqual(["study"]);
     expect(host[0].args).toEqual({ app: "study", request: "" });
-    expect(host[0].ctx).toMatchObject({ via: "button", sure: true, spoken: false });
+    expect(host[0].ctx).toEqual({ via: "button", sure: true, spoken: false });
     expect(kitOpens(w)).toEqual([["study", "", undefined]]);
   });
 
@@ -830,8 +829,7 @@ describe("T3: the four study doors reach the same handler through the shared cal
     await typedLine(w, "open study");
     expect(host.map((c) => c.tool), `the typed line reached the study handler: ${roads(w)}`).toEqual(["study"]);
     expect(host[0].args).toEqual({ app: "study", request: "" });
-    expect(host[0].ctx).toMatchObject({ sure: true, spoken: false });
-    expect(SHARED_CTX_VIAS).toContain((host[0].ctx as { via: string }).via);
+    expect(host[0].ctx).toEqual({ via: "typed", sure: true, spoken: false });
     expect(kitOpens(w)).toEqual([["study", "", undefined]]);
   });
 
@@ -847,7 +845,7 @@ describe("T3: the four study doors reach the same handler through the shared cal
       await settle(w);
       expect(host.map((c) => c.tool), `${how}: reached the study handler: ${roads(w)}`).toEqual(["study"]);
       expect(host[0].args, how).toEqual({ app: "study", request: "" });
-      expect(host[0].ctx, how).toMatchObject({ sure: true, spoken: true });
+      expect(host[0].ctx, how).toEqual({ via: "voice", sure: true, spoken: true });
       expect(kitOpens(w), how).toEqual([["study", "", undefined]]);
       vi.useRealTimers();
     }
@@ -859,7 +857,7 @@ describe("T3: the four study doors reach the same handler through the shared cal
     await typedLine(w, "make me a study set for chapter 3");
     expect(host.map((c) => c.tool), `reached the study handler: ${roads(w)}`).toEqual(["study"]);
     expect(host[0].args).toEqual({ app: "study", request: REQ_KIT });
-    expect(host[0].ctx).toMatchObject({ via: "route", sure: true, spoken: false });
+    expect(host[0].ctx).toEqual({ via: "route", sure: true, spoken: false });
     expect(kitOpens(w)).toEqual([["study", REQ_KIT, undefined]]);
   });
 
@@ -881,7 +879,7 @@ describe("T3: the four study doors reach the same handler through the shared cal
     await typedLine(w, "give me practice problems on derivatives");
     expect(host.map((c) => c.tool), `reached the study handler: ${roads(w)}`).toEqual(["study"]);
     expect(host[0].args).toEqual({ app: "study", request: REQ_APP });
-    expect(host[0].ctx).toMatchObject({ via: "route", sure: true, spoken: false });
+    expect(host[0].ctx).toEqual({ via: "route", sure: true, spoken: false });
     expect(kitOpens(w)).toEqual([["study", REQ_APP, undefined]]);
   });
 
@@ -1017,10 +1015,10 @@ const MILO_SIDE: { door: string; line: string; answer: Record<string, unknown> |
   { door: "in_app", line: "give me practice problems on derivatives", answer: { kind: "in_app", app: "study", request: "give me practice problems on derivatives" } },
 ];
 
-describe("T5 (P6): a Milo-side phrase said WITHOUT the name never reaches the study handler; with the name or typed, it does, once", () => {
+describe("T5 (P6, ruled Dec 21): a no-name line on the reopened mic behaves as on main; hands-free holds it; a sure line reaches the handler once", () => {
   afterEach(() => void vi.useRealTimers());
 
-  it("hands-free (always): a room line is held on the Mac: nothing is heard, sent, routed or opened", async () => {
+  it("hands-free (always): a no-name room line is held on the Mac: nothing is heard, sent, routed or opened", async () => {
     for (const m of MILO_SIDE) {
       fresh();
       const w = await world();
@@ -1040,15 +1038,54 @@ describe("T5 (P6): a Milo-side phrase said WITHOUT the name never reaches the st
     }
   });
 
-  // SPEC CONTRADICTION (see the report): these three lines are exactly the ones main runs on the mic Milo reopened himself
-  // (mode "once", auto): the line is not trusted, but "open study" skips the card and the others go on the card, and after
-  // it counts down main routes them and opens the kit. SPEC.md T5 and runTool rule 2 say the handler is NOT called for them,
-  // which makes the kit stay shut for a no-name line there: a change in what the student sees. These tests follow the spec
-  // text (the handler is not called). They do not say whether the kit opens, and they do not check "no IPC": main already
-  // sends the line to convo.resolve and, for the two router lines, to the router, after the card.
-  it("a no-name line on the reopened mic never reaches the study handler (the spec's rule), at any of the three doors", async () => {
+    // CHARACTERIZATION (SPEC.md T5 ruling of Dec 21). These are the lines main runs on the mic Milo reopened himself (mode
+  // "once", auto): not trusted, no name. "open study" skips the card; the other two go on the card, count down, and go to the
+  // router. All three then open the kit. That is how main behaves today (a finding reported to Jake), and B1 must not change
+  // it: this test passes on main AND after B1. It pins what the student gets (kit.open("study", ...) once) and exactly what
+  // leaves the renderer (convo.resolve, Home base's echo and, for the two router lines, the router), and no live audio.
+  const SAME_AS_MAIN: Record<string, { opens: unknown[][]; ipc: unknown[][] }> = {
+    fastDecide: {
+      opens: [["study", "", undefined]],
+      ipc: [["convo", "open study", "https://portal.example.test", null], ["milo", "milo.home.echo", "heard", "open study"]],
+    },
+    kit: {
+      opens: [["study", "make me a study set for chapter 3", undefined]],
+      ipc: [
+        ["convo", "make me a study set for chapter 3", "https://portal.example.test", null],
+        ["milo", "milo.home.echo", "heard", "make me a study set for chapter 3"],
+        ["getRoute", "make me a study set for chapter 3"],
+      ],
+    },
+    in_app: {
+      opens: [["study", "give me practice problems on derivatives", undefined]],
+      ipc: [
+        ["convo", "give me practice problems on derivatives", "https://portal.example.test", null],
+        ["milo", "milo.home.echo", "heard", "give me practice problems on derivatives"],
+        ["getRoute", "give me practice problems on derivatives"],
+      ],
+    },
+  };
+  it("CHARACTERIZATION: a no-name line on the reopened mic opens the study kit once and sends exactly what main sends (same before and after B1)", async () => {
     for (const m of MILO_SIDE) {
       fresh();
+      const w = await world();
+      w.routeAnswer.current = m.answer;
+      watchHost(w);
+      await setMode(w.e, "once", { auto: true });
+      await flush();
+      await roomLine(w, m.line);
+      await settle(w);
+      const want = SAME_AS_MAIN[m.door];
+      expect(kitOpens(w), `${m.door}: the kit opens once, with the same request, as on main: ${roads(w)}`).toEqual(want.opens);
+      const ipc = w.log.filter((l) => ["milo", "convo", "getRoute", "ai_route"].includes(l.what)).map((l) => [l.what, ...l.args]);
+      expect(ipc, `${m.door}: exactly the IPC main makes, no more, no less`).toEqual(want.ipc);
+      expect(cloud.audio.mock.calls.length, `${m.door}: no live audio is sent`).toBe(0);
+      vi.useRealTimers();
+    }
+  });
+
+  it("an untrusted line carries its own sure=false into the shared call, and the kit still opens once (the gates upstream decide, not runTool)", async () => {
+    for (const m of MILO_SIDE) {
       const w = await world();
       w.routeAnswer.current = m.answer;
       const host = watchHost(w);
@@ -1056,10 +1093,9 @@ describe("T5 (P6): a Milo-side phrase said WITHOUT the name never reaches the st
       await flush();
       await roomLine(w, m.line);
       await settle(w);
-      const reached = w.calls("route").length + w.calls("setPendingCmd").length + w.calls("runPending").length;
-      expect(reached, `the room line really reached App's routing (else this proves nothing): ${roads(w)}`).toBeGreaterThan(0);
-      expect(host, `${m.door}: a room line reached the study handler: ${roads(w)}`).toEqual([]);
-      expect(cloud.audio.mock.calls.length, `${m.door}: no live audio is sent by the door`).toBe(0);
+      expect(host.map((c) => c.tool), `${m.door}: reached the study handler once: ${roads(w)}`).toEqual(["study"]);
+      expect(host[0].ctx, `${m.door}: ctx`).toEqual({ via: m.door === "fastDecide" ? "voice" : "route", sure: false, spoken: true });
+      expect(kitOpens(w).length, `${m.door}: the kit opened once`).toBe(1);
       vi.useRealTimers();
     }
   });
@@ -1078,13 +1114,12 @@ describe("T5 (P6): a Milo-side phrase said WITHOUT the name never reaches the st
         } else await namedLine(w, m.line);
         await settle(w);
         expect(host.map((c) => c.tool), `${m.door} / ${how}: reached the study handler once: ${roads(w)}`).toEqual(["study"]);
-        expect((host[0].ctx as { sure: boolean }).sure, `${m.door} / ${how}: sure`).toBe(true);
+        const via = m.door === "fastDecide" ? (how === "typed" ? "typed" : "voice") : "route";
+        expect(host[0].ctx, `${m.door} / ${how}: ctx`).toEqual({ via, sure: true, spoken: how !== "typed" });
         expect(kitOpens(w).length, `${m.door} / ${how}: the kit opened once`).toBe(1);
         vi.useRealTimers();
       }
     }
   });
 
-  it.todo("SPEC CONTRADICTION: 'no window.milo.route, no IPC' for a no-name Milo-side line on the reopened mic is false on main today (convo.resolve and, after the card, the router run on it); needs the overseer's ruling");
-  it.todo("SPEC CONTRADICTION: today a no-name 'open study' on the reopened mic opens the kit; a runTool refusal (needs_name) would stop that: 'student-facing behavior must not change' needs a ruling");
 });

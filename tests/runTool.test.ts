@@ -4,8 +4,8 @@
 // synchronous and thin: it checks, in a fixed order, then calls the tool's handler exactly once. It never decides trust
 // (callers pass `sure`) and it owns no student-facing text. See /home/claude/b1/SPEC.md, "runTool.ts".
 //   order (first failure wins, the handler is NOT called on any refusal):
-//     1 unknown_tool  2 needs_name (typed/voice/route) or needs_click (button/home) when sure !== true
-//     3 bad_args      4 no_handler
+//     1 unknown_tool  2 bad_args  3 trust, judged per STEP (needs none: none; ask: needs_name unless sure; click: needs_click
+//     unless via is button/home and sure)  4 no_handler   (SPEC.md ruling of Dec 21)
 // On main the module does not exist, so this whole file fails to load: that is the stated reason for T1.
 import { describe, expect, it } from "vitest";
 import { runTool, type RunCtx, type RunVia, type ToolHost } from "../src/renderer/runTool";
@@ -33,22 +33,35 @@ describe("T1 runTool: the first step of the study kit is open_study (registry da
   });
 });
 
+const needsOf = (step: string) => toolById("study")!.steps.find((s) => s.name === step)!.needs;
+const ASK_STEPS = STUDY_STEPS.filter((n) => needsOf(n) === "ask");
+const CLICK_STEPS = STUDY_STEPS.filter((n) => needsOf(n) === "click");
+
 describe("T1 runTool: refusals never call the handler, and say exactly why", () => {
   const refused = (id: string, args: unknown, c: RunCtx, host?: ToolHost) => {
     const r = recorder();
     const result = runTool(host ?? r.host, id, args, c, r.mark);
     return { ...r, result };
   };
+  const expectRefusal = (o: ReturnType<typeof refused>, refusal: string, tool: string, via: string, what: string) => {
+    expect(o.result, what).toEqual({ ok: false, refusal, tool });
+    expect(o.calls, `${what}: handler not called`).toEqual([]);
+    expect(o.marks.length, `${what}: one mark`).toBe(1);
+    expect(o.marks[0].name).toBe("tool_run");
+    expect(o.marks[0].data, what).toMatchObject({ tool, via, status: refusal });
+  };
 
-  it("unknown_tool: an id that is not a registry tool, including prototype keys, is refused first (before the name or click check)", () => {
+  it("the study tool has a step that needs ask and a step that needs click (the per-step trust rule has something to judge)", () => {
+    expect(ASK_STEPS).toEqual(["build_guide"]);
+    expect(CLICK_STEPS).toEqual(["guide_to_docs"]);
+  });
+
+  it("unknown_tool: an id that is not a registry tool, including prototype keys, is refused first (before args or trust)", () => {
     for (const id of ["nope", "", "STUDY", "study ", "constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "prototype"]) {
       for (const c of [ctx("typed"), ctx("typed", false), ctx("button", false)]) {
-        const o = refused(id, { app: "study" }, c);
-        expect(o.result, `id ${JSON.stringify(id)} ${c.via} sure ${c.sure}`).toEqual({ ok: false, refusal: "unknown_tool", tool: id });
-        expect(o.calls, `id ${JSON.stringify(id)}: handler not called`).toEqual([]);
-        expect(o.marks.length, `id ${JSON.stringify(id)}: one mark`).toBe(1);
-        expect(o.marks[0].name).toBe("tool_run");
-        expect(o.marks[0].data).toMatchObject({ tool: id, via: c.via, status: "unknown_tool" });
+        for (const args of [{ app: "study" }, null]) {
+          expectRefusal(refused(id, args, c), "unknown_tool", id, c.via, `id ${JSON.stringify(id)} ${c.via} sure ${c.sure}`);
+        }
       }
     }
   });
@@ -58,44 +71,6 @@ describe("T1 runTool: refusals never call the handler, and say exactly why", () 
     const host = Object.create({ constructor: () => r.calls.push({ args: 1, ctx: 1 }) }) as ToolHost;
     expect(runTool(host, "constructor", {}, ctx("typed"), r.mark)).toEqual({ ok: false, refusal: "unknown_tool", tool: "constructor" });
     expect(r.calls).toEqual([]);
-  });
-
-  it("needs_name: typed, voice and route with sure false are refused, whatever the args", () => {
-    for (const via of NAME_VIAS) {
-      for (const spoken of [true, false]) {
-        const o = refused("study", { app: "study", request: SECRET }, ctx(via, false, spoken));
-        expect(o.result, `${via} spoken ${spoken}`).toEqual({ ok: false, refusal: "needs_name", tool: "study" });
-        expect(o.calls, `${via}: handler not called`).toEqual([]);
-        expect(o.marks.length).toBe(1);
-        expect(o.marks[0].data).toMatchObject({ tool: "study", via, status: "needs_name" });
-      }
-    }
-  });
-
-  it("needs_click: button and home with sure false are refused", () => {
-    for (const via of CLICK_VIAS) {
-      const o = refused("study", { app: "study" }, ctx(via, false));
-      expect(o.result, via).toEqual({ ok: false, refusal: "needs_click", tool: "study" });
-      expect(o.calls).toEqual([]);
-      expect(o.marks.length).toBe(1);
-      expect(o.marks[0].data).toMatchObject({ tool: "study", via, status: "needs_click" });
-    }
-  });
-
-  it("sure must be exactly true: a truthy look-alike (1, 'true', {}) is not sure", () => {
-    for (const sure of [1, "true", {}, undefined, null, 0] as unknown[]) {
-      for (const via of VIAS) {
-        const o = refused("study", {}, { via, sure, spoken: false } as RunCtx);
-        const want = via === "button" || via === "home" ? "needs_click" : "needs_name";
-        expect(o.result, `${via} sure ${String(sure)}`).toEqual({ ok: false, refusal: want, tool: "study" });
-        expect(o.calls).toEqual([]);
-      }
-    }
-  });
-
-  it("the sure check comes before the args check: bad args with sure false say needs_name, not bad_args", () => {
-    expect(refused("study", null, ctx("voice", false)).result).toEqual({ ok: false, refusal: "needs_name", tool: "study" });
-    expect(refused("study", { app: "sketch" }, ctx("button", false)).result).toEqual({ ok: false, refusal: "needs_click", tool: "study" });
   });
 
   it("bad_args: not a plain object, wrong app, request not a string, step not one of the tool's steps", () => {
@@ -124,30 +99,80 @@ describe("T1 runTool: refusals never call the handler, and say exactly why", () 
     ];
     for (const [what, args] of bad) {
       for (const via of VIAS) {
-        const o = refused("study", args, ctx(via));
-        expect(o.result, `${what} via ${via}`).toEqual({ ok: false, refusal: "bad_args", tool: "study" });
-        expect(o.calls, `${what}: handler not called`).toEqual([]);
-        expect(o.marks.length, `${what}: one mark`).toBe(1);
-        expect(o.marks[0].data).toMatchObject({ tool: "study", via, status: "bad_args" });
+        for (const sure of [true, false]) expectRefusal(refused("study", args, ctx(via, sure)), "bad_args", "study", via, `${what} via ${via} sure ${sure}`);
       }
     }
   });
 
-  it("no_handler: a known tool with no handler in the host (the other five tools in B1, or an empty host)", () => {
-    for (const t of TOOLS.filter((x) => x.id !== "study")) {
-      const o = refused(t.id, {}, ctx("typed"));
-      expect(o.result, t.id).toEqual({ ok: false, refusal: "no_handler", tool: t.id });
-      expect(o.calls, `${t.id}: the study handler is not called for another tool`).toEqual([]);
-      expect(o.marks[0].data).toMatchObject({ tool: t.id, via: "typed", status: "no_handler" });
-    }
-    const o = refused("study", { app: "study" }, ctx("button"), {});
-    expect(o.result).toEqual({ ok: false, refusal: "no_handler", tool: "study" });
-    expect(o.marks.length).toBe(1);
-    expect(o.marks[0].data).toMatchObject({ status: "no_handler" });
+  it("bad_args comes before the trust check and before the handler check", () => {
+    expectRefusal(refused("study", { app: "sketch", step: "guide_to_docs" }, ctx("voice", true)), "bad_args", "study", "voice", "bad args, click step, voice");
+    expectRefusal(refused("study", { step: "nope" }, ctx("typed", false)), "bad_args", "study", "typed", "bad step, sure false");
+    expect(runTool({}, "study", { app: "sketch" }, ctx("button"))).toEqual({ ok: false, refusal: "bad_args", tool: "study" });
   });
 
-  it("the args check comes before the handler check: bad args with no handler say bad_args", () => {
-    expect(runTool({}, "study", { app: "sketch" }, ctx("button"))).toEqual({ ok: false, refusal: "bad_args", tool: "study" });
+  it("needs_name: a step that needs ask (build_guide) with sure false is refused, from every via", () => {
+    for (const step of ASK_STEPS) {
+      for (const via of VIAS) {
+        for (const spoken of [true, false]) expectRefusal(refused("study", { app: "study", step, request: SECRET }, ctx(via, false, spoken)), "needs_name", "study", via, `${step} ${via} spoken ${spoken}`);
+      }
+    }
+  });
+
+  it("an ask step with sure exactly true runs from every via; a truthy look-alike (1, 'true', {}, undefined, null, 0) does not", () => {
+    for (const step of ASK_STEPS) {
+      for (const via of VIAS) {
+        const r = recorder();
+        expect(runTool(r.host, "study", { app: "study", step }, ctx(via), r.mark), `${step} ${via}`).toEqual({ ok: true, tool: "study", step });
+        expect(r.calls.length).toBe(1);
+      }
+      for (const sure of [1, "true", {}, undefined, null, 0] as unknown[]) {
+        expectRefusal(refused("study", { step }, { via: "voice", sure, spoken: true } as RunCtx), "needs_name", "study", "voice", `${step} sure ${String(sure)}`);
+      }
+    }
+  });
+
+  it("needs_click: a click step (guide_to_docs) is refused from typed, voice and route even with sure true", () => {
+    for (const step of CLICK_STEPS) {
+      for (const via of NAME_VIAS) {
+        for (const spoken of [true, false]) expectRefusal(refused("study", { app: "study", step }, ctx(via, true, spoken)), "needs_click", "study", via, `${step} ${via} sure true`);
+      }
+    }
+  });
+
+  it("needs_click: a click step from button or home with sure false (or not exactly true) is refused", () => {
+    for (const step of CLICK_STEPS) {
+      for (const via of CLICK_VIAS) {
+        for (const sure of [false, 1, "true", undefined, null] as unknown[]) {
+          expectRefusal(refused("study", { step }, { via, sure, spoken: false } as RunCtx), "needs_click", "study", via, `${step} ${via} sure ${String(sure)}`);
+        }
+      }
+    }
+    // typed, voice and route with sure false are refused too (a click step is never run from a line)
+    for (const via of NAME_VIAS) expectRefusal(refused("study", { step: "guide_to_docs" }, ctx(via, false)), "needs_click", "study", via, `guide_to_docs ${via} sure false`);
+  });
+
+  it("needs_click: a click step from button or home with sure true runs once and says so", () => {
+    for (const step of CLICK_STEPS) {
+      for (const via of CLICK_VIAS) {
+        const r = recorder();
+        const c = ctx(via, true, false);
+        expect(runTool(r.host, "study", { app: "study", step }, c, r.mark), `${step} ${via}`).toEqual({ ok: true, tool: "study", step });
+        expect(r.calls.length, `${step} ${via}: handler once`).toBe(1);
+        expect(r.calls[0].ctx).toEqual(c);
+        expect(r.marks[0].data).toEqual({ tool: "study", step, via, status: "started" });
+      }
+    }
+  });
+
+  it("no_handler: a known tool with no handler in the host (the other five tools in B1, or an empty host) and a step that needs nothing", () => {
+    for (const t of TOOLS.filter((x) => x.id !== "study")) {
+      const o = refused(t.id, {}, ctx("typed"));
+      expectRefusal(o, "no_handler", t.id, "typed", t.id);
+      expect(o.marks[0].data.step, `${t.id}: the mark names its first step`).toBe(t.steps[0].name);
+    }
+    expectRefusal(refused("study", { app: "study" }, ctx("button"), {}), "no_handler", "study", "button", "empty host");
+    // trust is judged before the handler: an ask step with sure false and no handler says needs_name
+    expectRefusal(refused("study", { step: "build_guide" }, ctx("typed", false), {}), "needs_name", "study", "typed", "ask step, no host");
   });
 
   it("a refusal result has exactly the keys ok, refusal and tool", () => {
@@ -157,23 +182,33 @@ describe("T1 runTool: refusals never call the handler, and say exactly why", () 
 });
 
 describe("T1 runTool: success calls the handler exactly once and returns the step", () => {
-  it("every way in with sure true reaches the handler once with the same args and ctx, and the first step is open_study", () => {
+  it("open_study (needs nothing) runs from EVERY via with sure true AND with sure false: the upstream gates are the authority", () => {
     for (const via of VIAS) {
-      for (const args of [{}, { app: "study" }, { app: "study", request: "" }, { app: "study", request: "make flashcards for chapter 3" }, { request: "x" }]) {
-        const r = recorder();
-        const c = ctx(via, true, via === "voice");
-        const out = runTool(r.host, "study", args, c, r.mark);
-        expect(out, `${via} ${JSON.stringify(args)}`).toEqual({ ok: true, tool: "study", step: "open_study" });
-        expect(r.calls.length, `${via}: handler called once`).toBe(1);
-        expect(r.calls[0].args).toEqual(args);
-        expect(r.calls[0].ctx).toEqual(c);
-        expect(r.marks.length, `${via}: one mark`).toBe(1);
-        expect(r.marks[0]).toEqual({ name: "tool_run", data: { tool: "study", step: "open_study", via, status: "started" } });
+      for (const sure of [true, false]) {
+        for (const args of [{}, { app: "study" }, { app: "study", request: "" }, { app: "study", request: "make flashcards for chapter 3" }, { request: "x" }, { app: "study", step: "open_study" }]) {
+          const r = recorder();
+          const c = ctx(via, sure, via === "voice");
+          const out = runTool(r.host, "study", args, c, r.mark);
+          expect(out, `${via} sure ${sure} ${JSON.stringify(args)}`).toEqual({ ok: true, tool: "study", step: "open_study" });
+          expect(r.calls.length, `${via} sure ${sure}: handler called once`).toBe(1);
+          expect(r.calls[0].args).toEqual(args);
+          expect(r.calls[0].ctx).toEqual(c);
+          expect(r.marks.length, `${via}: one mark`).toBe(1);
+          expect(r.marks[0]).toEqual({ name: "tool_run", data: { tool: "study", step: "open_study", via, status: "started" } });
+        }
       }
     }
   });
 
-  it("an explicit valid step is returned as given, for every step of the study tool", () => {
+  it("open_study never reads sure: a non-boolean sure still opens", () => {
+    for (const sure of [1, "true", {}, undefined, null, 0] as unknown[]) {
+      const r = recorder();
+      expect(runTool(r.host, "study", {}, { via: "voice", sure, spoken: true } as RunCtx)).toEqual({ ok: true, tool: "study", step: "open_study" });
+      expect(r.calls.length).toBe(1);
+    }
+  });
+
+  it("an explicit valid step is returned as given, for every step of the study tool (from a click, which every step allows)", () => {
     for (const step of STUDY_STEPS) {
       const r = recorder();
       const out = runTool(r.host, "study", { app: "study", step }, ctx("button"), r.mark);
@@ -250,8 +285,4 @@ describe("T6: steps data (kept green from B0, and the new first step)", () => {
     expect(s).toEqual({ name: "open_study", writes: "none", needs: "none" });
   });
 
-  // SPEC GAP (see the report): SPEC.md T6 says "`needs: click` steps run only from via button or home with sure true", but
-  // runTool's own check list has no rule for it: only `sure` and the step's name are checked, and a click step from "voice"
-  // with sure true would reach the handler. Not tested until the spec says which refusal it is.
-  it.todo("a step with needs 'click' (study.guide_to_docs) is refused from typed, voice and route even with sure true; the spec names no refusal for it");
 });
