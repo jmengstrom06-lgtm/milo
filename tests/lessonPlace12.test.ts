@@ -708,12 +708,15 @@ describe("B1 (App) the spoken go approves the card as it was when the student's 
     w.e.claim();
     feed(w.e, 14, voice); // the student starts "go": the card still reads "open the"
     await hear(w, 0, "and email it to Bob"); // the room line's handle comes back while his go is still being said
+    // (round 3: on this still-open road the room line DID change the card, and the changed card is not sure)
+    expect(w.pendingRef.current?.text, "the room line joined the unfinished card").toBe("open the and email it to Bob");
+    expect(w.pendingRef.current?.sure, "and the changed card is not sure").toBe(false);
     feed(w.e, 32, quiet);
     await flush();
     await hear(w, 1, "go");
     const runs = cardRuns(w);
     expect(JSON.stringify(runs).includes("email it to Bob"), `no run ever held the room's words: ${JSON.stringify(runs)}`).toBe(false);
-    expect(runs.every((r) => r.text === "open the"), "only the card as shown when his line started may run").toBe(true);
+    expect(runs, "his go is refused: the card changed after his line started, so nothing runs").toEqual([]);
     const shown = w.calls("confirmPending").map((a) => a[1]);
     expect(shown.some((t) => String(t).includes("email it to Bob")), `confirmPending got ${JSON.stringify(shown)}`).toBe(false);
   });

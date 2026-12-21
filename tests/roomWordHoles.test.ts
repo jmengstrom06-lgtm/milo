@@ -20,7 +20,7 @@
 //   (Round 2 reworded these on purpose: on a mic Milo opened himself a spoken "Milo" does not make a line sure, so
 //   every how-line says press or tap only, never "Milo". Strings are pinned from /home/claude/privacy/B-ROUND2.md.)
 //   TASK_YES_HOW      "To go ahead, press the mic and say yes."
-//   DO_NEEDS_PRESS    "To have me do it, tap Do it for me, or press the mic and say it."   (B2; DO_NEEDS_NAME, the sweep text, stays)
+//   DO_NEEDS_PRESS    "To have me do it, tap Do it for me, or press the mic and say do it for me."   (B2; DO_NEEDS_NAME, the sweep text, stays; round 3 words)
 //   GOOGLE_YES_HOW    "To do that, press the mic and say yes."   (B5)
 //   CARD_CHANGE_HOW   "To change it, press the mic and say it."   (B4)
 // Names the tests rely on (SPEC2 names them): taskAskAt (ref the ask is stamped on), pendingTask (ref), the TWO MINUTE
@@ -765,7 +765,8 @@ const settle = async (w: World, done = new Set<unknown[]>()) => {
 const fresh = () => cloud.audio.mockClear();
 // (round 2: reworded on purpose, press or tap only: a spoken "Milo" does not make a line sure on a reopened mic)
 const TASK_YES_HOW = "To go ahead, press the mic and say yes.";
-const DO_NEEDS_NAME_TEXT = "To have me do it, tap Do it for me, or press the mic and say it.";
+// (round 3: reworded on purpose: a press then "do it" lands on the bare-go road and "you do it" on the router; only "do it for me" works)
+const DO_NEEDS_PRESS_TEXT = "To have me do it, tap Do it for me, or press the mic and say do it for me.";
 const GOOGLE_YES_HOW = "To do that, press the mic and say yes.";
 const CARD_CHANGE_HOW = "To change it, press the mic and say it.";
 const TASK = "On the screen, put dinner at 7 pm on my calendar";
@@ -983,7 +984,7 @@ describe("P6 (fails on main): offer open, a no-name 'do it' answer: doItForMe is
     await roomLine(w, line);
     await finish(w);
     expect(w.calls("doItForMe"), `the homework was not started by a room line: ${roads(w)}`).toEqual([]);
-    expect(said(w).filter((s) => s === DO_NEEDS_NAME_TEXT), "he says how to have him do it").toEqual([DO_NEEDS_NAME_TEXT]);
+    expect(said(w).filter((s) => s === DO_NEEDS_PRESS_TEXT), "he says how to have him do it").toEqual([DO_NEEDS_PRESS_TEXT]);
     expect(w.env.offerRef.current, "the offer is still open").not.toBeNull();
     expect(w.calls("setOffer").filter((a) => a[0] === null), "its buttons stay").toEqual([]);
   });
@@ -997,7 +998,7 @@ describe("P7 (PINS: passes on main on purpose): the student's press, then 'do it
     await finish(w);
     expect(w.calls("doItForMe").length, `doItForMe once: ${roads(w)}`).toBe(1);
     expect(w.calls("doItForMe")[0][0]).toEqual(ITEM);
-    expect(said(w)).not.toContain(DO_NEEDS_NAME_TEXT);
+    expect(said(w)).not.toContain(DO_NEEDS_PRESS_TEXT);
   });
 });
 
@@ -1434,10 +1435,10 @@ describe("P20 (fails on 25119a0, R1): the buttons are up, the mic reopened: a ro
 describe("P21 (fails on 25119a0, R2): every how-line says press or tap only, and the answer pill says to press", () => {
   afterEach(() => void vi.useRealTimers());
   it("P21: the strings, as the brief gives them, are what he says in the four places (and none holds 'Milo')", async () => {
-    const lines = [TASK_YES_HOW, DO_NEEDS_NAME_TEXT, GOOGLE_YES_HOW, CARD_CHANGE_HOW];
+    const lines = [TASK_YES_HOW, DO_NEEDS_PRESS_TEXT, GOOGLE_YES_HOW, CARD_CHANGE_HOW];
     expect(lines).toEqual([
       "To go ahead, press the mic and say yes.",
-      "To have me do it, tap Do it for me, or press the mic and say it.",
+      "To have me do it, tap Do it for me, or press the mic and say do it for me.",
       "To do that, press the mic and say yes.",
       "To change it, press the mic and say it.",
     ]);
@@ -1453,7 +1454,7 @@ describe("P21 (fails on 25119a0, R2): every how-line says press or tap only, and
       const w = await offerWorld("full");
       await roomLine(w, "do it for me");
       await finish(w);
-      expect(said(w)).toContain(DO_NEEDS_NAME_TEXT);
+      expect(said(w)).toContain(DO_NEEDS_PRESS_TEXT);
       noMilo(w);
       vi.useRealTimers();
     }
@@ -1619,24 +1620,104 @@ describe("P25 (fails on 25119a0, R6): a sure 'yes' after the 2 minute expiry say
   });
 });
 
-// ---- R7: B4, an unsure line that only STARTS with no / stop / cancel is not a cancel -------------------------------------
-describe("P26 (fails on 25119a0, R7): a room 'no, I meant open the dictionary' / 'stop the card and email bob' neither cancels nor changes the card", () => {
+// ---- R3-2: the lapsed ask ages out, and does not take a yes another consumer owns ----------------------------------------
+describe("P25c (fails on 784874f, R3-2): the timeout line is for a yes soon after the lapse, and never for a yes the radar card owns", () => {
   afterEach(() => void vi.useRealTimers());
-  it.each(["no, I meant open the dictionary", "stop the card and email bob", "cancel that and tell sarah i failed", "no wait open study instead"])("P26: room '%s'", async (line) => {
+  /** The ask lapsed (App notices it on the next look: taskAsked, as every line does), then `laterMs` pass. */
+  const lapsedWorld = async (laterMs: number, radar: boolean) => {
+    const w = await openWorld((x) => askTask(x, 150_000));
+    w.env.startFromRadar = recorder(w, "startFromRadar");
+    noRetryCheck(w);
+    expect(evalApp("taskAsked()", w.env, w.missing), "the ask has lapsed").toBe(false);
+    vi.advanceTimersByTime(laterMs);
+    if (radar) w.env.radarViewRef.current = { rows: [] };
+    await reopenMic(w);
+    return w;
+  };
+  it("P25c: 40 minutes after the lapse, with the radar card up, a pressed 'yes' starts the radar and he does NOT say the timeout line", async () => {
+    const w = await lapsedWorld(40 * MIN, true);
+    await pttLine(w, "yes");
+    await finish(w);
+    expect(w.calls("startFromRadar").length, `the radar started: ${roads(w)}`).toBe(1);
+    expect(said(w), "the timeout line is not said").not.toContain(TIMED_OUT);
+  });
+  it("P25c2: 40 minutes after the lapse, no radar card: a pressed 'yes' does not say the timeout line (it is not about that ask any more)", async () => {
+    const w = await lapsedWorld(40 * MIN, false);
+    await pttLine(w, "yes");
+    await finish(w);
+    expect(said(w), "the timeout line is not said").not.toContain(TIMED_OUT);
+  });
+  it("P25c3: 3 minutes after the lapse, with the radar card up, a pressed 'yes' starts the radar, not the timeout line (another yes consumer owns the line)", async () => {
+    const w = await lapsedWorld(3 * MIN, true);
+    await pttLine(w, "yes");
+    await finish(w);
+    expect(w.calls("startFromRadar").length, `the radar started: ${roads(w)}`).toBe(1);
+    expect(said(w), "the timeout line is not said").not.toContain(TIMED_OUT);
+  });
+  it("P25d (PINS): 3 minutes after the lapse, no other consumer: a pressed 'yes' says the timeout line once, and a second 'yes' does not say it again", async () => {
+    const w = await lapsedWorld(3 * MIN, false);
+    await pttLine(w, "yes");
+    await finishNext(w);
+    expect(said(w).filter((s) => s === TIMED_OUT), `once: ${roads(w)}`).toEqual([TIMED_OUT]);
+    expect(ran(w), "nothing runs").toEqual([]);
+    w.env.lastTry.current = null;
+    await reopenMic(w);
+    await pttLine(w, "yes", 1);
+    await finishNext(w);
+    expect(said(w).filter((s) => s === TIMED_OUT).length, "not said again").toBe(1);
+  });
+});
+
+// ---- R7: B4, an unsure line that only STARTS with no / stop / cancel is not a cancel -------------------------------------
+// (round 3, R3-1: DELIBERATE CHANGE of P26. Round 2 pinned "an unsure line that starts with a cancel word only gets a hint
+// and the card stays". Probed: the card then RAN on its countdown. Cancel is the safe direction, so an unsure line that
+// STARTS with a cancel word cancels the card, and what follows the cancel word is never used: not replaced, not added,
+// not run, not routed. Unsure lines that are not cancels still change nothing, and get the hint (P13 to P15d).)
+const CANCEL_LINES = ["no stop", "stop it", "no no", "no wait", "stop stop", "no, stop.", "stop that", "nope stop", "no thanks", "no please stop"];
+const cancelledNeverReplaced = async (line: string) => {
+  const w = await cardWorld();
+  await roomLine(w, line);
+  await finish(w); // (the card's countdown runs here: a card that was not cancelled would run now)
+  expect(w.calls("cancelPending").length, `an unsure '${line}' cancels the card: ${roads(w)}`).toBe(1);
+  expect(w.pendingRef.current, "the card is gone").toBeNull();
+  expect(w.calls("setPendingCmd"), "nothing was put in its place, and nothing was added to it").toEqual([]);
+  expect(w.calls("card_run"), "the card never ran").toEqual([]);
+  expect(ran(w), "no task ran").toEqual([]);
+  expect(w.calls("runPending"), "nothing was run").toEqual([]);
+  expect(w.calls("getRoute"), "the words after the cancel word were not thought about").toEqual([]);
+  expect(w.calls("route").map((a) => String(a[0])), `nothing was routed: ${roads(w)}`).toEqual([]);
+  expect(said(w), "no new speech").toEqual([]);
+  noMilo(w);
+};
+describe("P26 (fails on 784874f, R3-1): an unsure line that starts with a cancel word CANCELS the card and never replaces or extends it", () => {
+  afterEach(() => void vi.useRealTimers());
+  it.each(["no, I meant open the dictionary", "stop the card and email bob", "cancel that and tell sarah i failed", "no wait open study instead"])("P26: room '%s': the card is cancelled, the text after the cancel word is never used", async (line) => {
     const w = await cardWorld();
     await roomLine(w, line);
-    await flush();
-    expect(w.calls("cancelPending"), `the card was cancelled by a room line: ${roads(w)}`).toEqual([]);
-    cardUnchanged(w);
-    expect(bubbles(w), `the CARD_CHANGE_HOW bubble shows: ${JSON.stringify(bubbles(w))}`).toContain(CARD_CHANGE_HOW);
-    noMilo(w);
+    await finish(w);
+    expect(w.calls("cancelPending").length, `cancelled: ${roads(w)}`).toBe(1);
+    expect(w.pendingRef.current, "the card is gone").toBeNull();
+    expect(w.calls("setPendingCmd"), "not replaced, not extended").toEqual([]);
+    expect(w.calls("card_run"), "never ran").toEqual([]);
+    expect(w.calls("getRoute"), "the replacement was never thought about").toEqual([]);
+    expect(w.calls("route").map((a) => String(a[0])), "nor routed").toEqual([]);
+    expect(said(w), "no new speech").toEqual([]);
   });
+  it.each(CANCEL_LINES)("P26a: room '%s' cancels (main's cancel words): the card does not run on its countdown", cancelledNeverReplaced);
   it.each(["no", "cancel", "stop", "nope", "never mind"])("P26b (PINS): a whole-line bare room '%s' still cancels (the safe direction)", async (line) => {
     const w = await cardWorld();
     await roomLine(w, line);
     await flush();
     expect(w.calls("cancelPending").length, `cancelled: ${roads(w)}`).toBe(1);
     expect(w.pendingRef.current).toBeNull();
+  });
+  it("P26c (PINS, P16): the student's press, then 'no, I meant open the dictionary' still REPLACES the card, sure", async () => {
+    const w = await cardWorld();
+    await pttLine(w, "no, I meant open the dictionary");
+    await flush();
+    expect(w.calls("cancelPending"), "a press replaces, it does not cancel").toEqual([]);
+    expect(w.calls("setPendingCmd").map((a) => [a[0], !!a[2]])).toEqual([["open the dictionary", true]]);
+    expect(w.pendingRef.current?.text).toBe("open the dictionary");
   });
 });
 
@@ -1656,6 +1737,12 @@ describe("P27 (fails on 25119a0, B7): a task stopped at a sign-in: a room 'ok' /
     expect(w.env.blockedTask.current, "still waiting for the student to sign in").not.toBeNull();
     expect(said(w).length, "no more than one hint").toBeLessThanOrEqual(1);
     noMilo(w);
+  });
+  it("P27c (PINS): room 'ok': the one bubble says to press and say you're in", async () => {
+    const w = await blockedWorld();
+    await roomLine(w, "ok");
+    await finish(w);
+    expect(bubbles(w)).toContain("To pick it back up, press the mic and say you're in.");
   });
   it("P27b (PINS): the student's press, then 'ok': the blocked task runs once", async () => {
     const w = await blockedWorld();
@@ -1687,6 +1774,43 @@ describe("P28 (fails on 25119a0, B8): a job waiting on the student: a room 'yes'
     await pttLine(w, "yes");
     await finish(w);
     expect(resumed(w).map((l) => l.args.slice(1)), `resumed once: ${roads(w)}`).toEqual([[true]]);
+  });
+});
+
+// ---- R3-3, B11: the job's resume words need a press too ------------------------------------------------------------------
+const RESUME_HOW = "To pick it back up, press the mic and say it.";
+const jobStateWorld = async (status: string) =>
+  openWorld((w) => {
+    w.env.jobRef = { current: { status, steps: [], updatedAt: Date.now() } };
+  });
+describe("P28c (fails on 784874f, R3-3 / B11): a job that stopped, paused, is stuck or needs the student: a room 'keep going' / 'continue' / 'try again' does not resume it", () => {
+  afterEach(() => void vi.useRealTimers());
+  const STATES = ["stopped", "paused", "stuck", "needs_you"];
+  const WORDS = ["keep going", "continue", "try again", "go on", "finish it", "resume"];
+  const cases = STATES.flatMap((st) => WORDS.map((wd) => [st, wd] as [string, string]));
+  it.each(cases)("P28c: job %s, room '%s': jobResume is not called, the job is kept, the one bubble shows", async (status, line) => {
+    const w = await jobStateWorld(status);
+    await roomLine(w, line);
+    await finish(w);
+    expect(resumed(w), `a room line resumed the ${status} job: ${roads(w)}`).toEqual([]);
+    expect(milo(w, /^milo\.jobStop$/), "and did not stop it").toEqual([]);
+    expect(w.env.jobRef.current.status, "the job state is kept").toBe(status);
+    expect(bubbles(w), `the hint shows: ${JSON.stringify(bubbles(w))}`).toContain(RESUME_HOW);
+    expect(said(w), "bubble only, no speech").toEqual([]);
+    noMilo(w);
+  });
+  it.each(cases)("P28d (PINS): job %s, the student's press, then '%s': jobResume(false) once", async (status, line) => {
+    const w = await jobStateWorld(status);
+    await pttLine(w, line);
+    await finish(w);
+    expect(resumed(w).map((l) => l.args.slice(1)), `resumed once: ${roads(w)}`).toEqual([[false]]);
+    expect(bubbles(w)).not.toContain(RESUME_HOW);
+  });
+  it.each(["yes", "ok sure"])("P28e (PINS): job needs_you, room '%s': the hint is TASK_YES_HOW (a press then 'yes' works: P28b)", async (line) => {
+    const w = await needsYouWorld();
+    await roomLine(w, line);
+    await finish(w);
+    expect(bubbles(w)).toContain(TASK_YES_HOW);
   });
 });
 
