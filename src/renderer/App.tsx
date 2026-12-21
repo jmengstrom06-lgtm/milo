@@ -7,6 +7,7 @@ import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
+import { runTool, type RunCtx, type ToolHost } from "./runTool";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
@@ -683,6 +684,7 @@ export default function App() {
   const followUntil = useRef(0); // hands-free: no need to say "Milo" until this time
   const voiceSession = useRef(false); // the current lesson was started by voice
   const routeRef = useRef<(text: string, spoken?: boolean) => void>(() => {});
+  const toolHost = useRef<ToolHost>({}); // (slice B1: what each tool does when a door calls it through runTool)
   // (W2 round 17) "This is his wait answer", decided ONCE in handle on the exact string it hands routeRef, and carried
   // with that line: handle sets waitAnswerLine to the string just before routeRef.current(it); routeRef takes it (only
   // for that same string) and the line goes on its own road, never convo.resolve; waitAnswerCall is set for the one
@@ -5566,7 +5568,7 @@ export default function App() {
         kitRef.current?.saveToNotes(lastAnswer());
         return;
       case "open_kit":
-        openKit(f.app as KitApp);
+        openKitVia(f.app as KitApp, "", { via: spoken ? "voice" : "typed", sure, spoken });
         return;
       case "close_chrome_then":
         runTask("close this Chrome tab", spoken).then(() => routeAgain(f.rest, spoken, sureTurn));
@@ -6160,7 +6162,7 @@ export default function App() {
         // Already open: do it in place (no reload). Otherwise open it with the request.
         if (kitApp === app && rt.request && kitRef.current?.direct(rt.request)) {
           /* handled in the open app */
-        } else openKit(app, rt.request?.trim() || text);
+        } else openKitVia(app, rt.request?.trim() || text, { via: "route", sure: sureLine, spoken });
         if (rt.after) setTimeout(() => routeAgain(rt.after!, spoken, sureLine), 1200);
         return;
       }
@@ -6168,7 +6170,7 @@ export default function App() {
         const req = rt.request?.trim() || text;
         if (kitApp && kitRef.current?.direct(req)) {
           /* the open app handles it */
-        } else if (kitApp || rt.app) openKit(((rt.app as KitApp) || kitApp) as KitApp, req);
+        } else if (kitApp || rt.app) openKitVia(((rt.app as KitApp) || kitApp) as KitApp, req, { via: "route", sure: sureLine, spoken });
         else chat(text, spoken);
         if (rt.after) setTimeout(() => routeAgain(rt.after!, spoken, sureLine), 1200);
         return;
@@ -6320,6 +6322,12 @@ export default function App() {
     setRpSize(app === "pocket" || app === "notes" ? "compact" : "half");
     setMood("writing");
     kitRef.current?.open(app, request, context);
+  };
+  toolHost.current = { study: (a) => openKit("study", typeof a.request === "string" ? a.request : "") };
+  /** A door into Milo's apps. Study goes through the one shared call (runTool); the other apps open as before. */
+  const openKitVia = (app: KitApp, request: string, ctx: RunCtx) => {
+    if (app === "study") runTool(toolHost.current, "study", { app: "study", request }, ctx, (n, d) => bb(n, d));
+    else openKit(app, request);
   };
   const lastAnswer = () => (researchThread.current.at(-1)?.a || lastSaid.current || "").replace(/\*\*/g, "");
 
@@ -8108,7 +8116,7 @@ export default function App() {
             setRingOpen(false);
             hover(false);
           }}
-          onPick={(a) => openKit(a)}
+          onPick={(a) => openKitVia(a, "", { via: "button", sure: true, spoken: false })}
         />
       )}
       {researchQ && (
