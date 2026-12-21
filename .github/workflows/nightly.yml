@@ -237,7 +237,7 @@ jobs:
           name=$(node tools/daily-spend.cjs name cost.jsonl '${{ github.run_id }}' '${{ github.run_attempt }}' 'nightly-${{ matrix.suite }}') || name=""
           if [ -z "$name" ]; then echo "::error::Couldn't name this job's cost record (tools/daily-spend.cjs)."; exit 1; fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && steps.costname.outcome == 'success'
         with:
           name: ${{ steps.costname.outputs.name }}
@@ -245,7 +245,7 @@ jobs:
           retention-days: 40 # the monthly guard adds these up
           if-no-files-found: ignore
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-${{ matrix.suite }}
           overwrite: true # 'Re-run failed jobs' reuses the run id
@@ -298,13 +298,13 @@ jobs:
           [ -f status/mac-smoke.json ] || fail "FAIL: the smoke test stopped before writing its result" "$(tail -25 smoke.log)"
           exit "$CODE"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-mac
           overwrite: true # 'Re-run failed jobs' reuses the run id
           path: status/
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mac-smoke-shots
           overwrite: true # 'Re-run failed jobs' reuses the run id
@@ -345,7 +345,7 @@ jobs:
           # Also print it, so the nightly fixer can read it from the job log.
           echo "===== NIGHTLY REPORT ====="
           cat nightly-report.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: nightly-report
           path: nightly-report.md
