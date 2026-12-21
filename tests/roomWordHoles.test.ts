@@ -900,8 +900,9 @@ describe("P3 (PINS: passes on main on purpose): the student's press, then 'yes':
     expect(String(ran(w)[0][0])).toContain("The student said yes");
     expect(said(w), "no 'say Milo' line for the student's own press").not.toContain(TASK_YES_HOW);
   });
-  it("P3b: press, 'yes' 119 seconds after the ask (still inside 2 minutes): runTask once", async () => {
-    const w = await openWorld((x) => askTask(x, 119_000));
+  it("P3b: press, 'yes' 100 seconds after the ask (still inside 2 minutes): runTask once", async () => {
+    // 100 s, not 119 s: the fake clock advances about 3 s while the line is spoken, and that speech time counts toward the ask's age
+    const w = await openWorld((x) => askTask(x, 100_000));
     await pttLine(w, "yes");
     await finish(w);
     expect(ran(w).length, `runTask once: ${roads(w)}`).toBe(1);

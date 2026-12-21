@@ -144,6 +144,8 @@ describe("P2: which router answers may run without a long pause (real listenFlow
 const GATE_LINES_TODAY = [
   "import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isDoIt, isResume, isStop, isThinkingTalk, MISSED, NO_OFFER, NO_SKIPS, NO_TURN, NO_WAIT, NOTHING_TO_RESUME, onlySkips, otherProblem, resumeSpot, skipChain, turnPending, walkOffer, walkReply, yesNoCheck, yourTurn, type AnswerWait, type LessonDo, type SkipChain, type TurnState, type WaitEvent, type WalkOffer } from \"../main/lessonDecider\";",
   "const SWEEP_NEEDS_NAME = \"To have me do the whole sheet, say “Milo” first, or type it.\";",
+  // Dec 21 part B2: the offer's do-it without the name says DO_NEEDS_NAME (one added line); reviewed with team/room-word-holes
+  "void say(DO_NEEDS_NAME).then(() => setBubble(null));",
   "if (steps.some((st) => st.kind === \"sweep\") && !sure) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));",
   "if (!sureTurn) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));",
   "if (rt.kind === \"look\" && doLookNoName(rt.mode ?? lessonModeRef.current)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));",
@@ -171,7 +173,7 @@ describe("P1: the no-name gates are unchanged (drift guard)", () => {
       .filter((l) => l.includes("DO_NEEDS_NAME") || l.includes("SWEEP_NEEDS_NAME"))
       .map((l) => l.trim());
     expect(lines, "A gate line changed. If this is on purpose, a reviewer who attacks the gates must sign it off. Update GATE_LINES_TODAY in tests/sliceBPrivacy.test.ts only then.").toEqual(GATE_LINES_TODAY);
-    expect(lines.filter((l) => l.includes("DO_NEEDS_NAME")).length).toBe(9);
+    expect(lines.filter((l) => l.includes("DO_NEEDS_NAME")).length).toBe(10); // was 9 before part B2
     expect(lines.filter((l) => l.includes("SWEEP_NEEDS_NAME")).length).toBe(6);
   });
 
