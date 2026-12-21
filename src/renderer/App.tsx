@@ -154,6 +154,12 @@ const WAIT_GO_NO_CARD = "I'm waiting on your answer. Tell me what you got.";
 /** How a card is approved, said when an OK can't approve it (W2 round 14 / 15: a bare yes to a card that is not sure
  *  while he waits, or a go that may not confirm it). One line for both places. */
 const CARD_GO_HOW = "Click Go, or say “Milo, go”.";
+/** A card up and a line with no name or press that would change it (reopened mic, B4): he leaves the card as shown. */
+/** A hands task asked a question and a yes with no name or press comes (B1): he says how, once per question. */
+const TASK_YES_HOW = "To go ahead, say “Milo, yes”, or press the mic and say yes.";
+/** A Gmail draft or a calendar event waits on a yes and the yes has no name or press (B5). */
+const GOOGLE_YES_HOW = "To send it, say “Milo, yes”, or press the mic and say yes.";
+const CARD_CHANGE_HOW = "To change it, say “Milo, ...” or press the mic.";
 /** A bare yes / ok: while he waits, never the go of a card that is not sure (W2 round 14: only a go word or a click). */
 const BARE_OK = /^(?:yes|yeah|yep|yup|yes please|sure|ok|okay|alright|all right)[.!]*$/i;
 /** A spoken OK to the "Got it" card ("copy that" only with a card up: with none it is the copy command). */
@@ -675,7 +681,7 @@ export default function App() {
   const stopRun = useRef(0); // bumped only by an explicit "stop" or a new request: an answer still being written is dropped
   // A chat answer started early (while the card counted down), used if the router agrees it's chat.
   const earlyChat = useRef<{ key: string; history: string; s: ChatStream; at: number } | null>(null);
-  const researchStart = useRef<{ q: string; at: number } | null>(null); // so a second half can be added
+  const researchStart = useRef<{ q: string; at: number; sure?: boolean } | null>(null); // so a second half can be added
   const startResearchRef = useRef<(q: string, spoken?: boolean, followUp?: boolean) => void>(() => {});
   const researchThread = useRef<{ q: string; a: string }[]>([]); // earlier questions in this research box
   const researchTop = useRef<string | null>(null); // the page showing in the box
@@ -726,6 +732,14 @@ export default function App() {
     return p;
   };
   const pendingTask = useRef<string | null>(null);
+  const taskAskAt = useRef(0); // when the hands task asked its question (a yes more than 2 minutes later runs nothing)
+  const taskYesTold = useRef(false); // he has said how to go ahead for this question
+  const TASK_ASK_MS = 120e3;
+  /** A hands task is waiting on a yes or no, and asked less than 2 minutes ago (an older ask is dropped here). */
+  const taskAsked = () => {
+    if (pendingTask.current && Date.now() - taskAskAt.current > TASK_ASK_MS) pendingTask.current = null;
+    return !!pendingTask.current;
+  };
   const blockedTask = useRef<{ task: string; at: number } | null>(null); // waiting for the student to sign in
   const resumeDepth = useRef(0);
   const lastCommand = useRef<string | null>(null);
@@ -2013,8 +2027,11 @@ export default function App() {
       }
       if (r.status === "ask") {
         pendingTask.current = task;
+        taskAskAt.current = Date.now();
+        taskYesTold.current = false;
         setMood("happy");
         await say(r.text);
+        taskAskAt.current = Date.now(); // (the clock starts when he finished asking)
         setBubble(null);
         if (/\?\s*$/.test(r.text)) waitForAnswer(); // a yes/no question: ding, then just say yes
         else listen();
@@ -2173,7 +2190,7 @@ export default function App() {
       });
     });
   };
-  const googleVoice = (text: string): boolean => {
+  const googleVoice = (text: string, sure: boolean): boolean => {
     const t = text.toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
     const pa = pendingAddr.current;
     if (pa && Date.now() - pa.at < 60e3) {
@@ -2199,6 +2216,7 @@ export default function App() {
     if (pg && Date.now() - pg.at < 60e3) {
       const ans = parseAnswer(t);
       if (ans === "yes") {
+        if (!sure) return void say(GOOGLE_YES_HOW).then(() => setBubble(null)), true; // (the draft stays; only a yes surely his sends it)
         endAnswer("yes");
         pendingGoogle.current = null;
         setMood("thinking");
@@ -3332,13 +3350,19 @@ export default function App() {
     waitForAnswer("“do it”, “help me”, or “teach me”");
   };
   /** Their answer to the offer. Returns true if it was one. */
-  const offerAnswer = (text: string): boolean => {
+  const offerAnswer = (text: string, sure: boolean): boolean => {
     const o = offerRef.current;
     if (!o || Date.now() - o.at > (o.mode === "full" ? 90e3 : 120e3)) return false;
+    if (o.mode === "do_only" && !sure) return false; // (not a question he asked: a line with no name or press is not its answer)
     const a = parseOfferAnswer(text);
     if (!a || (o.mode === "do_only" && a !== "do" && a !== "do_submit" && a !== "teach")) {
       if (o.mode === "full") offerRef.current = null; // they said something else: drop the offer, do what they said
       return false;
+    }
+    if ((a === "do" || a === "do_submit") && !sure) {
+      bb("offer_do_needs_name", { mode: o.mode });
+      void say(DO_NEEDS_NAME).then(() => setBubble(null));
+      return true; // (the offer and its buttons stay)
     }
     offerRef.current = null;
     endAnswer(a);
@@ -4740,7 +4764,7 @@ export default function App() {
     // Let the panel mount (and start listening for events) before research begins.
     const history = researchThread.current.slice(-4);
     setTimeout(() => window.milo.research(q, history), 60);
-    researchStart.current = { q, at: Date.now() };
+    researchStart.current = { q, at: Date.now(), sure: !spoken || turnTrusted.current };
   };
   startResearchRef.current = startResearch;
   const closeResearch = () => {
@@ -4910,7 +4934,7 @@ export default function App() {
     paperRef.current?.phase === "review" ||
     !!chipsRef.current ||
     !!radarViewRef.current ||
-    !!pendingTask.current ||
+    taskAsked() ||
     (!!lectureClassAsk.current && Date.now() - lectureClassAsk.current.at < 120e3) ||
     (!!paperTopic.current && Date.now() - paperTopic.current.at < 90e3) ||
     (!!offerRef.current && Date.now() - offerRef.current.at < 120e3) ||
@@ -5123,6 +5147,17 @@ export default function App() {
     }
     return false;
   };
+  /** The answer to a hands task's question. A yes runs the task only from a line surely the student's (B1); a no
+   *  cancels from any line (the safe direction). Nothing asked, or asked over 2 minutes ago: nothing happens. */
+  const taskAnswer = (yes: boolean, sure: boolean) => {
+    if (!taskAsked()) return;
+    if (!yes) return void ((pendingTask.current = null), say("No problem, I won't.").then(() => setBubble(null)));
+    if (sure) return void runTask(`${pendingTask.current}\n(The student said yes, go ahead with what you asked about.)`);
+    bb("task_yes_needs_name", {}); // (fail closed: the task stays asked, nothing runs)
+    if (taskYesTold.current) return void (setBubble(TASK_YES_HOW), setTimeout(() => setBubble((b) => (b === TASK_YES_HOW ? null : b)), 5000));
+    taskYesTold.current = true;
+    void say(TASK_YES_HOW).then(() => setBubble(null));
+  };
   const routeNow = (text: string, spoken: boolean, sure: boolean) => {
     // the conversation moved on: a spoken "what's due" still waiting on D2L ends without another word
     radarAskRef.current?.moved();
@@ -5141,13 +5176,13 @@ export default function App() {
     const carriedWaitAnswer = waitAnswerCall.current;
     waitAnswerCall.current = false;
     if (carriedWaitAnswer) {
-      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted: false });
+      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: taskAsked(), ...answerCtx(true), trusted: false });
       bb("route_instant", { kind: "wait_answer_only", chars: text.length }); // (never the words)
       return gradeAnswer(a.kind === "answer" && a.text ? a.text : text, spoken);
     }
     // (the old check, kept only for a line that carried no flag: routeNow called on another road)
     if (!sureTurn && lessonRef.current && awaitingRef.current.on) {
-      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted: false });
+      const a = parse(text, { inLesson: true, awaitingAnswer: true, pendingAsk: taskAsked(), ...answerCtx(true), trusted: false });
       if (a.kind === "answer") {
         bb("route_instant", { kind: "wait_answer_only", chars: text.length }); // (never the words)
         return gradeAnswer(a.text, spoken);
@@ -5178,7 +5213,7 @@ export default function App() {
     // the paper panel is waiting: "accept" / "keep it" writes it, "cancel" closes it
     if (paperRef.current?.phase === "review") {
       const a = text.trim().toLowerCase().replace(/^(?:hey |ok |okay )?milo[,.!]?\s*/, "");
-      if (/^(?:yes|yeah|yep|sure|ok(?:ay)?|accept|keep (?:it|them|all|those)|apply|do it|looks good|go ahead|perfect|great|save (?:it|that)|put (?:it|them) in|that'?s good)\b/.test(a) && a.split(/\s+/).length <= 8) {
+      if (sureTurn && /^(?:yes|yeah|yep|sure|ok(?:ay)?|accept|keep (?:it|them|all|those)|apply|do it|looks good|go ahead|perfect|great|save (?:it|that)|put (?:it|them) in|that'?s good)\b/.test(a) && a.split(/\s+/).length <= 8) {
         bb("route_instant", { text, kind: "paper_accept" });
         return void paperAccept();
       }
@@ -5241,7 +5276,7 @@ export default function App() {
       say("Opening Home base.").then(() => setBubble(null));
       return;
     }
-    if (offerAnswer(text)) return;
+    if (offerAnswer(text, sureTurn)) return;
     // Milo's buttons are up ("help me with bio" → three choices): "the first one" / "quiz me" picks one
     const chips = chipsRef.current;
     if (chips) {
@@ -5329,7 +5364,7 @@ export default function App() {
       }
     }
     if (jobVoice(text)) return;
-    if (googleVoice(text)) return;
+    if (googleVoice(text, sureTurn)) return;
     // Grade forecaster: "what do I need on the final for a B in stats?"
     const fc = parseForecast(text);
     if (fc) {
@@ -5589,7 +5624,7 @@ export default function App() {
     const inLesson = !!lessonRef.current;
     const awaitingAnswer = inLesson && awaitingRef.current.on;
     // (trusted: a question about the work with a stop word in it is answered while he waits, W2 round 8)
-    const intent = parse(text, { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted: sureTurn });
+    const intent = parse(text, { inLesson, awaitingAnswer, pendingAsk: taskAsked(), ...answerCtx(awaitingAnswer), trusted: sureTurn });
     const nb = notebookRef.current;
     /** A look in do mode while a lesson is up (a new picture of the screen, the problem worked and its answer shown):
      *  only from a sure line. With no name, "do number 5 for me" with the router down became a goto in do mode, and
@@ -5758,13 +5793,10 @@ export default function App() {
       }
       case "yes":
         endAnswer("yes");
-        if (pendingTask.current) runTask(`${pendingTask.current}\n(The student said yes, go ahead with what you asked about.)`);
-        return;
+        return taskAnswer(true, sureTurn);
       case "no":
         endAnswer("no");
-        pendingTask.current = null;
-        say("No problem, I won't.").then(() => setBubble(null));
-        return;
+        return taskAnswer(false, sureTurn);
       case "close":
         closeLesson();
         setHeard(null);
@@ -6709,7 +6741,7 @@ export default function App() {
       // opened my email" is "open my email" to routeRef, so it is not his answer. One decision, made here, carried
       // with the line to routeNow: waitAnswerLine)
       const answerRead = (s: string, whole: string) => {
-        const kind = parse(s, { inLesson: true, awaitingAnswer: true, pendingAsk: !!pendingTask.current, ...answerCtx(true), trusted }).kind;
+        const kind = parse(s, { inLesson: true, awaitingAnswer: true, pendingAsk: taskAsked(), ...answerCtx(true), trusted }).kind;
         if (!["answer", "yes", "no"].includes(kind)) return false;
         return yesNoCheck(answerKey()) || (kind === "answer" && !BARE_YES_NO.test(whole.trim()));
       };
@@ -6898,7 +6930,8 @@ export default function App() {
       }
       // ---- You kept talking right after a research question started: add it to the question.
       const R = researchStart.current;
-      if (!pendingRef.current && !addressed && R && Date.now() - R.at < 15000 && !isBareGo(text) &&
+      if (!pendingRef.current && !addressed && R && R.sure && Date.now() - R.at < 8000 && !isBareGo(text) &&
+          /^(and|also|plus|but|with|about|in|for|especially|specifically|including|only|not)\b/i.test(text.trim()) && text.trim().split(/\s+/).length <= 15 &&
           !/^(close|stop|cancel|done|thanks|thank you|never ?mind|full ?screen|half|smaller|bigger|expand|shrink|make it|move|go to the|get out|open|launch)\b/i.test(text.trim())) {
         const q = `${R.q.replace(/[?.!\s]+$/, "")}. ${stripGo(text)}`;
         bb("merged_into_research", { was: R.q, now: q });
@@ -6972,7 +7005,7 @@ export default function App() {
         }
         // "No, I meant open the Dictionary app": a correction. Replace the command instead of cancelling it.
         const corr = text.trim().match(/^(?:no+|nope|not that|wait|actually)[,.!]?\s+(?:milo[,.]?\s+)?(?:i (?:meant|mean|said|want(?:ed)?(?: you)? to)|make (?:it|that))?[,.]?\s*(.+)$/i);
-        if (corr && corr[1].replace(/[^a-z0-9 ]+/gi, " ").trim().split(/\s+/).length >= 2) {
+        if (corr && trusted && corr[1].replace(/[^a-z0-9 ]+/gi, " ").trim().split(/\s+/).length >= 2) {
           bb("card_corrected", { was: P.text, now: corr[1] });
           lastTry.current = { text: P.text, at: Date.now() }; // so the rephrase counts as a retry
           setPendingCmd(stripGo(corr[1]), stripGo(corr[1]) !== corr[1].trim(), trusted);
@@ -6981,6 +7014,14 @@ export default function App() {
         if (/^(cancel|no|nope|never ?mind|forget it|scratch that|stop)\b/i.test(text.trim())) {
           cancelPending();
           return;
+        }
+        // (B4: a line with no name or press may only finish the student's own unfinished sentence, in the first 8 s)
+        const restOfSentence = !!P.sure && !!P.unfinished && Date.now() - (P.first ?? P.started) < 8000;
+        if (!trusted && !restOfSentence) {
+          bb("card_add_needs_name", { chars: text.length }); // (never the words; the card is not changed)
+          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+          setBubble(CARD_CHANGE_HOW);
+          return void setTimeout(() => setBubble((b) => (b === CARD_CHANGE_HOW ? null : b)), 5000);
         }
         const added = stripGo(text);
         bb("card_added", { was: P.text, added });
@@ -7021,7 +7062,7 @@ export default function App() {
       // Quick, reversible things happen right away (answers, yes/no, stop, notebook controls).
       const inLesson = !!lessonRef.current;
       const awaitingAnswer = inLesson && awaitingRef.current.on;
-      const intent = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: !!pendingTask.current, ...answerCtx(awaitingAnswer), trusted });
+      const intent = parse(stripGo(text), { inLesson, awaitingAnswer, pendingAsk: taskAsked(), ...answerCtx(awaitingAnswer), trusted });
       const kind = intent.kind;
       // (with a lesson open, "goto" and "mode" are only a keyword guess: the lesson decider reads the line. exact.ts)
       const instant = ["answer", "yes", "no", "hush", "close", "show", "copy", "practice", "skip", "repeat", "talk_speed", ...(inLesson ? ["resume"] : ["mode", "goto"]), "fill"].includes(kind) || !!lessonSays(stripGo(text));
@@ -7190,7 +7231,7 @@ export default function App() {
     } else if (likelyScreen(text, ctx)) void window.milo.precapture?.().catch(() => {});
     else if (!open && turnTrusted.current && !localRoute(text, ctx)) {
       const said = stripFiller(text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
-      const kind = parse(said, { inLesson: false, awaitingAnswer: false, pendingAsk: !!pendingTask.current }).kind;
+      const kind = parse(said, { inLesson: false, awaitingAnswer: false, pendingAsk: taskAsked() }).kind;
       if (kind === "chat" && QUICK_Q.test(said.trim()) && !isFinishPaper(said)) {
         const history = chatHistory(said, messagesRef.current);
         earlyChat.current = { key: said, history: JSON.stringify(history), s: startChatStream(history, false), at: Date.now() };
