@@ -676,6 +676,48 @@ describe("B1 (App) the spoken go approves the card as it was when the student's 
     ranOnlyTheOriginalCard(w);
   });
 
+  // (Part B round 2, R8) The hole B4 closed was one road. This one is still open on purpose: the student's own card
+  // that ends mid-sentence ("open the") keeps taking a line for 8 seconds as the rest of that sentence. It rebuilds the
+  // old race on that road: the student's own continuation, and a room line that arrives while his "go" is in flight.
+  const withUnfinishedCard = async (card: string, ageMs = 1000) => {
+    const w = await mount();
+    w.pendingRef.current = { text: card, sure: true, needsOk: false, started: Date.now() - ageMs, unfinished: true };
+    await setMode(w.e, "once", { auto: true });
+    await flush();
+    return w;
+  };
+
+  it("R8 (round 2): an unfinished SURE card under 8 s takes the student's own continuation (press), and his own go then runs that card (sure)", async () => {
+    const w = await withUnfinishedCard("open the");
+    w.e.claim();
+    sayLine(w.e);
+    await flush();
+    await hear(w, 0, "my notes"); // the student's own continuation
+    expect(w.calls("setPendingCmd").map((a) => [a[0], !!a[2]]), "his own words joined, and the card is still his own").toEqual([["open the my notes", true]]);
+    w.e.claim();
+    sayLine(w.e);
+    await flush();
+    await hear(w, 1, "go");
+    expect(cardRuns(w), "his go runs the card he finished, sure").toEqual([{ text: "open the my notes", sure: true }]);
+  });
+
+  it("R8 (round 2): the same card, a room line arrives while the student's 'go' is in flight -> the changed card does not run", async () => {
+    const w = await withUnfinishedCard("open the");
+    sayLine(w.e); // the room, on the mic Milo opened (not push-to-talk): in STT
+    await flush();
+    w.e.claim();
+    feed(w.e, 14, voice); // the student starts "go": the card still reads "open the"
+    await hear(w, 0, "and email it to Bob"); // the room line's handle comes back while his go is still being said
+    feed(w.e, 32, quiet);
+    await flush();
+    await hear(w, 1, "go");
+    const runs = cardRuns(w);
+    expect(JSON.stringify(runs).includes("email it to Bob"), `no run ever held the room's words: ${JSON.stringify(runs)}`).toBe(false);
+    expect(runs.every((r) => r.text === "open the"), "only the card as shown when his line started may run").toBe(true);
+    const shown = w.calls("confirmPending").map((a) => a[1]);
+    expect(shown.some((t) => String(t).includes("email it to Bob")), `confirmPending got ${JSON.stringify(shown)}`).toBe(false);
+  });
+
   it("source shape: App keeps the card text at the line's start and hands it through take to handle (never read in handle)", () => {
     // the start hook (onState "hearing", or an onLineStart-like hook) reads the card
     const hooks = [...EFFECT_FN.matchAll(/\be\.(on[A-Z]\w*)\s*=\s*/g)].filter((m) => /^on(State|Line\w*|Speech\w*|Start\w*)$/.test(m[1]));
