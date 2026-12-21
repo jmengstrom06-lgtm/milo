@@ -162,7 +162,7 @@ const GOOGLE_YES_HOW = "To do that, press the mic and say yes.";
 /** A card up and a line with no name or press that would change it (reopened mic, B4): he leaves the card as shown. */
 const CARD_CHANGE_HOW = "To change it, press the mic and say it.";
 /** The offer is up and a "do it for me" with no press comes (B2): once per offer. (the sweep text stays as it is.) */
-const DO_NEEDS_PRESS = "To have me do it, tap Do it for me, or press the mic and say it.";
+const DO_NEEDS_PRESS = "To have me do it, tap Do it for me, or press the mic and say do it for me.";
 /** His buttons are up and a spoken pick comes with no press (R1): he leaves them as they are. */
 const PICK_HOW = "To pick one, tap it, or press the mic and say it.";
 /** A draft waits on an email address and the address has no press (B9): once per ask. */
@@ -173,6 +173,8 @@ const PAPER_ACCEPT_HOW = "To accept it, press the mic and say yes.";
 const PAPER_DO_HOW = "To do that, press the mic and say it.";
 /** A task stopped at a sign-in and an "ok, I'm in" with no press comes (B7). */
 const SIGNIN_HOW = "To pick it back up, press the mic and say you're in.";
+/** A job stopped, paused or stuck and a resume word with no press comes (B11). */
+const RESUME_HOW = "To pick it back up, press the mic and say it.";
 /** A yes comes after the hands task's question ran out (R6). */
 const TASK_TIMED_OUT = "That question timed out. Tell me again what you want.";
 /** A bare yes / ok: while he waits, never the go of a card that is not sure (W2 round 14: only a go word or a click). */
@@ -749,13 +751,13 @@ export default function App() {
   const pendingTask = useRef<string | null>(null);
   const taskAskAt = useRef(0); // when the hands task asked its question (a yes more than 2 minutes later runs nothing)
   const taskYesTold = useRef(false); // he has said how to go ahead for this question
-  const taskLapsed = useRef(false); // the question ran out and a yes has not been told so yet (R6)
+  const taskLapsedAt = useRef(0); // when the question ran out, until a yes is told so (R6; 0 = none)
   const TASK_ASK_MS = 120e3;
   /** A hands task is waiting on a yes or no, and asked less than 2 minutes ago (an older ask is dropped here). */
   const taskAsked = () => {
     if (pendingTask.current && Date.now() - taskAskAt.current > TASK_ASK_MS) {
       pendingTask.current = null;
-      taskLapsed.current = Date.now() - taskAskAt.current < 10 * 60e3; // (a yes a long time later is not about it)
+      taskLapsedAt.current = taskAskAt.current + TASK_ASK_MS; // (when it ran out: a yes a long time later is not about it)
     }
     return !!pendingTask.current;
   };
@@ -2048,7 +2050,7 @@ export default function App() {
         pendingTask.current = task;
         taskAskAt.current = Date.now();
         taskYesTold.current = false;
-        taskLapsed.current = false;
+        taskLapsedAt.current = 0;
         setMood("happy");
         await say(r.text);
         taskAskAt.current = Date.now(); // (the clock starts when he finished asking)
@@ -2420,6 +2422,11 @@ export default function App() {
       return true;
     }
     if (/^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)\b/.test(t) && j && ["stopped", "paused", "stuck", "needs_you"].includes(j.status)) {
+      // (B11: more work from the job only from a line surely the student's; any other leaves it as it is, with one hint)
+      if (!sure) {
+        bb("job_resume_needs_press", {});
+        return hintBubble(RESUME_HOW), true;
+      }
       setBubble("Picking up where I left off…");
       void window.milo.jobResume(false);
       return true;
@@ -5449,9 +5456,10 @@ export default function App() {
     }
     if (jobVoice(text, sureTurn)) return;
     if (googleVoice(text, sureTurn)) return;
-    // (R6: his own yes after the hands task's question ran out: he says so, once, and nothing runs)
-    if (sureTurn && taskLapsed.current && /^(?:yes|yeah|yep|yup|yes please|sure)[.!]*$/i.test(text.trim())) {
-      taskLapsed.current = false;
+    // (R6: his own yes soon after the hands task's question ran out: he says so, once, and nothing runs. Not when
+    // something else on screen is waiting for a yes: that is the one it is for)
+    if (sureTurn && taskLapsedAt.current && Date.now() - taskLapsedAt.current < 10 * 60e3 && !localQuestion() && /^(?:yes|yeah|yep|yup|yes please|sure)[.!]*$/i.test(text.trim())) {
+      taskLapsedAt.current = 0;
       bb("task_yes_expired", {});
       void say(TASK_TIMED_OUT).then(() => setBubble(null));
       return;
@@ -5883,7 +5891,7 @@ export default function App() {
         return;
       }
       case "yes":
-        endAnswer("yes");
+        if (sureTurn) endAnswer("yes"); // (a yes that is not surely his leaves the window open for the real one)
         return taskAnswer(true, sureTurn);
       case "no":
         endAnswer("no");
@@ -7102,13 +7110,9 @@ export default function App() {
           setPendingCmd(stripGo(corr[1]), stripGo(corr[1]) !== corr[1].trim(), trusted);
           return;
         }
-        if (/^(cancel|no|nope|never ?mind|forget it|scratch that|stop)\b/i.test(text.trim())) {
-          // (R7: with no name or press only the WHOLE line "no" / "cancel" / "stop" cancels (the safe direction); "no, I
-          // meant open the dictionary" or "stop the card and email bob" changes nothing and gets the one hint)
-          if (!trusted && !/^(cancel|no|nope|never ?mind|forget it|scratch that|stop)[.!,\s]*$/i.test(text.trim())) {
-            bb("card_add_needs_name", { chars: text.length }); // (never the words; the card is not changed)
-            return hintBubble(CARD_CHANGE_HOW);
-          }
+        // (R3-1: a line that starts with a cancel word cancels, from anyone: the safe direction. With no name or press
+        // what follows the cancel word is never used: not a replacement, not an addition)
+        if (/^(cancel|no|nope|never ?mind|forget it|scratch that|stop)\b/i.test(text.trim()) || (!trusted && /^wait\b/i.test(text.trim()))) {
           cancelPending();
           return;
         }
@@ -7116,9 +7120,7 @@ export default function App() {
         const restOfSentence = !!P.sure && !!P.unfinished && Date.now() - (P.first ?? P.started) < 8000;
         if (!trusted && !restOfSentence) {
           bb("card_add_needs_name", { chars: text.length }); // (never the words; the card is not changed)
-          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
-          setBubble(CARD_CHANGE_HOW);
-          return void setTimeout(() => setBubble((b) => (b === CARD_CHANGE_HOW ? null : b)), 5000);
+          return hintBubble(CARD_CHANGE_HOW);
         }
         const added = stripGo(text);
         bb("card_added", { was: P.text, added });
