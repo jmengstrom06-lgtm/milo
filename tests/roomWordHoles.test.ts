@@ -415,6 +415,15 @@ type World = {
   routeAnswer: { current: Record<string, unknown> | null };
 };
 /** Mount App's microphone effect on a real Ears. `waiting`: a lesson is up and he waits on the answer to `key`. */
+const ANSWER_OPEN_FN = (() => {
+  const at = APP.indexOf("answerOpenRef.current = (");
+  if (at < 0) return null;
+  const p = APP.indexOf("(", at);
+  const params = balancedJs(APP, p);
+  const arrow = APP.indexOf("=>", p + params.length + 1);
+  const open = APP.indexOf("{", arrow);
+  return `(${params}) => {${balancedJs(APP, open)}}`;
+})();
 const mount = async (o: { waiting?: boolean; key?: string; problem?: string; noPlan?: boolean; multi?: boolean } = {}): Promise<World> => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   await loadFor(EFFECT_FN);
@@ -591,7 +600,9 @@ const mount = async (o: { waiting?: boolean; key?: string; problem?: string; noP
     followUntil: ref(0),
     answerUntil: ref(0),
     offerRef: ref(null),
-    opening: ref({ answers: () => false, route: () => null, clear: noop }),
+    opening: ref({ answers: () => false, route: () => null, clear: noop, pending: () => false }),
+    answerOpenRef: ref((r: unknown, t: unknown) => void (ANSWER_OPEN_FN && (evalApp(ANSWER_OPEN_FN, env, missing) as (r: unknown, t: unknown) => unknown)(r, t))),
+    saidDoneAt: ref(0), lessonFree: ref(0), problemQ: ref(null), walkRef: ref({ open: false, at: 0 }), workedAsk: ref(null), feedOfferRef: ref(null),
     messages: [],
     messagesRef: ref([]),
     wokeAt: ref(0),
@@ -1554,7 +1565,8 @@ describe("P23 (fails on 25119a0, R4): the paper review is up, a no-name 'yes' / 
   afterEach(() => void vi.useRealTimers());
   it.each(["yes", "accept", "looks good"])("P23: room '%s': paperAccept not called, the bubble shows, the line is not routed on to the router or the chat", async (line) => {
     const w = await paperWorld();
-    await roomLine(w, line);
+    // (part A, deliberate: Milo, is said on purpose. On the reopened mic part A's gate drops a no-name line before this road, so the guard under test is reached only by a line that has the name but is still not sure: saying Milo never makes a line sure on this mic)
+    await roomLine(w, `Milo, ${line}`);
     await finish(w);
     expect(w.calls("paperAccept"), `not accepted: ${roads(w)}`).toEqual([]);
     expect(bubbles(w), `the bubble shows: ${JSON.stringify(bubbles(w))}`).toContain(PAPER_HOW);
@@ -1578,7 +1590,8 @@ describe("P24 (fails on 25119a0, R5): a research question carries its own line's
     const w = await openWorld();
     const d = deferred<unknown>();
     w.env.getRoute = (...a: unknown[]) => (w.log.push({ what: "getRoute", args: a }), d.p);
-    await (press ? pttLine : roomLine)(w, "look up who won the 1920 election");
+    // (part A, deliberate: Milo, is said on purpose. On the reopened mic part A's gate drops a no-name line before this road, so the guard under test is reached only by a line that has the name but is still not sure: saying Milo never makes a line sure on this mic)
+    await (press ? pttLine : roomLine)(w, press ? "look up who won the 1920 election" : "Milo, look up who won the 1920 election");
     await finish(w);
     expect(w.calls("getRoute").length, `the router is thinking: ${roads(w)}`).toBe(1);
     w.env.turnTrusted.current = liveAfter; // (another line was accepted while the router thought)
@@ -1740,7 +1753,8 @@ describe("P27 (fails on 25119a0, B7): a task stopped at a sign-in: a room 'ok' /
   });
   it("P27c (PINS): room 'ok': the one bubble says to press and say you're in", async () => {
     const w = await blockedWorld();
-    await roomLine(w, "ok");
+    // (part A, deliberate: Milo, is said on purpose. On the reopened mic part A's gate drops a no-name line before this road, so the guard under test is reached only by a line that has the name but is still not sure: saying Milo never makes a line sure on this mic)
+    await roomLine(w, "Milo, ok");
     await finish(w);
     expect(bubbles(w)).toContain("To pick it back up, press the mic and say you're in.");
   });
@@ -1790,7 +1804,8 @@ describe("P28c (fails on 784874f, R3-3 / B11): a job that stopped, paused, is st
   const cases = STATES.flatMap((st) => WORDS.map((wd) => [st, wd] as [string, string]));
   it.each(cases)("P28c: job %s, room '%s': jobResume is not called, the job is kept, the one bubble shows", async (status, line) => {
     const w = await jobStateWorld(status);
-    await roomLine(w, line);
+    // (part A, deliberate: Milo, is said on purpose. On the reopened mic part A's gate drops a no-name line before this road, so the guard under test is reached only by a line that has the name but is still not sure: saying Milo never makes a line sure on this mic)
+    await roomLine(w, `Milo, ${line}`);
     await finish(w);
     expect(resumed(w), `a room line resumed the ${status} job: ${roads(w)}`).toEqual([]);
     expect(milo(w, /^milo\.jobStop$/), "and did not stop it").toEqual([]);
@@ -1808,7 +1823,8 @@ describe("P28c (fails on 784874f, R3-3 / B11): a job that stopped, paused, is st
   });
   it.each(["yes", "ok sure"])("P28e (PINS): job needs_you, room '%s': the hint is TASK_YES_HOW (a press then 'yes' works: P28b)", async (line) => {
     const w = await needsYouWorld();
-    await roomLine(w, line);
+    // (part A, deliberate: Milo, is said on purpose. On the reopened mic part A's gate drops a no-name line before this road, so the guard under test is reached only by a line that has the name but is still not sure: saying Milo never makes a line sure on this mic)
+    await roomLine(w, `Milo, ${line}`);
     await finish(w);
     expect(bubbles(w)).toContain(TASK_YES_HOW);
   });

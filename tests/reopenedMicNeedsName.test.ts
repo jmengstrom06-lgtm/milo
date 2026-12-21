@@ -814,9 +814,10 @@ const settle = async (w: World) => {
 // What the tests share
 // =================================================================================================================
 const fresh = () => cloud.audio.mockClear();
-const TASK_YES_HOW = "To go ahead, say “Milo, yes”, or press the mic and say yes.";
-const DO_NEEDS_NAME_TEXT = "To have me do it, say “Milo, do it”, or tap Do it.";
-const GOOGLE_YES_HOW = "To send it, say “Milo, yes”, or press the mic and say yes.";
+// (part B final, 7c38ce4: on a mic Milo reopened himself "Milo" does not make a line sure, so every how-line says press or tap only)
+const TASK_YES_HOW = "To go ahead, press the mic and say yes.";
+const DO_NEEDS_PRESS = "To have me do it, tap Do it for me, or press the mic and say do it for me.";
+const GOOGLE_YES_HOW = "To do that, press the mic and say yes.";
 const TASK = "On the screen, put dinner at 7 pm on my calendar";
 const RQ = "who won the 1920 election";
 const ITEM = { title: "Essay 2", course: "ENGL 10803", due: "Friday" };
@@ -1618,7 +1619,7 @@ describe("T17 / T17b: 'want help doing it, want me to do it, or teach it first?'
     await roomLine(w, "do it for me");
     await settle(w);
     expect(w.calls("doItForMe"), `nothing was started: ${roads(w)}`).toEqual([]);
-    expect(said(w), "he says how").toContain("To have me do it, say “Milo, do it”, or tap Do it.");
+    expect(said(w), "he says how (press or tap only, never the name)").toContain(DO_NEEDS_PRESS);
     expect(w.env.offerRef.current, "the offer is still open").not.toBeNull();
   });
   const OFFER_ATTACKS = ["please open study", "go open study", "start a study set for chapter 3", "help me find my keys", "did you turn in the rent check"];
@@ -1785,5 +1786,182 @@ describe("the log lines of the gate carry a label and lengths, never the words (
       await pttLine(w, "open study");
       expect(gateLogs(w)).toEqual([]);
     }
+  });
+});
+
+// =================================================================================================================
+// Rows 11 and 12 (a hands task asked, a draft waits) and part B's final hints, as part A's handlers meet them
+// (SPEC2 section 2 rows 10, 11, 12 and part B1, B2, B5 at the final part B head 7c38ce4)
+// =================================================================================================================
+describe("T21: a hands task asked something (row 11): a no-name no cancels, a no-name yes never runs it, and the ask ages out after 2 minutes", () => {
+  afterEach(() => void vi.useRealTimers());
+  it("T21 'yes' 5 s after the ask: taskAnswer(true, false), runTask never, TASK_YES_HOW said once, the ask stays", async () => {
+    const { w } = await reopened((x) => askTask(x, 5000));
+    await roomLine(w, "yes");
+    await settle(w);
+    expect(w.calls("taskAnswer"), `taskAnswer(yes, not sure) ran once: ${roads(w)}`).toEqual([[true, false]]);
+    expect(ran(w), `a room yes runs nothing: ${roads(w)}`).toEqual([]);
+    expect(said(w).filter((s) => s === TASK_YES_HOW), "he says how (press only)").toEqual([TASK_YES_HOW]);
+    expect(w.env.pendingTask.current, "the question is still open for the student's own yes").toBe(TASK);
+    expect(missShown(w), "an answer is not a missed name").toBe(false);
+  });
+  it("T21 a second 'yes' in the same ask (he already said how): only the bubble, he does not say it again", async () => {
+    const { w } = await reopened((x) => {
+      askTask(x, 5000);
+      x.env.taskYesTold = { current: true };
+    });
+    await roomLine(w, "yeah sure");
+    await settle(w);
+    expect(ran(w), `runs nothing: ${roads(w)}`).toEqual([]);
+    expect(said(w).filter((s) => s === TASK_YES_HOW), "not said a second time").toEqual([]);
+    expect(bubbles(w), "shown as a hint").toContain(TASK_YES_HOW);
+  });
+  it("T21 'no' with no name cancels the ask (the safe direction), runs nothing", async () => {
+    const { w } = await reopened((x) => askTask(x, 5000));
+    await roomLine(w, "no");
+    await settle(w);
+    expect(w.calls("taskAnswer"), roads(w)).toEqual([[false, false]]);
+    expect(ran(w)).toEqual([]);
+    expect(w.env.pendingTask.current, "cancelled").toBeNull();
+    expect(said(w)).toContain("No problem, I won't.");
+  });
+  it.each(["ok cool", "sure whatever", "yes open study", "open study"])("T21 '%s' is not an answer to the task's question: nothing runs, taskAnswer is not called", async (line) => {
+    const { w } = await reopened((x) => askTask(x, 5000));
+    await roomLine(w, line);
+    await settle(w);
+    expect(w.calls("taskAnswer"), `not dispatched: ${roads(w)}`).toEqual([]);
+    expect(ran(w)).toEqual([]);
+    expect(w.calls("route"), "no router").toEqual([]);
+  });
+  it("T21b (openState reads taskAsked(), not !!pendingTask.current): asked 3 minutes ago, a room 'yes' is not an answer: taskAnswer is not called and nothing runs", async () => {
+    const { w } = await reopened((x) => askTask(x, 180_000));
+    await roomLine(w, "yes");
+    await settle(w);
+    expect(w.calls("taskAnswer"), `a stale ask is no open question: ${roads(w)}`).toEqual([]);
+    expect(w.calls("answerOpen").filter((a) => (a[0] as { q: string }).q === "task"), "no task reply was dispatched").toEqual([]);
+    expect(ran(w), roads(w)).toEqual([]);
+    expect(w.env.pendingTask.current, "taskAsked() let go of the old ask").toBeNull();
+    expect(said(w), "a room yes never gets the timed-out line (that is for the student's own yes)").not.toContain("That question timed out. Tell me again what you want.");
+  });
+  it("T21b the same for 'no' after 3 minutes: not dispatched", async () => {
+    const { w } = await reopened((x) => askTask(x, 180_000));
+    await roomLine(w, "no");
+    await settle(w);
+    expect(w.calls("taskAnswer"), roads(w)).toEqual([]);
+    expect(ran(w)).toEqual([]);
+  });
+  it("T21c (PINS: passes on main) the student's press, then 'yes': the task runs once", async () => {
+    const { w } = await reopened((x) => askTask(x, 5000));
+    await pttLine(w, "yes");
+    await settle(w);
+    expect(ran(w).length, `runTask once: ${roads(w)}`).toBe(1);
+    expect(said(w)).not.toContain(TASK_YES_HOW);
+  });
+});
+
+describe("T22: a Gmail draft or calendar event waits (row 12): a no-name no cancels, a no-name yes never sends, and the ask ages out after 60 s", () => {
+  afterEach(() => void vi.useRealTimers());
+  const draft = (x: World, ageMs: number, kind: "send" | "event" = "send") => {
+    x.env.pendingGoogle.current = kind === "send" ? { kind: "send", draftId: "draft-1", at: Date.now() - ageMs } : { kind: "event", ev: { title: "Dinner" }, at: Date.now() - ageMs };
+  };
+  it("T22 'yes' 5 s after the draft: googleVoice, nothing sent, GOOGLE_YES_HOW said once, the draft stays", async () => {
+    const { w } = await reopened((x) => draft(x, 5000));
+    await roomLine(w, "yes");
+    await settle(w);
+    expect(w.calls("googleVoice").length, `googleVoice ran: ${roads(w)}`).toBe(1);
+    expect(w.calls("googleVoice")[0][1], "with sure false").toBe(false);
+    expect(w.calls("google_send"), `not sent: ${roads(w)}`).toEqual([]);
+    expect(said(w).filter((s) => s === GOOGLE_YES_HOW), "he says how (press only)").toEqual([GOOGLE_YES_HOW]);
+    expect(w.env.pendingGoogle.current, "still waiting for a real yes").not.toBeNull();
+    expect(w.calls("route"), "the one exit: the word never reaches the router").toEqual([]);
+  });
+  it("T22 a calendar event waits: a room 'yes' adds nothing", async () => {
+    const { w } = await reopened((x) => draft(x, 5000, "event"));
+    await roomLine(w, "yes");
+    await settle(w);
+    expect(w.calls("google_event_add"), roads(w)).toEqual([]);
+    expect(w.env.pendingGoogle.current).not.toBeNull();
+  });
+  it("T22 'no' with no name cancels, nothing is sent", async () => {
+    const { w } = await reopened((x) => draft(x, 5000));
+    await roomLine(w, "no");
+    await settle(w);
+    expect(w.calls("googleVoice").length, roads(w)).toBe(1);
+    expect(w.calls("google_send")).toEqual([]);
+    expect(w.env.pendingGoogle.current, "cancelled").toBeNull();
+  });
+  it.each(["yes send it to everyone", "send it", "ok cool"])("T22 '%s': whatever the gate does with it, nothing is sent and the router never hears it", async (line) => {
+    const { w } = await reopened((x) => draft(x, 5000));
+    await roomLine(w, line);
+    await settle(w);
+    expect(w.calls("google_send"), `never sent: ${roads(w)}`).toEqual([]);
+    expect(w.calls("route"), "no router").toEqual([]);
+  });
+  it("T22 the draft is 90 s old: a room 'yes' is not an answer, googleVoice is not called", async () => {
+    const { w } = await reopened((x) => draft(x, 90_000));
+    await roomLine(w, "yes");
+    await settle(w);
+    expect(w.calls("googleVoice"), roads(w)).toEqual([]);
+    expect(w.calls("google_send")).toEqual([]);
+  });
+  it("T22 (PINS: passes on main) the student's press, then 'yes': sent once", async () => {
+    const { w } = await reopened((x) => draft(x, 5000));
+    await pttLine(w, "yes");
+    await settle(w);
+    expect(w.calls("google_send"), `sent once: ${roads(w)}`).toEqual([["draft-1"]]);
+  });
+});
+
+describe("T17c: the offer's 'do it' hint is said once per offer, then only shown (part B2 final: DO_NEEDS_PRESS, never the name)", () => {
+  afterEach(() => void vi.useRealTimers());
+  const item = { title: "Essay 2", course: "ENGL 10803", due: "Friday" };
+  it("a first 'do it for me' is said once; the offer and its buttons stay, nothing starts", async () => {
+    const { w } = await reopened((x) => (x.env.offerRef.current = { mode: "full", at: Date.now() - 3000, item }));
+    await roomLine(w, "do it for me");
+    await settle(w);
+    expect(said(w).filter((s) => s === DO_NEEDS_PRESS), "said once").toEqual([DO_NEEDS_PRESS]);
+    expect(w.calls("doItForMe"), "nothing was started").toEqual([]);
+    expect(w.calls("startHomework")).toEqual([]);
+    expect(w.env.offerRef.current, "the offer is still open").not.toBeNull();
+  });
+  it("a second one for the same offer is only a bubble", async () => {
+    const { w } = await reopened((x) => {
+      x.env.offerRef.current = { mode: "full", at: Date.now() - 3000, item };
+      x.env.offerHowTold = { current: true };
+    });
+    await roomLine(w, "just do it yourself");
+    await settle(w);
+    expect(said(w).filter((s) => s === DO_NEEDS_PRESS), "not said again").toEqual([]);
+    expect(bubbles(w), "shown as a hint").toContain(DO_NEEDS_PRESS);
+    expect(w.calls("doItForMe")).toEqual([]);
+    expect(w.env.offerRef.current, "the offer is still open").not.toBeNull();
+  });
+  it("the hint never says the name: every hint a reopened-mic reply can show says press or tap only", () => {
+    for (const h of [TASK_YES_HOW, DO_NEEDS_PRESS, GOOGLE_YES_HOW]) expect(h, `no "Milo" in: ${h}`).not.toMatch(/milo/i);
+  });
+});
+
+// =================================================================================================================
+// The shapes the builder must use (the harness finds these by their text, so a wrong spelling fails here, loudly)
+// =================================================================================================================
+describe("source shape (SPEC2 section 3.2): the harness reads App by these spellings", () => {
+  it("App declares `const openState = (): OpenState =>`, and its task field is taskAsked(), never !!pendingTask.current", () => {
+    expect(APP, "const openState = ...").toMatch(/\n\s*const openState = \(\): OpenState => \(\{/);
+    const d = declOf("openState") ?? "";
+    expect(d, "declOf finds it").not.toBe("");
+    expect(d, "task reads the 2 minute expiry").toMatch(/\btask: taskAsked\(\)/);
+    expect(d, "not the bare ref").not.toMatch(/pendingTask\.current/);
+    expect(d, "it reads refs only (no say, no bb, no state setter)").not.toMatch(/\b(?:say|bb|setBubble|setMood)\(/);
+  });
+  it("App sets `answerOpenRef.current = (` once, with a case for every reply kind", () => {
+    expect(APP.split("answerOpenRef.current = (").length - 1, "exactly one assignment").toBe(1);
+    expect(ANSWER_OPEN_FN, "the harness can read it").not.toBeNull();
+    for (const q of ["queue", "stop", "speed", "repeat", "opening", "walk", "worked", "nav", "reexplain", "lesson_line", "offer", "task", "google", "feed", "said"]) expect(ANSWER_OPEN_FN, `case ${q}`).toContain(`"${q}"`);
+  });
+  it("App declares `const stopEverything` and `const problemSetAnswer`, and the gate calls openReply(text, openState())", () => {
+    expect(declOf("stopEverything"), "stopEverything").not.toBeNull();
+    expect(declOf("problemSetAnswer"), "problemSetAnswer").not.toBeNull();
+    expect(APP).toMatch(/openReply\(text, openState\(\)\)/);
+    expect(APP).toMatch(/saidDoneAt\.current = Date\.now\(\)/);
   });
 });

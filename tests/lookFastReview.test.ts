@@ -297,7 +297,9 @@ describe("local routes that skipped the card wrongly", () => {
 
 describe("the early screenshot, the bare ask, the do-mode card, stop, and restarts", () => {
   it("only an explicit 'stop' (or a new request) drops a chat answer; mute or push-to-talk keep it on screen, quietly", () => {
-    expect(app).toMatch(/case "hush":\s*stopRun\.current\+\+;/);
+    // (part A, deliberate: SPEC2 3.2 item 4 moves the body of `case "hush"` into `const stopEverything`, and the case calls it. The pin is the same fact in either place: an explicit stop bumps stopRun first.)
+    expect(app).toMatch(/case "hush":\s*(?:stopRun\.current\+\+;|stopEverything\(\);\s*return;)/);
+    if (/case "hush":\s*stopEverything\(\)/.test(app)) expect(app).toMatch(/const stopEverything = \(\)[^{]*\{\s*stopRun\.current\+\+;/);
     expect(app).toMatch(/bb\("card_run"[^\n]*\n\s*stopRun\.current\+\+;/);
     // (Dec 8: during a lesson the quiet answer goes in his bubble instead, so the lesson stays up. Still on screen.)
     expect(app).toMatch(/if \(!voiced\(\)\) \{\s*setChatOpen\(!o\.inLesson\);[^\n]*\n\s*setBubble\(o\.inLesson \? reply\.text\.slice\(0, 400\) : null\);/);
