@@ -430,21 +430,23 @@ describe("tool registry drift guard", () => {
 
   // ---- P4: the import fence (replaces check 18) ----
   // Nothing in src/ may mention the registry except the files on this list. Today: none (tests are outside src/).
-  // B1 will allow src/renderer/runTool.ts and src/renderer/App.tsx. B-router will add src/main/brain.ts.
+  // B1 allows src/renderer/runTool.ts (it must use the registry) and src/renderer/App.tsx (it may: it builds the host and calls
+  // runTool, and needs the registry only if it imports a type or data from it). B-router will add src/main/brain.ts.
   // Never, in any slice: preload.ts (it runs sandboxed and cannot import a local module) or a listening module.
-  const IMPORT_ALLOW: string[] = [];
+  const IMPORT_ALLOW: string[] = ["src/renderer/runTool.ts"];
+  const IMPORT_OPTIONAL: string[] = ["src/renderer/App.tsx"];
   const LISTENING = ["ears", "listenFlow", "micPolicy", "answerLine", "wakeGate", "lessonDecider", "lessonLine", "bargeRule", "echo", "endOfTurn"];
   const srcFiles = () => walk(join(ROOT, "src")).map(rel).filter((f) => /\.(?:ts|tsx)$/.test(f));
   const baseOf = (f: string) => f.split("/").pop()!.replace(/\.(?:ts|tsx)$/, "");
   function importersOf(files: readonly string[], textOf: (f: string) => string): string[] {
     return files.filter((f) => f !== "src/main/toolRegistry.ts" && textOf(f).includes("toolRegistry")).sort();
   }
-  function fenceProblems(importers: readonly string[], allow: readonly string[]): string[] {
+  function fenceProblems(importers: readonly string[], allow: readonly string[], optional: readonly string[] = []): string[] {
     const problems: string[] = [];
     for (const f of importers) {
       if (f === "src/main/preload.ts") problems.push(`${f} mentions toolRegistry. The preload runs sandboxed and must never use the registry.`);
       else if (LISTENING.includes(baseOf(f))) problems.push(`${f} mentions toolRegistry. A listening module must never use the registry.`);
-      else if (!allow.includes(f)) problems.push(`${f} mentions toolRegistry but is not on the allow-list in tests/toolRegistryDrift.test.ts.`);
+      else if (!allow.includes(f) && !optional.includes(f)) problems.push(`${f} mentions toolRegistry but is not on the allow-list in tests/toolRegistryDrift.test.ts.`);
     }
     for (const f of allow) if (!importers.includes(f)) problems.push(`${f} is on the allow-list but does not mention toolRegistry. Take it off the list.`);
     return problems;
@@ -452,8 +454,8 @@ describe("tool registry drift guard", () => {
 
   it("check 18 (P4): the files that use the registry are exactly the allow-list, and never preload or a listening module", () => {
     const importers = importersOf(srcFiles(), read);
-    fail(fenceProblems(importers, IMPORT_ALLOW));
-    expect(importers).toEqual([...IMPORT_ALLOW].sort());
+    fail(fenceProblems(importers, IMPORT_ALLOW, IMPORT_OPTIONAL));
+    expect(importers.filter((f) => !IMPORT_OPTIONAL.includes(f))).toEqual([...IMPORT_ALLOW].sort());
   });
 
   it("check 18.1 (P4): the fence reads every listening module, and the runTool seam, and it catches a breach", () => {
@@ -469,6 +471,10 @@ describe("tool registry drift guard", () => {
     expect(fenceProblems(["src/renderer/runTool.ts"], [])[0]).toMatch(/not on the allow-list/);
     expect(fenceProblems([], ["src/renderer/runTool.ts"])[0]).toMatch(/on the allow-list but/);
     expect(fenceProblems(["src/renderer/runTool.ts"], ["src/renderer/runTool.ts"])).toEqual([]);
+    // an optional importer (App.tsx in B1) may be there or not, but is never required, and nothing else slips in as optional
+    expect(fenceProblems(["src/renderer/runTool.ts", "src/renderer/App.tsx"], ["src/renderer/runTool.ts"], ["src/renderer/App.tsx"])).toEqual([]);
+    expect(fenceProblems(["src/renderer/runTool.ts"], ["src/renderer/runTool.ts"], ["src/renderer/App.tsx"])).toEqual([]);
+    expect(fenceProblems(["src/renderer/other.ts"], ["src/renderer/runTool.ts"], ["src/renderer/App.tsx"])[0]).toMatch(/not on the allow-list/);
     const files2 = ["src/renderer/a.ts", "src/main/toolRegistry.ts", "src/renderer/b.ts"];
     expect(importersOf(files2, (f) => (f === "src/renderer/b.ts" || f === "src/main/toolRegistry.ts" ? 'import { x } from "../main/toolRegistry";' : ""))).toEqual(["src/renderer/b.ts"]);
   });
