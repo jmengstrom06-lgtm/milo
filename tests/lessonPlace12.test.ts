@@ -640,7 +640,7 @@ describe("B1 (App) the spoken go approves the card as it was when the student's 
     expect(w.calls("setPendingCmd"), "the card was not replaced or extended").toEqual([]);
     expect(w.calls("bb").map((a) => a[0]), "logged by label only").toContain("card_add_needs_name");
     const bubbles = w.calls("bubble").map((a) => a[0]).filter((b): b is string => typeof b === "string");
-    expect(bubbles.some((b) => /milo/i.test(b)), `a bubble that holds 'Milo' showed: ${JSON.stringify(bubbles)}`).toBe(true);
+    expect(bubbles, `the press-only bubble showed (never "Milo"): ${JSON.stringify(bubbles)}`).toContain("To change it, press the mic and say it.");
   };
   const ranOnlyTheOriginalCard = (w: World) => {
     expect(cardRuns(w), "the student's go runs exactly the original card as shown").toEqual([{ text: "open my notes", sure: true }]);
