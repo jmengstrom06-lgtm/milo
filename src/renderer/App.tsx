@@ -154,12 +154,27 @@ const WAIT_GO_NO_CARD = "I'm waiting on your answer. Tell me what you got.";
 /** How a card is approved, said when an OK can't approve it (W2 round 14 / 15: a bare yes to a card that is not sure
  *  while he waits, or a go that may not confirm it). One line for both places. */
 const CARD_GO_HOW = "Click Go, or say “Milo, go”.";
+/** A hands task asked a question and a yes with no name or press comes (B1): he says how, once per question. On a mic
+ *  Milo opened himself a spoken "Milo" does not make a line sure, so every how-line says press or tap only. */
+const TASK_YES_HOW = "To go ahead, press the mic and say yes.";
+/** A Gmail draft or a calendar event waits on a yes and the yes has no name or press (B5): once per draft. */
+const GOOGLE_YES_HOW = "To do that, press the mic and say yes.";
 /** A card up and a line with no name or press that would change it (reopened mic, B4): he leaves the card as shown. */
-/** A hands task asked a question and a yes with no name or press comes (B1): he says how, once per question. */
-const TASK_YES_HOW = "To go ahead, say “Milo, yes”, or press the mic and say yes.";
-/** A Gmail draft or a calendar event waits on a yes and the yes has no name or press (B5). */
-const GOOGLE_YES_HOW = "To send it, say “Milo, yes”, or press the mic and say yes.";
-const CARD_CHANGE_HOW = "To change it, say “Milo, ...” or press the mic.";
+const CARD_CHANGE_HOW = "To change it, press the mic and say it.";
+/** The offer is up and a "do it for me" with no press comes (B2): once per offer. (the sweep text stays as it is.) */
+const DO_NEEDS_PRESS = "To have me do it, tap Do it for me, or press the mic and say it.";
+/** His buttons are up and a spoken pick comes with no press (R1): he leaves them as they are. */
+const PICK_HOW = "To pick one, tap it, or press the mic and say it.";
+/** A draft waits on an email address and the address has no press (B9): once per ask. */
+const ADDR_HOW = "To give the address, press the mic and say it.";
+/** The paper review is up and an accept with no press comes (B6). */
+const PAPER_ACCEPT_HOW = "To accept it, press the mic and say yes.";
+/** The paper review is up and a save or an export with no press comes (B10). */
+const PAPER_DO_HOW = "To do that, press the mic and say it.";
+/** A task stopped at a sign-in and an "ok, I'm in" with no press comes (B7). */
+const SIGNIN_HOW = "To pick it back up, press the mic and say you're in.";
+/** A yes comes after the hands task's question ran out (R6). */
+const TASK_TIMED_OUT = "That question timed out. Tell me again what you want.";
 /** A bare yes / ok: while he waits, never the go of a card that is not sure (W2 round 14: only a go word or a click). */
 const BARE_OK = /^(?:yes|yeah|yep|yup|yes please|sure|ok|okay|alright|all right)[.!]*$/i;
 /** A spoken OK to the "Got it" card ("copy that" only with a card up: with none it is the copy command). */
@@ -682,7 +697,7 @@ export default function App() {
   // A chat answer started early (while the card counted down), used if the router agrees it's chat.
   const earlyChat = useRef<{ key: string; history: string; s: ChatStream; at: number } | null>(null);
   const researchStart = useRef<{ q: string; at: number; sure?: boolean } | null>(null); // so a second half can be added
-  const startResearchRef = useRef<(q: string, spoken?: boolean, followUp?: boolean) => void>(() => {});
+  const startResearchRef = useRef<(q: string, spoken?: boolean, followUp?: boolean, sure?: boolean) => void>(() => {});
   const researchThread = useRef<{ q: string; a: string }[]>([]); // earlier questions in this research box
   const researchTop = useRef<string | null>(null); // the page showing in the box
   const [researchTurns, setResearchTurns] = useState<{ q: string; a: string }[]>([]);
@@ -734,10 +749,14 @@ export default function App() {
   const pendingTask = useRef<string | null>(null);
   const taskAskAt = useRef(0); // when the hands task asked its question (a yes more than 2 minutes later runs nothing)
   const taskYesTold = useRef(false); // he has said how to go ahead for this question
+  const taskLapsed = useRef(false); // the question ran out and a yes has not been told so yet (R6)
   const TASK_ASK_MS = 120e3;
   /** A hands task is waiting on a yes or no, and asked less than 2 minutes ago (an older ask is dropped here). */
   const taskAsked = () => {
-    if (pendingTask.current && Date.now() - taskAskAt.current > TASK_ASK_MS) pendingTask.current = null;
+    if (pendingTask.current && Date.now() - taskAskAt.current > TASK_ASK_MS) {
+      pendingTask.current = null;
+      taskLapsed.current = Date.now() - taskAskAt.current < 10 * 60e3; // (a yes a long time later is not about it)
+    }
     return !!pendingTask.current;
   };
   const blockedTask = useRef<{ task: string; at: number } | null>(null); // waiting for the student to sign in
@@ -2029,11 +2048,12 @@ export default function App() {
         pendingTask.current = task;
         taskAskAt.current = Date.now();
         taskYesTold.current = false;
+        taskLapsed.current = false;
         setMood("happy");
         await say(r.text);
         taskAskAt.current = Date.now(); // (the clock starts when he finished asking)
         setBubble(null);
-        if (/\?\s*$/.test(r.text)) waitForAnswer(); // a yes/no question: ding, then just say yes
+        if (/\?\s*$/.test(r.text)) waitForAnswer(); // a yes/no question: ding, then press the mic and say yes or no
         else listen();
         return false;
       }
@@ -2127,6 +2147,14 @@ export default function App() {
   const answerTimer = useRef<number | undefined>(undefined);
   const [answering, setAnswering] = useState<string | false>(false); // the hint on the glowing tag
   const pendingAddr = useRef<{ request: string; name: string; at: number } | null>(null);
+  /** One short hint on screen, for 5 seconds, and nothing else changes (a line that is not surely the student's). */
+  const hintBubble = (msg: string) => {
+    setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+    setBubble(msg);
+    setTimeout(() => setBubble((b) => (b === msg ? null : b)), 5000);
+  };
+  const offerHowTold = useRef(false); // he has said how to have him do it for this offer (B2: once per offer)
+  const googleYesTold = useRef(false); // he has said how to send this draft / add this event (B5: once per draft)
   const ANSWER_MS = 8000;
   const answerTick = useRef(() => {});
   answerTick.current = () => {
@@ -2142,7 +2170,7 @@ export default function App() {
     bb("answer_window_end", { why: "no answer" });
     setMood((m) => (m === "listening" ? "idle" : m));
   };
-  const waitForAnswer = (hint = "say yes or no") => {
+  const waitForAnswer = (hint = "press the mic and say yes or no") => {
     answerUntil.current = Date.now() + ANSWER_MS;
     followUntil.current = Math.max(followUntil.current, answerUntil.current);
     setAnswering(hint);
@@ -2179,14 +2207,17 @@ export default function App() {
     setMood("thinking");
     setBubble("Writing it…");
     void window.milo.google.draft(request).then((r) => {
-      if (r.ok && r.draftId) pendingGoogle.current = { kind: "send", draftId: r.draftId, at: Date.now() };
+      if (r.ok && r.draftId) {
+        pendingGoogle.current = { kind: "send", draftId: r.draftId, at: Date.now() };
+        googleYesTold.current = false; // (a new draft: he says how once more)
+      }
       if (!r.ok && r.needAddress) pendingAddr.current = { request, name: r.needAddress, at: Date.now() };
       setMood(r.ok ? "happy" : "thinking");
       showProof(r);
       say(r.text).then(() => {
         setBubble(null);
         if (r.ok && pendingGoogle.current) waitForAnswer();
-        else if (pendingAddr.current) waitForAnswer("say their email");
+        else if (pendingAddr.current) waitForAnswer("press the mic and say their email");
       });
     });
   };
@@ -2195,6 +2226,11 @@ export default function App() {
     const pa = pendingAddr.current;
     if (pa && Date.now() - pa.at < 60e3) {
       const addr = spokenEmail(text);
+      if (addr && !sure) {
+        // (B9: an address is only taken from a line surely the student's; the ask stays, he says how once)
+        bb("addr_needs_press", {});
+        return hintBubble(ADDR_HOW), true;
+      }
       if (addr) {
         endAnswer("address");
         pendingAddr.current = null;
@@ -2216,7 +2252,13 @@ export default function App() {
     if (pg && Date.now() - pg.at < 60e3) {
       const ans = parseAnswer(t);
       if (ans === "yes") {
-        if (!sure) return void say(GOOGLE_YES_HOW).then(() => setBubble(null)), true; // (the draft stays; only a yes surely his sends it)
+        if (!sure) {
+          // (the draft stays; only a yes surely his sends it. He says how once per draft, then only shows it)
+          bb("google_yes_needs_press", {});
+          if (googleYesTold.current) return hintBubble(GOOGLE_YES_HOW), true;
+          googleYesTold.current = true;
+          return void say(GOOGLE_YES_HOW).then(() => setBubble(null)), true;
+        }
         endAnswer("yes");
         pendingGoogle.current = null;
         setMood("thinking");
@@ -2285,7 +2327,10 @@ export default function App() {
     else if (ga.do === "draft") startDraft(ga.request); else if (ga.do === "event") {
       setMood("thinking");
       void window.milo.google.eventParse(ga.request).then((r) => {
-        if (r.ok && r.ev) pendingGoogle.current = { kind: "event", ev: r.ev, at: Date.now() };
+        if (r.ok && r.ev) {
+          pendingGoogle.current = { kind: "event", ev: r.ev, at: Date.now() };
+          googleYesTold.current = false;
+        }
         setMood(r.ok ? "happy" : "thinking");
         say(r.text).then(() => {
           setBubble(null);
@@ -2338,12 +2383,17 @@ export default function App() {
     return true;
   };
   /** Voice for jobs: "stop", "keep going", "yes go ahead", "what are you doing". */
-  const jobVoice = (text: string): boolean => {
+  const jobVoice = (text: string, sure: boolean): boolean => {
     const t = text.toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
     const j = jobRef.current;
     // after "sign in for me": "ok I'm in" picks the task back up
     const bt = blockedTask.current;
     if (bt && Date.now() - bt.at < 15 * 60e3 && !(j && ["needs_you", "stuck"].includes(j.status)) && /^(keep going|continue|i'?m in|i'?m signed in|signed in|done|ok(ay)?|go( ahead)?|all set|got it|go on|try (it )?again)\b/.test(t)) {
+      // (B7: only a line surely the student's picks the task back up; any other keeps it waiting, with one hint)
+      if (!sure) {
+        bb("blocked_needs_press", {});
+        return hintBubble(SIGNIN_HOW), true;
+      }
       blockedTask.current = null;
       setBubble("Picking it back up…");
       void runTask(bt.task, true);
@@ -2360,6 +2410,11 @@ export default function App() {
       return true;
     }
     if (j?.status === "needs_you" && /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/.test(t)) {
+      // (B8: only a line surely the student's approves the job; any other leaves it waiting, with one hint)
+      if (!sure) {
+        bb("job_yes_needs_press", {});
+        return hintBubble(TASK_YES_HOW), true;
+      }
       setBubble("Going!");
       void window.milo.jobResume(true);
       return true;
@@ -2558,6 +2613,7 @@ export default function App() {
     setBubble(null);
     const item = preset ?? { title: r.data.title, course: r.data.course, due: r.data.due };
     offerRef.current = { item, at: Date.now(), mode: "do_only" };
+    offerHowTold.current = false;
   };
   /** "Write a 5 page paper on…": Milo plans, finds real sources, and writes it into a Google Doc live. */
   const paperTopic = useRef<{ base: string; at: number } | null>(null);
@@ -3333,6 +3389,7 @@ export default function App() {
     setMood("happy");
     bb("assign_choose", { course: item.course });
     offerRef.current = { item, at: Date.now(), mode: "full" };
+    offerHowTold.current = false;
     setOffer({
       seen: `${item.title}${item.course ? ` · ${item.course}` : ""}`,
       options: [
@@ -3356,12 +3413,15 @@ export default function App() {
     if (o.mode === "do_only" && !sure) return false; // (not a question he asked: a line with no name or press is not its answer)
     const a = parseOfferAnswer(text);
     if (!a || (o.mode === "do_only" && a !== "do" && a !== "do_submit" && a !== "teach")) {
-      if (o.mode === "full") offerRef.current = null; // they said something else: drop the offer, do what they said
+      if (o.mode === "full" && sure) offerRef.current = null; // they said something else: drop the offer, do what they said (R1: a line that is not surely his never drops it)
       return false;
     }
     if ((a === "do" || a === "do_submit") && !sure) {
       bb("offer_do_needs_name", { mode: o.mode });
-      void say(DO_NEEDS_NAME).then(() => setBubble(null));
+      // (R3: he says how once per offer, then only shows it)
+      if (offerHowTold.current) return hintBubble(DO_NEEDS_PRESS), true;
+      offerHowTold.current = true;
+      void say(DO_NEEDS_PRESS).then(() => setBubble(null));
       return true; // (the offer and its buttons stay)
     }
     offerRef.current = null;
@@ -4742,7 +4802,7 @@ export default function App() {
   };
 
   // ---- research panel -------------------------------------------------------------
-  const startResearch = (q: string, spoken = true, followUp = false) => {
+  const startResearch = (q: string, spoken = true, followUp = false, sure?: boolean) => {
     progress.current.answered(); // (something shows right away: no progress line)
     kitRef.current?.close();
     if (!followUp || !researchQ) {
@@ -4764,7 +4824,8 @@ export default function App() {
     // Let the panel mount (and start listening for events) before research begins.
     const history = researchThread.current.slice(-4);
     setTimeout(() => window.milo.research(q, history), 60);
-    researchStart.current = { q, at: Date.now(), sure: !spoken || turnTrusted.current };
+    // (R5: the line's own trust when the caller has it, never the live read: a router answer can come after another line)
+    researchStart.current = { q, at: Date.now(), sure: sure ?? (!spoken || turnTrusted.current) };
   };
   startResearchRef.current = startResearch;
   const closeResearch = () => {
@@ -5154,7 +5215,7 @@ export default function App() {
     if (!yes) return void ((pendingTask.current = null), say("No problem, I won't.").then(() => setBubble(null)));
     if (sure) return void runTask(`${pendingTask.current}\n(The student said yes, go ahead with what you asked about.)`);
     bb("task_yes_needs_name", {}); // (fail closed: the task stays asked, nothing runs)
-    if (taskYesTold.current) return void (setBubble(TASK_YES_HOW), setTimeout(() => setBubble((b) => (b === TASK_YES_HOW ? null : b)), 5000));
+    if (taskYesTold.current) return hintBubble(TASK_YES_HOW);
     taskYesTold.current = true;
     void say(TASK_YES_HOW).then(() => setBubble(null));
   };
@@ -5213,17 +5274,33 @@ export default function App() {
     // the paper panel is waiting: "accept" / "keep it" writes it, "cancel" closes it
     if (paperRef.current?.phase === "review") {
       const a = text.trim().toLowerCase().replace(/^(?:hey |ok |okay )?milo[,.!]?\s*/, "");
-      if (sureTurn && /^(?:yes|yeah|yep|sure|ok(?:ay)?|accept|keep (?:it|them|all|those)|apply|do it|looks good|go ahead|perfect|great|save (?:it|that)|put (?:it|them) in|that'?s good)\b/.test(a) && a.split(/\s+/).length <= 8) {
+      if (/^(?:yes|yeah|yep|sure|ok(?:ay)?|accept|keep (?:it|them|all|those)|apply|do it|looks good|go ahead|perfect|great|save (?:it|that)|put (?:it|them) in|that'?s good)\b/.test(a) && a.split(/\s+/).length <= 8) {
+        if (!sureTurn) {
+          // (R4: a line that is not surely his writes nothing, gets one hint, and goes no further)
+          bb("paper_accept_needs_press", {});
+          return hintBubble(PAPER_ACCEPT_HOW);
+        }
         bb("route_instant", { text, kind: "paper_accept" });
         return void paperAccept();
       }
       if (/^(?:no|nope|cancel|never ?mind|close(?: it| that| this)?|don'?t|forget it|stop)\b/.test(a) && a.split(/\s+/).length <= 6) {
+        // (B10: closing is the safe direction only for a whole-line bare word; "no wait add a conclusion" with no press is not)
+        if (!sureTurn && !/^(?:no|nope|cancel|never ?mind|close(?: it| that| this)?|forget it|stop)[.!]*$/.test(a)) {
+          bb("paper_cancel_needs_press", {});
+          return hintBubble(PAPER_DO_HOW);
+        }
         bb("route_instant", { text, kind: "paper_cancel" });
         setPaper(null);
         return void say("Okay, I left your paper as it was.").then(() => setBubble(null));
       }
-      if (/^(?:save|export)\b.*\bword\b/.test(a)) return void paperExport("word");
-      if (/^(?:save|export|make)\b.*\bgoogle\b/.test(a)) return void paperExport("google");
+      if (/^(?:save|export)\b.*\bword\b/.test(a) || /^(?:save|export|make)\b.*\bgoogle\b/.test(a)) {
+        // (B10: a save or an export writes into the student's account: only from a line surely his)
+        if (!sureTurn) {
+          bb("paper_export_needs_press", {});
+          return hintBubble(PAPER_DO_HOW);
+        }
+        return void paperExport(/^(?:save|export)\b.*\bword\b/.test(a) ? "word" : "google");
+      }
     }
     // Right after a worksheet: "you missed 7 and 8", "number 4 is wrong", "you didn't put my name" = go back over it
     if (Date.now() - sweepDoneAt.current < 15 * 60e3 && /\b(didn'?t|did not|missed|forgot|skipped|wrong|incorrect|look (back|over)|go back|fix|redo|again)\b/i.test(text) && /\b(number|question|name|answer|blank|\d+|those|them|it)\b/i.test(text)) {
@@ -5278,8 +5355,15 @@ export default function App() {
     }
     if (offerAnswer(text, sureTurn)) return;
     // Milo's buttons are up ("help me with bio" → three choices): "the first one" / "quiz me" picks one
+    // (R1: only a line surely the student's picks one or drops them. Any other that reads as a pick changes nothing and
+    // gets one hint; any other line leaves them up and goes on)
     const chips = chipsRef.current;
-    if (chips) {
+    if (chips && !sureTurn) {
+      if (pickSpoken(text, chips.options) >= 0) {
+        bb("chip_pick_needs_press", {});
+        return hintBubble(PICK_HOW);
+      }
+    } else if (chips) {
       chipsRef.current = null;
       const i = pickSpoken(text, chips.options);
       if (i >= 0) return pickOffer(chips.options[i]);
@@ -5363,8 +5447,15 @@ export default function App() {
         return;
       }
     }
-    if (jobVoice(text)) return;
+    if (jobVoice(text, sureTurn)) return;
     if (googleVoice(text, sureTurn)) return;
+    // (R6: his own yes after the hands task's question ran out: he says so, once, and nothing runs)
+    if (sureTurn && taskLapsed.current && /^(?:yes|yeah|yep|yup|yes please|sure)[.!]*$/i.test(text.trim())) {
+      taskLapsed.current = false;
+      bb("task_yes_expired", {});
+      void say(TASK_TIMED_OUT).then(() => setBubble(null));
+      return;
+    }
     // Grade forecaster: "what do I need on the final for a B in stats?"
     const fc = parseForecast(text);
     if (fc) {
@@ -6166,7 +6257,7 @@ export default function App() {
         return;
       }
       case "research":
-        startResearch(rt.question?.trim() || text, spoken, !!researchQ && rt.followUp === true);
+        startResearch(rt.question?.trim() || text, spoken, !!researchQ && rt.followUp === true, sureLine);
         return;
       case "task":
         if (local.kind === "chain") runChain(local.steps, spoken, sureLine);
@@ -7012,6 +7103,12 @@ export default function App() {
           return;
         }
         if (/^(cancel|no|nope|never ?mind|forget it|scratch that|stop)\b/i.test(text.trim())) {
+          // (R7: with no name or press only the WHOLE line "no" / "cancel" / "stop" cancels (the safe direction); "no, I
+          // meant open the dictionary" or "stop the card and email bob" changes nothing and gets the one hint)
+          if (!trusted && !/^(cancel|no|nope|never ?mind|forget it|scratch that|stop)[.!,\s]*$/i.test(text.trim())) {
+            bb("card_add_needs_name", { chars: text.length }); // (never the words; the card is not changed)
+            return hintBubble(CARD_CHANGE_HOW);
+          }
           cancelPending();
           return;
         }
