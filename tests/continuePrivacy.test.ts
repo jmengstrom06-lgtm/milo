@@ -324,6 +324,15 @@ const EFFECT_FN = (() => {
   const open = APP.indexOf("{", arrow);
   return `() => {${balancedJs(APP, open)}}`;
 })();
+const ANSWER_OPEN_FN = (() => {
+  const at = APP.indexOf("answerOpenRef.current = (");
+  if (at < 0) return null;
+  const p = APP.indexOf("(", at);
+  const params = balancedJs(APP, p);
+  const arrow = APP.indexOf("=>", p + params.length + 1);
+  const open = APP.indexOf("{", arrow);
+  return `(${params}) => {${balancedJs(APP, open)}}`;
+})();
 const handleBody = (() => {
   const a = EFFECT_FN.indexOf("const handle = async (");
   const b = EFFECT_FN.indexOf("heardRef.current =", a);
@@ -563,7 +572,9 @@ const mount = async (o: { waiting?: boolean; key?: string; problem?: string; noP
     followUntil: ref(0),
     answerUntil: ref(0),
     offerRef: ref(null),
-    opening: ref({ answers: () => false, route: () => null, clear: noop }),
+    opening: ref({ answers: () => false, route: () => null, clear: noop, pending: () => false }),
+    answerOpenRef: ref((r: unknown, t: unknown) => void (ANSWER_OPEN_FN && (evalApp(ANSWER_OPEN_FN, env, missing) as (r: unknown, t: unknown) => unknown)(r, t))),
+    saidDoneAt: ref(0), lessonFree: ref(0), problemQ: ref(null), walkRef: ref({ open: false, at: 0 }), workedAsk: ref(null), feedOfferRef: ref(null),
     messages: [],
     messagesRef: ref([]),
     wokeAt: ref(0),
