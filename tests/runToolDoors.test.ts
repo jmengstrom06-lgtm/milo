@@ -33,6 +33,7 @@ vi.mock("../src/main/gateway", async (orig) => {
 vi.mock("../src/main/blackbox", () => ({ log: () => {}, onLog: () => {} }));
 
 import { Ears } from "../src/renderer/ears";
+import { MISS_HINT } from "../src/renderer/listenFlow";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = readFileSync(resolve(ROOT, "src/renderer/App.tsx"), "utf8");
@@ -1015,7 +1016,7 @@ const MILO_SIDE: { door: string; line: string; answer: Record<string, unknown> |
   { door: "in_app", line: "give me practice problems on derivatives", answer: { kind: "in_app", app: "study", request: "give me practice problems on derivatives" } },
 ];
 
-describe("T5 (P6, ruled Dec 21): a no-name line on the reopened mic behaves as on main; hands-free holds it; a sure line reaches the handler once", () => {
+describe("T5 (P6, ruled Dec 21; reopened-mic fix): a no-name line on the reopened mic starts nothing; hands-free holds it; a line with the name, and a sure line, reach the handler once", () => {
   afterEach(() => void vi.useRealTimers());
 
   it("hands-free (always): a no-name room line is held on the Mac: nothing is heard, sent, routed or opened", async () => {
@@ -1038,60 +1039,45 @@ describe("T5 (P6, ruled Dec 21): a no-name line on the reopened mic behaves as o
     }
   });
 
-    // CHARACTERIZATION (SPEC.md T5 ruling of Dec 21). These are the lines main runs on the mic Milo reopened himself (mode
-  // "once", auto): not trusted, no name. "open study" skips the card; the other two go on the card, count down, and go to the
-  // router. All three then open the kit. That is how main behaves today (a finding reported to Jake), and B1 must not change
-  // it: this test passes on main AND after B1. It pins what the student gets (kit.open("study", ...) once) and exactly what
-  // leaves the renderer (convo.resolve, Home base's echo and, for the two router lines, the router), and no live audio.
-  const SAME_AS_MAIN: Record<string, { opens: unknown[][]; ipc: unknown[][] }> = {
-    fastDecide: {
-      opens: [["study", "", undefined]],
-      ipc: [["convo", "open study", "https://portal.example.test", null], ["milo", "milo.home.echo", "heard", "open study"]],
-    },
-    kit: {
-      opens: [["study", "make me a study set for chapter 3", undefined]],
-      ipc: [
-        ["convo", "make me a study set for chapter 3", "https://portal.example.test", null],
-        ["milo", "milo.home.echo", "heard", "make me a study set for chapter 3"],
-        ["getRoute", "make me a study set for chapter 3"],
-      ],
-    },
-    in_app: {
-      opens: [["study", "give me practice problems on derivatives", undefined]],
-      ipc: [
-        ["convo", "give me practice problems on derivatives", "https://portal.example.test", null],
-        ["milo", "milo.home.echo", "heard", "give me practice problems on derivatives"],
-        ["getRoute", "give me practice problems on derivatives"],
-      ],
-    },
-  };
-  it("CHARACTERIZATION: a no-name line on the reopened mic opens the study kit once and sends exactly what main sends (same before and after B1)", async () => {
+  // (reopened-mic fix, ruled Dec 21: D1 yes: this was a CHARACTERIZATION of main, "a no-name line on the reopened mic opens the
+  // kit". That is the finding the fix closes, so it is flipped on purpose (a deliberate behavior change, not a test repair).)
+  // The lines are the ones main ran on the mic Milo reopened himself (mode "once", auto): not trusted, no name. Now each one
+  // starts nothing: no kit, no handler, no IPC (no convo.resolve, no Home base echo, no router), no card, no route; the
+  // student sees MISS_HINT and the log gets only the label with the length.
+  it("a no-name line on the reopened mic starts nothing: no kit, no IPC, no route, no card; it shows MISS_HINT and logs only its length", async () => {
     for (const m of MILO_SIDE) {
       fresh();
-      const w = await world();
-      w.routeAnswer.current = m.answer;
-      watchHost(w);
-      await setMode(w.e, "once", { auto: true });
-      await flush();
-      await roomLine(w, m.line);
-      await settle(w);
-      const want = SAME_AS_MAIN[m.door];
-      expect(kitOpens(w), `${m.door}: the kit opens once, with the same request, as on main: ${roads(w)}`).toEqual(want.opens);
-      const ipc = w.log.filter((l) => ["milo", "convo", "getRoute", "ai_route"].includes(l.what)).map((l) => [l.what, ...l.args]);
-      expect(ipc, `${m.door}: exactly the IPC main makes, no more, no less`).toEqual(want.ipc);
-      expect(cloud.audio.mock.calls.length, `${m.door}: no live audio is sent`).toBe(0);
-      vi.useRealTimers();
-    }
-  });
-
-  it("an untrusted line carries its own sure=false into the shared call, and the kit still opens once (the gates upstream decide, not runTool)", async () => {
-    for (const m of MILO_SIDE) {
       const w = await world();
       w.routeAnswer.current = m.answer;
       const host = watchHost(w);
       await setMode(w.e, "once", { auto: true });
       await flush();
       await roomLine(w, m.line);
+      await settle(w);
+      expect(host, `${m.door}: no study handler: ${roads(w)}`).toEqual([]);
+      expect(kitOpens(w), `${m.door}: the kit does not open: ${roads(w)}`).toEqual([]);
+      const ipc = w.log.filter((l) => ["milo", "convo", "getRoute", "ai_route"].includes(l.what)).map((l) => [l.what, ...l.args]);
+      expect(ipc, `${m.door}: nothing leaves the renderer (no convo.resolve, no home.echo, no getRoute)`).toEqual([]);
+      expect(w.calls("route"), `${m.door}: no route`).toEqual([]);
+      expect(w.calls("runPending"), `${m.door}: no runPending`).toEqual([]);
+      expect(w.calls("setPendingCmd"), `${m.door}: no card`).toEqual([]);
+      expect(w.calls("bubble").some((a) => a[0] === MISS_HINT), `${m.door}: the hint bubble shows`).toBe(true);
+      expect(w.calls("bb").find((a) => a[0] === "reopened_needs_name")?.[1], `${m.door}: only the length is logged`).toEqual({ chars: m.line.length });
+      expect(cloud.audio.mock.calls.length, `${m.door}: no live audio is sent`).toBe(0);
+      vi.useRealTimers();
+    }
+  });
+
+  // (reopened-mic fix: the line now says the name. A no-name line never reaches the handler any more, so this keeps the
+  // test's point, that the shared call carries the line's own sure=false and the gates upstream decide, with the name said.)
+  it("a line said with the name on the reopened mic carries its own sure=false into the shared call, and the kit still opens once (the gates upstream decide, not runTool)", async () => {
+    for (const m of MILO_SIDE) {
+      const w = await world();
+      w.routeAnswer.current = m.answer;
+      const host = watchHost(w);
+      await setMode(w.e, "once", { auto: true });
+      await flush();
+      await roomLine(w, `Milo, ${m.line}`); // (reopened-mic fix: the line now says the name)
       await settle(w);
       expect(host.map((c) => c.tool), `${m.door}: reached the study handler once: ${roads(w)}`).toEqual(["study"]);
       expect(host[0].ctx, `${m.door}: ctx`).toEqual({ via: m.door === "fastDecide" ? "voice" : "route", sure: false, spoken: true });

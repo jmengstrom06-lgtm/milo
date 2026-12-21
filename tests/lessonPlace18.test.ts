@@ -727,7 +727,7 @@ const refusedRoomSweep = async () => {
   const w = await mount();
   await setMode(w.e, "once", { auto: true });
   await flush();
-  await roomLine(w, "do the whole worksheet");
+  await roomLine(w, "Milo, do the whole worksheet"); // (reopened-mic fix: setup line now says the name)
   await cardCountsDown(w);
   expect(sweeps(w), `the room line runs no sweep: ${roads(w)}`).toBe(0);
   expect(saysOf(w), "it is refused with SWEEP_NEEDS_NAME").toContain(SWEEP_LINE);
