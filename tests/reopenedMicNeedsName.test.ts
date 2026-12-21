@@ -694,6 +694,10 @@ const mount = async (o: { waiting?: boolean; key?: string; problem?: string; noP
     workedAsk: ref(null),
     feedOfferRef: ref(null),
     pendingAddr: ref(null),
+    // (round 2: the free-text asks, and when his last line STARTED: R2-2, R2-4)
+    paperTopic: ref(null),
+    lectureClassAsk: ref(null),
+    saidStartAt: ref(0),
     chipsRef: ref(null),
     lookRef: ref(rec("look", async () => {})),
     setMode: rec("setMode"),
@@ -1766,12 +1770,14 @@ describe("the log lines of the gate carry a label and lengths, never the words (
     ["repeat", "repeat that", (w: World) => hisLine(w, "Here is your due list.")],
     ["offer", "help me", (w: World) => (w.env.offerRef.current = { mode: "full", at: Date.now() - 2000, item: { title: "Essay 2", course: "ENGL", due: "Friday" } })],
     ["said", "yes", (w: World) => hisLine(w, "Want me to draft it?")],
-  ])("reopened_reply (%s): exactly { q, chars }, and no word of the line anywhere in it", async (q, line, setup) => {
+  ])("reopened_reply (%s): exactly { kind, chars }, and no word of the line anywhere in it", async (q, line, setup) => {
     const { w } = await reopened((x) => setup(x));
     await roomLine(w, line);
     const logs = gateLogs(w);
     expect(logs.map((a) => a[0]), `one reply logged: ${roads(w)}`).toEqual(["reopened_reply"]);
-    expect(logs[0][1], "q and chars only").toEqual({ q, chars: line.length });
+    // (round 2, R2-5, deliberate: the label key is "kind", not "q". The quiet log keeps a label only under a label key
+    // (src/main/blackbox.ts LABEL_KEYS has "kind", not "q"), so "q" was logged as "(11 chars)")
+    expect(logs[0][1], "kind and chars only").toEqual({ kind: q, chars: line.length });
     expect(JSON.stringify(logs[0]).toLowerCase(), "no word of the line").not.toMatch(new RegExp(`"${line.replace(/'/g, "'")}"`, "i"));
   });
   it("a line with the name, or after a press, logs none of the gate labels", async () => {
@@ -1963,5 +1969,372 @@ describe("source shape (SPEC2 section 3.2): the harness reads App by these spell
     expect(declOf("problemSetAnswer"), "problemSetAnswer").not.toBeNull();
     expect(APP).toMatch(/openReply\(text, openState\(\)\)/);
     expect(APP).toMatch(/saidDoneAt\.current = Date\.now\(\)/);
+  });
+});
+
+// =================================================================================================================
+// ROUND 2 (PR #207, brief /home/claude/privacy/A-ROUND2.md): R2-2 free-text asks, R2-3 press-only hints, R2-4 a question
+// counts only when his line finished, R2-5 the log label survives the quiet log.
+//
+// Names the builder must use (App.tsx, exactly):
+//   const FREE_TEXT_HOW = "To answer that, press the mic and say it.";   (App.tsx, next to TASK_YES_HOW)
+//   const saidStartAt = useRef(0);   set in say(), beside lastSaid.current = text (not for progress lines):
+//                                    saidStartAt.current = Date.now();   openState reads it (R2-4)
+//   OPENING_SURE_DO (src/main/lessonParts.ts), keeps its name:  "To do it, tap Do it, or press the mic and say do it."
+//   DO_NEEDS_NAME   (src/main/lessonDecider.ts), keeps its name: "To have me do it, tap Do it for me, or press the mic and say do it for me."
+//   bb("reopened_reply", { kind: <reply kind>, chars: <length> })       (key "kind", not "q": R2-5)
+// =================================================================================================================
+const FREE_TEXT_HOW = "To answer that, press the mic and say it.";
+const ADDR_HOW = "To give the address, press the mic and say it.";
+
+/** The real say() of App does three things the recorder does not: lastSaid, when it started and when it finished. The
+ *  hint he says is his last line, and it is no question. (So a second room "yes" sees a last line with no "?".) */
+const realSay = (w: World) => {
+  const rec = w.env.say as (...a: unknown[]) => unknown;
+  w.env.say = (...a: unknown[]) => {
+    const r = rec(...a);
+    w.env.lastSaid.current = String(a[0]);
+    w.env.saidStartAt.current = Date.now();
+    w.env.saidDoneAt.current = Date.now();
+    return r;
+  };
+};
+type FreeAsk = {
+  name: string;
+  /** what he last said (it ends in a question mark) */
+  ask: string;
+  /** the ask is open, made `ageMs` ago */
+  set: (w: World, ageMs?: number) => void;
+  open: (w: World) => boolean;
+  /** how long the ask stays open for App's own consumer, in ms */
+  window: number;
+  /** a line that answers it, as a press says it, and what the effect must be */
+  answer: string;
+  named: string;
+  pressedEffect: (w: World) => boolean;
+};
+const miloCalls = (w: World, path: RegExp) => w.log.filter((l) => l.what === "milo" && path.test(String(l.args[0])));
+const FREE_ASKS: FreeAsk[] = [
+  {
+    name: "paperTopic",
+    ask: "Sure. What's it about?",
+    set: (w, age = 2000) => void (w.env.paperTopic.current = { base: "write a paper", at: Date.now() - age }),
+    open: (w) => w.env.paperTopic.current !== null,
+    window: 90_000,
+    answer: "the french revolution",
+    named: "Milo, the french revolution",
+    pressedEffect: (w) => w.calls("startPaper").length === 1 && String(w.calls("startPaper")[0][0]) === "write a paper on the french revolution",
+  },
+  {
+    name: "lectureClassAsk",
+    ask: "Which class was that?",
+    set: (w, age = 2000) => void (w.env.lectureClassAsk.current = { id: "lec-1", at: Date.now() - age }),
+    open: (w) => w.env.lectureClassAsk.current !== null,
+    window: 120_000,
+    answer: "stats",
+    named: "Milo, stats",
+    pressedEffect: (w) => miloCalls(w, /^milo\.lecture\.file$/).length === 1 && miloCalls(w, /^milo\.lecture\.file$/)[0].args[1] === "lec-1" && miloCalls(w, /^milo\.lecture\.file$/)[0].args[2] === "stats",
+  },
+  {
+    name: "pendingAddr",
+    ask: "I couldn't find Sarah's email. What's their address?",
+    set: (w, age = 2000) => void (w.env.pendingAddr.current = { request: "email sarah about the project", name: "Sarah", at: Date.now() - age }),
+    open: (w) => w.env.pendingAddr.current !== null,
+    window: 60_000,
+    answer: "sarah at example dot com",
+    named: "Milo, sarah at example dot com",
+    pressedEffect: (w) => w.calls("startDraft").length === 1 && String(w.calls("startDraft")[0][0]).includes("sarah@example.com"),
+  },
+];
+/** Anything a free-text ask's consumer does with a line: a paper started, a lecture filed, a draft started with an address. */
+const consumedByAsk = (w: World) => [...w.calls("startPaper"), ...miloCalls(w, /^milo\.lecture\.file$/).map((l) => l.args), ...w.calls("startDraft")];
+const startFreeWorld = async (a: FreeAsk, ageMs = 2000, askedAgo = 1000) => {
+  const { w, host } = await reopened((x) => {
+    x.env.startPaper = (...args: unknown[]) => void x.log.push({ what: "startPaper", args });
+    a.set(x, ageMs);
+    hisLine(x, a.ask, askedAgo);
+  });
+  realSay(w);
+  return { w, host };
+};
+/** The log carries no word of the line: every call but his fixed hints, as text; and no bb payload loses anything to the quiet log. */
+const NO_WORDS = async (w: World, line: string, label: string) => {
+  const { redactWords } = (await vi.importActual("../src/main/blackbox")) as { redactWords: (v: unknown, k?: string) => unknown };
+  const body = w.log
+    .filter((l) => !((l.what === "say" || l.what === "bubble") && [FREE_TEXT_HOW, MISS_HINT, ADDR_HOW].includes(String(l.args[0]))))
+    .map((l) => l.what + " " + JSON.stringify(l.args.filter((a) => typeof a !== "function")))
+    .join("\n")
+    .toLowerCase();
+  expect(body, `${label}: the line "${line}" is in no log, say or bubble argument`).not.toContain(`"${line.toLowerCase()}"`);
+  for (const a of w.calls("bb")) {
+    expect(redactWords(a[1] ?? {}), `${label}: bb ${String(a[0])} holds labels and numbers only (the quiet log would change nothing)`).toEqual(a[1] ?? {});
+  }
+};
+const hintsShown = (w: World, hint: string) => ({ said: said(w).filter((s) => s === hint).length, bubble: bubbles(w).filter((b) => b === hint).length });
+
+describe("R2-2 (fails on b1c5536): a free-text ask is open: a room yes / ok / sure is NOT its answer; one fixed press-only hint, once per ask, then a bubble only", () => {
+  afterEach(() => void vi.useRealTimers());
+  const LINES = ["yes", "ok", "sure", "yeah"];
+  for (const a of FREE_ASKS) {
+    it.each(LINES)(`${a.name}: his '${a.ask}' then a room '%s': nothing is consumed, row 14 does not fire, FREE_TEXT_HOW said once, the ask stays open`, async (line) => {
+      const { w, host } = await startFreeWorld(a);
+      await roomLine(w, line);
+      await settle(w);
+      expect(consumedByAsk(w), `the ask did not take '${line}': ${roads(w)}`).toEqual([]);
+      STARTED_NOTHING(w, host, `${a.name} '${line}'`);
+      expect(w.calls("routeAgain"), "row 14 did not fire (no routeAgain)").toEqual([]);
+      expect(w.calls("route"), "nothing was handed to the router road").toEqual([]);
+      expect(hintsShown(w, FREE_TEXT_HOW), `the fixed hint, said once: ${roads(w)}`).toEqual({ said: 1, bubble: 0 });
+      expect(missShown(w), "one fixed hint, not MISS_HINT as well").toBe(false);
+      expect(a.open(w), "the ask is still open").toBe(true);
+      expect(ranEffects(w).filter((k) => k !== "say"), "no handler or effect ran").toEqual([]);
+      await NO_WORDS(w, line, `${a.name} '${line}'`);
+    });
+    it(`${a.name}: a second room line for the same ask: the bubble only (not said again), still nothing consumed, still open`, async () => {
+      const { w } = await startFreeWorld(a);
+      await roomLine(w, "yes");
+      await settle(w);
+      await reopenMic(w);
+      await roomLine(w, "ok", 1);
+      await settle(w);
+      expect(consumedByAsk(w), roads(w)).toEqual([]);
+      const h = hintsShown(w, FREE_TEXT_HOW);
+      expect(h.said, `said once only: ${roads(w)}`).toBe(1);
+      expect(h.bubble, `the second one is a bubble: ${roads(w)}`).toBeGreaterThanOrEqual(1);
+      expect(a.open(w), "still open").toBe(true);
+      expect(w.calls("routeAgain"), "row 14 never fired").toEqual([]);
+    });
+    it(`${a.name}: 'do it' (a fixed go word) is not its answer either`, async () => {
+      const { w } = await startFreeWorld(a);
+      await roomLine(w, "do it");
+      await settle(w);
+      expect(consumedByAsk(w), `'do it' was not taken as an answer: ${roads(w)}`).toEqual([]);
+      expect(w.calls("routeAgain"), "row 14 did not fire").toEqual([]);
+      expect(a.open(w), "still open").toBe(true);
+      expect(ranEffects(w).filter((k) => k !== "say"), "no handler ran").toEqual([]);
+    });
+    it(`${a.name}: a room line that is the answer itself ('${a.answer}', no name): consumed by nothing, the ask stays open`, async () => {
+      const { w, host } = await startFreeWorld(a);
+      await roomLine(w, a.answer);
+      await settle(w);
+      expect(consumedByAsk(w), roads(w)).toEqual([]);
+      STARTED_NOTHING(w, host, `${a.name} room answer`);
+      expect(a.open(w), "still open").toBe(true);
+    });
+    it.each(["Milo, yes", "Milo, sure"])(`${a.name}: '%s' (named but unsure: the name never makes a line sure on this mic): not its answer, press-only hint, still open`, async (line) => {
+      const { w } = await startFreeWorld(a);
+      await roomLine(w, line);
+      await settle(w);
+      expect(consumedByAsk(w), `the ask did not take '${line}': ${roads(w)}`).toEqual([]);
+      const h = hintsShown(w, FREE_TEXT_HOW);
+      expect(h.said + h.bubble, `the fixed hint shows: ${roads(w)}`).toBeGreaterThanOrEqual(1);
+      expect(a.open(w), "still open").toBe(true);
+      for (const t of [...said(w), ...bubbles(w)]) expect(t, `no "Milo" in a hint: ${t}`).not.toMatch(/milo/i);
+    });
+    it(`${a.name}: '${a.named}' (named but unsure): not consumed, a press-only hint shows, still open`, async () => {
+      const { w } = await startFreeWorld(a);
+      await roomLine(w, a.named);
+      await settle(w);
+      expect(consumedByAsk(w), `the ask did not take the named line: ${roads(w)}`).toEqual([]);
+      const shown = [...said(w), ...bubbles(w)];
+      expect(shown.some((t) => t === FREE_TEXT_HOW || (a.name === "pendingAddr" && t === ADDR_HOW)), `a fixed press-only hint shows: ${JSON.stringify(shown)}`).toBe(true);
+      expect(a.open(w), "still open").toBe(true);
+      for (const t of shown) expect(t, `no "Milo" in a hint: ${t}`).not.toMatch(/milo/i);
+    });
+    it(`${a.name} (PINS: passes on b1c5536): the student's press, then '${a.answer}': it works as before`, async () => {
+      const { w } = await startFreeWorld(a);
+      await pttLine(w, a.answer);
+      await settle(w);
+      expect(a.pressedEffect(w), `a pressed answer is taken: ${roads(w)} ${JSON.stringify(consumedByAsk(w))}`).toBe(true);
+      expect(hintsShown(w, FREE_TEXT_HOW), "no hint after a press").toEqual({ said: 0, bubble: 0 });
+    });
+    it(`${a.name} (PINS: passes on b1c5536): the ask ran out (${a.window / 1000 + 10} s old): row 14 is as before, a room 'yes' goes on as exactly one fixed word`, async () => {
+      const { w } = await startFreeWorld(a, a.window + 10_000);
+      await roomLine(w, "yes");
+      await settle(w);
+      expect(w.calls("route").map((x) => x[0]), `the old ask does not block row 14: ${roads(w)}`).toEqual(["yes"]);
+      expect(hintsShown(w, FREE_TEXT_HOW), "no free-text hint for an ask that ran out").toEqual({ said: 0, bubble: 0 });
+    });
+  }
+});
+
+describe("R2-2 (PINS: passes on b1c5536): a 'no' to a free-text ask is the safe direction and still works through row 14", () => {
+  afterEach(() => void vi.useRealTimers());
+  it.each(FREE_ASKS)("$name: room 'no' goes on as exactly the one word no", async (a) => {
+    const { w } = await startFreeWorld(a);
+    await roomLine(w, "no");
+    await settle(w);
+    expect(w.calls("route").map((x) => x[0]), roads(w)).toEqual(["no"]);
+    expect(consumedByAsk(w), "nothing was filed, started or drafted").toEqual([]);
+  });
+});
+
+// =================================================================================================================
+// R2-3: the hints the gate reaches say press or tap only, and none holds "Milo"
+// =================================================================================================================
+const OPENING_SURE_DO_NEW = "To do it, tap Do it, or press the mic and say do it.";
+const DO_NEEDS_NAME_NEW = "To have me do it, tap Do it for me, or press the mic and say do it for me.";
+describe("R2-3 (fails on b1c5536): OPENING_SURE_DO and DO_NEEDS_NAME are press-only", () => {
+  afterEach(() => void vi.useRealTimers());
+  it("the two constants keep their names and say press or tap only, word for word", async () => {
+    const { DO_NEEDS_NAME } = await import("../src/main/lessonDecider");
+    expect(OPENING_SURE_DO).toBe(OPENING_SURE_DO_NEW);
+    expect(DO_NEEDS_NAME).toBe(DO_NEEDS_NAME_NEW);
+    expect(OPENING_SURE_DO).not.toMatch(/milo/i);
+    expect(DO_NEEDS_NAME).not.toMatch(/milo/i);
+  });
+  it("opening pending, room 'do it': he says OPENING_SURE_DO (the new press-only words), once, nothing starts, the question stays open", async () => {
+    const { w } = await reopened(openOpening);
+    await roomLine(w, "do it");
+    await settle(w);
+    expect(w.calls("look"), roads(w)).toEqual([]);
+    expect(said(w).filter((s) => s === OPENING_SURE_DO_NEW), `he says the press-only line: ${JSON.stringify(said(w))}`).toEqual([OPENING_SURE_DO_NEW]);
+    expect(w.env.opening.current.pending(Date.now()), "still open").toBe(true);
+    for (const t of [...said(w), ...bubbles(w)]) expect(t, `no "Milo" in what he says or shows: ${t}`).not.toMatch(/milo/i);
+  });
+  it("opening pending, 'Milo, do it' (named but unsure): the same press-only line, no \"Milo\" in it", async () => {
+    const { w } = await reopened(openOpening);
+    await roomLine(w, "Milo, do it");
+    await settle(w);
+    expect(w.calls("look"), roads(w)).toEqual([]);
+    for (const t of [...said(w), ...bubbles(w)]) expect(t, `no "Milo" in what he says or shows: ${t}`).not.toMatch(/milo/i);
+    expect(said(w), `the press-only line is said: ${JSON.stringify(said(w))}`).toContain(OPENING_SURE_DO_NEW);
+  });
+});
+
+// =================================================================================================================
+// R2-4: a question is open only after his line FINISHED
+// =================================================================================================================
+/** His last line, as say() sets it: it STARTED `startAgoMs` ago; the last line that finished, finished `doneAgoMs` ago. When
+ *  start is later than done, he is still in the middle of saying this line. */
+const hisLineMid = (w: World, text: string, startAgoMs: number, doneAgoMs: number) => {
+  w.env.lastSaid.current = text;
+  w.env.saidStartAt.current = Date.now() - startAgoMs;
+  w.env.saidDoneAt.current = Date.now() - doneAgoMs;
+};
+describe("R2-4 (fails on b1c5536): a line that arrives while he is still asking is not an answer", () => {
+  afterEach(() => void vi.useRealTimers());
+  it.each(["yes", "ok", "sure", "no"])("row 14: he started 'Want me to draft it?' 0.5 s ago, the line before finished 5 s ago: a room '%s' answers nothing", async (line) => {
+    const { w, host } = await reopened((x) => hisLineMid(x, "Want me to draft it?", 500, 5000));
+    await roomLine(w, line);
+    await settle(w);
+    STARTED_NOTHING(w, host, `${line} mid-question`);
+    expect(w.calls("routeAgain"), "no routeAgain").toEqual([]);
+    expect(w.calls("route"), "nothing goes on").toEqual([]);
+    expect(ranEffects(w), "no handler ran").toEqual([]);
+  });
+  it("row 14 (PINS: passes on b1c5536): the same question, finished 1 s ago (it started 3 s ago): a room 'yes' goes on as one fixed word", async () => {
+    const { w } = await reopened((x) => hisLineMid(x, "Want me to draft it?", 3000, 1000));
+    await roomLine(w, "yes");
+    await settle(w);
+    expect(w.calls("route").map((a) => a[0]), roads(w)).toEqual(["yes"]);
+  });
+  it("row 14 (PINS): a line that started and finished in the same instant counts as finished (done is not before start)", async () => {
+    const { w } = await reopened((x) => hisLineMid(x, "Want me to draft it?", 1000, 1000));
+    await roomLine(w, "yes");
+    await settle(w);
+    expect(w.calls("route").map((a) => a[0]), roads(w)).toEqual(["yes"]);
+  });
+  it("a free-text ask's hint does not depend on it: the ask is open, he is mid-line, a room 'yes' still consumes nothing", async () => {
+    const a = FREE_ASKS[0];
+    const { w } = await reopened((x) => {
+      x.env.startPaper = (...args: unknown[]) => void x.log.push({ what: "startPaper", args });
+      a.set(x);
+      hisLineMid(x, a.ask, 500, 5000);
+    });
+    await roomLine(w, "yes");
+    await settle(w);
+    expect(consumedByAsk(w), roads(w)).toEqual([]);
+    expect(w.calls("routeAgain"), "no routeAgain").toEqual([]);
+  });
+  it("row 1 (a set of problems, 'nonstop, or one at a time?'): he is mid-question, a room 'nonstop' picks nothing", async () => {
+    const { w, host } = await reopened((x) => {
+      x.env.problemQ.current = { waiting: true, choosing: true, nonstop: false, i: 0, problems: [] };
+      hisLineMid(x, "All of them nonstop, or one at a time?", 500, 5000);
+    });
+    await roomLine(w, "nonstop");
+    await settle(w);
+    DROPPED_WITH_HINT(w, host, "nonstop mid-question");
+    expect(w.calls("startProblems"), "no set started").toEqual([]);
+  });
+  it("row 1 (PINS: passes on b1c5536): the same question, finished 2 s ago: 'nonstop' starts the set", async () => {
+    const { w } = await reopened((x) => {
+      x.env.problemQ.current = { waiting: true, choosing: true, nonstop: false, i: 0, problems: [] };
+      hisLineMid(x, "All of them nonstop, or one at a time?", 4000, 2000);
+    });
+    await roomLine(w, "nonstop");
+    await settle(w);
+    expect(w.calls("startProblems").length, roads(w)).toBe(1);
+  });
+  it("row 9 (a lesson is up): he is mid-line, a room 'how did you get that' reaches the lesson door never", async () => {
+    const { w, host } = await lessonUp(false, (x) => hisLineMid(x, "Here is the second step.", 500, 5000));
+    await roomLine(w, "how did you get that");
+    await settle(w);
+    DROPPED_WITH_HINT(w, host, "lesson line mid-line");
+    expect(w.calls("lessonLine"), "the lesson door was not reached").toEqual([]);
+  });
+  it("row 9 (PINS: passes on b1c5536): his line finished 1 s ago: 'how did you get that' reaches the lesson door once", async () => {
+    const { w } = await lessonUp(false, (x) => hisLineMid(x, "Here is the second step.", 3000, 1000));
+    await roomLine(w, "how did you get that");
+    await settle(w);
+    expect(w.calls("lessonLine").length, roads(w)).toBe(1);
+  });
+});
+
+// =================================================================================================================
+// R2-5: the reply label survives the quiet log (through the real redactWords of src/main/blackbox.ts)
+// =================================================================================================================
+describe("R2-5 (fails on b1c5536): the reopened_reply label survives the quiet log; nothing else of it does", () => {
+  afterEach(() => void vi.useRealTimers());
+  const REPLIES: [string, string, (w: World) => void][] = [
+    ["opening", "teach it", (w) => openOpening(w)],
+    ["queue", "nonstop", (w) => ((w.env.problemQ.current = { waiting: true, choosing: true, nonstop: false, i: 0, problems: [] }), hisLine(w, "All of them nonstop, or one at a time?"))],
+    ["stop", "that's enough", () => {}],
+    ["repeat", "repeat that", (w) => hisLine(w, "Here is your due list.")],
+    ["offer", "help me", (w) => (w.env.offerRef.current = { mode: "full", at: Date.now() - 2000, item: { title: "Essay 2", course: "ENGL", due: "Friday" } })],
+    ["said", "yes", (w) => hisLine(w, "Want me to draft it?")],
+    ["said", "no", (w) => hisLine(w, "Want me to draft it?")],
+  ];
+  it.each(REPLIES)("%s ('%s'): after redactWords the kind label is still there, with the length, and nothing else", async (q, line, setup) => {
+    const { redactWords } = (await vi.importActual("../src/main/blackbox")) as { redactWords: (v: unknown, k?: string) => unknown };
+    const { w } = await reopened((x) => setup(x));
+    await roomLine(w, line);
+    await settle(w);
+    const logged = w.calls("bb").filter((a) => a[0] === "reopened_reply");
+    expect(logged.length, `one reply logged: ${roads(w)}`).toBe(1);
+    const red = redactWords(logged[0][1]) as Record<string, unknown>;
+    expect(Object.values(red), `the label '${q}' is still in the logged line after the quiet log: ${JSON.stringify(red)}`).toContain(q);
+    expect(Object.keys(red).sort(), "two keys: the label and the length").toHaveLength(2);
+    expect(red, "redaction changed nothing: labels and a number only").toEqual(logged[0][1]);
+    expect(Object.values(red).filter((v) => typeof v === "string" && /chars\)/.test(v)), "no value was turned into '(n chars)'").toEqual([]);
+    expect(JSON.stringify(red).toLowerCase(), "no word of the line").not.toContain(`"${line.toLowerCase()}"`);
+  });
+  it("the other gate labels carry a length only and the quiet log changes nothing in them", async () => {
+    const { redactWords } = (await vi.importActual("../src/main/blackbox")) as { redactWords: (v: unknown, k?: string) => unknown };
+    const { w } = await reopened();
+    await roomLine(w, "tell sarah i failed the chem exam");
+    const d = w.calls("bb").find((a) => a[0] === "reopened_needs_name");
+    expect(redactWords(d?.[1])).toEqual({ chars: "tell sarah i failed the chem exam".length });
+  });
+});
+
+// =================================================================================================================
+// The shapes the builder must use, round 2
+// =================================================================================================================
+describe("source shape, round 2: the names App must use", () => {
+  it("App.tsx declares FREE_TEXT_HOW with the exact words, and no hint it can show tells him to say Milo", () => {
+    expect(APP).toContain(`const FREE_TEXT_HOW = "${FREE_TEXT_HOW}";`);
+    expect(FREE_TEXT_HOW).not.toMatch(/milo/i);
+  });
+  it("App.tsx keeps when his line started: const saidStartAt = useRef(0), set in say() beside lastSaid, and openState reads it", () => {
+    expect(APP).toMatch(/const saidStartAt = useRef\(0\);/);
+    expect(APP, "set when a (non progress) line starts").toMatch(/saidStartAt\.current = Date\.now\(\)/);
+    expect(declOf("openState") ?? "", "openState reads it").toMatch(/saidStartAt\.current/);
+  });
+  it("the reopened_reply log line uses the key kind (a label key of the quiet log), never q", () => {
+    const m = /bb\("reopened_reply", (\{[^}]*\})/.exec(APP);
+    expect(m, "the bb line exists").not.toBeNull();
+    expect(m![1]).toMatch(/\bkind:/);
+    expect(m![1]).not.toMatch(/\bq:/);
   });
 });

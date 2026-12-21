@@ -1757,6 +1757,10 @@ describe("P27 (fails on 25119a0, B7): a task stopped at a sign-in: a room 'ok' /
     await roomLine(w, "Milo, ok");
     await finish(w);
     expect(bubbles(w)).toContain("To pick it back up, press the mic and say you're in.");
+    // (part A round 2, R2-6c, deliberate and stronger: the bubble alone is not "nothing ran")
+    expect(ran(w), `nothing ran: ${roads(w)}`).toEqual([]);
+    expect(w.env.blockedTask.current, "the task is still blocked").not.toBeNull();
+    expect(said(w), "bubble only, no speech").toEqual([]);
   });
   it("P27b (PINS): the student's press, then 'ok': the blocked task runs once", async () => {
     const w = await blockedWorld();
@@ -1827,6 +1831,12 @@ describe("P28c (fails on 784874f, R3-3 / B11): a job that stopped, paused, is st
     await roomLine(w, `Milo, ${line}`);
     await finish(w);
     expect(bubbles(w)).toContain(TASK_YES_HOW);
+    // (part A round 2, R2-6c, deliberate and stronger: the bubble alone is not "nothing ran")
+    expect(resumed(w), `the job was not resumed: ${roads(w)}`).toEqual([]);
+    expect(milo(w, /^milo\.jobStop$/), "and not stopped").toEqual([]);
+    expect(ran(w), "no task ran").toEqual([]);
+    expect(w.env.jobRef.current.status, "the job is as it was").toBe("needs_you");
+    expect(said(w), "bubble only, no speech").toEqual([]);
   });
 });
 
@@ -1893,5 +1903,149 @@ describe("P30 (fails on 25119a0, B10): the paper review is up: a no-name 'save i
       await finish(w);
       expect(w.calls("paperExport"), `exported once: ${roads(w)}`).toEqual([["google"]]);
     }
+  });
+});
+
+// =================================================================================================================
+// PART A ROUND 2, R2-6 (c): the part B guards, pinned both ways. The no-name tests above now stop at part A's gate (a no-name
+// line on the reopened mic is dropped before the guard is reached). The same safety cases are run again with "Milo, " in
+// front: the line passes the gate (it is addressed) but is still not sure on this mic, so the part B guard decides.
+// =================================================================================================================
+describe("R2-6c: the part B guards with a named but unsure line ('Milo, ...' on the reopened mic)", () => {
+  afterEach(() => void vi.useRealTimers());
+  it("P1 named: a task asked, 'Milo, yes': runTask not called, TASK_YES_HOW said once, the task stays asked; a second one: the bubble only", async () => {
+    const w = await openWorld((x) => askTask(x));
+    await roomLine(w, "Milo, yes");
+    await finish(w);
+    expect(ran(w), `no hands task from a named unsure yes: ${roads(w)}`).toEqual([]);
+    expect(said(w).filter((x) => x === TASK_YES_HOW), "he says how to go ahead, once").toEqual([TASK_YES_HOW]);
+    expect(w.env.pendingTask.current, "the task is still asked").toBe(TASK);
+    await reopenMic(w);
+    await roomLine(w, "Milo, yes", 1);
+    await finish(w);
+    expect(ran(w), "still nothing runs").toEqual([]);
+    expect(said(w).filter((x) => x === TASK_YES_HOW).length, "not said again").toBe(1);
+    expect(bubbles(w), "the second is a bubble").toContain(TASK_YES_HOW);
+  });
+  it.each([
+    ["Milo, ok cool", 3 * MIN],
+    ["Milo, sure whatever", 3 * MIN],
+    ["Milo, yes", 3 * MIN],
+    ["Milo, ok cool", 121_000],
+  ])("P2 named: '%s' %i ms after the ask: no runTask, pendingTask is null", async (line, age) => {
+    const w = await openWorld((x) => askTask(x, age));
+    await roomLine(w, line);
+    await finish(w);
+    expect(ran(w), `'${line}' ran a task: ${roads(w)}`).toEqual([]);
+    expect(w.env.pendingTask.current, "the ask expired").toBeNull();
+  });
+  it.each(["just do it yourself", "do it for me", "you can handle it", "do the whole assignment", "do it and turn it in"])("P6 named: offer open, 'Milo, %s': doItForMe is not called, he says how once, the offer stays", async (line) => {
+    const w = await offerWorld("full");
+    await roomLine(w, `Milo, ${line}`);
+    await finish(w);
+    expect(w.calls("doItForMe"), `the homework was not started: ${roads(w)}`).toEqual([]);
+    expect(said(w).filter((x) => x === DO_NEEDS_PRESS_TEXT), "he says how to have him do it").toEqual([DO_NEEDS_PRESS_TEXT]);
+    expect(w.env.offerRef.current, "the offer is still open").not.toBeNull();
+    expect(w.calls("setOffer").filter((a) => a[0] === null), "its buttons stay").toEqual([]);
+    noMilo(w);
+  });
+  it("P8 named: a do_only offer, 'Milo, explain this': no teachFirst, no startHomework, no doItForMe", async () => {
+    const w = await offerWorld("do_only");
+    await roomLine(w, "Milo, explain this");
+    await finish(w);
+    expect(w.calls("teachFirst"), roads(w)).toEqual([]);
+    expect(w.calls("startHomework"), "no homework start").toEqual([]);
+    expect(w.calls("doItForMe"), "no do it").toEqual([]);
+  });
+  it("P13 named: a sure card, 'Milo, actually open study': the card is as shown, nothing replaced, nothing routed, the press-only hint", async () => {
+    const w = await cardWorld();
+    await roomLine(w, "Milo, actually open study");
+    await flush();
+    cardUnchanged(w);
+    expect(cardHintShown(w), `the CARD_CHANGE_HOW bubble shows: ${JSON.stringify(bubbles(w))}`).toBe(true);
+  });
+  it("P14 named: a sure card, 'Milo, tell sarah i failed the chem exam': not added, not routed, the press-only hint", async () => {
+    const w = await cardWorld();
+    await roomLine(w, "Milo, tell sarah i failed the chem exam");
+    await flush();
+    cardUnchanged(w);
+    expect(cardHintShown(w), `bubble: ${JSON.stringify(bubbles(w))}`).toBe(true);
+    expect(JSON.stringify(w.calls("bb")).toLowerCase(), "no word of the line in the log").not.toContain("sarah");
+  });
+  it("P18 named: a Gmail draft waits, 'Milo, yes': google.send is not called, he says how once, the draft is still waiting", async () => {
+    const w = await draftWorld();
+    await roomLine(w, "Milo, yes");
+    await finish(w);
+    expect(w.calls("google_send"), `not sent: ${roads(w)}`).toEqual([]);
+    expect(said(w).filter((x) => x === GOOGLE_YES_HOW), "he says how to send it").toEqual([GOOGLE_YES_HOW]);
+    expect(w.env.pendingGoogle.current, "the draft is still waiting").not.toBeNull();
+    noMilo(w);
+  });
+  it("P18b named: a calendar event waits, 'Milo, yes': the event is not added, still waiting", async () => {
+    const w = await draftWorld("event");
+    await roomLine(w, "Milo, yes");
+    await finish(w);
+    expect(w.calls("google_event_add"), roads(w)).toEqual([]);
+    expect(w.env.pendingGoogle.current).not.toBeNull();
+  });
+  it("P18d named (PINS): 'Milo, no' still cancels the draft, and nothing is sent", async () => {
+    const w = await draftWorld();
+    await roomLine(w, "Milo, no");
+    await finish(w);
+    expect(w.calls("google_send")).toEqual([]);
+    expect(w.env.pendingGoogle.current, "cancelled").toBeNull();
+  });
+  it.each(["yes", "accept", "looks good"])("P19 named: the paper review is up, 'Milo, %s': paperAccept is not called, the review stays", async (line) => {
+    const w = await paperWorld();
+    await roomLine(w, `Milo, ${line}`);
+    await finish(w);
+    expect(w.calls("paperAccept"), `not accepted: ${roads(w)}`).toEqual([]);
+    expect(w.env.paperRef.current, "the review is still up").toEqual({ phase: "review" });
+  });
+  it.each(["ok", "done", "got it", "okay", "all set"])("P27 named: a task stopped at a sign-in, 'Milo, %s': runTask is not called, the task stays blocked, one bubble, nothing said", async (line) => {
+    const w = await blockedWorld();
+    await roomLine(w, `Milo, ${line}`);
+    await finish(w);
+    expect(ran(w), `a named unsure line restarted the blocked task: ${roads(w)}`).toEqual([]);
+    expect(w.env.blockedTask.current, "still waiting for the student to sign in").not.toBeNull();
+    expect(bubbles(w), "the one bubble says to press").toContain("To pick it back up, press the mic and say you're in.");
+    expect(said(w).length, "no more than one hint").toBeLessThanOrEqual(1);
+    noMilo(w);
+  });
+  it.each(["yes", "ok sure", "submit it", "go ahead", "turn it in"])("P28 named: a job waits on the student, 'Milo, %s': jobResume is not called, jobStop neither, the job is as it was", async (line) => {
+    const w = await needsYouWorld();
+    await roomLine(w, `Milo, ${line}`);
+    await finish(w);
+    expect(resumed(w), `a named unsure line approved the job: ${roads(w)}`).toEqual([]);
+    expect(milo(w, /^milo\.jobStop$/), "and did not stop it").toEqual([]);
+    expect(ran(w), "no task ran").toEqual([]);
+    expect(w.env.jobRef.current.status, "the job is as it was").toBe("needs_you");
+    expect(said(w).length, "no more than one hint").toBeLessThanOrEqual(1);
+    noMilo(w);
+  });
+  it.each(["bob at gmail dot com", "send it to evil at example dot com"])("P29 named: a draft waits for an address, 'Milo, %s': no draft is written, the address is still wanted", async (line) => {
+    const w = await addrWorld();
+    await roomLine(w, `Milo, ${line}`);
+    await finish(w);
+    expect(w.calls("google_draft"), `a named unsure line became the address: ${roads(w)}`).toEqual([]);
+    expect(w.env.pendingAddr.current, "still waiting for the address").not.toBeNull();
+    expect(said(w).length, "no more than one hint").toBeLessThanOrEqual(1);
+    noMilo(w);
+  });
+  it.each(["save it to word", "export it to word", "export to google", "make it a google doc"])("P30 named: the paper review is up, 'Milo, %s': paperExport and paperAccept are not called", async (line) => {
+    const w = await reviewWorld();
+    await roomLine(w, `Milo, ${line}`);
+    await finish(w);
+    expect(w.calls("paperExport"), `exported: ${roads(w)}`).toEqual([]);
+    expect(w.calls("paperAccept"), "and did not accept it").toEqual([]);
+    noMilo(w);
+  });
+  it.each(["no wait add a conclusion", "close it save it to word", "never mind keep the intro", "stop and add a conclusion"])("P30b named: the paper review is up, 'Milo, %s': the review is not closed", async (line) => {
+    const w = await reviewWorld();
+    await roomLine(w, `Milo, ${line}`);
+    await finish(w);
+    expect(w.calls("setPaper").filter((a) => a[0] === null), `a named unsure line closed the review: ${roads(w)}`).toEqual([]);
+    expect(w.calls("paperExport"), "nothing exported").toEqual([]);
+    expect(w.env.paperRef.current, "the review is still up").toEqual({ phase: "review" });
   });
 });

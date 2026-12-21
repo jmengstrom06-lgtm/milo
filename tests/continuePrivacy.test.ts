@@ -26,6 +26,7 @@ vi.mock("../src/main/gateway", async (orig) => {
 vi.mock("../src/main/blackbox", () => ({ log: () => {}, onLog: () => {} }));
 
 import { Ears } from "../src/renderer/ears";
+import { MISS_HINT } from "../src/renderer/listenFlow";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = readFileSync(resolve(ROOT, "src/renderer/App.tsx"), "utf8");
@@ -1032,6 +1033,82 @@ describe("nothing joins or merges onto an untrusted room line (round 5)", () => 
     expect(rest.filter((l) => /open my chem/.test(JSON.stringify(l.args.filter((a) => typeof a !== "function")))), `no stored words: ${roads(w)}`).toEqual([]);
     expect(rest.some((l) => l.args.some((a) => a === "notes")), `'notes' went on alone: ${roads(w)}`).toBe(true);
   });
+});
+
+// ---- round 2 of part A (R2-6 a, b): the join guards stay pinned with the reopened-mic gate in front ----
+// On the reopened mic a no-name line is dropped at the gate before the join guards are ever reached, so a test whose FIRST
+// line is a room line with no name no longer proves the guard. The first line is NAMED here ("Milo, ..."): on this mic that
+// line is taken but never sure, so it is stored unsure, and the SECOND line has no name at all: it must neither join it
+// nor send the stored words anywhere, and it gets the hint.
+const bubblesOf = (w: World) => w.calls("bubble").map((a) => a[0]);
+describe("R2-6 (a): a named first line, then a room line with no name (the join guard, with the gate in front)", () => {
+  it("room 'Milo, open my chem, um' then room 'notes' 2 s later: no join, no stored words go anywhere, the hint shows", async () => {
+    const w = await mount();
+    await setMode(w.e, "once", { auto: true });
+    await flush();
+    await roomLine(w, "Milo, open my chem, um");
+    await flush();
+    if (w.pendingRef.current) await cardCountsDown(w);
+    expect(w.calls("setPendingCmd").some((a) => /open my chem/.test(String(a[0]))), `the first line was taken, named: ${roads(w)}`).toBe(true);
+    expect(w.env.lastCommandSure.current === true, "and stored as not sure (the name does not make a line sure on this mic)").toBe(false);
+    w.env.lastRun.current = { text: "open my chem, um", at: Date.now(), sure: false };
+    vi.advanceTimersByTime(2000);
+    const from = w.log.length;
+    await roomLine(w, "notes", 1); // (no name at all: the gate drops it)
+    await flush();
+    if (w.pendingRef.current) await cardCountsDown(w);
+    const rest = w.log.slice(from);
+    expect(rest.filter((l) => /open my chem/.test(JSON.stringify(l.args.filter((a) => typeof a !== "function")))), `no stored words go anywhere: ${roads(w)}`).toEqual([]);
+    expect(rest.filter((l) => l.what === "joined_rest" || l.what === "merged_into_last_command"), "no join or merge was logged").toEqual([]);
+    expect(w.calls("setPendingCmd").some((a) => /open my chem notes/.test(String(a[0]))), `no joined card: ${roads(w)}`).toBe(false);
+    expect(rest.filter((l) => ["route", "runPending", "setPendingCmd", "getRoute", "ai_route", "convo"].includes(l.what)), `'notes' went nowhere: ${roads(w)}`).toEqual([]);
+    expect(bubblesOf(w).slice(-3), `the hint shows: ${roads(w)}`).toContain(MISS_HINT);
+  });
+});
+
+describe("R2-6 (b): round 5 matrix, the first line named so the join guard is really reached", () => {
+  const NEEDLE = /dad lost his job/;
+  const BASE = "skip the part where dad lost his job";
+  it("precondition: the matrix's first line with no name is dropped at the gate (nothing stored, nothing sent, the hint shows)", async () => {
+    const w = await lessonUpNotWaiting();
+    await roomLine(w, BASE);
+    await flush();
+    expect(w.calls("setPendingCmd"), `no card: ${roads(w)}`).toEqual([]);
+    expect(sentOn(w), "nothing sent on").toEqual([]);
+    expect(w.env.lastCommand.current, "nothing stored as the last command").toBe("");
+    expect(bubblesOf(w), "the hint shows").toContain(MISS_HINT);
+    expect(JSON.stringify(w.log.filter((l) => !(l.what === "bubble"))).toLowerCase(), "its words are in no log call").not.toContain("dad lost");
+  });
+  for (const tail of [", um", " and", " so", ""]) {
+    for (const second of ["continue", "keep going", "just go", "yes", "okay", "do that", "..."]) {
+      for (const ms of [2000, 7000, 12000]) {
+        for (const open of [true, false]) {
+         // (the second line with no name is dropped at the gate; with "Milo, " in front it passes the gate, unsure, and meets the join guard itself)
+         for (const named2 of [false, true]) {
+          it(`named room '${BASE}${tail}', ${named2 ? "named" : "room"} '${second}' ${ms / 1000} s later, lesson ${open ? "open" : "closed"}: none of the stored words go anywhere`, async () => {
+            const w = await lessonUpNotWaiting();
+            const own = `${BASE}${tail}`;
+            await roomLine(w, `Milo, ${own}`);
+            await flush();
+            if (w.pendingRef.current) await cardCountsDown(w); // (the line's own card runs first: that send is the line's)
+            if (!open) closeLesson(w);
+            w.env.lastRun.current = { text: own, at: Date.now(), sure: false };
+            vi.advanceTimersByTime(ms);
+            const from = w.log.length;
+            await roomLine(w, named2 ? `Milo, ${second}` : second, 1);
+            await flush();
+            if (w.pendingRef.current) await cardCountsDown(w);
+            await flush();
+            const rest = w.log.slice(from).filter((l) => !(l.args.length === 1 && l.args[0] === own));
+            const hit = (l: (typeof rest)[number]) => NEEDLE.test(JSON.stringify(l.args.filter((a) => typeof a !== "function")));
+            expect(rest.filter(hit).map((l) => l.what + " " + JSON.stringify(l.args).slice(0, 80)), `no stored room words go out: ${roads(w)}`).toEqual([]);
+            expect(rest.filter((l) => l.what === "joined_rest" || l.what === "merged_into_last_command"), "no join or merge was logged").toEqual([]);
+          });
+         }
+        }
+      }
+    }
+  }
 });
 
 describe("guards: a trusted stored line still joins and replays (round 5)", () => {
