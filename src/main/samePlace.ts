@@ -17,7 +17,7 @@ const MAX_AGE = 10 * 60_000;
 const BUDGET = 1500; // ms for one look; whatever is left then is new
 const CELL = 8; // points: rows of pixels are compared by the average gray of cells this wide
 const NEAR = 160; // points above and below a question that must look the same too (its choices, its figure)
-const MIN_INK = 24; // points of rows with something on them: less than this proves nothing
+const MIN_INK = 24; // points of rows with something on them: a line-up with less proves nothing (it can only raise a doubt)
 
 type Seen = PlaceItem & { place: number };
 type Look = { g: Gray; cells: Uint8Array | null; mask: Box | null; at: number; items: PlaceItem[]; seen: Seen[] | null };
@@ -172,7 +172,9 @@ class Pair {
             if (Math.abs(a.g.d[i] - b.g.d[j]) > 12 && !under(b.mask, x, y) && !under(a.mask, x, y - m.dy)) off++;
         if (off > 2) return "different";
       }
-    return cuts.includes("maybe") ? "maybe" : "same";
+    // what is under it is mostly out of sight, and that is where it may differ: then much more of the page has to agree
+    const hidden = y1 - (r.y + r.height) < (NEAR / 2) * scale && m.ink < 4 * MIN_INK * scale;
+    return hidden || cuts.includes("maybe") ? "maybe" : "same";
   }
 }
 
@@ -207,6 +209,7 @@ const numberedApart = (old: Seen, now: PlaceItem) => now.printed === true && old
 function find(old: Look, now: Look, it: PlaceItem, scale: number): Match | "unsure" | null {
   const pair = new Pair(old, now, scale, it.box.x, it.box.x + it.box.width);
   const found: (Match & { ink: number })[] = [];
+  let rival = false; // it also looks like a spot that was not read, or was read as something else
   let elsewhere = 0; // the most convincing line-up that puts this question where the old look did not show it
   for (const m of pair.lines) {
     const moved = (o: Box): Box => ({ ...o, y: o.y + m.dy });
@@ -223,12 +226,13 @@ function find(old: Look, now: Look, it: PlaceItem, scale: number): Match | "unsu
       found.push({ ...fits[0], ink: m.ink });
     } else if (!under.length || !under.every((o) => numberedApart(o, it))) {
       const how = pair.compare(m, it.box, it.box.height);
-      if (how === "same" || how === "maybe") return "unsure"; // it looks like a spot that was not read, or read as something else
+      if (how === "same" || how === "maybe") rival = true;
       if (how === "unseen") elsewhere = Math.max(elsewhere, m.ink);
     }
   }
-  if (found.some((f) => f.seen.place !== found[0].seen.place)) return "unsure";
-  const ink = Math.max(0, ...found.map((f) => f.ink));
+  if (!found.length) return null;
+  if (rival || found.some((f) => f.seen.place !== found[0].seen.place)) return "unsure";
+  const ink = Math.max(...found.map((f) => f.ink));
   return ink < MIN_INK * scale || elsewhere * 1.6 > ink ? null : found.sort(better)[0];
 }
 const better = (p: Match, q: Match) => Number(q.equal) - Number(p.equal) || q.iou - p.iou;
