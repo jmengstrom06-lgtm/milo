@@ -28,7 +28,7 @@ export default function ActivityPanel({ style, hover, onClose, onSay, onFeedback
     void load();
   };
   return (
-    <div className="jb act" style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className="jb act" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="jb-head">
         <div className="jb-kicker">What I did</div>
         <button className="gp-x" onClick={onClose} title="Close">

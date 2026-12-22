@@ -38,7 +38,7 @@ export default function RadarCard({
   scanning: boolean;
 }) {
   return (
-    <div className={`rd rd--${view.mode}`} style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className={`rd rd--${view.mode}`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="rd-head">
         <div>
           <div className="rd-kicker">

@@ -81,7 +81,7 @@ export default function WrongReportPanel({
   };
 
   return (
-    <div className="jb fb wr" style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className="jb fb wr" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="jb-head">
         <div className="jb-kicker">{view === "list" ? "Your reports" : "Milo got this wrong"}</div>
         <button className="gp-x" onClick={onClose} title="Close">

@@ -16,8 +16,11 @@ export function isControl(el: Element | null): boolean {
 }
 
 /** "release": let clicks through again. "catch": take them back. A held button (a drag) changes nothing. */
-export function clickGuard({ at, buttons, on, pointAt }: { at: { x: number; y: number } | null; buttons: number; on: boolean; pointAt: Element | null }): "release" | "catch" | null {
+export function clickGuard({ at, buttons, on, pointAt, view }: { at: { x: number; y: number } | null; buttons: number; on: boolean; pointAt: Element | null; view?: { width: number; height: number } }): "release" | "catch" | null {
   if (buttons) return null;
   if (on) return !at || !overMilo(pointAt) ? "release" : null;
-  return at && isControl(pointAt) ? "catch" : null;
+  if (!at || !isControl(pointAt)) return null;
+  // a "control" as big as the window (a scrim) would take the whole screen: never catch on one
+  const box = view && pointAt!.closest(CONTROLS)!.getBoundingClientRect();
+  return box && box.width >= view!.width && box.height >= view!.height ? null : "catch";
 }

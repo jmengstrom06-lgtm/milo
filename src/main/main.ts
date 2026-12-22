@@ -231,6 +231,19 @@ function createOverlay() {
   }
 
   overlay.on("closed", () => (overlay = null));
+  // A dead page can't give clicks back itself: do it here, then bring him back (never in a crash loop).
+  overlay.webContents.on("render-process-gone", (_e, details) => {
+    pageClickable = false;
+    overFrog = false;
+    frogRect = null;
+    applyClickable();
+    bb("app", "overlay_gone", { reason: details.reason });
+    if (Date.now() - overlayReloadAt < 60_000) return;
+    overlayReloadAt = Date.now();
+    setTimeout(() => {
+      if (overlay && !overlay.isDestroyed()) overlay.webContents.reload();
+    }, 0);
+  });
   // the full record also keeps what the main process tells the window (lesson progress, live words, the box)
   if (rec) {
     const wc = overlay.webContents;
@@ -417,6 +430,7 @@ let pageClickable = false;
 let overFrog = false;
 let frogRect: { x: number; y: number; width: number; height: number } | null = null;
 let handsBusy = 0; // while Milo clicks/types for you, his own window must never catch the click
+let overlayReloadAt = 0; // last reload of a crashed overlay page
 function applyClickable() {
   if (!overlay || overlay.isDestroyed()) return;
   if (handsBusy > 0) overlay.setIgnoreMouseEvents(true, { forward: true });
@@ -2249,6 +2263,18 @@ async function doTask(task: string) {
   overlay?.blur();
   globalShortcut.register("Escape", () => (taskAbort = true));
   const history: string[] = [];
+  // His own click must go past his window. Only for the click itself, so Stop stays clickable while he thinks.
+  const handClick = async (x: number, y: number, count?: number) => {
+    handsBusy++;
+    applyClickable();
+    try {
+      await click(x, y, count);
+      await sleep(80); // let the click land before his window takes clicks again
+    } finally {
+      handsBusy = Math.max(0, handsBusy - 1);
+      applyClickable();
+    }
+  };
 
   // 1) Instant commands (no AI round trip): open apps, sites, tabs, searches. Only the request itself counts:
   //    the notes a job adds below it ("the last try didn't work: close the Preview window...") are context for
@@ -2407,7 +2433,6 @@ async function doTask(task: string) {
         if (overlayPt) await sleep(260); // a quick hop so you can see where he's about to click
         if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
 
-        overlay?.setIgnoreMouseEvents(true, { forward: true }); // never click on Milo himself
         lastClick = a.action === "click" || a.action === "double_click" ? screenPt : null;
         let changesScreen = false;
         switch (a.action) {
@@ -2425,7 +2450,7 @@ async function doTask(task: string) {
           case "click":
           case "double_click":
             if (!screenPt) throw new Error("Click without a point");
-            await click(screenPt.x, screenPt.y, a.action === "double_click" ? 2 : 1);
+            await handClick(screenPt.x, screenPt.y, a.action === "double_click" ? 2 : 1);
             typeTarget = screenPt;
             history.push(`${a.action === "click" ? "Clicked" : "Double-clicked"} at (${a.x}, ${a.y}): ${a.say}`);
             await sleep(180);
@@ -2435,7 +2460,7 @@ async function doTask(task: string) {
             // If Milo's own window somehow has the keyboard, click the box again before typing.
             const front = await frontApp();
             if (/^(Electron|Milo)$/i.test(front) && typeTarget) {
-              await click(typeTarget.x, typeTarget.y);
+              await handClick(typeTarget.x, typeTarget.y);
               await sleep(200);
             }
             await typeText(a.text ?? "");
@@ -3069,7 +3094,10 @@ registerKit({
   },
   frontApp: () => frontApp(),
   pressKeys: (k) => pressKeys(k),
-  setOverlayFocusable: (on) => overlay?.setFocusable(on),
+  setOverlayFocusable: (on) => {
+    overlay?.setFocusable(on);
+    if (!on) overlay?.blur();
+  },
   activeTab: (a) => activeTab(a),
   windowTitle: () => frontWindow().then((w) => w.title),
   courses: (portal) => courses(portal),
