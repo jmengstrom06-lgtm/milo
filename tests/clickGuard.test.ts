@@ -23,19 +23,19 @@ const MODULE = resolve(ROOT, "src/renderer/clickable.ts");
 type Lib = {
   overMilo: (el: unknown) => boolean;
   isControl: (el: unknown) => boolean;
-  clickGuard: (s: { at: { x: number; y: number } | null; buttons: number; on: boolean; pointAt: unknown }) => "release" | "catch" | null;
+  clickGuard: (s: { at: { x: number; y: number } | null; buttons: number; on: boolean; pointAt: unknown; view?: { width: number; height: number } }) => "release" | "catch" | null;
 };
 const lib = async (): Promise<Lib> => (await import(/* @vite-ignore */ MODULE)) as unknown as Lib;
 
 // ---- a small fake element tree --------------------------------------------------------------------------------------
-type El = { tagName: string; nodeName: string; localName: string; id: string; attrs: Record<string, string>; parentElement: El | null; closest: (sel: string) => El | null; getAttribute: (k: string) => string | null };
+type El = { tagName: string; nodeName: string; localName: string; id: string; attrs: Record<string, string>; parentElement: El | null; closest: (sel: string) => El | null; getAttribute: (k: string) => string | null; getBoundingClientRect: () => { x: number; y: number; left: number; top: number; right: number; bottom: number; width: number; height: number } };
 function matches(el: El, part: string): boolean {
   const m = /^([a-z0-9]*)(?:\[([\w-]+)=['"]?([^'"\]]*)['"]?\])?$/i.exec(part.trim());
   if (!m) throw new Error(`fake closest(): unsupported selector "${part}"`);
   const [, tag, attr, val] = m;
   return (!tag || el.localName === tag.toLowerCase()) && (!attr || el.attrs[attr] === val);
 }
-function node(tag: string, parent: El | null = null, attrs: Record<string, string> = {}): El {
+function node(tag: string, parent: El | null = null, attrs: Record<string, string> = {}, size = { width: 100, height: 40 }): El {
   const el: El = {
     tagName: tag.toUpperCase(),
     nodeName: tag.toUpperCase(),
@@ -44,6 +44,7 @@ function node(tag: string, parent: El | null = null, attrs: Record<string, strin
     attrs,
     parentElement: parent,
     getAttribute: (k) => attrs[k] ?? null,
+    getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, right: size.width, bottom: size.height, ...size }),
     closest: (sel) => {
       for (let n: El | null = el; n; n = n.parentElement) if (sel.split(",").some((p) => matches(n as El, p))) return n;
       return null;
@@ -59,6 +60,15 @@ const cardText = node("div", card);
 const goButton = node("button", card);
 const goLabel = node("b", goButton);
 const miloWrap = node("div", root);
+const panel = node("div", root); // a side panel with a live web page inside
+const webPage = node("webview", panel);
+// the fake window is 1440 x 900
+const VIEW = { width: 1440, height: 900 };
+const scrim = node("button", node("div", root), {}, VIEW); // the ring's old scrim: a button as big as the window
+const bigDialog = node("div", root, { role: "dialog" }, VIEW);
+const inBigDialog = node("p", bigDialog);
+const buttonInBigDialog = node("button", bigDialog);
+const fullPanel = node("div", root, { role: "dialog" }, { width: VIEW.width - 32, height: VIEW.height - 32 }); // a panel at "full"
 
 // ---- C1 --------------------------------------------------------------------------------------------------------------
 describe("C1 clickable.ts", () => {
@@ -118,6 +128,23 @@ describe("C1 clickable.ts", () => {
   });
 });
 
+describe("K1 clickGuard never catches on a window-sized element", () => {
+  const at = { x: 10, y: 10 };
+  const ask = async (pointAt: El) => (await lib()).clickGuard({ at, buttons: 0, on: false, pointAt, view: VIEW });
+  it("a button as big as the window (a scrim) is not caught", async () => {
+    expect(await ask(scrim)).toBeNull();
+  });
+  it("nor is something inside a window-sized dialog", async () => {
+    expect(await ask(inBigDialog)).toBeNull();
+    expect(await ask(bigDialog)).toBeNull();
+  });
+  it("a real button inside it, and a panel almost as big as the window, are caught", async () => {
+    expect(await ask(buttonInBigDialog)).toBe("catch");
+    expect(await ask(fullPanel)).toBe("catch");
+    expect(await ask(goButton)).toBe("catch");
+  });
+});
+
 // ---- lifting App's code ----------------------------------------------------------------------------------------------
 /** The end (index of the closing bracket) of the bracket opened at `open`. Skips strings, templates, comments, regexes. */
 function closing(s: string, open: number): number {
@@ -166,24 +193,57 @@ function guardEffect(): string {
 async function harness() {
   const real = await lib();
   const effectSource = guardEffect();
+  // Three separate listener lists (window, document, documentElement), walked like the real DOM: capture from the
+  // window down, then back up only if the event bubbles. removeEventListener must name the same capture flag.
   type L = (e: unknown) => void;
-  const listeners = new Map<string, Set<L>>();
-  const add = (type: string, fn: L) => void (listeners.get(type) ?? listeners.set(type, new Set()).get(type)!).add(fn);
-  const remove = (type: string, fn: L) => void listeners.get(type)?.delete(fn);
-  const emit = (type: string, e: Record<string, unknown>) => [...(listeners.get(type) ?? [])].forEach((fn) => fn({ type, preventDefault() {}, stopPropagation() {}, ...e }));
+  type Target = "window" | "document" | "documentElement";
+  const listeners: Record<Target, { type: string; fn: L; capture: boolean }[]> = { window: [], document: [], documentElement: [] };
+  const captureOf = (o?: boolean | { capture?: boolean }) => (typeof o === "boolean" ? o : !!o?.capture);
+  const on = (t: Target) => ({
+    addEventListener: (type: string, fn: L, o?: boolean | { capture?: boolean }) => {
+      const capture = captureOf(o);
+      if (!listeners[t].some((l) => l.type === type && l.fn === fn && l.capture === capture)) listeners[t].push({ type, fn, capture });
+    },
+    removeEventListener: (type: string, fn: L, o?: boolean | { capture?: boolean }) => {
+      const capture = captureOf(o);
+      listeners[t] = listeners[t].filter((l) => !(l.type === type && l.fn === fn && l.capture === capture));
+    },
+  });
+  const bubbling = new Set(["mousemove", "mousedown", "mouseup", "mouseover", "dragenter", "dragover", "drop", "dragend"]);
+  /** `swallowed`: a handler inside the page calls stopPropagation at the element, so nothing bubbles up to us */
+  const emit = (type: string, target: El, e: Record<string, unknown>, swallowed = false) => {
+    let stopped = false;
+    const ev = { type, target, preventDefault() {}, stopPropagation() { stopped = true; }, ...e };
+    const run = (t: Target, capture: boolean | null) => {
+      if (!stopped) listeners[t].filter((l) => l.type === type && (capture === null || l.capture === capture)).forEach((l) => l.fn(ev));
+    };
+    run("window", true);
+    run("document", true);
+    if (target.localName === "html") run("documentElement", null);
+    else run("documentElement", true);
+    if (!bubbling.has(type) || swallowed) return;
+    if (target.localName !== "html") run("documentElement", false);
+    run("document", false);
+    run("window", false);
+  };
 
   const sent: boolean[] = [];
   const logs: [string, Record<string, unknown>][] = [];
-  const screen = { under: body as El };
+  // the screen: each element sits at its own spot; elementFromPoint answers what is there NOW
+  const spots = new Map<El, { x: number; y: number }>();
+  const layout = new Map<string, El>();
+  const spot = (el: El) => spots.get(el) ?? spots.set(el, { x: 100 + spots.size * 50, y: 200 }).get(el)!;
+  const elementFromPoint = (x: number, y: number) => layout.get(`${x},${y}`) ?? body;
+  const vanish = (el: El) => void layout.set(`${spot(el).x},${spot(el).y}`, body);
   const timers = {
     setInterval: (f: () => void, ms: number) => setInterval(f, ms),
     clearInterval: (t: ReturnType<typeof setInterval>) => clearInterval(t),
     setTimeout: (f: () => void, ms: number) => setTimeout(f, ms),
     clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t),
   };
-  const window = { ...timers, addEventListener: add, removeEventListener: remove, innerWidth: 1440, innerHeight: 900, milo: { setClickable: (on: boolean) => void sent.push(on) } };
-  const documentElement = { ...html, addEventListener: add, removeEventListener: remove };
-  const document = { addEventListener: add, removeEventListener: remove, documentElement, body, elementFromPoint: () => screen.under };
+  const window = { ...timers, ...on("window"), innerWidth: 1440, innerHeight: 900, milo: { setClickable: (on: boolean) => void sent.push(on) } };
+  const documentElement = { ...html, ...on("documentElement") };
+  const document = { ...on("document"), documentElement, body, elementFromPoint };
 
   const lastHover = { current: { on: false, at: 0 } };
   const pickingRef = { current: false };
@@ -199,17 +259,25 @@ async function harness() {
   });
   const cleanup = effect();
 
-  const mouse = (type: string, under: El, buttons = 0) => {
-    screen.under = under;
-    emit(type, { clientX: 300, clientY: 200, buttons, button: 0, target: under });
+  const at = (el: El) => {
+    const p = spot(el);
+    layout.set(`${p.x},${p.y}`, el);
+    return { clientX: p.x, clientY: p.y };
   };
+  const mouse = (type: string, under: El, buttons = 0, swallowed = false) => emit(type, under, { ...at(under), buttons, button: 0 }, swallowed);
   return {
-    sent, logs, screen, pickingRef, hover, openChat,
+    sent, logs, vanish, pickingRef, hover, openChat,
     cleanup: () => void (typeof cleanup === "function" && cleanup()),
-    move: (under: El, buttons = 0) => mouse("mousemove", under, buttons),
-    down: (under: El) => mouse("mousedown", under, 1),
+    move: (under: El, buttons = 0, swallowed = false) => mouse("mousemove", under, buttons, swallowed),
+    over: (under: El) => mouse("mouseover", under),
+    down: (under: El, swallowed = false) => mouse("mousedown", under, 1, swallowed),
     up: (under: El) => mouse("mouseup", under, 0),
-    leaveWindow: () => emit("mouseleave", { clientX: -1, clientY: -1, buttons: 0, target: documentElement, relatedTarget: null }),
+    /** a drag event (no mouse events come while a file is dragged) */
+    drag: (type: "dragenter" | "dragover" | "drop" | "dragend", under: El) => emit(type, under, { ...at(under), buttons: 1, button: 0 }),
+    leaveWindow: () => emit("mouseleave", html, { clientX: -1, clientY: -1, buttons: 0, relatedTarget: null }),
+    /** the cursor steps off one element inside the page (mouseleave does not bubble) */
+    leaveElement: (el: El) => emit("mouseleave", el, { ...at(el), buttons: 0 }),
+    listenerCount: () => listeners.window.length + listeners.document.length + listeners.documentElement.length,
     wait: (ms: number) => void vi.advanceTimersByTime(ms),
     /** what main was last told: true = the whole screen's clicks go to Milo's window */
     clickable: () => sent[sent.length - 1] ?? false,
@@ -247,7 +315,7 @@ describe("C2 the click guard in App", () => {
 
   it("(a) a card that vanishes under a still cursor releases the screen within 300 ms", async () => {
     const x = await onCard();
-    x.screen.under = body; // the card removed itself: no mouse event, no mouseleave
+    x.vanish(goButton); // the card removed itself: no mouse event, no mouseleave
     x.wait(300);
     expect(x.clickable()).toBe(false);
   });
@@ -321,7 +389,7 @@ describe("C2 the click guard in App", () => {
   it("(e) a press that has not moved yet counts as held", async () => {
     const x = await onCard();
     x.down(goButton);
-    x.screen.under = body;
+    x.vanish(goButton);
     x.wait(2000);
     expect(x.clickable()).toBe(true);
   });
@@ -371,9 +439,112 @@ describe("C2 the click guard in App", () => {
     }
   });
 
+  it("K1: moving over a window-sized button never takes the screen", async () => {
+    const x = await start();
+    x.move(scrim);
+    x.move(inBigDialog);
+    x.wait(1000);
+    expect(x.sent).not.toContain(true);
+    x.move(buttonInBigDialog);
+    expect(x.clickable()).toBe(true);
+  });
+
+  /** a file dragged from another app onto Milo: the page sees drag events only (his onDragOver calls hover(true)) */
+  const fileOverMilo = async () => {
+    const x = await start();
+    x.drag("dragenter", miloWrap);
+    x.drag("dragover", miloWrap);
+    x.hover(true);
+    return x;
+  };
+
+  it("K3: a file dragged past Milo is let through as soon as it is not over him", async () => {
+    const x = await fileOverMilo();
+    x.drag("dragover", body);
+    x.wait(200);
+    expect(x.clickable()).toBe(false);
+    for (let i = 0; i < 10; i++) {
+      x.drag("dragover", body);
+      x.wait(100);
+    }
+    expect(x.clickable()).toBe(false);
+  });
+
+  it("K3: while the file is over Milo he keeps catching", async () => {
+    const x = await fileOverMilo();
+    for (let i = 0; i < 40; i++) {
+      x.drag("dragover", miloWrap);
+      x.wait(50);
+    }
+    expect(x.clickable()).toBe(true);
+    x.wait(3000); // held still, no more events
+    expect(x.clickable()).toBe(true);
+  });
+
+  it("K6: a file that comes in from outside the window is found by its drag events (no stale or unknown spot)", async () => {
+    const x = await start();
+    x.move(body);
+    x.leaveWindow();
+    x.drag("dragenter", miloWrap);
+    x.hover(true);
+    x.wait(2000);
+    expect(x.clickable()).toBe(true);
+  });
+
+  for (const end of ["drop", "dragend"] as const) {
+    it(`K6: a native drag swallows the mouseup: ${end} ends the held button`, async () => {
+      const x = await onCard();
+      x.down(goButton);
+      x.drag("dragover", goButton);
+      x.drag(end, goButton);
+      x.vanish(goButton);
+      x.wait(300);
+      expect(x.clickable()).toBe(false);
+    });
+  }
+
+  it("K6: going into a web page inside a panel sends only mouseover: the panel is not released", async () => {
+    const x = await start();
+    x.move(body); // the last mousemove was on the see-through page
+    x.over(webPage);
+    x.hover(true); // the panel's onMouseEnter
+    x.wait(2000);
+    expect(x.clickable()).toBe(true);
+  });
+
+  it("K6: stepping off one element inside the window does not forget where the cursor is", async () => {
+    const x = await onCard();
+    x.leaveElement(goLabel);
+    x.wait(2000);
+    expect(x.clickable()).toBe(true);
+  });
+
+  it("K6: a panel that stops the event still counts (capture)", async () => {
+    const x = await start();
+    x.move(body);
+    x.move(goButton, 0, true);
+    expect(x.clickable()).toBe(true);
+    x.hover(false);
+    x.wait(500);
+    x.down(goButton, true); // held: never released, even once the spot is empty
+    x.hover(true);
+    x.vanish(goButton);
+    x.wait(2000);
+    expect(x.clickable()).toBe(true);
+  });
+
+  it("K6: main turned clicks off while the page still thinks they are on: a panel's mouse move turns them on again", async () => {
+    const x = await onCard(); // the page says on; main (Milo's hands) may have set the window to pass through since
+    const before = x.sent.length;
+    x.wait(500);
+    x.hover(true); // the panel's onMouseMove (K2)
+    expect(x.sent.slice(before)).toEqual([true]);
+  });
+
   it("the effect cleans up after itself", async () => {
     const x = await start();
     x.cleanup();
+    expect(x.listenerCount()).toBe(0);
     x.hover(true);
     x.move(body);
     x.wait(2000);
