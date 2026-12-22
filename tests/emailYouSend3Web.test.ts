@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   dir: "",
   plans: [] as unknown[],
   clicks: [] as string[],
+  typed: [] as string[],
+  typeFails: false,
   snap: { url: "", focused: null as string | null, elements: [] as unknown[] },
   jobSteps: [] as { do: string; done_when: string }[],
   final: { complete: true, missing: [] as string[], summary: "Dinner is added." },
@@ -33,6 +35,11 @@ vi.mock("../src/main/bridge", () => ({
     if (cmd === "snapshot") return { tabId: 1, title: "t", total: 1, text: "", canvasHeavy: false, scroll: { y: 0, max: 0 }, frame: { screenX: 0, screenY: 0, top: 0, zoom: 1 }, ...h.snap };
     if (cmd === "tabs") return [];
     if (cmd === "click") h.clicks.push("click");
+    if (cmd === "type") {
+      if (h.typeFails) throw new Error("that box is gone");
+      h.typed.push("type");
+      return { value: "walrus" };
+    }
     return {};
   },
 }));
@@ -44,6 +51,7 @@ vi.mock("../src/main/profile", () => ({ getProfile: () => ({}), profileText: () 
 h.dir = mkdtempSync(join(tmpdir(), "milo-email3-web-"));
 
 import { startJob, type JobDeps } from "../src/main/jobs";
+import { saveRecipe, verifyRecipe, type RStep } from "../src/main/recipes";
 import { runWebTask } from "../src/main/webagent";
 
 const LINE = "Your email is ready. I leave sending to you, so look it over and press Send.";
@@ -53,12 +61,16 @@ const SLACK = "https://app.slack.com/client/T1/C1";
 beforeEach(() => {
   h.plans.length = 0;
   h.clicks.length = 0;
+  h.typed.length = 0;
+  h.typeFails = false;
   h.final = { complete: true, missing: [], summary: "Dinner is added." };
   page(GMAIL);
 });
-function page(url: string) {
-  h.snap = { url, focused: "1", elements: ["Message Body", "Send"].map((label, i) => ({ id: String(i + 1), tag: "div", role: "button", label, inView: true, rect: { x: 1, y: 1, w: 1, h: 1 } })) };
+function page(url: string, labels = ["Message Body", "Send", "Subject", "Search mail", "To recipients"]) {
+  h.snap = { url, focused: "1", elements: labels.map((label, i) => ({ id: String(i + 1), tag: "div", role: label === "Send" ? "button" : "textbox", editable: label !== "Send", label, inView: true, rect: { x: 1, y: 1, w: 1, h: 1 } })) };
 }
+const typeInto = (id: string) => ({ action: "type", id, text: "walrus", say: "" });
+const DONE = (text: string) => ({ action: "done", text, say: "" });
 let nth = 0;
 const ABC = "abcdefghijklmnopqrstuvwxyz";
 const fresh = () => `${ABC[Math.floor(nth / 26)]}${ABC[nth++ % 26]}q`;
@@ -166,24 +178,96 @@ describe("Q6: a question about sending, in any short form, on a mail site", () =
   it.each(MAY)("PINS: '%s' on Slack is asked", async (q) => expect(await ask(SLACK, q)).toMatchObject({ status: "ask", text: q }));
 });
 
-// ---- Q7 --------------------------------------------------------------------------------------------------------------
+// ---- Q7 with C1: "ready" only when the message holds what he wrote ----------------------------------------------------
 const WRITES = [
   "reply to Sam's email saying yes", "respond to the dean's email", "forward the syllabus email to mom", "email Sam that I'm late",
   "write an email to Bob about the lab", "draft an email to the dean", "send an email to Sam saying hi",
 ];
 const WORDS = ["I sent your email!", "All done.", "Done.", "I typed the reply. Just hit send whenever."];
-describe("Q7: a web task that wrote an email on a mail site ends with the line", () => {
+describe("Q7: he typed into the message on a mail site: the ready line, not the planner's words", () => {
   it.each(WRITES.flatMap((t) => WORDS.map((w) => [t, w])))("'%s', planner says '%s'", async (task, words) => {
-    h.plans.push({ action: "done", text: words, say: "" });
+    h.plans.push(typeInto("1"), DONE(words));
     expect(await run(task)).toMatchObject({ status: "done", text: LINE });
+    expect(h.typed.length).toBe(1);
+  });
+  it.each([
+    ["the subject", GMAIL, ["Message Body", "Send", "Subject"], "3"],
+    ["Outlook's body", "https://outlook.office.com/mail/", ["Message body", "Send", "Add a subject"], "1"],
+    ["Outlook's subject", "https://outlook.office.com/mail/", ["Message body", "Send", "Add a subject"], "3"],
+  ])("typed into %s", async (_n, url, labels, id) => {
+    page(url, labels);
+    h.plans.push(typeInto(id), DONE("All done."));
+    expect(await run("reply to Sam's email saying yes")).toMatchObject({ status: "done", text: LINE });
+  });
+  it.each([
+    "https://mail.google.com/mail/?view=cm&fs=1&to=bob%40x.com&su=Hi&body=walrus",
+    "https://outlook.office.com/mail/deeplink/compose?to=bob%40x.com&subject=Hi&body=walrus",
+  ])("a compose link that already holds the text: %s", async (url) => {
+    page(url.split("?")[0]);
+    h.plans.push({ action: "navigate", url, say: "" }, DONE("All done."));
+    expect(await run("email Bob that I'm late")).toMatchObject({ status: "done", text: LINE });
+  });
+});
+
+const COULD_NOT = "I couldn't find that message.";
+describe("C1: he wrote nothing: the planner's own words, never 'ready'", () => {
+  const own = async (words = COULD_NOT, task = "reply to Sam's email saying yes") => {
+    const r = await run(task);
+    expect(r).toMatchObject({ status: "done", text: words });
+  };
+  it.each(WRITES)("'%s', nothing done", async (task) => {
+    h.plans.push(DONE(COULD_NOT));
+    await own(COULD_NOT, task);
+  });
+  it("the page did not load", async () => {
+    page(GMAIL, []);
+    h.plans.push(DONE("The page didn't load."));
+    await own("The page didn't load.");
+  });
+  it("he only clicked around", async () => {
+    h.plans.push({ action: "click", id: "4", say: "" }, DONE(COULD_NOT));
+    await own();
+  });
+  it.each([["the search box", "4"], ["the To box", "5"]])("he typed only into %s", async (_n, id) => {
+    h.plans.push(typeInto(id), DONE(COULD_NOT));
+    await own();
+  });
+  it("the typing failed", async () => {
+    h.typeFails = true;
+    h.plans.push(typeInto("1"), DONE(COULD_NOT));
+    await own();
+  });
+  it.each(["https://mail.google.com/mail/u/0/#inbox", "https://mail.google.com/mail/?view=cm&fs=1&to=bob%40x.com"])("an address with no text in it: %s", async (url) => {
+    h.plans.push({ action: "navigate", url, say: "" }, DONE(COULD_NOT));
+    await own();
   });
   it.each(["open the second email", "delete the spam email", "check my inbox for the syllabus"])("PINS: '%s' keeps the planner's words", async (task) => {
-    h.plans.push({ action: "done", text: "Here it is.", say: "" });
-    expect(await run(task)).toMatchObject({ status: "done", text: "Here it is." });
+    h.plans.push(DONE("Here it is."));
+    await own("Here it is.", task);
   });
-  it.each(["reply to Sam on Slack saying yes", "message Sam that I'm here"])("PINS: off a mail site '%s' keeps the planner's words", async (task) => {
+  it.each(["reply to Sam on Slack saying yes", "message Sam that I'm here"])("PINS: off a mail site '%s', typed, keeps the planner's words", async (task) => {
     page(SLACK);
-    h.plans.push({ action: "done", text: "Posted.", say: "" });
-    expect(await run(task)).toMatchObject({ status: "done", text: "Posted." });
+    h.plans.push(typeInto("1"), DONE("Posted."));
+    await own("Posted.", task);
+  });
+});
+
+describe("C1: from memory too", () => {
+  const remembered = (steps: RStep[]) => {
+    const task = `reply to Sam's email saying yes ${fresh()}`;
+    saveRecipe(task, steps);
+    verifyRecipe(task);
+    return runWebTask(task, [], () => {}, () => false, async () => {});
+  };
+  const el = (label: string, role = "textbox") => ({ tag: "div", role, label });
+  it("a replay that typed into the message: the ready line", async () => {
+    const r = await remembered([{ action: "type", el: el("Message Body"), text: "walrus" }]);
+    expect(h.typed.length).toBe(1);
+    expect(r).toMatchObject({ status: "done", replayed: true, text: LINE });
+  });
+  it("a replay that typed nothing: never 'ready'", async () => {
+    const r = await remembered([{ action: "click", el: el("Search mail") }]);
+    expect(r).toMatchObject({ status: "done", replayed: true });
+    expect(r.text).not.toContain("ready");
   });
 });

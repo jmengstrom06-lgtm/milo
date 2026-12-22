@@ -143,3 +143,55 @@ describe("Q6: short questions about sending, in screen mode", () => {
     expect(r).toMatchObject({ status: "ask", text: "Who should I send it to?" });
   });
 });
+
+// ---- C2: mail in its own window (an installed web app, or a desktop mail app) -----------------------------------------
+const APPS = ["Gmail", "Outlook", "Yahoo Mail", "iCloud Mail", "Mail", "Microsoft Outlook", "Spark", "Airmail", "Thunderbird", "Superhuman", "Mimestream", "Canary Mail"];
+const inApp = (app: string): Front => ({ app, win: "Inbox" });
+const READS = ["open the second email", "read the newest email from Bob", "delete the spam email", "search my inbox for the syllabus"];
+describe("C2: (a) a send click or a sending key always stops", () => {
+  it.each(APPS)("%s", async (app) => {
+    for (const step of [click("Clicking Send"), { action: "key", keys: "cmd+enter", say: "" }, { action: "key", keys: "alt+s", say: "" }, { action: "key", keys: "enter", say: "Press Enter to send" }] as Step[]) {
+      const { r, acted } = await screen("read the newest email", [[step]], inApp(app));
+      expect(acted, JSON.stringify(step)).toEqual([]);
+      expect(r, JSON.stringify(step)).toMatchObject({ ok: true, text: READY });
+    }
+  });
+  it("Apple Mail's own send key, cmd+shift+d", async () => {
+    const { r, acted } = await screen("read the newest email", [[{ action: "key", keys: "cmd+shift+d", say: "" }]], inApp("Mail"));
+    expect(acted).toEqual([]);
+    expect(r).toMatchObject({ text: READY });
+  });
+});
+
+describe("C2: (b) a writing task stops", () => {
+  it.each(APPS)("%s", async (app) => {
+    for (const step of [click("Compose"), { action: "type", text: "walrus", say: "Typing" }, { action: "key", keys: "enter", say: "" }, { action: "key", keys: "space", say: "" }] as Step[]) {
+      const { r, acted } = await screen("reply to Sam", [[step]], inApp(app));
+      expect(acted, JSON.stringify(step)).toEqual([]);
+      expect(r, JSON.stringify(step)).toMatchObject({ ok: true, text: CANT });
+    }
+  });
+  it("opening the app runs, then nothing is written", async () => {
+    const { r, acted } = await screen("email Sam that I'm late", [[{ action: "open_app", app: "Mail", say: "Opening Mail" }], PLAN[0]], inApp("Mail"));
+    expect(acted).toEqual(["app Mail"]);
+    expect(r).toMatchObject({ text: CANT });
+  });
+});
+
+describe("C2: everything else in a mail app runs as on main", () => {
+  it.each(APPS.flatMap((a) => READS.map((t) => [a, t])))("PINS: %s, '%s'", async (app, task) => {
+    const { r, acted } = await screen(task, PLAN, inApp(app));
+    expect(acted).toEqual(AS_MAIN);
+    expect(r).toMatchObject({ ok: true, text: "Done." });
+  });
+});
+
+describe("C2: another app whose title only mentions mail is not mail", () => {
+  it.each([
+    ["Slack", "Inbox - Gmail"], ["Notes", "Mail - Outlook"], ["Microsoft Word", "Outlook"], ["Preview", "Scan - iCloud Mail"], ["Messages", "Gmail"],
+    ["Mailchimp", "Campaigns - Gmail"], ["Spark AR Studio", "Project"], ["Microsoft Teams", "Sam | Microsoft Outlook"],
+  ])("PINS: %s ('%s'): a writing task and a send click run", async (app, win) => {
+    const { acted } = await screen("reply to Sam", [[click("Clicking Send"), { action: "type", text: "walrus", say: "Typing" }, { action: "key", keys: "cmd+enter", say: "" }]], { app, win });
+    expect(acted).toEqual(["click 100", "type walrus", "key cmd+enter"]);
+  });
+});

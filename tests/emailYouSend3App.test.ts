@@ -76,10 +76,14 @@ const command = (w: World, cmd: string) => {
 };
 const routed = (w: World) => w.calls("route").map((a) => String(a[0]));
 const drafts = (w: World) => w.calls("g_draft").map((a) => String(a[0]));
+// (C4: the test's own first press also goes through setPendingCmd, as on main: only the calls after it can be glued)
+const FIRST = new WeakMap<World, number>();
+const joinedAfter = (w: World) => w.calls("setPendingCmd").slice(FIRST.get(w)!).filter((a) => String(a[0]).includes("Draft an email"));
 const drafted = async (held = false) => {
   const w = await world(held);
   await press(w, DRAFT_LINE);
   expect(drafts(w).length, roads(w)).toBe(1);
+  FIRST.set(w, w.calls("setPendingCmd").length);
   return w;
 };
 
@@ -101,7 +105,7 @@ describe("Q3: in the 10 minutes after a draft, every 'send it' line gets the sen
     expect(w.calls("runTask"), roads(w)).toEqual([]);
     expect(w.calls("getRoute"), "no router").toEqual([]);
     expect(w.calls("job_resume")).toEqual([]);
-    expect(w.calls("setPendingCmd").filter((a) => String(a[0]).includes("Draft an email")), "nothing joined").toEqual([]);
+    expect(joinedAfter(w), "nothing joined").toEqual([]);
     expect(routed(w).filter((r) => r.includes("Draft an email")).length, "only the first time").toBe(1);
     expect(said(w).at(-1), roads(w)).toBe(NEVER);
   };
@@ -167,7 +171,7 @@ const MORE = [
 ];
 describe("Q3: no line is ever merged or joined into the email command", () => {
   const notJoined = (w: World) => {
-    expect(w.calls("setPendingCmd").filter((a) => String(a[0]).includes("Draft an email")), roads(w)).toEqual([]);
+    expect(joinedAfter(w), roads(w)).toEqual([]);
     expect(routed(w).filter((r) => r.includes("Draft an email")).length, roads(w)).toBe(1);
     expect(drafts(w).filter((d) => d !== drafts(w)[0] && d.includes("Draft an email")), roads(w)).toEqual([]);
   };
