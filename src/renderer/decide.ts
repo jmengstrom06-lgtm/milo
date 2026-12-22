@@ -276,7 +276,10 @@ export type GoogleAsk =
 export function parseGoogle(text: string): GoogleAsk | null {
   const t = text.trim().replace(/[.!?]+$/, "").replace(/^(hey |ok |okay )?(milo,?\s*)?/i, "").replace(/[’‘]/g, "'");
   const low = t.toLowerCase();
-  if (/^(connect|link|hook up|set up|sign (me )?in to|add) (my )?(google|gmail|google (calendar|drive|docs)|google account)\b/.test(low)) return { do: "connect" };
+  // ("connect google docs to notion" is about another app)
+  const elsewhere = /\b(?:google|gmail|docs|drive|calendar|slides|sheets|account) (?:to|with) (?!milo\b|you\b)\w+/.test(low.replace(/^(?:re-?)?connect(?:ing)? to /, ""));
+  if (!elsewhere && /^(connect|link|hook up|set up|sign (me )?in to|add) (my )?(google|gmail|google (calendar|drive|docs)|google account)\b/.test(low)) return { do: "connect" };
+  if (/^(?:(?:can|could) you |please )?(?:re-?connect(?:ing)?(?: to)?|connecting(?: to)?|sign (?:me )?back in(?: to|to)?) (?:my )?(?:gmail|google(?: (?:account|calendar|drive|docs|slides|sheets))?)(?: account)?(?: please| again)?$/.test(low)) return { do: "connect" };
   // add to calendar (before reading it)
   if (/\b(add|adds|added|put|puts|schedule|stick)\b.+\b(on|to|in|onto) my (google )?calendar\b/.test(low) || /^(schedule|set up) (a |an )?(meeting|study (group|session)|call)\b/.test(low)) return { do: "event", request: t.replace(/^adds\b/i, "add") };
   if (/\b(calendar|schedule|events|meetings)\b/.test(low) && /\b(what'?s|what is|what do i have|anything|check|read|show|tell me|how'?s|look at)\b/.test(low)) {

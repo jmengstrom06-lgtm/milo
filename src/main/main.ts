@@ -58,6 +58,7 @@ import { addChunk, discardLecture, fileLecture, finishLecture, finishLeftovers, 
 import { classFor, COLORS, loadClasses, saveClasses, SUBJECT_WORDS, type Klass } from "./classes";
 import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
+import { gmailSender, selfEmail, toSelf } from "./gmailSend";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
@@ -90,7 +91,7 @@ import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
 import { ReplayRecorder } from "./replayRecord";
 import { coarseW, fineW, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
-import { models } from "./gateway";
+import { models, brainKeyRejected } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
 import { binaryPath, stopNative } from "./native";
@@ -1343,27 +1344,58 @@ ipcMain.handle("milo:google-doc", async (_e, title: string, text?: string) => {
   }
 });
 /** Draft only. Sending is a separate call, after the student's yes. */
-ipcMain.handle("milo:google-draft", async (_e, request: string) => {
+/** The one web draft Milo has open in Gmail that he can send on a yes (src/main/gmailSend.ts). */
+const mailOpen = gmailSender({
+  call: (cmd, args, timeoutMs) => ext(cmd, args, timeoutMs),
+  sent: (d) => void did({ kind: "email_sent", title: `Sent an email to ${d.to}: "${d.subject}"`, noUndo: "Sent emails can't be unsent.", link: "https://mail.google.com/mail/u/0/#sent" }),
+});
+ipcMain.handle("milo:google-send-open", () => mailOpen.send());
+ipcMain.handle("milo:google-draft", async (_e, request: string, opts?: { blank?: boolean }) => {
   try {
     const r = await composeEmail(String(request));
     if (!r.ok) return { ok: false, text: r.text };
-    if (!hasGmail()) {
-      // pilot: no Gmail access. Milo writes it and opens it in Gmail; the student checks it and hits Send.
-      const to = /@/.test(r.data.to) ? r.data.to : "";
+    mailOpen.forget(); // a new draft: "send it" is never about an older one
+    const blank = !!opts?.blank;
+    const mine = selfEmail({ profile: getProfile(), account: account() });
+    let { to, found } = r.data;
+    if (!blank && toSelf(String(request), to, getProfile().name)) {
+      // to themselves: an address they said with it, else their own. Never a made-up one.
+      const said = /\(send it to ([^\s()]+@[^\s()]+)\)\s*$/.exec(String(request))?.[1] ?? /\b(?:myself|me|my own (?:e-?mail|address))\s*(?:at|,)?\s*([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/i.exec(String(request))?.[1];
+      to = said ?? mine;
+      found = !!to;
+      if (!to) return { ok: false, needAddress: "your own address", text: "What's your email? Or say open it blank." };
+    }
+    if (blank || !hasGmail()) {
+      // pilot: no Gmail access. Milo writes it and opens it in Gmail; he sends it only on the student's yes.
+      if (blank) to = "";
+      else if (!/@/.test(to)) {
+        const name = to.trim();
+        return { ok: false, needAddress: name || "the recipient", text: name ? `What's ${name}'s email? Or say open it blank.` : "What's their email? Or say open it blank." };
+      }
       const url = `https://mail.google.com/mail/?view=cm&fs=1${to ? `&to=${encodeURIComponent(to)}` : ""}&su=${encodeURIComponent(r.data.subject)}&body=${encodeURIComponent(r.data.body)}`;
+      let tabId: number | undefined;
       try {
-        await ext("new_tab", { url }, 15000);
+        tabId = ((await ext("new_tab", { url }, 15000)) as { tabId?: number } | undefined)?.tabId;
       } catch {
         await openUrl(url).catch(() => {});
       }
-      did({ kind: "email_draft", title: `Wrote an email to ${r.data.to}: "${r.data.subject}" (open in Gmail)`, link: url, noUndo: "It's open in Gmail, not sent. Close that window to throw it away.", proof: { level: "confirmed", how: "Opened it in Gmail, ready for you to check and send." } });
+      if (tabId != null) mailOpen.remember({ to, subject: r.data.subject, tabId });
+      did({ kind: "email_draft", title: `Wrote an email to ${to || "(no address yet)"}: "${r.data.subject}" (open in Gmail)`, link: url, noUndo: "It's open in Gmail, not sent. Close that window to throw it away.", proof: { level: "confirmed", how: "Opened it in Gmail, ready for you to check and send." } });
       track("email_compose_web", { to: !!to });
-      return { ok: true, link: url, linkLabel: "Open in Gmail", to: r.data.to, subject: r.data.subject, body: r.data.body, text: `I wrote it and opened it in Gmail${to ? "" : `. Add ${r.data.to}'s address`}. Check it and hit Send when you're ready.`, opened: true };
+      const sendable = !!to && tabId != null;
+      const text = sendable
+        ? `It's written and open in Gmail, to ${to.toLowerCase() === mine.toLowerCase() ? "you" : to}, subject "${r.data.subject}". Want me to send it?`
+        : to
+          ? "I wrote it and opened it in Gmail. Check it and hit Send when you're ready."
+          : "It's open in Gmail with no address. Add it, check it and hit Send when you're ready.";
+      // (later: a blank one can still be sent by voice, only after he reads out who the page says it's to)
+      return { ok: true, link: url, linkLabel: "Open in Gmail", to, subject: r.data.subject, body: r.data.body, text, opened: true, sendable, later: !to && tabId != null };
     }
-    if (!r.data.found) return { ok: false, needAddress: r.data.to, text: `I couldn't find ${r.data.to}'s email. What's their address?` };
-    const d = await gmailDraft(r.data);
-    draftEntries.set(d.draftId, did({ kind: "email_draft", title: `Wrote an email to ${r.data.to}: "${r.data.subject}" (in your drafts)`, link: d.link, undo: { type: "draft_delete", data: { draftId: d.draftId } } }));
-    return { ok: true, draftId: d.draftId, link: d.link, linkLabel: "Open draft", to: r.data.to, subject: r.data.subject, body: r.data.body, text: `I wrote an email to ${r.data.to}, subject "${r.data.subject}". It's in your drafts. Want me to send it?` };
+    if (!found) return { ok: false, needAddress: to, text: `I couldn't find ${to}'s email. What's their address?` };
+    const data = { ...r.data, to, found };
+    const d = await gmailDraft(data);
+    draftEntries.set(d.draftId, did({ kind: "email_draft", title: `Wrote an email to ${to}: "${data.subject}" (in your drafts)`, link: d.link, undo: { type: "draft_delete", data: { draftId: d.draftId } } }));
+    return { ok: true, draftId: d.draftId, link: d.link, linkLabel: "Open draft", to, subject: data.subject, body: data.body, text: `I wrote an email to ${to}, subject "${data.subject}". It's in your drafts. Want me to send it?` };
   } catch (e) {
     return gerr(e);
   }
@@ -3150,7 +3182,7 @@ async function probeCheckup(portal: string): Promise<Probe> {
   const signedIn = account().signedIn;
   const devKey = !!process.env.ANTHROPIC_API_KEY;
   const [aiServer, d2l, google, chromeRunning] = await Promise.all([
-    devKey || !signedIn
+    !signedIn
       ? Promise.resolve(null)
       : (async () => {
           // one miss right after the Mac wakes is normal (wifi still joining): try twice before calling it broken
@@ -3183,6 +3215,7 @@ async function probeCheckup(portal: string): Promise<Probe> {
     devKey,
     signedIn,
     aiServer,
+    keyRejected: brainKeyRejected(),
     portal,
     d2l,
     google,

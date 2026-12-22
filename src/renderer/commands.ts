@@ -397,6 +397,13 @@ export const isBareGo = (text: string) =>
     text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim()
   );
 
+/** A whole line that only says to send the email that's waiting ("send it", "hit send for me"). Never one that says
+ *  where, when or what else ("send it to Bob", "send it tomorrow", "don't send it"). (pure) */
+export const isSendIt = (text: string): boolean =>
+  /^(?:(?:hey |okay |ok )?milo )?(?:(?:please|okay|ok|yes|yeah|yep|sure|now) )*(?:go ahead and |just )?(?:send(?: it| this| the email| that email| this email)?|(?:hit|press|click) send)(?: (?:for me|please|now|okay|ok))*$/.test(
+    text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim()
+  );
+
 /** Just a reaction ("What?", "huh", "wow", "look at that"), not something for Milo to do. (pure) */
 export function isReaction(text: string): boolean {
   const t = text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();

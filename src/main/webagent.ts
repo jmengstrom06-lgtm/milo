@@ -64,6 +64,9 @@ function screenPoint(s: Snap, r: El["rect"] | undefined) {
   return { x: s.frame.screenX + r.x + r.w / 2, y: s.frame.screenY + s.frame.top + r.y + r.h / 2 };
 }
 
+/** "Want me to send it?" asks for the yes again. A wh-question ("Who should it go to?") asks for a missing fact. */
+const asksApproval = (q: string) => /\b(?:want me to|should i|ready to|shall i|ok(?:ay)? to)\b/i.test(q) && !/(?:^|[.!?,:;]\s+)(?:(?:so|and|also)\s+)?(?:(?:to|for|from|in|at|on)\s+)?(?:who|whom|whose|what|which|where|when|why|how)\b/i.test(q.trim());
+
 export async function runWebTask(
   task: string,
   history: string[],
@@ -72,6 +75,10 @@ export async function runWebTask(
   pressKeys: (keys: string) => Promise<void>
 ): Promise<WebResult> {
   if (!bridgeConnected()) return { status: "need_screen", text: "extension not connected", history };
+  // The student's yes came with the task: the planner hears it up front, and one "should I?" is answered for them.
+  const saidYes = APPROVED.test(task);
+  let remindedYes = false;
+  if (saidYes) history.unshift("(The student already said yes to this. Do it now. Ask only if something needed is missing.)");
   let lastSig = "";
   let repeats = 0;
   // What he did, remembered by what each element IS, so it can be replayed next time (muscle memory).
@@ -120,7 +127,15 @@ export async function runWebTask(
         if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
         return { status: "done", text: a.text || a.say || "Done." };
       }
-      if (a.action === "ask") return { status: "ask", text: a.text || a.say || "Should I go ahead?" };
+      if (a.action === "ask") {
+        const q = a.text || a.say || "Should I go ahead?";
+        if (saidYes && !remindedYes && asksApproval(q)) {
+          remindedYes = true;
+          history.push("(They already said yes. Do the step now.)");
+          break;
+        }
+        return { status: "ask", text: q };
+      }
       if (a.action === "use_screen") return { status: "need_screen", text: a.text || "", history };
 
       const sig = `${a.action}|${a.id ?? ""}|${a.text ?? ""}|${a.url ?? ""}|${a.keys ?? ""}`;

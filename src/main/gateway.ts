@@ -115,6 +115,16 @@ export function safeToolChoice(body: Body): Body {
 
 export class NoBrainError extends Error {}
 
+let keyRejected = false;
+/** The last brain call through the server was refused because the server's own AI key is bad. */
+export const brainKeyRejected = () => keyRejected;
+/** A 401/403 about the AI key (or saying nothing at all), never the student's own expired sign-in ("signed_out").
+ *  Read from a copy, so the caller still gets the body. */
+async function aboutTheKey(res: Response): Promise<boolean> {
+  const body = await res.clone().text().catch(() => "");
+  return /authentication_error|x-api-key/i.test(body) || /^\s*(?:\{\s*\})?\s*$/.test(body);
+}
+
 /** POST to Claude's Messages API. Returns the raw Response (works for streaming too). */
 export async function anthropic(body: Body, signal?: AbortSignal): Promise<Response> {
   const full = withCache(safeToolChoice({ model: models.smart(), ...body }));
@@ -191,8 +201,13 @@ async function send(payload: string, signal?: AbortSignal): Promise<Response> {
     return null;
   });
   if (viaBackend) {
-    // Server not set up yet (no key stored there): fall back to the local key if there is one.
-    if (viaBackend.status !== 503 || !process.env.ANTHROPIC_API_KEY) return viaBackend;
+    const refused = viaBackend.status === 401 || viaBackend.status === 403;
+    if (refused && (await aboutTheKey(viaBackend))) {
+      keyRejected = true;
+      bb("gateway", "server_key_rejected", { status: viaBackend.status });
+    } else if (viaBackend.ok) keyRejected = false;
+    // Server not set up yet (no key stored there) or refusing: fall back to the local key if there is one (development).
+    if (!(refused || viaBackend.status === 503) || !process.env.ANTHROPIC_API_KEY) return viaBackend;
   }
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new NoBrainError("Sign in to Milo to wake up my brain.");

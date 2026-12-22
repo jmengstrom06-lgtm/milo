@@ -22,6 +22,7 @@ export type Probe = {
   google: { ready: boolean; connected: boolean; works: boolean | null; reconnect: boolean };
   chrome: { running: boolean; extension: boolean; windows?: number };
   paused?: boolean;
+  keyRejected?: boolean; // the last brain call: the server's own AI key was refused
   perms: { screen: boolean; hands: boolean; mic: boolean };
 };
 
@@ -30,7 +31,8 @@ export function checklist(p: Probe): CheckItem[] {
   const out: CheckItem[] = [];
   if (p.paused) out.push({ id: "paused", label: "Milo is paused", ok: false, detail: "He isn't looking, listening or doing anything until you turn him back on.", fix: { kind: "unpause", label: "Turn Milo on" } });
   // the brain
-  if (p.devKey) out.push({ id: "ai", label: "Milo's brain", ok: true, detail: "Using this Mac's developer key." });
+  if (!p.signedIn && p.devKey) out.push({ id: "ai", label: "Milo's brain", ok: true, detail: "Using this Mac's developer key." });
+  else if (p.signedIn && p.keyRejected) out.push({ id: "ai", label: "Milo's brain", ok: false, detail: "Milo's server key stopped working. Jake has to replace it." });
   else if (!p.signedIn) out.push({ id: "ai", label: "Milo's brain", ok: false, detail: "Sign in to Milo so he can think.", fix: { kind: "sign-in", label: "Sign in" } });
   else if (p.aiServer === null) out.push({ id: "ai", label: "Milo's brain", ok: false, detail: "Can't reach Milo's server. Check your wifi.", fix: { kind: "retry", label: "Try again" } });
   else out.push({ id: "ai", label: "Milo's brain", ok: p.aiServer, detail: p.aiServer ? "Connected." : "Milo's server is down right now. Jake has been told.", fix: p.aiServer ? undefined : { kind: "retry", label: "Try again" } });
