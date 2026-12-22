@@ -67,6 +67,7 @@ import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
 import { inArea } from "./sweepCore";
+import { PlaceMemory, type Place } from "./samePlace";
 import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
@@ -118,7 +119,7 @@ import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, 
 import { docxText, syllabusSource } from "./syllabus";
 import { activeTab, frontWindow } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
-import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
+import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, type SweepItem, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
 
 // Milo's name everywhere macOS shows it (the app menu, Activity Monitor in a dev run): never "Electron".
@@ -1224,6 +1225,7 @@ function sendStep(step: { say: string; action: string; point?: { x: number; y: n
 
 ipcMain.on("milo:task-stop", () => {
   taskAbort = true;
+  forgetPlaces();
 });
 
 ipcMain.handle("milo:task", (_e, task: string) => doTask(String(task ?? "")));
@@ -2507,38 +2509,86 @@ async function doTask(task: string) {
 }
 
 // ---------- worksheet sweep -------------------------------------------------------------
-ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string) => {
+// Where each question of this run is on the page (samePlace.ts). The pictures stay in this Mac's memory and are
+// dropped by a new run, Stop, or 2 minutes after the last look.
+const places = new PlaceMemory();
+type PlaceRun = { id: string; looks: number; typed: boolean };
+let placeRun: PlaceRun | null = null;
+let placeTimer: ReturnType<typeof setTimeout> | null = null;
+function forgetPlaces() {
+  if (placeTimer) clearTimeout(placeTimer);
+  placeTimer = placeRun = null;
+  places.end();
+}
+/** The screen in grays, for placing questions. Red and blue weigh differently, so a red line never looks like a blue one. */
+function placeGray(img: Electron.NativeImage): Gray {
+  const { width: w, height: h } = img.getSize();
+  const bgra = img.toBitmap(), d = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < d.length; i += 4, j++) d[j] = (bgra[i] + 5 * bgra[i + 1] + 2 * bgra[i + 2]) >> 3;
+  return { w, h, d };
+}
+
+/** Remember this look, and give its questions their places: always when showing answers, and until the page turns out to
+ *  have somewhere to type (a page being filled in pays for its first look only). */
+function placeItems(run: PlaceRun, shot: Shot, mouse: { x: number; y: number }, qs: SweepItem[], items: ({ label: string; answer: string; kind: string } & Partial<Place> & { printed?: boolean })[], k: number, show: boolean) {
+  const t0 = Date.now();
+  const first = !run.looks++;
+  if (show) qs.forEach((q, i) => typeof q.printed === "boolean" && (items[i].printed = q.printed));
+  const read = qs.map((q, i) => ({ label: items[i].label, answer: String(items[i].answer), printed: items[i].printed, box: { x: q.box.x / k, y: q.box.y / k, width: q.box.width / k, height: q.box.height / k } }));
+  const pt = shot.pxPerPt;
+  const mask = { x: (mouse.x - shot.bounds.x - 16) * pt, y: (mouse.y - shot.bounds.y - 16) * pt, width: 32 * pt, height: 32 * pt };
+  run.typed ||= items.some((it) => it.kind !== "none");
+  const gray = placeGray(shot.full);
+  if (!show && run.typed && !first) return places.keep(gray, read, pt, mask);
+  places.look(gray, read, pt, mask).forEach((at, i) => Object.assign(items[i], at));
+  bb("sweep", "sweep_place", { known: read.length - places.fresh, fresh: places.fresh, ms: Date.now() - t0 });
+}
+
+ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, opts?: { run?: string; show?: boolean }) => {
+  if (placeTimer) clearTimeout(placeTimer); // (a slow answer must not cost him his memory)
+  if (opts?.run && placeRun?.id !== opts.run) placeRun = { id: opts.run, looks: 0, typed: false };
+  const run = opts?.run ? placeRun : null;
+  if (run) places.start(run.id);
+  try {
+    return await sweepLook(run, !!run && !!opts?.show, skip, extra, name);
+  } finally {
+    if (placeTimer) clearTimeout(placeTimer);
+    placeTimer = placeRun && setTimeout(forgetPlaces, 2 * 60_000);
+  }
+});
+async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], extra?: string, name?: string) {
   const cap = await captureScreen();
   if (!cap.ok) return cap;
   const { shot } = cap;
+  const mouse = screen.getCursorScreenPoint();
   const fj = await focusedJpeg(shot, 1568, "", false);
   const small = fj.small;
   const k = small.k * shot.pxPerPt;
   // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
   const area = !fj.ask && fj.how === "picked" ? fj.box : null;
-  const r = await sweepPlan(small.b64, small.size, skip ?? [], String(extra ?? "").slice(0, 400), String(name ?? "").slice(0, 40), { area: !!area });
+  const r = await sweepPlan(small.b64, small.size, skip ?? [], String(extra ?? "").slice(0, 400), String(name ?? "").slice(0, 40), { area: !!area, show });
   if (!r.ok) return r;
   if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
   const { bounds, workArea } = shot;
   const bottom = workArea.y + workArea.height - 70; // a box this close to the edge is often half hidden: do it after scrolling
   const toOverlay = (x: number, y: number) => ({ x: bounds.x + x / k - workArea.x, y: bounds.y + y / k - workArea.y });
-  const items = (r.data.questions ?? [])
-    .filter((q) => q && q.box && q.answer)
-    .map((q) => {
-      const tl = toOverlay(q.box.x, q.box.y);
-      const hasPt = q.input?.kind !== "none" && q.input?.x !== undefined && q.input?.y !== undefined;
-      const inOverlay = hasPt ? toOverlay(q.input.x!, q.input.y!) : null;
-      return {
-        label: String(q.label ?? "").slice(0, 8),
-        work: q.work ?? "",
-        answer: q.answer,
-        box: { x: tl.x, y: tl.y, width: q.box.width / k, height: q.box.height / k },
-        kind: hasPt ? q.input.kind : "none",
-        point: inOverlay, // overlay coords (for Milo to hop to)
-        screen: hasPt ? { x: bounds.x + q.input.x! / k, y: bounds.y + q.input.y! / k } : null, // for the click
-        later: hasPt && bounds.y + q.input.y! / k > bottom,
-      };
-    });
+  const questions = (r.data.questions ?? []).filter((q) => q && q.box && q.answer);
+  const items = questions.map((q) => {
+    const tl = toOverlay(q.box.x, q.box.y);
+    const hasPt = q.input?.kind !== "none" && q.input?.x !== undefined && q.input?.y !== undefined;
+    const inOverlay = hasPt ? toOverlay(q.input.x!, q.input.y!) : null;
+    return {
+      label: String(q.label ?? "").slice(0, 8),
+      work: q.work ?? "",
+      answer: q.answer,
+      box: { x: tl.x, y: tl.y, width: q.box.width / k, height: q.box.height / k },
+      kind: hasPt ? q.input.kind : "none",
+      point: inOverlay, // overlay coords (for Milo to hop to)
+      screen: hasPt ? { x: bounds.x + q.input.x! / k, y: bounds.y + q.input.y! / k } : null, // for the click
+      later: hasPt && bounds.y + q.input.y! / k > bottom,
+    };
+  });
+  if (run && run === placeRun) placeItems(run, shot, mouse, questions, items, small.k, show); // (not after a Stop)
   const nb = r.data.next_button;
   const sa = r.data.scroll_area;
   return {
@@ -2549,7 +2599,7 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
     // a quiz inside a frame with its own scrollbar (D2L): scroll THAT, by its own size
     area: sa && typeof sa.height === "number" ? { x: bounds.x + sa.x / k, y: bounds.y + sa.y / k, width: sa.width / k, height: sa.height / k } : undefined,
   };
-});
+}
 
 ipcMain.handle(
   "milo:sweep-fill",

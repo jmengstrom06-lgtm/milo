@@ -4364,10 +4364,12 @@ export default function App() {
       return filled;
     };
 
+    const run = `sweep-${Date.now()}`;
+    let showing = !sweepFill.current; // as the loop sees it: switching on the progress bar mid-way does not change it
     // the same loop the worksheet test bench runs (sweepCore.ts)
     const out = await sweepCore<SweepItem>(
       {
-        plan: (skip) => window.milo.sweepPlan(skip, ask, name),
+        plan: (skip) => window.milo.sweepPlan(skip, ask, name, { run, show: showing }),
         fill: doItem,
         scroll: async (area) => {
           show({ status: "scrolling" });
@@ -4395,6 +4397,7 @@ export default function App() {
         onReadOnly: () => {
           // a PDF or a doc in a viewer: nowhere to type, so every answer goes on the card instead
           sweepFill.current = false;
+          showing = true;
           show({ fill: false });
         },
         onPhase: (ph) => {

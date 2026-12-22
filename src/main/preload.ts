@@ -422,7 +422,7 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:research-event", l);
     return () => ipcRenderer.removeListener("milo:research-event", l);
   },
-  sweepPlan: (skip: string[], extra?: string, name?: string) => ipcRenderer.invoke("milo:sweep-plan", skip, extra, name),
+  sweepPlan: (skip: string[], extra?: string, name?: string, opts?: { run: string; show: boolean }) => ipcRenderer.invoke("milo:sweep-plan", skip, extra, name, opts),
   scrollTop: () => ipcRenderer.invoke("milo:scroll-top"),
   sweepFill: (item: unknown) => ipcRenderer.invoke("milo:sweep-fill", item),
   studySection: (want: unknown, request: string, known: string[]) => ipcRenderer.invoke("milo:study-section", want, request, known),

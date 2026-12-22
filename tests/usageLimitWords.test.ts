@@ -28,7 +28,7 @@ describe("a usage-limit error is said like out-of-credits, not 'try that again'"
 
 describe("guards: other errors keep their own sentences", () => {
   it("credit balance", () => expect(CREDITS).toMatch(/out of credits/));
-  it("401", () => expect(brainTrouble(401, '{"error":{"message":"invalid x-api-key"}}')).toMatch(/key isn't working/));
+  it("401", () => expect(brainTrouble(401, '{"error":{"message":"invalid x-api-key"}}')).toMatch(/key stopped working/));
   it("429 rate_limit_error is overloaded, not credits", () => {
     const out = brainTrouble(429, '{"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}');
     expect(out).toMatch(/overloaded/);

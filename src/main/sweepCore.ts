@@ -11,6 +11,9 @@
 // 2. Fill mode: back to the top and walk the whole page again looking for anything still blank. Fill it,
 //    look once more: still blank = missed. Anything seen but never filled = missed.
 // 3. Report only what's true.
+//
+// Only showing answers (asked to, or nowhere to type): a question is known by its PLACE on the page (samePlace.ts),
+// never by its label, so scrolling can't count it twice and another question can't take its line on the card.
 
 import { COULDNT } from "./verify";
 
@@ -19,6 +22,12 @@ export type SweepItemCore = {
   answer: string;
   kind: "type" | "choose" | "select" | "none";
   later?: boolean;
+  /** which spot of the page it is (samePlace.ts); absent = known by its label only */
+  place?: number;
+  /** more of it shows than the last time (it was cut off) */
+  fuller?: boolean;
+  /** its number is printed on the page (false = the AI numbered it) */
+  printed?: boolean;
 };
 export type SweepResult = { label: string; answer: string; filled: boolean };
 export type SweepDeps<T extends SweepItemCore> = {
@@ -81,34 +90,43 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   const d: SweepDeps<T> = opt.noScroll ? { ...dIn, scroll: async () => false, up: async () => false, top: async () => {} } : { ...dIn };
   // a range keeps its numbers (and unnumbered fields like Name); numbers outside it are dropped
   const inRange = (it: T) => !range || isNaN(labelNum(it.label)) || (labelNum(it.label) >= range.from && labelNum(it.label) <= range.to);
-  const plan0 = dIn.plan;
+  let placed = false; // questions carry their place
+  const plan0: typeof dIn.plan = async (skip) => {
+    const p = await dIn.plan(skip);
+    if (p.ok && p.items.some((it) => it.place !== undefined)) placed = true;
+    return p;
+  };
   let pastRange = false;
   let readOnly = false;
   let unchecked = false; // a read-back of the page failed (RC4)
-  d.plan = async (skip) => {
-    const p = await plan0(skip);
+  type Plan = Awaited<ReturnType<typeof dIn.plan>>;
+  const ranged = (p: Plan): Plan => {
     if (!p.ok || !range) return p;
     if (p.items.some((it) => labelNum(it.label) > range.to)) pastRange = true;
     return { ...p, items: p.items.filter(inRange) };
   };
+  d.plan = async (skip) => ranged(await plan0(skip));
   /** Where the set starts: the student's place, moved up only as far as the first question they want (never
-   *  the top of a long doc, whose notes may have their own "1."s). Without a way up, the top. */
+   *  the top of a long doc, whose notes may have their own "1."s). Without a way up, the top.
+   *  Returns the last reading when the page has not moved since: page 0 is not read twice. */
   const first = range?.from ?? 1;
   const atStart = (items: T[]) => {
     const ns = items.map((it) => labelNum(it.label)).filter((n) => !isNaN(n));
     return !ns.length || Math.min(...ns) <= first;
   };
-  const seekStart = async (): Promise<void> => {
-    if (opt.noScroll) return;
+  const seekStart = async (): Promise<Plan | null> => {
+    if (opt.noScroll) return null;
     const here = await plan0([]);
-    if (here.ok && here.items.length && atStart(here.items)) return;
-    if (!here.ok || !here.items.length || !d.up) return void (await d.top());
+    if (here.ok && here.items.length && atStart(here.items)) return here;
+    if (!here.ok || !here.items.length || !d.up) return await d.top(), null;
+    let last: Plan = here;
     for (let i = 0; i < 10; i++) {
-      if (!(await d.up())) return;
-      const p = await plan0([]);
-      if (d.stopped() || !p.ok) return;
-      if (p.items.length && atStart(p.items)) return;
+      if (!(await d.up())) return last;
+      last = await plan0([]);
+      if (d.stopped() || !last.ok) return null;
+      if (last.items.length && atStart(last.items)) return last;
     }
+    return last;
   };
   const results: SweepResult[] = [];
   const seen = new Set<string>();
@@ -117,17 +135,39 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     if (i >= 0) results[i] = { label: it.label, answer: it.answer, filled: filled || results[i].filled };
     else results.push({ label: it.label, answer: it.answer, filled });
   };
-  const done = () => results.filter((r) => r.filled || !opt.fill).map((r) => r.label);
+  /** showing answers, and questions are known by their place */
+  const byPlace = () => !opt.fill && placed;
+  // (by place, the AI is never told to leave something out: its labels may mean another question by now)
+  const done = () => (byPlace() ? [] : results.filter((r) => r.filled || !opt.fill).map((r) => r.label));
+  const at = new Map<number, SweepResult>(); // the line on the card of each place
+  /** A label no other place has: the next number for a question the page doesn't number, else "5 (2)". */
+  const freeLabel = (it: T, items: T[]): string => {
+    const taken = (l: string) => results.some((r) => r.label === l);
+    if (!taken(it.label)) return it.label;
+    if (it.printed === false) {
+      const printed = items.filter((x) => x.printed !== false).map((x) => x.label);
+      return String(Math.max(0, ...[...results.map((r) => r.label), ...printed].map(labelNum).filter((n) => !isNaN(n))) + 1);
+    }
+    let n = 2;
+    while (taken(`${it.label} (${n})`)) n++;
+    return `${it.label} (${n})`;
+  };
+  const recordPlace = (it: T, filled: boolean) => {
+    const r = { label: it.label, answer: it.answer, filled };
+    results.push(r);
+    if (it.place !== undefined) at.set(it.place, r);
+  };
 
   const missed: string[] = [];
   let pagesTurned = 0; // a quiz with a Next button: earlier pages can't be re-checked from the top
   d.onPhase?.("reading");
+  let ready: Plan | null = null; // page 0, already read
   if (opt.start === "top") await d.top();
-  else await seekStart();
+  else ready = await seekStart();
   pastRange = false;
   let fromTop = opt.start === "top";
   for (let page = 0; page < max; page++) {
-    let plan = await d.plan(done());
+    let plan = page === 0 && ready ? ranged(ready) : await d.plan(done());
     if (d.stopped()) return { results, missed: [], stopped: true };
     if (!plan.ok) return { results, missed: [], error: plan.text };
     if (!plan.items.length && page === 0 && !fromTop && !opt.noScroll) {
@@ -149,18 +189,30 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     }
     let tried = 0, took = 0;
     for (const it of plan.items) {
+      if (byPlace()) {
+        const known = it.place === undefined ? undefined : at.get(it.place);
+        if (known && it.fuller && !it.later) known.answer = it.answer; // it was cut off when he first read it
+        if (known) continue;
+        if (!it.later) it.label = freeLabel(it, plan.items);
+      }
       seen.add(it.label);
       if (it.later) continue; // half hidden at the bottom: after the scroll
       if (d.stopped()) return { results, missed: [], stopped: true };
       const ok = await d.fill(it, plan.items);
       if (opt.fill && it.kind !== "none") (tried++, ok && took++);
-      record(it, ok);
+      if (byPlace()) recordPlace(it, ok);
+      else record(it, ok);
     }
     // typing went nowhere on the first screen (a viewer that only looks like it has blanks): show answers instead
     if (page === 0 && opt.fill && tried >= 2 && !took) {
       readOnly = true;
       opt.fill = false;
       for (const r of results) r.filled = false;
+      if (placed) {
+        // from here on they are known by their place: page 0 goes on the card again that way
+        results.length = 0;
+        for (const it of plan.items) if (!it.later) (it.label = freeLabel(it, plan.items)), recordPlace(it, false);
+      }
       d.onReadOnly?.();
       d.log?.("sweep_read_only", { why: "nothing took", tried });
     }
@@ -258,7 +310,7 @@ export function sweepSummary(o: SweepOutcome, fill: boolean): string {
   if (!n) return "I didn't find any questions I could answer on this page.";
   const nums = (xs: string[]) => (xs.length === 1 ? `number ${xs[0]}` : `numbers ${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
   const notFound = !fill && o.unseen?.length ? ` I couldn't find ${nums(o.unseen)} on the page.` : "";
-  if (o.readOnly) return `This page can't be typed into, so all ${n} answer${n === 1 ? " is" : "s are"} on the card.${notFound}`;
+  if (o.readOnly) return `This page can't be typed into, so ${n === 1 ? "the answer is" : n === 2 ? "both answers are" : `all ${n} answers are`} on the card.${notFound}`;
   if (!fill) return `Done. ${n} answer${n === 1 ? "" : "s"} on screen for you to type in.${notFound}`;
   const unseen = o.unseen?.length ? ` I never saw ${nums(o.unseen)}, so check ${o.unseen.length === 1 ? "it's" : "they're"} answered.` : "";
   const check = o.unchecked ? ` ${COULDNT.readBack}` : "";
