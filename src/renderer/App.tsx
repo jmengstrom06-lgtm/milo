@@ -33,6 +33,7 @@ import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
+import { asksToSend, stripMarks, yesTask } from "../main/approval";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
@@ -157,8 +158,16 @@ const CARD_GO_HOW = "Click Go, or say “Milo, go”.";
 /** A hands task asked a question and a yes with no name or press comes (B1): he says how, once per question. On a mic
  *  Milo opened himself a spoken "Milo" does not make a line sure, so every how-line says press or tap only. */
 const TASK_YES_HOW = "To go ahead, press the mic and say yes.";
-/** What waits on a yes: an email (a Gmail-API draft, or the one open in Gmail) or a calendar event. */
-type PendingGoogle = { kind: "send"; draftId: string; at: number } | { kind: "send_open"; at: number; noYes?: boolean } | { kind: "event"; ev: { title: string; start: string; end?: string; where?: string }; at: number };
+/** What waits on a yes: an email (a Gmail-API draft, or the one open in Gmail) or a calendar event. A yes belongs
+ *  to ONE question: `asked` = when he finished saying it (unset while he is still saying it), `count` = how many
+ *  lines he had said by then, so a later line means it isn't the last thing he said any more. `born` = the draft. */
+type Asking = { at: number; born: number; asked?: number; count: number };
+type Email = Asking & { to: string; subject: string; toYou?: boolean };
+type PendingGoogle = (Email & { kind: "send"; draftId: string }) | (Email & { kind: "send_open"; askId: string; noYes?: boolean }) | (Asking & { kind: "event"; ev: { title: string; start: string; end?: string; where?: string } });
+/** "Send it" on a question this old, or after other talk, is read out again first. */
+const FRESH_ASK_MS = 120e3;
+const STILL_WRITING = "Still writing it, one second.";
+const SENDING_NOW = "Sending it now.";
 /** A Gmail draft or a calendar event waits on a yes and the yes has no name or press (B5): once per draft. */
 const GOOGLE_YES_HOW = "To do that, press the mic and say yes.";
 /** "Send it" with no email waiting: nothing is replayed. */
@@ -171,7 +180,7 @@ const sendsOrAdds = (c: string) => {
   return g === "draft" || g === "event" || (g !== "mail" && g !== "calendar" && /\b(?:e-?mail|gmail)\b|\b(?:to|on|in) (?:my )?(?:google )?calendar\b/i.test(c));
 };
 /** Lines Milo says that carry an address or a subject: the log gets their length only. */
-const PRIVATE_LINE = /[^\s@]@[^\s@]+\.|, subject "/;
+const PRIVATE_LINE = /[^\s@]@[^\s@]+\.|\bsubject\b/i;
 const spokenForLog = (text: string, keep = text.length) => (PRIVATE_LINE.test(text) ? { chars: text.length } : { text: text.slice(0, keep) });
 /** A card up and a line with no name or press that would change it (reopened mic, B4): he leaves the card as shown. */
 const CARD_CHANGE_HOW = "To change it, press the mic and say it.";
@@ -989,6 +998,7 @@ export default function App() {
     if ((inClassRef.current && !opts.loud) || Date.now() < homeQuietUntil.current) {
       setBubble(text);
       bb("say_quiet", spokenForLog(text, 80));
+      saidCount.current++; // (shown, not spoken: still the last thing he said)
       ears.current?.answerAsked(null); // (L3: a check line shown on screen only opens no answer window, now or later)
       await sleep(Math.max(opts.minMs ?? 1400, text.split(/\s+/).length * 300));
       return;
@@ -1023,7 +1033,7 @@ export default function App() {
         if (!opts.progress) sw.mark("first_audio");
       }, opts.onChunk);
     } finally {
-      bb("say_done", { ms: Date.now() - t0, text: text.slice(0, 60) });
+      bb("say_done", { ms: Date.now() - t0, ...spokenForLog(text, 60) });
       if (sayTok.current === myTok) {
         setSpeaking(false);
         setTimeout(() => sayTok.current === myTok && ears.current?.mute(false), 250);
@@ -2027,6 +2037,7 @@ export default function App() {
         setBubble(null);
         return false;
       }
+      if (task !== okTask.current) task = stripMarks(task); // (only the student's yes may carry the yes words)
       runId.current++;
       hush();
       setChatOpen(false);
@@ -2151,6 +2162,12 @@ export default function App() {
   const pendingGoogle = useRef<PendingGoogle | null>(null);
   const googleConnecting = useRef(false);
   const draftGen = useRef(0); // a newer draft: an older reply or send result never takes its place
+  const writingDraft = useRef(false);
+  const sendingMail = useRef(false);
+  const pendingWho = useRef<{ at: number } | null>(null); // "Who should I write to?" waits on a name
+  const lineStarted = useRef(new Map<string, number>()); // when the line being handed on began, kept by its words
+  const okTask = useRef(""); // the one task that carries the student's yes
+  const lineStartNow = useRef<number | undefined>(undefined);
   // ---- Follow-up answers, like Alexa/Siri: after Milo ASKS something, the mic opens for a short
   // answer with no "Milo" needed. The clock starts when he stops talking, gets longer once you start
   // speaking, and only yes/no style answers count. Silence = nothing happens.
@@ -2222,50 +2239,64 @@ export default function App() {
     setProof({ label: r.linkLabel || "Open it", url: r.link });
     proofTimer.current = window.setTimeout(() => setProof(null), 30000);
   };
+  /** Say a send or add question: its yes counts only for a line begun after he finishes saying it. */
+  const askAloud = (line: string, held: PendingGoogle) => {
+    held.asked = undefined;
+    const spoken = say(line);
+    held.count = saidCount.current;
+    return spoken.then(() => void (held.at = held.asked = Date.now()));
+  };
+  /** Did the line start after he finished asking? An unknown start is a no. */
+  const startedAfter = (p: PendingGoogle, at?: number) => at !== undefined && p.asked !== undefined && at >= p.asked;
   const startDraft = (request: string, opts?: { blank?: boolean }) => {
     const gen = ++draftGen.current;
     if (pendingGoogle.current && pendingGoogle.current.kind !== "event") pendingGoogle.current = null;
     pendingAddr.current = null;
+    pendingWho.current = null;
+    writingDraft.current = true;
     setMood("thinking");
     setBubble("Writing it…");
     void (opts ? window.milo.google.draft(request, opts) : window.milo.google.draft(request)).then((r) => {
+      if (gen !== draftGen.current) return; // (a newer one is being written: this one never takes its place)
+      writingDraft.current = false;
+      const email = { count: -1, at: Date.now(), born: Date.now(), to: r.to ?? "", subject: r.subject ?? "", toYou: /\bto you, subject "/.test(r.text) };
       let held: PendingGoogle | null = null;
-      if (r.ok && r.draftId) held = { kind: "send", draftId: r.draftId, at: Date.now() };
-      else if (r.ok && r.sendable) held = { kind: "send_open", at: Date.now() };
-      else if (r.ok && r.later) held = { kind: "send_open", at: Date.now(), noYes: true };
-      if (gen === draftGen.current) {
-        if (held) {
-          pendingGoogle.current = held;
-          googleYesTold.current = false; // (a new draft: he says how once more)
-        }
-        if (!r.ok && r.needAddress) pendingAddr.current = { request, name: r.needAddress, at: Date.now() };
+      if (r.ok && r.draftId) held = { kind: "send", draftId: r.draftId, ...email };
+      else if (r.ok && r.askId && (r.sendable || r.later)) held = { kind: "send_open", askId: r.askId, noYes: !r.sendable, ...email };
+      if (held) {
+        pendingGoogle.current = held;
+        googleYesTold.current = false; // (a new draft: he says how once more)
       }
+      if (!r.ok && r.needAddress) pendingAddr.current = { request, name: r.needAddress, at: Date.now() };
       setMood(r.ok ? "happy" : "thinking");
       showProof(r);
-      say(r.text).then(() => {
+      (held ? askAloud(r.text, held) : say(r.text)).then(() => {
         setBubble(null);
         if (gen !== draftGen.current) return;
         if (held && pendingGoogle.current === held) {
-          held.at = Date.now(); // (the clock starts when he finishes asking)
           if (!(held.kind === "send_open" && held.noYes)) waitForAnswer();
         } else if (pendingAddr.current) {
           pendingAddr.current.at = Date.now();
           waitForAnswer("press the mic and say their email");
         }
       });
-    });
+    }, () => void (gen === draftGen.current && (writingDraft.current = false)));
   };
   /** The email that can still be sent, if any. */
   const liveDraft = () => {
     const p = pendingGoogle.current;
-    return p && p.kind !== "event" && Date.now() - p.at < DRAFT_LIVE_MS ? p : null;
+    return p && p.kind !== "event" && Date.now() - p.born < DRAFT_LIVE_MS ? p : null;
   };
   const yesNeedsPress = () => {
     // (the draft stays; only a yes surely his sends it. He says how once per draft, then only shows it)
     bb("google_yes_needs_press", {});
     if (googleYesTold.current) return hintBubble(GOOGLE_YES_HOW);
     googleYesTold.current = true;
-    void say(GOOGLE_YES_HOW).then(() => setBubble(null));
+    const p = pendingGoogle.current;
+    const wasLast = !!p && p.count === saidCount.current;
+    const spoken = say(GOOGLE_YES_HOW);
+    if (p && wasLast) p.count = saidCount.current; // (the how-line is about the same question)
+    void spoken.then(() => setBubble(null));
   };
   /** The student's own yes: send the draft, or add the event. */
   const googleGo = (pg: PendingGoogle) => {
@@ -2273,45 +2304,78 @@ export default function App() {
     pendingGoogle.current = null;
     setMood("thinking");
     const gen = draftGen.current;
-    const run: Promise<GoogleReply & { needAddress?: string; changedTo?: string }> =
-      pg.kind === "send" ? window.milo.google.send(pg.draftId) : pg.kind === "event" ? window.milo.google.eventAdd(pg.ev) : window.milo.google.sendOpen();
+    if (pg.kind !== "event") sendingMail.current = true;
+    const run: Promise<GoogleReply & { needAddress?: string; changedTo?: string; askId?: string }> =
+      pg.kind === "send" ? window.milo.google.send(pg.draftId) : pg.kind === "event" ? window.milo.google.eventAdd(pg.ev) : window.milo.google.sendOpen(pg.askId);
     void run.then((r) => {
-      // nothing was clicked and it can still go: the new address needs its own yes; with none, "send it" looks again
+      if (pg.kind !== "event") sendingMail.current = false;
+      // nothing was clicked and it can still go: a new address needs its own yes; otherwise "send it" asks again
       let held: PendingGoogle | null = null;
-      if (pg.kind === "send_open" && (r.changedTo || r.needAddress) && gen === draftGen.current && !pendingGoogle.current) {
-        held = { kind: "send_open", at: Date.now(), noYes: !r.changedTo };
+      if (pg.kind === "send_open" && !r.ok && r.askId && gen === draftGen.current && !pendingGoogle.current) {
+        held = { ...pg, askId: r.askId, to: r.changedTo ?? pg.to, toYou: !r.changedTo && pg.toYou, noYes: !r.changedTo, at: Date.now() };
         pendingGoogle.current = held;
         googleYesTold.current = false;
       }
       if (r.ok) sfx.success();
       setMood(r.ok ? "happy" : "thinking");
       showProof(r);
-      say(r.text).then(() => {
+      (held ? askAloud(r.text, held) : say(r.text)).then(() => {
         setBubble(null);
-        if (held && r.changedTo && pendingGoogle.current === held) {
-          held.at = Date.now();
-          waitForAnswer();
-        }
+        if (held && r.changedTo && pendingGoogle.current === held) waitForAnswer();
       });
+    }, () => void (sendingMail.current = false));
+  };
+  /** "Send it" with nothing to send: ask who, and take the name as the answer. */
+  const askWho = () => {
+    pendingWho.current = null;
+    void say(NOTHING_TO_SEND).then(() => {
+      setBubble(null);
+      pendingWho.current = { at: Date.now() };
+      waitForAnswer("press the mic and say who");
     });
   };
+  const jobAsksSend = () => jobRef.current?.status === "needs_you" && asksToSend(jobRef.current.question ?? "");
   /** "Send it" on its own line. True = dealt with here; nothing else (never a replay) may run on it. */
-  const sendIt = (sure: boolean): boolean => {
+  const sendIt = (sure: boolean, at?: number): boolean => {
     const p = liveDraft();
-    // (a hands task that asked after the draft is what "send it" is about)
-    if (taskAsked() && (!p || taskAskAt.current > p.at)) return taskAnswer(true, sure), true;
-    if (p) {
-      progress.current.answered();
-      if (!sure) return yesNeedsPress(), true;
-      return googleGo(p), true;
-    }
-    if (pendingGoogle.current?.kind === "event") return false;
+    // (a hands task's question is "send it"'s only when that question is about sending)
+    const taskSend = taskAsked() && asksToSend(taskQuestion.current);
+    if (taskSend && (!p || taskAskAt.current > p.at)) return taskAnswer(true, sure), true;
     progress.current.answered();
-    if (sure) void say(NOTHING_TO_SEND).then(() => setBubble(null));
+    if (!p && (sendingMail.current || writingDraft.current)) {
+      const line = sendingMail.current ? SENDING_NOW : STILL_WRITING;
+      if (sure) void say(line).then(() => setBubble(null));
+      return true;
+    }
+    if (p) {
+      if (!sure) return yesNeedsPress(), true;
+      if (!startedAfter(p, at)) return hintBubble(GOOGLE_YES_HOW), true;
+      const fresh = p.count === saidCount.current && Date.now() - p.asked! < FRESH_ASK_MS;
+      const noYes = p.kind === "send_open" && !!p.noYes;
+      // (nobody on it yet: main reads the page and never clicks for a draft with no one read out)
+      if ((fresh && !noYes) || !p.to) return googleGo(p), true;
+      if (p.kind === "send_open") p.noYes = false;
+      const reading = askAloud(`Your email to ${p.toYou ? "you" : p.to}, subject "${p.subject}". Send it?`, p);
+      void reading.then(() => {
+        setBubble(null);
+        if (pendingGoogle.current === p) waitForAnswer();
+      });
+      return true;
+    }
+    if ((pendingGoogle.current?.kind === "event" && !taskAsked()) || jobAsksSend()) return false;
+    if (sure) askWho();
     else bb("send_it_nothing", {});
     return true;
   };
-  const googleVoice = (text: string, sure: boolean): boolean => {
+  /** A name (or address) said to "Who should I write to?". "" = not one. */
+  const whoNamed = (text: string) => {
+    const address = spokenEmail(text);
+    if (address) return address;
+    const who = text.trim().replace(/[.!?]+$/, "").replace(/^(?:to|write to|e-?mail) /i, "");
+    const other = /^(?:open|close|what|who|when|where|why|how|can|could|show|stop|start|go|send|do|make|add|no|nope|nobody|nothing|none|yes|yeah|okay|ok|never|cancel|thanks|thank|help|quit|play|read|remind|i)\b/i;
+    return who && who.split(/\s+/).length <= 5 && !other.test(who) && !parseGoogle(who) && !isSendIt(who) && !parseAnswer(who.toLowerCase()) ? who : "";
+  };
+  const googleVoice = (text: string, sure: boolean, at?: number): boolean => {
     const t = text.toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
     const pa = pendingAddr.current;
     if (pa && Date.now() - pa.at < 60e3) {
@@ -2349,6 +2413,18 @@ export default function App() {
         return true;
       }
     }
+    const pw = pendingWho.current;
+    if (pw && sure) {
+      pendingWho.current = null; // (one answer: whatever he hears next that is surely theirs uses it up)
+      const who = Date.now() - pw.at < 60e3 && at !== undefined && at >= pw.at ? whoNamed(text) : "";
+      if (who) {
+        endAnswer("who");
+        hush();
+        bb("google_voice", { do: "draft", from: "who_answer" });
+        startDraft(`write an email to ${who}`);
+        return true;
+      }
+    }
     const pg = pendingGoogle.current;
     if (pg && pg.kind !== "event" && /^(?:no )?(?:wait )?(?:don'?t|do not) send(?: it| that| this)?(?: yet)?$/.test(t)) {
       endAnswer("no");
@@ -2362,8 +2438,12 @@ export default function App() {
       (taskAsked() && after(taskAskAt.current)) || after(offerRef.current?.at) || after(feedOfferRef.current?.at) || !!chipsRef.current || !!quizRef.current?.active() || (!!lessonRef.current && awaitingRef.current.on);
     if (pg && Date.now() - pg.at < (pg.kind === "send_open" ? 120e3 : 60e3) && !(pg.kind === "send_open" && (pg.noYes || otherAsk))) {
       const ans = parseAnswer(t);
-      if (ans === "yes") {
+      // (a bare yes is this question's only while it is still the last thing he said)
+      // (askAloud gives every question its count; one with none was never said aloud, so nothing to compare)
+      const said = pg.count !== undefined;
+      if (ans === "yes" && (!said || pg.count === saidCount.current)) {
         if (!sure) return yesNeedsPress(), true;
+        if (said && !startedAfter(pg, at)) return hintBubble(GOOGLE_YES_HOW), true;
         googleGo(pg);
         return true;
       }
@@ -2424,14 +2504,16 @@ export default function App() {
     else if (ga.do === "draft") startDraft(ga.request); else if (ga.do === "event") {
       setMood("thinking");
       void window.milo.google.eventParse(ga.request).then((r) => {
+        let held: PendingGoogle | null = null;
         if (r.ok && r.ev) {
-          pendingGoogle.current = { kind: "event", ev: r.ev, at: Date.now() };
+          held = { kind: "event", ev: r.ev, at: Date.now(), born: Date.now(), count: -1 };
+          pendingGoogle.current = held;
           googleYesTold.current = false;
         }
         setMood(r.ok ? "happy" : "thinking");
-        say(r.text).then(() => {
+        (held ? askAloud(r.text, held) : say(r.text)).then(() => {
           setBubble(null);
-          if (r.ok && pendingGoogle.current) waitForAnswer();
+          if (held && pendingGoogle.current === held) waitForAnswer();
         });
       });
     }
@@ -5124,14 +5206,17 @@ export default function App() {
       sw.begin({ how: "typed" });
       startProgress(raw);
     }
-    const said = stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
+    const said = stripMarks(stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"')));
+    // when the line began (typed: now). Unknown = a waiting send question can't take it
+    const startedAt = !spoken ? Date.now() : lineStarted.current.get(raw);
+    lineStarted.current.delete(raw);
     // (W2 round 9: the line's own trust, read once now that it is accepted, before it waits behind earlier turns.
     // It goes with the line: a line heard while it waits never lends it its trust, or takes it away)
     const sure = !spoken || turnTrusted.current;
     // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
     // (W2 round 17: his wait answer never goes through convo.resolve: a "yes", "2" or "no" is graded as said, never
     // rewritten into Milo's own pending question)
-    turnChain.current = turnChain.current.then(() => (waitAnswer ? routeWaitAnswer(said, spoken, sure) : isSendIt(said) && liveDraft() ? routeNow(said, spoken, sure) : resolveAndRoute(said, spoken, sure))).catch(() => {});
+    turnChain.current = turnChain.current.then(() => (waitAnswer ? routeWaitAnswer(said, spoken, sure) : isSendIt(said) && (liveDraft() || writingDraft.current || sendingMail.current) ? (lineStartNow.current = startedAt, routeNow(said, spoken, sure)) : resolveAndRoute(said, spoken, sure, startedAt))).catch(() => {});
   };
   /** His wait answer, carried from handle: routeNow's top check grades it on the carried flag (W2 round 17). */
   const routeWaitAnswer = (said: string, spoken: boolean, sure: boolean) => {
@@ -5142,7 +5227,7 @@ export default function App() {
       waitAnswerCall.current = false;
     }
   };
-  const resolveAndRoute = (said: string, spoken: boolean, sure: boolean) =>
+  const resolveAndRoute = (said: string, spoken: boolean, sure: boolean, startedAt?: number) =>
     window.milo.convo
       .resolve(said, portal || "", localQuestion())
       .catch(() => ({ kind: "none" as const }))
@@ -5162,6 +5247,7 @@ export default function App() {
             return void chooseHow({ title: r.item.title, course: r.item.course ?? "", due: r.item.due ?? "" }, spoken);
           }
         }
+        lineStartNow.current = startedAt;
         routeNow(r.kind === "rewrite" ? r.text : said, spoken, sure);
       });
   /** A line routed again later (after a pause, after the step before it, or "continue") with the trust of the turn
@@ -5315,13 +5401,19 @@ export default function App() {
   const taskAnswer = (yes: boolean, sure: boolean) => {
     if (!taskAsked()) return;
     if (!yes) return void ((pendingTask.current = null), say("No problem, I won't.").then(() => setBubble(null)));
-    if (sure) return void runTask(`${pendingTask.current}\n(You asked: "${taskQuestion.current}")\n(The student said yes, go ahead with what you asked about.)`);
+    if (sure) {
+      okTask.current = yesTask(pendingTask.current ?? "", taskQuestion.current);
+      retryHint.current = null; // (nothing goes after the yes: it counts only at the very end)
+      return void runTask(okTask.current);
+    }
     bb("task_yes_needs_name", {}); // (fail closed: the task stays asked, nothing runs)
     if (taskYesTold.current) return hintBubble(TASK_YES_HOW);
     taskYesTold.current = true;
     void say(TASK_YES_HOW).then(() => setBubble(null));
   };
   const routeNow = (text: string, spoken: boolean, sure: boolean) => {
+    const startedAt = lineStartNow.current; // when this line began (set by routeRef for this one call)
+    lineStartNow.current = undefined;
     // the conversation moved on: a spoken "what's due" still waiting on D2L ends without another word
     radarAskRef.current?.moved();
     radarAskRef.current = null;
@@ -5352,7 +5444,7 @@ export default function App() {
       }
     }
     // "send it": the email that's waiting, before anything else reads the line
-    if (isSendIt(text) && sendIt(sureTurn)) return;
+    if (isSendIt(text) && sendIt(sureTurn, startedAt)) return;
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
     // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
     const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
@@ -5552,7 +5644,7 @@ export default function App() {
       }
     }
     if (jobVoice(text, sureTurn)) return;
-    if (googleVoice(text, sureTurn)) return;
+    if (googleVoice(text, sureTurn, startedAt)) return;
     // (R6: his own yes soon after the hands task's question ran out: he says so, once, and nothing runs. Not when
     // something else on screen is waiting for a yes: that is the one it is for)
     if (sureTurn && taskLapsedAt.current && Date.now() - taskLapsedAt.current < 10 * 60e3 && !localQuestion() && /^(?:yes|yeah|yep|yup|yes please|sure)[.!]*$/i.test(text.trim())) {
@@ -6607,7 +6699,10 @@ export default function App() {
     // text through take and handle to the go. A card that came or changed while the student talked, while the line
     // waited in the queue, or during its name check, is never what that line's "go" approves.
     const shownAt = new Map<number, string>();
+    const beganAt = new Map<number, number>(); // when each line began, for the yes to a send question
     e.onLineStart = (line) => {
+      if (!beganAt.has(line)) beganAt.set(line, Date.now());
+      if (beganAt.size > 16) beganAt.delete(beganAt.keys().next().value as number);
       if (shownAt.has(line)) return;
       shownAt.set(line, pendingRef.current?.text ?? "");
       if (shownAt.size > 16) shownAt.delete(shownAt.keys().next().value as number); // (lines that never came back)
@@ -6618,6 +6713,11 @@ export default function App() {
       const t = shownAt.get(line) ?? "";
       shownAt.delete(line);
       return t;
+    };
+    const beganFor = (line?: number): number | undefined => {
+      const at = line ? beganAt.get(line) : undefined;
+      if (line) beganAt.delete(line);
+      return at;
     };
     e.onState = (st) => {
       // mic off, hands-free off, auto-pause, quit: all end in "off", and no go-ahead window survives that
@@ -6646,7 +6746,7 @@ export default function App() {
     /** opened: the line came on a mic Milo opened to hear it ("once" mode, his own reopen included): it is for him,
      *  but only push-to-talk (the student's own press) or "Milo" heard makes it trusted (W2 round 9). */
     /** pendingShown: the card's text when this line began (shownFor), carried with the line to the go (W2 round 12). */
-    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean; opened?: boolean; pendingShown?: string };
+    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean; opened?: boolean; pendingShown?: string; startedAt?: number };
     const queued: Heard[] = []; // waiting utterances, in order (never drop any)
     e.onPause = (p) => setPause(p);
     e.onDebug = (ev, d) => window.milo.log("ears", ev, d);
@@ -6827,7 +6927,7 @@ export default function App() {
       }
       inFlight = true;
       try {
-        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake, h.opened, h.pendingShown);
+        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake, h.opened, h.pendingShown, h.startedAt);
       } finally {
         inFlight = false;
         goAheadTurn.current = false;
@@ -6837,11 +6937,13 @@ export default function App() {
     };
     e.onUtterance = (wav, pushToTalk, forced, heardWake, line) => {
       const pendingShown = shownFor(line);
-      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown });
+      const startedAt = beganFor(line);
+      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown, startedAt });
     };
     // Smart ears: the words are already transcribed (and Flux decided you were done).
     e.onTranscript = (text, pushToTalk, forced, wav, heardWake, line) => {
       const pendingShown = shownFor(line);
+      const startedAt = beganFor(line);
       // the live words (if they were showing) turn solid: that's the whole line
       if (liveShown.current && text.trim()) {
         setLive(text.length > 140 ? "…" + text.slice(-140) : text);
@@ -6850,7 +6952,7 @@ export default function App() {
       } else setLive(null);
       liveShown.current = false;
       if (testDeaf.current) return;
-      take({ wav, text, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown });
+      take({ wav, text, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown, startedAt });
     };
     // Your words, live, while you're still talking: only after a wake ("Milo" heard on this Mac in this line, or the
     // request said in the window it opened) or push-to-talk. Nothing for a line without a wake.
@@ -6876,7 +6978,9 @@ export default function App() {
         setTimeout(() => setLive(null), ms);
       }
     });
-    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false, opened = false, pendingShown = "") => {
+    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false, opened = false, pendingShown = "", startedAt?: number) => {
+      /** The words being handed on keep their own line's start (none known = none). */
+      const carry = (words: string) => void (startedAt === undefined ? lineStarted.current.delete(words) : lineStarted.current.set(words, startedAt));
       // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
       // may be someone else in the room: it can't open new windows, and its words stay out of the log.
       // The request said right after "Hey Milo" (the go-ahead window): it goes straight through, once. It has no
@@ -7114,6 +7218,7 @@ export default function App() {
       // E) "...never mind" / "cancel that" at the end cancels the whole thing.
       if (/(never ?mind|forget it|scratch that|cancel( that| it)?|don'?t do (it|that))[.!]*$/i.test(text.trim())) {
         bb("cancelled_by_speaker", { text });
+        pendingWho.current = null;
         if (pendingRef.current) cancelPending();
         else {
           setBubble("Okay, never mind.");
@@ -7125,13 +7230,13 @@ export default function App() {
       // ---- "Send it": never a bare go that redoes the last command, never glued onto another line or a card.
       // With an email (or a task's question) waiting it goes to routeNow; a card with nothing to send runs as before.
       if (isSendIt(text)) {
-        const waiting = !!liveDraft() || taskAsked();
+        const waiting = !!liveDraft() || taskAsked() || writingDraft.current || sendingMail.current || jobAsksSend();
         const other = !!pendingRef.current || pendingGoogle.current?.kind === "event" || (waitingNow && (!trusted || isBareGo(text)));
         if (waiting || !other) {
           followUntil.current = 0;
           turnTrusted.current = trusted;
-          if (waiting) return void routeRef.current(text);
-          if (trusted) void say(NOTHING_TO_SEND).then(() => setBubble(null));
+          if (waiting) return carry(text), void routeRef.current(text);
+          if (trusted) askWho();
           else bb("send_it_nothing", {});
           setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
           return;
@@ -7246,6 +7351,7 @@ export default function App() {
       }
 
       followUntil.current = 0;
+      carry(text); // (the line keeps its start on any road)
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
@@ -7316,6 +7422,7 @@ export default function App() {
         // (W2 round 17: an untrusted line that is his answer while he waits carries that decision with it, keyed to
         // this exact string: routeRef takes it at once, and routeNow only grades it)
         waitAnswerLine.current = waitingNow && !trusted && answersHim(text) ? t : null;
+        carry(t);
         routeRef.current(t);
         waitAnswerLine.current = null;
         return;
@@ -7332,13 +7439,16 @@ export default function App() {
       // decider reads it now. (Dec 7 and 8, Jake: a question during a lesson sat on a card for 4 s first.)
       if (!goAhead && inLesson && ["chat", "goto", "mode", "look"].includes(kind)) {
         bb("card_skipped", { do: "lesson", guess: kind });
+        carry(cleaned);
         return runPending(cleaned, trusted);
       }
       if (!goAhead && ((answerUntil.current && Date.now() < answerUntil.current && parseAnswer(cleaned)) || (sure && ["kit_menu", "open_kit", "hold", "flag"].includes(sure.do)) || parseHomework(cleaned) || planWords || parseRadar(cleaned, !!radarViewRef.current) || !!loc?.skipCard)) {
         bb("card_skipped", { text: cleaned, do: sure?.do ?? (planWords ? "plan_voice" : parseRadar(cleaned, !!radarViewRef.current) ? "radar" : loc?.skipCard ? `local_${loc.kind}` : "homework") });
+        carry(cleaned);
         return runPending(cleaned, trusted);
       }
       if (waitHold) return waitRoad(); // (while he waits, no card from a line with no name: W2 round 12)
+      carry(cleaned);
       setPendingCmd(cleaned, cleaned !== text.trim(), trusted);
     };
     heardRef.current = (t: string, ptt: boolean) => void handle(new ArrayBuffer(0), ptt, false, t, false, false, pendingRef.current?.text ?? ""); // (handed in whole: the card it saw is the card now)

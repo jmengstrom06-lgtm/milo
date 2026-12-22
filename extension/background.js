@@ -178,6 +178,13 @@ async function run(cmd, args) {
       const snap = await exec(tab.id, snapshotPage, [args.max || 220]);
       return { tabId: tab.id, ...snap };
     }
+    case "gmail_compose": {
+      // Read-only: the draft open in THIS Gmail tab, so Milo can check who it goes to before he ever clicks Send.
+      if (!args.tabId) return { ok: false, sent: false };
+      const tab = await chrome.tabs.get(args.tabId);
+      if (!/^https:\/\/mail\.google\.com\//.test(tab.url || "")) return { ok: false, sent: false };
+      return (await exec(tab.id, gmailCompose, [])) || { ok: false, sent: false };
+    }
     case "click": {
       const tab = await tabFor(args);
       const r = await exec(tab.id, clickEl, [String(args.id)]);
@@ -319,6 +326,73 @@ function snapshotPage(max) {
     scroll: { y: Math.round(window.scrollY), max: Math.round(document.documentElement.scrollHeight - vh) },
     // Where the page sits on screen (so Milo can hop next to what he's about to click).
     frame: { screenX: window.screenX, screenY: window.screenY, top: window.outerHeight - window.innerHeight, zoom: window.devicePixelRatio || 1 },
+  };
+}
+
+// The Gmail compose on screen. Self-contained (it is sent into the page on its own). Nothing is clicked or changed
+// except a data-milo-id on the Send button. ok:false unless there is exactly one compose with exactly one Send button.
+// sent = Gmail's own "Message sent" notice is showing (never words in the email itself).
+function gmailCompose() {
+  const clean = (x) => String(x || "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  if (location.protocol !== "https:" || location.hostname !== "mail.google.com") return { ok: false, sent: false };
+  const all = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  };
+  const sent = all("[role=alert]").some((a) => !a.closest("[contenteditable=true], [role=textbox]") && shown(a) && /^message sent\b/i.test(clean(a.innerText)));
+  const no = { ok: false, sent };
+  const boxes = {};
+  for (const k of ["to", "cc", "bcc"]) {
+    const found = all('div[name="' + k + '"]');
+    if (found.length !== 1) return no;
+    boxes[k] = found[0];
+  }
+  const subjects = all('input[name="subjectbox"]');
+  if (subjects.length !== 1) return no;
+  const buttons = all("[role=button], button").filter(
+    (b) => /^send( ?\([^()]*\))?$/i.test(clean(b.getAttribute("aria-label") || b.innerText)) && shown(b) && b.getAttribute("aria-disabled") !== "true" && !b.disabled
+  );
+  if (buttons.length !== 1) return no;
+  // A chip counts only when its data-hovercard-id is one whole plain address. Anything else is "unknown".
+  const ADDRESS = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+  const people = { to: [], cc: [], bcc: [] };
+  let unknown = 0;
+  let typed = false;
+  for (const k of ["to", "cc", "bcc"]) {
+    for (const chip of all('[role="option"]', boxes[k])) {
+      const a = chip.getAttribute("data-hovercard-id") || "";
+      if (ADDRESS.test(a)) people[k].push(a);
+      else unknown++;
+    }
+    // someone shown some other way (a layout we don't know): counted as unknown, never skipped
+    for (const other of all("[data-hovercard-id], [email]", boxes[k])) if (!other.closest('[role="option"]')) unknown++;
+    for (const i of all("input, textarea", boxes[k])) if (i.getAttribute("type") !== "hidden" && clean(i.value)) typed = true;
+  }
+  const button = buttons[0];
+  const taken = (id) => all('[data-milo-id="' + id + '"]');
+  let sendId = button.dataset.miloId;
+  if (!sendId || taken(sendId).length !== 1) {
+    let n = 1;
+    while (taken("gm" + n).length) n++;
+    sendId = "gm" + n;
+    button.dataset.miloId = sendId;
+  }
+  const drafts = all('input[name="draft"]');
+  const who = all('a[aria-label^="Google Account"]')[0];
+  const account = ((who ? who.getAttribute("aria-label") : document.title) || "").match(/[^\s()<>]+@[^\s()<>]+\.[A-Za-z]+/);
+  return {
+    ok: true,
+    account: account ? account[0] : "",
+    draft: drafts.length === 1 ? String(drafts[0].value || "") : "",
+    to: people.to,
+    cc: people.cc,
+    bcc: people.bcc,
+    typed,
+    unknown,
+    subject: String(subjects[0].value || ""),
+    sendId,
+    sent,
   };
 }
 

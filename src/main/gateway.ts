@@ -118,11 +118,10 @@ export class NoBrainError extends Error {}
 let keyRejected = false;
 /** The last brain call through the server was refused because the server's own AI key is bad. */
 export const brainKeyRejected = () => keyRejected;
-/** A 401/403 about the AI key (or saying nothing at all), never the student's own expired sign-in ("signed_out").
- *  Read from a copy, so the caller still gets the body. */
+/** The server's AI key itself was refused: only the real error body says so (an empty one, or the student's own
+ *  expired sign-in, is not the key). Read from a copy, so the caller still gets the body. */
 async function aboutTheKey(res: Response): Promise<boolean> {
-  const body = await res.clone().text().catch(() => "");
-  return /authentication_error|x-api-key/i.test(body) || /^\s*(?:\{\s*\})?\s*$/.test(body);
+  return /"authentication_error"/.test(await res.clone().text().catch(() => ""));
 }
 
 /** POST to Claude's Messages API. Returns the raw Response (works for streaming too). */

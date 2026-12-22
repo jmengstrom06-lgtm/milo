@@ -395,13 +395,13 @@ declare global {
       classesAsk: (q: { ask: string; portal: string; fresh?: boolean }) => Promise<MiloClassesResult>;
       quizPrep: (q: { portal: string; course?: string; quiz?: string }) => Promise<{ ok: true; topic: string; questions: { q: string; choices: string[]; correct: number; explain: string }[]; course: string; quiz: string; used: string[] } | { ok: false; text: string; signin?: boolean }>;
       google: {
-        sendOpen: () => Promise<GoogleReply & { needAddress?: string; changedTo?: string }>;
+        sendOpen: (askId: string) => Promise<GoogleReply & { needAddress?: string; changedTo?: string; askId?: string }>;
         status: () => Promise<{ ready: boolean; connected: boolean; email: string | null }>;
         connect: () => Promise<{ ok: boolean; text: string }>;
         calendar: (days: number, range: string) => Promise<GoogleReply>;
         mail: () => Promise<GoogleReply>;
         doc: (title: string, text?: string) => Promise<GoogleReply>;
-        draft: (request: string, opts?: { blank?: boolean }) => Promise<GoogleReply & { draftId?: string; to?: string; subject?: string; needAddress?: string; sendable?: boolean; later?: boolean; opened?: boolean }>;
+        draft: (request: string, opts?: { blank?: boolean }) => Promise<GoogleReply & { draftId?: string; to?: string; subject?: string; needAddress?: string; sendable?: boolean; later?: boolean; opened?: boolean; askId?: string }>;
         send: (draftId: string) => Promise<GoogleReply>;
         eventParse: (request: string) => Promise<GoogleReply & { ev?: { title: string; start: string; end?: string; where?: string } }>;
         eventAdd: (ev: { title: string; start: string; end?: string; where?: string }) => Promise<GoogleReply>;

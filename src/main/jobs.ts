@@ -11,6 +11,7 @@ import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
 import { TURN_IN_LINE, turnInStep } from "./commit";
+import { JOB_AGAIN_NOTE, JOB_NOTE, jobGoalNote, stripMarks } from "./approval";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -365,16 +366,20 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           save(j, deps);
           // The whole goal is NOT shown here: seeing it, his hands ran ahead and did the next steps too.
           const context = `(This is ONE step of a bigger job. Do only this step, exactly as written, then finish with done. Don't do anything the step doesn't say, even if it looks like the obvious next thing. Leave other apps, windows and files alone unless this step says otherwise; if you're lost, finish and say what you see.)`;
-          const permission = j.approved ? "\n(The student already approved submitting / sending / buying for this job: go ahead without asking.)" : "";
+          // (the app's yes marker goes at the very END of the task, the only place it counts; step and goal words
+          // can't carry one of their own)
+          const todo = stripMarks(step.do);
+          const goal = j.approved ? jobGoalNote(j.goal) : "";
+          const permission = j.approved ? `${goal}\n${JOB_NOTE}` : "";
           const retry =
             attempt > 0
               ? `\n(The last try didn't seem to work: ${fix || step.note || "it didn't happen"}. FIRST look at the page: if part of this step already happened (an item already in the cart, a box already filled), don't do that part again. Only fix what's missing or wrong, a different way this time.)`
               : "";
-          let r = await deps.doTask(`${step.do}\n${context}${permission}${retry}`);
+          let r = await deps.doTask(`${todo}\n${context}${retry}${permission}`);
           j.actions++;
           if (deps.aborted()) return stopNow();
           if (r.status === "quick" && r.rest) {
-            r = await deps.doTask(`${r.rest}\n${context}${permission}`);
+            r = await deps.doTask(`${stripMarks(r.rest)}\n${context}${permission}`);
             j.actions++;
           }
           if (r.status === "stopped") return stopNow();
@@ -390,14 +395,14 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           }
           if (r.status === "ask" && !/all filled in/i.test(r.text ?? "") && !RISKY.test(`${r.text ?? ""} ${step.do}`)) {
             // his hands asked something that isn't about submitting / sending / buying: don't bother the student
-            r = await deps.doTask(`${step.do}\n${context}\n(Don't ask the student anything: just do this one step exactly as written and nothing more. If there's nothing to click, read what the step asks for and finish with done, putting what you found in the done text.)`);
+            r = await deps.doTask(`${todo}\n${context}\n(Don't ask the student anything: just do this one step exactly as written and nothing more. If there's nothing to click, read what the step asks for and finish with done, putting what you found in the done text.)`);
             j.actions++;
             if (r.status === "stopped" || deps.aborted()) return stopNow();
             if (r.status === "ask") r = { ...r, status: "done" }; // still unsure: let the on-screen check decide
           }
           if (r.status === "ask" && j.approved && RISKY.test(r.text ?? "")) {
             // already approved: his hands asked anyway, so give them the yes and let them do it
-            r = await deps.doTask(`${step.do}\n${context}\n(Yes: the student already approved this. Do it now, don't ask again.)`);
+            r = await deps.doTask(`${todo}\n${context}${goal}\n${JOB_AGAIN_NOTE}`);
             j.actions++;
             if (r.status === "stopped" || deps.aborted()) return stopNow();
           }

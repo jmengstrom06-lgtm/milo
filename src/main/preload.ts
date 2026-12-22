@@ -223,7 +223,7 @@ contextBridge.exposeInMainWorld("milo", {
     mail: () => ipcRenderer.invoke("milo:google-mail"),
     doc: (title: string, text?: string) => ipcRenderer.invoke("milo:google-doc", title, text),
     draft: (request: string, opts?: { blank?: boolean }) => ipcRenderer.invoke("milo:google-draft", request, opts),
-    sendOpen: () => ipcRenderer.invoke("milo:google-send-open"),
+    sendOpen: (askId: string) => ipcRenderer.invoke("milo:google-send-open", askId),
     send: (draftId: string) => ipcRenderer.invoke("milo:google-send", draftId),
     eventParse: (request: string) => ipcRenderer.invoke("milo:google-event-parse", request),
     eventAdd: (ev: unknown) => ipcRenderer.invoke("milo:google-event-add", ev),

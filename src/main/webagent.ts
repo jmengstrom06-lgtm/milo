@@ -7,8 +7,9 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
-import { TURN_IN_LINE, turnsInGradedWork } from "./commit";
-import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
+import { LMS_SITE, TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { Act, Approval, approvalOf, buttonAct, sameAsk } from "./approval";
+import { describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
   id: string; tag: string; role?: string; type?: string; label: string; inView: boolean;
@@ -67,6 +68,47 @@ function screenPoint(s: Snap, r: El["rect"] | undefined) {
 /** "Want me to send it?" asks for the yes again. A wh-question ("Who should it go to?") asks for a missing fact. */
 const asksApproval = (q: string) => /\b(?:want me to|should i|ready to|shall i|ok(?:ay)? to)\b/i.test(q) && !/(?:^|[.!?,:;]\s+)(?:(?:so|and|also)\s+)?(?:(?:to|for|from|in|at|on)\s+)?(?:who|whom|whose|what|which|where|when|why|how)\b/i.test(q.trim());
 
+const CHAT_SITE = /messages\.google\.com|web\.whatsapp\.com|discord\.com|app\.slack\.com|instagram\.com|groupme\.com|linkedin\.com\/messaging/i;
+const isButton = (e: El) => e.tag === "button" || e.role === "button" || (e.tag === "input" && /^(?:submit|button)$/i.test(e.type ?? ""));
+const isSearchBox = (e: El) => e.type === "search" || /search|find|ask|message|chat|prompt|query/i.test(`${e.label} ${e.placeholder ?? ""}`);
+/** What a key press would commit, the same as a click on a button. turnIn = graded work (never, even with a yes).
+ *  form = a plain Enter that would submit a form (held quietly, as before). */
+type KeyCommit = { turnIn: true } | { turnIn?: false; word: string; label: string; form?: boolean } | null;
+function keyCommit(keys: string, snap: Snap, id?: string): KeyCommit {
+  const k = keys.toLowerCase().replace(/\s+/g, "");
+  const enter = /(?:^|\+)(?:enter|return)$/.test(k);
+  if (!enter && k !== "space") return null;
+  const mod = /(?:^|\+)(?:cmd|command|meta|ctrl|control)\+/.test(k);
+  const els = snap.elements ?? [];
+  const url = snap.url ?? "";
+  const foc = els.find((e) => e.id === (snap.focused ?? id));
+  if (LMS_SITE.test(url)) {
+    const turnIn = els.some((e) => turnsInGradedWork(e.label, url));
+    if (mod || (foc && isButton(foc) && turnsInGradedWork(foc.label, url)) || (enter && foc && !isButton(foc) && !isSearchBox(foc) && turnIn)) return { turnIn: true };
+  }
+  if (foc && isButton(foc) && !mod) {
+    const word = needsYes(foc.label, url);
+    return word ? { word, label: foc.label } : null;
+  }
+  if (!enter) return null;
+  if (mod) {
+    const commits = els.filter((e) => isButton(e) && needsYes(e.label, url));
+    const b = commits.find((e) => needsYes(e.label, url) === "send") ?? commits[0];
+    return { word: b ? needsYes(b.label, url)! : "send", label: b?.label ?? "Send" };
+  }
+  if (!foc) return null;
+  if (CHAT_SITE.test(url) && /message|chat|reply/i.test(`${foc.label} ${foc.placeholder ?? ""}`)) return { word: "send", label: "Send" };
+  // Enter inside a form submits it. Never do that by accident (it sent J1's form half-filled, without asking).
+  const formy = els.find((e) => /^(submit|sign ?up|register|join|send|save|place order|apply|enroll|finish)$/i.test((e.label ?? "").trim()));
+  return formy && !isSearchBox(foc) ? { word: needsYes(formy.label, url) ?? "", label: foc.label, form: true } : null;
+}
+/** Is this kind of commit inside the student's yes? (A word that isn't a commit word needs only a yes.) */
+const covers = (yes: Approval | null, word: string) => !!yes && (!word || yes.acts.has(buttonAct(word)));
+const askFor = (word: string, label: string) => {
+  const what = word === "send" ? "send it" : word === "save" || word === "add" || word === "create" || word === "schedule" ? "save it" : `click "${label.slice(0, 30)}"`;
+  return `It's all filled in. Want me to ${what}?`;
+};
+
 export async function runWebTask(
   task: string,
   history: string[],
@@ -76,9 +118,10 @@ export async function runWebTask(
 ): Promise<WebResult> {
   if (!bridgeConnected()) return { status: "need_screen", text: "extension not connected", history };
   // The student's yes came with the task: the planner hears it up front, and one "should I?" is answered for them.
-  const saidYes = APPROVED.test(task);
+  const yes = approvalOf(task);
   let remindedYes = false;
-  if (saidYes) history.unshift("(The student already said yes to this. Do it now. Ask only if something needed is missing.)");
+  const did = new Set<Act>(); // commits made in this run
+  if (yes) history.unshift("(The student already said yes to this. Do it now. Ask only if something needed is missing.)");
   let lastSig = "";
   let repeats = 0;
   // What he did, remembered by what each element IS, so it can be replayed next time (muscle memory).
@@ -124,12 +167,13 @@ export async function runWebTask(
       if (aborted()) return { status: "stopped", text: "Stopped!" };
       if (a.action === "done") {
         const risky = trace.some((t) => RISKY.test(t.el?.label ?? ""));
-        if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
+        if (traceOk && trace.length && (!risky || yes)) saveRecipe(task, trace);
         return { status: "done", text: a.text || a.say || "Done." };
       }
       if (a.action === "ask") {
         const q = a.text || a.say || "Should I go ahead?";
-        if (saidYes && !remindedYes && asksApproval(q)) {
+        // answered for them only when it asks for the very thing they said yes to, not done yet, off school sites
+        if (yes && !remindedYes && asksApproval(q) && sameAsk(yes, q) && ![...yes.acts].some((x) => did.has(x)) && !LMS_SITE.test(snap.url)) {
           remindedYes = true;
           history.push("(They already said yes. Do the step now.)");
           break;
@@ -151,12 +195,23 @@ export async function runWebTask(
         bb("web", "graded_turn_in_held", { label: el.label.slice(0, 40), url: snap.url.slice(0, 80) });
         return { status: "ask", text: TURN_IN_LINE };
       }
-      // Hard stop before anything that can't be taken back (Save on a calendar, Send, Submit, Buy...).
-      const commit = a.action === "click" && el && !APPROVED.test(task) ? needsYes(el.label, snap.url) : null;
-      if (commit) {
+      // Hard stop before anything that can't be taken back (Save on a calendar, Send, Submit, Buy...). A yes covers
+      // its own kind of button only, and never a second send or purchase in the same run.
+      const commit = a.action === "click" && el ? needsYes(el.label, snap.url) : null;
+      if (commit && (!covers(yes, commit) || ((commit === "send" || commit === "buy") && did.has(buttonAct(commit))))) {
         bb("web", "held_for_yes", { label: el!.label, url: snap.url });
-        const what = commit === "send" ? "send it" : commit === "save" || commit === "add" || commit === "create" || commit === "schedule" ? "save it" : `click "${el!.label.slice(0, 30)}"`;
-        return { status: "ask", text: `It's all filled in. Want me to ${what}?` };
+        return { status: "ask", text: askFor(commit, el!.label) };
+      }
+      // Enter and cmd+enter commit too: held like the click they stand for.
+      const press = a.action === "key" ? keyCommit(a.keys ?? "enter", snap, a.id) : null;
+      if (press?.turnIn) {
+        bb("web", "graded_turn_in_held", { label: "enter", url: snap.url.slice(0, 80) });
+        return { status: "ask", text: TURN_IN_LINE };
+      }
+      const pressHeld = !!press && (!covers(yes, press.word) || (press.word === "send" && did.has("send")));
+      if (press && !press.turnIn && pressHeld && !press.form) {
+        bb("web", "held_for_yes", { label: "enter", url: snap.url });
+        return { status: "ask", text: askFor(press.word, press.label) };
       }
       onStep({ say: a.say, action: a.action === "type" ? "typing" : a.action, screenPt: screenPoint(snap, el?.rect) });
 
@@ -166,6 +221,7 @@ export async function runWebTask(
           case "click": {
             const res = await call<{ navigates?: boolean }>("click", { tabId: snap.tabId, id: a.id }, 12000);
             history.push(`Clicked [${a.id}] "${el?.label ?? ""}"`);
+            if (commit) did.add(buttonAct(commit));
             if (el) trace.push({ action: "click", el: describeEl(el) });
             else traceOk = false;
             newPage = !!res?.navigates;
@@ -179,16 +235,10 @@ export async function runWebTask(
             break;
           }
           case "key":
-            // Enter inside a form submits it. Never do that by accident (it sent J1's form half-filled, without asking).
-            if (/^(enter|return)$/i.test((a.keys ?? "enter").trim()) && !APPROVED.test(task)) {
-              const foc = snap.elements.find((e) => e.id === (snap.focused ?? a.id));
-              const isSearch = !!foc && (foc.type === "search" || /search|find|ask|message|chat|prompt|query/i.test(`${foc.label} ${foc.placeholder ?? ""}`));
-              const formy = snap.elements.some((e) => /^(submit|sign ?up|register|join|send|save|place order|apply|enroll|finish)$/i.test((e.label ?? "").trim()));
-              if (foc && !isSearch && formy) {
-                history.push(`(Did NOT press Enter in "${foc.label}": on this form Enter would submit it. Pick options and click buttons instead; submitting needs the student's yes.)`);
-                bb("web", "enter_blocked", { field: foc.label });
-                break;
-              }
+            if (press && !press.turnIn && pressHeld) {
+              history.push(`(Did NOT press Enter in "${press.label}": on this form Enter would submit it. Pick options and click buttons instead; submitting needs the student's yes.)`);
+              bb("web", "enter_blocked", { field: press.label });
+              break;
             }
             // Quitting the browser isn't something a page can do: quit it natively (instant, and checked).
             if (/^cmd\+q$/i.test((a.keys ?? "").trim())) {
@@ -204,6 +254,7 @@ export async function runWebTask(
             if (snap.focused == null && el) await call("focus", { tabId: snap.tabId, id: el.id }, 4000).catch(() => {});
             await pressKeys(a.keys ?? "enter");
             history.push(`Pressed ${a.keys}`);
+            if (press && !press.turnIn && press.word) did.add(buttonAct(press.word));
             trace.push({ action: "key", keys: a.keys ?? "enter", el: el ? describeEl(el) : undefined });
             newPage = /^(enter|return|cmd\+(t|w|l)|ctrl\+tab|cmd\+shift\+t)$/i.test((a.keys ?? "enter").trim());
             await sleep(newPage ? 800 : 150);
@@ -288,12 +339,19 @@ async function replay(
   aborted: () => boolean,
   pressKeys: (keys: string) => Promise<void>
 ): Promise<Replay> {
-  const approved = APPROVED.test(task);
+  const yes = approvalOf(task);
+  // may a remembered key press go? Looked at on the page as it is now.
+  const keyOk = (keys: string, snap: Snap | null, id?: string) => {
+    if (!/(?:enter|return|space)$/i.test(keys.trim())) return true;
+    if (!snap) return false;
+    const c = keyCommit(keys, snap, id);
+    return !c || (!c.turnIn && covers(yes, c.word));
+  };
   for (let i = 0; i < steps.length; i++) {
     if (aborted()) return { ok: false, at: i, why: "stopped" };
     const st = steps[i];
     // never submit / send / buy from memory without the student's yes
-    if (st.el && RISKY.test(st.el.label) && !approved) return { ok: false, at: i, why: "risky" };
+    if (st.el && RISKY.test(st.el.label) && !yes) return { ok: false, at: i, why: "risky" };
     try {
       if (st.action === "navigate" || st.action === "new_tab") {
         const url = fill(st.url ?? "", values);
@@ -323,6 +381,7 @@ async function replay(
         continue;
       }
       if (st.action === "key" && !st.el) {
+        if (!keyOk(st.keys ?? "enter", await snapNow())) return { ok: false, at: i, why: "risky" };
         await activateApp("Google Chrome");
         await pressKeys(st.keys ?? "enter");
         history.push(`Pressed ${st.keys} (from memory)`);
@@ -335,6 +394,9 @@ async function replay(
       const blk = detectBlocker(found.snap);
       if (blk) return { ok: false, at: i, why: "blocked", text: blk.text };
       const { snap, el } = found;
+      const word = st.action === "click" ? needsYes(el.label, snap.url) : null;
+      if (st.action === "click" && (turnsInGradedWork(el.label, snap.url) || (word && !covers(yes, word)))) return { ok: false, at: i, why: "risky" };
+      if (st.action === "key" && !keyOk(st.keys ?? "enter", { ...snap, focused: el.id }, el.id)) return { ok: false, at: i, why: "risky" };
       onStep({ say: st.action === "type" ? "Typing" : "Clicking", action: st.action === "type" ? "typing" : st.action, screenPt: screenPoint(snap, el.rect) });
       if (st.action === "click") {
         await call("click", { tabId: snap.tabId, id: el.id }, 12000);
