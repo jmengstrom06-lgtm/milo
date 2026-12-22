@@ -8,7 +8,7 @@ import dotenv from "dotenv";
 import { chromium, type Page } from "playwright";
 import { findOption, sweepPlan } from "../src/main/brain";
 import { sweepCore, sweepSummary } from "../src/main/sweepCore";
-import { SHEETS, renderSheet } from "./worksheets";
+import { FREEFORM, SHEETS, renderSheet, type FreeForm } from "./worksheets";
 import { HARD } from "./hardSheets";
 import { runsAsBench, sliceCases } from "./slice";
 import { aiErrorListener } from "./aiErrorReport";
@@ -22,18 +22,21 @@ const W = 1280;
 const H = 800;
 const BAR = 0.95;
 
-type Item = { label: string; answer: string; kind: "type" | "choose" | "select" | "none"; later?: boolean; x?: number; y?: number };
+type Item = { label: string; answer: string; kind: "type" | "choose" | "select" | "none"; later?: boolean; x?: number; y?: number; question?: string; printed?: boolean };
+type Answered = { label: string; question?: string }[];
 
 let trace: string[] = [];
-async function plan(page: Page, skip: string[], ask: string) {
+async function plan(page: Page, skip: string[], ask: string, answered?: Answered) {
   const b64 = (await page.screenshot({ type: "jpeg", quality: 85 })).toString("base64");
-  const r = await sweepPlan(b64, { width: W, height: H }, skip, ask, "Jake");
+  const opts = { answered };
+  const r = await sweepPlan(b64, { width: W, height: H }, skip, ask, "Jake", opts);
   if (!r.ok) return { ok: false as const, text: r.text };
   const items: Item[] = (r.data.questions ?? [])
     .filter((q) => q && q.answer)
     .map((q) => {
+      const extra = q as { question?: string; printed?: boolean };
       const has = q.input?.kind !== "none" && q.input?.x !== undefined && q.input?.y !== undefined;
-      return { label: String(q.label ?? ""), answer: q.answer, kind: has ? q.input.kind : "none", x: q.input?.x, y: q.input?.y, later: has && (q.input.y ?? 0) > H - 70 };
+      return { label: String(q.label ?? ""), answer: q.answer, kind: has ? q.input.kind : "none", x: q.input?.x, y: q.input?.y, later: has && (q.input.y ?? 0) > H - 70, question: String(extra.question ?? "").slice(0, 240), printed: extra.printed !== false };
     });
   trace.push(`plan skip=[${skip}] -> ${items.map((i) => `${i.label}:${i.kind}${i.later ? "(later)" : ""}@${Math.round(i.x ?? -1)},${Math.round(i.y ?? -1)}=${i.answer}`).join(" ")}${r.data.next_button ? " NEXT" : ""} more=${r.data.more_below}`);
   return { ok: true as const, items, more: !!r.data.more_below, next: r.data.next_button, area: r.data.scroll_area };
@@ -68,7 +71,9 @@ async function main() {
   const all = [...SHEETS.map((s) => ({ id: s.id, ask: s.ask, html: renderSheet(s) })), ...HARD.map((h) => ({ id: h.id, ask: h.ask, html: h.html }))];
   const repeat = Math.max(1, Number(process.env.SWEEP_REPEAT ?? 1));
   const cat = (id: string) => SHEET_CATS.find((x) => x.id === id)?.cat ?? "other";
-  const chosen = only.length ? all.filter((s) => only.includes(s.id)) : sliceCases("sweep", all, (s) => s.id, (s) => cat(s.id));
+  // free-form pages run every time (not sliced); SWEEP_ONLY picks among them too
+  const free = FREEFORM.filter((s) => !only.length || only.includes(s.id));
+  const chosen = [...(only.length ? all.filter((s) => only.includes(s.id)) : sliceCases("sweep", all, (s) => s.id, (s) => cat(s.id))), ...free];
   const sheets = chosen.flatMap((s) => Array.from({ length: repeat }, () => s));
   const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
   const dir = path.join(__dirname, "results", "sweep");
@@ -86,7 +91,7 @@ async function main() {
     trace = [];
     const out = await sweepCore<Item>(
       {
-        plan: (skip) => plan(page, skip, s.ask),
+        plan: (skip: string[], answered?: Answered) => plan(page, skip, s.ask, answered),
         fill: (it) => fill(page, it),
         scroll: async (area) => {
           const ar = (area as { x: number; y: number; width: number; height: number } | undefined) ?? { x: 0, y: 0, width: W, height: H };
@@ -115,7 +120,14 @@ async function main() {
       },
       { fill: true }
     );
-    const g = (await page.evaluate("window.__grade()")) as { right: number; total: number; wrong: string[]; blank: string[] };
+    let g = (await page.evaluate("window.__grade()")) as { right: number; total: number; wrong: string[]; blank: string[] };
+    const expected = (s as Partial<FreeForm>).expect;
+    if (expected) {
+      // nothing to type into: one result per problem (no repeats), each with its number
+      const got = out.results.map((r) => r.answer.replace(/,/g, ""));
+      const right = got.length === expected.length ? expected.filter((e) => got.some((a) => new RegExp(`(^|[^0-9.])${e}([^0-9]|$)`).test(a))).length : 0;
+      g = { right, total: expected.length, wrong: right === expected.length ? [] : [`${got.length} results: ${got.join(" | ")}`], blank: [] };
+    }
     right += g.right;
     total += g.total;
     const said = out.error ? `ERROR: ${out.error}` : out.empty ? "EMPTY: found no questions" : sweepSummary(out, true);

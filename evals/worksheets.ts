@@ -140,6 +140,31 @@ export const SHEETS: Sheet[] = [
   },
 ];
 
+/**
+ * Free-form pages (Dec 22: his 2-slide deck): no printed numbers, no boxes, two problems that open with the same
+ * sentence, taller than one screen. Nothing to type into, so the pass is: exactly one result per problem, and
+ * each expected number is in an answer. Kept out of SHEETS so the PR slice and nightly sample don't change.
+ */
+export type FreeForm = { id: string; title: string; ask: string; html: string; expect: string[] };
+
+const OPENING = "A community theater group is planning its spring season in a newly rented hall and wants to keep every show affordable for local families while still covering its costs.";
+const slide = (heading: string, text: string) => `<section><h2>${heading}</h2><p>${OPENING}</p><p>${text}</p></section>`;
+
+export const FREEFORM: FreeForm[] = [
+  {
+    id: "freeform-deck",
+    title: "Event Planning: Two Problems (slide deck)",
+    ask: "do my homework",
+    html: `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Event Planning</title><style>
+body{margin:0;background:#555;font:24px/1.6 -apple-system,Segoe UI,Arial,sans-serif;color:#151515}
+section{box-sizing:border-box;width:960px;min-height:620px;margin:32px auto;background:#fff;padding:56px 72px}</style></head><body>
+${slide("Seating", "The hall holds 14 rows with 18 seats in each row, and 27 of those seats must be left empty for the lighting equipment. How many tickets can the group sell for one show?")}
+${slide("Budget", "Renting the hall costs 1,350 dollars per show and each printed program costs 2 dollars. If 200 people attend one show and each gets a program, what is the total cost of that show in dollars?")}
+<script>window.__grade=()=>({right:0,total:0,wrong:[],blank:[]});</script></body></html>`,
+    expect: ["225", "1750"],
+  },
+];
+
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** One self-grading HTML page per sheet. */
