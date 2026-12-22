@@ -10,7 +10,7 @@ import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
-import { CANT_WRITE_LINE, isMailSite, MAIL_SEND_LINE, TURN_IN_LINE, turnInStep, writesMail } from "./commit";
+import { CANT_WRITE_LINE, isMailSite, MAIL_SEND_LINE, SEND_PLAIN_LINE, TURN_IN_LINE, turnInStep, writesMail } from "./commit";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -279,8 +279,10 @@ export async function resumeJob(id: string | null, deps: JobDeps, opts: { approv
 const LEFT_TO_SEND = "The email is ready and not sent: the student presses Send.";
 /** The note on a step he could not do on a mail page: it is skipped, and the job says so at the end. */
 const CANT_DO = "Skipped: Milo can't write in the email this way.";
+/** The note on a step that reached Send with nothing written: nothing is ready, and sending is the student's. */
+const NOT_WRITTEN = "Skipped: nothing was written, and sending is the student's.";
 const emailLeft = (j: Job) => j.steps.some((s) => s.note === LEFT_TO_SEND);
-const emailSkipped = (j: Job) => j.steps.some((s) => s.note === CANT_DO);
+const emailSkipped = (j: Job) => j.steps.some((s) => s.note === CANT_DO || s.note === NOT_WRITTEN);
 const SENDS_MAIL = /\b(send|sends|sending|sent)\b/i;
 /** A step that only sends ("Click Send", "Send the email to Sam"), never one that also does something else. */
 const SEND_ONLY = /^\W*(?:(?:click|press|hit|tap)(?: on)?(?: the)? send\b|send (?:it|this|that|the (?:e-?mail|message|reply|draft)|my (?:e-?mail|reply)|e-?mail|reply)\b)(?!.*\b(?:and|then|slack|discord|imessage|text|teams|chat)\b)/i;
@@ -288,7 +290,7 @@ const NAMES_MAIL = /\b(e-?mails?|gmail|outlook)\b/i;
 /** Did an earlier step of this job write an email? */
 const wroteEmail = (j: Job, before: number) => emailLeft(j) || j.steps.slice(0, before).some((s) => s.status === "done" && NAMES_MAIL.test(s.do) && writesMail(s.do));
 /** What the summary ends with when an email was left to send, or a step had to be skipped. */
-const withMailLines = (j: Job, text: string) => [text, emailLeft(j) ? MAIL_SEND_LINE : "", emailSkipped(j) ? CANT_WRITE_LINE : ""].filter(Boolean).join(" ");
+const withMailLines = (j: Job, text: string) => [text, emailLeft(j) ? MAIL_SEND_LINE : "", j.steps.some((s) => s.note === CANT_DO) ? CANT_WRITE_LINE : "", j.steps.some((s) => s.note === NOT_WRITTEN) ? SEND_PLAIN_LINE : ""].filter(Boolean).join(" ");
 
 async function runJob(j: Job, deps: JobDeps): Promise<Job> {
   if (running && running !== j.id) {
@@ -436,10 +438,10 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             bb("job", "mail_send_left", { step: i + 1 });
             break;
           }
-          if (r.status === "done" && r.text === CANT_WRITE_LINE) {
+          if (r.status === "done" && (r.text === CANT_WRITE_LINE || r.text === SEND_PLAIN_LINE)) {
             // he can't write on this mail page: skip only this step (never retried), and say so at the end
             step.status = "skipped";
-            step.note = CANT_DO;
+            step.note = r.text === CANT_WRITE_LINE ? CANT_DO : NOT_WRITTEN;
             ok = true;
             bb("job", "mail_step_skipped", { step: i + 1 });
             break;

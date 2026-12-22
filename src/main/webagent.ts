@@ -7,7 +7,7 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
-import { asksMayISend, isMailSite, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork, writesMail } from "./commit";
+import { asksMayISend, holdsDraft, isMailSite, isMessageBox, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork, writesMail } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -77,11 +77,16 @@ async function keyWouldSend(keys: string, aim?: string, onMail = false): Promise
 }
 /** An address without its query and fragment (a compose link holds the whole email). */
 const bare = (url: string) => url.split(/[?#]/)[0];
-/** Stop at Send. (No address or subject in the log.) */
-const leaveSend = (): WebResult => {
+/** Stop at Send. "Ready" only if there is something to call ready: a task that was to write an email and wrote
+ *  nothing gets the plain line. (No address or subject in the log.) */
+const leaveSend = (mail: Mail): WebResult => {
   bb("web", "mail_send_left", {});
-  return { status: "done", text: MAIL_SEND_LINE };
+  return { status: "done", text: mail.writing && !mail.wrote ? SEND_PLAIN_LINE : MAIL_SEND_LINE };
 };
+/** Is the task writing an email, and has he really put text into one during it? */
+type Mail = { writing: boolean; wrote: boolean };
+/** A type into the subject or message on a mail site, that worked. */
+const typedMail = (url: string, label: string, text: string) => isMailSite(url) && isMessageBox(label) && !!text.trim();
 
 export async function runWebTask(
   task: string,
@@ -97,15 +102,15 @@ export async function runWebTask(
   const trace: RStep[] = [];
   let traceOk = true;
 
-  // A task that writes an email ends on a mail site with the one line, never the planner's own words.
-  const writing = writesMail(task.split("\n")[0]);
+  // A task that writes an email ends with the one line once he has written it, never before.
+  const mail: Mail = { writing: writesMail(task.split("\n")[0]), wrote: false };
   // Muscle memory: done this exact kind of task before and it worked? Just do it again, no AI.
   const mem = recipeFor(task);
   if (mem) {
-    const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys);
+    const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys, mail);
     bb("web", "recipe_replay", { task: task.split("\n")[0].slice(0, 120), ok: r.ok, steps: mem.recipe.steps.length, stoppedAt: r.ok ? null : r.at, why: r.ok ? "" : r.why });
-    if (r.ok) return { status: "done", text: writing && isMailSite((await snapNow())?.url ?? "") ? MAIL_SEND_LINE : "Done.", replayed: true };
-    if (r.why === "mail") return leaveSend();
+    if (r.ok) return { status: "done", text: mail.writing && mail.wrote ? MAIL_SEND_LINE : "Done.", replayed: true };
+    if (r.why === "mail") return leaveSend(mail);
     if (r.why === "stopped") return { status: "stopped", text: "Stopped!" };
     if (r.why === "blocked") return { status: "blocked", text: r.text ?? "I need your help with this page.", blocker: "login" };
     history.push(`(Did the first ${r.at} steps from memory; the page changed after that. Look at the page and finish the rest.)`);
@@ -140,10 +145,10 @@ export async function runWebTask(
       if (a.action === "done") {
         const risky = trace.some((t) => RISKY.test(t.el?.label ?? ""));
         if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
-        return { status: "done", text: writing && isMailSite(snap.url) ? MAIL_SEND_LINE : a.text || a.say || "Done." };
+        return { status: "done", text: mail.writing && mail.wrote ? MAIL_SEND_LINE : a.text || a.say || "Done." };
       }
       // on a mail site there is no asking to send: the student sends
-      if (a.action === "ask" && isMailSite(snap.url) && asksMayISend(a.text || a.say || "")) return leaveSend();
+      if (a.action === "ask" && isMailSite(snap.url) && asksMayISend(a.text || a.say || "")) return leaveSend(mail);
       if (a.action === "ask") return { status: "ask", text: a.text || a.say || "Should I go ahead?" };
       if (a.action === "use_screen") return { status: "need_screen", text: a.text || "", history };
 
@@ -161,8 +166,8 @@ export async function runWebTask(
         return { status: "ask", text: TURN_IN_LINE };
       }
       // Email: the student presses Send, whatever was said.
-      if (a.action === "click" && el && sendsEmail(el.label, snap.url)) return leaveSend();
-      if (a.action === "key" && isMailSite(snap.url) && (await keyWouldSend(a.keys ?? "enter", a.id, true))) return leaveSend();
+      if (a.action === "click" && el && sendsEmail(el.label, snap.url)) return leaveSend(mail);
+      if (a.action === "key" && isMailSite(snap.url) && (await keyWouldSend(a.keys ?? "enter", a.id, true))) return leaveSend(mail);
       // Hard stop before anything that can't be taken back (Save on a calendar, Send, Submit, Buy...).
       const commit = a.action === "click" && el && !APPROVED.test(task) ? needsYes(el.label, snap.url) : null;
       if (commit) {
@@ -186,6 +191,7 @@ export async function runWebTask(
           case "type": {
             const res = await call<{ value?: string }>("type", { tabId: snap.tabId, id: a.id, text: a.text ?? "", clear: !!a.clear }, 8000);
             history.push(`Typed "${(a.text ?? "").slice(0, 80)}" into [${a.id}] "${el?.label ?? ""}" (box now ends with: "${(res?.value ?? "").slice(-60)}")`);
+            if (typedMail(snap.url, el?.label ?? "", a.text ?? "")) mail.wrote = true;
             if (el) trace.push({ action: "type", el: describeEl(el), text: a.text ?? "", clear: !!a.clear });
             else traceOk = false;
             break;
@@ -223,12 +229,14 @@ export async function runWebTask(
           case "navigate":
             if (!a.url || !/^https?:\/\//.test(a.url)) throw new Error("Bad URL");
             await call("navigate", { tabId: snap.tabId, url: a.url }, 15000);
+            if (holdsDraft(a.url)) mail.wrote = true;
             history.push(`Went to ${a.url}`);
             trace.push({ action: "navigate", url: a.url });
             newPage = true;
             break;
           case "new_tab":
             await call("new_tab", { url: a.url && /^https?:\/\//.test(a.url) ? a.url : undefined }, 15000);
+            if (holdsDraft(a.url ?? "")) mail.wrote = true;
             history.push(`Opened a new tab${a.url ? " at " + a.url : ""}`);
             trace.push({ action: "new_tab", url: a.url });
             newPage = true;
@@ -298,7 +306,8 @@ async function replay(
   history: string[],
   onStep: (s: WebStep) => void,
   aborted: () => boolean,
-  pressKeys: (keys: string) => Promise<void>
+  pressKeys: (keys: string) => Promise<void>,
+  mail: Mail
 ): Promise<Replay> {
   const approved = APPROVED.test(task);
   for (let i = 0; i < steps.length; i++) {
@@ -317,6 +326,7 @@ async function replay(
           if (!s0) return { ok: false, at: i, why: "error" };
           await call("navigate", { tabId: s0.tabId, url }, 15000);
         }
+        if (holdsDraft(url)) mail.wrote = true;
         history.push(`Went to ${url} (from memory)`);
         await sleep(500);
         continue;
@@ -359,6 +369,7 @@ async function replay(
       } else if (st.action === "type") {
         const text = fill(st.text ?? "", values);
         await call("type", { tabId: snap.tabId, id: el.id, text, clear: !!st.clear }, 8000);
+        if (typedMail(snap.url, el.label, text)) mail.wrote = true;
         history.push(`Typed "${text.slice(0, 80)}" into "${el.label}" (from memory)`);
       } else if (st.action === "key") {
         await call("focus_window", { tabId: snap.tabId }, 4000).catch(() => {});

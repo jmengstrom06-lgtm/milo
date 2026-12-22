@@ -33,7 +33,7 @@ import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { NO_DRAFT_LINE, SEND_IS_YOURS } from "../main/emailWho";
-import { CANT_WRITE_LINE, MAIL_SEND_LINE } from "../main/commit";
+import { CANT_WRITE_LINE, MAIL_SEND_LINE, SEND_PLAIN_LINE } from "../main/commit";
 import { putsOff, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
@@ -2054,8 +2054,8 @@ export default function App() {
         return true;
       }
       // Finished.
-      // (the two email lines are said whole; a ready email is one "send it" can mean)
-      if (r.text === MAIL_SEND_LINE || r.text === CANT_WRITE_LINE) {
+      // (the email lines are said whole; a ready email is one "send it" can mean)
+      if (r.text === MAIL_SEND_LINE || r.text === CANT_WRITE_LINE || r.text === SEND_PLAIN_LINE) {
         if (r.text === MAIL_SEND_LINE) lastDraftAt.current = Date.now();
         setMood("happy");
         await say(r.text, { full: true });
@@ -2354,7 +2354,7 @@ export default function App() {
         jobSaid.current = key;
         if (j.status === "done") {
           // (no party for a job with a step he couldn't do)
-          const skipped = !!j.summary?.includes(CANT_WRITE_LINE);
+          const skipped = !!j.summary && (j.summary.includes(CANT_WRITE_LINE) || j.summary.includes(SEND_PLAIN_LINE));
           const mail = !!j.summary?.includes(MAIL_SEND_LINE);
           if (mail) lastDraftAt.current = Date.now();
           if (!skipped) sfx.success();

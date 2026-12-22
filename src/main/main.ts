@@ -60,7 +60,7 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { askAddressLine, draftsLine, OPEN_BLANK_LINE, readyLine, selfEmail, SEND_IS_YOURS, whoTo } from "./emailWho";
-import { asksMayISend, CANT_WRITE_LINE, keyHasSendMod, keyPresses, MAIL_SEND_LINE, namesSend, onMailSite, writesMail } from "./commit";
+import { asksMayISend, CANT_WRITE_LINE, isAppSendKey, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, MAIL_SEND_LINE, namesSend, onMailSite, writesMail } from "./commit";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
@@ -2383,15 +2383,18 @@ async function doTask(task: string) {
         const overlayPt = screenPt ? { x: screenPt.x - shot.workArea.x, y: screenPt.y - shot.workArea.y } : null;
 
         if (a.action === "done") return { ok: true, status: "done", text: writing && (await frontIsMail()) ? CANT_WRITE_LINE : a.text || a.say || "Done." };
-        if (a.action === "ask" && asksMayISend(a.text || a.say || "") && (await frontIsMail())) return { ok: true, status: "done", text: MAIL_SEND_LINE };
+        // (a writing task never types on mail here, so at Send there is nothing of his to call ready)
+        const atSend = writing ? SEND_PLAIN_LINE : MAIL_SEND_LINE;
+        if (a.action === "ask" && asksMayISend(a.text || a.say || "") && (await frontIsMail())) return { ok: true, status: "done", text: atSend };
         if (a.action === "ask") return { ok: true, status: "ask", text: a.text || a.say || "Should I go ahead?" };
         // On a mail site: never Send (a send key, or a click or Enter / Space step that says "send"), and a task that
         // writes an email never clicks, types or presses Enter / Space there. Opening an app or address runs.
         const clicks = a.action === "click" || a.action === "double_click";
         const presses = a.action === "key" && keyPresses(a.keys ?? "");
-        const sends = a.action === "key" ? keyHasSendMod(a.keys ?? "") || (presses && namesSend(a.say)) : clicks && namesSend(a.say);
+        const appSend = a.action === "key" && isAppSendKey(a.keys ?? "", await frontApp().catch(() => ""));
+        const sends = a.action === "key" ? appSend || keyHasSendMod(a.keys ?? "") || (presses && namesSend(a.say)) : clicks && namesSend(a.say);
         const writes = writing && (clicks || presses || a.action === "type");
-        if ((sends || writes) && (await frontIsMail())) return { ok: true, status: "done", text: sends ? MAIL_SEND_LINE : CANT_WRITE_LINE };
+        if ((sends || writes) && (await frontIsMail())) return { ok: true, status: "done", text: sends ? atSend : CANT_WRITE_LINE };
 
         // Don't repeat the exact same non-click action from the last round: it already happened.
         const sig = `${a.action}|${a.app ?? ""}|${a.url ?? ""}|${a.keys ?? ""}|${a.text ?? ""}`;

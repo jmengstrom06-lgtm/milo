@@ -42,6 +42,13 @@ const SEND_BUTTON = /^(?:send\b(?!(?: more)? (?:feedback|options)\b)|schedule se
 export const MAIL_SEND_LINE = "Your email is ready. I leave sending to you, so look it over and press Send.";
 export const CANT_WRITE_LINE = "I can't write in your email this way. Tell me who it's for and what to say, and I'll open a draft for you.";
 
+/** At Send, when this task wrote nothing: sending is theirs, with no claim that Milo wrote it. */
+export const SEND_PLAIN_LINE = "I leave sending to you, so look it over and press Send when you're happy with it.";
+
+/** The subject or the message of an email (never the search box or the To box). (pure) */
+export const isMessageBox = (label: string) => /\b(subject|message|body|reply)\b/i.test(label ?? "") && !/\bsearch\b/i.test(label ?? "");
+/** A compose link that already holds the text. (pure) */
+export const holdsDraft = (url: string) => isMailSite(url) && /[?&](?:su|subject|body)=[^&#]/i.test(url);
 export const isMailSite = (url: string) => MAIL_SITE.test(url ?? "");
 /** Is this a button that sends an email, on a mail site? (pure) */
 export function sendsEmail(label: string, url: string): boolean {
@@ -67,8 +74,15 @@ export const asksMayISend = (q: string) =>
   (q ?? "")
     .split(/(?<=[.!?])\s+/)
     .some((s) => s.trim().endsWith("?") && /\b(?:send|sent)\b(?! feedback)/i.test(s) && !/\b(?:who|whom|what|which|where|when|how|why)\b.*\b(?:send|sent)\b/i.test(s));
-/** Screen mode: is a mail site really in front? The tab's address says; without one, a browser window's title. (pure) */
-export const onMailSite = (url: string, title: string, app: string) => (url ? isMailSite(url) : BROWSER.test(app ?? "") && MAIL_TITLE.test((title ?? "").replace(BROWSER_TAIL, "").trim()));
+// Mail in its own window: an installed web app, or a desktop mail app (the app's whole name).
+const MAIL_APP = /^(?:(?:gmail|outlook|yahoo mail|icloud mail)(?: \(pwa\))?|mail|microsoft outlook|spark(?: desktop)?|airmail(?: \d)?|thunderbird|superhuman|mimestream|canary mail)$/i;
+/** Cmd+Shift+D sends in Apple Mail (and in mail apps that follow it). (pure) */
+export const isAppSendKey = (keys: string, app: string) => {
+  const k = keys.toLowerCase().split(/[\s+-]+/);
+  return MAIL_APP.test(app ?? "") && k.includes("d") && k.includes("shift") && k.some((p) => /^(cmd|command|meta|super|\u2318)$/.test(p));
+};
+/** Screen mode: is mail really in front? A mail app; else the tab's address; without one, a browser window's title. (pure) */
+export const onMailSite = (url: string, title: string, app: string) => MAIL_APP.test(app ?? "") || (url ? isMailSite(url) : BROWSER.test(app ?? "") && MAIL_TITLE.test((title ?? "").replace(BROWSER_TAIL, "").trim()));
 export const namesSend = (say: string) => /\bsend\b(?! feedback)/i.test(say ?? "");
 // Where a command can begin: the start of the task, or after "and" / "then" / a stop.
 const BEGINS = String.raw`(?:^|[,.;]|\b(?:and|then)\b)\s*(?:(?:hey|ok|okay|milo|please|can you|could you|now|go ahead and)\b[ ,]*)*`;
