@@ -1,3 +1,4 @@
+import { parseAnswer } from "./decide";
 import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
 export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
@@ -300,7 +301,7 @@ function parseSingle(raw: string, ctx: Ctx): Intent {
   if (ctx.pendingAsk) {
     // A bare yes/no answers his question. "No, close the whole thing" is a NEW command, not a "no".
     const short = t.replace(/[^a-z' ]+/g, " ").trim().split(/\s+/).length <= 4;
-    if (short && /^(yes|yeah|yep|yup|sure|go ahead|do it|ok|okay|send it|please do|go for it|confirm)\b/.test(t)) return { kind: "yes" };
+    if (short && /^(yes|yeah|yep|yup|sure|go ahead|do it|ok|okay|send it|please do|go for it|confirm)\b/.test(t) && parseAnswer(text) === "yes") return { kind: "yes" };
     if (short && /^(no|nope|nah|don'?t|cancel|stop|never ?mind|wait)\b/.test(t)) return { kind: "no" };
   }
 
@@ -395,6 +396,14 @@ export function stripGo(text: string): string {
 export const isBareGo = (text: string) =>
   /^((okay|ok|yeah|yes|yep|alright|all right|sure|cool) )?(go|go ahead|go for it|do it|start|begin|run it|send it|lets go|let's go|you can go|complete( the)? task)( now| please)?$/i.test(
     text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim()
+  );
+
+/** A whole line that only says to send the email that's waiting ("send it", "hit send for me"). Never one that says
+ *  where, when or what else ("send it to Bob", "send it tomorrow", "don't send it"). (pure) */
+export const isSendIt = (text: string): boolean =>
+  /^(?:(?:hey |okay |ok )?milo )?(?:(?:that looks good|looks good|please|okay|ok|yes|yeah|yep|sure|now|can you|could you) )*(?:go ahead (?:and )?|just )?(?:send(?: it| this| the email| that email| this email| the draft| that draft)?|(?:hit|press|click) send)(?: (?:for me|please|now|okay|ok))*$/.test(
+    // (only punctuation is dropped: "send it @ 5" or "send it 5:00" says more than send it)
+    text.toLowerCase().replace(/[.,!?;:\u2026"\u201c\u201d()\u2013\u2014-]+/g, " ").replace(/\s+/g, " ").trim()
   );
 
 /** Just a reaction ("What?", "huh", "wow", "look at that"), not something for Milo to do. (pure) */

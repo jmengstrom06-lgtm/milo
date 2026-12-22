@@ -8,7 +8,7 @@ import { Ears, EarState } from "./ears";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { runTool, type RunCtx, type ToolHost } from "./runTool";
-import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
+import { isSendIt, splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
@@ -32,6 +32,7 @@ import { setSounds, sfx, soundsOn } from "./sfx";
 import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
+import { NO_DRAFT_LINE, SEND_IS_YOURS } from "../main/emailWho";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
@@ -158,6 +159,8 @@ const CARD_GO_HOW = "Click Go, or say “Milo, go”.";
 const BARE_OK = /^(?:yes|yeah|yep|yup|yes please|sure|ok|okay|alright|all right)[.!]*$/i;
 /** A spoken OK to the "Got it" card ("copy that" only with a card up: with none it is the copy command). */
 const CARD_GO = /^(yes|yeah|yep|do it|send it|run it|start|okay|ok|copy that)\b[.!]*$/i;
+/** A request that writes an email or a calendar event. */
+const makesSomething = (t: string) => ["draft", "event"].includes(parseGoogle(t)?.do ?? "");
 /** A bare yes or no: an answer only to a yes / no check question (W2 round 13). */
 const BARE_YES_NO = /^(?:yes|yeah|yep|yup|yes please|sure|no|nope|nah)[.!]*$/i;
 /** The "Got it" card: its width, the least height it is given (its label, a line of its text and the Go row), and how
@@ -2014,7 +2017,9 @@ export default function App() {
       if (r.status === "ask") {
         pendingTask.current = task;
         setMood("happy");
+        taskAskAt.current = Date.now();
         await say(r.text);
+        taskAskAt.current = Date.now(); // (the last thing he spoke about)
         setBubble(null);
         if (/\?\s*$/.test(r.text)) waitForAnswer(); // a yes/no question: ding, then just say yes
         else listen();
@@ -2092,8 +2097,12 @@ export default function App() {
   const jobRef = useRef<MiloJob | null>(null);
   jobRef.current = job;
   const jobSaid = useRef<string>("");
-  // Google: an email waiting to be sent, or an event waiting to be added: both need a yes
-  const pendingGoogle = useRef<{ kind: "send"; draftId: string; at: number } | { kind: "event"; ev: { title: string; start: string; end?: string; where?: string }; at: number } | null>(null);
+  // Google: an event waiting to be added needs a yes. An email is never Milo's to send: he only remembers that one
+  // is ready (or being written), for "send it".
+  const pendingGoogle = useRef<{ kind: "event"; ev: { title: string; start: string; end?: string; where?: string }; at: number } | null>(null);
+  const lastDraftAt = useRef(0);
+  const writingDraft = useRef(false);
+  const taskAskAt = useRef(0); // when the hands task last asked its question
   const googleConnecting = useRef(false);
   // ---- Follow-up answers, like Alexa/Siri: after Milo ASKS something, the mic opens for a short
   // answer with no "Milo" needed. The clock starts when he stops talking, gets longer once you start
@@ -2158,20 +2167,50 @@ export default function App() {
     setProof({ label: r.linkLabel || "Open it", url: r.link });
     proofTimer.current = window.setTimeout(() => setProof(null), 30000);
   };
-  const startDraft = (request: string) => {
+  const startDraft = (request: string, opts?: { blank?: boolean }) => {
+    pendingAddr.current = null;
+    writingDraft.current = true;
     setMood("thinking");
     setBubble("Writing it…");
-    void window.milo.google.draft(request).then((r) => {
-      if (r.ok && r.draftId) pendingGoogle.current = { kind: "send", draftId: r.draftId, at: Date.now() };
+    void (opts ? window.milo.google.draft(request, opts) : window.milo.google.draft(request)).then((r) => {
+      writingDraft.current = false;
+      if (r.ok) lastDraftAt.current = Date.now();
       if (!r.ok && r.needAddress) pendingAddr.current = { request, name: r.needAddress, at: Date.now() };
       setMood(r.ok ? "happy" : "thinking");
       showProof(r);
       say(r.text).then(() => {
         setBubble(null);
-        if (r.ok && pendingGoogle.current) waitForAnswer();
-        else if (pendingAddr.current) waitForAnswer("say their email");
+        if (pendingAddr.current) waitForAnswer(pendingAddr.current.name === "your own address" ? "say your email" : "say their email");
       });
-    });
+    }, () => void (writingDraft.current = false));
+  };
+  /** When something else that waits for a yes was last asked (0 = nothing is waiting). */
+  const waitingYesAt = (): number => {
+    const j = jobRef.current;
+    const o = offerRef.current;
+    const g = pendingGoogle.current;
+    return Math.max(
+      j?.status === "needs_you" ? j.updatedAt || 1 : 0,
+      pendingTask.current ? taskAskAt.current || 1 : 0,
+      o && Date.now() - o.at < 120e3 ? o.at : 0,
+      feedOfferRef.current && Date.now() - feedOfferRef.current.at < 60e3 ? feedOfferRef.current.at : 0,
+      g && Date.now() - g.at < 60e3 ? g.at : 0
+    );
+  };
+  /** "Send it" about an email: he never sends it and never writes it again. True = dealt with, nothing else runs.
+   *  A card, or a question asked after the draft, takes the line as before. */
+  const sendItLine = (text: string, sure: boolean): boolean => {
+    if (!isSendIt(text) || pendingRef.current) return false;
+    const draft = lastDraftAt.current && Date.now() - lastDraftAt.current < 10 * 60e3 ? lastDraftAt.current : 0;
+    const other = waitingYesAt();
+    if (other && other >= draft) return false;
+    progress.current.stop();
+    bb("send_it", { sure, draft: !!draft });
+    if (sure && !writingDraft.current) {
+      endAnswer("send_it");
+      say(draft ? SEND_IS_YOURS : NO_DRAFT_LINE).then(() => setBubble(null));
+    }
+    return true;
   };
   const googleVoice = (text: string): boolean => {
     const t = text.toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
@@ -2188,6 +2227,13 @@ export default function App() {
         startDraft(req);
         return true;
       }
+      if (/^((just|please) )?(open (it )?blank|i don[’']?t know|skip( it)?)( please)?$/.test(t) && turnTrusted.current) {
+        endAnswer("blank");
+        hush();
+        bb("google_voice", { do: "draft", from: "blank" });
+        startDraft(pa.request, { blank: true });
+        return true;
+      }
       if (parseAnswer(t) === "no") {
         endAnswer("no");
         pendingAddr.current = null;
@@ -2202,7 +2248,7 @@ export default function App() {
         endAnswer("yes");
         pendingGoogle.current = null;
         setMood("thinking");
-        void (pg.kind === "send" ? window.milo.google.send(pg.draftId) : window.milo.google.eventAdd(pg.ev)).then((r) => {
+        void window.milo.google.eventAdd(pg.ev).then((r) => {
           if (r.ok) sfx.success();
           setMood(r.ok ? "happy" : "thinking");
           showProof(r);
@@ -2213,7 +2259,7 @@ export default function App() {
       if (ans === "no") {
         endAnswer("no");
         pendingGoogle.current = null;
-        say(pg.kind === "send" ? "Okay, I won't send it. It's still in your drafts." : "Okay, I won't add it.").then(() => setBubble(null));
+        say("Okay, I won't add it.").then(() => setBubble(null));
         return true;
       }
     }
@@ -2341,12 +2387,15 @@ export default function App() {
       say("That one's yours to click. It's open and ready: look it over, then hit Submit. I never turn in graded work.").then(() => setBubble(null));
       return true;
     }
-    if (j?.status === "needs_you" && /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/.test(t)) {
+    // (a yes must be a yes all the way: "sure, later" approves nothing)
+    if (j?.status === "needs_you" && (parseAnswer(t) === "yes" || /^(submit( it)?|turn (it|this) in|hand it in|approved?)( please)?$/.test(t))) {
       setBubble("Going!");
       void window.milo.jobResume(true);
       return true;
     }
-    if (/^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)\b/.test(t) && j && ["stopped", "paused", "stuck", "needs_you"].includes(j.status)) {
+    // ("ok I'm signed in" picks a job that is waiting on them back up, and approves nothing)
+    const signedIn = j?.status === "needs_you" && /^(?:(?:ok|okay) )?(i'?m (in|signed in)|signed in|all set)\b/.test(t);
+    if ((signedIn || /^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)\b/.test(t)) && j && ["stopped", "paused", "stuck", "needs_you"].includes(j.status)) {
       setBubble("Picking up where I left off…");
       void window.milo.jobResume(false);
       return true;
@@ -5153,6 +5202,7 @@ export default function App() {
         return gradeAnswer(a.text, spoken);
       }
     }
+    if (sendItLine(text, sureTurn)) return;
     // his "teach it, or do it?" question: an answer picks the mode; any other request ends the question
     // (a "do it" that could be anyone near the mic re-asks: do mode only from a sure line or the button)
     const openAnswer = opening.current.route(text, Date.now(), !spoken || turnTrusted.current);
@@ -5550,6 +5600,8 @@ export default function App() {
     }
     const f = fastDecide(text, dstate);
     if (f) bb("route_instant", { text, ...f });
+    // (these finish without a word: no "Thinking it over" after the thing is done)
+    if (f && ["hold", "drop", "save_notes", "close_own", "resize", "classes"].includes(f.do)) progress.current.answered();
     switch (f?.do) {
       case "kit_menu":
         setRingOpen(true);
@@ -5734,7 +5786,7 @@ export default function App() {
         // (a lesson is open and there is no place to pick up: say so. Replaying the last request here asked for
         // the same problem again, which started the lesson over from part A.)
         else if (lessonRef.current && planRef.current) say(NOTHING_TO_RESUME).then(() => setBubble(null));
-        else if (lastCommandSure.current && canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current)) {
+        else if (lastCommandSure.current && canReplay(prev, resumeDepth.current, Date.now() - lastCommandAt.current) && !makesSomething(prev)) {
           resumeDepth.current++;
           try {
             routeAgain(prev, true, sureTurn && lastCommandSure.current);
@@ -6758,6 +6810,17 @@ export default function App() {
         turnTrusted.current = false;
         return void lessonLineRef.current(text, "mac");
       };
+      // "Send it" about an email: before any join, merge or replay (never his own voice coming back).
+      {
+        const w = stripWake(text);
+        const echo = Date.now() - e.bargedAt < 20000 && isEcho(text, lastSaid.current);
+        if (!echo && sendItLine(w.woke ? w.rest : text, trusted)) {
+          turnTrusted.current = false; // (nothing runs from this line)
+          followUntil.current = 0;
+          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+          return;
+        }
+      }
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
       if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
@@ -7001,7 +7064,8 @@ export default function App() {
           void say(WAIT_GO_NO_CARD).then(() => setBubble((b) => (b === WAIT_GO_NO_CARD ? null : b)));
           return;
         }
-        if (lastCommand.current && lastCommandSure.current && Date.now() - lastCommandAt.current < 60000) {
+        // (a bare "go" never writes an email or adds an event a second time)
+        if (lastCommand.current && lastCommandSure.current && Date.now() - lastCommandAt.current < 60000 && !makesSomething(lastCommand.current)) {
           // (the replay keeps the command's own sure: a "Milo, go" never makes a room line sure. W2 round 10)
           if (goAhead) return void setPendingCmd(lastCommand.current, false, trusted && lastCommandSure.current); // (through the card: it may need the student's OK)
           turnTrusted.current = trusted && lastCommandSure.current;

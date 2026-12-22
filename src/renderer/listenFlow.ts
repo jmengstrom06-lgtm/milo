@@ -53,15 +53,21 @@ export function knownHarmless(text: string, route?: RouteHint): boolean {
   return !!route && !route.failed && !changesSomething(text, route);
 }
 
+/** A whole line that only opens or closes ONE app, or one of Milo's own things ("open messages", "close study").
+ *  Nothing else in it, so it is as quick to undo as it is to do. */
+const ONE_APP =
+  /^(?:(?:hey |ok |okay )?milo[,.]? )?(?:please |can you |could you )?(?:open|close)(?: up)?(?: the| my)? (?:messages|spotify|apple music|music|safari|chrome|notes|calendar|mail|finder|discord|slack|zoom|word|excel|powerpoint|calculator|dictionary|photos|facetime|reminders|maps|podcasts|outlook|teams|system settings|settings|study|sketch|sheet|planner|pocket|notebook|research|chat|plan|radar)(?: app| panel| window)?(?: please)?[.!?]*$/i;
+const oneApp = (text: string, route?: RouteHint) => !!route && !route.failed && ["task", "close", "kit"].includes(route.kind) && ONE_APP.test(text.trim());
+
 /** How long the card waits before running on its own. `route` = the router's answer, once it is back. (pure) */
 export function autoGoMs(text: string, route?: RouteHint): number {
-  return knownHarmless(text, route) ? AUTO_GO_MS : AUTO_GO_CHANGE_MS;
+  return knownHarmless(text, route) || oneApp(text, route) ? AUTO_GO_MS : AUTO_GO_CHANGE_MS;
 }
 
 /** needsOk: the request came in the go-ahead window (no "Milo" in it, so it could be anyone near the mic). It
  *  runs on its own only if the router says it's harmless; anything else waits for a click on Go, or for "go"
  *  in a line with the wake word. */
-export type Card = { text: string; started: number; unfinished: boolean; first?: number; smart?: boolean; needsOk?: boolean };
+export type Card = { text: string; started: number; unfinished: boolean; first?: number; smart?: boolean; needsOk?: boolean; sure?: boolean };
 export type CardStep = { do: "hold" | "wait" | "confirm" | "cancel" | "run" | "count"; progress: number; secondsLeft: number; slow: boolean };
 
 /** One tick of the card's countdown (every 80 ms). Holds while the student is still talking (not forever: a TV
@@ -69,7 +75,8 @@ export type CardStep = { do: "hold" | "wait" | "confirm" | "cancel" | "run" | "c
  *  card.first / card.started exactly as the countdown always has. (pure apart from that) */
 export function cardStep(card: Card, o: { now: number; stillTalking: boolean; route?: RouteHint }): CardStep {
   card.first = card.first ?? o.now;
-  const total = autoGoMs(card.text, o.route);
+  // (the one-app shortcut is only for the student's own line: an unsure one keeps the long pause)
+  const total = card.sure === true || !oneApp(card.text, o.route) ? autoGoMs(card.text, o.route) : AUTO_GO_CHANGE_MS;
   const slow = total > AUTO_GO_MS;
   if (o.stillTalking && o.now - card.first < (card.smart ? 4000 : 8000)) {
     card.started = o.now;

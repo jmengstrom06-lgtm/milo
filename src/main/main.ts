@@ -50,7 +50,7 @@ import { isJob, lastJob, resumable, resumeJob, startJob, type JobDeps } from "./
 import { getProfile, setProfile, type Profile } from "./profile";
 import { usageToday, spentToday } from "./usage";
 import { awayWatch } from "./away";
-import { docsBatch, docsFull, docsNew, calendarAdd, calendarBusy, calendarDelete, calendarUpcoming, docsCreate, GoogleNotConnected, googleConnect, googleDisconnect, googleStatus, gmailDeleteDraft, gmailDraft, gmailSendDraft, gmailUnread, hasGmail, refreshGoogleConfig } from "./google";
+import { docsBatch, docsFull, docsNew, calendarAdd, calendarBusy, calendarDelete, calendarUpcoming, docsCreate, GoogleNotConnected, googleConnect, googleDisconnect, googleStatus, gmailDeleteDraft, gmailDraft, gmailUnread, hasGmail, refreshGoogleConfig } from "./google";
 import { activity, did, registerActivity, metrics } from "./activityLog";
 import { writePaper } from "./paper";
 import { homeWin, openHome, toHome } from "./home";
@@ -59,6 +59,8 @@ import { classFor, COLORS, loadClasses, saveClasses, SUBJECT_WORDS, type Klass }
 import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
+import { askAddressLine, draftsLine, OPEN_BLANK_LINE, readyLine, selfEmail, SEND_IS_YOURS, whoTo } from "./emailWho";
+import { asksToSendMail, keyHasSendMod, MAIL_SEND_LINE, namesSend, onMailSite } from "./commit";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
@@ -90,7 +92,7 @@ import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
 import { ReplayRecorder } from "./replayRecord";
 import { coarseW, fineW, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
-import { models } from "./gateway";
+import { models, brainKeyRejected } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
 import { binaryPath, stopNative } from "./native";
@@ -1342,33 +1344,44 @@ ipcMain.handle("milo:google-doc", async (_e, title: string, text?: string) => {
     return gerr(e);
   }
 });
-/** Draft only. Sending is a separate call, after the student's yes. */
-ipcMain.handle("milo:google-draft", async (_e, request: string) => {
+/** Milo writes it; the student presses Send. Never sends, and never uses an address the AI made up.
+ *  opts.blank: the student asked for it with no address. */
+ipcMain.handle("milo:google-draft", async (_e, request: string, opts?: { blank?: boolean }) => {
   try {
     const r = await composeEmail(String(request));
     if (!r.ok) return { ok: false, text: r.text };
-    if (!hasGmail()) {
-      // pilot: no Gmail access. Milo writes it and opens it in Gmail; the student checks it and hits Send.
-      const to = /@/.test(r.data.to) ? r.data.to : "";
-      const url = `https://mail.google.com/mail/?view=cm&fs=1${to ? `&to=${encodeURIComponent(to)}` : ""}&su=${encodeURIComponent(r.data.subject)}&body=${encodeURIComponent(r.data.body)}`;
+    const blank = !!opts?.blank;
+    const profile = getProfile();
+    const me = account();
+    const mine = selfEmail({ profile, account: me });
+    let to = "";
+    if (!blank) {
+      // only an address the student said, their own, or one from their mail
+      const who = whoTo({ request: String(request), to: r.data.to, name: profile.name, mine, own: [mine, profile.email, profile.school_email, me.guest ? "" : me.email], looked: !!r.data.looked });
+      if (!who.ok) return { ok: false, needAddress: who.needAddress, text: askAddressLine(who) };
+      to = who.to;
+    }
+    const said = to && to.toLowerCase() === mine.toLowerCase() ? "you" : to;
+    const { subject, body } = r.data;
+    if (blank || !hasGmail()) {
+      // pilot: no Gmail access. It opens in Gmail for the student to check and send.
+      const url = `https://mail.google.com/mail/?view=cm&fs=1${to ? `&to=${encodeURIComponent(to)}` : ""}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       try {
         await ext("new_tab", { url }, 15000);
       } catch {
         await openUrl(url).catch(() => {});
       }
-      did({ kind: "email_draft", title: `Wrote an email to ${r.data.to}: "${r.data.subject}" (open in Gmail)`, link: url, noUndo: "It's open in Gmail, not sent. Close that window to throw it away.", proof: { level: "confirmed", how: "Opened it in Gmail, ready for you to check and send." } });
+      did({ kind: "email_draft", title: `Wrote an email to ${to || "(no address yet)"}: "${subject}" (open in Gmail)`, link: url, noUndo: "It's open in Gmail, not sent. Close that window to throw it away.", proof: { level: "confirmed", how: "Opened it in Gmail, ready for you to check and send." } });
       track("email_compose_web", { to: !!to });
-      return { ok: true, link: url, linkLabel: "Open in Gmail", to: r.data.to, subject: r.data.subject, body: r.data.body, text: `I wrote it and opened it in Gmail${to ? "" : `. Add ${r.data.to}'s address`}. Check it and hit Send when you're ready.`, opened: true };
+      return { ok: true, opened: true, link: url, linkLabel: "Open in Gmail", to, subject, body, text: to ? readyLine(said) : OPEN_BLANK_LINE };
     }
-    if (!r.data.found) return { ok: false, needAddress: r.data.to, text: `I couldn't find ${r.data.to}'s email. What's their address?` };
-    const d = await gmailDraft(r.data);
-    draftEntries.set(d.draftId, did({ kind: "email_draft", title: `Wrote an email to ${r.data.to}: "${r.data.subject}" (in your drafts)`, link: d.link, undo: { type: "draft_delete", data: { draftId: d.draftId } } }));
-    return { ok: true, draftId: d.draftId, link: d.link, linkLabel: "Open draft", to: r.data.to, subject: r.data.subject, body: r.data.body, text: `I wrote an email to ${r.data.to}, subject "${r.data.subject}". It's in your drafts. Want me to send it?` };
+    const d = await gmailDraft({ to, subject, body });
+    did({ kind: "email_draft", title: `Wrote an email to ${to}: "${subject}" (in your drafts)`, link: d.link, undo: { type: "draft_delete", data: { draftId: d.draftId } } });
+    return { ok: true, link: d.link, linkLabel: "Open draft", to, subject, body, text: draftsLine(said) };
   } catch (e) {
     return gerr(e);
   }
 });
-const draftEntries = new Map<string, string>(); // draft id -> timeline entry (sending it makes it un-undoable)
 // ---------- Papers: plan, real sources, written live into a Google Doc ----------
 let paperRunning = false;
 let paperStop = false;
@@ -1772,17 +1785,8 @@ async function paperJob(ask: PaperAsk, course?: string, studentName?: string) {
     paperRunning = false;
   }
 }
-ipcMain.handle("milo:google-send", async (_e, draftId: string) => {
-  try {
-    await gmailSendDraft(String(draftId));
-    const entry = draftEntries.get(String(draftId));
-    if (entry) activity.update(entry, { kind: "email_sent", title: activity.list(300).find((x) => x.id === entry)?.title.replace(/^Wrote an email/, "Sent an email").replace(/ \(in your drafts\)$/, "") ?? "Sent an email", undo: undefined, noUndo: "Sent emails can't be unsent.", link: "https://mail.google.com/mail/u/0/#sent" });
-    else did({ kind: "email_sent", title: "Sent an email", noUndo: "Sent emails can't be unsent.", link: "https://mail.google.com/mail/u/0/#sent" });
-    return { ok: true, text: "Sent!", link: "https://mail.google.com/mail/u/0/#sent", linkLabel: "View in Gmail" };
-  } catch (e) {
-    return gerr(e);
-  }
-});
+// Milo never sends email: whoever asks gets the same answer.
+ipcMain.handle("milo:google-send", async () => ({ ok: false, text: SEND_IS_YOURS }));
 ipcMain.handle("milo:google-event-parse", async (_e, request: string) => {
   const r = await parseEvent(String(request)).catch((e) => ({ ok: false as const, text: (e as Error).message }));
   if (!r.ok) return { ok: false, text: r.text };
@@ -2361,6 +2365,8 @@ async function doTask(task: string) {
       if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
       const cap = await captureScreen();
       if (!cap.ok) return cap;
+      // on a mail site, a task that asks to send never goes to screen mode: Send is the student's
+      if (asksToSendMail(task.split("\n")[0]) && (await frontIsMail())) return { ok: true, status: "done", text: MAIL_SEND_LINE };
       const { shot } = cap;
       const small = toJpeg(shot.full, 1568);
       const k = small.k * shot.pxPerPt; // screenshot px per screen point
@@ -2379,6 +2385,9 @@ async function doTask(task: string) {
 
         if (a.action === "done") return { ok: true, status: "done", text: a.text || a.say || "Done." };
         if (a.action === "ask") return { ok: true, status: "ask", text: a.text || a.say || "Should I go ahead?" };
+        // Never Send on a mail site: not a button he named "send", not cmd / ctrl+enter.
+        const sends = a.action === "key" ? keyHasSendMod(a.keys ?? "") : (a.action === "click" || a.action === "double_click") && namesSend(a.say);
+        if (sends && (await frontIsMail())) return { ok: true, status: "done", text: MAIL_SEND_LINE };
 
         // Don't repeat the exact same non-click action from the last round: it already happened.
         const sig = `${a.action}|${a.app ?? ""}|${a.url ?? ""}|${a.keys ?? ""}|${a.text ?? ""}`;
@@ -2474,6 +2483,14 @@ async function doTask(task: string) {
     overlay?.setFocusable(true);
     globalShortcut.unregister("Escape");
   }
+}
+
+/** Is a mail site in front (the browser tab's address, or the window's title)? */
+async function frontIsMail() {
+  const app = await frontApp().catch(() => "");
+  const tab = await activeTab(app).catch(() => ({ url: "", title: "" }));
+  const win = await frontWindow().catch(() => ({ title: "" }));
+  return onMailSite(tab.url, `${tab.title}\n${win.title}`);
 }
 
 // ---------- worksheet sweep -------------------------------------------------------------
@@ -3150,7 +3167,7 @@ async function probeCheckup(portal: string): Promise<Probe> {
   const signedIn = account().signedIn;
   const devKey = !!process.env.ANTHROPIC_API_KEY;
   const [aiServer, d2l, google, chromeRunning] = await Promise.all([
-    devKey || !signedIn
+    !signedIn
       ? Promise.resolve(null)
       : (async () => {
           // one miss right after the Mac wakes is normal (wifi still joining): try twice before calling it broken
@@ -3183,6 +3200,7 @@ async function probeCheckup(portal: string): Promise<Probe> {
     devKey,
     signedIn,
     aiServer,
+    keyRejected: brainKeyRejected(),
     portal,
     d2l,
     google,

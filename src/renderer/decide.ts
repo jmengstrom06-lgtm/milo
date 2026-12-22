@@ -276,7 +276,10 @@ export type GoogleAsk =
 export function parseGoogle(text: string): GoogleAsk | null {
   const t = text.trim().replace(/[.!?]+$/, "").replace(/^(hey |ok |okay )?(milo,?\s*)?/i, "").replace(/[’‘]/g, "'");
   const low = t.toLowerCase();
-  if (/^(connect|link|hook up|set up|sign (me )?in to|add) (my )?(google|gmail|google (calendar|drive|docs)|google account)\b/.test(low)) return { do: "connect" };
+  // ("connect google docs to notion" is about another app)
+  const elsewhere = /\b(?:google|gmail|docs|drive|calendar|slides|sheets|account) (?:to|with) (?!milo\b|you\b)\w+/.test(low.replace(/^(?:re-?)?connect(?:ing)? to /, ""));
+  if (!elsewhere && /^(connect|link|hook up|set up|sign (me )?in to|add) (my )?(google|gmail|google (calendar|drive|docs)|google account)\b/.test(low)) return { do: "connect" };
+  if (/^(?:(?:can|could) you |please |i (?:need|have|want) to )?(?:re-?connect(?:ing)?(?: to)?|connect(?:ing)? to|connecting|sign (?:me )?back in(?: to|to)?|log (?:me )?back (?:in to|into|in)) (?:my )?(?:gmail|google(?: (?:account|calendar|drive|docs|slides|sheets))?)(?: account)?(?: please| again)?$/.test(low)) return { do: "connect" };
   // add to calendar (before reading it)
   if (/\b(add|adds|added|put|puts|schedule|stick)\b.+\b(on|to|in|onto) my (google )?calendar\b/.test(low) || /^(schedule|set up) (a |an )?(meeting|study (group|session)|call)\b/.test(low)) return { do: "event", request: t.replace(/^adds\b/i, "add") };
   if (/\b(calendar|schedule|events|meetings)\b/.test(low) && /\b(what'?s|what is|what do i have|anything|check|read|show|tell me|how'?s|look at)\b/.test(low)) {
@@ -291,6 +294,11 @@ export function parseGoogle(text: string): GoogleAsk | null {
   return null;
 }
 
+// The only words a yes may be made of. Anything else (a "not", a time, a name, another request) means it isn't one.
+const YES_WORDS = new Set(
+  "yes yeah yea yep yup ya sure ok okay please thanks thank you go going ahead for it do does send add save that that's thats this right correct confirm absolutely definitely of course sounds good perfect great fine works cool alright all and now just to my the calendar on put thing i".split(" ")
+);
+
 /** A spoken answer to Milo's own yes/no question (Alexa-style follow-up). "yes but make it 4" is NOT a plain yes. */
 export function parseAnswer(text: string): "yes" | "no" | null {
   const t = text
@@ -302,8 +310,9 @@ export function parseAnswer(text: string): "yes" | "no" | null {
     .replace(/^(hey |hi |ok |okay )?(milo|mylo|my low)\b\s*/, "");
   if (!t || t.split(" ").length > 6) return null;
   if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(t)) return null;
-  if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on)\b/.test(t)) return "no";
-  if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) return "yes";
+  if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not|please (don'?t|do not|wait|stop|cancel))\b/.test(t)) return "no";
+  // a yes must be a yes all the way
+  if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) return t.split(" ").every((w) => YES_WORDS.has(w)) ? "yes" : null;
   return null;
 }
 

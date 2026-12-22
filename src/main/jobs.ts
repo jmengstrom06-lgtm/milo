@@ -10,7 +10,7 @@ import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
-import { TURN_IN_LINE, turnInStep } from "./commit";
+import { MAIL_SEND_LINE, TURN_IN_LINE, turnInStep } from "./commit";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -400,6 +400,15 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             r = await deps.doTask(`${step.do}\n${context}\n(Yes: the student already approved this. Do it now, don't ask again.)`);
             j.actions++;
             if (r.status === "stopped" || deps.aborted()) return stopNow();
+          }
+          if (r.status === "done" && r.text === MAIL_SEND_LINE) {
+            // his hands stopped at Send: the job ends here, and sending is the student's
+            for (const s of j.steps.slice(i)) s.status = "skipped";
+            j.status = "done";
+            j.summary = MAIL_SEND_LINE;
+            save(j, deps);
+            bb("job", "mail_send_left", { step: i + 1 });
+            return j;
           }
           if (r.status === "ask") {
             // Milo's hands want a yes (usually before submitting / sending / buying): wait for the student.

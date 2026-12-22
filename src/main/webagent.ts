@@ -7,7 +7,7 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
-import { TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { isMailSite, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -64,6 +64,23 @@ function screenPoint(s: Snap, r: El["rect"] | undefined) {
   return { x: s.frame.screenX + r.x + r.w / 2, y: s.frame.screenY + s.frame.top + r.y + r.h / 2 };
 }
 
+/** Would these keys send an email? Read from the page as it is NOW (an earlier key may have moved the focus).
+ *  `aim` = the element the step named, used only when nothing has the keyboard. `onMail` = already known to be on a
+ *  mail site: a page that can't be read then holds the key. */
+async function keyWouldSend(keys: string, aim?: string, onMail = false): Promise<boolean> {
+  if (!keyPresses(keys)) return false;
+  const now = await snapNow();
+  if (!now) return onMail;
+  if (!isMailSite(now.url)) return false;
+  const focused = (now.elements ?? []).find((e) => e.id === (now.focused ?? aim));
+  return keySendsEmail(keys, focused?.label ?? "", now.url);
+}
+/** Stop at Send. (No address or subject in the log.) */
+const leaveSend = (): WebResult => {
+  bb("web", "mail_send_left", {});
+  return { status: "done", text: MAIL_SEND_LINE };
+};
+
 export async function runWebTask(
   task: string,
   history: string[],
@@ -84,6 +101,7 @@ export async function runWebTask(
     const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys);
     bb("web", "recipe_replay", { task: task.split("\n")[0].slice(0, 120), ok: r.ok, steps: mem.recipe.steps.length, stoppedAt: r.ok ? null : r.at, why: r.ok ? "" : r.why });
     if (r.ok) return { status: "done", text: "Done.", replayed: true };
+    if (r.why === "mail") return leaveSend();
     if (r.why === "stopped") return { status: "stopped", text: "Stopped!" };
     if (r.why === "blocked") return { status: "blocked", text: r.text ?? "I need your help with this page.", blocker: "login" };
     history.push(`(Did the first ${r.at} steps from memory; the page changed after that. Look at the page and finish the rest.)`);
@@ -136,6 +154,9 @@ export async function runWebTask(
         bb("web", "graded_turn_in_held", { label: el.label.slice(0, 40), url: snap.url.slice(0, 80) });
         return { status: "ask", text: TURN_IN_LINE };
       }
+      // Email: the student presses Send, whatever was said.
+      if (a.action === "click" && el && sendsEmail(el.label, snap.url)) return leaveSend();
+      if (a.action === "key" && isMailSite(snap.url) && (await keyWouldSend(a.keys ?? "enter", a.id, true))) return leaveSend();
       // Hard stop before anything that can't be taken back (Save on a calendar, Send, Submit, Buy...).
       const commit = a.action === "click" && el && !APPROVED.test(task) ? needsYes(el.label, snap.url) : null;
       if (commit) {
@@ -244,7 +265,7 @@ export async function runWebTask(
 }
 
 // ---------- muscle memory replay ----------
-type Replay = { ok: true } | { ok: false; at: number; why: "stopped" | "missing" | "risky" | "blocked" | "error"; text?: string };
+type Replay = { ok: true } | { ok: false; at: number; why: "stopped" | "missing" | "risky" | "blocked" | "error" | "mail"; text?: string };
 async function snapNow(): Promise<Snap | null> {
   try {
     return await call<Snap>("snapshot", {}, 8000);
@@ -308,6 +329,7 @@ async function replay(
         continue;
       }
       if (st.action === "key" && !st.el) {
+        if (await keyWouldSend(st.keys ?? "enter")) return { ok: false, at: i, why: "mail" };
         await activateApp("Google Chrome");
         await pressKeys(st.keys ?? "enter");
         history.push(`Pressed ${st.keys} (from memory)`);
@@ -320,6 +342,9 @@ async function replay(
       const blk = detectBlocker(found.snap);
       if (blk) return { ok: false, at: i, why: "blocked", text: blk.text };
       const { snap, el } = found;
+      // (a remembered step on Send, or a key that would press it: never from memory either)
+      if (st.action === "click" && sendsEmail(el.label, snap.url)) return { ok: false, at: i, why: "mail" };
+      if (st.action === "key" && isMailSite(snap.url) && (keySendsEmail(st.keys ?? "enter", el.label, snap.url) || (await keyWouldSend(st.keys ?? "enter", el.id, true)))) return { ok: false, at: i, why: "mail" };
       onStep({ say: st.action === "type" ? "Typing" : "Clicking", action: st.action === "type" ? "typing" : st.action, screenPt: screenPoint(snap, el.rect) });
       if (st.action === "click") {
         await call("click", { tabId: snap.tabId, id: el.id }, 12000);
