@@ -14,6 +14,16 @@ const h = vi.hoisted(() => ({
   screen: { width: 480, height: 600, scale: 1 },
   picture: null as null | { w: number; h: number; d: Uint8Array },
   cursor: { x: 470, y: 590 },
+  wheel: true, // the native helper can use the wheel
+  onScroll: null as null | (() => void),
+  keys: [] as string[],
+}));
+vi.mock("../src/main/hands", async (orig) => ({
+  ...(await orig<typeof import("../src/main/hands")>()),
+  scrollAt: async () => (h.wheel ? (h.onScroll?.(), true) : false),
+  pressKeys: async (k: string) => void (h.keys.push(k), k !== "escape" && h.onScroll?.()),
+  click: async () => {},
+  typeText: async () => {},
 }));
 
 vi.mock("electron", async () => {
@@ -71,6 +81,7 @@ vi.mock("../src/main/brain", async (orig) => {
 });
 
 import { brainTrouble, sweepPlan } from "../src/main/brain";
+import { PlaceMemory } from "../src/main/samePlace";
 import { sweepCore, sweepSummary, type SweepItemCore, type SweepOutcome } from "../src/main/sweepCore";
 import * as main from "./fixtures/sweepCoreMain";
 import { shoot, SCREEN, type Block, type Shot } from "./fixtures/pixelPage";
@@ -108,10 +119,38 @@ describe("S4: show mode goes by place", () => {
     expect(r.card).toEqual([["1", "225"], ["4", "$1750"]]);
     expect(r.shown.map((s) => s.label)).toEqual(["1", "4"]);
   });
-  it("fuller: its answer replaces the old one under the first label", async () => {
+  it("fuller: the new answer is shown again under the first label, and replaces the old one (E2, E4)", async () => {
     const r = await run([[it_("1", "half read", 10), it_("2", "B", 11)], [it_("7", "read whole", 10, { fuller: true })]]);
     expect(r.card).toEqual([["1", "read whole"], ["2", "B"]]);
-    for (const s of r.shown.slice(2)) expect(s).toMatchObject({ label: "1", answer: "read whole" });
+    expect(r.shown.map((s) => [s.label, s.answer])).toEqual([["1", "half read"], ["2", "B"], ["1", "read whole"]]);
+    expect(r.shown.every((s) => s.inItems)).toBe(true);
+  });
+  it("Stop right after a cut-off question was read whole: the app's own list has the new answer", async () => {
+    const list = [[it_("1", "A1", 1), it_("2", "GUESS from half", 2, { printed: true })], [it_("2", "RIGHT, read whole", 2, { fuller: true, printed: true })], [it_("3", "A3", 3)]];
+    const f = looks(list);
+    const app = new Map<string, string>(); // App.tsx doItem: its list, by label
+    let stop = false;
+    const scroll = f.deps.scroll;
+    let n = 0;
+    const o = await sweepCore<Item>({ ...f.deps, fill: async (i) => (app.set(i.label, i.answer), false), scroll: async () => (++n === 2 ? ((stop = true), true) : scroll()), stopped: () => stop }, { fill: false, start: "top" });
+    expect(o.stopped).toBe(true);
+    expect([...app]).toEqual([["1", "A1"], ["2", "RIGHT, read whole"]]);
+  });
+  it("E1: every known question carries its card label before anything on that screen is shown", async () => {
+    const list = [[it_("1", "A1", 1), it_("2", "A2", 2)], [it_("1", "A2 again", 2), it_("2", "A3", 3), it_("3", "A1 again", 1)]];
+    const f = looks(list);
+    const card = new Map<number, string>(); // place -> the label it went on the card with
+    const wrong: string[] = [];
+    await sweepCore<Item>(
+      { ...f.deps, fill: async (i, items) => {
+        for (const x of items) if (card.has(x.place!) && x.label !== card.get(x.place!)) wrong.push(`place ${x.place} tagged ${x.label}, on the card as ${card.get(x.place!)}`);
+        card.set(i.place!, i.label);
+        return false;
+      } },
+      { fill: false, start: "top" }
+    );
+    expect(wrong).toEqual([]);
+    expect([...card]).toEqual([[1, "1"], [2, "2"], [3, "3"]]);
   });
   it("not fuller: the first answer stays", async () => {
     const r = await run([[it_("1", "252", 10)], [it_("1", "250", 10)]]);
@@ -269,7 +308,8 @@ function fakePage(w: World, places: boolean) {
       trace.push(`scroll ${moved}`);
       return moved;
     },
-    ...(w.hasUp ? { up: async () => { const to = Math.max(0, top - w.step); const moved = to !== top; top = to; trace.push(`up ${moved}`); return moved; } } : {}),
+    ...(w.hasUp ? { up: async () => { const to = Math.max(0, top - w.step); const moved = to !== top; top = to; // F1: the picture check sometimes says "did not move" about a page that did
+      const said = moved && hash(w.seed, "quiet", page, to) >= 0.3; trace.push(`up ${said}`); return said; } } : {}),
     top: async () => void ((top = 0), trace.push("top")),
     next: async () => void (page++, (top = 0), trace.push("next")),
     stopped: () => false,
@@ -336,6 +376,51 @@ describe("S5: fill mode is main, exactly", () => {
 });
 
 // =============================================================================================
+// F1 (review 2): "did not move" from up() is never proof. The page moved 62 points and the old reading was typed into it.
+describe("F1: up() says it did not move, but the page did", () => {
+  const VIEW = 640;
+  function sheet(n: number, gap: number, start: number) {
+    let top = start;
+    const rows = Array.from({ length: n }, (_, i) => ({ id: i, label: String(i + 5), y: 16 + i * (22 + gap) }));
+    const typed = new Map<number, number>(), wrong: string[] = [], fills: string[] = [];
+    const visible = () => rows.filter((r) => r.y >= top && r.y + 22 <= top + VIEW);
+    const deps = {
+      plan: async () => ({ ok: true as const, more: true, items: visible().filter((r) => !typed.has(r.id)).map((r) => ({ label: r.label, answer: `a${r.id}`, kind: "type" as const, id: r.id, at: r.y - top + 11 })) }),
+      fill: async (it: Item & { at?: number }) => {
+        const hit = rows.find((r) => Math.abs(r.y - top + 11 - it.at!) <= 11);
+        fills.push(`#${it.label} at ${it.at} -> ${hit ? `#${hit.label}` : "nothing"}`);
+        if (hit) typed.set(hit.id, it.id!);
+        if (!hit || hit.id !== it.id) wrong.push(fills.at(-1)!);
+        return true;
+      },
+      up: async () => {
+        const to = Math.max(0, top - 352), moved = top - to;
+        top = to;
+        return moved > 150; // a few faint lines moving a little are not seen
+      },
+      scroll: async () => {
+        const to = Math.min(top + 352, 900), moved = to !== top;
+        top = to;
+        return moved;
+      },
+      top: async () => void (top = 0),
+      stopped: () => false,
+    };
+    return { deps, typed, wrong, fills };
+  }
+  it.each([[6, 40], [6, 90], [10, 40]])("%i questions from 5, %i points apart, scrolled a little down: every answer lands in its own box, as on main", async (n, gap) => {
+    for (const start of [20, 40, 62, 80, 130]) {
+      const now = sheet(n, gap, start), base = sheet(n, gap, start);
+      const o = await sweepCore<Item>(now.deps, { fill: true });
+      const m = await (main.sweepCore as unknown as typeof sweepCore)<Item>(base.deps, { fill: true });
+      expect(now.wrong, `scrolled ${start}`).toEqual([]);
+      expect(now.fills, `scrolled ${start}`).toEqual(base.fills);
+      expect([o.results, o.missed]).toEqual([m.results, m.missed]);
+    }
+  });
+});
+
+// =============================================================================================
 // S6: what the AI is sent
 describe("S6: the request", () => {
   let sent: string[] = [];
@@ -366,8 +451,8 @@ describe("S6: the request", () => {
     expect(noModel(sent[2])).toBe(noModel(BASE[1]));
     expect(noModel(sent[3])).toBe(noModel(BASE[1]));
   });
-  it("showing: one extra field (printed) and one extra line, nothing else", async () => {
-    await call({ area: true, show: true });
+  it("showing: one extra field (printed); the line to skip answered questions is replaced by the line to list them all", async () => {
+    await sweepPlan("aGk=", size, [], "do it, my name is Jake", "Jake", { area: true, show: true });
     const b = JSON.parse(sent[0]), m = JSON.parse(BASE[1]);
     const tool = (x: any) => x.tools.find((t: any) => t.name === "worksheet");
     const props = tool(b).input_schema.properties.questions.items.properties;
@@ -379,12 +464,14 @@ describe("S6: the request", () => {
     expect(tool(b).input_schema).toEqual(tool(m).input_schema);
     const lines = (x: any) => x.system.map((s: any) => s.text).join("").split("\n");
     const now: string[] = lines(b), was: string[] = lines(m);
-    expect(now).toHaveLength(was.length + 1);
-    const at = now.findIndex((l, i) => l !== was[i]);
-    expect([...now.slice(0, at), ...now.slice(at + 1)]).toEqual(was);
-    expect(now[at]).toMatch(/answered before/i);
-    expect(now[at]).toMatch(/from 1/i);
-    expect(now[at]).toMatch(/reading order/i);
+    const skip = (l: string) => l.startsWith("Skip questions that already have an answer");
+    const all = (l: string) => /answered before/i.test(l);
+    expect(was.filter(skip)).toHaveLength(1);
+    expect(now.filter(skip), "it must not say to skip them and then to list them").toEqual([]);
+    expect(now.filter(all)).toHaveLength(1);
+    expect(now.find(all)).toMatch(/from 1/i);
+    expect(now.find(all)).toMatch(/reading order/i);
+    expect(now.filter((l) => !all(l))).toEqual(was.filter((l) => !skip(l)));
     expect(b.messages).toEqual(m.messages);
   });
 });
@@ -442,6 +529,9 @@ describe("S3: milo:sweep-plan", () => {
       vi.useRealTimers();
     }
     h.screen = { width: 480, height: 600, scale: 1 };
+    h.wheel = true;
+    h.onScroll = null;
+    h.keys = [];
     h.logs.length = 0;
     asked = [];
     printed = ["budget"];
@@ -487,9 +577,68 @@ describe("S3: milo:sweep-plan", () => {
     expect(again.map((i) => i.place)).toEqual(first.map((i) => i.place));
     expect(again.map((i) => i.printed)).toEqual([false, true]);
     expect(asked[1][5]?.show).toBe(true);
-    see(138); // now it is the only one on screen, and whole
+    h.onScroll = () => see(138); // now it is the only one on screen, and whole
+    await h.handlers.get("milo:scroll-page")({});
     const after = await plan({ run: "b", show: true });
     expect(after.map((i) => [i.answer, i.place, i.fuller, i.printed])).toEqual([["1750", first[1].place, true, true]]);
+  });
+  const call = (channel: string, ...args: unknown[]) => h.handlers.get(channel)({}, ...args);
+  const moves = () => {
+    const spy = vi.spyOn(PlaceMemory.prototype, "moved");
+    return () => spy.mock.calls.map((c) => c[0]);
+  };
+  it("scroll-page tells the memory which way, how far (points) and where (picture pixels)", async () => {
+    h.screen = { width: 480, height: 600, scale: 2 };
+    see(0);
+    await plan({ run: "m1", show: true });
+    const got = moves();
+    h.onScroll = () => see(138);
+    await call("milo:scroll-page");
+    h.onScroll = () => see(0);
+    await call("milo:scroll-page", undefined, true);
+    h.onScroll = () => see(100);
+    await call("milo:scroll-page", { x: 20, y: 100, width: 400, height: 400 }, false);
+    const whole = { x: 0, y: 0, width: 960, height: 1200 };
+    expect(got()).toEqual([
+      { kind: "down", by: 330, area: whole },
+      { kind: "up", by: 330, area: whole },
+      { kind: "down", by: 220, area: { x: 40, y: 200, width: 800, height: 800 } },
+    ]);
+  });
+  it("an older helper (Page Down): the distance is not known", async () => {
+    await plan({ run: "m2", show: true });
+    const got = moves();
+    h.wheel = false;
+    h.onScroll = () => see(138);
+    await call("milo:scroll-page");
+    expect(got()).toHaveLength(1);
+    expect(got()[0]).toMatchObject({ kind: "down" });
+    expect((got()[0] as { by?: number }).by).toBeUndefined();
+  });
+  it("scroll-top", async () => {
+    await plan({ run: "m3", show: true });
+    const got = moves();
+    h.onScroll = () => see(0);
+    await call("milo:scroll-top");
+    expect(got()).toEqual([{ kind: "top" }]);
+  });
+  it("the Next click says so itself; a fill click never does, whatever its label", async () => {
+    await plan({ run: "m4", show: true });
+    const got = moves();
+    const item = { label: "next", kind: "choose", answer: "", screen: { x: 10, y: 10 } };
+    await call("milo:sweep-fill", item);
+    expect(got()).toEqual([]);
+    await call("milo:sweep-fill", item, { next: true });
+    expect(got()).toEqual([{ kind: "next" }]);
+  });
+  it("end to end: what he scrolled past is known; what the student scrolled himself is new", async () => {
+    await plan({ run: "m5", show: true });
+    h.onScroll = () => see(50);
+    await call("milo:scroll-page");
+    await plan({ run: "m5", show: true });
+    see(0); // no Milo move
+    await plan({ run: "m5", show: true });
+    expect(placeLogs().map((l) => [l.known, l.fresh])).toEqual([[0, 2], [2, 0], [0, 2]]);
   });
   it("logs counts only, and no picture is written or logged", async () => {
     await plan({ run: "c", show: true });
@@ -529,5 +678,9 @@ describe("S3: milo:sweep-plan", () => {
 
 describe("the app passes the run and show along", () => {
   it("preload", () => expect(fs.readFileSync("src/main/preload.ts", "utf8")).toMatch(/invoke\("milo:sweep-plan",\s*skip,\s*extra,\s*name,\s*\w+\)/));
+  it("the Next click carries its own small argument", () => {
+    expect(fs.readFileSync("src/main/preload.ts", "utf8")).toMatch(/invoke\("milo:sweep-fill",\s*item,\s*\w+\)/);
+    expect(fs.readFileSync("src/renderer/App.tsx", "utf8")).toMatch(/sweepFill\(\{[^\n]*label: "next"[^\n]*\},\s*\{\s*next: true\s*\}\)/);
+  });
   it("App", () => expect(fs.readFileSync("src/renderer/App.tsx", "utf8")).toMatch(/sweepPlan\(skip, ask, name, \{[^}]*\brun\b[^}]*\bshow\b/));
 });

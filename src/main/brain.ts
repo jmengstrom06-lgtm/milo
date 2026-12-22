@@ -1427,8 +1427,7 @@ export async function sweepPlan(
       max_tokens: 6000,
       system: `${persona()}
 You are completing a student's worksheet that is open on their screen. Find every visible question that still needs an answer, solve each one carefully, and say exactly where its answer goes. Coordinates are pixels in the screenshot. Be precise with input points: the center of the empty field, or the center of the correct option's radio button/checkbox.
-Skip questions that already have an answer filled in (typed text, or a selected radio/checkbox).${CACHE_BREAK}${skip.length ? ` Also skip these, already done: ${skip.join(", ")}.` : ""}${opts.show ? `
-The answers are only being shown, not typed in, so list every question you can see, also ones answered before. If the page prints no numbers on its questions, number them from 1 in reading order.` : ""}
+${opts.show ? "The answers are only being shown, not typed in, so list every question you can see, also ones answered before. If the page prints no numbers on its questions, number them from 1 in reading order." : "Skip questions that already have an answer filled in (typed text, or a selected radio/checkbox)."}${CACHE_BREAK}${skip.length ? ` Also skip these, already done: ${skip.join(", ")}.` : ""}
 Only include a question when its answer box (and for multiple choice, the correct option) is fully visible right now. If it is cut off at the edge of the screen or of a scrolling box (an embedded quiz frame, a panel), leave it out and set more_below true: Milo scrolls and gets it next.
 If one answer is split across boxes (a fraction's top and bottom box, hours and minutes, a table row), list one item per box ("2 top", "2 bottom"). Math answer boxes take plain typing: x^7, 5/6, sqrt(2).
 Custom-drawn bubbles and checkboxes (circles or squares next to options) are kind=choose at the circle/square. A box that says "Choose" with a list behind it is kind=select.

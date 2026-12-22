@@ -64,7 +64,15 @@ function polygon(g: Gray, n: number, cx: number, cy: number, r: number, scale: n
 export const blockHeight = (b: Block) => 16 + b.lines.length * LINE + (b.figure ? 90 : 0);
 
 /** One screenshot of the page scrolled to `scroll` points. `boxes` = the blocks at least partly visible. */
-export function shoot(blocks: Block[], opt: { scroll?: number; scale?: number; screen?: Screen; pointer?: { x: number; y: number } } = {}): Shot {
+export type Extra = {
+  /** a fixed panel over the page from this x to the right edge (it does not scroll) */
+  side?: number;
+  /** small dark things, in screen points: a caret, a spinner */
+  marks?: Box[];
+  /** words that appear on the screen, in screen points: a typed answer */
+  words?: { x: number; y: number; s: string }[];
+};
+export function shoot(blocks: Block[], opt: { scroll?: number; scale?: number; screen?: Screen; pointer?: { x: number; y: number } } & Extra = {}): Shot {
   const { scroll = 0, scale = 1, screen = SCREEN } = opt;
   const g: Gray = { w: WIDTH * scale, h: screen.height * scale, d: new Uint8Array(WIDTH * scale * screen.height * scale).fill(235) };
   const top = screen.toolbar * scale, bottom = (screen.height - screen.footer) * scale;
@@ -82,6 +90,13 @@ export function shoot(blocks: Block[], opt: { scroll?: number; scale?: number; s
     if (y1 - y0 >= 30) boxes.push({ id: b.id, box: { x: 20 * scale, y: y0 * scale, width: (WIDTH - 40) * scale, height: (y1 - y0) * scale }, full: h * scale, visible: (y1 - y0) * scale });
     y += h + (b.gap ?? 30);
   }
+  if (opt.side) {
+    rect(g, opt.side * scale, top, g.w - opt.side * scale, bottom - top, 200);
+    ["OUTLINE", "PART ONE", "PART TWO", "NOTES"].forEach((l, i) => text(g, l, opt.side! + 10, screen.toolbar + 20 + i * 60, scale, 0));
+    for (const b of boxes) b.box.width = Math.min(b.box.width, (opt.side - 30) * scale);
+  }
+  for (const m of opt.marks ?? []) rect(g, m.x * scale, m.y * scale, m.width * scale, m.height * scale, 20);
+  for (const w of opt.words ?? []) text(g, w.s, w.x, w.y, scale, 0);
   // the toolbar and footer stay put while the page scrolls
   rect(g, 0, 0, g.w, top, 60);
   text(g, "HOMEWORK.PPTX      FILE  EDIT  VIEW", 10, 14, scale, 255);

@@ -424,7 +424,7 @@ contextBridge.exposeInMainWorld("milo", {
   },
   sweepPlan: (skip: string[], extra?: string, name?: string, opts?: { run: string; show: boolean }) => ipcRenderer.invoke("milo:sweep-plan", skip, extra, name, opts),
   scrollTop: () => ipcRenderer.invoke("milo:scroll-top"),
-  sweepFill: (item: unknown) => ipcRenderer.invoke("milo:sweep-fill", item),
+  sweepFill: (item: unknown, opts?: { next?: boolean }) => ipcRenderer.invoke("milo:sweep-fill", item, opts),
   studySection: (want: unknown, request: string, known: string[]) => ipcRenderer.invoke("milo:study-section", want, request, known),
   studyStop: () => ipcRenderer.invoke("milo:study-stop"),
   scrollPage: (area?: { x: number; y: number; width: number; height: number }, up?: boolean) => ipcRenderer.invoke("milo:scroll-page", area, !!up),
