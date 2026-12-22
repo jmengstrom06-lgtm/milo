@@ -198,6 +198,11 @@ function createOverlay() {
     hasShadow: false,
     skipTaskbar: true,
     focusable: true,
+    // the first click on Milo does something, not just wake his window
+    acceptFirstMouse: true,
+    // Mac: a panel takes clicks and typing without becoming the active app, so the next click in Chrome or
+    // PowerPoint isn't eaten by macOS
+    ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
     alwaysOnTop: true,
     backgroundColor: "#00000000",
     webPreferences: {
