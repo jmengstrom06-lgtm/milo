@@ -29,7 +29,7 @@ export const APP = readFileSync(resolve(ROOT, "src/renderer/App.tsx"), "utf8");
 // ---- source helpers (as lessonPlace11) -----------------------------------------------------------------------------
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The text between the bracket at `open` and its match. Skips strings, template text, comments and regex literals. */
-function balancedJs(s: string, open: number): string {
+export function balancedJs(s: string, open: number): string {
   let depth = 0;
   for (let i = open; i < s.length; i++) {
     const c = s[i];

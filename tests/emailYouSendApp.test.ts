@@ -297,11 +297,7 @@ describe("M3: he asks for the address, then drafts with it or opens it blank", (
     expect(drafts(w)[1]).toEqual([drafts(w)[0][0], { blank: true }]);
     expect(said(w)).toContain(OPEN_BLANK.text);
   });
-  it("an unsure 'open it blank' opens nothing", async () => {
-    const w = await asked();
-    await room(w, "open it blank");
-    expect(drafts(w).length, roads(w)).toBe(1);
-  });
+  // (round 2, R7: "open it blank" now works on the mic he opened himself: emailYouSend2App.test.ts)
   it("PINS: 'no' cancels", async () => {
     const w = await asked();
     await press(w, "no");

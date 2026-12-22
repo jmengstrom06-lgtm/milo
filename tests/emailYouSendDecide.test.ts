@@ -5,13 +5,15 @@ import { parseAnswer, parseGoogle } from "../src/renderer/decide";
 import { AUTO_GO_CHANGE_MS, AUTO_GO_MS, autoGoMs, cardStep, type Card } from "../src/renderer/listenFlow";
 
 describe("M8: a yes must be a yes all the way", () => {
+  // (round 2, R1: only the listed words take a yes away; "please cancel", "yeah no", "send it to Bob" and the like are
+  // main's yes again, compared in emailYouSend2Decide.test.ts)
   it.each([
     "yes but not yet", "yes, not that one", "sure, not today", "okay don't", "ok don't send it", "yeah don't", "sure, do not", "okay do not send",
-    "absolutely not", "definitely not", "of course not", "please don't", "please do not", "please wait", "please stop", "please cancel",
+    "absolutely not", "definitely not", "of course not", "please don't", "please do not", "please wait", "please stop",
     "ok never mind", "sure, never", "yes wait", "ok wait a second", "yeah hold on", "sure, stop", "ok stop", "sure, later", "yes, later tonight",
     "ok, tomorrow", "yes tomorrow", "sure in an hour", "ok in an hour", "yes, first read it", "do it later", "go ahead tomorrow", "send it later",
-    "send it tomorrow", "add it tomorrow", "yes to Bob too", "yes and CC Bob", "sure, add Mom too", "ok and email Sam", "yes and open Spotify",
-    "send it to Bob", "ok, also text mom", "yeah, tell him too", "sure, cancel that", "yeah no", "ok not now",
+    "send it tomorrow", "add it tomorrow", "yes to Bob too", "yes and CC Bob",
+    "ok not now",
   ])("not a yes: '%s'", (t) => expect(parseAnswer(t)).not.toBe("yes"));
   it.each(["absolutely not", "please don't"])("'%s' is a no", (t) => expect(parseAnswer(t)).toBe("no"));
   it.each(["sure, later", "yes to Bob too"])("'%s' is neither", (t) => expect(parseAnswer(t)).toBeNull());

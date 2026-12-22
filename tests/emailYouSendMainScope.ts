@@ -43,7 +43,7 @@ function topDecl(name: string): string | null {
   }
   return null;
 }
-function mainScope(env: Record<string, unknown>) {
+export function mainScope(env: Record<string, unknown>) {
   const scope: Record<string, unknown> = new Proxy(env, {
     has: (t, k) => typeof k === "string" && (k in t || !(k in globalThis)),
     get: (t, k) => {
