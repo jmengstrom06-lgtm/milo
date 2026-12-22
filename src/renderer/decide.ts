@@ -290,14 +290,21 @@ export function parseGoogle(text: string): GoogleAsk | null {
   if (/\b(e-?mails?|inbox|gmail)\b/.test(low) && /\b(any|new|unread|check|read|what'?s|do i have|got)\b/.test(low) && !/\b(write|draft|send|email (him|her|them|professor|prof|my))\b/.test(low)) return { do: "mail" };
   const doc = t.match(/^(?:make|create|start|open)(?: me)? (?:a |an )?(?:new )?google doc(?:ument)?(?:\s+(?:called|named|titled|for|about))?\s*(.*)$/i);
   if (doc) return { do: "doc", title: (doc[1] || "Untitled").replace(/^["']|["']$/g, "").trim() || "Untitled" };
-  if (/\b(draft|write|compose|send)( up)?( an?| me an?)? (e-?mail|gmail)\b/.test(low) || /^e-?mail (professor|prof|dr|mr|ms|mrs|my|[a-z]+@)/.test(low)) return { do: "draft", request: t.replace(/^(?:go into|open( up)?|in) my gmail,? and /i, "") };
+  if (/\b(draft|write|compose|send)( up)?( an?| me an?)? (e-?mail|gmail)\b/.test(low) || /^e-?mail (professor|prof|dr|mr|ms|mrs|my|[a-z]+@)/.test(low) || /^e-?mail (?!address\b|is\b|was\b)[a-z]+ (that|saying) /.test(low)) return { do: "draft", request: t.replace(/^(?:go into|open( up)?|in) my gmail,? and /i, "") };
   return null;
 }
 
 // A yes with one of these in it isn't a yes now: with a refusal it's a "no", otherwise neither.
-const HELD = /\bnot\b|n't\b|\bnever\b|\bwait\b|\bhold on\b|\bhang on\b|\bstop\b|\blater\b|\btomorrow\b|\btonight\b|\bin (?:an hour|a minute|a bit)\b|\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|add|tell)\b/;
-// ("cancel that" is left alone: it stays what main made of it)
-const REFUSED = /\bnot\b|\bdon'?t\b|\bnever\b|\bstop\b|\bno\b|\bcancel\b(?! that\b)/;
+const REFUSED = /\bnot\b|(?<!\bca)n't\b|\bnever\b|\bstop\b/;
+const DELAYED = /\bcan't\b|\bwait\b|\bhold on\b|\bhang on\b|\blater\b|\btomorrow\b|\btonight\b|\bin (?:an hour|a minute|a bit)\b/;
+/** ("not yet" is a refusal word too) */
+const ALSO_HELD = /\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|add|tell)\b/;
+const noWhyNot = (t: string) => t.replace(/\bwhy not\b/g, ""); // ("sure, why not" is a yes)
+/** Does the line put it off or refuse it? (pure) */
+export const putsOff = (text: string): boolean => {
+  const t = noWhyNot(text.toLowerCase().replace(/[’‘]/g, "'"));
+  return REFUSED.test(t) || DELAYED.test(t);
+};
 
 /** A spoken answer to Milo's own yes/no question (Alexa-style follow-up). "yes but make it 4" is NOT a plain yes. */
 export function parseAnswer(text: string): "yes" | "no" | null {
@@ -312,9 +319,9 @@ export function parseAnswer(text: string): "yes" | "no" | null {
   if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(t)) return null;
   if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t)) return "no";
   if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) {
-    const rest = t.replace(/\b(why not|no problem)\b/g, ""); // (both are a yes)
+    const rest = noWhyNot(t);
     if (REFUSED.test(rest)) return "no";
-    return HELD.test(rest) ? null : "yes";
+    return DELAYED.test(rest) || ALSO_HELD.test(rest) ? null : "yes";
   }
   return null;
 }

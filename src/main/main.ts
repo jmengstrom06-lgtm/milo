@@ -2365,12 +2365,10 @@ async function doTask(task: string) {
       if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
       const cap = await captureScreen();
       if (!cap.ok) return cap;
-      // on a mail site, a task that writes, replies, forwards or sends never clicks or types: he offers a draft
-      const writing = writesMail(task.split("\n")[0]);
-      if (writing && (await frontIsMail())) return { ok: true, status: "done", text: CANT_WRITE_LINE };
       const { shot } = cap;
       const small = toJpeg(shot.full, 1568);
       const k = small.k * shot.pxPerPt; // screenshot px per screen point
+      const writing = writesMail(task.split("\n")[0]); // (the task itself writes, replies to or forwards an email)
       const r = await nextActions(small.b64, small.size, task, history);
       if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
       if (!r.ok) return r;
@@ -2384,15 +2382,16 @@ async function doTask(task: string) {
           a.x !== undefined && a.y !== undefined ? { x: shot.bounds.x + a.x / k, y: shot.bounds.y + a.y / k } : null;
         const overlayPt = screenPt ? { x: screenPt.x - shot.workArea.x, y: screenPt.y - shot.workArea.y } : null;
 
-        if (a.action === "done") return { ok: true, status: "done", text: a.text || a.say || "Done." };
+        if (a.action === "done") return { ok: true, status: "done", text: writing && (await frontIsMail()) ? CANT_WRITE_LINE : a.text || a.say || "Done." };
         if (a.action === "ask" && asksMayISend(a.text || a.say || "") && (await frontIsMail())) return { ok: true, status: "done", text: MAIL_SEND_LINE };
         if (a.action === "ask") return { ok: true, status: "ask", text: a.text || a.say || "Should I go ahead?" };
+        // On a mail site: never Send (a send key, or a click or Enter / Space step that says "send"), and a task that
+        // writes an email never clicks, types or presses Enter / Space there. Opening an app or address runs.
         const clicks = a.action === "click" || a.action === "double_click";
-        // (an earlier step of this plan may be what brought the mail site up)
-        if (writing && (clicks || a.action === "type" || a.action === "key") && (await frontIsMail())) return { ok: true, status: "done", text: CANT_WRITE_LINE };
-        // Never Send on a mail site: not a send key, not a click or Enter / Space step that says "send".
-        const sends = a.action === "key" ? keyHasSendMod(a.keys ?? "") || (keyPresses(a.keys ?? "") && namesSend(a.say)) : clicks && namesSend(a.say);
-        if (sends && (await frontIsMail())) return { ok: true, status: "done", text: MAIL_SEND_LINE };
+        const presses = a.action === "key" && keyPresses(a.keys ?? "");
+        const sends = a.action === "key" ? keyHasSendMod(a.keys ?? "") || (presses && namesSend(a.say)) : clicks && namesSend(a.say);
+        const writes = writing && (clicks || presses || a.action === "type");
+        if ((sends || writes) && (await frontIsMail())) return { ok: true, status: "done", text: sends ? MAIL_SEND_LINE : CANT_WRITE_LINE };
 
         // Don't repeat the exact same non-click action from the last round: it already happened.
         const sig = `${a.action}|${a.app ?? ""}|${a.url ?? ""}|${a.keys ?? ""}|${a.text ?? ""}`;
@@ -2471,7 +2470,8 @@ async function doTask(task: string) {
           // Keyboard-only steps after it (type the URL, press enter, cmd+n...) don't depend on where things
           // are on screen, so keep going. Anything that clicks a spot needs a fresh look first.
           const rest = r.data.slice(si + 1);
-          if (rest.length && rest.every((x) => ["type", "key", "wait", "done", "ask"].includes(x.action))) {
+          // (an address opens the same whatever is on screen: it follows its app at once)
+          if (rest.length && ((a.action === "open_app" && rest[0].action === "open_url") || rest.every((x) => ["type", "key", "wait", "done", "ask"].includes(x.action)))) {
             await sleep(a.action === "open_app" || a.action === "open_url" ? 900 : 450);
             continue;
           }
@@ -2490,12 +2490,12 @@ async function doTask(task: string) {
   }
 }
 
-/** Is a mail site in front (the browser tab's address, or the window's title)? */
+/** Is a mail site in front (the browser tab's address, or a browser window's title)? */
 async function frontIsMail() {
   const app = await frontApp().catch(() => "");
   const tab = await activeTab(app).catch(() => ({ url: "", title: "" }));
   const win = await frontWindow().catch(() => ({ title: "" }));
-  return onMailSite(tab.url, `${tab.title}\n${win.title}`);
+  return onMailSite(tab.url, win.title || tab.title, app);
 }
 
 // ---------- worksheet sweep -------------------------------------------------------------

@@ -30,9 +30,13 @@ export function turnInStep(step: string, goal: string): boolean {
 export const TURN_IN_LINE = "It's all filled in and open for you. Look it over and turn it in yourself: I don't submit graded work, so it's always your call.";
 
 // Email: Milo writes it, the student presses Send. No yes unlocks that button on a mail site.
-/** The mail sites, by host and path (any /owa is Outlook on a school's or company's own server). */
-const MAIL_SITE = /^https?:\/\/(?:(?:mail\.google|outlook\.(?:live|office|office365))\.com|outlook\.cloud\.microsoft|mail\.(?:yahoo|aol|protonmail)\.com|mail\.proton\.me|(?:www\.)?(?:icloud|outlook)\.com\/mail|[\w.-]+(?::\d+)?\/owa)(?![\w.-])/i;
-const MAIL_TITLE = /\b(gmail|outlook|yahoo mail|icloud mail|aol mail|proton ?mail)\b/i;
+/** The mail sites, by host and path (any /owa is Outlook on a school's or company's own server; .mcas.ms is a
+ *  school's proxy in front of it; Outlook's calendar is not mail). */
+const MAIL_SITE = /^https?:\/\/(?:mail\.google\.com|(?:outlook\.(?:live|office|office365)\.com|outlook\.cloud\.microsoft)(?:\.mcas\.ms)?(?!\/calendar)|(?:[\w-]+\.)*mail\.yahoo\.com|mail\.(?:aol|protonmail)\.com|mail\.proton\.me|(?:(?:www|beta)\.)?icloud\.com\/mail|(?:www\.)?outlook\.com(?:\.mcas\.ms)?\/mail|[\w.-]+(?::\d+)?\/owa)(?![\w.-])/i;
+// (a browser's title when its address can't be read: it ENDS in the mail site's name)
+const MAIL_TITLE = /[-|\u2013\u2014]\s*(?:gmail|outlook|yahoo mail|icloud mail|aol mail|proton ?mail)$/i;
+const BROWSER_TAIL = /\s[-\u2013\u2014]\s(?:google chrome|chromium|mozilla firefox|firefox|microsoft edge|safari|brave|arc|opera|vivaldi)(?:\s[-\u2013\u2014]\s.*)?$/i;
+const BROWSER = /^(?:google chrome|chromium|safari|firefox|arc|microsoft edge|brave browser|opera|vivaldi|dia)$/i;
 // (anything that starts with "Send", and "Schedule send"; never "Send feedback" or what only opens options)
 const SEND_BUTTON = /^(?:send\b(?!(?: more)? (?:feedback|options)\b)|schedule send\b)/i;
 export const MAIL_SEND_LINE = "Your email is ready. I leave sending to you, so look it over and press Send.";
@@ -57,15 +61,26 @@ export function keySendsEmail(keys: string, focused: string, url: string): boole
   if (!isMailSite(url)) return false;
   return keyHasSendMod(keys) || (keyPresses(keys) && (!focused || sendsEmail(focused, url)));
 }
-/** A question that asks permission to send ("Want me to send it?"), never one that asks who or what. (pure) */
+/** A question that asks permission to send ("Send it?", "Want this sent?"), never one that needs a fact
+ *  ("Who should I send it to?"). (pure) */
 export const asksMayISend = (q: string) =>
-  !/\b(who|whom|what|which|where|when)\b/i.test(q) && /(?:\b(?:want|like) me to|\b(?:should|shall|can|may) i|\bok(?:ay)? (?:to|if i)|\bready to)\b[^?.!]*\bsend\b(?! feedback)/i.test(q);
-/** Screen mode: a mail site is in front, by the tab's address or the window's title. (pure) */
-export const onMailSite = (url: string, title: string) => isMailSite(url) || MAIL_TITLE.test(title ?? "");
+  (q ?? "")
+    .split(/(?<=[.!?])\s+/)
+    .some((s) => s.trim().endsWith("?") && /\b(?:send|sent)\b(?! feedback)/i.test(s) && !/\b(?:who|whom|what|which|where|when|how|why)\b.*\b(?:send|sent)\b/i.test(s));
+/** Screen mode: is a mail site really in front? The tab's address says; without one, a browser window's title. (pure) */
+export const onMailSite = (url: string, title: string, app: string) => (url ? isMailSite(url) : BROWSER.test(app ?? "") && MAIL_TITLE.test((title ?? "").replace(BROWSER_TAIL, "").trim()));
 export const namesSend = (say: string) => /\bsend\b(?! feedback)/i.test(say ?? "");
-// (the words used as something to do: "my email", "the newest message" and "Sam's reply" are things to read)
-const WRITES_MAIL = /(?<!(?:\b(?:my|the|a|an|his|her|their|your|our|that|this|these|those|any|new|newest|latest|last|unread|recent|first|next|of|from|open|check|read|gmail|outlook|yahoo|school|work|tcu)|'s|\u2019s) )\b(?:e-?mail|reply|respond|forward|compose|draft|message|send|write)(?:ing)?\b/i;
-// ("shoot my professor an email", "answer Bob's message")
-const WRITES_MAIL_TO = /\b(?:shoot|drop|answer|tell(?! me\b))\b[^.]*\b(?:e-?mail|message|line|note)\b/i;
-/** Does the task write, reply to, forward or send something? (pure) */
-export const writesMail = (task: string) => WRITES_MAIL.test(task ?? "") || WRITES_MAIL_TO.test(task ?? "");
+// Where a command can begin: the start of the task, or after "and" / "then" / a stop.
+const BEGINS = String.raw`(?:^|[,.;]|\b(?:and|then)\b)\s*(?:(?:hey|ok|okay|milo|please|can you|could you|now|go ahead and)\b[ ,]*)*`;
+const EMAIL_FORMS = [
+  String.raw`e-?mail (?!address\b|etiquette\b|list\b)(?=\S)`,
+  String.raw`reply(?: all)?(?: to\b|$)`,
+  String.raw`respond to\b.*\be-?mails?\b`,
+  String.raw`forward (?=\S)`,
+  String.raw`write back\b`,
+  String.raw`(?:write|draft|send|compose)(?: up)?(?: me)?(?: an?| the)?(?: new| quick| short)? (?:e-?mail|reply)\b`,
+  String.raw`(?:shoot|drop) \S+(?: \S+)? an? (?:e-?mail|line)\b`,
+];
+const WRITES_MAIL = new RegExp(`${BEGINS}(?:${EMAIL_FORMS.join("|")})`, "i");
+/** Does the task itself write, reply to or forward an email? (pure) */
+export const writesMail = (task: string) => WRITES_MAIL.test((task ?? "").trim());

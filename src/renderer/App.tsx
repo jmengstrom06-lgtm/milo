@@ -8,7 +8,7 @@ import { Ears, EarState } from "./ears";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { runTool, type RunCtx, type ToolHost } from "./runTool";
-import { isSendIt, writesEmail, splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
+import { isSendIt, isSendItAfter, startsNewEmail, writesEmail, splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
 import { BoxHint, Bubble, Confetti, Highlight, PartStrip } from "./Effects";
 import { LiveLesson, livePlan, locateLine, OPENING_WAIT_MS } from "../main/lessonParts";
 import { LessonKeeper, samePart, sameProblemAgain } from "../main/lessonKeeper";
@@ -34,7 +34,7 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { NO_DRAFT_LINE, SEND_IS_YOURS } from "../main/emailWho";
 import { CANT_WRITE_LINE, MAIL_SEND_LINE } from "../main/commit";
-import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
+import { putsOff, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
@@ -2210,17 +2210,21 @@ export default function App() {
   /** "Send it" about an email: he never sends it and never writes it again. True = dealt with, nothing else runs.
    *  A card, or a question asked after the draft, takes the line as before. */
   const sendItLine = (text: string, sure: boolean): boolean => {
-    if (!isSendIt(text) || pendingRef.current) return false;
+    if (pendingRef.current) return false;
     const draft = lastDraftAt.current && Date.now() - lastDraftAt.current < 10 * 60e3 ? lastDraftAt.current : 0;
+    const writing = writingDraft.current || (workingRef.current && writesEmail(lastCommand.current ?? ""));
+    if (!isSendIt(text) && !((draft || writing) && isSendItAfter(text))) return false;
     const other = waitingYesAt();
     if (other && other >= draft) return false;
     // no email from the last 10 minutes: "send it" is whatever it was, but an older email command is never redone
-    if (!draft && !writingDraft.current && !writesEmail(lastCommand.current ?? "")) return false;
+    // (by the time a typed line gets here it may itself be the last command: that is not an older one)
+    const older = lastCommand.current ?? "";
+    if (!draft && !writing && !(writesEmail(older) && !isSendIt(older))) return false;
     progress.current.stop();
     bb("send_it", { sure, draft: !!draft });
-    if (sure && !writingDraft.current) {
+    if (sure) {
       endAnswer("send_it");
-      say(draft ? SEND_IS_YOURS : NO_DRAFT_LINE).then(() => setBubble(null));
+      say(draft || writing ? SEND_IS_YOURS : NO_DRAFT_LINE).then(() => setBubble(null));
     }
     return true;
   };
@@ -2349,13 +2353,15 @@ export default function App() {
         if (jobSaid.current === key) return;
         jobSaid.current = key;
         if (j.status === "done") {
-          sfx.success();
-          setMood("happy");
-          setConfetti({ x: posRef.current.x + MILO_W / 2, y: posRef.current.y + 40, seed: Date.now() });
-          void moveTo(home(), "jump");
-          const mail = !!j.summary?.endsWith(MAIL_SEND_LINE);
+          // (no party for a job with a step he couldn't do)
+          const skipped = !!j.summary?.includes(CANT_WRITE_LINE);
+          const mail = !!j.summary?.includes(MAIL_SEND_LINE);
           if (mail) lastDraftAt.current = Date.now();
-          say(j.summary || "All done.", { full: mail || j.summary === CANT_WRITE_LINE }).then(() => setBubble(null));
+          if (!skipped) sfx.success();
+          setMood("happy");
+          if (!skipped) setConfetti({ x: posRef.current.x + MILO_W / 2, y: posRef.current.y + 40, seed: Date.now() });
+          void moveTo(home(), "jump");
+          say(j.summary || "All done.", { full: mail || skipped }).then(() => setBubble(null));
         } else if (j.status === "needs_you") say(`${j.question ?? "Should I go ahead?"} Say yes to go ahead.`).then(() => setBubble(null));
         else if (j.status === "stuck") say(`${j.question ?? "I got stuck."} Say keep going and I'll try again.`).then(() => setBubble(null));
         else if (j.status === "stopped") say("Stopped. Say keep going and I'll pick up right where I left off.").then(() => setBubble(null));
@@ -2403,15 +2409,13 @@ export default function App() {
       say("That one's yours to click. It's open and ready: look it over, then hit Submit. I never turn in graded work.").then(() => setBubble(null));
       return true;
     }
-    // (a yes must be a yes all the way: "sure, later" approves nothing)
-    if (j?.status === "needs_you" && (parseAnswer(t) === "yes" || /^(submit( it)?|turn (it|this) in|hand it in|approved?)( please)?$/.test(t))) {
+    // ("sure, later" and "please don't" approve nothing)
+    if (j?.status === "needs_you" && /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/.test(t) && !putsOff(t)) {
       setBubble("Going!");
       void window.milo.jobResume(true);
       return true;
     }
-    // ("ok I'm signed in" picks a job that is waiting on them back up, and approves nothing)
-    const signedIn = j?.status === "needs_you" && /^(?:(?:ok|okay) )?(i'?m (in|signed in)|signed in|all set)\b/.test(t);
-    if ((signedIn || /^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)\b/.test(t)) && j && ["stopped", "paused", "stuck", "needs_you"].includes(j.status)) {
+    if (/^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)\b/.test(t) && j && ["stopped", "paused", "stuck", "needs_you"].includes(j.status)) {
       setBubble("Picking up where I left off…");
       void window.milo.jobResume(false);
       return true;
@@ -6841,7 +6845,7 @@ export default function App() {
       const askedAddr = !!pendingAddr.current && Date.now() - pendingAddr.current.at < 60e3;
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
-      if (direct && !addressed && !askedAddr && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
+      if (direct && !addressed && !askedAddr && !pendingRef.current && lastCommand.current && !writesEmail(lastCommand.current) && !startsNewEmail(text) && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
         // (W2 round 12: while he waits, an answer never joins: it goes on alone and is graded; a line with no name that
         // is not one never joins either: he says how, and nothing of it leaves this Mac)
         if (waitHold && !answersHim(text)) return waitRoad();
@@ -6990,7 +6994,7 @@ export default function App() {
 
       // ---- You kept talking right after a command started: it was one long command. Stop, merge, restart.
       const LR = lastRun.current;
-      if (!pendingRef.current && !addressed && !askedAddr && LR && Date.now() - LR.at < 15000) {
+      if (!pendingRef.current && !addressed && !askedAddr && LR && !writesEmail(LR.text) && !startsNewEmail(text) && Date.now() - LR.at < 15000) {
         const tt = text.trim().toLowerCase().replace(/[.!?]+$/, "");
         const isStop = /^(stop|cancel|never ?mind|forget it|wait|hold on|pause)\b/.test(tt) && tt.split(/\s+/).length <= 4;
         const connects = /^(and|then|also|plus|after that|so|but|with|to|in|on|about|that|which|where|make|write|type|put|have it|and then)\b/.test(tt);

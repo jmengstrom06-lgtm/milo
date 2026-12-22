@@ -7,7 +7,7 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
-import { asksMayISend, isMailSite, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { asksMayISend, isMailSite, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork, writesMail } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -97,12 +97,14 @@ export async function runWebTask(
   const trace: RStep[] = [];
   let traceOk = true;
 
+  // A task that writes an email ends on a mail site with the one line, never the planner's own words.
+  const writing = writesMail(task.split("\n")[0]);
   // Muscle memory: done this exact kind of task before and it worked? Just do it again, no AI.
   const mem = recipeFor(task);
   if (mem) {
     const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys);
     bb("web", "recipe_replay", { task: task.split("\n")[0].slice(0, 120), ok: r.ok, steps: mem.recipe.steps.length, stoppedAt: r.ok ? null : r.at, why: r.ok ? "" : r.why });
-    if (r.ok) return { status: "done", text: "Done.", replayed: true };
+    if (r.ok) return { status: "done", text: writing && isMailSite((await snapNow())?.url ?? "") ? MAIL_SEND_LINE : "Done.", replayed: true };
     if (r.why === "mail") return leaveSend();
     if (r.why === "stopped") return { status: "stopped", text: "Stopped!" };
     if (r.why === "blocked") return { status: "blocked", text: r.text ?? "I need your help with this page.", blocker: "login" };
@@ -138,7 +140,7 @@ export async function runWebTask(
       if (a.action === "done") {
         const risky = trace.some((t) => RISKY.test(t.el?.label ?? ""));
         if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
-        return { status: "done", text: a.text || a.say || "Done." };
+        return { status: "done", text: writing && isMailSite(snap.url) ? MAIL_SEND_LINE : a.text || a.say || "Done." };
       }
       // on a mail site there is no asking to send: the student sends
       if (a.action === "ask" && isMailSite(snap.url) && asksMayISend(a.text || a.say || "")) return leaveSend();

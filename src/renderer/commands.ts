@@ -406,6 +406,16 @@ export const isSendIt = (text: string): boolean =>
     text.toLowerCase().replace(/[.,!?;:\u2026"\u201c\u201d()\u2013\u2014-]+/g, " ").replace(/\s+/g, " ").trim()
   );
 
+const LEAD = String.raw`(?:(?:milo|and|then|so|but|okay|ok|perfect|great|please|now|you can|can you|go ahead and|i want you to) )*`;
+const SEND_AFTER = new RegExp(`^${LEAD}(?:send|submit) (?:it|that|this|the email|my email|the message)(?: (?:to (?:him|her|them|(?:(?:my|the) )?[a-z'\u2019]+(?: [a-z'\u2019]+)?)|now|please|thank you|thanks|for me|already|off))*$`);
+const plain = (text: string) => text.toLowerCase().replace(/[.,!?;:\u2026"\u201c\u201d()\u2013\u2014-]+/g, " ").replace(/\s+/g, " ").trim();
+/** The wider "send it" ("so can you send that to my professor"), used ONLY while an email is being written or in the
+ *  10 minutes after one. (pure) */
+export const isSendItAfter = (text: string): boolean => SEND_AFTER.test(plain(text));
+/** A line that clearly starts a NEW email: it is never glued onto an older command. (pure) */
+export const startsNewEmail = (text: string): boolean =>
+  new RegExp(`^${LEAD}(?:e-?mail (?!address\\b|is\\b|was\\b)\\S+ |(?:write|draft|compose|send)(?: up)?(?: me)? (?:an?|a new|another) (?:new )?e-?mail\\b)`).test(plain(text));
+
 /** A command that writes, replies to or forwards an email, however it is worded. Never replayed by a bare "go". (pure) */
 export function writesEmail(text: string): boolean {
   if (parseGoogle(text)?.do === "draft") return true;

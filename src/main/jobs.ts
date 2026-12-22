@@ -10,7 +10,7 @@ import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
-import { CANT_WRITE_LINE, MAIL_SEND_LINE, TURN_IN_LINE, turnInStep } from "./commit";
+import { CANT_WRITE_LINE, isMailSite, MAIL_SEND_LINE, TURN_IN_LINE, turnInStep, writesMail } from "./commit";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -277,8 +277,18 @@ export async function resumeJob(id: string | null, deps: JobDeps, opts: { approv
 
 /** The note on an email step: it is done as far as Milo goes, and sending is the student's. */
 const LEFT_TO_SEND = "The email is ready and not sent: the student presses Send.";
+/** The note on a step he could not do on a mail page: it is skipped, and the job says so at the end. */
+const CANT_DO = "Skipped: Milo can't write in the email this way.";
 const emailLeft = (j: Job) => j.steps.some((s) => s.note === LEFT_TO_SEND);
+const emailSkipped = (j: Job) => j.steps.some((s) => s.note === CANT_DO);
 const SENDS_MAIL = /\b(send|sends|sending|sent)\b/i;
+/** A step that only sends ("Click Send", "Send the email to Sam"), never one that also does something else. */
+const SEND_ONLY = /^\W*(?:(?:click|press|hit|tap)(?: on)?(?: the)? send\b|send (?:it|this|that|the (?:e-?mail|message|reply|draft)|my (?:e-?mail|reply)|e-?mail|reply)\b)(?!.*\b(?:and|then|slack|discord|imessage|text|teams|chat)\b)/i;
+const NAMES_MAIL = /\b(e-?mails?|gmail|outlook)\b/i;
+/** Did an earlier step of this job write an email? */
+const wroteEmail = (j: Job, before: number) => emailLeft(j) || j.steps.slice(0, before).some((s) => s.status === "done" && NAMES_MAIL.test(s.do) && writesMail(s.do));
+/** What the summary ends with when an email was left to send, or a step had to be skipped. */
+const withMailLines = (j: Job, text: string) => [text, emailLeft(j) ? MAIL_SEND_LINE : "", emailSkipped(j) ? CANT_WRITE_LINE : ""].filter(Boolean).join(" ");
 
 async function runJob(j: Job, deps: JobDeps): Promise<Job> {
   if (running && running !== j.id) {
@@ -328,13 +338,19 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           bb("job", "graded_turn_in_left", { step: i + 1 });
           return j;
         }
-        // the email is already waiting for the student: a later "click Send" step is theirs, not a question
-        if (emailLeft(j) && /^\W*(?:click|press|hit|tap)?\s*(?:the )?send\b/i.test(action)) {
-          step.status = "skipped";
+        // Sending an email is never asked about: on a mail site, or after writing one, it is left for the student.
+        const onMail = async () => isMailSite((await deps.look({ shot: false }).catch((): Look => ({}))).url ?? "");
+        const sendOnly = SEND_ONLY.test(action);
+        if (sendOnly && (emailSkipped(j) || wroteEmail(j, i) || (await onMail()))) {
+          // (nothing was written if that step was skipped: nothing is ready to send)
+          step.status = emailSkipped(j) ? "skipped" : "done";
+          if (!emailSkipped(j)) step.note = LEFT_TO_SEND;
           save(j, deps);
           continue;
         }
-        if (!j.approved && FINAL.test(action)) {
+        // ("Write the email and click Send" on a mail site: run it, his hands stop at Send)
+        const onlySendIsFinal = writesMail(action) && NAMES_MAIL.test(action) && !FINAL.test(action.replace(/\bsend\b/gi, ""));
+        if (!j.approved && FINAL.test(action) && !(onlySendIsFinal && (await onMail()))) {
           j.status = "needs_you";
           j.question = `Everything's ready. Next I'd ${step.do.split("\n")[0].replace(/^./, (c) => c.toLowerCase())}. Want me to go ahead?`;
           save(j, deps);
@@ -421,12 +437,12 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             break;
           }
           if (r.status === "done" && r.text === CANT_WRITE_LINE) {
-            // he can't write on this mail page: say so, never retry it
-            for (const s of j.steps.slice(i)) s.status = "skipped";
-            j.status = "done";
-            j.summary = CANT_WRITE_LINE;
-            save(j, deps);
-            return j;
+            // he can't write on this mail page: skip only this step (never retried), and say so at the end
+            step.status = "skipped";
+            step.note = CANT_DO;
+            ok = true;
+            bb("job", "mail_step_skipped", { step: i + 1 });
+            break;
           }
           if (r.status === "ask") {
             // Milo's hands want a yes (usually before submitting / sending / buying): wait for the student.
@@ -520,13 +536,12 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
         bb("job", "unchecked", { id: j.id, why: g.text.slice(0, 120) });
         return j;
       }
-      // (sending an email left for the student is not a gap)
-      const missing = (Array.isArray(g.data.missing) ? g.data.missing : []).filter((m) => !(emailLeft(j) && SENDS_MAIL.test(String(m))));
-      const summary = `${String(g.data.summary || "Done.")}`;
-      const withSend = (text: string) => (emailLeft(j) ? `${text} ${MAIL_SEND_LINE}` : text);
+      // (sending an email left for the student is not a gap, nor is one he had to skip)
+      const missing = (Array.isArray(g.data.missing) ? g.data.missing : []).filter((m) => !(emailLeft(j) && SENDS_MAIL.test(String(m))) && !(emailSkipped(j) && (writesMail(String(m)) || SENDS_MAIL.test(String(m)))));
+      const summary = String(g.data.summary || "Done.");
       if (g.data.complete || !missing.length) {
         j.status = "done";
-        j.summary = withSend(summary);
+        j.summary = withMailLines(j, summary);
         save(j, deps);
         bb("job", "done", { id: j.id, steps: j.steps.length, actions: j.actions, replans: j.replans });
         return j;
@@ -539,7 +554,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
         // checker couldn't confirm is said, never claimed (no re-doing steps: that redid a whole survey)
         const unsure = missing.filter((m) => typeof m === "string" && m).slice(0, 2);
         j.status = "done";
-        j.summary = withSend(`${summary}${unsure.length ? ` I couldn't confirm this part, so give it a quick look: ${unsure.join("; ").replace(/\.$/, "")}.` : ""}`);
+        j.summary = withMailLines(j, `${summary}${unsure.length ? ` I couldn't confirm this part, so give it a quick look: ${unsure.join("; ").replace(/\.$/, "")}.` : ""}`);
         save(j, deps);
         bb("job", "done", { id: j.id, steps: j.steps.length, actions: j.actions, replans: j.replans, gapsIgnored: true });
         return j;
