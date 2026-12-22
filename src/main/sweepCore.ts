@@ -108,7 +108,8 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   d.plan = async (skip) => ranged(await plan0(skip));
   /** Where the set starts: the student's place, moved up only as far as the first question they want (never
    *  the top of a long doc, whose notes may have their own "1."s). Without a way up, the top.
-   *  Returns the last reading when the page has not moved since: page 0 is not read twice. */
+   *  Returns the reading when nothing was tried after it: page 0 is not read twice. (After any scroll it is read again:
+   *  "it did not move" is only a rough look, and an old reading types into the wrong boxes.) */
   const first = range?.from ?? 1;
   const atStart = (items: T[]) => {
     const ns = items.map((it) => labelNum(it.label)).filter((n) => !isNaN(n));
@@ -119,14 +120,12 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     const here = await plan0([]);
     if (here.ok && here.items.length && atStart(here.items)) return here;
     if (!here.ok || !here.items.length || !d.up) return await d.top(), null;
-    let last: Plan = here;
     for (let i = 0; i < 10; i++) {
-      if (!(await d.up())) return last;
-      last = await plan0([]);
-      if (d.stopped() || !last.ok) return null;
-      if (last.items.length && atStart(last.items)) return last;
+      if (!(await d.up())) return null;
+      const p = await plan0([]);
+      if (d.stopped() || !p.ok || (p.items.length && atStart(p.items))) return null;
     }
-    return last;
+    return null;
   };
   const results: SweepResult[] = [];
   const seen = new Set<string>();

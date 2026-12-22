@@ -22,10 +22,18 @@ const T = 12; // pixels: the side of a tile
 const NEAR = 40; // points a box may be off when the page itself prints the question's number
 const PATCH = { width: 320, height: 48 }; // points: one small change (a caret, a spinner, a typed answer)
 
-/** What Milo did since the last look: nothing, scrolled (added up), pressed Next, or something that starts over. */
-type Step = "none" | "next" | "new" | { by: number; known: boolean; area?: Box };
+/** What Milo did since the last look: scrolls add up; `jumped` = he pressed Next or went to the top in between. */
+type Step = { down: number; up: number; known: boolean; jumped: boolean; area?: Box };
+const REST: Step = { down: 0, up: 0, known: true, jumped: false };
 type Look = { g: Gray; mask: Box | null; scale: number; at: number; items: PlaceItem[]; step: Step };
-type Spot = PlaceItem & { place: number };
+/** `fixed`: it stands still on the screen while the page scrolls beside it (its box is where it is on the screen). */
+type Spot = PlaceItem & { place: number; fixed?: boolean };
+/** One way the page may have moved: pixels down. `live`: the columns where anything moved at all. `far`: further than he
+ *  can have scrolled (never taken, but it can make another way doubtful). `short`: less than he asked for. */
+type Shift = { d: number; live?: (box: Box) => boolean; far?: boolean; short?: boolean };
+/** ... and which known question each question would then be. `clash`: a printed number would sit on another one's spot;
+ *  `proof`: a printed number would sit on its own. */
+type Fit = Shift & { known: (Spot | undefined)[]; clash: boolean; proof: boolean; slack: { sum: number; n: number } };
 
 // ---------- how far did the page move? -----------------------------------------------------------
 const inside = (k: Box | null, x: number, y: number) => !!k && x >= k.x && x < k.x + k.width && y >= k.y && y < k.y + k.height;
@@ -39,46 +47,50 @@ function differ(a: Look, b: Look, x: number, y: number, dy: number, w = T, h = T
     }
   return [some, plain];
 }
-/** The changed tiles: how many, and are they one small patch? */
-class Patch {
-  n = 0;
-  private x0 = Infinity;
-  private y0 = Infinity;
-  private x1 = -Infinity;
-  private y1 = -Infinity;
+/** The box around some pixels. */
+class Bounds {
+  x0 = Infinity;
+  y0 = Infinity;
+  x1 = -Infinity;
+  y1 = -Infinity;
   add(x: number, y: number): void {
-    this.n++;
     this.x0 = Math.min(this.x0, x);
     this.y0 = Math.min(this.y0, y);
-    this.x1 = Math.max(this.x1, x + T);
-    this.y1 = Math.max(this.y1, y + T);
+    this.x1 = Math.max(this.x1, x + 1);
+    this.y1 = Math.max(this.y1, y + 1);
   }
-  small(scale: number): boolean {
-    return !this.n || (this.x1 - this.x0 <= PATCH.width * scale && this.y1 - this.y0 <= PATCH.height * scale);
+  fits(w: number, h: number): boolean {
+    return this.x1 - this.x0 <= w && this.y1 - this.y0 <= h;
+  }
+  /** A blinking text cursor in look L: a thin bar, taller than the letters beside it (the I of "Type I" is not). */
+  caret({ g, scale }: Look): boolean {
+    if (!this.fits(3 * scale, 40 * scale) || this.y1 - this.y0 < 10 * scale) return false;
+    const reach = 40 * scale, x0 = Math.max(0, this.x0 - reach), x1 = Math.min(g.w, this.x1 + reach);
+    for (let y = this.y0; y < this.y0 + scale; y++)
+      for (let x = x0; x < x1; x++) if ((x < this.x0 || x >= this.x1) && Math.abs(g.d[y * g.w + x] - g.d[y * g.w + x0]) > 40) return false;
+    return true;
+  }
+  touches(o: Bounds, by: number): boolean {
+    return this.x0 < o.x1 + by && o.x0 < this.x1 + by && this.y0 < o.y1 + by && o.y0 < this.y1 + by;
   }
 }
-/** What changed on a screen that was not moved: any pixel counts. */
-function changes(a: Look, b: Look): Patch {
-  const p = new Patch(), { w, h } = b.g;
-  for (let y = 0; y < h; y += T) for (let x = 0; x < w; x += T) if (differ(a, b, x, y, 0, Math.min(T, w - x), Math.min(T, h - y))[0]) p.add(x, y);
-  return p;
-}
-/** Did anything wider than a caret (3 points, and as tall as a letter) change inside this box? */
-function changedIn(a: Look, b: Look, box: Box): boolean {
-  let x0 = Infinity, x1 = -1, y0 = Infinity, y1 = -1;
-  for (let y = Math.max(0, Math.round(box.y)); y < Math.min(b.g.h, box.y + box.height); y++)
-    for (let x = Math.max(0, Math.round(box.x)); x < Math.min(b.g.w, box.x + box.width); x++)
-      if (differ(a, b, x, y, 0, 1, 1)[0]) (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x + 1)), (y0 = Math.min(y0, y)), (y1 = Math.max(y1, y + 1));
-  return x1 > 0 && (x1 - x0 > 3 * b.scale || y1 - y0 < 8 * b.scale);
+/** What changed in place, inside this box (the whole screen when absent): any pixel counts. null = nothing. */
+function changes(a: Look, b: Look, box: Box = { x: 0, y: 0, width: b.g.w, height: b.g.h }): Bounds | null {
+  const all = new Bounds(), { w, h, d } = b.g;
+  const x0 = Math.max(0, Math.round(box.x)), x1 = Math.min(w, Math.round(box.x + box.width)), y1 = Math.min(h, Math.round(box.y + box.height));
+  for (let y = Math.max(0, Math.round(box.y)); y < y1; y++)
+    for (let x = x0, i = y * w + x; x < x1; x++, i++) if (Math.abs(a.g.d[i] - d[i]) > 12 && !inside(a.mask, x, y) && !inside(b.mask, x, y)) all.add(x, y);
+  return all.x1 > 0 ? all : null;
 }
 
-/** How many pixels did the page go up from `a` to `b`? At most `limit`; `asked` when Milo knows. null = no distance
- *  explains the screen: every tile with something on it must have moved by it, or have stayed (a toolbar, a side panel). */
-function travel(a: Look, b: Look, area: Box, limit: number, asked: number | null): number | null {
+/** Every distance the page may have gone up from `a` to `b`: the ones where nothing in the part both show has changed
+ *  ("clean": each tile moved by it, or stayed, like a toolbar or a side panel); if there is none, the distance Milo asked
+ *  for when only a text cursor, a spinner or something typed on empty paper is in the way. */
+function shifts(a: Look, b: Look, area: Box, asked: number | null): Shift[] {
   const { scale } = b, W = b.g.w;
   const X = Math.max(0, Math.round(area.x)), n = Math.floor((Math.min(W, area.x + area.width) - 16 * scale - X) / T); // (not its scroll bar)
   const Y0 = Math.max(0, Math.round(area.y)), Y1 = Math.min(b.g.h, Math.round(area.y + area.height));
-  if (n < 1) return null;
+  if (n < 1) return [];
   // the page's own color, then for every short piece of a row: did it stay, is it empty paper?
   const count = new Int32Array(256);
   for (let y = Y0; y < Y1; y += 3) for (let x = X; x < X + n * T; x += 5) count[b.g.d[y * W + x]]++;
@@ -126,7 +138,7 @@ function travel(a: Look, b: Look, area: Box, limit: number, asked: number | null
     }
     for (let y = top; y < end; y++) {
       const r = blank(emptyB, y, c) ? undefined : rows.get(key(b, y, c));
-      if (r && r.length <= 24) for (const from of r) if (from > y && from - y <= limit) votes.set(from - y, (votes.get(from - y) ?? 0) + 1);
+      if (r && r.length <= 24) for (const from of r) if (from > y) votes.set(from - y, (votes.get(from - y) ?? 0) + 1);
     }
   }
   const all = (m: Uint8Array, y: number, c: number) => {
@@ -139,60 +151,114 @@ function travel(a: Look, b: Look, area: Box, limit: number, asked: number | null
     return false;
   };
   const score = (d: number) => {
-    let moved = 0;
-    const came = new Patch(), left = new Patch(); // (a spinner that stays on the screen leaves a mark in both places)
+    let changed = 0, both = false;
+    // what came on empty paper, what went from it, and all of it together
+    const came = new Bounds(), went = new Bounds(), any = new Bounds();
+    const look = (x: number, y: number) => {
+      if (y < top || differ(a, b, x, y, d)[1] <= 2 || covered(y + d, cell(x)) || covered(y, cell(x))) return;
+      changed++;
+      for (let r = y; r < y + T; r++)
+        for (let c = x, i = (r + d) * W + x, j = r * W + x; c < x + T; c++, i++, j++) {
+          const p = a.g.d[i], q = b.g.d[j];
+          if (Math.abs(p - q) <= 40 || inside(b.mask, c, r) || inside(a.mask, c, r + d)) continue;
+          any.add(c, r);
+          if (Math.abs(p - paper) <= 10) came.add(c, r);
+          else if (Math.abs(q - paper) <= 10) went.add(c, r);
+          else both = true;
+        }
+    };
     for (let y = top; y + T <= end; y += T)
       for (const c of cols) {
         if (all(still, y, c)) continue;
-        const x = X + c * T;
         // what is here now came from d lower (or from under the edge: then there is nothing to say)
-        if (y + d + T <= end && !all(emptyB, y, c)) {
-          const [some, plain] = differ(a, b, x, y, d);
-          if (some <= 2) moved++;
-          else if (plain > 2 && !covered(y + d, c) && !covered(y, c)) came.add(x, y);
-        }
+        if (y + d + T <= end && !all(emptyB, y, c)) look(X + c * T, y);
         // what was here is d higher now (or went over the edge)
-        if (y - d >= top && !all(emptyA, y, c) && differ(a, b, x, y - d, d)[1] > 2 && !covered(y - d, c) && !covered(y, c)) left.add(x, y - d);
+        if (!all(emptyA, y, c)) look(X + c * T, y - d);
       }
-    return { d, moved, changed: Math.max(came.n, left.n), small: came.small(scale) && left.small(scale) };
+    const small = (p: Bounds) => p.x1 < 0 || p.fits(PATCH.width * scale, PATCH.height * scale);
+    // ink that became other ink (87, now 91) is another question
+    const cursor = changed > 0 && any.caret(b);
+    const patch = (!both && small(came) && small(went) && !came.touches(went, T));
+    return { d, changed: cursor ? 0 : changed, patch };
   };
-  const off = (d: number) => (asked === null ? 0 : Math.abs(d - asked));
-  const tried = [...votes]
-    .sort((p, q) => q[1] - p[1] || off(p[0]) - off(q[0]))
-    .slice(0, 12)
-    .map(([d]) => score(d))
-    .filter((s) => s.moved >= 3 && s.moved >= 2 * s.changed)
-    .sort((p, q) => p.changed - q.changed || off(p.d) - off(q.d));
-  const [best, next] = tried;
-  if (!best) return null;
-  // one distance explains everything: that is it (short of what he asked for = the end of the page)
-  if (!best.changed && next?.changed !== 0) return best.d;
-  // else the one he asked for, but for one small patch; a page that repeats itself fits in more than one way
-  const close = (best.changed ? 4 : 2) * scale;
-  const meant = tried.find((s) => asked !== null && off(s.d) <= close && s.small && (best.changed || !s.changed));
-  if (meant || !best.changed) return meant?.d ?? null;
-  return best.small && (!next || next.changed > 4 * best.changed) ? best.d : null;
+  const cell = (x: number) => Math.floor((x - X) / T);
+  const moves = (box: Box) => cols.some((c) => X + c * T < box.x + box.width && X + (c + 1) * T > box.x);
+  const goal = asked === null ? null : Math.round(asked);
+  const voted = [...votes].sort((p, q) => q[1] - p[1]).slice(0, 16).map(([d]) => d);
+  const tried = [...new Set(goal === null ? voted : [goal, ...voted])].map(score);
+  const clean = tried.filter((s) => !s.changed);
+  if (clean.length || goal === null) return clean.map(({ d }) => ({ d, live: moves, far: goal !== null && d > goal * 1.35, short: goal !== null && d < goal * 0.9 }));
+  const meant = tried.filter((s) => s.patch && Math.abs(s.d - goal) <= 0.1 * goal).sort((p, q) => p.changed - q.changed || Math.abs(p.d - goal) - Math.abs(q.d - goal));
+  return meant.slice(0, 1).map(({ d }) => ({ d, live: moves }));
+}
+
+/** Is what is in this box now what was d lower before? */
+function same(a: Look, b: Look, box: Box, d: number): boolean {
+  const x = Math.max(0, Math.round(box.x)), y = Math.max(0, Math.round(box.y), -d);
+  const w = Math.min(b.g.w, Math.round(box.x + box.width)) - x, h = Math.min(b.g.h, b.g.h - d, Math.round(box.y + box.height)) - y;
+  return w > 0 && h > 0 && !differ(a, b, x, y, d, w, h)[1];
+}
+
+/** The same picture twice, after a scroll: most likely nothing moved, but a page that repeats itself (or is empty where
+ *  the two overlap) looks the same further on as well. Those distances. */
+function repeats(b: Look, area: Box, asked: number | null): number[] {
+  const { w, d } = b.g, x0 = Math.max(0, Math.round(area.x)), x1 = Math.min(w, Math.round(area.x + area.width) - 16 * b.scale);
+  const y0 = Math.max(0, Math.round(area.y)), h = Math.min(b.g.h, Math.round(area.y + area.height)) - y0;
+  const row: number[] = [], ink: boolean[] = [];
+  for (let y = 0; y < h; y++) {
+    let k = 7, lo = 255, hi = 0;
+    for (let i = (y0 + y) * w + x0, e = (y0 + y) * w + x1; i < e; i++) (k = (Math.imul(k, 31) + d[i]) | 0), (lo = Math.min(lo, d[i])), (hi = Math.max(hi, d[i]));
+    row.push(k), ink.push(hi - lo > 20);
+  }
+  const out: number[] = [], goal = asked === null ? 0 : Math.round(asked);
+  for (let by = 1; by < h; by++) {
+    let run = 0, inked = 0, best = 0, most = 0;
+    for (let y = 0; y + by < h; y++) {
+      if (row[y] !== row[y + by]) run = inked = 0;
+      else (best = Math.max(best, ++run)), (most = Math.max(most, (inked += ink[y] ? 1 : 0)));
+    }
+    // all they share but the bars above and below
+    if (best >= h * 0.75 - by && (by === goal || most >= 24 * b.scale)) out.push(by);
+  }
+  return goal >= h ? [...out, goal] : out;
 }
 
 // ---------- the same spot ------------------------------------------------------------------------
 const plainLabel = (s: string) => s.trim().replace(/[.):]+$/, "");
 const common = (a0: number, a: number, b0: number, b: number) => Math.min(a0 + a, b0 + b) - Math.max(a0, b0);
 const middle = (b: Box) => b.y + b.height / 2;
+const apart = (a: PlaceItem, b: PlaceItem) => !!a.printed && !!b.printed && plainLabel(a.label) !== plainLabel(b.label);
+/** they share half of the smaller one, across and down */
+function covers(a: Box, b: Box): boolean {
+  const wide = common(a.x, a.width, b.x, b.width), rows = common(a.y, a.height, b.y, b.height);
+  return wide > 0 && rows > 0 && wide >= 0.5 * Math.min(a.width, b.width) && rows >= 0.5 * Math.min(a.height, b.height);
+}
 /** How well a question fits a known spot (0 = not at all). `others`: what else is known or read on the page. */
 function fit(old: PlaceItem, now: PlaceItem, scale: number, others: PlaceItem[]): number {
-  const a = old.box, b = now.box, equal = plainLabel(old.label) === plainLabel(now.label);
-  const wide = common(a.x, a.width, b.x, b.width), rows = common(a.y, a.height, b.y, b.height);
-  const share = rows / (a.height + b.height - rows);
-  const same = wide >= 0.5 * Math.min(a.width, b.width) && rows > 0 && rows >= 0.5 * Math.min(a.height, b.height);
-  if (old.printed && now.printed) {
-    if (!equal || wide <= 0) return 0;
-    if (same || rows > 0) return 2 + share;
-    // a box can be off, but only if nothing else is that near (two sections can both print a 3, one right under the other)
-    const near = (o: Box, by: number) => common(o.x, o.width, b.x, b.width) > 0 && common(o.y, o.height, b.y - by, b.height + 2 * by) > 0;
-    return Math.abs(middle(a) - middle(b)) <= NEAR * scale && !others.some((o) => o !== old && o !== now && near(o.box, NEAR * scale)) ? 2 + share : 0;
+  const a = old.box, b = now.box, rows = common(a.y, a.height, b.y, b.height), share = rows / (a.height + b.height - rows);
+  const equal = plainLabel(old.label) === plainLabel(now.label), printed = !!old.printed && !!now.printed;
+  if (apart(old, now) || common(a.x, a.width, b.x, b.width) <= 0) return 0;
+  if (covers(a, b) || (printed && rows > 0)) return (printed ? 2 : 0) + share + (equal ? 0.01 : 0);
+  // a box can be off, but only if nothing else is that near (two sections can both print a 3, one right under the other)
+  const near = NEAR * scale;
+  const alone = !others.some((o) => o !== old && o !== now && common(o.box.x, o.box.width, b.x, b.width) > 0 && common(o.box.y, o.box.height, b.y - near, b.height + 2 * near) > 0);
+  return alone && Math.abs(middle(a) - middle(b)) <= (printed ? near : near * 0.6) ? (printed ? 2 : 0) + Math.max(share, 0.001) : 0;
+}
+
+/** Which way did the page move? When the ways that fit do not agree about the questions, printed numbers decide; else
+ *  nobody knows (null: everything is new). */
+function choose(all: Fit[]): Fit | null {
+  const agree = (ws: Fit[]) => ws.every((w) => ws[0].known.every((s, i) => s === w.known[i]));
+  let ways = all;
+  if (!agree(ways)) {
+    ways = all.filter((w) => !w.clash);
+    if (ways.some((w) => w.proof)) ways = ways.filter((w) => w.proof);
+    else if (ways.length < all.length) return null; // (one misread number must not leave the wrong way alone)
   }
-  if (!same) return 0;
-  return share + (equal ? 0.01 : 0);
+  if (!ways.length || !agree(ways)) return null;
+  // they agree, but not on how far: with nothing known, where the old questions are now is anybody's guess
+  if (ways.length > 1 && !ways[0].known.some(Boolean)) return null;
+  return ways.find((w) => !w.far) ?? null;
 }
 
 // ---------- the memory of one run ----------------------------------------------------------------
@@ -200,11 +266,12 @@ export class PlaceMemory {
   private run: string | null = null;
   private before: Look | null = null; // the look just before: the only picture that has to be kept
   private waiting: Look[] = []; // looks nobody has asked about yet (a page being filled in)
-  private step: Step = "none";
+  private step = REST;
   private spots: Spot[] = []; // every question of this stretch, and where it is on the page
   private position = 0; // how far down the stretch the last look was, in pixels
   // never starts over, not even in a new run: a number handed out twice would hide a question
   private last = 0;
+  private leaps = false; // a scroll in this run landed on something quite else: this app turns pages, it does not scroll
   private slack = { sum: 0, n: 0 }; // how far off the AI's boxes are in this run, on average
   /** how many questions of the last look were new */
   fresh = 0;
@@ -218,8 +285,9 @@ export class PlaceMemory {
     this.run = this.before = null;
     this.waiting = [];
     this.spots = [];
-    this.step = "none";
+    this.step = REST;
     this.slack = { sum: 0, n: 0 };
+    this.leaps = false;
   }
   /** pictures held right now */
   get held(): number {
@@ -231,18 +299,14 @@ export class PlaceMemory {
   /** Milo scrolled, went to the top or pressed Next. Several scrolls between two looks add up. */
   moved(m: Move): void {
     const s = this.step;
-    if (m.kind === "next") this.step = s === "none" || s === "next" ? "next" : "new";
-    else if (m.kind === "top" || s === "next" || s === "new") this.step = "new";
-    else {
-      const sofar = s === "none" ? { by: 0, known: true } : s;
-      this.step = { by: sofar.by + (m.kind === "down" ? 1 : -1) * (m.by ?? 1), known: sofar.known && m.by !== undefined, area: m.area };
-    }
+    if (m.kind === "top" || m.kind === "next") this.step = { ...s, jumped: true };
+    else this.step = { ...s, [m.kind]: s[m.kind] + (m.by ?? 1), known: s.known && m.by !== undefined, area: m.area };
   }
   /** Remember a look without working out its places: that waits until someone asks (the next `look`). */
   keep(gray: Gray, items: PlaceItem[], scale: number, mask?: Box | null): void {
     void this.held; // (drops what is too old)
     this.waiting = [...this.waiting, { g: gray, mask: mask ?? null, scale, at: Date.now(), items, step: this.step }].slice(-WAITING);
-    this.step = "none";
+    this.step = REST;
   }
   /** Which place each question is in: a number it had before, or a new one. */
   look(gray: Gray, items: PlaceItem[], scale: number, mask?: Box | null): Place[] {
@@ -255,75 +319,104 @@ export class PlaceMemory {
   }
   private settle(now: Look, until: number): Place[] {
     const { before } = this;
-    const by = before && Date.now() < until ? this.join(before, now) : null;
-    if (by === null) {
+    const ways = before && Date.now() < until ? this.ways(before, now) : [];
+    const best = Date.now() < until ? choose(ways.map((w) => this.match(now, w))) : null;
+    // where pages turn, "the page ended short" is more likely the next page looking alike
+    const way = best?.short && this.leaps && !best.proof ? null : best;
+    if (before && !ways.length && !now.step.jumped && now.step.down + now.step.up) this.leaps = true;
+    const d = way?.d ?? 0, known = way?.known ?? [];
+    if (!way) {
       this.spots = [];
       this.position = 0;
-    } else this.position += by;
-    const there = now.items.map((it) => ({ ...it, box: { ...it.box, y: it.box.y + this.position } }));
-    const known = Date.now() < until ? this.match(there, now.scale) : [];
-    // nothing moved: a question that had something happen in its own box is another question now (a caret is nothing)
-    if (by === 0 && before)
-      now.items.forEach((it, i) => {
-        if (!known[i] || !changedIn(before, now, it.box)) return;
-        this.spots = this.spots.filter((s) => s !== known[i]);
-        known[i] = undefined;
-      });
+    } else {
+      this.slack = way.slack;
+      // nothing moved: a question that had something happen in its own box is another question now (a text cursor is nothing)
+      if (d === 0 && before && !changes(before, now)?.caret(now))
+        now.items.forEach((it, i) => {
+          if (!known[i] || !changes(before, now, it.box)) return;
+          this.spots = this.spots.filter((s) => s !== known[i]);
+          known[i] = undefined;
+        });
+      this.position += d;
+    }
     this.before = now;
     this.fresh = 0;
-    return there.map((it, i): Place => {
+    return now.items.map((it, i): Place => {
+      const fixed = !!d && this.stands(before!, now, way!, it.box);
+      const box = { ...it.box, y: it.box.y + (fixed ? 0 : this.position) };
       const s = known[i];
       if (!s) {
         this.fresh++;
-        this.spots.push({ ...it, place: ++this.last });
+        this.spots.push({ ...it, box, place: ++this.last, fixed });
         return { place: this.last, fuller: false };
       }
-      const fuller = it.box.height >= s.box.height * 1.25; // it was cut off before
-      if (it.box.height > s.box.height) s.box = it.box;
+      const fuller = box.height >= s.box.height * 1.25; // it was cut off before
+      if (box.height > s.box.height || fixed !== !!s.fixed) Object.assign(s, { box, fixed });
       if (it.printed !== undefined) Object.assign(s, { printed: it.printed, label: it.label });
       return { place: s.place, fuller };
     });
   }
-  /** How far down the page is `b` from `a`, the look just before it? null = not known to be the same page. */
-  private join(a: Look, b: Look): number | null {
-    const { step } = b;
-    if (step === "new" || a.g.w !== b.g.w || a.g.h !== b.g.h || a.scale !== b.scale) return null;
-    if (typeof step === "string") {
-      const p = changes(a, b);
-      return !p.n || (step === "none" && p.small(b.scale)) ? 0 : null;
+  /** How may the page have moved from `a`, the look just before, to `b`? Pixels down; none = not known to be one page. */
+  private ways(a: Look, b: Look): Shift[] {
+    const { step } = b, { scale } = b;
+    if (a.g.w !== b.g.w || a.g.h !== b.g.h || a.scale !== scale) return [];
+    const { down, up, area = { x: 0, y: 0, width: b.g.w, height: b.g.h } } = step;
+    const inPlace = changes(a, b);
+    if (!inPlace || inPlace.caret(b)) {
+      // the very same screen: nothing moved, whatever he did
+      const also = (dir: number, by: number) => (by && !step.jumped ? repeats(b, area, step.known && !(down && up) ? by * scale : null).map((d) => ({ d: dir * d })) : []);
+      return [{ d: 0 }, ...also(1, down), ...also(-1, up)];
     }
-    const area = step.area ?? { x: 0, y: 0, width: b.g.w, height: b.g.h };
-    const asked = step.known ? Math.abs(step.by) * b.scale : null;
-    if (asked !== null && asked > area.height) return null; // further than a whole view: nothing can be on both
-    const limit = Math.min(area.height, asked === null ? area.height : asked * 1.35);
-    if (step.by > 0) return travel(a, b, area, limit, asked);
-    const up = step.by < 0 ? travel(b, a, area, limit, asked) : null;
-    return up === null ? null : -up;
+    if (step.jumped) return [];
+    if (!down && !up) return inPlace.fits(PATCH.width * scale, PATCH.height * scale) ? [{ d: 0 }] : [];
+    const asked = step.known && !(down && up) ? (down + up) * scale : null;
+    return [...(down ? shifts(a, b, area, asked) : []), ...(up ? shifts(b, a, area, asked).map((w) => ({ ...w, d: -w.d })) : [])];
   }
-  /** One spot for one question, the best fit first, and never crossing each other. */
-  private match(items: PlaceItem[], scale: number): (Spot | undefined)[] {
-    const out: (Spot | undefined)[] = [];
-    const others = [...this.spots, ...items];
-    const pairs = items.flatMap((it, i) => this.spots.map((s) => ({ i, s, f: fit(s, it, scale, others) }))).filter((p) => p.f > 0);
-    for (const { i, s } of pairs.sort((p, q) => q.f - p.f)) {
+  /** Does this question stand still on the screen while the page scrolls in other columns (a passage beside it)? */
+  private stands(a: Look, b: Look, { d, live }: Shift, box: Box): boolean {
+    if (!d || !live || live(box) || changes(a, b, box)) return false;
+    const first = Math.round(box.y) * b.g.w + Math.round(box.x), rows = Math.round(box.height), wide = Math.round(box.width);
+    for (let r = 0; r < rows; r += 2) for (let c = 0, i = first + r * b.g.w; c < wide; c++, i++) if (Math.abs(b.g.d[i] - b.g.d[first]) > 40) return true; // (with something in it)
+    return false;
+  }
+  /** The spots of the questions of this look, if the page moved this way. One spot for one question, the best fit first,
+   *  and never crossing each other. */
+  private match(now: Look, way: Shift): Fit {
+    const { items, scale } = now, known: (Spot | undefined)[] = [];
+    const still = items.map((it) => !!way.d && this.stands(this.before!, now, way, it.box));
+    // where every known question should be on the screen now
+    const at = (s: Spot, stays: boolean): PlaceItem | null =>
+      s.fixed && !stays && way.d ? null : { ...s, box: { ...s.box, y: s.box.y - (s.fixed ? 0 : this.position + (stays ? 0 : way.d)) } };
+    const there = [false, true].map((stays) => this.spots.map((s) => at(s, stays)));
+    const pairs = items.flatMap((it, i) => {
+      const spots = there[Number(still[i])], others = [...spots.filter((o) => !!o), ...items];
+      // it may as well have come with the page: no telling
+      if (still[i] && it.box.height && same(this.before!, now, it.box, way.d)) return [];
+      return spots.flatMap((o, k) => (o ? [{ i, k, o, f: fit(o, it, scale, others) }] : []));
+    });
+    const taken: (PlaceItem | undefined)[] = [];
+    for (const { i, k, o, f } of pairs.sort((p, q) => q.f - p.f)) {
       const b = items[i].box;
-      const crossed = (o: Spot | undefined, k: number) => !!o && common(b.x, b.width, items[k].box.x, items[k].box.width) > 0 && (middle(b) - middle(items[k].box)) * (middle(s.box) - middle(o.box)) < 0;
-      if (!out[i] && !out.includes(s) && !out.some(crossed)) out[i] = s;
+      const crossed = (t: PlaceItem | undefined, j: number) => !!t && common(b.x, b.width, items[j].box.x, items[j].box.width) > 0 && (middle(b) - middle(items[j].box)) * (middle(o.box) - middle(t.box)) < 0;
+      if (f <= 0 || known[i] || known.includes(this.spots[k]) || taken.some(crossed)) continue;
+      known[i] = this.spots[k];
+      taken[i] = o;
     }
     // boxes as sloppy as the questions are close prove nothing: this one may be drawn over its neighbor
-    const { slack } = this;
-    out.forEach((s, i) => {
-      if (!s) return;
-      const a = s.box, b = items[i].box;
-      slack.sum += Math.min(Math.abs(a.y - b.y), Math.abs(a.y + a.height - b.y - b.height));
-      slack.n++;
-    });
-    const off = slack.sum / Math.max(1, slack.n), room = off > 3 * scale ? 7 * off : 0;
-    const apart = (o: PlaceItem, it: PlaceItem) => !!o.printed && !!it.printed && plainLabel(o.label) !== plainLabel(it.label);
+    let { sum, n } = this.slack;
+    taken.forEach((t, i) => t && ((sum += Math.min(Math.abs(t.box.y - items[i].box.y), Math.abs(t.box.y + t.box.height - items[i].box.y - items[i].box.height))), n++));
+    const room = Math.min(80 * scale, (9 * sum) / Math.max(1, n));
     const beside = (o: PlaceItem, it: PlaceItem) => !apart(o, it) && common(o.box.x, o.box.width, it.box.x, it.box.width) > 0 && Math.abs(middle(o.box) - middle(it.box)) < room;
-    return items.map((it, i) => {
-      const s = out[i];
-      return s && (this.spots.some((o) => o !== s && beside(o, s)) || items.some((o) => o !== it && beside(o, it))) ? undefined : s;
+    const clash = items.some((it, i) => !(known[i] && apart(known[i]!, it)) && !(taken[i]?.printed && it.printed) && there[Number(still[i])].some((o) => o && apart(o, it) && covers(o.box, it.box)));
+    const proof = items.some((it, i) => !!it.printed && !!taken[i]?.printed);
+    const gap = (o: PlaceItem, it: PlaceItem) => Math.min(Math.abs(o.box.y - it.box.y), Math.abs(o.box.y + o.box.height - it.box.y - it.box.height), Math.abs(middle(o.box) - middle(it.box)));
+    /** its box could as well be the one of the question above or below */
+    const either = (t: PlaceItem, it: PlaceItem, spots: (PlaceItem | null)[]) => spots.some((o) => o && o !== t && !apart(o, it) && common(o.box.x, o.box.width, it.box.x, it.box.width) > 0 && gap(t, it) > 0.6 * gap(o, it));
+    const sure = items.map((it, i) => {
+      const t = taken[i];
+      if (t && !(t.printed && it.printed) && either(t, it, there[Number(still[i])])) return undefined;
+      return t && (there[Number(still[i])].some((o) => o && o !== t && beside(o, t)) || items.some((o) => o !== it && beside(o, it))) ? undefined : known[i];
     });
+    return { ...way, known: sure, clash, proof, slack: { sum, n } };
   }
 }
