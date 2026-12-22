@@ -1279,7 +1279,10 @@ describe("P17 (PINS: passes on main on purpose): a room 'go' on the student's su
 // =================================================================================================================
 const draftWorld = async (kind: "send" | "event" = "send") =>
   openWorld((w) => {
-    w.env.pendingGoogle.current = kind === "send" ? { kind: "send", draftId: "draft-1", at: Date.now() } : { kind: "event", ev: { title: "Dinner" }, at: Date.now() };
+    // (PR E round 3, P8: a waiting draft or event is one he has asked about: it has its line count and when he finished)
+    w.env.saidCount = { current: 1 };
+    const asked = { at: Date.now(), born: Date.now(), asked: Date.now() - 1, count: 1 };
+    w.env.pendingGoogle.current = kind === "send" ? { kind: "send", draftId: "draft-1", ...asked } : { kind: "event", ev: { title: "Dinner" }, ...asked };
     w.env.answerUntil.current = Date.now() + 60_000;
   });
 

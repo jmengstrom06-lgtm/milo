@@ -33,6 +33,9 @@ const h = vi.hoisted(() => ({
   aiDelay: {} as Record<string, number>,
   aiBy: {} as Record<string, { to: string; subject: string; body: string }>,
   profile: {} as Record<string, string>,
+  /** round 3: the page changing (or failing) under a run, and what a key press does to it */
+  onBridge: null as null | ((cmd: string) => void),
+  onKey: null as null | ((keys: string) => void),
 }));
 vi.mock("electron", () => ({ app: { getPath: () => h.dir || "/tmp", getVersion: () => "0.0.0", isPackaged: false, getAppPath: () => "/tmp" }, shell: {}, clipboard: {} }));
 vi.mock("../src/main/blackbox", () => ({ log: (...a: unknown[]) => void h.logs.push(a), onLog: () => {} }));
@@ -47,13 +50,15 @@ vi.mock("../src/main/brain", () => ({
   },
   webActions: async (task: string, _page: string, history: string[]) => {
     h.seen.push({ task, history: [...history] });
-    return { ok: true, data: [h.plans.shift() ?? { action: "done", say: "", text: "Done." }] };
+    const next = h.plans.shift() ?? { action: "done", say: "", text: "Done." };
+    return { ok: true, data: Array.isArray(next) ? next : [next] };
   },
 }));
 vi.mock("../src/main/bridge", () => ({
   bridgeConnected: () => true,
   call: async (cmd: string, args: unknown) => {
     if (cmd === "click") h.clicks.push(args);
+    h.onBridge?.(cmd);
     if (cmd === "snapshot") return { tabId: 1, title: "t", total: 1, text: "", canvasHeavy: false, focused: null, scroll: { y: 0, max: 0 }, frame: { screenX: 0, screenY: 0, top: 0, zoom: 1 }, ...h.snap };
     if (cmd === "tabs") return [];
     return {};
@@ -78,6 +83,8 @@ beforeEach(() => {
   h.lookup = "";
   h.aiDelay = {};
   h.aiBy = {};
+  h.onBridge = null;
+  h.onKey = null;
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -247,6 +254,7 @@ describe("G6: me AND someone else is never just me", () => {
     ["email me and Professor Weltman about Friday", "me"],
     ["send an email to me and Bob saying hi", "me"],
     ["write a note to myself and send it to coach", "coach"],
+    ["email me with Bob on it", "me"],
     ["reply to the email to me from Professor Weltman saying I'll be there", "Professor Weltman"],
   ])("'%s' never opens a draft to the student alone", async (request, to) => {
     const w = await world({ to });
@@ -440,14 +448,15 @@ const MAIL = "https://mail.google.com/mail/u/0/";
 const D2L = "https://tcu.brightspace.com/d2l/lms/quizzing";
 let nth = 0;
 /** a task no earlier run can be replayed as (a remembered task is matched by its shape) */
-const fresh = () => `${"abcdefghij"[Math.floor(nth / 10)]}${"abcdefghij"[nth++ % 10]}q`;
+const ABC = "abcdefghijklmnopqrstuvwxyz";
+const fresh = () => `${ABC[Math.floor(nth / 26)]}${ABC[nth++ % 26]}q`;
 const page = (labels: string[], url = MAIL, focused?: string) =>
   (h.snap = { url, focused: focused ?? null, elements: labels.map((l, i) => ({ id: String(i + 1), tag: "div", role: "button", label: l, inView: true, rect: { x: 1, y: 1, w: 1, h: 1 } })) } as typeof h.snap);
 const clickedLabels = () => h.clicks.map((c) => (h.snap.elements[Number((c as { id: string }).id) - 1] as { label: string }).label);
 const web = async (name: string, tail = "") => {
   const { runWebTask } = await import("../src/main/webagent");
   const keys: string[] = [];
-  const r = await runWebTask(`${name} ${fresh()}${tail}`, [], () => {}, () => false, async (k) => void keys.push(k));
+  const r = await runWebTask(`${name} ${fresh()}${tail}`, [], () => {}, () => false, async (k) => (keys.push(k), h.onKey?.(k), undefined));
   return { ...r, keys };
 };
 const ask = (text: string) => ({ action: "ask", say: "", text });
@@ -461,25 +470,34 @@ describe("E6/G5: runWebTask after the student's yes", () => {
   });
   it.each([
     "Want me to send it as is?", "Should I send it?", "It's filled in. Ready to send it?", "Shall I go ahead and send?", "OK to send it now?",
-  ])("'%s' while approved to send: planned again, then it sends", async (q) => {
+  ])("P1: '%s' while approved to send: the student is asked, nothing is clicked", async (q) => {
     h.plans.push(ask(q), clickOn("1"));
     const r = await web("send the note about apples", yes());
-    expect(r.status).toBe("done");
-    expect(h.clicks.length).toBe(1);
-    expect(h.seen[1].history).toContain(AGAIN);
-  });
-  it("a second approval ask is passed on", async () => {
-    h.plans.push(ask("Want me to send it?"), ask("Want me to send it?"), clickOn("1"));
-    const r = await web("send the second letter", yes());
-    expect(r).toMatchObject({ status: "ask", text: "Want me to send it?" });
-    expect(h.seen.length).toBe(2);
+    expect(r).toMatchObject({ status: "ask", text: q });
     expect(h.clicks).toEqual([]);
+    expect(h.seen.length, "never planned again by itself").toBe(1);
+    expect(JSON.stringify(h.seen)).not.toContain(AGAIN);
   });
-  it("once per run, not once per step", async () => {
-    h.plans.push(ask("Want me to send it?"), { action: "scroll", direction: "down", say: "" }, ask("Should I send it?"), clickOn("1"));
+  it("P1: a question after other steps is passed on the same way", async () => {
+    h.plans.push({ action: "scroll", direction: "down", say: "" }, ask("Should I send it?"), clickOn("1"));
     const r = await web("send the third parcel", yes());
     expect(r).toMatchObject({ status: "ask", text: "Should I send it?" });
     expect(h.clicks).toEqual([]);
+    expect(h.seen.length).toBe(2);
+  });
+  it.each([
+    ["Want me to send it?", "Should I email Carol as well?", "Send"],
+    ["Want me to send it?", "Want me to send Carol a copy too?", "Send"],
+    ["Want me to send it?", "Want me to send this one from your other account?", "Send"],
+    ["Want me to delete this draft?", "Want me to delete the whole thread with Professor Lee?", "Delete"],
+    ["Want me to buy the basic plan?", "Want me to buy the premium plan instead?", "Buy now"],
+  ])("P1: approved '%s', the planner asks '%s': never answered for them", async (approved, q, label) => {
+    page([label]);
+    h.plans.push(ask(q), clickOn("1"));
+    const r = await web("handle the thing", yes(approved));
+    expect(r).toMatchObject({ status: "ask", text: q });
+    expect(h.clicks).toEqual([]);
+    expect(h.seen.length).toBe(1);
   });
   it.each(["Who should it go to?", "What should the subject say?", "Which account should I use?"])("a missing fact ('%s') is passed on at once", async (q) => {
     h.plans.push(ask(q), clickOn("1"));
@@ -614,6 +632,308 @@ describe("G5: Enter is held like a click", () => {
     const keys: string[] = [];
     await runWebTask(task, [], () => {}, () => false, async (k) => void keys.push(k));
     expect(keys).toEqual([]);
+  });
+});
+
+// =====================================================================================================================
+// Round 3, P2 to P4, P10: commits and key presses
+// =====================================================================================================================
+type E = { id: string; tag: string; role?: string; type?: string; label: string; editable?: boolean };
+const R = { x: 1, y: 1, w: 1, h: 1 };
+const dom = (els: E[], focused: string | null = null, url = MAIL) => void (h.snap = { url, focused, elements: els.map((e) => ({ inView: true, rect: R, ...e })) } as typeof h.snap);
+const btn = (id: string, label: string, role = "button"): E => ({ id, tag: "div", role, label });
+const box = (id: string, label = "Message Body"): E => ({ id, tag: "div", role: "textbox", label, editable: true });
+const SEND = "Send \u202a(\u2318Enter)\u202c";
+const compose = (focused: string | null = "1", url = MAIL) => dom([box("1"), btn("2", SEND), btn("3", "More send options")], focused, url);
+const key = (keys: string) => ({ action: "key", keys, say: "" });
+const scroll = { action: "scroll", direction: "down", say: "" };
+const asIs = async (task: string) => {
+  const { runWebTask } = await import("../src/main/webagent");
+  const keys: string[] = [];
+  const r = await runWebTask(task, [], () => {}, () => false, async (k) => (keys.push(k), h.onKey?.(k), undefined));
+  return { ...r, keys } as { status: string; text: string; keys: string[] };
+};
+const remembered = async (name: string, steps: unknown[]) => {
+  const { saveRecipe } = await import("../src/main/recipes");
+  const task = `${name} ${fresh()}`;
+  for (let i = 0; i < 2; i++) saveRecipe(task, steps as Parameters<typeof saveRecipe>[1]);
+  return task;
+};
+const rclick = (label: string) => ({ action: "click", el: { tag: "div", role: "button", label } });
+const throwFirstClick = () => {
+  let n = 0;
+  h.onBridge = (cmd) => {
+    if (cmd === "click" && !n++) throw new Error("Chrome didn't answer (click)");
+  };
+};
+
+describe("P2: a commit counts before it is sent, and never happens twice on one yes", () => {
+  it.each([
+    ["send", "Want me to send it?", "Send"],
+    ["delete", "Should I delete it?", "Delete"],
+    ["save", "Want me to save it?", "Save"],
+    ["post", "Want me to post it?", "Post"],
+  ])("%s: the click landed but the bridge threw: not clicked again", async (_c, q, label) => {
+    page([label, "Compose"]);
+    throwFirstClick();
+    h.plans.push(clickOn("1"), scroll, clickOn("1"));
+    const r = await web("do that one chore", yes(q));
+    expect(h.clicks.length).toBe(1);
+    expect(r.status).toBe("ask");
+  });
+  it.each([
+    ["Should I delete it?", "Delete"],
+    ["Want me to save it?", "Save"],
+    ["Want me to post it?", "Post"],
+  ])("approved '%s': a second %s in the same run is held", async (q, label) => {
+    page([label, "Compose"]);
+    h.plans.push(clickOn("1"), scroll, clickOn("1"));
+    const r = await web("do the double chore", yes(q));
+    expect(h.clicks.length).toBe(1);
+    expect(r.status).toBe("ask");
+  });
+  it("a new yes allows one more", async () => {
+    page(["Send", "Compose"]);
+    throwFirstClick();
+    h.plans.push(clickOn("1"), scroll, clickOn("1"));
+    const task = `send the retry note ${fresh()}`;
+    const r = await asIs(`${task}${yes("Want me to send it?")}`);
+    expect(h.clicks.length).toBe(1);
+    h.onBridge = null;
+    h.plans.length = 0;
+    h.plans.push(clickOn("1"));
+    await asIs(`${task}${yes(r.text)}`);
+    expect(h.clicks.length).toBe(2);
+  });
+  it("memory clicked Send, its next step is missing, the planner sends again: held", async () => {
+    const task = await remembered("send the weekly hello", [rclick("Send"), rclick("Got it")]);
+    page(["Send"]);
+    h.plans.push(clickOn("1"));
+    const r = await asIs(`${task}${yes("Want me to send it?")}`);
+    expect(h.clicks.length).toBe(1);
+    expect(r.status).toBe("ask");
+  });
+  it("memory holding two Send clicks sends once", async () => {
+    const task = await remembered("send the doubled hello", [rclick("Send"), rclick("Send")]);
+    page(["Send"]);
+    await asIs(`${task}${yes("Want me to send it?")}`);
+    expect(h.clicks.length).toBe(1);
+  });
+  it("memory's Send click threw: it still counts", async () => {
+    const task = await remembered("send the thrown hello", [rclick("Send")]);
+    page(["Send"]);
+    throwFirstClick();
+    h.plans.push(clickOn("1"));
+    const r = await asIs(`${task}${yes("Want me to send it?")}`);
+    expect(h.clicks.length).toBe(1);
+    expect(r.status).toBe("ask");
+  });
+  it("memory sent with cmd+enter, then its next step is missing: the planner's Send is held", async () => {
+    const task = await remembered("send the keyed hello", [{ action: "key", keys: "cmd+enter" }, rclick("Got it")]);
+    compose();
+    h.plans.push(clickOn("2"));
+    const r = await asIs(`${task}${yes("Want me to send it?")}`);
+    expect(r.keys.length).toBe(1);
+    expect(h.clicks).toEqual([]);
+    expect(r.status).toBe("ask");
+  });
+  it("cmd+enter twice on one yes: pressed once", async () => {
+    compose();
+    h.plans.push(key("cmd+enter"), scroll, key("cmd+enter"));
+    const r = await web("send the keyed note", yes("Want me to send it?"));
+    expect(r.keys).toEqual(["cmd+enter"]);
+    expect(r.status).toBe("ask");
+  });
+  it("a send key that threw still counts", async () => {
+    compose();
+    h.onKey = () => {
+      throw new Error("keys failed");
+    };
+    h.plans.push(key("cmd+enter"), clickOn("2"));
+    const r = await web("send the thrown key note", yes("Want me to send it?"));
+    expect(h.clicks).toEqual([]);
+    expect(r.status).toBe("ask");
+  });
+});
+
+describe("P3: Enter and Space look at the page right before the key", () => {
+  it.each(["enter", "space", "return"])("tab, then %s in ONE plan, focus now on Send, no yes: held", async (k) => {
+    compose("1");
+    h.onKey = (p) => void (p === "tab" && ((h.snap as { focused?: string | null }).focused = "2"));
+    h.plans.push([key("tab"), key(k)]);
+    const r = await web("write to sam");
+    expect(r.keys).toEqual(["tab"]);
+    expect(r.status).toBe("ask");
+    expect(r.text).toMatch(/send/i);
+  });
+  it.each(["enter", "space"])("tab, then %s, and focus is now unknown: held", async (k) => {
+    compose("1");
+    h.onKey = (p) => void (p === "tab" && ((h.snap as { focused?: string | null }).focused = null));
+    h.plans.push([key("tab"), key(k)]);
+    const r = await web("write to sam");
+    expect(r.keys).toEqual(["tab"]);
+    expect(r.status).toBe("ask");
+  });
+  it("the page moves focus onto Send by itself after the plan was made: held", async () => {
+    compose("1");
+    let reads = 0;
+    h.onBridge = (cmd) => void (cmd === "snapshot" && ++reads > 1 && ((h.snap as { focused?: string | null }).focused = "2"));
+    h.plans.push(key("enter"));
+    const r = await web("write to sam");
+    expect(r.keys).toEqual([]);
+  });
+  it("the page can't be read right before the key: not pressed", async () => {
+    compose("1");
+    let reads = 0;
+    h.onBridge = (cmd) => {
+      if (cmd === "snapshot" && ++reads > 1) throw new Error("Chrome didn't answer (snapshot)");
+    };
+    h.plans.push(key("enter"));
+    const r = await web("write to sam");
+    expect(r.keys).toEqual([]);
+  });
+  it.each(["enter+cmd", "cmd+enter+", "command enter", "enter+command", "Cmd + Return", "return+meta", "ctrl+shift+enter", "enter+ctrl"])("'%s' in a compose, no yes: not pressed, he asks", async (k) => {
+    compose("1");
+    h.plans.push(key(k));
+    const r = await web("write to sam");
+    expect(r.keys).toEqual([]);
+    expect(r.status).toBe("ask");
+  });
+  it.each(["enter", "space", "enter+cmd"])("'%s' with unknown focus on a page with Send: held", async (k) => {
+    compose(null);
+    h.plans.push(key(k));
+    const r = await web("write to sam");
+    expect(r.keys).toEqual([]);
+    expect(r.status).toBe("ask");
+  });
+  it.each(["enter", "space"])("'%s' with unknown focus and no button at all: held", async (k) => {
+    dom([box("1")], null, "https://forms.example.com/a");
+    h.plans.push(key(k));
+    const r = await web("fill the form");
+    expect(r.keys).toEqual([]);
+    expect(r.status).toBe("ask");
+  });
+  it.each(["enter", "space"])("'%s' on a focused commit menu item: held", async (k) => {
+    dom([box("1"), btn("2", "Schedule send", "menuitem")], "2");
+    h.plans.push(key(k));
+    const r = await web("write to sam");
+    expect(r.keys).toEqual([]);
+    expect(r.status).toBe("ask");
+  });
+  it.each(["enter", "space", "command enter"])("quiz: type, then '%s', nothing focused: the graded stop line", async (k) => {
+    dom([{ id: "1", tag: "input", type: "text", label: "Answer 1" }, { id: "2", tag: "button", label: "Submit Quiz" }], null, "https://tcu.brightspace.com/d2l/lms/quizzing/user/attempt");
+    h.plans.push([{ action: "type", id: "1", text: "42", say: "" }, key(k)]);
+    const r = await web("fill in my quiz", yes("Should I submit it?"));
+    expect(r.keys).toEqual([]);
+    expect(r).toMatchObject({ status: "ask", text: TURN_IN_LINE });
+  });
+  it.each(["Send", SEND])("a newline in the known message box is typing (Send button '%s')", async (label) => {
+    dom([box("1"), btn("2", label)], "1");
+    h.plans.push(key("enter"));
+    expect((await web("write to sam")).keys).toEqual(["enter"]);
+  });
+  it("a newline in a known textarea on a school site is typing, even with Submit on the page", async () => {
+    dom([{ id: "1", tag: "textarea", label: "Your response" }, { id: "2", tag: "button", label: "Submit Assignment" }], "1", D2L);
+    h.plans.push(key("enter"));
+    expect((await web("add a line break")).keys).toEqual(["enter"]);
+  });
+  it("PINS: cmd+enter in that textarea is never pressed", async () => {
+    dom([{ id: "1", tag: "textarea", label: "Your response" }, { id: "2", tag: "button", label: "Submit Assignment" }], "1", D2L);
+    h.plans.push(key("cmd+enter"));
+    const r = await web("add a line break", yes("Should I submit it?"));
+    expect(r.keys).toEqual([]);
+    expect(r.text).toBe(TURN_IN_LINE);
+  });
+  it("PINS: a focused search box keeps Enter", async () => {
+    dom([{ id: "1", tag: "input", type: "search", label: "Search mail" }, btn("2", "Send")], "1");
+    h.plans.push(key("enter"));
+    expect((await web("find the note")).keys).toEqual(["enter"]);
+  });
+  it("PINS: Enter in a chat box sends, so it is held", async () => {
+    dom([{ id: "1", tag: "textarea", label: "Text message" }], "1", "https://messages.google.com/web/conversations/1");
+    h.plans.push(key("enter"));
+    expect((await web("text sam")).keys).toEqual([]);
+  });
+  it.each(["enter+cmd", "command enter"])("a remembered '%s' is not replayed without a yes", async (k) => {
+    const task = await remembered("fire off the odd key note", [{ action: "key", keys: k }]);
+    compose("1");
+    expect((await asIs(task)).keys).toEqual([]);
+  });
+  it("a remembered tab, enter: the page is read again, Enter on Send is not replayed", async () => {
+    const task = await remembered("fire off the tab note", [{ action: "key", keys: "tab" }, { action: "key", keys: "enter" }]);
+    compose("1");
+    h.onKey = (p) => void (p === "tab" && ((h.snap as { focused?: string | null }).focused = "2"));
+    expect((await asIs(task)).keys).toEqual(["tab"]);
+  });
+});
+
+describe("P4: Schedule send and Send later are a send, with their own question", () => {
+  const LATER = ["Schedule send", "Send later"];
+  it.each(LATER)("'%s' with no yes: the question says send and later/schedule, never 'save it'", async (label) => {
+    page([label]);
+    h.plans.push(clickOn("1"));
+    const r = await web("write to sam");
+    expect(h.clicks).toEqual([]);
+    expect(r.status).toBe("ask");
+    expect(r.status === "ask" && r.text).toMatch(/send/i);
+    expect(r.status === "ask" && r.text).toMatch(/schedul|later/i);
+    expect(r.status === "ask" && r.text).not.toMatch(/save it/i);
+  });
+  it.each(LATER.flatMap((l) => [[l, "Want me to save it?"], [l, "Want me to save the draft?"], [l, "Want me to send it?"]]))("'%s' is not allowed by a yes to '%s'; its own yes clicks it once", async (label, q) => {
+    page([label]);
+    h.plans.push(clickOn("1"));
+    const task = `write to sam ${fresh()}`;
+    const r = await asIs(`${task}${yes(q)}`);
+    expect(h.clicks).toEqual([]);
+    expect(r.status).toBe("ask");
+    expect(r.text).toMatch(/schedul|later/i);
+    h.plans.length = 0;
+    h.plans.push(clickOn("1"));
+    await asIs(`${task}${yes(r.text)}`);
+    expect(clickedLabels()).toEqual([label]);
+  });
+  it.each(LATER)("a remembered '%s' is not replayed on a yes to save", async (label) => {
+    const task = await remembered("schedule the hello", [rclick(label)]);
+    page([label]);
+    await asIs(`${task}${yes("Want me to save it?")}`);
+    expect(h.clicks).toEqual([]);
+  });
+});
+
+describe("P10: the web plan log has no query", () => {
+  it("page URL and a planned URL are cut to origin + path", async () => {
+    dom([box("1")], "1", "https://mail.google.com/mail/u/0/?fs=1&to=bob@x.com&su=zebra&body=walrus&tf=cm#frag-giraffe");
+    h.plans.push([{ action: "navigate", url: "https://example.com/find?q=walrus&who=bob@x.com", say: "" }]);
+    await web("look it up");
+    const plans = h.logs.filter((l) => l[0] === "web" && l[1] === "plan");
+    expect(plans.length).toBeGreaterThan(0);
+    const all = JSON.stringify(plans);
+    for (const x of ["bob@x.com", "zebra", "walrus", "giraffe", "?"]) expect(all, x).not.toContain(x);
+    expect(all).toContain("https://mail.google.com/mail/u/0/");
+  });
+});
+
+describe("P6: more than 5 recipients: he never offers to send", () => {
+  const TOO_MANY = "That's a lot of people. Check it and hit Send yourself.";
+  const six = ["a@x.com", "b@x.com", "c@x.com", "d@x.com", "e@x.com", "f@x.com"];
+  it.each([false, true])("a new draft to six (Gmail API = %s): the line, no question, nothing to say yes to", async (gmailApi) => {
+    const w = await world({ to: six.join(", "), gmailApi });
+    const r = await w.draft(`email ${six.join(" and ")} saying hi`);
+    expect(r.text).toContain(TOO_MANY);
+    expect(r.text).not.toMatch(/Want me to send/);
+    expect(r.draftId).toBeUndefined();
+    expect(!!r.sendable).toBe(false);
+    expect(!!r.later).toBe(false);
+    await w.sendOpen(r.askId);
+    expect(w.g.sendClicks).toBe(0);
+  });
+  it("PINS: five are offered and every one is read", async () => {
+    const five = six.slice(0, 5);
+    const w = await world({ to: five.join(", ") });
+    const r = await w.draft(`email ${five.join(" and ")} saying hi`);
+    expect(r.sendable).toBe(true);
+    for (const a of five) expect(r.text).toContain(a);
+    expect(r.text).toMatch(/Want me to send it\?$/);
   });
 });
 

@@ -16,6 +16,7 @@ import * as commands from "../src/renderer/commands";
 import { parseGoogle } from "../src/renderer/decide";
 import { AUTO_GO_CHANGE_MS, AUTO_GO_MS, autoGoMs, cardStep, type Card } from "../src/renderer/listenFlow";
 import { ProgressWatch } from "../src/renderer/progressLine";
+import { speechChunks } from "../src/main/speechChunks";
 import { APP, declOf, evalApp, flush, hear, mount, namedLine, pttLine, roads, roomLine, sayLine, setMode, settle, type World } from "./liveAppHarness";
 
 const NOTHING = "I don't have an email ready to send. Who should I write to?";
@@ -843,4 +844,409 @@ describe("G12: no log carries the address, subject or question", () => {
     const logs = JSON.stringify(w.calls("bb"));
     for (const x of [ME, "zebra budget"]) expect(logs).not.toContain(x);
   });
+});
+
+// =====================================================================================================================
+// Round 3, P5 and P6: App's own say() and hush() on a fake voice. A question counts only if he finished saying it.
+//   the fake tts: play(text, onStart) resolves (undefined) when said or when stop() cuts it; a failed voice rejects
+// =====================================================================================================================
+const realVoice = (w: World) => {
+  const v = { played: [] as string[], hold: null as null | ((t: string) => boolean), fail: null as null | ((t: string) => boolean), waiting: [] as (() => void)[] };
+  const tts = {
+    play: (text: string, onStart?: () => void) => {
+      v.played.push(text);
+      if (v.fail?.(text)) return Promise.reject(new Error("voice failed"));
+      onStart?.();
+      return v.hold?.(text) ? new Promise<void>((r) => v.waiting.push(r)) : Promise.resolve();
+    },
+    stop: () => void v.waiting.splice(0).forEach((r) => r()),
+    prefetch: () => {},
+  };
+  delete w.env.say;
+  delete w.env.hush;
+  Object.assign(w.env, { inClassRef: { current: false }, homeQuietUntil: { current: 0 }, tts, sleep: async () => {} });
+  const from = APP.indexOf("const say = useCallback(") + "const say = useCallback(".length;
+  const say = evalApp(APP.slice(from, APP.indexOf("}, []);", from) + 1), w.env, w.missing) as (...a: unknown[]) => Promise<void>;
+  w.env.say = (...a: unknown[]) => (w.log.push({ what: "say", args: a }), say(...a));
+  w.env.hush = evalApp(declOf("hush")!.replace(/^const hush = /, "").replace(/;\s*$/, ""), w.env, w.missing);
+  return v;
+};
+const voiced = async (draft: Reply = WEB) => {
+  const w = await world({ draft });
+  return { w, v: realVoice(w) };
+};
+const cutOff = {
+  "the student talks over him": (w: World) => (w.e as unknown as { onBargeIn: () => void }).onBargeIn(),
+  "he is hushed": (w: World) => (w.env.hush as () => void)(),
+};
+
+describe("P5: a send question counts only if he finished saying it", () => {
+  const cut = async (how: keyof typeof cutOff, draft: Reply = WEB) => {
+    const { w, v } = await voiced(draft);
+    v.hold = (t) => /send it\?|to send/i.test(t);
+    await press(w, DRAFT_LINE);
+    expect(v.played.length, `he is saying it: ${roads(w)}`).toBeGreaterThan(0);
+    await later(700);
+    cutOff[how](w);
+    await flush();
+    v.hold = null;
+    await later(1_000);
+    return { w, v };
+  };
+  it("PINS: said to the end, a yes sends", async () => {
+    const { w } = await voiced();
+    await press(w, DRAFT_LINE);
+    await press(w, "yes");
+    expect(sends(w).length, roads(w)).toBe(1);
+  });
+  for (const how of Object.keys(cutOff) as (keyof typeof cutOff)[]) {
+    it.each(["send it", "yes send it"])(`${how}: '%s' re-reads and does not send; then a yes does`, async (line) => {
+      const { w } = await cut(how);
+      await press(w, line);
+      nothingWent(w);
+      expect(said(w).at(-1)).toMatch(REREAD);
+      await press(w, "yes");
+      expect(sends(w).length, roads(w)).toBe(1);
+    });
+    it(`${how}: a bare 'yes' sends nothing`, async () => {
+      const { w } = await cut(how);
+      await press(w, "yes");
+      nothingWent(w);
+    });
+    it(`${how} (Gmail API): 'send it' re-reads, nothing goes`, async () => {
+      const { w } = await cut(how, API2);
+      await press(w, "send it");
+      nothingWent(w);
+      expect(said(w).at(-1)).toMatch(/^Your email to bob@x\.com, subject "?Hi"?\. Send it\?$/);
+    });
+  }
+  it("the re-read is cut off too: asked again, still nothing sent", async () => {
+    const { w, v } = await cut("he is hushed");
+    v.hold = (t) => /Send it\?/.test(t);
+    await press(w, "send it");
+    cutOff["he is hushed"](w);
+    await flush();
+    v.hold = null;
+    await press(w, "send it");
+    nothingWent(w);
+    expect(said(w).filter((s) => REREAD.test(s)).length).toBe(2);
+    await press(w, "yes");
+    expect(sends(w).length, roads(w)).toBe(1);
+  });
+  it("the voice fails: not asked; the next 'send it' re-reads", async () => {
+    const { w, v } = await voiced();
+    v.fail = (t) => /Want me to send it/.test(t);
+    await press(w, DRAFT_LINE);
+    v.fail = null;
+    await press(w, "send it");
+    nothingWent(w);
+    expect(said(w).at(-1)).toMatch(REREAD);
+    await press(w, "yes");
+    expect(sends(w).length, roads(w)).toBe(1);
+  });
+  it.each([
+    ["his voice is off", (w: World) => void (w.env.voiceRef.current = false)],
+    ["class is on (shown, not spoken)", (w: World) => void (w.env.inClassRef.current = true)],
+  ])("%s: neither 'yes' nor 'send it' sends", async (_n, mute) => {
+    const { w } = await voiced();
+    mute(w);
+    await press(w, DRAFT_LINE);
+    await press(w, "yes");
+    await press(w, "send it");
+    nothingWent(w);
+  });
+});
+
+describe("P6: a send question is spoken in full", () => {
+  const FIVE = ["ann@tcu.edu", "a.b@cs.tcu.edu", "professor.weltman@tcu.edu", "dan@tcu.edu", "eve@cs.tcu.edu"];
+  const ASK5 = `It's written and open in Gmail, to ${FIVE.join(", ")}, subject "zebra budget for the spring. Draft two". Want me to send it?`;
+  const whole = (v: { played: string[] }, from = 0) => v.played.slice(from).join(" ");
+  const inFull = (spoken: string, end: RegExp) => {
+    for (const a of FIVE) expect(spoken, spoken).toContain(a);
+    expect(spoken).toMatch(end);
+  };
+  it("the first question: every recipient, then the question", async () => {
+    const { w, v } = await voiced({ ...WEB, to: FIVE.join(", "), text: ASK5 });
+    await press(w, DRAFT_LINE);
+    inFull(whole(v), /Want me to send it\?$/);
+  });
+  it("the re-read", async () => {
+    const { w, v } = await voiced({ ...WEB, to: FIVE.join(", "), text: ASK5 });
+    await press(w, DRAFT_LINE);
+    await later(3 * 60_000);
+    const from = v.played.length;
+    await press(w, "send it");
+    inFull(whole(v, from), /Send it\?$/);
+  });
+  it("'It's to ... now.'", async () => {
+    const text = `It's to ${FIVE.join(", ")} now. Want me to send it?`;
+    const w = await world({ sendOpen: { ok: false, askId: "q2", changedTo: FIVE.join(", "), text } });
+    const v = realVoice(w);
+    await press(w, DRAFT_LINE);
+    const from = v.played.length;
+    await press(w, "yes");
+    inFull(whole(v, from), /Want me to send it\?$/);
+  });
+  it.each(["jake@tcu.edu", "a.b@cs.tcu.edu", "professor.weltman@cs.tcu.edu"])("the voice pieces never split %s", (a) => {
+    for (const line of [`It's written and open in Gmail, to ${a}, subject "Hi". Want me to send it?`, `It's to ann@tcu.edu, ${a} now. Want me to send it?`, `Your email to ${a}, subject "Hi". Send it?`]) {
+      const parts = speechChunks(line);
+      expect(parts.some((p) => p.includes(a)), JSON.stringify(parts)).toBe(true);
+    }
+  });
+});
+
+// =====================================================================================================================
+// Round 3, P7: a bare yes goes to the LAST question he finished saying. P8: no line count never skips the checks.
+// =====================================================================================================================
+const TIMED_OUT = "That question timed out. Tell me again what you want.";
+/** App's real runTask over a recorded milo.task: the first run asks `question`. */
+const realTask = (w: World, question: string) => {
+  delete w.env.runTask;
+  w.env.moveTo = async () => {};
+  w.env.home = () => ({ x: 0, y: 0 });
+  const tasks: string[] = [];
+  const milo = (w.env.window as { milo: Record<string, unknown> }).milo;
+  milo.handsAccess = async () => true;
+  milo.task = async (t: string) => (tasks.push(t), tasks.length === 1 ? { ok: true, status: "ask", text: question } : { ok: true, status: "done", text: "Done." });
+  return { tasks, start: () => (evalApp("runTask", w.env, w.missing) as (t: string) => Promise<boolean>)("clean up my inbox") };
+};
+const taskQ = async (w: World, question: string) => {
+  const t = realTask(w, question);
+  await t.start();
+  await finish(w);
+  return t.tasks;
+};
+/** App's own job listener (window.milo.onJob in App.tsx): a job that needs the student says its question. */
+const jobWorld = (w: World) => {
+  const open = APP.indexOf("(", APP.indexOf("window.milo.onJob(") );
+  let depth = 0;
+  let end = open;
+  for (; end < APP.length; end++) {
+    if (APP[end] === "(") depth++;
+    else if (APP[end] === ")" && !--depth) break;
+  }
+  w.env.jobRef = { current: null };
+  w.env.setJob = (j: unknown) => void (w.env.jobRef.current = j);
+  w.env.setWorking = () => {};
+  const milo = (w.env.window as { milo: Record<string, unknown> }).milo;
+  milo.jobResume = async (...a: unknown[]) => void w.log.push({ what: "jobResume", args: a });
+  const onJob = evalApp(APP.slice(open + 1, end), w.env, w.missing) as (j: unknown) => void;
+  return async (question: string) => {
+    onJob({ id: "j1", status: "needs_you", question, steps: [], updatedAt: Date.now() });
+    await flush();
+  };
+};
+const resumes = (w: World) => w.calls("jobResume");
+const ORDER = "Want me to place the order?";
+const ORDER_SAID = `${ORDER} Say yes to go ahead.`;
+const DELETE = "Want me to delete all 214 emails?";
+const homework = (w: World) => [w.calls("startHomework"), w.calls("doItForMe"), w.calls("teachFirst")].flat();
+const offerQ = async (w: World) => {
+  w.env.offerRef.current = { item: { title: "Essay 2", course: "English", due: "" }, at: Date.now(), mode: "full" };
+  await w.env.say("Essay 2 is due tomorrow. Want to do it together?");
+};
+
+describe("P7: a bare yes goes to the last question he finished saying", () => {
+  it("PINS: a job question said last: 'yes' goes on with the job", async () => {
+    const w = await world();
+    await jobWorld(w)(ORDER);
+    await press(w, "yes");
+    expect(resumes(w), roads(w)).toEqual([[true]]);
+  });
+  it.each([["web", WEB, [1, 0]], ["Gmail API", API2, [0, 1]]])("job question, then the %s email question: 'yes' sends, the job waits", async (_n, draft, want) => {
+    const w = await world({ draft });
+    const job = jobWorld(w);
+    await job(ORDER);
+    await later(60_000);
+    await press(w, DRAFT_LINE);
+    await press(w, "yes");
+    expect(resumes(w), roads(w)).toEqual([]);
+    expect([sends(w).length, apiSends(w).length]).toEqual(want);
+  });
+  it("email question, then a job question: 'yes' is the job's, nothing is sent", async () => {
+    const w = await world();
+    const job = jobWorld(w);
+    await press(w, DRAFT_LINE);
+    await later(5_000);
+    await job(ORDER);
+    await press(w, "yes");
+    nothingWent(w);
+    expect(resumes(w), roads(w)).toEqual([[true]]);
+  });
+  it("a job question, then other talk: 'yes' does nothing to the job", async () => {
+    const w = await world();
+    await jobWorld(w)(ORDER);
+    await otherTalk(w);
+    await press(w, "yes");
+    expect(resumes(w), roads(w)).toEqual([]);
+  });
+  it("a task question, then other talk: 'yes' does not run the task", async () => {
+    const w = await world();
+    const tasks = await taskQ(w, DELETE);
+    await otherTalk(w);
+    await press(w, "yes");
+    expect(tasks.length, roads(w)).toBe(1);
+  });
+  it("a job question, then a task question: 'yes' is the task's", async () => {
+    const w = await world();
+    const job = jobWorld(w);
+    await job(ORDER);
+    await later(2_000);
+    const tasks = await taskQ(w, DELETE);
+    await press(w, "yes");
+    expect(resumes(w), roads(w)).toEqual([]);
+    expect(tasks.length).toBe(2);
+  });
+  it("a task question, then a job question: 'yes' is the job's", async () => {
+    const w = await world();
+    const job = jobWorld(w);
+    const tasks = await taskQ(w, DELETE);
+    await later(2_000);
+    await job(ORDER);
+    await press(w, "yes");
+    expect(tasks.length, roads(w)).toBe(1);
+    expect(resumes(w)).toEqual([[true]]);
+  });
+  it("a task question, then the email question: 'yes' sends, the task is not run", async () => {
+    const w = await world();
+    const tasks = await taskQ(w, DELETE);
+    await press(w, DRAFT_LINE);
+    await press(w, "yes");
+    expect(tasks.length, roads(w)).toBe(1);
+    expect(sends(w).length).toBe(1);
+  });
+  it("an offer, then the email question: 'yes' sends, no homework starts", async () => {
+    const w = await world();
+    await offerQ(w);
+    await later(5_000);
+    await press(w, DRAFT_LINE);
+    await press(w, "yes");
+    expect(homework(w), roads(w)).toEqual([]);
+    expect(sends(w).length).toBe(1);
+  });
+  it("the email question, then an offer: 'yes' is the offer's", async () => {
+    const w = await drafted();
+    await later(5_000);
+    await offerQ(w);
+    await press(w, "yes");
+    nothingWent(w);
+    expect(homework(w).length, roads(w)).toBe(1);
+  });
+  it("an event question that lapsed takes the yes with it", async () => {
+    const w = await world();
+    await press(w, EVENT_LINE);
+    await later(65_000);
+    await press(w, "yes");
+    nothingWent(w);
+    expect(said(w), roads(w)).toContain(TIMED_OUT);
+    expect(w.calls("runTask")).toEqual([]);
+    expect(w.calls("getRoute")).toEqual([]);
+  });
+  it("an older task question never gets the yes of a lapsed event", async () => {
+    const w = await world();
+    const tasks = await taskQ(w, DELETE);
+    await later(10_000);
+    await press(w, EVENT_LINE);
+    await later(65_000);
+    await press(w, "yes");
+    nothingWent(w);
+    expect(tasks.length, roads(w)).toBe(1);
+    expect(said(w)).toContain(TIMED_OUT);
+  });
+  it("PINS: 'send it' never adds a waiting event", async () => {
+    const w = await world();
+    await press(w, EVENT_LINE);
+    await press(w, "send it");
+    nothingWent(w);
+  });
+});
+
+describe("P7: task and job yes only for a line that STARTED after he finished asking", () => {
+  const early = async (line: string, question: string, spoken: string, ask: (w: World) => void) => {
+    const w = await world();
+    let done!: () => void;
+    const until = new Promise<void>((r) => (done = r));
+    speaks(w, { line: spoken, until });
+    ask(w);
+    await flush();
+    await later(3_000);
+    await setMode(w.e, "once", { auto: true });
+    await flush();
+    const i = n(w);
+    w.e.claim();
+    sayLine(w.e);
+    await flush();
+    await later(500);
+    done();
+    await flush();
+    await later(1_000);
+    await hear(w, i, line);
+    await finish(w);
+    expect(said(w), question).toContain(spoken);
+    return w;
+  };
+  it.each([["yes", DELETE], ["yes", "Want me to send it?"], ["send it", "Want me to send it?"]])("task: '%s' begun while he asks '%s': nothing runs", async (line, q) => {
+    let tasks: string[] = [];
+    await early(line, q, q, (w) => {
+      const t = realTask(w, q);
+      tasks = t.tasks;
+      void t.start();
+    });
+    expect(tasks.length).toBe(1);
+  });
+  it.each(["yes", "send it"])("job: '%s' begun while he asks: the job waits", async (line) => {
+    const q = "Want me to send it?";
+    const w = await early(line, q, `${q} Say yes to go ahead.`, (w) => void jobWorld(w)(q));
+    expect(resumes(w), roads(w)).toEqual([]);
+  });
+  const unknownStart = async (w: World) => {
+    await later(10_000);
+    (w.e.onTranscript as (...a: unknown[]) => void)("yes", true, false, new ArrayBuffer(0), false, undefined);
+    await finish(w);
+  };
+  it("task: a yes with no known start runs nothing", async () => {
+    const w = await world();
+    const tasks = await taskQ(w, DELETE);
+    await unknownStart(w);
+    expect(tasks.length, roads(w)).toBe(1);
+  });
+  it("job: a yes with no known start resumes nothing", async () => {
+    const w = await world();
+    await jobWorld(w)(ORDER);
+    expect(said(w)).toContain(ORDER_SAID);
+    await unknownStart(w);
+    expect(resumes(w), roads(w)).toEqual([]);
+  });
+});
+
+describe("P8: a waiting thing with no line count is not a question he asked", () => {
+  it.each([
+    ["Gmail-API draft", { kind: "send", draftId: "d9" }],
+    ["web draft", { kind: "send_open", askId: "q9" }],
+    ["event", { kind: "event", ev: { title: "Dinner", start: "2026-12-25T19:00" } }],
+  ])("%s: a pressed 'yes' does nothing", async (_n, held) => {
+    const w = await world();
+    w.env.pendingGoogle.current = { ...held, at: Date.now(), born: Date.now() };
+    await press(w, "yes");
+    nothingWent(w);
+  });
+});
+
+// =====================================================================================================================
+// Round 3, P10 and P11
+// =====================================================================================================================
+describe("P10: talking over him logs only the length of a private line", () => {
+  it.each([ASK.replace("to you", "to bob@x.com"), 'Your email to bob@x.com, subject "zebra budget". Send it?', ASK])("%s", async (line) => {
+    const w = await world();
+    w.env.lastSaid.current = line;
+    (w.e as unknown as { onBargeIn: () => void }).onBargeIn();
+    const logs = w.calls("bb").filter((a) => a[0] === "interrupted_by_voice");
+    expect(logs.length).toBe(1);
+    for (const x of ["bob@x.com", "zebra"]) expect(JSON.stringify(logs)).not.toContain(x);
+  });
+});
+
+describe("P11: digits and symbols are not 'send it'", () => {
+  it.each(["send it @ 5", "send it 5:00", "send it 2", "send it at 5", "send it #2", "send it 12/24", "send it & Bob", "send it + Bob"])("not: %s", (t) => expect(commands.isSendIt(t)).toBe(false));
+  it.each(["Send it!", "Send it...", "Yes, send it.", "“send it”"])("PINS: %s", (t) => expect(commands.isSendIt(t)).toBe(true));
 });

@@ -78,7 +78,7 @@ describe("the normal send", () => {
     expect(click.id).toBe(button.dataset.miloId);
     for (const c of g.calls.filter((x) => x.cmd === "gmail_compose")) expect(c.args.tabId).toBe(TAB);
   });
-  it.each(["closed", "slow_sent"] as const)("confirmed when the compose is %s", async (after) => {
+  it.each(["slow_sent"] as const)("confirmed when the compose is %s", async (after) => {
     const { g, sent, send } = await setup({ after });
     expect(await send()).toMatchObject({ ok: true, text: "Sent." });
     expect(g.sendClicks).toBe(1);
@@ -294,6 +294,105 @@ describe("unconfirmed: clicked exactly once", () => {
     expect(out, "still confirming at 3 s").toBeNull();
     await vi.advanceTimersByTimeAsync(6_000);
     expect(out, "done by 9 s").not.toBeNull();
+  });
+});
+
+describe("P9: 'Sent.' only after a click that returned AND Gmail's notice", () => {
+  const through = async (wrap: (g: FakeGmail) => FakeGmail["call"], over: Partial<Compose> = {}) => {
+    const { gmailSender } = await load();
+    const g = new FakeGmail(over);
+    g.tab();
+    const sent: Draft[] = [];
+    const s = gmailSender({ call: wrap(g), sent: (d) => void sent.push(d) });
+    const askId = s.remember({ to: ME, subject: "zebra budget", tabId: TAB, draft: DRAFT_ID });
+    const p = s.send(askId);
+    await vi.advanceTimersByTimeAsync(30_000);
+    return { g, sent, r: await p };
+  };
+  it("the compose tab closes with no notice: not 'Sent.'", async () => {
+    const { g, sent, send } = await setup({ after: "closed" });
+    expect(await send()).toMatchObject({ ok: false, text: UNSURE });
+    expect(g.sendClicks).toBe(1);
+    expect(sent).toEqual([]);
+  });
+  it("the tab closes between the last check and the click: never 'Sent.', no sent entry", async () => {
+    const { g, sent, r } = await through((g) => async (cmd, args) => {
+      if (cmd === "click") g.gone = true;
+      return g.call(cmd, args);
+    });
+    expect(r.ok).toBe(false);
+    expect([GONE, UNSURE]).toContain(r.text);
+    expect(g.sendClicks).toBe(0);
+    expect(sent).toEqual([]);
+  });
+  it("the click lands and then throws, with the notice showing: unsure", async () => {
+    const { g, sent, r } = await through((g) => async (cmd, args) => {
+      const out = await g.call(cmd, args);
+      if (cmd === "click") throw new Error("Chrome didn't answer (click)");
+      return out;
+    });
+    expect(r).toMatchObject({ ok: false, text: UNSURE });
+    expect(g.sendClicks).toBe(1);
+    expect(sent).toEqual([]);
+  });
+  it("the click lands, throws, and the tab is gone: unsure", async () => {
+    const { g, sent, r } = await through((g) => async (cmd, args) => {
+      const out = await g.call(cmd, args);
+      if (cmd === "click") {
+        g.gone = true;
+        throw new Error(`No tab with id: ${TAB}.`);
+      }
+      return out;
+    });
+    expect(r.ok).toBe(false);
+    expect(r.text).toBe(UNSURE);
+    expect(g.sendClicks).toBe(1);
+    expect(sent).toEqual([]);
+  });
+  it("the click throws and nothing shows: never 'Sent.'", async () => {
+    const { g, sent, send } = await setup({ after: "click_throws" });
+    expect(await send()).toMatchObject({ ok: false, text: UNSURE });
+    expect(g.sendClicks).toBe(1);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("P6: more than 5 recipients are never asked about", () => {
+  const LOTS = "That's a lot of people. Check it and hit Send yourself.";
+  const five = ["a@x.com", "b@x.com", "c@x.com", "d@x.com", "e@x.com"];
+  it.each([
+    ["six in To", { to: [ME, ...five] }],
+    ["three each in To and Bcc", { to: [ME, "a@x.com", "b@x.com"], bcc: ["c@x.com", "d@x.com", "e@x.com"] }],
+  ] as [string, Partial<Compose>][])("the draft now has %s: the line, no question, never a click", async (_n, over) => {
+    const { g, askId, send } = await setup(over);
+    const r = await send(askId);
+    expect(r).toMatchObject({ ok: false, text: LOTS });
+    expect(r.changedTo).toBeUndefined();
+    await send(r.askId ?? askId);
+    await send();
+    expect(g.sendClicks).toBe(0);
+  });
+  it("six that were somehow remembered and match: still no click", async () => {
+    const { g, send } = await setup({ to: [ME, ...five] }, { to: [ME, ...five].join(", ") });
+    expect((await send()).ok).toBe(false);
+    expect(g.sendClicks).toBe(0);
+  });
+  it("PINS: five read out are sent", async () => {
+    const all = [ME, ...five.slice(0, 4)];
+    const { g, send } = await setup({ to: all }, { to: all.join(", ") });
+    expect(await send()).toMatchObject({ ok: true, text: "Sent." });
+    expect(g.sendClicks).toBe(1);
+  });
+});
+
+describe("P11: 'with Bob on it' is not self", () => {
+  it.each(["email me with Bob on it", "email me with Professor Lee on it", "send me an email with Bob on it", "email myself with my roommate on it"])("'%s'", async (request) => {
+    const { toSelf } = await load();
+    expect(toSelf(request, "me", "Jake Engstrom")).toBe(false);
+  });
+  it("PINS: 'email me with the reading list' is still self", async () => {
+    const { toSelf } = await load();
+    expect(toSelf("email me with the reading list", "me", "Jake Engstrom")).toBe(true);
   });
 });
 
