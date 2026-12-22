@@ -188,19 +188,20 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
       d.log?.("sweep_read_only", { items: plan.items.length });
     }
     let tried = 0, took = 0;
+    const onCard = (it: T) => (byPlace() && it.place !== undefined ? at.get(it.place) : undefined);
+    // a question already on the card keeps its label there, before anything on this screen is shown
+    for (const it of plan.items) it.label = onCard(it)?.label ?? it.label;
     for (const it of plan.items) {
-      if (byPlace()) {
-        const known = it.place === undefined ? undefined : at.get(it.place);
-        if (known && it.fuller && !it.later) known.answer = it.answer; // it was cut off when he first read it
-        if (known) continue;
-        if (!it.later) it.label = freeLabel(it, plan.items);
-      }
+      const known = onCard(it);
+      if (known && (it.later || !it.fuller)) continue;
+      if (byPlace() && !known && !it.later) it.label = freeLabel(it, plan.items);
       seen.add(it.label);
       if (it.later) continue; // half hidden at the bottom: after the scroll
       if (d.stopped()) return { results, missed: [], stopped: true };
       const ok = await d.fill(it, plan.items);
       if (opt.fill && it.kind !== "none") (tried++, ok && took++);
-      if (byPlace()) recordPlace(it, ok);
+      if (known) Object.assign(known, { answer: it.answer, filled: ok || known.filled }); // it was cut off when he first read it
+      else if (byPlace()) recordPlace(it, ok);
       else record(it, ok);
     }
     // typing went nowhere on the first screen (a viewer that only looks like it has blanks): show answers instead

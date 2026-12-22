@@ -4211,7 +4211,7 @@ export default function App() {
           show({ status: "scrolling" });
           setBox(null);
           const p = at as { x: number; y: number };
-          await window.milo.sweepFill({ label: "next", work: "", answer: "", box: { x: 0, y: 0, width: 0, height: 0 }, kind: "choose", point: null, screen: p });
+          await window.milo.sweepFill({ label: "next", work: "", answer: "", box: { x: 0, y: 0, width: 0, height: 0 }, kind: "choose", point: null, screen: p }, { next: true });
           await sleep(700);
         },
         stopped: () => sweepStop.current,

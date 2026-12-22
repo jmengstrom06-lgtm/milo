@@ -2479,8 +2479,8 @@ async function doTask(task: string) {
 }
 
 // ---------- worksheet sweep -------------------------------------------------------------
-// Where each question of this run is on the page (samePlace.ts). The pictures stay in this Mac's memory and are
-// dropped by a new run, Stop, or 2 minutes after the last look.
+// Where each question of this run is on the page (samePlace.ts), told how Milo moves it (scroll-page, scroll-top, Next).
+// The pictures stay in this Mac's memory and are dropped by a new run, Stop, or 2 minutes after the last look.
 const places = new PlaceMemory();
 type PlaceRun = { id: string; looks: number; typed: boolean };
 let placeRun: PlaceRun | null = null;
@@ -2573,8 +2573,9 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
 
 ipcMain.handle(
   "milo:sweep-fill",
-  async (_e, item: { kind: string; screen: { x: number; y: number } | null; answer: string }) => {
+  async (_e, item: { kind: string; screen: { x: number; y: number } | null; answer: string }, opts?: { next?: boolean }) => {
     if (!item.screen) return { ok: true };
+    if (opts?.next) places.moved({ kind: "next" });
     handsBusy++;
     overlay?.setFocusable(false);
     overlay?.blur();
@@ -2621,6 +2622,7 @@ ipcMain.handle("milo:scroll-top", async () => {
   handsBusy++;
   overlay?.setFocusable(false);
   overlay?.blur();
+  places.moved({ kind: "top" });
   try {
     const wa = screen.getPrimaryDisplay().workArea;
     const area = pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, screen.getPrimaryDisplay().bounds) ? workWindow.box : null) ?? wa;
@@ -2654,6 +2656,9 @@ ipcMain.handle("milo:scroll-page", async (_e, frame?: ScreenRect, up?: boolean) 
     const cy = area!.y + area!.height / 2;
     const amount = Math.max(150, area!.height * 0.55);
     const native = await scrollAt(cx, cy, up ? -amount : amount);
+    // tell the homework memory how the page moved: which way, how far (a Page Down: not known), and where in the picture
+    const { bounds } = screen.getPrimaryDisplay(), pt = before.ok ? before.shot.pxPerPt : 1;
+    places.moved({ kind: up ? "up" : "down", ...(native ? { by: Math.round(amount) } : {}), area: { x: (area!.x - bounds.x) * pt, y: (area!.y - bounds.y) * pt, width: area!.width * pt, height: area!.height * pt } });
     if (!native) {
       await pressKeys("escape"); // older helper: keyboard (leave any text box so the page itself scrolls)
       await pressKeys(up ? "pageup" : "pagedown");
