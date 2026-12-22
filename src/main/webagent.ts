@@ -7,7 +7,7 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
-import { isMailSite, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { asksMayISend, isMailSite, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -68,13 +68,15 @@ function screenPoint(s: Snap, r: El["rect"] | undefined) {
  *  `aim` = the element the step named, used only when nothing has the keyboard. `onMail` = already known to be on a
  *  mail site: a page that can't be read then holds the key. */
 async function keyWouldSend(keys: string, aim?: string, onMail = false): Promise<boolean> {
-  if (!keyPresses(keys)) return false;
+  if (!keyPresses(keys) && !keyHasSendMod(keys)) return false;
   const now = await snapNow();
   if (!now) return onMail;
   if (!isMailSite(now.url)) return false;
   const focused = (now.elements ?? []).find((e) => e.id === (now.focused ?? aim));
   return keySendsEmail(keys, focused?.label ?? "", now.url);
 }
+/** An address without its query and fragment (a compose link holds the whole email). */
+const bare = (url: string) => url.split(/[?#]/)[0];
 /** Stop at Send. (No address or subject in the log.) */
 const leaveSend = (): WebResult => {
   bb("web", "mail_send_left", {});
@@ -129,7 +131,7 @@ export async function runWebTask(
     const r = await webActions(task, describe(snap, tabs), history);
     if (aborted()) return { status: "stopped", text: "Stopped!" };
     if (!r.ok) return { status: "error", text: r.text };
-    bb("web", "plan", { step, url: snap.url, steps: r.data.map((x) => `${x.action}${x.id ? " [" + x.id + "]" : ""}${x.keys ? " " + x.keys : ""}${x.url ? " " + x.url : ""}`) });
+    bb("web", "plan", { step, url: bare(snap.url ?? ""), steps: r.data.map((x) => `${x.action}${x.id ? " [" + x.id + "]" : ""}${x.keys ? " " + x.keys : ""}${x.url ? " " + bare(x.url) : ""}`) });
 
     for (const a of r.data) {
       if (aborted()) return { status: "stopped", text: "Stopped!" };
@@ -138,6 +140,8 @@ export async function runWebTask(
         if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
         return { status: "done", text: a.text || a.say || "Done." };
       }
+      // on a mail site there is no asking to send: the student sends
+      if (a.action === "ask" && isMailSite(snap.url) && asksMayISend(a.text || a.say || "")) return leaveSend();
       if (a.action === "ask") return { status: "ask", text: a.text || a.say || "Should I go ahead?" };
       if (a.action === "use_screen") return { status: "need_screen", text: a.text || "", history };
 

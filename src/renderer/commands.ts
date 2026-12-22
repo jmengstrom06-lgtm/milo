@@ -1,4 +1,4 @@
-import { parseAnswer } from "./decide";
+import { parseAnswer, parseGoogle } from "./decide";
 import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
 export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
@@ -401,10 +401,21 @@ export const isBareGo = (text: string) =>
 /** A whole line that only says to send the email that's waiting ("send it", "hit send for me"). Never one that says
  *  where, when or what else ("send it to Bob", "send it tomorrow", "don't send it"). (pure) */
 export const isSendIt = (text: string): boolean =>
-  /^(?:(?:hey |okay |ok )?milo )?(?:(?:that looks good|looks good|please|okay|ok|yes|yeah|yep|sure|now|can you|could you) )*(?:go ahead (?:and )?|just )?(?:send(?: it| this| the email| that email| this email| the draft| that draft)?|(?:hit|press|click) send)(?: (?:for me|please|now|okay|ok))*$/.test(
+  /^(?:(?:hey |okay |ok )?milo )?(?:(?:that looks good|looks good|please|okay|ok|yes|yeah|yep|sure|now|and|then|great|alright|can you|could you|i want you to) )*(?:go ahead (?:and )?|just )?(?:send(?: it| this| email| my email| the email| the message| that email| this email| the draft| that draft)?(?: to (?:him|her|them))?(?: off)?|(?:hit|press|click)(?: the)? send(?: button)?)(?: (?:for me|please|now|okay|ok|already))*$/.test(
     // (only punctuation is dropped: "send it @ 5" or "send it 5:00" says more than send it)
     text.toLowerCase().replace(/[.,!?;:\u2026"\u201c\u201d()\u2013\u2014-]+/g, " ").replace(/\s+/g, " ").trim()
   );
+
+/** A command that writes, replies to or forwards an email, however it is worded. Never replayed by a bare "go". (pure) */
+export function writesEmail(text: string): boolean {
+  if (parseGoogle(text)?.do === "draft") return true;
+  const t = text.toLowerCase();
+  const mail = /\b(?:e-?mails?|gmail)\b/.test(t);
+  if (!mail && (!/\b(?:reply|respond|forward|compose|write back)\b/.test(t) || /\b(?:slack|discord|imessage|text|group ?chat|chatgpt|teams)\b/.test(t))) return false;
+  // ("open my email" only reads)
+  const reads = /^(?:(?:hey |okay |ok )?milo,? )?(?:(?:please|can you|could you) )?(?:open|check|read|show|look|find|search|tell me|what|who|when|did|do i|any)\b/.test(t);
+  return !reads || /\b(?:and|then) (?:reply|respond|forward|send|write|email|tell|say|answer)\b|\bsaying\b|\b(?:an?|new) (?:e-?mail|message|draft) to\b/.test(t);
+}
 
 /** Just a reaction ("What?", "huh", "wow", "look at that"), not something for Milo to do. (pure) */
 export function isReaction(text: string): boolean {

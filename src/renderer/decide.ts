@@ -276,8 +276,8 @@ export type GoogleAsk =
 export function parseGoogle(text: string): GoogleAsk | null {
   const t = text.trim().replace(/[.!?]+$/, "").replace(/^(hey |ok |okay )?(milo,?\s*)?/i, "").replace(/[’‘]/g, "'");
   const low = t.toLowerCase();
-  // ("connect google docs to notion" is about another app)
-  const elsewhere = /\b(?:google|gmail|docs|drive|calendar|slides|sheets|account) (?:to|with) (?!milo\b|you\b)\w+/.test(low.replace(/^(?:re-?)?connect(?:ing)? to /, ""));
+  // ("connect google docs to notion" is about another app; "sign in to google with my school account" is not)
+  const elsewhere = /\bdocs to (?:my )?(?:notion|slack|zoom|discord|teams|canvas|d2l|quizlet|word|chatgpt|claude|figma|canva|outlook|onenote|evernote|dropbox|github)\b/.test(low);
   if (!elsewhere && /^(connect|link|hook up|set up|sign (me )?in to|add) (my )?(google|gmail|google (calendar|drive|docs)|google account)\b/.test(low)) return { do: "connect" };
   if (/^(?:(?:can|could) you |please |i (?:need|have|want) to )?(?:re-?connect(?:ing)?(?: to)?|connect(?:ing)? to|connecting|sign (?:me )?back in(?: to|to)?|log (?:me )?back (?:in to|into|in)) (?:my )?(?:gmail|google(?: (?:account|calendar|drive|docs|slides|sheets))?)(?: account)?(?: please| again)?$/.test(low)) return { do: "connect" };
   // add to calendar (before reading it)
@@ -294,10 +294,10 @@ export function parseGoogle(text: string): GoogleAsk | null {
   return null;
 }
 
-// The only words a yes may be made of. Anything else (a "not", a time, a name, another request) means it isn't one.
-const YES_WORDS = new Set(
-  "yes yeah yea yep yup ya sure ok okay please thanks thank you go going ahead for it do does send add save that that's thats this right correct confirm absolutely definitely of course sounds good perfect great fine works cool alright all and now just to my the calendar on put thing i".split(" ")
-);
+// A yes with one of these in it isn't a yes now: with a refusal it's a "no", otherwise neither.
+const HELD = /\bnot\b|n't\b|\bnever\b|\bwait\b|\bhold on\b|\bhang on\b|\bstop\b|\blater\b|\btomorrow\b|\btonight\b|\bin (?:an hour|a minute|a bit)\b|\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|add|tell)\b/;
+// ("cancel that" is left alone: it stays what main made of it)
+const REFUSED = /\bnot\b|\bdon'?t\b|\bnever\b|\bstop\b|\bno\b|\bcancel\b(?! that\b)/;
 
 /** A spoken answer to Milo's own yes/no question (Alexa-style follow-up). "yes but make it 4" is NOT a plain yes. */
 export function parseAnswer(text: string): "yes" | "no" | null {
@@ -310,9 +310,12 @@ export function parseAnswer(text: string): "yes" | "no" | null {
     .replace(/^(hey |hi |ok |okay )?(milo|mylo|my low)\b\s*/, "");
   if (!t || t.split(" ").length > 6) return null;
   if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(t)) return null;
-  if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not|please (don'?t|do not|wait|stop|cancel))\b/.test(t)) return "no";
-  // a yes must be a yes all the way
-  if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) return t.split(" ").every((w) => YES_WORDS.has(w)) ? "yes" : null;
+  if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t)) return "no";
+  if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) {
+    const rest = t.replace(/\b(why not|no problem)\b/g, ""); // (both are a yes)
+    if (REFUSED.test(rest)) return "no";
+    return HELD.test(rest) ? null : "yes";
+  }
   return null;
 }
 

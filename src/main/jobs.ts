@@ -10,7 +10,7 @@ import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
-import { MAIL_SEND_LINE, TURN_IN_LINE, turnInStep } from "./commit";
+import { CANT_WRITE_LINE, MAIL_SEND_LINE, TURN_IN_LINE, turnInStep } from "./commit";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -275,6 +275,11 @@ export async function resumeJob(id: string | null, deps: JobDeps, opts: { approv
   return runJob(j, deps);
 }
 
+/** The note on an email step: it is done as far as Milo goes, and sending is the student's. */
+const LEFT_TO_SEND = "The email is ready and not sent: the student presses Send.";
+const emailLeft = (j: Job) => j.steps.some((s) => s.note === LEFT_TO_SEND);
+const SENDS_MAIL = /\b(send|sends|sending|sent)\b/i;
+
 async function runJob(j: Job, deps: JobDeps): Promise<Job> {
   if (running && running !== j.id) {
     j.status = "paused";
@@ -322,6 +327,12 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           save(j, deps);
           bb("job", "graded_turn_in_left", { step: i + 1 });
           return j;
+        }
+        // the email is already waiting for the student: a later "click Send" step is theirs, not a question
+        if (emailLeft(j) && /^\W*(?:click|press|hit|tap)?\s*(?:the )?send\b/i.test(action)) {
+          step.status = "skipped";
+          save(j, deps);
+          continue;
         }
         if (!j.approved && FINAL.test(action)) {
           j.status = "needs_you";
@@ -402,12 +413,19 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             if (r.status === "stopped" || deps.aborted()) return stopNow();
           }
           if (r.status === "done" && r.text === MAIL_SEND_LINE) {
-            // his hands stopped at Send: the job ends here, and sending is the student's
+            // his hands stopped at Send: this step is done, the rest of the job goes on
+            step.status = "done";
+            step.note = LEFT_TO_SEND;
+            ok = true;
+            bb("job", "mail_send_left", { step: i + 1 });
+            break;
+          }
+          if (r.status === "done" && r.text === CANT_WRITE_LINE) {
+            // he can't write on this mail page: say so, never retry it
             for (const s of j.steps.slice(i)) s.status = "skipped";
             j.status = "done";
-            j.summary = MAIL_SEND_LINE;
+            j.summary = CANT_WRITE_LINE;
             save(j, deps);
-            bb("job", "mail_send_left", { step: i + 1 });
             return j;
           }
           if (r.status === "ask") {
@@ -502,22 +520,26 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
         bb("job", "unchecked", { id: j.id, why: g.text.slice(0, 120) });
         return j;
       }
-      if (g.data.complete || !(Array.isArray(g.data.missing) ? g.data.missing : []).length) {
+      // (sending an email left for the student is not a gap)
+      const missing = (Array.isArray(g.data.missing) ? g.data.missing : []).filter((m) => !(emailLeft(j) && SENDS_MAIL.test(String(m))));
+      const summary = `${String(g.data.summary || "Done.")}`;
+      const withSend = (text: string) => (emailLeft(j) ? `${text} ${MAIL_SEND_LINE}` : text);
+      if (g.data.complete || !missing.length) {
         j.status = "done";
-        j.summary = String(g.data.summary || "Done.");
+        j.summary = withSend(summary);
         save(j, deps);
         bb("job", "done", { id: j.id, steps: j.steps.length, actions: j.actions, replans: j.replans });
         return j;
       }
       // something's missing: add steps for it and go again (never "re-check" steps that already passed: that redid a whole survey)
-      bb("job", "gaps", { missing: g.data.missing });
-      const real = (Array.isArray(g.data.missing) ? g.data.missing : []).filter((m) => typeof m === "string" && m && !/\b(confirm|verify|re-?check|double[- ]check|make sure|ensure|check that|were actually|was actually)\b/i.test(m));
+      bb("job", "gaps", { missing });
+      const real = missing.filter((m) => typeof m === "string" && m && !/\b(confirm|verify|re-?check|double[- ]check|make sure|ensure|check that|were actually|was actually)\b/i.test(m));
       if (!real.length) {
         // only "confirm / verify X" was left: those steps already passed their own checks, so it's done, but what the
         // checker couldn't confirm is said, never claimed (no re-doing steps: that redid a whole survey)
-        const unsure = (Array.isArray(g.data.missing) ? g.data.missing : []).filter((m) => typeof m === "string" && m).slice(0, 2);
+        const unsure = missing.filter((m) => typeof m === "string" && m).slice(0, 2);
         j.status = "done";
-        j.summary = `${String(g.data.summary || "Done.")}${unsure.length ? ` I couldn't confirm this part, so give it a quick look: ${unsure.join("; ").replace(/\.$/, "")}.` : ""}`;
+        j.summary = withSend(`${summary}${unsure.length ? ` I couldn't confirm this part, so give it a quick look: ${unsure.join("; ").replace(/\.$/, "")}.` : ""}`);
         save(j, deps);
         bb("job", "done", { id: j.id, steps: j.steps.length, actions: j.actions, replans: j.replans, gapsIgnored: true });
         return j;

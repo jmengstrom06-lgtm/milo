@@ -60,7 +60,7 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { askAddressLine, draftsLine, OPEN_BLANK_LINE, readyLine, selfEmail, SEND_IS_YOURS, whoTo } from "./emailWho";
-import { asksToSendMail, keyHasSendMod, MAIL_SEND_LINE, namesSend, onMailSite } from "./commit";
+import { asksMayISend, CANT_WRITE_LINE, keyHasSendMod, keyPresses, MAIL_SEND_LINE, namesSend, onMailSite, writesMail } from "./commit";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
@@ -2365,8 +2365,9 @@ async function doTask(task: string) {
       if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
       const cap = await captureScreen();
       if (!cap.ok) return cap;
-      // on a mail site, a task that asks to send never goes to screen mode: Send is the student's
-      if (asksToSendMail(task.split("\n")[0]) && (await frontIsMail())) return { ok: true, status: "done", text: MAIL_SEND_LINE };
+      // on a mail site, a task that writes, replies, forwards or sends never clicks or types: he offers a draft
+      const writing = writesMail(task.split("\n")[0]);
+      if (writing && (await frontIsMail())) return { ok: true, status: "done", text: CANT_WRITE_LINE };
       const { shot } = cap;
       const small = toJpeg(shot.full, 1568);
       const k = small.k * shot.pxPerPt; // screenshot px per screen point
@@ -2384,9 +2385,13 @@ async function doTask(task: string) {
         const overlayPt = screenPt ? { x: screenPt.x - shot.workArea.x, y: screenPt.y - shot.workArea.y } : null;
 
         if (a.action === "done") return { ok: true, status: "done", text: a.text || a.say || "Done." };
+        if (a.action === "ask" && asksMayISend(a.text || a.say || "") && (await frontIsMail())) return { ok: true, status: "done", text: MAIL_SEND_LINE };
         if (a.action === "ask") return { ok: true, status: "ask", text: a.text || a.say || "Should I go ahead?" };
-        // Never Send on a mail site: not a button he named "send", not cmd / ctrl+enter.
-        const sends = a.action === "key" ? keyHasSendMod(a.keys ?? "") : (a.action === "click" || a.action === "double_click") && namesSend(a.say);
+        const clicks = a.action === "click" || a.action === "double_click";
+        // (an earlier step of this plan may be what brought the mail site up)
+        if (writing && (clicks || a.action === "type" || a.action === "key") && (await frontIsMail())) return { ok: true, status: "done", text: CANT_WRITE_LINE };
+        // Never Send on a mail site: not a send key, not a click or Enter / Space step that says "send".
+        const sends = a.action === "key" ? keyHasSendMod(a.keys ?? "") || (keyPresses(a.keys ?? "") && namesSend(a.say)) : clicks && namesSend(a.say);
         if (sends && (await frontIsMail())) return { ok: true, status: "done", text: MAIL_SEND_LINE };
 
         // Don't repeat the exact same non-click action from the last round: it already happened.

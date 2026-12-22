@@ -8,10 +8,18 @@ export const OPEN_BLANK_LINE = "Your email is open in Gmail. Add the address, lo
 /** `who` = "you" or the address(es). */
 export const readyLine = (who: string) => `Your email to ${who} is ready in Gmail. Look it over, then press Send when you're happy with it.`;
 export const draftsLine = (who: string) => `Your email to ${who} is in your Gmail drafts. Look it over, then press Send when you're happy with it.`;
-export const askAddressLine = (who: { needAddress: string; name: string }) =>
-  who.needAddress === "your own address"
-    ? "What's your email? Or say open it blank."
-    : `What's ${who.name ? `${who.name}'s` : "their"} email? Or say open it blank.`;
+/** "your mom's", "Professor Weltman's". "" = not a name to say back. */
+function whose(name: string): string {
+  const mine = /^my\s+([a-z]+(?: [a-z]+)?)$/i.exec(name);
+  if (mine) return `your ${mine[1].toLowerCase()}'s`;
+  const plain = /^(?:(?:professor|prof\.?|dr\.?|mr\.?|ms\.?|mrs\.?|coach)\s+)?[\p{L}'\u2019-]+(?: [\p{L}'\u2019-]+)?$/iu.test(name);
+  return plain && !/^(?:the|an?|about|regarding|with|for|in|to|saying|that|someone|somebody|him|her|them|it|this|recipient|unknown)\b/i.test(name) ? `${name}'s` : "";
+}
+export function askAddressLine(who: { needAddress: string; name: string }): string {
+  if (who.needAddress === "your own address") return "What's your email? Or say open it blank.";
+  const name = whose(who.name);
+  return name ? `What's ${name} email? Or say open it blank.` : "What's their email address? Or say open it blank.";
+}
 
 /** The student's own address: saved, else their account's (never a guest's), else their school one. "" = unknown. */
 export function selfEmail(o: { profile: { email?: string; school_email?: string }; account: { email: string; guest: boolean } }): string {
@@ -71,7 +79,7 @@ function saidAddress(request: string, address: string): boolean {
 function nameAsked(request: string): string {
   const m = /\b(?:e-?mail|message)\s+(?:to\s+)?(.+?)(?=\s+(?:that|saying|about|and|telling|asking|to say|because|subject)\b|[,!?(]|\.(?:\s|$)|$)/i.exec(request);
   const name = m?.[1].trim() ?? "";
-  return name.length > 40 || /@|^(?:me|myself|to|an?|the|for|in|saying)\b/i.test(name) ? "" : name;
+  return name.length > 40 || /@|^(?:me|myself|to|an?|the|for|in|saying|about|regarding|with)\b/i.test(name) ? "" : name;
 }
 
 export type Recipients = { ok: true; to: string } | { ok: false; needAddress: string; name: string };
@@ -89,12 +97,15 @@ export function whoTo(o: { request: string; to: string; name?: string; mine: str
   const parts = o.to.split(/\s*(?:[,;&]|\band\b)\s*/i).map((p) => p.trim()).filter(Boolean);
   if (!parts.length) return ask(nameAsked(o.request));
   const out: string[] = [];
+  const meToo = parts.length > 1 && /\b(?:me|myself)\b/i.test(headOf(o.request));
   for (const part of parts) {
     const a = /<([^<>]+)>/.exec(part)?.[1] ?? part;
     if (SELF_WORD.test(a.toLowerCase())) {
       if (!o.mine) return ask("your own", "your own address");
       out.push(o.mine);
     } else if (!a.includes("@")) return ask(a);
+    // (the AI's or a lookup's answer for someone else is never the student's own address)
+    else if (own.includes(a.toLowerCase()) && !meToo && !saidAddress(o.request, a)) return ask(nameAsked(o.request));
     else if (ONE_ADDRESS.test(a) && (own.includes(a.toLowerCase()) || saidAddress(o.request, a) || (o.looked && parts.length === 1))) out.push(a);
     else return ask(nameAsked(o.request));
   }

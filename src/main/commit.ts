@@ -30,28 +30,42 @@ export function turnInStep(step: string, goal: string): boolean {
 export const TURN_IN_LINE = "It's all filled in and open for you. Look it over and turn it in yourself: I don't submit graded work, so it's always your call.";
 
 // Email: Milo writes it, the student presses Send. No yes unlocks that button on a mail site.
-const MAIL_SITE = /^https?:\/\/(mail\.google\.com|outlook\.(live|office|office365)\.com|outlook\.cloud\.microsoft|mail\.yahoo\.com|(www\.)?icloud\.com\/mail)(?![\w.-])/i;
-const MAIL_TITLE = /\b(gmail|outlook|yahoo mail|icloud mail)\b/i;
-// ("Send", "Send (⌘Enter)", "Send later", "Schedule send"; never "Send feedback" or "More send options")
-const SEND_BUTTON = /^(send( now| later)?|schedule send|send ?(\+|&|and) ?archive)( ?\(.*)?$/i;
+/** The mail sites, by host and path (any /owa is Outlook on a school's or company's own server). */
+const MAIL_SITE = /^https?:\/\/(?:(?:mail\.google|outlook\.(?:live|office|office365))\.com|outlook\.cloud\.microsoft|mail\.(?:yahoo|aol|protonmail)\.com|mail\.proton\.me|(?:www\.)?(?:icloud|outlook)\.com\/mail|[\w.-]+(?::\d+)?\/owa)(?![\w.-])/i;
+const MAIL_TITLE = /\b(gmail|outlook|yahoo mail|icloud mail|aol mail|proton ?mail)\b/i;
+// (anything that starts with "Send", and "Schedule send"; never "Send feedback" or what only opens options)
+const SEND_BUTTON = /^(?:send\b(?!(?: more)? (?:feedback|options)\b)|schedule send\b)/i;
 export const MAIL_SEND_LINE = "Your email is ready. I leave sending to you, so look it over and press Send.";
+export const CANT_WRITE_LINE = "I can't write in your email this way. Tell me who it's for and what to say, and I'll open a draft for you.";
 
-/** Is this the button that sends an email, on a mail site? (pure) */
+export const isMailSite = (url: string) => MAIL_SITE.test(url ?? "");
+/** Is this a button that sends an email, on a mail site? (pure) */
 export function sendsEmail(label: string, url: string): boolean {
   const l = (label ?? "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
-  return MAIL_SITE.test(url ?? "") && SEND_BUTTON.test(l);
+  return isMailSite(url) && SEND_BUTTON.test(l);
 }
-/** Cmd / Ctrl + Enter: sends from anywhere in a compose. (pure) */
-export const keyHasSendMod = (keys: string) => /enter|return/i.test(keys) && /cmd|command|meta|ctrl|control|\u2318/i.test(keys);
+/** Cmd / Ctrl / Super / Meta + Enter, or Alt / Option + S: sends from anywhere in a compose. (pure) */
+export function keyHasSendMod(keys: string): boolean {
+  const k = keys.toLowerCase().split(/[\s+-]+/);
+  const has = (re: RegExp) => k.some((p) => re.test(p));
+  return (has(/enter|return/) && has(/cmd|command|meta|super|ctrl|control|\u2318/)) || (has(/^s$/) && has(/^(alt|option|opt|\u2325)$/));
+}
 /** A key that could press the focused button. (pure) */
 export const keyPresses = (keys: string) => keys === " " || /enter|return|(?<!back)space/i.test(keys);
-/** Would this key press send an email? `focused` = the label of what has the keyboard. (pure) */
+/** Would this key press send an email? `focused` = the label of what has the keyboard, "" = unknown. (pure) */
 export function keySendsEmail(keys: string, focused: string, url: string): boolean {
-  if (!MAIL_SITE.test(url ?? "")) return false;
-  return keyHasSendMod(keys) || (keyPresses(keys) && sendsEmail(focused, url));
+  if (!isMailSite(url)) return false;
+  return keyHasSendMod(keys) || (keyPresses(keys) && (!focused || sendsEmail(focused, url)));
 }
-export const isMailSite = (url: string) => MAIL_SITE.test(url ?? "");
+/** A question that asks permission to send ("Want me to send it?"), never one that asks who or what. (pure) */
+export const asksMayISend = (q: string) =>
+  !/\b(who|whom|what|which|where|when)\b/i.test(q) && /(?:\b(?:want|like) me to|\b(?:should|shall|can|may) i|\bok(?:ay)? (?:to|if i)|\bready to)\b[^?.!]*\bsend\b(?! feedback)/i.test(q);
 /** Screen mode: a mail site is in front, by the tab's address or the window's title. (pure) */
-export const onMailSite = (url: string, title: string) => MAIL_SITE.test(url ?? "") || MAIL_TITLE.test(title ?? "");
+export const onMailSite = (url: string, title: string) => isMailSite(url) || MAIL_TITLE.test(title ?? "");
 export const namesSend = (say: string) => /\bsend\b(?! feedback)/i.test(say ?? "");
-export const asksToSendMail = (task: string) => /\bsend(ing)?\b/i.test(task ?? "");
+// (the words used as something to do: "my email", "the newest message" and "Sam's reply" are things to read)
+const WRITES_MAIL = /(?<!(?:\b(?:my|the|a|an|his|her|their|your|our|that|this|these|those|any|new|newest|latest|last|unread|recent|first|next|of|from|open|check|read|gmail|outlook|yahoo|school|work|tcu)|'s|\u2019s) )\b(?:e-?mail|reply|respond|forward|compose|draft|message|send|write)(?:ing)?\b/i;
+// ("shoot my professor an email", "answer Bob's message")
+const WRITES_MAIL_TO = /\b(?:shoot|drop|answer|tell(?! me\b))\b[^.]*\b(?:e-?mail|message|line|note)\b/i;
+/** Does the task write, reply to, forward or send something? (pure) */
+export const writesMail = (task: string) => WRITES_MAIL.test(task ?? "") || WRITES_MAIL_TO.test(task ?? "");
