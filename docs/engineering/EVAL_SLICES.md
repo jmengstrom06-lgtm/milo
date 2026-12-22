@@ -9,6 +9,7 @@ The full suite runs once when the `full-evals` label is added (and every night).
 run on the exact commit that was reviewed (docs/engineering/MILO_AUTOMATION_RUNBOOK.md).
 
 Always full: area (every case is its own category).
+The sweep's free-form pages (freeform-deck) run on every sweep run, never sliced; a miss fails the run.
 
 ## router: 52 of 127
 

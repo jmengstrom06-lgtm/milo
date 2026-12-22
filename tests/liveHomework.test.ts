@@ -144,12 +144,12 @@ describe("H: the real run", () => {
   for (const fill of [true, false]) {
     const mode = fill ? "do my homework (page can't be typed into)" : "show me the answers";
     it(`${mode}: 2 answers, 2 cards, stops early`, async () => {
-      const f = realRun([true, false, true, false, false]);
+      const f = realRun([true, false, false, false, false]);
       const o = await sweepCore<Item>(f.deps, { fill });
       expect(o.results.map((r) => [r.label, r.answer])).toEqual([["1", "8"], ["2", "16"]]);
       expect(f.fills.map((x) => x.item.label)).toEqual(["1", "2"]);
-      expect(f.count("scroll")).toBe(1);
-      expect(f.count("plan")).toBe(2);
+      expect(f.count("scroll")).toBe(2); // round 2 (B3): two quiet looks in a row
+      expect(f.count("plan")).toBe(3);
       expect(o.missed).toEqual([]);
       expect(o.unseen ?? []).toEqual([]);
     });
@@ -203,10 +203,12 @@ describe("H2: sameQuestion", () => {
     expect(same(q("1", "Which organelle makes most of the cell's ATP?", "B"), q("1", "Which sentence uses the correct form of the verb?", "B"))).toBe(false);
     expect(same(q("1", "You flip a fair coin once. What is the chance of heads?", "0.5"), q("1", "Write one half as a decimal.", "0.5"))).toBe(false);
   });
-  it("both numbers printed on the page: only the numbers decide", () => {
+  it("both numbers printed on the page: the number decides, unless the two are plainly different", () => {
     const p = { printed: true };
     expect(same(q("3", "Explain your answer.", "a", p), q("4", "Explain your answer.", "a", p))).toBe(false);
-    expect(same(q("3", PLAIN[0], "Canberra", p), q("3", PLAIN[2], "Shakespeare", p))).toBe(true);
+    expect(same(q("3", "Explain your answer.", "a", p), q("3", "Explain your answer please.", "a", p))).toBe(true);
+    // round 2 (B2): sections restart their numbering, so one label can be two questions
+    expect(same(q("3", PLAIN[0], "Canberra", p), q("3", PLAIN[2], "Shakespeare", p))).toBe(false);
     // printed missing = printed (old behavior)
     expect(same({ label: "3", question: "Explain your answer.", answer: "a" }, { label: "4", question: "Explain your answer.", answer: "a" })).toBe(false);
   });
@@ -348,9 +350,9 @@ const bare = (label: string, kind: Item["kind"] = "none", later = false): Item =
 describe("H3: stop early", () => {
   for (const fill of [true, false])
     it(`${fill ? "read-only" : "show"} mode: nothing new and nothing more below = stop`, async () => {
-      const f = scripted([{ items: [bare("1"), bare("2")], more: true }, { items: [bare("2")], more: false }, { items: [], more: false }]);
+      const f = scripted([{ items: [bare("1"), bare("2")], more: true }, { items: [bare("2")], more: false }, { items: [], more: false }, { items: [], more: false }]);
       await sweepCore<Item>(f.deps, { fill });
-      expect(f.count("scroll")).toBe(1);
+      expect(f.count("scroll")).toBe(2);
     });
   it("keeps going while more is below, or while a page still brings something new", async () => {
     const f = scripted([
@@ -361,10 +363,11 @@ describe("H3: stop early", () => {
       { items: [bare("3")], more: false },
       { items: [bare("3")], more: false },
       { items: [], more: false },
+      { items: [], more: false },
     ]);
     const o = await sweepCore<Item>(f.deps, { fill: false });
     expect(o.results.map((r) => r.label)).toEqual(["1", "2", "3"]);
-    expect(f.count("scroll")).toBe(5);
+    expect(f.count("scroll")).toBe(6); // stops on the second quiet look in a row, not the first
   });
   it("fill mode keeps today's walk", async () => {
     let pos = 0;
@@ -519,7 +522,8 @@ describe("H1: the list gets from the sweep to the AI", () => {
     const src = read("src/main/main.ts");
     const h = src.slice(src.indexOf('ipcMain.handle("milo:sweep-plan"'), src.indexOf('"milo:sweep-fill"'));
     expect(h).toMatch(/\banswered\b[\s\S]*sweepPlan\([\s\S]*\banswered\b/);
-    expect(h).toMatch(/question:[^\n]*240/);
+    expect(h).toMatch(/question: clipQuestion\(q\.question, 600\)/); // round 2: compare on the full text, clip only for the prompt
+    expect(h).toMatch(/clipQuestion\(a\.question, 240\)/);
     expect(h).toMatch(/printed:[^\n]*printed\s*(!==?\s*false|\?\?\s*true)/);
   });
   it("App.tsx and global.d.ts pass it on", () => {

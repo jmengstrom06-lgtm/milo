@@ -19,7 +19,7 @@ import { readSyllabus } from "../../src/main/gradebook";
 import { makeGamePlan } from "../../src/main/homework";
 import { openAssignment } from "../../src/main/assignmentOpen";
 import { prepQuiz } from "../../src/main/quizPrep";
-import { sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../../src/main/sweepCore";
+import { clipQuestion, sweepCore, sweepSummary, wantedRange, type SweepItemCore } from "../../src/main/sweepCore";
 import { runWebTask } from "../../src/main/webagent";
 import { parse, SHOW_ONLY } from "../../src/renderer/commands";
 import { parseHomework, parseRadar, parseSyllabus } from "../../src/renderer/decide";
@@ -282,14 +282,16 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
     const pg = page();
     const res = await sweepCore<Item>(
       {
-        plan: async (skip) => {
-          const r = await sweepPlan(await shot(), { width: W, height: H }, skip, text, "");
+        plan: async (skip, answered = []) => {
+          // as the app sends it (main.ts milo:sweep-plan)
+          const told = answered.slice(-60).map((a) => ({ label: a.label.slice(0, 8), question: clipQuestion(a.question, 240) }));
+          const r = await sweepPlan(await shot(), { width: W, height: H }, skip, text, "", { answered: told });
           if (!r.ok) return { ok: false as const, text: r.text };
           const items: Item[] = (r.data.questions ?? [])
             .filter((q) => q && q.answer)
             .map((q) => {
               const has = q.input?.kind !== "none" && q.input?.x !== undefined && q.input?.y !== undefined;
-              return { label: String(q.label ?? ""), answer: q.answer, kind: has ? q.input.kind : "none", x: q.input?.x, y: q.input?.y, later: has && (q.input.y ?? 0) > H - 70 };
+              return { label: String(q.label ?? ""), answer: q.answer, kind: has ? q.input.kind : "none", x: q.input?.x, y: q.input?.y, later: has && (q.input.y ?? 0) > H - 70, question: clipQuestion(q.question, 600), printed: q.printed !== false };
             });
           return { ok: true as const, items, more: !!r.data.more_below, next: r.data.next_button, area: r.data.scroll_area };
         },

@@ -7,6 +7,7 @@ import { UNITS as WRITING } from "./run-writing";
 import { UNITS as ASSIGNMENTS } from "./run-assignments";
 import { UNITS as GUIDE } from "./run-guide";
 import { SHEET_CATS } from "./run-sweep";
+import { FREEFORM } from "./worksheets";
 import { CASES as PREFLIGHT } from "./preflight.cases";
 import { caseCat as preflightCat } from "./run-preflight";
 import { CASES as ROUTER } from "./router.cases";
@@ -58,6 +59,7 @@ export function slicesDoc(slice: Slice = { mode: "pr", fraction: PR_FRACTION, se
     "run on the exact commit that was reviewed (docs/engineering/MILO_AUTOMATION_RUNBOOK.md).",
     "",
     `Always full: ${UNSLICED.join(", ")} (every case is its own category).`,
+    `The sweep's free-form pages (${FREEFORM.map((s) => s.id).join(", ")}) run on every sweep run, never sliced; a miss fails the run.`,
     "",
   ];
   for (const [suite, entries] of Object.entries(catalog())) {

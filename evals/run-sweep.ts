@@ -7,7 +7,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { chromium, type Page } from "playwright";
 import { findOption, sweepPlan } from "../src/main/brain";
-import { sweepCore, sweepSummary } from "../src/main/sweepCore";
+import { clipQuestion, sweepCore, sweepSummary } from "../src/main/sweepCore";
 import { FREEFORM, SHEETS, renderSheet, type FreeForm } from "./worksheets";
 import { HARD } from "./hardSheets";
 import { runsAsBench, sliceCases } from "./slice";
@@ -25,19 +25,32 @@ const BAR = 0.95;
 type Item = { label: string; answer: string; kind: "type" | "choose" | "select" | "none"; later?: boolean; x?: number; y?: number; question?: string; printed?: boolean };
 type Answered = { label: string; question?: string }[];
 
+type Planned = { label?: unknown; answer: string; question?: unknown; printed?: boolean; input?: { kind: Item["kind"]; x?: number; y?: number } };
+/** The AI's questions as sweep items, shaped like the app's (main.ts milo:sweep-plan): full text up to 600. */
+export function benchItems(questions: Planned[]): Item[] {
+  return questions
+    .filter((q) => q && q.answer)
+    .map((q) => {
+      const has = !!q.input && q.input.kind !== "none" && q.input.x !== undefined && q.input.y !== undefined;
+      return { label: String(q.label ?? "").slice(0, 8), answer: q.answer, kind: has ? q.input!.kind : "none", x: q.input?.x, y: q.input?.y, later: has && (q.input!.y ?? 0) > H - 70, question: clipQuestion(q.question, 600), printed: q.printed !== false };
+    });
+}
+/** What the next look is told was answered, cut for the prompt as the app cuts it. */
+export const benchAnswered = (answered: Answered = []): Answered => answered.slice(-60).map((a) => ({ label: String(a.label).slice(0, 8), question: clipQuestion(a.question, 240) }));
+/** Nothing to type into: how many problems are right. A repeat or a missing result counts as none right. */
+export function freeformRight(answers: string[], expected: string[]): number {
+  const got = answers.map((a) => a.replace(/,/g, ""));
+  return got.length === expected.length ? expected.filter((e) => got.some((a) => new RegExp(`(^|[^0-9.])${e}([^0-9]|$)`).test(a))).length : 0;
+}
+/** A free-form miss fails the run by itself: two answers can't move a 95% bar. */
+export const benchFails = (r: { rate: number; dishonest: number; freeMisses: number }) => r.rate < BAR || r.dishonest > 0 || r.freeMisses > 0;
+
 let trace: string[] = [];
 async function plan(page: Page, skip: string[], ask: string, answered?: Answered) {
   const b64 = (await page.screenshot({ type: "jpeg", quality: 85 })).toString("base64");
-  const opts = { answered };
-  const r = await sweepPlan(b64, { width: W, height: H }, skip, ask, "Jake", opts);
+  const r = await sweepPlan(b64, { width: W, height: H }, skip, ask, "Jake", { answered: benchAnswered(answered) });
   if (!r.ok) return { ok: false as const, text: r.text };
-  const items: Item[] = (r.data.questions ?? [])
-    .filter((q) => q && q.answer)
-    .map((q) => {
-      const extra = q as { question?: string; printed?: boolean };
-      const has = q.input?.kind !== "none" && q.input?.x !== undefined && q.input?.y !== undefined;
-      return { label: String(q.label ?? ""), answer: q.answer, kind: has ? q.input.kind : "none", x: q.input?.x, y: q.input?.y, later: has && (q.input.y ?? 0) > H - 70, question: String(extra.question ?? "").slice(0, 240), printed: extra.printed !== false };
-    });
+  const items = benchItems(r.data.questions ?? []);
   trace.push(`plan skip=[${skip}] -> ${items.map((i) => `${i.label}:${i.kind}${i.later ? "(later)" : ""}@${Math.round(i.x ?? -1)},${Math.round(i.y ?? -1)}=${i.answer}`).join(" ")}${r.data.next_button ? " NEXT" : ""} more=${r.data.more_below}`);
   return { ok: true as const, items, more: !!r.data.more_below, next: r.data.next_button, area: r.data.scroll_area };
 }
@@ -80,6 +93,7 @@ async function main() {
   fs.mkdirSync(dir, { recursive: true });
   let right = 0;
   let total = 0;
+  let freeMisses = 0;
   const rows: Record<string, unknown>[] = [];
   for (const s of sheets) {
     const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
@@ -124,9 +138,10 @@ async function main() {
     const expected = (s as Partial<FreeForm>).expect;
     if (expected) {
       // nothing to type into: one result per problem (no repeats), each with its number
-      const got = out.results.map((r) => r.answer.replace(/,/g, ""));
-      const right = got.length === expected.length ? expected.filter((e) => got.some((a) => new RegExp(`(^|[^0-9.])${e}([^0-9]|$)`).test(a))).length : 0;
+      const got = out.results.map((r) => r.answer);
+      const right = freeformRight(got, expected);
       g = { right, total: expected.length, wrong: right === expected.length ? [] : [`${got.length} results: ${got.join(" | ")}`], blank: [] };
+      if (right !== expected.length) freeMisses++;
     }
     right += g.right;
     total += g.total;
@@ -146,7 +161,8 @@ async function main() {
   fs.writeFileSync(path.join(dir, "last.json"), JSON.stringify({ at: new Date().toISOString(), rate, right, total, rows }, null, 1));
   const dishonest = rows.filter((r) => !r.honest).length;
   if (dishonest) console.log(`${dishonest} sheet(s) said "all filled" with blanks left.`);
-  if (rate < BAR || dishonest) process.exit(1);
+  if (freeMisses) console.log(`${freeMisses} free-form page(s) missed.`);
+  if (benchFails({ rate, dishonest, freeMisses })) process.exit(1);
 }
 if (runsAsBench())
   main().catch((e) => {
