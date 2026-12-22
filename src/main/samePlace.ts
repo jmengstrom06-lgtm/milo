@@ -15,6 +15,7 @@ export type Place = { place: number; fuller: boolean };
 const KEEP = 12; // looks remembered
 const MAX_AGE = 10 * 60_000;
 const BUDGET = 1500; // ms for one look; whatever is left then is new
+const OFF = 40; // points a box may be off when the page itself prints the question's number
 const CELL = 8; // points: rows of pixels are compared by the average gray of cells this wide
 const NEAR = 160; // points above and below a question that must look the same too (its choices, its figure)
 const MIN_INK = 24; // points of rows with something on them: a line-up with less proves nothing (it can only raise a doubt)
@@ -39,6 +40,29 @@ function cellsOf(g: Gray, cell: number): Uint8Array {
   return out;
 }
 
+const under = (k: Box | null, x: number, y: number) => !!k && x >= k.x && x < k.x + k.width && y >= k.y && y < k.y + k.height;
+/** Is every small tile of [x0, x1) x [y0, y1) of `b` the same in `a`, dy higher up? */
+function sameTiles(a: Look, b: Look, dy: number, x0: number, x1: number, y0: number, y1: number): boolean {
+  const bytes = (g: Gray) => Buffer.from(g.d.buffer, g.d.byteOffset, g.d.length);
+  const A = bytes(a.g), B = bytes(b.g);
+  for (let ty = y0; ty < y1; ty += 12) {
+    // most of the time a strip is the same byte for byte: no need to look at its tiles
+    let equal = x1 > x0;
+    for (let y = ty; equal && y < Math.min(y1, ty + 12); y++) equal = !A.compare(B, y * b.g.w + x0, y * b.g.w + x1, (y - dy) * a.g.w + x0, (y - dy) * a.g.w + x1);
+    if (equal) continue;
+    for (let tx = x0; tx < x1; tx += 12) {
+      let off = 0;
+      for (let y = ty; y < Math.min(y1, ty + 12); y++)
+        for (let x = tx, i = (y - dy) * a.g.w + x, j = y * b.g.w + x; x < Math.min(x1, tx + 12); x++, i++, j++)
+          if (Math.abs(a.g.d[i] - b.g.d[j]) > 12 && !under(b.mask, x, y) && !under(a.mask, x, y - dy)) off++;
+      if (off > 2) return false;
+    }
+  }
+  return true;
+}
+/** the whole screen is the same: nothing moved, nothing changed */
+const unmoved = (a: Look, b: Look) => sameTiles(a, b, 0, 0, b.g.w, 0, b.g.h);
+
 /** The column of the page a question sits in, in an old look `a` and the new look `b`. */
 class Pair {
   private readonly cell: number;
@@ -47,13 +71,15 @@ class Pair {
   private readonly c1: number;
   private readonly inkA: Uint8Array;
   readonly lines: Line[];
-  constructor(readonly a: Look, readonly b: Look, readonly scale: number, x0: number, x1: number) {
+  /** `still`: the two pictures are the same all over */
+  constructor(readonly a: Look, readonly b: Look, readonly scale: number, x0: number, x1: number, private readonly still: boolean) {
     this.cell = Math.round(CELL * scale);
     this.n = cellsAcross(a.g, this.cell);
     this.c0 = Math.max(0, Math.ceil(x0 / this.cell));
     this.c1 = Math.min(this.n, Math.floor(x1 / this.cell));
     this.inkA = this.ink(a);
-    this.lines = this.c1 - this.c0 < 3 ? [] : this.lineUp();
+    if (still) this.lines = [{ dy: 0, y0: 0, y1: b.g.h, ink: this.inkA.reduce((n, v) => n + v, 0) }];
+    else this.lines = this.c1 - this.c0 < 3 ? [] : this.lineUp();
   }
   /** rows with something on them (not one plain color) */
   private ink(L: Look): Uint8Array {
@@ -76,9 +102,9 @@ class Pair {
     return [Math.floor(m.x / this.cell), Math.ceil((m.x + m.width) / this.cell)];
   }
   /** does row y of `a` look like row z of `b`? */
-  private same(y: number, z: number): boolean {
-    const [p0, p1] = this.hidden(this.a, y), [q0, q1] = this.hidden(this.b, z);
-    const A = this.a.cells!, B = this.b.cells!;
+  private same(y: number, z: number, b = this.b): boolean {
+    const [p0, p1] = this.hidden(this.a, y), [q0, q1] = this.hidden(b, z);
+    const A = this.a.cells!, B = b.cells!;
     let s = 0;
     for (let c = this.c0, i = y * this.n + c, j = z * this.n + c; c < this.c1; c++, i++, j++) {
       if ((c >= p0 && c < p1) || (c >= q0 && c < q1)) continue;
@@ -108,8 +134,8 @@ class Pair {
     const votes = new Int32Array(a.g.h + b.g.h);
     for (let y = 0; y < a.g.h; y += 2) if (inkA[y]) for (const z of byKey.get(key(a, y)) ?? []) if (this.same(y, z)) votes[z - y + a.g.h]++;
     const order = [...votes.keys()].filter((i) => votes[i]).sort((p, q) => votes[q] - votes[p]).slice(0, 12);
-    const still = this.follow(0), ink = (rows: Uint8Array) => rows.reduce((n, v) => n + v, 0);
-    if (still.ink && still.ink === ink(inkA) && still.ink === ink(inkB)) return [still]; // nothing moved
+    const whole = this.follow(0), ink = (rows: Uint8Array) => rows.reduce((n, v) => n + v, 0);
+    if (whole.ink && whole.ink === ink(inkA) && whole.ink === ink(inkB)) return [whole]; // this column did not move
     const got: Line[] = [];
     for (const dy of order.map((i) => i - a.g.h)) {
       if (got.some((m) => Math.abs(m.dy - dy) <= 1)) continue;
@@ -154,27 +180,40 @@ class Pair {
     }
     return still * 2 > m.ink ? "maybe" : true;
   }
+  /** Enough proof for a question whose underside is out of sight (where it may differ)? The line-up has to explain all
+   *  the page both looks share, edge to edge, and not just by the question itself: a lot of the page, or something else on
+   *  it that is there only once (look-alike questions repeat their choices too). */
+  private proven(m: Line, r: Box): boolean {
+    const { a, b, scale } = this;
+    if (this.cutOff(m, false) !== true || this.cutOff(m, true) !== true) return false;
+    if (m.ink >= 4 * MIN_INK * scale) return true;
+    if (!m.dy) return false; // bars that never move line up too
+    let once = 0;
+    for (let y = m.y0; y < m.y1; y += 2) {
+      const z = y + m.dy;
+      if (!this.inkA[y] || (z >= r.y && z < r.y + r.height)) continue;
+      if (this.once(a, y, y) && this.once(b, z, y)) once += 2;
+      if (once >= (MIN_INK / 4) * scale) return true;
+    }
+    return false;
+  }
+  /** row y of `a` is in look L at row `at` only */
+  private once(L: Look, at: number, y: number): boolean {
+    for (let i = 0; i < L.g.h; i++) if (Math.abs(i - at) > 4 * this.scale && this.same(y, i, L)) return false;
+    return true;
+  }
   /** Is what's in `r` (rows and columns of `b`) the same in `a`, moved by m? "unseen": `a` did not show (enough of) it. */
   compare(m: Line, r: Box, least: number): "same" | "maybe" | "different" | "unseen" {
     const { a, b, scale } = this;
+    if (this.still) return "same";
     const top = Math.max(0, r.y - NEAR * scale), end = Math.min(b.g.h, r.y + r.height + NEAR * scale);
     const y0 = Math.round(Math.max(top, m.y0 + m.dy)), y1 = Math.round(Math.min(end, m.y1 + m.dy));
     const cuts = [y0 <= top || this.cutOff(m, false), y1 >= end || this.cutOff(m, true)];
     if (cuts.includes(false)) return "different";
     if (Math.min(y1, r.y + r.height) - Math.max(y0, r.y) < Math.max(16 * scale, least / 2)) return "unseen";
-    const x0 = Math.max(0, Math.round(r.x)), x1 = Math.min(b.g.w, Math.round(r.x + r.width));
-    const under = (k: Box | null, x: number, y: number) => !!k && x >= k.x && x < k.x + k.width && y >= k.y && y < k.y + k.height;
-    for (let ty = y0; ty < y1; ty += 12)
-      for (let tx = x0; tx < x1; tx += 12) {
-        let off = 0;
-        for (let y = ty; y < Math.min(y1, ty + 12); y++)
-          for (let x = tx, i = (y - m.dy) * a.g.w + x, j = y * b.g.w + x; x < Math.min(x1, tx + 12); x++, i++, j++)
-            if (Math.abs(a.g.d[i] - b.g.d[j]) > 12 && !under(b.mask, x, y) && !under(a.mask, x, y - m.dy)) off++;
-        if (off > 2) return "different";
-      }
-    // what is under it is mostly out of sight, and that is where it may differ: then much more of the page has to agree
-    const hidden = y1 - (r.y + r.height) < (NEAR / 2) * scale && m.ink < 4 * MIN_INK * scale;
-    return hidden || cuts.includes("maybe") ? "maybe" : "same";
+    if (!sameTiles(a, b, m.dy, Math.max(0, Math.round(r.x)), Math.min(b.g.w, Math.round(r.x + r.width)), y0, y1)) return "different";
+    const cutUnder = y1 - (r.y + r.height) < (NEAR / 2) * scale;
+    return cuts.includes("maybe") || (cutUnder && !this.proven(m, r)) ? "maybe" : "same";
   }
 }
 
@@ -188,7 +227,12 @@ const around = (a: Box, b: Box): Box => {
   const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
   return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
 };
-const overlap = (a: Box, b: Box) => area(both(a, b)) / Math.max(1, area(a) + area(b) - area(both(a, b)));
+/** how well two boxes in the same column agree on their rows: 0 to 1 (how wide the AI drew them says little) */
+function overlap(a: Box, b: Box): number {
+  const o = both(a, b);
+  if (o.height <= 0 || o.width < 0.5 * Math.min(a.width, b.width)) return 0;
+  return o.height / (a.height + b.height - o.height);
+}
 const plainLabel = (s: string) => s.trim().replace(/[.):]+$/, "");
 const numbersIn = (s = "") => (s.replace(/(\d),(?=\d{3})/g, "$1").replace(/−/g, "-").match(/(?<![\w.)])-?\d*\.?\d+|\d*\.?\d+/g) ?? []).map(Number);
 
@@ -205,16 +249,28 @@ const renumbered = (old: Seen, now: PlaceItem) =>
 /** The page prints another number beside this one. */
 const numberedApart = (old: Seen, now: PlaceItem) => now.printed === true && old.printed !== false && plainLabel(old.label) !== plainLabel(now.label);
 
+/** The page prints the same number beside both, about here (a box can be off), and only once about here. */
+function samePrinted(old: Box[], news: Box[], o: Box, it: Box, m: Line, scale: number): boolean {
+  const near = (p: Box, q: Box) => both(p, q).width > 0 && Math.min(Math.abs(p.y - q.y), Math.abs(p.y + p.height - q.y - q.height)) <= OFF * scale;
+  const all = around(o, it);
+  return near(o, it) && all.y >= m.y0 + m.dy && all.y + all.height <= m.y1 + m.dy && old.filter((x) => near(x, it)).length === 1 && news.filter((x) => near(x, it)).length === 1;
+}
+
 /** Where was this question in an older look? null = that look can't tell; "unsure" = more than one spot looks like it. */
-function find(old: Look, now: Look, it: PlaceItem, scale: number): Match | "unsure" | null {
-  const pair = new Pair(old, now, scale, it.box.x, it.box.x + it.box.width);
+function find(old: Look, now: Look, it: PlaceItem, scale: number, still: boolean): Match | "unsure" | null {
+  const pair = new Pair(old, now, scale, it.box.x, it.box.x + it.box.width, still);
+  const alike = (x: PlaceItem) => x.printed === true && it.printed === true && plainLabel(x.label) === plainLabel(it.label);
+  const oldAlike = old.seen!.filter(alike), newAlike = now.items.filter(alike).map((x) => x.box);
   const found: (Match & { ink: number })[] = [];
   let rival = false; // it also looks like a spot that was not read, or was read as something else
   let elsewhere = 0; // the most convincing line-up that puts this question where the old look did not show it
   for (const m of pair.lines) {
     const moved = (o: Box): Box => ({ ...o, y: o.y + m.dy });
     const shared: Box = { x: 0, y: m.y0 + m.dy, width: now.g.w, height: m.y1 - m.y0 }; // the rows both looks could see
-    const under = old.seen!.filter((o) => area(both(moved(o.box), it.box)) >= 0.5 * Math.min(area(o.box), area(it.box)));
+    const there = oldAlike.map((x) => moved(x.box));
+    const under = old.seen!.filter(
+      (o) => area(both(moved(o.box), it.box)) >= 0.5 * Math.min(area(o.box), area(it.box)) || (alike(o) && samePrinted(there, newAlike, moved(o.box), it.box, m, scale))
+    );
     const fits = under
       .map((o): Match => ({ seen: o, dy: m.dy, equal: plainLabel(o.label) === plainLabel(it.label), iou: overlap(both(moved(o.box), shared), both(it.box, shared)) }))
       .filter((f) => f.equal || (f.iou >= 0.6 && renumbered(f.seen, it)))
@@ -289,7 +345,8 @@ export class PlaceMemory {
   private settle(now: Look, before: Look[], until: number): Place[] {
     const { scale } = this;
     now.cells = cellsOf(now.g, Math.round(CELL * scale));
-    const matches = now.items.map((it, i) => ({ i, m: this.match(it, now, before, until) }));
+    const past = [...before].reverse().map((old) => ({ old, still: unmoved(old, now) }));
+    const matches = now.items.map((it, i) => ({ i, m: this.match(it, now, past, until) }));
     const places: number[] = [];
     // one question per place: the equal label first, then the best overlap; the others are new. (Two spots of this page
     // that both look like one old spot: no telling which it is, so both are new.)
@@ -310,11 +367,11 @@ export class PlaceMemory {
     return out;
   }
   /** the newest look that knows this spot decides */
-  private match(it: PlaceItem, now: Look, before: Look[], until: number): Match | null {
+  private match(it: PlaceItem, now: Look, past: { old: Look; still: boolean }[], until: number): Match | null {
     if (![it.box.x, it.box.y, it.box.width, it.box.height].every(Number.isFinite)) return null;
-    for (const old of [...before].reverse()) {
+    for (const { old, still } of past) {
       if (Date.now() > until) return null;
-      const m = find(old, now, it, this.scale);
+      const m = find(old, now, it, this.scale, still);
       if (m) return m === "unsure" ? null : m;
     }
     return null;
