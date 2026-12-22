@@ -33,7 +33,7 @@ import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
-import { asksToSend, stripMarks, yesTask } from "../main/approval";
+import { actsIn, asksToSend, stripMarks, yesTask } from "../main/approval";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
@@ -161,7 +161,7 @@ const TASK_YES_HOW = "To go ahead, press the mic and say yes.";
 /** What waits on a yes: an email (a Gmail-API draft, or the one open in Gmail) or a calendar event. A yes belongs
  *  to ONE question: `asked` = when he finished saying it (unset while he is still saying it), `count` = how many
  *  lines he had said by then, so a later line means it isn't the last thing he said any more. `born` = the draft. */
-type Asking = { at: number; born: number; asked?: number; count: number };
+type Asking = { at: number; born: number; asked?: number; count: number ; unheard?: boolean };
 type Email = Asking & { to: string; subject: string; toYou?: boolean };
 type PendingGoogle = (Email & { kind: "send"; draftId: string }) | (Email & { kind: "send_open"; askId: string; noYes?: boolean }) | (Asking & { kind: "event"; ev: { title: string; start: string; end?: string; where?: string } });
 /** "Send it" on a question this old, or after other talk, is read out again first. */
@@ -718,6 +718,7 @@ export default function App() {
   const messagesRef = useRef<Msg[]>([]);
   const sayTok = useRef(0); // the newest say(): only it may unmute the mic when it ends
   const hushRun = useRef(0); // bumped by any hush() (mute, push-to-talk, closing an app): his voice stays quiet
+  const cutRun = useRef(0); // bumped whenever his voice is stopped: the line it was on was not finished
   const stopRun = useRef(0); // bumped only by an explicit "stop" or a new request: an answer still being written is dropped
   // A chat answer started early (while the card counted down), used if the router agrees it's chat.
   const earlyChat = useRef<{ key: string; history: string; s: ChatStream; at: number } | null>(null);
@@ -777,6 +778,35 @@ export default function App() {
   const taskQuestion = useRef(""); // the question it asked, so a yes is tied to it
   const taskLapsedAt = useRef(0); // when the question ran out, until a yes is told so (R6; 0 = none)
   const TASK_ASK_MS = 120e3;
+  /** A question a yes can answer: the line he asked it in, and when he finished it (none = not asked). */
+  type Asked = { count?: number; asked?: number; text?: string };
+  const taskQ = useRef<Asked | null>(null);
+  const jobQ = useRef<Asked | null>(null);
+  const taskRec = () => (taskQ.current && taskQ.current.text === pendingTask.current ? taskQ.current : null);
+  // ---- P7, the one place that decides what a bare yes is about: the last thing he said, heard to the end, by a
+  // line that started after that. (A record that is missing was never made by his own asking code.)
+  const isLast = (q: Asked) => q.count === saidCount.current;
+  const startedAfter = (q: Asked, at?: number) => at !== undefined && q.asked !== undefined && at >= q.asked;
+  /** Did the student get this question? A send question has to be spoken, not only shown. */
+  const gotIt = (heard: unknown, send: boolean) => heard !== false && !(send && heard === "shown");
+  /** Say a question and keep its record. */
+  const ask = (q: Asked, line: string, send: boolean, opts?: { full: boolean }) => {
+    q.asked = undefined;
+    const spoken = opts ? say(line, opts) : say(line);
+    q.count = saidCount.current;
+    return spoken.then((heard) => {
+      const ok = gotIt(heard, send);
+      if (ok) q.asked = Date.now();
+      return ok;
+    });
+  };
+  /** "Press the mic and say yes" is about the same question: it stays the last one. */
+  const sayHow = (line: string, q: Asked | null) => {
+    const was = !!q && isLast(q);
+    const spoken = say(line);
+    if (q && was) q.count = saidCount.current;
+    void spoken.then(() => setBubble(null));
+  };
   /** A hands task is waiting on a yes or no, and asked less than 2 minutes ago (an older ask is dropped here). */
   const taskAsked = () => {
     if (pendingTask.current && Date.now() - taskAskAt.current > TASK_ASK_MS) {
@@ -985,7 +1015,9 @@ export default function App() {
   // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
   // progress: the one "Reading problem 37" line (not an answer). full: say all of it (default: a long answer is
   // cut to its first 2 or 3 sentences out loud, about 15 s, and the whole of it stays on screen).
+  // resolves true = he finished saying all of it; "shown" = only on screen (voice off, class); false = cut or failed
   const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void; progress?: boolean; full?: boolean } = {}) => {
+    const cutAt = cutRun.current;
     if (!opts.progress) progress.current.answered();
     if (!opts.progress) turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
@@ -1001,7 +1033,7 @@ export default function App() {
       saidCount.current++; // (shown, not spoken: still the last thing he said)
       ears.current?.answerAsked(null); // (L3: a check line shown on screen only opens no answer window, now or later)
       await sleep(Math.max(opts.minMs ?? 1400, text.split(/\s+/).length * 300));
-      return;
+      return cutRun.current === cutAt && "shown";
     }
     setBubble(text);
     setHeard(null);
@@ -1018,7 +1050,7 @@ export default function App() {
       if (!voiceRef.current) {
         setSpeaking(true);
         await sleep(Math.max(opts.minMs ?? 1400, text.split(/\s+/).length * 300));
-        return;
+        return cutRun.current === cutAt && "shown";
       }
       const sp = opts.full || opts.onChunk ? { say: text, cut: false } : spokenPart(text);
       if (sp.cut) {
@@ -1032,6 +1064,10 @@ export default function App() {
         ears.current?.started();
         if (!opts.progress) sw.mark("first_audio");
       }, opts.onChunk);
+      return !sp.cut && cutRun.current === cutAt && sayTok.current === myTok && voiceRef.current;
+    } catch (e) {
+      bb("say_failed", { error: (e as Error).message });
+      return false;
     } finally {
       bb("say_done", { ms: Date.now() - t0, ...spokenForLog(text, 60) });
       if (sayTok.current === myTok) {
@@ -1043,6 +1079,7 @@ export default function App() {
 
   const hush = () => {
     hushRun.current++; // (a streamed answer waiting for its first sentence sees this and stops)
+    cutRun.current++;
     tts.stop();
     setSpeaking(false);
   };
@@ -1409,7 +1446,7 @@ export default function App() {
       const session = new PartSession(plan, L.steps, whole, m, {
         more,
         fillPart,
-        say: (t, onChunk) => sayLine(say, heard(), t, onChunk),
+        say: (t, onChunk) => sayLine(say, heard(), t, onChunk).then(() => undefined),
         sleep: (ms) => sleep(ms).then(() => undefined),
         alive: () => id === runId.current,
         interrupted: () => interrupted.current,
@@ -2079,7 +2116,8 @@ export default function App() {
         taskYesTold.current = false;
         taskLapsedAt.current = 0;
         setMood("happy");
-        await say(r.text);
+        taskQ.current = { text: task };
+        await ask(taskQ.current, r.text, actsIn(r.text).includes("send"), { full: true });
         taskAskAt.current = Date.now(); // (the clock starts when he finished asking)
         setBubble(null);
         if (/\?\s*$/.test(r.text)) waitForAnswer(); // a yes/no question: ding, then press the mic and say yes or no
@@ -2239,15 +2277,14 @@ export default function App() {
     setProof({ label: r.linkLabel || "Open it", url: r.link });
     proofTimer.current = window.setTimeout(() => setProof(null), 30000);
   };
-  /** Say a send or add question: its yes counts only for a line begun after he finishes saying it. */
+  /** Say a send or add question, in full: its yes counts only for a line begun after he finishes saying it. */
   const askAloud = (line: string, held: PendingGoogle) => {
-    held.asked = undefined;
-    const spoken = say(line);
-    held.count = saidCount.current;
-    return spoken.then(() => void (held.at = held.asked = Date.now()));
+    held.unheard = false;
+    return ask(held, line, held.kind !== "event", { full: true }).then((ok) => {
+      held.at = Date.now();
+      held.unheard = !ok;
+    });
   };
-  /** Did the line start after he finished asking? An unknown start is a no. */
-  const startedAfter = (p: PendingGoogle, at?: number) => at !== undefined && p.asked !== undefined && at >= p.asked;
   const startDraft = (request: string, opts?: { blank?: boolean }) => {
     const gen = ++draftGen.current;
     if (pendingGoogle.current && pendingGoogle.current.kind !== "event") pendingGoogle.current = null;
@@ -2293,10 +2330,7 @@ export default function App() {
     if (googleYesTold.current) return hintBubble(GOOGLE_YES_HOW);
     googleYesTold.current = true;
     const p = pendingGoogle.current;
-    const wasLast = !!p && p.count === saidCount.current;
-    const spoken = say(GOOGLE_YES_HOW);
-    if (p && wasLast) p.count = saidCount.current; // (the how-line is about the same question)
-    void spoken.then(() => setBubble(null));
+    sayHow(GOOGLE_YES_HOW, p);
   };
   /** The student's own yes: send the draft, or add the event. */
   const googleGo = (pg: PendingGoogle) => {
@@ -2340,7 +2374,12 @@ export default function App() {
     const p = liveDraft();
     // (a hands task's question is "send it"'s only when that question is about sending)
     const taskSend = taskAsked() && asksToSend(taskQuestion.current);
-    if (taskSend && (!p || taskAskAt.current > p.at)) return taskAnswer(true, sure), true;
+    if (taskSend && (!p || taskAskAt.current > p.at)) {
+      const q = taskRec();
+      if (q && !isLast(q) && sure) void ask(q, taskQuestion.current, true, { full: true }).then(() => setBubble(null));
+      else taskAnswer(true, sure, at);
+      return true;
+    }
     progress.current.answered();
     if (!p && (sendingMail.current || writingDraft.current)) {
       const line = sendingMail.current ? SENDING_NOW : STILL_WRITING;
@@ -2349,11 +2388,13 @@ export default function App() {
     }
     if (p) {
       if (!sure) return yesNeedsPress(), true;
-      if (!startedAfter(p, at)) return hintBubble(GOOGLE_YES_HOW), true;
-      const fresh = p.count === saidCount.current && Date.now() - p.asked! < FRESH_ASK_MS;
+      // (cut off, muted or failed: not asked. Below, he reads it again and asks; nothing is sent)
+      const heard = startedAfter(p, at);
+      if (!heard && !p.unheard) return hintBubble(GOOGLE_YES_HOW), true;
+      const fresh = heard && isLast(p) && Date.now() - p.asked! < FRESH_ASK_MS;
       const noYes = p.kind === "send_open" && !!p.noYes;
       // (nobody on it yet: main reads the page and never clicks for a draft with no one read out)
-      if ((fresh && !noYes) || !p.to) return googleGo(p), true;
+      if ((fresh && !noYes) || (!p.to && p.kind === "send_open")) return googleGo(p), true;
       if (p.kind === "send_open") p.noYes = false;
       const reading = askAloud(`Your email to ${p.toYou ? "you" : p.to}, subject "${p.subject}". Send it?`, p);
       void reading.then(() => {
@@ -2436,14 +2477,19 @@ export default function App() {
     const after = (at?: number) => !!pg && !!at && at > pg.at; // (asked since the email's own question)
     const otherAsk =
       (taskAsked() && after(taskAskAt.current)) || after(offerRef.current?.at) || after(feedOfferRef.current?.at) || !!chipsRef.current || !!quizRef.current?.active() || (!!lessonRef.current && awaitingRef.current.on);
+    // (an event question that ran out takes its yes with it: nothing else gets that yes)
+    if (pg?.kind === "event" && isLast(pg) && Date.now() - pg.at >= 60e3 && parseAnswer(t) === "yes") {
+      pendingGoogle.current = null;
+      endAnswer("lapsed");
+      if (sure) void say(TASK_TIMED_OUT).then(() => setBubble(null));
+      return true;
+    }
     if (pg && Date.now() - pg.at < (pg.kind === "send_open" ? 120e3 : 60e3) && !(pg.kind === "send_open" && (pg.noYes || otherAsk))) {
       const ans = parseAnswer(t);
       // (a bare yes is this question's only while it is still the last thing he said)
-      // (askAloud gives every question its count; one with none was never said aloud, so nothing to compare)
-      const said = pg.count !== undefined;
-      if (ans === "yes" && (!said || pg.count === saidCount.current)) {
+      if (ans === "yes" && isLast(pg)) {
         if (!sure) return yesNeedsPress(), true;
-        if (said && !startedAfter(pg, at)) return hintBubble(GOOGLE_YES_HOW), true;
+        if (!startedAfter(pg, at)) return hintBubble(GOOGLE_YES_HOW), true;
         googleGo(pg);
         return true;
       }
@@ -2536,7 +2582,10 @@ export default function App() {
           setConfetti({ x: posRef.current.x + MILO_W / 2, y: posRef.current.y + 40, seed: Date.now() });
           void moveTo(home(), "jump");
           say(j.summary || "All done.").then(() => setBubble(null));
-        } else if (j.status === "needs_you") say(`${j.question ?? "Should I go ahead?"} Say yes to go ahead.`).then(() => setBubble(null));
+        } else if (j.status === "needs_you") {
+          jobQ.current = { text: j.question ?? "" };
+          void ask(jobQ.current, `${j.question ?? "Should I go ahead?"} Say yes to go ahead.`, actsIn(j.question ?? "").includes("send"), { full: true }).then(() => setBubble(null));
+        }
         else if (j.status === "stuck") say(`${j.question ?? "I got stuck."} Say keep going and I'll try again.`).then(() => setBubble(null));
         else if (j.status === "stopped") say("Stopped. Say keep going and I'll pick up right where I left off.").then(() => setBubble(null));
         else if (j.status === "failed") say(j.question || "That didn't work.").then(() => setBubble(null));
@@ -2562,7 +2611,7 @@ export default function App() {
     return true;
   };
   /** Voice for jobs: "stop", "keep going", "yes go ahead", "what are you doing". */
-  const jobVoice = (text: string, sure: boolean): boolean => {
+  const jobVoice = (text: string, sure: boolean, at?: number): boolean => {
     const t = text.toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
     const j = jobRef.current;
     // after "sign in for me": "ok I'm in" picks the task back up
@@ -2590,10 +2639,20 @@ export default function App() {
     }
     if (j?.status === "needs_you" && /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/.test(t)) {
       // (B8: only a line surely the student's approves the job; any other leaves it waiting, with one hint)
+      // (no record = he never asked it aloud here: then it never takes a yes from a question he did ask)
+      const q = jobQ.current;
+      const others = [pendingGoogle.current, taskRec()].some((x) => !!x && isLast(x));
+      if (q ? !isLast(q) : others) {
+        // not the last thing he asked: a bare yes is not the job's. "Send it" about a send gets the question again
+        if (!q || !isSendIt(text) || !asksToSend(j.question ?? "")) return false;
+        if (sure) void ask(q, `${j.question} Say yes to go ahead.`, true, { full: true }).then(() => setBubble(null));
+        return true;
+      }
       if (!sure) {
         bb("job_yes_needs_press", {});
         return hintBubble(TASK_YES_HOW), true;
       }
+      if (q && !startedAfter(q, at)) return hintBubble(TASK_YES_HOW), true;
       setBubble("Going!");
       void window.milo.jobResume(true);
       return true;
@@ -3596,6 +3655,9 @@ export default function App() {
     if (!o || Date.now() - o.at > (o.mode === "full" ? 90e3 : 120e3)) return false;
     if (o.mode === "do_only" && !sure) return false; // (not a question he asked: a line with no name or press is not its answer)
     const a = parseOfferAnswer(text);
+    // (a bare yes is not the offer's once he has asked something after it)
+    const newer = [pendingGoogle.current, taskRec(), jobRef.current?.status === "needs_you" ? jobQ.current : null];
+    if (parseAnswer(text) === "yes" && newer.some((q) => !!q && isLast(q) && (q.asked ?? Infinity) > o.at)) return false;
     if (!a || (o.mode === "do_only" && a !== "do" && a !== "do_submit" && a !== "teach")) {
       if (o.mode === "full" && sure) offerRef.current = null; // they said something else: drop the offer, do what they said (R1: a line that is not surely his never drops it)
       return false;
@@ -5019,6 +5081,7 @@ export default function App() {
     setResearchTurns([]);
     setRpAnchor(null);
     window.milo.stopResearch();
+    cutRun.current++;
     tts.stop();
     setResearchQ(null);
     hover(false);
@@ -5105,7 +5168,7 @@ export default function App() {
     }
     // hushed some other way (mute, push-to-talk, closing an app): the answer still comes, on screen, without the voice
     const voiced = () => hushRun.current === run && stopRun.current === stop;
-    let firstSaid: Promise<void> = Promise.resolve();
+    let firstSaid: Promise<unknown> = Promise.resolve();
     if (first && voiced()) {
       setBusy(false);
       setMood("happy");
@@ -5398,10 +5461,14 @@ export default function App() {
   };
   /** The answer to a hands task's question. A yes runs the task only from a line surely the student's (B1); a no
    *  cancels from any line (the safe direction). Nothing asked, or asked over 2 minutes ago: nothing happens. */
-  const taskAnswer = (yes: boolean, sure: boolean) => {
+  const taskAnswer = (yes: boolean, sure: boolean, at?: number) => {
     if (!taskAsked()) return;
     if (!yes) return void ((pendingTask.current = null), say("No problem, I won't.").then(() => setBubble(null)));
+    const q = taskRec();
+    // (not the last thing he asked: the task stays asked. No record = the same for a question he did ask since)
+    if (q ? !isLast(q) : [pendingGoogle.current, jobRef.current?.status === "needs_you" ? jobQ.current : null].some((x) => !!x && isLast(x))) return;
     if (sure) {
+      if (q && !startedAfter(q, at)) return hintBubble(TASK_YES_HOW);
       okTask.current = yesTask(pendingTask.current ?? "", taskQuestion.current);
       retryHint.current = null; // (nothing goes after the yes: it counts only at the very end)
       return void runTask(okTask.current);
@@ -5409,7 +5476,7 @@ export default function App() {
     bb("task_yes_needs_name", {}); // (fail closed: the task stays asked, nothing runs)
     if (taskYesTold.current) return hintBubble(TASK_YES_HOW);
     taskYesTold.current = true;
-    void say(TASK_YES_HOW).then(() => setBubble(null));
+    sayHow(TASK_YES_HOW, q);
   };
   const routeNow = (text: string, spoken: boolean, sure: boolean) => {
     const startedAt = lineStartNow.current; // when this line began (set by routeRef for this one call)
@@ -5643,7 +5710,7 @@ export default function App() {
         return;
       }
     }
-    if (jobVoice(text, sureTurn)) return;
+    if (jobVoice(text, sureTurn, startedAt)) return;
     if (googleVoice(text, sureTurn, startedAt)) return;
     // (R6: his own yes soon after the hands task's question ran out: he says so, once, and nothing runs. Not when
     // something else on screen is waiting for a yes: that is the one it is for)
@@ -6084,7 +6151,7 @@ export default function App() {
       }
       case "yes":
         if (sureTurn) endAnswer("yes"); // (a yes that is not surely his leaves the window open for the real one)
-        return taskAnswer(true, sureTurn);
+        return taskAnswer(true, sureTurn, startedAt);
       case "no":
         endAnswer("no");
         return taskAnswer(false, sureTurn);
@@ -6910,7 +6977,8 @@ export default function App() {
       setTimeout(() => setBubble((b) => (b === msg ? null : b)), 9000);
     };
     e.onBargeIn = () => {
-      bb("interrupted_by_voice", { saying: lastSaid.current.slice(0, 80), working: workingRef.current });
+      bb("interrupted_by_voice", { ...spokenForLog(lastSaid.current, 80), working: workingRef.current });
+      cutRun.current++;
       interrupted.current = true;
       cutRef.current = { line: lastSaid.current, at: Date.now() };
       tts.stop();

@@ -11,7 +11,7 @@ const MILO_W = 120;
 const MILO_H = 140;
 
 export type LockInApi = {
-  say: (text: string, opts?: { noBarge?: boolean }) => Promise<void>;
+  say: (text: string, opts?: { noBarge?: boolean }) => Promise<unknown>;
   moveTo: (p: Pos, style?: "walk" | "jump" | "zip") => Promise<void>;
   setMood: (m: Mood) => void;
   setBubble: (t: string | null) => void;

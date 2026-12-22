@@ -401,7 +401,8 @@ export const isBareGo = (text: string) =>
  *  where, when or what else ("send it to Bob", "send it tomorrow", "don't send it"). (pure) */
 export const isSendIt = (text: string): boolean =>
   /^(?:(?:hey |okay |ok )?milo )?(?:(?:that looks good|looks good|please|okay|ok|yes|yeah|yep|sure|now|can you|could you) )*(?:go ahead (?:and )?|just )?(?:send(?: it| this| the email| that email| this email| the draft| that draft)?|(?:hit|press|click) send)(?: (?:for me|please|now|okay|ok))*$/.test(
-    text.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim()
+    // (only punctuation is dropped: "send it @ 5" or "send it 5:00" says more than send it)
+    text.toLowerCase().replace(/[.,!?;:\u2026"\u201c\u201d()\u2013\u2014-]+/g, " ").replace(/\s+/g, " ").trim()
   );
 
 /** Just a reaction ("What?", "huh", "wow", "look at that"), not something for Milo to do. (pure) */

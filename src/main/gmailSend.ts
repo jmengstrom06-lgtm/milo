@@ -16,6 +16,9 @@ export const GONE_TEXT = "That draft isn't open anymore.";
 /** An extension from before gmail_compose: he can't check the draft, so he never clicks. */
 export const OLD_EXTENSION_TEXT = "It's ready in Gmail. Hit Send when you like it.";
 export const SENDING_TEXT = "Sending it now.";
+/** More recipients than this are never asked about. */
+export const MAX_READ_OUT = 5;
+export const TOO_MANY_TEXT = "That's a lot of people. Check it and hit Send yourself.";
 const NOTHING_TEXT = "I don't have an email ready to send. Who should I write to?";
 const CANT_CHECK_TEXT = "I can't check who that's going to, so I didn't send it. Check it and hit Send yourself.";
 const TYPING_TEXT = "There's a half typed address in Gmail, so I didn't send it. Finish it, then say send it.";
@@ -38,7 +41,7 @@ const headOf = (request: string) =>
 /** Do the words that address the email name anybody besides the student? */
 function othersNamed(request: string, to: string, name?: string): boolean {
   const head = headOf(request);
-  if (/\b(?:cc|bcc|copy|reply|respond|write back)\b/.test(head)) return true;
+  if (/\b(?:cc|bcc|copy|reply|respond|write back)\b/.test(head) || /\bwith\b.+\bon (?:it|there|the (?:e-?mail|thread))\b/.test(head)) return true;
   if (/\b(?:me|myself)\b\s*(?:,|&|\+|\band\b|\bplus\b|\bas well as\b)\s*(?!(?:please|thanks|thank you|okay|ok|now|send|email|e-mail|write|draft|say|then)\b)[a-z0-9]/.test(head)) return true;
   if (/(?<!\b(?:hey|ok|okay|milo|please|yes|yeah))(?:\s*(?:,|&|\+)|\s+(?:and|plus))\s+(?:me|myself)\b/.test(head.replace(/^(?:(?:hey|ok|okay|milo|please|yes|yeah)\b[ ,]*)+/, ""))) return true;
   if (/\b(?:send|forward|give|mail|shoot)(?:\s+(?:it|this|that|them|one|a copy|the \w+))?\s+to\s+(?!(?:me|myself|my own)\b)\w/.test(head)) return true;
@@ -144,6 +147,7 @@ function refusal(r: Compose, d: OpenDraft): Refusal | null {
   if (r.typed !== false) return { result: "half_typed", reply: { ok: false, text: TYPING_TEXT } };
   const all = [...new Set([...r.to, ...r.cc, ...r.bcc].map((a) => a.toLowerCase()))];
   if (!all.length) return { result: "empty_to", to: "", reply: { ok: false, needAddress: d.to || "the recipient", text: EMPTY_TO_TEXT } };
+  if (all.length > MAX_READ_OUT) return { result: "too_many", reply: { ok: false, text: TOO_MANY_TEXT } };
   const approved = [...new Set(listOf(d.to))];
   if (approved.length !== all.length || !all.every((a) => approved.includes(a))) {
     const changedTo = all.join(", ");
@@ -183,7 +187,8 @@ export function gmailSender({ call, sent }: { call: Call; sent: (d: OpenDraft) =
     if (!first) return keep({ result: "not_compose", reply: { ok: false, text: GONE_TEXT } });
     if (first.sent) return lost("already_sent");
     const no = refusal(first, d);
-    if (no) return keep(no);
+    const refuse = (x: Refusal) => (x.result === "too_many" ? (drop(), done(x.result, x.reply)) : keep(x));
+    if (no) return refuse(no);
     // read it once more, right before the click: the click follows this answer with nothing in between
     let now: Compose;
     try {
@@ -192,22 +197,22 @@ export function gmailSender({ call, sent }: { call: Call; sent: (d: OpenDraft) =
       return gone(e) ? lost("gone") : keep({ result: "unreachable", reply: { ok: false, text: NO_REACH_TEXT } });
     }
     const still = now ? refusal(now, d) : { result: "not_compose", reply: { ok: false, text: GONE_TEXT } };
-    if (still) return keep(still);
+    if (still) return refuse(still);
     if (draft !== d) return done("replaced", { ok: false, text: NOTHING_TEXT }); // (another draft came meanwhile)
     drop(); // the approval is used up here, before the click, whatever happens next
     try {
       await call("click", { tabId: d.tabId, id: now.sendId }, 12000);
     } catch {
-      /* it may still have landed: look, never click again */
+      return done("unconfirmed", { ok: false, text: UNSURE_TEXT }); // (it may have landed: never click again)
     }
-    // only Gmail's own "Message sent" notice, or the compose tab closing itself, counts as sent
+    // only a click that returned AND Gmail's own "Message sent" notice counts as sent
     const until = Date.now() + 6000;
     let went = false;
     while (!went && Date.now() < until) {
       try {
         went = ((await call("gmail_compose", { tabId: d.tabId }, 3000)) as Compose | undefined)?.sent === true;
       } catch (e) {
-        went = gone(e);
+        if (gone(e)) break; // (closed with no notice: unsure)
       }
       if (!went) await sleep(500);
     }

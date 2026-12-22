@@ -11,7 +11,8 @@ export const SECOND_MIN = 50;
 const ORPHAN = 15;
 
 export function sentences(text: string): string[] {
-  return (text.replace(/\s+/g, " ").trim().match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) ?? []).map((s) => s.trim()).filter(Boolean);
+  // (a sentence ends only where a space follows: the dots inside "a.b@cs.tcu.edu" or "1.5" are not ends)
+  return text.replace(/\s+/g, " ").trim().split(/(?<=[.!?]["')\]]*) /).filter(Boolean);
 }
 
 /** Cut at the last ", " / "; " / ": " within `max` (a natural pause); else at the last space within `max`. */

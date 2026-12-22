@@ -879,7 +879,7 @@ export function bindArrowKeys(target: KeyTarget, session: () => { multi: boolean
 
 /** Speak one lesson line. When nothing will be heard (voice off, or quiet in class) the line counts as started the
  *  moment it shows; otherwise only the voice engine's chunk-start event says so. (pure) */
-export function sayLine(say: (text: string, opts?: { onChunk?: (chunk: number) => void }) => Promise<void>, heard: boolean, text: string, onChunk: (chunk: number) => void): Promise<void> {
+export function sayLine(say: (text: string, opts?: { onChunk?: (chunk: number) => void }) => Promise<unknown>, heard: boolean, text: string, onChunk: (chunk: number) => void): Promise<unknown> {
   if (heard) return say(text, { onChunk });
   onChunk(0);
   return say(text);

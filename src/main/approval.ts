@@ -34,7 +34,7 @@ const VERBS: [Act, RegExp][] = [
 /** The kind of action a commit button does (the word commit.ts needsYes found on it). */
 export function buttonAct(word: string): Act {
   const w = word.toLowerCase();
-  if (/^(?:send|reply)/.test(w)) return "send";
+  if (/^(?:send|reply|schedule send)/.test(w)) return "send";
   if (/^(?:pay|buy|purchase|place|check)/.test(w)) return "buy";
   if (/^(?:delete|unenroll|drop|remove|trash|discard)/.test(w)) return "delete";
   if (/^(?:post|publish|share)/.test(w)) return "post";
@@ -59,13 +59,6 @@ export function actsIn(words: string): Act[] {
 export function asksToSend(q: string): boolean {
   return /\bsend(?:ing)?\b(?=\s*(?:\?|(?:it|this|that|them)\b|(?:the|this|that|your|an?)\s+(?:e-?mail|message|reply|text|draft|note)\b|(?:e-?mail|message|reply)\b|to\b))/i.test(q) && !/\b(?:pay|payment|money|venmo|zelle|order|form|delete|buy|submit|invite)\b|\$/i.test(q);
 }
-/** Recipients, prices and counts named in a question. */
-function extrasIn(q: string): string[] {
-  const out: string[] = q.toLowerCase().match(/[\w.+'-]+@[\w-]+(?:\.[\w-]+)+|\$?\d+(?:[.,]\d+)*%?|\b(?:all|every|everyone|everybody|both|two|three|four|five|six|seven|eight|nine|ten|hundred)\b/g) ?? [];
-  for (const m of q.toLowerCase().matchAll(/\b(?:to|cc|bcc)\s+(?:(?:the|a|an|my|your)\s+)?([a-z][\w'-]*)/g)) if (!/^(?:it|this|that|them|go|send|buy|delete|post|submit|save|do|be|click)$/.test(m[1])) out.push(`to ${m[1]}`);
-  return out;
-}
-
 export type Approval = { acts: Set<Act>; words: string; job: boolean };
 /** The yes a task carries, or null. Only the app's marker at the very end counts. */
 export function approvalOf(task: string): Approval | null {
@@ -86,10 +79,4 @@ export function approvalOf(task: string): Approval | null {
     return { acts: new Set(actsIn(goal)), words: goal, job: true };
   }
   return null;
-}
-/** Does this new "should I?" ask for only what the student already said yes to? */
-export function sameAsk(a: Approval, q: string): boolean {
-  const acts = actsIn(askClause(q));
-  const had = extrasIn(a.words);
-  return acts.length > 0 && acts.every((x) => a.acts.has(x)) && extrasIn(q).every((x) => had.includes(x));
 }

@@ -58,7 +58,7 @@ import { addChunk, discardLecture, fileLecture, finishLecture, finishLeftovers, 
 import { classFor, COLORS, loadClasses, saveClasses, SUBJECT_WORDS, type Klass } from "./classes";
 import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
-import { gmailSender, OLD_EXTENSION_TEXT, readCompose, selfEmail, whoTo } from "./gmailSend";
+import { gmailSender, MAX_READ_OUT, OLD_EXTENSION_TEXT, TOO_MANY_TEXT, readCompose, selfEmail, whoTo } from "./gmailSend";
 import { forLog } from "./approval";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { feedUrl } from "./school";
@@ -1373,6 +1373,8 @@ ipcMain.handle("milo:google-draft", async (_e, request: string, opts?: { blank?:
       }
       to = who.to;
     }
+    // more people than he will read out: he writes it, and never offers to send it
+    const tooMany = new Set(to.toLowerCase().split(/[,;\s]+/).filter(Boolean)).size > MAX_READ_OUT;
     if (blank || !hasGmail()) {
       // pilot: no Gmail access. Milo writes it and opens it in Gmail; he sends it only on the student's yes.
       const url = `https://mail.google.com/mail/?view=cm&fs=1${to ? `&to=${encodeURIComponent(to)}` : ""}&su=${encodeURIComponent(r.data.subject)}&body=${encodeURIComponent(r.data.body)}`;
@@ -1385,11 +1387,13 @@ ipcMain.handle("milo:google-draft", async (_e, request: string, opts?: { blank?:
       // the draft's own id, read now, so a later send can tell it is still this email
       const page = tabId != null && gen === mailGen ? await readCompose((cmd, args, ms) => ext(cmd, args, ms), tabId) : null;
       const held = typeof page === "object" && page?.ok && page.draft && tabId != null && gen === mailGen ? { tabId, draft: page.draft } : null;
-      const askId = held ? mailOpen.remember({ to, subject: r.data.subject, ...held }) : undefined;
+      const askId = held && !tooMany ? mailOpen.remember({ to, subject: r.data.subject, ...held }) : undefined;
       did({ kind: "email_draft", title: `Wrote an email to ${to || "(no address yet)"}: "${r.data.subject}" (open in Gmail)`, link: url, noUndo: "It's open in Gmail, not sent. Close that window to throw it away.", proof: { level: "confirmed", how: "Opened it in Gmail, ready for you to check and send." } });
       track("email_compose_web", { to: !!to });
       const sendable = !!to && !!askId;
-      const text = sendable
+      const text = tooMany
+        ? TOO_MANY_TEXT
+        : sendable
         ? `It's written and open in Gmail, to ${to.toLowerCase() === mine.toLowerCase() ? "you" : to}, subject "${r.data.subject}". Want me to send it?`
         : page === "old"
           ? OLD_EXTENSION_TEXT
@@ -1402,6 +1406,7 @@ ipcMain.handle("milo:google-draft", async (_e, request: string, opts?: { blank?:
     const data = { ...r.data, to, found: true };
     const d = await gmailDraft(data);
     draftEntries.set(d.draftId, did({ kind: "email_draft", title: `Wrote an email to ${to}: "${data.subject}" (in your drafts)`, link: d.link, undo: { type: "draft_delete", data: { draftId: d.draftId } } }));
+    if (tooMany) return { ok: true, link: d.link, linkLabel: "Open draft", to, subject: data.subject, body: data.body, text: TOO_MANY_TEXT };
     return { ok: true, draftId: d.draftId, link: d.link, linkLabel: "Open draft", to, subject: data.subject, body: data.body, text: `I wrote an email to ${to}, subject "${data.subject}". It's in your drafts. Want me to send it?` };
   } catch (e) {
     return gerr(e);

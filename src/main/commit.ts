@@ -7,6 +7,7 @@ const PERSONAL_SITE = /calendar\.google\.com|mail\.google\.com|outlook\.(live|of
 export function needsYes(label: string, url: string): string | null {
   const l = (label ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (!l) return null;
+  if (/^\W*(schedule send|send later)\b/i.test(l)) return "schedule send"; // (a send, with its own question)
   const m = l.match(COMMIT_ANYWHERE) ?? (PERSONAL_SITE.test(url) ? l.match(COMMIT_PERSONAL) : null);
   return m ? m[1].toLowerCase() : null;
 }

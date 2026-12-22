@@ -11,7 +11,7 @@ import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
 import { TURN_IN_LINE, turnInStep } from "./commit";
-import { JOB_AGAIN_NOTE, JOB_NOTE, jobGoalNote, stripMarks } from "./approval";
+import { JOB_NOTE, jobGoalNote, stripMarks } from "./approval";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -392,19 +392,6 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             save(j, deps);
             bb("job", "blocked", { step: i + 1, question: j.question });
             return j;
-          }
-          if (r.status === "ask" && !/all filled in/i.test(r.text ?? "") && !RISKY.test(`${r.text ?? ""} ${step.do}`)) {
-            // his hands asked something that isn't about submitting / sending / buying: don't bother the student
-            r = await deps.doTask(`${todo}\n${context}\n(Don't ask the student anything: just do this one step exactly as written and nothing more. If there's nothing to click, read what the step asks for and finish with done, putting what you found in the done text.)`);
-            j.actions++;
-            if (r.status === "stopped" || deps.aborted()) return stopNow();
-            if (r.status === "ask") r = { ...r, status: "done" }; // still unsure: let the on-screen check decide
-          }
-          if (r.status === "ask" && j.approved && RISKY.test(r.text ?? "")) {
-            // already approved: his hands asked anyway, so give them the yes and let them do it
-            r = await deps.doTask(`${todo}\n${context}${goal}\n${JOB_AGAIN_NOTE}`);
-            j.actions++;
-            if (r.status === "stopped" || deps.aborted()) return stopNow();
           }
           if (r.status === "ask") {
             // Milo's hands want a yes (usually before submitting / sending / buying): wait for the student.

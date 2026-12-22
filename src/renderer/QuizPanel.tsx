@@ -17,7 +17,7 @@ type Props = {
   onClose: () => void;
   onAgain: () => void;
   hover: (on: boolean) => void;
-  say: (text: string) => Promise<void>;
+  say: (text: string) => Promise<unknown>;
   onFinished: (score: number, total: number) => void;
 };
 
