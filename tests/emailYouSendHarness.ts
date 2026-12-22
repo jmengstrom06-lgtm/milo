@@ -565,7 +565,8 @@ export const mount = async (o: { waiting?: boolean; key?: string; problem?: stri
     followUntil: ref(0),
     answerUntil: ref(0),
     offerRef: ref(null),
-    opening: ref({ answers: () => false, route: () => null, clear: noop }),
+    // (round 3, Q8: every part of OpeningAsk App may call: routeNow reads ticket() on a homework line)
+    opening: ref({ answers: () => false, route: () => null, clear: noop, ticket: () => 0, set: () => false, pending: () => false }),
     messages: [],
     messagesRef: ref([]),
     wokeAt: ref(0),

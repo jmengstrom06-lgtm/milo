@@ -120,9 +120,11 @@ const screen = async (task: string, rounds: Step[][], front: Front = GMAIL, afte
 const hands = (acted: string[]) => acted.filter((a) => !a.startsWith("open "));
 const WRITE_PLAN: Step[][] = [[click("Clicking Compose"), { action: "type", text: "walrus", say: "Typing the message" }, { action: "key", keys: "tab", say: "Next box" }]];
 
+// (round 3, Q4: only the anchored email forms count. "message Sam", "send the notes to Bob", "draft a thank you" and
+// "send it" left this list: they run as on main, tested in emailYouSend3Main.test.ts)
 const WRITES = [
-  "email Bob that I'm late", "e-mail the professor about Friday", "reply to the last one", "respond to Sam saying yes", "forward this to mom",
-  "compose a note to the dean", "draft a thank you to Sam", "message Sam that I'm here", "send the notes to Bob", "write an email to Bob", "send it",
+  "email Bob that I'm late", "e-mail the professor about Friday", "reply to the last one", "forward this to mom", "write an email to Bob",
+  "respond to Sam's email saying yes", "send an email to the dean", "draft an email to Sam",
 ];
 const MAIL_FRONTS: [string, Front][] = [
   ["Gmail tab", { url: GMAIL.url }],
@@ -132,9 +134,9 @@ const MAIL_FRONTS: [string, Front][] = [
   ["Proton tab", { url: "https://mail.proton.me/u/0/inbox" }],
   ["Gmail title", { win: "Inbox (3) - jake@tcu.edu - Gmail" }],
   ["Outlook title", { win: "Mail - Jake - Outlook" }],
-  ["Yahoo title", { win: "Yahoo Mail - Inbox" }],
-  ["iCloud title", { win: "iCloud Mail" }],
-  ["AOL title", { win: "AOL Mail - Inbox" }],
+  ["Yahoo title", { win: "Inbox - jake@yahoo.com - Yahoo Mail" }],
+  ["iCloud title", { win: "Inbox - iCloud Mail" }],
+  ["AOL title", { win: "Inbox - AOL Mail" }],
   ["Proton title", { win: "Inbox | jake@proton.me | Proton Mail" }],
 ];
 describe("R3: in screen mode he never starts writing on a mail site", () => {
