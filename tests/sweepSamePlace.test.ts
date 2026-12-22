@@ -308,7 +308,8 @@ function fakePage(w: World, places: boolean) {
       trace.push(`scroll ${moved}`);
       return moved;
     },
-    ...(w.hasUp ? { up: async () => { const to = Math.max(0, top - w.step); const moved = to !== top; top = to; trace.push(`up ${moved}`); return moved; } } : {}),
+    ...(w.hasUp ? { up: async () => { const to = Math.max(0, top - w.step); const moved = to !== top; top = to; // F1: the picture check sometimes says "did not move" about a page that did
+      const said = moved && hash(w.seed, "quiet", page, to) >= 0.3; trace.push(`up ${said}`); return said; } } : {}),
     top: async () => void ((top = 0), trace.push("top")),
     next: async () => void (page++, (top = 0), trace.push("next")),
     stopped: () => false,
@@ -372,6 +373,51 @@ describe("S5: fill mode is main, exactly", () => {
     }
     expect(bad.slice(0, 6), `${bad.length} differ`).toEqual([]);
   }, 60_000);
+});
+
+// =============================================================================================
+// F1 (review 2): "did not move" from up() is never proof. The page moved 62 points and the old reading was typed into it.
+describe("F1: up() says it did not move, but the page did", () => {
+  const VIEW = 640;
+  function sheet(n: number, gap: number, start: number) {
+    let top = start;
+    const rows = Array.from({ length: n }, (_, i) => ({ id: i, label: String(i + 5), y: 16 + i * (22 + gap) }));
+    const typed = new Map<number, number>(), wrong: string[] = [], fills: string[] = [];
+    const visible = () => rows.filter((r) => r.y >= top && r.y + 22 <= top + VIEW);
+    const deps = {
+      plan: async () => ({ ok: true as const, more: true, items: visible().filter((r) => !typed.has(r.id)).map((r) => ({ label: r.label, answer: `a${r.id}`, kind: "type" as const, id: r.id, at: r.y - top + 11 })) }),
+      fill: async (it: Item & { at?: number }) => {
+        const hit = rows.find((r) => Math.abs(r.y - top + 11 - it.at!) <= 11);
+        fills.push(`#${it.label} at ${it.at} -> ${hit ? `#${hit.label}` : "nothing"}`);
+        if (hit) typed.set(hit.id, it.id!);
+        if (!hit || hit.id !== it.id) wrong.push(fills.at(-1)!);
+        return true;
+      },
+      up: async () => {
+        const to = Math.max(0, top - 352), moved = top - to;
+        top = to;
+        return moved > 150; // a few faint lines moving a little are not seen
+      },
+      scroll: async () => {
+        const to = Math.min(top + 352, 900), moved = to !== top;
+        top = to;
+        return moved;
+      },
+      top: async () => void (top = 0),
+      stopped: () => false,
+    };
+    return { deps, typed, wrong, fills };
+  }
+  it.each([[6, 40], [6, 90], [10, 40]])("%i questions from 5, %i points apart, scrolled a little down: every answer lands in its own box, as on main", async (n, gap) => {
+    for (const start of [20, 40, 62, 80, 130]) {
+      const now = sheet(n, gap, start), base = sheet(n, gap, start);
+      const o = await sweepCore<Item>(now.deps, { fill: true });
+      const m = await (main.sweepCore as unknown as typeof sweepCore)<Item>(base.deps, { fill: true });
+      expect(now.wrong, `scrolled ${start}`).toEqual([]);
+      expect(now.fills, `scrolled ${start}`).toEqual(base.fills);
+      expect([o.results, o.missed]).toEqual([m.results, m.missed]);
+    }
+  });
 });
 
 // =============================================================================================

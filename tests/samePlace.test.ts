@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PlaceMemory, type PlaceItem } from "../src/main/samePlace";
 import { sweepCore, type SweepItemCore } from "../src/main/sweepCore";
-import { shoot, SCREEN, type Block, type Box, type Extra, type Shot, type Screen } from "./fixtures/pixelPage";
+import { shoot, text, SCREEN, type Block, type Box, type Extra, type Shot, type Screen } from "./fixtures/pixelPage";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -276,17 +276,11 @@ describe("a new stretch: everything is new", () => {
     t.mem.moved({ kind: "next" });
     allNew(a, t.look(page("LIVER"), { ...top, ids: ["top-liver"] }));
   });
-  it("Next that did nothing (the very same screen): the same places", () => {
+  it("after going to the top and seeing another screen", () => {
     const t = session();
-    const a = t.look(one);
-    t.mem.moved({ kind: "next" });
-    expect(t.look(one).map((o) => o.place)).toEqual(a.map((o) => o.place));
-  });
-  it("after going to the top, even on the same screen", () => {
-    const t = session();
-    const a = t.look(one);
+    const a = t.look(deckShot(150, 1));
     t.mem.moved({ kind: "top" });
-    allNew(a, t.look(one));
+    allNew(a, t.look(deckShot(0, 2)));
   });
   it("the student scrolled it himself (no Milo move)", () => {
     const t = session();
@@ -463,6 +457,247 @@ describe("one to one, in reading order", () => {
     const { a, b } = two([L("1", U), L("2", U)], [L("1", U), L("2", U)]);
     expect(new Set(a).size).toBe(2);
     expect(b).toEqual(a);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Round 3 (review 2): the leaks. F2 the distance, F3 an unmoved screen, F4 a pane beside still questions, F5 neighbors
+type Truth = ReturnType<typeof session>;
+/** Milo walks a page down by what he asks each time (the last scroll is short: the end of the page). */
+function walk(page: Block[], view: number, printed = false): Truth {
+  const screen: Screen = { height: view + 120, toolbar: 90, footer: 30 };
+  const asked = Math.round(screen.height * 0.55);
+  const tall = page.reduce((n, b) => n + 16 + b.lines.length * 20 + (b.gap ?? 30), 12);
+  const end = Math.max(0, tall - view);
+  const t = session();
+  for (let top = 0; ; top = Math.min(end, top + asked)) {
+    if (top) t.mem.moved({ kind: "down", by: asked, area: { x: 0, y: 0, width: 480, height: screen.height } });
+    const s = shoot(page, { scroll: top, screen });
+    const whole = s.boxes.filter((b) => b.visible === b.full);
+    t.look(s, { items: whole.map((b, i) => ({ label: printed ? b.id.slice(1) : String(i + 1), printed, box: b.box })), ids: whole.map((b) => b.id) });
+    if (top >= end) return t;
+  }
+}
+/** One slide, its text centered up and down (the usual PowerPoint text box). */
+function centered(id: string, lines: string[]) {
+  const s = shoot([]);
+  const y = Math.round(325 - (lines.length * 20) / 2);
+  lines.forEach((l, i) => text(s.gray, l, 24, y + i * 20, 1, 0));
+  return { shot: s, opt: { items: [{ label: "1", box: { x: 20, y: y - 4, width: 440, height: lines.length * 20 + 4 } }], ids: [id] } };
+}
+
+describe("F2: which distance", () => {
+  it('"Is 87 a prime number?" is not "Is 91 ..." (270 points of space, window 640, exact scrolls)', () => {
+    const page = [51, 57, 61, 71, 87, 91, 97, 99].map((n) => q(`p${n}`, [`IS ${n} PRIME? EXPLAIN HOW YOU KNOW.`], { gap: 270 }));
+    const bad: string[] = [];
+    for (const gap of [270, 280, 290, 300, 310])
+      for (const view of [640, 680, 720, 760, 800, 860, 900]) {
+        const t = walk(page.map((b) => ({ ...b, gap })), view);
+        if (t.hidden.length) bad.push(`gap ${gap} view ${view}: ${t.hidden[0]}`);
+      }
+    expect(bad).toEqual([]);
+  }, 60_000);
+  it("a short last scroll on an unnumbered \"Find the derivative\" page", () => {
+    const terms = ["X2 + 3X", "X3 - 5X", "4X2 + 1", "2X3 + X", "X4 - 2X", "5X2 - 7", "X2 - 9X", "3X3 + 4"];
+    const bad: string[] = [];
+    for (const gap of [0, 60, 100, 150, 200, 250, 300])
+      for (const view of [640, 700, 760, 820, 900]) {
+        const t = walk(terms.map((x, i) => q(`d${i + 1}`, ["FIND THE DERIVATIVE OF", `F(X) = ${x}.`], { gap })), view);
+        if (t.hidden.length) bad.push(`gap ${gap} view ${view}: ${t.hidden[0]}`);
+      }
+    expect(bad).toEqual([]);
+  }, 60_000);
+  it("two centered slides flip, the second question is one line longer: it is new", () => {
+    const passage = ["A BAKERY PAYS $900 A MONTH IN", "RENT. EACH LOAF COSTS $2 TO MAKE", "AND SELLS FOR $5. LAST MONTH IT", "SOLD 400 LOAVES."];
+    const slides = [["THE PROFIT?"], ["THE REVENUE, IN", "DOLLARS?"], ["TOTAL COST?"]];
+    for (const [i, j] of [[0, 1], [1, 2]]) {
+      const t = session();
+      const one = centered(`s${i}`, [...passage, ...slides[i]]), two = centered(`s${j}`, [...passage, ...slides[j]]);
+      const [a] = t.look(one.shot, one.opt);
+      down(t.mem);
+      const [b] = t.look(two.shot, two.opt);
+      expect(b.place, `slide ${i + 1} then ${j + 1}`).not.toBe(a.place);
+    }
+  });
+  it("the same wording over and over, the page stops short: two distances fit, so nothing is guessed", () => {
+    const copy = ["WHICH OF THE FOLLOWING STATEMENTS", "IS TRUE?"];
+    const page = Array.from({ length: 20 }, (_, i) => q(`c${i}`, copy, { gap: 54 })); // 110 apart, he asks 330
+    const t = session();
+    const look = (scroll: number) => {
+      const s = shoot(page, { scroll });
+      const whole = s.boxes.filter((b) => b.visible === b.full);
+      t.look(s, { items: whole.map((b, i) => ({ label: String(i + 1), box: b.box })), ids: whole.map((b) => b.id) });
+    };
+    look(110);
+    down(t.mem);
+    look(220);
+    expect(t.hidden).toEqual([]);
+  });
+  it("the same tie with printed numbers: the numbers settle it, what was seen keeps its place", () => {
+    const page = Array.from({ length: 20 }, (_, i) => q(`c${i + 1}`, ["WHICH OF THE FOLLOWING STATEMENTS", "IS TRUE?"], { gap: 54 }));
+    const t = session();
+    const look = (scroll: number) => {
+      const s = shoot(page, { scroll });
+      const whole = s.boxes.filter((b) => b.visible === b.full);
+      const got = t.look(s, { items: whole.map((b) => ({ label: b.id.slice(1), printed: true, box: b.box })), ids: whole.map((b) => b.id) });
+      return new Map(whole.map((b, i) => [b.id, got[i].place]));
+    };
+    const a = look(110);
+    down(t.mem);
+    const b = look(220);
+    const shared = [...b.keys()].filter((id) => a.has(id));
+    expect(shared.length).toBeGreaterThan(1);
+    expect(shared.map((id) => b.get(id))).toEqual(shared.map((id) => a.get(id)));
+    expect(t.hidden).toEqual([]);
+  });
+
+  const SHARED = (n: number) => [q("a", FIND("12 X 5")), q("b", [`IS ${n} A PRIME NUMBER?`]), q("c", CHOICES("NUCLEUS"), { gap: 500 })];
+  it("at exactly the asked distance, ink that differs (87 against 91) is another question, not a small patch", () => {
+    const t = session();
+    const s0 = shoot(SHARED(87));
+    const first = t.look(s0, { ids: ["a", "b-87", "c"] });
+    down(t.mem, 100);
+    const s1 = shoot(SHARED(91), { scroll: 100 });
+    const got = t.look(s1, { ids: s1.boxes.map((b) => (b.id === "b" ? "b-91" : b.id)) });
+    expect(got.map((o) => o.place)).not.toContain(first[1].place);
+    expect(t.hidden).toEqual([]);
+  });
+  const ROOM = [q("a", FIND("12 X 5"), { gap: 80 }), q("b", FIND("8 X 6"), { gap: 80 }), q("c", FIND("7 X 9"), { gap: 500 })];
+  it.each<[string, number | undefined]>([["a short scroll (60 of 330 asked)", ASK], ["a Page Down (distance unknown)", undefined]])("%s with a typed answer in view is not clean: all new", (_n, asked) => {
+    const t = session();
+    const first = t.look(shoot(ROOM));
+    down(t.mem, asked);
+    const got = t.look(shoot(ROOM, { scroll: 60, words: [{ x: 40, y: 250, s: "56" }] }));
+    for (const o of got) expect(first.map((x) => x.place)).not.toContain(o.place);
+  });
+  it("within 10 percent of the asked distance, something typed on empty paper is forgiven", () => {
+    const t = session();
+    const first = t.look(shoot(ROOM));
+    down(t.mem, 64);
+    const s = shoot(ROOM, { scroll: 60, words: [{ x: 40, y: 250, s: "56" }] });
+    const got = t.look(s);
+    expect(s.boxes.map((b) => b.id), "question a has scrolled off").toEqual(["b", "c"]);
+    expect(got.map((o) => o.place)).toEqual(first.map((o) => o.place).slice(1));
+    expect(t.hidden).toEqual([]);
+  });
+});
+
+describe("F3: an unmoved screen is distance 0, whatever Milo did", () => {
+  const page = [q("a", FIND("12 X 5")), q("b", FIND("8 X 6"), { gap: 80 }), q("c", FIND("7 X 9"), { gap: 80 }), q("d", FIND("4 X 4"), { gap: 500 })];
+  const places = (o: { place: number }[]) => o.map((x) => x.place);
+  it.each<[string, (m: PlaceMemory) => void]>([
+    ["an up that did not move", (m) => up(m)],
+    ["a down that did not move", (m) => down(m)],
+    ["up then down, neither moved", (m) => (up(m), down(m))],
+    ["a scroll and then a Next that did nothing", (m) => (down(m), m.moved({ kind: "next" }))],
+    ["top while already at the top", (m) => m.moved({ kind: "top" })],
+    ["a mix of all of them", (m) => (up(m), m.moved({ kind: "top" }), down(m), m.moved({ kind: "next" }), down(m, undefined))],
+  ])("%s: the same places (mouse and caret aside)", (_n, moves) => {
+    const t = session();
+    const first = t.look(shoot(page));
+    moves(t.mem);
+    expect(places(t.look(shoot(page)))).toEqual(places(first));
+    moves(t.mem);
+    expect(places(t.look(shoot(page, { marks: [{ x: 300, y: 165, width: 2, height: 16 }] })))).toEqual(places(first));
+  });
+  it("an up that did not move, then a down that did, with no look between: what is still in view is known", () => {
+    const t = session();
+    t.look(shoot(page));
+    up(t.mem);
+    down(t.mem);
+    const s = shoot(page, { scroll: 90 });
+    t.look(s);
+    expect(t.hidden).toEqual([]);
+    expect(t.owner.size).toBe(new Set([...shoot(page).boxes, ...s.boxes].map((b) => b.id)).size);
+  });
+  it.each([["further down", 160], ["higher up", 40]])("up then down without a look, the page ends %s: unknown distance either way, clean only", (_n, scroll) => {
+    const t = session();
+    const s0 = shoot(page, { scroll: 100 });
+    t.look(s0);
+    up(t.mem);
+    down(t.mem);
+    const s1 = shoot(page, { scroll });
+    t.look(s1);
+    expect(t.hidden).toEqual([]);
+    expect(t.owner.size, "one place per question").toBe(new Set([...s0.boxes, ...s1.boxes].map((b) => b.id)).size);
+  });
+  it("through sweepCore: the scroll at the end does not move, the Next button is dead: no new lines", async () => {
+    const mem = new PlaceMemory();
+    mem.start("run-1");
+    let at = 0;
+    const shot = () => shoot(page, { scroll: at });
+    const plan = async () => {
+      const s = shot();
+      const read = s.boxes.filter((b) => b.visible === b.full).map((b, i) => ({ label: String(i + 1), box: b.box, printed: false, answer: b.id }));
+      const got = mem.look(s.gray, read, 1);
+      return { ok: true as const, more: true, next: { x: 1, y: 1 }, items: read.map((r, i) => ({ label: r.label, answer: r.answer, printed: false, kind: "none" as const, ...got[i] })) };
+    };
+    const scroll = async () => {
+      const to = Math.min(at + ASK, 90), moved = to !== at;
+      at = to;
+      down(mem);
+      return moved;
+    };
+    const o = await sweepCore<SweepItemCore>({ plan, fill: async () => false, scroll, next: async () => mem.moved({ kind: "next" }), top: async () => void ((at = 0), mem.moved({ kind: "top" })), stopped: () => false }, { fill: false, start: "top", maxPages: 6 });
+    expect(o.results.map((r) => r.answer).sort()).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("F4: a passage scrolls beside questions that stand still", () => {
+  const WORDS_ = "THE COLONISTS OBJECTED TO TAXES PASSED WITHOUT THEIR CONSENT AND MERCHANTS STOPPED BUYING BRITISH GOODS WHILE CROWDS IN BOSTON PROTESTED NEW DUTIES ON TEA GLASS PAPER AND PAINT UNTIL PARLIAMENT SENT TROOPS TO KEEP ORDER WHICH ONLY MADE MATTERS WORSE OVER TIME".split(" ");
+  const line = (i: number) => `${WORDS_[(i * 7) % WORDS_.length]} ${WORDS_[(i * 11 + 3) % WORDS_.length]}`.slice(0, 18);
+  const asks = [["1. WHO PROTESTED?"], ["2. WHAT WAS TAXED?"], ["3. WHY TROOPS?"]];
+  const split = (scroll: number) => {
+    const s = shoot([]);
+    for (let i = 0; i < 80; i++) text(s.gray, line(i), 10, 92 + i * 24 - scroll, 1, 0, 80, 570);
+    asks.forEach((a, i) => text(s.gray, a[0], 260, 130 + i * 120, 1, 0));
+    return s;
+  };
+  const still = { items: asks.map((_, i) => ({ label: String(i + 1), printed: true, box: { x: 250, y: 120 + i * 120, width: 220, height: 40 } })), ids: ["q1", "q2", "q3"] };
+  it.each([["printed", true], ["unprinted", false]])("3 questions stay 3 while the passage moves (%s)", (_n, printed) => {
+    const t = session();
+    const items = still.items.map((i) => ({ ...i, printed }));
+    const first = t.look(split(0), { ...still, items }).map((o) => o.place);
+    for (const [scroll, asked] of [[330, ASK], [660, ASK], [760, ASK]]) {
+      down(t.mem, asked);
+      expect(t.look(split(scroll), { ...still, items }).map((o) => o.place), `passage at ${scroll}`).toEqual(first);
+    }
+    up(t.mem);
+    expect(t.look(split(430), { ...still, items }).map((o) => o.place)).toEqual(first);
+  });
+});
+
+describe("F5: two neighbors are never swapped", () => {
+  // table rows 28 points apart; boxes are the AI's, up to 12 points loose
+  const still = shoot([]);
+  const row = (i: number, off = 0, more: Partial<PlaceItem> = {}): PlaceItem => ({ label: "1", printed: false, box: { x: 20, y: 120 + i * 28 + off, width: 440, height: 28 }, ...more });
+  const rows = Array.from({ length: 8 }, (_, i) => row(i));
+  const start = () => {
+    const mem = new PlaceMemory();
+    mem.start("r");
+    return { mem, first: mem.look(still.gray, rows, 1).map((o) => o.place) };
+  };
+  it("exact boxes are known", () => {
+    const { mem, first } = start();
+    expect(mem.look(still.gray, rows, 1).map((o) => o.place)).toEqual(first);
+  });
+  it.each([14, -14])("after exact reads, one box %i points off lies halfway between two rows: new", (off) => {
+    const { mem, first } = start();
+    for (let i = 0; i < 3; i++) mem.look(still.gray, rows, 1);
+    expect(first).not.toContain(mem.look(still.gray, [row(3, off)], 1)[0].place);
+  });
+  it("12 points loose, any rows listed: an item gets its own row's place or a new one, never a neighbor's", () => {
+    const bad: string[] = [];
+    for (let seed = 1; seed <= 300; seed++) {
+      let v = seed * 7919 + 13;
+      const rnd = () => (v = (v * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+      const { mem, first } = start();
+      if (seed % 2) for (let i = 0; i < 3; i++) mem.look(still.gray, rows, 1);
+      const listed = rows.map((_, i) => i).filter(() => rnd() < 0.7);
+      const got = mem.look(still.gray, listed.map((i) => row(i, Math.round((rnd() - 0.5) * 24))), 1);
+      got.forEach((o, k) => first.includes(o.place) && o.place !== first[listed[k]] && bad.push(`seed ${seed}: row ${listed[k]} took row ${first.indexOf(o.place)}`));
+    }
+    expect(bad.slice(0, 5), `${bad.length} swaps`).toEqual([]);
   });
 });
 
