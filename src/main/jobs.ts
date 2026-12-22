@@ -231,7 +231,6 @@ export const jobRunning = () => running;
 
 /** Steps that can't be undone: the job always waits for a yes before these. */
 const FINAL = /\b(submit|send|post|publish|pay|buy|purchase|place (the |my |an? )?order|check ?out|delete|finish and submit|turn (it )?in)\b/i;
-const RISKY = /\b(submit|send|post|publish|pay|buy|purchase|place (the |my )?order|check ?out|delete|sign up|register|enroll|apply)\b/i;
 
 export async function startJob(goal: string, deps: JobDeps, opts: { approved?: boolean } = {}): Promise<Job> {
   const j: Job = {
