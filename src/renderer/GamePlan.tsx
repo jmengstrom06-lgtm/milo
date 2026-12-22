@@ -102,7 +102,7 @@ export default function GamePlanCard({
 
   if (mini)
     return (
-      <div className="gp-pill" style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+      <div className="gp-pill" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
         <span className="gp-pill__ring" style={{ ["--p" as string]: `${pct}%` }} />
         <span>
           {finished ? "All steps done" : `Step ${cur + 1} of ${plan.steps.length}`} · <b>{plan.title}</b>
@@ -111,7 +111,7 @@ export default function GamePlanCard({
     );
 
   return (
-    <div className="gp" style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className="gp" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="gp-head">
         <div>
           <div className="gp-kicker">Game plan{plan.course ? ` · ${plan.course}` : ""}</div>

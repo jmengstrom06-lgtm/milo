@@ -21,7 +21,7 @@ export default function FeedbackPanel({ style, hover, onClose, onSay, start }: {
     if (r.ok) onClose();
   };
   return (
-    <div className="jb fb" style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className="jb fb" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="jb-head">
         <div className="jb-kicker">Tell Jake</div>
         <button className="gp-x" onClick={onClose} title="Close">

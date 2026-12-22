@@ -434,6 +434,7 @@ const LockIn = forwardRef<LockInHandle, { api: LockInApi; miloPos: Pos; onActive
             api.hover(true);
             setHudOpen(true);
           }}
+          onMouseMove={() => api.hover(true)}
           onMouseLeave={() => {
             api.hover(false);
             setHudOpen(false);
@@ -476,7 +477,7 @@ const LockIn = forwardRef<LockInHandle, { api: LockInApi; miloPos: Pos; onActive
               : { left: 0, top: 0, width: "100%", height: "100%" }
           }
         >
-          <div className="lk-card" onMouseEnter={() => api.hover(true)} onMouseLeave={() => api.hover(false)}>
+          <div className="lk-card" onMouseEnter={() => api.hover(true)} onMouseMove={() => api.hover(true)} onMouseLeave={() => api.hover(false)}>
             <div className="lk-card__eyebrow">{card.label} can wait</div>
             <div className="lk-card__big">{mmss(totalMs(s) - (now - s.startedAt))}</div>
             <div className="lk-card__sub">left on {s.topic ?? "your session"}</div>
@@ -496,7 +497,7 @@ const LockIn = forwardRef<LockInHandle, { api: LockInApi; miloPos: Pos; onActive
       )}
 
       {recap && (
-        <div className="lk-recap" onMouseEnter={() => api.hover(true)} onMouseLeave={() => api.hover(false)}>
+        <div className="lk-recap" onMouseEnter={() => api.hover(true)} onMouseMove={() => api.hover(true)} onMouseLeave={() => api.hover(false)}>
           <div className="lk-recap__eyebrow">{recap.completed ? "Session complete" : "Session ended"}</div>
           <div className="lk-recap__title">{recap.topic ? `Locked in on ${recap.topic}` : "Locked in"}</div>
           <div className="lk-recap__grid">

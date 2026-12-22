@@ -5,6 +5,7 @@ import { stitchCount } from "./newmilo/moments";
 import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
+import { clickGuard, isControl, overMilo } from "./clickable";
 import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { runTool, type RunCtx, type ToolHost } from "./runTool";
@@ -832,6 +833,91 @@ export default function App() {
     lastHover.current = { on, at: now };
     window.milo.setClickable(on);
   }, []);
+
+  // mouseenter/leave miss a card that removes itself under a still cursor, so also check what is really
+  // under the cursor (src/renderer/clickable.ts): the screen must never stay blocked.
+  const pickingRef = useRef(false);
+  pickingRef.current = !!picking; // the area picker covers the whole screen on purpose
+  useEffect(() => {
+    let at: { x: number; y: number } | null = null; // the last cursor spot; null = not over the window
+    let buttons = 0;
+    let loggedAt = 0;
+    const clickGuardTick = () => {
+      const pointAt = at ? document.elementFromPoint(at.x, at.y) : null;
+      const kind = clickGuard({ at, buttons, on: lastHover.current.on, pointAt, view: { width: window.innerWidth, height: window.innerHeight } });
+      if (!kind || (kind === "release" && pickingRef.current)) return;
+      hover(kind === "catch");
+      if (Date.now() - loggedAt >= 5000) {
+        loggedAt = Date.now();
+        bb("click_guard", { kind });
+      }
+    };
+    const seen = (e: MouseEvent) => {
+      at = { x: e.clientX, y: e.clientY };
+      buttons = e.buttons;
+    };
+    const move = (e: MouseEvent) => {
+      seen(e);
+      clickGuardTick();
+    };
+    // a file drag sends no mouse moves, only drag events. Not over Milo: release at once, so it can drop on Chrome.
+    const drag = (e: DragEvent) => {
+      at = { x: e.clientX, y: e.clientY };
+      clickGuardTick();
+    };
+    const dragDone = () => {
+      buttons = 0; // a native drag swallows the mouseup
+    };
+    const leave = () => {
+      at = null;
+    };
+    const events = [
+      ["mousemove", move],
+      ["mousedown", seen],
+      ["mouseup", seen],
+      ["mouseover", seen], // the one event the page gets when the cursor goes into a web page inside a panel
+      ["dragenter", drag],
+      ["dragover", drag],
+      ["drop", dragDone],
+      ["dragend", dragDone],
+    ] as [string, EventListener][];
+    for (const [type, fn] of events) window.addEventListener(type, fn, true);
+    document.documentElement.addEventListener("mouseleave", leave);
+    const timer = setInterval(() => {
+      if (lastHover.current.on) clickGuardTick(); // only releases here: catching needs the cursor to move
+    }, 150);
+    return () => {
+      clearInterval(timer);
+      for (const [type, fn] of events) window.removeEventListener(type, fn, true);
+      document.documentElement.removeEventListener("mouseleave", leave);
+    };
+  }, [hover]);
+
+  // Milo's apps fanned out around him close by themselves: 12 s without the cursor over one of their buttons.
+  useEffect(() => {
+    if (!ringOpen) return;
+    let at: { x: number; y: number } | null = null;
+    let usedAt = Date.now();
+    const seen = (e: MouseEvent) => {
+      at = { x: e.clientX, y: e.clientY };
+    };
+    const leave = () => {
+      at = null;
+    };
+    window.addEventListener("mousemove", seen, true);
+    window.addEventListener("mouseover", seen, true);
+    document.documentElement.addEventListener("mouseleave", leave);
+    const ringIdleClose = window.setInterval(() => {
+      if (at && document.elementFromPoint(at.x, at.y)?.closest(".kit-ring__btn")) usedAt = Date.now();
+      else if (Date.now() - usedAt >= 12_000) setRingOpen(false);
+    }, 250);
+    return () => {
+      window.clearInterval(ringIdleClose);
+      window.removeEventListener("mousemove", seen, true);
+      window.removeEventListener("mouseover", seen, true);
+      document.documentElement.removeEventListener("mouseleave", leave);
+    };
+  }, [ringOpen]);
 
   // ---- movement ---------------------------------------------------------------
   // The new look moves by the Dive (src/renderer/newmilo/dive.ts): the box follows the plan the renderer draws.
@@ -1980,6 +2066,7 @@ export default function App() {
       runId.current++;
       hush();
       setChatOpen(false);
+      setRingOpen(false);
       hover(false);
       setWorking(true);
       pendingTask.current = null;
@@ -7600,7 +7687,7 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lesson, closeLesson, researchQ, sweep, tool, quiz, brief, signIn, speaking]);
+  }, [lesson, closeLesson, researchQ, sweep, tool, quiz, brief, signIn, speaking, ringOpen, kitApp]);
 
   const send = async () => {
     const text = input.trim();
@@ -7947,7 +8034,7 @@ export default function App() {
       )}
 
       {lecAsk && !lecture && (
-        <div className="lec lec-ask" role="dialog" aria-label="Recording check" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+        <div className="lec lec-ask" role="dialog" aria-label="Recording check" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           <span className="lec-text">
             Does {lecAsk.course || "this class"} allow recording? I only listen where it's allowed.
           </span>
@@ -7963,7 +8050,7 @@ export default function App() {
         </div>
       )}
       {lecture && (
-        <div className="lec" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+        <div className="lec" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
           <span className="lec-dot" />
           <span className="lec-text">
             Listening{lecture.course ? ` · ${lecture.course}` : ""} · {minutesText(clock - lecture.startedAt)}
@@ -8229,13 +8316,14 @@ export default function App() {
         onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
         onMouseLeave={() => !chatOpen && hover(false)}
         onClick={() => {
+          setRingOpen(false); // a second tap on him puts his apps away (also mid-sentence or in a lesson)
           if (speaking) {
             interrupted.current = true;
             hush();
             setBubble(null);
             return;
           }
-          if (lesson) return;
+          if (ringOpen || lesson) return;
           if (chatOpen) return closeChat();
           setOffer(null);
           setMenu((m) => !m);
