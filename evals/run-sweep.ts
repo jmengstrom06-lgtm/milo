@@ -137,9 +137,10 @@ async function main() {
     }
     let show = false;
     let looks = 0;
+    let typed = false; // something on this run has a box to type into
     const out = await sweepCore<Item>(
       {
-        plan: (skip) => (memory ? placedPlan(page, memory, s.ask, skip, show, looks++ === 0) : plan(page, skip, s.ask)),
+        plan: (skip) => (memory ? placedPlan(page, memory, s.ask, skip, show, looks++ === 0 || !typed).then((p) => ((typed ||= p.ok && p.items.some((it) => it.kind !== "none")), p)) : plan(page, skip, s.ask)),
         onReadOnly: () => void (show = true),
         fill: (it) => fill(page, it),
         scroll: async (area) => {
@@ -147,12 +148,15 @@ async function main() {
           trace.push(`scroll${area ? " frame" : ""}`);
           const a = await page.screenshot({ type: "jpeg", quality: 30 });
           await page.mouse.move(ar.x + ar.width / 2, ar.y + ar.height / 2);
-          await page.mouse.wheel(0, Math.round(Math.max(150, ar.height * 0.55)));
+          const by = Math.round(Math.max(150, ar.height * 0.55));
+          await page.mouse.wheel(0, by);
+          memory?.moved({ kind: "down", by, area: ar });
           await page.waitForTimeout(400);
           const b = await page.screenshot({ type: "jpeg", quality: 30 });
           return !a.equals(b);
         },
         top: async () => {
+          memory?.moved({ kind: "top" });
           // the page and any frame under the middle of the screen
           await page.mouse.move(W / 2, H / 2);
           await page.mouse.wheel(0, -30000);
@@ -163,6 +167,7 @@ async function main() {
         next: async (at) => {
           const p = at as { x: number; y: number };
           await page.mouse.click(p.x, p.y);
+          memory?.moved({ kind: "next" });
           await page.waitForTimeout(500);
         },
         stopped: () => false,
