@@ -418,6 +418,7 @@ describe("S3: milo:sweep-plan", () => {
   let asked: any[][] = [];
   let printed: string[] = []; // the blocks the AI says carry a printed number
   let writes: string[] = [];
+  let typeable = false; // the first question on screen has a box to type into
   /** what the AI reads: every block at least 100 points visible, numbered from the top of the screen */
   let onScreen: Shot;
   const see = (scroll: number, pointer?: { x: number; y: number }) => {
@@ -444,13 +445,14 @@ describe("S3: milo:sweep-plan", () => {
     h.logs.length = 0;
     asked = [];
     printed = ["budget"];
+    typeable = false;
     writes = [];
     for (const k of ["writeFileSync", "appendFileSync", "createWriteStream", "writeFile", "appendFile"] as const)
       vi.spyOn(fs, k).mockImplementation(((p: unknown) => void writes.push(String(p))) as never);
     for (const k of ["writeFile", "appendFile"] as const) vi.spyOn(fs.promises, k).mockImplementation((async (p: unknown) => void writes.push(String(p))) as never);
     h.plan = async (...a) => {
       asked.push(a);
-      return { ok: true, data: { more_below: false, questions: onScreen.boxes.map((b, i) => ({ label: printed.includes(b.id) ? "2" : String(i + 1), box: b.box, work: "w", answer: ANSWER[b.id], printed: printed.includes(b.id), input: { kind: "none" } })) } };
+      return { ok: true, data: { more_below: false, questions: onScreen.boxes.map((b, i) => ({ label: printed.includes(b.id) ? "2" : String(i + 1), box: b.box, work: "w", answer: ANSWER[b.id], printed: printed.includes(b.id), input: typeable && i === 0 ? { kind: "type", x: b.box.x + 10, y: b.box.y + 10 } : { kind: "none" } })) } };
     };
     see(0);
   }, 60_000);
@@ -462,12 +464,20 @@ describe("S3: milo:sweep-plan", () => {
     expect(asked[0][5]?.show).toBeFalsy();
   });
   it("the first look of a run gets places even in fill mode; printed is for showing only", async () => {
+    typeable = true; // a fill sheet: places are for the first look only
     const first = await plan({ run: "a", show: false });
     expect(first.map((i) => [typeof i.place, i.fuller, "printed" in i])).toEqual([["number", false, false], ["number", false, false]]);
     expect(new Set(first.map((i) => i.place)).size).toBe(2);
     expect(asked[0][5]?.show).toBeFalsy();
     const second = await plan({ run: "a", show: false });
     expect(second.some((i) => "place" in i || "fuller" in i || "printed" in i)).toBe(false);
+  });
+  it("nowhere to type on any item: every fill look still gets places", async () => {
+    const first = await plan({ run: "h", show: false });
+    const second = await plan({ run: "h", show: false });
+    expect(second.map((i) => typeof i.place)).toEqual(["number", "number"]);
+    expect(second.map((i) => i.place)).toEqual(first.map((i) => i.place));
+    expect(second.some((i) => "printed" in i)).toBe(false);
   });
   it("showing: places, fuller and printed; the first look counts; a scroll keeps the place", async () => {
     h.screen = { width: 480, height: 480, scale: 1 }; // the second problem is cut off by the bottom edge
