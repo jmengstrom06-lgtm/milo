@@ -140,6 +140,36 @@ export const SHEETS: Sheet[] = [
   },
 ];
 
+/**
+ * A free-form page like his Dec 22 slide deck (2 problems became 7): no printed numbers, no boxes, two problems that
+ * open with the same sentences and carry a figure, taller than a screen, nothing to type into. An invented story.
+ * It passes only with exactly one result per problem, each with its number. Kept out of SHEETS: never sliced.
+ */
+export type FreeForm = { id: string; ask: string; html: string; expect: string[] };
+
+const OPENING = "A community theater group is planning its spring season in a newly rented hall.";
+// big drawings, one per slide, as on his deck: most of each slide is its own
+const bars = (xs: number[]) => xs.map((h, i) => `<rect x="${60 + i * 110}" y="${270 - h}" width="70" height="${h}" fill="${i % 2 ? "#999" : "#4d1979"}"/><text x="${60 + i * 110}" y="292" font-size="16">${["Front", "Middle", "Back", "Balcony", "Boxes"][i]}</text>`).join("");
+const PLAN_FIGURE = `<svg width="640" height="300"><rect x="10" y="10" width="620" height="36" fill="#777"/><text x="290" y="34" fill="#fff" font-size="18">STAGE</text>${Array.from({ length: 5 }, (_, r) => Array.from({ length: 16 }, (_, c) => `<circle cx="${50 + c * 36}" cy="${90 + r * 42}" r="11" fill="none" stroke="#000" stroke-width="2"/>`).join("")).join("")}</svg>`;
+const COST_FIGURE = `<svg width="640" height="300"><polyline points="30,10 30,270 620,270" fill="none" stroke="#000" stroke-width="3"/>${bars([220, 90, 150, 60, 190])}</svg>`;
+const slide = (heading: string, figure: string, text: string) => `<section><h2>${heading}</h2><p>${OPENING} ${text}</p>${figure}</section>`;
+
+export const FREEFORM: FreeForm[] = [
+  {
+    id: "freeform-deck",
+    ask: "do my homework",
+    html: `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Event Planning</title><style>
+body{margin:0;background:#555;font:22px/1.55 -apple-system,Segoe UI,Arial,sans-serif;color:#151515}
+header{position:fixed;top:0;left:0;right:0;height:56px;background:#4d1979;color:#fff;padding:12px 24px;z-index:2}
+section{box-sizing:border-box;width:960px;min-height:540px;margin:80px auto 32px;background:#fff;padding:36px 64px}
+h2{margin:0 0 8px}p{margin:12px 0}</style></head><body><header>Event Planning.pptx</header>
+${slide("Seating", PLAN_FIGURE, "The hall holds 14 rows with 18 seats in each row, and 27 of those seats must be left empty for the lighting equipment. How many tickets can the group sell for one show?")}
+${slide("Budget", COST_FIGURE, "Renting the hall costs 1,350 dollars per show and each printed program costs 2 dollars. If 200 people attend one show and each gets a program, what is the total cost of that show in dollars?")}
+</body></html>`,
+    expect: ["225", "1750"],
+  },
+];
+
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** One self-grading HTML page per sheet. */
