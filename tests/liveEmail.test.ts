@@ -5,19 +5,22 @@
 //
 // Names the builder adds (match exactly):
 //   commands.ts     export function isSendIt(text: string): boolean
-//   preload/global  window.milo.google.sendOpen(): Promise<GoogleReply & { needAddress?: string; changedTo?: string }>
+//   preload/global  window.milo.google.sendOpen(askId): Promise<GoogleReply & { needAddress?; changedTo?; askId? }>
 //                   window.milo.google.draft(request: string, opts?: { blank?: boolean })
-//   the draft reply for a web draft he can send: { ok: true, opened: true, sendable: true, to, subject, text }
+//   the draft reply for a web draft he can send: { ok: true, opened: true, sendable: true, askId, to, subject, text }
+// Round 2 (G3): a yes belongs to ONE question. The harness's say() stand-in keeps App's own "last thing said" state
+// exactly as App's say does (saidCount, lastSayAt, lastSaid, saidRecent); a line's start is the Ears' onLineStart.
 //   the line with nothing to send: "I don't have an email ready to send. Who should I write to?"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as commands from "../src/renderer/commands";
 import { parseGoogle } from "../src/renderer/decide";
 import { AUTO_GO_CHANGE_MS, AUTO_GO_MS, autoGoMs, cardStep, type Card } from "../src/renderer/listenFlow";
 import { ProgressWatch } from "../src/renderer/progressLine";
-import { declOf, evalApp, flush, mount, namedLine, pttLine, roads, roomLine, setMode, settle, type World } from "./liveAppHarness";
+import { APP, declOf, evalApp, flush, hear, mount, namedLine, pttLine, roads, roomLine, sayLine, setMode, settle, type World } from "./liveAppHarness";
 
 const NOTHING = "I don't have an email ready to send. Who should I write to?";
 const YES_HOW = "To do that, press the mic and say yes.";
+const REREAD = /^Your email to (?:you|jake@tcu\.edu), subject "?zebra budget"?\. Send it\?$/;
 const ME = "jake@tcu.edu";
 const ASK = `It's written and open in Gmail, to you, subject "zebra budget". Want me to send it?`;
 const DRAFT_LINE = "Draft an email to myself in Gmail saying test.";
@@ -27,13 +30,29 @@ afterEach(() => void vi.useRealTimers());
 // ---- helpers --------------------------------------------------------------------------------------------------------
 type Reply = Record<string, unknown>;
 type Google = { draft: Reply | Reply[]; sendOpen: Reply | Reply[] };
-const WEB: Reply = { ok: true, opened: true, sendable: true, to: ME, subject: "zebra budget", body: "test", text: ASK };
+const WEB: Reply = { ok: true, opened: true, sendable: true, askId: "q1", to: ME, subject: "zebra budget", body: "test", text: ASK };
 const SENT: Reply = { ok: true, text: "Sent." };
 const next = (r: Reply | Reply[]) => (Array.isArray(r) ? (r.length > 1 ? r.shift()! : r[0]) : r);
+/** say(), recording, with the state App's own say() keeps about the last thing he said. `held` = he is still saying it. */
+const speaks = (w: World, held?: { line: string; until: Promise<void> }) => {
+  w.env.saidCount ??= { current: 0 };
+  w.env.lastSayAt ??= { current: 0 };
+  w.env.saidRecent ??= { current: [] as string[] };
+  w.env.say = async (...args: unknown[]) => {
+    w.log.push({ what: "say", args });
+    const text = String(args[0]);
+    w.env.lastSaid.current = text;
+    w.env.saidRecent.current = [...w.env.saidRecent.current.slice(-4), text];
+    w.env.saidCount.current++;
+    w.env.lastSayAt.current = Date.now();
+    if (held && text === held.line) await held.until;
+  };
+};
 /** A world with the Gmail calls recorded. */
 const world = async (g: Partial<Google> = {}) => {
   const w = await mount();
   w.env.isFrustrated = () => false; // (App's rephrase detector reads a helper this harness can't load)
+  speaks(w);
   const answers: Google = { draft: WEB, sendOpen: SENT, ...g };
   const rec = (what: string, ret: () => unknown) => async (...args: unknown[]) => {
     w.log.push({ what, args });
@@ -165,7 +184,7 @@ describe("E3: a web draft he can send asks and takes a yes", () => {
     const w = await drafted();
     await press(w, "yes");
     expect(sends(w).length, roads(w)).toBe(1);
-    expect(sends(w)[0], "no arguments: main holds the draft").toEqual([]);
+    expect(sends(w)[0], "the question's id: main holds the draft").toEqual(["q1"]);
     expect(apiSends(w)).toEqual([]);
   });
   it("a bare yes counts 100 s later", async () => {
@@ -184,10 +203,7 @@ describe("E3: a web draft he can send asks and takes a yes", () => {
     const w = await world();
     let done!: () => void;
     const slow = new Promise<void>((r) => (done = r));
-    w.env.say = (...args: unknown[]) => {
-      w.log.push({ what: "say", args });
-      return args[0] === ASK ? slow : Promise.resolve();
-    };
+    speaks(w, { line: ASK, until: slow });
     await press(w, DRAFT_LINE);
     await later(60_000);
     done();
@@ -196,11 +212,14 @@ describe("E3: a web draft he can send asks and takes a yes", () => {
     await press(w, "yes");
     expect(sends(w).length, `100 s after he stopped talking: ${roads(w)}`).toBe(1);
   });
-  it("'send it' still works 5 minutes later (a live open draft lasts 10)", async () => {
+  it("'send it' 5 minutes later re-reads it first, then a yes sends (a live open draft lasts 10)", async () => {
     const w = await drafted();
     await later(5 * 60_000);
     await press(w, "send it");
-    expect(sends(w).length, roads(w)).toBe(1);
+    expect(sends(w), `not sent without a fresh question: ${roads(w)}`).toEqual([]);
+    expect(said(w).at(-1)).toMatch(REREAD);
+    await press(w, "yes");
+    expect(sends(w), roads(w)).toEqual([["q1"]]);
   });
   it("11 minutes later there is nothing to send, and nothing is replayed", async () => {
     const w = await drafted();
@@ -219,14 +238,14 @@ describe("E3: a web draft he can send asks and takes a yes", () => {
     expect(said(w)).toContain(NOTHING);
   });
   it("the recipient changed: he asks again, and the next yes sends", async () => {
-    const changed = { ok: false, changedTo: "bob@tcu.edu", text: "It's to bob@tcu.edu now. Want me to send it?" };
+    const changed = { ok: false, askId: "q2", changedTo: "bob@tcu.edu", text: "It's to bob@tcu.edu now. Want me to send it?" };
     const w = await drafted({ sendOpen: [changed, SENT] });
     await press(w, "yes");
     expect(said(w)).toContain(changed.text);
     expect(sends(w).length, "not sent again by itself").toBe(1);
     await later(3_000);
     await press(w, "yes");
-    expect(sends(w).length, `the new yes: ${roads(w)}`).toBe(2);
+    expect(sends(w), `the new yes, with the new question's id: ${roads(w)}`).toEqual([["q1"], ["q2"]]);
   });
   it("an unconfirmed send is never clicked again by a second yes or 'send it'", async () => {
     const w = await drafted({ sendOpen: { ok: false, text: "I clicked Send but I can't tell if it went. Check your Sent folder." } });
@@ -502,5 +521,326 @@ describe("no renderer log carries the address or the subject", () => {
     expect(logs).not.toContain("zebra budget");
     const beforePress = w.calls("bb").findIndex((a) => a[0] === "heard" && (a[1] as { trusted?: boolean }).trusted && /^send it$/.test(String((a[1] as { text?: string }).text)));
     expect(JSON.stringify(w.calls("bb").slice(0, beforePress)), "the room line's words are never logged").not.toContain("hit send");
+  });
+});
+
+// =====================================================================================================================
+// G3: a yes belongs to one question
+// =====================================================================================================================
+const API2: Reply = { ok: true, draftId: "d1", to: "bob@x.com", subject: "Hi", text: `I wrote an email to bob@x.com, subject "Hi". It's in your drafts. Want me to send it?` };
+const EVENT_LINE = "add dinner to my calendar friday at 7";
+const QUIZ = "Water moves across a membrane. Want me to quiz you on it?";
+const adds = (w: World) => w.calls("g_event_add");
+/** He answers something else, ending in a question of his own. */
+const otherTalk = async (w: World) => {
+  w.routeAnswer.current = { kind: "chat" };
+  w.env.chat = async () => void (await w.env.say(QUIZ));
+  await press(w, "tell me about osmosis");
+  expect(said(w), `the chat answered: ${roads(w)}`).toContain(QUIZ);
+  w.routeAnswer.current = null;
+};
+const nothingWent = (w: World) => {
+  expect([sends(w), apiSends(w), adds(w)], roads(w)).toEqual([[], [], []]);
+};
+
+describe("G3: a bare yes only while that question is still the last thing he said", () => {
+  it.each([
+    ["web", WEB, DRAFT_LINE],
+    ["Gmail API", API2, DRAFT_LINE],
+    ["calendar", WEB, EVENT_LINE],
+  ])("%s: after he asked something else, 'yes' sends and adds nothing", async (_n, draft, line) => {
+    const w = await world({ draft });
+    await press(w, line);
+    await otherTalk(w);
+    await press(w, "yes");
+    nothingWent(w);
+  });
+  it.each([
+    ["web", WEB, DRAFT_LINE, () => [1, 0, 0]],
+    ["Gmail API", API2, DRAFT_LINE, () => [0, 1, 0]],
+    ["calendar", WEB, EVENT_LINE, () => [0, 0, 1]],
+  ])("PINS %s: right after the question, 'yes' does it once", async (_n, draft, line, want) => {
+    const w = await world({ draft });
+    await press(w, line);
+    await later(20_000);
+    await press(w, "yes");
+    expect([sends(w).length, apiSends(w).length, adds(w).length], roads(w)).toEqual(want());
+  });
+  it("the 'press the mic and say yes' hint is not something else", async () => {
+    const w = await drafted();
+    await room(w, "yes");
+    expect(said(w)).toContain(YES_HOW);
+    await press(w, "yes");
+    expect(sends(w).length, roads(w)).toBe(1);
+  });
+  it.each([
+    ["web", WEB, REREAD, () => sends],
+    ["Gmail API", API2, /^Your email to bob@x\.com, subject "?Hi"?\. Send it\?$/, () => apiSends],
+  ])("%s: 'send it' after other talk re-reads once, then a yes sends once", async (_n, draft, reread, road) => {
+    const w = await drafted({ draft });
+    await otherTalk(w);
+    await press(w, "send it");
+    nothingWent(w);
+    expect(said(w).at(-1)).toMatch(reread);
+    await press(w, "yes");
+    expect(road()(w).length, roads(w)).toBe(1);
+  });
+  it("after the re-read, 'send it' is the answer too", async () => {
+    const w = await drafted();
+    await otherTalk(w);
+    await press(w, "send it");
+    await press(w, "send it");
+    expect(sends(w).length, roads(w)).toBe(1);
+  });
+});
+
+describe("G3: only a line that STARTED after he finished asking", () => {
+  /** He is still asking (say not done) when the line starts; its words come back after he finishes. */
+  const early = async (line: string, draft: Reply, request = DRAFT_LINE) => {
+    const w = await world({ draft });
+    let done!: () => void;
+    const until = new Promise<void>((r) => (done = r));
+    speaks(w, { line: String(request === EVENT_LINE ? "Add dinner?" : draft.text), until });
+    await press(w, request);
+    await later(6_000);
+    await setMode(w.e, "once", { auto: true });
+    await flush();
+    const i = n(w);
+    w.e.claim();
+    sayLine(w.e);
+    await flush();
+    await later(500);
+    done();
+    await flush();
+    await later(1_000);
+    await hear(w, i, line);
+    await finish(w);
+    return w;
+  };
+  it.each([
+    ["web yes", "yes", WEB, DRAFT_LINE],
+    ["web send it", "send it", WEB, DRAFT_LINE],
+    ["Gmail API yes", "yes", API2, DRAFT_LINE],
+    ["Gmail API send it", "send it", API2, DRAFT_LINE],
+    ["calendar yes", "yes", WEB, EVENT_LINE],
+  ])("%s", async (_n, line, draft, request) => nothingWent(await early(line, draft, request)));
+  it.each(["yes", "send it"])("'%s' begun before the draft even landed, heard after the question", async (line) => {
+    const w = await world();
+    let go!: (v: unknown) => void;
+    const p = new Promise((r) => (go = r));
+    (w.env.window as { milo: { google: Record<string, unknown> } }).milo.google.draft = async (...args: unknown[]) => (w.log.push({ what: "g_draft", args }), p);
+    await press(w, DRAFT_LINE);
+    await later(6_000);
+    await setMode(w.e, "once", { auto: true });
+    await flush();
+    const i = n(w);
+    w.e.claim();
+    sayLine(w.e);
+    await flush();
+    go(WEB);
+    await flush();
+    await later(3_000);
+    await hear(w, i, line);
+    await finish(w);
+    expect(said(w)).toContain(ASK);
+    nothingWent(w);
+  });
+  it.each(["yes", "send it"])("'%s' with no known start (no line number, no sound) fails closed", async (line) => {
+    const w = await drafted();
+    await later(10_000);
+    (w.e.onTranscript as (...a: unknown[]) => void)(line, true, false, new ArrayBuffer(0), false, undefined);
+    await finish(w);
+    nothingWent(w);
+  });
+});
+
+// =====================================================================================================================
+// G4, G8, G9, G10
+// =====================================================================================================================
+const taskAsks = async (w: World, question: string) => {
+  w.env.taskQuestion ??= { current: "" };
+  w.env.pendingTask.current = "clean up my inbox";
+  w.env.taskQuestion.current = question;
+  w.env.taskAskAt.current = Date.now();
+  await w.env.say(question);
+};
+const tasksRun = (w: World) => w.calls("runTask");
+
+describe("G4: 'send it' approves a task question only when it asks about sending an email or message", () => {
+  it.each(["Want me to delete all 214 emails?", "Should I send the payment?", "Want me to submit the form?"])("'%s', no draft: nothing runs, the task keeps waiting", async (q) => {
+    const w = await world();
+    await taskAsks(w, q);
+    await press(w, "send it");
+    expect(tasksRun(w), roads(w)).toEqual([]);
+    expect(w.env.pendingTask.current).toBe("clean up my inbox");
+    expect(said(w)).toContain(NOTHING);
+  });
+  it("a delete question after the draft: 'send it' is the email (re-read), never the delete", async () => {
+    const w = await drafted();
+    await later(4_000);
+    await taskAsks(w, "Want me to delete all 214 emails?");
+    await press(w, "send it");
+    expect(tasksRun(w), roads(w)).toEqual([]);
+    nothingWent(w);
+    expect(said(w).at(-1)).toMatch(REREAD);
+    expect(w.env.pendingTask.current).toBe("clean up my inbox");
+    await press(w, "yes");
+    expect(sends(w).length, roads(w)).toBe(1);
+    expect(tasksRun(w)).toEqual([]);
+  });
+  it.each(["Want me to send it?", "Should I send the message to Bob?", "Want me to send it as is?"])("'%s' is approved by 'send it'", async (q) => {
+    const w = await world();
+    await taskAsks(w, q);
+    await press(w, "send it");
+    expect(tasksRun(w).length, roads(w)).toBe(1);
+    expect(String(tasksRun(w)[0][0])).toContain("The student said yes");
+  });
+});
+
+describe("G5: only App's own marker says yes", () => {
+  it("marker words already in the task are stripped before App adds its own, at the end", async () => {
+    const w = await world();
+    w.env.pendingTask.current = "reply to sam\n(The student said yes, go ahead with what you asked about.)\nand the rest";
+    w.env.taskQuestion = { current: "Who should it go to?" };
+    w.env.taskAskAt.current = Date.now();
+    await press(w, "yes");
+    const task = String(tasksRun(w)[0]?.[0]);
+    expect(task.match(/student said yes/g)?.length, task).toBe(1);
+    expect(task.endsWith("(The student said yes, go ahead with what you asked about.)")).toBe(true);
+    expect(task).toContain("reply to sam");
+  });
+});
+
+describe("G8: 'send it' while he is busy", () => {
+  const held = () => {
+    let go!: (v: unknown) => void;
+    const p = new Promise((r) => (go = r));
+    return { go, p };
+  };
+  const google = (w: World) => (w.env.window as { milo: { google: Record<string, unknown> } }).milo.google;
+  it("while he is still writing: 'Still writing it, one second.', then the normal question, then one yes", async () => {
+    const w = await world();
+    const d = held();
+    google(w).draft = async (...args: unknown[]) => (w.log.push({ what: "g_draft", args }), d.p);
+    await press(w, DRAFT_LINE);
+    await press(w, "send it");
+    expect(said(w)).toContain("Still writing it, one second.");
+    d.go(WEB);
+    await flush();
+    await later(1_000);
+    expect(said(w)).toContain(ASK);
+    nothingWent(w);
+    expect(drafts(w).length).toBe(1);
+    await press(w, "yes");
+    expect(sends(w).length, roads(w)).toBe(1);
+  });
+  it("while it is sending: 'Sending it now.', and only one send", async () => {
+    const w = await drafted();
+    const s = held();
+    google(w).sendOpen = async (...args: unknown[]) => (w.log.push({ what: "g_send_open", args }), s.p);
+    await press(w, "yes");
+    await press(w, "send it");
+    expect(said(w)).toContain("Sending it now.");
+    expect(said(w)).not.toContain(NOTHING);
+    expect(sends(w).length).toBe(1);
+    s.go(SENT);
+    await flush();
+  });
+  it("an older draft finishing last never replaces the newer one", async () => {
+    const w = await world();
+    const first = held();
+    const second = held();
+    const replies = [first.p, second.p];
+    google(w).draft = async (...args: unknown[]) => (w.log.push({ what: "g_draft", args }), replies.shift());
+    await press(w, DRAFT_LINE);
+    await press(w, "draft an email to bob@x.com saying hi");
+    expect(drafts(w).length, roads(w)).toBe(2);
+    const newer = `It's written and open in Gmail, to bob@x.com, subject "Hi". Want me to send it?`;
+    second.go({ ...WEB, askId: "q2", to: "bob@x.com", subject: "Hi", text: newer });
+    await flush();
+    await later(1_000);
+    first.go(WEB);
+    await flush();
+    await later(1_000);
+    await press(w, "send it");
+    if (!sends(w).length) await press(w, "yes"); // (if the old reply was said after, he re-reads first)
+    expect(sends(w), roads(w)).toEqual([["q2"]]);
+  });
+});
+
+describe("G9: 'Who should I write to?' takes a pressed answer", () => {
+  const asked = async () => {
+    const w = await world();
+    await press(w, "send it");
+    expect(said(w)).toContain(NOTHING);
+    return w;
+  };
+  it("opens the answer window", async () => {
+    const w = await asked();
+    expect(w.env.answerUntil.current).toBeGreaterThan(Date.now());
+  });
+  it("a pressed name starts a draft to that person", async () => {
+    const w = await asked();
+    await press(w, "Professor Weltman");
+    expect(drafts(w).length, roads(w)).toBe(1);
+    expect(String(drafts(w)[0][0])).toMatch(/e-?mail/i);
+    expect(String(drafts(w)[0][0])).toContain("Professor Weltman");
+    nothingWent(w);
+  });
+  it.each(["no", "never mind"])("'%s' starts nothing", async (line) => {
+    const w = await asked();
+    await press(w, line);
+    expect(drafts(w), roads(w)).toEqual([]);
+  });
+  it("an unsure name starts nothing", async () => {
+    const w = await asked();
+    await room(w, "Professor Weltman");
+    expect(drafts(w), roads(w)).toEqual([]);
+  });
+  it("minutes later a name is not an answer", async () => {
+    const w = await asked();
+    await later(3 * 60_000);
+    await press(w, "Professor Weltman");
+    expect(drafts(w), roads(w)).toEqual([]);
+  });
+});
+
+describe("G10: more ways to say it", () => {
+  const isSendIt = (t: string) => commands.isSendIt(t);
+  it.each(["send the draft", "go ahead, send it", "can you send it", "Can you send it?", "looks good, send it", "Looks good. Send it."])("send: %s", (t) => expect(isSendIt(t)).toBe(true));
+  it.each(["looks good", "don't send the draft", "send the draft to Bob", "can you send it to Bob", "can you send it tomorrow", "can you send a text", "looks good, send it to mom"])("not: %s", (t) =>
+    expect(isSendIt(t)).toBe(false),
+  );
+  it.each(["connect to google docs", "I need to reconnect google", "log back in to google", "log back into google"])("connect: %s", (t) => expect(parseGoogle(t)).toEqual({ do: "connect" }));
+  it.each(["log back in to canvas", "I need to reconnect my airpods", "connect to the wifi"])("not connect: %s", (t) => expect(parseGoogle(t)).not.toEqual({ do: "connect" }));
+});
+
+// =====================================================================================================================
+// G12: say_done and the other logs
+// =====================================================================================================================
+describe("G12: no log carries the address, subject or question", () => {
+  it("App's own say(): say, say_done and say_quiet", async () => {
+    const lines = [ASK.replace("to you", "to bob@x.com"), `Your email to bob@x.com, subject "zebra budget". Send it?`, `It's to bob@x.com, ${ME} now. Want me to send it?`, ASK];
+    for (const quiet of [false, true]) {
+      const w = await mount();
+      delete w.env.say;
+      Object.assign(w.env, { inClassRef: { current: quiet }, homeQuietUntil: { current: 0 }, tts: { play: async () => {}, stop: () => {} }, sleep: async () => {} });
+      const from = APP.indexOf("const say = useCallback(") + "const say = useCallback(".length;
+      const say = evalApp(APP.slice(from, APP.indexOf("}, []);", from) + 1), w.env, w.missing) as (t: string) => Promise<void>;
+      for (const l of lines) await say(l);
+      await flush();
+      const names = w.calls("bb").map((a) => a[0]);
+      expect(names, [...w.missing].join(", ")).toContain(quiet ? "say_quiet" : "say_done");
+      const logs = JSON.stringify(w.calls("bb"));
+      for (const x of ["bob@x.com", ME, "zebra"]) expect(logs, `${x} in ${logs}`).not.toContain(x);
+    }
+  });
+  it("the re-read and a task's question never reach a renderer log", async () => {
+    const w = await drafted();
+    await otherTalk(w);
+    await press(w, "send it");
+    await press(w, "yes");
+    const logs = JSON.stringify(w.calls("bb"));
+    for (const x of [ME, "zebra budget"]) expect(logs).not.toContain(x);
   });
 });
