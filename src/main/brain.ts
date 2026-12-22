@@ -1364,7 +1364,7 @@ const SWEEP_TOOL = {
             label: { type: "string", description: "The number/letter printed on the page, e.g. '4' or 'b'. If none is printed, number them in reading order." },
             question: {
               type: "string",
-              description: "The question's own words as printed, up to about 200 characters. Must keep every number and what is asked (shorten the opening story if needed, never the ask).",
+              description: "The question's own words as printed, up to about 200 characters. Must keep every number and what is asked (shorten the opening story if needed, never the ask). For multiple choice, add the first words of each choice, even if that runs longer.",
             },
             printed: { type: "boolean", description: "True only if that label is printed on the page; false if you numbered it yourself." },
             box: {
@@ -1422,10 +1422,10 @@ export async function sweepPlan(
       max_tokens: 8000,
       system: `${persona()}
 You are completing a student's worksheet that is open on their screen. Find every visible question that still needs an answer, solve each one carefully, and say exactly where its answer goes. Coordinates are pixels in the screenshot. Be precise with input points: the center of the empty field, or the center of the correct option's radio button/checkbox.
-Skip questions that already have an answer filled in (typed text, or a selected radio/checkbox).${CACHE_BREAK}${skip.length ? ` Also skip these, already done: ${skip.join(", ")}.` : ""}${answered.length ? `
-Already answered, skip even if the screen now shows them at another spot or you would number them differently:
-${answered.map((a) => `- ${a.question}`).join("\n")}` : ""}
-When no number is printed on the page, number the questions in reading order and set printed=false.
+Skip questions that already have an answer filled in (typed text, or a selected radio/checkbox).${CACHE_BREAK}${skip.length ? ` Also skip these, already done: ${skip.join(", ")}. A different question that reuses one of those numbers (a new section or page) still needs an answer.` : ""}${answered.length ? `
+Already answered, skip even if the screen now shows them at another spot or you would number them differently. Each line is one answer box (our number for it, then its words). Skip only that box: other boxes or rows under the same words still need answering, and so does a different question that would get the same number.
+${answered.map((a) => `- ${a.label}: ${a.question}`).join("\n")}` : ""}
+When no number is printed on the page, number the questions in reading order and set printed=false. A slide or page number is not a question number.
 Only include a question when its answer box (and for multiple choice, the correct option) is fully visible right now. If it is cut off at the edge of the screen or of a scrolling box (an embedded quiz frame, a panel), leave it out and set more_below true: Milo scrolls and gets it next.
 If one answer is split across boxes (a fraction's top and bottom box, hours and minutes, a table row), list one item per box ("2 top", "2 bottom"). Math answer boxes take plain typing: x^7, 5/6, sqrt(2).
 Custom-drawn bubbles and checkboxes (circles or squares next to options) are kind=choose at the circle/square. A box that says "Choose" with a list behind it is kind=select.

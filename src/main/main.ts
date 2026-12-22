@@ -66,7 +66,7 @@ import { postProof } from "./activity";
 import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
-import { inArea } from "./sweepCore";
+import { clipQuestion, inArea } from "./sweepCore";
 import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
@@ -2477,13 +2477,6 @@ async function doTask(task: string) {
 }
 
 // ---------- worksheet sweep -------------------------------------------------------------
-/** A long question keeps its start and its end: what is asked (and its numbers) usually comes last. */
-const clipQuestion = (q: unknown, max: number) => {
-  const s = String(q ?? "").replace(/\s+/g, " ").trim();
-  // whole words only: half a number would read as a different one
-  return s.length <= max ? s : `${s.slice(0, 80).replace(/\s\S*$/, "")} ... ${s.slice(85 - max).replace(/^\S*\s/, "")}`;
-};
-
 ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, answered?: { label: string; question?: string }[]) => {
   const cap = await captureScreen();
   if (!cap.ok) return cap;
@@ -2507,7 +2500,7 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
       const inOverlay = hasPt ? toOverlay(q.input.x!, q.input.y!) : null;
       return {
         label: String(q.label ?? "").slice(0, 8),
-        question: clipQuestion(q.question, 240),
+        question: clipQuestion(q.question, 600),
         printed: q.printed !== false,
         work: q.work ?? "",
         answer: q.answer,

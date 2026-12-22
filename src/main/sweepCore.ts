@@ -108,12 +108,24 @@ function compare(a: Set<string>, b: Set<string>) {
   const shared = a.size - onlyA.length;
   return { onlyA, onlyB, both: onlyA.length > 0 && onlyB.length > 0, overlap: shared / Math.max(1, a.size + onlyB.length) };
 }
-const sameAnswer = (a: string, b: string) => {
+/** The numbers in an answer, signed; a percent also stands for its fraction (24.17% = 0.2417). */
+const valuesIn = (t: string) =>
+  [...t.matchAll(/((?<![\da-z)]\s*)-)?(\d+(?:\.\d+)?|\.\d+)(\s*%)?/g)].map((m) => {
+    const v = Number(m[2]) * (m[1] ? -1 : 1);
+    return m[3] ? [v, v / 100] : [v];
+  });
+const near = (a: number[], b: number[]) => a.some((x) => b.some((y) => Math.abs(x - y) <= 0.01 * Math.max(Math.abs(x), Math.abs(y))));
+/** Two answers say the same thing: their numbers match within 1% (as sets), or with no numbers, their letters. */
+function sameAnswer(a: string, b: string): boolean {
   const x = clean(a), y = clean(b);
-  const nx = numbersIn(x), ny = numbersIn(y);
-  if (nx.length || ny.length) return nx.sort().join() === ny.sort().join();
+  const m = valuesIn(x), n = valuesIn(y);
+  if (m.length || n.length) return m.every((v) => n.some((w) => near(v, w))) && n.every((v) => m.some((w) => near(v, w)));
   return x.replace(/[^a-z]/g, "") === y.replace(/[^a-z]/g, "");
-};
+}
+/** A choice letter or True/False: many different questions share these. */
+const isLetter = (answer: string) => /^\s*\(?\s*(?:[a-e]|true|false)\s*[).]?\s*$/i.test(answer);
+/** What follows the number: "2 row1" and "2 row3" are two boxes, never one question. */
+const boxOf = (label: string) => label.toLowerCase().trim().replace(/^\(?(?:q|question|problem|#|no\.?)?\s*\d+/, "").replace(/[\s.():_-]+/g, "");
 /** The AI's text stopped partway: everything in the shorter one is the start of the longer one. */
 function cutOff(a: string, b: string): boolean {
   const tokens = (t: string) => t.match(/[a-z]+|\d+(?:\.\d+)?/g) ?? [];
@@ -122,35 +134,75 @@ function cutOff(a: string, b: string): boolean {
   return !ended(short) && s.length >= 8 && s.every((w, i) => (i < s.length - 1 ? l[i] === w : l[i].startsWith(w)));
 }
 
-/** Two sweep items are the same question. Printed numbers decide by themselves; otherwise the question's
- *  words and numbers do, never the answer alone. (pure, symmetric) */
-export function sameQuestion(a: Pick<SweepItemCore, "label" | "question" | "printed" | "answer">, b: Pick<SweepItemCore, "label" | "question" | "printed" | "answer">): boolean {
-  if (a.printed !== false && b.printed !== false) return a.label === b.label;
+const numberSet = (t: string) => new Set(numbersIn(t));
+const nested = (a: Set<number>, b: Set<number>) => [...a].every((n) => b.has(n)) || [...b].every((n) => a.has(n));
+/** The sentences that ask (a bare "p(x) = ?" says nothing by itself). */
+const asksIn = (t: string) => {
+  const s = t.split(/(?<=[.?!])\s+/).filter((x) => x.trim());
+  const q = s.filter((x) => x.includes("?") && (x.match(/[a-z]{2,}/g) ?? []).length >= 3);
+  return (q.length ? q : s.slice(-1)).join(" ");
+};
+/** The asking sentences use the same words and the same numbers. */
+function sameAsk(x: string, y: string): boolean {
+  const p = asksIn(x), q = asksIn(y), c = compare(wordsIn(p), wordsIn(q));
+  const m = numberSet(p), n = numberSet(q);
+  return m.size === n.size && nested(m, n) && !c.onlyA.length && !c.onlyB.length;
+}
+/** A long word problem seen twice, however its story was retold: both finished, same ask, same answer, and no
+ *  number that only one side has against the other. */
+function twin(x: string, y: string, agree: boolean): boolean {
+  const m = numberSet(x), n = numberSet(y);
+  return agree && ended(x) && ended(y) && Math.min(m.size, n.size) >= 2 && Math.min(wordsIn(x).size, wordsIn(y).size) >= 10 && wordsIn(asksIn(x)).size >= 5 && nested(m, n) && sameAsk(x, y);
+}
+
+type Compared = Pick<SweepItemCore, "label" | "question" | "printed" | "answer"> & { kind?: SweepItemCore["kind"] };
+
+/** Two sweep items are the same question. A duplicate is annoying, a skipped question is a failing grade: in
+ *  doubt they are two. The question's words and numbers decide, never the answer alone. (pure, symmetric) */
+export function sameQuestion(a: Compared, b: Compared): boolean {
+  if (boxOf(a.label) !== boxOf(b.label)) return false;
+  const printed = a.printed !== false && b.printed !== false;
   if (!a.question || !b.question) return a.label === b.label;
   const x = clean(a.question), y = clean(b.question);
   const agree = sameAnswer(String(a.answer), String(b.answer));
-  const inOrder = numbersIn(x), otherOrder = numbersIn(y);
-  const nx = [...inOrder].sort().join(), ny = [...otherOrder].sort().join();
-  if (nx !== ny) {
-    // only a number lost off a cut-off end still counts
-    const [few, many] = inOrder.length < otherOrder.length ? [inOrder, otherOrder] : [otherOrder, inOrder];
-    return agree && cutOff(x, y) && few.every((n, i) => many[i] === n);
-  }
+  if (!agree && !sameAsk(x, y)) return false; // another thing asked, another answer
   const wx = wordsIn(x), wy = wordsIn(y);
   const c = compare(wx, wy);
+  if ((isLetter(String(a.answer)) || isLetter(String(b.answer))) && c.both) return false;
+  if (printed) {
+    // the same number again is the same question, unless it is plainly another one (a new section starts at 1)
+    if (a.label === b.label) return nested(numberSet(x), numberSet(y)) && c.overlap >= 0.3;
+    // two different numbers: only a page that prints none would read like this
+    return /^\d+$/.test(a.label) && /^\d+$/.test(b.label) && a.kind === "none" && b.kind === "none" && twin(x, y, agree);
+  }
+  if (twin(x, y, agree)) return true;
+  const inOrder = numbersIn(x), otherOrder = numbersIn(y);
+  const m = numberSet(x), n = numberSet(y);
+  if (m.size !== n.size || !nested(m, n)) {
+    // only a number lost off a cut-off end still counts
+    const [few, many] = inOrder.length < otherOrder.length ? [inOrder, otherOrder] : [otherOrder, inOrder];
+    return agree && cutOff(x, y) && few.every((v, i) => many[i] === v);
+  }
   if ([...c.onlyA, ...c.onlyB].some((w) => TURNS.has(w))) return false;
   const fewest = Math.min(wx.size, wy.size);
   if (!agree) {
     if (c.both || opsIn(x) !== opsIn(y) || inOrder.join() !== otherOrder.join()) return false;
     // the very same short words with no numbers ("find the area of the shaded part", two figures)
-    if (!nx && !c.onlyA.length && !c.onlyB.length && fewest < 10) return false;
-  } else if (!c.both && nx && fewest >= 6) return true; // words only went missing (a dropped opening)
+    if (!m.size && !c.onlyA.length && !c.onlyB.length && fewest < 10) return false;
+  } else if (!c.both && m.size && fewest >= 6) return true; // words only went missing (a dropped opening)
   if (c.both && fewest < 10) return false; // too short to let a different word slide
   if (ended(x) && ended(y)) {
     const ask = compare(wordsIn(askIn(x)), wordsIn(askIn(y)));
     if (ask.both && ask.overlap < 0.7) return false; // same story, a different thing asked
   }
   return c.overlap >= 0.7;
+}
+
+/** A long question keeps its start and its end: what is asked (and its numbers) usually comes last. (pure) */
+export function clipQuestion(q: unknown, max: number): string {
+  const s = String(q ?? "").replace(/\s+/g, " ").trim();
+  // whole words only: half a number would read as a different one
+  return s.length <= max ? s : `${s.slice(0, 80).replace(/\s\S*$/, "")} ... ${s.slice(85 - max).replace(/^\S*\s/, "")}`;
 }
 
 export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optIn: { fill: boolean; maxPages?: number; start?: "here" | "top"; noScroll?: boolean; range?: SweepRange | null }): Promise<SweepOutcome> {
@@ -166,13 +218,35 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   let readOnly = false;
   let unchecked = false; // a read-back of the page failed (RC4)
 
+  const results: SweepResult[] = [];
+  const seen = new Set<string>();
+  const printedSeen = new Set<string>(); // only numbers the page prints can leave a gap
+  const missed: string[] = [];
+  /** Numbers Milo gave out itself to a question the page does number. */
+  const ours = new Set<string>();
   /** Every question met so far: the item as first seen, and the number it goes by from then on. */
   const known: { item: T; label: string }[] = [];
+  const nextNum = (also: T[]) => Math.max(0, ...[...known.map((k) => k.label), ...also.filter((it) => it.printed !== false).map((it) => it.label)].map((l) => labelNum(l) || 0)) + 1;
+  const freeLabel = (label: string, num: number) => (isNaN(labelNum(label)) ? `${label} ${num}` : `${num}${label.match(/^\D*\d+(.*)$/)?.[1] ?? ""}`);
+  /** The page prints this number: a made-up one holding it moves to a free one, everywhere it was noted. */
+  const makeRoom = (label: string, items: T[]) => {
+    const k = known.find((x) => x.label === label && (x.item.printed === false || x.label !== x.item.label));
+    if (!k) return;
+    const to = freeLabel(label, nextNum(items));
+    k.label = to;
+    for (const r of results) if (r.label === label) r.label = to;
+    if (seen.delete(label)) seen.add(to);
+    const i = missed.indexOf(label);
+    if (i >= 0) missed[i] = to;
+    printedSeen.delete(label);
+    ours.delete(label);
+    if (k.item.printed !== false) ours.add(to);
+  };
   /** Give each item of a plan its lasting number (a copy when it changes; the caller's items are left alone). */
   const named = (items: T[]): T[] => {
     const claimed = new Set<number>(); // two items of one look are two boxes, even with the same words
-    const fresh: { raw: T; label: string }[] = [];
-    return items.map((it) => {
+    const fresh: { raw: T; at: number }[] = [];
+    const where = items.map((it) => {
       let at = -1;
       let best = -1;
       known.forEach((k, i) => {
@@ -181,26 +255,26 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
         if (score > best) (at = i), (best = score);
       });
       // listed twice in one look
-      if (at < 0) at = known.findIndex((k, i) => claimed.has(i) && k.item.label === it.label && sameQuestion(it, k.item));
-      let label: string;
-      if (at >= 0) label = known[at].label;
-      else {
-        const taken = known.some((k) => k.label === it.label);
+      if (at < 0) at = known.findIndex((k, i) => claimed.has(i) && k.item.label === it.label && (!it.question || sameAnswer(String(it.answer), String(k.item.answer))) && sameQuestion(it, k.item));
+      if (at < 0) {
+        if (it.printed !== false) makeRoom(it.label, items);
+        let label = it.label;
         const num = labelNum(it.label);
         // a range counts made-up numbers itself, in reading order, never by the AI's
-        if (taken || (range && it.printed === false && !isNaN(num))) {
-          const suffix = it.label.match(/^\d+(.*)$/)?.[1] ?? "";
+        if (known.some((k) => k.label === it.label) || (range && it.printed === false && !isNaN(num))) {
           // the other boxes of this same question ("2 top", "2 bottom") share its number
-          const twin = fresh.find((f) => !!it.question && f.raw.question === it.question && labelNum(f.raw.label) === num && f.raw.label !== it.label);
-          const next = twin ? labelNum(twin.label) : Math.max(0, ...known.map((k) => labelNum(k.label) || 0)) + 1;
-          label = `${next}${suffix}`;
-        } else label = it.label;
+          const twinBox = fresh.find((f) => !!it.question && f.raw.question === it.question && labelNum(f.raw.label) === num && f.raw.label !== it.label);
+          label = freeLabel(it.label, twinBox ? labelNum(known[twinBox.at].label) : nextNum(items));
+          if (it.printed !== false) ours.add(label);
+        }
         at = known.push({ item: it, label }) - 1;
-        fresh.push({ raw: it, label });
+        fresh.push({ raw: it, at });
       }
       claimed.add(at);
-      return label === it.label ? it : { ...it, label };
+      return at;
     });
+    // read the numbers last: a later item of this look may have moved an earlier one
+    return items.map((it, i) => (known[where[i]].label === it.label ? it : { ...it, label: known[where[i]].label }));
   };
   type Plan = Awaited<ReturnType<SweepDeps<T>["plan"]>>;
   /** `below`: made-up numbers that haven't reached the range yet, so keep reading down */
@@ -249,12 +323,9 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     }
     return last;
   };
-  const results: SweepResult[] = [];
-  const seen = new Set<string>();
-  const printedSeen = new Set<string>(); // only numbers the page prints can leave a gap
   const see = (it: T) => {
     seen.add(it.label);
-    if (it.printed !== false) printedSeen.add(it.label);
+    if (it.printed !== false && !ours.has(it.label)) printedSeen.add(it.label);
   };
   const record = (it: T, filled: boolean) => {
     const i = results.findIndex((r) => r.label === it.label);
@@ -262,20 +333,20 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     else results.push({ label: it.label, answer: it.answer, filled });
   };
   const done = (label: string) => results.some((r) => r.label === label && (r.filled || !opt.fill));
-  /** What the next look is told: printed numbers to skip, and the words of everything answered. A made-up
-   *  number is never skipped: the next screen's "1" is usually a different question. */
+  let stale = 0; // looks in a row with nothing new and nothing below
+  let pagesTurned = 0; // a quiz with a Next button: earlier pages can't be re-checked from the top
+  let turnedAt = 0; // where this page's questions start in `known`
+  /** What the next look is told: printed numbers to skip, and number and words of each unnumbered one answered
+   *  (never its words alone: several boxes can share them). */
   const toSkip = () => {
-    const answered = known.filter((k) => done(k.label));
-    // one box of a question still open: don't tell it to skip those words
-    const open = new Set(known.filter((k) => seen.has(k.label) && !done(k.label)).map((k) => k.item.question));
+    // filling in after Next: the last page's numbers start over, and what is filled is plain to see
+    const told = known.slice(opt.fill ? turnedAt : 0).filter((k) => done(k.label));
     return {
-      skip: results.filter((r) => done(r.label)).map((r) => known.find((k) => k.label === r.label)!).filter((k) => k.item.printed !== false).map((k) => k.item.label),
-      answered: answered.filter((k) => !k.item.question || !open.has(k.item.question)).map((k) => ({ label: k.label, question: k.item.question })),
+      skip: told.filter((k) => k.item.printed !== false).map((k) => k.item.label),
+      answered: told.filter((k) => k.item.printed === false && k.item.question).map((k) => ({ label: k.label, question: k.item.question })),
     };
   };
 
-  const missed: string[] = [];
-  let pagesTurned = 0; // a quiz with a Next button: earlier pages can't be re-checked from the top
   d.onPhase?.("reading");
   let ready: Plan | null = null;
   if (opt.start === "top") await d.top();
@@ -313,7 +384,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     for (const it of plan.items) {
       see(it);
       if (it.later) continue; // half hidden at the bottom: after the scroll
-      if (it.question && done(it.label)) continue; // already answered, seen again
+      if (!opt.fill && it.question && done(it.label)) continue; // only showing: already answered, seen again (filling never skips)
       if (d.stopped()) return { results, missed: [], stopped: true };
       const ok = await d.fill(it, plan.items);
       if (opt.fill && it.kind !== "none") (tried++, ok && took++);
@@ -329,7 +400,8 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     }
     d.log?.("sweep_page", { page, items: plan.items.map((i) => i.label), later: plan.items.filter((i) => i.later).map((i) => i.label), next: !!plan.next });
     if (range && (pastRange || [...seen].some((l) => labelNum(l) >= range.to))) break; // got to the last one they asked for
-    if (!opt.fill && page > 0 && !fresh && !plan.more && !plan.next) break; // only showing, and nothing new is left
+    stale = fresh || plan.more ? 0 : stale + 1;
+    if (!opt.fill && page > 0 && stale >= 2 && !plan.next) break; // only showing, and two looks in a row had nothing new
     if (await d.scroll(plan.area)) continue;
     // the end of this page. One question per page? Check this page took, then Next.
     if (!plan.next || !d.next) break;
@@ -352,6 +424,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     }
     await d.next(plan.next);
     pagesTurned++;
+    turnedAt = known.length;
   }
 
   if (opt.fill && !d.stopped() && !pagesTurned) {
