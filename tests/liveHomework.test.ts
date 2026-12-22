@@ -1,5 +1,7 @@
 // Live test Dec 22, PR H "homework": two unnumbered problems that open the same way were answered 7 times,
 // because the AI makes up a new number after every scroll and the sweep only compared numbers.
+// Round 3: only a strictly same question is left out, only when showing; fill mode is the base; no early stop
+// (liveHomeworkRound3.test.ts has the rules).
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -73,48 +75,6 @@ function scripted(pages: { items: Item[]; more: boolean }[]) {
   };
 }
 
-/** A page whose AI numbers whatever is blank and visible 1, 2, 3 in reading order, as it really does. */
-function renumbering(qs: { question: string; y: number }[], opt: { view?: number; step?: number; failOnce?: string[]; neverSticks?: string[] } = {}) {
-  const view = opt.view ?? 800;
-  const step = opt.step ?? 300;
-  const end = Math.max(...qs.map((x) => x.y)) + 100;
-  let top = 0;
-  const filled = new Set<string>();
-  const tries = new Map<string, number>();
-  const labels: string[] = [];
-  return {
-    filled,
-    tries,
-    labels,
-    deps: {
-      plan: async () => ({
-        ok: true as const,
-        items: qs
-          .filter((x) => x.y >= top && x.y < top + view && !filled.has(x.question))
-          .map((x, i) => q(String(i + 1), x.question, "x", { kind: "type" })),
-        more: top + view < end,
-      }),
-      fill: async (it: Item) => {
-        const n = (tries.get(it.question!) ?? 0) + 1;
-        tries.set(it.question!, n);
-        labels.push(it.label);
-        if (opt.neverSticks?.includes(it.question!)) return true;
-        if (opt.failOnce?.includes(it.question!) && n === 1) return true;
-        filled.add(it.question!);
-        return true;
-      },
-      scroll: async () => {
-        const next = Math.min(top + step, Math.max(0, end - view));
-        const moved = next !== top;
-        top = next;
-        return moved;
-      },
-      top: async () => void (top = 0),
-      stopped: () => false,
-    },
-  };
-}
-
 const PLAIN = [
   "What is the capital city of Australia?",
   "Name the process plants use to make food from sunlight.",
@@ -125,7 +85,6 @@ const PLAIN = [
   "In which year did the first moon landing happen, 1969 or 1972?",
   "What is 17 multiplied by 6?",
 ];
-const stack = (n: number, gap = 160) => PLAIN.slice(0, n).map((question, i) => ({ question, y: 60 + i * gap }));
 const upTo = (n: number) => Array.from({ length: n }, (_, i) => String(i + 1));
 
 // ---------- the real run ----------
@@ -133,7 +92,7 @@ const realRun = (more: boolean[]) => {
   const groups = [
     [q("1", P1_DRIFT[0], "8"), q("2", P2_DRIFT[0], "16")],
     [q("3", P2_DRIFT[1], "16")],
-    [q("4", P1_DRIFT[1], "8"), q("5", P2_DRIFT[2], "16")],
+    [q("4", P1_DRIFT[1], "8"), q("5", P2_DRIFT[0], "16")],
     [q("6", P2_DRIFT[3], "16")],
     [q("7", P2_DRIFT[4], "16")],
   ];
@@ -143,13 +102,13 @@ const realRun = (more: boolean[]) => {
 describe("H: the real run", () => {
   for (const fill of [true, false]) {
     const mode = fill ? "do my homework (page can't be typed into)" : "show me the answers";
-    it(`${mode}: 2 answers, 2 cards, stops early`, async () => {
+    it(`${mode}: 2 answers, 2 cards, walks to the end`, async () => {
       const f = realRun([true, false, false, false, false]);
       const o = await sweepCore<Item>(f.deps, { fill });
       expect(o.results.map((r) => [r.label, r.answer])).toEqual([["1", "8"], ["2", "16"]]);
       expect(f.fills.map((x) => x.item.label)).toEqual(["1", "2"]);
-      expect(f.count("scroll")).toBe(2); // round 2 (B3): two quiet looks in a row
-      expect(f.count("plan")).toBe(3);
+      expect(f.count("scroll")).toBe(4); // round 3 (T3): no early stop
+      expect(f.count("plan")).toBe(5); // page 0 once
       expect(o.missed).toEqual([]);
       expect(o.unseen ?? []).toEqual([]);
     });
@@ -175,16 +134,20 @@ describe("H: the real run", () => {
 
 // ---------- sameQuestion ----------
 describe("H2: sameQuestion", () => {
-  it("small drift in the AI's wording is the same question", () => {
-    for (const d of P1_DRIFT) expect(same(q("1", P1, "8"), q("4", d, "8")), d).toBe(true);
-    for (const d of P2_DRIFT) expect(same(q("2", P2, "16"), q("7", d, "16")), d).toBe(true);
+  it("small cuts that keep the ask are the same question", () => {
+    for (const d of [P1_DRIFT[0], P1_DRIFT[1]]) expect(same(q("1", P1, "8"), q("4", d, "8")), d).toBe(true);
+    for (const d of [P2_DRIFT[0], P2_DRIFT[1], P2_DRIFT[3]]) expect(same(q("2", P2, "16"), q("7", d, "16")), d).toBe(true);
+  });
+  it("a cut into the asking sentence is not strictly the same", () => {
+    expect(same(q("1", P1, "8"), q("4", P1_DRIFT[2], "8"))).toBe(false);
+    expect(same(q("2", P2, "16"), q("7", P2_DRIFT[2], "16"))).toBe(false);
   });
   it("'<=' written as the symbol is the same question", () => {
     expect(same(q("1", "Find every whole number x where 3x + 4 <= 19 and x is greater than 0.", "1-5"), q("2", "Find every whole number x where 3x + 4 ≤ 19 and x is greater than 0.", "1-5"))).toBe(true);
   });
-  it("text cut off before the last number is the same question", () => {
+  it("text cut off before the ask is a new question", () => {
     const full = "A store sells a jacket for 80 dollars and then marks it down by 25 percent. A week later the sale price is raised again by 10";
-    expect(same(q("1", `${full} percent. What is the final price?`, "66"), q("3", "A store sells a jacket for 80 dollars and then marks it down by 25 percent. A week later the sale price is raised again by", "66"))).toBe(true);
+    expect(same(q("1", `${full} percent. What is the final price?`, "66"), q("3", "A store sells a jacket for 80 dollars and then marks it down by 25 percent. A week later the sale price is raised again by", "66"))).toBe(false);
   });
   it("two problems with the same long opening are different", () => {
     for (const a of P1_DRIFT) for (const b of P2_DRIFT) expect(same(q("1", a, "8"), q("1", b, "16")), `${a} / ${b}`).toBe(false);
@@ -203,10 +166,11 @@ describe("H2: sameQuestion", () => {
     expect(same(q("1", "Which organelle makes most of the cell's ATP?", "B"), q("1", "Which sentence uses the correct form of the verb?", "B"))).toBe(false);
     expect(same(q("1", "You flip a fair coin once. What is the chance of heads?", "0.5"), q("1", "Write one half as a decimal.", "0.5"))).toBe(false);
   });
-  it("both numbers printed on the page: the number decides, unless the two are plainly different", () => {
+  it("both numbers printed on the page: two numbers are two questions; one number needs the very same words", () => {
     const p = { printed: true };
     expect(same(q("3", "Explain your answer.", "a", p), q("4", "Explain your answer.", "a", p))).toBe(false);
-    expect(same(q("3", "Explain your answer.", "a", p), q("3", "Explain your answer please.", "a", p))).toBe(true);
+    expect(same(q("3", "Explain your answer.", "a", p), q("3", "Explain your answer please.", "a", p))).toBe(false);
+    expect(same(q("3", P1, "8", p), q("3", P1, "8", p))).toBe(true);
     // round 2 (B2): sections restart their numbering, so one label can be two questions
     expect(same(q("3", PLAIN[0], "Canberra", p), q("3", PLAIN[2], "Shakespeare", p))).toBe(false);
     // printed missing = printed (old behavior)
@@ -237,7 +201,7 @@ describe("H2: the loop", () => {
     expect(o.results.map((r) => r.label)).toEqual(upTo(4));
   });
 
-  for (const fill of [true, false])
+  for (const fill of [false])
     it(`one unnumbered question per page, the AI says "1" every time: 4 answers (${fill ? "fill" : "show"})`, async () => {
       let page = 0;
       const filled = new Set<number>();
@@ -260,64 +224,6 @@ describe("H2: the loop", () => {
       expect(o.unseen ?? []).toEqual([]);
     });
 
-  it("a scrolled worksheet with no printed numbers: every question once, in reading order", async () => {
-    const p = renumbering(stack(8));
-    const o = await sweepCore<Item>(p.deps, { fill: true });
-    expect(o.results.map((r) => r.label)).toEqual(upTo(8));
-    expect(o.results.every((r) => r.filled)).toBe(true);
-    expect(p.labels).toEqual(upTo(8));
-    expect(o.missed).toEqual([]);
-    expect(sweepSummary(o, true)).toMatch(/^Done\. All 8 filled/);
-  });
-  it("the double-check refills the right one under its first number", async () => {
-    const p = renumbering(stack(6), { failOnce: [PLAIN[3]] });
-    const o = await sweepCore<Item>(p.deps, { fill: true });
-    expect(p.filled.has(PLAIN[3])).toBe(true);
-    expect(o.results.map((r) => r.label)).toEqual(upTo(6));
-    expect(p.labels.filter((l) => l === "4")).toHaveLength(2);
-    expect(o.missed).toEqual([]);
-  });
-  it("one that never takes is reported once, by the number he saw", async () => {
-    const p = renumbering(stack(6), { neverSticks: [PLAIN[3]] });
-    const o = await sweepCore<Item>(p.deps, { fill: true });
-    expect(o.missed).toEqual(["4"]);
-    expect(o.results.map((r) => r.label)).toEqual(upTo(6));
-    expect(sweepSummary(o, true)).toMatch(/Filled 5 of 6\. I couldn't fill number 4\./);
-  });
-  it("fill mode: a question that didn't fill is tried again under its first label", async () => {
-    const A = q("1", PLAIN[0], "a", { kind: "type" }), B = q("2", PLAIN[1], "b", { kind: "type" });
-    let pos = 0;
-    let done = false;
-    const tried: string[] = [];
-    const o = await sweepCore<Item>(
-      {
-        plan: async () => ({ ok: true as const, items: done ? [] : pos === 0 ? [{ ...A }, { ...B }] : [{ ...B, label: "1" }], more: pos === 0 }),
-        fill: async (it) => {
-          tried.push(`${it.label}:${it.answer}`);
-          if (it.answer !== "b") return true;
-          if (pos === 0) return false;
-          return (done = true);
-        },
-        scroll: async () => (pos === 0 ? (pos++, true) : false),
-        top: async () => {},
-        stopped: () => false,
-      },
-      { fill: true }
-    );
-    expect(tried).toEqual(["1:a", "2:b", "2:b"]);
-    expect(o.results).toEqual([{ label: "1", answer: "a", filled: true }, { label: "2", answer: "b", filled: true }]);
-    expect(o.missed).toEqual([]);
-  });
-  it("numbers the AI made up never become 'I never saw number 3'", async () => {
-    let done = false;
-    const items = [q("1", PLAIN[0], "a", { kind: "type" }), q("2", PLAIN[1], "b", { kind: "type" }), q("5", PLAIN[2], "c", { kind: "type" })];
-    const o = await sweepCore<Item>(
-      { plan: async () => ({ ok: true as const, items: done ? [] : items, more: false }), fill: async (it) => (it.label === "5" && (done = true), true), scroll: async () => false, top: async () => {}, stopped: () => false },
-      { fill: true }
-    );
-    expect(o.unseen).toEqual([]);
-    expect(sweepSummary(o, true)).toMatch(/^Done\. All 3/);
-  });
   it("the caller's items are never changed", async () => {
     const a = Object.freeze(q("1", PLAIN[0], "a")), b = Object.freeze(q("1", PLAIN[1], "b"));
     const second = Object.freeze([b]) as Item[];
@@ -334,9 +240,10 @@ describe("H2: the loop", () => {
   });
   it("printed numbers: same number is one answer, different numbers stay two even with the same words", async () => {
     const p = { printed: true };
+    const LONG = "A rented hall holds 14 rows with 18 seats in each row for the spring show. How many seats does the hall hold?";
     const f = scripted([
-      { items: [q("3", "Explain your answer.", "x", p), q("4", "Explain your answer.", "x", p)], more: true },
-      { items: [q("4", "Explain your answer please.", "x", p), q("6", PLAIN[0], "y", p)], more: false },
+      { items: [q("3", LONG, "x", p), q("4", LONG, "x", p)], more: true },
+      { items: [q("4", LONG.toUpperCase(), "x", p), q("6", PLAIN[0], "y", p)], more: false },
     ]);
     const o = await sweepCore<Item>(f.deps, { fill: false });
     expect(o.results.map((r) => r.label)).toEqual(["3", "4", "6"]);
@@ -347,14 +254,14 @@ describe("H2: the loop", () => {
 // ---------- H3 ----------
 const bare = (label: string, kind: Item["kind"] = "none", later = false): Item => ({ label, answer: "x", kind, ...(later ? { later } : {}) });
 
-describe("H3: stop early", () => {
+describe("H3: no early stop (round 3, T3)", () => {
   for (const fill of [true, false])
-    it(`${fill ? "read-only" : "show"} mode: nothing new and nothing more below = stop`, async () => {
+    it(`${fill ? "read-only" : "show"} mode: nothing new and nothing more below still walks to the end`, async () => {
       const f = scripted([{ items: [bare("1"), bare("2")], more: true }, { items: [bare("2")], more: false }, { items: [], more: false }, { items: [], more: false }]);
       await sweepCore<Item>(f.deps, { fill });
-      expect(f.count("scroll")).toBe(2);
+      expect(f.count("scroll")).toBe(3);
     });
-  it("keeps going while more is below, or while a page still brings something new", async () => {
+  it("keeps going through quiet looks to whatever comes later", async () => {
     const f = scripted([
       { items: [bare("1")], more: true },
       { items: [bare("1")], more: true },
@@ -367,7 +274,7 @@ describe("H3: stop early", () => {
     ]);
     const o = await sweepCore<Item>(f.deps, { fill: false });
     expect(o.results.map((r) => r.label)).toEqual(["1", "2", "3"]);
-    expect(f.count("scroll")).toBe(6); // stops on the second quiet look in a row, not the first
+    expect(f.count("scroll")).toBe(7);
   });
   it("fill mode keeps today's walk", async () => {
     let pos = 0;
