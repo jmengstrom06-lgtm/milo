@@ -4189,7 +4189,7 @@ export default function App() {
     // the same loop the worksheet test bench runs (sweepCore.ts)
     const out = await sweepCore<SweepItem>(
       {
-        plan: (skip) => window.milo.sweepPlan(skip, ask, name),
+        plan: (skip, answered) => window.milo.sweepPlan(skip, ask, name, answered),
         fill: doItem,
         scroll: async (area) => {
           show({ status: "scrolling" });

@@ -2477,7 +2477,14 @@ async function doTask(task: string) {
 }
 
 // ---------- worksheet sweep -------------------------------------------------------------
-ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string) => {
+/** A long question keeps its start and its end: what is asked (and its numbers) usually comes last. */
+const clipQuestion = (q: unknown, max: number) => {
+  const s = String(q ?? "").replace(/\s+/g, " ").trim();
+  // whole words only: half a number would read as a different one
+  return s.length <= max ? s : `${s.slice(0, 80).replace(/\s\S*$/, "")} ... ${s.slice(85 - max).replace(/^\S*\s/, "")}`;
+};
+
+ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, answered?: { label: string; question?: string }[]) => {
   const cap = await captureScreen();
   if (!cap.ok) return cap;
   const { shot } = cap;
@@ -2486,7 +2493,7 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
   const k = small.k * shot.pxPerPt;
   // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
   const area = !fj.ask && fj.how === "picked" ? fj.box : null;
-  const r = await sweepPlan(small.b64, small.size, skip ?? [], String(extra ?? "").slice(0, 400), String(name ?? "").slice(0, 40), { area: !!area });
+  const r = await sweepPlan(small.b64, small.size, skip ?? [], String(extra ?? "").slice(0, 400), String(name ?? "").slice(0, 40), { area: !!area, answered: (answered ?? []).slice(-60).map((a) => ({ label: String(a.label).slice(0, 8), question: clipQuestion(a.question, 240) })) });
   if (!r.ok) return r;
   if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
   const { bounds, workArea } = shot;
@@ -2500,6 +2507,8 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
       const inOverlay = hasPt ? toOverlay(q.input.x!, q.input.y!) : null;
       return {
         label: String(q.label ?? "").slice(0, 8),
+        question: clipQuestion(q.question, 240),
+        printed: q.printed !== false,
         work: q.work ?? "",
         answer: q.answer,
         box: { x: tl.x, y: tl.y, width: q.box.width / k, height: q.box.height / k },

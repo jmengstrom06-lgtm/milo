@@ -126,6 +126,8 @@ declare global {
     point: { x: number; y: number } | null;
     screen: { x: number; y: number } | null;
     later?: boolean; // too close to the bottom edge: do it after the next scroll
+    question?: string; // its own words, to know it again after a scroll
+    printed?: boolean; // false = the page prints no number for it
   };
   type MiloBox = { x: number; y: number; width: number; height: number };
   type Err = { ok: false; text: string };
@@ -475,7 +477,7 @@ declare global {
       stopResearch: () => void;
       openUrl: (url: string) => void;
       onResearch: (cb: (ev: ResearchEvent) => void) => () => void;
-      sweepPlan: (skip: string[], extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | Err>;
+      sweepPlan: (skip: string[], extra?: string, name?: string, answered?: { label: string; question?: string }[]) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | Err>;
       scrollTop: () => Promise<{ ok: true } | Err>;
       sweepFill: (item: SweepItem) => Promise<{ ok: true } | Err>;
       studySection: (want: { name: string } | { after: string } | { before: string }, request: string, known: string[]) => Promise<{ ok: true; section: string; next: string | null; prev: string | null; headings: string[]; notes: string; box: MiloBox; lesson: MiloLesson } | { ok: false; why: string; headings: string[] }>;
