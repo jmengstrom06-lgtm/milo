@@ -720,18 +720,23 @@ describe("limits", () => {
   it("place numbers are never used twice, not after a new stretch nor a new run", () => {
     const mem = new PlaceMemory();
     const given: number[] = [];
+    // a different page for every look: an unmoved picture would rightly keep its places (F3)
+    const pages = ["12 X 5", "8 X 6", "7 X 9", "4 X 4"].map((e) => shoot([q(e, FIND(e))]));
+    let n = 0;
     for (const run of ["a", "b"]) {
       mem.start(run);
       for (const kind of ["top", "next"] as const) {
-        given.push(...mem.look(STILL.gray, [L("1")], 1).map((o) => o.place));
-        mem.moved({ kind: "top" });
         mem.moved({ kind });
+        const s = pages[n++];
+        given.push(...mem.look(s.gray, [{ label: "1", box: s.boxes[0].box }], 1).map((o) => o.place));
       }
     }
+    expect(given).toHaveLength(4);
     expect(new Set(given).size).toBe(given.length);
   });
 });
 
+// ---------------------------------------------------------------------------------------------
 describe("pictures are dropped and never leave", () => {
   const known = (between: (mem: PlaceMemory) => void) => {
     const mem = new PlaceMemory();
