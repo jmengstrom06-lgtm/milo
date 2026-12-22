@@ -163,12 +163,15 @@ function travel(a: Look, b: Look, area: Box, limit: number, asked: number | null
     .map(([d]) => score(d))
     .filter((s) => s.moved >= 3 && s.moved >= 2 * s.changed)
     .sort((p, q) => p.changed - q.changed || off(p.d) - off(q.d));
-  // the distance he asked for, when it explains the screen but for one small patch
-  const meant = tried.filter((s) => s.small && asked !== null && off(s.d) <= 0.1 * asked).sort((p, q) => off(p.d) - off(q.d))[0];
-  if (meant) return meant.d;
-  // else (the end of the page) the one that explains it best; a page that repeats itself fits in more than one way
   const [best, next] = tried;
-  return best?.small && (!next || next.changed > 4 * best.changed) ? best.d : null;
+  if (!best) return null;
+  // one distance explains everything: that is it (short of what he asked for = the end of the page)
+  if (!best.changed && next?.changed !== 0) return best.d;
+  // else the one he asked for, but for one small patch; a page that repeats itself fits in more than one way
+  const close = (best.changed ? 4 : 2) * scale;
+  const meant = tried.find((s) => asked !== null && off(s.d) <= close && s.small && (best.changed || !s.changed));
+  if (meant || !best.changed) return meant?.d ?? null;
+  return best.small && (!next || next.changed > 4 * best.changed) ? best.d : null;
 }
 
 // ---------- the same spot ------------------------------------------------------------------------
@@ -315,7 +318,7 @@ export class PlaceMemory {
       slack.sum += Math.min(Math.abs(a.y - b.y), Math.abs(a.y + a.height - b.y - b.height));
       slack.n++;
     });
-    const room = (7 * slack.sum) / Math.max(1, slack.n);
+    const off = slack.sum / Math.max(1, slack.n), room = off > 3 * scale ? 7 * off : 0;
     const apart = (o: PlaceItem, it: PlaceItem) => !!o.printed && !!it.printed && plainLabel(o.label) !== plainLabel(it.label);
     const beside = (o: PlaceItem, it: PlaceItem) => !apart(o, it) && common(o.box.x, o.box.width, it.box.x, it.box.width) > 0 && Math.abs(middle(o.box) - middle(it.box)) < room;
     return items.map((it, i) => {
