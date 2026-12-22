@@ -382,6 +382,7 @@ const CHANNELS_TODAY = [
   "milo:google-event-parse",
   "milo:google-mail",
   "milo:google-send",
+  "milo:google-send-open",
   "milo:google-status",
   "milo:grade-now",
   "milo:grade-score",
