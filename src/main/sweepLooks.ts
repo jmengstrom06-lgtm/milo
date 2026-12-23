@@ -62,6 +62,11 @@ export class SweepLooks<S, J, R> {
     return this.start?.shot ?? null;
   }
 
+  /** The first picture, while nothing on the page was moved yet. */
+  get untouched(): Picture<S> | null {
+    return this.last && !this.last.at ? this.start : null;
+  }
+
   /** One trip on the page. */
   async step(to: "up" | "down" | "back" | "next", at: { x: number; y: number } | undefined, area: Area): Promise<StepReply | Fail> {
     const { run } = this;

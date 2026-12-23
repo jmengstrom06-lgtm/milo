@@ -2630,9 +2630,26 @@ function windowNow(): Box | undefined {
 
 // ---- Showing answers: he scrolls and takes pictures while the AI reads them, several at once (readThrough.ts) ----
 type SweptReply = ReturnType<typeof sweepItems>["reply"];
+/** Is his own bar (top center, nearly black) in a quiet picture, where the first one, taken with him faded out, had none?
+ *  Then this Mac does not keep him out of the pictures, and he has to fade for each of them, as before. */
+function barShows(first: Picture<Shot>, now: Picture<Shot>): boolean {
+  const { bounds, workArea } = now.shot, pt = now.scale;
+  const x0 = Math.round((workArea.x - bounds.x + workArea.width / 2 - 150) * pt), y0 = Math.round((workArea.y - bounds.y + 18) * pt);
+  let dark = 0, came = 0, n = 0;
+  for (let y = y0; y < y0 + 36 * pt; y += 3) for (let x = x0; x < x0 + 300 * pt; x += 3, n++) if (now.gray.d[y * now.gray.w + x] < 45) dark++, (came += first.gray.d[y * first.gray.w + x] > 70 ? 1 : 0);
+  return dark > 0.6 * n && came > 0.5 * n;
+}
+let fades: string | null = null; // the run in which he has to fade
+async function lookAtPage() {
+  const run = placeRun?.id ?? "", first = looks.untouched, got = await lookNow(fades !== run);
+  if (!got.ok || !first || fades === run || !barShows(first, got.pic)) return got;
+  fades = run;
+  bb("sweep", "shows_in_pictures", {});
+  return lookNow(false);
+}
 const looks = new SweepLooks<Shot, { jpeg: string; size: { width: number; height: number }; k: number; shot: Omit<Shot, "full"> }, SweptReply>({
   places,
-  look: lookNow,
+  look: lookAtPage,
   wait: sleep,
   scroll: (dy) => wheel(stepArea, dy),
   click: (at) => click(at.x, at.y),
@@ -2751,8 +2768,8 @@ function mouseMask(shot: Shot, mouse = screen.getCursorScreenPoint()) {
   return { x: (mouse.x - shot.bounds.x - 16) * pt, y: (mouse.y - shot.bounds.y - 16) * pt, width: 32 * pt, height: 32 * pt };
 }
 /** The page as it is now. Quiet: his card must not blink at every step (content protection keeps him out of the picture). */
-async function lookNow(): Promise<{ ok: true; pic: Picture<Shot> } | { ok: false; text: string }> {
-  const cap = await captureScreen(true);
+async function lookNow(quiet = true): Promise<{ ok: true; pic: Picture<Shot> } | { ok: false; text: string }> {
+  const cap = await captureScreen(quiet);
   return cap.ok ? { ok: true, pic: { shot: cap.shot, gray: placeGray(cap.shot.full), scale: cap.shot.pxPerPt, mask: mouseMask(cap.shot) } } : cap;
 }
 /** Milo's hands are on the page: his own window must not catch the click or the keys. */
@@ -2787,7 +2804,7 @@ ipcMain.handle("milo:scroll-page", (_e, frame?: ScreenRect, up?: boolean, once?:
     let native = true;
     const r = await moveOn(
       // tell the homework memory how the page moved: which way, how far (a Page Down: not known), and where in the picture
-      { look: lookNow, wait: sleep, scroll: async (dy) => (native = await wheel(area, dy)), told: (by) => places.moved({ kind: up ? "up" : "down", ...(by === undefined ? {} : { by }), area: box(before.pic) }) },
+      { look: () => lookNow(), wait: sleep, scroll: async (dy) => (native = await wheel(area, dy)), told: (by) => places.moved({ kind: up ? "up" : "down", ...(by === undefined ? {} : { by }), area: box(before.pic) }) },
       before.pic,
       area.height,
       box,
