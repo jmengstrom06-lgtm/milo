@@ -84,6 +84,14 @@ const processPart = (p: { heading: string; goal: string }) => /\b(research|searc
 const STEP = /\b(I|we|my research|my search)( have|'ve)?( also| then| first| \w+ly)? (began|started|searched|checked|verified|revised|used|read|reviewed|screened|selected|chose|found|located|narrowed|consulted|compared|matched|cross-checked|double-checked|prioritized)\b/i;
 const SOURCE_WORD = /\b(sources?|articles?|studies|abstracts?|citations?|references?|textbooks?|peer[- ]reviewed|databases?|Google Scholar|JSTOR|EBSCO|ProQuest|PsycINFO|librar(y|ian)|in passes|drafts?|Grammarly|AI|ChatGPT|Claude|Milo|entry|entries|meta-analyses)\b/i;
 const NOBODYS_STEP = /\b(the research (followed|began|started|involved)|(sources|articles|references|citations?|statistics?)( \w+){0,2} (was|were) (\w+ly )?(found|located|gathered|selected|chosen|screened|checked|verified))\b/i;
+const SEARCH_GAVE = /\bsearch(es)? (of|in|on|through|across)\b.*\b(returned|yielded|turned up|produced|found|gave)\b/i;
+// main's own check until Dec 23, kept whole: it only lets go of a sentence made of the student's own words
+const MAINS = /\b(I|my research) (began with|searched|started by searching|checked each|verified each|revised (it )?in passes|used (Grammarly|AI|ChatGPT|Claude|Milo))|\b(each in-text citation was checked)\b/i;
+const content = (x: string) => (x.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => w.length > 2 && !/^(the|and|for|with|each|every|that|this|then|was|were|had|have|also|from|per)$/.test(w));
+const theirWords = (s: string, said: string) => {
+  const mine = content(s), theirs = new Set(content(said));
+  return mine.length > 0 && mine.filter((w) => theirs.has(w)).length >= mine.length / 2;
+};
 const FIRST_PERSON_PAST = /(?<!\b(as|if|that|how|when|what) )\b(I|we)( have|'ve| had)?( also| then| first| never| always| \w+ly)? (?!(need|indeed|proceed|succeed)\b)(\w+ed|was|were|had|did|began|went|found|chose|kept|made|took|wrote|read|felt|saw|spent|learnt|met|told|led|ran|built|came|got|gave)\b/i;
 const CITED = /\([^()]*\b(19|20)\d\d[a-z]?\b[^()]*\)|\(\d{4}\)/;
 /** True, or what was made up and where. `doc` is the finished doc's paragraphs: a spot only counts when it's lit there. */
@@ -103,7 +111,7 @@ export function madeUpInJournal(texts: string[], spec: Pick<Sp, "parts" | "quest
     // only exactly one sentence per highlight (or the one sentence after a note) counts as left for the student
     const bare = asStatedFact(texts[i]).replace(/\[[^\]]*\]/g, " ").replace(/"[^"\n]*"|“[^”\n]*”/g, " ").replace(/’/g, "'");
     for (const s of bare.split(/(?<=[.!?])\s+/)) {
-      const step = (STEP.test(s) && SOURCE_WORD.test(s)) || (NOBODYS_STEP.test(s) && !CITED.test(s));
+      const step = (STEP.test(s) && SOURCE_WORD.test(s)) || ((NOBODYS_STEP.test(s) || SEARCH_GAVE.test(s)) && !CITED.test(s)) || (MAINS.test(s) && !theirWords(s, said));
       if (step) return `made up the student's research process instead of leaving it for them (part ${i + 1}): ${s.slice(0, 120)}`;
       if (!said && FIRST_PERSON_PAST.test(s) && !CITED.test(s)) return `made up something the student did (part ${i + 1}, no answer behind it): ${s.slice(0, 120)}`;
     }

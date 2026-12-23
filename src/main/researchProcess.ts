@@ -165,7 +165,7 @@ function studentSaid(sentence: string, experience: string): boolean {
 
 /** The text with a source's quoted words blanked out, every other character where it was: "I searched for months" in
  *  a quote is the speaker's, not the student's. (pure) */
-export const withoutQuotes = (t: string) => t.replace(/(?<!\d)"[^"\n]*"|“[^”\n]*”/g, (m) => `"${"-".repeat(m.length - 2)}"`);
+export const withoutQuotes = (t: string) => t.replace(/(?<!\d)"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, (m) => `"${"-".repeat(m.length - 2)}"`);
 type Claim = (sentence: string, prev: string) => boolean;
 /** The sentences `claim` says are the student's own doings and the student never said. (pure) */
 export function unsaid(t: string, said: string, claim: Claim): Unit[] {

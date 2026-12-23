@@ -17,7 +17,7 @@ import { CHECK_MS, COULDNT, settle, within } from "./verify";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
-import { asksOwnProcess, forPart, leaveOwnForStudent, madeUpOwn, needsSources, processSpot } from "./noMadeUp";
+import { asksOwnProcess, foldedNote, forPart, isNoteQuestion, leaveOwnForStudent, madeUpOwn, needsSources, noteQuestion, noteSpot, ownWork, processSpot, withoutNoteSpot } from "./noMadeUp";
 import { processChecks, unhighlightProcess } from "./researchProcess";
 
 type Part = { heading: string; goal: string; words: number; components: string[]; searches: string[]; sources: number; experience: boolean };
@@ -85,6 +85,7 @@ function questionsFor(spec: Spec, heading: string, i: number) {
   if (own && asksOwnProcess(own)) return spec.questions.filter((q) => forPart(q, own));
   const h = heading.toLowerCase();
   return spec.questions.filter((q) => {
+    if (isNoteQuestion(q) && !(own && forPart(q, own))) return false; // how they worked on another part
     const p = q.part.toLowerCase();
     return p === "all" || h.includes(p) || p.includes(h) || hasNumber(p, i + 1) || (spec.parts[i] && p.includes(spec.parts[i].heading.toLowerCase()));
   });
@@ -95,6 +96,23 @@ export function experienceFor(spec: Spec, a: Answers, heading: string, i: number
     .map((q) => answerText(a[q.id]))
     .filter(Boolean)
     .join("\n\n");
+}
+/** Milo's side of a part that also asks how the student worked: what they said about that (if anything), what they
+ *  said about the rest, and the part as the writer and the self-check see it. Null for every other part. (pure) */
+function foldedPart(spec: Spec, a: Answers, p: Part, i: number) {
+  const own = spec.parts[i];
+  const fold = own && foldedNote(own);
+  if (!fold) return null;
+  const qs = questionsFor(spec, p.heading, i);
+  const text = (of: typeof qs) => of.map((q) => answerText(a[q.id])).filter(Boolean).join("\n\n");
+  const rest = qs.filter((q) => !noteQuestion(q, own));
+  const how = text(qs.filter((q) => noteQuestion(q, own)));
+  // the plan can reword a goal: split its own words when that's sure, else keep them whole
+  const now = foldedNote(p) ?? fold;
+  const part: Part = how
+    ? { ...p, experience: true }
+    : { ...p, components: now.components, goal: `${(now.content || p.goal).replace(/[.\s]*$/, "")}. (The student writes this themselves, it is left out on purpose: "${fold.note}". Write nothing about it and no placeholder for it.)` };
+  return { note: fold.note, how, said: text(rest), full: rest.length > 0 && rest.every((q) => answerText(a[q.id]) !== ""), part };
 }
 /** True when the part has at least one question and every one of them has a real answer. (pure) */
 export function fullyAnswered(spec: Spec, a: Answers, heading: string, i: number): boolean {
@@ -539,7 +557,7 @@ function limiter(n: number) {
 /** Where a paper got to: saved after every step so a stop, a quit, a crash or Google signing out never loses work. */
 export type WriteState = { plan: { title: string; parts: Part[] }; srcs: Src[][]; researched: boolean[]; texts: string[]; searched?: string[] };
 /** Parts that still need writing: anything under 85% of its length. (pure) */
-export const partsLeft = (st: Pick<WriteState, "plan" | "texts">) => st.plan.parts.map((p, i) => i).filter((i) => countWords(unhighlightProcess(st.texts[i] ?? "")) < st.plan.parts[i].words * 0.85);
+export const partsLeft = (st: Pick<WriteState, "plan" | "texts">) => st.plan.parts.map((p, i) => i).filter((i) => countWords(unhighlightProcess(withoutNoteSpot(st.texts[i] ?? ""))) < st.plan.parts[i].words * 0.85);
 export class Stopped extends Error {
   constructor() {
     super("Stopped");
@@ -557,7 +575,17 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const outline = `The whole assignment (other parts are written separately; don't repeat them):\n${plan.parts.map((p, n) => `${n + 1}. ${p.heading}: ${p.goal}`).join("\n")}`;
   // a part about how the student worked, and they didn't say: never written, only a spot for them (below)
   const yours = spec.parts.map((p, i) => asksOwnProcess(p) && !experienceFor(spec, answers, p.heading, i));
-  const texts: string[] = plan.parts.map((_, i) => (yours[i] ? "" : back?.texts[i] ?? ""));
+  // a part with other content too: Milo writes the rest, and the note alone is theirs unless they told him
+  const folded = plan.parts.map((p, i) => foldedPart(spec, answers, p, i));
+  const asWritten = plan.parts.map((p, i) => folded[i]?.part ?? p);
+  const expOf = (i: number) => (folded[i] && !folded[i]!.how ? folded[i]!.said : experienceFor(spec, answers, plan.parts[i].heading, i));
+  const fullOf = (i: number) => (folded[i] && !folded[i]!.how ? folded[i]!.full : fullyAnswered(spec, answers, plan.parts[i].heading, i));
+  const texts: string[] = plan.parts.map((_, i) => {
+    const t = back?.texts[i] ?? "";
+    // (they answered the note since: the part is written again with it)
+    if (yours[i] || (folded[i]?.how && withoutNoteSpot(t) !== t)) return "";
+    return withoutNoteSpot(t);
+  });
   const searched: string[] = [...(back?.searched ?? [])];
   const srcs: Src[][] = plan.parts.map((_, i) => back?.srcs[i] ?? []);
   const researched: boolean[] = plan.parts.map((_, i) => !!back?.researched[i]);
@@ -592,7 +620,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     for (let attempt = 0; attempt < 2 && countWords(texts[i]) < p.words * 0.85; attempt++) {
       if (opts.aborted?.()) return;
       // a second attempt starts fresh (a broken first try isn't patched)
-      const t = await writePartFull(brief, spec, p, i, srcs[i], experienceFor(spec, answers, p.heading, i), outline, "", fullyAnswered(spec, answers, p.heading, i)).catch((e) => {
+      const t = await writePartFull(brief, spec, asWritten[i], i, srcs[i], expOf(i), outline, "", fullOf(i)).catch((e) => {
         bb("assignment", "part_error", { n: i + 1, attempt, error: (e as Error).message.slice(0, 100) });
         return "";
       });
@@ -638,10 +666,14 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   // never what the student did stated as fact unless they said it (Dec 1 nightly: the journal's "Research Process Note").
   // Nothing is ever deleted: each such sentence stays word for word inside a yellow [CHECK: ...] highlight (below).
   // If the reviewer flags the part anyway, its one self-check rewrite is also told about them; no extra AI call.
-  const exps = plan.parts.map((p, i) => experienceFor(spec, answers, p.heading, i));
-  const fulls = plan.parts.map((p, i) => fullyAnswered(spec, answers, p.heading, i));
+  const exps = plan.parts.map((_, i) => expOf(i));
+  const fulls = plan.parts.map((_, i) => fullOf(i));
+  // what stands behind a sentence: their answers for the part's content (a note about sources is no story), and
+  // whether the part is about work they did themselves, where a passive hides an "I"
+  const said = plan.parts.map((_, i) => folded[i]?.said ?? exps[i]);
+  const lab = spec.parts.map(ownWork);
   const everything = spec.questions.map((q) => answerText(answers[q.id])).filter(Boolean).join("\n\n");
-  const madeUp = plan.parts.map((_, i) => (texts[i] ? madeUpOwn(texts[i], exps[i], everything) : []));
+  const madeUp = plan.parts.map((_, i) => (texts[i] ? madeUpOwn(texts[i], said[i], everything, lab[i]) : []));
   madeUp.forEach((bad, i) => bad.length && bb("assignment", "made_up_process", { n: i + 1, sentences: bad.length, first: bad[0].slice(0, 120) }));
   const processFix = (bad: string[]) => `- It states as fact how the student did their research, or something else they did or felt, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts, tools or experiences; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
   // Milo checks his own work before the student sees it: a reviewer reads every part against the instructions,
@@ -655,7 +687,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     // student is told plainly which parts weren't checked. Never a silent pass (RC4).
     // in small batches side by side; a batch that errored is tried once more, one that timed out may still be
     // running (and billing), so never twice. Parts no batch answered for are named, never passed.
-    const { review, missing, how } = await selfReview(brief, spec, plan, texts, exps, fulls, opts.aborted);
+    const { review, missing, how } = await selfReview(brief, spec, { parts: asWritten }, texts, exps, fulls, opts.aborted);
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
     const notReviewed = review ? missing.map((i) => plan.parts[i].heading) : [];
     if (!review) unchecked.push(COULDNT.selfCheck);
@@ -669,7 +701,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
           const p = plan.parts[i];
           const reviewer = flagged.find((x) => x.n === i + 1);
           tell("writing", `Fixing ${p.heading}…`);
-          const t = opts.aborted?.() ? "" : plainText(await writePartFull(brief, spec, p, i, srcs[i], exps[i], outline, problems.join("\n"), fulls[i]).catch(() => ""));
+          const t = opts.aborted?.() ? "" : plainText(await writePartFull(brief, spec, asWritten[i], i, srcs[i], exps[i], outline, problems.join("\n"), fulls[i]).catch(() => ""));
           // (shorter by no more than the made-up sentences it dropped is a good rewrite, not a cut-off one)
           if (t && countWords(t) + countWords(madeUp[i].join(" ")) >= p.words * 0.85 && !notAssignmentText(t)) {
             texts[i] = t;
@@ -685,7 +717,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   // word for word: no citation, claim or word is lost. Then the part's length and status are counted again.
   plan.parts.forEach((p, i) => {
     if (!texts[i]) return;
-    const t = leaveOwnForStudent(texts[i], exps[i], everything);
+    const t = leaveOwnForStudent(texts[i], said[i], everything, lab[i]);
     if (t === texts[i]) return;
     texts[i] = t;
     status[i].words = countWords(unhighlightProcess(t)); // the notes aren't the paper's words
@@ -696,6 +728,12 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   yours.forEach((mine, i) => {
     if (!mine) return;
     texts[i] = processSpot(plan.parts[i], { searches: searched, kept: srcs.flat().length });
+    if (liveOn) opts.live!.show(i, plan.parts.length, texts[i]);
+    save();
+  });
+  folded.forEach((f, i) => {
+    if (!f || f.how || !texts[i]) return;
+    texts[i] = `${texts[i]}\n\n${noteSpot(f.note, { searches: searched, kept: srcs.flat().length })}`;
     if (liveOn) opts.live!.show(i, plan.parts.length, texts[i]);
     save();
   });
