@@ -28,7 +28,7 @@ const SECRET = "my private words about professor Smith";
 
 describe("T1 runTool: the first step of the study kit is open_study (registry data the call reads)", () => {
   it("study's first step is open_study (writes none, needs none), then the others in their old order", () => {
-    expect(STUDY_STEPS).toEqual(["open_study", "index_materials", "build_exam_map", "verify_items", "make_study_set", "check_answers", "record_progress", "study_section", "build_guide", "guide_to_docs"]);
+    expect(STUDY_STEPS).toEqual(["open_study", "index_materials", "build_exam_map", "verify_items", "review_today", "make_study_set", "check_answers", "record_progress", "study_section", "build_guide", "guide_to_docs"]);
     expect(toolById("study")!.steps[0]).toEqual({ name: "open_study", writes: "none", needs: "none" });
   });
 });
