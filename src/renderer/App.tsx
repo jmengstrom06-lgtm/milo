@@ -2267,7 +2267,7 @@ export default function App() {
       const said = yesOrNo(text);
       const short = parseAnswer(text);
       // a yes with a day or a time in it: another one than he proposed is asked about first, never added as it was
-      const few = yesAndTime(said ? text : `ok ${text}`) || text.replace(/[^a-z' ]+/gi, " ").trim().split(/\s+/).length <= (said ? 6 : 0);
+      const few = short === "yes" || yesAndTime(said ? text : `ok ${text}`) || text.replace(/[^a-z' ]+/gi, " ").trim().split(/\s+/).length <= (said ? 6 : 0);
       const named = few && (said === "yes" || said === "later" || (pg.which && !said)) ? newTime(text, pg.ev, Date.now()) : null;
       const again = named?.kind === "same" ? null : named ?? (pg.which && short === "yes" ? { kind: "ask" as const, line: pg.which } : null);
       if (again) {

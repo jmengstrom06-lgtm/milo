@@ -51,12 +51,12 @@ export async function frontWindow(): Promise<{ app: string; bundle?: string; tit
   return { app, title: "", frame: null };
 }
 
-/** The window a click at this point would land in: its app (and bundle id, if it can be read) and title, front to back, never one of Milo's own. An open
+/** The window a click at this point would land in: its app, title and bundle id (if it can be read), front to
+ *  back, never one of Milo's own. An open
  *  menu or popover counts only for `front` (other apps' overlays are see-through). Null = nothing there, or unknown. */
 // (1 = on screen only, 16 = no desktop icons, 0 = no window: plain numbers, the bridge may not know the names)
 const WINDOW_AT = `function run(argv) {
   ObjC.import("CoreGraphics");
-  ObjC.import("AppKit");
   const x = Number(argv[0]), y = Number(argv[1]);
   const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0));
   for (let i = 0; i < list.count; i++) {
@@ -67,6 +67,7 @@ const WINDOW_AT = `function run(argv) {
     if (x >= b.X && x < b.X + b.Width && y >= b.Y && y < b.Y + b.Height) {
       const hit = { app: w.kCGWindowOwnerName || "", title: w.kCGWindowName || "" };
       try {
+        ObjC.import("AppKit");
         const id = ObjC.unwrap($.NSRunningApplication.runningApplicationWithProcessIdentifier(w.kCGWindowOwnerPID).bundleIdentifier);
         if (id) hit.bundle = String(id);
       } catch (e) {}
