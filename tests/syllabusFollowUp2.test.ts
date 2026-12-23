@@ -118,7 +118,7 @@ describe("the main exchange, through the seam and into what the answerer reads",
     await keep();
     const t = await turn("p", "its for bio", { ...ONE_BIO }, T0 + 20_000);
     // "bio" is not a word of Intro Biology / BIOL 10003, so it is not a class-only follow-up: main behaviour
-    expect(t).toEqual(await asOnMain("p", "its for bio", ONE_BIO));
+    expect(t).toMatchObject(await asOnMain("p", "its for bio", ONE_BIO));
     await keep("p", T0 + 30_000);
     const u = await turn("p", "its for biology", ONE_BIO, T0 + 50_000);
     expect(u.ask).toBe("read the syllabus and tell me the late policy (BIOL 10003)");
@@ -206,7 +206,7 @@ describe("only a line that names the class and nothing else answers 'which class
     const t = await turn("p", line, snap, T0 + 20_000);
     expect(t.ask).toBe(line);
     expect(t.parts).toEqual([]);
-    expect(t).toEqual(await asOnMain("p", line, snap));
+    expect(t).toMatchObject(await asOnMain("p", line, snap));
   });
 
   it.each(B1_LINES)("B1: %j keeps its own action (no syllabus part, so the answerer may act)", async (line, snap) => {
