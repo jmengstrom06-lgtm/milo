@@ -422,13 +422,16 @@ function partOf(t: string, x: string): boolean {
   return t === x || (stem.length >= 3 && x.startsWith(stem)) || near(t, x, GENERIC_NAME.has(x));
 }
 
+/** A class with the words of its name read once, and its section numbers ("the 055 one"). */
+type Named<C> = Prepared<C> & ReturnType<typeof nameWords> & { sections: Set<string> };
+const readName = <C extends ClassLike>(c: C): Named<C> => ({ ...prepare(c), ...nameWords(c), sections: new Set(`${c.name} ${c.code ?? ""}`.match(/(?<!\d)\d{3}(?!\d)/g)) });
+
 /** Do all these words name this class, and nothing else? In the name's own order ("gen chem", never "chem gen"),
  *  with filler between; a word for its department, its initials or its course number may stand anywhere. "whole":
  *  every word of its name was said. `dept` false: a lab that has its lecture beside it, where a word for the
  *  department ("geology") means the lecture. */
-function namesOnly<C extends ClassLike>(p: Prepared<C>, w: string[], dept = true): "no" | "yes" | "whole" {
-  const { words: own, level } = nameWords(p.c);
-  const sections = new Set(`${p.c.name} ${p.c.code ?? ""}`.match(/(?<!\d)\d{3}(?!\d)/g)); // "the 055 one"
+function namesOnly<C extends ClassLike>(p: Named<C>, w: string[], dept = true): "no" | "yes" | "whole" {
+  const { words: own, level, sections } = p;
   const said = new Set<number>();
   let at = 0; // the place in the name reached so far
   let named = false;
@@ -493,12 +496,12 @@ export function classAnswer<C extends ClassLike>(said: string, courses: C[]): Cl
   return heard.kind === "class" || heard.kind === "miss" ? heard : as;
 }
 function readAnswer<C extends ClassLike>(w: string[], courses: C[]): ClassAnswer<C> {
-  const prepared = courses.map(prepare);
+  const prepared = courses.map(readName);
   const read = (w: string[]): ClassAnswer<C> => {
     if (w.every(isFiller)) return w.length ? { kind: "open" } : { kind: "other" };
     // a class and its lab: the lab only when he says so
     const lab = w.includes("lab");
-    const lecture = (p: Prepared<C>) => prepared.some((q) => !q.isLab && !!q.num && q.num === p.num && q.subject === p.subject);
+    const lecture = (p: Named<C>) => prepared.some((q) => !q.isLab && !!q.num && q.num === p.num && q.subject === p.subject);
     let fits = prepared.map((p) => ({ p, how: namesOnly(p, w, lab || !p.isLab || !lecture(p)) })).filter((x) => x.how !== "no");
     if (fits.some((x) => x.p.isLab === lab)) fits = fits.filter((x) => x.p.isLab === lab);
     const whole = fits.filter((x) => x.how === "whole");
