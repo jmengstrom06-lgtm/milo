@@ -7,8 +7,8 @@ import { LISTS, MACRO_MICRO, requestsFor, type Req, type Row } from "./classAnsw
 // ONE difference: a department or class word followed by a full-length course number that is not one of his picks no
 // class, and classFor does not fall back to the active class. (The macro/micro repair may also differ, on lines with
 // that word only.) classAnswers2Frozen.json was generated from main's src, never from the branch:
-//   git archive b673bec src evals package.json | tar -x -C <dir>;  ln -s <repo>/node_modules <dir>/node_modules
-//   FREEZE_SRC=<dir>/src npx vitest run tests/classAnswers2.test.ts
+//   mkdir .mainsrc; git archive b673bec src evals package.json | tar -x -C .mainsrc   (a folder inside the repo)
+//   FREEZE_SRC=$PWD/.mainsrc/src npx vitest run tests/classAnswers2.test.ts;  rm -rf .mainsrc  (then "said" is a sha1)
 
 const dir = vi.hoisted(() => ({ path: "" }));
 vi.mock("electron", async () => {
