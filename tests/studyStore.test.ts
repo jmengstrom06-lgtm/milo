@@ -4,8 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
-const h = vi.hoisted(() => ({ dir: "", logs: [] as { src: string; ev: string }[] }));
+const h = vi.hoisted(() => ({ dir: "", logs: [] as { src: string; ev: string }[], host: "made-up-mac" }));
+vi.mock("node:os", async (orig) => {
+  const real = (await orig()) as any;
+  const hostname = () => h.host;
+  return { ...real, hostname, default: { ...(real.default ?? real), hostname } };
+});
 vi.mock("electron", () => ({ app: { getPath: () => h.dir }, ipcMain: { handle: () => {} } }));
 vi.mock("../src/main/blackbox", () => ({ log: (src: string, ev: string) => void h.logs.push({ src, ev }), onLog: () => {} }));
 
@@ -49,6 +55,7 @@ const freshMac = () => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(T0);
+  h.host = "made-up-mac";
   freshMac();
 });
 afterEach(() => vi.useRealTimers());
@@ -335,6 +342,43 @@ describe("the file: first run", () => {
   });
 });
 
+describe("the file: which Mac it is on", () => {
+  const hash = (name: string) => createHash("sha256").update(name).digest("hex");
+  const host = () => (readFile() as unknown as { host: string }).host;
+
+  it("the first read saves the file, with a short hash of the computer's name", () => {
+    topicStates(null);
+    expect(host().length).toBeGreaterThanOrEqual(6);
+    expect(host().length).toBeLessThan(64);
+    expect(hash("made-up-mac").startsWith(host())).toBe(true);
+  });
+
+  it("copied to another Mac: a new device id, the copied logs stay, and the old memory is not moved again", () => {
+    writeOld({ Mitosis: { right: 4, wrong: 1, last: T0 - DAY } });
+    recordAnswer({ classId: null, topic: "Mean", right: true });
+    const first = readFile().dev;
+    // the old file came along too, with something the move never saw
+    writeOld({ Mitosis: { right: 4, wrong: 1, last: T0 - DAY }, Osmosis: { right: 1, wrong: 0, last: T0 } });
+    h.host = "another-made-up-mac";
+    _resetForTests();
+    const seen = () => topicStates(null).map((x) => [x.key, x.right, x.wrong]);
+    expect(seen()).toEqual([["mean", 1, 0], ["mitosis", 4, 1]]);
+    const second = readFile().dev;
+    expect(second).toMatch(/^[0-9a-f]{12}$/);
+    expect(second).not.toBe(first);
+    expect(hash("another-made-up-mac").startsWith(host())).toBe(true);
+    recordAnswer({ classId: null, topic: "Mean", right: false, at: T0 + 1 });
+    expect(seen()).toEqual([["mean", 1, 1], ["mitosis", 4, 1]]);
+    const rows = studySyncRows().map((r) => r.data as DeviceLog);
+    expect(rows.map((l) => l.dev).sort()).toEqual([first, second].sort());
+    expect(rows.find((l) => l.dev === first)!.log).toHaveLength(1);
+    expect(rows.find((l) => l.dev === second)!.log).toHaveLength(1);
+    _resetForTests();
+    expect(seen()).toEqual([["mean", 1, 1], ["mitosis", 4, 1]]);
+    expect(readFile().dev).toBe(second);
+  });
+});
+
 describe("the file: a corrupt one", () => {
   it.each(["{nope", "", "[]", '{"v":1}', '{"v":2,"dev":"aaaaaaaaaaaa","logs":"x"}', "null"])("%j is set aside and built again as on first run", (text) => {
     writeOld({ Mitosis: { right: 4, wrong: 1, last: T0 } });
@@ -440,16 +484,34 @@ describe("a long history", () => {
     expect(log.log[0].t).toBe(2000);
     expect(log.old["mean"]).toEqual({ r: 500, w: 500, last: 1999 });
     expect(topicStates(null)[0]).toMatchObject({ right: 3000, wrong: 2000 });
-    expect(Buffer.byteLength(JSON.stringify(studySyncRows()[0].data))).toBeLessThan(600_000);
+    expect(Buffer.byteLength(JSON.stringify(studySyncRows()[0].data))).toBeLessThan(550_000);
   }, 120_000);
 
-  // 4,000 answers can pass 600,000 bytes (80 character keys in a 3 byte script, long item ids). PROPOSED RULE for
-  // "one log is always under 600,000 bytes": then the oldest answers go to the counts too, as with LOG_CAP.
-  it("stays under 600,000 bytes with long topic names and item ids", () => {
+  // 4,000 answers can pass 550,000 bytes (80 character keys in a 3 byte script, long item ids): then the oldest
+  // answers go to the counts too, as with LOG_CAP.
+  it("stays under 550,000 bytes with long topic names and item ids", () => {
     const keys = Array.from({ length: 40 }, (_, n) => "\u6f22".repeat(78) + String(n).padStart(2, "0"));
     seed(Array.from({ length: 4000 }, (_, n) => ({ t: T0 - 5000 + n, k: keys[n % 40], r: 1 as const, i: "i".repeat(60) })));
     recordAnswer({ classId: null, topic: keys[0], right: false, item: "i".repeat(5000) });
-    expect(Buffer.byteLength(JSON.stringify(studySyncRows()[0].data))).toBeLessThan(600_000);
+    expect(Buffer.byteLength(JSON.stringify(studySyncRows()[0].data))).toBeLessThan(550_000);
     expect(topicStates(null).reduce((n, x) => n + x.right + x.wrong, 0)).toBe(4001);
+  });
+
+  it("names and old counts alone too big: the topics with the oldest last answer go, and it is logged", () => {
+    const keys = Array.from({ length: 1500 }, (_, n) => "\u6f22".repeat(76) + String(n).padStart(4, "0"));
+    const old = Object.fromEntries(keys.map((k, n) => [k, { r: 1, w: 0, last: 1000 + n }]));
+    const names = Object.fromEntries(keys.map((k) => [k, k]));
+    fs.writeFileSync(file(), JSON.stringify({ v: 2, dev: DEV, logs: [logOf([], { dev: DEV, classId: null, old, names })] }));
+    recordAnswer({ classId: null, topic: "Mean", right: true });
+    const sent = studySyncRows()[0].data as DeviceLog;
+    expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThan(550_000);
+    expect(Object.hasOwn(sent.old, keys[0])).toBe(false);
+    expect(Object.hasOwn(sent.names, keys[0])).toBe(false);
+    expect(sent.old[keys[1499]]).toEqual({ r: 1, w: 0, last: 2499 });
+    // what stayed is the newest: no gap
+    const kept = keys.map((k) => Object.hasOwn(sent.old, k));
+    expect(kept.slice(kept.indexOf(true)).every(Boolean)).toBe(true);
+    expect(topicStates(null).some((x) => x.key === "mean")).toBe(true);
+    expect(h.logs.some((l) => l.src === "study")).toBe(true);
   });
 });

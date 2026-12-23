@@ -155,11 +155,54 @@ describe("applyStudyRows: this Mac's own row coming back", () => {
     expect(applyStudyRows([row(cloud)])).toBe(1);
     const after = mine()[0];
     expect(after.log.map((a) => a.i).sort()).toEqual(["q1", "q2", "q3", "q9"]);
-    expect(after.updated).toBe(local.updated + 5000);
+    expect(after.updated).toBe(local.updated + 5001); // it holds more than the row that came: up again
     expect(counts()).toEqual([["mean", 3, 1], ["mode", 3, 1]]);
-    // the same row again changes nothing
-    expect(applyStudyRows([row(cloud)])).toBe(0);
+    // the same row again adds no answer
+    applyStudyRows([row(cloud)]);
     expect(mine()[0].log).toHaveLength(4);
+  });
+
+  it("a row that holds everything keeps its own updated time", () => {
+    recordAnswer({ classId: "stat", topic: "Mean", right: true, at: T0 });
+    const local = mine()[0];
+    applyStudyRows([row(logOf(local.dev, { updated: local.updated + 5000, names: local.names, log: [...local.log, ans(T0 + 1, 0)] }))]);
+    expect(mine()[0].updated).toBe(local.updated + 5000);
+    expect(counts()).toEqual([["mean", 1, 1]]);
+  });
+
+  /** This Mac, its file written by hand: what it holds after old answers were rolled into the counts. */
+  const holding = (log: Partial<DeviceLog>) => {
+    recordAnswer({ classId: "stat", topic: "Seed", right: true, at: T0 });
+    const file = path.join(h.dir, "study-v2.json");
+    const f = JSON.parse(fs.readFileSync(file, "utf8"));
+    f.logs = [logOf(f.dev, { updated: 500, ...log })];
+    fs.writeFileSync(file, JSON.stringify(f));
+    _resetForTests();
+    return f.dev as string;
+  };
+
+  it("an older cloud copy does not count rolled up answers twice", () => {
+    const dev = holding({ old: { mean: { r: 2, w: 0, last: T0 + 1 } }, log: [ans(T0 + 2, 1)] });
+    applyStudyRows([row(logOf(dev, { updated: 400, log: [ans(T0, 1), ans(T0 + 1, 1), ans(T0 + 2, 1), ans(T0, 0, "mode")] }))]);
+    expect(counts()).toEqual([["mean", 3, 0], ["mode", 0, 1]]); // another topic's early answer is still new
+  });
+
+  it("kept answers the cloud already rolled up are not counted twice", () => {
+    const dev = holding({ log: [ans(T0, 1), ans(T0 + 1, 1)] });
+    applyStudyRows([row(logOf(dev, { updated: 900, old: { mean: { r: 2, w: 0, last: T0 + 1 } }, log: [ans(T0 + 2, 1)] }))]);
+    expect(counts()).toEqual([["mean", 3, 0]]);
+  });
+
+  it("the union goes up again at the next sync", async () => {
+    recordAnswer({ classId: "stat", topic: "Mean", right: true, at: T0 });
+    const local = mine()[0];
+    const cloud = row(logOf(local.dev, { updated: local.updated + 5000, log: [ans(T0 + 1, 0)] }));
+    (h.db as Row[]).push({ user_id: "u1", kind: "library", item_id: cloud.id, updated: cloud.updated, deleted: false, data: cloud.data });
+    await syncNow("test");
+    await syncNow("test");
+    const up = (h.db as Row[]).find((r) => r.item_id === cloud.id)!;
+    expect(up.updated).toBe(local.updated + 5001);
+    expect((up.data as DeviceLog).log.map((a) => a.t).sort()).toEqual([T0, T0 + 1]);
   });
 
   it("old counts: the larger, not the sum", () => {
