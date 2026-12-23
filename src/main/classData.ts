@@ -747,10 +747,18 @@ const PENDING_MS = 2 * 60_000;
 const wordsOf = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
 /** Words that may sit beside a class name in an answer to "which class?". */
 const FILLER = new Set(["its", "it's", "it", "is", "for", "the", "my", "in", "on", "of", "and", "a", "class", "course", "content", "syllabus", "lab", "lecture", "one", "that", "i", "mean", "meant", "ok", "okay", "yeah", "yes", "um", "uh", "please", "thanks"]);
+/** An answer to "which class?" is short: a longer line is not one, and is never looked up. */
+const MAX_ANSWER_WORDS = 12;
+/** Request words: alone (no other word of the class beside them) they ask for something, they don't name a class. */
+const REQUEST = new Set(["quiz", "review", "study", "test", "exam", "homework", "grades", "notes", "lab"]);
+/** Number words and single letters only pick a class read out together ("one oh one one three", "o b"). */
+const SPELLED = /^(zero|oh|one|two|three|four|five|six|seven|eight|nine|[a-z])$/;
 /** Does this line only name the class (at least one word of its name or code, and nothing but filler besides)? */
 function onlyNamesClass(ask: string, c: Course, all?: Course[]): boolean {
-  const own = new Set([c.name, c.short, c.code].flatMap((x) => wordsOf(String(x ?? ""))));
   const words = wordsOf(ask);
+  if (words.length > MAX_ANSWER_WORDS) return false;
+  const namesOf = (x: Course) => [x.name, x.short, x.code].flatMap((n) => wordsOf(String(n ?? "")));
+  const own = new Set(namesOf(c));
   // (with the student's own words, a filler word that is also in the class's name ("the", "lab") does not name it)
   const isClass = words.map((w) => own.has(w) && !(all && FILLER.has(w)));
   if (all) {
@@ -760,6 +768,18 @@ function onlyNamesClass(ask: string, c: Course, all?: Course[]): boolean {
       const r = resolveClass(t, all);
       return !!r.course && !r.ambiguous && String(r.course.id) === String(c.id);
     };
+    // a word that can't be part of any class ends it before every run is tried: not filler or spelled out, not (the
+    // start of) a word of a class's name or code ("org", "earths"), no nickname by itself or with its neighbor
+    const known = all.flatMap(namesOf);
+    const hits = (t: string) => {
+      const r = resolveClass(t, all);
+      return !!r.course || r.ambiguous;
+    };
+    const couldBe = (w: string, i: number) => {
+      const stem = w.replace(/'?s$/, "");
+      return FILLER.has(w) || SPELLED.test(w) || known.includes(w) || (stem.length > 2 && known.some((k) => k.startsWith(stem))) || hits(w) || (i > 0 && hits(`${words[i - 1]} ${w}`) && !hits(words[i - 1])) || (i + 1 < words.length && hits(`${w} ${words[i + 1]}`) && !hits(words[i + 1]));
+    };
+    if (!words.every(couldBe)) return false;
     // (a run counts only when it is the shortest that picks the class: "geology grades" is "geology" plus an extra word)
     const run = (i: number, j: number) => words.slice(i, j).join(" ");
     for (let i = 0; i < words.length; i++) for (let j = i + 1; j <= words.length; j++) if (picks(run(i, j)) && (j - i === 1 || (!picks(run(i + 1, j)) && !picks(run(i, j - 1))))) for (let k = i; k < j; k++) isClass[k] = true;
@@ -769,6 +789,7 @@ function onlyNamesClass(ask: string, c: Course, all?: Course[]): boolean {
     const r = resolveClass(ask, all);
     if (r.ambiguous || (r.course && String(r.course.id) !== String(c.id))) return false;
   }
+  if (words.some((w) => REQUEST.has(w)) && !words.some((w, i) => isClass[i] && !REQUEST.has(w) && !FILLER.has(w))) return false;
   return isClass.some(Boolean) && words.every((w, i) => isClass[i] || FILLER.has(w));
 }
 /** One classes ask: syllabusFor, plus: a syllabus question asked with no single class is kept; the next ask, on the
