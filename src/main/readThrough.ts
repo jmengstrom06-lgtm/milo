@@ -99,6 +99,8 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     const ns = items.map(number).filter((n) => !isNaN(n));
     return ns.length ? Math.min(...ns) <= wanted : !items.some((it) => loneLetter(it.label));
   };
+  /** Screens in a row without a question, `s` included. (Right after one with questions, "nothing new" still shows the last of them.) */
+  const empty = (n: number, s: Screen<T>, before: Screen<T>) => (s.state === "unread" || s.items.length || (s.state === "nothing" && before.items.length) ? 0 : n + 1);
   /** How many screens up the set starts; null = not known yet. The nearest screen is judged first. */
   const start = (): number | null => {
     if (starts(here.items) || atTop && !ups.length) return 0;
@@ -106,7 +108,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     for (let i = 0; i < ups.length; i++) {
       const s = ups[i];
       if (s.state === "waiting" || s.state === "reading") return null;
-      none = s.state === "unread" || s.items.length ? 0 : none + 1;
+      none = empty(none, s, ups[i - 1] ?? here);
       if (s.items.length && starts(s.items)) return i + 1;
       if (none >= NONE_ABOVE) return i + 1 - none;
     }
@@ -126,10 +128,9 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     };
     if (list.map(last).some(Boolean)) return { list, ended: true };
     let none = 0;
-    for (const s of downs) {
+    for (const [i, s] of downs.entries()) {
       list.push(s);
-      if (s.state === "waiting" || s.state === "reading") none = 0;
-      else none = s.state === "unread" || s.items.length ? 0 : none + 1;
+      none = s.state === "waiting" || s.state === "reading" ? 0 : empty(none, s, downs[i - 1] ?? here);
       if (last(s) || none >= NONE_BELOW) return { list, ended: true };
     }
     return { list, ended: false };
@@ -237,7 +238,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
   });
   const seen = new Set([...all.map((l) => l.label), ...list.flatMap((s) => s.items.map((it) => it.label))].map(labelNum));
   const unseen = range ? Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i).filter((n) => !seen.has(n)).map(String) : [];
-  const now = turned ? list.filter((s) => s.items.length).at(-1) : isHome ? here : undefined;
+  const now = turned ? list.filter((s) => s.items.length).at(-1) : here; // (a tag looks for its question itself: tagWatch.ts)
   const boxes = list.flatMap((s) => s.items).filter((it) => it.kind !== "none").length;
   d.log?.("sweep_read_through", { looks: taken(), read: count().read, unread: unread.length, lines: all.length, up: ups.length, down: downs.length, pages: 1 + turned, ...(error ? { error: true } : {}) });
   return {

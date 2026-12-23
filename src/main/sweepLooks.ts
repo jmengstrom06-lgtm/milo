@@ -4,7 +4,7 @@
 // is dropped; all of them go on Stop, a new run or after 2 minutes (main.ts).
 
 import { floating, pageStep } from "./pageEnd";
-import { moveOn, settle, type MoveDeps, type Picture } from "./pageMove";
+import { moveOn, settle, STEP, type MoveDeps, type Picture } from "./pageMove";
 import type { Box, Gray, Move, Place, PlaceItem, PlaceMemory } from "./samePlace";
 
 type Fail = { ok: false; text: string; busy?: boolean };
@@ -24,6 +24,7 @@ type Area = { box: Box; pixels: (p: { scale: number }) => Box };
 
 const GONE: Fail = { ok: false, text: "That picture is gone." };
 const FRESH = 1500; // ms: a picture this old is not taken for what is on the screen now
+const NEAR = 3; // points: as good as his place
 const NEXT_WAIT = 5000; // ms a new page may take to come after Next
 
 export class SweepLooks<S, J, R> {
@@ -136,33 +137,37 @@ export class SweepLooks<S, J, R> {
       if (got.ok) pic = got.pic;
       return got.ok ? null : got;
     };
-    let away: number | null = way.length ? null : off();
-    if (way.length && !flips) {
-      const bad = await go(by);
+    /** One scroll, and where that is. A distance that can be measured is put right at once. */
+    const land = async (dy: number): Promise<number | null | Fail> => {
+      const bad = await go(dy);
       if (bad) return bad;
-      away = off();
-      // (a wheel that goes another distance than it is told)
-      if (away) {
-        const again = await go(-away);
-        if (again) return again;
-        away = off();
-      }
-    } else {
-      // pages that flip: one by one, until it is his
-      const dy = Math.sign(by) * area.box.height * 0.55;
+      const away = off();
+      if (!away || Math.abs(away) <= NEAR) return away;
+      const worse = await go(-away);
+      return worse ?? off();
+    };
+    let away: number | null | Fail = way.length ? null : off();
+    if (way.length && !flips) away = await land(by); // (every step was measured: in one go)
+    if (away === null) {
+      // step by step, as he went
+      if (!flips) await this.d.scroll(-by);
+      const dy = Math.sign(by) * area.box.height * STEP;
       // (up again at the very end: nothing can be missed there any more, so the first of them go fast)
-      const fast = dy < 0 ? way.length - 2 : 0;
+      const fast = dy < 0 ? Math.max(0, way.length - 2) : 0;
       for (let i = 0; i < fast && this.run === run; i++) await this.d.scroll(dy), await this.d.wait(250);
-      for (let i = Math.max(0, fast); i < way.length + 2 && away !== 0; i++) {
-        const bad = await go(dy);
+      for (let i = fast; i < way.length && away === null; i++) away = await land(dy);
+      // Nowhere to be recognized. One step less can never be below his place (no step up was longer than this), so nothing
+      // is missed when he reads on from there.
+      if (away === null && dy > 0) {
+        const bad = await go(-dy);
         if (bad) return bad;
-        away = off();
       }
     }
+    if (typeof away === "object" && away) return away;
     if (this.run !== run) return GONE;
-    const home = away === 0;
+    const home = away !== null;
     this.last = { pic, at: Date.now() };
-    this.trail = home ? [] : [{ by: away ?? 0, flip: away === null }];
+    this.trail = home ? [] : [{ by: Math.sign(by) * -area.box.height, flip: true }];
     this.carried = [{ kind: "back", area: area.pixels(pic) }];
     return { ok: true, look: this.keep(pic, true), ended: false, travelled: by, nothingNew: home, home };
   }

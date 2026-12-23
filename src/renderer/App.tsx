@@ -29,6 +29,7 @@ import KitRing, { bubbleNearRing, ringLayout } from "./kit/KitRing";
 import type { KitApp } from "./kit/types";
 import { AnswerTags, SweepHUD, SweepState, SweepSummary, WorkCard } from "./Sweep";
 import { boxNow, type TagView } from "./tagWatch";
+import { cardPlaces, clearPlace, withTag } from "./tagPlace";
 import { setSounds, sfx, soundsOn } from "./sfx";
 import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
@@ -560,7 +561,8 @@ export default function App() {
   const [kitApp, setKitApp] = useState<KitApp | null>(null); // which of Milo's own apps is open
   const [ringOpen, setRingOpen] = useState(false); // "what can you do?" ring around Milo
   const [sweep, setSweep] = useState<SweepState | null>(null);
-  const [tagsUp, setTagsUp] = useState<string[]>([]); // labels whose answer tag is beside its question right now
+  const [tagsUp, setTagsUp] = useState<Map<string, MiloBox>>(new Map()); // the answer tags that are beside their question right now, and where
+  const [cardAt, setCardAt] = useState<MiloBox | null>(null); // where the card with the answers is
   const tagView = useRef<TagView | null>(null); // where the questions of the tags are on the screen; null = not known
   const [sounds, setSoundsState] = useState(soundsOn());
   const [tool, setTool] = useState<{ request: string; id: number; existing?: SavedTool | null } | null>(null);
@@ -4215,6 +4217,9 @@ export default function App() {
         // showing answers: he scrolls on while the AI reads, and the card grows (readThrough.ts)
         through: async (first, { fromTop: top }) => {
           void moveTo(home(), "jump").then(() => setMood("looking")); // (his corner: the card stands beside it)
+          // the card stands where it covers no question of this screen, and stays there
+          const corner = home(), boxes = first.read.items.map((it) => withTag(it.box));
+          state.card = clearPlace(cardPlaces(window.innerWidth, window.innerHeight, { x: corner.x, y: corner.y, width: MILO_W, height: MILO_H }, MARGIN), boxes);
           const all = await readThrough<SweepItem>(
             {
               step: (to, at, area) => window.milo.sweepStep(to, at, area),
@@ -4329,8 +4334,7 @@ export default function App() {
     if (!live()) return;
     window.milo.sweepDrop(); // the run is over: no picture of the page is kept (what the tags follow is their own patch)
     setBox(null);
-    onto(items.length);
-    await moveTo(home(), "jump");
+    onto(items.length); // (and he goes to his corner: the effect below)
   };
   const stopSweep = () => {
     sweepStop.current = true;
@@ -4339,6 +4343,18 @@ export default function App() {
     setBox(null);
     setSweep((s) => s && { ...s, status: "stopped", items: [], index: -1 }); // (at once: an answer still on its way changes nothing)
   };
+  // He never stands on a tag, nor on the card: where his corner is one, he stands a little further along the bottom.
+  useEffect(() => {
+    if (!sweep?.live || sweep.status !== "done" || box) return; // (while he hops, he is where the frame is)
+    const t = window.setTimeout(() => {
+      const taken = [...tagsUp.values(), ...(cardAt ? [cardAt] : [])], h = home();
+      const at = (p: Pos) => ({ x: p.x, y: p.y, width: MILO_W, height: MILO_H });
+      const along = Array.from({ length: 24 }, (_, i) => at({ x: clamp(h.x + (h.x > window.innerWidth / 2 ? -1 : 1) * i * 60, MARGIN, window.innerWidth - MILO_W - MARGIN), y: h.y }));
+      const to = clearPlace(along, taken);
+      if (Math.hypot(to.x - posRef.current.x, to.y - posRef.current.y) > 4) void moveTo(to, "jump").then(() => setMood("happy"));
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [sweep?.live, sweep?.status, box, tagsUp, cardAt, moveTo]);
   const closeSweep = () => {
     if (sweep && sweep.status !== "done") stopSweep();
     sweepStop.current = true;
@@ -7782,15 +7798,11 @@ export default function App() {
   else if (rpSize === "full") rpStyle = { left: 16, top: 16, width: W - 32, height: H - 32 };
   else rpStyle = panelStyleOf(placeSidePanel({ W, H, milo: miloBox, chat: chatBox, prefer: rpPrefer, margin: MARGIN }).rect);
 
-  // The answers of a worksheet: at the edge of the screen above Milo's own corner, as far from the page's questions as it
-  // gets. It stands still while he hops along them, and grows downward. (No room above him: beside him.)
+  // The answers of a worksheet: a place that covers no question (runSweep), else the edge of the screen above Milo's own
+  // corner. It stands still while he hops along the questions, and grows downward.
   const corner = home();
-  const sweepStyle: React.CSSProperties = (() => {
-    const top = 70, maxHeight = corner.y - top - 72; // (the bar at the top; his bubble)
-    if (maxHeight >= 300) return { [corner.x > W / 2 ? "right" : "left"]: MARGIN, top, width: 400, maxHeight };
-    const r = placeSidePanel({ W, H, milo: { x: corner.x, y: corner.y, w: MILO_W, h: MILO_H }, chat: null, prefer: corner.x > W / 2 ? "left" : "right", margin: MARGIN }).rect;
-    return { ...panelStyleOf(r), height: "auto", maxHeight: r.h };
-  })();
+  const sweepAt = sweep?.card ?? cardPlaces(W, H, { x: corner.x, y: corner.y, width: MILO_W, height: MILO_H }, MARGIN)[0];
+  const sweepStyle: React.CSSProperties = { left: sweepAt.x, top: sweepAt.y, width: sweepAt.width, maxHeight: sweepAt.height };
 
   // Game plan card: beside Milo; shrinks to a pill at the top while another panel or his notebook is up.
   const gpMini = !!box || !!lesson || !!kitApp || !!researchQ || !!tool || !!quiz || chatOpen || !!radarView;
@@ -8017,6 +8029,7 @@ export default function App() {
             <AnswerTags
               items={sweep.items}
               win={sweep.window}
+              avoid={cardAt ? [cardAt] : []}
               onUp={setTagsUp}
               onView={(v) => {
                 tagView.current = v;
@@ -8043,7 +8056,7 @@ export default function App() {
             />
           )}
           {(sweep.live || sweep.status === "done" || sweep.status === "stopped") && sweep.results.length > 0 && (
-            <SweepSummary s={sweep} tags={tagsUp} onClose={closeSweep} hover={hover} style={sweepStyle} />
+            <SweepSummary s={sweep} tags={[...tagsUp.keys()]} onPlace={setCardAt} onClose={closeSweep} hover={hover} style={sweepStyle} />
           )}
         </>
       )}

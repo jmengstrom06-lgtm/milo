@@ -32,7 +32,8 @@ export type Moved<S> = {
   nothingNew: boolean;
 };
 
-const STEP = 0.55, LONG = 0.9; // of the area; the longer one only to be sure that the page has ended
+export const STEP = 0.55; // of the area
+const LONG = 0.9; // ... only to be sure that the page has ended
 const TICK = 1100; // ms: a clock with seconds has gone on by then
 const FIRST_LOOK = 250, SETTLED = 900, AT_MOST = 1500; // ms after the scroll
 

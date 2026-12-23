@@ -14,6 +14,7 @@ export type SweepState = {
   live?: boolean; // showing answers: the card is up from the first one on, and grows
   line?: string; // what he is doing right now ("Reading page 3")
   window?: MiloBox; // the page's window: tags stay inside it
+  card?: MiloBox; // where the card stands: chosen once, clear of the questions on the screen
 };
 
 const busy = (s: SweepState) => s.status === "scanning" || s.status === "working" || s.status === "scrolling";
@@ -86,18 +87,18 @@ function TagFace({ item, filled }: { item: SweepItem; filled: boolean }) {
   return item.answer.length <= 18 ? <MathText text={item.answer} /> : <>#{item.label} · on the card</>;
 }
 /** One tag: measured first, then put where tagSpot says, or nowhere. */
-function Tag({ item, filled, box, win, others, onUp }: { item: SweepItem; filled: boolean; box: MiloBox; win: MiloBox; others: MiloBox[]; onUp: (label: string, up: boolean) => void }) {
+function Tag({ item, filled, box, win, others, onUp }: { item: SweepItem; filled: boolean; box: MiloBox; win: MiloBox; others: MiloBox[]; onUp: (label: string, at: MiloBox | null) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   useLayoutEffect(() => {
     const width = ref.current?.offsetWidth ?? 0, height = ref.current?.offsetHeight ?? 0;
     setSize((z) => (z && z.width === width && z.height === height ? z : { width, height }));
   });
-  const spot = size && tagSpot(box, size, win, others), up = !!spot;
+  const spot = size && tagSpot(box, size, win, others), left = spot?.left, top = spot?.top;
   useEffect(() => {
-    onUp(item.label, up);
-    return () => onUp(item.label, false);
-  }, [item.label, up, onUp]);
+    onUp(item.label, size && left !== undefined && top !== undefined ? { x: left, y: top, ...size } : null);
+    return () => onUp(item.label, null);
+  }, [item.label, size, left, top, onUp]);
   const kind = filled ? "pin--check" : item.answer.length <= 18 ? "pin--ans" : "pin--tag";
   return (
     <div ref={ref} className={`pin ${kind}`} style={spot ?? { left: 0, top: 0, visibility: "hidden" }} title={filled ? `Filled in: ${item.answer}` : undefined}>
@@ -107,15 +108,15 @@ function Tag({ item, filled, box, win, others, onUp }: { item: SweepItem; filled
 }
 /** The tags of the questions on this screen (`items`, with their boxes when the AI read them). They are up only while the
  *  page stands still and their question is there. `show`: which of them have their answer by now. */
-export function AnswerTags({ items, show, win, onUp, onView }: { items: SweepItem[]; show: (it: SweepItem) => { filled: boolean } | null; win?: MiloBox; onUp?: (labels: string[]) => void; onView?: (v: TagView | null) => void }) {
+export function AnswerTags({ items, show, win, avoid = [], onUp, onView }: { items: SweepItem[]; show: (it: SweepItem) => { filled: boolean } | null; win?: MiloBox; /** no tag goes under these (the card) */ avoid?: MiloBox[]; /** the tags that are up, and where */ onUp?: (tags: Map<string, MiloBox>) => void; onView?: (v: TagView | null) => void }) {
   const [view, setView] = useState<TagView | null>(null);
   const report = useRef({ onUp, onView });
   report.current = { onUp, onView };
-  const up = useRef(new Set<string>());
-  const setUp = useRef((label: string, on: boolean) => {
-    if (on === up.current.has(label)) return;
-    on ? up.current.add(label) : up.current.delete(label);
-    report.current.onUp?.([...up.current]);
+  const up = useRef(new Map<string, MiloBox>());
+  const setUp = useRef((label: string, at: MiloBox | null) => {
+    if (!at && !up.current.has(label)) return;
+    at ? up.current.set(label, at) : up.current.delete(label);
+    report.current.onUp?.(new Map(up.current));
   });
   useEffect(() => {
     if (!items.length) return;
@@ -143,18 +144,25 @@ export function AnswerTags({ items, show, win, onUp, onView }: { items: SweepIte
     <>
       {items.map((it, i) => {
         const r = show(it), box = boxes[i];
-        return r && box ? <Tag key={`${it.label}-${i}`} item={it} filled={r.filled} box={box} win={frame} others={boxes.filter((b, k): b is MiloBox => !!b && k !== i)} onUp={setUp.current} /> : null;
+        return r && box ? <Tag key={`${it.label}-${i}`} item={it} filled={r.filled} box={box} win={frame} others={[...avoid, ...boxes.filter((b, k): b is MiloBox => !!b && k !== i)]} onUp={setUp.current} /> : null;
       })}
     </>
   );
 }
 
 /** The card with the answers: while he works (it grows, and can be copied), and at the end what got done. */
-export function SweepSummary({ s, style, onClose, hover, tags = [] }: { s: SweepState; style: React.CSSProperties; onClose: () => void; hover: (on: boolean) => void; /** labels whose tag is up beside the question now */ tags?: string[] }) {
+export function SweepSummary({ s, style, onClose, hover, tags = [], onPlace }: { s: SweepState; /** where it is on the screen */ onPlace?: (at: MiloBox | null) => void; style: React.CSSProperties; onClose: () => void; hover: (on: boolean) => void; /** labels whose tag is up beside the question now */ tags?: string[] }) {
   const filled = s.results.filter((r) => r.filled).length, rest = s.results.length - filled, working = busy(s);
   const copyAll = () => window.milo.copy(s.results.map((r) => `${r.label}. ${r.answer}`).join("\n"));
+  const ref = useRef<HTMLDivElement>(null), place = useRef(onPlace);
+  place.current = onPlace;
+  useLayoutEffect(() => {
+    const b = ref.current?.getBoundingClientRect();
+    place.current?.(b ? { x: b.left, y: b.top, width: b.width, height: b.height } : null);
+    return () => place.current?.(null);
+  }, [s.results.length, s.status, style.left, style.top]);
   return (
-    <div className="rp rp--compact sweep-sum" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div ref={ref} className="rp rp--compact sweep-sum" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="rp-inner">
         <div className="rp-head">
           <span className={`rp-orb ${working ? "rp-orb--on" : ""}`} />
