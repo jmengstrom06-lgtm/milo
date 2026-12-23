@@ -2722,7 +2722,7 @@ function placeItems(run: PlaceRun, gray: Gray, pt: number, mask: Box, { placed, 
 
 ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, opts?: { run?: string; show?: boolean }) => {
   if (placeTimer) clearTimeout(placeTimer); // (a slow answer must not cost him his memory)
-  if (opts?.run && placeRun?.id !== opts.run) placeRun = { id: opts.run, found: false, typed: false };
+  if (opts?.run && placeRun?.id !== opts.run) looks.end(), (placeRun = { id: opts.run, found: false, typed: false });
   const run = opts?.run ? placeRun : null;
   if (run) places.start(run.id);
   try {
@@ -2741,6 +2741,7 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
   const small = fj.small;
   // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
   const area = !fj.ask && fj.how === "picked" ? fj.box : null;
+  if (run && run !== placeRun) return { ok: false as const, text: "Stopped." }; // (Stop came while the picture was taken)
   const r = await sweepPlan(small.b64, small.size, skip ?? [], askWords(extra), askName(name), { area: !!area, show });
   if (!r.ok) return r;
   if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
@@ -2787,7 +2788,7 @@ const looks = new SweepLooks<Shot, { jpeg: string; size: { width: number; height
   },
   ask: async (sent, extra, name) => {
     const r = await sweepPlan(sent.jpeg, sent.size, [], askWords(extra), askName(name), { area: false, show: true });
-    if (!r.ok) return { ok: false, text: r.text, busy: /overloaded|a lot of requests|hiccup|couldn't reach/i.test(r.text) };
+    if (!r.ok) return { ok: false, text: r.text, busy: /overloaded|a lot of requests|hiccup|couldn't reach/i.test(r.text), limit: /today's limit/i.test(r.text) };
     const { placed, reply } = sweepItems(r.data, sent.shot as Shot, sent.k, true);
     return { ok: true, placed, reply, put: (at) => at.forEach((p, i) => Object.assign(reply.items[i], p)) };
   },
