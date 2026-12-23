@@ -2152,12 +2152,28 @@ describe("R2-2 (fails on b1c5536): a free-text ask is open: a room yes / ok / su
       expect(a.pressedEffect(w), `a pressed answer is taken: ${roads(w)} ${JSON.stringify(consumedByAsk(w))}`).toBe(true);
       expect(hintsShown(w, FREE_TEXT_HOW), "no hint after a press").toEqual({ said: 0, bubble: 0 });
     });
-    it(`${a.name} (PINS: passes on b1c5536): the ask ran out (${a.window / 1000 + 10} s old): row 14 is as before, a room 'yes' goes on as exactly one fixed word`, async () => {
-      const { w } = await startFreeWorld(a, a.window + 10_000);
+    // (part C, ruling D7, deliberate: after an ask that ran out, a bare room "yes" answers nothing and routes nothing)
+    it(`${a.name} (D7): the ask ran out (${a.window / 1000 + 10} s old): a room 'yes' routes nothing, answers nothing, and his words go nowhere`, async () => {
+      const { w, host } = await startFreeWorld(a, a.window + 10_000);
       await roomLine(w, "yes");
       await settle(w);
-      expect(w.calls("route").map((x) => x[0]), `the old ask does not block row 14: ${roads(w)}`).toEqual(["yes"]);
+      expect(consumedByAsk(w), `nothing took it: ${roads(w)}`).toEqual([]);
+      STARTED_NOTHING(w, host, `${a.name} 'yes' after the ask ran out`);
+      expect(w.calls("route"), "nothing was routed").toEqual([]);
+      expect(w.calls("routeAgain"), "row 14 did not fire").toEqual([]);
       expect(hintsShown(w, FREE_TEXT_HOW), "no free-text hint for an ask that ran out").toEqual({ said: 0, bubble: 0 });
+      await NO_WORDS(w, "yes", `${a.name} after the ask ran out`);
+    });
+    it(`${a.name} (D7, PINS: as on 22373ac): the ask ran out: a pressed 'yes', and a 'Milo, yes' with the name heard, still go on as 'yes'`, async () => {
+      for (const how of [pttLine, namedLine]) {
+        const { w } = await startFreeWorld(a, a.window + 10_000);
+        await how(w, how === namedLine ? "Milo, yes" : "yes");
+        await settle(w);
+        expect(w.calls("route").map((x) => x[0]), `${how === namedLine ? "named" : "pressed"}: ${roads(w)}`).toEqual(["yes"]);
+        expect(consumedByAsk(w), "the old ask took nothing").toEqual([]);
+        expect(hintsShown(w, FREE_TEXT_HOW)).toEqual({ said: 0, bubble: 0 });
+        vi.useRealTimers();
+      }
     });
   }
 });
