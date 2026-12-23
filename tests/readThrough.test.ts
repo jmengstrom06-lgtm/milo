@@ -39,7 +39,8 @@ function world(o: {
   const at = new Map<number, { top: number; page: number }>([[0, { top: pos, page: 0 }]]);
   const w = {
     calls: [] as Call[], stepTo: [] as { t: number; to: string; ended: boolean; at?: unknown; look: number }[],
-    reads: [] as { t: number; done: number; look: number; top: number; page: number }[],
+    reads: [] as { t: number; done: number; look: number; top: number; page: number; letGo?: number /* shows so far, when it was dropped before its answer */ }[],
+    askedAfterDrop: [] as number[],
     drops: [] as number[], shows: [] as { t: number; lines: SweepResult[]; p: { looks: number; read: number; phase: string } }[],
     logs: [] as unknown[], most: 0, stop: false,
     get pos() { return pos; },
@@ -80,6 +81,7 @@ function world(o: {
     read: async (look) => {
       const s = w.screen(look), key = s.page * 1e6 + s.top, attempt = (attempts.get(key) ?? 0) + 1;
       attempts.set(key, attempt);
+      if (w.drops.includes(look)) w.askedAfterDrop.push(look);
       w.calls.push({ t: Date.now(), what: "read", look });
       const rec = { t: Date.now(), done: Infinity, look, top: s.top, page: s.page };
       w.reads.push(rec);
@@ -92,7 +94,11 @@ function world(o: {
       if (how) return { ok: false, text: how === "busy" ? "The AI is busy." : "Something went wrong.", ...(how === "busy" ? { busy: true } : {}) };
       return w.reading(look);
     },
-    drop: (look) => void w.drops.push(look),
+    drop: (look) => {
+      w.drops.push(look);
+      const rec = w.reads.find((r) => r.look === look);
+      if (rec && rec.done === Infinity) rec.letGo = w.shows.length;
+    },
     show: (lines, p) => void w.shows.push({ t: Date.now(), lines: lines.map((l) => ({ ...l })), p: { ...p } }),
     stopped: () => w.stop,
     log: (ev, data) => void w.logs.push([ev, data]),
@@ -125,7 +131,15 @@ function sound(w: World) {
   expect(read.length, "no look read twice").toBe(new Set(read).size);
   const places = w.reads.map((r) => `${r.page}:${r.top}`);
   expect(places.length, "no screen read twice").toBe(new Set(places).size);
-  expect(read.filter((l) => w.drops.includes(l)), "read and dropped").toEqual([]);
+  // Every picture is asked for at once (R1), so one that turns out not to be needed is let go while the AI may have it.
+  // (That SweepLooks then makes no call for one whose call had not begun: homeworkFast2Fuzz.test.ts, on the real one.)
+  expect(w.askedAfterDrop, "asked for after it was dropped").toEqual([]);
+  const answersOf = (l: number) => w.screen(l).items.map((i) => i.answer);
+  const given = new Set([0, ...w.reads.filter((r) => r.letGo === undefined).map((r) => r.look)].flatMap(answersOf)); // (what another picture says too may be there)
+  for (const r of w.reads.filter((x) => x.letGo !== undefined)) {
+    const late = w.shows.slice(r.letGo).flatMap((x) => x.lines.map((l) => l.answer));
+    expect(late.filter((a) => answersOf(r.look).includes(a) && !given.has(a)), `look ${r.look} was dropped before its answer: it is not on the card`).toEqual([]);
+  }
   for (const s of w.stepTo) if (!s.ended) expect(read.includes(s.look) || w.drops.includes(s.look) || s.to === "back", `look ${s.look} (${s.to}) read or dropped`).toBe(true);
   expect(read).not.toContain(-1);
   for (const dir of ["up", "down"]) {
