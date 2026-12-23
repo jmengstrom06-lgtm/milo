@@ -5129,7 +5129,7 @@ export default function App() {
           }
         }
         // (E5: the fixed yes / no to his last question never meets an older one that is still open)
-        if (lastOnly) return withoutOlder("said", () => routeNow(r.kind === "rewrite" ? r.text : said, spoken, sure, true));
+        if (lastOnly) return withoutOlder("said", () => ((lastAskOnly.current = true), routeNow(r.kind === "rewrite" ? r.text : said, spoken, sure)));
         routeNow(r.kind === "rewrite" ? r.text : said, spoken, sure);
       });
   /** A line routed again later (after a pause, after the step before it, or "continue") with the trust of the turn
@@ -5317,7 +5317,9 @@ export default function App() {
     taskYesTold.current = true;
     void say(TASK_YES_HOW).then(() => setBubble(null));
   };
-  const routeNow = (text: string, spoken: boolean, sure: boolean, lastOnly = false) => {
+  const routeNow = (text: string, spoken: boolean, sure: boolean) => {
+    const lastOnly = lastAskOnly.current; // (this one call is the fixed yes / no to his last question: E5)
+    lastAskOnly.current = false;
     // the conversation moved on: a spoken "what's due" still waiting on D2L ends without another word
     radarAskRef.current?.moved();
     radarAskRef.current = null;
@@ -6926,6 +6928,10 @@ export default function App() {
       }
     });
     const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false, opened = false, pendingShown = "", startedAt = 0) => {
+      // (E4: said before the student's press, and not surely his: nobody's words now, not even an answer or a stop. Asked
+      // before it goes to speech to text, and again when its words are back)
+      const beforePress = () => opened && !pushToTalk && !heardWake && startedAt < pressedAt.current;
+      if (beforePress()) return;
       // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
       // may be someone else in the room: it can't open new windows, and its words stay out of the log.
       // The request said right after "Hey Milo" (the go-ahead window): it goes straight through, once. It has no
@@ -6936,10 +6942,6 @@ export default function App() {
       if (heardWake) wakeFlow.current?.close();
       if (pushToTalk) missHint.current.heard();
       const trusted = pushToTalk || heardWake;
-      // (E4: said before the student's press, and not surely his: nobody's words now, not even an answer or a stop. Asked
-      // before it goes to speech to text, and again when its words are back)
-      const beforePress = () => opened && !trusted && startedAt < pressedAt.current;
-      if (beforePress()) return;
       if (trusted) trustNow();
       else {
         turnTrusted.current = false;
@@ -7239,7 +7241,6 @@ export default function App() {
           if (waitHold && !answersHim(text)) return waitRoad();
           if (!waitHold) {
             const own = LR.text.replace(/[.!?]+$/, "");
-            const joined = `${own} ${stripGo(text)}`.trim();
             const stop = () => {
               lastRun.current = null;
               if (workingRef.current) {
@@ -7249,10 +7250,10 @@ export default function App() {
               runId.current++; // cancels a lesson/look that was starting
               hush();
             };
-            if (room) return setPendingCmd(joined, false, false, { own, card: null, stop, run: (t) => runPending(t, true) });
+            if (room) return setPendingCmd(`${own} ${stripGo(text)}`.trim(), false, false, { own, card: null, stop, run: (t) => runPending(t, true) });
             bb("merged_into_last_command", { was: LR.text, added: text, msSinceStart: Date.now() - LR.at, stoppedTask: workingRef.current });
             stop();
-            setPendingCmd(joined, stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
+            setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
             return;
           }
         }
@@ -7315,14 +7316,11 @@ export default function App() {
         if (H) {
           // (F2: the student's own words, pressed or named, go beside his own half: the room's are thrown away)
           roomAway();
-          if (!H.card) {
-            H.stop();
-            return void (H.research ? H.run(`${H.own} ${added}`) : setPendingCmd(`${H.own} ${added}`.trim(), added !== text.trim(), true));
-          }
+          H.stop();
+          return void (H.research ? H.run(`${H.own} ${added}`) : setPendingCmd(`${H.own} ${added}`.trim(), added !== text.trim(), true));
         }
-        const own = H?.card ?? P;
-        bb("card_added", { was: own.text, added });
-        setPendingCmd(`${own.text} ${added}`.trim(), added !== text.trim(), !!own.sure && trusted); // ended with "go" -> run now (sure only if both lines were)
+        bb("card_added", { was: P.text, added });
+        setPendingCmd(`${P.text} ${added}`.trim(), added !== text.trim(), !!P.sure && trusted); // ended with "go" -> run now (sure only if both lines were)
         return;
       }
 
@@ -7614,14 +7612,11 @@ export default function App() {
     }
     runPending(P.text, !!P.sure || (okSure && P.text === shown));
   }
+  /** Nothing started for the card survives it: the early answer, the do-mode picture and locate call.
+   *  Words that could be anyone's on the card (F1): only they go, his own half stays. A second cancel is for that one. */
   function cancelPending() {
-    if (pendingRef.current?.room) {
-      // (F1: "not me": only the room's words go, the student's own half stays. A second cancel is for that one)
-      bb("card_room_away", {});
-      return roomAway();
-    }
+    if (pendingRef.current?.room) return roomAway();
     bb("card_cancel", { text: pendingRef.current?.text });
-    // nothing started for the card survives it: the early answer, the do-mode picture and locate call
     if (earlyChat.current) dropEarlyChat(earlyChat.current, "cancelled");
     earlyChat.current = null;
     window.milo.lookPrepareDrop?.();
