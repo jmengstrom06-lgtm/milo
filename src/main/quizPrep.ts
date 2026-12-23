@@ -73,7 +73,7 @@ export async function prepQuiz(portal: string, c: Course, quiz: Pick<QuizInfo, "
   const name = quiz?.name || "the next quiz";
   progress(`Finding what ${name} covers…`);
   const topics = (courseFilesOn(c) ? await contentTopics(portal, c).catch(() => []) : []) as T[];
-  const picks = pickMaterial(topics, { name, about: quiz?.about });
+  let picks = pickMaterial(topics, { name, about: quiz?.about });
   const docs: string[] = [];
   const texts: string[] = [];
   for (const t of picks) {
@@ -82,6 +82,8 @@ export async function prepQuiz(portal: string, c: Course, quiz: Pick<QuizInfo, "
     if (got?.pdf && docs.length < 2) docs.push(got.pdf);
     else if (got?.text) texts.push(`## ${t.path} > ${t.Title}\n${got.text.slice(0, 15000)}`);
   }
+  // asked once more, right before anything goes to the AI: off by now, and what was read so far stays here
+  if (picks.length && !courseFilesOn(c)) (picks = []), docs.splice(0), texts.splice(0);
   bb("quiz_prep", "material", { course: c.short, quiz: name, topics: topics.length, picked: picks.map((p) => p.Title.slice(0, 40)), pdfs: docs.length, texts: texts.length });
   progress(`Writing your practice quiz for ${name}…`);
   const extra = `${name}${quiz?.due ? `, due ${new Date(quiz.due).toDateString()}` : ""}${quiz?.minutes ? `, ${quiz.minutes} minutes` : ""}${quiz?.about ? `. What the professor says it covers: ${quiz.about}` : ""}`;

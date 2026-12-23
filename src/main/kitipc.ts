@@ -12,7 +12,7 @@ import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
-import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles } from "./classFiles";
+import { classFilesOn, firstUse, forgetIndex, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
@@ -241,7 +241,10 @@ export function registerKit(d: Deps) {
   // ---- Your classes
   ipcMain.handle("kit:classes", () => loadClasses());
   ipcMain.handle("kit:classes-save", (_e, classes: Klass[], active: string | null) => {
+    const before = loadClasses().classes;
     const saved = saveClasses({ classes: Array.isArray(classes) ? classes : [], active: active ?? null });
+    // a removed class's kept files go with it
+    for (const c of before) if (!saved.classes.some((x) => x.id === c.id)) forgetIndex(c.id);
     unfileMissing(saved.classes.map((c) => c.id)); // a removed class's work stays, just unfiled
     return saved;
   });
@@ -409,7 +412,7 @@ export function registerKit(d: Deps) {
     if (!k) return NOT_YOURS;
     const ix = loadIndex(k.id);
     const files = ix?.files.filter((f) => f.source === "d2l") ?? [];
-    return { ok: true as const, on: classFilesOn(k.id), first: neverUsed(k.id), files: files.length, unreadable: files.filter((f) => f.status !== "ok").map((f) => ({ title: f.title, why: f.why })), at: ix?.at ?? 0 };
+    return { ok: true as const, on: classFilesOn(k.id), first: neverUsed(k.id), files: files.length, unreadable: files.filter((f) => f.status !== "ok").map((f) => ({ title: f.title, why: f.why })), cut: files.filter((f) => f.cut).map((f) => ({ title: f.title, ...f.cut!, text: f.cut!.read ? `only the first ${f.cut!.read} of ${f.cut!.of} pages` : `only part of its ${f.cut!.of} pages` })), at: ix?.at ?? 0 };
   });
   ipcMain.handle("kit:study-files-set", (_e, classId: unknown, on: unknown) => {
     const k = ownClass(classId);

@@ -5,7 +5,8 @@
 import zlib from "node:zlib";
 import { log as bb } from "./blackbox";
 import { contentTopics, d2lOrigin, fileBase64, type Course } from "./d2l";
-import { dropTags, fileKind, plainText, pptxText, type FileKind } from "./officeText";
+import type { FileRead } from "./materialIndex";
+import { dropTags, fileKind, plainText, pptxText, signInPage, type FileKind } from "./officeText";
 import { findBook, readSyllabus, setScheme } from "./gradebook";
 
 export type Scale = { letter: string; min: number }[];
@@ -91,8 +92,8 @@ const AI_WORDS = /\b(artificial intelligence|generative|chatgpt|gen ?ai|large la
 const extOf = (url: string) => (url.match(/\.(\w+)(?:\?|$)/)?.[1] ?? "").toLowerCase();
 /** One course file: what it really is, its words, and the file itself (a PDF's words are read elsewhere). Null: the
  *  download didn't come. */
-async function topicFile(portal: string, url: string): Promise<{ kind: FileKind; text: string; b64: string; buf: Buffer } | null> {
-  const b64 = await fileBase64(portal, url).catch(() => null);
+async function topicFile(portal: string, url: string, tooBig?: () => void): Promise<{ kind: FileKind; text: string; b64: string; buf: Buffer } | null> {
+  const b64 = await fileBase64(portal, url, undefined, tooBig).catch(() => null);
   if (!b64) return null;
   const buf = Buffer.from(b64, "base64");
   // by what the file really is: a spreadsheet or a picture read as text is junk, never material (Dec 4 review)
@@ -108,11 +109,19 @@ export async function readTopic(portal: string, t: { Title: string; Url: string 
 }
 /** Files with no words Milo can read, by name: not even downloaded (a recorded lecture is hundreds of megabytes). */
 const WORDLESS = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|mp[34]|m4[av]|mov|avi|wmv|webm|mkv|wav|zip|rar|7z|dmg|exe|xlsx?|xlsm|key|numbers|pages)$/;
-/** The same file for the material index: its kind, with a PDF's bytes or the words of the others. */
-export async function readTopicKind(portal: string, t: { Url: string }): Promise<{ kind: FileKind; pdf?: Buffer; text?: string } | null> {
+/** The same file for the material index: its kind, with a PDF's bytes or the words of the others. What was sent in its
+ *  place (a sign-in page) is told apart there. */
+export async function readTopicKind(portal: string, t: { Url: string }): Promise<FileRead | null> {
   if (WORDLESS.test(extOf(t.Url))) return { kind: "other" };
-  const f = await topicFile(portal, t.Url);
-  return f && (f.kind === "pdf" ? { kind: f.kind, pdf: f.buf } : { kind: f.kind, text: f.text });
+  let big = false;
+  const f = await topicFile(portal, t.Url, () => (big = true));
+  if (!f) return big ? { kind: "big" } : null;
+  if (f.kind === "pdf") return { kind: "pdf", pdf: f.buf };
+  // (a page sent for "slides.pptx" is no slides and no unknown kind: it is a page)
+  const text = f.kind === "other" ? plainText(f.buf) : f.text;
+  const page = f.buf.toString("utf8", 0, 200000);
+  const isPage = f.kind === "text" || !!text || /^\s*<(?:!doctype|html)\b/i.test(page);
+  return isPage && f.kind !== "docx" && f.kind !== "pptx" ? { kind: "text", text, signIn: signInPage(text, page) } : { kind: f.kind, text };
 }
 
 /** Find a class's syllabus in D2L Content and read it: text (Word/page) or the PDF itself. Null if there isn't one.

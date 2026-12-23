@@ -186,6 +186,14 @@ export function plainText(buf: Buffer): string {
   }
 }
 
+/** A school's sign-in page, which D2L sends in a file's place when the sign-in ran out: a password field, or a short page
+ *  whose title or first lines talk of signing in. `text`: its plain words; `html`: the page itself, when it's at hand. (pure) */
+export function signInPage(text: string, html = ""): boolean {
+  if (/type\s{0,5}=\s{0,5}["']?password\b/i.test(html)) return true;
+  const top = `${html.match(/<title[^>]{0,200}>([^<]{0,300})/i)?.[1] ?? ""} ${text.slice(0, 300)}`;
+  return /\b(?:log[- ]?(?:in|on)|sign[- ]?(?:in|on)|single sign[- ]?on)\b/i.test(top) && text.split(/\s+/, 400).length < 400;
+}
+
 export type CappedPdf = { name: string; b64: string; pages: number; bytes: number };
 /** Keep one study guide to one bounded AI call: at most `files` PDFs, `maxBytes` in all and `maxPages` pages in
  *  all (the pages split evenly, each PDF's first pages). A PDF that can't be opened or doesn't fit is left out, so

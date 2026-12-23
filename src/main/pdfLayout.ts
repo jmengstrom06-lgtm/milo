@@ -15,13 +15,17 @@ const SPACE_EM = 0.12;
 const COLUMN_EM = 0.8;
 /** Marks TeX draws first and then puts the letter under (the last one is the stroke that makes "=" into "≠"). */
 const MARKS: Record<string, string> = { "`": "\u0300", "´": "\u0301", "ˆ": "\u0302", "^": "\u0302", "˜": "\u0303", "~": "\u0303", "¯": "\u0304", "˘": "\u0306", "˙": "\u0307", "¨": "\u0308", "˚": "\u030a", "˝": "\u030b", "ˇ": "\u030c", "¸": "\u0327", "˛": "\u0328", "\u0338": "\u0338" };
+/** Stands for letters the file doesn't say (one for a whole run of them). */
+const UNKNOWN = "\ufffd";
 const LETTER = /^\p{L}$/u;
 /** Ligatures, full width and styled letters become plain ones. Not ² or ½: "1½" would turn into "11/2". */
 const plain = (s: string) => s.replace(/[^\u00b2\u00b3\u00b9\u00bc-\u00be\u2070-\u209f\u2150-\u215f]+/g, (x) => x.normalize("NFKC"));
 
 export class PageLetters {
   private turns = new Map<number, Turn>();
+  /** Letters put on the page, and how many of them the file doesn't say. */
   chars = 0;
+  private lost = 0;
 
   /** One drawn letter: its place, the direction of its line (`dx`,`dy`, any length), its width along it. */
   add(t: string | null, x: number, y: number, dx: number, dy: number, wide: number, em: number, size: number) {
@@ -31,13 +35,19 @@ export class PageLetters {
     let g = this.turns.get(key);
     // upright text is by far the most: exactly level, so rounding never tilts it
     if (!g) this.turns.set(key, (g = { cos: key % 90 ? dx / len : Math.round(dx / len), sin: key % 90 ? dy / len : Math.round(dy / len), runs: [], space: false, seen: new Map(), end: null }));
-    if (t === null || !t.trim()) { g.space = true; return; }
+    if (t === "") return;
+    if (t !== null && !t.trim()) { g.space = true; return; }
     const u0 = x * g.cos + y * g.sin;
     const v = y * g.cos - x * g.sin;
     const u1 = u0 + Math.max(0, wide);
-    if (this.twice(g, t, u0, v, em)) return;
-    this.chars += t.length;
+    if (t !== null && this.twice(g, t, u0, v, em)) return;
+    this.chars += t?.length ?? 1;
     const last = g.runs[g.runs.length - 1];
+    if (t === null) {
+      this.lost++;
+      t = UNKNOWN;
+      if (last?.t.endsWith(UNKNOWN) && Math.abs(v - last.v) < 0.12 * size && u0 - last.u1 < SPACE_EM * em && u0 - last.u1 > -0.35 * em) return void (last.u1 = Math.max(last.u1, u1));
+    }
     if (!g.space && last && this.marked(g, t, u0, u1, v, size, em)) return;
     const gap = last ? u0 - last.u1 : 0;
     const level = !!last && Math.abs(v - last.v) < 0.12 * size;
@@ -94,10 +104,22 @@ export class PageLetters {
     return false;
   }
 
-  /** The page's words: level text first, then text turned another way (a side label, a watermark). */
-  text(): string {
+  /** The page's words: level text first, then text turned another way (a side label, a watermark). "" when more than a
+   *  third of the letters are unknown: what is left of such a page says something else than the page does. */
+  async text(pause: () => Promise<void> = async () => {}): Promise<string> {
+    if (this.lost * 3 > this.chars) return "";
     const turns = [...this.turns].sort((a, b) => (a[0] ? 1 : 0) - (b[0] ? 1 : 0) || b[1].runs.length - a[1].runs.length || a[0] - b[0]);
-    return turns.map(([, g]) => inOrder(linesOf(g.runs)).map(plain).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n")).filter(Boolean).join("\n");
+    const out: string[] = [];
+    for (const [, g] of turns) {
+      await pause();
+      const lines = linesOf(g.runs);
+      await pause();
+      for (const l of inOrder(lines)) {
+        const t = plain(l).replace(/\s+/g, " ").replace(/\ufffd(?: ?\ufffd)+/g, UNKNOWN).trim();
+        if (t) out.push(t);
+      }
+    }
+    return out.join("\n");
   }
 }
 

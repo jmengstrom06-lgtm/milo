@@ -5,86 +5,107 @@
 //   here           a page's drawing steps, followed for their text only
 import { readFont, type Font } from "./pdfFonts";
 import { PageLetters } from "./pdfLayout";
-import { isDict, Lexer, Meter, Op, PdfFile, Ref, Str, Stream, TooMuch, type Dict, type Obj, type Page } from "./pdfObjects";
+import { isDict, Lexer, Meter, Op, PdfFile, Ref, STEP, Str, Stream, TooMuch, type Dict, type Obj, type Page } from "./pdfObjects";
 
-export type PdfPages = { pages: string[]; total: number; why: "" | "locked" | "scanned" | "broken" };
+export type PdfPages = {
+  pages: string[];
+  total: number;
+  why: "" | "locked" | "scanned" | "broken";
+  /** Not all of it was read. "time": another try may read more. "size": too many pages, letters or bytes, however
+   *  often it is read. `read`: whole pages. */
+  cut?: { by: "time" | "size"; read: number };
+};
 export const PDF_LIMITS = { pages: 300, ms: 20000, chars: 600000 };
 /** The least letters a page has on average, or it is a picture of a page. */
 const SCANNED = 20;
 /** Drawing steps on one page (a real page has a few thousand). */
 const STEPS_MAX = 2e6;
 /** Letters on one page (a full page of small print has about 10,000). */
-const PAGE_LETTERS = 150000;
-/** How long one stretch of work may hold Milo up before others get their turn. */
-const TURN_MS = 12;
+const PAGE_LETTERS = 60000;
+/** Bytes a whole file may unpack, and bytes of drawing steps it may take us through (a form drawn again counts again). */
+const UNPACK_MAX = 200e6;
+const DRAW_MAX = 400e6;
+/** Bytes of drawing steps on one page. */
+const PAGE_BYTES = 24e6;
+const FONTS_KEPT = 300;
 
 type Matrix = [number, number, number, number, number, number];
 const times = (a: Matrix, b: Matrix): Matrix => [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]];
 type State = { ctm: Matrix; font: Font | null; size: number; tc: number; tw: number; th: number; tl: number; rise: number };
-const breathe = () => new Promise<void>((r) => setImmediate(r));
-/** The page is given up on: too many steps, or out of time. What it has so far is kept. */
+/** The page is given up on: too many steps or letters. What it has so far is kept. */
 class Enough extends Error {}
 
 /** Every page's words, in reading order, one line per printed line. Never throws. Past a limit it stops and gives what
- *  it has (`total` is still the real number of pages). */
+ *  it has (`total` is still the real number of pages, `cut` says it was stopped). */
 export async function pdfPages(buf: Buffer, lim: { pages?: number; ms?: number; chars?: number } = {}): Promise<PdfPages> {
   const max = { ...PDF_LIMITS, ...Object.fromEntries(Object.entries(lim).filter(([, v]) => v !== undefined)) } as typeof PDF_LIMITS;
   const pages: string[] = [];
   let total = 0;
+  let cut: PdfPages["cut"];
+  let whole = 0;
   try {
-    const stop = Date.now() + max.ms;
     const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
-    const file = new PdfFile(b, new Meter(b.length * 6 + 8e6, 400e6));
-    if (!file.open()) return { pages: [], total: 0, why: "broken" };
-    if (file.locked) return { pages: [], total: 0, why: "locked" };
-    const list = file.pages();
+    const stop = Date.now() + max.ms;
+    const meter = new Meter(stop, { objects: b.length * 6 + 8e6, steps: DRAW_MAX, unpacked: UNPACK_MAX });
+    const file = new PdfFile(b, meter);
+    const opened = await file.open();
+    if (opened !== "ok") return { pages: [], total: 0, why: opened };
+    const list = await file.pages();
     total = list.length;
-    if (!total) return { pages: [], total: 0, why: "broken" };
-    const reader = new PageReader(file, stop);
+    const reader = new PageReader(file);
     let left = max.chars;
     for (const p of list) {
-      await breathe();
-      if (pages.length >= max.pages || left <= 0 || Date.now() >= stop) break;
-      const t = (await reader.read(p, left)).slice(0, left);
-      pages.push(t);
-      left -= t.length;
-      if (reader.spent) break;
+      await meter.rest();
+      if (pages.length >= max.pages || left <= 0) { cut = { by: "size", read: whole }; break; }
+      if (Date.now() >= stop) { cut = { by: "time", read: whole }; break; }
+      const got = await reader.read(p, left);
+      pages.push(got.text.slice(0, left));
+      if (got.stopped || got.text.length > left) { cut = { by: got.stopped ?? "size", read: whole }; break; }
+      left -= got.text.length;
+      whole++;
     }
-  } catch {
-    // (a file that costs too much, or one broken in a way nothing above expects: what was read stays)
+  } catch (e) {
+    // a file that costs too much before its first page, or one broken in a way nothing above expects: what was read stays
+    if (e instanceof TooMuch && total) cut = { by: e.what === "time" ? "time" : "size", read: whole };
   }
   if (!pages.length) return { pages: [], total, why: "broken" };
   const letters = pages.reduce((n, p) => n + (p.match(/\p{L}/gu)?.length ?? 0), 0);
-  return { pages, total, why: letters / pages.length < SCANNED ? "scanned" : "" };
+  return { pages, total, why: letters / pages.length < SCANNED ? "scanned" : "", ...(cut ? { cut } : {}) };
 }
 
 class PageReader {
-  /** The file has used up what it may cost: no more pages. */
-  spent = false;
   private fonts = new Map<number | Dict, Font | null>();
   private forms = new Map<Stream, Buffer | null>();
   private formBytes = 0;
   private steps = 0;
-  private since = 0;
+  private shown = 0;
   private out = new PageLetters();
   private room = 0;
   private box = [0, 0, 0, 0];
-  constructor(private readonly f: PdfFile, private readonly stop: number) {}
+  constructor(private readonly f: PdfFile) {}
 
-  async read(p: Page, room: number): Promise<string> {
+  /** `stopped`: the whole file's time or work ran out on this page. */
+  async read(p: Page, room: number): Promise<{ text: string; stopped: "time" | "size" | null }> {
+    const { f } = this;
     this.out = new PageLetters();
-    this.steps = 0;
-    this.room = Math.min(room, PAGE_LETTERS);
-    const turn: Matrix = p.rotate === 90 ? [0, -1, 1, 0, 0, 0] : p.rotate === 180 ? [-1, 0, 0, -1, 0, 0] : p.rotate === 270 ? [0, 1, -1, 0, 0, 0] : [1, 0, 0, 1, 0, 0];
-    this.box = this.edges(p.box, turn);
+    this.steps = this.shown = 0;
+    this.room = Math.min(room + 2000, PAGE_LETTERS);
+    let stopped: "time" | "size" | null = null;
     try {
-      const parts = this.contents(p.dict.get("/Contents"));
-      await this.run(parts, p.res, { ctm: turn, font: null, size: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0 }, new Set());
+      const spin = await f.get(p.rotate);
+      const rotate = typeof spin === "number" ? ((spin % 360) + 360) % 360 : 0;
+      const turn: Matrix = rotate === 90 ? [0, -1, 1, 0, 0, 0] : rotate === 180 ? [-1, 0, 0, -1, 0, 0] : rotate === 270 ? [0, 1, -1, 0, 0, 0] : [1, 0, 0, 1, 0, 0];
+      const box = await f.get(p.box);
+      const four: number[] = [];
+      if (Array.isArray(box)) for (const x of box.slice(0, 4)) { const v = await f.get(x); if (typeof v === "number") four.push(v); }
+      this.box = this.edges(four.length === 4 ? four : null, turn);
+      const parts = await this.contents(p.dict.get("/Contents"));
+      await this.run(parts, (await f.dict(p.res)) ?? new Map(), { ctm: turn, font: null, size: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0 }, new Set());
     } catch (e) {
-      if (e instanceof TooMuch) this.spent = this.f.meter.parse < 0 || this.f.meter.unpack < 0;
+      if (e instanceof TooMuch) stopped = e.what === "time" ? "time" : e.what === "work" ? "size" : null;
       else if (!(e instanceof Enough)) throw e;
     }
-    return this.out.text();
+    return { text: await this.out.text(() => f.m.rest()), stopped };
   }
   /** Where the page ends, turned as it is shown, with a little room: words drawn off the page aren't on it. */
   private edges(box: number[] | null, m: Matrix): number[] {
@@ -94,28 +115,35 @@ class PageReader {
     return [Math.min(a[0], b[0]) - 2, Math.min(a[1], b[1]) - 2, Math.max(a[0], b[0]) + 2, Math.max(a[1], b[1]) + 2];
   }
   /** One page's drawing can be cut over several streams, even in the middle of a line. */
-  private contents(o: Obj | undefined): Buffer {
-    const c = this.f.get(o);
-    const list = (Array.isArray(c) ? c.slice(0, 5000).map((x) => this.f.get(x)) : [c]).filter((x): x is Stream => x instanceof Stream);
+  private async contents(o: Obj | undefined): Promise<Buffer> {
+    const c = await this.f.get(o);
     const parts: Buffer[] = [];
-    for (const s of list) {
-      const b = this.f.bytes(s);
-      if (b) parts.push(b, Buffer.from("\n"));
+    let size = 0;
+    for (const x of Array.isArray(c) ? c.slice(0, 5000) : [c]) {
+      const s = await this.f.get(x);
+      const b = s instanceof Stream ? await this.f.bytes(s) : null;
+      if (!b) continue;
+      if ((size += b.length) > PAGE_BYTES) break;
+      parts.push(b, Buffer.from("\n"));
     }
-    return Buffer.concat(parts);
+    return parts.length === 2 ? parts[0] : Buffer.concat(parts);
   }
-  private font(res: Dict, name: Obj | undefined): Font | null {
-    const at = typeof name === "string" ? this.f.dict(res.get("/Font"))?.get(name) : undefined;
-    const d = this.f.dict(at);
+  private async font(res: Dict, name: Obj | undefined): Promise<Font | null> {
+    const at = typeof name === "string" ? (await this.f.dict(res.get("/Font")))?.get(name) : undefined;
+    const d = await this.f.dict(at);
     if (!d) return null;
     const key = at instanceof Ref ? at.n : d;
     let font = this.fonts.get(key);
-    if (font === undefined) this.fonts.set(key, (font = readFont(this.f, d)));
+    if (font === undefined) {
+      if (this.fonts.size >= FONTS_KEPT) this.fonts.clear();
+      this.fonts.set(key, (font = await readFont(this.f, d)));
+    }
     return font;
   }
 
   private async run(b: Buffer, res: Dict, start: State, inside: Set<Stream>): Promise<void> {
-    const lx = new Lexer(b);
+    const { m: meter } = this.f;
+    const lx = new Lexer(b, meter);
     let s: State = { ...start };
     const saved: State[] = [];
     let lost = 0; // saves past the limit, so their restores are skipped too
@@ -136,6 +164,8 @@ class PageReader {
       const tall = along ? Math.abs(m[0] * m[3] - m[1] * m[2]) / along : 0;
       const [sx, sy] = along && size && th ? [m[0] / (size * th), m[1] / (size * th)] : [0, 0];
       let far = 0;
+      if ((this.shown += text.length) > 5 * PAGE_LETTERS) throw new Enough();
+      meter.did((text.length + 1) * STEP);
       for (const c of font.codes(text)) {
         const g = font.glyph(c);
         const x = m[4] + sx * far;
@@ -153,25 +183,21 @@ class PageReader {
         far += wide + loose + (g.gap ? s.tw * th : 0);
       }
       tm = times([1, 0, 0, 1, far, 0], tm);
-      if (this.out.chars > this.room + 2000) throw new Enough();
+      if (this.out.chars > this.room) throw new Enough();
     };
     for (let o = lx.read(); o !== undefined; o = lx.read()) {
+      if (meter.late) await meter.rest();
       if (!(o instanceof Op)) {
         if (a.length < 64) a.push(o);
         continue;
       }
       if (++this.steps > STEPS_MAX) throw new Enough();
-      if ((this.steps & 1023) === 0) {
-        const now = Date.now();
-        if (now >= this.stop) throw new Enough();
-        if (now - this.since > TURN_MS) await breathe(), (this.since = Date.now());
-      }
       switch (o.op) {
         case "q": if (saved.length < 500) saved.push(s), (s = { ...s }); else lost++; break;
         case "Q": if (lost) lost--; else s = saved.pop() ?? s; break;
         case "cm": s.ctm = times([n(0), n(1), n(2), n(3), n(4), n(5)], s.ctm); break;
         case "BT": tm = line = [1, 0, 0, 1, 0, 0]; break;
-        case "Tf": (s.font = this.font(res, a[0])), (s.size = n(1)); break;
+        case "Tf": (s.font = await this.font(res, a[0])), (s.size = n(1)); break;
         case "Tc": s.tc = n(0); break;
         case "Tw": s.tw = n(0); break;
         case "Tz": s.th = n(0) / 100; break;
@@ -186,13 +212,14 @@ class PageReader {
         case '"': (s.tw = n(0)), (s.tc = n(1)), move(0, -s.tl); if (a[2] instanceof Str) show(a[2].s); break;
         case "TJ":
           if (Array.isArray(a[0])) for (const x of a[0]) {
+            if (meter.late) await meter.rest();
             if (x instanceof Str) show(x.s);
             else if (typeof x === "number") tm = times([1, 0, 0, 1, (-x / 1000) * s.size * s.th, 0], tm);
           }
           break;
         case "BMC": case "BDC": {
-          const d = o.op === "BDC" ? (typeof a[1] === "string" ? this.f.dict(this.f.dict(res.get("/Properties"))?.get(a[1])) : a[1]) : null;
-          const t = isDict(d ?? undefined) ? this.f.get((d as Dict).get("/ActualText")) : null;
+          const d = o.op === "BDC" ? (typeof a[1] === "string" ? await this.f.dict((await this.f.dict(res.get("/Properties")))?.get(a[1])) : a[1]) : null;
+          const t = isDict(d ?? undefined) ? await this.f.get((d as Dict).get("/ActualText")) : null;
           const own: (typeof spans)[number] = t instanceof Str && !said ? { t: words(t.s), at: null, end: 0 } : null;
           if (spans.length < 500) spans.push(own);
           if (own) said = own;
@@ -208,15 +235,16 @@ class PageReader {
         }
         case "BI": skipPicture(lx); break;
         case "Do": {
-          const x = typeof a[0] === "string" ? this.f.get(this.f.dict(res.get("/XObject"))?.get(a[0])) : null;
-          if (!(x instanceof Stream) || this.f.get(x.dict.get("/Subtype")) !== "/Form" || inside.has(x) || inside.size >= 20) break;
-          const body = this.form(x);
+          const x = typeof a[0] === "string" ? await this.f.get((await this.f.dict(res.get("/XObject")))?.get(a[0])) : null;
+          if (!(x instanceof Stream) || (await this.f.get(x.dict.get("/Subtype"))) !== "/Form" || inside.has(x) || inside.size >= 20) break;
+          const body = await this.form(x);
           if (!body) break;
-          const m = this.f.get(x.dict.get("/Matrix"));
-          const own: Matrix = Array.isArray(m) && m.length === 6 ? (m.map((k) => { const v = this.f.get(k); return typeof v === "number" ? v : 0; }) as Matrix) : [1, 0, 0, 1, 0, 0];
+          const own: Matrix = [1, 0, 0, 1, 0, 0];
+          const m = await this.f.get(x.dict.get("/Matrix"));
+          if (Array.isArray(m) && m.length === 6) for (let k = 0; k < 6; k++) { const v = await this.f.get(m[k]); own[k] = typeof v === "number" ? v : 0; }
           inside.add(x);
           this.steps += 20; // (a form that draws nothing still costs something)
-          await this.run(body, this.f.dict(x.dict.get("/Resources")) ?? res, { ...s, ctm: times(own, s.ctm) }, inside);
+          await this.run(body, (await this.f.dict(x.dict.get("/Resources"))) ?? res, { ...s, ctm: times(own, s.ctm) }, inside);
           inside.delete(x);
           break;
         }
@@ -225,10 +253,10 @@ class PageReader {
     }
   }
   /** A form's drawing, unpacked once: a header is on every page. */
-  private form(x: Stream): Buffer | null {
+  private async form(x: Stream): Promise<Buffer | null> {
     const had = this.forms.get(x);
     if (had !== undefined) return had;
-    const b = this.f.bytes(x);
+    const b = await this.f.bytes(x);
     if ((this.formBytes += b?.length ?? 0) > 20e6) this.forms.clear(), (this.formBytes = b?.length ?? 0);
     this.forms.set(x, b);
     return b;
