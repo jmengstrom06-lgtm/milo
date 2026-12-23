@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import MathText from "./MathText";
-import type { FollowView } from "./boxFollow";
 import { startScreenFeed } from "./screenFeed";
 import { tagSpot } from "./tagPlace";
-import { boxNow, watchTags, windowNow } from "./tagWatch"; // (the lesson's BoxFollower and FeedFollower, on a region of their own)
+import { boxNow, watchTags, windowNow, type TagView } from "./tagWatch"; // (the lesson's BoxFollower and FeedFollower, on a region of their own)
 
 export type SweepState = {
   items: SweepItem[];
@@ -108,8 +107,8 @@ function Tag({ item, filled, box, win, others, onUp }: { item: SweepItem; filled
 }
 /** The tags of the questions on this screen (`items`, with their boxes when the AI read them). They are up only while the
  *  page stands still and their question is there. `show`: which of them have their answer by now. */
-export function AnswerTags({ items, show, win, onUp, onView }: { items: SweepItem[]; show: (it: SweepItem) => { filled: boolean } | null; win?: MiloBox; onUp?: (labels: string[]) => void; onView?: (v: FollowView | null) => void }) {
-  const [view, setView] = useState<FollowView | null>(null);
+export function AnswerTags({ items, show, win, onUp, onView }: { items: SweepItem[]; show: (it: SweepItem) => { filled: boolean } | null; win?: MiloBox; onUp?: (labels: string[]) => void; onView?: (v: TagView | null) => void }) {
+  const [view, setView] = useState<TagView | null>(null);
   const report = useRef({ onUp, onView });
   report.current = { onUp, onView };
   const up = useRef(new Set<string>());
@@ -138,7 +137,7 @@ export function AnswerTags({ items, show, win, onUp, onView }: { items: SweepIte
     return () => (stop(), unpause());
   }, [items]);
   if (!view) return null;
-  const boxes = items.map((it) => boxNow(it.box, view));
+  const boxes = items.map((it, i) => boxNow(it.box, i, view));
   const frame = windowNow(win ?? { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }, view);
   return (
     <>

@@ -144,6 +144,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     const here = await plan0([]);
     if (opening && (done0 = await through(here, false))) return null;
     if (here.ok && here.items.length && atStart(here.items)) return here;
+    if (d.stopped()) return null;
     if (!here.ok || !here.items.length || !d.up) return await d.top(), null;
     for (let i = 0; i < 10; i++) {
       if (!(await d.up())) return null;
@@ -190,6 +191,7 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   if (opt.start === "top") await d.top();
   else ready = await seekStart();
   if (done0) return done0;
+  if (d.stopped()) return { results, missed: [], stopped: true };
   opening = false;
   pastRange = false;
   let fromTop = opt.start === "top";

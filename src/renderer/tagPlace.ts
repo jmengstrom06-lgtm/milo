@@ -19,9 +19,3 @@ export function tagSpot(box: Box, size: { width: number; height: number }, win: 
   const left = [beside, corner].find(fits);
   return left === undefined ? null : { left, top };
 }
-
-/** The box around all of these. */
-export function around(boxes: Box[]): Box {
-  const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y));
-  return { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x, height: Math.max(...boxes.map((b) => b.y + b.height)) - y };
-}

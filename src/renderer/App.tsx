@@ -28,7 +28,7 @@ import KitHost, { type KitHandle } from "./kit/KitHost";
 import KitRing, { bubbleNearRing, ringLayout } from "./kit/KitRing";
 import type { KitApp } from "./kit/types";
 import { AnswerTags, SweepHUD, SweepState, SweepSummary, WorkCard } from "./Sweep";
-import { boxNow } from "./tagWatch";
+import { boxNow, type TagView } from "./tagWatch";
 import { setSounds, sfx, soundsOn } from "./sfx";
 import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
@@ -561,7 +561,7 @@ export default function App() {
   const [ringOpen, setRingOpen] = useState(false); // "what can you do?" ring around Milo
   const [sweep, setSweep] = useState<SweepState | null>(null);
   const [tagsUp, setTagsUp] = useState<string[]>([]); // labels whose answer tag is beside its question right now
-  const tagView = useRef<FollowView | null>(null); // where the questions of the tags are on the screen; null = not known
+  const tagView = useRef<TagView | null>(null); // where the questions of the tags are on the screen; null = not known
   const [sounds, setSoundsState] = useState(soundsOn());
   const [tool, setTool] = useState<{ request: string; id: number; existing?: SavedTool | null } | null>(null);
   const [tools, setTools] = useState<SavedTool[]>(loadTools);
@@ -914,7 +914,7 @@ export default function App() {
   // Wander along the bottom when nothing is going on (never while a card is open: he'd walk under it).
   const cardUp = !!(paper || edits || sources || discussion || classes || asking || assign || quiz || tool);
   useEffect(() => {
-    if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp) return; // stay put while a box is open or locked in
+    if (chatOpen || lesson || busy || working || researchQ || kitApp || lockOn || cardUp || sweep) return; // stay put while a box is open or locked in
     if (homeSpot() !== "bottom-right") return; // you put him somewhere: he stays there
     const t = window.setInterval(() => {
       if (animRef.current) return;
@@ -925,7 +925,7 @@ export default function App() {
       } else if (r < 0.65) setMood("sitting");
     }, 7000);
     return () => window.clearInterval(t);
-  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn, cardUp]);
+  }, [chatOpen, lesson, busy, working, moveTo, researchQ, kitApp, lockOn, cardUp, !!sweep]);
 
   // ---- voice ------------------------------------------------------------------
   // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
@@ -4150,7 +4150,7 @@ export default function App() {
     const results: SweepState["results"] = [];
     let state: SweepState = { items: [], index: -1, status: "scanning", results };
     const show = (patch: Partial<SweepState>) => {
-      if (mine !== sweepRun.current) return;
+      if (mine !== sweepRun.current || (sweepStop.current && patch.status !== "stopped")) return;
       state = { ...state, ...patch, results: [...results], fill: sweepFill.current };
       setSweep(state);
     };
@@ -4214,7 +4214,7 @@ export default function App() {
         fill: doItem,
         // showing answers: he scrolls on while the AI reads, and the card grows (readThrough.ts)
         through: async (first, { fromTop: top }) => {
-          setMood("looking");
+          void moveTo(home(), "jump").then(() => setMood("looking")); // (his corner: the card stands beside it)
           const all = await readThrough<SweepItem>(
             {
               step: (to, at, area) => window.milo.sweepStep(to, at, area),
@@ -4316,7 +4316,7 @@ export default function App() {
     for (let i = 0; i < 30 && live() && !tagView.current; i++) await sleep(50);
     const each = clamp(3000 / items.length, 120, 600), from = Date.now();
     for (let i = 0; i < items.length && live() && tagView.current && Date.now() - from < 3000 - each; i++) {
-      const b = boxNow(items[i].box, tagView.current);
+      const b = boxNow(items[i].box, i, tagView.current);
       if (b) {
         setBox(b);
         setLocked(true);
@@ -4336,6 +4336,8 @@ export default function App() {
     sweepStop.current = true;
     window.milo.stopTask();
     hush();
+    setBox(null);
+    setSweep((s) => s && { ...s, status: "stopped", items: [], index: -1 }); // (at once: an answer still on its way changes nothing)
   };
   const closeSweep = () => {
     if (sweep && sweep.status !== "done") stopSweep();
@@ -7780,10 +7782,15 @@ export default function App() {
   else if (rpSize === "full") rpStyle = { left: 16, top: 16, width: W - 32, height: H - 32 };
   else rpStyle = panelStyleOf(placeSidePanel({ W, H, milo: miloBox, chat: chatBox, prefer: rpPrefer, margin: MARGIN }).rect);
 
-  // The answers of a worksheet: beside Milo's own corner, so the card stands still while he hops along the questions.
+  // The answers of a worksheet: at the edge of the screen above Milo's own corner, as far from the page's questions as it
+  // gets. It stands still while he hops along them, and grows downward. (No room above him: beside him.)
   const corner = home();
-  const sweepSpot = placeSidePanel({ W, H, milo: { x: corner.x, y: corner.y, w: MILO_W, h: MILO_H }, chat: null, prefer: corner.x > W / 2 ? "left" : "right", margin: MARGIN }).rect;
-  const sweepStyle: React.CSSProperties = { ...panelStyleOf(sweepSpot), height: "auto", maxHeight: sweepSpot.h };
+  const sweepStyle: React.CSSProperties = (() => {
+    const top = 70, maxHeight = corner.y - top - 72; // (the bar at the top; his bubble)
+    if (maxHeight >= 300) return { [corner.x > W / 2 ? "right" : "left"]: MARGIN, top, width: 400, maxHeight };
+    const r = placeSidePanel({ W, H, milo: { x: corner.x, y: corner.y, w: MILO_W, h: MILO_H }, chat: null, prefer: corner.x > W / 2 ? "left" : "right", margin: MARGIN }).rect;
+    return { ...panelStyleOf(r), height: "auto", maxHeight: r.h };
+  })();
 
   // Game plan card: beside Milo; shrinks to a pill at the top while another panel or his notebook is up.
   const gpMini = !!box || !!lesson || !!kitApp || !!researchQ || !!tool || !!quiz || chatOpen || !!radarView;

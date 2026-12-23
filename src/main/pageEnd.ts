@@ -96,7 +96,8 @@ function inspect(G: Grid, p: Patch) {
   // words come on their paper, or leave it empty. A bar that fades has a color of its own; an ad or a video has no paper.
   const under = (n: Int32Array) => n.indexOf(Math.max(...n)), was = under(countA), now = under(countB);
   const off = diff.filter((i) => Math.abs(a.d[i] - was) > 10 && Math.abs(b.d[i] - now) > 10).length;
-  return { width: (x1 - x0 + 1) / G.scale, height: (y1 - y0 + 1) / G.scale, picture: Math.abs(was - now) > 10 || off > 0.5 * diff.length };
+  const full = diff.length / ((x1 - x0 + 1) * (y1 - y0 + 1)); // (words leave most of their paper as it is)
+  return { width: (x1 - x0 + 1) / G.scale, height: (y1 - y0 + 1) / G.scale, picture: Math.abs(was - now) > 10 || off > 0.5 * diff.length || full > 0.6 };
 }
 type Seen = ReturnType<typeof inspect>;
 const thin = (s: Seen) => s.width <= THIN || (s.width <= ROUND && s.height <= ROUND);

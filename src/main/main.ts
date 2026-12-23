@@ -70,6 +70,7 @@ import { inArea } from "./sweepCore";
 import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
 import { SweepLooks } from "./sweepLooks";
+import { areThere, around, wordsOf, type Words } from "./tagCheck";
 import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
@@ -602,18 +603,32 @@ ipcMain.handle("milo:feed-source", async () => {
 });
 // The answer tags of a homework follow the page like a lesson's box does, but with a region of their own: a lesson never
 // sees it. The picture is the one the AI read, so a tag can only come where that same question is now.
-let tagRegion: Region | null = null;
+let tagRegion: (Region & { words: ({ x: number; y: number; words: Words } | null)[] }) | null = null;
 const regionFor = (whose: unknown) => (whose === "tags" ? tagRegion : lessonRegion);
-/** The first of these boxes that can be followed (all the questions together, or one that has enough to see). */
+/** Follow the page by all its questions together (a page with little on it: by the biggest one that has enough to see),
+ *  and remember the words of each. */
 function setTagRegion(boxes: Box[]): { ok: boolean } {
   const shot = looks.home;
   tagRegion = null;
-  if (!shot) return { ok: false };
-  for (const b of boxes.filter(goodBox)) {
-    const box = { x: +b.x, y: +b.y, width: +b.width, height: +b.height }, fol = followOf(shot, box);
-    if (fol) return (tagRegion = { from: box, box, src: new WeakRef(shot.full), print: null, fol, pxPerPt: shot.pxPerPt, label: "", request: "", app: "", last: null, relocAt: 0, relocs: 0 }), { ok: true };
+  if (!shot || !boxes.length || !boxes.every(goodBox)) return { ok: false };
+  const words = boxes.map((b) => {
+    const p = patchAt(shot, boxPx(shot, b)), w = p && wordsOf(p.g);
+    return p && w ? { x: p.x, y: p.y, words: w } : null;
+  });
+  const biggest = [...boxes].sort((p, q) => q.width * q.height - p.width * p.height);
+  for (const { x, y, width, height } of [around(boxes), ...biggest]) {
+    const box = { x, y, width, height }, fol = followOf(shot, box);
+    if (!fol) continue;
+    tagRegion = { from: box, box, src: new WeakRef(shot.full), print: null, fol, pxPerPt: shot.pxPerPt, label: "", request: "", app: "", last: null, relocAt: 0, relocs: 0, words };
+    return { ok: true };
   }
   return { ok: false };
+}
+/** A piece of a screenshot; null = not wholly on it. */
+function patchAt(shot: Shot, b: Box): { x: number; y: number; g: Gray } | null {
+  const z = shot.full.getSize(), x = Math.round(b.x), y = Math.round(b.y), width = Math.round(b.width), height = Math.round(b.height);
+  if (x < 0 || y < 0 || width < 4 || height < 4 || x + width > z.width || y + height > z.height) return null;
+  return { x, y, g: grayOf(shot.full.crop({ x, y, width, height })) };
 }
 ipcMain.handle("milo:region-set", async (_e, box: Box | Box[], label: string, request: string) => {
   if (Array.isArray(box)) return setTagRegion(box.slice(0, 40));
@@ -632,7 +647,7 @@ ipcMain.on("milo:region-clear", (_e, whose?: unknown) => {
   lessonRegion = null;
   recorder.stop();
 });
-type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; skip?: boolean; quick?: boolean; cap?: number };
+type RegionReply = { ok: true; moved: boolean; found: boolean; from: Box | null; to: Box | null; vis?: { top: number; bottom: number } | null; partial: boolean; settled: boolean; ms: number; skip?: boolean; quick?: boolean; cap?: number; /** the tags: is each question's own text there? */ seen?: boolean[] };
 function regionReply(R: Region, r: Found, settled: boolean, ms: number): RegionReply {
   const to = r.found ? { x: R.box.x + r.dx / R.pxPerPt, y: R.box.y + r.dy / R.pxPerPt, width: R.box.width, height: R.box.height } : null;
   // what can be seen of it, top and bottom, on screen (points): boxes are drawn only inside this
@@ -685,7 +700,8 @@ ipcMain.handle("milo:region-check", async (_e, whose?: unknown): Promise<RegionR
   const settled = sameFound(R.last, r);
   if (!settled) bb(tags ? "sweep" : "lesson", r.found ? "box_moved" : "box_hidden", { ...(r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : { why: "not_on_screen" }), ms: Date.now() - t0, cap: capMs });
   R.last = r;
-  return { ...regionReply(R, r, settled, cost()), quick, cap: capMs };
+  const seen = tags && r.found ? tagRegion!.words.map((q) => !!q && areThere(q.words, patchAt(cap.shot, { x: q.x + r.dx, y: q.y + r.dy, width: q.words.w, height: q.words.h })?.g ?? null)) : undefined;
+  return { ...regionReply(R, r, settled, cost()), quick, cap: capMs, ...(seen ? { seen } : {}) };
 });
 /** The full-size screenshot with only the problem's patch filled in (where it was found last, plus a pixel around):
  *  all the quick "still there?" question needs. */
