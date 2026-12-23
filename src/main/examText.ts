@@ -241,7 +241,7 @@ function when(w: Written, now: number): number | null {
 }
 /** Words that may stand between an exam and its day, its percent or what it covers. */
 const FILL = new RegExp(
-  String.raw`\b(?:is|are|will|be|held|given|scheduled|set|for|on|in|at|the|a|an|and|which|it|that|this|class|exam|test|tentative(?:ly)?|worth|of|your|our|course|total|final|grade|points?|pts|minutes|mins?|online|not|cumulative|comprehensive|week|date|day|weight|value|from|to|next|counts?|also|moved|rescheduled|changed|now|new|am|pm|noon|take|takes|place|we|have|\d+(?:st|nd|rd|th)?|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun|(?:mon|tues|wednes|thurs|fri|satur|sun)day|${MON})\b|[^\p{L}]`,
+  String.raw`\b(?:is|are|will|be|held|given|scheduled|set|for|on|in|at|the|a|an|and|which|it|that|this|class|exam|test|tentative(?:ly)?|worth|of|your|our|course|total|final|grade|points?|pts|minutes|mins?|online|not|cumulative|comprehensive|week|date|day|weight|value|from|to|next|counts?|also|has|been|was|back|moved|rescheduled|changed|now|new|am|pm|noon|take|takes|place|we|have|\d+(?:st|nd|rd|th)?|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun|(?:mon|tues|wednes|thurs|fri|satur|sun)day|${MON})\b|[^\p{L}]`,
   "giu",
 );
 const filler = (s: string) => !s.replace(UNIT, " ").replace(FILL, "").trim();
@@ -433,6 +433,8 @@ export function saysOf(text: string, about?: { name: string; key: string }): Say
       const said = s.match(/^(?:(?:it|this|(?:the|this) (?:exam|test))\s+(?:will\s+(?:also\s+)?)?(?=cover|focus|is\s+(?:over|on|cumul|compre)|be\s+(?:cumul|compre))|(?=(?:covers?|covering|topics?)\b))/i);
       if (it && (said || (about && !ms.length))) ms = [{ name: it.name, key: it.key, own: "own" in it ? !!it.own : false, start: 0, end: said?.[0].length ?? 0 }, ...ms.filter((m) => m.start > (said?.[0].length ?? 0))];
       ms.forEach((m, i) => {
+        // "a review before Exam 2, covering old problems": that is about the review
+        if (/\b(?:before|after|until|since|prior to)\s+(?:the\s+)?$|\b(?:review|practice|prep\w*|session|help)\b[^.;]{0,24}$/i.test(s.slice(0, m.start))) return;
         // the next exam ends it only when something is said about that one ("everything on the midterm plus ..." goes on)
         const next = ms.slice(i + 1).find((x, j) => {
           const r = reads(s.slice(x.end, ms[i + 2 + j]?.start ?? s.length));
