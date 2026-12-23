@@ -35,6 +35,7 @@ export type Moved<S> = {
 export const STEP = 0.55; // of the area
 const LONG = 0.9; // ... only to be sure that the page has ended
 const TICK = 1100; // ms: a clock with seconds has gone on by then
+const BLINK = 250; // ... and a text cursor has come or gone in one of the pictures in between
 const FIRST_LOOK = 250, SETTLED = 900, AT_MOST = 1500; // ms after the scroll
 
 /** The area in the pixels of a picture. `offset` = where the picture's corner is on the screen (points). */
@@ -57,15 +58,20 @@ export async function settle<S>(d: Pick<MoveDeps<S>, "look" | "wait">, area: (p:
   }
 }
 
-/** A few small words changed and nothing else. Look once more, without a scroll: what changes again is a clock (it goes on
- *  the list and never counts again), what does not was changed by the scroll: another slide with other numbers. */
-async function ticking<S>(d: MoveDeps<S>, pic: Picture<S>, box: Box, clocks: Box[]): Promise<boolean | Fail> {
-  await d.wait(TICK);
-  const again = await d.look();
-  if (!again.ok) return again;
-  const busy = stirs(pic.gray, again.pic.gray, box, pic.scale) ?? [];
-  clocks.push(...busy);
-  return busy.length > 0;
+/** A few small words changed and nothing else. Look on for a moment, without a scroll: what changes again is a clock or a
+ *  text cursor (it goes on the list and never counts again), what does not was changed by the scroll: another slide with
+ *  other numbers. `explained`: with that list, is nothing left that changed? */
+export async function ticking<S>(d: Pick<MoveDeps<S>, "look" | "wait">, pic: Picture<S>, box: Box, clocks: Box[], explained: () => boolean): Promise<boolean | Fail> {
+  const start = Date.now();
+  for (let n = 1; ; n++) {
+    await d.wait(BLINK);
+    const again = await d.look();
+    if (!again.ok) return again;
+    const busy = stirs(pic.gray, again.pic.gray, box, pic.scale) ?? [];
+    clocks.push(...busy);
+    if (busy.length && explained()) return true;
+    if (n * BLINK >= TICK || Date.now() - start >= TICK) return false;
+  }
 }
 
 /** Scroll the page up or down by one screen or so. A scroll that did not move it is tried once more, longer: then it has
@@ -85,10 +91,9 @@ export async function moveOn<S>(d: MoveDeps<S>, before: Picture<S>, height: numb
     const judge = () => pageStep(was.gray, pic.gray, area(pic), pic.scale, { up: o.up, ...(wheel ? { asked } : {}), masks: [was.mask, pic.mask, ...busy, ...clocks] });
     let s = judge();
     if (s.kind !== "moved" && s.newInk && !o.once) {
-      const ticks = await ticking(d, pic, area(pic), clocks);
+      const ticks = await ticking(d, pic, area(pic), clocks, () => !judge().newInk);
       if (typeof ticks === "object") return ticks;
-      if (ticks) s = judge();
-      if (s.newInk) s = { kind: "moved", dy: null, newInk: true };
+      s = ticks ? judge() : { kind: "moved", dy: null, newInk: true };
     }
     const ended = end.add(s);
     travelled += s.kind === "blank" ? sign * asked : s.dy === null ? sign * height : s.dy / pic.scale;

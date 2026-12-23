@@ -96,19 +96,45 @@ function inspect(G: Grid, p: Patch) {
   // words come on their paper, or leave it empty. A bar that fades has a color of its own; an ad or a video has no paper.
   const under = (n: Int32Array) => n.indexOf(Math.max(...n)), was = under(countA), now = under(countB);
   const off = diff.filter((i) => Math.abs(a.d[i] - was) > 10 && Math.abs(b.d[i] - now) > 10).length;
+  // (words that went aside by less than a pixel, because one digit is wider, lie on their old place: still words on paper)
+  const paper = (n: Int32Array, v: number) => n.subarray(Math.max(0, v - 10), v + 11).reduce((p, q) => p + q, 0) > 0.5 * box.width * box.height;
   const full = diff.length / ((x1 - x0 + 1) * (y1 - y0 + 1)); // (words leave most of their paper as it is)
-  return { width: (x1 - x0 + 1) / G.scale, height: (y1 - y0 + 1) / G.scale, picture: Math.abs(was - now) > 10 || off > 0.5 * diff.length || full > 0.6 };
+  return { width: (x1 - x0 + 1) / G.scale, height: (y1 - y0 + 1) / G.scale, cursor: full > 0.85 && isCursor(G, x0, x1 + 1, y0, y1 + 1), picture: Math.abs(was - now) > 10 || (off > 0.5 * diff.length && !(paper(countA, was) && paper(countB, now))) || full > 0.6 };
+}
+/** A text cursor that came or went: a thin full bar on what is nearly empty without it, and no letter beside it ends where
+ *  the bar does. A stroke of a letter does: "Type I" and "Type II" differ by a bar as thin, 13 and 18 by less. */
+function isCursor({ a, b, scale }: Grid, x0: number, x1: number, y0: number, y1: number): boolean {
+  const w = x1 - x0, h = y1 - y0, gap = 2 * scale, reach = 40 * scale;
+  if (w > 3 * scale || h < 10 * scale || h > 3 * THIN * scale || y0 < gap || y1 + gap > a.h || x0 < gap || x1 + gap > a.w) return false;
+  const near = (g: Gray, x: number, y: number, v: number) => Math.abs(g.d[y * g.w + x] - v) <= PLAIN;
+  return [[a, b], [b, a]].some(([on, off]) => {
+    const bar = on.d[(y0 + (h >> 1)) * on.w + x0 + (w >> 1)], bare = (x: number, y: number) => near(off, x, y, paper);
+    let paper = bar, full = 0, empty = 0; // (the paper is what differs most from the bar: it may stand partly on a letter)
+    for (let y = y0; y < y1; y++) for (let x = x0, v = off.d[y * off.w + x]; x < x1; v = off.d[y * off.w + ++x]) if (Math.abs(v - bar) > Math.abs(paper - bar)) paper = v;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) (full += +near(on, x, y, bar)), (empty += +bare(x, y));
+      if (!bare(x0, y) && !bare(x0 - gap, y) && !bare(x1 - 1 + gap, y)) return false; // (a minus that became a plus)
+    }
+    if (full < 0.85 * w * h || empty < 0.7 * w * h) return false;
+    /** a letter ends in this row (a line that goes on beyond it, or turns there, is the frame of a box) */
+    const ends = (x: number, y: number, beyond: number) => {
+      if (bare(x, y)) return false;
+      for (let u = Math.max(0, x - gap); u <= Math.min(off.w - 1, x + gap); u++) if (!bare(u, beyond)) return false;
+      return true;
+    };
+    for (let x = Math.max(0, x0 - reach); x < Math.min(off.w, x1 + reach); x++) if ((x < x0 || x >= x1) && (ends(x, y0, y0 - gap) || ends(x, y1 - 1, y1 - 1 + gap))) return false;
+    return true;
+  });
 }
 type Seen = ReturnType<typeof inspect>;
 // (one digit that became another changes only a few strokes: something that small is never called a picture)
 const big = (s: Seen) => s.width >= 40 && s.height >= 14;
-const caret = (s: Seen) => s.width <= 3 && s.height >= 10;
 const scrollBar = (s: Seen) => s.width <= THIN && s.height > 3 * THIN;
 const tiny = (s: Seen) => scrollBar(s) || (s.width <= ROUND && s.height <= ROUND) || (s.width <= TINY.width && s.height <= TINY.height);
 /** a bar that fades in or out over the page, a text cursor: neither new words nor a sign against a distance */
-const floats = (s: Seen) => caret(s) || (s.picture && big(s) && s.width <= FLOAT.width && s.height <= FLOAT.height);
+const floats = (s: Seen) => s.cursor || (s.picture && big(s) && s.width <= FLOAT.width && s.height <= FLOAT.height);
 /** words on paper that are others now */
-const wordy = (s: Seen) => !(s.picture && big(s)) && !caret(s) && !scrollBar(s);
+const wordy = (s: Seen) => !(s.picture && big(s)) && !s.cursor && !scrollBar(s);
 const small = (s: Seen, G: Grid) => s.width * s.height * G.scale ** 2 <= PICTURE * G.cols * G.rows * T * T;
 
 /** Is this cell of b (at y) plainly not what a had dy lower? (3 pixels or more) */
@@ -237,7 +263,7 @@ export function pageStep(before: Gray, after: Gray, area: Box, scale: number, o:
   let stayed = false, a = false, b = false;
   same.forEach((s, k) => (s ? (stayed ||= !!inkB[k]) : ((a ||= !!inkA[k]), (b ||= !!inkB[k]))));
   const rest = stayed ? "still" : "blank", seen = patches(G, (k) => !same[k]).map((p) => inspect(G, p));
-  if (!seen.length) return { kind: rest, dy: 0, newInk: false };
+  if (seen.every((s) => s.cursor)) return { kind: rest, dy: 0, newInk: false };
   // a few small things that changed, or the page?
   const words = seen.filter(wordy);
   const quiet = words.length <= 3 && seen.every((s) => tiny(s) || (s.picture && small(s, G)));
