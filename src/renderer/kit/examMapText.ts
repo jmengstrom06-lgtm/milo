@@ -19,7 +19,7 @@ export function dateLine(exam: Exam): string {
   const d = exam.date ? new Date(exam.date) : null;
   const day = d?.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   const time = d && (exam.dateFrom === "calendar" || exam.dateFrom === "quiz") ? ` at ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ")}` : "";
-  const units = unitsLabel(exam.unitWord, exam.units);
+  const units = exam.label || unitsLabel(exam.unitWord, exam.units);
   return [day && `${day}${time}`, exam.weight !== null && `${exam.weight}% of your grade`, units && up(units), exam.cumulative && "Cumulative"].filter(Boolean).join(" · ");
 }
 /** Made more than 30 minutes ago: look again when the card opens. */
@@ -30,12 +30,21 @@ export function lastCheck(at: number, now: number): string {
   return n <= 0 ? "earlier today" : n === 1 ? "yesterday" : new Date(at).toLocaleDateString("en-US", n < 7 ? { weekday: "long" } : { month: "short", day: "numeric" });
 }
 
+const short = (s: string, n: number) => ((q) => (q.length > n ? `${q.slice(0, n - 2).replace(/[\s,;:(]*\s\S*$/, "")}...` : q))(s.replace(/\s+/g, " ").trim());
 const FROM = { syllabus: "Your syllabus", quiz: "The quiz in D2L", calendar: "Your D2L calendar", announcement: "An announcement", file: "Your class files", student: "You" };
 /** Where a topic was said, in the source's own words (shown on hover). */
 export function saidLine(t: MapTopic): string {
-  const q = t.said.quote.replace(/\s+/g, " ").trim();
-  return q ? `${FROM[t.said.from]}: "${q.length > 260 ? `${q.slice(0, 258).trimEnd()}...` : q}"` : FROM[t.said.from];
+  const q = short(t.said.quote, 260);
+  return q ? `${FROM[t.said.from]}: "${q}"` : FROM[t.said.from];
 }
+/** The quiet line under the topics: which words they were read from. */
+export function sourceLine(m: ExamMap): string {
+  if (!m.source || !m.topics.length) return "";
+  const from = FROM[m.source.from];
+  return `${m.source.from === "student" ? "You said" : `From ${from.slice(0, 1).toLowerCase()}${from.slice(1)}`}: "${short(m.source.quote, 140)}"`;
+}
+/** Who says the line Milo asks about, and that line. */
+export const hintLine = (h: NonNullable<ExamMap["hint"]>): { who: string; quote: string } => ({ who: `${FROM[h.from]} says:`, quote: short(h.quote, 320) });
 /** The address a file opens at: only on the school's own D2L. Null: it doesn't open. */
 export function fileLink(url: string, site: string): string | null {
   if (!url || !/^https?:\/\//.test(site)) return null;

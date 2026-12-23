@@ -64,6 +64,8 @@ export function guess(line: string, key: string): string {
   const number = new RegExp(String.raw`\b${WORD}\s*\d`, "i");
   // "Chapters 1-6 are on the midterm"
   const part = k >= 0 && !number.test(after) && number.test(line.slice(ms[k - 1]?.end ?? 0, ms[k].start)) ? line.slice(ms[k - 1]?.end ?? 0, ms[k].start) : after;
+  // (what a final has beside all of the course is no guess for the whole of it)
+  if (/\b(?:cumulative|comprehensive|everything)\b|\)\s*(?:to|through|-|–)\s*\d/i.test(part)) return "";
   const verb = COVERS.exec(part);
   const tail = verb ? part.slice(verb.index + verb[0].length) : part.replace(/^[^:]*:\s*(?=\p{L}[^:]*$)/u, "");
   const from = number.exec(part)?.index;
@@ -72,10 +74,8 @@ export function guess(line: string, key: string): string {
     const got = say(readPart(` covers ${t}`, false)) || say(readPart(` covers ${t.replace(TURN, "")}`, false));
     if (got) return got;
   }
-  // (what a final has beside all of the course is no guess for the whole of it)
-  if (/\b(?:cumulative|comprehensive|everything)\b|\)\s*(?:to|through|-|–)\s*\d/i.test(part)) return "";
   const first = from === undefined ? null : unitsAt(part, from);
-  if (first) return written({ topics: first.topics, units: first.units[0], label: first.label });
+  if (first && !number.test(part.slice(first.end))) return written({ topics: first.topics, units: first.units[0], label: first.label });
   const u = best(unitsIn(part.replace(TURN, "")).filter((x) => x.word !== "week" || x.units.length > 1));
   if (u) return written({ topics: u.units.map((n) => ({ name: "", detail: "", units: [n] })), units: u, label: "" });
   if (!verb && k >= 0 && !/^\s*[:–-]/.test(after)) return "";
@@ -84,4 +84,25 @@ export function guess(line: string, key: string): string {
   // ("integration by parts" is no more than a word Milo is unsure of; "whatever I decide" is no topic)
   const kept = items.filter((t) => good.includes(t) || (!EMPTY(t.name) && !CAUTION.test(t.name) && !/\b(?:you|your|my|we|our|i|what\w*|this|that|\d+)\b|\bor\b/i.test(t.name)));
   return good.length > 1 && good.length * 3 >= items.length * 2 && good.every((t) => kept.includes(t)) && items.length - kept.length <= 1 ? written({ topics: kept.map((t) => ({ ...t, units: [] })), units: null, label: "" }) : "";
+}
+
+const OFF = /\b(?:pull\w*|leav\w*|drop\w*|skip\w*|remov\w*|omit\w*|forget|ignore|not|no|out|moves? to|moved to|\w+n['’]t)\b/i;
+const ON = /\b(?:add\w*|also|too|fair game|as well|plus)\b/i;
+/** What was read, after a line that may change it: "I'm pulling chapter 7". "" when that line names chapters and doesn't say
+ *  what to do with them. (pure) */
+export function changed(w: Words, line: string): string {
+  // ("Section 7.4 is out" leaves chapter 7 on it)
+  const named = /\d\.\d/.test(line) ? [] : best(unitsIn(line))?.units ?? [];
+  const off = OFF.test(line);
+  if (w.units && named.length) {
+    const mine = w.units.units;
+    if (named.every((n) => mine.includes(n))) {
+      if (!off) return /\bcount\w*|\bemphas\w*|\blight\w*|\bmost\w*/i.test(line) ? written(w) : "";
+    } else if (off || !ON.test(line)) return "";
+    const units = off ? mine.filter((n) => !named.includes(n)) : [...new Set([...mine, ...named])].sort((a, b) => a - b);
+    const added = units.filter((n) => !mine.includes(n)).map((n) => ({ name: "", detail: "", units: [n] }));
+    return written({ topics: [...w.topics.filter((t) => t.units.every((n) => units.includes(n))), ...added], units: { ...w.units, units }, label: "" });
+  }
+  const said = ` ${topicKey(line)} `;
+  return written(off ? { ...w, topics: w.topics.filter((t) => !t.name || !said.includes(` ${topicKey(t.name)} `)) } : w);
 }
