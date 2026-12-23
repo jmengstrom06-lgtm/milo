@@ -6,7 +6,8 @@
 type Run = { t: string; u0: number; u1: number; v: number; size: number; em: number; sp: boolean; n: number };
 type Turn = { cos: number; sin: number; runs: Run[]; space: boolean; seen: Map<string, number[]>; end: { run: Run; c: string; u0: number; u1: number } | null };
 type Word = { t: string; u0: number; u1: number };
-type Line = { v: number; size: number; words: Word[] };
+/** `gutter`: how wide a gap in this line must be to be more than the space between two of its words. */
+type Line = { v: number; size: number; words: Word[]; gutter: number };
 
 /** A gap this wide (in ems) is a space even when none was drawn. */
 const SPACE_EM = 0.12;
@@ -127,7 +128,12 @@ function linesOf(runs: Run[]): Line[] {
     rows[best].runs.push(r);
     rowOf[i] = best;
   }
-  return rows.sort((a, b) => b.v - a.v).map((row) => ({ v: row.v, size: row.size, words: wordsOf(row.runs) }));
+  return rows.sort((a, b) => b.v - a.v).map((row) => {
+    const words = wordsOf(row.runs);
+    // a line stretched to fill its width has wide gaps everywhere: none of them is a column's
+    const gaps = words.slice(1).map((w, i) => w.u0 - words[i].u1).sort((a, b) => a - b);
+    return { v: row.v, size: row.size, words, gutter: Math.max(COLUMN_EM * row.size, gaps.length > 3 ? 1.7 * gaps[gaps.length >> 2] : 0) };
+  });
 }
 
 /** One line's runs, left to right, as words. */
@@ -164,7 +170,7 @@ function inOrder(lines: Line[], depth = 0): string[] {
   // where a right column could start: the places where line after line starts again after a gap
   const edges = new Map<number, number>();
   for (const l of lines) l.words.forEach((w, i) => {
-    if (i && w.u0 - l.words[i - 1].u1 < COLUMN_EM * l.size) return;
+    if (i && w.u0 - l.words[i - 1].u1 < l.gutter) return;
     const k = Math.round(w.u0 / 3);
     edges.set(k, (edges.get(k) ?? 0) + 1);
   });
@@ -174,7 +180,7 @@ function inOrder(lines: Line[], depth = 0): string[] {
   const tries = [...often, ...marks].map((k) => k * 3);
   let best: { from: number; to: number; x: number; score: number } | null = null;
   for (const x of tries) {
-    const side: Side = (l, w) => (w.u0 >= x - 3 ? 1 : w.u1 <= x + 1.5 - COLUMN_EM * l.size ? -1 : 0);
+    const side: Side = (l, w) => (w.u0 >= x - 3 ? 1 : w.u1 <= x + 1.5 - l.gutter ? -1 : 0);
     for (let i = 0; i < lines.length; ) {
       if (lines[i].words.some((w) => !side(lines[i], w))) { i++; continue; }
       let j = i;
