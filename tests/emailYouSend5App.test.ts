@@ -44,7 +44,15 @@ const press = async (w: World, text: string, wait = 6_000) => {
 
 describe("R5: the calendar takes a yes that adds a time", () => {
   // ("ok tonight at 8" is pinned on parseAnswer only: in the app the leading "ok" is taken off before it, on main too)
-  it.each(["yes, tomorrow at 5", "yes add it for tomorrow", "Sure, I don't see why not", "yes don't stop"])("'%s'", async (line) => {
+  // (email polish P2 wins: a yes with another day or time adds nothing yet and asks with the new one)
+  it.each(["yes, tomorrow at 5", "yes add it for tomorrow"])("'%s' asks '... instead?' first", async (line) => {
+    const w = await world();
+    await press(w, "add dinner to my calendar friday at 7");
+    await press(w, line);
+    expect(w.calls("g_event_add"), roads(w)).toEqual([]);
+    expect(w.calls("say").filter((a) => /instead\?/i.test(String(a[0]))).length, roads(w)).toBe(1);
+  });
+  it.each(["Sure, I don't see why not", "yes don't stop"])("'%s'", async (line) => {
     const w = await world();
     await press(w, "add dinner to my calendar friday at 7");
     await press(w, line);
