@@ -3,6 +3,8 @@
 
 /** "Send it", or anything else that asks Milo to send: the one answer. */
 export const SEND_IS_YOURS = "I leave sending to you, so nothing goes out by mistake. It's ready in Gmail: just press Send.";
+/** "Send it" while the email is still being written. */
+export const STILL_WRITING_LINE = "I'm still writing it. When it opens, look it over and press Send.";
 export const NO_DRAFT_LINE = "I don't have an email ready. Tell me who it's for and what to say.";
 export const OPEN_BLANK_LINE = "Your email is open in Gmail. Add the address, look it over, then press Send when you're happy with it.";
 /** `who` = "you" or the address(es). */

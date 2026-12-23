@@ -50,6 +50,34 @@ export async function frontWindow(): Promise<{ app: string; title: string; frame
   return { app, title: "", frame: null };
 }
 
+/** The window a click at this point would land in: its app and title, front to back, never one of Milo's own. An open
+ *  menu or popover counts only for `front` (other apps' overlays are see-through). Null = nothing there, or unknown. */
+const WINDOW_AT = `function run(argv) {
+  ObjC.import("CoreGraphics");
+  const x = Number(argv[0]), y = Number(argv[1]);
+  const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID));
+  for (let i = 0; i < list.count; i++) {
+    const w = ObjC.deepUnwrap(list.objectAtIndex(i));
+    const b = w.kCGWindowBounds;
+    if (!b || w.kCGWindowAlpha === 0 || String(w.kCGWindowOwnerPID) === argv[2]) continue;
+    if (w.kCGWindowLayer !== 0 && w.kCGWindowOwnerName !== argv[3]) continue;
+    if (x >= b.X && x < b.X + b.Width && y >= b.Y && y < b.Y + b.Height) return JSON.stringify({ app: w.kCGWindowOwnerName || "", title: w.kCGWindowName || "" });
+  }
+  return "";
+}`;
+export async function windowAt(x: number, y: number, front: string): Promise<{ app: string; title: string } | null> {
+  if (process.platform !== "darwin") return null;
+  const out = await new Promise<string>((resolve) =>
+    execFile("osascript", ["-l", "JavaScript", "-e", WINDOW_AT, String(Math.round(x)), String(Math.round(y)), String(process.pid), front], { timeout: 2500 }, (err, o) => resolve(err ? "" : String(o).trim()))
+  );
+  try {
+    const w = JSON.parse(out) as { app?: unknown; title?: unknown };
+    return { app: String(w.app ?? ""), title: String(w.title ?? "") };
+  } catch {
+    return null;
+  }
+}
+
 // ---- the watcher -----------------------------------------------------------------------
 
 let timer: NodeJS.Timeout | null = null;

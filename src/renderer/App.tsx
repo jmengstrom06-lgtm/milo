@@ -32,8 +32,8 @@ import { setSounds, sfx, soundsOn } from "./sfx";
 import ToolPanel, { SavedTool, loadTools, saveTools } from "./ToolPanel";
 import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
-import { NO_DRAFT_LINE, SEND_IS_YOURS } from "../main/emailWho";
-import { CANT_WRITE_LINE, MAIL_SEND_LINE, SEND_PLAIN_LINE } from "../main/commit";
+import { NO_DRAFT_LINE, SEND_IS_YOURS, STILL_WRITING_LINE } from "../main/emailWho";
+import { HANDS_OFF_LINE, MAIL_SEND_LINE, SEND_PLAIN_LINE } from "../main/commit";
 import { putsOff, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
 import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, type DecideState } from "./decide";
 import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
@@ -2055,7 +2055,7 @@ export default function App() {
       }
       // Finished.
       // (the email lines are said whole; a ready email is one "send it" can mean)
-      if (r.text === MAIL_SEND_LINE || r.text === CANT_WRITE_LINE || r.text === SEND_PLAIN_LINE) {
+      if (r.text === MAIL_SEND_LINE || r.text === HANDS_OFF_LINE || r.text === SEND_PLAIN_LINE) {
         if (r.text === MAIL_SEND_LINE) lastDraftAt.current = Date.now();
         setMood("happy");
         await say(r.text, { full: true });
@@ -2224,7 +2224,7 @@ export default function App() {
     bb("send_it", { sure, draft: !!draft });
     if (sure) {
       endAnswer("send_it");
-      say(draft || writing ? SEND_IS_YOURS : NO_DRAFT_LINE).then(() => setBubble(null));
+      say(writing ? STILL_WRITING_LINE : draft ? SEND_IS_YOURS : NO_DRAFT_LINE).then(() => setBubble(null));
     }
     return true;
   };
@@ -2354,7 +2354,7 @@ export default function App() {
         jobSaid.current = key;
         if (j.status === "done") {
           // (no party for a job with a step he couldn't do)
-          const skipped = !!j.summary && (j.summary.includes(CANT_WRITE_LINE) || j.summary.includes(SEND_PLAIN_LINE));
+          const skipped = !!j.summary && (j.summary.includes(HANDS_OFF_LINE) || j.summary.includes(SEND_PLAIN_LINE));
           const mail = !!j.summary?.includes(MAIL_SEND_LINE);
           if (mail) lastDraftAt.current = Date.now();
           if (!skipped) sfx.success();
@@ -4228,6 +4228,11 @@ export default function App() {
     show({ fill: sweepFill.current });
     say(sweepFill.current ? "Reading the page." : "Reading the page. I'll show you each answer and how I got it.").then(() => setBubble(null));
 
+    // the student's mail came to the front: he touches nothing in it, and the whole sweep stops there
+    let handsOff = false;
+    const keptOff = (r: { ok: boolean; text?: string }) => {
+      if (!r.ok && r.text === HANDS_OFF_LINE) handsOff = sweepStop.current = true;
+    };
     const ask = lastAsk.current; // "...and fill in Jake for the name": the whole request goes with the plan
     // where to start: the student's place, moved up only to the start of the set (never the top of a long doc);
     // the top only for "go back over it"
@@ -4245,6 +4250,7 @@ export default function App() {
         setMood("pointing");
         const r = await window.milo.sweepFill(it);
         filled = r.ok;
+        keptOff(r);
         if (r.ok) sfx.tick();
       }
       const prev = results.findIndex((r) => r.label === it.label);
@@ -4278,7 +4284,7 @@ export default function App() {
           show({ status: "scrolling" });
           setBox(null);
           const p = at as { x: number; y: number };
-          await window.milo.sweepFill({ label: "next", work: "", answer: "", box: { x: 0, y: 0, width: 0, height: 0 }, kind: "choose", point: null, screen: p });
+          keptOff(await window.milo.sweepFill({ label: "next", work: "", answer: "", box: { x: 0, y: 0, width: 0, height: 0 }, kind: "choose", point: null, screen: p }));
           await sleep(700);
         },
         stopped: () => sweepStop.current,
@@ -4299,6 +4305,13 @@ export default function App() {
       // start where they are; a picked area never scrolls; "1 through 13" stops at 13
       { fill: sweepFill.current, start: fromTop ? "top" : "here", noScroll: areaOn.current, range: wantedRange(ask) }
     );
+    if (handsOff) {
+      setBox(null);
+      setMood("idle");
+      show({ status: "stopped" });
+      await say(HANDS_OFF_LINE, { full: true });
+      return setBubble(null);
+    }
     if (out.stopped) return show({ status: "stopped" });
     if (out.error) {
       setMood("idle");

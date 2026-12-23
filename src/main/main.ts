@@ -60,7 +60,7 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { askAddressLine, draftsLine, OPEN_BLANK_LINE, readyLine, selfEmail, SEND_IS_YOURS, whoTo } from "./emailWho";
-import { asksMayISend, CANT_WRITE_LINE, isAppSendKey, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, MAIL_SEND_LINE, namesSend, onMailSite, writesMail } from "./commit";
+import { asksMayISend, cantTell, claimsSent, HandsOff, holdsDraft, isDesktopMail, isMailSite, isMailWindow, safeInMail, MAIL_SEND_LINE, SEND_PLAIN_LINE, type Window as ScreenWindow } from "./commit";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
@@ -118,7 +118,7 @@ import { setStudentContext, type StudentContext } from "./studentContext";
 import { checklist, problems, type FixKind, type Probe } from "./checkup";
 import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
-import { activeTab, frontWindow } from "./focus";
+import { activeTab, frontWindow, windowAt } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
 import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
@@ -1214,7 +1214,12 @@ ipcMain.handle("milo:task", (_e, task: string) => doTask(String(task ?? "")));
 // ---------- jobs: long tasks that finish (jobs.ts) ----------
 let jobAbort = false;
 const jobDeps: JobDeps = {
-  doTask: (t) => doTask(t),
+  // (a job's steps are the AI's words: their instant keys are checked like any other key it chose)
+  doTask: async (t) => {
+    const r = await doTask(t, true);
+    return { ...r, wroteMail: taskMail.wrote };
+  },
+  mailInFront: () => mailInFront(),
   // What's on screen now. shot:false = just read the page (fast, free); shot:true = also a screenshot.
   look: async (opts = {}) => {
     const front = await frontApp().catch(() => "");
@@ -1371,6 +1376,7 @@ ipcMain.handle("milo:google-draft", async (_e, request: string, opts?: { blank?:
       } catch {
         await openUrl(url).catch(() => {});
       }
+      mailOpenedAt = Date.now();
       did({ kind: "email_draft", title: `Wrote an email to ${to || "(no address yet)"}: "${subject}" (open in Gmail)`, link: url, noUndo: "It's open in Gmail, not sent. Close that window to throw it away.", proof: { level: "confirmed", how: "Opened it in Gmail, ready for you to check and send." } });
       track("email_compose_web", { to: !!to });
       return { ok: true, opened: true, link: url, linkLabel: "Open in Gmail", to, subject, body, text: to ? readyLine(said) : OPEN_BLANK_LINE };
@@ -2231,9 +2237,68 @@ ipcMain.handle("milo:feed-connect", async (_e, given?: string) => {
   const r = await fetchFeed(url);
   return r.ok ? { ok: true as const, url, text: r.text } : { ok: false as const, reason: "bad_feed" as const, text: r.text };
 });
+// ---------- his hands stay out of the student's email ----------
+// Every click, typing and key that an AI aimed goes through clickAt, typeAt or keysAt: each looks at what is in front
+// right before it acts, and throws HandsOff (nothing is touched) when that is the student's mail.
+let mailOpenedAt = 0; // when he last opened an email draft or a mail page
+/** Email in the task that is running: has text really gone into one, was a mail page opened? */
+let taskMail = { wrote: false, opened: false };
+/** An address he opened himself. */
+function openedPage(url: string) {
+  if (isMailSite(url)) mailOpenedAt = Date.now();
+  if (holdsDraft(url)) taskMail.wrote = true;
+}
+async function inFront() {
+  const win = await frontWindow();
+  const app = win?.app || (await frontApp());
+  const tab = await activeTab(app);
+  return { app, title: win?.title || tab?.title || "", url: tab?.url ?? "", frame: win?.frame ?? null };
+}
+/** (a browser that can't be read is mail only in the 10 minutes after he opened a mail page in it) */
+function isMail(w: ScreenWindow) {
+  return isMailWindow(w) || (cantTell(w) && Date.now() - mailOpenedAt < 10 * 60e3);
+}
+async function mailInFront() {
+  return isMail(await inFront());
+}
+/** Stops at mail. `at` = where a click would land: outside the window in front it is judged by the window it hits. */
+async function keepOffMail(at?: { x: number; y: number }) {
+  const w = await inFront();
+  let mail = isMail(w);
+  const f = w.frame;
+  const inside = !!f && !!at && at.x >= f.x && at.x < f.x + f.w && at.y >= f.y && at.y < f.y + f.h;
+  // (Milo's own window lets the click through to what is behind it)
+  if (at && (!inside || /^(Electron|Milo)$/i.test(w.app)) && (!mail || f)) {
+    const menuBar = mail && at.y < screen.getPrimaryDisplay().workArea.y; // (the menu bar is the mail app's own)
+    const hit = menuBar ? null : await windowAt(at.x, at.y, w.app);
+    mail = menuBar || (!!hit && (isMail(hit) || (mail && hit.app === w.app && !hit.title)));
+  }
+  if (mail) {
+    bb("task", "mail_hands_off", { app: w.app, click: !!at });
+    throw new HandsOff();
+  }
+}
+async function clickAt(x: number, y: number, count = 1) {
+  await keepOffMail({ x, y });
+  await click(x, y, count);
+}
+async function typeAt(text: string) {
+  await keepOffMail();
+  await typeText(text);
+}
+async function keysAt(keys: string) {
+  if (!safeInMail(keys)) await keepOffMail();
+  await pressKeys(keys);
+}
+/** The Chrome helper's keys: it reads the page and stops at Send itself. They must only never reach a desktop mail app. */
+async function pageKeys(keys: string) {
+  if (isDesktopMail(await frontApp())) throw new HandsOff();
+  await pressKeys(keys);
+}
+
 /** One computer task, start to finish (instant commands, then the web helper, then screen mode).
  *  The job engine (jobs.ts) calls this for each step of a long task. */
-async function doTask(task: string) {
+async function doTask(task: string, byAI = false) {
   if (taskRunning) {
     // A new command replaces the old one (like a person would): stop it, then do this.
     taskAbort = true;
@@ -2243,6 +2308,7 @@ async function doTask(task: string) {
   }
   taskRunning = true;
   taskAbort = false;
+  taskMail = { wrote: false, opened: false };
   // Milo must never hold the keyboard while he works, or his typing lands in his own window.
   overlay?.setFocusable(false);
   overlay?.blur();
@@ -2281,20 +2347,21 @@ async function doTask(task: string) {
         history.push(`Opened the ${q.app} app`);
         newTabJustOpened = false;
       } else if (q.kind === "url") {
-        if (newTabJustOpened) {
+        if (newTabJustOpened && !(await mailInFront())) {
           // Use the empty tab we just made instead of opening another one.
-          await pressKeys("cmd+l");
-          await typeText(q.url);
-          await pressKeys("enter");
+          await keysAt("cmd+l");
+          await typeAt(q.url);
+          await keysAt("enter");
           await sleep(1300);
         } else {
           await openUrl(q.url);
         }
+        openedPage(q.url);
         history.push(`Opened ${q.url} in the browser`);
         newTabJustOpened = false;
       } else if (q.kind === "type") {
         await sleep(250);
-        await typeText(q.text);
+        await typeAt(q.text);
         history.push(`Typed "${q.text.slice(0, 80)}"`);
         newTabJustOpened = false;
       } else if (q.kind === "quit") {
@@ -2310,7 +2377,8 @@ async function doTask(task: string) {
         // Keys go to the app you mean: make the browser the active app first (not just its window).
         const fr = await frontApp().catch(() => "");
         if (q.browser && fr) await activateApp(fr);
-        await pressKeys(q.keys);
+        // (the student's own "undo" or "next tab" is their key, in mail too: none of these can send)
+        await (byAI ? keysAt : pressKeys)(q.keys);
         history.push(`Pressed ${q.keys} (${q.say})`);
         newTabJustOpened = q.keys === "cmd+t";
         await sleep(q.keys === "cmd+n" ? 450 : 150);
@@ -2320,7 +2388,7 @@ async function doTask(task: string) {
     taskRunning = false;
     overlay?.setFocusable(true);
     globalShortcut.unregister("Escape");
-    return { ok: false, text: (err as Error).message };
+    return err instanceof HandsOff ? { ok: true, status: "done", text: err.message } : { ok: false, text: (err as Error).message };
   }
   if (quick.steps.length) {
     // Hand the rest back to the renderer: it decides if it's homework ("…and solve the problem")
@@ -2351,8 +2419,10 @@ async function doTask(task: string) {
         history,
         (st) => sendStep({ say: st.say, action: st.action, point: st.screenPt ? { x: st.screenPt.x - wa.x, y: st.screenPt.y - wa.y } : null }),
         () => taskAbort,
-        pressKeys
+        pageKeys,
+        taskMail
       );
+      if (taskMail.opened) mailOpenedAt = Date.now();
       if (w.status === "done" || w.status === "ask" || w.status === "stopped") return { ok: true, status: w.status, text: w.text, replayed: "replayed" in w ? !!w.replayed : false };
       // a sign-in, 2-step code or "are you human" check: the student's part
       if (w.status === "blocked") return { ok: true, status: "blocked", text: w.text };
@@ -2368,7 +2438,6 @@ async function doTask(task: string) {
       const { shot } = cap;
       const small = toJpeg(shot.full, 1568);
       const k = small.k * shot.pxPerPt; // screenshot px per screen point
-      const writing = writesMail(task.split("\n")[0]); // (the task itself writes, replies to or forwards an email)
       const r = await nextActions(small.b64, small.size, task, history);
       if (taskAbort) return { ok: true, status: "stopped", text: "Stopped!" };
       if (!r.ok) return r;
@@ -2382,19 +2451,13 @@ async function doTask(task: string) {
           a.x !== undefined && a.y !== undefined ? { x: shot.bounds.x + a.x / k, y: shot.bounds.y + a.y / k } : null;
         const overlayPt = screenPt ? { x: screenPt.x - shot.workArea.x, y: screenPt.y - shot.workArea.y } : null;
 
-        if (a.action === "done") return { ok: true, status: "done", text: writing && (await frontIsMail()) ? CANT_WRITE_LINE : a.text || a.say || "Done." };
-        // (a writing task never types on mail here, so at Send there is nothing of his to call ready)
-        const atSend = writing ? SEND_PLAIN_LINE : MAIL_SEND_LINE;
-        if (a.action === "ask" && asksMayISend(a.text || a.say || "") && (await frontIsMail())) return { ok: true, status: "done", text: atSend };
-        if (a.action === "ask") return { ok: true, status: "ask", text: a.text || a.say || "Should I go ahead?" };
-        // On a mail site: never Send (a send key, or a click or Enter / Space step that says "send"), and a task that
-        // writes an email never clicks, types or presses Enter / Space there. Opening an app or address runs.
-        const clicks = a.action === "click" || a.action === "double_click";
-        const presses = a.action === "key" && keyPresses(a.keys ?? "");
-        const appSend = a.action === "key" && isAppSendKey(a.keys ?? "", await frontApp().catch(() => ""));
-        const sends = a.action === "key" ? appSend || keyHasSendMod(a.keys ?? "") || (presses && namesSend(a.say)) : clicks && namesSend(a.say);
-        const writes = writing && (clicks || presses || a.action === "type");
-        if ((sends || writes) && (await frontIsMail())) return { ok: true, status: "done", text: sends ? atSend : CANT_WRITE_LINE };
+        if (a.action === "done" || a.action === "ask") {
+          const words = a.text || a.say || (a.action === "done" ? "Done." : "Should I go ahead?");
+          // Email: "ready" only when text of his is really in one. On mail he never asks to send, nor says it was sent.
+          if (a.action === "done" && taskMail.wrote) return { ok: true, status: "done", text: MAIL_SEND_LINE };
+          if ((claimsSent(words) || (a.action === "ask" && asksMayISend(words))) && (await mailInFront())) return { ok: true, status: "done", text: taskMail.wrote ? MAIL_SEND_LINE : SEND_PLAIN_LINE };
+          return { ok: true, status: a.action, text: words };
+        }
 
         // Don't repeat the exact same non-click action from the last round: it already happened.
         const sig = `${a.action}|${a.app ?? ""}|${a.url ?? ""}|${a.keys ?? ""}|${a.text ?? ""}`;
@@ -2430,13 +2493,14 @@ async function doTask(task: string) {
           case "open_url":
             if (!a.url || !/^https?:\/\//.test(a.url)) throw new Error("Bad URL");
             await openUrl(a.url);
+            openedPage(a.url);
             history.push(`Opened ${a.url}`);
             changesScreen = true;
             break;
           case "click":
           case "double_click":
             if (!screenPt) throw new Error("Click without a point");
-            await click(screenPt.x, screenPt.y, a.action === "double_click" ? 2 : 1);
+            await clickAt(screenPt.x, screenPt.y, a.action === "double_click" ? 2 : 1);
             typeTarget = screenPt;
             history.push(`${a.action === "click" ? "Clicked" : "Double-clicked"} at (${a.x}, ${a.y}): ${a.say}`);
             await sleep(180);
@@ -2446,15 +2510,15 @@ async function doTask(task: string) {
             // If Milo's own window somehow has the keyboard, click the box again before typing.
             const front = await frontApp();
             if (/^(Electron|Milo)$/i.test(front) && typeTarget) {
-              await click(typeTarget.x, typeTarget.y);
+              await clickAt(typeTarget.x, typeTarget.y);
               await sleep(200);
             }
-            await typeText(a.text ?? "");
+            await typeAt(a.text ?? "");
             history.push(`Typed "${(a.text ?? "").slice(0, 80)}"`);
             break;
           }
           case "key":
-            await pressKeys(a.keys ?? "");
+            await keysAt(a.keys ?? "");
             history.push(`Pressed ${a.keys}`);
             changesScreen = /^(enter|return|cmd\+(t|n|w|l|tab)|cmd\+shift\+t|ctrl\+tab)$/i.test((a.keys ?? "").trim());
             await sleep(changesScreen ? 500 : 120);
@@ -2485,20 +2549,14 @@ async function doTask(task: string) {
     }
     return { ok: true, status: "done", text: COULDNT.ranOut, unsure: true };
   } catch (err) {
+    // (the draft he opened already holds the text: it is ready, there is nothing to ask for)
+    if (err instanceof HandsOff) return { ok: true, status: "done", text: taskMail.wrote ? MAIL_SEND_LINE : err.message };
     return { ok: false, text: (err as Error).message };
   } finally {
     taskRunning = false;
     overlay?.setFocusable(true);
     globalShortcut.unregister("Escape");
   }
-}
-
-/** Is a mail site in front (the browser tab's address, or a browser window's title)? */
-async function frontIsMail() {
-  const app = await frontApp().catch(() => "");
-  const tab = await activeTab(app).catch(() => ({ url: "", title: "" }));
-  const win = await frontWindow().catch(() => ({ title: "" }));
-  return onMailSite(tab.url, win.title || tab.title, app);
 }
 
 // ---------- worksheet sweep -------------------------------------------------------------
@@ -2556,14 +2614,14 @@ ipcMain.handle(
     applyClickable();
     try {
       await sleep(60);
-      await click(item.screen.x, item.screen.y);
+      await clickAt(item.screen.x, item.screen.y);
       await sleep(item.kind === "type" ? 150 : item.kind === "select" ? 350 : 220); // let a radio/checkbox register before moving on
       if (item.kind === "select") {
         // a real menu jumps to what you type and Return picks it; a custom-drawn list ignores that and stays
         // open, so then find the option on screen and click it
-        await typeText(item.answer);
+        await typeAt(item.answer);
         await sleep(150);
-        await pressKeys("return");
+        await keysAt("return");
         await sleep(250);
         const cap = await captureScreen();
         let at: { x: number; y: number } | null = null;
@@ -2573,11 +2631,11 @@ ipcMain.handle(
           const k = small.k * cap.shot.pxPerPt;
           if (p) at = { x: cap.shot.bounds.x + p.x / k, y: cap.shot.bounds.y + p.y / k };
         }
-        if (at) await click(at.x, at.y);
+        if (at) await clickAt(at.x, at.y);
       }
       if (item.kind === "type") {
-        await pressKeys("cmd+a"); // replace anything already in the box
-        await typeText(item.answer);
+        await keysAt("cmd+a"); // replace anything already in the box
+        await typeAt(item.answer);
         await sleep(80);
       }
       return { ok: true };

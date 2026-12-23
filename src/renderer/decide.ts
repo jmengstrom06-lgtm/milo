@@ -299,10 +299,12 @@ const REFUSED = /\bnot\b|(?<!\bca)n't\b|\bnever\b|\bstop\b/;
 const DELAYED = /\bcan't\b|\bwait\b|\bhold on\b|\bhang on\b|\blater\b|\btomorrow\b|\btonight\b|\bin (?:an hour|a minute|a bit)\b/;
 /** ("not yet" is a refusal word too) */
 const ALSO_HELD = /\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|add|tell)\b/;
-const noWhyNot = (t: string) => t.replace(/\bwhy not\b/g, ""); // ("sure, why not" is a yes)
+/** Words with a "not" in them that refuse nothing: "sure, why not", "yes, I don't mind", "yeah, not a problem". */
+const HARMLESS_NOT = /\bwhy not\b|\b(?:do not|don't) (?:mind|worry)\b(?! about (?!(?:it|that)\b))|\bnot (?:a|an) (?:big )?(?:problem|issue|deal|bother)\b/g;
+const sansHarmless = (t: string) => t.replace(HARMLESS_NOT, "");
 /** Does the line put it off or refuse it? (pure) */
 export const putsOff = (text: string): boolean => {
-  const t = noWhyNot(text.toLowerCase().replace(/[’‘]/g, "'"));
+  const t = sansHarmless(text.toLowerCase().replace(/[’‘]/g, "'"));
   return REFUSED.test(t) || DELAYED.test(t);
 };
 
@@ -319,7 +321,7 @@ export function parseAnswer(text: string): "yes" | "no" | null {
   if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(t)) return null;
   if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t)) return "no";
   if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) {
-    const rest = noWhyNot(t);
+    const rest = sansHarmless(t);
     if (REFUSED.test(rest)) return "no";
     return DELAYED.test(rest) || ALSO_HELD.test(rest) ? null : "yes";
   }

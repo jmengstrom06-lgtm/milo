@@ -33,14 +33,25 @@ export const TURN_IN_LINE = "It's all filled in and open for you. Look it over a
 /** The mail sites, by host and path (any /owa is Outlook on a school's or company's own server; .mcas.ms is a
  *  school's proxy in front of it; Outlook's calendar is not mail). */
 const MAIL_SITE = /^https?:\/\/(?:mail\.google\.com|(?:outlook\.(?:live|office|office365)\.com|outlook\.cloud\.microsoft)(?:\.mcas\.ms)?(?!\/calendar)|(?:[\w-]+\.)*mail\.yahoo\.com|mail\.(?:aol|protonmail)\.com|mail\.proton\.me|(?:(?:www|beta)\.)?icloud\.com\/mail|(?:www\.)?outlook\.com(?:\.mcas\.ms)?\/mail|[\w.-]+(?::\d+)?\/owa)(?![\w.-])/i;
-// (a browser's title when its address can't be read: it ENDS in the mail site's name)
-const MAIL_TITLE = /[-|\u2013\u2014]\s*(?:gmail|outlook|yahoo mail|icloud mail|aol mail|proton ?mail)$/i;
-const BROWSER_TAIL = /\s[-\u2013\u2014]\s(?:google chrome|chromium|mozilla firefox|firefox|microsoft edge|safari|brave|arc|opera|vivaldi)(?:\s[-\u2013\u2014]\s.*)?$/i;
-const BROWSER = /^(?:google chrome|chromium|safari|firefox|arc|microsoft edge|brave browser|opera|vivaldi|dia)$/i;
+// (a browser's title when its address can't be read: it ENDS in the mail site's name, or, on a school's own Gmail, in
+// "jake@tcu.edu - Texas Christian University Mail")
+const MAIL_TITLE = /(?:[-|\u2013\u2014]\s*(?:gmail|outlook|yahoo mail|icloud mail|aol mail|proton ?mail)|\S+@\S+\s+[-\u2013\u2014]\s+.{1,60}\bmail)$/i;
+const BROWSER_NAMES = String.raw`google chrome(?: (?:beta|dev|canary))?|chromium|mozilla firefox|firefox(?: developer edition)?|microsoft edge|safari(?: technology preview)?|brave(?: browser)?|arc|opera|vivaldi|dia|zen(?: browser)?|orion|duckduckgo|comet|chatgpt atlas`;
+const BROWSER_TAIL = new RegExp(String.raw`\s[-\u2013\u2014]\s(?:${BROWSER_NAMES})(?:\s[-\u2013\u2014]\s.*)?$`, "i");
+const BROWSER = new RegExp(`^(?:${BROWSER_NAMES})$`, "i");
+/** Milo's helper cuts a window title here: a cut title has lost its end, so it says nothing about the site. */
+const TITLE_CUT = 120;
 // (anything that starts with "Send", and "Schedule send"; never "Send feedback" or what only opens options)
 const SEND_BUTTON = /^(?:send\b(?!(?: more)? (?:feedback|options)\b)|schedule send\b)/i;
 export const MAIL_SEND_LINE = "Your email is ready. I leave sending to you, so look it over and press Send.";
-export const CANT_WRITE_LINE = "I can't write in your email this way. Tell me who it's for and what to say, and I'll open a draft for you.";
+/** With the mouse and keyboard he never works inside the student's email. */
+export const HANDS_OFF_LINE = "I don't click or type inside your email this way. If you want an email written, tell me who it's for and what to say, and I'll open a draft for you.";
+/** Thrown instead of a click, typing or a key when mail is what it would land in. */
+export class HandsOff extends Error {
+  constructor() {
+    super(HANDS_OFF_LINE);
+  }
+}
 
 /** At Send, when this task wrote nothing: sending is theirs, with no claim that Milo wrote it. */
 export const SEND_PLAIN_LINE = "I leave sending to you, so look it over and press Send when you're happy with it.";
@@ -52,8 +63,9 @@ export const holdsDraft = (url: string) => isMailSite(url) && /[?&](?:su|subject
 export const isMailSite = (url: string) => MAIL_SITE.test(url ?? "");
 /** Is this a button that sends an email, on a mail site? (pure) */
 export function sendsEmail(label: string, url: string): boolean {
-  const l = (label ?? "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
-  return isMailSite(url) && SEND_BUTTON.test(l);
+  // (an icon or another sign before the word, and a shortcut or an arrow after it, are not part of it)
+  const l = (label ?? "").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}]+/u, "").replace(/\s*\([^()]*\)\s*$/, "").replace(/[^\p{L}\p{N}]+$/u, "");
+  return isMailSite(url) && (SEND_BUTTON.test(l) || /(?:&|\band)\s*send$/i.test(l));
 }
 /** Cmd / Ctrl / Super / Meta + Enter, or Alt / Option + S: sends from anywhere in a compose. (pure) */
 export function keyHasSendMod(keys: string): boolean {
@@ -74,27 +86,29 @@ export const asksMayISend = (q: string) =>
   (q ?? "")
     .split(/(?<=[.!?])\s+/)
     .some((s) => s.trim().endsWith("?") && /\b(?:send|sent)\b(?! feedback)/i.test(s) && !/\b(?:who|whom|what|which|where|when|how|why)\b.*\b(?:send|sent)\b/i.test(s));
-// Mail in its own window: an installed web app, or a desktop mail app (the app's whole name).
-const MAIL_APP = /^(?:(?:gmail|outlook|yahoo mail|icloud mail)(?: \(pwa\))?|mail|microsoft outlook|spark(?: desktop)?|airmail(?: \d)?|thunderbird|superhuman|mimestream|canary mail)$/i;
-/** Cmd+Shift+D sends in Apple Mail (and in mail apps that follow it). (pure) */
-export const isAppSendKey = (keys: string, app: string) => {
-  const k = keys.toLowerCase().split(/[\s+-]+/);
-  return MAIL_APP.test(app ?? "") && k.includes("d") && k.includes("shift") && k.some((p) => /^(cmd|command|meta|super|\u2318)$/.test(p));
-};
-/** Screen mode: is mail really in front? A mail app; else the tab's address; without one, a browser window's title. (pure) */
-export const onMailSite = (url: string, title: string, app: string) => MAIL_APP.test(app ?? "") || (url ? isMailSite(url) : BROWSER.test(app ?? "") && MAIL_TITLE.test((title ?? "").replace(BROWSER_TAIL, "").trim()));
-export const namesSend = (say: string) => /\bsend\b(?! feedback)/i.test(say ?? "");
-// Where a command can begin: the start of the task, or after "and" / "then" / a stop.
-const BEGINS = String.raw`(?:^|[,.;]|\b(?:and|then)\b)\s*(?:(?:hey|ok|okay|milo|please|can you|could you|now|go ahead and)\b[ ,]*)*`;
-const EMAIL_FORMS = [
-  String.raw`e-?mail (?!address\b|etiquette\b|list\b)(?=\S)`,
-  String.raw`reply(?: all)?(?: to\b|$)`,
-  String.raw`respond to\b.*\be-?mails?\b`,
-  String.raw`forward (?=\S)`,
-  String.raw`write back\b`,
-  String.raw`(?:write|draft|send|compose)(?: up)?(?: me)?(?: an?| the)?(?: new| quick| short)? (?:e-?mail|reply)\b`,
-  String.raw`(?:shoot|drop) \S+(?: \S+)? an? (?:e-?mail|line)\b`,
+/** Does this sentence say that an email went out just now ("I sent it", "Email sent!", "It's on its way")? Not one that
+ *  tells when or by whom an older one was sent. (pure) */
+const OLDER = String.raw`(?! (?:it |them |this |that |you )?(?:by|from|on|at|yesterday|last|earlier|this (?:morning|week)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d)| (?:folder|mail|items|box|messages|e-?mails)\b| to (?:you|me)\b)`;
+const CLAIMS_SENT = [
+  /\bI(?:['\u2019]ve| have)?(?: (?:just|already|now|successfully|went ahead and|wrote and))* (?:sent|e-?mailed|replied|responded|forwarded)\b/i,
+  new RegExp(String.raw`(?:^|[.!?,;:]|\b(?:and|then)\b)[^\p{L}\p{N}]*(?:sent\b|sending (?:it|this|the|your|now)\b)${OLDER}`, "iu"),
+  new RegExp(String.raw`(?:^|[.!?])[^\p{L}\p{N}]*(?:(?:all )?(?:done|set|ok|okay)[^\p{L}\p{N}]+)?(?:e-?mailed|replied|responded|forwarded)\b${OLDER}`, "iu"),
+  new RegExp(String.raw`\b(?:e-?mails?|messages?|reply|response|note|it)(?:['\u2019]s)?(?: (?:is|was|were|has|have|been|got|now|just|already|successfully|all))* (?:sent|delivered|forwarded)\b${OLDER}`, "i"),
+  /\b(?:it|e-?mail|message|reply)(?:['\u2019]s| is| went)(?: now)? (?:on its way|out)\b/i,
 ];
-const WRITES_MAIL = new RegExp(`${BEGINS}(?:${EMAIL_FORMS.join("|")})`, "i");
-/** Does the task itself write, reply to or forward an email? (pure) */
-export const writesMail = (task: string) => WRITES_MAIL.test((task ?? "").trim());
+export const claimsSent = (words: string) => CLAIMS_SENT.some((re) => re.test(words ?? ""));
+
+// Mail in its own window: a mail site installed as an app, or a desktop mail app (the app's whole name).
+const MAIL_WEB_APP = /^(?:gmail|outlook|(?:yahoo|icloud|aol|proton) mail)(?: \(pwa\))?$/i;
+const MAIL_APP = /^(?:(?:[\w.]+ )*mail|microsoft outlook|spark(?: desktop)?|airmail(?: \d)?|thunderbird|superhuman|mimestream|shortwave|missive|mailmate|bluemail|postbox)$/i;
+export type Window = { app: string; title: string; url?: string };
+const address = (w: Window) => (/^[a-z][\w+.-]*:/i.test(w.url ?? "") ? w.url! : ""); // ("missing value" is no address)
+/** Is this window the student's mail? A mail app; else the tab's address; without one, a browser window's title. (pure) */
+export const isMailWindow = (w: Window) =>
+  MAIL_WEB_APP.test(w.app) || MAIL_APP.test(w.app) || (address(w) ? isMailSite(address(w)) : BROWSER.test(w.app) && MAIL_TITLE.test(w.title.replace(BROWSER_TAIL, "").trim()));
+/** Is it a desktop mail app, which a web page's keys must never reach? (pure) */
+export const isDesktopMail = (app: string) => MAIL_APP.test(app) && !MAIL_WEB_APP.test(app);
+/** A browser (or an app that can't be named) with neither an address nor a whole title. (pure) */
+export const cantTell = (w: Window) => (!w.app || BROWSER.test(w.app)) && !address(w) && (!w.title.trim() || w.title.length >= TITLE_CUT);
+/** The only keys he presses with mail in front: they leave it (Cmd+Tab, Cmd+T) or scroll. (pure) */
+export const safeInMail = (keys: string) => /^(?:(?:cmd|command)\+(?:tab|t)|page(?:up|down))$/.test(keys.toLowerCase().replace(/\s+/g, ""));
