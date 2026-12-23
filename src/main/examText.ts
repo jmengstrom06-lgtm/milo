@@ -60,10 +60,11 @@ export function splitTopics(list: string): { name: string; detail: string }[] {
     items = cutAt(s, /,(?!\d{3}(?!\d))/g);
     const last = items.length - 1;
     if (last > 0) {
-      // "price, place and promotion" is three; "x reconciliations, receivables and the allowance method" stays two
+      // "price, place and promotion" is three; "x reconciliations, receivables and the allowance method" stays two, and
+      // so does a pair that shares a word ("file input and output", "consumer and producer surplus"): one side is longer
       const ends = cutAt(items[last], /\s+(?:and|&)\s+/gi);
       const and = items.slice(0, last).some((x) => cutAt(x, /\b(?:and|&)\b/gi).length > 1);
-      if (!and && ends.length === 2 && ends.every((x) => x.trim()) && [...items.slice(0, last), ...ends].every((x) => wordsIn(apart(x).name) <= 3)) items.splice(last, 1, ...ends);
+      if (!and && ends.length === 2 && ends.every((x) => x.trim()) && wordsIn(apart(ends[0]).name) === wordsIn(apart(ends[1]).name) && [...items.slice(0, last), ...ends].every((x) => wordsIn(apart(x).name) <= 3)) items.splice(last, 1, ...ends);
     } else {
       const two = cutAt(s, /\s+and\s+/gi);
       if (two.length === 2 && two.every((x) => x.trim() && wordsIn(apart(x).name) <= 4)) items = two;
