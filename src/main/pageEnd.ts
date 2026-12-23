@@ -100,12 +100,15 @@ function inspect(G: Grid, p: Patch) {
   return { width: (x1 - x0 + 1) / G.scale, height: (y1 - y0 + 1) / G.scale, picture: Math.abs(was - now) > 10 || off > 0.5 * diff.length || full > 0.6 };
 }
 type Seen = ReturnType<typeof inspect>;
-const thin = (s: Seen) => s.width <= THIN || (s.width <= ROUND && s.height <= ROUND);
-const tiny = (s: Seen) => thin(s) || (s.width <= TINY.width && s.height <= TINY.height);
+// (one digit that became another changes only a few strokes: something that small is never called a picture)
+const big = (s: Seen) => s.width >= 40 && s.height >= 14;
+const caret = (s: Seen) => s.width <= 3 && s.height >= 10;
+const scrollBar = (s: Seen) => s.width <= THIN && s.height > 3 * THIN;
+const tiny = (s: Seen) => scrollBar(s) || (s.width <= ROUND && s.height <= ROUND) || (s.width <= TINY.width && s.height <= TINY.height);
 /** a bar that fades in or out over the page, a text cursor: neither new words nor a sign against a distance */
-const floats = (s: Seen) => (s.picture && s.width <= FLOAT.width && s.height <= FLOAT.height) || s.width <= THIN / 4;
-/** words on paper that are others now, not a text cursor or a scroll bar */
-const wordy = (s: Seen) => !s.picture && s.width > THIN / 4 && !(s.width <= THIN && s.height > 3 * THIN);
+const floats = (s: Seen) => caret(s) || (s.picture && big(s) && s.width <= FLOAT.width && s.height <= FLOAT.height);
+/** words on paper that are others now */
+const wordy = (s: Seen) => !(s.picture && big(s)) && !caret(s) && !scrollBar(s);
 const small = (s: Seen, G: Grid) => s.width * s.height * G.scale ** 2 <= PICTURE * G.cols * G.rows * T * T;
 
 /** Is this cell of b (at y) plainly not what a had dy lower? (3 pixels or more) */
