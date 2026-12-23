@@ -144,9 +144,9 @@ contextBridge.exposeInMainWorld("milo", {
     ipcRenderer.on("milo:ask-chunk", h);
     return () => ipcRenderer.removeListener("milo:ask-chunk", h);
   },
-  regionCheck: () => ipcRenderer.invoke("milo:region-check"),
+  regionCheck: (whose?: "tags") => ipcRenderer.invoke("milo:region-check", whose),
   regionRelocate: () => ipcRenderer.invoke("milo:region-relocate"),
-  regionClear: () => ipcRenderer.send("milo:region-clear"),
+  regionClear: (whose?: "tags") => ipcRenderer.send("milo:region-clear", whose),
   feedSource: () => ipcRenderer.invoke("milo:feed-source"),
   regionSet: (box: unknown, label: string, request: string) => ipcRenderer.invoke("milo:region-set", box, label, request),
   refine: (box: unknown, topic: string) => ipcRenderer.invoke("milo:refine", box, topic),
@@ -423,6 +423,10 @@ contextBridge.exposeInMainWorld("milo", {
     return () => ipcRenderer.removeListener("milo:research-event", l);
   },
   sweepPlan: (skip: string[], extra?: string, name?: string, opts?: { run: string; show: boolean }) => ipcRenderer.invoke("milo:sweep-plan", skip, extra, name, opts),
+  sweepStep: (to: "up" | "down" | "back" | "next", at?: unknown, area?: unknown) => ipcRenderer.invoke("milo:sweep-step", to, at, area),
+  sweepRead: (look: number, extra?: string, name?: string) => ipcRenderer.invoke("milo:sweep-read", look, extra, name),
+  sweepDrop: (look?: number) => ipcRenderer.send("milo:sweep-drop", look),
+  tagsSet: (boxes: unknown[]) => ipcRenderer.invoke("milo:region-set", boxes),
   scrollTop: () => ipcRenderer.invoke("milo:scroll-top"),
   sweepFill: (item: unknown, opts?: { next?: boolean }) => ipcRenderer.invoke("milo:sweep-fill", item, opts),
   studySection: (want: unknown, request: string, known: string[]) => ipcRenderer.invoke("milo:study-section", want, request, known),

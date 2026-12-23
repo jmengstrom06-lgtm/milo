@@ -30,8 +30,10 @@ export type SweepItemCore = {
   printed?: boolean;
 };
 export type SweepResult = { label: string; answer: string; filled: boolean };
+/** What the AI read on one screen. `look`: the number of its picture. */
+export type SweepReading<T> = { ok: true; items: T[]; more: boolean; next?: unknown; area?: unknown; look?: number };
 export type SweepDeps<T extends SweepItemCore> = {
-  plan: (skip: string[]) => Promise<{ ok: true; items: T[]; more: boolean; next?: unknown; area?: unknown } | { ok: false; text: string }>;
+  plan: (skip: string[]) => Promise<SweepReading<T> | { ok: false; text: string }>;
   /** click a page's Next / Continue button (one question per page quizzes). Never Submit. */
   next?: (at: unknown) => Promise<void>;
   /** put one answer in (or just show it); true = it went in */
@@ -46,8 +48,10 @@ export type SweepDeps<T extends SweepItemCore> = {
   onPhase?: (phase: "reading" | "checking") => void;
   /** the page has nowhere to type (all answers are shown instead) */
   onReadOnly?: () => void;
+  /** showing answers: from the first reading on, the fast loop takes over (readThrough.ts). Absent = this loop does it. */
+  through?: (first: { look: number; read: SweepReading<T> }, o: { fromTop: boolean }) => Promise<SweepOutcome>;
 };
-export type SweepOutcome = { results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean; /** The read-back that checks the answers landed couldn't run (RC4). */ unchecked?: boolean };
+export type SweepOutcome = { results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean; /** The read-back that checks the answers landed couldn't run (RC4). */ unchecked?: boolean; /** showing: labels after which a part of the page could not be read */ unread?: string[]; /** showing: many of the questions do have somewhere to type */ boxes?: boolean; /** showing: every answer is on the card */ onCard?: boolean };
 export type SweepRange = { from: number; to: number };
 
 /** Is a question inside the area they picked? Its center, with a little slack for a loose box. (pure) */
@@ -115,9 +119,30 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     const ns = items.map((it) => labelNum(it.label)).filter((n) => !isNaN(n));
     return !ns.length || Math.min(...ns) <= first;
   };
+  /** Nowhere to type on this screen (a PDF, a doc in a viewer): the answers are shown. */
+  const nowhere = (items: T[]) => items.filter((it) => it.kind === "none").length >= Math.ceil(items.length * 0.7);
+  const goReadOnly = (data: Record<string, unknown>) => {
+    readOnly = true;
+    opt.fill = false;
+    d.onReadOnly?.();
+    d.log?.("sweep_read_only", data);
+  };
+  /** Showing answers: the fast loop takes it from this reading on. null = it is not for that one. */
+  const through = async (p: Plan, fromTop: boolean): Promise<SweepOutcome | null> => {
+    if (!d.through || !p.ok || !p.items.length || d.stopped()) return null;
+    if (opt.fill) {
+      if (!nowhere(p.items)) return null;
+      goReadOnly({ items: p.items.length });
+    }
+    const { boxes, ...out } = await d.through({ look: p.look ?? 0, read: p }, { fromTop });
+    return { ...out, readOnly: readOnly && !boxes, onCard: true };
+  };
+  let done0: SweepOutcome | null = null; // the fast loop did it all
+  let opening = true; // nothing was filled in yet
   const seekStart = async (): Promise<Plan | null> => {
     if (opt.noScroll) return null;
     const here = await plan0([]);
+    if (opening && (done0 = await through(here, false))) return null;
     if (here.ok && here.items.length && atStart(here.items)) return here;
     if (!here.ok || !here.items.length || !d.up) return await d.top(), null;
     for (let i = 0; i < 10; i++) {
@@ -158,11 +183,14 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
   };
 
   const missed: string[] = [];
+  let none = 0; // screens in a row without a question
   let pagesTurned = 0; // a quiz with a Next button: earlier pages can't be re-checked from the top
   d.onPhase?.("reading");
   let ready: Plan | null = null; // page 0, already read
   if (opt.start === "top") await d.top();
   else ready = await seekStart();
+  if (done0) return done0;
+  opening = false;
   pastRange = false;
   let fromTop = opt.start === "top";
   for (let page = 0; page < max; page++) {
@@ -179,13 +207,10 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
       if (!plan.ok) return { results, missed: [], error: plan.text };
     }
     if (!plan.items.length && page === 0) return { results, missed: [], empty: true };
-    // nowhere to type on this page (a PDF, a doc in a viewer): show every answer instead of failing to fill
-    if (page === 0 && opt.fill && plan.items.filter((it) => it.kind === "none").length >= Math.ceil(plan.items.length * 0.7)) {
-      readOnly = true;
-      opt.fill = false;
-      d.onReadOnly?.();
-      d.log?.("sweep_read_only", { items: plan.items.length });
-    }
+    const fast = page === 0 ? await through(plan, fromTop) : null;
+    if (fast) return fast;
+    // nowhere to type on this page: show every answer instead of failing to fill
+    if (page === 0 && opt.fill && nowhere(plan.items)) goReadOnly({ items: plan.items.length });
     let tried = 0, took = 0;
     const onCard = (it: T) => (byPlace() && it.place !== undefined ? at.get(it.place) : undefined);
     // a question already on the card keeps its label there, before anything on this screen is shown
@@ -205,18 +230,18 @@ export async function sweepCore<T extends SweepItemCore>(dIn: SweepDeps<T>, optI
     }
     // typing went nowhere on the first screen (a viewer that only looks like it has blanks): show answers instead
     if (page === 0 && opt.fill && tried >= 2 && !took) {
-      readOnly = true;
-      opt.fill = false;
       for (const r of results) r.filled = false;
       if (placed) {
         // from here on they are known by their place: page 0 goes on the card again that way
         results.length = 0;
         for (const it of plan.items) if (!it.later) (it.label = freeLabel(it, plan.items)), recordPlace(it, false);
       }
-      d.onReadOnly?.();
-      d.log?.("sweep_read_only", { why: "nothing took", tried });
+      goReadOnly({ why: "nothing took", tried });
     }
     d.log?.("sweep_page", { page, items: plan.items.map((i) => i.label), later: plan.items.filter((i) => i.later).map((i) => i.label), next: !!plan.next });
+    // showing, and 6 screens in a row without a question: done, whatever the pictures say about the page's end
+    none = plan.items.length ? 0 : none + 1;
+    if (!opt.fill && results.length && none >= 6) break;
     if (range && (pastRange || [...seen].some((l) => labelNum(l) >= range.to))) break; // got to the last one they asked for
     if (await d.scroll(plan.area)) continue;
     // the end of this page. One question per page? Check this page took, then Next.
@@ -310,8 +335,11 @@ export function sweepSummary(o: SweepOutcome, fill: boolean): string {
   if (!n) return "I didn't find any questions I could answer on this page.";
   const nums = (xs: string[]) => (xs.length === 1 ? `number ${xs[0]}` : `numbers ${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
   const notFound = !fill && o.unseen?.length ? ` I couldn't find ${nums(o.unseen)} on the page.` : "";
-  if (o.readOnly) return `This page can't be typed into, so ${n === 1 ? "the answer is" : n === 2 ? "both answers are" : `all ${n} answers are`} on the card.${notFound}`;
-  if (!fill) return `Done. ${n} answer${n === 1 ? "" : "s"} on screen for you to type in.${notFound}`;
+  // a part he could not read is said plainly, with the question it comes after
+  const gaps = (o.unread ?? []).map((l) => (l ? `after number ${l}` : "before the first one"));
+  const notRead = !fill && gaps.length ? ` I couldn't read ${gaps.length === 1 ? "the part" : "the parts"} ${gaps.join(" and ")}, so check there.` : "";
+  if (o.readOnly) return `This page can't be typed into, so ${n === 1 ? "the answer is" : n === 2 ? "both answers are" : `all ${n} answers are`} on the card.${notFound}${notRead}`;
+  if (!fill) return `Done. ${n} answer${n === 1 ? "" : "s"} on ${o.onCard ? "the card" : "screen"} for you to type in.${notFound}${notRead}`;
   const unseen = o.unseen?.length ? ` I never saw ${nums(o.unseen)}, so check ${o.unseen.length === 1 ? "it's" : "they're"} answered.` : "";
   const check = o.unchecked ? ` ${COULDNT.readBack}` : "";
   if (!o.missed.length) return unseen || check ? `Filled ${filled}.${unseen}${check}` : `Done. All ${filled} filled in. Give it a quick look before you submit.`;

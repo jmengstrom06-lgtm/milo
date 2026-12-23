@@ -25,8 +25,10 @@ export type Moved<S> = {
   moved: boolean;
   /** points, down is positive; a flip counts as a whole screen */
   travelled: number;
-  /** the distance is measured, not guessed */
-  known: boolean;
+  /** another page came in one go: there is no distance */
+  flip: boolean;
+  /** pixels the page went, when one scroll did it and the distance was measured */
+  dy: number | null;
   nothingNew: boolean;
 };
 
@@ -69,7 +71,7 @@ async function ticking<S>(d: MoveDeps<S>, pic: Picture<S>, box: Box, clocks: Box
  *  ended. `once`: one scroll whatever it did (the student's own problem is being looked for, not the end of the page). */
 export async function moveOn<S>(d: MoveDeps<S>, before: Picture<S>, height: number, area: (p: Picture<S>) => Box, o: { up: boolean; once?: boolean; clocks?: Box[] }): Promise<Moved<S> | Fail> {
   const end = new PageEnd();
-  let was = before, travelled = 0, known = true, tries = 0;
+  let was = before, travelled = 0, known = true, flip = false, tries = 0;
   const sign = o.up ? -1 : 1, clocks = o.clocks ?? [];
   for (;;) {
     if (d.stopped?.()) return { ok: false, text: "Stopped." };
@@ -90,7 +92,8 @@ export async function moveOn<S>(d: MoveDeps<S>, before: Picture<S>, height: numb
     const ended = end.add(s);
     travelled += s.kind === "blank" ? sign * asked : s.dy === null ? sign * height : s.dy / pic.scale;
     known &&= s.kind !== "blank" && s.dy !== null;
-    if (s.kind === "moved" || ended || o.once) return { ok: true, pic, ended, moved: s.kind === "moved", travelled, known, nothingNew: known && !s.newInk };
+    flip ||= s.dy === null;
+    if (s.kind === "moved" || ended || o.once) return { ok: true, pic, ended, moved: s.kind === "moved", travelled, flip, dy: tries === 1 ? s.dy : null, nothingNew: known && !s.newInk };
     was = pic;
   }
 }

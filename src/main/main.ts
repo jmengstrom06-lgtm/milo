@@ -69,6 +69,7 @@ import { liveDoc } from "./liveDoc";
 import { inArea } from "./sweepCore";
 import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
+import { SweepLooks } from "./sweepLooks";
 import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
@@ -132,7 +133,8 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 // ---------- black-box log: every request Milo handles, how long it took, what came back ----------
 // (stt and wake-check: what the mic heard is never copied into the log here; see "heard" in the app's own lines)
-const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed"]);
+// (sweep-step and sweep-read write their own lines: counts and milliseconds, never what is on the page)
+const QUIET = new Set(["milo:region-check", "milo:watch-check", "milo:mic-access", "milo:hands-access", "milo:log-flag", "milo:stt", "milo:wake-check", "milo:wake-prepare", "milo:wake-feed", "milo:sweep-step", "milo:sweep-read"]);
 const brief = (v: unknown): unknown => {
   if (v instanceof ArrayBuffer) return { bytes: v.byteLength };
   if (ArrayBuffer.isView(v)) return { bytes: v.byteLength };
@@ -598,7 +600,23 @@ ipcMain.handle("milo:feed-source", async () => {
     return null;
   }
 });
-ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: string) => {
+// The answer tags of a homework follow the page like a lesson's box does, but with a region of their own: a lesson never
+// sees it. The picture is the one the AI read, so a tag can only come where that same question is now.
+let tagRegion: Region | null = null;
+const regionFor = (whose: unknown) => (whose === "tags" ? tagRegion : lessonRegion);
+/** The first of these boxes that can be followed (all the questions together, or one that has enough to see). */
+function setTagRegion(boxes: Box[]): { ok: boolean } {
+  const shot = looks.home;
+  tagRegion = null;
+  if (!shot) return { ok: false };
+  for (const b of boxes.filter(goodBox)) {
+    const box = { x: +b.x, y: +b.y, width: +b.width, height: +b.height }, fol = followOf(shot, box);
+    if (fol) return (tagRegion = { from: box, box, src: new WeakRef(shot.full), print: null, fol, pxPerPt: shot.pxPerPt, label: "", request: "", app: "", last: null, relocAt: 0, relocs: 0 }), { ok: true };
+  }
+  return { ok: false };
+}
+ipcMain.handle("milo:region-set", async (_e, box: Box | Box[], label: string, request: string) => {
+  if (Array.isArray(box)) return setTagRegion(box.slice(0, 40));
   if (!goodBox(box)) return { ok: false };
   const epoch = regionEpoch;
   const cap = await captureScreen(true);
@@ -608,7 +626,8 @@ ipcMain.handle("milo:region-set", async (_e, box: Box, label: string, request: s
 });
 // The lesson is over (or a new look starts): nothing is watched, and "look again" has nothing to act on.
 let regionEpoch = 0; // one per clear: a region-set that was still taking its picture when the lesson changed is dropped
-ipcMain.on("milo:region-clear", () => {
+ipcMain.on("milo:region-clear", (_e, whose?: unknown) => {
+  if (whose === "tags") return void (tagRegion = null);
   regionEpoch++;
   lessonRegion = null;
   recorder.stop();
@@ -625,8 +644,8 @@ const STILL: RegionReply = { ok: true, moved: false, found: true, from: null, to
 const SKIP: RegionReply = { ...STILL, skip: true };
 const sameFound = (a: Found | null, b: Found) => !!a && a.found === b.found && (!a.found || !b.found || (a.dx === b.dx && a.dy === b.dy && a.vis?.y0 === b.vis?.y0 && a.vis?.y1 === b.vis?.y1));
 /** Where is the problem now? Local screenshots only: no AI, nothing leaves the Mac. */
-ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
-  const R = lessonRegion;
+ipcMain.handle("milo:region-check", async (_e, whose?: unknown): Promise<RegionReply> => {
+  const R = regionFor(whose), tags = whose === "tags";
   if (!R) return SKIP;
   const t0 = Date.now();
   if (!R.fol) {
@@ -644,7 +663,7 @@ ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
     const c = process.cpuUsage(cpu0);
     return Math.round((c.user + c.system) / 1000); // CPU milliseconds this check used in this process
   };
-  const stale = () => lessonRegion !== R || R.fol !== fol; // the lesson ended, or "look again" replaced the picture meanwhile
+  const stale = () => regionFor(whose) !== R || R.fol !== fol; // the lesson ended, or "look again" replaced the picture meanwhile
   // ONE screenshot per check (Dec 7, Jake's Mac: each screenshot takes about 0.3 s whatever its size, and a check
   // that took three made the box 1 to 2 s late).
   const cap = await captureScreen(true);
@@ -662,9 +681,9 @@ ipcMain.handle("milo:region-check", async (): Promise<RegionReply> => {
   }
   const quick = !!r;
   r ??= follow(fol, viewsOf(cap.shot));
-  if (recorder.on && !sameFound(R.last, r)) recorder.frame(grayOf(cap.shot.full), r); // (only with MILO_RECORD=1)
+  if (recorder.on && !tags && !sameFound(R.last, r)) recorder.frame(grayOf(cap.shot.full), r); // (only with MILO_RECORD=1)
   const settled = sameFound(R.last, r);
-  if (!settled) bb("lesson", r.found ? "box_moved" : "box_hidden", { ...(r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : { why: "not_on_screen" }), ms: Date.now() - t0, cap: capMs });
+  if (!settled) bb(tags ? "sweep" : "lesson", r.found ? "box_moved" : "box_hidden", { ...(r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : { why: "not_on_screen" }), ms: Date.now() - t0, cap: capMs });
   R.last = r;
   return { ...regionReply(R, r, settled, cost()), quick, cap: capMs };
 });
@@ -2483,13 +2502,19 @@ async function doTask(task: string) {
 // Where each question of this run is on the page (samePlace.ts), told how Milo moves it (scroll-page, scroll-top, Next).
 // The pictures stay in this Mac's memory and are dropped by a new run, Stop, or 2 minutes after the last look.
 const places = new PlaceMemory();
-type PlaceRun = { id: string; looks: number; typed: boolean };
+type PlaceRun = { id: string; found: boolean; typed: boolean };
 let placeRun: PlaceRun | null = null;
 let placeTimer: ReturnType<typeof setTimeout> | null = null;
 function forgetPlaces() {
   if (placeTimer) clearTimeout(placeTimer);
   placeTimer = placeRun = null;
   places.end();
+  looks.end();
+}
+/** Nothing happened for 2 minutes: every picture goes. */
+function keepPlaces() {
+  if (placeTimer) clearTimeout(placeTimer);
+  placeTimer = placeRun && setTimeout(forgetPlaces, 2 * 60_000);
 }
 /** The screen in grays, for placing questions. Red and blue weigh differently, so a red line never looks like a blue one. */
 function placeGray(img: Electron.NativeImage): Gray {
@@ -2499,50 +2524,13 @@ function placeGray(img: Electron.NativeImage): Gray {
   return { w, h, d };
 }
 
-/** Remember this look, and give its questions their places: always when showing answers, and until the page turns out to
- *  have somewhere to type (a page being filled in pays for its first look only). */
-function placeItems(run: PlaceRun, shot: Shot, mouse: { x: number; y: number }, qs: SweepItem[], items: ({ label: string; answer: string; kind: string } & Partial<Place> & { printed?: boolean })[], k: number, show: boolean) {
-  const t0 = Date.now();
-  const first = !run.looks++;
-  if (show) qs.forEach((q, i) => typeof q.printed === "boolean" && (items[i].printed = q.printed));
-  const read = qs.map((q, i) => ({ label: items[i].label, answer: String(items[i].answer), printed: items[i].printed, box: { x: q.box.x / k, y: q.box.y / k, width: q.box.width / k, height: q.box.height / k } }));
-  const pt = shot.pxPerPt, mask = mouseMask(shot, mouse);
-  run.typed ||= items.some((it) => it.kind !== "none");
-  const gray = placeGray(shot.full);
-  if (!show && run.typed && !first) return places.keep(gray, read, pt, mask);
-  places.look(gray, read, pt, mask).forEach((at, i) => Object.assign(items[i], at));
-  bb("sweep", "sweep_place", { known: read.length - places.fresh, fresh: places.fresh, ms: Date.now() - t0 });
-}
-
-ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, opts?: { run?: string; show?: boolean }) => {
-  if (placeTimer) clearTimeout(placeTimer); // (a slow answer must not cost him his memory)
-  if (opts?.run && placeRun?.id !== opts.run) placeRun = { id: opts.run, looks: 0, typed: false };
-  const run = opts?.run ? placeRun : null;
-  if (run) places.start(run.id);
-  try {
-    return await sweepLook(run, !!run && !!opts?.show, skip, extra, name);
-  } finally {
-    if (placeTimer) clearTimeout(placeTimer);
-    placeTimer = placeRun && setTimeout(forgetPlaces, 2 * 60_000);
-  }
-});
-async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], extra?: string, name?: string) {
-  const cap = await captureScreen();
-  if (!cap.ok) return cap;
-  const { shot } = cap;
-  const mouse = screen.getCursorScreenPoint();
-  const fj = await focusedJpeg(shot, 1568, "", false);
-  const small = fj.small;
-  const k = small.k * shot.pxPerPt;
-  // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
-  const area = !fj.ask && fj.how === "picked" ? fj.box : null;
-  const r = await sweepPlan(small.b64, small.size, skip ?? [], String(extra ?? "").slice(0, 400), String(name ?? "").slice(0, 40), { area: !!area, show });
-  if (!r.ok) return r;
-  if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
-  const { bounds, workArea } = shot;
+/** The questions of one reading, for the page (points over the screen) and for their places (`placed`, pixels). `k` = the
+ *  AI's pixels per point, `shrunk` = the AI's pixels per pixel of the picture. */
+function sweepItems(data: { questions: SweepItem[]; more_below: boolean; next_button?: { x: number; y: number }; scroll_area?: ScreenRect }, { bounds, workArea, pxPerPt }: Shot, shrunk: number, show: boolean) {
+  const k = shrunk * pxPerPt;
   const bottom = workArea.y + workArea.height - 70; // a box this close to the edge is often half hidden: do it after scrolling
   const toOverlay = (x: number, y: number) => ({ x: bounds.x + x / k - workArea.x, y: bounds.y + y / k - workArea.y });
-  const questions = (r.data.questions ?? []).filter((q) => q && q.box && q.answer);
+  const questions = (data.questions ?? []).filter((q) => q && q.box && q.answer);
   const items = questions.map((q) => {
     const tl = toOverlay(q.box.x, q.box.y);
     const hasPt = q.input?.kind !== "none" && q.input?.x !== undefined && q.input?.y !== undefined;
@@ -2556,20 +2544,115 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
       point: inOverlay, // overlay coords (for Milo to hop to)
       screen: hasPt ? { x: bounds.x + q.input.x! / k, y: bounds.y + q.input.y! / k } : null, // for the click
       later: hasPt && bounds.y + q.input.y! / k > bottom,
-    };
+      ...(show && typeof q.printed === "boolean" ? { printed: q.printed } : {}),
+    } as SweptItem;
   });
-  if (run && run === placeRun) placeItems(run, shot, mouse, questions, items, small.k, show); // (not after a Stop)
-  const nb = r.data.next_button;
-  const sa = r.data.scroll_area;
+  const placed = questions.map((q, i) => ({ label: items[i].label, answer: String(items[i].answer), printed: items[i].printed, box: { x: q.box.x / shrunk, y: q.box.y / shrunk, width: q.box.width / shrunk, height: q.box.height / shrunk } }));
+  const nb = data.next_button;
+  const sa = data.scroll_area;
   return {
-    ok: true,
-    items,
-    more: !!r.data.more_below,
-    next: nb && typeof nb.x === "number" ? { x: bounds.x + nb.x / k, y: bounds.y + nb.y / k } : undefined,
-    // a quiz inside a frame with its own scrollbar (D2L): scroll THAT, by its own size
-    area: sa && typeof sa.height === "number" ? { x: bounds.x + sa.x / k, y: bounds.y + sa.y / k, width: sa.width / k, height: sa.height / k } : undefined,
+    placed,
+    reply: {
+      ok: true as const,
+      items,
+      more: !!data.more_below,
+      next: nb && typeof nb.x === "number" ? { x: bounds.x + nb.x / k, y: bounds.y + nb.y / k } : undefined,
+      // a quiz inside a frame with its own scrollbar (D2L): scroll THAT, by its own size
+      area: sa && typeof sa.height === "number" ? { x: bounds.x + sa.x / k, y: bounds.y + sa.y / k, width: sa.width / k, height: sa.height / k } : undefined,
+    },
   };
 }
+type SweptItem = { label: string; work: string; answer: string; box: Box; kind: "type" | "choose" | "select" | "none"; point: { x: number; y: number } | null; screen: { x: number; y: number } | null; later: boolean; printed?: boolean } & Partial<Place>;
+
+/** Remember this look, and give its questions their places: always when showing answers, and until the page turns out to
+ *  have somewhere to type (a page being filled in pays for its first look with questions only). */
+function placeItems(run: PlaceRun, gray: Gray, pt: number, mask: Box, { placed, reply: { items } }: ReturnType<typeof sweepItems>, show: boolean) {
+  const t0 = Date.now();
+  const first = !run.found;
+  run.found ||= items.length > 0;
+  run.typed ||= items.some((it) => it.kind !== "none");
+  if (!show && run.typed && !first) return places.keep(gray, placed, pt, mask);
+  places.look(gray, placed, pt, mask).forEach((at, i) => Object.assign(items[i], at));
+  bb("sweep", "sweep_place", { known: placed.length - places.fresh, fresh: places.fresh, ms: Date.now() - t0 });
+}
+
+ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, opts?: { run?: string; show?: boolean }) => {
+  if (placeTimer) clearTimeout(placeTimer); // (a slow answer must not cost him his memory)
+  if (opts?.run && placeRun?.id !== opts.run) placeRun = { id: opts.run, found: false, typed: false };
+  const run = opts?.run ? placeRun : null;
+  if (run) places.start(run.id);
+  try {
+    return await sweepLook(run, !!run && !!opts?.show, skip, extra, name);
+  } finally {
+    keepPlaces();
+  }
+});
+const askWords = (extra?: string) => String(extra ?? "").slice(0, 400), askName = (name?: string) => String(name ?? "").slice(0, 40);
+async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], extra?: string, name?: string) {
+  const cap = await captureScreen();
+  if (!cap.ok) return cap;
+  const { shot } = cap;
+  const mask = mouseMask(shot);
+  const fj = await focusedJpeg(shot, 1568, "", false);
+  const small = fj.small;
+  // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
+  const area = !fj.ask && fj.how === "picked" ? fj.box : null;
+  const r = await sweepPlan(small.b64, small.size, skip ?? [], askWords(extra), askName(name), { area: !!area, show });
+  if (!r.ok) return r;
+  if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
+  const seen = sweepItems(r.data, shot, small.k, show);
+  if (!run || run !== placeRun) return seen.reply; // (not after a Stop)
+  const gray = placeGray(shot.full);
+  placeItems(run, gray, shot.pxPerPt, mask, seen, show);
+  return { ...seen.reply, look: looks.begin({ shot, gray, scale: shot.pxPerPt, mask }), window: windowNow() };
+}
+/** The window he is working in, over the screen: answer tags stay inside it. */
+function windowNow(): Box | undefined {
+  const { bounds } = screen.getPrimaryDisplay();
+  return workWindow && worthFocusing(workWindow.box, bounds) ? screenToOverlay(workWindow.box) : undefined;
+}
+
+// ---- Showing answers: he scrolls and takes pictures while the AI reads them, several at once (readThrough.ts) ----
+type SweptReply = ReturnType<typeof sweepItems>["reply"];
+const looks = new SweepLooks<Shot, { jpeg: string; size: { width: number; height: number }; k: number; shot: Omit<Shot, "full"> }, SweptReply>({
+  places,
+  look: lookNow,
+  wait: sleep,
+  scroll: (dy) => wheel(stepArea, dy),
+  click: (at) => click(at.x, at.y),
+  shrink: async (shot) => {
+    const { small } = await focusedJpeg(shot, 1568, "", false);
+    return { jpeg: small.b64, size: small.size, k: small.k, shot: { pxPerPt: shot.pxPerPt, bounds: shot.bounds, workArea: shot.workArea } };
+  },
+  ask: async (sent, extra, name) => {
+    const r = await sweepPlan(sent.jpeg, sent.size, [], askWords(extra), askName(name), { area: false, show: true });
+    if (!r.ok) return { ok: false, text: r.text, busy: /overloaded|a lot of requests|hiccup|couldn't reach/i.test(r.text) };
+    const { placed, reply } = sweepItems(r.data, sent.shot as Shot, sent.k, true);
+    return { ok: true, placed, reply, put: (at) => at.forEach((p, i) => Object.assign(reply.items[i], p)) };
+  },
+  log: (known, fresh, ms) => bb("sweep", "sweep_place", { known, fresh, ms }),
+});
+let stepArea: ScreenRect = { x: 0, y: 0, width: 0, height: 0 };
+ipcMain.handle("milo:sweep-step", async (_e, to: "up" | "down" | "back" | "next", at?: { x: number; y: number }, frame?: ScreenRect) => {
+  const t0 = Date.now();
+  keepPlaces();
+  const r = await withHands(() => {
+    const area = (stepArea = scrollArea(frame)), { bounds } = screen.getPrimaryDisplay();
+    return looks.step(to, at, { box: area, pixels: (p) => areaPixels(area, bounds, p.scale) });
+  });
+  bb("sweep", "step", r.ok ? { to, look: r.look, ended: r.ended, by: Math.round(r.travelled), nothing_new: r.nothingNew, ...(r.home === undefined ? {} : { home: r.home }), ms: Date.now() - t0 } : { to, ok: false, ms: Date.now() - t0 });
+  return r;
+});
+ipcMain.handle("milo:sweep-read", async (_e, look: number, extra?: string, name?: string) => {
+  const t0 = Date.now();
+  keepPlaces();
+  const r = await looks.read(look, askWords(extra), askName(name)).catch((err: Error) => ({ ok: false as const, text: err.message }));
+  keepPlaces();
+  bb("sweep", "read", { look, ok: r.ok, ...(r.ok ? { items: r.items.length } : {}), ms: Date.now() - t0 });
+  return r;
+});
+/** This look is not needed. No number: the run is over, and so is everything kept for it. */
+ipcMain.on("milo:sweep-drop", (_e, look?: number) => (typeof look === "number" ? looks.drop(look) : forgetPlaces()));
 
 ipcMain.handle(
   "milo:sweep-fill",
@@ -2640,7 +2723,7 @@ ipcMain.handle("milo:scroll-top", async () => {
     overlay?.setFocusable(true);
   }
 });
-/** The part of the screen he is working in: the frame the AI saw, the picked area, the work window, or all of it. */
+/** The part of the screen he scrolls: the frame the AI saw, the picked area, the work window, or all of it. */
 function scrollArea(frame?: ScreenRect): ScreenRect {
   const display = screen.getPrimaryDisplay();
   const ok = (b?: ScreenRect) => !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 40 && b.height > 40;

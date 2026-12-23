@@ -61,9 +61,9 @@ function grid(a: Gray, b: Gray, area: Box, scale: number, masks: (Box | null)[])
   return { a, b, x0, y0, y1, cols, rows, same, inkA, inkB, scale, paper: count.indexOf(Math.max(...count)) };
 }
 
-/** The changed cells, piece by piece. */
-function patches({ cols, rows, scale }: Grid, changed: (k: number) => boolean): Patch[] {
-  const dx = Math.ceil((REACH.x * scale) / T), dy = Math.ceil((REACH.y * scale) / T), done = new Uint8Array(cols * rows), out: Patch[] = [];
+/** The changed cells, piece by piece. `reach`: how many cells apart two of them still belong together. */
+function patches({ cols, rows, scale }: Grid, changed: (k: number) => boolean, reach?: number): Patch[] {
+  const dx = reach ?? Math.ceil((REACH.x * scale) / T), dy = reach ?? Math.ceil((REACH.y * scale) / T), done = new Uint8Array(cols * rows), out: Patch[] = [];
   for (let k = 0; k < done.length; k++) {
     if (done[k] || !changed(k)) continue;
     const p: Patch = { c0: cols, r0: rows, c1: 0, r1: 0 }, todo = [k];
@@ -103,6 +103,8 @@ const thin = (s: Seen) => s.width <= THIN || (s.width <= ROUND && s.height <= RO
 const tiny = (s: Seen) => thin(s) || (s.width <= TINY.width && s.height <= TINY.height);
 /** a bar that fades in or out over the page, a text cursor: neither new words nor a sign against a distance */
 const floats = (s: Seen) => (s.picture && s.width <= FLOAT.width && s.height <= FLOAT.height) || s.width <= THIN / 4;
+/** words on paper that are others now, not a text cursor or a scroll bar */
+const wordy = (s: Seen) => !s.picture && s.width > THIN / 4 && !(s.width <= THIN && s.height > 3 * THIN);
 const small = (s: Seen, G: Grid) => s.width * s.height * G.scale ** 2 <= PICTURE * G.cols * G.rows * T * T;
 
 /** Is this cell of b (at y) plainly not what a had dy lower? (3 pixels or more) */
@@ -159,19 +161,17 @@ function score(G: Grid, d: number, up: boolean) {
     for (let c = 0; c < cols; c++, k++) {
       if (same[k]) continue;
       const x = x0 + c * T, y = y0 + r * T;
+      // where it came from, or where it went, was or is on the screen: then it says yes or no to this distance
       if (inkB[k]) {
-        const known = y + d + T <= end && !covered(c, y + d); // where it came from was on the screen before
-        if (known && !other(G, x, y, d)) moved++;
+        if (y + d + T <= y1 && !other(G, x, y, d)) moved++;
         else {
-          if (known) against.add(k);
+          if (y + d + T <= end && !covered(c, y + d)) against.add(k);
           if (!up) fresh.add(k);
         }
       }
-      if (inkA[k]) {
-        const known = y - d >= top && !covered(c, y - d); // where it went is still on the screen
-        const gone = known && other(G, x, y - d, d);
-        if (gone) against.add(k);
-        if (up && (gone || !known)) fresh.add(k);
+      if (inkA[k] && (y - d < y0 || other(G, x, y - d, d))) {
+        if (y - d >= top && !covered(c, y - d)) against.add(k);
+        if (up) fresh.add(k);
       }
     }
   return { d, moved, against, fresh };
@@ -200,15 +200,16 @@ function atEdge(G: Grid, up: boolean): boolean {
 }
 
 /** The distance that explains the ink, if there is one. `quiet`: all that changed are small things that may well do so
- *  on a page that stands still, so they count against it too. */
+ *  on a page that stands still, so all that it does not explain counts against it. */
 function distance(G: Grid, up: boolean, asked: number | undefined, quiet: boolean): StepSeen | null {
   const goal = asked === undefined ? NaN : Math.round(asked * G.scale);
-  const speaks = (cells: Set<number>) => {
-    if (quiet || !cells.size) return cells.size;
+  const speaks = ({ against: cells, fresh }: ReturnType<typeof score>) => {
+    if (quiet) return new Set([...cells, ...fresh]).size;
+    if (!cells.size) return 0;
     const floating = patches(G, (k) => cells.has(k)).filter((p) => floats(inspect(G, p)));
     return [...cells].filter((k) => !floating.some((p) => within(p, k, G.cols))).length;
   };
-  const tried = [...new Set([goal, ...distances(G)])].filter((d) => d > 0 && d < G.y1 - G.y0).map((d) => score(G, d, up)).filter((s) => s.moved >= 3).map((s) => ({ ...s, against: speaks(s.against) }));
+  const tried = [...new Set([goal, ...distances(G)])].filter((d) => d > 0 && d < G.y1 - G.y0).map((d) => score(G, d, up)).filter((s) => s.moved >= 3).map((s) => ({ ...s, against: speaks(s) }));
   const best = tried.sort((p, q) => q.moved - q.against - (p.moved - p.against))[0];
   if (!best) return null;
   // (or a lot of ink says one distance and next to none another: the rest of the area has a busy window in it)
@@ -234,9 +235,33 @@ export function pageStep(before: Gray, after: Gray, area: Box, scale: number, o:
   const rest = stayed ? "still" : "blank", seen = patches(G, (k) => !same[k]).map((p) => inspect(G, p));
   if (!seen.length) return { kind: rest, dy: 0, newInk: false };
   // a few small things that changed, or the page?
-  const words = seen.filter((s) => !s.picture && s.width > THIN / 4 && !(s.width <= THIN && s.height > 3 * THIN));
+  const words = seen.filter(wordy);
   const quiet = words.length <= 3 && seen.every((s) => tiny(s) || (s.picture && small(s, G)));
   return (a && b ? distance(G, up, o.asked, quiet) : null) ?? (quiet ? { kind: rest, dy: 0, newInk: words.length > 0 } : { kind: "moved", dy: null, newInk: true });
+}
+
+/** What floats over the page while it scrolls by `dy` (a zoom bar, a page bubble): solid patches that did not go with the
+ *  page. In pixels, with the line of small words that such a bar often has above it. */
+export function floating(before: Gray, after: Gray, area: Box, scale: number, dy: number): Box[] {
+  const G = grid(before, after, area, scale, []);
+  if (!G || !dy) return [];
+  const { x0, y0, cols, rows, paper } = G;
+  /** cells that are mostly not paper */
+  const solid = (g: Gray) => {
+    const out = new Uint8Array(cols * rows);
+    for (let r = 0, k = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++, k++) {
+        let n = 0;
+        for (let y = y0 + r * T; y < y0 + (r + 1) * T; y++) for (let i = y * g.w + x0 + c * T, e = i + T; i < e; i++) if (Math.abs(g.d[i] - paper) > 20) n++;
+        out[k] = n > 0.6 * T * T ? 1 : 0;
+      }
+    const all = patches(G, (k) => !!out[k], 1);
+    return all.map((p) => pixels(G, p)).filter((b) => b.width >= 40 * scale && b.height >= 14 * scale && b.width <= FLOAT.width * scale && b.height <= FLOAT.height * scale);
+  };
+  const was = solid(before), now = solid(after), near = (p: number, q: number) => Math.abs(p - q) <= 2 * T;
+  const went = (p: Box, others: Box[], by: number) => others.some((q) => near(p.x, q.x) && near(p.y + by, q.y) && near(p.width, q.width) && near(p.height, q.height));
+  const all = [...was.filter((p) => !went(p, now, -dy)), ...now.filter((p) => !went(p, was, dy))];
+  return all.map((b) => ({ x: b.x - T, y: b.y - 36 * scale, width: b.width + 2 * T, height: b.height + 36 * scale + T }));
 }
 
 /** What still goes on between two pictures with no scroll in between (a video, a spinner, a clock), in pixels: it is no
@@ -247,6 +272,12 @@ export function stirs(first: Gray, second: Gray, area: Box, scale: number): Box[
   const all = patches(G, (k) => !G.same[k]), size = all.map((p) => pixels(G, p)).reduce((n, b) => n + b.width * b.height, 0);
   if (size > 0.4 * G.cols * G.rows * T * T) return null;
   return all.filter((p) => ((s) => s.picture || tiny(s))(inspect(G, p))).map((p) => pixels(G, p));
+}
+
+/** Where words are others now on a page that stands still, in pixels. A bar that fades over a question leaves it what it was. */
+export function rewritten(before: Gray, after: Gray, area: Box, scale: number, masks: (Box | null)[] = []): Box[] {
+  const G = grid(before, after, area, scale, masks);
+  return G ? patches(G, (k) => !G.same[k]).filter((p) => wordy(inspect(G, p))).map((p) => pixels(G, p)) : [];
 }
 
 /** The page has ended when two scrolls in a row did not move it. (One "blank" may only be a long empty answer space.) */
