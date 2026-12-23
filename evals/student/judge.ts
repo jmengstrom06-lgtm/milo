@@ -25,7 +25,7 @@ Grade against the goal and the success line, not your own idea of how a tutor sh
 
 export async function judge(model: ModelCall, s: Scenario, turns: TurnRecord[]): Promise<{ score: number; reason: string; usd: number; inTok: number; outTok: number }> {
   const { system, user } = judgePrompt(s, turns);
-  const r = await model({ system, user, tool: JUDGE_TOOL, maxTokens: 200 });
+  const r = await model({ system, user, tool: JUDGE_TOOL, maxTokens: 800 });
   const raw = r.input.score;
   const n = typeof raw === "number" || (typeof raw === "string" && raw.trim()) ? Number(raw) : NaN;
   if (!isFinite(n)) throw new Error(`no score in the judge's verdict ${cameBack(r.stop, r.usage)}`);

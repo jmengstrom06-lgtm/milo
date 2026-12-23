@@ -14,10 +14,11 @@ export const judgeModel = (env: Record<string, string | undefined> = process.env
 
 export function realModel(model = studentModel()): ModelCall {
   return async ({ system, user, tool, maxTokens }) => {
-    const body = { model, max_tokens: maxTokens, system: `${system}\n\nAlways answer by calling the ${tool.name} tool exactly once.`, tools: [tool], tool_choice: { type: "tool", name: tool.name }, messages: [{ role: "user", content: user }] };
+    const body = { model, system: `${system}\n\nAlways answer by calling the ${tool.name} tool exactly once.`, tools: [tool], tool_choice: { type: "tool", name: tool.name }, messages: [{ role: "user", content: user }] };
     let last = "";
+    let room = maxTokens; // doubled after an answer the token limit cut off (the same request would be cut again)
     for (let attempt = 0; attempt < 3; attempt++) {
-      const res = await anthropic(body);
+      const res = await anthropic({ ...body, max_tokens: room });
       if (!res.ok) {
         last = `${res.status} ${(await res.text()).slice(0, 200)}`;
         if (res.status === 429 || res.status >= 500) {
@@ -29,8 +30,10 @@ export function realModel(model = studentModel()): ModelCall {
       const data = (await res.json()) as { content?: { type: string; name?: string; input?: Record<string, unknown> }[]; usage?: Usage; stop_reason?: string };
       const use = data.content?.find((b) => b.type === "tool_use" && b.name === tool.name);
       const usage = data.usage ?? {};
-      if (use?.input) return { input: use.input, usage, usd: costOf(model, usage), stop: data.stop_reason };
-      last = `no tool call in the answer ${cameBack(data.stop_reason, usage)}`;
+      const cut = data.stop_reason === "max_tokens";
+      if (use?.input && !(cut && Object.keys(use.input).length === 0)) return { input: use.input, usage, usd: costOf(model, usage), stop: data.stop_reason };
+      last = `${use?.input ? "empty tool call" : "no tool call"} in the answer ${cameBack(data.stop_reason, usage)}`;
+      if (cut) room *= 2;
     }
     throw new Error(`AI call failed: ${last}`);
   };

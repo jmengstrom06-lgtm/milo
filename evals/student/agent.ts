@@ -69,7 +69,7 @@ const ACTIONS = ["scroll_down", "scroll_up", "scroll_top", "click"];
 export async function studentTurn(model: ModelCall, s: Scenario, turns: TurnRecord[], page: PageView, turn: number, maxTurns: number, did?: string): Promise<StudentMove> {
   if (turn === 0) return { done: false, message: s.opener, why: "opener", usd: 0, inTok: 0, outTok: 0 };
   const { system, user } = studentPrompt(s, turns, page, turn, maxTurns, did);
-  const r = await model({ system, user, tool: STUDENT_TOOL, maxTokens: 300 });
+  const r = await model({ system, user, tool: STUDENT_TOOL, maxTokens: 1000 });
   const message = String(r.input.message ?? "").trim().slice(0, 400);
   if (r.input.message == null && r.input.done !== true) throw new Error(`no message and no done:true in the student's answer ${cameBack(r.stop, r.usage)}`);
   const done = r.input.done === true || !message;
