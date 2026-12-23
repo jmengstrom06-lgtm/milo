@@ -71,21 +71,38 @@ const onceEach = (t: string[]) => t.filter((e, i) => !(e.startsWith("plan ") && 
 
 describe("fill mode: the same calls as main", () => {
   it.each([["without", false], ["with", true]])("600 worksheets with boxes, %s the fast loop", async (_n, has) => {
-    const bad: string[] = [];
+    const bad: string[] = [], nowhere: number[] = [];
     let kept = 0, gaps = 0;
     for (let seed = 1; seed <= 600; seed++) {
       const w = sheet(seed), base = fake(w), now = fake(w);
       let handed = 0, readOnly = false;
       const was = await (main.sweepCore as unknown as typeof sweepCore)<Item>({ ...base.deps, onReadOnly: () => void (readOnly = true) }, { fill: true, ...w.opt });
       if (readOnly) continue; // nowhere to type: that is showing answers
+      // B1: a first screen with nowhere to type is handed to the fast loop by design, whatever comes further down
+      let last: Item[] = [], first: Item[] | null = null;
+      const plan = now.deps.plan;
+      now.deps.plan = async (skip) => {
+        const p = await plan(skip);
+        if (p.ok) last = p.items;
+        return p;
+      };
+      const o = await sweepCore<Item>({ ...now.deps, ...(has ? { through: async () => ((first = last), handed++, { results: [], missed: [] }) } : {}) } as Deps, { fill: true, ...w.opt });
+      if (first) {
+        const none = (first as Item[]).filter((i) => i.kind === "none").length;
+        expect(none, `seed ${seed}: handed over, so 70% of its first screen has nowhere to type`).toBeGreaterThanOrEqual(Math.ceil((first as Item[]).length * 0.7));
+        expect((first as Item[]).length).toBeGreaterThan(0);
+        nowhere.push(seed);
+        continue;
+      }
       kept++;
       gaps += Number(w.pages.some((p) => p.some((q, i) => i && q.y - p[i - 1].y > 3000)));
-      const o = await sweepCore<Item>({ ...now.deps, ...(has ? { through: async () => (handed++, { results: [], missed: [] }) } : {}) } as Deps, { fill: true, ...w.opt });
       const a = onceEach(base.trace), b = onceEach(now.trace), at = a.findIndex((e, i) => e !== b[i]);
       if (handed || at >= 0 || a.length !== b.length || JSON.stringify([was.results, was.missed, was.unseen]) !== JSON.stringify([o.results, o.missed, o.unseen])) bad.push(`seed ${seed}: handed ${handed}, step ${at}: main ${a[at]} now ${b[at]}`);
     }
     expect(bad.slice(0, 5), `${bad.length} of ${kept} differ`).toEqual([]);
     expect(kept).toBeGreaterThanOrEqual(300);
+    expect(nowhere.length, `left out for a first screen with nowhere to type: seeds ${nowhere}`).toBeLessThanOrEqual(0.02 * (kept + nowhere.length));
+    if (!has) expect(nowhere).toEqual([]);
     expect(gaps, "sheets with a long empty stretch").toBeGreaterThanOrEqual(30);
   }, 60_000);
 });
