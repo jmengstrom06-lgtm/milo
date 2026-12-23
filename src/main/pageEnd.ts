@@ -210,7 +210,11 @@ function distance(G: Grid, up: boolean, asked: number | undefined, quiet: boolea
   };
   const tried = [...new Set([goal, ...distances(G)])].filter((d) => d > 0 && d < G.y1 - G.y0).map((d) => score(G, d, up)).filter((s) => s.moved >= 3).map((s) => ({ ...s, against: speaks(s.against) }));
   const best = tried.sort((p, q) => q.moved - q.against - (p.moved - p.against))[0];
-  if (!best || best.moved < best.against) return null;
+  if (!best) return null;
+  // (or a lot of ink says one distance and next to none another: the rest of the area has a busy window in it)
+  const next = Math.max(0, ...tried.filter((s) => Math.abs(s.d - best.d) > 2 * G.scale).map((s) => s.moved));
+  const clear = !quiet && best.moved >= 20 && best.moved >= (Math.abs(best.d - goal) <= 2 * G.scale ? 2 : 4) * next;
+  if (best.moved < best.against && !clear) return null;
   // a page that repeats itself (lines to write on) fits more than one distance
   const also = tried.filter((s) => Math.abs(s.d - best.d) > 2 * G.scale && s.moved >= 0.9 * best.moved && s.against <= 1.1 * best.against + 1);
   const sure = also.length ? [best, ...also].find((s) => Math.abs(s.d - goal) <= 2 * G.scale) : best;
