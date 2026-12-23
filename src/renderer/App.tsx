@@ -5,7 +5,7 @@ import { stitchCount } from "./newmilo/moments";
 import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, namedByRoom, roomMay, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
+import { cardStep, chimeAllowed, CONFIRM_WAIT_MS, mayConfirm, MISS_HINT, MissHint, namedByRoom, roomMay, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { runTool, type RunCtx, type ToolHost } from "./runTool";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
@@ -173,6 +173,8 @@ const PICK_HOW = "To pick one, tap it, or press the mic and say it.";
 const ADDR_HOW = "To give the address, press the mic and say it.";
 /** A line with no name or press that is nothing he may take, on the mic he reopened (part C, C9). */
 const ROOM_HOW = "Press the mic to tell me something new.";
+/** The card holds words that could be anyone's (E1). */
+const ROOM_CARD_HOW = "Press Go if that was you.";
 /** ...that looks like the answer to a question he asked (C9): said once per question. */
 const ANSWER_HOW = "Press the mic to answer that.";
 /** A yes to a choice picks nothing (C6): he says the choices once more. */
@@ -784,8 +786,13 @@ export default function App() {
   const lastCommandSure = useRef(false); // that command's own trust (W2 round 10: a replay or a join never borrows another line's)
   const wokeAt = useRef(0); // when a bare "Hey Milo" got the chime and "Yeah?"
   // The "Got it" card: what Milo heard, waiting for go / cancel / more.
-  const [pending, setPending] = useState<{ text: string; progress: number; unfinished: boolean; secondsLeft?: number; needsOk?: boolean } | null>(null);
-  const pendingRef = useRef<{ text: string; started: number; unfinished: boolean; first?: number; smart?: boolean; needsOk?: boolean; sure?: boolean } | null>(null);
+  const [pending, setPending] = useState<{ text: string; progress: number; unfinished: boolean; secondsLeft?: number; needsOk?: boolean; room?: boolean } | null>(null);
+  type PendingCard = { text: string; started: number; unfinished: boolean; first?: number; smart?: boolean; needsOk?: boolean; sure?: boolean; saidAt?: number; room?: RoomHalf };
+  /** A card that holds a room line's words beside the student's own (part C, E1): nothing of it runs, leaves this Mac or
+   *  stops anything until the student's own press, click or named line. `own`: his half. `card`: his card as it stood (null:
+   *  his half already ran, and goes on). `stop`: what his OK stops first. `run`: what his OK starts (a sure line, now). */
+  type RoomHalf = { own: string; card: PendingCard | null; stop: () => void; run: (text: string) => void; research?: boolean };
+  const pendingRef = useRef<PendingCard | null>(null);
   const smartTurn = useRef(false); // the last thing you said was ended by smart ears (Flux), not a pause timer
   const levelRef = useRef(0); // live mic loudness (0..1)
   const lastRun = useRef<{ text: string; at: number; sure: boolean } | null>(null); // the command that just started (and its own trust)
@@ -7043,17 +7050,14 @@ export default function App() {
       const reply = asks ? openReply(text, openState()) : null;
       const offWord = /^(?:(?:oh|ok|okay|no|um|uh|actually|just),? )*(?:never ?mind|forget it|scratch that|cancel(?: that| it)?|don'?t do (?:it|that))[.!]*$/i.test(text.trim());
       const may = roomMay({
-        room,
+        room: reopenedLine,
         other: !!reply || offWord || (room && quietDrop(text)),
         at: startedAt,
         command: lastCommand.current ? { text: lastCommand.current, at: lastCommandAt.current, sure: lastCommandSure.current } : null,
         run: lastRun.current,
         research: researchStart.current && { ...researchStart.current, text: researchStart.current.q },
-        card: pendingRef.current && { ...pendingRef.current, at: pendingRef.current.first ?? pendingRef.current.started },
+        card: pendingRef.current && { ...pendingRef.current, at: pendingRef.current.saidAt ?? pendingRef.current.first ?? pendingRef.current.started },
       });
-      /** (D4) A card finished by such a line runs by its countdown only when the router says it is harmless, like a line in
-       *  the go-ahead window: anything that changes something waits for the student's click or press. */
-      const cardAsks = () => void (room && pendingRef.current && (pendingRef.current.needsOk = true));
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
       if (may.join && direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
@@ -7061,11 +7065,12 @@ export default function App() {
         // is not one never joins either: he says how, and nothing of it leaves this Mac)
         if (waitHold && !answersHim(text)) return waitRoad();
         if (!waitHold) {
-          const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${room ? stripGo(text) : text}`.trim();
+          const own = lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "");
+          if (room) return setPendingCmd(`${own} ${stripGo(text)}`, false, false, { own, card: null, stop: hush, run: (t) => runPending(t, true) });
+          const joined = `${own} ${text}`.trim();
           bb("joined_rest", { first: lastCommand.current.slice(0, 80), rest: text.slice(0, 80) });
           hush();
-          setPendingCmd(joined, !room, trusted && lastCommandSure.current); // (sure only if both halves were)
-          cardAsks();
+          setPendingCmd(joined, true, trusted && lastCommandSure.current); // (sure only if both halves were)
           return;
         }
       }
@@ -7196,10 +7201,12 @@ export default function App() {
       }
       // ---- You kept talking right after a research question started: add it to the question.
       const R = researchStart.current;
-      if (may.research && !pendingRef.current && !addressed && R && R.sure && Date.now() - R.at < 8000 && !isBareGo(text) &&
+      if (may.research && !(room && waitingNow) && !pendingRef.current && !addressed && R && R.sure && Date.now() - R.at < 8000 && !isBareGo(text) &&
           /^(and|also|plus|but|with|about|in|for|especially|specifically|including|only|not)\b/i.test(text.trim()) && text.trim().split(/\s+/).length <= 15 &&
           !/^(close|stop|cancel|done|thanks|thank you|never ?mind|full ?screen|half|smaller|bigger|expand|shrink|make it|move|go to the|get out|open|launch)\b/i.test(text.trim())) {
-        const q = `${R.q.replace(/[?.!\s]+$/, "")}. ${stripGo(text)}`;
+        const own = `${R.q.replace(/[?.!\s]+$/, "")}.`;
+        const q = `${own} ${stripGo(text)}`;
+        if (room) return setPendingCmd(q, false, false, { own, card: null, research: true, stop: () => {}, run: (t) => (setHeard(t), startResearchRef.current(t, true, true, true)) });
         bb("merged_into_research", { was: R.q, now: q });
         setHeard(q);
         startResearchRef.current(q, true, true);
@@ -7228,22 +7235,29 @@ export default function App() {
           // (W2 round 12: while he waits, the same as for joining: an answer goes on alone, other no-name lines get his line)
           if (waitHold && !answersHim(text)) return waitRoad();
           if (!waitHold) {
-            lastRun.current = null;
+            const own = LR.text.replace(/[.!?]+$/, "");
+            const joined = `${own} ${stripGo(text)}`.trim();
+            const stop = () => {
+              lastRun.current = null;
+              if (workingRef.current) {
+                quietStop.current = true;
+                window.milo.stopTask();
+              }
+              runId.current++; // cancels a lesson/look that was starting
+              hush();
+            };
+            if (room) return setPendingCmd(joined, false, false, { own, card: null, stop, run: (t) => runPending(t, true) });
             bb("merged_into_last_command", { was: LR.text, added: text, msSinceStart: Date.now() - LR.at, stoppedTask: workingRef.current });
-            if (workingRef.current) {
-              quietStop.current = true;
-              window.milo.stopTask();
-            }
-            runId.current++; // cancels a lesson/look that was starting
-            hush();
-            setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), !room && stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
-            cardAsks();
+            stop();
+            setPendingCmd(joined, stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
             return;
           }
         }
       }
 
       // ---- A command is waiting on the "Got it" card: go / cancel / keep adding.
+      // (a "stop" surely the student's while only the room's words are up: they go, and it is an ordinary stop)
+      if (pendingRef.current?.room && !pendingRef.current.room.card && trusted && isStop(stripGo(text))) roomAway();
       const P = pendingRef.current;
       // (W2 round 12: while he waits, his answer skips the card and is graded below; a line with no name leaves the
       // card as it is and gets his "say Milo" line)
@@ -7263,6 +7277,7 @@ export default function App() {
           // a card that came in the go-ahead window takes its "go" only from a line surely the student's
           if (!mayConfirm(P, { heardWake, pushToTalk })) {
             bb("card_needs_ok", {});
+            if (P.room) return hintBubble(ROOM_CARD_HOW);
             setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
             void say(CARD_GO_HOW).then(() => setBubble((b) => (b === CARD_GO_HOW ? null : b))); // (said, not only shown: W2 round 16)
             return;
@@ -7273,8 +7288,9 @@ export default function App() {
         // "No, I meant open the Dictionary app": a correction. Replace the command instead of cancelling it.
         const corr = text.trim().match(/^(?:no+|nope|not that|wait|actually)[,.!]?\s+(?:milo[,.]?\s+)?(?:i (?:meant|mean|said|want(?:ed)?(?: you)? to)|make (?:it|that))?[,.]?\s*(.+)$/i);
         if (corr && trusted && corr[1].replace(/[^a-z0-9 ]+/gi, " ").trim().split(/\s+/).length >= 2) {
-          bb("card_corrected", { was: P.text, now: corr[1] });
-          lastTry.current = { text: P.text, at: Date.now() }; // so the rephrase counts as a retry
+          const was = P.room ? P.room.own : P.text;
+          bb("card_corrected", { was, now: corr[1] });
+          lastTry.current = { text: was, at: Date.now() }; // so the rephrase counts as a retry
           setPendingCmd(stripGo(corr[1]), stripGo(corr[1]) !== corr[1].trim(), trusted);
           return;
         }
@@ -7291,8 +7307,19 @@ export default function App() {
           return hintBubble(CARD_CHANGE_HOW);
         }
         const added = stripGo(text);
-        bb("card_added", { was: P.text, added });
-        setPendingCmd(`${P.text} ${added}`.trim(), !room && added !== text.trim(), !!P.sure && trusted); // ended with "go" -> run now (sure only if both lines were)
+        if (reopenedLine) return setPendingCmd(`${P.text} ${added}`.trim(), false, false, { own: P.text, card: P, stop: () => {}, run: (t) => runPending(t, true) });
+        const H = P.room;
+        if (H) {
+          // (F2: the student's own words, pressed or named, go beside his own half: the room's are thrown away)
+          roomAway();
+          if (!H.card) {
+            H.stop();
+            return void (H.research ? H.run(`${H.own} ${added}`) : setPendingCmd(`${H.own} ${added}`.trim(), added !== text.trim(), true));
+          }
+        }
+        const own = H?.card ?? P;
+        bb("card_added", { was: own.text, added });
+        setPendingCmd(`${own.text} ${added}`.trim(), added !== text.trim(), !!own.sure && trusted); // ended with "go" -> run now (sure only if both lines were)
         return;
       }
 
@@ -7499,26 +7526,45 @@ export default function App() {
     setBubble(null);
     routeRef.current(text);
   };
-  function setPendingCmd(text: string, goNow: boolean, sure: boolean) {
+  function setPendingCmd(text: string, goNow: boolean, sure: boolean, room?: RoomHalf) {
     if (!text) return;
+    if (room) return roomCard(text, room);
     turnTrusted.current = runNowSure.current = sure; // (the line's own trust: the card keeps it)
     // From the go-ahead window (or added to a card that was): runs on its own only if the router says harmless.
     const needsOk = goAheadTurn.current || (!!pendingRef.current?.needsOk && !sure);
     if (goNow && !needsOk && !soundsUnfinished(text)) return runPending(text);
-    // Smart ears judged you finished; only a dangling word ("…and", "…then", "Um,") holds the card.
+    // Smart ears: only a dangling word ("…and", "Um,") holds the card.
     const unfinished = smartTurn.current ? /(?:\b(and|and then|then|to|the|a|an|my|or|with|for|of|um+|uh+|uhm|er|like|so)[.,!?]*|,)$/i.test(text.trim()) : soundsUnfinished(text);
-    if (!unfinished) getRoute(text); // think about it now, so it's ready when the card runs
+    if (!unfinished) getRoute(text); // ready when the card runs
     bb("card_shown", { text, unfinished, goNow });
     pendingRef.current = { text, started: Date.now(), unfinished, smart: smartTurn.current, needsOk };
     setPending({ text, progress: 0, unfinished });
     setHeard(null);
     setBubble(null);
-    setMood(unfinished ? "listening" : "thinking"); // you stopped: he's on it (still listening only for the rest of a sentence)
+    setMood(unfinished ? "listening" : "thinking"); // you stopped: he's on it (or still listening for the rest)
     armFollow(10000); // no need to say "Milo" again while the card is up (only after a line surely for Milo)
     pendingRef.current.sure = sure; // (the card's runs, its Go and its countdown, pass this sure: W2 round 9)
     runNowSure.current = false; // (only the run-now road reads runNowSure: the card keeps its own sure, W2 round 11)
     if (!unfinished) startEarly(text); // the screenshot (or a quick answer) while the card counts down
     if (ears.current?.mode === "off") listen();
+  }
+  /** The one card for a line that could be anyone, whatever road it came on (join, merge, card, research): it shows the
+   *  words and waits. No router, no early look, no countdown, no log of the words, and nothing that runs is stopped. */
+  function roomCard(text: string, room: RoomHalf) {
+    turnTrusted.current = runNowSure.current = false;
+    bb("card_room", { chars: text.length });
+    pendingRef.current = { text, started: Date.now(), unfinished: false, needsOk: true, sure: false, room };
+    setPending({ text, progress: 0, unfinished: false, needsOk: true, room: true });
+    setHeard(null);
+    setBubble(null);
+    setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+  }
+  /** The room's words go; the student's own card is back as it stood, with a fresh clock (what he said is no newer: saidAt). */
+  function roomAway() {
+    const own = pendingRef.current?.room?.card ?? null;
+    pendingRef.current = own && { ...own, started: Date.now(), first: undefined, saidAt: own.saidAt ?? own.first ?? own.started };
+    setPending(own && { text: own.text, progress: 0, unfinished: own.unfinished, needsOk: own.needsOk });
+    setBubble(null);
   }
   /** While the card counts down: take the screenshot if the request will need it, and start a quick question's
    *  answer if it is surely one (both are only used if the request turns out to be that; nothing else changes). */
@@ -7556,9 +7602,21 @@ export default function App() {
       void say(CARD_CHANGED).then(() => setBubble((b) => (b === CARD_CHANGED ? null : b)));
       return;
     }
+    if (P.room) {
+      if (!okSure) return hintBubble(ROOM_CARD_HOW);
+      pendingRef.current = null;
+      setPending(null);
+      P.room.stop();
+      return P.room.run(P.text); // (the student's own OK: a sure line from here on)
+    }
     runPending(P.text, !!P.sure || (okSure && P.text === shown));
   }
   function cancelPending() {
+    if (pendingRef.current?.room) {
+      // (F1: "not me": only the room's words go, the student's own half stays. A second cancel is for that one)
+      bb("card_room_away", {});
+      return roomAway();
+    }
     bb("card_cancel", { text: pendingRef.current?.text });
     // nothing started for the card survives it: the early answer, the do-mode picture and locate call
     if (earlyChat.current) dropEarlyChat(earlyChat.current, "cancelled");
@@ -7580,6 +7638,11 @@ export default function App() {
       const stillTalking = !testDeaf.current && (earStateRef.current === "hearing" || earStateRef.current === "thinking" || levelRef.current > 0.3);
       // Hold while you're still talking, but not forever: a TV or people nearby must never stall your command.
       // (Smart ears already decided you finished; this only covers a real pause.)
+      if (P.room) {
+        // (E1: it runs nothing by itself; after 30 s the room's words are gone)
+        if (Date.now() - P.started > CONFIRM_WAIT_MS) roomAway();
+        return;
+      }
       const st = cardStep(P, { now: Date.now(), stillTalking, route: routeKnown.current.get(P.text.trim().toLowerCase()) });
       if (st.do === "cancel") cancelPending(); // gave up waiting for the rest
       else if (st.do === "run") runPending(P.text, !!P.sure);
@@ -8766,7 +8829,7 @@ export default function App() {
               Cancel
             </button>
           </div>
-          <div className="got-it__hint">{pending.needsOk ? "Click Go, or say “Milo, go”" : pending.secondsLeft ? `Starting in ${pending.secondsLeft}… keep talking to add, or say “cancel”` : "Say “go”, keep talking to add, or “cancel”"}</div>
+          <div className="got-it__hint">{pending.room ? ROOM_CARD_HOW : pending.needsOk ? "Click Go, or say “Milo, go”" : pending.secondsLeft ? `Starting in ${pending.secondsLeft}… keep talking to add, or say “cancel”` : "Say “go”, keep talking to add, or “cancel”"}</div>
         </div>
       )}
       {working && (
