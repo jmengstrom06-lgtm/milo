@@ -102,7 +102,8 @@ System Settings > Privacy & Security > Screen & System Audio Recording, then res
 - [ ] Phase 5: Polish, signed Mac beta
 
 ## Black-box log
-Everything Milo hears, decides and does is written to **~/Milo Logs** (one file per launch, plus the last 40 voice clips). Nothing leaves your Mac.
+Everything Milo hears, decides and does is written to **~/Milo Logs** on your Mac (one file per launch, plus the last 40 voice clips). Room talk is kept out of that log: a line said without his name is logged only as a length, not as words.
+- Be clear about privacy: this log is not the only thing Milo does with sound. To work out what you said, your voice is sent to a speech-to-text service, and what you ask him goes to his AI. Without his name (or a key press) he only treats what he hears as an answer to something he just asked. Do not promise anyone that nothing leaves the Mac.
 - Something went wrong? Say **"Milo, flag that"** or press **Cmd+Shift+B** right after. That marks the moment.
 - Open the folder from the **Logs** chip in the chat panel, then send the newest `session-…jsonl` file (and clips if it's a hearing problem).
 
