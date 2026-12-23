@@ -6,7 +6,7 @@
 
 import { log as bb } from "./blackbox";
 import { CALENDAR_BACK_DAYS, calendarAssignment, calendarDue, calendarRead, courses, d2lGet, D2L_LE as LE, d2lStatus, d2lStrip, matchCourse, myUserId, myUserIdQuiet, type CalendarDue, type Course } from "./d2l";
-import { classAnswer, FILLER, REQUEST, type ClassAnswer } from "./classResolve";
+import { classAnswer, FILLER, replyTo, REQUEST, type ClassAnswer } from "./classAnswer";
 import { asksSyllabus, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
 import { syllabusSource } from "./syllabus";
 import { loadSyllabus, saveSyllabus } from "./syllabusStore";
@@ -276,7 +276,8 @@ let cache: { key: string; snap: Snapshot } | null = null;
  *  words, which may answer "which class?" for a kept syllabus question. */
 export async function readClasses(portal: string, ask = "", opts: { fresh?: boolean; said?: string; progress?: (t: string) => void } = {}): Promise<Snapshot> {
   const all = await courses(portal);
-  const answer = opts.said && waiting(portal, Date.now()) ? answerOf(opts.said, all) : null;
+  const pending = waiting(portal, Date.now());
+  const answer = opts.said && pending ? answerOf(opts.said, all, pending.shown) : null;
   const one = answer?.kind === "class" ? answer.course : crossClass(ask) ? null : matchCourse(ask, all);
   const key = `${portal}|${one?.id ?? "all"}`;
   if (!opts.fresh && cache && Date.now() - cache.snap.at < 5 * 60e3) {
@@ -742,11 +743,12 @@ export async function syllabusFor(portal: string, ask: string, snap: Snapshot): 
   return [s ? { course: c.short, found: true, ...syllabusLookup(s, ask) } : { course: c.short, found: false }];
 }
 
-/** The one syllabus question waiting for a class (memory only, never saved or logged). */
-let pendingSyllabus: { q: string; portal: string; at: number; missed?: boolean } | null = null;
+/** The one syllabus question waiting for a class (memory only, never saved or logged). `missed`: one answer fitted no
+ *  class; `shown`: the classes Milo then asked him to pick from ("Is it A?", "Which one: A or B?"). */
+let pendingSyllabus: { q: string; portal: string; at: number; missed?: boolean; shown?: Course[] } | null = null;
 const PENDING_MS = 2 * 60_000;
 /** The words of a line: lower-cased, curly apostrophes straightened, punctuation dropped. */
-const wordsOf = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+const wordsOf = (s: string) => s.toLowerCase().replace(/[\u2018\u2019]/g, "'").match(/[a-z0-9']+/g) ?? [];
 /** An answer to "which class?" is short: a longer line is not one, and is never looked up. */
 const MAX_ANSWER_WORDS = 12;
 /** An answer that fits no class is only taken as one when it is this short. */
@@ -763,17 +765,11 @@ function onlyNamesClass(ask: string, c: Course): boolean {
 /** The kept question, if it is still waiting on this portal. */
 const waiting = (portal: string, now: number) => (pendingSyllabus && pendingSyllabus.portal === portal && now - pendingSyllabus.at >= 0 && now - pendingSyllabus.at < PENDING_MS ? pendingSyllabus : null);
 /** What the student's own words are as an answer to "which class?". */
-function answerOf(said: string, all: Course[]): ClassAnswer<Course> {
+function answerOf(said: string, all: Course[], shown: Course[] = []): ClassAnswer<Course> {
   const n = wordsOf(said).length;
-  const a: ClassAnswer<Course> = n > MAX_ANSWER_WORDS ? { kind: "other" } : classAnswer(said, all);
+  if (n > MAX_ANSWER_WORDS) return { kind: "other" };
+  const a = (shown.length && replyTo(said, shown)) || classAnswer(said, all);
   return a.kind === "miss" && n > MAX_MISS_WORDS ? { kind: "other" } : a;
-}
-/** Milo's one line when the answer fits none of his classes, or two of them: which ones he has. */
-function whichLine(options: Course[], all: Course[]): string {
-  const names = [...new Set((options.length ? options : all).map((c) => c.short.replace(/\s*[\u2014\n]\s*/g, " ")))];
-  const list = (word: string) => `${names.slice(0, -1).join(", ")} ${word} ${names[names.length - 1]}`;
-  if (names.length === 1) return `Is it ${names[0]}?`;
-  return options.length ? `Which one: ${list("or")}?` : `You have ${list("and")}. Which class is it?`;
 }
 /** Asked before each classes ask is read: a kept question got an answer that fits none of his classes, or two. The
  *  first time, the question stays (still 2 minutes from when it was asked) and this is Milo's whole reply; else null. */
@@ -782,8 +778,14 @@ export function whichClassLine(portal: string, said: string, all: Course[], now:
   if (!pending || pending.missed || !all.length) return null;
   const answer = answerOf(said, all);
   if (answer.kind !== "miss") return null;
-  pendingSyllabus = { ...pending, missed: true };
-  return whichLine(answer.options, all);
+  const shown = answer.options.length ? answer.options : all.length === 1 ? all : [];
+  pendingSyllabus = { ...pending, missed: true, shown };
+  // (short to say: more than 4 classes are not read out)
+  const names = (shown.length ? shown : all).map((c) => c.short.replace(/\s*[\u2014\n]\s*/g, " "));
+  const list = (word: string) => `${names.slice(0, -1).join(", ")} ${word} ${names[names.length - 1]}`;
+  if (names.length === 1) return `Is it ${names[0]}?`;
+  if (names.length > 4) return shown.length ? "That fits more than one class. Which one is it?" : "I don't see that class. Which class is it?";
+  return shown.length ? `Which one: ${list("or")}?` : `You have ${list("and")}. Which class is it?`;
 }
 /** One classes ask: syllabusFor, plus: a syllabus question asked with no single class is kept; the next ask, on the
  *  same portal within 2 minutes, picking exactly one class and only naming that class, is answered as the kept
@@ -793,7 +795,7 @@ export async function syllabusTurn(portal: string, ask: string, snap: Snapshot, 
   const pending = waiting(portal, now);
   pendingSyllabus = null;
   const one = !snap.all && snap.classes.length === 1 ? snap.classes[0].course : null;
-  const answer = pending && raw ? answerOf(raw.said, raw.all) : null;
+  const answer = pending && raw ? answerOf(raw.said, raw.all, pending.shown) : null;
   if (pending && one && (answer ? answer.kind === "class" && String(answer.course.id) === String(one.id) : onlyNamesClass(ask, one))) {
     return { ask: `${pending.q} (${one.short})`, parts: await syllabusFor(portal, pending.q, snap) };
   }
