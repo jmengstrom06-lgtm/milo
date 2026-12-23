@@ -703,7 +703,7 @@ export const mount = async (o: { waiting?: boolean; key?: string; problem?: stri
       return real ? real(...args) : undefined;
     };
   }
-  const effect = new Function("scope", `with (scope) { return ${transformSync(`(${EFFECT_FN})`, { loader: "ts" }).code.trim().replace(/;$/, "")}; }`)(appScope(env, missing)) as () => unknown;
+  const effect = new Function("scope", `with (scope) { return ${tsToJs(`(${EFFECT_FN})`).trim().replace(/;$/, "")}; }`)(appScope(env, missing)) as () => unknown;
   effect();
   await flush();
   return { e, pendingRef, awaiting, stt, log, missing, env, routeAnswer, calls: (what) => log.filter((l) => l.what === what).map((l) => l.args) };

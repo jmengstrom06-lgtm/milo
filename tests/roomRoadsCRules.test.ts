@@ -100,12 +100,13 @@ describe("C3: the research add", () => {
     wentNowhere(w, line, before);
     expect(w.env.researchStart.current.q).toBe(RQ);
   });
-  it.each(["and", "and,", ","])("unfinished question ('%s') 1 s ago: the rest is added", async (tail) => {
+  it.each(["and", "and,", ","])("unfinished question ('%s') 1 s ago: the rest is added, on the card", async (tail) => {
     const q = tail === "," ? `${RQ},` : `${RQ} ${tail}`;
     const w = await world(research(q, 1000));
     await only(w, "and also the 1930s");
-    expect(w.calls("research").length, JSON.stringify(opened(w))).toBe(1);
-    expect(String(w.calls("research")[0][0])).toContain("1930s");
+    // (round 2, E1: on a card that waits for the student's OK, never a search by itself)
+    expect(w.calls("research"), JSON.stringify(opened(w))).toEqual([]);
+    joinedOnCard(w, RQ, "1930s");
   });
   it.each([6500, 7500])("unfinished question %i ms ago: not added", async (ms) => {
     const w = await world(research(`${RQ} and`, ms));

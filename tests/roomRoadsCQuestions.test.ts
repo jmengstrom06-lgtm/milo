@@ -159,7 +159,11 @@ describe("C8: two questions open: the newer one is answered", () => {
     const w = await world(both(q.google(30_000), q.said(2000)));
     await room(w, "yes");
     expect(routed(w)).toEqual(["yes"]);
-    expect(w.calls("googleVoice")).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    // (round 2, E5: the yes goes all the way to the newer question; the draft is only never touched by it)
+    expect(w.env.pendingGoogle.current, "the draft still waits").not.toBeNull();
+    expect(w.calls("google_send")).toEqual([]);
+    expect(said(w)).toEqual([]);
   });
   it("an older backup offer, a newer draft: 'no' goes to the draft", async () => {
     const w = await world(both(q.feed(40_000), q.google(2000)));
@@ -237,7 +241,6 @@ const onCard = (rest: string) => (w: World) => {
   expect(String(sets[0][0])).toContain(rest);
   expect(sets[0][1], "waits the countdown").toBe(false);
 };
-const researched = (rest: string) => (w: World) => expect(String(w.calls("research")[0]?.[0] ?? ""), JSON.stringify(opened(w))).toContain(rest);
 const half = (text: string): Setup => (w) => {
   w.env.lastCommand.current = text;
   w.env.lastCommandAt.current = Date.now() - 500;
@@ -285,8 +288,8 @@ const STUDENT: Student[] = [
   ["my notes", "finishing the card", card("open the", 500, true), onCard("my notes")],
   ["the lab rubric", "finishing the card", card("pull up, um", 500, true), onCard("the lab rubric")],
   ["for monday's class", "finishing the card", card("summarize the reading and", 500, true), onCard("for monday's class")],
-  ["about the electoral college", "finishing the research question", research(`${RQ} and`, 500), researched("electoral college")],
-  ["and also the popular vote", "finishing the research question", research(`${RQ},`, 500), researched("popular vote")],
+  ["about the electoral college", "finishing the research question", research(`${RQ} and`, 500), onCard("electoral college")],
+  ["and also the popular vote", "finishing the research question", research(`${RQ},`, 500), onCard("popular vote")],
 ];
 
 describe("the student who answers or finishes a sentence: still works on the reopened mic", () => {
