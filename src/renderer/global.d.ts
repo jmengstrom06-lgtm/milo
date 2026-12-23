@@ -159,11 +159,12 @@ declare global {
         counts: () => Promise<Record<string, Record<import("./kit/types").LibApp, number>>>;
       };
       kit: {
-        mastery: () => Promise<Record<string, { right: number; wrong: number; last: number }>>;
+        /** This class's topics, by topicKey (main/topicKey.ts). */
+        mastery: () => Promise<Record<string, { name: string; right: number; wrong: number; mastery: number | null; due: number; missed: boolean }>>;
         study: (request: string, mode: import("./kit/types").StudyMode, count: number, context?: string) => Promise<import("./kit/types").Res<import("./kit/types").StudySet>>;
-        check: (item: { prompt: string; answer: string; skill?: string }, answer: string) => Promise<import("./kit/types").Res<{ correct: boolean; feedback: string }>>;
-        mark: (skill: string, correct: boolean) => Promise<boolean>;
-        weak: () => Promise<{ skill: string; right: number; wrong: number; last: number }[]>;
+        check: (item: { id?: string; prompt: string; answer: string; skill?: string }, answer: string) => Promise<import("./kit/types").Res<{ correct: boolean; feedback: string }>>;
+        mark: (skill: string, correct: boolean, item?: string) => Promise<boolean>;
+        weak: () => Promise<{ skill: string; right: number; wrong: number; mastery: number | null; due: number }[]>;
         sketch: (request: string, context?: string) => Promise<import("./kit/types").Res<import("./kit/types").Sketch>>;
         image: (prompt: string) => Promise<{ ok: true; b64: string } | { ok: false; text: string }>;
         hasImages: () => Promise<boolean>;

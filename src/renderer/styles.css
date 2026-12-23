@@ -1328,6 +1328,13 @@ body,
 .sd-dot--right { background: #34d399; }
 .sd-dot--wrong { background: #fb7185; }
 .sd-skill { margin-left: auto; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,0.45); }
+/* a set picked up again: one quiet line where the skill label sits */
+.sd-resume { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 11.5px; color: rgba(255,255,255,0.55); white-space: nowrap; }
+.sd-progress--resume { flex-wrap: wrap; row-gap: 8px; }
+.sd-progress--resume .sd-dot { flex: none; }
+.sd-resume__btn { all: unset; cursor: pointer; padding: 3px 8px; border-radius: 99px; font-size: 11px; color: rgba(255,255,255,0.7); border: 1px solid rgba(255,255,255,0.14); transition: background .15s ease, color .15s ease; }
+.sd-resume__btn:hover, .sd-resume__btn:focus-visible { color: #fff; background: rgba(255,255,255,0.08); }
+.sd-resume + .sd-clock { margin-left: 6px; }
 .sd-problem { font-size: 16.5px; line-height: 1.55; color: #fff; animation: rpIn .3s ease; }
 .sd-graph { border-radius: 14px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); padding: 6px; animation: rpIn .35s ease; }
 .sd-steps { margin: 0; padding: 0 0 0 0; list-style: none; counter-reset: st; display: flex; flex-direction: column; gap: 8px; }
