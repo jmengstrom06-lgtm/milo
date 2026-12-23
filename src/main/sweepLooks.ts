@@ -121,10 +121,11 @@ export class SweepLooks<S, J, R> {
   private async goBack(area: Area, run: object): Promise<StepReply | Fail> {
     const start = this.start!, way = this.trail, by = -way.reduce((n, s) => n + s.by, 0);
     let pic = this.last!.pic;
-    /** how far below his place the page is now; null = nobody can tell */
+    const flips = way.some((s) => s.flip);
+    /** how far below his place the page is now; null = nobody can tell. (Where pages flip, the next one may differ by one number.) */
     const off = (): number | null => {
-      const box = area.pixels(pic), o = { masks: [start.mask, pic.mask, ...this.clocks] };
-      if (pageStep(start.gray, pic.gray, box, pic.scale, o).kind === "still") return 0;
+      const box = area.pixels(pic), o = { masks: [start.mask, pic.mask, ...this.clocks] }, s = pageStep(start.gray, pic.gray, box, pic.scale, o);
+      if (s.kind === "still" && !(flips && s.newInk)) return 0;
       const tried = [false, true].map((up) => pageStep(start.gray, pic.gray, box, pic.scale, { ...o, up })).filter((s) => s.kind === "moved" && s.dy);
       return tried.length ? tried[0].dy! / pic.scale : null;
     };
@@ -136,7 +137,7 @@ export class SweepLooks<S, J, R> {
       return got.ok ? null : got;
     };
     let away: number | null = way.length ? null : off();
-    if (way.length && !way.some((s) => s.flip)) {
+    if (way.length && !flips) {
       const bad = await go(by);
       if (bad) return bad;
       away = off();
