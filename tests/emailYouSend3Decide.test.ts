@@ -29,7 +29,7 @@ describe("Q1: 'cancel' and a separate 'no' take no yes away", () => {
 const MAIN_APPROVE = /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/;
 const MAIN_GO_ON = /^(keep going|continue|resume|go on|carry on|pick (it |that )?(back )?up|finish (it|that|the job|what you were doing)|try again)\b/;
 /** parseAnswer's delay and refusal words (Q1). */
-const HELD = /\bnot\b|n't\b|\bnever\b|\bstop\b|\bwait\b|\bhold on\b|\bhang on\b|\blater\b|\btomorrow\b|\btonight\b|\bin (?:an hour|a minute|a bit)\b/;
+const HELD = /\bnot\b|n't\b|\bnever\b|\bstop\b|\bwait\b|\bhold on\b|\bhang on\b|\blater\b|\bin (?:an hour|a minute|a bit)\b/;
 /** (not pinned either way: whether "first", "after", "before", "to Bob too", "and cc" count as a delay) */
 const OPEN_POINT = /\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|add|tell)\b/;
 const held = (t: string) => HELD.test(t.replace(/\bwhy not\b/g, ""));

@@ -72,7 +72,6 @@ describe("R11: the student's own address is never used for someone else", () => 
 
 // ---- R3: screen mode -----------------------------------------------------------------------------------------------
 const CANT = "I don't click or type inside your email this way. If you want an email written, tell me who it's for and what to say, and I'll open a draft for you."; // (round 4, P1)
-const PLAIN = "I leave sending to you, so look it over and press Send when you're happy with it.";
 type Step = { action: string; say?: string; keys?: string; text?: string; x?: number; y?: number; url?: string };
 type Front = { url?: string; tab?: string; win?: string };
 const GMAIL: Front = { url: "https://mail.google.com/mail/u/0/#inbox", tab: "Inbox - Gmail", win: "Inbox - Gmail - Google Chrome" };
@@ -175,9 +174,9 @@ describe("R3: in screen mode he never starts writing on a mail site", () => {
     const { acted } = await screen("read the newest email", [[step]]);
     expect(acted).toEqual([]);
   });
-  it.each(["Want me to send it?", "Should I press Send?"])("the planner asks '%s': the plain line, not the question", async (q) => {
+  it.each(["Want me to send it?", "Should I press Send?"])("the planner asks '%s' having written nothing: the question is kept", async (q) => {
     const { r } = await screen("read the newest email", [[{ action: "ask", text: q, say: "" }]]);
-    expect(r).toMatchObject({ ok: true, status: "done", text: PLAIN });
+    expect(r).toMatchObject({ ok: true, status: "ask", text: q });
   });
   it("PINS: another question on a mail site is still asked", async () => {
     const { r } = await screen("open the email from Sam", [[{ action: "ask", text: "Which Sam do you mean?", say: "" }]]);

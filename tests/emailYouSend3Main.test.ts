@@ -9,7 +9,6 @@ vi.mock("../src/main/blackbox", () => ({ log: () => {}, onLog: () => {} }));
 
 // (round 4, P1 and P2: with mail in front no click, typing or key, whatever the task; nothing written = the plain line)
 const HANDS = "I don't click or type inside your email this way. If you want an email written, tell me who it's for and what to say, and I'll open a draft for you.";
-const PLAIN = "I leave sending to you, so look it over and press Send when you're happy with it.";
 type Step = { action: string; say?: string; keys?: string; text?: string; x?: number; y?: number; url?: string; app?: string };
 type Front = { app?: string; url?: string; win?: string };
 const GMAIL: Front = { url: "https://mail.google.com/mail/u/0/#inbox", win: "Inbox - Gmail - Google Chrome" };
@@ -135,9 +134,9 @@ describe("P1: a send click or a sending key stops with the hands-off line", () =
 });
 
 describe("Q6: short questions about sending, in screen mode", () => {
-  it.each(["Send it?", "Send this to Sam?", "Good to send?", "Want this sent?", "Ready for me to send?"])("'%s': the line", async (q) => {
+  it.each(["Send it?", "Send this to Sam?", "Good to send?", "Want this sent?", "Ready for me to send?"])("'%s' with nothing written: asked (round 5, R1)", async (q) => {
     const { r } = await screen("open my email", [[{ action: "ask", text: q, say: "" }]]);
-    expect(r).toMatchObject({ status: "done", text: PLAIN });
+    expect(r).toMatchObject({ status: "ask", text: q });
   });
   it("PINS: who to send it to is asked", async () => {
     const { r } = await screen("open my email", [[{ action: "ask", text: "Who should I send it to?", say: "" }]]);

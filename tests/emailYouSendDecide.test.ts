@@ -11,10 +11,12 @@ describe("M8: a yes must be a yes all the way", () => {
     "yes but not yet", "yes, not that one", "sure, not today", "okay don't", "ok don't send it", "yeah don't", "sure, do not", "okay do not send",
     "absolutely not", "definitely not", "of course not", "please don't", "please do not", "please wait", "please stop",
     "ok never mind", "sure, never", "yes wait", "ok wait a second", "yeah hold on", "sure, stop", "ok stop", "sure, later", "yes, later tonight",
-    "ok, tomorrow", "yes tomorrow", "sure in an hour", "ok in an hour", "yes, first read it", "do it later", "go ahead tomorrow", "send it later",
-    "send it tomorrow", "add it tomorrow", "yes to Bob too", "yes and CC Bob",
+    "sure in an hour", "ok in an hour", "yes, first read it", "do it later", "send it later",
+    "yes to Bob too", "yes and CC Bob",
     "ok not now",
   ])("not a yes: '%s'", (t) => expect(parseAnswer(t)).not.toBe("yes"));
+  // (round 5, R5: a time added without refusing is a yes, as on main)
+  it.each(["ok, tomorrow", "yes tomorrow", "go ahead tomorrow", "send it tomorrow", "add it tomorrow"])("yes: '%s'", (t) => expect(parseAnswer(t)).toBe("yes"));
   it.each(["absolutely not", "please don't"])("'%s' is a no", (t) => expect(parseAnswer(t)).toBe("no"));
   it.each(["sure, later", "yes to Bob too"])("'%s' is neither", (t) => expect(parseAnswer(t)).toBeNull());
   it.each([

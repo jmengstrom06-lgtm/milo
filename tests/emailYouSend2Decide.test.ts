@@ -8,7 +8,7 @@ import { mainParseAnswer, mainParseGoogle } from "./emailYouSendMainFrozen";
 
 // ---- R1 --------------------------------------------------------------------------------------------------------------
 const norm = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
-const LISTED = /\bnot\b|n't\b|\bnever\b|\bwait\b|\bhold on\b|\bhang on\b|\bstop\b|\blater\b|\btomorrow\b|\btonight\b|\bin (?:an hour|a minute|a bit)\b|\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|add|tell)\b/;
+const LISTED = /\bnot\b|n't\b|\bnever\b|\bwait\b|\bhold on\b|\bhang on\b|\bstop\b|\blater\b|\bin (?:an hour|a minute|a bit)\b|\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|add|tell)\b/;
 const REFUSAL = /\bnot\b|\bdon't\b|\bnever\b|\bstop\b/;
 const want = (line: string) => {
   const main = mainParseAnswer(line);
@@ -53,7 +53,7 @@ describe("R1: parseAnswer is main's rule, plus one check on a yes", () => {
   });
   it.each(PLAIN)("plain yes: '%s'", (l) => expect(parseAnswer(l)).toBe("yes"));
   it.each(["absolutely not", "please don't", "yes but not yet".replace("but ", ""), "sure, never", "ok stop", "okay don't"])("refused: '%s'", (l) => expect(parseAnswer(l)).toBe("no"));
-  it.each(["sure, later", "yes to Bob too", "yes and CC Bob", "ok wait a second", "yeah hang on", "ok tonight", "yes, first read it"])("not now: '%s'", (l) => expect(parseAnswer(l)).toBeNull());
+  it.each(["sure, later", "yes to Bob too", "yes and CC Bob", "ok wait a second", "yeah hang on", "yes, first read it"])("not now: '%s'", (l) => expect(parseAnswer(l)).toBeNull());
 });
 
 // ---- R2: the pure rule ------------------------------------------------------------------------------------------------

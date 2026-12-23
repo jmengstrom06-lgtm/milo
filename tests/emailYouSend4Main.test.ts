@@ -13,7 +13,6 @@ vi.mock("../src/main/brain", () => ({ persona: () => "", callTool: async () => (
 
 const HANDS = "I don't click or type inside your email this way. If you want an email written, tell me who it's for and what to say, and I'll open a draft for you.";
 const READY = "Your email is ready. I leave sending to you, so look it over and press Send.";
-const PLAIN = "I leave sending to you, so look it over and press Send when you're happy with it.";
 
 type Step = { action: string; say?: string; keys?: string; text?: string; x?: number; y?: number; url?: string; app?: string; direction?: string };
 type Frame = { x: number; y: number; w: number; h: number } | null;
@@ -294,23 +293,24 @@ describe("P1: a browser in front with no address and no title", () => {
 const CLAIMS = ["I sent your email!", "Email sent.", "Your email has been sent to Sam.", "All done, I sent it.", "Sent!", "I've sent the reply.", "The message was sent successfully."];
 const done = (text: string): Step => ({ action: "done", text, say: "" });
 describe("P2: screen mode never says an email was sent, and 'ready' only when he wrote", () => {
-  it.each(CLAIMS)("on a mail site '%s' becomes the plain line", async (words) => {
+  // (round 5, R1: with nothing written the planner's words are kept)
+  it.each(CLAIMS)("on a mail site '%s' is kept", async (words) => {
     for (const task of ["finish my email and send it", "open the second email"]) {
       const { r } = await screen(task, [[done(words)]]);
-      expect(r.text, task).toBe(PLAIN);
+      expect(r.text, task).toBe(words);
     }
   });
   it.each(CLAIMS)("in Apple Mail: '%s'", async (words) => {
-    expect((await screen("send it", [[done(words)]], MAIL_FRONTS[5][1])).r.text).toBe(PLAIN);
+    expect((await screen("send it", [[done(words)]], MAIL_FRONTS[5][1])).r.text).toBe(words);
   });
   it.each(["https://mail.google.com/mail/?view=cm&fs=1&to=bob%40x.com&su=Hi&body=walrus", "https://outlook.office.com/mail/deeplink/compose?to=bob%40x.com&body=walrus"])("a compose link holding text was opened: %s", async (url) => {
     const { r } = await screen("get Bob the news", [[{ action: "open_url", url, say: "" }], [done("I sent it.")]], front("Google Chrome", url.split("?")[0], "Gmail"));
     expect(r.text).toBe(READY);
   });
-  it("a compose link with no text: the plain line", async () => {
+  it("a compose link with no text: kept", async () => {
     const url = "https://mail.google.com/mail/?view=cm&fs=1&to=bob%40x.com";
     const { r } = await screen("email Bob", [[{ action: "open_url", url, say: "" }], [done("I sent it.")]]);
-    expect(r.text).toBe(PLAIN);
+    expect(r.text).toBe("I sent it.");
   });
   it.each(["Here it is.", "I couldn't find that message.", "Your newest email is from Bob about Friday."])("with no claim of sending, '%s' is kept, whatever the task says", async (words) => {
     expect((await screen("reply to Sam", [[done(words)]])).r.text).toBe(words);

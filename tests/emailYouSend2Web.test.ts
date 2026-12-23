@@ -116,11 +116,12 @@ describe("R2: nor by a key", () => {
   });
 });
 
-describe("R4: a question about sending, on a mail site, becomes the line", () => {
+describe("R4: a question about sending, on a mail site, after he wrote, becomes the line", () => {
+  // (round 5, R1: with nothing written the question is kept)
   it.each(["Want me to send it?", "Should I press Send?", "The email is ready. Do you want me to send it now?"])("'%s'", async (q) => {
     page(GMAIL, [box, "Send"], "1");
-    h.plans.push({ action: "ask", text: q, say: "" });
-    expect(await web()).toMatchObject({ status: "done", text: PLAIN });
+    h.plans.push({ action: "type", id: "1", text: "walrus", say: "" }, { action: "ask", text: q, say: "" });
+    expect(await web()).toMatchObject({ status: "done", text: LINE });
     expect(h.clicks).toEqual([]);
   });
   it("PINS: another question on a mail site is asked", async () => {

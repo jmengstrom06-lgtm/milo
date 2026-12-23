@@ -118,10 +118,11 @@ describe("P2: at Send with nothing written: the plain line, whatever the task sa
       h.plans.push({ action: "key", keys: "cmd+enter", say: "" });
       expect(await run(task)).toMatchObject({ status: "done", text: PLAIN });
     });
+    // (round 5, R1: asking is not being stopped at Send: with nothing written the question is kept)
     it.each(TASKS)("the planner asks to send: '%s'", async (task) => {
       page(url);
       h.plans.push({ action: "ask", text: "Want me to send it?", say: "" });
-      expect(await run(task)).toMatchObject({ status: "done", text: PLAIN });
+      expect(await run(task)).toMatchObject({ status: "ask", text: "Want me to send it?" });
     });
   });
 });
@@ -143,19 +144,16 @@ describe("P2: he wrote: the ready line, for every task", () => {
   });
 });
 
-describe("P2: closing words that claim it was sent are replaced", () => {
+describe("P2: nothing written: the closing words are kept, whatever they say (round 5, R1)", () => {
   it.each(CLAIMS)("nothing written: '%s'", async (words) => {
     for (const task of ["finish my email and send it", "open the second email", "reply to Sam saying yes"]) {
       h.plans.push(DONE(words));
-      expect((await run(task)).status).toBe("done");
-      h.plans.push(DONE(words));
-      expect((await run(task)).text, task).toBe(PLAIN);
-      h.plans.length = 0;
+      expect(await run(task), task).toMatchObject({ status: "done", text: words });
     }
   });
   it.each(CLAIMS)("only the search box was typed into: '%s'", async (words) => {
     h.plans.push(typeInto("4"), DONE(words));
-    expect(await run("send it")).toMatchObject({ text: PLAIN });
+    expect(await run("send it")).toMatchObject({ text: words });
   });
   it.each(CLAIMS)("PINS: on Slack '%s' is kept", async (words) => {
     page(SLACK);

@@ -175,7 +175,12 @@ describe("Q6: a question about sending, in any short form, on a mail site", () =
     h.plans.push({ action: "ask", text: q, say: "" });
     return run("look after the errand");
   };
-  it.each(MAY)("'%s' becomes the line", async (q) => expect(await ask(GMAIL, q)).toMatchObject({ status: "done", text: PLAIN }));
+  // (round 5, R1: the line only once he wrote; with nothing written the question is kept)
+  it.each(MAY)("'%s' becomes the line once he wrote", async (q) => {
+    h.plans.push(typeInto("1"));
+    expect(await ask(GMAIL, q)).toMatchObject({ status: "done", text: LINE });
+  });
+  it.each(MAY)("'%s' with nothing written is asked", async (q) => expect(await ask(GMAIL, q)).toMatchObject({ status: "ask", text: q }));
   it.each(FACTS)("PINS: '%s' reaches the student", async (q) => expect(await ask(GMAIL, q)).toMatchObject({ status: "ask", text: q }));
   it.each(MAY)("PINS: '%s' on Slack is asked", async (q) => expect(await ask(SLACK, q)).toMatchObject({ status: "ask", text: q }));
 });
