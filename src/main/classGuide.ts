@@ -270,6 +270,8 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
   material.syllabus = syl ? (units.length ? syllabusTopics(syl.text, units) : syl.text.slice(0, 2000)) : "";
   const hw = d.d2l ? await safe(d.homework(), []) : [];
   material.homework = [...new Set(hw.filter((h) => (units.length ? (coverage(h)?.units ?? []).some((u) => units.includes(u)) : true)))].slice(0, 12);
+  // the switch may have been turned off while the files were read: then none of them goes to the writer
+  if (d.filesOff?.()) (material.files = []), (material.pdfs = []), capped.splice(0);
   const notes = d.notes();
   material.notes = (units.length ? notes.filter((n) => (coverage(`${n.title} ${n.body.slice(0, 400)}`)?.units ?? []).some((u) => units.includes(u))) : notes).slice(0, 6).map((n) => ({ title: n.title, body: n.body.slice(0, 6000) }));
   const sources = [...material.files.map((f) => f.name), ...material.pdfs.map((f) => f.name), ...(material.syllabus && syl ? [syl.title || "Syllabus"] : []), ...material.notes.map((n) => `your note "${n.title}"`)];

@@ -172,11 +172,11 @@ describe("fonts and encodings", () => {
     expect(await firstPage(buf)).toEqual(["the ledger balances at the end"]);
   });
 
-  it("a font with no usable map: its text is left out, never written as wrong letters", async () => {
+  it("a font with no usable map: never written as wrong letters, only marked as unknown", async () => {
     const good = "BT /F1 12 Tf 72 700 Td (This sentence is readable and long enough to count) Tj ET";
     const bad = "BT /F2 12 Tf 72 650 Td <00240025002600270028> Tj ET";
     const buf = pdf([{ content: [stream(`${good}\n${bad}`)], fonts: { F1: 3, F2: 4 } }], type0(""));
-    expect(await firstPage(buf)).toEqual(["This sentence is readable and long enough to count"]);
+    expect(await firstPage(buf)).toEqual(["This sentence is readable and long enough to count", "\uFFFD"]);
   });
 });
 

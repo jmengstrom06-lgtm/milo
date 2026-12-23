@@ -1,10 +1,11 @@
 // What a PDF font's codes say and how wide each one is. Used by pdfText.ts only. Pure.
 // Order of trust: the file's own map to letters (ToUnicode), then the font's encoding. A code neither one explains
-// has no letters (null) and is left out: a wrong letter is worse than a missing one.
+// has no letters (null): it is marked as unknown, because a wrong letter is worse than a missing one, and a word that
+// goes missing without a mark ("is not deductible") is as bad.
 import { StandardFontEmbedder, StandardFonts } from "pdf-lib";
-import { isDict, Lexer, Op, Str, Stream, type Dict, type Obj, type PdfFile } from "./pdfObjects";
+import { isDict, Lexer, Op, Ref, Str, Stream, type Dict, STEP, type Meter, type Obj, type PdfFile } from "./pdfObjects";
 
-/** `t` null: no letters known. `w`: width as a part of the font size. `gap`: the one-byte space (Tw counts for it). */
+/** `t` null: no letters known; "": a code that shows nothing. `w`: width as a part of the font size. `gap`: the one-byte space (Tw counts for it). */
 export type Glyph = { t: string | null; w: number; gap: boolean };
 export type Font = {
   codes: (s: string) => number[];
@@ -127,72 +128,90 @@ const utf16 = (s: string) => {
   for (let i = 0; i + 1 < Math.min(s.length, 200); i += 2) out += String.fromCharCode((s.charCodeAt(i) << 8) | s.charCodeAt(i + 1));
   return out;
 };
-/** ToUnicode, or an encoding of the file's own. Its size is bounded however big the ranges it names. (pure) */
-export function readCMap(b: Buffer): CMap {
+/** How many things belong together in each part of a map. */
+const GROUP: Record<string, number> = { begincodespacerange: 2, beginbfchar: 2, beginbfrange: 3, begincidrange: 3, begincidchar: 2 };
+/** ToUnicode, or an encoding of the file's own. Read in one pass, nothing kept but the map itself, and the map stays
+ *  bounded however big the ranges it names. */
+async function readCMap(b: Buffer, m: Meter): Promise<CMap> {
   const out: CMap = { to: new Map(), cid: [], space: [] };
-  const lx = new Lexer(b);
-  let args: Obj[] = [];
+  const lx = new Lexer(b, m);
   let left = MAP_MAX; // counted by what is written, not by what is kept: the same big range can be named again and again
-  const put = (code: number, t: string) => void (left-- > 0 && out.to.set(code, t));
-  for (let o = lx.read(); o !== undefined; o = lx.read()) {
-    if (!(o instanceof Op)) { args.push(o); continue; }
-    const a = args;
-    args = [];
-    const s = (i: number) => (a[i] instanceof Str ? (a[i] as Str).s : null);
-    if (o.op === "endcodespacerange") for (let i = 0; i + 1 < a.length && out.space.length < 100; i += 2) {
-      const [lo, hi] = [s(i), s(i + 1)];
-      if (lo && hi) out.space.push({ n: Math.min(4, lo.length), lo: value(lo), hi: value(hi) });
-    }
-    if (o.op === "endbfchar") for (let i = 0; i + 1 < a.length; i += 2) {
-      const [c, to] = [s(i), a[i + 1]];
-      if (c === null) continue;
-      if (to instanceof Str) put(value(c), utf16(to.s));
-      else if (typeof to === "string") put(value(c), nameText(to.slice(1)) ?? "");
-    }
-    if (o.op === "endbfrange") for (let i = 0; i + 2 < a.length; i += 3) {
-      const [lo, hi, to] = [s(i), s(i + 1), a[i + 2]];
-      if (lo === null || hi === null) continue;
-      const from = value(lo);
-      const n = Math.min(value(hi) - from, 65535);
-      if (Array.isArray(to)) to.slice(0, n + 1).forEach((x, k) => x instanceof Str && put(from + k, utf16(x.s)));
-      else if (to instanceof Str) {
-        const all = [...utf16(to.s)];
-        const last = all.pop()?.codePointAt(0);
-        if (last === undefined) continue;
-        const head = all.join("");
-        for (let k = 0; k <= n && left > 0; k++) put(from + k, head + letter(last + k));
+  const put = (code: number, t: string) => { if (left-- > 0 && (out.to.has(code) || m.keep())) out.to.set(code, t); };
+  let kind = "";
+  let a: Obj[] = [];
+  for (let o = lx.read(); o !== undefined && left > 0; o = lx.read()) {
+    if (m.late) await m.rest();
+    if (o instanceof Op) { (kind = GROUP[o.op] ? o.op : ""), (a = []); continue; }
+    if (!kind || a.push(o) < GROUP[kind]) continue;
+    const [x, y, z] = a;
+    a = [];
+    if (!(x instanceof Str)) continue;
+    const lo = value(x.s);
+    if (kind === "beginbfchar") {
+      if (y instanceof Str) put(lo, utf16(y.s));
+      else if (typeof y === "string") put(lo, nameText(y.slice(1)) ?? "");
+    } else if (kind === "begincidchar") {
+      if (typeof y === "number" && out.cid.length < 5000) out.cid.push({ lo, hi: lo, at: y });
+    } else if (y instanceof Str) {
+      const hi = value(y.s);
+      if (kind === "begincodespacerange") out.space.length < 100 && x.s && out.space.push({ n: Math.min(4, x.s.length), lo, hi });
+      else if (kind === "begincidrange") typeof z === "number" && out.cid.length < 5000 && out.cid.push({ lo, hi, at: z });
+      else {
+        const n = Math.min(hi - lo, 65535);
+        if (Array.isArray(z)) z.slice(0, n + 1).forEach((t, k) => t instanceof Str && put(lo + k, utf16(t.s)));
+        else if (z instanceof Str) {
+          const all = [...utf16(z.s)];
+          const last = all.pop()?.codePointAt(0);
+          if (last === undefined) continue;
+          const head = all.join("");
+          for (let k = 0; k <= n && left > 0; k++) put(lo + k, head + letter(last + k));
+        }
       }
     }
-    if (o.op === "endcidrange") for (let i = 0; i + 2 < a.length && out.cid.length < 5000; i += 3) {
-      const [lo, hi, at] = [s(i), s(i + 1), a[i + 2]];
-      if (lo !== null && hi !== null && typeof at === "number") out.cid.push({ lo: value(lo), hi: value(hi), at });
-    }
-    if (o.op === "endcidchar") for (let i = 0; i + 1 < a.length && out.cid.length < 5000; i += 2) {
-      const [c, at] = [s(i), a[i + 1]];
-      if (c !== null && typeof at === "number") out.cid.push({ lo: value(c), hi: value(c), at });
-    }
   }
+  out.cid.sort((p, q) => p.lo - q.lo);
   return out;
+}
+/** Many fonts can share one map: it is read once. */
+const maps = new WeakMap<Stream, CMap | null>();
+async function mapOf(f: PdfFile, o: Obj): Promise<CMap | null> {
+  if (!(o instanceof Stream)) return null;
+  let map = maps.get(o);
+  if (map === undefined) {
+    const b = await f.bytes(o);
+    maps.set(o, (map = b ? await readCMap(b, f.m) : null));
+  }
+  return map;
 }
 
 // ---------- fonts ----------
 const num = (o: Obj | undefined) => (typeof o === "number" && Number.isFinite(o) ? o : null);
-/** Letters that are letters: no control codes, no "unknown" mark. Private codes only where their meaning is known. */
+/** Letters that are letters. "": a mark that shows nothing. Null: nothing in it says what letter it is (a control code, an
+ *  "unknown" mark, a private code whose meaning isn't known). */
 function clean(t: string | undefined | null, symbol: boolean): string | null {
   if (!t) return null;
   let out = "";
+  let lost = false;
   for (const c of t) {
     const cp = c.codePointAt(0)!;
     if (cp >= 0xf000 && cp <= 0xf0ff) {
       // Word's bullets: the code of a Symbol or Wingdings letter, in the private range
       const low = cp & 0xff;
       out += symbol ? ownCodes(StandardFonts.Symbol).get(low) ?? "" : low === 0xb7 || low === 0xa7 || low === 0xd8 || low === 0x76 || low === 0x71 || low === 0x6c || low === 0x6e || low === 0xa8 ? "•" : low === 0xfc ? "✓" : low === 0xe0 ? "→" : low === 0x20 ? " " : "";
+      if (!out) lost = true;
     } else if (cp === 0xad) out += "-";
     else if (cp === 9 || cp === 10 || cp === 13) out += " ";
-    else if (cp < 32 || (cp >= 0x7f && cp < 0xa0) || cp === 0xfffd || cp === 0xfeff || cp === 0xffff || (cp >= 0xe000 && cp <= 0xf8ff) || (cp >= 0x200b && cp <= 0x200f)) continue;
+    else if (cp === 0xfeff || (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x202a && cp <= 0x202e) || cp === 0x2060) continue; // (nothing to see)
+    else if (cp < 32 || (cp >= 0x7f && cp < 0xa0) || cp === 0xfffd || cp === 0xffff || (cp >= 0xe000 && cp <= 0xf8ff)) lost = true;
     else out += c;
   }
-  return out || null;
+  return out || (lost ? null : "");
+}
+const namesKept = new Map<string, Map<string, string>>();
+function glyphNames(name: StandardFonts): Map<string, string> {
+  let m = namesKept.get(name);
+  if (!m) namesKept.set(name, (m = new Map(encodingOf(name).map((e) => [String.fromCodePoint(e.cp), e.name]))));
+  return m;
 }
 /** The width of a letter in the standard font this one is nearest to (for a font whose widths the file leaves out). */
 function stdWidth(base: string, serif: boolean): (t: string | null) => number {
@@ -202,85 +221,100 @@ function stdWidth(base: string, serif: boolean): (t: string | null) => number {
   const own = /^symbol/.test(n) ? StandardFonts.Symbol : /zapf|dingbat/.test(n) ? StandardFonts.ZapfDingbats : null;
   const times = /times|serif|roman|georgia|garamond|palatino/.test(n) || serif;
   const f = std(own ?? (times ? (bold ? StandardFonts.TimesRomanBold : /ital/.test(n) ? StandardFonts.TimesRomanItalic : StandardFonts.TimesRoman) : bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica));
-  const nameOf = new Map(encodingOf(own ?? StandardFonts.Helvetica).map((e) => [String.fromCodePoint(e.cp), e.name]));
+  const nameOf = glyphNames(own ?? StandardFonts.Helvetica);
   return (t) => (t ? [...t].reduce((w, c) => w + (Number(f.font.getWidthOfGlyph(nameOf.get(c) ?? "")) || 500), 0) / 1000 : 0.5);
 }
+const programs = new WeakMap<Stream, ReadonlyMap<number, string> | null>();
 /** The encoding inside a Type 1 font program ("dup 65 /A put"): LaTeX's own fonts keep theirs only there. */
-function programCodes(f: PdfFile, desc: Dict | null): ReadonlyMap<number, string> | null {
-  const s = f.get(desc?.get("/FontFile"));
+async function programCodes(f: PdfFile, desc: Dict | null): Promise<ReadonlyMap<number, string> | null> {
+  const s = await f.get(desc?.get("/FontFile"));
   if (!(s instanceof Stream)) return null;
-  const b = f.bytes(s);
-  if (!b) return null;
-  const stop = b.indexOf("eexec");
-  const head = b.toString("latin1", 0, Math.min(stop < 0 ? 65536 : stop, 65536));
-  if (/\/Encoding\s{1,5}StandardEncoding\b/.test(head)) return STANDARD;
-  const m = new Map<number, string>();
-  for (const x of head.matchAll(/\bdup\s{1,5}(\d{1,3})\s{0,5}\/([^\s/]{1,60})\s{1,5}put\b/g)) {
-    const t = nameText(x[2]);
-    if (t) m.set(Number(x[1]), t);
+  const had = programs.get(s);
+  if (had !== undefined) return had;
+  const b = await f.bytes(s);
+  let found: ReadonlyMap<number, string> | null = null;
+  if (b) {
+    const stop = b.subarray(0, 65536).indexOf("eexec");
+    const head = b.toString("latin1", 0, stop < 0 ? 65536 : stop);
+    const m = new Map<number, string>();
+    if (/\/Encoding\s{1,5}StandardEncoding\b/.test(head)) found = STANDARD;
+    else for (const x of head.matchAll(/\bdup\s{1,5}(\d{1,3})\s{0,5}\/([^\s/]{1,60})\s{1,5}put\b/g)) {
+      const t = nameText(x[2]);
+      if (t) m.set(Number(x[1]), t);
+    }
+    if (m.size) found = m;
   }
-  return m.size ? m : null;
+  programs.set(s, found);
+  return found;
 }
 
-export function readFont(f: PdfFile, d: Dict): Font {
-  const kind = f.get(d.get("/Subtype"));
-  const mapped = f.get(d.get("/ToUnicode"));
-  const raw = mapped instanceof Stream ? f.bytes(mapped) : null;
-  const own = raw ? readCMap(raw) : null;
-  return kind === "/Type0" ? wideFont(f, d, own) : simpleFont(f, d, own, kind === "/Type3");
+/** What a font takes to read, in bytes' worth of work, so a file of a million small fonts is not cheap. */
+const FONT_COST = 50000;
+export async function readFont(f: PdfFile, d: Dict): Promise<Font> {
+  f.m.did(FONT_COST);
+  if (f.m.late) await f.m.rest();
+  const kind = await f.get(d.get("/Subtype"));
+  const own = await mapOf(f, await f.get(d.get("/ToUnicode")));
+  return kind === "/Type0" ? wideFont(f, d, own) : simpleFont(f, d, own, kind);
+}
+/** A list with its references looked up, at most `most` long. */
+async function listOf(f: PdfFile, o: Obj | undefined, most: number): Promise<Obj[] | null> {
+  const list = await f.get(o);
+  if (!Array.isArray(list)) return null;
+  const out = list.slice(0, most);
+  for (let i = 0; i < out.length; i++) if (out[i] instanceof Ref) out[i] = await f.get(out[i]);
+  return out;
 }
 
-function simpleFont(f: PdfFile, d: Dict, own: CMap | null, drawn: boolean): Font {
-  const desc = f.dict(d.get("/FontDescriptor"));
-  const base = String(f.get(d.get("/BaseFont")) ?? "").slice(1);
+async function simpleFont(f: PdfFile, d: Dict, own: CMap | null, kind: Obj): Promise<Font> {
+  const drawn = kind === "/Type3";
+  const desc = await f.dict(d.get("/FontDescriptor"));
+  const base = String((await f.get(d.get("/BaseFont"))) ?? "").slice(1);
   const plain = base.replace(/^[A-Z]{6}\+/, "");
-  const flags = num(f.get(desc?.get("/Flags"))) ?? 0;
+  const flags = num(await f.get(desc?.get("/Flags"))) ?? 0;
   const symbol = /^symbol/i.test(plain);
-  const enc = f.get(d.get("/Encoding"));
-  const named = (o: Obj | undefined) => (o === "/WinAnsiEncoding" ? WIN : o === "/MacRomanEncoding" ? MAC : o === "/StandardEncoding" ? STANDARD : null);
-  let codes = named(isDict(enc) ? f.get(enc.get("/BaseEncoding")) : enc);
+  const enc = await f.get(d.get("/Encoding"));
+  const named = (o: Obj) => (o === "/WinAnsiEncoding" ? WIN : o === "/MacRomanEncoding" ? MAC : o === "/StandardEncoding" ? STANDARD : null);
+  let codes: ReadonlyMap<number, string> | null = named(isDict(enc) ? await f.get(enc.get("/BaseEncoding")) : enc);
   if (!codes) {
     if (symbol) codes = ownCodes(StandardFonts.Symbol);
     else if (/zapfdingbats/i.test(plain)) codes = ownCodes(StandardFonts.ZapfDingbats);
-    else if (!drawn) codes = programCodes(f, desc) ?? (flags & 4 || desc?.has("/FontFile3") ? null : f.get(d.get("/Subtype")) === "/TrueType" ? WIN : STANDARD);
+    else if (!drawn) codes = (await programCodes(f, desc)) ?? (flags & 4 || desc?.has("/FontFile3") ? null : kind === "/TrueType" ? WIN : STANDARD);
   }
   const letters = new Map(codes ?? []);
-  const diff = isDict(enc) ? f.get(enc.get("/Differences")) : null;
-  if (Array.isArray(diff)) {
+  const diff = isDict(enc) ? await listOf(f, enc.get("/Differences"), 2000) : null;
+  if (diff) {
     let at = 0;
     const unknown = new Map<number, string>();
-    for (const x0 of diff) {
-      const x = f.get(x0);
+    for (const x of diff) {
       if (typeof x === "number") at = x;
       else if (typeof x === "string") {
-        const t = nameText(x.slice(1));
+        const t = x === "/.notdef" ? "\u200b" : nameText(x.slice(1)); // (.notdef: this code shows nothing)
         if (t) letters.set(at, t);
-        else letters.delete(at), x !== "/.notdef" && unknown.set(at, x.slice(1)); // a name that says nothing: no letters, not the ones of the code it took over
+        else letters.delete(at), unknown.set(at, x.slice(1)); // a name that says nothing: no letters, not the ones of the code it took over
         at++;
       }
     }
     const tex = drawn && unknown.size ? texPictures(unknown) : null;
     if (tex) for (const c of unknown.keys()) if (tex.has(c)) letters.set(c, tex.get(c)!);
   }
-  const first = num(f.get(d.get("/FirstChar"))) ?? 0;
-  const list = f.get(d.get("/Widths"));
-  const widths = Array.isArray(list) ? list.slice(0, 256).map((x) => num(f.get(x))) : null;
-  const missing = num(f.get(desc?.get("/MissingWidth")));
-  const matrix = f.get(d.get("/FontMatrix"));
-  const m = drawn && Array.isArray(matrix) ? matrix.map((x) => num(f.get(x)) ?? 0) : null;
+  const first = num(await f.get(d.get("/FirstChar"))) ?? 0;
+  const widths = (await listOf(f, d.get("/Widths"), 256))?.map(num) ?? null;
+  const missing = num(await f.get(desc?.get("/MissingWidth")));
+  const m = drawn ? ((await listOf(f, d.get("/FontMatrix"), 6))?.map((x) => num(x) ?? 0) ?? null) : null;
   const unit = m ? Math.abs(m[0]) || Math.abs(m[1]) || 0.001 : 0.001;
   const guess = widths ? null : stdWidth(plain, !!(flags & 2));
   const glyphs: Glyph[] = [];
   for (let c = 0; c < 256; c++) {
-    const t = clean(own?.to.get(c), symbol) ?? clean(letters.get(c), symbol);
+    const t = clean(own?.to.get(c), symbol) ?? clean(letters.get(c), symbol) ?? (c === 32 ? " " : null);
     const w = widths ? widths[c - first] ?? missing : null;
     glyphs.push({ t, w: w !== null ? w * unit : guess ? guess(t) : 0, gap: c === 32 });
   }
   // a font drawn by hand: its em from its box, else from how wide its letters are
   let em = 1;
   if (m) {
-    const box = f.get(d.get("/FontBBox"));
-    const tall = Array.isArray(box) && box.length === 4 ? Math.abs((num(f.get(box[3])) ?? 0) - (num(f.get(box[1])) ?? 0)) * (Math.abs(m[3]) || unit) : 0;
+    const box = (await listOf(f, d.get("/FontBBox"), 4))?.map((x) => num(x) ?? 0);
+    const tall = box?.length === 4 ? Math.abs(box[3] - box[1]) * (Math.abs(m[3]) || unit) : 0;
     const some = glyphs.filter((g) => g.t && g.w > 0).map((g) => g.w).sort((a, b) => a - b);
     const wide = some.length ? some[some.length >> 1] * 2 : 0;
     em = wide && !(tall > wide * 0.4 && tall < wide * 2.5) ? wide : tall || wide || 1;
@@ -288,41 +322,48 @@ function simpleFont(f: PdfFile, d: Dict, own: CMap | null, drawn: boolean): Font
   return { codes: (s) => { const out = new Array<number>(s.length); for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i); return out; }, glyph: (c) => glyphs[c], em };
 }
 
-function wideFont(f: PdfFile, d: Dict, own: CMap | null): Font {
-  const kids = f.get(d.get("/DescendantFonts"));
-  const kid = f.dict(Array.isArray(kids) ? kids[0] : kids);
-  const symbol = /symbol/i.test(String(f.get(d.get("/BaseFont")) ?? ""));
-  const enc = f.get(d.get("/Encoding"));
-  const encRaw = enc instanceof Stream ? f.bytes(enc) : null;
-  const map = encRaw ? readCMap(encRaw) : null;
+async function wideFont(f: PdfFile, d: Dict, own: CMap | null): Promise<Font> {
+  const kids = await f.get(d.get("/DescendantFonts"));
+  const kid = await f.dict(Array.isArray(kids) ? kids[0] : kids);
+  const symbol = /symbol/i.test(String((await f.get(d.get("/BaseFont"))) ?? ""));
+  const enc = await f.get(d.get("/Encoding"));
+  const map = await mapOf(f, enc);
   const name = typeof enc === "string" ? enc : "";
   // "UniJIS-UTF16-H" and its family: the codes are the letters themselves
   const direct = /^\/Uni.*-(UCS2|UTF16)-/.test(name);
   const space = map?.space.length ? map.space : /^\/Identity/.test(name) || direct || !own?.space.length ? null : own.space;
-  const wide = (num(f.get(kid?.get("/DW"))) ?? 1000) / 1000;
+  const wide = (num(await f.get(kid?.get("/DW"))) ?? 1000) / 1000;
   const widths = new Map<number, number>();
-  const list = f.get(kid?.get("/W"));
+  const list = await f.get(kid?.get("/W"));
   let left = MAP_MAX;
+  const put = (c: number, w: number | null) => { if (left-- > 0 && (widths.has(c) || f.m.keep())) widths.set(c, (w ?? 1000) / 1000); };
   if (Array.isArray(list)) {
     for (let i = 0; i + 1 < list.length && left > 0; ) {
-      const from = num(f.get(list[i])) ?? 0;
-      const next = f.get(list[i + 1]);
+      f.m.did(STEP);
+      if (f.m.late) await f.m.rest();
+      const from = num(await f.get(list[i])) ?? 0;
+      const next = await f.get(list[i + 1]);
       if (Array.isArray(next)) {
-        for (let k = 0; k < next.length && left-- > 0; k++) widths.set(from + k, (num(f.get(next[k])) ?? 1000) / 1000);
+        for (let k = 0; k < next.length && left > 0; k++) put(from + k, num(next[k] instanceof Ref ? await f.get(next[k]) : next[k]));
         i += 2;
       } else {
-        const w = (num(f.get(list[i + 2])) ?? 1000) / 1000;
-        for (let c = from; c <= Math.min(num(next) ?? from, from + 65535) && left-- > 0; c++) widths.set(c, w);
+        const w = num(await f.get(list[i + 2]));
+        for (let c = from; c <= Math.min(num(next) ?? from, from + 65535) && left > 0; c++) put(c, w);
         i += 3;
       }
     }
   }
   const cidOf = (c: number) => {
-    if (!map?.cid.length) return c;
-    const r = map.cid.find((x) => c >= x.lo && c <= x.hi);
-    return r ? r.at + c - r.lo : 0;
+    const r = map?.cid;
+    if (!r?.length) return c;
+    let lo = 0;
+    let hi = r.length;
+    while (lo < hi) { const k = (lo + hi) >> 1; if (r[k].lo <= c) lo = k + 1; else hi = k; }
+    const x = r[lo - 1];
+    return x && c <= x.hi ? x.at + c - x.lo : 0;
   };
   const kept = new Map<number, Glyph>();
+  const make = (c: number): Glyph => ({ t: clean(own?.to.get(c) ?? (direct ? letter(c) : null), symbol), w: widths.get(cidOf(c)) ?? wide, gap: false });
   return {
     codes: (s) => {
       const out: number[] = [];
@@ -343,8 +384,10 @@ function wideFont(f: PdfFile, d: Dict, own: CMap | null): Font {
       return out;
     },
     glyph: (c) => {
-      let g = kept.get(c);
-      if (!g) kept.set(c, (g = { t: clean(own?.to.get(c) ?? (direct ? letter(c) : null), symbol), w: widths.get(cidOf(c)) ?? wide, gap: false }));
+      const had = kept.get(c);
+      if (had) return had;
+      const g = make(c);
+      if (kept.size < 2000) kept.set(c, g);
       return g;
     },
     em: 1,
