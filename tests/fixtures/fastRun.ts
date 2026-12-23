@@ -32,7 +32,7 @@ export function page(height: number, qs: PageQ[], lines: number[] = []): Page {
 export const stairs = (below: number) => page(VIEW + below * STEP, Array.from({ length: below + 1 }, (_, i) => ({ y: 200 + i * STEP, n: i + 1 })));
 
 export type Fault = { fail?: boolean; hang?: boolean; busy?: boolean; limit?: boolean; ms?: number };
-export type Call = { top: number; t0: number; t1?: number; ok?: boolean; busy?: boolean; limit?: boolean };
+export type Call = { top: number; t0: number; t1?: number; ok?: boolean; busy?: boolean; limit?: boolean; /** really cancelled: the request is not open any more */ aborted?: boolean; signal?: AbortSignal };
 export type PageOpt = {
   start?: number;
   /** ms one AI call takes */ ms?: number | ((top: number, attempt: number) => number);
@@ -88,14 +88,16 @@ export function rig(p: Page, o: PageOpt = {}) {
     click: async () => {},
     shrink: async (s) => (o.shrinkMs ? (await sleep(o.shrinkMs), s) : s),
     log: () => {},
-    ask: async (s) => {
+    // (`signal`, Z3: SweepLooks cancels a request. One that nothing cancels stays open, as a hung one does.)
+    ask: (async (s: Shot, _extra: string, _name: string, signal?: AbortSignal) => {
       const attempt = (tries.get(s.top) ?? 0) + 1;
       tries.set(s.top, attempt);
-      const c: Call = { top: s.top, t0: Date.now() };
+      const c: Call = { top: s.top, t0: Date.now(), signal };
       calls.push(c);
       const f = o.fault?.(s.top, attempt);
-      if (f?.hang) return new Promise<never>(() => {});
-      await sleep(f?.ms ?? (typeof o.ms === "function" ? o.ms(s.top, attempt) : o.ms ?? 4000));
+      const cancelled = new Promise<never>((_, reject) => signal?.addEventListener("abort", () => (c.t1 === undefined && ((c.t1 = Date.now()), (c.aborted = true), (c.ok = false)), reject(new Error("aborted")))));
+      if (f?.hang) return cancelled;
+      await Promise.race([sleep(f?.ms ?? (typeof o.ms === "function" ? o.ms(s.top, attempt) : o.ms ?? 4000)), cancelled]);
       c.t1 = Date.now();
       c.ok = !(f?.fail || f?.busy || f?.limit);
       if (f?.limit) return (c.limit = true), { ok: false, text: LIMIT, limit: true };
@@ -106,9 +108,9 @@ export function rig(p: Page, o: PageOpt = {}) {
         ok: true,
         placed: items.map((i) => ({ label: i.label, answer: i.answer, printed: i.printed, box: { ...i.box } })),
         reply: { ok: true, items, more: s.top < max },
-        put: (at) => at.forEach((x, i) => Object.assign(items[i], x)),
+        put: (at: object[]) => at.forEach((x, i) => Object.assign(items[i], x)),
       };
-    },
+    }) as never,
   });
 
   /** what milo:sweep-plan does: the first picture, read already */
