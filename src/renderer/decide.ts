@@ -332,7 +332,7 @@ const YES_WORDS = /^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send 
 /** The words that say yes to a waiting job. */
 export const JOB_YES = /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/;
 /** "No problem, go ahead": a yes that starts with a "no". */
-const NO_PROBLEM_GO = /^no (?:problem|worries)(?: at all)? (?:(?:please|just|and|you can) )*(?:yes|yeah|yep|sure|go ahead|go for it|do it|add it|save it|put it in|submit it)\b/;
+const NO_PROBLEM_GO = /^no (?:problem|worries)(?: at all)? (?:(?:please|just|and|you can) )*(?:yes|yeah|yep|sure|go ahead|go for it|do it|add it|save it|put it in|submit it)(?: and (?:add|save|submit) it)?(?: (?:please|thanks|thank you|now))*$/;
 /** The one yes-or-no rule, for the calendar and for a waiting job: a yes word in front, and nothing after it that
  *  refuses ("no") or puts it off ("later"). `yes` = the words that say yes to this question. (pure) */
 export function yesOrNo(text: string, yes = YES_WORDS): "yes" | "no" | "later" | null {
