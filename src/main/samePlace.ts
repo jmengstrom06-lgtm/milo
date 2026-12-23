@@ -535,7 +535,8 @@ export class PlaceMemory {
    *  it went another distance than he asked for and nothing came in or went out over the edges: two slides that look alike. */
   private doubtful(now: Look, { d, dirty = [], bars = [0, now.g.h], exact, redrawn }: Shift, there: PlaceItem[]): boolean {
     const old = this.before!, spots: Bounds[] = [], [top, end] = bars;
-    const text = [...now.items.map((it) => it.printed && words(now, it.box, 0)), ...there.map((o) => o.printed && o.box.y + d < end && o.box.y + o.box.height + d > top && words(old, o.box, d))].filter((t) => !!t);
+    // (when the page stands still: every question, numbered or not)
+    const text = [...now.items.map((it) => (it.printed || !d) && words(now, it.box, 0)), ...there.map((o) => (o.printed || !d) && o.box.y + d < end && o.box.y + o.box.height + d > top && words(old, o.box, d))].filter((t) => !!t);
     if (redrawn) return true;
     if (!text.length) return false;
     for (const p of dirty.filter((q) => text.some((t) => q.x0 < t[1] && q.x1 > t[0]))) {
