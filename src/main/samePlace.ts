@@ -30,8 +30,8 @@ type Look = { g: Gray; mask: Box | null; scale: number; at: number; items: Place
 type Spot = PlaceItem & { place: number; fixed?: boolean };
 /** One way the page may have moved: pixels down. `live`: the columns where anything moved at all. `far`: further than he
  *  can have scrolled (never taken, but it can make another way doubtful). `short`: less than he asked for;
- *  `exact`: just what he asked for; `patch`: what is new on the paper, or gone from it. */
-type Shift = { d: number; live?: (box: Box) => boolean; far?: boolean; short?: boolean; exact?: boolean; patch?: Bounds[] };
+ *  `exact`: just what he asked for; `patch`: what is new on the paper, or gone from it; `blank`: nothing with ink on it was on both screens. */
+type Shift = { d: number; live?: (box: Box) => boolean; far?: boolean; short?: boolean; exact?: boolean; patch?: Bounds[]; blank?: boolean };
 /** ... and which known question each question would then be. `clash`: a printed number would sit on another one's spot;
  *  `proof`: a printed number would sit on its own. */
 type Fit = Shift & { known: (Spot | undefined)[]; clash: boolean; proof: boolean; slack: { sum: number; n: number } };
@@ -190,16 +190,16 @@ function shifts(a: Look, b: Look, area: Box, asked: number | null): Shift[] {
     // ink that became other ink (87, now 91) is another question
     const cursor = changed > 0 && any.caret(b);
     const patch = (!both && small(came) && small(went) && !came.touches(went, T));
-    return { d, changed: cursor ? 0 : changed, patch, came, went, sound: (!stayed || moved >= 3) && (d === goal || moved * 4 >= inked) };
+    return { d, changed: cursor ? 0 : changed, patch, came, went, blank: !moved, sound: (!stayed || moved >= 3) && (d === goal || moved * 4 >= inked) };
   };
   const cell = (x: number) => Math.floor((x - X) / T);
   const moves = (box: Box) => cols.some((c) => X + c * T < box.x + box.width && X + (c + 1) * T > box.x);
   const voted = [...votes].sort((p, q) => q[1] - p[1]).slice(0, 16).map(([d]) => d);
   const tried = [...new Set(goal === null ? voted : [goal, ...voted])].map(score).filter((s) => s.sound);
   const clean = tried.filter((s) => !s.changed);
-  if (clean.length || goal === null) return clean.map(({ d }) => ({ d, live: moves, far: goal !== null && d > goal * 1.35, short: goal !== null && d < goal * 0.9, exact: goal !== null && Math.abs(d - goal) <= 2 * scale }));
+  if (clean.length || goal === null) return clean.map(({ d, blank }) => ({ d, blank, live: moves, far: goal !== null && d > goal * 1.35, short: goal !== null && d < goal * 0.9, exact: goal !== null && Math.abs(d - goal) <= 2 * scale }));
   const meant = tried.filter((s) => s.patch && Math.abs(s.d - goal) <= 0.1 * goal).sort((p, q) => p.changed - q.changed || Math.abs(p.d - goal) - Math.abs(q.d - goal));
-  return meant.slice(0, 1).map(({ d, came, went }) => ({ d, live: moves, exact: true, patch: [came, went] }));
+  return meant.slice(0, 1).map(({ d, blank, came, went }) => ({ d, blank, live: moves, exact: true, patch: [came, went] }));
 }
 
 /** Is what is in this box now what was d lower before? */
@@ -334,7 +334,8 @@ export class PlaceMemory {
     const ways = before && Date.now() < until ? this.ways(before, now) : [];
     const best = Date.now() < until ? choose(ways.map((w) => this.match(now, w))) : null;
     // where pages turn, "the page ended short" is more likely the next page looking alike
-    const way = best?.short && this.leaps && !best.proof ? null : best;
+    // and over empty paper nobody can tell how far it went (the student may have scrolled there too)
+    const way = best && (best.blank || (best.short && this.leaps && !best.proof)) ? null : best;
     if (before && !ways.length && !now.step.jumped && now.step.down + now.step.up) this.leaps = true;
     const d = way?.d ?? 0, known = way?.known ?? [];
     if (!way) {
