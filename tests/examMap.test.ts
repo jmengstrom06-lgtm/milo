@@ -61,8 +61,14 @@ describe("splitTopics", () => {
       { name: "Receivables and the allowance method", detail: "" },
     ]);
     expect(n("loops, arrays, & methods")).toEqual(["Loops", "Arrays", "Methods"]);
-    // as the rule is written ("an and inside an item stays"), though a reader may see three here
-    expect(n("memory, learning and language")).toEqual(["Memory", "Learning and language"]);
+  });
+  it("'a, b and c' with no comma before 'and' is three when every item is short and no other 'and' stands in the list", () => {
+    expect(n("price, place and promotion")).toEqual(["Price", "Place", "Promotion"]);
+    expect(n("memory, learning and language")).toEqual(["Memory", "Learning", "Language"]);
+    expect(n("cash and bank reconciliations, receivables and the allowance method")).toEqual(["Cash and bank reconciliations", "Receivables and the allowance method"]);
+  });
+  it("a leading 'the' does not count toward the four words of a side", () => {
+    expect(n("Systems development and the business case for IT")).toEqual(["Systems development", "Business case for IT"]);
   });
   it("else ' and ' only between two short sides", () => {
     expect(n("contracts and torts")).toEqual(["Contracts", "Torts"]);
@@ -127,6 +133,18 @@ describe("the exam", () => {
     const calendar = [cal("Exam 2", 3, 3), cal("Final Exam", 5, 5)];
     expect(acct({ calendar, graded: ["EXAM #2"] }).exam!.name).toBe("Final Exam");
     expect(acct({ calendar, graded: ["Exam 1"] }).exam!.name).toBe("Exam 2");
+  });
+  it("prep, preparation, practice and review are never the exam", () => {
+    for (const word of ["Exam Prep", "Exam Preparation", "Practice Exam", "Exam 2 Review"]) {
+      const m = acct({ calendar: [cal(word, 2, 26), cal("Exam 2", 3, 3)], quizzes: [{ name: word, due: iso(2, 26), about: "" }] });
+      expect([m.exam!.name, dayOf(m.exam!.date)], word).toEqual(["Exam 2", "2027-03-03"]);
+      expect(make({ quizzes: [{ name: word, due: iso(2, 26) }] }).exam, word).toBeNull();
+    }
+  });
+  it("the units are the exam's own; the week number that starts a schedule line is not one", () => {
+    const m = make({ syllabus: "Week 10  Exam 2, March 25 (Chapters 4 to 6)" });
+    expect(m.exam).toMatchObject({ name: "Exam 2", units: [4, 5, 6], unitWord: "chapter" });
+    expect(names(m)).toEqual(["Chapter 4", "Chapter 5", "Chapter 6"]);
   });
   it("the student's word wins, date and name", () => {
     const m = acct({ said: { date: "2027-03-10" } });
@@ -214,8 +232,6 @@ describe("the topics", () => {
   it("everything on the midterm plus more", () => {
     const m = make({ syllabus: INSC, graded: ["Midterm"] });
     expect(m.exam!.cumulative).toBe(true);
-    // PROPOSED RULE (spec gap): a leading "the" does not count toward the four words of an "and" split, so
-    // "systems development and the business case for IT" is two topics
     expect(names(m)).toEqual(["Excel functions", "Relational databases", "Data representation", "Networks", "Systems development", "Business case for IT"]);
   });
   it("a skipped topic is not there at all", () => {
