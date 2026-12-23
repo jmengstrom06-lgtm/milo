@@ -13,12 +13,11 @@ beforeAll(async () => {
   lists = LISTS.map((l) => listOf(l.base, l.classes.map((x) => [x.name, x.code])));
 }, 60_000);
 
-/** Milo's one short line: every class he has, by the name the student sees; not the answerer, no action. */
+/** Milo's one short line, not the answerer, no action. W4 (round 2): with more than 4 classes (every list here) it
+ *  no longer names them. */
 function expectClassLine(r: { answer: string; action: string }, list: Course[]) {
-  expect(r.answer.startsWith("ANSWER "), `no class line, got: ${r.answer}`).toBe(false);
-  for (const c of list) expect(r.answer).toContain(c.short);
-  expect(r.answer).not.toMatch(/\n|\u2014|2026FallREG|\((Reed|Shaw|Ode|Lum|Fox|Paz|Kane|Ives|Weber|Vance|Hirst|Amin|Donovan|Lamb|White|Colon|Weltman)\)/);
-  expect(r.answer.length).toBeLessThanOrEqual(list.reduce((n, c) => n + c.short.length + 2, 80));
+  expect(list.length).toBeGreaterThan(4);
+  expect(r.answer).toBe("I don't see that class. Which class is it?");
   expect(r.action).toBe("none");
 }
 const asToday = (line: string, r: { answer: string }) => expect(r.answer).toBe(`ANSWER ${line} 0`);
@@ -39,7 +38,7 @@ const MISSES: [string, string, string, number][] = [
   ["pilot", "spanish 2", "geology", 2],
 ];
 
-describe("K5: one miss keeps the question once more, and Milo says which classes he has", () => {
+describe("K5: one miss keeps the question once more, and Milo asks which class", () => {
   it.each(MISSES)("[%s] %j, then %j", async (key, miss, good, want) => {
     const list = at(key);
     await keep(list);
