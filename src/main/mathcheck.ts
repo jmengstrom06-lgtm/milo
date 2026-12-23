@@ -1020,8 +1020,9 @@ type Step = { part?: string; say: string; write: string };
 
 /** Work every part out in code and compare it to the lesson's part results and its answer. Never throws.
  *  `problem` is the lesson text (its steps carry each part's result); `given` is the problem as printed.
- *  opts.steps: the lesson's steps with their own `part` field, so a step labeled only by its field is checked. */
-export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath, given = "", opts: { steps?: Step[] } = {}): Promise<MathVerdict> {
+ *  opts.steps: the lesson's steps with their own `part` field, so a step labeled only by its field is checked.
+ *  opts.still: may the problem still be sent? Asked before a second try (callTool). */
+export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath, given = "", opts: { steps?: Step[]; still?: () => boolean } = {}): Promise<MathVerdict> {
   if (!isQuantitative(problem, answer)) return { status: "not_math" };
   const r = await within(
     callTool<{ code: string; checkable: boolean; parts?: unknown; units?: unknown; answer_part?: unknown }>(
@@ -1040,7 +1041,8 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
           },
         ],
       },
-      COMPUTE.name
+      COMPUTE.name,
+      opts?.still
     ),
     CHECK_MS,
     { ok: false as const, text: "timed out" }

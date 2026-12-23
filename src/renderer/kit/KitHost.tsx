@@ -16,6 +16,7 @@ import { ClassBar, ClassesEditor } from "./Classes";
 import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
 import { wantsClassGuide } from "../../main/classGuide";
 import type { MapTopic } from "../../main/examMap";
+import { topicKey } from "../../main/topicKey";
 import { startersFor } from "./subjects";
 import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
 
@@ -331,11 +332,12 @@ const KitHost = forwardRef<KitHandle, {
     p.say("That didn't work. Try asking a little differently.");
   };
 
-  const loadStudy = async (request: string, forced?: StudyMode, context?: string) => {
+  /** topics: Exam Map topics (their keys) the request is about, when that is known and not only said. */
+  const loadStudy = async (request: string, forced?: StudyMode, context?: string, topics: string[] = []) => {
     const { mode, count } = studyModeFor(request);
     const m = forced ?? mode;
     const id = begin("study", m === "worked" ? "Writing a problem" : m === "learn" ? "Planning your lesson" : m === "cards" ? "Making flashcards" : m === "test" ? "Building your practice test" : "Writing practice problems");
-    const r = await window.milo.kit.study(request, m, forced && forced !== mode ? (m === "worked" ? 1 : m === "cards" ? 10 : m === "test" ? 8 : 5) : count, context);
+    const r = await window.milo.kit.study(request, m, forced && forced !== mode ? (m === "worked" ? 1 : m === "cards" ? 10 : m === "test" ? 8 : 5) : count, context, topics.length ? { topics } : undefined);
     if (id !== req.current) return;
     if (!r.ok || !r.data.items.length) return fail(id, r.ok ? "No problems came back." : r.text);
     setLoading(null);
@@ -348,16 +350,17 @@ const KitHost = forwardRef<KitHandle, {
       })
       .catch(() => {});
   };
-  /** A topic tapped on the Exam Map: practice on it, from the words of its own files when it has any. */
-  const studyTopic = async (classId: string, t: MapTopic) => {
+  /** A topic tapped on the Exam Map: practice on it, from its own files when it has any (main finds them). */
+  const studyTopic = (classId: string, t: MapTopic) => {
     const request = `practice problems: ${t.name}`;
     task.current = { classId, how: "card" };
     void window.milo.kit.taskClass({ request, classId });
-    const ids = t.files.flatMap((f) => f.pieces);
-    const got = ids.length ? await window.milo.kit.studyPieces(classId, ids).catch(() => null) : null;
-    if (activeRef.current !== classId) return; // they already went to another class
-    // (always something to go by: a topic called "Chapter 8" must not make him look at the screen instead)
-    await loadStudy(request, "practice", (got?.ok && got.text) || `Exam topic: ${t.name}${t.detail ? ` (${t.detail})` : ""}`);
+    return loadStudy(request, "practice", undefined, [t.key]);
+  };
+  /** More from a set made for exam topics stays with them: the ones the request names, else all of the set's. */
+  const topicsOf = (set: StudySet, request: string): string[] => {
+    const named = (set.topics ?? []).filter((t) => request.includes(t));
+    return (named.length ? named : set.topics ?? []).map(topicKey);
   };
   /** "Shade above 80" / "add labels": change what's showing instead of starting over. */
   const editRequest = (r: string) =>
@@ -744,7 +747,7 @@ const KitHost = forwardRef<KitHandle, {
         set={study.set}
         mode={study.mode}
         say={p.say}
-        onMore={(r, m) => loadStudy(r, m)}
+        onMore={(r, m) => loadStudy(r, m, undefined, topicsOf(study.set, r))}
         progress={placeIn(study)}
         onProgress={(at) => {
           study.kept.progress = at; // also for when the deck closes and opens again (the library, another app)

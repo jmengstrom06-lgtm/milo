@@ -159,7 +159,7 @@ declare global {
       kit: {
         /** This class's topics, by topicKey (main/topicKey.ts). */
         mastery: () => Promise<Record<string, { name: string; right: number; wrong: number; mastery: number | null; due: number; missed: boolean }>>;
-        study: (request: string, mode: import("./kit/types").StudyMode, count: number, context?: string) => Promise<import("./kit/types").Res<import("./kit/types").StudySet>>;
+        study: (request: string, mode: import("./kit/types").StudyMode, count: number, context?: string, /** topics: topic keys of the Exam Map */ extra?: { topics?: string[] }) => Promise<import("./kit/types").Res<import("./kit/types").StudySet>>;
         check: (item: { id?: string; prompt: string; answer: string; skill?: string }, answer: string) => Promise<import("./kit/types").Res<{ correct: boolean; feedback: string }>>;
         mark: (skill: string, correct: boolean, item?: string) => Promise<boolean>;
         weak: () => Promise<{ skill: string; right: number; wrong: number; mastery: number | null; due: number }[]>;
@@ -211,6 +211,8 @@ declare global {
         addStudyFile: (classId: string) => Promise<{ ok: true; added: string[]; problems: { name: string; why: string }[] } | { ok: false; text: string }>;
         removeStudyFile: (classId: string, key: string) => Promise<{ ok: true } | { ok: false; text: string }>;
         studyPieces: (classId: string, ids: string[]) => Promise<{ ok: true; text: string } | { ok: false; text: string }>;
+        /** The page behind a receipt, from this Mac. */
+        studyPiece: (classId: string, pieceId: string) => Promise<import("./kit/types").StudyPage | { ok: false; text: string }>;
         onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => () => void;
         parseClasses: (text: string, useScreen: boolean) => Promise<import("./kit/types").Res<{ classes: { name: string; code?: string; subject: import("./kit/types").Subject }[]; say: string }>>;
       };

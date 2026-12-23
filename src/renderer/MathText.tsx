@@ -1,13 +1,33 @@
 import katex from "katex";
 
+/** Text in stretches of plain words and $...$ math. A dollar sign is also money: "$6 now and $8 later" holds no math, so
+ *  math neither begins or ends on a space (unless it is plainly LaTeX) nor closes right before a digit. "\$" is always
+ *  money. (pure) */
+export function splitMath(text: string): { math: boolean; s: string }[] {
+  const out: { math: boolean; s: string }[] = [];
+  const plain = (s: string) => s && out.push({ math: false, s: s.replace(/\\\$/g, "$") });
+  let from = 0;
+  const open = /(?<!\\)\$/g;
+  for (let m = open.exec(text); m; m = open.exec(text)) {
+    const body = /^(?:\\[^]|[^$\\])+(?=\$)/.exec(text.slice(m.index + 1))?.[0];
+    if (!body) continue;
+    const end = m.index + body.length + 2;
+    if (/^\s|\s$/.test(body) ? !/[\\^_{}]/.test(body) : /\d/.test(text[end] ?? "")) continue;
+    plain(text.slice(from, m.index));
+    out.push({ math: true, s: body });
+    from = open.lastIndex = end;
+  }
+  plain(text.slice(from));
+  return out;
+}
+
 // Renders text where math is wrapped in $...$ (inline LaTeX).
 export default function MathText({ text, className }: { text: string; className?: string }) {
-  const parts = text.split(/(\$[^$]+\$)/g).filter(Boolean);
   return (
     <span className={className}>
-      {parts.map((p, i) => {
-        if (p.startsWith("$") && p.endsWith("$") && p.length > 2) {
-          const html = katex.renderToString(p.slice(1, -1), { throwOnError: false, displayMode: false });
+      {splitMath(text).map(({ math, s: p }, i) => {
+        if (math) {
+          const html = katex.renderToString(p, { throwOnError: false, displayMode: false });
           return <span key={i} dangerouslySetInnerHTML={{ __html: html }} />;
         }
         // **bold** in plain text
@@ -47,10 +67,10 @@ function plainMath(inner: string, voice: boolean): string {
 
 // Plain text version (for clipboard / screen text): \mu -> μ.
 export function stripMath(text: string) {
-  return text.replace(/\$([^$]+)\$/g, (_m, inner: string) => plainMath(inner, false));
+  return splitMath(text).map((p) => (p.math ? plainMath(p.s, false) : p.s)).join("");
 }
 
 // For Milo's voice: \mu -> "mu", \frac{a}{b} -> "a over b", so no symbol is silently dropped.
 export function speakMath(text: string) {
-  return text.replace(/\$([^$]+)\$/g, (_m, inner: string) => plainMath(inner, true)).replace(/\s+([?.,!])/g, "$1").replace(/\s{2,}/g, " ");
+  return splitMath(text).map((p) => (p.math ? plainMath(p.s, true) : p.s)).join("").replace(/\s+([?.,!])/g, "$1").replace(/\s{2,}/g, " ");
 }

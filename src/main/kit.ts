@@ -131,10 +131,14 @@ export type StudyItem = {
   hint: string;
   steps: StudyStep[];
   graph: GraphSpec | null;
+  /** Where it is from and how it was checked (studyItems.ts). Only a set that looked at the class's files has them. */
+  src?: import("./studyItems").Receipt | null;
+  checked?: import("./studyItems").Checked;
 };
 export type StudySet = { title: string; subject: string; items: StudyItem[]; say: string; lesson?: { points: StudyStep[] } | null };
 
-const STUDY_TOOL = {
+/** (The class sets of studyPrompts.ts ask for the same items, and the same five kinds of set.) */
+export const STUDY_TOOL = {
   name: "study_set",
   description: "A set of study items.",
   input_schema: {
@@ -173,28 +177,37 @@ const STUDY_TOOL = {
   },
 };
 
+export type StudyMode = "worked" | "practice" | "cards" | "test" | "learn";
+export const STUDY_HOW: Record<StudyMode, string> = {
+  worked: "Make worked examples: realistic exam-style problems with a complete, clear step-by-step solution. These are shown solved, step by step.",
+  practice: "Make practice problems the student will solve themselves, easy to harder. Include full worked steps (shown only after they answer).",
+  cards: "Make flashcards (kind card): short front, short back. Key terms, formulas, facts. steps can be one step explaining it.",
+  test: "Make a realistic practice test: exam-style problems, mixed skills, easy to hard, with full worked steps.",
+  learn: "The student wants to LEARN this from scratch. Write lesson.points (a short, clear mini-lesson: the idea, why it works, the key formula, a common mistake). Then items: the FIRST item is a worked example (it'll be solved for them step by step), the rest are practice problems for them, easy to harder.",
+};
+/** "Easier" and "harder ones", said in the request. */
+export const studyPace = (request: string): string =>
+  [
+    /\b(easier|simpler|more basic)\b/i.test(request) ? "Make these EASIER than before: smaller numbers, one idea at a time." : "",
+    /\b(harder|tougher|challenge|more advanced)\b/i.test(request) ? "Make these HARDER: multi-step, exam-level tricky (but fair)." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
 export async function makeStudySet(
   request: string,
-  opts: { mode: "worked" | "practice" | "cards" | "test" | "learn"; count: number; weak: string[]; pageText?: string; jpeg?: string; context?: string }
+  opts: { mode: StudyMode; count: number; weak: string[]; pageText?: string; jpeg?: string; context?: string }
 ): Promise<ApiOk<StudySet> | ApiErr> {
-  const how = {
-    worked: "Make worked examples: realistic exam-style problems with a complete, clear step-by-step solution. These are shown solved, step by step.",
-    practice: "Make practice problems the student will solve themselves, easy to harder. Include full worked steps (shown only after they answer).",
-    cards: "Make flashcards (kind card): short front, short back. Key terms, formulas, facts. steps can be one step explaining it.",
-    test: "Make a realistic practice test: exam-style problems, mixed skills, easy to hard, with full worked steps.",
-    learn: "The student wants to LEARN this from scratch. Write lesson.points (a short, clear mini-lesson: the idea, why it works, the key formula, a common mistake). Then items: the FIRST item is a worked example (it'll be solved for them step by step), the rest are practice problems for them, easy to harder.",
-  }[opts.mode];
   const content: unknown[] = [];
   if (opts.jpeg) content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: opts.jpeg } });
   content.push({
     type: "text",
     text: [
       `Student's request: "${request}"`,
-      `Make ${opts.count} items. ${how}`,
+      `Make ${opts.count} items. ${STUDY_HOW[opts.mode]}`,
       opts.weak.length ? `They've been missing these skills lately, so lean on them: ${opts.weak.join("; ")}.` : "",
       opts.context ? `Base it on this material:\n${opts.context.slice(0, 12000)}` : "",
-      /\b(easier|simpler|more basic)\b/i.test(request) ? "Make these EASIER than before: smaller numbers, one idea at a time." : "",
-      /\b(harder|tougher|challenge|more advanced)\b/i.test(request) ? "Make these HARDER: multi-step, exam-level tricky (but fair)." : "",
+      studyPace(request),
       opts.pageText ? `Their screen (course page / notes):\n${opts.pageText.slice(0, 9000)}` : "",
       opts.jpeg || opts.pageText ? "Base the items on the material on their screen." : "",
     ]

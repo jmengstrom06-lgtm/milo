@@ -318,12 +318,13 @@ export function unwrapJsonFields<T>(out: T, schema: unknown): T {
   }
   return out;
 }
-async function callTool<T>(body: Record<string, unknown>, toolName: string): Promise<ApiOk<T> | ApiErr> {
+/** `still`: asked again before the second try. No: what this request carries may not be sent any more. */
+async function callTool<T>(body: Record<string, unknown>, toolName: string, still?: () => boolean): Promise<ApiOk<T> | ApiErr> {
   const rule = `Always respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
   // a system prompt given as blocks (e.g. one marked for caching) keeps its blocks; the rule goes last
   const sys = Array.isArray(body.system) ? [...(body.system as object[]), { type: "text", text: `\n\n${rule}` }] : `${body.system ?? ""}\n\n${rule}`;
   const schema = ((body.tools as { name?: string; input_schema?: unknown }[] | undefined) ?? []).find((t) => t.name === toolName)?.input_schema;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 2 && (!attempt || !still || still()); attempt++) {
     const r = await callClaude({ ...body, system: sys });
     if (!r.ok) return r;
     const out = toolInput<T>(r.data, toolName);
