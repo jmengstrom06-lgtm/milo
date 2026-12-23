@@ -229,10 +229,11 @@ describe("the topics", () => {
     expect(m.exam).toMatchObject({ name: "Final Exam", cumulative: true, weight: 30 });
     expect([...names(m)].sort()).toEqual([...ACCT1, ...ACCT2].sort());
   });
-  it("everything on the midterm plus more", () => {
+  // (review round 2, rule 1: "everything" is a caution word, so this is no longer read by itself)
+  it("everything on the midterm plus more: he asks, with the professor's line", () => {
     const m = make({ syllabus: INSC, graded: ["Midterm"] });
-    expect(m.exam!.cumulative).toBe(true);
-    expect(names(m)).toEqual(["Excel functions", "Relational databases", "Data representation", "Networks", "Systems development", "Business case for IT"]);
+    expect([m.exam!.name, names(m), m.exam!.units]).toEqual(["Final", [], []]);
+    expect(m.hint!.quote).toContain("everything on the midterm plus systems development");
   });
   it("a skipped topic is not there at all", () => {
     const m = acct();

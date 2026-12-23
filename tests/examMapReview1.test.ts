@@ -80,6 +80,8 @@ type Truth = {
   /** Every topic on it, lower case ([] : no source says, so it has to ask). */
   topics: string[];
   weight?: number | null;
+  /** Review round 2, rule 1: a caution word, so it is not read by itself. The map has to ask. */
+  mustAsk?: boolean;
 };
 type Case = Truth & { id: string; held?: boolean } & Partial<MapInput>;
 const E2 = ["exam 2"];
@@ -90,6 +92,7 @@ const on9 = [cal("Exam 2", 3, 9)];
 const chapters = (...n: number[]) => ({ units: n, topics: n.map((x) => `chapter ${x}`) });
 const THERMO = ["thermochemistry", "electronic structure", "periodic properties"];
 const ASKS = { units: [] as number[], topics: [] as string[] };
+const MUST = { ...ASKS, mustAsk: true };
 
 const TABLE: Case[] = [
   // ----- the reviewer's
@@ -111,7 +114,7 @@ const TABLE: Case[] = [
   { id: "two weights that disagree", calendar: [cal("Exam 2", 3, 3)], syllabus: "Exam 2 20%\n\nIf you miss Exam 1, then Exam 2 35% and Final 45%.", exam: E2, weight: null, ...ASKS },
   { id: "lockdown names, one scored", calendar: [cal("Exam 1 - Requires Respondus LockDown Browser", 3, 1), cal("Exam 2 - Requires Respondus LockDown Browser", 3, 20)], graded: ["Exam 1"], exam: E2, day: d("03-20"), ...ASKS },
   { id: "a quiz description with rules around the list", quizzes: [{ name: "Exam 2", due: iso(3, 4, 23, 59), about: "This exam is closed book. You will have 60 minutes. It covers stoichiometry, gas laws, and thermochemistry. Bring a calculator." }], exam: E2, day: d("03-04"), topics: ["stoichiometry", "gas laws", "thermochemistry"] },
-  { id: "a final that is not cumulative", calendar: [cal("Final Exam", 5, 5)], syllabus: "Exam 1 covers chapters 1-4.\nThe final exam is not cumulative; it covers chapters 10-13.", exam: FIN, ...chapters(10, 11, 12, 13) },
+  { id: "a final that is not cumulative", calendar: [cal("Final Exam", 5, 5)], syllabus: "Exam 1 covers chapters 1-4.\nThe final exam is not cumulative; it covers chapters 10-13.", exam: FIN, ...MUST },
   { id: "no exams", syllabus: "This course has no exams. Your grade is based on four projects and weekly quizzes.", exam: null, topics: [] },
   { id: "no final, a midterm", syllabus: "There is no final exam in this course. Midterm: March 4. The midterm covers color theory, typography, and layout.", exam: MID, day: d("03-04"), topics: ["color theory", "typography", "layout"] },
   { id: "lines broken mid list", syllabus: "Exam 2 (March 16) covers time value of money, bond\nvaluation, stock valuation, and capital\nbudgeting. No make-up exams are given.\nThe final exam will be held during finals week.", exam: E2, day: d("03-16"), topics: ["time value of money", "bond valuation", "stock valuation", "capital budgeting"] },
@@ -121,7 +124,7 @@ const TABLE: Case[] = [
   { id: "the review day is not the day", syllabus: "Tue Mar 2  Review for Exam 2\nThu Mar 4  Exam 2\nTue Mar 9  Chapter 9", exam: E2, day: d("03-04"), ...ASKS },
   { id: "homework numbers are not chapters", graded: ["Exam 1"], syllabus: "Exam 2 covers the material in homework 4 through 6. Homework 6 is due March 5.", exam: E2, day: null, ...ASKS },
   { id: "the make-up day is not the day", syllabus: "The midterm is on March 4. Make-up midterm exams are on March 11 by arrangement only.", exam: MID, day: d("03-04"), ...ASKS },
-  { id: "chapters ... only", syllabus: "Exam 1: January 28\nExam 2: February 18\nFinal Exam: May 12\nThe final exam covers chapters 9-12 only.", exam: FIN, day: d("05-12"), ...chapters(9, 10, 11, 12) },
+  { id: "chapters ... only", syllabus: "Exam 1: January 28\nExam 2: February 18\nFinal Exam: May 12\nThe final exam covers chapters 9-12 only.", exam: FIN, day: d("05-12"), ...MUST },
   { id: "pairs with and", calendar: on9, syllabus: "Exam 2 will cover supply and demand, elasticity, and consumer and producer surplus.", exam: E2, topics: ["supply and demand", "elasticity", "consumer and producer surplus"] },
   { id: "question counts are not topics", calendar: [cal("Midterm", 3, 9)], syllabus: "The midterm covers 50 multiple choice questions and two essays. It will be given in class.", exam: MID, ...ASKS },
   { id: "everything through a week", calendar: on9, syllabus: "Exam 2 covers everything through the end of week 8.", exam: E2, topics: [] },
@@ -136,11 +139,11 @@ const TABLE: Case[] = [
   { id: "names after a colon", calendar: on9, syllabus: "Exam 2 will cover Chapter 5: Thermochemistry; Chapter 6: Electronic Structure; Chapter 7: Periodic Properties.", exam: E2, units: [5, 6, 7], topics: THERMO },
   { id: "Ch 5, Ch 6, Ch 7", calendar: on9, syllabus: "Exam 2: Ch 5, Ch 6, Ch 7", exam: E2, ...chapters(5, 6, 7) },
   { id: "dashes and an ampersand", syllabus: "Exam 1 – Chapters 1, 2 & 3 – February 9\nExam 2 – Chapters 5, 6 & 7 – March 9", exam: E2, day: d("03-09"), ...chapters(5, 6, 7) },
-  { id: "does not include", calendar: on9, syllabus: "Exam 2 covers chapters 5-7. Exam 2 does not include Chapter 8.", exam: E2, ...chapters(5, 6, 7) },
-  { id: "not on it, then only", calendar: on9, announcements: [{ title: "Exam 2 update", text: "Chapter 8 is not on Exam 2. Exam 2 covers Chapters 5-7 only." }], exam: E2, ...chapters(5, 6, 7) },
+  { id: "does not include", calendar: on9, syllabus: "Exam 2 covers chapters 5-7. Exam 2 does not include Chapter 8.", exam: E2, ...MUST },
+  { id: "not on it, then only", calendar: on9, announcements: [{ title: "Exam 2 update", text: "Chapter 8 is not on Exam 2. Exam 2 covers Chapters 5-7 only." }], exam: E2, ...MUST },
   { id: "(not Chapter 8)", calendar: on9, syllabus: "Exam 2 covers Chapters 5-7 (not Chapter 8).", exam: E2, ...chapters(5, 6, 7) },
-  { id: "it will not cover", calendar: on9, syllabus: "Exam 2 covers chapters 5-7. It will not cover leases, pensions, or deferred taxes.", exam: E2, ...chapters(5, 6, 7) },
-  { id: "not cumulative, only", calendar: on9, syllabus: "Exam 2 is not cumulative and covers only chapters 5-7.", exam: E2, ...chapters(5, 6, 7) },
+  { id: "it will not cover", calendar: on9, syllabus: "Exam 2 covers chapters 5-7. It will not cover leases, pensions, or deferred taxes.", exam: E2, ...MUST },
+  { id: "not cumulative, only", calendar: on9, syllabus: "Exam 2 is not cumulative and covers only chapters 5-7.", exam: E2, ...MUST },
   { id: "three exams on one line", calendar: on9, syllabus: "Exam 1: Chapters 1-4; Exam 2: Chapters 5-8; Exam 3: Chapters 9-12", exam: E2, ...chapters(5, 6, 7, 8) },
   { id: "chapters in the calendar title", calendar: [cal("Exam #2 (Ch. 5-8)", 3, 9)], exam: E2, day: d("03-09"), ...chapters(5, 6, 7, 8) },
   { id: "topics after the chapters", calendar: on9, syllabus: "Exam 2 (Chapters 5-8): loops, arrays, strings, file input and output", exam: E2, units: [5, 6, 7, 8], topics: ["loops", "arrays", "strings", "file input and output"] },
@@ -153,12 +156,12 @@ const TABLE: Case[] = [
   { id: "integrity and safety tests", quizzes: [{ name: "Academic Integrity Test", due: iso(2, 26) }, { name: "Lab Safety Test", due: iso(2, 27) }, { name: "Exam 2", due: iso(3, 12, 23, 59) }], exam: E2, day: d("03-12"), ...ASKS },
 
   // ----- held: the same rules in other words
-  { id: "H1", held: true, calendar: on9, syllabus: "Exam 2 covers chapters 2-6, excluding chapter 4.", exam: E2, ...chapters(2, 3, 5, 6) },
-  { id: "H2", held: true, calendar: on9, syllabus: "Exam 2 includes annuities, perpetuities, and loan schedules, but not derivatives.", exam: E2, topics: ["annuities", "perpetuities", "loan schedules"] },
-  { id: "H3", held: true, calendar: on9, syllabus: "Exam 2 covers chapters 7 through 10 other than chapter 9.", exam: E2, ...chapters(7, 8, 10) },
+  { id: "H1", held: true, calendar: on9, syllabus: "Exam 2 covers chapters 2-6, excluding chapter 4.", exam: E2, ...MUST },
+  { id: "H2", held: true, calendar: on9, syllabus: "Exam 2 includes annuities, perpetuities, and loan schedules, but not derivatives.", exam: E2, ...MUST },
+  { id: "H3", held: true, calendar: on9, syllabus: "Exam 2 covers chapters 7 through 10 other than chapter 9.", exam: E2, ...MUST },
   { id: "H4", held: true, calendar: on9, syllabus: "Exam 2 doesn't cover Chapter 12.", exam: E2, ...ASKS },
   { id: "H5", held: true, calendar: on9, syllabus: "Exam 2 no longer includes the chapter on options.", exam: E2, ...ASKS },
-  { id: "H6", held: true, calendar: on9, syllabus: "Exam 2 covers mitosis, meiosis, and inheritance (not linkage mapping).", exam: E2, topics: ["mitosis", "meiosis", "inheritance"] },
+  { id: "H6", held: true, calendar: on9, syllabus: "Exam 2 covers mitosis, meiosis, and inheritance (not linkage mapping).", exam: E2, ...MUST },
   { id: "H7", held: true, calendar: on9, syllabus: "Exam 2: Chapter 8 - Interest Rates, Chapter 9 - Bond Markets", exam: E2, units: [8, 9], topics: ["interest rates", "bond markets"] },
   { id: "H8", held: true, calendar: on9, syllabus: "Exam 2 is in class.\nTopics: working capital, cash budgets, and short term financing.", exam: E2, topics: ["working capital", "cash budgets", "short term financing"] },
   { id: "H9", held: true, calendar: on9, syllabus: "Exam 2 is closed book.\nCovers glaciers, deserts, and coastlines.", exam: E2, topics: ["glaciers", "deserts", "coastlines"] },
@@ -172,13 +175,13 @@ const TABLE: Case[] = [
   { id: "H17", held: true, calendar: on9, syllabus: "Exam 2 includes 40 questions, 10 problems, and takes 75 minutes.", exam: E2, ...ASKS },
   { id: "H18", held: true, calendar: on9, syllabus: "Exam 2 covers a written part worth 20 points and problems worth 80 points.", exam: E2, ...ASKS },
   { id: "H19", held: true, quizzes: [{ name: "Plagiarism Test", due: iso(2, 24) }, { name: "Math Placement Test", due: iso(2, 25) }, { name: "Diagnostic Test", due: iso(2, 26) }, { name: "Typing Test", due: iso(2, 27) }, { name: "Honesty Test", due: iso(2, 28) }], exam: null, topics: [] },
-  { id: "H20", held: true, calendar: on9, syllabus: "Exam 2 covers chapters 11-14 without chapter 13, and nothing from the guest lectures.", exam: E2, ...chapters(11, 12, 14) },
+  { id: "H20", held: true, calendar: on9, syllabus: "Exam 2 covers chapters 11-14 without chapter 13, and nothing from the guest lectures.", exam: E2, ...MUST },
 ];
 
 const norm = (s: string) => s.toLowerCase().replace(/^the /, "").replace(/\s+/g, " ").trim();
 /** `wrong`: what the map says that the text does not. `asked`: a reader could know it and the map asks instead. */
 function judge(c: Case): { wrong: string; asked: boolean } {
-  const { id: _i, held: _h, exam, day, units, topics, weight, ...o } = c;
+  const { id: _i, held: _h, exam, day, units, topics, weight, mustAsk: _m, ...o } = c;
   const i = input(o);
   const m: ExamMap = examMap(i);
   const no = (wrong: string) => ({ wrong, asked: false });
@@ -195,6 +198,7 @@ function judge(c: Case): { wrong: string; asked: boolean } {
     if (have === null && !want.includes(null)) asked = true;
     else if (!want.includes(have)) return no(`day ${have}`);
   }
+  if (c.mustAsk && (got.length || m.exam.units.length)) return no("read by itself, with a caution word in it (rule 1)");
   if (weight !== undefined && m.exam.weight !== null && m.exam.weight !== weight) return no(`weight ${m.exam.weight}`);
   const list = (n: number[]) => JSON.stringify([...n].sort((a, b) => a - b));
   if (units && m.exam.units.length && list(m.exam.units) !== list(units)) return no(`units ${m.exam.units.join(",")}`);
@@ -287,13 +291,14 @@ describe("point 5: a list of topics is not material, and a passing word is not e
       "Last week was about regression.",
       "You saw regression in chapter 3.",
     ]) expect(material(STATS, { title: "Chapter 1 Slides", path: "Chapter 1", text: `Statistics is the science of data. ${s} Today: kinds of variables.` })["Regression"], s).toEqual([]);
-    expect(material(STATS, { title: "Chapter 1 Slides", text: "A regression line fits the points. The slope of a regression is its rate." })["Regression"]).toEqual(["Chapter 1 Slides"]);
+    expect(material(STATS, { title: "Chapter 1 Slides", text: "A regression line fits the points. The slope of a regression is its rate. We test whether the regression is useful." })["Regression"]).toEqual(["Chapter 1 Slides"]);
   });
 });
 
 describe("point 10: the work on one text is bounded", () => {
   const run = (syllabus: string) => examMap(input({ calendar: on9, syllabus, announcements: [{ title: "Exam 2", text: syllabus.slice(0, 50000) }] }));
-  it("a 290 KB line ends under 500 ms", () => {
+  // the fastest of three runs: a busy machine only ever adds time, and unbounded work is slow all three times
+  it("a 290 KB line ends well under the bar (400 ms; the aim is 150)", () => {
     for (const [what, text] of Object.entries({
       words: "Aaa Bbb Ccc Ddd ".repeat(18100) + "Test",
       commas: "Exam 2 covers " + "a, ".repeat(96000),
@@ -302,9 +307,13 @@ describe("point 10: the work on one text is bounded", () => {
       exams: "Exam 2 covers x. ".repeat(17000),
       spaces: "Exam 2" + " ".repeat(290000) + "covers a, b",
     })) {
-      const t = performance.now();
-      run(text);
-      expect(performance.now() - t, what).toBeLessThan(500);
+      let best = Infinity;
+      for (let k = 0; k < 3 && best >= 400; k++) {
+        const t = performance.now();
+        run(text);
+        best = Math.min(best, performance.now() - t);
+      }
+      expect(best, what).toBeLessThan(400);
     }
   }, 30000);
   it("at most 4,000 lines and 300,000 characters are read", () => {
