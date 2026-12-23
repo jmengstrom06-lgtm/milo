@@ -27,7 +27,7 @@ const ASK = [
 ].map((x) => new RegExp(x, "i"));
 const asks = (x: string) => ASK.some((r) => r.test(x));
 // a heading that can only be that part ("Research process note", "AI use statement")
-const OWN_HEADING = /^(?:(?:a|my|your|short|brief) )*(?:(?:research|search|writing|revision|drafting) process (?:note|memo|reflection|statement|log|narrative)|(?:generative )?AI (?:use |usage |tool |tools )*(?:statement|disclosure|note|log|acknowledge?ment))s?$/i;
+const OWN_HEADING = /^(?:(?:a|my|your|short|brief) )*(?:(?:research|search|writing|revision|drafting) process (?:note|memo|reflection|statement|log|narrative)|(?:generative )?AI (?:use |usage |tools? |disclosure )*(?:statement|disclosure|note|log|acknowledge?ment))s?$/i;
 const PROCEDURE = /^(?:lab |experimental )?(?:procedures?|methods?|materials and methods)$/i;
 const YOU_DID = /\b(?:what you (?:actually )?did|how you (?:did|set up|ran|carried out|performed|measured)|the steps you (?:took|followed))\b/i;
 // a goal with a second job in it ("... and summarize the six topics") is an ordinary part
@@ -85,7 +85,7 @@ export function processSpot(p: Pick<PartLike, "heading" | "goal">, milo?: { sear
 // ---- 2. the net: what the student did, stated as fact ----
 
 const ED = String.raw`(?!(?:need|proceed|succeed|exceed|indeed|heed|feed|speed|breed|embed|hundred|shed)\b)\p{L}+ed`;
-const IRREGULAR = "was|were|had|did|didn't|went|began|came|became|saw|took|got|made|found|kept|chose|wrote|spent|met|felt|thought|knew|learnt|brought|bought|built|caught|dealt|drew|drove|fell|fought|gave|grew|held|heard|laid|led|left|lent|lost|meant|paid|ran|rewrote|rode|rose|said|sat|sent|shot|slept|sold|sought|spoke|stood|stuck|swam|swept|taught|told|threw|tore|understood|woke|won|wore|broke|couldn't find|could not find";
+const IRREGULAR = "was|were|had|did|didn't|went|began|came|became|saw|took|got|made|found|kept|chose|wrote|spent|met|felt|thought|knew|learnt|brought|bought|built|caught|dealt|drew|drove|fell|fought|gave|grew|held|heard|laid|led|left|lent|lost|meant|paid|ran|rewrote|rode|rose|said|sat|sent|shot|slept|sold|sought|spoke|stood|stuck|swam|swept|taught|told|threw|tore|understood|woke|won|wore|broke|split|couldn't find|could not find";
 const DONE = "been|done|gone|come|seen|taken|gotten|chosen|written|given|grown|known|driven|spoken|fallen|always|never|read|put|set";
 const PAST = `(?:${ED}|${IRREGULAR})`;
 const LY = String.raw`(?:(?:\p{L}+ly|also|then|first|next|later|once|often|always|never|just|still|even|soon|again|almost|both|all|each|myself|ourselves|too)\s+){0,3}`;
@@ -99,7 +99,7 @@ const OWN = [
   re(String.raw`\bdid\s+I\b`),
   // my search turned up, my first drafts leaned, our group met
   re(String.raw`\bmy\s+(?!(?:\p{L}+\s+)?(?:argument|claim|thesis|point|recommendation|view|opinion)\b)(?:[\p{L}'-]+\s+){1,3}?${LY}${PAST}\b`),
-  re(String.raw`\bour\s+(?:\p{L}+\s+)?(?:groups?|teams?|class|lab|research|search(?:es)?|process|sources|notes|drafts?|experiment|data|samples?|trials?|survey|results|measurements|project|partner|approach|method|meetings?)\s+${LY}${PAST}\b`),
+  re(String.raw`\bour\s+(?:[\p{L}'-]+\s+){0,2}?(?:groups?|teams?|class|lab|research|search(?:es)?|process|sources|notes|drafts?|experiment|data|samples?|trials?|survey|results|measurements|project|partner|approach|method|meetings?)\s+${LY}${PAST}\b`),
   // the research followed three stages
   re(String.raw`\bthe (?:re)?search(?: process)?\s+${LY}(?:followed|began|started|involved|included|consisted|relied)\b(?!.*\b(?:1[89]|20)\d\d)`),
   // surprised me, took me, the hardest part for me was
