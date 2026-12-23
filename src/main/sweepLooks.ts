@@ -139,9 +139,12 @@ export class SweepLooks<S, J, R> {
   }
   /** To the student's place, and look whether it is. */
   private async goBack(area: Area, run: Run): Promise<StepReply | Fail> {
-    const start = this.start!, way = [...this.trail].reverse(), by = -way.reduce((n, t) => n + t.by, 0), dir = -Math.sign(way[0]?.asked ?? 0);
+    const start = this.start!, way = [...this.trail].reverse(), dir = -Math.sign(way[0]?.asked ?? 0);
     let pic = this.last!.pic;
-    const flips = way.some((t) => t.how === "flip");
+    // slides: every scroll brought another page. (Where one scroll was measured it is a page that scrolls, and one that
+    // could not be measured went as far as it was told, more or less.)
+    const slides = way.some((t) => t.how === "flip") && !way.some((t) => t.how === "measured");
+    const by = -way.reduce((n, t) => n + (t.how === "flip" && !slides ? t.asked : t.by), 0);
     // every step was measured, and the wheel went as far as it was told (the last one may have come to the end of the page)
     const measured = way.every((t, i) => t.how === "measured" && (Math.abs(t.by - t.asked) < 1.5 || (i === 0 && Math.abs(t.by) < Math.abs(t.asked))));
     /** 0 = his place: the picture is his first one again. Else how far below it the page is; null = nobody can tell. */
@@ -177,7 +180,7 @@ export class SweepLooks<S, J, R> {
         const away = await off();
         if (away === null || away === 0 || typeof away === "object") return away;
         // (the student stopped between two points, where a wheel cannot go: as near as it gets, above)
-        if (!flips && Math.abs(away) < pic.scale) return (away > 0 && (await go(-1))) || "above";
+        if (!slides && Math.abs(away) < pic.scale) return (away > 0 && (await go(-1))) || "above";
         next = -away / pic.scale;
         if ((gone + next) * dir < 0) return null;
       }
@@ -185,7 +188,7 @@ export class SweepLooks<S, J, R> {
     };
     const at = way.length ? null : await off();
     let away: 0 | "above" | null | Fail = at === 0 || typeof at === "object" ? at : null;
-    if (way.length && !flips) away = await land(by); // (he knows how far: in one go)
+    if (way.length && !slides) away = await land(by); // (he knows how far: in one go)
     if (away === null && way.length) {
       // step by step, as he went (up again at the very end nothing can be missed any more: there the first ones go fast)
       // `maybe`: scrolls that may have done nothing
