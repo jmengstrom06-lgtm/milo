@@ -47,7 +47,7 @@ import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
 import { aboutSection, onScreen, parseStudyNav, sayHeading, sectionAsk, sectionRef, type StudyThread } from "./studyNav";
-import { answerLike, openReply, paperYes, quietDrop, yesLike, type OpenReply, type OpenState } from "./openQuestions";
+import { answerLike, lastLineAt, navAsked, openReply, paperYes, plain, quietDrop, yesLike, yesNo, type OpenReply, type OpenState } from "./openQuestions";
 import { inOrder, namedOne, paceFrom, paceChoice, problemSet, QUEUE_LINES, queueVoice, spoken as spokenLabel, wantsAll, type Problem } from "./problemQueue";
 import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard, WorkPanel, type Work } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
@@ -178,7 +178,9 @@ const ANSWER_HOW = "Press the mic to answer that.";
 /** A yes to a choice picks nothing (C6): he says the choices once more. */
 const CHOICES = { queue: "All of them nonstop, or one at a time?", offer: "Want help doing it, want me to do it, or teach it first?" };
 /** The paper review is up and an accept with no press comes (B6). */
-const PAPER_ACCEPT_HOW = "Press Accept, or press the mic and say it.";
+const PAPER_ACCEPT_HOW = "To accept it, press the mic and say yes.";
+/** ...on the mic he reopened by himself (part C, C10). */
+const PAPER_ROOM_HOW = "Press Accept, or press the mic and say it.";
 /** The paper review is up and a save or an export with no press comes (B10). */
 const PAPER_DO_HOW = "To do that, press the mic and say it.";
 /** A task stopped at a sign-in and an "ok, I'm in" with no press comes (B7). */
@@ -976,7 +978,7 @@ export default function App() {
   // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
   // progress: the one "Reading problem 37" line (not an answer). full: say all of it (default: a long answer is
   // cut to its first 2 or 3 sentences out loud, about 15 s, and the whole of it stays on screen).
-  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void; progress?: boolean; full?: boolean } = {}) => {
+  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void; progress?: boolean; full?: boolean; hint?: boolean } = {}) => {
     if (!opts.progress) progress.current.answered();
     if (!opts.progress) turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
@@ -995,7 +997,8 @@ export default function App() {
     }
     setBubble(text);
     setHeard(null);
-    if (!opts.progress) {
+    // (hint: one short line about how to reach him, never his last line: "repeat that" says his question again. E6)
+    if (!opts.progress && !opts.hint) {
       lastSaid.current = text; // ("say that again" never repeats "Reading problem 37")
       saidStartAt.current = Date.now();
     }
@@ -1026,7 +1029,7 @@ export default function App() {
         if (!opts.progress) sw.mark("first_audio");
       }, opts.onChunk);
     } finally {
-      if (!opts.progress) saidDoneAt.current = Date.now();
+      if (!opts.progress && !opts.hint) saidDoneAt.current = Date.now();
       bb("say_done", { ms: Date.now() - t0, text: text.slice(0, 60) });
       if (sayTok.current === myTok) {
         setSpeaking(false);
@@ -2195,7 +2198,7 @@ export default function App() {
     if (roomTold.current.split(" ").includes(key)) return hintBubble(msg);
     roomTold.current = `${roomTold.current} ${key}`.slice(-400);
     setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
-    void say(msg, { aside: true }).then(() => (setBubble((b) => (b === msg ? null : b)), then?.()));
+    void say(msg, { aside: true, hint: !then }).then(() => (setBubble((b) => (b === msg ? null : b)), then?.()));
   };
   const offerHowTold = useRef(false); // he has said how to have him do it for this offer (B2: once per offer)
   const googleYesTold = useRef(false); // he has said how to send this draft / add this event (B5: once per draft)
@@ -5100,7 +5103,7 @@ export default function App() {
   };
   const resolveAndRoute = (said: string, spoken: boolean, sure: boolean, lastOnly = false) =>
     window.milo.convo
-      .resolve(said, portal || "", localQuestion())
+      .resolve(said, portal || "", lastOnly ? withoutOlder("said", localQuestion) : localQuestion())
       .catch(() => ({ kind: "none" as const }))
       .then((r) => {
         // a new turn: a spoken "what's due" still waiting on D2L ends without another word (whatever this turn is)
@@ -5118,8 +5121,8 @@ export default function App() {
             return void chooseHow({ title: r.item.title, course: r.item.course ?? "", due: r.item.due ?? "" }, spoken);
           }
         }
-        // (C8: an older question that is still open would take this yes / no in routeNow: it is not its answer)
-        if (lastOnly && r.kind === "none" && openReply(said, { ...openState(), lastSaid: "" })) return sayOnce(`answer:${saidDoneAt.current}`, ANSWER_HOW);
+        // (E5: the fixed yes / no to his last question never meets an older one that is still open)
+        if (lastOnly) return withoutOlder("said", () => routeNow(r.kind === "rewrite" ? r.text : said, spoken, sure, true));
         routeNow(r.kind === "rewrite" ? r.text : said, spoken, sure);
       });
   /** A line routed again later (after a pause, after the step before it, or "continue") with the trust of the turn
@@ -5307,7 +5310,7 @@ export default function App() {
     taskYesTold.current = true;
     void say(TASK_YES_HOW).then(() => setBubble(null));
   };
-  const routeNow = (text: string, spoken: boolean, sure: boolean) => {
+  const routeNow = (text: string, spoken: boolean, sure: boolean, lastOnly = false) => {
     // the conversation moved on: a spoken "what's due" still waiting on D2L ends without another word
     radarAskRef.current?.moved();
     radarAskRef.current = null;
@@ -5818,7 +5821,8 @@ export default function App() {
         // without one. Dec 8 review: with the router slow or down the keyword guess ran, so a question that
         // mentioned a part became a move, and one that guessed "look" replaced the lesson. (A guess that is plainly
         // something else, like a task or research, keeps its own fallback.)
-        if ((!rt.failed || ["chat", "goto", "mode", "look"].includes(intent.kind)) && lessonDoor(text, spoken, rt.failed ? null : rt, intent, sureTurn)) return;
+        const door = () => lessonDoor(text, spoken, rt.failed ? null : rt, intent, sureTurn); // (E5: "Ready for part B?" was not his last question)
+        if ((!rt.failed || ["chat", "goto", "mode", "look"].includes(intent.kind)) && (lastOnly ? withoutOlder("said", door) : door())) return;
         if (rt.failed) {
           // the router didn't answer in time: never operate the computer on a keyword guess (Nov 30: it typed a
           // study request into ChatGPT). Safe guesses run; anything that would click or type asks first.
@@ -6248,22 +6252,51 @@ export default function App() {
     feedAt: feedOfferRef.current?.at ?? 0,
     local: paperRef.current?.phase === "review",
   });
+  /** Run `f` for the question `q` is about, with every question he asked before it put aside: a yes or a no is for the
+   *  last thing he asked, and an older question goes on waiting as it was (E5). */
+  const withoutOlder = <T,>(q: OpenReply["q"], f: () => T): T => {
+    const last = lastLineAt({ saidAt: saidDoneAt.current, saidStartAt: saidStartAt.current });
+    const asks: [q: string, ref: { current: unknown }, at: number | undefined, none: unknown][] = [
+      ["queue", problemQ, problemQ.current?.askedAt, null],
+      ["opening", opening, opening.current.askedAt?.(), new OpeningAsk()],
+      ["walk", walkRef, walkRef.current.at, NO_OFFER],
+      ["worked", workedAsk, workedAsk.current?.at, null],
+      ["nav", partCtl, q === "said" && !navAsked(lastSaid.current) ? 1 : last, null],
+      ["offer", offerRef, offerRef.current?.at, null],
+      ["task", pendingTask, taskAskAt.current, null],
+      ["google", pendingGoogle, pendingGoogle.current?.at, null],
+      ["feed", feedOfferRef, feedOfferRef.current?.at, null],
+      ["topic", paperTopic, paperTopic.current?.at, null],
+      ["class", lectureClassAsk, lectureClassAsk.current?.at, null],
+      ["address", pendingAddr, pendingAddr.current?.at, null],
+    ];
+    const own = asks.find((a) => a[0] === q)?.[2] ?? last;
+    const aside = asks.filter(([k, ref, at, none]) => k !== q && !!ref.current && ref.current !== none && (at ?? last) < own).map(([, ref, , none]) => ({ ref, none, was: ref.current }));
+    for (const x of aside) x.ref.current = x.none;
+    try {
+      return f();
+    } finally {
+      for (const x of aside) if (x.ref.current === x.none) x.ref.current = x.was;
+    }
+  };
   /** A no-name line on a mic he reopened himself that answers one of his open questions: handled here and nowhere else. */
   answerOpenRef.current = (r, t) => {
+    const yn = yesNo(t) ?? t; // ("uh yes", "ok go": the handlers below read the plain word)
     switch (r.q) {
-      case "queue": return void problemSetAnswer(t);
+      case "queue": return void problemSetAnswer(yn);
       case "choices": // (C6: nothing is picked; he says the choices once, and listens for the pick as when he first asked)
         return sayOnce(`choices:${r.of === "queue" ? problemQ.current?.askedAt ?? 0 : offerRef.current?.at ?? 0}`, CHOICES[r.of], () => void listen());
       case "stop": return stopEverything();
       case "speed": return void setTalkSpeed(r.dir).then((line) => afterSpeedChange(line));
       case "repeat": return void say(lastSaid.current).then(() => setBubble(null));
       case "opening": return void homeworkRoute(t, true, opening.current.route(t, Date.now(), false), false);
-      case "walk": case "worked": case "nav": case "reexplain": return void homeworkRoute(t, true, null, false);
+      case "walk": case "worked": case "nav": return void withoutOlder(r.q, () => homeworkRoute(yn, true, null, false));
+      case "reexplain": return void homeworkRoute(t, true, null, false);
       case "lesson_line": lessonFree.current++; return void lessonLineIn(t, "mac");
-      case "offer": return void offerAnswer(t, false); // (part B2: "do" asks for the name)
+      case "offer": return void offerAnswer(yn === "no" ? yn : t, false); // (part B2: "do" asks for the name)
       case "task": return taskAnswer(r.yes, false); // (part B1: a yes never runs it)
-      case "google": return void googleVoice(t, false); // (part B5: a yes never sends)
-      case "feed": return void feedAnswer(t);
+      case "google": return void withoutOlder(r.q, () => googleVoice(yn, false)); // (part B5: a yes never sends)
+      case "feed": return void feedAnswer(yn);
       case "said": // (one fixed word, never the line; for his last question only, never an older one: C8)
         lastAskOnly.current = true;
         return routeAgain(r.yes ? "yes" : "no", true, false);
@@ -7266,7 +7299,7 @@ export default function App() {
         // (C10: the paper review's yes, with or without his name in it: it writes nothing)
         turnTrusted.current = false;
         bb("paper_accept_needs_press", {});
-        return sayOnce(`paper:${paperRef.current.view?.id ?? ""}`, PAPER_ACCEPT_HOW);
+        return sayOnce(`paper:${paperRef.current.view?.id ?? ""}`, PAPER_ROOM_HOW);
       }
       // A mic Milo reopened himself, no press, no "Milo" in the line: it could be anyone in the room. The line is tested
       // against the questions he has open right now (openQuestions.ts). One that answers goes ONLY to that question's
@@ -7276,17 +7309,17 @@ export default function App() {
         if (reply) {
           bb("reopened_reply", { kind: reply.q, chars: text.length }); // (a label key of the quiet log; never the words)
           setBubble(null);
-          return void answerOpenRef.current(reply, text.trim());
+          return void answerOpenRef.current(reply, plain(text));
         }
         setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
-        if (asks.freeAsk && asks.freeAsk <= startedAt && yesLike(text)) {
+        const question = answerLike(text, asks); // (when the newest question it could answer was asked)
+        if (asks.freeAsk && asks.freeAsk <= startedAt && asks.freeAsk >= question && yesLike(text)) {
           // (R2-2: a free-text ask is open: a room yes / ok / sure / do it is no answer to it. One fixed hint, the ask stays)
           bb("reopened_needs_name", { chars: text.length });
           return void freeTextHint(asks.freeAsk);
         }
         // (C9: it looks like the answer to his question: never silence. Not while he is still talking: that would cut him off)
-        const question = asks.saidAt >= (asks.saidStartAt ?? 0) ? answerLike(text, asks) : 0;
-        if (question) {
+        if (question && asks.saidAt >= (asks.saidStartAt ?? 0)) {
           bb("reopened_needs_name", { chars: text.length });
           return sayOnce(`answer:${question}`, ANSWER_HOW);
         }

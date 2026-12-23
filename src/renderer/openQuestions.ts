@@ -60,7 +60,7 @@ export function quietDrop(text: string): boolean {
 }
 /** A bare yes-like line (yes, ok, sure, do it ...): the words a room says. While a free-text ask is open it is never the answer. */
 export function yesLike(text: string): boolean {
-  return only(text, YESNO, 5) && parseAnswer(text) === "yes";
+  return yesNo(text) === "yes";
 }
 /** His question is one a yes can't answer: a choice ("teach it, or do it?") or a which / what / when. */
 function choiceAsk(said: string): boolean {
@@ -68,78 +68,93 @@ function choiceAsk(said: string): boolean {
   return /\bor\b(?! not\b)/i.test(q) || /(?:^|[,:;]\s*|^(?:so|and|ok|okay|sorry|but)\s+)(?:what|which|who|whose|whom|when|where|why|how)\b/i.test(q);
 }
 const has = (t: string, re: RegExp) => re.test(words(t).join(" "));
+/** The line without the "um", "uh", "well" in front of it. */
+export const plain = (text: string) => text.trim().replace(/^(?:(?:u+h+|u+m+|uhm|er+|hm+|well|oh|so|like)\b[\s,.]*)+(?=[a-z0-9])/i, "");
+/** The whole line is a clear yes or no (E5, E6: "yes please", "ok go", "uh yes", "um no thanks"). */
+export function yesNo(text: string): "yes" | "no" | null {
+  const t = plain(text);
+  return only(t, YESNO, 5) ? parseAnswer(t) : null;
+}
+/** When his last line was asked. A little less, so that a question set just before he says it counts as this line's. */
+export const lastLineAt = (s: Pick<OpenState, "saidAt" | "saidStartAt">) => (s.saidStartAt || s.saidAt) - 100;
+/** His last line is the lesson's own "Ready for part B?" (lessonParts.ts readyLine). */
+export const navAsked = (lastSaid: string) => /\bready\b[^.?!]*\?\s*$/i.test(lastSaid);
 /** Which open question this line answers, or null. The newest question it could be about wins (part C, C8). */
 export function openReply(text: string, s: OpenState): OpenReply | null {
-  const t = text.trim();
+  const t = plain(text);
   const n = words(t).length;
   if (!n) return null;
   const fresh = (at: number, ms: number) => at > 0 && s.now >= at && s.now - at < ms;
   const L = s.lesson;
   // Only a line that began after he finished asking answers anything (C7). Stop, slower and "repeat that" are no answers.
   const asked = s.saidAt >= (s.saidStartAt ?? 0) && s.now >= s.saidAt;
-  // (when his last line was asked: a second less, so the question that line belongs to, set just before it, comes first)
-  const lineAt = (s.saidStartAt || s.saidAt) - 1000;
+  const lineAt = lastLineAt(s);
+  // (each question this line could be about, with when it was asked; null = it takes no such answer)
   const found: { at: number; r: OpenReply | null }[] = [];
   const add = (at: number, r: OpenReply | null) => void (asked && at <= s.now && found.push({ at, r }));
-  const yn = only(t, YESNO, 5) ? parseAnswer(t) : null;
+  const yn = yesNo(t);
   const yes = yn === "yes";
   const bare = yes || isBareGo(t); // ("start" / "let's go": no pick either)
 
   if (s.queue && fresh(s.saidAt, ASK_MS.queue)) {
     const at = s.queue.at ?? lineAt;
-    if (!s.queue.choosing) {
-      if (queueVoice(t) && only(t, QUEUE, 6)) add(at, { q: "queue" });
-    } else if (bare) add(at, { q: "choices", of: "queue" });
-    else if (paceChoice(t) && only(t, PACE, 8)) add(at, { q: "queue" });
+    if (s.queue.choosing && bare) add(at, { q: "choices", of: "queue" });
+    else if (s.queue.choosing ? paceChoice(t) && only(t, PACE, 8) : yes || (queueVoice(t) && only(t, QUEUE, 6))) add(at, { q: "queue" });
+    else if (yn) add(at, null);
   }
   if (stopLine(t)) return found[0]?.r ?? { q: "stop" };
   const dir = talkSpeedAsked(t);
   if (dir !== null) return { q: "speed", dir };
   if (s.opening) {
     if (n <= 6 && openingAnswer(t)) add(s.openingAt || s.now, { q: "opening" });
-    else if (yes) add(s.openingAt || s.now, null);
+    else if (yn) add(s.openingAt || s.now, null);
   }
-  if (L && walkReply(t, fresh(s.walkAt, ASK_MS.walk))) add(s.walkAt, { q: "walk" });
-  if (L && walkReply(t, fresh(s.workedAt, ASK_MS.walk))) add(s.workedAt, { q: "worked" });
-  const nav = !!L?.multi && !!parseLessonNav(t, { waiting: L.waiting });
-  if (nav) add(/\?\s*$/.test(s.lastSaid) ? lineAt : 1, { q: "nav" });
+  const walk = (at: number) => fresh(at, ASK_MS.walk) && (!!yn || !!walkReply(t, true));
+  if (L && walk(s.walkAt)) add(s.walkAt, { q: "walk" });
+  if (L && walk(s.workedAt)) add(s.workedAt, { q: "worked" });
+  const nav = !!L?.multi && !!parseLessonNav(yes ? "yes" : t, { waiting: L.waiting });
+  if (nav) add(navAsked(s.lastSaid) ? lineAt : 1, { q: "nav" });
   if (wholeRepeat(t) && s.lastSaid) return found.find((f) => f.r?.q === "nav")?.r ?? { q: "repeat" };
-  if (L && !nav && fresh(s.saidAt, ASK_MS.lesson) && !sideTalk(t, { lesson: true, waiting: L.waiting }) && lessonLine(t, L.about)) {
+  if (L && !nav && !yn && fresh(s.saidAt, ASK_MS.lesson) && !sideTalk(t, { lesson: true, waiting: L.waiting }) && lessonLine(t, L.about)) {
     if (isReexplain(t)) add(lineAt, { q: "reexplain" });
     else if (isResume(t) || L.free < 2) add(lineAt, { q: "lesson_line" });
   }
   if (s.offer?.mode === "full" && fresh(s.offer.at, ASK_MS.offer)) {
-    const a = parseOfferAnswer(t);
-    if (a && only(t, OFFER, 8)) add(s.offer.at, a === "together" && !has(t, /\b(?:together|help|with)\b/) ? { q: "choices", of: "offer" } : { q: "offer", a });
+    const a = parseOfferAnswer(yn === "no" ? "no" : t);
+    if (bare && only(t, OFFER, 8) && (!a || a === "together")) add(s.offer.at, { q: "choices", of: "offer" });
+    else if (a && (yn || only(t, OFFER, 8))) add(s.offer.at, a === "together" && !has(t, /\b(?:together|help|with)\b/) ? { q: "choices", of: "offer" } : { q: "offer", a });
   }
-  if (yn) {
-    if (s.task) add(s.taskAt || s.now, { q: "task", yes });
-    if (fresh(s.googleAt, ASK_MS.google)) add(s.googleAt, { q: "google", yes });
-    if (fresh(s.feedAt, ASK_MS.feed)) add(s.feedAt, { q: "feed", yes });
-    // (a yes is never the answer to a free-text ask, a choice or a "which": those take none. A "no" still goes on.)
-    if (s.freeAsk && yes) add(s.freeAsk, null);
-    if (!s.local && n <= 3 && /\?\s*$/.test(s.lastSaid) && fresh(s.saidAt, ASK_MS.said)) add(lineAt, yes && choiceAsk(s.lastSaid) ? null : { q: "said", yes });
-  }
-  return found.reduce<(typeof found)[number] | null>((a, b) => (a && a.at >= b.at ? a : b), null)?.r ?? null;
+  if (!yn) return newest(found)?.r ?? null;
+  if (s.task) add(s.taskAt || s.now, { q: "task", yes });
+  if (fresh(s.googleAt, ASK_MS.google)) add(s.googleAt, { q: "google", yes });
+  if (fresh(s.feedAt, ASK_MS.feed)) add(s.feedAt, { q: "feed", yes });
+  // (a yes is never the answer to a free-text ask, a choice or a "which": those take none. A "no" still goes on.)
+  if (s.freeAsk) add(s.freeAsk, null);
+  const said: OpenReply | null = !s.local && n <= 3 && /\?\s*$/.test(s.lastSaid) && fresh(s.saidAt, ASK_MS.said) ? { q: "said", yes } : null;
+  if (said) add(lineAt, yes && choiceAsk(s.lastSaid) ? null : said);
+  const last = newest(found);
+  return last ? last.r ?? (yes ? null : said) : null;
 }
+const newest = <T extends { at: number }>(xs: T[]) => xs.reduce<T | null>((a, b) => (a && a.at >= b.at ? a : b), null);
 /** A line that was refused, but is WHOLLY a yes, a no or a pick of a question he asked in the last minute (C9, D3):
  *  when the newest such question was asked (0 = none). The student may be answering: never met with silence. */
 export function answerLike(text: string, s: OpenState): number {
-  const t = text.trim();
+  const t = plain(text);
   if (!words(t).length || words(t).length > 5) return 0;
-  const yn = only(t, YESNO, 5) && !!parseAnswer(t);
+  const yn = !!yesNo(t);
   const pick = has(t, /\b(?:first|second|third|fourth|fifth|last|other|top|bottom|one|two|three|four|five|six|seven|eight|nine|ten|\d{1,3})\b/) && only(t.replace(/\b\d{1,3}\b/g, "one"), PICK, 5);
   const q = s.queue;
   const offer = only(t, OFFER, 5) && !!parseOfferAnswer(t);
-  const asks: [at: number, fits: boolean][] = [
-    // (a line said over his question counts too: that is when it was asked)
-    [!s.lastSaid.includes("?") ? 0 : s.now < s.saidAt ? s.saidStartAt ?? 0 : s.saidAt, yn || (pick && choiceAsk(s.lastSaid))],
-    [q ? q.at ?? s.saidAt : 0, yn || (q?.choosing ? pick || isBareGo(t) || (only(t, PACE, 5) && !!paceChoice(t)) : only(t, QUEUE, 5) && !!queueVoice(t))],
-    [s.opening ? s.openingAt ?? s.saidAt : 0, yn || pick || !!openingAnswer(t)],
+  const line = lastLineAt(s);
+  const asks: [at: number, fits: boolean, done?: number][] = [
+    // (a line said over his question counts too)
+    [s.lastSaid.includes("?") ? line : 0, yn || (pick && choiceAsk(s.lastSaid)), s.now < s.saidAt ? line : s.saidAt],
+    [q ? q.at ?? line : 0, yn || (q?.choosing ? pick || isBareGo(t) || (only(t, PACE, 5) && !!paceChoice(t)) : only(t, QUEUE, 5) && !!queueVoice(t))],
+    [s.opening ? s.openingAt ?? line : 0, yn || pick || !!openingAnswer(t)],
     [s.offer?.mode === "full" ? s.offer.at : 0, yn || offer || isBareGo(t)],
-    ...[s.walkAt, s.workedAt, s.task ? s.taskAt ?? s.saidAt : 0, s.googleAt, s.feedAt, s.freeAsk ?? 0].map((at): [number, boolean] => [at, yn]),
+    ...[s.walkAt, s.workedAt, s.task ? s.taskAt ?? line : 0, s.googleAt, s.feedAt, s.freeAsk ?? 0].map((at): [number, boolean] => [at, yn]),
   ];
-  return Math.max(0, ...asks.filter(([at, fits]) => fits && at > 0 && s.now >= at && s.now - at < 60e3).map(([at]) => at));
+  return Math.max(0, ...asks.filter(([at, fits, done = at]) => fits && at > 0 && s.now >= at && s.now - done < 60e3).map(([at]) => at));
 }
 const PICK = "the number problem question part option first second third fourth fifth last other top bottom one two three four five six seven eight nine ten";
 /** The paper review is up and the whole line is its yes ("accept", "looks good", "keep them all"). */
