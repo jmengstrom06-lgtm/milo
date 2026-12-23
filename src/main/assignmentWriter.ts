@@ -14,7 +14,7 @@ import { scholarly } from "./writing";
 import { checkCitations } from "./citeCheck";
 import { repairCitations, whoOf, type Checker } from "./citeRepair";
 import { CHECK_MS, COULDNT, settle, within } from "./verify";
-import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
+import { complianceOf, wordsToWrite, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
 import { asksOwnProcess, foldedNote, forPart, isNoteQuestion, leaveOwnForStudent, madeUpOwn, needsSources, noteQuestion, noteSpot, ownWork, processSpot, withoutNoteSpot } from "./noMadeUp";
@@ -725,18 +725,6 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     bb("assignment", "process_highlighted", { n: i + 1, sentences: processChecks(t), words: status[i].words, target: p.words });
     save();
   });
-  yours.forEach((mine, i) => {
-    if (!mine) return;
-    texts[i] = processSpot(plan.parts[i], { searches: searched, kept: srcs.flat().length });
-    if (liveOn) opts.live!.show(i, plan.parts.length, texts[i]);
-    save();
-  });
-  folded.forEach((f, i) => {
-    if (!f || f.how || !texts[i]) return;
-    texts[i] = `${texts[i]}\n\n${noteSpot(f.note, { searches: searched, kept: srcs.flat().length })}`;
-    if (liveOn) opts.live!.show(i, plan.parts.length, texts[i]);
-    save();
-  });
   // the reference list, then the whole doc in one go
   const style = spec.style === "MLA" ? "MLA" : "APA";
   // in-text citations and the reference list must match (JAK-11): a citation to nothing is matched to a real
@@ -759,6 +747,19 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const kept = srcs.map((list) => list.filter(() => cc.cited[k++]));
   const all = kept.flat();
   if (cc.unknown.length || all.length < srcs.flat().length) bb("assignment", "citations", { unknown: cc.unknown.map((u) => u.raw).slice(0, 8), uncited: srcs.flat().length - all.length });
+  // the student's own spots go in last: what the assignment asks for isn't a citation of the paper
+  yours.forEach((mine, i) => {
+    if (!mine) return;
+    texts[i] = processSpot(plan.parts[i], { searches: searched, kept: srcs.flat().length });
+    if (liveOn) opts.live!.show(i, plan.parts.length, texts[i]);
+    save();
+  });
+  folded.forEach((f, i) => {
+    if (!f || f.how || !texts[i]) return;
+    texts[i] = `${texts[i]}\n\n${noteSpot(f.note, { searches: searched, kept: srcs.flat().length })}`;
+    if (liveOn) opts.live!.show(i, plan.parts.length, texts[i]);
+    save();
+  });
   const paras: Para[] = [
     ...header,
     { text: plan.title, role: "title" },
@@ -779,12 +780,13 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const notWritten = plan.parts.filter((_, i) => !texts[i]).map((p) => p.heading);
   const checks = complianceOf(spec, done, all.length);
   const words = done.reduce((n, d) => n + d.words, 0);
-  bb("assignment", "written", { parts: done.length, words, target: spec.totalWords, sources: all.length, seconds: Math.round((Date.now() - t0) / 1000), met: checks.filter((c) => c.ok).length, of: checks.length });
+  const target = wordsToWrite(spec, done); // a part left whole for the student isn't Milo's to reach
+  bb("assignment", "written", { parts: done.length, words, target, sources: all.length, seconds: Math.round((Date.now() - t0) / 1000), met: checks.filter((c) => c.ok).length, of: checks.length });
   tell("done", "Done", doc.url);
   if (leftover.length) checks.push({ ok: false, label: `Check these: ${leftover.join("; ")}` });
   for (const u of unchecked) checks.push({ ok: false, label: u });
   if (cc.unknown.length) checks.push({ ok: false, label: `${cc.unknown.length} citation${cc.unknown.length > 1 ? "s" : ""} not in the reference list (highlighted to check)` });
   if (notWritten.length) checks.unshift({ ok: false, label: `Not written: ${notWritten.join(", ")} (highlighted in the doc)` });
   const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i])).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));
-  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, steps: done.reduce((n, d) => n + (d.steps ?? 0), 0), notWritten, unknownCites: cc.unknown.length, citeIssues: cc.unknown.map((u) => u.raw), texts, paras };
+  return { url: doc.url, title: plan.title, words, target, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, steps: done.reduce((n, d) => n + (d.steps ?? 0), 0), notWritten, unknownCites: cc.unknown.length, citeIssues: cc.unknown.map((u) => u.raw), texts, paras };
 }

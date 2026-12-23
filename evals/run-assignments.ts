@@ -86,7 +86,7 @@ const SOURCE_WORD = /\b(sources?|articles?|studies|abstracts?|citations?|referen
 const NOBODYS_STEP = /\b(the research (followed|began|started|involved)|(sources|articles|references|citations?|statistics?)( \w+){0,2} (was|were) (\w+ly )?(found|located|gathered|selected|chosen|screened|checked|verified))\b/i;
 const SEARCH_GAVE = /\bsearch(es)? (of|in|on|through|across)\b.*\b(returned|yielded|turned up|produced|found|gave)\b/i;
 // main's own check until Dec 23, kept whole: it only lets go of a sentence made of the student's own words
-const MAINS = /\b(I|my research) (began with|searched|started by searching|checked each|verified each|revised (it )?in passes|used (Grammarly|AI|ChatGPT|Claude|Milo))|\b(each in-text citation was checked)\b/i;
+const MAINS = /\b(I|my research) (began with|searched|started by searching|checked each|verified each|revised (it )?in passes|used (Grammarly|AI|ChatGPT|Claude|Milo))|\b(each in-text citation was checked)\b|^the research followed (?!\d)/i;
 const content = (x: string) => (x.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => w.length > 2 && !/^(the|and|for|with|each|every|that|this|then|was|were|had|have|also|from|per)$/.test(w));
 const theirWords = (s: string, said: string) => {
   const mine = content(s), theirs = new Set(content(said));
