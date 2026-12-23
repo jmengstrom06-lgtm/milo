@@ -33,6 +33,22 @@ export function inOrder<T extends { box: Box }>(items: T[]): T[] {
   return out;
 }
 
+const INDENT = 64; // points a part may stand in from its problem, or a box may be off
+/** Points both of them cover from side to side, as a share of the narrower one. */
+const shared = (a: Box, b: Box) => (Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) / Math.min(a.width, b.width);
+/** Two boxes in one column: they begin at the same edge or nearly so, and most of one lies over or under the other. (A box
+ *  that only reaches over the gutter is still in its own.) */
+const oneColumn = (a: Box, b: Box) => Math.abs(a.x - b.x) <= INDENT && shared(a, b) > 0.5;
+/** The question right above this one in its column; null = there is none, or it is not clear which column this is: a box as
+ *  wide as the page lies over the other column too, or beside a question of its own. */
+function aboveIt<T extends { box: Box }>(list: T[], it: T): T | null {
+  const beside = (a: Box, b: Box) => a.y < b.y + b.height && b.y < a.y + a.height;
+  const others = list.filter((o) => o !== it), column = others.filter((o) => oneColumn(o.box, it.box)), up = column.filter((o) => o.box.y < it.box.y).at(-1);
+  if (!up) return null;
+  const clear = (q: T) => !others.some((o) => o !== q && (oneColumn(o.box, q.box) ? beside(o.box, q.box) : shared(o.box, q.box) > 0.5));
+  return clear(it) && clear(up) ? up : null;
+}
+
 /** One line for each question, in page order. */
 function gather<T extends LineItem>(screens: ReadScreen<T>[]): { key: string; seen: { look: number; it: T }[] }[] {
   const lines: { key: string; seen: { look: number; it: T }[] }[] = [];
@@ -67,16 +83,16 @@ export function sweepLines<T extends LineItem>(screens: ReadScreen<T>[]): Line<T
   });
   const byKey = new Map(lines.map((l) => [l.key, l]));
 
-  // a letter right under "38a" on the same screen is 38b, when it is the next letter and printed
+  // a letter right under "38a" in its column, on the same screen, is 38b, when it is the next letter and printed
   const taken = new Set(lines.map((l) => l.label.toLowerCase()));
   const numbers = new Map<string, Set<string>>();
   for (const { items } of screens) {
-    const list = inOrder(items);
-    for (let i = 1; i < list.length; i++) {
-      const up = byKey.get(keyOf(list[i - 1]))!, it = byKey.get(keyOf(list[i]))!, above = up.label.match(/^(\d+)([a-zA-Z])$/);
-      if (!above || !loneLetter(it.label) || it.printed === false || up.printed === false) continue;
-      const letter = letterOf(it.label), a = list[i - 1].box, b = list[i].box;
-      if (letter.charCodeAt(0) !== above[2].charCodeAt(0) + 1 || !across(a, b) || a.y >= b.y || taken.has((above[1] + letter).toLowerCase())) continue;
+    const list = [...items].sort((p, q) => p.box.y - q.box.y);
+    for (const item of list) {
+      const over = aboveIt(list, item), it = byKey.get(keyOf(item))!, up = over && byKey.get(keyOf(over))!, above = up?.label.match(/^(\d+)([a-zA-Z])$/);
+      if (!up || !above || !loneLetter(it.label) || it.printed === false || up.printed === false) continue;
+      const letter = letterOf(it.label);
+      if (letter.charCodeAt(0) !== above[2].charCodeAt(0) + 1 || taken.has((above[1] + letter).toLowerCase())) continue;
       numbers.set(it.key, (numbers.get(it.key) ?? new Set()).add(above[1]));
       if (numbers.get(it.key)!.size === 1) it.label = above[1] + letter;
     }

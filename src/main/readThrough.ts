@@ -1,5 +1,6 @@
 // Showing the answers of a whole homework, fast (Dec 22: 239 s for 4 pages, because every scroll waited for the AI and
-// every AI read for the scroll). Milo takes the pictures while he scrolls and the AI reads up to 4 of them at once:
+// every AI read for the scroll). Milo takes the pictures while he scrolls, and the AI reads several of them at once (who
+// is read when, and tried again, is not decided here: sweepLooks.ts gives ONE final answer for each picture):
 //
 //   the first screen (read already) -> UP to the start of the set -> back to the student's place -> DOWN to the end.
 //
@@ -12,42 +13,42 @@ import type { Box } from "./samePlace";
 import { inOrder, keyOf, loneLetter, sweepLines } from "./sweepLines";
 
 export type RTItem = SweepItemCore & { box: Box /* overlay points */ };
-export type RTRead<T> = { ok: true; items: T[]; more: boolean; next?: unknown; area?: unknown } | { ok: false; text: string; busy?: boolean };
+export type RTRead<T> = { ok: true; items: T[]; more: boolean; next?: unknown; area?: unknown } | { ok: false; text: string; busy?: boolean; /** today's limit: no other picture can be read either */ limit?: boolean };
 export type RTStep =
-  | { ok: true; look: number; ended: boolean /* no new picture: the page is at its end */; travelled: number /* points, down positive, best known */; nothingNew: boolean; home?: boolean /* after "back": it is the student's place */ }
+  | { ok: true; look: number; ended: boolean /* no new picture: the page is at its end */; travelled: number /* points, down positive, best known */; nothingNew: boolean; home?: boolean /* after "back": it is the student's place */; blank?: boolean /* it ended in an empty stretch: perhaps not the end of the page */ }
   | { ok: false; text: string };
 export type RTDeps<T> = {
   /** Milo moves the page and takes the picture (one trip). "back" = to where the student was. */
   step: (to: "up" | "down" | "back" | "next", at?: unknown, area?: unknown) => Promise<RTStep>;
-  /** the AI read of one kept picture; places are settled inside, in the order of the looks */
+  /** the AI's one answer for a kept picture (tries and places are settled inside, in the order of the looks) */
   read: (look: number) => Promise<RTRead<T>>;
-  /** this look will not be read (nothing new on it, or it is above the start) */
+  /** this look is not needed (nothing new on it) */
   drop: (look: number) => void;
   /** the card, live: every line so far, in page order */
   show: (lines: SweepResult[], p: { looks: number; read: number; phase: "reading" | "checking" }) => void;
   stopped: () => boolean;
   log?: (ev: string, data: Record<string, unknown>) => void;
 };
-export type RTOptions = { range?: SweepRange | null; noScroll?: boolean; atOnce?: number /* 4 */; maxLooks?: number /* 30 */; /** he starts at the top of the page: nothing is above */ fromTop?: boolean };
+export type RTOptions = { range?: SweepRange | null; noScroll?: boolean; maxLooks?: number /* 30 */; /** he starts at the top of the page: nothing is above */ fromTop?: boolean };
 export type RTOutcome<T> = SweepOutcome & { here: T[] /* the questions on the student's screen, for the tags, with their card labels */; unread?: string[] /* labels after which a part could not be read */ };
 
 const UP_MOST = 10; // screens
 const NONE_ABOVE = 2, NONE_BELOW = 6; // screens in a row without a question: the start, the end
+const NONE_LOWER = 6; // ... the start, when lower numbers are still missing (a long passage, a table)
 const AHEAD = 12; // pictures waiting for the AI: more would only fill the memory
-const GIVE_UP = 45_000; // ms: a read that takes longer never comes
-const TRIES = 3;
 
 /** One screen of the page. "nothing" = not read, there is nothing new on it. */
-type Screen<T> = { look: number; state: "waiting" | "reading" | "read" | "nothing" | "unread"; items: T[]; next?: unknown; tries: number; travelled: number };
+type Screen<T> = { look: number; state: "reading" | "read" | "nothing" | "unread"; items: T[]; next?: unknown; travelled: number };
 
 export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look: number; read: RTRead<T> }, o: RTOptions = {}): Promise<RTOutcome<T>> {
   if (!first.read.ok) return { results: [], missed: [], here: [], error: first.read.text };
   const range = o.range ?? null, most = o.maxLooks ?? 30, wanted = range?.from ?? 1, { area } = first.read;
-  const here: Screen<T> = { look: first.look, state: "read", items: first.read.items, next: first.read.next, tries: 1, travelled: 0 };
+  const here: Screen<T> = { look: first.look, state: "read", items: first.read.items, next: first.read.next, travelled: 0 };
   const ups: Screen<T>[] = []; // the nearest first
   const downs: Screen<T>[] = [];
   let phase: "reading" | "checking" = "reading";
-  let atTop = !!o.fromTop, error: string | undefined;
+  let top: "page" | "far" | null = o.fromTop ? "page" : null; // he goes no further up: the page begins here, or he stopped short of that
+  let error: string | undefined;
 
   // ---- waiting: something came back, or 100 ms went by (Stop is seen at once) ----
   let wake = () => {};
@@ -59,38 +60,18 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     }
   };
 
-  // ---- the AI: up to `limit` reads at a time, the oldest picture first ----
-  let limit = o.atOnce ?? 4, busy = 0, slowedAt = -Infinity;
-  const line: Screen<T>[] = [];
-  const pump = () => {
-    // (one that failed and is the oldest may always go: the others wait for its places)
-    while (line.length && !d.stopped() && (busy < limit || (line[0].tries > 0 && busy < (o.atOnce ?? 4)))) void readOne(line.shift()!);
-  };
-  const readOne = async (s: Screen<T>) => {
-    busy++;
-    s.state = "reading";
-    s.tries++;
-    let late = false, timer: ReturnType<typeof setTimeout> | undefined;
-    const r = await Promise.race([
-      d.read(s.look).catch((err: Error): RTRead<T> => ({ ok: false, text: err.message })),
-      new Promise<RTRead<T>>((done) => (timer = setTimeout(() => ((late = true), done({ ok: false, text: "The answer never came." })), GIVE_UP))),
-    ]);
-    clearTimeout(timer);
-    busy--;
-    if (d.stopped()) return wake();
-    if (r.ok) (s.state = "read"), (s.items = r.items), (s.next = r.next);
-    else if (left(s) || s.tries >= (late ? TRIES - 1 : TRIES)) (s.state = "unread"), d.drop(s.look);
-    else {
-      // again at once, then with fewer at a time
-      if ((r.busy || s.tries > 1) && Date.now() - slowedAt > 2000) (limit = Math.max(1, limit >> 1)), (slowedAt = Date.now());
-      s.state = "waiting";
-      setTimeout(() => (line.unshift(s), line.sort((p, q) => p.look - q.look), pump()), r.busy ? 1000 : 300);
-    }
-    pump();
-    show();
-    wake();
-  };
-  const out = () => [...ups, ...downs].filter((s) => (s.state === "waiting" || s.state === "reading") && !left(s)).length;
+  /** The AI gets it. */
+  const read = (s: Screen<T>) =>
+    void d.read(s.look).catch((err: Error): RTRead<T> => ({ ok: false, text: err.message })).then((r) => {
+      if (d.stopped() || s.state !== "reading") return wake();
+      if (r.ok) (s.state = "read"), (s.items = r.items), (s.next = r.next);
+      else s.state = "unread";
+      if (!r.ok && r.limit) error = r.text;
+      letGo();
+      show();
+      wake();
+    });
+  const out = () => [...ups, ...downs].filter((s) => s.state === "reading" && !left(s)).length;
 
   // ---- which screens belong to the set ----
   const number = (it: T) => labelNum(it.label);
@@ -101,25 +82,32 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
   };
   /** Screens in a row without a question, `s` included. (Right after one with questions, "nothing new" still shows the last of them.) */
   const empty = (n: number, s: Screen<T>, before: Screen<T>) => (s.state === "unread" || s.items.length || (s.state === "nothing" && before.items.length) ? 0 : n + 1);
-  /** How many screens up the set starts; null = not known yet. The nearest screen is judged first. */
-  const start = (): number | null => {
-    if (starts(here.items) || atTop && !ups.length) return 0;
-    let none = 0;
-    for (let i = 0; i < ups.length; i++) {
-      const s = ups[i];
-      if (s.state === "waiting" || s.state === "reading") return null;
+  /** How many screens up the set starts (null = not known yet), and whether there may be more of it above, from which
+   *  number on. The nearest screen is judged first. */
+  const start = (): { up: number; more?: number } | null => {
+    if (starts(here.items)) return { up: 0 };
+    const lowest = (items: T[]) => Math.min(...items.map(number).filter((n) => !isNaN(n))); // (Infinity = no number)
+    const seen = [...here.items];
+    let low = lowest(seen), none = 0;
+    for (const [i, s] of ups.entries()) {
+      if (s.state === "reading") return null;
+      // other questions whose numbers do not go down as he goes up (1 to 5 above a new 1): another set
+      const ns = s.items.filter((it) => !seen.some((x) => keyOf(x) === keyOf(it))).map(number).filter((n) => !isNaN(n)), had = seen.map(number).filter((n) => !isNaN(n));
+      if (had.length && ns.length && Math.min(...ns) > low && (Math.max(...ns) > Math.max(...had) || ns.some((n) => had.includes(n)))) return { up: i };
+      if (s.items.length && starts(s.items)) return { up: i + 1 };
+      seen.push(...s.items);
+      low = Math.min(low, lowest(s.items));
       none = empty(none, s, ups[i - 1] ?? here);
-      if (s.items.length && starts(s.items)) return i + 1;
-      if (none >= NONE_ABOVE) return i + 1 - none;
+      if (none >= (low > wanted && low < Infinity ? NONE_LOWER : NONE_ABOVE)) return { up: i + 1 - none, more: low };
     }
-    return atTop || ups.length >= UP_MOST ? ups.length : null;
+    return top || ups.length >= UP_MOST ? { up: ups.length, ...(top === "page" ? {} : { more: low }) } : null;
   };
   /** The screens from the start on, in page order, as far down as they are known without a gap; and whether the end was seen. */
   const known = (): { list: Screen<T>[]; ended: boolean } => {
-    const from = start();
-    let top = 0; // the nearest screens up that are known
-    while (top < (from ?? ups.length) && ups[top].state !== "waiting" && ups[top].state !== "reading") top++;
-    const list = [...ups.slice(0, top).reverse(), here];
+    const from = start()?.up ?? ups.length;
+    let n = 0; // the nearest screens up that are known
+    while (n < from && ups[n].state !== "reading") n++;
+    const list = [...ups.slice(0, n).reverse(), here];
     // the last one of a range: a number that high after one of the range (another set may stand above it, with higher ones)
     let inside = false;
     const last = (s: Screen<T>) => {
@@ -130,7 +118,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     let none = 0;
     for (const [i, s] of downs.entries()) {
       list.push(s);
-      none = s.state === "waiting" || s.state === "reading" ? 0 : empty(none, s, downs[i - 1] ?? here);
+      none = s.state === "reading" ? 0 : empty(none, s, downs[i - 1] ?? here);
       if (last(s) || none >= NONE_BELOW) return { list, ended: true };
     }
     return { list, ended: false };
@@ -138,7 +126,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
   /** Nobody needs this screen any more: it is above the start or below the end. */
   const left = (s: Screen<T>) => {
     const up = ups.indexOf(s), from = start();
-    return up >= 0 ? from !== null && up >= from : s !== here && known().ended && !known().list.includes(s);
+    return up >= 0 ? !!from && up >= from.up : s !== here && known().ended && !known().list.includes(s);
   };
 
   // ---- the card ----
@@ -169,14 +157,20 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     if (d.stopped()) return false;
     const r = await trip(to);
     if (!r.ok) return (error = r.text), false;
-    if (r.ended) return false;
-    away += r.travelled;
-    const s: Screen<T> = { look: r.look, state: r.nothingNew ? "nothing" : "waiting", items: [], tries: 0, travelled: r.travelled };
-    onto.push(s);
-    if (r.nothingNew) d.drop(r.look);
-    else line.push(s), pump();
-    show();
+    away += r.travelled; // (also when it ended: an empty stretch may have gone by)
+    if (r.ended) {
+      if (to === "up") top = r.blank ? "far" : "page";
+      return false;
+    }
+    add(onto, r);
     return true;
+  };
+  /** One more picture: the AI gets it at once, unless there is nothing new on it. */
+  const add = (onto: Screen<T>[], r: Extract<RTStep, { ok: true }>, nothing = r.nothingNew) => {
+    const s: Screen<T> = { look: r.look, state: nothing ? "nothing" : "reading", items: [], travelled: r.travelled };
+    onto.push(s);
+    nothing ? d.drop(r.look) : read(s);
+    show();
   };
   const back = async () => {
     if (!away || d.stopped()) return;
@@ -185,18 +179,19 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     away = 0;
     isHome = r.home !== false;
     // (he is not where he thought: that screen is read, so that nothing is missed)
-    if (!isHome && phase === "reading" && !r.ended) line.push(downs[downs.push({ look: r.look, state: "waiting", items: [], tries: 0, travelled: 0 }) - 1]), pump();
+    if (!isHome && phase === "reading" && !r.ended) add(downs, { ...r, travelled: 0 }, false);
     else if (!r.ended) d.drop(r.look);
   };
+  /** Screens that are not needed any more are not read any more. */
   const letGo = () => {
-    for (const s of line.filter(left)) line.splice(line.indexOf(s), 1), (s.state = "nothing"), d.drop(s.look);
+    for (const s of [...ups, ...downs]) if (s.state === "reading" && left(s)) (s.state = "nothing"), d.drop(s.look);
   };
   const taken = () => 1 + ups.length + downs.length;
 
   show();
   if (!o.noScroll) {
     while (!error && start() === null && ups.length < UP_MOST && taken() < most && (await go("up", ups))) letGo();
-    if (!d.stopped() && !error) atTop = true; // (as far up as he goes)
+    top ??= "far"; // (as far up as he goes)
     letGo();
     await back();
     while (!error && !d.stopped()) {
@@ -217,11 +212,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
       if (!r.ok || r.ended) break;
       turned++;
       phase = "reading";
-      const s: Screen<T> = { look: r.look, state: "waiting", items: [], tries: 0, travelled: r.travelled };
-      downs.push(s);
-      line.push(s);
-      pump();
-      show();
+      add(downs, r, false);
     }
     if (!turned) await back();
     await until(() => !out());
@@ -236,6 +227,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     const before = list.slice(0, i).flatMap((x) => x.items.map(keyOf));
     unread.push(all.filter((l) => before.includes(l.key)).at(-1)?.label ?? "");
   });
+  const low = start()?.more, above = low === undefined ? undefined : all.find((l) => labelNum(l.label) === low) ?? all[0];
   const seen = new Set([...all.map((l) => l.label), ...list.flatMap((s) => s.items.map((it) => it.label))].map(labelNum));
   const unseen = range ? Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i).filter((n) => !seen.has(n)).map(String) : [];
   const now = turned ? list.filter((s) => s.items.length).at(-1) : here; // (a tag looks for its question itself: tagWatch.ts)
@@ -246,7 +238,8 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     missed: [],
     unseen,
     here: (now?.items ?? []).flatMap((it) => ((l) => (l ? [{ ...it, label: l.label, answer: l.answer }] : []))(byKey.get(keyOf(it)))),
-    ...(unread.length ? { unread: [...new Set(unread)] } : {}),
+    ...(above && !error ? { from: above.label } : {}),
+    ...(unread.length && !error ? { unread: [...new Set(unread)] } : {}),
     ...(error ? { error } : {}),
     ...(boxes > 0.3 * list.flatMap((s) => s.items).length ? { boxes: true } : {}),
   };

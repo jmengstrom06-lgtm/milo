@@ -4149,6 +4149,7 @@ export default function App() {
     hover(false);
     sweepStop.current = false;
     const mine = ++sweepRun.current;
+    window.milo.sweepDrop(); // (nothing of a run before this one is sent any more)
     const results: SweepState["results"] = [];
     let state: SweepState = { items: [], index: -1, status: "scanning", results };
     const show = (patch: Partial<SweepState>) => {
@@ -4375,7 +4376,8 @@ export default function App() {
     setLesson(null);
     setBox(null);
     setResearchQ(null);
-    sweepRun.current++; // (a worksheet run that still goes on ends here)
+    sweepRun.current++; // (a worksheet run that still goes on ends here, its pictures and what waits for the AI too)
+    window.milo.sweepDrop();
     setSweep(null);
   };
   const startBuild = (request: string) => {

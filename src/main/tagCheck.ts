@@ -1,26 +1,58 @@
 // Is this question really there, under its tag? The page is followed as a whole (pageFollow.ts); this looks at each
 // question's own words where they should be now. Another window over it, a page that changed, half of it scrolled away:
-// no tag. What the student types beside the words does not count. Pure, on this Mac.
+// no tag. One number, letter or sign that is another: no tag either, however long the question is ("12 x 7" on a drill
+// that shows "19 x 8" now would leave a wrong answer beside it). What the student types well beside the words does not
+// count. Pure, on this Mac.
 import type { Gray } from "./pageFollow";
 
-/** The words of one question: which pixels have ink, and how dark they are. */
-export type Words = { w: number; h: number; at: Uint32Array; shade: Uint8Array };
+/** The words of one question: its picture, and where there is ink or it is near ("near": 1). */
+export type Words = Gray & { near: Uint8Array };
 const INK = 60; // gray levels away from the paper
 const FEWEST = 24; // pixels of ink that can be recognized
-const GONE = 0.2; // of its ink may look different (a cursor, a hover)
+const REACH = { x: 6, y: 3 }; // pixels around the ink that belong to it: a stroke may have come there
+const OTHER = 72; // gray levels: more than another smoothing of the same edge
+const BLOCK = 4, MANY = 3; // so many of these in a block of 4 x 4 pixels: a stroke came or went
+const SHIFTS = [0, -0.5, 0.5]; // pixels: a page that scrolls stops between two of them
 
 export function wordsOf(g: Gray): Words | null {
-  const count = new Uint32Array(256);
-  for (const v of g.d) count[v]++;
-  const paper = count.indexOf(Math.max(...count)), at: number[] = [];
-  for (let i = 0; i < g.d.length; i++) if (Math.abs(g.d[i] - paper) > INK) at.push(i);
-  return at.length < FEWEST ? null : { w: g.w, h: g.h, at: Uint32Array.from(at), shade: Uint8Array.from(at, (i) => g.d[i]) };
+  const { w, h, d } = g, count = new Uint32Array(256), near = new Uint8Array(w * h);
+  for (const v of d) count[v]++;
+  const paper = count.indexOf(Math.max(...count));
+  let ink = 0;
+  for (let y = 0, i = 0; y < h; y++)
+    for (let x = 0; x < w; x++, i++) {
+      if (Math.abs(d[i] - paper) <= INK) continue;
+      ink++;
+      for (let r = Math.max(0, y - REACH.y); r <= Math.min(h - 1, y + REACH.y); r++) near.fill(1, r * w + Math.max(0, x - REACH.x), r * w + Math.min(w, x + REACH.x + 1));
+    }
+  return ink < FEWEST ? null : { w, h, d, near };
 }
 export function areThere(q: Words, now: Gray | null): boolean {
   if (!now || now.w !== q.w || now.h !== q.h) return false;
-  let bad = 0;
-  for (let k = 0; k < q.at.length; k++) if (Math.abs(now.d[q.at[k]] - q.shade[k]) > INK) bad++;
-  return bad <= GONE * q.at.length;
+  return SHIFTS.some((dy) => SHIFTS.some((dx) => same(q, now, dx, dy)));
+}
+/** Is it the same picture, (dx, dy) further? Every stroke counts. */
+function same({ w, h, d, near }: Words, now: Gray, dx: number, dy: number): boolean {
+  const right = Math.sign(dx), down = Math.sign(dy) * w, bad = new Uint8Array(w * h);
+  for (let y = 0, i = 0; y < h; y++)
+    for (let x = 0; x < w; x++, i++) {
+      if (!near[i]) continue;
+      // (half a pixel further: the mean of a pixel and the one beside it; at the edge there is none)
+      const r = x + right < 0 || x + right >= w ? 0 : right, s = i + down < 0 || i + down >= w * h ? 0 : down;
+      if (Math.abs(now.d[i] - (d[i] + d[i + r] + d[i + s] + d[i + r + s]) / 4) <= OTHER) continue;
+      bad[i] = 1;
+      if (crowd(bad, w, x, y)) return false;
+    }
+  return true;
+}
+/** Are there too many bad pixels in a block with this one, the last of them, in its lowest row? */
+function crowd(bad: Uint8Array, w: number, x: number, y: number): boolean {
+  for (let x0 = Math.max(0, x - BLOCK + 1); x0 <= x; x0++) {
+    let n = 0;
+    for (let r = Math.max(0, y - BLOCK + 1); r <= y; r++) for (let c = x0; c < Math.min(w, x0 + BLOCK); c++) n += bad[r * w + c];
+    if (n >= MANY) return true;
+  }
+  return false;
 }
 
 type Box = { x: number; y: number; width: number; height: number };

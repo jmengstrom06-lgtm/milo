@@ -2,13 +2,19 @@
 // the AI reads several of them at once, and the questions get their places in the order the pictures were taken, whatever
 // order the answers come back in. Pictures live only here, in memory. A picture goes when its questions are placed or it
 // is dropped; all of them go on Stop, a new run or after 2 minutes (main.ts).
+//
+// The AI's queue is here and nowhere else, because only here the order of the looks is known (Dec 23: one read that
+// failed waited for a free place, and all the others waited for it). A look that is sent keeps its place in the queue
+// until it has ONE final answer: read, or given up. So the oldest look without a place on the page is always with the AI,
+// in a pause of a second at most, or gone.
 
 import { floating, pageStep } from "./pageEnd";
-import { moveOn, settle, STEP, ticking, type MoveDeps, type Picture } from "./pageMove";
+import { moveOn, settle, STEP, ticking, type MoveDeps, type Picture, type Trip } from "./pageMove";
 import type { Box, Gray, Move, Place, PlaceItem, PlaceMemory } from "./samePlace";
 
-type Fail = { ok: false; text: string; busy?: boolean };
-export type StepReply = { ok: true; look: number; ended: boolean; travelled: number; nothingNew: boolean; /** after "back": it is the student's place, seen in the picture */ home?: boolean };
+/** `busy`: the AI has too much to do right now. `limit`: today's limit, no call can work any more. */
+type Fail = { ok: false; text: string; busy?: boolean; limit?: boolean };
+export type StepReply = { ok: true; look: number; ended: boolean; travelled: number; nothingNew: boolean; /** it ended with nothing of the page in sight: there may be more */ blank?: boolean; /** after "back": it is the student's place, seen in the picture */ home?: boolean };
 /** What the AI saw: `placed` = its questions as places need them (pixels), `reply` = what goes to the page. */
 export type Answer<R> = { ok: true; placed: PlaceItem[]; reply: R; put: (at: Place[]) => void } | Fail;
 export type LookDeps<S, J, R> = Omit<MoveDeps<S>, "told" | "stopped"> & {
@@ -19,21 +25,34 @@ export type LookDeps<S, J, R> = Omit<MoveDeps<S>, "told" | "stopped"> & {
   click: (at: { x: number; y: number }) => Promise<void>;
   log: (known: number, fresh: number, ms: number) => void;
 };
-type Look<J> = { n: number; gray: Gray; mask: Box | null; scale: number; moves: Move[]; back: boolean; sent: Promise<J> | null; answer: Extract<Answer<unknown>, { ok: true }> | null; dropped: boolean; placed: () => void; wait: Promise<void> };
+/** `asked`: somebody waits for it. `sent`: it has its place among the AI calls. `end`: read, or not needed or given up. */
+type Look<J, R> = { n: number; gray: Gray; mask: Box | null; scale: number; moves: Move[]; back: boolean; small: Promise<J> | null; asked: [extra: string, name: string] | null; sent: boolean; end: Answer<R> | null; tell: (r: R | Fail) => void; told: Promise<R | Fail> };
+/** One object per run: what belongs to a run that is over does nothing any more. */
+class Run {
+  calls = 0; // looks that are with the AI, or in the pause before their next try
+  atOnce = AT_ONCE;
+  good = 0; // answers since it was busy
+  limit: Fail | null = null;
+}
 type Area = { box: Box; pixels: (p: { scale: number }) => Box };
 
 const GONE: Fail = { ok: false, text: "That picture is gone." };
 const FRESH = 1500; // ms: a picture this old is not taken for what is on the screen now
 const NEXT_WAIT = 5000; // ms a new page may take to come after Next
+const AT_ONCE = 4; // AI calls
+const TRIES = 3;
+const GIVE_UP = 45_000; // ms: an answer that takes longer never comes (the second time it is given up)
+const PAUSE = 300, BUSY_PAUSE = 1000; // ms before the next try
+const REACT = 20; // ms the reader has to say which looks an answer made needless, before the next one is sent
 
 export class SweepLooks<S, J, R> {
   private count = 0; // never starts over: a late answer must not land on another run's picture
-  private run = {}; // one object per run: work of a run that is over does nothing any more
-  private looks: Look<J>[] = []; // not placed yet, in the order they were taken
+  private run = new Run();
+  private looks: Look<J, R>[] = []; // not placed yet, in the order they were taken
   private carried: Move[] = []; // how the page moved since the last look that was placed
   private last: { pic: Picture<S>; at: number } | null = null;
   private start: Picture<S> | null = null; // the student's place
-  private trail: { by: number; flip: boolean }[] = []; // the way from there to here
+  private trail: Trip[] = []; // the way from there to here
   private anchored = false;
   private clocks: Box[] = [];
   constructor(private d: LookDeps<S, J, R>) {}
@@ -48,14 +67,14 @@ export class SweepLooks<S, J, R> {
   /** Everything is dropped; what still waits is told. */
   end(): void {
     const { looks } = this;
-    this.run = {};
+    this.run = new Run();
     this.looks = [];
     this.carried = [];
     this.trail = [];
     this.clocks = [];
     this.last = this.start = null;
     this.anchored = false;
-    for (const L of looks) L.placed();
+    for (const L of looks) L.tell(GONE);
   }
   /** The picture of the student's place, while the run has it. */
   get home(): S | null {
@@ -77,22 +96,22 @@ export class SweepLooks<S, J, R> {
       // (the student may have scrolled while Milo was thinking)
       const now = await this.d.look();
       if (!now.ok) return now;
-      before = now.pic;
+      before = { ...now.pic, bare: before.bare };
     }
     if (this.run !== run) return GONE;
     const r = to === "back" ? await this.goBack(area, run) : to === "next" ? await this.press(at, before, area) : await this.scroll(to === "up", before, area, run);
     return this.run === run ? r : GONE;
   }
-  private async scroll(up: boolean, before: Picture<S>, area: Area, run: object): Promise<StepReply | Fail> {
+  private async scroll(up: boolean, before: Picture<S>, area: Area, run: Run): Promise<StepReply | Fail> {
     const moves: { kind: "up" | "down"; by?: number; area: Box }[] = [], kind = up ? "up" : "down";
-    const r = await moveOn({ ...this.d, stopped: () => this.run !== run, told: (by) => moves.push({ kind, ...(by === undefined ? {} : { by }), area: area.pixels(before) }) }, before, area.box.height, area.pixels, { up, clocks: this.clocks });
+    const r = await moveOn({ ...this.d, stopped: () => this.run !== run, told: (by) => moves.push({ kind, ...(by === undefined ? {} : { by }), area: area.pixels(before) }) }, before, area.box.height, area.pixels, { up, clocks: this.clocks, late: true });
     if (!r.ok || this.run !== run) return r.ok ? GONE : r;
     this.last = { pic: r.pic, at: Date.now() };
     // (a zoom bar is up while he scrolls, and the page goes on under it)
     const floats = r.dy ? floating(before.gray, r.pic.gray, area.pixels(r.pic), r.pic.scale, r.dy) : [];
     this.carried.push(...moves.map((m) => ({ ...m, floats })));
-    if (r.ended) return { ok: true, look: -1, ended: true, travelled: 0, nothingNew: true };
-    this.trail.push({ by: r.travelled, flip: r.flip });
+    this.trail.push(...r.trips); // (also when it ended: a blank page may have moved all the same)
+    if (r.ended) return { ok: true, look: -1, ended: true, travelled: r.trips.reduce((n, t) => n + t.by, 0), nothingNew: true, blank: r.trips.length > 0 };
     return { ok: true, look: this.keep(r.pic), ended: false, travelled: r.travelled, nothingNew: r.nothingNew };
   }
   /** Next: the page that comes may take a moment. */
@@ -119,15 +138,17 @@ export class SweepLooks<S, J, R> {
     return { ok: true, look: this.keep(now), ended: false, travelled: area.box.height, nothingNew: false };
   }
   /** To the student's place, and look whether it is. */
-  private async goBack(area: Area, run: object): Promise<StepReply | Fail> {
-    const start = this.start!, way = this.trail, by = -way.reduce((n, s) => n + s.by, 0);
+  private async goBack(area: Area, run: Run): Promise<StepReply | Fail> {
+    const start = this.start!, way = [...this.trail].reverse(), by = -way.reduce((n, t) => n + t.by, 0), dir = -Math.sign(way[0]?.asked ?? 0);
     let pic = this.last!.pic;
-    const flips = way.some((s) => s.flip);
+    const flips = way.some((t) => t.how === "flip");
+    // every step was measured, and the wheel went as far as it was told (the last one may have come to the end of the page)
+    const measured = way.every((t, i) => t.how === "measured" && (Math.abs(t.by - t.asked) < 1.5 || (i === 0 && Math.abs(t.by) < Math.abs(t.asked))));
     /** 0 = his place: the picture is his first one again. Else how far below it the page is; null = nobody can tell. */
     const off = async (): Promise<number | null | Fail> => {
       const box = area.pixels(pic), see = (up = false) => pageStep(start.gray, pic.gray, box, pic.scale, { up, masks: [start.mask, pic.mask, ...this.clocks] });
       let s = see();
-      if (s.kind === "still" && s.newInk) {
+      if (s.kind === "still" && s.newInk && !measured) {
         // a few small words are others: a clock, or the slide beside his, with another number on it?
         const ticks = await ticking(this.d, pic, box, this.clocks, () => !see().newInk);
         if (typeof ticks === "object") return ticks;
@@ -137,7 +158,6 @@ export class SweepLooks<S, J, R> {
       if (s.kind === "still") return 0;
       return [s, see(true)].find((x) => x.kind === "moved" && x.dy)?.dy ?? null;
     };
-    const step = Math.sign(by) * area.box.height * STEP;
     let gone = 0; // what the wheel was told since he turned back
     const go = async (dy: number): Promise<Fail | null> => {
       if (this.run !== run) return GONE;
@@ -159,87 +179,153 @@ export class SweepLooks<S, J, R> {
         // (the student stopped between two points, where a wheel cannot go: as near as it gets, above)
         if (!flips && Math.abs(away) < pic.scale) return (away > 0 && (await go(-1))) || "above";
         next = -away / pic.scale;
-        if ((gone + next) * Math.sign(by) < 0) return null;
+        if ((gone + next) * dir < 0) return null;
       }
       return null;
     };
     const at = way.length ? null : await off();
     let away: 0 | "above" | null | Fail = at === 0 || typeof at === "object" ? at : null;
-    if (way.length && !flips) away = await land(by); // (every step was measured: in one go)
+    if (way.length && !flips) away = await land(by); // (he knows how far: in one go)
     if (away === null && way.length) {
       // step by step, as he went (up again at the very end nothing can be missed any more: there the first ones go fast)
+      // `maybe`: scrolls that may have done nothing
       if (gone) await go(-gone);
-      const fast = by < 0 ? Math.max(0, way.length - 2) : 0;
-      for (let i = 0; i < fast && this.run === run; i++) (gone += step), await this.d.scroll(step), await this.d.wait(250);
-      for (let i = fast + 1; i <= way.length && away === null; i++) away = await land(step * i - gone);
-      // Nowhere to be recognized. One step less can never be below his place (the last step up may have been a short one, the
-      // others were as long as these), so nothing is missed when he reads on from there.
-      if (away === null && by > 0) {
-        const bad = await go(step * (way.length - 1) - gone);
-        if (bad) return bad;
+      const maybe = way.filter((t) => t.how === "blank"), fast = dir < 0 ? way.length - maybe.length - 2 : 0;
+      let to = 0;
+      for (let i = 0; i < way.length && away === null; i++) {
+        to -= way[i].asked;
+        if (i >= fast) away = await land(to - gone);
+        else if (this.run === run) (gone = to), await this.d.scroll(-way[i].asked), await this.d.wait(250);
       }
+      // Nowhere to be recognized. Without those that may have done nothing, and one step less, he can never be below
+      // his place (the last step up may have been a short one, the others were as long as these): nothing is missed when
+      // he reads on from there.
+      if (away === null && dir > 0)
+        for (const t of [...maybe, way[0]]) {
+          const bad = await go((to += t.asked) - gone);
+          if (bad) return bad;
+        }
     }
     if (typeof away === "object" && away) return away;
     if (this.run !== run) return GONE;
     const home = away === 0;
     this.last = { pic, at: Date.now() };
-    this.trail = home ? [] : [{ by: Math.sign(by) * -area.box.height, flip: true }];
+    const step = -dir * area.box.height * STEP;
+    this.trail = home ? [] : [{ asked: step, by: step, how: "flip" }]; // (nobody knows how far from his place this is)
     this.carried = [{ kind: "back", area: area.pixels(pic) }];
     return { ok: true, look: this.keep(pic, true), ended: false, travelled: by, nothingNew: home, home };
   }
 
   private keep({ shot, gray, mask, scale }: Picture<S>, back = false): number {
-    let placed = () => {};
-    const wait = new Promise<void>((r) => (placed = r));
+    let tell: Look<J, R>["tell"] = () => {};
+    const told = new Promise<R | Fail>((r) => (tell = r));
     // (made small in the background: the full picture is not kept)
-    const sent = new Promise<void>((r) => setTimeout(r, 0)).then(() => this.d.shrink(shot));
-    sent.catch(() => {});
-    this.looks.push({ n: ++this.count, gray, mask, scale, moves: this.carried, back, sent, answer: null, dropped: false, placed, wait });
+    const small = new Promise<void>((r) => setTimeout(r, 0)).then(() => this.d.shrink(shot));
+    small.catch(() => {});
+    this.looks.push({ n: ++this.count, gray, mask, scale, moves: this.carried, back, small, asked: null, sent: false, end: null, tell, told });
     this.carried = [];
     return this.count;
   }
-  /** This look will not be read. */
+
+  // ---- the AI's queue ----
+  /** The one answer for this look: what the AI saw, when the looks before it have their places, or that it could not be
+   *  read. */
+  async read(n: number, extra: string, name: string): Promise<R | Fail> {
+    const L = this.looks.find((x) => x.n === n), { limit } = this.run;
+    if (!L || L.asked || L.end) return limit ?? GONE;
+    L.asked = [extra, name];
+    limit ? this.finish(L, limit) : this.send();
+    return L.told;
+  }
+  /** This look is not needed (any more). */
   drop(n: number): void {
     const L = this.looks.find((x) => x.n === n);
-    if (!L || L.answer) return;
-    L.dropped = true;
-    L.sent = null;
+    if (L) this.finish(L, GONE);
+  }
+  /** Oldest first. (The oldest of all may go when the AI is busy, too: the others wait for its places.) */
+  private send(): void {
+    const { run } = this;
+    for (const L of this.looks) {
+      if (L.sent || !L.asked || L.end) continue;
+      if (run.limit || run.calls >= (L === this.looks[0] ? AT_ONCE : run.atOnce)) return;
+      L.sent = true;
+      run.calls++;
+      void this.ask(L, L.asked, run).then((end) => {
+        run.calls--;
+        if (this.run !== run) return;
+        this.finish(L, end);
+        setTimeout(() => this.run === run && this.send(), REACT);
+      });
+    }
+  }
+  /** One look with the AI, up to 3 tries. It keeps its place among the calls until this comes back. */
+  private async ask(L: Look<J, R>, [extra, name]: [string, string], run: Run): Promise<Answer<R>> {
+    let r: Answer<R> = GONE, late = 0;
+    for (let tries = 1; ; tries++) {
+      try {
+        const small = await L.small;
+        // (right before the call: is it still wanted?)
+        if (this.run !== run || L.end || !small) return GONE;
+        if (run.limit) return run.limit;
+        r = await inTime(this.d.ask(small, extra, name));
+      } catch (err) {
+        r = { ok: false, text: (err as Error).message };
+      }
+      if (r.ok) {
+        if (++run.good >= 3) run.atOnce = AT_ONCE;
+        return r;
+      }
+      if (r.limit) return this.stopAll(run, r);
+      if (r.busy) (run.atOnce = AT_ONCE / 2), (run.good = 0);
+      if (r === LATE) late++;
+      if (tries >= TRIES || late >= 2) return r;
+      await this.d.wait(r.busy ? BUSY_PAUSE : PAUSE);
+    }
+  }
+  /** Today's limit: whoever waits hears it now. (What is with the AI already may still come back.) */
+  private stopAll(run: Run, limit: Fail): Fail {
+    run.limit = limit;
+    if (this.run === run) for (const L of [...this.looks]) if (L.asked && !L.sent) this.finish(L, limit);
+    return limit;
+  }
+  private finish(L: Look<J, R>, end: Answer<R>): void {
+    if (L.end) return;
+    L.end = end;
+    L.small = null;
+    if (!end.ok) L.tell(end);
     this.placeAll();
   }
-  /** The AI's reading of one look. It comes back when the looks before it have their places. */
-  async read(n: number, extra: string, name: string): Promise<R | Fail> {
-    const L = this.looks.find((x) => x.n === n), { run } = this;
-    if (!L?.sent || L.answer) return GONE;
-    const a = await this.d.ask(await L.sent, extra, name);
-    if (this.run !== run || L.dropped || L.answer) return GONE;
-    if (!a.ok) return a; // (it is kept: he may try again)
-    L.answer = a;
-    L.sent = null;
-    this.placeAll();
-    await L.wait;
-    return this.run === run ? a.reply : GONE;
-  }
-  /** Places, for the looks at the front that have their answer. */
+  /** Places, for the looks at the front that have their end. */
   private placeAll(): void {
     const { places } = this.d;
-    while (this.looks.length) {
-      const L = this.looks[0];
-      if (!L.answer && !L.dropped) return;
+    for (let L = this.looks[0]; L?.end; L = this.looks[0]) {
+      const { end } = L;
       this.looks.shift();
-      if (L.dropped && !L.back) {
+      if (!end.ok && !L.back) {
         // nothing of it is needed, only how the page moved: that is told with the next look
         const next = this.looks[0];
         if (next) next.moves = [...L.moves, ...next.moves];
         else this.carried = [...L.moves, ...this.carried];
-      } else {
-        // (the way back is placed even when it is not read: what comes next is known by it)
-        const t0 = Date.now(), items = L.answer?.placed ?? [];
-        for (const m of L.moves) places.moved(m);
-        const at = places.look(L.gray, items, L.scale, L.mask);
-        L.answer?.put(at);
-        if (L.answer) this.d.log(items.length - places.fresh, places.fresh, Date.now() - t0);
+        continue;
       }
-      L.placed();
+      // (the way back is placed even when it is not read: what comes next is known by it)
+      const t0 = Date.now(), items = end.ok ? end.placed : [];
+      for (const m of L.moves) places.moved(m);
+      const at = places.look(L.gray, items, L.scale, L.mask);
+      if (!end.ok) continue;
+      end.put(at);
+      this.d.log(items.length - places.fresh, places.fresh, Date.now() - t0);
+      L.tell(end.reply);
     }
+  }
+}
+const LATE: Fail = { ok: false, text: "The answer never came." };
+/** The answer, or LATE when it takes too long. */
+async function inTime<T>(call: Promise<T>): Promise<T | Fail> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([call, new Promise<Fail>((r) => (timer = setTimeout(r, GIVE_UP, LATE)))]);
+  } finally {
+    clearTimeout(timer);
   }
 }

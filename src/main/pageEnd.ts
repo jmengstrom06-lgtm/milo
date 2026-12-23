@@ -270,6 +270,14 @@ export function pageStep(before: Gray, after: Gray, area: Box, scale: number, o:
   return (a && b ? distance(G, up, o.asked, quiet) : null) ?? (quiet ? { kind: rest, dy: 0, newInk: words.length > 0 } : { kind: "moved", dy: null, newInk: true });
 }
 
+/** Is there nothing of the page in `after`, only what was in the same spot before (bars), a bar that fades, or two small
+ *  things (a page counter, a clock)? */
+export function bare(before: Gray, after: Gray, area: Box, scale: number, masks: (Box | null)[] = []): boolean {
+  const G = grid(before, after, area, scale, masks);
+  const came = G ? patches(G, (k) => !G.same[k] && !!G.inkB[k]).map((p) => inspect(G, p)).filter((s) => !floats(s)) : [];
+  return !!G && came.length <= 2 && came.every(tiny);
+}
+
 /** What floats over the page while it scrolls by `dy` (a zoom bar, a page bubble): solid patches that did not go with the
  *  page. In pixels, with the line of small words that such a bar often has above it. */
 export function floating(before: Gray, after: Gray, area: Box, scale: number, dy: number): Box[] {
