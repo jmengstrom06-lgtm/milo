@@ -10,7 +10,7 @@ import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
-import { claimsSent, HANDS_OFF_LINE, isMailSite, MAIL_SEND_LINE, SEND_PLAIN_LINE, TURN_IN_LINE, turnInStep } from "./commit";
+import { claimsHeSent, HANDS_OFF_LINE, isMailSite, MAIL_SEND_LINE, questionLeft, SEND_PLAIN_LINE, TURN_IN_LINE, turnInStep } from "./commit";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -298,12 +298,12 @@ function aboutLeftMail(j: Job, m: string): boolean {
   if (NAMES_MAIL.test(m)) return emailSkipped(j) || SENDS.test(m);
   return SEND_ONLY.test(m) && !NAMES_CHAT.test([j.goal, ...j.steps.map((s) => s.do)].join(" "));
 }
-/** The summary: the checker's words, except a claim that an email was sent, then the line on the email that was left
+/** The summary: the checker's words, except a claim that Milo sent an email (what he read in one stays), then the line on the email that was left
  *  to send or the step that was skipped. */
 function withMailLines(j: Job, text: string): string {
   const mail = emailLeft(j) || emailSkipped(j);
   const chat = NAMES_CHAT.test([j.goal, ...j.steps.map((s) => s.do)].join(" "));
-  const kept = text.split(/(?<=[.!?])\s+/).filter((s) => !(mail && claimsSent(s) && !NAMES_CHAT.test(s) && (NAMES_MAIL.test(s) || !chat)));
+  const kept = text.split(/(?<=[.!?])\s+/).filter((s, i, all) => !(mail && claimsHeSent(s, all[i - 1]) && !NAMES_CHAT.test(s) && (NAMES_MAIL.test(s) || !chat)));
   const has = (note: string) => j.steps.some((s) => s.note === note);
   return [...kept, emailLeft(j) ? MAIL_SEND_LINE : "", has(HANDS_OFF) ? HANDS_OFF_LINE : "", has(NOT_WRITTEN) ? SEND_PLAIN_LINE : ""].filter(Boolean).join(" ");
 }
@@ -437,6 +437,11 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             save(j, deps);
             bb("job", "blocked", { step: i + 1, question: j.question });
             return j;
+          }
+          if (r.status === "ask" && r.text && j.wroteMail && (await onMail())) {
+            // (an email written earlier in this job: a later step never asks to send it either)
+            const left = questionLeft(r.text);
+            r = left ? { ...r, text: left } : { ...r, status: "done", text: MAIL_SEND_LINE };
           }
           if (r.status === "ask" && !/all filled in/i.test(r.text ?? "") && !RISKY.test(`${r.text ?? ""} ${step.do}`)) {
             // his hands asked something that isn't about submitting / sending / buying: don't bother the student

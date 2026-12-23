@@ -7,7 +7,7 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
-import { asksMayISend, claimsSent, HandsOff, holdsDraft, isMailSite, isMessageBox, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { HandsOff, holdsDraft, isMailSearch, isMailSite, isMessageBox, questionLeft, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -90,7 +90,8 @@ function openedPage(mail: Mail, url: string) {
   if (holdsDraft(url)) mail.wrote = true;
 }
 /** Text that really went into the subject or message on a mail site (`now` = what the box holds after it, if known). */
-const typedMail = (url: string, label: string, text: string, now?: string) => isMailSite(url) && isMessageBox(label) && !!text.trim() && now?.trim() !== "";
+const typedMail = (s: Snap, label: string, text: string, now?: string) =>
+  isMailSite(s.url) && isMessageBox(label) && !(/subject/i.test(label) && isMailSearch((s.elements ?? []).map((e) => e.label))) && !!text.trim() && now?.trim() !== "";
 
 export async function runWebTask(
   task: string,
@@ -148,13 +149,17 @@ export async function runWebTask(
       if (a.action === "done") {
         const risky = trace.some((t) => RISKY.test(t.el?.label ?? ""));
         if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
-        // An email he wrote is ready, never sent: that is the last word, whatever the task was.
-        if (mail.wrote || (isMailSite(snap.url) && claimsSent(a.text || a.say || ""))) return leaveSend(mail);
+        // An email he wrote is ready, never sent: that is the last word, whatever the task was. If he wrote none, the
+        // planner's words are what he read: they stand, whatever they hold.
+        if (mail.wrote) return leaveSend(mail);
         return { status: "done", text: a.text || a.say || "Done." };
       }
-      // on a mail site there is no asking to send, and no saying it was sent: the student sends
-      if (a.action === "ask" && isMailSite(snap.url) && (asksMayISend(a.text || a.say || "") || claimsSent(a.text || a.say || ""))) return leaveSend(mail);
-      if (a.action === "ask") return { status: "ask", text: a.text || a.say || "Should I go ahead?" };
+      if (a.action === "ask") {
+        // (with an email he wrote in front there is no asking to send, and no saying it was sent: the student sends)
+        const words = a.text || a.say || "Should I go ahead?";
+        const left = mail.wrote && isMailSite(snap.url) ? questionLeft(words) : words;
+        return left ? { status: "ask", text: left } : leaveSend(mail);
+      }
       if (a.action === "use_screen") return { status: "need_screen", text: a.text || "", history };
 
       const sig = `${a.action}|${a.id ?? ""}|${a.text ?? ""}|${a.url ?? ""}|${a.keys ?? ""}`;
@@ -201,7 +206,7 @@ export async function runWebTask(
           case "type": {
             const res = await call<{ value?: string }>("type", { tabId: snap.tabId, id: a.id, text: a.text ?? "", clear: !!a.clear }, 8000);
             history.push(`Typed "${(a.text ?? "").slice(0, 80)}" into [${a.id}] "${el?.label ?? ""}" (box now ends with: "${(res?.value ?? "").slice(-60)}")`);
-            if (typedMail(snap.url, el?.label ?? "", a.text ?? "", res?.value)) mail.wrote = true;
+            if (typedMail(snap, el?.label ?? "", a.text ?? "", res?.value)) mail.wrote = true;
             if (el) trace.push({ action: "type", el: describeEl(el), text: a.text ?? "", clear: !!a.clear });
             else traceOk = false;
             break;
@@ -380,7 +385,7 @@ async function replay(
       } else if (st.action === "type") {
         const text = fill(st.text ?? "", values);
         const res = await call<{ value?: string }>("type", { tabId: snap.tabId, id: el.id, text, clear: !!st.clear }, 8000);
-        if (typedMail(snap.url, el.label, text, res?.value)) mail.wrote = true;
+        if (typedMail(snap, el.label, text, res?.value)) mail.wrote = true;
         history.push(`Typed "${text.slice(0, 80)}" into "${el.label}" (from memory)`);
       } else if (st.action === "key") {
         await call("focus_window", { tabId: snap.tabId }, 4000).catch(() => {});

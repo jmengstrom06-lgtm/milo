@@ -52,10 +52,11 @@ export async function frontWindow(): Promise<{ app: string; title: string; frame
 
 /** The window a click at this point would land in: its app and title, front to back, never one of Milo's own. An open
  *  menu or popover counts only for `front` (other apps' overlays are see-through). Null = nothing there, or unknown. */
+// (1 = on screen only, 16 = no desktop icons, 0 = no window: plain numbers, the bridge may not know the names)
 const WINDOW_AT = `function run(argv) {
   ObjC.import("CoreGraphics");
   const x = Number(argv[0]), y = Number(argv[1]);
-  const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID));
+  const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0));
   for (let i = 0; i < list.count; i++) {
     const w = ObjC.deepUnwrap(list.objectAtIndex(i));
     const b = w.kCGWindowBounds;

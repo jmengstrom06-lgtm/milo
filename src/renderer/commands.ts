@@ -1,4 +1,4 @@
-import { parseAnswer, parseGoogle } from "./decide";
+import { EMAIL_NOUN, parseAnswer, parseGoogle } from "./decide";
 import { isBareSpeed, talkSpeedAsked } from "../main/talkSpeed";
 export { talkSpeedAsked };
 import { WEEK_ASK } from "./home/weekFix";
@@ -414,17 +414,30 @@ const plain = (text: string) => text.toLowerCase().replace(/[.,!?;:\u2026"\u201c
 export const isSendItAfter = (text: string): boolean => SEND_AFTER.test(plain(text));
 /** A line that clearly starts a NEW email: it is never glued onto an older command. (pure) */
 export const startsNewEmail = (text: string): boolean =>
-  new RegExp(`^${LEAD}(?:e-?mail (?!address\\b|is\\b|was\\b)\\S+ |(?:write|draft|compose|send)(?: up)?(?: me)? (?:an?|a new|another) (?:new )?e-?mail\\b)`).test(plain(text));
+  new RegExp(`^${LEAD}(?:e-?mail (?!${EMAIL_NOUN}\\b)\\S+ |(?:write|draft|compose|send)(?: up)?(?: me)? (?:an?|a new|another) (?:new )?e-?mail\\b)`).test(plain(text));
 
+const ASKED = String.raw`^(?:(?:hey |okay |ok )?milo,? )?(?:(?:please|can you|could you) )?`;
+const EMAIL_THING = new RegExp(String.raw`\be-?mail (?!is\b|was\b)${EMAIL_NOUN}\b`, "g");
+// ("remind me to email Bob" writes a reminder)
+const REMINDS = new RegExp(`${ASKED}(?:remind me|set (?:a |an )?(?:reminder|alarm|timer)|(?:add|put)\\b.*\\b(?:list|to-?dos?|planner|reminders)\\b)`);
+const READS = new RegExp(`${ASKED}(?:open|check|read|show|look|find|search|tell me|what|who|when|did|do i|any)\\b`);
+/** "Reply", "respond", "forward" or "compose" with no email in it: school work, or a video. */
+const NOT_A_LETTER = new RegExp(
+  [
+    String.raw`\b(?:reply|respond|write back)(?: \w+)? (?:to|in|on) (?:(?!(?:about|saying|that|and|then|with|by|from|for|in|on)\b)\S+ ){0,4}?(?:(?:discussions?|posts?(?! office)|prompts?|forums?|questions? (?:\d+|number))\b|questions?(?=$|[.!?,]| (?:in|on)\b))`,
+    String.raw`\bfast[- ]?forward\b|\b(?:skip|go|move|jump|scroll|look(?:ing)?) forward\b|\bforward (?:(?:(?:by|about|another|a|few|\d+|one|two|three|five|ten|fifteen|twenty|thirty|forty|sixty|ninety) ){0,3}(?:seconds?|secs?|minutes?|mins?)\b|a (?:bit|little)\b|\d+s?$|(?:the |this |my )?(?:video|movie|song|clip|podcast|recording|lecture)\b(?! to\b))`,
+    String.raw`\bcompose (?!.*\b(?:message|reply|response|note|letter|draft|something)\b)\S`,
+  ].join("|")
+);
 /** A command that writes, replies to or forwards an email, however it is worded. Never replayed by a bare "go". (pure) */
 export function writesEmail(text: string): boolean {
   if (parseGoogle(text)?.do === "draft") return true;
-  const t = text.toLowerCase();
+  const t = text.toLowerCase().replace(EMAIL_THING, " ");
+  if (REMINDS.test(t) && !/\b(?:and|then) (?:e-?mail|reply|respond|forward|send|write)\b/.test(t)) return false;
   const mail = /\b(?:e-?mails?|gmail)\b/.test(t);
-  if (!mail && (!/\b(?:reply|respond|forward|compose|write back)\b/.test(t) || /\b(?:slack|discord|imessage|text|group ?chat|chatgpt|teams)\b/.test(t))) return false;
+  if (!mail && (!/\b(?:reply|respond|forward|compose|write back)\b/.test(t) || NOT_A_LETTER.test(t) || /\b(?:slack|discord|imessage|text|group ?chat|chatgpt|teams)\b/.test(t))) return false;
   // ("open my email" only reads)
-  const reads = /^(?:(?:hey |okay |ok )?milo,? )?(?:(?:please|can you|could you) )?(?:open|check|read|show|look|find|search|tell me|what|who|when|did|do i|any)\b/.test(t);
-  return !reads || /\b(?:and|then) (?:reply|respond|forward|send|write|email|tell|say|answer)\b|\bsaying\b|\b(?:an?|new) (?:e-?mail|message|draft) to\b/.test(t);
+  return !READS.test(t) || /\b(?:and|then) (?:reply|respond|forward|send|write|email|tell|say|answer)\b|\bsaying\b|\b(?:an?|new) (?:e-?mail|message|draft) to\b/.test(t);
 }
 
 /** Just a reaction ("What?", "huh", "wow", "look at that"), not something for Milo to do. (pure) */

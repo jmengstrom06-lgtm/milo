@@ -60,7 +60,7 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { askAddressLine, draftsLine, OPEN_BLANK_LINE, readyLine, selfEmail, SEND_IS_YOURS, whoTo } from "./emailWho";
-import { asksMayISend, cantTell, claimsSent, HandsOff, holdsDraft, isDesktopMail, isMailSite, isMailWindow, safeInMail, MAIL_SEND_LINE, SEND_PLAIN_LINE, type Window as ScreenWindow } from "./commit";
+import { cantTell, HandsOff, holdsDraft, isDesktopMail, isMailSite, isMailWindow, questionLeft, safeInMail, MAIL_SEND_LINE, type Window as ScreenWindow } from "./commit";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
@@ -2453,10 +2453,11 @@ async function doTask(task: string, byAI = false) {
 
         if (a.action === "done" || a.action === "ask") {
           const words = a.text || a.say || (a.action === "done" ? "Done." : "Should I go ahead?");
-          // Email: "ready" only when text of his is really in one. On mail he never asks to send, nor says it was sent.
-          if (a.action === "done" && taskMail.wrote) return { ok: true, status: "done", text: MAIL_SEND_LINE };
-          if ((claimsSent(words) || (a.action === "ask" && asksMayISend(words))) && (await mailInFront())) return { ok: true, status: "done", text: taskMail.wrote ? MAIL_SEND_LINE : SEND_PLAIN_LINE };
-          return { ok: true, status: a.action, text: words };
+          // Email: "ready" only when text of his is really in one, and then he never asks to send, nor says it was sent.
+          // If he wrote none, the planner's words stand, whatever they hold.
+          if (!taskMail.wrote) return { ok: true, status: a.action, text: words };
+          const left = a.action === "done" ? "" : (await mailInFront()) ? questionLeft(words) : words;
+          return left ? { ok: true, status: "ask", text: left } : { ok: true, status: "done", text: MAIL_SEND_LINE };
         }
 
         // Don't repeat the exact same non-click action from the last round: it already happened.
