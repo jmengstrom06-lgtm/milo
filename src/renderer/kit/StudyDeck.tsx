@@ -84,6 +84,9 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   const example = mode !== "learn" ? -1 : set.items.some((x) => x.worked !== undefined) ? set.items.findIndex((x) => x.worked) : 0;
   const solvesItself = mode === "worked" || i === example;
   const inGeneral = allGeneral(set);
+  /** Where the set's note stands. In one that opened early it comes with the last questions: on the next page then, so
+   *  the question the student is reading doesn't jump. */
+  const [noteOn] = useState(growing ? 1 : 0);
   const score = results.filter((r) => r?.correct).length;
   /** The question this deck was reopened on: it is not announced again. */
   const reopenedOn = start && !heard ? start.i : null;
@@ -442,7 +445,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
         )}
       </div>
 
-      {(i === 0 || i === start?.i) && !hasLesson && <SetLine set={set} />}
+      {(i === 0 || i === start?.i || i === noteOn) && !hasLesson && <SetLine set={set} note={i === 0 && noteOn ? "" : set.note} />}
 
       {isCards ? (
         <div className={`sd-card ${flipped ? "sd-card--flipped" : ""}`} onClick={() => setFlipped(true)}>

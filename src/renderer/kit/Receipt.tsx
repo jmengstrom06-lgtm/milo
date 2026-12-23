@@ -64,12 +64,12 @@ export default function Receipt({ item, classId, answered, wait = FIRST, inGener
 /** A set where no item is from the class's files and all were checked the same way: said once, not under every question. */
 export const allGeneral = (set: Pick<StudySet, "items">): boolean => set.items.length > 0 && set.items.every((x) => !!x.checked && !x.src && (x.checked === "none") === (set.items[0].checked === "none"));
 /** What there is to say about the whole set, once. */
-export function SetLine({ set }: { set: StudySet }) {
+export function SetLine({ set, note = set.note }: { set: StudySet; note?: string }) {
   const general = allGeneral(set) ? `${GENERAL}.${set.items[0].checked === "none" ? ` ${UNCHECKED}.` : ""}` : "";
-  if (!general && !set.note) return null;
+  if (!general && !note) return null;
   return (
     <div className="sd-note">
-      {set.note && <div>{set.note}</div>}
+      {note && <div>{note}</div>}
       {general && <div>{general}</div>}
     </div>
   );

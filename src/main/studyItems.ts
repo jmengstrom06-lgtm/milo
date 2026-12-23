@@ -6,7 +6,7 @@ import type { ApiErr, ApiOk } from "./brain";
 import { coverage, UNIT } from "./classGuide";
 import type { StudyItem, StudyMode, StudySet, StudyStep } from "./kit";
 import { findPieces, terms, whereLabel, type ClassIndex, type Piece } from "./materialIndex";
-import { isQuantitative, numbersIn, type MathVerdict } from "./mathcheck";
+import { isQuantitative, numbersWritten, type MathVerdict } from "./mathcheck";
 import { placeOf, tidy, wordCount } from "./quoteMatch";
 import { topicKey } from "./topicKey";
 
@@ -156,27 +156,30 @@ function unitsClash(a: string, b: string): boolean {
   if (!x.length || !y.length || x.some((u) => y.includes(u))) return false;
   return !HUNDREDTHS.some(([h, big]) => big && ((x.includes(h) && y.includes(big)) || (y.includes(h) && x.includes(big))));
 }
-/** Half of the last digit written: 2.5 stands for 2.45 to 2.55. `loose`: "about 12 million" is any 11.5 to 12.5. */
-function half(v: number, loose: boolean): number {
-  const s = String(Math.abs(v));
-  if (s.includes("e")) return Math.abs(v) * 1e-6;
-  if (s.includes(".")) return 0.5 * 10 ** -(s.length - s.indexOf(".") - 1);
-  return loose ? 0.5 * 10 ** (/0*$/.exec(s)?.[0].length ?? 0) : 0.5;
-}
+type Num = { v: number; half: number };
 /** The same number, as far as it is written out? `x`, `y`: the texts they stand in (their sign words and units). */
-function equal(a: number, x: string, b: number, y: string): boolean {
+function equal(a: Num, x: string, b: Num, y: string): boolean {
+  // "about 12 million" is any 11.5 to 12.5
   const loose = ROUNDED.test(x) || ROUNDED.test(y);
-  const near = (p: number, q: number) => Math.abs(p - q) <= Math.max(half(p, loose), half(q, loose)) * (1 + 1e-9);
+  const wide = (n: Num) => (loose && Number.isInteger(n.v) ? Math.max(n.half, 0.5 * 10 ** (/0*$/.exec(String(Math.abs(n.v)))?.[0].length ?? 0)) : n.half);
+  /** The one written shorter is the other one rounded: 3 is 2.5 and 7.5 is not 7. */
+  const near = (p: number, ph: number, q: number, qh: number) => {
+    const [short, long, h] = ph > qh ? [p, q, ph] : [q, p, qh];
+    const off = Math.abs(p - q);
+    const slack = h * 1e-6;
+    return off < h - slack || (off <= h + slack && Math.abs(short) >= Math.abs(long));
+  };
   // "-500" is "a loss of 500", never "a profit of 500"
-  const agree = (p: number, q: number) => near(p, q) || (p < 0 !== q < 0 && DOWN.test(p < 0 ? y : x) && near(Math.abs(p), Math.abs(q)));
+  const agree = (p: Num, q: Num) => near(p.v, wide(p), q.v, wide(q)) || (p.v < 0 !== q.v < 0 && DOWN.test(p.v < 0 ? y : x) && near(Math.abs(p.v), wide(p), Math.abs(q.v), wide(q)));
   if (agree(a, b)) return true;
   const [ux, uy] = [unitsIn(x), unitsIn(y)];
-  return HUNDREDTHS.some(([h]) => (ux.includes(h) && !uy.includes(h) && agree(a, b * 100)) || (uy.includes(h) && !ux.includes(h) && agree(a * 100, b)));
+  const times = (n: Num): Num => ({ v: n.v * 100, half: n.half * 100 });
+  return HUNDREDTHS.some(([h]) => (ux.includes(h) && !uy.includes(h) && agree(a, times(b))) || (uy.includes(h) && !ux.includes(h) && agree(times(a), b)));
 }
 /** Two answers that can't both be right, whatever a judge says: both give numbers and share none, or their units differ.
  *  (pure) */
 export function numbersClash(ours: string, theirs: string): boolean {
-  const [a, b] = [numbersIn(ours), numbersIn(theirs)];
+  const [a, b] = [numbersWritten(ours), numbersWritten(theirs)];
   if (!a.length || !b.length) return false;
   return unitsClash(ours, theirs) || !a.some((x) => b.some((y) => equal(x, ours, y, theirs)));
 }
@@ -185,26 +188,26 @@ export function numbersClash(ours: string, theirs: string): boolean {
 const bare = (s: string) => s.replace(/\b(?:step|part|problem|question|line|page|chapter|equation|eq\.?|table|figure)s?\s*#?\d+/gi, " ").replace(/\([^()]*[a-z]{2,}[^()]*\)/gi, " ");
 const COMES_TO = /=|≈|\\approx|→|:|\b(?:is|are|equals?|gives?|get|totals?|comes to)\b/gi;
 /** What a line comes to: the number after its last "=" (or "is"), else its last number. */
-function resultOf(line: string): { v: number; text: string } | null {
+function resultOf(line: string): { n: Num; text: string } | null {
   const said = bare(line).split(COMES_TO);
-  for (let i = said.length - 1; i > 0; i--) if (numbersIn(said[i]).length) return { v: numbersIn(said[i])[0], text: said[i] };
-  const all = numbersIn(said[0] ?? "");
-  return all.length ? { v: all[all.length - 1], text: said[0] } : null;
+  for (let i = said.length - 1; i > 0; i--) if (numbersWritten(said[i]).length) return { n: numbersWritten(said[i])[0], text: said[i] };
+  const all = numbersWritten(said[0] ?? "");
+  return all.length ? { n: all[all.length - 1], text: said[0] } : null;
 }
 /** Do the worked steps end on the answer they are shown with? Only a last step that comes to a number can disagree. (pure) */
 export function stepsAgree(steps: StudyStep[], answer: string): boolean {
   const last = steps[steps.length - 1];
   const line = last ? last.write || last.say : "";
   const got = resultOf(line);
-  if (!got || !numbersIn(answer).length) return true;
+  if (!got) return true;
   // "x = 2 or x = -3" has two results; "$7.50 per unit" has one number and no "="
   const parts = bare(answer).split(/\bor\b|\band\b|;|,\s/i);
   const want = parts.flatMap((p) => {
     const r = p.search(COMES_TO) >= 0 ? resultOf(p) : null;
-    return r ? [r] : numbersIn(p).map((v) => ({ v, text: p }));
+    return r ? [r] : numbersWritten(p).map((n) => ({ n, text: p }));
   });
   const sign = `${got.text} ${DOWN.exec(line)?.[0] ?? ""}`;
-  return !want.length || want.some((w) => equal(got.v, sign, w.v, DOWN.test(answer) ? `${w.text} ${DOWN.exec(answer)![0]}` : w.text) && !unitsClash(got.text, w.text));
+  return !want.length || want.some((w) => equal(got.n, sign, w.n, DOWN.test(answer) ? `${w.text} ${DOWN.exec(answer)![0]}` : w.text) && !unitsClash(got.text, w.text));
 }
 
 // ---------- the set ----------
@@ -358,6 +361,7 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
   const early = !!d.grown && q.mode === "practice" && q.count >= 3;
   const kept: ClassItem[] = [];
   let points: ClassPoint[] = [];
+  let taught = false; // the lesson went to be checked
   const asked = [...(q.avoid ?? [])];
   const seen = new Set(asked.map(tidy));
   const lost: Lost = {};
@@ -412,7 +416,8 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
         drafts.push({ id: `${id}-${asked.length}`, kind: q.mode === "cards" ? "card" : "problem", skill: skill(text(x.skill), src), prompt, answer, hint: text(x.hint), steps, graph, src, ...worked });
       }
       parts.push(mine);
-      const lesson = learn && !rounds && !points.length ? pointsOf(raw?.lesson?.points).map(({ said, ...p }) => ({ ...p, src: q.ix ? receiptFor(q.ix, material, { ...said, prompt: pointText(p) }) : null })) : [];
+      const lesson = learn && !taught ? pointsOf(raw?.lesson?.points).map(({ said, ...p }) => ({ ...p, src: q.ix ? receiptFor(q.ix, material, { ...said, prompt: pointText(p) }) : null })) : [];
+      taught ||= lesson.length > 0;
       if (!drafts.length && !lesson.length) return;
       open += drafts.length;
       d.step?.("Checking the answers");
@@ -421,7 +426,7 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
         kept.push(...xs);
         mineOpen -= xs.length;
         open -= xs.length;
-        if (early && kept.length >= 2) d.grown!(set(true));
+        if (early && kept.length >= 2 && kept.length < q.count) d.grown!(set(true));
       };
       checks.push(
         check(drafts, lesson, passage, d, { go, drop: lose, early, out })

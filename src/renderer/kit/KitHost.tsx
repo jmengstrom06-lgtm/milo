@@ -777,9 +777,9 @@ const KitHost = forwardRef<KitHandle, {
       />
     );
   else if (loading) body = <KitLoading text={loading} />;
-  else if (error) body = <div className="rp-error">{error}</div>;
+  else if (error && app !== "study") body = <div className="rp-error">{error}</div>;
   else if (app === "study") {
-    body = study ? (
+    body = study && !error ? (
       <StudyDeck
         key={study.id}
         ref={studyRef}
@@ -796,6 +796,8 @@ const KitHost = forwardRef<KitHandle, {
       />
     ) : (
       <>
+        {/* what went wrong, over the page where the student can say it another way or add a file */}
+        {error && <div className="rp-error" role="status">{error}</div>}
         {activeClass && <ExamMapCard key={activeClass.id} cls={activeClass} portal={portalNow()} onStudy={(t) => void studyTopic(activeClass.id, t)} />}
         <StudyStart subject={subject} onGo={(r, m) => loadStudy(r, m)} />
         <RecentShelf app="study" cls={activeClass} onOpen={openItem} onAll={() => openLibrary("study")} />
