@@ -145,7 +145,7 @@ export function linesOf(text: string): Line[] {
   }
   return out;
 }
-const SHORT = /\b(?:chs?|dr|prof|mr|mrs|ms|vs|no|nos|secs?|pp?|st|fig|approx|e\.g|i\.e|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|u\.s|a\.m|p\.m)\.$/i;
+const SHORT = /\b(?:chs?|vols?|dr|prof|mr|mrs|ms|vs|no|nos|secs?|pp?|st|fig|approx|e\.g|i\.e|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|u\.s|a\.m|p\.m)\.$/i;
 /** The sentences of a line ("Ch. 5" and "........" end none). (pure) */
 export function sentencesOf(line: string): string[] {
   const out: string[] = [];

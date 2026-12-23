@@ -2,7 +2,7 @@
 // and the index of the files are handed in (examMapStore.ts gets them). No AI. Every topic is made of words that stand in
 // a source and keeps that quote; what no source says is asked, never guessed.
 import { findNextExam, isExam } from "./classGuide";
-import { best, statementsOf, unitName, unitsIn, type Statement, type Topic, type Units } from "./examCovers";
+import { best, CAUTION, OTHER, speaksOf, statementsOf, unitName, unitsIn, type Statement, type Topic, type Units } from "./examCovers";
 import { changed, guess, readWords } from "./examGuess";
 import { filesOf, type MapFile } from "./examFiles";
 import { examDays, examKey, examTitle, linesOf, mentions, saysNoExams, sentencesOf } from "./examText";
@@ -159,6 +159,7 @@ const resolved = (topics: Topic[], u: Units | null, said: Said, i: MapInput, lin
   topics.flatMap((t) => (t.name || !u ? [{ ...t, said }] : unitTopics({ word: u.word, units: t.units }, said, i, lines))).filter((t) => t.name);
 
 type OnIt = { said: Said | null; topics: Found[]; units: Units | null; label: string; cumulative: boolean; hint: ExamMap["hint"] };
+const GONE = /\b(?:dropp?ed|removed|omitt?ed|skipp?ed|skip|omit|cut|no|not|no longer|\w+n['’]t)\b/i;
 type From = Statement & { from: Said["from"] };
 /** What is on an exam: the student's word, else what is said so plainly that every word is understood. Something else said
  *  about it, or two places that disagree: nothing, and the line to ask about. */
@@ -183,6 +184,17 @@ function whatIsOn(e: { name: string; key: string }, i: MapInput, said: StudentSa
     ...mine("syllabus", statementsOf(i.syllabus, e.key)),
   ];
   const read = all.filter((s) => s.read);
+  // "Note: geometry is dropped this year", wherever the syllabus says it
+  const late = read.length ? lines.find((x) => x.length < 300 && GONE.test(x) && !OTHER.test(x) && mentions(x).every((m) => m.key === e.key) && !all.some((y) => y.quote.includes(x)) && read.some((y) => speaksOf(x, y.read!))) : undefined;
+  if (late) all.push({ quote: late, read: null, weak: false, from: "syllabus" });
+  // an announcement about this exam that says something of what is on it: "Chaucer is off the table"
+  for (const a of i.announcements) {
+    const about = mentions(a.title).some((m) => m.key === e.key);
+    const said = (x: string) => about || ((/\b(?:exam|test|midterm|final)\b/i.test(x) || CAUTION.test(x)) && !OTHER.test(x));
+    const more = (x: string) => about && /\b(?:also|too|as well|add(?:ed|ing)?|fair game)\b/i.test(x) && /\b(?:on|in) (?:it|there|the (?:exam|test))\b/i.test(x);
+    const s = linesOf(a.text).flatMap((l) => sentencesOf(l.text)).find((x) => said(x) && !all.some((y) => y.quote.includes(x)) && (more(x) || read.some((y) => speaksOf(x, y.read!))));
+    if (s) all.unshift({ quote: s, read: null, weak: false, from: "announcement" });
+  }
   const cumulative = read.some((s) => s.read!.cumulative);
   const unclear = all.find((s) => !s.read && (!s.weak || !read.length));
   const words = (s: From) => s.read!.topics.filter((t) => t.name).map((t) => topicKey(t.name)).sort().join("|");
@@ -207,7 +219,9 @@ function whatIsOn(e: { name: string; key: string }, i: MapInput, said: StudentSa
     // all that the exams before it cover, when every one of them says so plainly
     const others = [...new Map(lines.flatMap((l) => mentions(l)).filter((m) => m.key !== e.key && /^(?:exam|test|midterm|prelim)\d*$/.test(m.key)).map((m) => [m.key, m.name]))];
     const parts = others.map(([key, name]) => whatIsOn({ key, name }, { ...i, quizzes: [], announcements: [], calendar: [] }, {}, lines));
-    if (!parts.length || parts.some((p) => !p.topics.length)) return ask(read.find((s) => s.read!.cumulative)!, true);
+    // (one that only the grades know was on something too)
+    const known = i.graded.filter((g) => examItem(g, true)).map((g) => examKey(nameOf(g)));
+    if (!parts.length || known.some((k) => k !== e.key && !others.some(([key]) => key === k)) || parts.some((p) => !p.topics.length)) return ask(read.find((s) => s.read!.cumulative)!, true);
     topics = [...parts.flatMap((p) => p.topics), ...topics];
   }
   return { said: own ? from(own) : topics.length ? sourceOfName(e.name, i) : null, topics, units, label: counted?.read!.label ?? "", cumulative, hint: null };

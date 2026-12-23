@@ -52,21 +52,30 @@ const ALL_OF_IT = token(String.raw`(?:cumulative|comprehensive)\b`);
 
 // ---------- a topic ----------
 /** Words that turn a line around, or leave open how much of it is meant. */
-export const CAUTION = /\b(?:since|after|before|everything|all|any(?:thing)?|instead|rather|except\w*|exclud\w*|not|no|nothing|none|never|nor|neither|cannot|only|just|remov\w*|half|(?:last|first|end|part|parts|most|some|rest) of|portions?|emphas\w*|weight(?:ed)? (?:on|to|toward)|most(?:ly)?|mainly|possibly|probably|perhaps|maybe|might|tentative\w*|up to|appendi\w*|skip\w*|omit\w*|dropp?(?:ed|ing)?|optional|without|minus|unless|until|if|but|however|though|although|too|now|still|longer|leav(?:e|ing)|forget|ignor\w*|out|mov(?:e|es|ed|ing)|add(?:s|ed|ing)?|pull(?:s|ed|ing)?|postpon\w*|chang(?:ed|ing)|shortened|extended|count\w* (?:double|twice)|lightly)\b|\w+n['’]t\b/i;
+export const CAUTION = /\b(?:since|after|before|everything|all|any(?:thing)?|instead|rather|except\w*|exclud\w*|not|no|nothing|none|never|nor|neither|cannot|only|just|remov\w*|half|(?:last|first|end|part|parts|most|some|rest) of|portions?|emphas\w*|weight(?:ed)? (?:on|to|toward)|most(?:ly)?|mainly|possibly|probably|perhaps|maybe|might|tentative\w*|up to|appendi\w*|skip\w*|omit\w*|dropp?(?:ed|ing)?|optional|without|minus|unless|until|if|but|however|though|although|too|now|still|later|earlier|comes?|wait|again|longer|leav(?:e|ing)|forget|ignor\w*|out|mov(?:e|es|ed|ing)|add(?:s|ed|ing)?|pull(?:s|ed|ing)?|postpon\w*|chang(?:ed|ing)|shortened|extended|count\w* (?:double|twice)|lightly)\b|\w+n['’]t\b/i;
 const MAY = /\b(?:may|can|could|should|would|must)\b/;
 /** Words of the course and its rooms, days and papers: what is studied has other names. */
 export const COURSE = new RegExp(
-  String.raw`\b(?:(?:notes?|book|group|term|paper)(?!\s+(?!from|on|and|in|of|for|work)\p{L}{3})|${WORD.replace(String.raw`(?:\b|(?=\d))\.?`, "")}|${DAYS.replace(String.raw`\b\.?`, "")}|january|february|april|june|july|august|september|october|november|december|today|tomorrow|tonight|morning|afternoon|evening|spring|fall semester|semester|quarter|course|class|class ?work|campus|room|hall|building|auditorium|gym|floor|wing|center|online|remote|canvas|d2l|brightspace|zoom|lab|labs|laboratory|manual|materials?|contents?|topics?|concepts?|vocabulary|terms|readings?|textbooks?|books|notebooks?|slides?|videos?|films?|podcasts?|articles?|handouts?|worksheets?|packets?|homeworks?|hw|assign\w*|problems?|exercises?|questions?|essays?|quiz|quizzes|exams?|midterms?|finals?|practice|review\w*|guides?|sheets?|discuss\w*|speakers?|guests?|lectures?|professors?|prof|instructors?|dr|ta|students?|groups|individual|projects?|papers|presentations?|parts?|portions?|pages?|formats?|calculators?|pencils?|pens?|phones?|camera|scantron|computers?|laptops?|points?|pts|minutes?|hours?|percent|scores?|curves?|bonus|credit|grades?|syllabus|calendar|schedule|posted|announced|tba|tbd|multiple.choice|short.answers?|true.false|open.book|closed.book|written|oral|objective|versions?|details?|info\w*|stuff|things?|etc|more|others?|same|similar|above|below|following|previous\w*|recent\w*|so far|vari\w+|various|several|many|few|certain|selected|key|basic stuff|due|see|bring|know|study|read|please|what\w*|when|where|who|whom|whose|which|why|how|that|this|these|those|there|here|it|you|your|we|our|i|my|they|their|he|she|his|her|is|are|was|were|be|been|being|will|do|does|did|has|have|had|like|such|including|especially|briefly|as|than|from|so|or|because|during|about|through|throughout|also|both|each|every)\b`,
+  String.raw`\b(?:(?:notes?|book|group|term|paper)(?!\s+(?!from|on|and|in|of|for|work)\p{L}{3})|${WORD.replace(String.raw`(?:\b|(?=\d))\.?`, "")}|${DAYS.replace(String.raw`\b\.?`, "")}|january|february|april|june|july|august|september|october|november|december|today|tomorrow|tonight|morning|afternoon|evening|spring|fall semester|semester|quarter|course|class|class ?work|campus|room|hall|building|auditorium|gym|floor|wing|center|online|remote|canvas|d2l|brightspace|zoom|lab|labs|laboratory|manual|materials?|contents?|topics?|concepts?|vocabulary|terms|readings?|textbooks?|books|notebooks?|slides?|videos?|films?|podcasts?|articles?|handouts?|worksheets?|packets?|homeworks?|hw|assign\w*|problems?|exercises?|questions?|essays?|quiz|quizzes|exams?|midterms?|finals?|practice|review\w*|guides?|sheets?|discuss\w*|speakers?|guests?|lectures?|professors?|prof|instructors?|dr|ta|students?|groups|individual|projects?|papers|presentations?|parts?|portions?|pages?|formats?|calculators?|pencils?|pens?|phones?|camera|scantron|computers?|laptops?|points?|pts|minutes?|hours?|percent|scores?|curves?|bonus|credit|grades?|syllabus|calendar|schedule|posted|announced|tba|tbd|multiple.choice|short.answers?|true.false|open.book|closed.book|written|oral|objective|versions?|details?|info\w*|stuff|things?|etc|more|others?|same|similar|above|below|following|previous\w*|recent\w*|so far|vari\w+|various|several|many|few|certain|selected|key|basic stuff|due|see|bring|know|study|read|please|what\w*|when|where|who|whom|whose|which|why|how|that|this|these|those|there|here|it|you|your|we|our|i|my|they|their|its|he|she|his|her|is|are|was|were|be|been|being|will|do|does|did|has|have|had|like|such|including|especially|briefly|basics|goals?|objectives?|outcomes?|slos?|days?|items?|ground|lots?|remainder|rest|(?:first|second|third|middle|last|final) (?:half|third|quarter)|trips?|visits?|talks?|holidays?|thanksgiving|spelling|neatness|participation|attendance|vols?|using|via|based|either|as|than|from|so|or|because|during|about|through|throughout|also|both|each|every)\b`,
   "iu",
 );
 /** "five case studies", "the first three presidents": how many, not which. */
-const COUNT = /^(?:the\s+)?(?:(?:first|last|next|final)\s+)?(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s/i;
+const COUNT = /^(?:the\s+)?(?:(?:first|last|next|final)\s+)?(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s|$)/i;
 /** The small words a name may have inside. */
 const JOINS = new Set("of and the for in to with a an on by into between vs vs. under & +".split(" "));
+/** Only when, where and how: "March 9", "take-home, 50 minutes". */
+function justWhen(s: string): boolean {
+  for (let at = 0; at < s.length; ) {
+    const n = Math.max(...TOKENS.map((t) => ((t.lastIndex = at), t.exec(s)?.[0].length ?? 0)));
+    if (!n) return false;
+    at += n;
+  }
+  return true;
+}
 /** Is this the name of something one studies, with no word that says it is something else? */
 export function plainTopic(name: string, detail = ""): boolean {
   const words = name.split(/\s+/);
-  if (COUNT.test(name)) return false;
+  if (datesIn(name).length || justWhen(name) || COUNT.test(name) || /^(?:a|an|some)\s/i.test(name)) return false;
   if (words.length > 8 || name.length > 70 || /^\d/.test(name) || /["“”?!%=]|\d[:.\/]\d/.test(name)) return false;
   if (JOINS.has(words[words.length - 1].toLowerCase()) || !words.every((w) => /^[\p{L}\p{N}][\p{L}\p{N}'’.+#\/-]*$/u.test(w) || JOINS.has(w.toLowerCase()))) return false;
   if (/^(?:in|on|by|to|for|with|into|between|under|of)\b/i.test(name) || /\p{L}{2}\.$/u.test(name)) return false;
@@ -105,7 +114,8 @@ export function unitsAt(s: string, from: number): Found | null {
     if (!m[1] && !/^\s*(?:$|[,;.:()&|\/–—-]|(?:and|plus|is|are|on|in|will)\b)/i.test(s.slice(next))) break;
     if (!m[1] && /^\s*(?:-|–|—)/.test(s.slice(next)) && topics.some((t) => t.name)) return null;
     if (m[1]) kind = kindOf(m[1]);
-    if (m[3] && kindOf(m[3]) !== kind) return null;
+    // ("Ch 5 - Ch 7", "Ch 5-7/8": more than one way to read it)
+    if (m[3] || (!m[4] && /^\s*[-–—]\s*\d/.test(s.slice(next))) || /^(?:[-–—]|\s*\/\s*)\d/.test(s.slice(next))) return null;
     const a = Number(m[2]);
     const b = m[4] ? Number(m[4]) : a;
     if (b < a || Math.floor(b) - Math.floor(a) > 14) return null;
@@ -160,7 +170,8 @@ function nameAt(s: string, at: number, named: boolean): { topic: { name: string;
   const p = paren.exec(s);
   if (p) {
     const t = topicOf(p[1]);
-    return t && plainTopic(t.name) ? { topic: t, end: paren.lastIndex } : null;
+    // ("(new)", "(hard)": a name of a chapter has a capital)
+    return t && /^\s*(?:the\s+)?[\p{Lu}\p{N}]/u.test(p[1]) && plainTopic(t.name) ? { topic: t, end: paren.lastIndex } : null;
   }
   const sep = /\s*[:–—-]\s*/y;
   sep.lastIndex = at;
@@ -174,7 +185,7 @@ function nameAt(s: string, at: number, named: boolean): { topic: { name: string;
   // one chapter and then commas is the list of that chapter, not its name
   if (next < 0 && /,/.test(text)) return null;
   const t = topicOf(text);
-  return t && plainTopic(t.name, t.detail) ? { topic: t, end: from + cut } : null;
+  return t && /^(?:the\s+)?[\p{Lu}\p{N}]/u.test(text) && plainTopic(t.name, t.detail) ? { topic: t, end: from + cut } : null;
 }
 
 /** "Chapter 6: Inventory" says that chapter 6 is Inventory. Null: it gives that unit no name of its own. (pure) */
@@ -236,6 +247,10 @@ export function readPart(text: string, final: boolean): Part | null {
     }
     const u = out.topics.length || (!covers && when(s, at)) ? null : unitsAt(s, at);
     if (u) {
+      // without a word that says it is covered: one chapter is as often what comes next, and weeks and sections are when
+      // and in which class
+      const before = s.slice(0, at).trimEnd();
+      if (!covers && ((u.units[0].word === "week" || (u.units[0].word === "section" && !u.label)) || !/[(:|,–—-]$|\b(?:on|over)$|^$/.test(before) || (u.units[0].units.length === 1 && !u.label && !/^\s*[(:|–—-]$/.test(before)))) return null;
       Object.assign(out, { topics: u.topics, units: u.units, label: u.label });
       at = u.end;
       const but = eat(BUT);
@@ -297,6 +312,8 @@ const NOT_ON = /\b(?:not|no|nothing|none|never|neither|nor|\w+n['’]t|removed|d
 const HEADING = /^\W*(?:topics?|coverage|material)\s+(?:(?:covered|tested)\s+)?(?:for|on|in)\s+(?:the\s+)?$/i;
 const THERE = /^\W*there (?:is|are|will be) (?:one|a|an|two|three|four|\d) (?:exams?|tests?|midterms?)\s*[,:;-]\s*(?:the\s+)?$/i;
 const COLUMN = /^(?:topics?|covers|coverage|material|content|chapters?|units?|sections?)(?:\s+(?:covered|tested))?$/i;
+/** What to do for that day, not what is on its exam. */
+const TO_DO = /^(?:readings?|read|homework|hw|assignments?|prep\w*|due|to do|before class|notes)\b/i;
 
 /** Does the sentence before an exam's name only say when and where? */
 const isWhen = (s: string) => !s.trim() || THERE.test(s) || ((p) => !!p && nothing(p) && !p.open)(readPart(s, false));
@@ -327,6 +344,15 @@ function sentence(s: string, ms: Mention[], key: string): Statement | null {
   return { quote: s, read: mine, weak: false };
 }
 
+const HARMLESS = /\b(?:bring|practice|posted|d2l|canvas|e-?mail|office|arrive|plan|sign|calendar|good luck|reviews?|syllabus|study guide|worth|percent|%|there (?:is|are|will be)|see|ask|let me know|makeups?)\b/i;
+/** What a class does besides its exam. */
+export const OTHER = /\b(?:homework|hw|assignments?|quiz(?:zes)?|papers?|projects?|labs?|lectures?|readings?|course|class|week)\b/i;
+/** Does a sentence name something that was read as being on the exam? (pure) */
+export function speaksOf(s: string, read: Part): boolean {
+  const said = ` ${topicKey(s)} `;
+  return read.topics.some((t) => t.name && said.includes(` ${topicKey(t.name)} `)) || unitsIn(s).some((u) => read.units.some((x) => x.word === u.word && x.units.some((n) => u.units.includes(n))));
+}
+
 /** Everything a text says about what one exam covers. `about`: the whole text is about it (a quiz's own description, an
  *  announcement with its name in the title). `any`: "the exam" is it (an announcement). (pure) */
 export function statementsOf(text: string, key: string, about = false, any = about): Statement[] {
@@ -336,7 +362,7 @@ export function statementsOf(text: string, key: string, about = false, any = abo
   /** Two sentences as one quote, when they stand side by side. */
   const beside = (a: string, b: string) => (a !== b && flat.includes(`${a} ${b}`) ? `${a} ${b}` : b);
   let column = -1;
-  let word = "";
+  let todo = -1;
   /** The statement being gone on about: the exam was named, and no other thing since. */
   let near = null as Near | null;
   for (let li = 0; li < lines.length; li++) {
@@ -348,15 +374,20 @@ export function statementsOf(text: string, key: string, about = false, any = abo
     const cells = line.text.split("|").map((c) => c.trim());
     if (cells.length > 1) {
       const head = cells.findIndex((c) => COLUMN.test(c));
-      if (head >= 0 && !mentions(line.text).length) (column = head), (word = /^(chapter|unit|section)/i.exec(cells[head])?.[0] ?? "");
+      const work = cells.findIndex((c) => TO_DO.test(c));
+      if ((head >= 0 || work >= 0) && !mentions(line.text).length) (column = head), (todo = work);
       else if (column >= 0 && cells[column] && !mentions(cells[column]).length) {
         const ms = mentions(line.text);
         if (ms.length === 1 && ms[0].key === key) {
           const cell = cells[column];
-          const read = readPart(` covers ${word && /^\d/.test(cell) ? `${word}s ` : ""}${cell}`, key === "final") ?? readPart(` ${cell}`, key === "final");
+          const read = readPart(` covers ${cell}`, key === "final") ?? readPart(` ${cell}`, key === "final");
           if (!read || !nothing(read)) out.push({ quote: line.text, read, weak: false });
         }
         near = null;
+        continue;
+      }
+      if (todo >= 0 && new RegExp(`${WORD}\\s*\\d`, "i").test(cells[todo] ?? "") && mentions(line.text).some((m) => m.key === key)) {
+        out.push({ quote: line.text, read: null, weak: false });
         continue;
       }
     }
@@ -373,18 +404,28 @@ export function statementsOf(text: string, key: string, about = false, any = abo
       let said: Statement | null = null;
       if (mine) said = sentence(s, ms, key);
       else if (ms.length && !(about && ms.every((m) => /^(?:exam|test)$/.test(m.key)))) {
-        near = null; // about another exam ("Chapter 8 moves to Exam 3" is news for this one too)
-        if (any && CAUTION.test(s) && new RegExp(`\\b${WORD}\\s*\\d`, "i").test(s)) out.push({ quote: s, read: null, weak: false });
+        // about another exam ("Chapter 8 moves to Exam 3" is news for this one too)
+        const was = near?.said?.read;
+        near = null;
+        if (was && !/\bcover/i.test(s) && (speaksOf(s, was) || /\b(?:also|again|appear|return|come back)\b/i.test(s))) out.push({ quote: s, read: null, weak: false });
+        else if (any && CAUTION.test(s) && new RegExp(`\\b${WORD}\\s*\\d`, "i").test(s)) out.push({ quote: s, read: null, weak: false });
         continue;
       } else if ((near && near.left > 0) || about || (any && /\b(?:exam|test|midterm|final)\b/i.test(s))) {
         // it goes on about this one
         const goes = OPENS.test(s) || (about && (PRONOUN.test(s) || !/^\p{L}/u.test(s) || new RegExp(`^${WORD}`, "i").test(s)));
         const next: boolean = !!near && !near.said?.read;
         const plain: Part | null = goes && (about || next) ? readPart(` ${s.replace(PRONOUN, "")}`, key === "final") : null;
+        // ("The second exam covers ... The third covers ...")
+        if (/^the (?:first|second|third|fourth|last) (?:one )?(?:covers?|will cover)\b/i.test(s)) {
+          near = null;
+          continue;
+        }
         const numbered = new RegExp(`\\b${WORD}\\s*\\d`, "i").test(s);
         // "The take-home part covers Chapter 7."
-        const more = (/\bcovers?\b/i.test(s) || (any && numbered)) && !/^the (?:first|second|third|fourth|last) /i.test(s) && !/\b(?:homework|hw|assignments?|quiz(?:zes)?|papers?|projects?|labs?|lectures?|readings?|course|class|week)\b/i.test(s);
-        const caution = more || ((CAUTION.test(s) || MAY.test(s)) && CONTENT.test(s) && (!RULES.test(s) || numbered));
+        const more = (/\bcovers?\b|\b(?:questions?|problems?|something) (?:on|about|from)\b/i.test(s) || (any && numbered)) && !OTHER.test(s);
+        // right behind what is on it: a sentence that isn't about pencils and seats says something of that ("You choose two.")
+        const behind = (si > 0 || MAY.test(s) || /\b(?:might|next|also|too)\b/i.test(s)) && !!near?.said?.read && !nothing(near.said.read) && (numbered || (!HARMLESS.test(s) && !RULES.test(s))) && !OTHER.test(s) && !((p) => p && nothing(p) && !p.open)(readPart(` ${s.replace(PRONOUN, "")}`, false));
+        const caution = more || behind || (!!near?.said?.read && speaksOf(s, near.said.read) && !OTHER.test(s)) || ((CAUTION.test(s) || MAY.test(s)) && CONTENT.test(s) && (!RULES.test(s) || numbered));
         if (plain && (!nothing(plain) || plain.open)) said = { quote: s, read: plain, weak: false };
         else if (caution || (goes && !plain && CUE.test(s))) said = { quote: near?.said?.read ? beside(near.said.quote, s) : s, read: null, weak: false };
         if (near) near.left--;

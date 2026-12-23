@@ -9,11 +9,11 @@ export type MapFile = { key: string; title: string; url: string; pieces: string[
 type Topic = { name: string; detail: string; units: number[] };
 
 /** A file about the course, not about what it teaches. */
-const LISTS = /\b(?:schedule|calendar|syllabus|syllabi|at a glance|by week|welcome|reminders?|office hours|important dates|information|info)\b/i;
+const LISTS = /\b(?:schedule|calendar|syllabus|syllabi|at a glance|by week|welcome|reminders?|office hours|important dates|information|info|about (?:this|the) (?:course|class)|rubric|agenda|reading list|readings)\b/i;
 /** (a student's own "Ch 5 Outline" or "Exam 2 Plan" is what they study from) */
 const LISTS_TOO = /\b(?:outline|plan|overview|objectives?|goals)\b/i;
 /** A mention in passing: the topic is somewhere else. */
-const PASSING = /\b(?:later|next|upcoming|coming weeks?|previously|preview|not on|will (?:also )?(?:meet|cover|see|learn|discuss|study|return|look at|talk about|turn to)|last (?:week|time|class|lecture|unit|chapter))\b/i;
+const PASSING = /\b(?:later|next|upcoming|coming weeks?|previously|preview|not on|in this (?:course|class)|on (?:the )?(?:exam|test|midterm|final|quiz)|exam \d|\d+ (?:points?|pts)|\d ?%|will (?:also )?(?:meet|cover|see|learn|discuss|study|return|look at|talk about|turn to)|last (?:week|time|class|lecture|unit|chapter))\b/i;
 const ELSEWHERE = /\b(?:in|from|see|of)\s+((?:chapter|ch\.?|unit|module|week|lecture|section)s?\s*\d{1,2})/gi;
 /** The words of a topic stand together when they are inside this many words of each other. */
 const NEAR = 12;

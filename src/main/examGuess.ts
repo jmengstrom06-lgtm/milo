@@ -55,7 +55,7 @@ export function written(w: Words): string {
 
 /** Where a line stops saying what is on it, and says something about it. */
 const TURN = /\s*[,;:(]?\s*\b(?:(?:and|but|with|which|so|because|if|plus)\s+)*(?:except\w*|exclud\w*|not|no|never|if|unless|emphas\w*|focus\w*|weight\w*|but|however|less|more|mostly|ignor\w*|skip\w*|know|bring|will|is|are|which|possibly|maybe|tentative\w*|or whatever|may be|might)\b.*$|[.!?]\s.*$/i;
-const COVERS = /\b(?:cover(?:s|ed|ing|age)?|topics?(?:\s+(?:are|include))?|asks? about|tests?|material|focus(?:es)? on|responsible for|builds? on|is on|are on|over)\b(?:\s+(?:is|are|include|only|just|mostly|mainly|the following|both|each|roughly))*\s*:?\s*/i;
+const COVERS = /\b(?:cover(?:s|ed|ing|age)?|includes?|topics?(?:\s+(?:are|include))?|asks? about|tests?|material|focus(?:es)? on|responsible for|builds? on|is on|are on|over)\b(?:\s+(?:is|are|include|only|just|mostly|mainly|the following|both|each|roughly))*\s*:?\s*/i;
 /** What a professor's line most likely means, as it would be typed in the box. "" when there is no good guess. (pure) */
 export function guess(line: string, key: string): string {
   const ms = mentions(line);
@@ -66,6 +66,8 @@ export function guess(line: string, key: string): string {
   const part = k >= 0 && !number.test(after) && number.test(line.slice(ms[k - 1]?.end ?? 0, ms[k].start)) ? line.slice(ms[k - 1]?.end ?? 0, ms[k].start) : after;
   // (what a final has beside all of the course is no guess for the whole of it)
   if (/\b(?:cumulative|comprehensive|everything)\b|\)\s*(?:to|through|-|–)\s*\d/i.test(part)) return "";
+  // ("two of the following", "no longer covers", "does it cover ...?")
+  if (/\b(?:one|two|three|some) of\b|\?/i.test(part) || /\b(?:not|no longer|never|\w+n['’]t)\b[^,;.]{0,25}$/i.test(part.slice(0, part.search(/\bcovers?\b|\d/i) + 1))) return "";
   const verb = COVERS.exec(part);
   const tail = verb ? part.slice(verb.index + verb[0].length) : part.replace(/^[^:]*:\s*(?=\p{L}[^:]*$)/u, "");
   const from = number.exec(part)?.index;
