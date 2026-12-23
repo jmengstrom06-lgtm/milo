@@ -438,3 +438,36 @@ describe("names on the card", () => {
     expect(r.card).toEqual(["1=p1", "2=p2", "3=p3", "4=p4"]);
   });
 });
+
+// The way back could not be measured: main says so (home: false) and where it is has not been read yet.
+describe("the way back that does not land on the student's place", () => {
+  const twelve: Q[] = Array.from({ length: 12 }, (_, i) => ({ y: 40 + i * 260, label: String(i + 1) }));
+  it.each([STEP, 2 * STEP])("%i points above it: that screen is read too, and no question is lost (5 to 8 of 12 once were)", async (above) => {
+    const w = world({ qs: twelve, start: 1320, time: () => 4000 });
+    const step = w.deps.step;
+    let landed = -1;
+    w.deps.step = async (to, ...rest) => {
+      if (to !== "back") return step(to, ...rest);
+      // one trip that ends `above` his place
+      const r = await step("back", ...rest);
+      for (let y = 0; y < above; y += STEP) await step("up");
+      landed = w.pos;
+      const last = w.stepTo.at(-1)!;
+      return r.ok ? { ...r, look: last.look, nothingNew: false, home: false, travelled: r.travelled - above } : r;
+    };
+    const { out } = await go(w);
+    expect(landed).toBe(1320 - above);
+    expect(card(out)).toEqual(twelve.map((q) => q.label));
+    expect(answers(out)).toEqual(A(12));
+  });
+});
+
+describe("what the loop logs", () => {
+  it("counts only: no answer and no label of the page", async () => {
+    const w = world({ qs: [{ y: 40, label: "38a", answer: "SECRETANSWER" }, { y: 900, label: "39", answer: "SECRETTOO" }], height: 1500 });
+    await go(w);
+    const all = JSON.stringify(w.logs);
+    expect(w.logs.length).toBeGreaterThan(0);
+    expect(all).not.toMatch(/SECRET|38a/);
+  });
+});

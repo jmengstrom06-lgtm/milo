@@ -325,8 +325,17 @@ describe("milo:sweep-step and milo:sweep-read", () => {
     for (const k of ["writeFile", "appendFile"] as const) vi.spyOn(fs.promises, k).mockImplementation((async (p: unknown) => void writes.push(String(p))) as never);
     open(makeDoc(2800));
     await first("j");
+    // (what milo:sweep-plan logs is as it was before: only what the new calls add is looked at)
+    h.logs.length = 0;
     const { look } = await step("down");
-    await read(look);
+    expect((await read(look)).ok).toBe(true);
+    const boxes = (await read((await step("down")).look)).items.map((i: { box: unknown }) => i.box);
+    await call("milo:region-set", boxes);
+    await call("milo:region-check", "tags");
+    h.onScroll!(80);
+    await call("milo:region-check", "tags");
+    await drop(look);
+    expect(h.logs.length).toBeGreaterThanOrEqual(3);
     const all = JSON.stringify(h.logs);
     expect(all).not.toContain("SECRETANSWER");
     for (const l of doc.lines) expect(all).not.toContain(l.s);
@@ -340,4 +349,149 @@ describe("milo:sweep-step and milo:sweep-read", () => {
     expect(pre).toMatch(/invoke\("milo:sweep-read"/);
     expect(fs.readFileSync("src/renderer/App.tsx", "utf8")).toMatch(/through\b/);
   });
+});
+
+// The way back to the student's place. Questions 5 to 8 of 12 were lost once: a scroll that could not be measured left
+// him below where he started, and he read on from there. Never below; above only means a screen is read again.
+describe("the way back never ends below the student's place", () => {
+  const same = (n: number): Doc => ({ height: n, pageHeight: n, lines: Array.from({ length: Math.floor((n - 40) / 34) }, (_, i) => ({ y: 24 + i * 34, s: "SHOW YOUR WORK HERE" })) });
+  const pages: [string, () => Doc, number][] = [
+    ["plain text", () => makeDoc(2800), 900],
+    ["a wide empty space above him", () => makeDoc(3200, [[500, 500 + 1.5 * PANE.height]], 4), 1500],
+    ["every line the same (nothing can be measured)", () => same(2800), 900],
+    ["one slide after another, nearly empty", () => ({ height: 4000, pageHeight: 4000, lines: [0, 1, 2, 3, 4, 5, 6].map((i) => ({ y: 100 + i * 540, s: `QUESTION NUMBER ${i + 1}` })) }), 1620],
+  ];
+  const gains = [1, 0.7, 1.4];
+  it.each(pages.flatMap(([name, make, start]) => gains.map((g) => [name, g, make, start] as const)))("%s, the wheel goes %s times what it is told", async (_n, gain, make, start) => {
+    open(make(), start);
+    h.onScroll = (dy) => {
+      pos = Math.max(0, Math.min(maxScroll(doc), pos + Math.round(dy * gain)));
+      scrolledAt = Date.now();
+    };
+    vi.useFakeTimers();
+    try {
+      const run = async <T,>(p: Promise<T>) => {
+        let done = false;
+        void p.then(() => (done = true), () => (done = true));
+        for (let i = 0; i < 900 && !done; i++) await vi.advanceTimersByTimeAsync(100);
+        expect(done, "the call comes back").toBe(true);
+        return p;
+      };
+      await run(first(`way ${_n} ${gain}`));
+      for (let i = 0; i < 3; i++) if ((await run(step("up"))).ended) break;
+      if (pos === start) return; // (it never got away)
+      const back = await run(step("back"));
+      expect(pos, "below his place").toBeLessThanOrEqual(start + 3);
+      // (a wheel that goes another distance than told may leave him above, and he reads that again; only a true wheel must land)
+      if (gain === 1 && (back as { home?: boolean }).home) expect(Math.abs(pos - start), "he says he is there").toBeLessThanOrEqual(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 60_000);
+});
+
+// A slide that differs from the last by one digit is another slide: a few strokes are all that changes.
+describe("slides that differ by one digit", () => {
+  const slide = (n: string): Doc => ({ height: 2000, pageHeight: 2000, lines: [{ y: 120, s: `TOM HAS ${n} APPLES` }, { y: 154, s: "HOW MANY ARE LEFT" }] });
+  const decks = [["12", "13", "18", "19"], ["31", "37", "87", "81"], ["5", "6", "8", "9"]];
+  function deck(numbers: string[], at = 0) {
+    let n = at;
+    open(slide(numbers[n]));
+    h.frame = () => ({ ...viewer(doc, { busy: 1 }), tag: "at:0" }); // nothing else on the screen changes
+    h.onScroll = (dy) => void (doc = slide(numbers[(n = Math.max(0, Math.min(numbers.length - 1, n + Math.sign(dy))))]));
+    return () => n;
+  }
+  it.each(decks)("%s %s %s %s: each is a look of its own", async (...numbers) => {
+    const where = deck(numbers);
+    await first(`digit ${numbers[0]}`);
+    for (let i = 1; i < numbers.length; i++) {
+      const s = await step("down");
+      expect([s.ended, s.nothingNew, where()], `after ${numbers[i - 1]}: ${numbers[i]} is the next look, none skipped`).toEqual([false, false, i]);
+    }
+    expect((await step("down")).ended).toBe(true);
+  }, 60_000);
+  it.each(decks)("%s %s %s %s: scroll-page moved", async (...numbers) => {
+    const where = deck(numbers);
+    for (let i = 1; i < numbers.length; i++) expect([(await scrollPage()).moved, where()], `after ${numbers[i - 1]}`).toEqual([true, i]);
+  }, 60_000);
+  it.each(decks)("%s %s %s %s: the way back stops at his own slide, not the one beside it", async (...numbers) => {
+    const where = deck(numbers, 2);
+    await first(`back ${numbers[0]}`);
+    await step("up");
+    await step("up");
+    expect(where()).toBe(0);
+    const back = (await step("back")) as { home?: boolean };
+    expect([where(), back.home]).toEqual([2, true]);
+  }, 60_000);
+});
+
+// The tags have a check of their own (milo:region-set with a list, milo:region-check "tags"): each question proves it is
+// there. A lesson's box and its follower are as they were.
+describe("the tags' own check", () => {
+  type Check = { skip?: boolean; found?: boolean; from?: { x: number; y: number }; to?: { x: number; y: number }; seen?: boolean[] };
+  /** painted over part of the screen: another window */
+  let cover: { x: number; y: number; width: number; height: number } | null = null;
+  const still = () => {
+    const g = viewer(doc, { scroll: pos, busy: 1 });
+    if (cover) for (let y = cover.y; y < cover.y + cover.height; y++) for (let x = cover.x; x < cover.x + cover.width; x++) g.d[y * g.w + x] = (x >> 2) % 2 ? 90 : 200;
+    return { ...g, tag: `at:${pos}` };
+  };
+  const tags = async (run: string) => {
+    cover = null;
+    open(makeDoc(2800), 300);
+    h.frame = still;
+    const r = await first(run);
+    const boxes = r.items.map((i: { box: { x: number; y: number; width: number; height: number } }) => i.box);
+    expect(boxes.length).toBeGreaterThanOrEqual(3);
+    expect((await call("milo:region-set", boxes)).ok).toBe(true);
+    return boxes as { x: number; y: number; width: number; height: number }[];
+  };
+  const check = () => call("milo:region-check", "tags") as Promise<Check>;
+  it("every question there: every tag", async () => {
+    const boxes = await tags("t1");
+    expect((await check()).seen).toEqual(boxes.map(() => true));
+  }, 30_000);
+  it("something over one question: its tag alone goes", async () => {
+    const boxes = await tags("t2");
+    cover = { x: boxes[1].x - 2, y: boxes[1].y - 2, width: boxes[1].width + 4, height: boxes[1].height + 4 };
+    const c = await check();
+    expect(c.seen).toEqual(boxes.map((_b, i) => i !== 1));
+  }, 30_000);
+  it("the page scrolls: they are looked for where they are now", async () => {
+    const boxes = await tags("t3");
+    await check();
+    pos += 40;
+    const c = await check();
+    expect(c.found).toBe(true);
+    expect(c.to!.y - c.from!.y).toBeCloseTo(-40, 0);
+    expect(c.seen!.filter(Boolean).length).toBeGreaterThanOrEqual(boxes.length - 1);
+    pos = 2000;
+    const gone = await check();
+    expect((gone.seen ?? []).filter(Boolean)).toEqual([]);
+  }, 30_000);
+  it("the pictures of the run are dropped: the tags keep their own small ones", async () => {
+    const boxes = await tags("t4");
+    for (const f of h.listeners.get("milo:sweep-drop") ?? []) await f({});
+    expect((await check()).seen).toEqual(boxes.map(() => true));
+    for (const f of h.listeners.get("milo:region-clear") ?? []) await f({});
+    expect((await check()).seen, "a lesson's clear is not the tags'").toEqual(boxes.map(() => true));
+    await call("milo:region-set", []);
+    expect((await check()).skip).toBe(true);
+  }, 30_000);
+  it("no homework run, no tags to follow", async () => {
+    for (const f of h.listeners.get("milo:sweep-drop") ?? []) await f({});
+    expect((await call("milo:region-set", [{ x: 84, y: 100, width: 200, height: 14 }])).ok).toBe(false);
+  }, 30_000);
+  it("a lesson's box is its own: the tags never move it, show it or clear it", async () => {
+    await tags("t5");
+    for (const f of h.listeners.get("milo:region-clear") ?? []) await f({});
+    expect((await call("milo:region-check")).skip, "tags are up, no lesson").toBe(true);
+    const box = { x: 84, y: 120, width: 300, height: 120 };
+    expect((await call("milo:region-set", box, "1", "teach me")).ok).toBe(true);
+    const lesson = (await call("milo:region-check")) as Check;
+    expect([lesson.skip, lesson.found, "seen" in lesson]).toEqual([undefined, true, false]);
+    await call("milo:region-set", []);
+    const after = (await call("milo:region-check")) as Check;
+    expect([after.skip, after.found]).toEqual([undefined, true]);
+  }, 30_000);
 });

@@ -150,3 +150,12 @@ describe("PageEnd: two in a row", () => {
     expect(pageStep(a, b, area(1), 1, { asked: STEP }).kind).toBe("still");
   });
 });
+
+describe.each([1, 2])("a slide that differs by one digit is another slide (%ix)", (scale) => {
+  const slide = (n: string): Doc => ({ height: 540, pageHeight: 540, lines: [{ y: 120, s: `TOM HAS ${n} APPLES` }, { y: 154, s: "HOW MANY ARE LEFT" }] });
+  it.each([["12", "13"], ["1", "7"], ["3", "8"], ["5", "6"], ["8", "9"], ["0", "8"]])("%s and %s: never taken for an empty scroll", (a, b) => {
+    const r = pageStep(viewer(slide(a), { scale }), viewer(slide(b), { scale }), area(scale), scale, { asked: STEP });
+    // "still" with new ink is looked at once more (main.ts); what may never happen is "nothing came"
+    expect(r.kind === "moved" || r.newInk, `${r.kind}, newInk ${r.newInk}`).toBe(true);
+  });
+});

@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 import { SweepSummary } from "../src/renderer/Sweep";
 
 const results = (n: number, filled = 0) => Array.from({ length: n }, (_, i) => ({ label: String(i + 1), answer: `answer ${i + 1}`, filled: i < filled }));
-const html = (status: string, n: number, filled = 0) =>
-  renderToStaticMarkup(createElement(SweepSummary as unknown as ComponentType<Record<string, unknown>>, { s: { items: [], index: -1, status, results: results(n, filled), fill: false }, style: {}, onClose: () => {}, hover: () => {} }));
+const html = (status: string, n: number, filled = 0, tags: string[] = []) =>
+  renderToStaticMarkup(createElement(SweepSummary as unknown as ComponentType<Record<string, unknown>>, { s: { items: [], index: -1, status, results: results(n, filled), fill: false }, tags, style: {}, onClose: () => {}, hover: () => {} }));
 const text = (h: string) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("the card", () => {
@@ -33,6 +33,11 @@ describe("the card", () => {
       expect(t).toContain("Filled in");
       expect(t).not.toContain("—");
     }
+  });
+  it("\"On the page\" only beside the lines whose tag is up", () => {
+    const t = text(html("done", 3, 0, ["2"]));
+    expect(t.match(/On the page/g)).toHaveLength(1);
+    expect(t).toMatch(/answer 2 On the page/);
   });
   it("the progress words", () => {
     const src = fs.readFileSync("src/renderer/Sweep.tsx", "utf8") + fs.readFileSync("src/renderer/App.tsx", "utf8");

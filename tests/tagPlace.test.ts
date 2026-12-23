@@ -2,7 +2,8 @@
 // next to the homework. A tag sits by its own question, inside that page's window, or there is none.
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { tagSpot } from "../src/renderer/tagPlace";
+import { cardPlaces, clearPlace, tagSpot, withTag } from "../src/renderer/tagPlace";
+import { areThere, wordsOf } from "../src/main/tagCheck";
 
 type Box = { x: number; y: number; width: number; height: number };
 const WIN: Box = { x: 100, y: 50, width: 900, height: 700 };
@@ -76,4 +77,56 @@ describe("the app uses it", () => {
     const uses = app().match(/new BoxFollower\(\)/g) ?? [];
     expect(uses.length + (sweep().match(/BoxFollower/g) ?? []).length, "a follower for the tags too").toBeGreaterThan(2);
   });
+});
+
+describe("the finished card and Milo cover no tag and no question", () => {
+  const screens = [[1280, 800], [1440, 900], [1728, 1117]] as const;
+  const milo = (W: number, H: number): Box => ({ x: W - 130, y: H - 130, width: 110, height: 110 });
+  it.each(screens)("%i x %i: every place for the card is on the screen and clear of Milo's corner", (W, H) => {
+    for (const p of cardPlaces(W, H, milo(W, H), 16)) {
+      expect(within(p, { x: 0, y: 0, width: W, height: H }), JSON.stringify(p)).toBe(true);
+      expect(hit(p, milo(W, H)), JSON.stringify(p)).toBe(false);
+    }
+  });
+  it.each(screens)("%i x %i: a page on the left, in the middle or on the right: the card covers no question and no tag's room", (W, H) => {
+    for (const x of [30, (W - 600) / 2 - 160, W - 640 - 150]) {
+      const qs = [120, 260, 400, 540].map((y) => ({ x, y, width: 420, height: 90 }));
+      const at = clearPlace(cardPlaces(W, H, milo(W, H), 16), qs.map(withTag));
+      for (const q of qs) {
+        expect(hit(at, q), `page at ${x}: card ${JSON.stringify(at)}`).toBe(false);
+        const t = tagSpot(q, SIZE, { x: 0, y: 0, width: W, height: H }, [at, ...qs.filter((o) => o !== q)]);
+        expect(t && hit(tag(t), at), "a tag under the card").toBeFalsy();
+        expect(t, "and the tag is still there").not.toBeNull();
+      }
+    }
+  });
+  it("clearPlace: the first free one; none free: the one that covers least", () => {
+    const places = [{ x: 0, y: 0, width: 10, height: 10 }, { x: 20, y: 0, width: 10, height: 10 }, { x: 40, y: 0, width: 10, height: 10 }];
+    expect(clearPlace(places, [{ x: 0, y: 0, width: 5, height: 5 }])).toEqual(places[1]);
+    expect(clearPlace(places, [{ x: 0, y: 0, width: 10, height: 10 }, { x: 20, y: 0, width: 10, height: 2 }, { x: 40, y: 0, width: 10, height: 6 }])).toEqual(places[1]);
+  });
+  it("the app keeps the card and Milo off them", () => {
+    const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
+    expect(app).toMatch(/clearPlace\(cardPlaces\([^\n]*, boxes\)/); // the card: clear of this screen's questions
+    expect(app).toMatch(/avoid=\{cardAt \? \[cardAt\] : \[\]\}/); // no tag under the card
+    expect(app).toMatch(/const taken = \[\.\.\.tagsUp\.values\(\), \.\.\.\(cardAt \? \[cardAt\] : \[\]\)\]/); // Milo: on neither
+    expect(app).toMatch(/clearPlace\(along, taken\)/);
+  });
+});
+
+describe("each question proves it is there (tagCheck.ts)", () => {
+  const paint = (dots: [number, number, number][]) => {
+    const g = { w: 100, h: 20, d: new Uint8Array(2000).fill(255) };
+    for (const [x, w, v] of dots) for (let y = 5; y < 15; y++) g.d.fill(v, y * 100 + x, y * 100 + x + w);
+    return g;
+  };
+  const q = paint([[5, 4, 0], [15, 4, 0], [25, 4, 0]]);
+  it("the same words: there; something typed beside them: still there", () => {
+    expect(areThere(wordsOf(q)!, q)).toBe(true);
+    expect(areThere(wordsOf(q)!, paint([[5, 4, 0], [15, 4, 0], [25, 4, 0], [60, 20, 0]]))).toBe(true);
+  });
+  it("other words, empty paper, covered, or cut off: not there", () => {
+    for (const now of [paint([[10, 4, 0], [20, 4, 0], [30, 4, 0]]), paint([]), paint([[0, 100, 110]]), null, { w: 50, h: 20, d: new Uint8Array(1000) }]) expect(areThere(wordsOf(q)!, now)).toBe(false);
+  });
+  it("a blank box has no words to know it by", () => expect(wordsOf(paint([]))).toBeNull());
 });
