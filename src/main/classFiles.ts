@@ -52,7 +52,11 @@ function keepChoices(c: Choices) {
 export function classFilesOn(classId: string | null): boolean {
   return !classId || !choices().off.includes(classId);
 }
+/** Told when a class's files are turned off, so what others made from them goes too (the Exam Map). */
+const offListeners: ((classId: string) => void)[] = [];
+export const onFilesOff = (fn: (classId: string) => void) => void offListeners.push(fn);
 export function setClassFiles(classId: string, on: boolean): void {
+  if (!on) for (const fn of offListeners) fn(classId);
   const c = choices();
   keepChoices({ ...c, off: on ? c.off.filter((x) => x !== classId) : [...new Set([...c.off, classId])] });
   if (!on) {

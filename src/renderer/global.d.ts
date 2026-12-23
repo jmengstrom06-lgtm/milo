@@ -40,6 +40,7 @@ declare global {
   type MiloSpec = { parts: { heading: string; words: number }[]; totalWords: number; minSources: number; scholarly: boolean; choices: { id: string; question: string; options: string[]; pick: number }[]; questions: { id: string; question: string; hint: string; part: string }[]; checks: string[]; aiPolicy: string; usedSyllabus: boolean };
   type MiloClassAction = { kind: "none" } | { kind: "forecast"; course: string; letter: string; exam: string } | { kind: "open"; course: string; page: string } | { kind: "discussion"; course: string; topic: string } | { kind: "quiz_prep"; course: string; quiz: string };
   type MiloClassesResult = { ok: true; answer: string; rows: { label: string; value: string; note?: string }[]; course: string; action: MiloClassAction; url?: string } | { ok: false; text: string; signin?: boolean };
+  type StudyMapReply = { ok: true; map: import("../main/examMap").ExamMap | null; on: boolean; first: boolean; line: string; site: string; mine: { key: string; title: string }[]; offline?: true } | { ok: false; text: string };
   type MiloDraft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[] };
   type MiloDraftResult =
     | { ok: true; draft: MiloDraft; course: string; topic: string; prompt: string; due: string | null; req: { minWords: number; replies: number }; already: boolean; repliesOnly?: boolean; url: string; voice: boolean; classNote?: string }
@@ -202,6 +203,14 @@ declare global {
         setStudyFiles: (classId: string, on: boolean) => Promise<{ ok: true; on: boolean } | { ok: false; text: string }>;
         /** Read what is new in the class's files. Off or offline: nothing was read, nothing was lost. */
         studyIndex: (classId: string, portal: string) => Promise<{ ok: true; files: number; unreadable: number; more: number; added: string[]; changed: string[]; removed: string[]; at: number } | { ok: true; off: true } | { ok: true; offline: true } | { ok: false; text: string }>;
+        /** The Exam Map of a class (main/examMap.ts), from this Mac, at once. `site`: the school's D2L, the only place its
+         *  files may open. `mine`: files the student added. */
+        studyMap: (classId: string) => Promise<StudyMapReply>;
+        refreshStudyMap: (classId: string, portal: string) => Promise<StudyMapReply>;
+        sayStudyMap: (classId: string, said: import("../main/examMap").StudentSaid) => Promise<StudyMapReply>;
+        addStudyFile: (classId: string) => Promise<{ ok: true; added: string[]; problems: { name: string; why: string }[] } | { ok: false; text: string }>;
+        removeStudyFile: (classId: string, key: string) => Promise<{ ok: true } | { ok: false; text: string }>;
+        studyPieces: (classId: string, ids: string[]) => Promise<{ ok: true; text: string } | { ok: false; text: string }>;
         onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => () => void;
         parseClasses: (text: string, useScreen: boolean) => Promise<import("./kit/types").Res<{ classes: { name: string; code?: string; subject: import("./kit/types").Subject }[]; say: string }>>;
       };

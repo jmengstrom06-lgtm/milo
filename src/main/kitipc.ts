@@ -14,6 +14,8 @@ import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classG
 import { guideDeps } from "./classGuideWire";
 import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
+import { forgetMapsBut } from "./examMapStore";
+import { registerStudyMap } from "./studyIpc";
 import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
@@ -247,6 +249,7 @@ export function registerKit(d: Deps) {
   ipcMain.handle("kit:classes-save", (_e, classes: Klass[], active: string | null) => {
     const saved = saveClasses({ classes: Array.isArray(classes) ? classes : [], active: active ?? null });
     unfileMissing(saved.classes.map((c) => c.id)); // a removed class's work stays, just unfiled
+    forgetMapsBut(saved.classes.map((c) => c.id)); // its exam map does not
     return saved;
   });
   ipcMain.handle("kit:class-active", (_e, id: string | null) => {
@@ -443,6 +446,7 @@ export function registerKit(d: Deps) {
       return { ok: false as const, text: "I couldn't read your class files just now. Try again." };
     }
   });
+  registerStudyMap(); // the Exam Map (studyIpc.ts)
   handle("kit:notes-ask", (_e, q: string) => askNotes(String(q ?? ""), load<Note[]>("notes.json", [])));
   handle("kit:note-export", (_e, n: Note) => {
     // Copy into Apple Notes (a real note the student keeps).

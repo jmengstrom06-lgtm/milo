@@ -58,6 +58,12 @@ contextBridge.exposeInMainWorld("milo", {
     studyFiles: (classId: string) => ipcRenderer.invoke("kit:study-files", classId),
     setStudyFiles: (classId: string, on: boolean) => ipcRenderer.invoke("kit:study-files-set", classId, on),
     studyIndex: (classId: string, portal: string) => ipcRenderer.invoke("kit:study-index", classId, portal),
+    studyMap: (classId: string) => ipcRenderer.invoke("kit:study-map", classId),
+    refreshStudyMap: (classId: string, portal: string) => ipcRenderer.invoke("kit:study-map-refresh", classId, portal),
+    sayStudyMap: (classId: string, said: unknown) => ipcRenderer.invoke("kit:study-map-say", classId, said),
+    addStudyFile: (classId: string) => ipcRenderer.invoke("kit:study-file-add", classId),
+    removeStudyFile: (classId: string, key: string) => ipcRenderer.invoke("kit:study-file-remove", classId, key),
+    studyPieces: (classId: string, ids: string[]) => ipcRenderer.invoke("kit:study-pieces", classId, ids),
     onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => {
       const h = (_e: unknown, p: { classId: string; done: number; total: number }) => fn(p);
       ipcRenderer.on("kit:study-index-progress", h);

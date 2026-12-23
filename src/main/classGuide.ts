@@ -68,17 +68,21 @@ const PRACTICAL = /\b(?:lab(?:oratory)? (?:practical|exam|final|midterm)|practic
 const BARE = /^\s*(?:the\s+)?(?:final|finals|midterm|mid-term)\s*$/i;
 const QUIZ_WORD = /\bquiz\s*#?\s*\d{1,2}\b/i;
 const NOT_EXAM = /\b(papers?|projects?|essays?|labs?|homework|hw|discussions?|presentations?|worksheets?|practice|review|study guide|corrections?|t[- ]?tests?|z[- ]?tests?|f[- ]?tests?|test statistics?|hypothesis tests?|significance tests?|chi[- ]?squared? tests?|pre-?tests?|post-?tests?|test bank|reading|reflection|journal|survey|sign[- ]?up)\b/i;
+/** "Venture Math Test": a name that ends in "test", when D2L itself files it as a quiz or an exam. Not a try-out of the
+ *  computer ("LockDown Browser Test"). */
+const NAMED_TEST = /\btest\s*$/i;
+const TRYOUT = /\b(?:lock ?down|proctor\w*|browser|tech(?:nology|nical)?|set-?up|sample|demo|syllabus)\b/i;
 /** Is this title (a calendar item, a quiz, a syllabus line) an exam? `quizOk`: the student asked about a quiz. (pure) */
 export function isExam(title: string, quizOk = false, typed = false): boolean {
   const t = String(title ?? "");
   if (PRACTICAL.test(t) && !/\b(practice|review|report|write-?up)\b/i.test(t)) return true;
   if (NOT_EXAM.test(t)) return false;
   // `typed`: D2L itself files it as an exam or a quiz, so "Final" or "Midterm" in its name is enough
-  return EXAM_WORD.test(t) || BARE.test(t) || (typed && /\b(final|midterm|mid-term)\b/i.test(t)) || (quizOk && QUIZ_WORD.test(t));
+  return EXAM_WORD.test(t) || BARE.test(t) || (typed && /\b(final|midterm|mid-term)\b/i.test(t)) || (typed && NAMED_TEST.test(t) && !TRYOUT.test(t)) || (quizOk && QUIZ_WORD.test(t));
 }
 /** The Drive folder for a class: one spelling everywhere, so a class with "/" in its name can't get two. (pure) */
 export const folderName = (className: string) => String(className ?? "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "General";
-const UNIT = /\b(chapter|chapters|ch|chs|module|modules|unit|units|week|weeks|lecture|lectures|section|sections)\.?\s*(\d{1,2})(?:\s*(?:-|–|—|to|through|thru)\s*(\d{1,2}))?((?:\s*(?:,|and|&)\s*\d{1,2})*)/gi;
+export const UNIT = /\b(chapter|chapters|ch|chs|module|modules|unit|units|week|weeks|lecture|lectures|section|sections)\.?\s*(\d{1,2})(?:\s*(?:-|–|—|to|through|thru)\s*(\d{1,2}))?((?:\s*(?:,\s*(?:and|&)|,|and|&)\s*\d{1,2})*)/gi;
 const WORD: Record<string, string> = { ch: "chapter", chs: "chapter", chapters: "chapter", modules: "module", units: "unit", weeks: "week", lectures: "lecture", sections: "section" };
 
 /** A request to build a study guide for a class or an exam (not one for what's on screen, a book, or a question
