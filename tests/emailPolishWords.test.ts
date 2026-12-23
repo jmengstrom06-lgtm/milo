@@ -185,6 +185,8 @@ describe("P9: the vacation responder and mail settings are not writing an email"
     for (const id of ["3", "4"]) {
       h.plans.length = 0;
       page(url);
+      // (round 2, G1: the settings page holds only the responder's own boxes, no compose window)
+      h.snap.elements = (h.snap.elements as { label: string }[]).filter((e) => e.label === "Subject" || e.label === "Message");
       h.plans.push({ action: "type", id, text: "walrus", say: "" }, done("Your vacation responder is on."));
       expect(await run("turn on my vacation responder")).toMatchObject({ status: "done", text: "Your vacation responder is on." });
     }
