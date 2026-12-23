@@ -711,10 +711,31 @@ describe("limits", () => {
     const first = mem.look(s.gray, items, 1).map((o) => o.place);
     expect(mem.look(s.gray, items, 1).map((o) => o.place)).toEqual(first); // control: known with time to spare
     let now = Date.now();
-    vi.spyOn(Date, "now").mockImplementation(() => (now += 2000));
-    vi.spyOn(performance, "now").mockImplementation(() => (now += 2000));
+    vi.spyOn(Date, "now").mockImplementation(() => (now += 4000));
+    vi.spyOn(performance, "now").mockImplementation(() => (now += 4000));
     const late = mem.look(s.gray, items, 1).map((o) => o.place);
     expect(late).toHaveLength(items.length);
+    for (const p of late) expect(first).not.toContain(p);
+  });
+  /** the clock is read once to set the deadline; everything after that is `ms` later */
+  const slow = (ms: number) => {
+    const mem = new PlaceMemory();
+    mem.start("r");
+    const s = shoot(DECK);
+    const items = s.boxes.map((b, i) => ({ label: String(i + 1), box: b.box }));
+    const first = mem.look(s.gray, items, 1).map((o) => o.place);
+    const t0 = Date.now();
+    let reads = 0, clock = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => (reads++ ? t0 + ms : t0));
+    vi.spyOn(performance, "now").mockImplementation(() => (clock++ ? t0 + ms : t0));
+    return { first, late: mem.look(s.gray, items, 1).map((o) => o.place) };
+  };
+  it("G3: a look that takes 2.5 seconds is still placed (the limit is 3)", () => {
+    const { first, late } = slow(2500);
+    expect(late).toEqual(first);
+  });
+  it("G3: one that takes 3.5 seconds is not", () => {
+    const { first, late } = slow(3500);
     for (const p of late) expect(first).not.toContain(p);
   });
   it("place numbers are never used twice, not after a new stretch nor a new run", () => {
@@ -766,5 +787,190 @@ describe("pictures are dropped and never leave", () => {
     const src = fs.readFileSync("src/main/samePlace.ts", "utf8");
     expect(src).not.toMatch(/from\s+["'](node:|fs|path|electron|\.\/blackbox)/);
     expect(src).not.toMatch(/\brequire\(|\bfetch\(|console\.|localStorage/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Round 4: in a PDF viewer something ALWAYS changes while the page scrolls (page counter, highlighted thumbnail, page
+// bubble, timer, ad), so no distance is clean. G1: then printed numbers can prove a distance.
+const ASKS = [
+  "WHAT IS A PRICE FLOOR?", "NAME TWO CAUSES OF DEBT.", "WHY DO FIRMS EXIT?", "WHAT DOES GDP COUNT?", "NAME ONE PUBLIC GOOD.", "WHO SETS THE RATE?",
+  "DEFINE A SUNK COST.", "WHAT IS A MONOPOLY?", "WHY DO CEILINGS FAIL?", "WHAT IS A TARIFF?", "WHEN IS SUPPLY FLAT?", "HOW DO BANKS LEND?",
+];
+const numbered = (n: number, gap = 60): Block[] => ASKS.slice(0, n).map((a, i) => q(`q${i + 1}`, [`${i + 1}. ${a}`, "SHOW YOUR WORK."], { gap }));
+/** the questions seen whole, each labelled with its printed number, boxes as narrow as their text */
+const numberedItems = (s: Shot, printed = true) => {
+  const whole = s.boxes.filter((b) => b.visible === b.full);
+  return { items: whole.map((b) => ({ label: b.id.replace(/\D+/g, ""), printed, box: { ...b.box, width: Math.min(b.box.width, 340) } })), ids: whole.map((b) => b.id) };
+};
+/** what is different about the screen at the i-th look, the page scrolled to `top` */
+const VIEWERS: [string, (i: number) => Extra][] = [
+  ["a page counter in the toolbar", (i) => ({ counter: `${i + 1} / 9` })],
+  ["the highlighted thumbnail in a side panel", (i) => ({ side: 350, thumb: i % 4 })],
+  ["a page bubble (Google Docs)", (i) => ({ bubble: i ? { y: 130 + i * 50, s: `${i + 1} OF 9` } : undefined })],
+  ["a countdown timer", (i) => ({ counter: `0:${59 - i * 7}` })],
+  ["a moving ad beside the questions", (i) => ({ side: 350, ad: i })],
+];
+/** how far Milo's full scrolls go, and where the page ends */
+const WALKS: [string, number[]][] = [
+  ["full scrolls", [0, ASK, 2 * ASK]],
+  ["a short last scroll (266 of 330)", [0, ASK, 2 * ASK, 926]],
+  ["a very short last scroll (34 of 330)", [0, ASK, 2 * ASK, 694]],
+];
+const pageFor = (tops: number[]) => numbered(tops.at(-1) === 694 ? 10 : 12);
+
+describe("G1: something else changes while the page scrolls, and the numbers are printed: no repeats", () => {
+  for (const [name, extra] of VIEWERS) {
+    it.each(WALKS)(`${name}, %s`, (_w, tops) => {
+      const t = session();
+      const places = new Set<number>(), seen = new Set<string>();
+      tops.forEach((top, i) => {
+        if (i) down(t.mem); // (main.ts asks for 330 however far the page can still go)
+        const s = shoot(pageFor(tops), { scroll: top, ...extra(i) });
+        const read = numberedItems(s);
+        t.look(s, read).forEach((o) => places.add(o.place));
+        read.ids.forEach((id) => seen.add(id));
+      });
+      expect(t.hidden).toEqual([]);
+      expect(seen.size, "questions seen whole").toBeGreaterThan(5);
+      expect(places.size - seen.size, "repeats").toBe(0);
+    });
+  }
+  /** two looks of one page with the counter changing: the places of the questions both show */
+  const twice = (page: Block[], scroll: number, read = (s: Shot) => numberedItems(s), second: Extra = {}) => {
+    const t = session();
+    const s0 = shoot(page, { counter: "1 / 9" });
+    const s1 = shoot(page, { scroll, counter: "2 / 9", ...second });
+    const a = read(s0), b = read(s1);
+    const first = t.look(s0, a);
+    down(t.mem);
+    const got = t.look(s1, b);
+    const before = new Map(a.ids.map((id, i) => [id, first[i].place]));
+    const known = b.ids.filter((id, i) => before.get(id) === got[i].place);
+    return { t, known, shared: b.ids.filter((id) => before.has(id)), first: first.map((o) => o.place), got: got.map((o) => o.place) };
+  };
+  it("only questions with their own proof are known: an unnumbered one among them is new", () => {
+    const read = (s: Shot) => {
+      const r = numberedItems(s);
+      r.items.forEach((it, i) => r.ids[i] === "q5" && Object.assign(it, { printed: false }));
+      return r;
+    };
+    const r = twice(numbered(12, 0), 120, read);
+    expect(r.shared, "the page has q5 and numbered ones in both looks").toEqual(expect.arrayContaining(["q4", "q5"]));
+    expect(r.known).toEqual(r.shared.filter((id) => id !== "q5"));
+    expect(r.t.hidden).toEqual([]);
+  });
+  // G2 and the other side of G1 (guards: nothing is known, before and after)
+  it("G2: the same page without printed numbers: everything is new", () => {
+    const r = twice(numbered(12), 100, (s) => numberedItems(s, false));
+    expect(r.shared.length).toBeGreaterThan(1);
+    expect(r.known).toEqual([]);
+  });
+  it("a printed number that lands on a different printed number: that distance is not proven", () => {
+    let look = 0;
+    const read = (s: Shot) => {
+      const r = numberedItems(s);
+      if (look++) r.items[r.ids.indexOf("q3")].label = "8"; // (misread)
+      return r;
+    };
+    const r = twice(numbered(12), 100, read);
+    expect(r.shared).toContain("q3");
+    expect(r.known).toEqual([]);
+  });
+  it("further than 1.35 times what he asked: not known, numbers or not", () => {
+    const t = session();
+    const s0 = shoot(numbered(12, 0), { counter: "1 / 9" }), s1 = shoot(numbered(12, 0), { scroll: 280, counter: "2 / 9" });
+    const first = t.look(s0, numberedItems(s0)).map((o) => o.place);
+    down(t.mem, 150);
+    for (const o of t.look(s1, numberedItems(s1))) expect(first).not.toContain(o.place);
+  });
+});
+
+describe("G1 traps: never taken for the same question (guards)", () => {
+  it("three sections that each number 1 to 4, the counter changing", () => {
+    const page = ASKS.map((a, i) => q(`s${Math.floor(i / 4)}-${(i % 4) + 1}`, [`${(i % 4) + 1}. ${a}`, "SHOW YOUR WORK."], { gap: 60 }));
+    const t = session();
+    [0, ASK, 2 * ASK, 926].forEach((top, i) => {
+      if (i) down(t.mem);
+      const s = shoot(page, { scroll: top, counter: `${i + 1} / 9` });
+      const read = numberedItems(s);
+      read.items.forEach((it, k) => (it.label = read.ids[k].split("-")[1]));
+      t.look(s, read);
+    });
+    expect(t.hidden).toEqual([]);
+  });
+  it('the second section\'s "3" lands exactly where the first one\'s was', () => {
+    const page = [q("a3", ["3. WHAT IS A PRICE FLOOR?", "SHOW YOUR WORK."], { gap: ASK - 56 }), q("b3", ["3. WHAT IS A SUNK COST?", "SHOW YOUR WORK."], { gap: 500 })];
+    const t = session();
+    const read = (s: Shot) => ({ items: numberedItems(s).items.map((it) => ({ ...it, label: "3" })), ids: numberedItems(s).ids });
+    const s0 = shoot(page, { counter: "1 / 9" }), s1 = shoot(page, { scroll: ASK, counter: "2 / 9" });
+    const a = t.look(s0, read(s0));
+    down(t.mem);
+    const b = t.look(s1, read(s1));
+    expect(s1.boxes[0].box.y).toBe(s0.boxes[0].box.y);
+    expect(b[0].place).not.toBe(a[0].place);
+    expect(t.hidden).toEqual([]);
+  });
+  const slide = (id: string, ask: string, counter: string) =>
+    shoot([q(`${id}3`, [`3. ${ask}`, "SHOW YOUR WORK."], { gap: 80 }), q("same4", ["4. EXPLAIN YOUR ANSWER.", "USE ONE SENTENCE."])], { counter });
+  it.each([["alone on the slide", 1], ["above a question both slides repeat", 2]])("a flipped slide with the same number and another question, %s", (_n, count) => {
+    const t = session();
+    const read = (s: Shot) => {
+      const r = numberedItems(s);
+      return { items: r.items.slice(0, count).map((it, i) => ({ ...it, label: i ? "4" : "3" })), ids: r.ids.slice(0, count) };
+    };
+    const one = slide("one", "WHAT IS A PRICE FLOOR?", "1 / 9"), two = slide("two", "WHAT IS A PRICE CAP?", "2 / 9");
+    const a = t.look(one, read(one));
+    down(t.mem);
+    const b = t.look(two, read(two));
+    expect(b[0].place).not.toBe(a[0].place);
+    expect(t.hidden).toEqual([]);
+  });
+  const PRIME = (n: number) => [q("q1", ["1. WHAT IS A PRICE FLOOR?"], { gap: 60 }), q("q2", [`2. IS ${n} PRIME?`], { gap: 60 }), q("q3", ["3. NAME ONE PUBLIC GOOD."], { gap: 60 }), q("q4", ["4. DEFINE A SUNK COST."], { gap: 500 })];
+  it.each([["nothing moved", 0], ["a short scroll", 40], ["most of a screen", 90]])("the same number with one digit changed in the text (%s)", (_n, scroll) => {
+    const t = session();
+    const s0 = shoot(PRIME(87), { counter: "1 / 9" }), s1 = shoot(PRIME(91), { scroll, counter: "2 / 9" });
+    const a = numberedItems(s0), b = numberedItems(s1);
+    const first = t.look(s0, a);
+    down(t.mem);
+    const got = t.look(s1, b);
+    expect(b.ids).toContain("q2");
+    expect(got[b.ids.indexOf("q2")].place).not.toBe(first[a.ids.indexOf("q2")].place);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// G4: two rules that no test held. Unnumbered pages; removing either rule turns one of these red.
+describe("G4: rules that had no test", () => {
+  const ROOM = [q("a", FIND("12 X 5"), { gap: 80 }), q("b", [`IS 87 PRIME?`], { gap: 80 }), q("c", FIND("7 X 9"), { gap: 500 })];
+  const slideA = shoot([q("z", CHOICES("RIBOSOME"))]);
+  const shortScroll = (flippedBefore: boolean) => {
+    const t = session();
+    if (flippedBefore) {
+      t.look(slideA);
+      down(t.mem); // the scroll lands on something quite else: this app turns pages
+    }
+    const s0 = shoot(ROOM), s1 = shoot(ROOM, { scroll: 60 });
+    const first = t.look(s0);
+    down(t.mem);
+    const got = t.look(s1);
+    return { first: first.map((o) => o.place), got: got.map((o) => o.place) };
+  };
+  it("control: a short scroll (60 of 330) on a page that scrolls keeps what it saw", () => {
+    const { first, got } = shortScroll(false);
+    expect(got).toEqual(first.slice(1));
+  });
+  it('where pages turn, a "short scroll" with nothing printed is more likely the next page: all new', () => {
+    const { first, got } = shortScroll(true);
+    for (const p of got) expect(first).not.toContain(p);
+  });
+  it.each<[string, Block[], Extra]>([
+    ["a dot on empty paper (1 or 2 tiles)", ROOM, { marks: [{ x: 300, y: 230, width: 4, height: 4 }] }],
+    ["one digit changed, 87 to 91 (1 or 2 tiles)", ROOM.map((b) => (b.id === "b" ? q("b", [`IS 81 PRIME?`], { gap: 80 }) : b)), {}],
+  ])("far from the asked distance, %s is not forgiven: all new", (_n, page, extra) => {
+    const t = session();
+    const first = t.look(shoot(ROOM));
+    down(t.mem);
+    for (const o of t.look(shoot(page, { scroll: 60, ...extra }))) expect(first.map((x) => x.place)).not.toContain(o.place);
   });
 });

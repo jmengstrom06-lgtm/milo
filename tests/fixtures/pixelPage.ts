@@ -71,6 +71,14 @@ export type Extra = {
   marks?: Box[];
   /** words that appear on the screen, in screen points: a typed answer */
   words?: { x: number; y: number; s: string }[];
+  /** what a viewer changes while the page scrolls: a page counter or a countdown in the toolbar */
+  counter?: string;
+  /** which label of the side panel is highlighted (the thumbnail of the page in view) */
+  thumb?: number;
+  /** a moving ad in the side panel: another picture for every number */
+  ad?: number;
+  /** a dark page bubble over the right edge of the page (x 384 to 464), its top at screen height y */
+  bubble?: { y: number; s: string };
 };
 export function shoot(blocks: Block[], opt: { scroll?: number; scale?: number; screen?: Screen; pointer?: { x: number; y: number } } & Extra = {}): Shot {
   const { scroll = 0, scale = 1, screen = SCREEN } = opt;
@@ -92,15 +100,29 @@ export function shoot(blocks: Block[], opt: { scroll?: number; scale?: number; s
   }
   if (opt.side) {
     rect(g, opt.side * scale, top, g.w - opt.side * scale, bottom - top, 200);
+    if (opt.thumb !== undefined) rect(g, (opt.side + 4) * scale, (screen.toolbar + 10 + opt.thumb * 60) * scale, g.w, 34 * scale, 120);
     ["OUTLINE", "PART ONE", "PART TWO", "NOTES"].forEach((l, i) => text(g, l, opt.side! + 10, screen.toolbar + 20 + i * 60, scale, 0));
+    if (opt.ad !== undefined)
+      for (let y = 140 * scale; y < 540 * scale; y++)
+        for (let x = (opt.side + 10) * scale; x < (opt.side + 110) * scale; x++)
+          g.d[y * g.w + x] = ((((Math.floor(x / scale) + opt.ad * 31) >> 4) * 53 + (((Math.floor(y / scale) - opt.ad * 7) >> 4) * 97)) % 256 + 256) % 256;
     for (const b of boxes) b.box.width = Math.min(b.box.width, (opt.side - 30) * scale);
   }
   for (const m of opt.marks ?? []) rect(g, m.x * scale, m.y * scale, m.width * scale, m.height * scale, 20);
   for (const w of opt.words ?? []) text(g, w.s, w.x, w.y, scale, 0);
+  if (opt.bubble) {
+    rect(g, 384 * scale, opt.bubble.y * scale, 80 * scale, 26 * scale, 40, top, bottom);
+    text(g, opt.bubble.s, 388, opt.bubble.y + 6, scale, 255, top, bottom);
+  }
   // the toolbar and footer stay put while the page scrolls
   rect(g, 0, 0, g.w, top, 60);
   text(g, "HOMEWORK.PPTX      FILE  EDIT  VIEW", 10, 14, scale, 255);
   text(g, "SLIDE SHOW   COMMENTS   1 / 2", 10, 44, scale, 200);
+  if (opt.counter) {
+    // big figures, as a viewer's counter is beside this tiny page
+    rect(g, 326 * scale, 34 * scale, 140 * scale, 40 * scale, 60);
+    text(g, opt.counter, 168, 20, 2 * scale, 255);
+  }
   rect(g, 0, bottom, g.w, g.h - bottom, 90);
   text(g, "NOTES", 10, screen.height - screen.footer + 8, scale, 255);
   if (opt.pointer) drawPointer(g, opt.pointer.x, opt.pointer.y, scale);
