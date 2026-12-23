@@ -297,6 +297,8 @@ const CHANNELS_TODAY = [
   "kit:study-files",
   "kit:study-files-set",
   "kit:study-index",
+  "kit:study-lesson",
+  "kit:study-lesson-resume",
   "kit:study-map",
   "kit:study-map-refresh",
   "kit:study-map-say",

@@ -80,7 +80,8 @@ const EXPECTED_ENTRIES = {
       // the six exam map channels (kit:study-map..., kit:study-file-..., kit:study-pieces) and build_exam_map: the same
       // kit:study-piece (the page behind a receipt) and verify_items: the same
       // Today's 10 (kit:study-today, -start, kit:study-score, kit:study-ready) and review_today: the same
-      channels: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study-section", "milo:study-stop", "kit:guide", "kit:guide-docs", "kit:study-files", "kit:study-files-set", "kit:study-index", "kit:study-map", "kit:study-map-refresh", "kit:study-map-say", "kit:study-file-add", "kit:study-file-remove", "kit:study-pieces", "kit:study-piece", "kit:study-today", "kit:study-today-start", "kit:study-score", "kit:study-ready"],
+      // kit:study-lesson, kit:study-lesson-resume and teach_lesson (a lesson from the stored guide or topic): the same
+      channels: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study-section", "milo:study-stop", "kit:guide", "kit:guide-docs", "kit:study-files", "kit:study-files-set", "kit:study-index", "kit:study-map", "kit:study-map-refresh", "kit:study-map-say", "kit:study-file-add", "kit:study-file-remove", "kit:study-pieces", "kit:study-piece", "kit:study-today", "kit:study-today-start", "kit:study-score", "kit:study-ready", "kit:study-lesson", "kit:study-lesson-resume"],
       claims: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study", "kit:guide"],
       main: [
         { channel: "kit:study", file: "src/main/kit.ts", fn: "makeStudySet" },
@@ -97,6 +98,7 @@ const EXPECTED_ENTRIES = {
       { name: "build_exam_map", writes: "none", needs: "none" },
       { name: "verify_items", writes: "none", needs: "none" },
       { name: "review_today", writes: "none", needs: "none" },
+      { name: "teach_lesson", writes: "none", needs: "none" },
       { name: "make_study_set", writes: "none", needs: "none" },
       { name: "check_answers", writes: "none", needs: "none" },
       { name: "record_progress", writes: "none", needs: "none" },
