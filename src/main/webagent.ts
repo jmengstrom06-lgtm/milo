@@ -7,7 +7,7 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
-import { TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { HandsOff, holdsDraft, isMailSearch, isMailSite, isMessageBox, questionLeft, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -64,12 +64,42 @@ function screenPoint(s: Snap, r: El["rect"] | undefined) {
   return { x: s.frame.screenX + r.x + r.w / 2, y: s.frame.screenY + s.frame.top + r.y + r.h / 2 };
 }
 
+/** Would these keys send an email? Read from the page as it is NOW (an earlier key may have moved the focus).
+ *  `aim` = the element the step named, used only when nothing has the keyboard. `onMail` = already known to be on a
+ *  mail site: a page that can't be read then holds the key. */
+async function keyWouldSend(keys: string, aim?: string, onMail = false): Promise<boolean> {
+  if (!keyPresses(keys) && !keyHasSendMod(keys)) return false;
+  const now = await snapNow();
+  if (!now) return onMail;
+  if (!isMailSite(now.url)) return false;
+  const focused = (now.elements ?? []).find((e) => e.id === (now.focused ?? aim));
+  return keySendsEmail(keys, focused?.label ?? "", now.url);
+}
+/** An address without its query and fragment (a compose link holds the whole email). */
+const bare = (url: string) => url.split(/[?#]/)[0];
+/** Email in this task: has text really gone into one, was a mail page opened? */
+export type Mail = { wrote: boolean; opened: boolean };
+/** Stop at Send. "Ready" only if he wrote something. (No address or subject in the log.) */
+const leaveSend = (mail: Mail): WebResult => {
+  bb("web", "mail_send_left", {});
+  return { status: "done", text: mail.wrote ? MAIL_SEND_LINE : SEND_PLAIN_LINE };
+};
+/** An address he opened. */
+function openedPage(mail: Mail, url: string) {
+  if (isMailSite(url)) mail.opened = true;
+  if (holdsDraft(url)) mail.wrote = true;
+}
+/** Text that really went into the subject or message on a mail site (`now` = what the box holds after it, if known). */
+const typedMail = (s: Snap, label: string, text: string, now?: string) =>
+  isMailSite(s.url) && isMessageBox(label) && !(/subject/i.test(label) && isMailSearch((s.elements ?? []).map((e) => e.label))) && !!text.trim() && now?.trim() !== "";
+
 export async function runWebTask(
   task: string,
   history: string[],
   onStep: (s: WebStep) => void,
   aborted: () => boolean,
-  pressKeys: (keys: string) => Promise<void>
+  pressKeys: (keys: string) => Promise<void>,
+  mail: Mail = { wrote: false, opened: false }
 ): Promise<WebResult> {
   if (!bridgeConnected()) return { status: "need_screen", text: "extension not connected", history };
   let lastSig = "";
@@ -81,9 +111,10 @@ export async function runWebTask(
   // Muscle memory: done this exact kind of task before and it worked? Just do it again, no AI.
   const mem = recipeFor(task);
   if (mem) {
-    const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys);
+    const r = await replay(task, mem.recipe.steps, mem.values, history, onStep, aborted, pressKeys, mail);
     bb("web", "recipe_replay", { task: task.split("\n")[0].slice(0, 120), ok: r.ok, steps: mem.recipe.steps.length, stoppedAt: r.ok ? null : r.at, why: r.ok ? "" : r.why });
-    if (r.ok) return { status: "done", text: "Done.", replayed: true };
+    if (r.ok) return { status: "done", text: mail.wrote ? MAIL_SEND_LINE : "Done.", replayed: true };
+    if (r.why === "mail") return leaveSend(mail);
     if (r.why === "stopped") return { status: "stopped", text: "Stopped!" };
     if (r.why === "blocked") return { status: "blocked", text: r.text ?? "I need your help with this page.", blocker: "login" };
     history.push(`(Did the first ${r.at} steps from memory; the page changed after that. Look at the page and finish the rest.)`);
@@ -111,16 +142,24 @@ export async function runWebTask(
     const r = await webActions(task, describe(snap, tabs), history);
     if (aborted()) return { status: "stopped", text: "Stopped!" };
     if (!r.ok) return { status: "error", text: r.text };
-    bb("web", "plan", { step, url: snap.url, steps: r.data.map((x) => `${x.action}${x.id ? " [" + x.id + "]" : ""}${x.keys ? " " + x.keys : ""}${x.url ? " " + x.url : ""}`) });
+    bb("web", "plan", { step, url: bare(snap.url ?? ""), steps: r.data.map((x) => `${x.action}${x.id ? " [" + x.id + "]" : ""}${x.keys ? " " + x.keys : ""}${x.url ? " " + bare(x.url) : ""}`) });
 
     for (const a of r.data) {
       if (aborted()) return { status: "stopped", text: "Stopped!" };
       if (a.action === "done") {
         const risky = trace.some((t) => RISKY.test(t.el?.label ?? ""));
         if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
+        // An email he wrote is ready, never sent: that is the last word, whatever the task was. If he wrote none, the
+        // planner's words are what he read: they stand, whatever they hold.
+        if (mail.wrote) return leaveSend(mail);
         return { status: "done", text: a.text || a.say || "Done." };
       }
-      if (a.action === "ask") return { status: "ask", text: a.text || a.say || "Should I go ahead?" };
+      if (a.action === "ask") {
+        // (with an email he wrote in front there is no asking to send, and no saying it was sent: the student sends)
+        const words = a.text || a.say || "Should I go ahead?";
+        const left = mail.wrote && isMailSite(snap.url) ? questionLeft(words) : words;
+        return left ? { status: "ask", text: left } : leaveSend(mail);
+      }
       if (a.action === "use_screen") return { status: "need_screen", text: a.text || "", history };
 
       const sig = `${a.action}|${a.id ?? ""}|${a.text ?? ""}|${a.url ?? ""}|${a.keys ?? ""}`;
@@ -136,6 +175,14 @@ export async function runWebTask(
         bb("web", "graded_turn_in_held", { label: el.label.slice(0, 40), url: snap.url.slice(0, 80) });
         return { status: "ask", text: TURN_IN_LINE };
       }
+      // Email: the student presses Send, whatever was said.
+      if (a.action === "click" && el && sendsEmail(el.label, snap.url)) return leaveSend(mail);
+      if (a.action === "click" && !el && isMailSite(snap.url)) {
+        history.push(`([${a.id}] isn't on the page now, so it wasn't clicked. Pick from the list.)`); // (it could be Send)
+        break;
+      }
+      // (the page as it is now decides: the student may have come to their mail since he looked)
+      if (a.action === "key" && (await keyWouldSend(a.keys ?? "enter", a.id, isMailSite(snap.url)))) return leaveSend(mail);
       // Hard stop before anything that can't be taken back (Save on a calendar, Send, Submit, Buy...).
       const commit = a.action === "click" && el && !APPROVED.test(task) ? needsYes(el.label, snap.url) : null;
       if (commit) {
@@ -159,6 +206,7 @@ export async function runWebTask(
           case "type": {
             const res = await call<{ value?: string }>("type", { tabId: snap.tabId, id: a.id, text: a.text ?? "", clear: !!a.clear }, 8000);
             history.push(`Typed "${(a.text ?? "").slice(0, 80)}" into [${a.id}] "${el?.label ?? ""}" (box now ends with: "${(res?.value ?? "").slice(-60)}")`);
+            if (typedMail(snap, el?.label ?? "", a.text ?? "", res?.value)) mail.wrote = true;
             if (el) trace.push({ action: "type", el: describeEl(el), text: a.text ?? "", clear: !!a.clear });
             else traceOk = false;
             break;
@@ -196,12 +244,14 @@ export async function runWebTask(
           case "navigate":
             if (!a.url || !/^https?:\/\//.test(a.url)) throw new Error("Bad URL");
             await call("navigate", { tabId: snap.tabId, url: a.url }, 15000);
+            openedPage(mail, a.url);
             history.push(`Went to ${a.url}`);
             trace.push({ action: "navigate", url: a.url });
             newPage = true;
             break;
           case "new_tab":
             await call("new_tab", { url: a.url && /^https?:\/\//.test(a.url) ? a.url : undefined }, 15000);
+            openedPage(mail, a.url ?? "");
             history.push(`Opened a new tab${a.url ? " at " + a.url : ""}`);
             trace.push({ action: "new_tab", url: a.url });
             newPage = true;
@@ -232,6 +282,7 @@ export async function runWebTask(
             break;
         }
       } catch (e) {
+        if (e instanceof HandsOff) throw e;
         history.push(`(That didn't work: ${(e as Error).message}. Try something else.)`);
         bb("web", "action_failed", { action: a.action, error: (e as Error).message });
         break; // re-read the page before trying anything else
@@ -244,7 +295,7 @@ export async function runWebTask(
 }
 
 // ---------- muscle memory replay ----------
-type Replay = { ok: true } | { ok: false; at: number; why: "stopped" | "missing" | "risky" | "blocked" | "error"; text?: string };
+type Replay = { ok: true } | { ok: false; at: number; why: "stopped" | "missing" | "risky" | "blocked" | "error" | "mail"; text?: string };
 async function snapNow(): Promise<Snap | null> {
   try {
     return await call<Snap>("snapshot", {}, 8000);
@@ -271,7 +322,8 @@ async function replay(
   history: string[],
   onStep: (s: WebStep) => void,
   aborted: () => boolean,
-  pressKeys: (keys: string) => Promise<void>
+  pressKeys: (keys: string) => Promise<void>,
+  mail: Mail
 ): Promise<Replay> {
   const approved = APPROVED.test(task);
   for (let i = 0; i < steps.length; i++) {
@@ -290,6 +342,7 @@ async function replay(
           if (!s0) return { ok: false, at: i, why: "error" };
           await call("navigate", { tabId: s0.tabId, url }, 15000);
         }
+        openedPage(mail, url);
         history.push(`Went to ${url} (from memory)`);
         await sleep(500);
         continue;
@@ -308,6 +361,7 @@ async function replay(
         continue;
       }
       if (st.action === "key" && !st.el) {
+        if (await keyWouldSend(st.keys ?? "enter")) return { ok: false, at: i, why: "mail" };
         await activateApp("Google Chrome");
         await pressKeys(st.keys ?? "enter");
         history.push(`Pressed ${st.keys} (from memory)`);
@@ -320,6 +374,9 @@ async function replay(
       const blk = detectBlocker(found.snap);
       if (blk) return { ok: false, at: i, why: "blocked", text: blk.text };
       const { snap, el } = found;
+      // (a remembered step on Send, or a key that would press it: never from memory either)
+      if (st.action === "click" && sendsEmail(el.label, snap.url)) return { ok: false, at: i, why: "mail" };
+      if (st.action === "key" && isMailSite(snap.url) && (keySendsEmail(st.keys ?? "enter", el.label, snap.url) || (await keyWouldSend(st.keys ?? "enter", el.id, true)))) return { ok: false, at: i, why: "mail" };
       onStep({ say: st.action === "type" ? "Typing" : "Clicking", action: st.action === "type" ? "typing" : st.action, screenPt: screenPoint(snap, el.rect) });
       if (st.action === "click") {
         await call("click", { tabId: snap.tabId, id: el.id }, 12000);
@@ -327,7 +384,8 @@ async function replay(
         await sleep(250);
       } else if (st.action === "type") {
         const text = fill(st.text ?? "", values);
-        await call("type", { tabId: snap.tabId, id: el.id, text, clear: !!st.clear }, 8000);
+        const res = await call<{ value?: string }>("type", { tabId: snap.tabId, id: el.id, text, clear: !!st.clear }, 8000);
+        if (typedMail(snap, el.label, text, res?.value)) mail.wrote = true;
         history.push(`Typed "${text.slice(0, 80)}" into "${el.label}" (from memory)`);
       } else if (st.action === "key") {
         await call("focus_window", { tabId: snap.tabId }, 4000).catch(() => {});
@@ -338,6 +396,7 @@ async function replay(
         await sleep(600);
       }
     } catch (e) {
+      if (e instanceof HandsOff) throw e;
       bb("web", "recipe_step_failed", { at: i, error: (e as Error).message });
       return { ok: false, at: i, why: "error" };
     }

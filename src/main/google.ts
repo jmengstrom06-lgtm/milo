@@ -293,13 +293,6 @@ export async function gmailDeleteDraft(draftId: string) {
   }
   bb("google", "draft_removed", {});
 }
-/** Send a draft. Only ever called after the student says yes. */
-export async function gmailSendDraft(draftId: string) {
-  await g("https://gmail.googleapis.com/gmail/v1/users/me/drafts/send", { method: "POST", body: JSON.stringify({ id: draftId }) });
-  bb("google", "draft_sent", {});
-  return { ok: true };
-}
-
 // ---------- Docs + Drive ----------
 export async function docsCreate(title: string, text = "") {
   const d = await g<{ documentId: string }>("https://docs.googleapis.com/v1/documents", { method: "POST", body: JSON.stringify({ title }) });

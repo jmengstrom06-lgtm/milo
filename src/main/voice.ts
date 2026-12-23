@@ -56,15 +56,15 @@ async function cloudSpeak(
     });
     if (!res.ok) {
       const detail = await res.text();
-      console.warn(`[voice] ElevenLabs ${res.status}: ${detail.slice(0, 200)}`);
-      bb("voice", "elevenlabs_error", { status: res.status, detail: detail.slice(0, 400) });
+      console.warn(`[voice] ElevenLabs ${res.status} (${detail.length} chars)`); // (it can echo the line: never the words)
+      bb("voice", "elevenlabs_error", { status: res.status, chars: detail.length });
       if (/quota_exceeded|credits|quota|"limit"/i.test(detail)) return { ok: false, text: "quota" };
       return { ok: false, text: `voice-error-${res.status}` };
     }
     const buf = Buffer.from(await res.arrayBuffer());
     return { ok: true, audio: buf.toString("base64") };
   } catch (err) {
-    console.warn(`[voice] ${(err as Error).message}`);
+    console.warn(`[voice] ${(err as Error).name} (${text.length} chars)`);
     return { ok: false, text: "voice-network" };
   }
 }

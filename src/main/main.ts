@@ -50,7 +50,7 @@ import { isJob, lastJob, resumable, resumeJob, startJob, type JobDeps } from "./
 import { getProfile, setProfile, type Profile } from "./profile";
 import { usageToday, spentToday } from "./usage";
 import { awayWatch } from "./away";
-import { docsBatch, docsFull, docsNew, calendarAdd, calendarBusy, calendarDelete, calendarUpcoming, docsCreate, GoogleNotConnected, googleConnect, googleDisconnect, googleStatus, gmailDeleteDraft, gmailDraft, gmailSendDraft, gmailUnread, hasGmail, refreshGoogleConfig } from "./google";
+import { docsBatch, docsFull, docsNew, calendarAdd, calendarBusy, calendarDelete, calendarUpcoming, docsCreate, GoogleNotConnected, googleConnect, googleDisconnect, googleStatus, gmailDeleteDraft, gmailDraft, gmailUnread, hasGmail, refreshGoogleConfig } from "./google";
 import { activity, did, registerActivity, metrics } from "./activityLog";
 import { writePaper } from "./paper";
 import { homeWin, openHome, toHome } from "./home";
@@ -59,6 +59,8 @@ import { classFor, COLORS, loadClasses, saveClasses, SUBJECT_WORDS, type Klass }
 import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
+import { askAddressLine, draftsLine, OPEN_BLANK_LINE, readyLine, selfEmail, SEND_IS_YOURS, whoTo } from "./emailWho";
+import { cantTell, HandsOff, holdsDraft, isDesktopMail, isMailSite, isMailWindow, questionLeft, safeInMail, MAIL_SEND_LINE, type Window as ScreenWindow } from "./commit";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
@@ -94,7 +96,7 @@ import { locateLine, planLesson, regionMoved, type Again } from "./lessonParts";
 import { ReplayRecorder } from "./replayRecord";
 import { coarseW, fineW, follow, followStill, sameShape, startFollow, toGray, type Follow, type Found, type Gray, type Views } from "./pageFollow";
 import { LessonCache, problemKey, runFastLook, sameProblem, StepReader, type Located } from "./lookFast";
-import { models } from "./gateway";
+import { models, brainKeyRejected } from "./gateway";
 import { makeExam } from "./exam";
 import { transcribe } from "./ears";
 import { binaryPath, stopNative } from "./native";
@@ -120,7 +122,7 @@ import { setStudentContext, type StudentContext } from "./studentContext";
 import { checklist, problems, type FixKind, type Probe } from "./checkup";
 import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
-import { activeTab, frontWindow } from "./focus";
+import { activeTab, frontWindow, windowAt } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
 import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, type SweepItem, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
@@ -1280,7 +1282,12 @@ ipcMain.handle("milo:task", (_e, task: string) => doTask(String(task ?? "")));
 // ---------- jobs: long tasks that finish (jobs.ts) ----------
 let jobAbort = false;
 const jobDeps: JobDeps = {
-  doTask: (t) => doTask(t),
+  // (a job's steps are the AI's words: their instant keys are checked like any other key it chose)
+  doTask: async (t) => {
+    const r = await doTask(t, true);
+    return { ...r, wroteMail: taskMail.wrote };
+  },
+  mailInFront: () => mailInFront(),
   // What's on screen now. shot:false = just read the page (fast, free); shot:true = also a screenshot.
   look: async (opts = {}) => {
     const front = await frontApp().catch(() => "");
@@ -1410,33 +1417,45 @@ ipcMain.handle("milo:google-doc", async (_e, title: string, text?: string) => {
     return gerr(e);
   }
 });
-/** Draft only. Sending is a separate call, after the student's yes. */
-ipcMain.handle("milo:google-draft", async (_e, request: string) => {
+/** Milo writes it; the student presses Send. Never sends, and never uses an address the AI made up.
+ *  opts.blank: the student asked for it with no address. */
+ipcMain.handle("milo:google-draft", async (_e, request: string, opts?: { blank?: boolean }) => {
   try {
     const r = await composeEmail(String(request));
     if (!r.ok) return { ok: false, text: r.text };
-    if (!hasGmail()) {
-      // pilot: no Gmail access. Milo writes it and opens it in Gmail; the student checks it and hits Send.
-      const to = /@/.test(r.data.to) ? r.data.to : "";
-      const url = `https://mail.google.com/mail/?view=cm&fs=1${to ? `&to=${encodeURIComponent(to)}` : ""}&su=${encodeURIComponent(r.data.subject)}&body=${encodeURIComponent(r.data.body)}`;
+    const blank = !!opts?.blank;
+    const profile = getProfile();
+    const me = account();
+    const mine = selfEmail({ profile, account: me });
+    let to = "";
+    if (!blank) {
+      // only an address the student said, their own, or one from their mail
+      const who = whoTo({ request: String(request), to: r.data.to, name: profile.name, mine, own: [mine, profile.email, profile.school_email, me.guest ? "" : me.email], looked: !!r.data.looked });
+      if (!who.ok) return { ok: false, needAddress: who.needAddress, text: askAddressLine(who) };
+      to = who.to;
+    }
+    const said = to && to.toLowerCase() === mine.toLowerCase() ? "you" : to;
+    const { subject, body } = r.data;
+    if (blank || !hasGmail()) {
+      // pilot: no Gmail access. It opens in Gmail for the student to check and send.
+      const url = `https://mail.google.com/mail/?view=cm&fs=1${to ? `&to=${encodeURIComponent(to)}` : ""}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
       try {
         await ext("new_tab", { url }, 15000);
       } catch {
         await openUrl(url).catch(() => {});
       }
-      did({ kind: "email_draft", title: `Wrote an email to ${r.data.to}: "${r.data.subject}" (open in Gmail)`, link: url, noUndo: "It's open in Gmail, not sent. Close that window to throw it away.", proof: { level: "confirmed", how: "Opened it in Gmail, ready for you to check and send." } });
+      mailOpenedAt = Date.now();
+      did({ kind: "email_draft", title: `Wrote an email to ${to || "(no address yet)"}: "${subject}" (open in Gmail)`, link: url, noUndo: "It's open in Gmail, not sent. Close that window to throw it away.", proof: { level: "confirmed", how: "Opened it in Gmail, ready for you to check and send." } });
       track("email_compose_web", { to: !!to });
-      return { ok: true, link: url, linkLabel: "Open in Gmail", to: r.data.to, subject: r.data.subject, body: r.data.body, text: `I wrote it and opened it in Gmail${to ? "" : `. Add ${r.data.to}'s address`}. Check it and hit Send when you're ready.`, opened: true };
+      return { ok: true, opened: true, link: url, linkLabel: "Open in Gmail", to, subject, body, text: to ? readyLine(said) : OPEN_BLANK_LINE };
     }
-    if (!r.data.found) return { ok: false, needAddress: r.data.to, text: `I couldn't find ${r.data.to}'s email. What's their address?` };
-    const d = await gmailDraft(r.data);
-    draftEntries.set(d.draftId, did({ kind: "email_draft", title: `Wrote an email to ${r.data.to}: "${r.data.subject}" (in your drafts)`, link: d.link, undo: { type: "draft_delete", data: { draftId: d.draftId } } }));
-    return { ok: true, draftId: d.draftId, link: d.link, linkLabel: "Open draft", to: r.data.to, subject: r.data.subject, body: r.data.body, text: `I wrote an email to ${r.data.to}, subject "${r.data.subject}". It's in your drafts. Want me to send it?` };
+    const d = await gmailDraft({ to, subject, body });
+    did({ kind: "email_draft", title: `Wrote an email to ${to}: "${subject}" (in your drafts)`, link: d.link, undo: { type: "draft_delete", data: { draftId: d.draftId } } });
+    return { ok: true, link: d.link, linkLabel: "Open draft", to, subject, body, text: draftsLine(said) };
   } catch (e) {
     return gerr(e);
   }
 });
-const draftEntries = new Map<string, string>(); // draft id -> timeline entry (sending it makes it un-undoable)
 // ---------- Papers: plan, real sources, written live into a Google Doc ----------
 let paperRunning = false;
 let paperStop = false;
@@ -1840,17 +1859,8 @@ async function paperJob(ask: PaperAsk, course?: string, studentName?: string) {
     paperRunning = false;
   }
 }
-ipcMain.handle("milo:google-send", async (_e, draftId: string) => {
-  try {
-    await gmailSendDraft(String(draftId));
-    const entry = draftEntries.get(String(draftId));
-    if (entry) activity.update(entry, { kind: "email_sent", title: activity.list(300).find((x) => x.id === entry)?.title.replace(/^Wrote an email/, "Sent an email").replace(/ \(in your drafts\)$/, "") ?? "Sent an email", undo: undefined, noUndo: "Sent emails can't be unsent.", link: "https://mail.google.com/mail/u/0/#sent" });
-    else did({ kind: "email_sent", title: "Sent an email", noUndo: "Sent emails can't be unsent.", link: "https://mail.google.com/mail/u/0/#sent" });
-    return { ok: true, text: "Sent!", link: "https://mail.google.com/mail/u/0/#sent", linkLabel: "View in Gmail" };
-  } catch (e) {
-    return gerr(e);
-  }
-});
+// Milo never sends email: whoever asks gets the same answer.
+ipcMain.handle("milo:google-send", async () => ({ ok: false, text: SEND_IS_YOURS }));
 ipcMain.handle("milo:google-event-parse", async (_e, request: string) => {
   const r = await parseEvent(String(request)).catch((e) => ({ ok: false as const, text: (e as Error).message }));
   if (!r.ok) return { ok: false, text: r.text };
@@ -2295,9 +2305,68 @@ ipcMain.handle("milo:feed-connect", async (_e, given?: string) => {
   const r = await fetchFeed(url);
   return r.ok ? { ok: true as const, url, text: r.text } : { ok: false as const, reason: "bad_feed" as const, text: r.text };
 });
+// ---------- his hands stay out of the student's email ----------
+// Every click, typing and key that an AI aimed goes through clickAt, typeAt or keysAt: each looks at what is in front
+// right before it acts, and throws HandsOff (nothing is touched) when that is the student's mail.
+let mailOpenedAt = 0; // when he last opened an email draft or a mail page
+/** Email in the task that is running: has text really gone into one, was a mail page opened? */
+let taskMail = { wrote: false, opened: false };
+/** An address he opened himself. */
+function openedPage(url: string) {
+  if (isMailSite(url)) mailOpenedAt = Date.now();
+  if (holdsDraft(url)) taskMail.wrote = true;
+}
+async function inFront() {
+  const win = await frontWindow();
+  const app = win?.app || (await frontApp());
+  const tab = await activeTab(app);
+  return { app, title: win?.title || tab?.title || "", url: tab?.url ?? "", frame: win?.frame ?? null };
+}
+/** (a browser that can't be read is mail only in the 10 minutes after he opened a mail page in it) */
+function isMail(w: ScreenWindow) {
+  return isMailWindow(w) || (cantTell(w) && Date.now() - mailOpenedAt < 10 * 60e3);
+}
+async function mailInFront() {
+  return isMail(await inFront());
+}
+/** Stops at mail. `at` = where a click would land: outside the window in front it is judged by the window it hits. */
+async function keepOffMail(at?: { x: number; y: number }) {
+  const w = await inFront();
+  let mail = isMail(w);
+  const f = w.frame;
+  const inside = !!f && !!at && at.x >= f.x && at.x < f.x + f.w && at.y >= f.y && at.y < f.y + f.h;
+  // (Milo's own window lets the click through to what is behind it)
+  if (at && (!inside || /^(Electron|Milo)$/i.test(w.app)) && (!mail || f)) {
+    const menuBar = mail && at.y < screen.getPrimaryDisplay().workArea.y; // (the menu bar is the mail app's own)
+    const hit = menuBar ? null : await windowAt(at.x, at.y, w.app);
+    mail = menuBar || (!!hit && (isMail(hit) || (mail && hit.app === w.app && !hit.title)));
+  }
+  if (mail) {
+    bb("task", "mail_hands_off", { app: w.app, click: !!at });
+    throw new HandsOff();
+  }
+}
+async function clickAt(x: number, y: number, count = 1) {
+  await keepOffMail({ x, y });
+  await click(x, y, count);
+}
+async function typeAt(text: string) {
+  await keepOffMail();
+  await typeText(text);
+}
+async function keysAt(keys: string) {
+  if (!safeInMail(keys)) await keepOffMail();
+  await pressKeys(keys);
+}
+/** The Chrome helper's keys: it reads the page and stops at Send itself. They must only never reach a desktop mail app. */
+async function pageKeys(keys: string) {
+  if (isDesktopMail(await frontApp())) throw new HandsOff();
+  await pressKeys(keys);
+}
+
 /** One computer task, start to finish (instant commands, then the web helper, then screen mode).
  *  The job engine (jobs.ts) calls this for each step of a long task. */
-async function doTask(task: string) {
+async function doTask(task: string, byAI = false) {
   if (taskRunning) {
     // A new command replaces the old one (like a person would): stop it, then do this.
     taskAbort = true;
@@ -2307,6 +2376,7 @@ async function doTask(task: string) {
   }
   taskRunning = true;
   taskAbort = false;
+  taskMail = { wrote: false, opened: false };
   // Milo must never hold the keyboard while he works, or his typing lands in his own window.
   overlay?.setFocusable(false);
   overlay?.blur();
@@ -2314,6 +2384,7 @@ async function doTask(task: string) {
   const history: string[] = [];
   // His own click must go past his window. Only for the click itself, so Stop stays clickable while he thinks.
   const handClick = async (x: number, y: number, count?: number) => {
+    await keepOffMail({ x, y }); // (never inside the student's mail)
     handsBusy++;
     applyClickable();
     try {
@@ -2357,20 +2428,21 @@ async function doTask(task: string) {
         history.push(`Opened the ${q.app} app`);
         newTabJustOpened = false;
       } else if (q.kind === "url") {
-        if (newTabJustOpened) {
+        if (newTabJustOpened && !(await mailInFront())) {
           // Use the empty tab we just made instead of opening another one.
-          await pressKeys("cmd+l");
-          await typeText(q.url);
-          await pressKeys("enter");
+          await keysAt("cmd+l");
+          await typeAt(q.url);
+          await keysAt("enter");
           await sleep(1300);
         } else {
           await openUrl(q.url);
         }
+        openedPage(q.url);
         history.push(`Opened ${q.url} in the browser`);
         newTabJustOpened = false;
       } else if (q.kind === "type") {
         await sleep(250);
-        await typeText(q.text);
+        await typeAt(q.text);
         history.push(`Typed "${q.text.slice(0, 80)}"`);
         newTabJustOpened = false;
       } else if (q.kind === "quit") {
@@ -2386,7 +2458,8 @@ async function doTask(task: string) {
         // Keys go to the app you mean: make the browser the active app first (not just its window).
         const fr = await frontApp().catch(() => "");
         if (q.browser && fr) await activateApp(fr);
-        await pressKeys(q.keys);
+        // (the student's own "undo" or "next tab" is their key, in mail too: none of these can send)
+        await (byAI ? keysAt : pressKeys)(q.keys);
         history.push(`Pressed ${q.keys} (${q.say})`);
         newTabJustOpened = q.keys === "cmd+t";
         await sleep(q.keys === "cmd+n" ? 450 : 150);
@@ -2396,7 +2469,7 @@ async function doTask(task: string) {
     taskRunning = false;
     overlay?.setFocusable(true);
     globalShortcut.unregister("Escape");
-    return { ok: false, text: (err as Error).message };
+    return err instanceof HandsOff ? { ok: true, status: "done", text: err.message } : { ok: false, text: (err as Error).message };
   }
   if (quick.steps.length) {
     // Hand the rest back to the renderer: it decides if it's homework ("…and solve the problem")
@@ -2427,8 +2500,10 @@ async function doTask(task: string) {
         history,
         (st) => sendStep({ say: st.say, action: st.action, point: st.screenPt ? { x: st.screenPt.x - wa.x, y: st.screenPt.y - wa.y } : null }),
         () => taskAbort,
-        pressKeys
+        pageKeys,
+        taskMail
       );
+      if (taskMail.opened) mailOpenedAt = Date.now();
       if (w.status === "done" || w.status === "ask" || w.status === "stopped") return { ok: true, status: w.status, text: w.text, replayed: "replayed" in w ? !!w.replayed : false };
       // a sign-in, 2-step code or "are you human" check: the student's part
       if (w.status === "blocked") return { ok: true, status: "blocked", text: w.text };
@@ -2457,8 +2532,14 @@ async function doTask(task: string) {
           a.x !== undefined && a.y !== undefined ? { x: shot.bounds.x + a.x / k, y: shot.bounds.y + a.y / k } : null;
         const overlayPt = screenPt ? { x: screenPt.x - shot.workArea.x, y: screenPt.y - shot.workArea.y } : null;
 
-        if (a.action === "done") return { ok: true, status: "done", text: a.text || a.say || "Done." };
-        if (a.action === "ask") return { ok: true, status: "ask", text: a.text || a.say || "Should I go ahead?" };
+        if (a.action === "done" || a.action === "ask") {
+          const words = a.text || a.say || (a.action === "done" ? "Done." : "Should I go ahead?");
+          // Email: "ready" only when text of his is really in one, and then he never asks to send, nor says it was sent.
+          // If he wrote none, the planner's words stand, whatever they hold.
+          if (!taskMail.wrote) return { ok: true, status: a.action, text: words };
+          const left = a.action === "done" ? "" : (await mailInFront()) ? questionLeft(words) : words;
+          return left ? { ok: true, status: "ask", text: left } : { ok: true, status: "done", text: MAIL_SEND_LINE };
+        }
 
         // Don't repeat the exact same non-click action from the last round: it already happened.
         const sig = `${a.action}|${a.app ?? ""}|${a.url ?? ""}|${a.keys ?? ""}|${a.text ?? ""}`;
@@ -2493,6 +2574,7 @@ async function doTask(task: string) {
           case "open_url":
             if (!a.url || !/^https?:\/\//.test(a.url)) throw new Error("Bad URL");
             await openUrl(a.url);
+            openedPage(a.url);
             history.push(`Opened ${a.url}`);
             changesScreen = true;
             break;
@@ -2512,12 +2594,12 @@ async function doTask(task: string) {
               await handClick(typeTarget.x, typeTarget.y);
               await sleep(200);
             }
-            await typeText(a.text ?? "");
+            await typeAt(a.text ?? "");
             history.push(`Typed "${(a.text ?? "").slice(0, 80)}"`);
             break;
           }
           case "key":
-            await pressKeys(a.keys ?? "");
+            await keysAt(a.keys ?? "");
             history.push(`Pressed ${a.keys}`);
             changesScreen = /^(enter|return|cmd\+(t|n|w|l|tab)|cmd\+shift\+t|ctrl\+tab)$/i.test((a.keys ?? "").trim());
             await sleep(changesScreen ? 500 : 120);
@@ -2536,7 +2618,8 @@ async function doTask(task: string) {
           // Keyboard-only steps after it (type the URL, press enter, cmd+n...) don't depend on where things
           // are on screen, so keep going. Anything that clicks a spot needs a fresh look first.
           const rest = r.data.slice(si + 1);
-          if (rest.length && rest.every((x) => ["type", "key", "wait", "done", "ask"].includes(x.action))) {
+          // (an address opens the same whatever is on screen: it follows its app at once)
+          if (rest.length && ((a.action === "open_app" && rest[0].action === "open_url") || rest.every((x) => ["type", "key", "wait", "done", "ask"].includes(x.action)))) {
             await sleep(a.action === "open_app" || a.action === "open_url" ? 900 : 450);
             continue;
           }
@@ -2547,6 +2630,8 @@ async function doTask(task: string) {
     }
     return { ok: true, status: "done", text: COULDNT.ranOut, unsure: true };
   } catch (err) {
+    // (the draft he opened already holds the text: it is ready, there is nothing to ask for)
+    if (err instanceof HandsOff) return { ok: true, status: "done", text: taskMail.wrote ? MAIL_SEND_LINE : err.message };
     return { ok: false, text: (err as Error).message };
   } finally {
     taskRunning = false;
@@ -2739,14 +2824,14 @@ ipcMain.handle(
     applyClickable();
     try {
       await sleep(60);
-      await click(item.screen.x, item.screen.y);
+      await clickAt(item.screen.x, item.screen.y);
       await sleep(item.kind === "type" ? 150 : item.kind === "select" ? 350 : 220); // let a radio/checkbox register before moving on
       if (item.kind === "select") {
         // a real menu jumps to what you type and Return picks it; a custom-drawn list ignores that and stays
         // open, so then find the option on screen and click it
-        await typeText(item.answer);
+        await typeAt(item.answer);
         await sleep(150);
-        await pressKeys("return");
+        await keysAt("return");
         await sleep(250);
         const cap = await captureScreen();
         let at: { x: number; y: number } | null = null;
@@ -2756,11 +2841,11 @@ ipcMain.handle(
           const k = small.k * cap.shot.pxPerPt;
           if (p) at = { x: cap.shot.bounds.x + p.x / k, y: cap.shot.bounds.y + p.y / k };
         }
-        if (at) await click(at.x, at.y);
+        if (at) await clickAt(at.x, at.y);
       }
       if (item.kind === "type") {
-        await pressKeys("cmd+a"); // replace anything already in the box
-        await typeText(item.answer);
+        await keysAt("cmd+a"); // replace anything already in the box
+        await typeAt(item.answer);
         await sleep(80);
       }
       return { ok: true };
@@ -3389,7 +3474,7 @@ async function probeCheckup(portal: string): Promise<Probe> {
   const signedIn = account().signedIn;
   const devKey = !!process.env.ANTHROPIC_API_KEY;
   const [aiServer, d2l, google, chromeRunning] = await Promise.all([
-    devKey || !signedIn
+    !signedIn
       ? Promise.resolve(null)
       : (async () => {
           // one miss right after the Mac wakes is normal (wifi still joining): try twice before calling it broken
@@ -3422,6 +3507,7 @@ async function probeCheckup(portal: string): Promise<Probe> {
     devKey,
     signedIn,
     aiServer,
+    keyRejected: brainKeyRejected(),
     portal,
     d2l,
     google,
