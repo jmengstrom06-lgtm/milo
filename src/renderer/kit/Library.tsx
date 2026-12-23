@@ -173,7 +173,11 @@ export default function Library({
     window.milo.lib.list({ classId: "all" }).then(setItems).catch(() => {});
     window.milo.kit.notes().then(setNotes).catch(() => {});
   };
-  useEffect(reload, []);
+  useEffect(() => {
+    reload();
+    // something came in from another Mac: a tap must open the newest copy (a study set carries the student's place)
+    return window.milo.onSyncNow((changed) => changed.includes("library") && reload());
+  }, []);
 
   const klass = (id: string | null) => classes.classes.find((c) => c.id === id) ?? null;
   const inClass = (r: Row) =>
@@ -368,7 +372,9 @@ export function SavedPill({ classes, classId, onMove, fresh }: { classes: Klass[
 export function RecentShelf({ app, cls, onOpen, onAll }: { app: LibApp; cls: Klass | null; onOpen: (item: LibItem) => void; onAll: () => void }) {
   const [items, setItems] = useState<LibItem[]>([]);
   useEffect(() => {
-    window.milo.lib.list({ classId: cls ? cls.id : "all", app }).then((xs) => setItems(xs.slice(0, 6))).catch(() => {});
+    const load = () => void window.milo.lib.list({ classId: cls ? cls.id : "all", app }).then((xs) => setItems(xs.slice(0, 6))).catch(() => {});
+    load();
+    return window.milo.onSyncNow((changed) => changed.includes("library") && load()); // as in Library above
   }, [app, cls?.id]);
   if (!items.length) return null;
   return (

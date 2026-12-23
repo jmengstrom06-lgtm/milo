@@ -89,6 +89,9 @@ export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown 
     persist();
     return items[i];
   }
+  // A study set is only saved again to keep the student's place in it. Deleted meanwhile (here or on another Mac):
+  // it stays deleted, it doesn't come back as a new, unfiled copy.
+  if (input.id && input.app === "study") return null;
   const item: LibItem = {
     id: `${input.app[0]}${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     classId: input.classId ?? null,
@@ -142,6 +145,7 @@ export function applyLibraryRows(rows: SyncRow[]): number {
   const items = all();
   let n = 0;
   for (const r of rows) {
+    if (r.id.startsWith("sm2:")) continue; // study memory rides on the same kind (studyStore.ts): not a library item, also when deleted
     const i = items.findIndex((x) => x.id === r.id);
     if (i >= 0 && items[i].updated >= r.updated) continue;
     if (r.deleted) {
