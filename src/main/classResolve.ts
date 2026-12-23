@@ -398,7 +398,7 @@ const isFiller = (t: string) => FILLER.has(t) || SMALL_TALK.has(t);
 /** Words that ask for something, or start one: never (the start of) a class's name on their own. */
 const ASKING = new Set([...REQUEST, ..."quizzes tests exams grade hw midterm final finals assignment assignments essay paper project discussion post professor teacher due today tomorrow now next last first practice problems open play read write show stop drop call check what when where who how why any all new his her him has had can see me real free".split(" ")]);
 /** Short forms that are not the start of the word they stand for. */
-const SHORT_FOR: Record<string, string> = { orgo: "organic", mgmt: "management", mktg: "marketing", acct: "accounting", us: "american", govt: "government", biz: "business", pysch: "psychology" };
+const SHORT_FOR: Record<string, string> = { orgo: "organic", mgmt: "management", mktg: "marketing", acct: "accounting", behaviour: "behavior", beginner: "beginning", us: "american", govt: "government", biz: "business", pysch: "psychology" };
 /** Words for a subject, his or not: with nothing else but these, a line that fits no class was meant as an answer. */
 const SUBJECTS = new Set([...Object.keys(NICK), ...ABBREV, ..."french german italian latin greek chinese japanese arabic portuguese russian korean asl literature algebra geometry precalculus arithmetic art music dance theater theatre film drama design architecture nursing nutrition kinesiology engineering robotics programming coding business law government politics political science journalism advertising education humanities ethics logic culture genetics ecology environmental criminal justice health writing composition speech rhetoric ballet painting drawing ceramics pottery photography graphics ranching fashion".split(" ")]);
 const SUBJECT_END = /^\w{2,}(ology|onomy|istry|graphy|sophy|nomics|matics|metry)$/;
@@ -542,11 +542,13 @@ function readAnswer<C extends ClassLike>(w: string[], courses: C[]): ClassAnswer
   const reads = said2.map((p) => read(p.w));
   if (reads.some((r) => r.kind === "other")) return { kind: "other" };
   if (!parts[parts.length - 1].w.length && back) return { kind: "open" };
+  if (parts.some((p) => p.not && p.w.join(" ") === "it")) return { kind: "miss", options: [] }; // "psych isn't it"
   for (let i = said2.length - 1; i >= 0; i--) {
     if (!said2[i].not) {
       if (reads[i].kind !== "open") return reads[i];
     } else if (reads[i].kind === "miss" && i === said2.length - 1) {
-      const two = split(said2[i].w);
+      // "not calc 1, comp 2" ends on comp 2; "not psych or chem" turns both down
+      const two = said2[i].w.some((t) => /^(or|nor|and)$/.test(t)) ? null : split(said2[i].w);
       if (two) return { kind: "class", course: two[1] };
     }
   }
