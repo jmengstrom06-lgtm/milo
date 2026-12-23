@@ -161,7 +161,9 @@ const GATE_LINES_TODAY = [
 ];
 describe("P1: the no-name gates are unchanged (drift guard)", () => {
   it("the gate sentences are word for word", () => {
-    expect(DO_NEEDS_NAME).toBe("To have me do it, say \u201cMilo, do it\u201d, or tap Do it.");
+    // (Dec 21 part A round 2, R2-3, deliberate: DO_NEEDS_NAME is reached by the reopened-mic gate, where "Milo" never makes a
+    // line sure, so it says press or tap only, in the same words as DO_NEEDS_PRESS. The old pin was the text with "Milo, do it".)
+    expect(DO_NEEDS_NAME).toBe("To have me do it, tap Do it for me, or press the mic and say do it for me.");
     expect(ANSWER_NEEDS_NAME).toBe("If that's your answer, say Milo, then your answer.");
     expect(read("src/renderer/App.tsx")).toContain('const SWEEP_NEEDS_NAME = "To have me do the whole sheet, say \u201cMilo\u201d first, or type it.";');
   });
@@ -549,5 +551,47 @@ describe("P7b: milo:sweep-step, sweep-read and sweep-drop are reached only from 
     const starts = lines.flatMap((l, i) => (/\brunSweep\(/.test(l) && !/const runSweep/.test(l) && !/^\s*(\/\/|\*)/.test(l) && !/\(runSweep\)/.test(l) ? [i] : []));
     expect(starts.length, "a new way to start a homework run needs a reviewer who attacks the gates").toBe(4);
     for (const i of starts) expect(lines.slice(Math.max(0, i - 20), i).join("\n"), lines[i].trim()).toContain("SWEEP_NEEDS_NAME");
+  });
+});
+
+// ======================================================================================================================
+// P1b (Dec 21 part A round 2, R2-3): no hint the reopened-mic gate can show says "Milo".
+// ======================================================================================================================
+// On a mic Milo reopened himself, "Milo" never makes a line sure, so every hint the gate or its handlers can show or
+// say tells the student to press or tap. These are the constants those paths reach, read from the source by name.
+// Left as they are on purpose (the brief's known list, not reached by the gate): CARD_GO_HOW, WAIT_NEEDS_NAME,
+// SWEEP_NEEDS_NAME, and with them CARD_CHANGED, BARGE_HINT and ANSWER_NEEDS_NAME (not reached by the gate either).
+describe("P1b: every hint the reopened-mic gate can show is press-only (no \"Milo\")", () => {
+  const stringConst = (file: string, name: string): string | null => {
+    const m = new RegExp(`(?:^|\\n)(?:export )?const ${name} = ("(?:[^"\\\\]|\\\\.)*")\\s*;`).exec(read(file));
+    return m ? (new Function(`return ${m[1]}`)() as string) : null;
+  };
+  const GATE_HINTS: [string, string][] = [
+    ["MISS_HINT", "src/renderer/listenFlow.ts"],
+    ["FREE_TEXT_HOW", "src/renderer/App.tsx"],
+    ["TASK_YES_HOW", "src/renderer/App.tsx"],
+    ["GOOGLE_YES_HOW", "src/renderer/App.tsx"],
+    ["CARD_CHANGE_HOW", "src/renderer/App.tsx"],
+    ["PICK_HOW", "src/renderer/App.tsx"],
+    ["ADDR_HOW", "src/renderer/App.tsx"],
+    ["DO_NEEDS_PRESS", "src/renderer/App.tsx"],
+    ["OPENING_SURE_DO", "src/main/lessonParts.ts"],
+    ["DO_NEEDS_NAME", "src/main/lessonDecider.ts"],
+  ];
+  it.each(GATE_HINTS)("%s exists and does not say Milo", (name, file) => {
+    const v = stringConst(file, name);
+    expect(v, `${file}: const ${name} = "..." not found`).not.toBeNull();
+    expect(v, `${name} says Milo: ${v}`).not.toMatch(/milo/i);
+    expect(v!.length, `${name} is a real sentence`).toBeGreaterThan(10);
+  });
+  it("every other hint constant that says Milo is on the known list (a new one must be signed off by a reviewer)", () => {
+    const KNOWN = new Set(["SWEEP_NEEDS_NAME", "CARD_CHANGED", "WAIT_NEEDS_NAME", "CARD_GO_HOW", "BARGE_HINT", "ANSWER_NEEDS_NAME"]);
+    const found: string[] = [];
+    for (const file of ["src/renderer/App.tsx", "src/main/lessonDecider.ts", "src/main/lessonParts.ts", "src/renderer/listenFlow.ts"]) {
+      for (const m of read(file).matchAll(/(?:^|\n)(?:export )?const ([A-Z][A-Z0-9_]*) = ("(?:[^"\\]|\\.)*")\s*;/g)) {
+        if (/milo/i.test(m[2])) found.push(m[1]);
+      }
+    }
+    expect(found.filter((n) => !KNOWN.has(n)), "string constants that tell the student to say Milo and are not on the known list").toEqual([]);
   });
 });

@@ -67,7 +67,7 @@ export type LessonDo =
   | { do: "leave" }; // not about this lesson: the usual road (another problem, research, close...; otherProblem says which problem was named)
 
 /** His line when "do it" came from a line that may not be the student's. */
-export const DO_NEEDS_NAME = "To have me do it, say “Milo, do it”, or tap Do it.";
+export const DO_NEEDS_NAME = "To have me do it, tap Do it for me, or press the mic and say do it for me.";
 /** His line when the router did not answer and the Mac can't be sure what was meant. */
 export const MISSED = "Sorry, I missed that. Say it one more time?";
 /** His line when someone talked over him in hands-free and the line was not for him (no "Milo" in it). Nothing

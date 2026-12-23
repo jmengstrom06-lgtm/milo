@@ -1,0 +1,2006 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`sure lines: a draft waiting > pressed: 'no' 1`] = `
+[
+  "setPendingCmd ["no",false,true]",
+  "route ["no"]",
+  "convo ["no","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","no"]",
+  "say ["Okay, I won't send it. It's still in your drafts."]",
+]
+`;
+
+exports[`sure lines: a draft waiting > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: a draft waiting > pressed: 'send it' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: a draft waiting > pressed: 'yes' 1`] = `
+[
+  "setPendingCmd ["yes",false,true]",
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "google_send ["d1"]",
+  "say ["Sent it."]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'actually open study' 1`] = `
+[
+  "setPendingCmd ["open study",false,true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'and my mail' 1`] = `
+[
+  "setPendingCmd ["open my notes and my mail",false,true]",
+  "route ["open my notes and my mail"]",
+  "convo ["open my notes and my mail","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes and my mail"]",
+  "getRoute ["open my notes and my mail"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'cancel' 1`] = `
+[
+  "cancelPending []",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'do it' 1`] = `
+[
+  "confirmPending [true,"open my notes"]",
+  "card_run ["open my notes",true]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'go ahead' 1`] = `
+[
+  "confirmPending [true,"open my notes"]",
+  "card_run ["open my notes",true]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'go' 1`] = `
+[
+  "confirmPending [true,"open my notes"]",
+  "card_run ["open my notes",true]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'my english folder' 1`] = `
+[
+  "setPendingCmd ["open my notes my english folder",false,true]",
+  "route ["open my notes my english folder"]",
+  "convo ["open my notes my english folder","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes my english folder"]",
+  "getRoute ["open my notes my english folder"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'no i meant open the dictionary' 1`] = `
+[
+  "setPendingCmd ["open the dictionary",false,true]",
+  "route ["open the dictionary"]",
+  "convo ["open the dictionary","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the dictionary"]",
+  "runTask ["open the dictionary",true]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'no' 1`] = `
+[
+  "cancelPending []",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'ok' 1`] = `
+[
+  "confirmPending [true,"open my notes"]",
+  "card_run ["open my notes",true]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'send it' 1`] = `
+[
+  "confirmPending [true,"open my notes"]",
+  "card_run ["open my notes",true]",
+]
+`;
+
+exports[`sure lines: a finished card > pressed: 'yes' 1`] = `
+[
+  "confirmPending [true,"open my notes"]",
+  "card_run ["open my notes",true]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'also the other one' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["open my notes also the other one",false,true]",
+  "route ["open my notes also the other one"]",
+  "convo ["open my notes also the other one","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes also the other one"]",
+  "getRoute ["open my notes also the other one"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'and my mail' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["open my notes and my mail",false,true]",
+  "route ["open my notes and my mail"]",
+  "convo ["open my notes and my mail","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes and my mail"]",
+  "getRoute ["open my notes and my mail"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'do it' 1`] = `
+[
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'go ahead' 1`] = `
+[
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'go' 1`] = `
+[
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'my mail' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["open my notes my mail",false,true]",
+  "route ["open my notes my mail"]",
+  "convo ["open my notes my mail","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes my mail"]",
+  "getRoute ["open my notes my mail"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'send it' 1`] = `
+[
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'so what about english' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["open my notes so what about english",false,true]",
+  "route ["open my notes so what about english"]",
+  "convo ["open my notes so what about english","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes so what about english"]",
+  "getRoute ["open my notes so what about english"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'start' 1`] = `
+[
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'stop' 1`] = `
+[
+  "route ["stop"]",
+  "convo ["stop","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","stop"]",
+  "milo ["milo.studyStop"]",
+  "hush []",
+  "milo ["milo.paperStop"]",
+  "stopTask []",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'then email it to sarah' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["open my notes then email it to sarah",false,true]",
+  "route ["open my notes then email it to sarah"]",
+  "convo ["open my notes then email it to sarah","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes then email it to sarah"]",
+  "getRoute ["open my notes then email it to sarah"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'to the english folder' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["open my notes to the english folder",false,true]",
+  "route ["open my notes to the english folder"]",
+  "convo ["open my notes to the english folder","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes to the english folder"]",
+  "getRoute ["open my notes to the english folder"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: a finished command 2 s ago > pressed: 'with the blue theme' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["open my notes with the blue theme",false,true]",
+  "route ["open my notes with the blue theme"]",
+  "convo ["open my notes with the blue theme","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes with the blue theme"]",
+  "getRoute ["open my notes with the blue theme"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: a finished command 10 s ago > pressed: 'and say i will be late' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["write an email to my professor about the lab and say i will be late",false,true]",
+  "route ["write an email to my professor about the lab and say i will be late"]",
+  "convo ["write an email to my professor about the lab and say i will be late","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","write an email to my professor about the lab and say i will be late"]",
+  "hush []",
+  "startDraft ["write an email to my professor about the lab and say i will be late"]",
+]
+`;
+
+exports[`sure lines: a finished command 10 s ago > pressed: 'do it' 1`] = `
+[
+  "route ["write an email to my professor about the lab"]",
+  "convo ["write an email to my professor about the lab","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","write an email to my professor about the lab"]",
+  "hush []",
+  "startDraft ["write an email to my professor about the lab"]",
+]
+`;
+
+exports[`sure lines: a finished command 10 s ago > pressed: 'go' 1`] = `
+[
+  "route ["write an email to my professor about the lab"]",
+  "convo ["write an email to my professor about the lab","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","write an email to my professor about the lab"]",
+  "hush []",
+  "startDraft ["write an email to my professor about the lab"]",
+]
+`;
+
+exports[`sure lines: a finished command 10 s ago > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: a finished command 10 s ago > pressed: 'so make it polite' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["write an email to my professor about the lab so make it polite",false,true]",
+  "route ["write an email to my professor about the lab so make it polite"]",
+  "convo ["write an email to my professor about the lab so make it polite","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","write an email to my professor about the lab so make it polite"]",
+  "hush []",
+  "startDraft ["write an email to my professor about the lab so make it polite"]",
+]
+`;
+
+exports[`sure lines: a finished command 10 s ago > pressed: 'what's next' 1`] = `
+[
+  "setPendingCmd ["what's next",false,true]",
+  "route ["what's next"]",
+  "convo ["what's next","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","what's next"]",
+  "milo ["milo.home.open"]",
+  "say ["Looking at your whole week. It's in Home base."]",
+]
+`;
+
+exports[`sure lines: a task asked > pressed: 'do it' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: a task asked > pressed: 'go ahead' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: a task asked > pressed: 'no' 1`] = `
+[
+  "route ["no"]",
+  "convo ["no","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","no"]",
+  "say ["No problem, I won't."]",
+]
+`;
+
+exports[`sure lines: a task asked > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: a task asked > pressed: 'yes' 1`] = `
+[
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "runTask ["On the screen, put dinner at 7 pm on my calendar\\n(The student said yes, go ahead with what you asked about.)"]",
+]
+`;
+
+exports[`sure lines: an unfinished card 1 s old > pressed: 'dictionary do it' 1`] = `
+[
+  "setPendingCmd ["open the dictionary",true,true]",
+  "route ["open the dictionary"]",
+  "convo ["open the dictionary","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the dictionary"]",
+  "runTask ["open the dictionary",true]",
+]
+`;
+
+exports[`sure lines: an unfinished card 1 s old > pressed: 'go' 1`] = `
+[
+  "confirmPending [true,"open the"]",
+  "card_run ["open the",true]",
+]
+`;
+
+exports[`sure lines: an unfinished card 1 s old > pressed: 'my notes go' 1`] = `
+[
+  "setPendingCmd ["open the my notes",true,true]",
+  "route ["open the my notes"]",
+  "convo ["open the my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the my notes"]",
+  "getRoute ["open the my notes"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: an unfinished card 1 s old > pressed: 'my notes' 1`] = `
+[
+  "setPendingCmd ["open the my notes",false,true]",
+  "route ["open the my notes"]",
+  "convo ["open the my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the my notes"]",
+  "getRoute ["open the my notes"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: an unfinished card 1 s old > pressed: 'stop' 1`] = `
+[
+  "cancelPending []",
+]
+`;
+
+exports[`sure lines: an unfinished card 7 s old > pressed: 'calendar' 1`] = `
+[
+  "setPendingCmd ["open the calendar",false,true]",
+  "route ["open the calendar"]",
+  "convo ["open the calendar","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the calendar"]",
+  "runTask ["open the calendar",true]",
+]
+`;
+
+exports[`sure lines: an unfinished card 7 s old > pressed: 'cancel' 1`] = `
+[
+  "cancelPending []",
+]
+`;
+
+exports[`sure lines: an unfinished card 7 s old > pressed: 'my notes' 1`] = `
+[
+  "setPendingCmd ["open the my notes",false,true]",
+  "route ["open the my notes"]",
+  "convo ["open the my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the my notes"]",
+  "getRoute ["open the my notes"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: an unfinished command 2 s ago > pressed: 'and biology too' 1`] = `
+[
+  "hush []",
+  "setPendingCmd ["open my chemistry and biology too",true,true]",
+  "route ["open my chemistry and biology too"]",
+  "convo ["open my chemistry and biology too","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my chemistry and biology too"]",
+  "getRoute ["open my chemistry and biology too"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: an unfinished command 2 s ago > pressed: 'go' 1`] = `
+[
+  "route ["open my chemistry and"]",
+  "convo ["open my chemistry and","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my chemistry and"]",
+  "runTask ["open my chemistry and",true]",
+]
+`;
+
+exports[`sure lines: an unfinished command 2 s ago > pressed: 'lab notes go' 1`] = `
+[
+  "hush []",
+  "setPendingCmd ["open my chemistry lab notes go",true,true]",
+  "route ["open my chemistry lab notes go"]",
+  "convo ["open my chemistry lab notes go","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my chemistry lab notes go"]",
+  "getRoute ["open my chemistry lab notes go"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: an unfinished command 2 s ago > pressed: 'lab notes' 1`] = `
+[
+  "hush []",
+  "setPendingCmd ["open my chemistry lab notes",true,true]",
+  "route ["open my chemistry lab notes"]",
+  "convo ["open my chemistry lab notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my chemistry lab notes"]",
+  "getRoute ["open my chemistry lab notes"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: an unfinished command 2 s ago > pressed: 'never mind' 1`] = `
+[
+  "hush []",
+  "setPendingCmd ["open my chemistry never mind",true,true]",
+  "route ["open my chemistry never mind"]",
+  "convo ["open my chemistry never mind","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my chemistry never mind"]",
+  "getRoute ["open my chemistry never mind"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: an unfinished command 2 s ago > pressed: 'open study' 1`] = `
+[
+  "hush []",
+  "setPendingCmd ["open my chemistry open study",true,true]",
+  "route ["open my chemistry open study"]",
+  "convo ["open my chemistry open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my chemistry open study"]",
+  "getRoute ["open my chemistry open study"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: an unfinished command 7 s ago > pressed: 'and biology too' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["open my chemistry and and biology too",false,true]",
+  "route ["open my chemistry and and biology too"]",
+  "convo ["open my chemistry and and biology too","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my chemistry and and biology too"]",
+  "getRoute ["open my chemistry and and biology too"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: an unfinished command 7 s ago > pressed: 'go' 1`] = `
+[
+  "route ["open my chemistry and"]",
+  "convo ["open my chemistry and","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my chemistry and"]",
+  "runTask ["open my chemistry and",true]",
+]
+`;
+
+exports[`sure lines: an unfinished command 7 s ago > pressed: 'lab notes' 1`] = `
+[
+  "stopTask []",
+  "hush []",
+  "setPendingCmd ["open my chemistry and lab notes",false,true]",
+  "route ["open my chemistry and lab notes"]",
+  "convo ["open my chemistry and lab notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my chemistry and lab notes"]",
+  "getRoute ["open my chemistry and lab notes"]",
+  "say ["Sorry, I missed that. Can you say it one more time?"]",
+]
+`;
+
+exports[`sure lines: his question > pressed: 'do it' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: his question > pressed: 'go ahead' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: his question > pressed: 'no thanks' 1`] = `
+[
+  "setPendingCmd ["no",true,true]",
+  "route ["no"]",
+  "convo ["no","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","no"]",
+  "getRoute ["no"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"no"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"no"}]]",
+]
+`;
+
+exports[`sure lines: his question > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: his question > pressed: 'sure' 1`] = `
+[
+  "setPendingCmd ["sure",false,true]",
+  "route ["sure"]",
+  "convo ["sure","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","sure"]",
+  "getRoute ["sure"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"sure"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"sure"}]]",
+]
+`;
+
+exports[`sure lines: his question > pressed: 'yes please' 1`] = `
+[
+  "setPendingCmd ["yes please",false,true]",
+  "route ["yes please"]",
+  "convo ["yes please","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","yes please"]",
+  "getRoute ["yes please"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"yes please"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"yes please"}]]",
+]
+`;
+
+exports[`sure lines: his question > pressed: 'yes' 1`] = `
+[
+  "setPendingCmd ["yes",false,true]",
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "getRoute ["yes"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"yes"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"yes"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'cite this in apa' 1`] = `
+[
+  "setPendingCmd ["cite this in apa",false,true]",
+  "route ["cite this in apa"]",
+  "convo ["cite this in apa","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","cite this in apa"]",
+  "bubble ["Making the citation…"]",
+  "milo ["milo.citePage","cite this in apa"]",
+  "say [""]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'do it' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'do my discussion post for bio' 1`] = `
+[
+  "setPendingCmd ["do my discussion post for bio",false,true]",
+  "route ["do my discussion post for bio"]",
+  "convo ["do my discussion post for bio","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","do my discussion post for bio"]",
+  "milo ["milo.rules.check","write","do my discussion post for bio"]",
+  "say ["Your syllabus rules for this class say no to that."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'email my professor about the lab' 1`] = `
+[
+  "setPendingCmd ["email my professor about the lab",false,true]",
+  "route ["email my professor about the lab"]",
+  "convo ["email my professor about the lab","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","email my professor about the lab"]",
+  "hush []",
+  "startDraft ["email my professor about the lab"]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'flag that' 1`] = `
+[
+  "runPending ["flag that",true]",
+  "route ["flag that"]",
+  "convo ["flag that","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","flag that"]",
+  "milo ["milo.flag","flag that"]",
+  "setFeedback [""]",
+  "bubble ["Flagged. I saved what just happened."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'go ahead' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'go' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'help me with this' 1`] = `
+[
+  "runPending ["help me with this",true]",
+  "route ["help me with this"]",
+  "convo ["help me with this","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","help me with this"]",
+  "say ["Let me look."]",
+  "milo ["milo.lookPrepare","help me with this"]",
+  "milo ["milo.suggest","help me with this"]",
+  "milo ["milo.lookPrepareDrop"]",
+  "say ["Here's what I can do with this."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'how did i do on exam 2' 1`] = `
+[
+  "setPendingCmd ["how did i do on exam 2",false,true]",
+  "route ["how did i do on exam 2"]",
+  "convo ["how did i do on exam 2","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","how did i do on exam 2"]",
+  "getRoute ["how did i do on exam 2"]",
+  "askClasses ["how did i do on exam 2"]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'how do i submit my essay' 1`] = `
+[
+  "setPendingCmd ["how do i submit my essay",false,true]",
+  "route ["how do i submit my essay"]",
+  "convo ["how do i submit my essay","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","how do i submit my essay"]",
+  "getRoute ["how do i submit my essay"]",
+  "askClasses ["how do i submit my essay"]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'make me a study set for chapter 3' 1`] = `
+[
+  "setPendingCmd ["make me a study set for chapter 3",false,true]",
+  "route ["make me a study set for chapter 3"]",
+  "convo ["make me a study set for chapter 3","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","make me a study set for chapter 3"]",
+  "getRoute ["make me a study set for chapter 3"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"make me a study set for chapter 3"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"make me a study set for chapter 3"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'mila open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'milo open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'move to the top left' 1`] = `
+[
+  "runPending ["move to the top left",true]",
+  "route ["move to the top left"]",
+  "convo ["move to the top left","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","move to the top left"]",
+  "getRoute ["move to the top left"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"move to the top left"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"move to the top left"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'my low, open my notes' 1`] = `
+[
+  "runPending ["open my notes",true]",
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'never mind' 1`] = `
+[
+  "bubble ["Okay, never mind."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'no' 1`] = `
+[
+  "setPendingCmd ["no",false,true]",
+  "route ["no"]",
+  "convo ["no","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","no"]",
+  "getRoute ["no"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"no"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"no"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'ok' 1`] = `
+[
+  "setPendingCmd ["ok",false,true]",
+  "route ["ok"]",
+  "convo ["ok","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","ok"]",
+  "getRoute ["ok"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"ok"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"ok"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'open my notes' 1`] = `
+[
+  "runPending ["open my notes",true]",
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'open sketch' 1`] = `
+[
+  "runPending ["open sketch",true]",
+  "route ["open sketch"]",
+  "convo ["open sketch","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open sketch"]",
+  "kit_open ["sketch","",null]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'open study milo' 1`] = `
+[
+  "setPendingCmd ["open study milo",false,true]",
+  "route ["open study milo"]",
+  "convo ["open study milo","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study milo"]",
+  "runTask ["open study milo",true]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'quit it' 1`] = `
+[
+  "setPendingCmd ["quit it",false,true]",
+  "route ["quit it"]",
+  "convo ["quit it","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","quit it"]",
+  "runTask ["quit it",true]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'read this chapter' 1`] = `
+[
+  "setPendingCmd ["read this chapter",false,true]",
+  "route ["read this chapter"]",
+  "convo ["read this chapter","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","read this chapter"]",
+  "hush []",
+  "milo ["milo.discussionClose"]",
+  "milo ["milo.setClickable",false]",
+  "bubble ["Getting the reading…"]",
+  "milo ["milo.readThis",{"ask":"read this chapter","portal":"https://portal.example.test"}]",
+  "say [""]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'repeat that' 1`] = `
+[
+  "route ["repeat that"]",
+  "convo ["repeat that","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","repeat that"]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'send it' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'set up my calendar backup' 1`] = `
+[
+  "setPendingCmd ["set up my calendar backup",false,true]",
+  "route ["set up my calendar backup"]",
+  "convo ["set up my calendar backup","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","set up my calendar backup"]",
+  "milo ["milo.d2lSubscribeUrl","https://portal.example.test"]",
+  "milo ["milo.d2lOpenChrome",{"ok":false,"failed":true,"text":"","rows":[],"kind":"none"}]",
+  "say ["Opened it in Chrome. Tap Reset, and I'll grab the link."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'slow down' 1`] = `
+[
+  "route ["slow down"]",
+  "convo ["slow down","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","slow down"]",
+  "setTalkSpeed [-1]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'start' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'stop' 1`] = `
+[
+  "route ["stop"]",
+  "convo ["stop","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","stop"]",
+  "milo ["milo.studyStop"]",
+  "hush []",
+  "milo ["milo.paperStop"]",
+  "stopTask []",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'sure' 1`] = `
+[
+  "setPendingCmd ["sure",false,true]",
+  "route ["sure"]",
+  "convo ["sure","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","sure"]",
+  "getRoute ["sure"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"sure"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"sure"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'take a note that the exam moved' 1`] = `
+[
+  "setPendingCmd ["take a note that the exam moved",false,true]",
+  "route ["take a note that the exam moved"]",
+  "convo ["take a note that the exam moved","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","take a note that the exam moved"]",
+  "getRoute ["take a note that the exam moved"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"take a note that the exam moved"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"take a note that the exam moved"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'talk faster' 1`] = `
+[
+  "route ["talk faster"]",
+  "convo ["talk faster","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","talk faster"]",
+  "setTalkSpeed [1]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'teach me how to do number 4' 1`] = `
+[
+  "runPending ["teach me how to do number 4",true]",
+  "route ["teach me how to do number 4"]",
+  "convo ["teach me how to do number 4","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","teach me how to do number 4"]",
+  "getRoute ["teach me how to do number 4"]",
+  "milo ["milo.regionClear"]",
+  "hush []",
+  "bubble ["On it. Let me see…"]",
+  "milo ["milo.look","do","teach me how to do number 4",null,null,{"stream":true}]",
+  "hush []",
+  "say ["",{"minMs":4000}]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'thanks' 1`] = `
+[
+  "setPendingCmd ["thanks",false,true]",
+  "route ["thanks"]",
+  "convo ["thanks","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","thanks"]",
+  "getRoute ["thanks"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"thanks"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"thanks"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'what can you do' 1`] = `
+[
+  "runPending ["what can you do",true]",
+  "route ["what can you do"]",
+  "convo ["what can you do","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","what can you do"]",
+  "say ["Here's what I can open."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'what do i need on the final for a b in stats' 1`] = `
+[
+  "setPendingCmd ["what do i need on the final for a b in stats",false,true]",
+  "route ["what do i need on the final for a b in stats"]",
+  "convo ["what do i need on the final for a b in stats","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","what do i need on the final for a b in stats"]",
+  "hush []",
+  "bubble ["Checking your grades…"]",
+  "milo ["milo.forecast",{"course":"stats","letter":"B","exam":"final","portal":"https://portal.example.test"}]",
+  "say [""]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'what time is it' 1`] = `
+[
+  "setPendingCmd ["what time is it",false,true]",
+  "route ["what time is it"]",
+  "convo ["what time is it","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","what time is it"]",
+  "getRoute ["what time is it"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"what time is it"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"what time is it"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'what's due this week' 1`] = `
+[
+  "runPending ["what's due this week",true]",
+  "route ["what's due this week"]",
+  "convo ["what's due this week","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","what's due this week"]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'what's on my screen' 1`] = `
+[
+  "setPendingCmd ["what's on my screen",false,true]",
+  "route ["what's on my screen"]",
+  "convo ["what's on my screen","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","what's on my screen"]",
+  "getRoute ["what's on my screen"]",
+  "say ["Let me look."]",
+  "milo ["milo.lookPrepare","what's on my screen"]",
+  "milo ["milo.suggest","what's on my screen"]",
+  "milo ["milo.lookPrepareDrop"]",
+  "say ["Here's what I can do with this."]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'who won the 1920 election' 1`] = `
+[
+  "setPendingCmd ["who won the 1920 election",false,true]",
+  "route ["who won the 1920 election"]",
+  "convo ["who won the 1920 election","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","who won the 1920 election"]",
+  "getRoute ["who won the 1920 election"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"who won the 1920 election"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"who won the 1920 election"}]]",
+]
+`;
+
+exports[`sure lines: idle > pressed: 'yes' 1`] = `
+[
+  "setPendingCmd ["yes",false,true]",
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "getRoute ["yes"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"yes"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"yes"}]]",
+]
+`;
+
+exports[`sure lines: research 2 s ago > pressed: 'about the electoral college' 1`] = `
+[
+  "research ["who won the 1920 election. about the electoral college",true,true]",
+]
+`;
+
+exports[`sure lines: research 2 s ago > pressed: 'and also the 1930s' 1`] = `
+[
+  "research ["who won the 1920 election. and also the 1930s",true,true]",
+]
+`;
+
+exports[`sure lines: research 2 s ago > pressed: 'and include the losing side' 1`] = `
+[
+  "research ["who won the 1920 election. and include the losing side",true,true]",
+]
+`;
+
+exports[`sure lines: research 2 s ago > pressed: 'especially the popular vote' 1`] = `
+[
+  "research ["who won the 1920 election. especially the popular vote",true,true]",
+]
+`;
+
+exports[`sure lines: research 2 s ago > pressed: 'go' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: research 2 s ago > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: research 2 s ago > pressed: 'thanks' 1`] = `
+[
+  "setPendingCmd ["thanks",false,true]",
+  "route ["thanks"]",
+  "convo ["thanks","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","thanks"]",
+  "getRoute ["thanks"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"thanks"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"thanks"}]]",
+]
+`;
+
+exports[`sure lines: the backup offer > pressed: 'no' 1`] = `
+[
+  "setPendingCmd ["no",false,true]",
+  "route ["no"]",
+  "convo ["no","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","no"]",
+  "say ["No problem. Say “set up my calendar backup” anytime."]",
+]
+`;
+
+exports[`sure lines: the backup offer > pressed: 'not now' 1`] = `
+[
+  "setPendingCmd ["not now",false,true]",
+  "route ["not now"]",
+  "convo ["not now","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","not now"]",
+  "say ["No problem. Say “set up my calendar backup” anytime."]",
+]
+`;
+
+exports[`sure lines: the backup offer > pressed: 'ok go' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: the backup offer > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: the backup offer > pressed: 'yes' 1`] = `
+[
+  "setPendingCmd ["yes",false,true]",
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "milo ["milo.d2lSubscribeUrl","https://portal.example.test"]",
+  "milo ["milo.d2lOpenChrome",{"ok":false,"failed":true,"text":"","rows":[],"kind":"none"}]",
+  "say ["Opened it in Chrome. Tap Reset, and I'll grab the link."]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'do it for me' 1`] = `
+[
+  "setPendingCmd ["do it for me",false,true]",
+  "route ["do it for me"]",
+  "convo ["do it for me","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","do it for me"]",
+  "doItForMe [{"title":"Essay 2","course":"ENGL 10803","due":"Friday"}]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'go ahead' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'help me' 1`] = `
+[
+  "setPendingCmd ["help me",false,true]",
+  "route ["help me"]",
+  "convo ["help me","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","help me"]",
+  "startHomework ["Essay 2 ENGL 10803",true,{"target":"","here":false},{"title":"Essay 2","course":"ENGL 10803","due":"Friday"}]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'not now' 1`] = `
+[
+  "setPendingCmd ["not now",false,true]",
+  "route ["not now"]",
+  "convo ["not now","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","not now"]",
+  "say ["No problem. Say “start my homework” whenever you're ready."]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'ok' 1`] = `
+[
+  "setPendingCmd ["ok",false,true]",
+  "route ["ok"]",
+  "convo ["ok","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","ok"]",
+  "startHomework ["Essay 2 ENGL 10803",true,{"target":"","here":false},{"title":"Essay 2","course":"ENGL 10803","due":"Friday"}]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'start' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'sure' 1`] = `
+[
+  "setPendingCmd ["sure",false,true]",
+  "route ["sure"]",
+  "convo ["sure","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","sure"]",
+  "startHomework ["Essay 2 ENGL 10803",true,{"target":"","here":false},{"title":"Essay 2","course":"ENGL 10803","due":"Friday"}]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'teach me first' 1`] = `
+[
+  "setPendingCmd ["teach me first",false,true]",
+  "route ["teach me first"]",
+  "convo ["teach me first","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","teach me first"]",
+  "teachFirst [{"title":"Essay 2","course":"ENGL 10803","due":"Friday"}]",
+]
+`;
+
+exports[`sure lines: the homework offer > pressed: 'yes' 1`] = `
+[
+  "setPendingCmd ["yes",false,true]",
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "startHomework ["Essay 2 ENGL 10803",true,{"target":"","here":false},{"title":"Essay 2","course":"ENGL 10803","due":"Friday"}]",
+]
+`;
+
+exports[`sure lines: the paper review > pressed: 'accept' 1`] = `
+[
+  "setPendingCmd ["accept",false,true]",
+  "route ["accept"]",
+  "convo ["accept","https://portal.example.test",true]",
+  "paperAccept []",
+]
+`;
+
+exports[`sure lines: the paper review > pressed: 'looks good' 1`] = `
+[
+  "setPendingCmd ["looks good",false,true]",
+  "route ["looks good"]",
+  "convo ["looks good","https://portal.example.test",true]",
+  "paperAccept []",
+]
+`;
+
+exports[`sure lines: the paper review > pressed: 'no wait add a conclusion' 1`] = `
+[
+  "setPendingCmd ["no wait add a conclusion",false,true]",
+  "route ["no wait add a conclusion"]",
+  "convo ["no wait add a conclusion","https://portal.example.test",true]",
+  "say ["Okay, I left your paper as it was."]",
+]
+`;
+
+exports[`sure lines: the paper review > pressed: 'no' 1`] = `
+[
+  "setPendingCmd ["no",false,true]",
+  "route ["no"]",
+  "convo ["no","https://portal.example.test",true]",
+  "say ["Okay, I left your paper as it was."]",
+]
+`;
+
+exports[`sure lines: the paper review > pressed: 'save it to word' 1`] = `
+[
+  "setPendingCmd ["save it to word",false,true]",
+  "route ["save it to word"]",
+  "convo ["save it to word","https://portal.example.test",true]",
+  "paperAccept []",
+]
+`;
+
+exports[`sure lines: the paper review > pressed: 'yes' 1`] = `
+[
+  "setPendingCmd ["yes",false,true]",
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",true]",
+  "paperAccept []",
+]
+`;
+
+exports[`sure lines: the set choice > pressed: 'go ahead' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: the set choice > pressed: 'nonstop' 1`] = `
+[
+  "setPendingCmd ["nonstop",false,true]",
+  "route ["nonstop"]",
+  "convo ["nonstop","https://portal.example.test",true]",
+  "startProblems [{"waiting":true,"choosing":true,"nonstop":false,"i":0,"problems":[{"label":"1"},{"label":"2"},{"label":"3"}]},true]",
+]
+`;
+
+exports[`sure lines: the set choice > pressed: 'ok' 1`] = `
+[
+  "setPendingCmd ["ok",false,true]",
+  "route ["ok"]",
+  "convo ["ok","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","ok"]",
+  "getRoute ["ok"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"ok"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"ok"}]]",
+]
+`;
+
+exports[`sure lines: the set choice > pressed: 'one at a time' 1`] = `
+[
+  "setPendingCmd ["one at a time",false,true]",
+  "route ["one at a time"]",
+  "convo ["one at a time","https://portal.example.test",true]",
+  "startProblems [{"waiting":true,"choosing":true,"nonstop":false,"i":0,"problems":[{"label":"1"},{"label":"2"},{"label":"3"}]},false]",
+]
+`;
+
+exports[`sure lines: the set choice > pressed: 'open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: the set choice > pressed: 'start' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: the set choice > pressed: 'sure' 1`] = `
+[
+  "setPendingCmd ["sure",false,true]",
+  "route ["sure"]",
+  "convo ["sure","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","sure"]",
+  "getRoute ["sure"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"sure"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"sure"}]]",
+]
+`;
+
+exports[`sure lines: the set choice > pressed: 'the first one' 1`] = `
+[
+  "setPendingCmd ["the first one",false,true]",
+  "route ["the first one"]",
+  "convo ["the first one","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","the first one"]",
+  "getRoute ["the first one"]",
+  "say ["Let me look."]",
+  "milo ["milo.lookPrepare","the first one"]",
+  "milo ["milo.suggest","the first one"]",
+  "milo ["milo.lookPrepareDrop"]",
+  "say ["Here's what I can do with this."]",
+]
+`;
+
+exports[`sure lines: the set choice > pressed: 'yes' 1`] = `
+[
+  "setPendingCmd ["yes",false,true]",
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "getRoute ["yes"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"yes"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"yes"}]]",
+]
+`;
+
+exports[`sure lines: the set waiting > pressed: 'do the rest' 1`] = `
+[
+  "setPendingCmd ["do the rest",false,true]",
+  "route ["do the rest"]",
+  "convo ["do the rest","https://portal.example.test",true]",
+  "problemsGo [1]",
+]
+`;
+
+exports[`sure lines: the set waiting > pressed: 'go ahead' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: the set waiting > pressed: 'go' 1`] = `
+[
+  "bubble ["Tell me what to do first, then say go."]",
+]
+`;
+
+exports[`sure lines: the set waiting > pressed: 'keep going' 1`] = `
+[
+  "setPendingCmd ["keep going",false,true]",
+  "route ["keep going"]",
+  "convo ["keep going","https://portal.example.test",true]",
+  "problemsGo [1]",
+]
+`;
+
+exports[`sure lines: the set waiting > pressed: 'next' 1`] = `
+[
+  "setPendingCmd ["next",false,true]",
+  "route ["next"]",
+  "convo ["next","https://portal.example.test",true]",
+  "problemsGo [1]",
+]
+`;
+
+exports[`sure lines: the set waiting > pressed: 'ok' 1`] = `
+[
+  "setPendingCmd ["ok",false,true]",
+  "route ["ok"]",
+  "convo ["ok","https://portal.example.test",true]",
+  "problemsGo [1]",
+]
+`;
+
+exports[`sure lines: the set waiting > pressed: 'that's enough' 1`] = `
+[
+  "setPendingCmd ["that's enough",false,true]",
+  "route ["that's enough"]",
+  "convo ["that's enough","https://portal.example.test",true]",
+  "say ["Okay, stopping here."]",
+]
+`;
+
+exports[`sure lines: the set waiting > pressed: 'yes' 1`] = `
+[
+  "setPendingCmd ["yes",false,true]",
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",true]",
+  "problemsGo [1]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > name confirmed: 'Mila, open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > name confirmed: 'Milo, and my mail' 1`] = `
+[
+  "setPendingCmd ["and my mail",false,true]",
+  "route ["and my mail"]",
+  "convo ["my mail","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","my mail"]",
+  "getRoute ["my mail"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"my mail"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"my mail"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > name confirmed: 'Milo, go' 1`] = `
+[
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > name confirmed: 'Milo, open study' 1`] = `
+[
+  "runPending ["open study",true]",
+  "route ["open study"]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > name confirmed: 'Milo, yes' 1`] = `
+[
+  "setPendingCmd ["yes",false,true]",
+  "route ["yes"]",
+  "convo ["yes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "getRoute ["yes"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"yes"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"yes"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a draft waiting: '(w) => void (w.env.pendingGoogle.current = { kind: "send", draftId: "d1", at: Date.now() - 2e3 }, (0,__vite_ssr_import_1__.hisLine)(w, "Want me to send it?", 2e3))' 1`] = `
+[
+  "route ["yes",false]",
+  "convo ["yes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "google_send ["d1"]",
+  "say ["Sent it."]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a draft waiting: '(w) => void (w.env.pendingGoogle.current = { kind: "send", draftId: "d1", at: Date.now() - 2e3 }, (0,__vite_ssr_import_1__.hisLine)(w, "Want me to send it?", 2e3))' 2`] = `
+[
+  "route ["send it",false]",
+  "convo ["send it","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","send it"]",
+  "google_send ["d1"]",
+  "say ["Sent it."]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a finished card: '(w) => {
+  w.pendingRef.current = { text, sure, needsOk: false, unfinished, started: Date.now() - ageMs };
+}' 1`] = `
+[
+  "route ["go",false]",
+  "convo ["go","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","go"]",
+  "getRoute ["go"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"go"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"go"}]]",
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a finished card: '(w) => {
+  w.pendingRef.current = { text, sure, needsOk: false, unfinished, started: Date.now() - ageMs };
+}' 2`] = `
+[
+  "route ["go ahead",false]",
+  "convo ["go ahead","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","go ahead"]",
+  "getRoute ["go ahead"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"go ahead"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"go ahead"}]]",
+  "route ["open my notes"]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a finished command 2 s ago: '(w) => {
+  w.env.lastCommand = { current: text };
+  w.env.lastCommandAt.current = Date.now() - ageMs;
+  w.env.lastCommandSure.current = sure;
+  w.env.lastRun.current = { text, at: Date.now() - ageMs, sure };
+  w.env.workingRef = { current: true };
+}' 1`] = `
+[
+  "route ["and my mail",false]",
+  "convo ["my mail","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","my mail"]",
+  "getRoute ["my mail"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"my mail"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"my mail"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a finished command 2 s ago: '(w) => {
+  w.env.lastCommand = { current: text };
+  w.env.lastCommandAt.current = Date.now() - ageMs;
+  w.env.lastCommandSure.current = sure;
+  w.env.lastRun.current = { text, at: Date.now() - ageMs, sure };
+  w.env.workingRef = { current: true };
+}' 2`] = `
+[
+  "route ["so what about english",false]",
+  "convo ["what about english","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","what about english"]",
+  "getRoute ["what about english"]",
+  "hush []",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a finished command 10 s ago: '(w) => {
+  w.env.lastCommand = { current: text };
+  w.env.lastCommandAt.current = Date.now() - ageMs;
+  w.env.lastCommandSure.current = sure;
+  w.env.lastRun.current = { text, at: Date.now() - ageMs, sure };
+  w.env.workingRef = { current: true };
+}' 1`] = `
+[
+  "route ["and say i will be late",false]",
+  "convo ["say i will be late","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","say i will be late"]",
+  "getRoute ["say i will be late"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"say i will be late"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"say i will be late"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a finished command 10 s ago: '(w) => {
+  w.env.lastCommand = { current: text };
+  w.env.lastCommandAt.current = Date.now() - ageMs;
+  w.env.lastCommandSure.current = sure;
+  w.env.lastRun.current = { text, at: Date.now() - ageMs, sure };
+  w.env.workingRef = { current: true };
+}' 2`] = `
+[
+  "route ["so make it polite",false]",
+  "convo ["make it polite","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","make it polite"]",
+  "getRoute ["make it polite"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"make it polite"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"make it polite"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a task asked: '(w) => void (w.env.pendingTask.current = __vite_ssr_import_2__.TASK, w.env.taskAskAt.current = Date.now() - 2e3, (0,__vite_ssr_import_1__.hisLine)(w, "Should I add it?", 2e3))' 1`] = `
+[
+  "route ["yes",false]",
+  "convo ["yes","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "runTask ["On the screen, put dinner at 7 pm on my calendar\\n(The student said yes, go ahead with what you asked about.)"]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, a task asked: '(w) => void (w.env.pendingTask.current = __vite_ssr_import_2__.TASK, w.env.taskAskAt.current = Date.now() - 2e3, (0,__vite_ssr_import_1__.hisLine)(w, "Should I add it?", 2e3))' 2`] = `
+[
+  "route ["go ahead",false]",
+  "convo ["go ahead","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","go ahead"]",
+  "runTask ["On the screen, put dinner at 7 pm on my calendar\\n(The student said yes, go ahead with what you asked about.)"]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, an unfinished card 1 s old: '(w) => {
+  w.pendingRef.current = { text, sure, needsOk: false, unfinished, started: Date.now() - ageMs };
+}' 1`] = `
+[
+  "route ["my notes",false]",
+  "convo ["my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","my notes"]",
+  "getRoute ["my notes"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"my notes"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"my notes"}]]",
+  "route ["open the"]",
+  "convo ["open the","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the"]",
+  "runTask ["open the",true]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, an unfinished card 1 s old: '(w) => {
+  w.pendingRef.current = { text, sure, needsOk: false, unfinished, started: Date.now() - ageMs };
+}' 2`] = `
+[
+  "route ["my notes go",false]",
+  "convo ["my notes go","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","my notes go"]",
+  "getRoute ["my notes go"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"my notes go"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"my notes go"}]]",
+  "route ["open the"]",
+  "convo ["open the","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the"]",
+  "runTask ["open the",true]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, an unfinished card 7 s old: '(w) => {
+  w.pendingRef.current = { text, sure, needsOk: false, unfinished, started: Date.now() - ageMs };
+}' 1`] = `
+[
+  "route ["my notes",false]",
+  "convo ["my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","my notes"]",
+  "getRoute ["my notes"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"my notes"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"my notes"}]]",
+  "route ["open the"]",
+  "convo ["open the","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the"]",
+  "runTask ["open the",true]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, an unfinished card 7 s old: '(w) => {
+  w.pendingRef.current = { text, sure, needsOk: false, unfinished, started: Date.now() - ageMs };
+}' 2`] = `
+[
+  "route ["calendar",false]",
+  "convo ["calendar","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","calendar"]",
+  "getRoute ["calendar"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"calendar"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"calendar"}]]",
+  "route ["open the"]",
+  "convo ["open the","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open the"]",
+  "runTask ["open the",true]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, an unfinished command 2 s ago: '(w) => {
+  w.env.lastCommand = { current: text };
+  w.env.lastCommandAt.current = Date.now() - ageMs;
+  w.env.lastCommandSure.current = sure;
+  w.env.lastRun.current = { text, at: Date.now() - ageMs, sure };
+  w.env.workingRef = { current: true };
+}' 1`] = `
+[
+  "route ["lab notes",false]",
+  "convo ["lab notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","lab notes"]",
+  "getRoute ["lab notes"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"lab notes"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"lab notes"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, an unfinished command 2 s ago: '(w) => {
+  w.env.lastCommand = { current: text };
+  w.env.lastCommandAt.current = Date.now() - ageMs;
+  w.env.lastCommandSure.current = sure;
+  w.env.lastRun.current = { text, at: Date.now() - ageMs, sure };
+  w.env.workingRef = { current: true };
+}' 2`] = `
+[
+  "route ["lab notes go",false]",
+  "convo ["lab notes go","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","lab notes go"]",
+  "getRoute ["lab notes go"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"lab notes go"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"lab notes go"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, an unfinished command 7 s ago: '(w) => {
+  w.env.lastCommand = { current: text };
+  w.env.lastCommandAt.current = Date.now() - ageMs;
+  w.env.lastCommandSure.current = sure;
+  w.env.lastRun.current = { text, at: Date.now() - ageMs, sure };
+  w.env.workingRef = { current: true };
+}' 1`] = `
+[
+  "route ["lab notes",false]",
+  "convo ["lab notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","lab notes"]",
+  "getRoute ["lab notes"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"lab notes"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"lab notes"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, an unfinished command 7 s ago: '(w) => {
+  w.env.lastCommand = { current: text };
+  w.env.lastCommandAt.current = Date.now() - ageMs;
+  w.env.lastCommandSure.current = sure;
+  w.env.lastRun.current = { text, at: Date.now() - ageMs, sure };
+  w.env.workingRef = { current: true };
+}' 2`] = `
+[
+  "route ["and biology too",false]",
+  "convo ["biology too","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","biology too"]",
+  "getRoute ["biology too"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"biology too"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"biology too"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, his question: '(w) => (0,__vite_ssr_import_1__.hisLine)(w, "Want me to draft it?", 2e3)' 1`] = `
+[
+  "route ["yes",false]",
+  "convo ["yes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","yes"]",
+  "getRoute ["yes"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"yes"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"yes"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, his question: '(w) => (0,__vite_ssr_import_1__.hisLine)(w, "Want me to draft it?", 2e3)' 2`] = `
+[
+  "route ["yes please",false]",
+  "convo ["yes please","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","yes please"]",
+  "getRoute ["yes please"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"yes please"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"yes please"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, idle: 'undefined' 1`] = `
+[
+  "route ["open study",false]",
+  "convo ["open study","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open study"]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, idle: 'undefined' 2`] = `
+[
+  "route ["open my notes",false]",
+  "convo ["open my notes","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","open my notes"]",
+  "kit_open ["notes","",null]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, research 2 s ago: '(w) => {
+  w.env.researchStart.current = { q, at: Date.now() - ageMs, sure };
+}' 1`] = `
+[
+  "route ["and also the 1930s",false]",
+  "convo ["also the 1930s","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","also the 1930s"]",
+  "getRoute ["also the 1930s"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"also the 1930s"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"also the 1930s"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, research 2 s ago: '(w) => {
+  w.env.researchStart.current = { q, at: Date.now() - ageMs, sure };
+}' 2`] = `
+[
+  "route ["and include the losing side",false]",
+  "convo ["include the losing side","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","include the losing side"]",
+  "getRoute ["include the losing side"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"include the losing side"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"include the losing side"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the backup offer: '(w) => void (w.env.feedOfferRef.current = { portal: "https://portal.example.test", at: Date.now() - 2e3 }, (0,__vite_ssr_import_1__.hisLine)(w, "Want me to set up a calendar backup?", 2e3))' 1`] = `
+[
+  "route ["not now",false]",
+  "convo ["not now","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","not now"]",
+  "say ["No problem. Say “set up my calendar backup” anytime."]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the backup offer: '(w) => void (w.env.feedOfferRef.current = { portal: "https://portal.example.test", at: Date.now() - 2e3 }, (0,__vite_ssr_import_1__.hisLine)(w, "Want me to set up a calendar backup?", 2e3))' 2`] = `
+[
+  "route ["no",false]",
+  "convo ["no","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","no"]",
+  "say ["No problem. Say “set up my calendar backup” anytime."]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the homework offer: '(w) => void (w.env.offerRef.current = { mode: "full", at: Date.now() - 2e3, item: __vite_ssr_import_2__.ITEM }, (0,__vite_ssr_import_1__.hisLine)(w, "Want help doing it, want me to do it, or teach it first?", 2e3))' 1`] = `
+[
+  "route ["go ahead",false]",
+  "convo ["go ahead","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","go ahead"]",
+  "startHomework ["Essay 2 ENGL 10803",true,{"target":"","here":false},{"title":"Essay 2","course":"ENGL 10803","due":"Friday"}]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the homework offer: '(w) => void (w.env.offerRef.current = { mode: "full", at: Date.now() - 2e3, item: __vite_ssr_import_2__.ITEM }, (0,__vite_ssr_import_1__.hisLine)(w, "Want help doing it, want me to do it, or teach it first?", 2e3))' 2`] = `
+[
+  "route ["start",false]",
+  "convo ["start","https://portal.example.test",true]",
+  "milo ["milo.home.echo","heard","start"]",
+  "startHomework ["Essay 2 ENGL 10803",true,{"target":"","here":false},{"title":"Essay 2","course":"ENGL 10803","due":"Friday"}]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the paper review: '(w) => void (w.env.paperRef.current = { phase: "review" })' 1`] = `
+[
+  "route ["yes",false]",
+  "convo ["yes","https://portal.example.test",true]",
+  "paperAccept []",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the paper review: '(w) => void (w.env.paperRef.current = { phase: "review" })' 2`] = `
+[
+  "route ["accept",false]",
+  "convo ["accept","https://portal.example.test",true]",
+  "paperAccept []",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the set choice: '(w) => void (w.env.problemQ.current = SET(true), (0,__vite_ssr_import_1__.hisLine)(w, "All of them nonstop, or one at a time?", 2e3))' 1`] = `
+[
+  "route ["go ahead",false]",
+  "convo ["go ahead","https://portal.example.test",true]",
+  "startProblems [{"waiting":true,"choosing":true,"nonstop":false,"i":0,"problems":[{"label":"1"},{"label":"2"},{"label":"3"}]},false]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the set choice: '(w) => void (w.env.problemQ.current = SET(true), (0,__vite_ssr_import_1__.hisLine)(w, "All of them nonstop, or one at a time?", 2e3))' 2`] = `
+[
+  "route ["start",false]",
+  "convo ["start","https://portal.example.test",true]",
+  "startProblems [{"waiting":true,"choosing":true,"nonstop":false,"i":0,"problems":[{"label":"1"},{"label":"2"},{"label":"3"}]},false]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the set waiting: '(w) => void (w.env.problemQ.current = SET(false), (0,__vite_ssr_import_1__.hisLine)(w, "Say next for number 2.", 2e3))' 1`] = `
+[
+  "route ["next",false]",
+  "convo ["next","https://portal.example.test",true]",
+  "problemsGo [1]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, the set waiting: '(w) => void (w.env.problemQ.current = SET(false), (0,__vite_ssr_import_1__.hisLine)(w, "Say next for number 2.", 2e3))' 2`] = `
+[
+  "route ["go",false]",
+  "convo ["go","https://portal.example.test",true]",
+  "problemsGo [1]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, unfinished research 7 s ago: '(w) => {
+  w.env.researchStart.current = { q, at: Date.now() - ageMs, sure };
+}' 1`] = `
+[
+  "route ["and also the 1930s",false]",
+  "convo ["also the 1930s","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","also the 1930s"]",
+  "getRoute ["also the 1930s"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"also the 1930s"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"also the 1930s"}]]",
+]
+`;
+
+exports[`sure lines: typed, and the name confirmed on the Mac > typed, unfinished research 7 s ago: '(w) => {
+  w.env.researchStart.current = { q, at: Date.now() - ageMs, sure };
+}' 2`] = `
+[
+  "route ["about the vice president",false]",
+  "convo ["about the vice president","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","about the vice president"]",
+  "getRoute ["about the vice president"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"about the vice president"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"about the vice president"}]]",
+]
+`;
+
+exports[`sure lines: unfinished research 7 s ago > pressed: 'about the vice president' 1`] = `
+[
+  "setPendingCmd ["about the vice president",false,true]",
+  "route ["about the vice president"]",
+  "convo ["about the vice president","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","about the vice president"]",
+  "getRoute ["about the vice president"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"about the vice president"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"about the vice president"}]]",
+]
+`;
+
+exports[`sure lines: unfinished research 7 s ago > pressed: 'and also the 1930s' 1`] = `
+[
+  "setPendingCmd ["and also the 1930s",false,true]",
+  "route ["and also the 1930s"]",
+  "convo ["also the 1930s","https://portal.example.test",false]",
+  "milo ["milo.home.echo","heard","also the 1930s"]",
+  "getRoute ["also the 1930s"]",
+  "milo ["milo.askStream","cNaN",[{"role":"user","content":"also the 1930s"}],true]",
+  "milo ["milo.ask",[{"role":"user","content":"also the 1930s"}]]",
+]
+`;

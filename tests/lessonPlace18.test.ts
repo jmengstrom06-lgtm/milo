@@ -569,7 +569,8 @@ const mount = async (o: { waiting?: boolean; key?: string; problem?: string; noP
     followUntil: ref(0),
     answerUntil: ref(0),
     offerRef: ref(null),
-    opening: ref({ answers: () => false, route: () => null }),
+    opening: ref({ answers: () => false, route: () => null, pending: () => false }),
+    saidDoneAt: ref(0), lessonFree: ref(0), problemQ: ref(null), walkRef: ref({ open: false, at: 0 }), workedAsk: ref(null), feedOfferRef: ref(null),
     wokeAt: ref(0),
     lastCommand: ref(""),
     lastCommandAt: ref(0),
@@ -727,7 +728,7 @@ const refusedRoomSweep = async () => {
   const w = await mount();
   await setMode(w.e, "once", { auto: true });
   await flush();
-  await roomLine(w, "do the whole worksheet");
+  await roomLine(w, "Milo, do the whole worksheet"); // (reopened-mic fix: setup line now says the name)
   await cardCountsDown(w);
   expect(sweeps(w), `the room line runs no sweep: ${roads(w)}`).toBe(0);
   expect(saysOf(w), "it is refused with SWEEP_NEEDS_NAME").toContain(SWEEP_LINE);
