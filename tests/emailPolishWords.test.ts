@@ -88,35 +88,27 @@ const screen = async (task: string, rounds: unknown[]) => {
   return (await (new Function("scope", "with (scope) { return (t) => doTask(t); }")(scope) as (t: string) => Promise<{ status?: string; text: string }>)(task));
 };
 
-// [task, the planner's last words, what of the answer must stay]
-const READ_AND_WRITE: [string, string, string][] = [
-  ["read Sam's last email, tell me what it says and reply that I'm in", "Sam says practice moved to Friday at 6. I wrote your reply.", "practice moved to Friday at 6"],
-  ["what time is the exam in Prof. Kim's email? reply thanks", "The exam is at 9 a.m. in Smith 201.", "The exam is at 9 a.m. in Smith 201."],
-  ["check what Dr. Lee asked for and email him that I'll bring it", "Dr. Lee asked for the signed form. I sent your reply.", "Dr. Lee asked for the signed form."],
-  ["find the due date in the syllabus email and write mom about it", "It's due Jan. 12. Your email to mom is ready.", "It's due Jan. 12."],
-  ["read the newest email and answer it", "Sam says the test is Friday, and I sent your reply.", "Sam says the test is Friday"],
+// (round 3, L1: P7 is withdrawn. Once he wrote in mail, the whole closing text is the ready line, read task or not)
+const CLOSINGS = [
+  "Sam says the quiz is at 5. I clicked Send on your reply.", "The email has gone out.", "I also replied to Sam.", "I then sent it.", "Shall I mail it?",
+  "Sam says practice moved to Friday at 6. I wrote your reply.", "The exam is at 9 a.m. in Smith 201.", "Dr. Lee asked for the signed form. I sent your reply.",
 ];
-const kept = (text: string, keep: string) => {
-  expect(text).toContain(keep);
-  expect(text.endsWith(LINE), text).toBe(true);
-  expect(text).not.toMatch(/\bI sent\b/i);
-};
-describe("P7: a task that reads and writes keeps its answer, then the Send line", () => {
-  it.each(READ_AND_WRITE)("Chrome road: %s", async (task, words, keep) => {
-    h.plans.push(open, done(words));
-    const r = await run(task);
-    expect(r.status).toBe("done");
-    kept(r.text!, keep);
+const CLOSERS = CLOSINGS.flatMap((w) => (w.endsWith("?") ? [["ask", w], ["done", w]] : [["done", w]]) as [string, string][]);
+const READ_TASK = "read Sam's last email, tell me what it says and reply that I'm in";
+describe("L1: once he wrote in mail, the closing is exactly the ready line", () => {
+  it.each(CLOSERS)("Chrome road, %s: %s", async (action, words) => {
+    h.plans.push(open, action === "ask" ? ask(words) : done(words));
+    const r = await run(READ_TASK);
+    expect({ status: r.status, text: r.text }).toEqual({ status: "done", text: LINE });
   });
-  it.each(READ_AND_WRITE)("screen mode: %s", async (task, words, keep) => {
-    const r = await screen(task, [{ action: "open_url", url: COMPOSE, say: "" }, done(words)]);
-    expect(r.status).toBe("done");
-    kept(r.text, keep);
+  it.each(CLOSERS)("screen mode, %s: %s", async (action, words) => {
+    const r = await screen(READ_TASK, [{ action: "open_url", url: COMPOSE, say: "" }, action === "ask" ? ask(words) : done(words)]);
+    expect({ status: r.status, text: r.text }).toEqual({ status: "done", text: LINE });
   });
-  it("a job: the step is done once, keeps what was read, and the end has the line", async () => {
+  it("a job: the step is done once, found is as on 0047b77 (nothing), and the end has the line", async () => {
     let tries = 0;
     const deps: JobDeps = {
-      doTask: async () => (tries++, { ok: true, status: "done", text: `Sam says practice moved to Friday. ${LINE}` }),
+      doTask: async () => (tries++, { ok: true, status: "done", text: LINE, wroteMail: true }),
       look: async () => ({ pageText: "page", url: GMAIL }),
       emit: () => {},
       aborted: () => false,
@@ -126,7 +118,7 @@ describe("P7: a task that reads and writes keeps its answer, then the Send line"
     const j = await startJob("answer Sam", deps, { approved: false });
     expect(tries).toBe(1);
     expect(j.steps[0].status).toBe("done");
-    expect(j.steps[0].found).toContain("practice moved to Friday");
+    expect(j.steps[0].found).toBeUndefined();
     expect(j.summary?.endsWith(LINE), j.summary).toBe(true);
   });
 });
