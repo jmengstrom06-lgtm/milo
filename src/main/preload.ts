@@ -49,6 +49,17 @@ contextBridge.exposeInMainWorld("milo", {
     fileCheck: (q: unknown) => ipcRenderer.invoke("kit:file-check", q),
     guide: (request: string, portal?: string) => ipcRenderer.invoke("kit:guide", request, portal ?? ""),
     guideToDocs: (noteId: string) => ipcRenderer.invoke("kit:guide-docs", noteId),
+    // what Milo is doing while he makes a study set, and the questions that join a set that is open already
+    onStudyProgress: (fn: (t: string) => void) => {
+      const h = (_e: unknown, t: string) => fn(t);
+      ipcRenderer.on("kit:study-progress", h);
+      return () => ipcRenderer.removeListener("kit:study-progress", h);
+    },
+    onStudyMore: (fn: (m: unknown) => void) => {
+      const h = (_e: unknown, m: unknown) => fn(m);
+      ipcRenderer.on("kit:study-more", h);
+      return () => ipcRenderer.removeListener("kit:study-more", h);
+    },
     onGuideProgress: (fn: (t: string) => void) => {
       const h = (_e: unknown, t: string) => fn(t);
       ipcRenderer.on("kit:guide-progress", h);
@@ -63,7 +74,6 @@ contextBridge.exposeInMainWorld("milo", {
     sayStudyMap: (classId: string, said: unknown) => ipcRenderer.invoke("kit:study-map-say", classId, said),
     addStudyFile: (classId: string) => ipcRenderer.invoke("kit:study-file-add", classId),
     removeStudyFile: (classId: string, key: string) => ipcRenderer.invoke("kit:study-file-remove", classId, key),
-    studyPieces: (classId: string, ids: string[]) => ipcRenderer.invoke("kit:study-pieces", classId, ids),
     studyPiece: (classId: string, pieceId: string) => ipcRenderer.invoke("kit:study-piece", classId, pieceId),
     onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => {
       const h = (_e: unknown, p: { classId: string; done: number; total: number }) => fn(p);

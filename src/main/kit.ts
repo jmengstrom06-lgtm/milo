@@ -134,8 +134,10 @@ export type StudyItem = {
   /** Where it is from and how it was checked (studyItems.ts). Only a set that looked at the class's files has them. */
   src?: import("./studyItems").Receipt | null;
   checked?: import("./studyItems").Checked;
+  /** In a learn set from a class: this one is solved for the student. */
+  worked?: boolean;
 };
-export type StudySet = { title: string; subject: string; items: StudyItem[]; say: string; lesson?: { points: StudyStep[] } | null };
+export type StudySet = { title: string; subject: string; items: StudyItem[]; say: string; lesson?: { points: (StudyStep & { src?: import("./studyItems").Receipt | null; checked?: import("./studyItems").Checked })[] } | null };
 
 /** (The class sets of studyPrompts.ts ask for the same items, and the same five kinds of set.) */
 export const STUDY_TOOL = {

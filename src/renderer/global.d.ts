@@ -159,7 +159,7 @@ declare global {
       kit: {
         /** This class's topics, by topicKey (main/topicKey.ts). */
         mastery: () => Promise<Record<string, { name: string; right: number; wrong: number; mastery: number | null; due: number; missed: boolean }>>;
-        study: (request: string, mode: import("./kit/types").StudyMode, count: number, context?: string, /** topics: topic keys of the Exam Map */ extra?: { topics?: string[] }) => Promise<import("./kit/types").Res<import("./kit/types").StudySet>>;
+        study: (request: string, mode: import("./kit/types").StudyMode, count: number, context?: string, /** topics: topic keys of the Exam Map */ extra?: { topics?: string[] }) => Promise<import("./kit/types").Res<import("./kit/types").StudySet & { /** opened early: the rest comes on onStudyMore */ growing?: true }>>;
         check: (item: { id?: string; prompt: string; answer: string; skill?: string }, answer: string) => Promise<import("./kit/types").Res<{ correct: boolean; feedback: string }>>;
         mark: (skill: string, correct: boolean, item?: string) => Promise<boolean>;
         weak: () => Promise<{ skill: string; right: number; wrong: number; mastery: number | null; due: number }[]>;
@@ -197,6 +197,10 @@ declare global {
           | { ok: false; text: string }
         >;
         guideToDocs: (noteId: string) => Promise<{ ok: true; url: string; text: string } | { ok: false; text: string }>;
+        /** While kit.study works: "Writing questions". */
+        onStudyProgress: (fn: (t: string) => void) => () => void;
+        /** Questions for a set that was opened early (its `id`). `done`: these are the last. */
+        onStudyMore: (fn: (m: import("../main/classSet").More) => void) => () => void;
         onGuideProgress: (fn: (t: string) => void) => () => void;
         /** "Use my class files for studying", per class. `first`: Milo has not used them yet, so he says once that he does. */
         studyFiles: (classId: string) => Promise<{ ok: true; on: boolean; first: boolean; files: number; unreadable: { title: string; why: string }[]; /** read only in part: "only the first 300 of 400 pages" */ cut: { title: string; read: number; of: number; text: string }[]; at: number } | { ok: false; text: string }>;
@@ -210,7 +214,6 @@ declare global {
         sayStudyMap: (classId: string, said: import("../main/examMap").StudentSaid) => Promise<StudyMapReply>;
         addStudyFile: (classId: string) => Promise<{ ok: true; added: string[]; problems: { name: string; why: string }[] } | { ok: false; text: string }>;
         removeStudyFile: (classId: string, key: string) => Promise<{ ok: true } | { ok: false; text: string }>;
-        studyPieces: (classId: string, ids: string[]) => Promise<{ ok: true; text: string } | { ok: false; text: string }>;
         /** The page behind a receipt, from this Mac. */
         studyPiece: (classId: string, pieceId: string) => Promise<import("./kit/types").StudyPage | { ok: false; text: string }>;
         onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => () => void;

@@ -12,7 +12,7 @@ import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
-import { classRoad } from "./classSet";
+import { classRoad, OPEN_NOW, REFERS_TO_SCREEN } from "./classSet";
 import { classFilesOn, firstUse, forgetIndex, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { forgetMapsBut } from "./examMapStore";
@@ -80,8 +80,6 @@ const SOFT_APPS = new Set(["sketch", "sheet", "planner"]);
 export const kitTask = taskPin();
 const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
 
-const REFERS_TO_SCREEN = /\b(this|these|that|screen|page|on here|my notes|the notes|lecture|slides?|chapter|reading|pdf|from (my|the) (screen|page|class)|what'?s open|d2l|canvas)\b/i;
-
 export function registerKit(d: Deps) {
   /** Every Kit step is tailored to the class of the task in play. The class was decided once, when the task started
    *  (kit:task-class): a step never works out a class from its own arguments. (Dec 4: it did, from the first
@@ -143,7 +141,7 @@ export function registerKit(d: Deps) {
   }
 
   // ---- Study Deck
-  handle("kit:study", async (_e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string, extra?: { topics?: string[] }) => {
+  handle("kit:study", async (e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string, extra?: { topics?: string[] }) => {
     // this class's weak spots only: a stats miss never shapes a marketing set
     const k = stepClass();
     const weak = weakTopics(topicStates(k?.id ?? null)).map((s) => s.name);
@@ -152,10 +150,17 @@ export function registerKit(d: Deps) {
     const keys = Array.isArray(extra?.topics) ? extra.topics.filter((t): t is string => typeof t === "string").slice(0, 60) : [];
     // from the class's own files, with a receipt on every item, unless it is about something else in front of him
     const way = context ? null : classRoad({ k, request: ask, mode, count: n, weak, keys });
-    if (way?.road === "class") return way.go();
-    // (a topic tapped on the Exam Map, like "Chapter 8", is never about the screen)
-    const src = context || keys.length ? {} : await screen(ask);
-    const r = await makeStudySet(ask, { mode, count: n, weak, ...src, context: typeof context === "string" ? context : undefined });
+    if (way?.road === "none") return { ok: false as const, text: way.text };
+    const tell = (ch: string, x: unknown) => {
+      try {
+        e.sender.send(ch, x);
+      } catch {
+        /* the window is gone */
+      }
+    };
+    if (way?.road === "class") return way.go({ step: (line) => tell("kit:study-progress", line), more: (m) => tell("kit:study-more", m) });
+    const src = way?.screen ? await screen(ask, OPEN_NOW.test(ask)) : {};
+    const r = await makeStudySet(ask, { mode, count: n, weak, ...src, context: typeof context === "string" && context ? context : way?.about });
     if (r.ok && way?.tried) r.data.items = r.data.items.map((i) => ({ ...i, src: null, checked: "none" }));
     return r;
   });
