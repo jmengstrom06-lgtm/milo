@@ -7290,11 +7290,16 @@ export default function App() {
           bb("reopened_needs_name", { chars: text.length });
           return sayOnce(`answer:${question}`, ANSWER_HOW);
         }
-        // (C4: a go repeats nothing)
-        if (isBareGo(text) && !(lastCommand.current && Date.now() - lastCommandAt.current < 60000)) return hintBubble("Tell me what to do first, then say go.");
-        if (!isBareGo(text) && quietDrop(text)) return void bb("reopened_quiet", { chars: text.length });
-        bb("reopened_needs_name", { chars: text.length });
-        return hintBubble(ROOM_HOW);
+        // (C4: a go repeats nothing. D8, the one exception: the last command was a whole sheet he refused, not sure who
+        // asked: the bare go block below says that same refusal again, and runs nothing)
+        const last = Date.now() - lastCommandAt.current < 60000 ? lastCommand.current : null;
+        const refusedSheet = isBareGo(text) && !opening.current.answers(text, Date.now()) && !!last && !lastCommandSure.current && parse(last, { inLesson: false, awaitingAnswer: false }).kind === "sweep";
+        if (!refusedSheet) {
+          if (isBareGo(text) && !last) return hintBubble("Tell me what to do first, then say go.");
+          if (!isBareGo(text) && quietDrop(text)) return void bb("reopened_quiet", { chars: text.length });
+          bb("reopened_needs_name", { chars: text.length });
+          return hintBubble(ROOM_HOW);
+        }
       }
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
