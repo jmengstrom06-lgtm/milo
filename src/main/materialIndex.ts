@@ -153,7 +153,7 @@ async function build(classId: string, d: IndexDeps, cap: number): Promise<IndexR
     listed = await d.topics();
   } catch (e) {
     // D2L isn't answering: what is kept stays exactly as it is
-    d.log("index_unreached", { class: classId, files: had.files.length, error: (e as Error).message.slice(0, 80) });
+    d.log("index_unreached", { class: classId, files: had.files.length, error: String((e as Error)?.message ?? e).slice(0, 80) });
     return { index: had, added: [], changed: [], removed: [], reached: false };
   }
   const topics = new Map<string, Topic>();
