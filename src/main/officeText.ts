@@ -186,12 +186,16 @@ export function plainText(buf: Buffer): string {
   }
 }
 
-/** A school's sign-in page, which D2L sends in a file's place when the sign-in ran out: a password field, or a short page
- *  whose title or first lines talk of signing in. `text`: its plain words; `html`: the page itself, when it's at hand. (pure) */
+/** A page that D2L or the school sends in a file's place when the sign-in ran out: one with a password field, a short one
+ *  whose title or first lines talk of signing in, one that says the session is over, or one with next to no words that
+ *  only sends the browser on. `text`: its plain words; `html`: the page itself, when it's at hand. (pure) */
 export function signInPage(text: string, html = ""): boolean {
   if (/type\s{0,5}=\s{0,5}["']?password\b/i.test(html)) return true;
+  const words = text.trim() ? text.trim().split(/\s+/, 400).length : 0;
+  if (words < 60 && (/http-equiv\s{0,5}=\s{0,5}["']?refresh\b/i.test(html) || (/<script\b/i.test(html) && /\blocation(?:\.href)?\s{0,5}=(?!=)|\blocation\.(?:replace|assign)\s{0,5}\(/i.test(html)))) return true;
+  if (words < 150 && /\bsession (?:has |is )?(?:expired|timed out|ended)\b|\bauthentication (?:is )?required\b|\b(?:log|sign)[- ]?in to continue\b|\bnetid\b/i.test(text)) return true;
   const top = `${html.match(/<title[^>]{0,200}>([^<]{0,300})/i)?.[1] ?? ""} ${text.slice(0, 300)}`;
-  return /\b(?:log[- ]?(?:in|on)|sign[- ]?(?:in|on)|single sign[- ]?on)\b/i.test(top) && text.split(/\s+/, 400).length < 400;
+  return /\b(?:log[- ]?(?:in|on)|sign[- ]?(?:in|on)|single sign[- ]?on)\b/i.test(top) && words < 400;
 }
 
 export type CappedPdf = { name: string; b64: string; pages: number; bytes: number };
