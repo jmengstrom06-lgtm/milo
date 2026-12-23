@@ -24,8 +24,8 @@ export type FileEntry = {
   source: "d2l" | "syllabus" | "note";
   /** Not all of it was read: the first `read` of `of` pages. */
   cut?: { read: number; of: number };
-  /** What is kept can't be trusted to be all there is (the time ran out): read again on the next build. */
-  again?: true;
+  /** How often the reading of the version of this date ran out of time (see TRIES). */
+  tries?: { stamp: string; n: number };
 };
 /** `more`: files left out by the cap. `syllabusAt`: when D2L last had no syllabus to give. */
 export type ClassIndex = { v: 1; classId: string; at: number; files: FileEntry[]; more: number; syllabusAt?: number };
@@ -134,19 +134,36 @@ const short = (s: string) => s.slice(0, 60);
 /** The words of two readings of a file are the same. */
 const same = (a: FileEntry, b: FileEntry) => a.why === b.why && a.pieces.length === b.pieces.length && a.pieces.every((p, i) => p.text === b.pieces[i].text);
 
+/** A reading that ran out of time is tried again: this many readings in all, over all builds. Then it is final. */
+const TRIES = 3;
 /** Read again? Not when D2L says it is the same file; one without a date is trusted for a week. A download that did
  *  not come, a broken file, or one whose reading ran out of time is tried again every time. */
 function fresh(e: FileEntry, stamp: string, now: number): boolean {
-  if (e.why === "failed" || e.why === "broken" || e.again || e.stamp !== stamp) return false;
+  const n = e.tries?.stamp === stamp ? e.tries.n : 0;
+  if (n) return n >= TRIES && (!!stamp || now - e.at < 7 * DAY);
+  if (e.why === "failed" || e.why === "broken" || e.stamp !== stamp) return false;
   return !!stamp || now - e.at < 7 * DAY;
 }
 
+/** Talk of signing in, in a file that had other words before. */
+const DOOR = /\b(?:log ?in|sign ?in|signed out|session|password|authentication)\b/i;
+/** A file that comes back with (nearly) none of its old words and with talk of signing in: that is a door, not the file.
+ *  A page is held to the words that say something, a document (its bytes are a document's) to all of its words. */
+function otherPage(before: FileEntry, e: FileEntry): boolean {
+  const all = (f: FileEntry) => f.pieces.map((p) => p.text).join("\n");
+  const text = all(e);
+  if (!DOOR.test(text)) return false;
+  const words = (t: string) => new Set(OFFICE.test(e.key) ? (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) : terms(t));
+  const [old, now] = [words(all(before)), words(text)];
+  return [...now].filter((w) => old.has(w)).length < 0.05 * Math.max(1, now.size);
+}
 /** Is the new reading worse than what is kept? Then the old words stay, with their old date, so it is tried again. */
 function worse(before: FileEntry | undefined, e: FileEntry): boolean {
   if (before?.status !== "ok") return false;
   if (e.why === "failed" || e.why === "broken") return true;
   // cut short by a busy Mac: only better than an earlier reading of the same file when it got further
-  return !!e.again && (e.status !== "ok" || (before.stamp === e.stamp && (before.cut?.read ?? Infinity) >= (e.cut?.read ?? 0)));
+  if (e.tries && (e.status !== "ok" || (before.stamp === e.stamp && (before.cut?.read ?? Infinity) >= (e.cut?.read ?? 0)))) return true;
+  return e.status === "ok" && otherPage(before, e);
 }
 
 const running = new Map<string, Promise<IndexResult>>();
@@ -212,7 +229,11 @@ async function build(classId: string, d: IndexDeps, cap: number): Promise<IndexR
       if (stopped()) return;
       const e = await entryOf(key, t, got, d);
       const before = entries.get(key);
-      if (!worse(before, e)) {
+      // (counted per version, whichever words stay)
+      if (e.tries) e.tries.n += before?.tries?.stamp === e.stamp ? before.tries.n : 0;
+      if (before && worse(before, e)) {
+        if (e.tries) entries.set(key, { ...before, tries: e.tries, ...(e.tries.n >= TRIES ? { at: e.at } : {}) });
+      } else {
         entries.set(key, e);
         if (!before || before.why === "failed") {
           if (e.why !== "failed") added.add(key);
@@ -246,7 +267,8 @@ async function build(classId: string, d: IndexDeps, cap: number): Promise<IndexR
 
 /** Something else came in the file's place: a page for a PDF, a Word file or slides, or a sign-in page for a page. Nothing
  *  is learned from it. */
-const notTheFile = (key: string, got: FileRead) => got.kind === "text" && (/\.(?:pdf|docx?|pptx?)$/.test(key) || !!got.signIn || signInPage(got.text ?? ""));
+const OFFICE = /\.(?:pdf|docx?|pptx?)$/;
+const notTheFile = (key: string, got: FileRead) => got.kind === "text" && (OFFICE.test(key) || !!got.signIn || signInPage(got.text ?? ""));
 
 /** One downloaded file as an entry: its pieces, or the plain reason there are none. */
 async function entryOf(key: string, t: Topic, got: FileRead | null, d: IndexDeps): Promise<FileEntry> {
@@ -254,20 +276,24 @@ async function entryOf(key: string, t: Topic, got: FileRead | null, d: IndexDeps
   let pieces: Piece[] = [];
   let pages: { read: number; of: number } | null = null;
   let cut: FileEntry["cut"];
-  let again = false;
+  let late = false;
   if (!got || notTheFile(key, got)) why = "failed";
   else if (got.kind === "other") why = "kind";
   else if (got.kind === "big") why = "big";
   else if (got.kind === "pdf") {
     const r = await pdfPages(got.pdf ?? Buffer.alloc(0));
     pages = { read: r.pages.length, of: r.total };
-    if (r.cut) (cut = { read: r.cut.read, of: r.total }), (again = r.cut.by === "time");
+    if (r.cut) {
+      cut = { read: r.cut.read, of: r.total };
+      // (a file that gave nothing at all but took all it could: counted the same, or it would cost that on every build)
+      late = r.cut.by === "time" || r.why === "broken";
+    }
     why = r.why;
     if (!why) pieces = cutPieces(key, { kind: "pdf", pages: r.pages });
   } else pieces = cutPieces(key, { kind: got.kind, text: got.text });
   if (!why && !pieces.length) why = "empty";
-  d.log("index_file", { title: short(t.Title), kind: got?.kind ?? null, why, pieces: pieces.length, ...(pages ?? {}), ...(cut ? { cut: again ? "time" : "size" } : {}) });
-  return { key, title: t.Title, path: t.path, url: t.Url, stamp: t.LastModifiedDate ?? "", at: d.now(), status: why ? "unreadable" : "ok", why, pieces, units: unitsOf(t.Title, t.path), source: "d2l", ...(cut ? { cut } : {}), ...(again ? { again: true as const } : {}) };
+  d.log("index_file", { title: short(t.Title), kind: got?.kind ?? null, why, pieces: pieces.length, ...(pages ?? {}), ...(cut ? { cut: late ? "time" : "size" } : {}) });
+  return { key, title: t.Title, path: t.path, url: t.Url, stamp: t.LastModifiedDate ?? "", at: d.now(), status: why ? "unreadable" : "ok", why, pieces, units: unitsOf(t.Title, t.path), source: "d2l", ...(cut && cut.of ? { cut } : {}), ...(late ? { tries: { stamp: t.LastModifiedDate ?? "", n: 1 } } : {}) };
 }
 
 const stampOf = (s: string) => createHash("sha1").update(s).digest("hex");

@@ -105,8 +105,8 @@ export class Lexer {
     if (depth > DEPTH || ++this.parts > OBJECT_PARTS) throw new TooMuch("object");
     const from = this.p;
     const o = this.next(depth);
-    // (a list has paid for what is in it; a dictionary takes far more memory than its few bytes)
-    this.cost(o instanceof Map ? 100 : Array.isArray(o) ? 1 : this.p - from);
+    // (a list has paid for what is in it, but it takes far more memory than its few bytes, as does every other thing)
+    this.cost(o instanceof Map ? 200 : Array.isArray(o) ? 60 : this.p - from + (typeof o === "object" ? 20 : 0));
     return o;
   }
   private next(depth: number): Obj | undefined {
