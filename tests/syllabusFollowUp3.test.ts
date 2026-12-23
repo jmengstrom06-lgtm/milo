@@ -173,7 +173,7 @@ describe("C3: a nickname that names another class, or two classes, does not coun
     await keep(all);
     const snap = oneOf(snapList, id);
     const t = await turn("p", line, snap, T0 + 20_000, { said: line, all });
-    expect(t).toMatchObject(await asOnMain(line, snap));
+    expect(t).toEqual(await asOnMain(line, snap));
   });
 
   it("the resolver agrees with the fixtures above", () => {
@@ -204,7 +204,7 @@ describe("C2: words withRecentClass appended never count as class words", () => 
     await keep(all);
     const snap = oneOf(all, id);
     const t = await turn("p", asked, snap, T0 + 20_000, { said, all });
-    expect(t).toMatchObject(await asOnMain(asked, snap));
+    expect(t).toEqual(await asOnMain(asked, snap));
     expect(t.ask).toBe(asked);
   });
 
@@ -257,7 +257,7 @@ describe("a different request that happens to name the class is handled exactly 
     await keep(all);
     const snap = oneOf(all, id);
     const t = await turn("p", line, snap, T0 + 20_000, { said: line, all });
-    expect(t).toMatchObject(await asOnMain(line, snap));
+    expect(t).toEqual(await asOnMain(line, snap));
   });
 });
 

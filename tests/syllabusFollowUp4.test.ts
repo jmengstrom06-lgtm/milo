@@ -114,14 +114,14 @@ describe("Y1: more than 12 words is not a class answer", () => {
     for (const raw of [true, false]) {
       const { t, n } = await follow(line, c, PILOT, raw);
       expect(n).toBe(0);
-      expect(t).toMatchObject(await asOnMain(line, c));
+      expect(t).toEqual(await asOnMain(line, c));
     }
   });
 
   it("the kept question is dropped: the class alone afterwards does not bring it back", async () => {
     await follow(LONG[0][0], EARTH, PILOT);
     const t = await mod.syllabusTurn("p", "geology", snapOf([EARTH]), T0 + 40_000, { said: "geology", all: PILOT });
-    expect(t).toMatchObject(await asOnMain("geology", EARTH));
+    expect(t).toEqual(await asOnMain("geology", EARTH));
   });
 
   it("12 words still count (punctuation is not a word)", async () => {
@@ -143,7 +143,7 @@ describe("Y2: a word that cannot be part of a class ends it before the loop", ()
   ];
   it.each(FOREIGN)("%j: not used, with at most 3 lookups per word", async (line) => {
     const { t, n } = await follow(line, EARTH, TWELVE);
-    expect(t).toMatchObject(await asOnMain(line, EARTH));
+    expect(t).toEqual(await asOnMain(line, EARTH));
     expect(n).toBeLessThanOrEqual(3 * line.split(" ").length);
   });
 
@@ -180,7 +180,7 @@ describe("Y3: any line up to 2,000 words with 12 classes answers in under 50 ms"
     await follow("geology", EARTH, TWELVE); // warm up
     const { t, ms } = await follow(line, EARTH, TWELVE, true, 1000);
     expect(ms).toBeLessThan(50);
-    expect(t).toMatchObject(await asOnMain(line, EARTH));
+    expect(t).toEqual(await asOnMain(line, EARTH));
   });
 });
 
@@ -200,7 +200,7 @@ describe("Y4: a class whose name is a request word", () => {
   it.each(BARE)("%j is not a class answer", async (line, c) => {
     for (const raw of [true, false]) {
       const { t } = await follow(line, c, listOf(c), raw);
-      expect(t).toMatchObject(await asOnMain(line, c));
+      expect(t).toEqual(await asOnMain(line, c));
     }
   });
 
