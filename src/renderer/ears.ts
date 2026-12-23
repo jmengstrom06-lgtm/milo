@@ -594,6 +594,9 @@ export class Ears {
 
   /** Events from Deepgram Flux (forwarded by the app). */
   handleFlux(ev: MiloFluxEvent) {
+    if (ev.type === "open") this.oldStream = false;
+    // (E4: what the stream closed by the student's press still has to say is about the sound from before it)
+    if (this.oldStream && !(ev.type === "error" && ev.text === "key")) return;
     switch (ev.type) {
       case "start":
         if (!this.muted && !this.speaking && this.streaming && this.gated()) {
@@ -725,6 +728,24 @@ export class Ears {
       this.claimed = false;
     };
     this.claimTimer = setTimeout(() => expire(this.uttId), ONCE_TIMEOUT_MS);
+  }
+  private oldStream = false;
+  /** The student pressed the mic while it was open by Milo's own doing (E4): "I am talking now". What was heard so far
+   *  is thrown away here (no line, no words, no sound before the press is kept or sent), the mic stays on, and the next
+   *  line, from this moment on, is the student's. False (nothing done): any other mic, or one already claimed. */
+  takeOver(): boolean {
+    if (this.mode !== "once" || !this.autoOnce || this.claimed) return false;
+    this.oldStream = this.smart;
+    this.stopStream();
+    this.resetUtterance();
+    this.ring = [];
+    this.lineStartAt = 0;
+    this.idleFrames = 0;
+    this.pttSend = false;
+    this.claim();
+    this.onDebug("mic_taken", {});
+    this.onState("waiting");
+    return true;
   }
   /** opts.auto: Milo opened it himself ("once" only). With no flag, or { auto: false }, it is the student's. The last
    *  open wins, except that an auto reopen keeps a claim the student made for this turn. */

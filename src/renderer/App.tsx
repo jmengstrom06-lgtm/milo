@@ -6948,6 +6948,8 @@ export default function App() {
       // student talked, while the line waited, during its name check or during the STT await (W2 round 12)
       const shownCard = pendingShown;
       const r = already != null ? { ok: true as const, text: already } : await window.milo.stt(wav);
+      // (E4: said before the student's press, and not surely his: nobody's words now, not even an answer or a stop)
+      if (opened && !trusted && startedAt < pressedAt.current) return void bb("before_press", { chars: r.ok ? r.text.length : 0 });
       // (W2 round 9: another line's handle may have run during that await and set the turn's trust for itself: from
       // here on this line's own trust is the live one again)
       turnTrusted.current = trusted;
@@ -7592,22 +7594,29 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const pressedAt = useRef(0); // the student's last press that began a line
   const talk = useCallback(() => {
     const e = ears.current!;
+    // Pressed while he had the mic open by himself: "I am talking now". What was heard before the press is thrown away
+    // and the line starts here (E4). A line from before it that is still on its way back never acts (pressedAt).
+    const taken = e.takeOver();
     // Pressed again while listening: send what you said right now (push-to-talk in loud rooms).
-    if (e.mode === "once") {
+    if (!taken && e.mode === "once") {
       e.claim(); // (the student pressed it: a mic Milo reopened is theirs now, so this line is push-to-talk. W2 round 9)
       e.flush();
       return;
     }
+    pressedAt.current = Date.now();
     if (speaking) {
       interrupted.current = true;
       cutRef.current = { line: lastSaid.current, at: Date.now() };
     }
     hush();
     setHeard(null);
+    if (taken) setLive(null);
     setBubble("I'm listening… (pause or say \"go\" to send)");
     setMood("listening");
+    if (taken) return; // (it is open, and his)
     // (the student's press claims the mic for this line: Milo's own reopen after the line it cut off never takes it
     // back. W2 round 10)
     void listen(true).then(() => e.claim());
