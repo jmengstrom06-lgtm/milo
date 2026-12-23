@@ -23,6 +23,7 @@ const NEAR = 40; // points a box may be off when the page itself prints the ques
 const PATCH = { width: 320, height: 48 }; // points: one small change (a caret, a spinner, a typed answer)
 const BUBBLE = { width: 140, height: 40 }; // points: something that floats over the paper (a page bubble)
 const SPACE = 16, LINE = 20; // points: the widest space between two words, and a bit more than the height of a letter
+const HEAD = { width: 320, height: 48, end: 120 }; // points: a button that changes in the browser's own bar, and how far down the screen that bar goes
 const COUNTER = { width: 160, height: 28, white: 160, top: 280, end: 60, pad: 12 }; // points: a page counter or a timer in a bar; how far down a bar can be (as white as the paper, or not), and the empty part under it
 
 /** What Milo did since the last look: scrolls add up; `jumped` = he pressed Next or went to the top in between. */
@@ -161,17 +162,21 @@ function shifts(a: Look, b: Look, area: Box, asked: number | null): Shift[] {
     return edge;
   };
   const top = bar(Y0, 1), end = bar(Y1 - 1, -1) + 1;
-  /** the same bars when one little thing in them changed (a page counter, a timer) */
+  /** the same bars when one little thing in them changed (a page counter, a timer), and one in the browser's own bar */
   const loose = (from: number, dir: number, thick: number) => {
-    const one = new Bounds();
+    const head = new Bounds(), one = new Bounds();
     let edge = from;
     for (let y = from; y >= Y0 && y < Y1; y += dir) {
+      const it = dir > 0 && y < HEAD.end * scale ? head : one;
       if (Math.abs(y - (dir > 0 ? Y0 : Y1)) >= Math.min(thick, cols.some((c) => emptyB[y * n + c]) ? COUNTER.white : thick) * scale) break;
-      for (const c of cols) if (!still[y * n + c]) one.add(X + c * T, y), one.add(X + (c + 1) * T - 1, y);
-      if (one.x1 > 0 && !one.fits(COUNTER.width * scale, COUNTER.height * scale)) break;
-      if (cols.some((c) => !emptyB[y * n + c])) edge = y + dir;
+      for (const c of cols) if (!still[y * n + c]) it.add(X + c * T, y), it.add(X + (c + 1) * T - 1, y);
+      if (it.x1 > 0 && !it.fits((it === head ? HEAD : COUNTER).width * scale, (it === head ? HEAD : COUNTER).height * scale)) break;
+      // (a line of the page itself that moved is no bar: in a bar most of what is there stays)
+      let stays = 0, goes = 0;
+      for (let k = y * n; k < (y + 1) * n; k++) !still[k] ? goes++ : !emptyB[k] && stays++;
+      if (stays && stays >= goes) edge = y + dir;
     }
-    return one.x1 > 0 ? edge + dir * COUNTER.pad * scale : edge;
+    return Math.max(one.x1, head.x1) > 0 && edge !== from ? edge + dir * COUNTER.pad * scale : edge;
   };
   // equal pieces of rows vote for a distance
   const key = (L: Look, y: number, c: number) => {
@@ -381,6 +386,7 @@ export class PlaceMemory {
   private leaps = false; // a scroll in this run landed on something quite else: this app turns pages, it does not scroll
   private turns = false; // ... and not even around the questions with printed numbers did it look like a scroll
   private scrolls = false; // a scroll in this run moved the page: this app does scroll
+  private restless = new Set<number>(); // the columns of the screen where something goes on beside the page (an ad)
   private slack = { sum: 0, n: 0 }; // how far off the AI's boxes are in this run, on average
   /** how many questions of the last look were new */
   fresh = 0;
@@ -396,6 +402,7 @@ export class PlaceMemory {
     this.spots = [];
     this.step = REST;
     this.slack = { sum: 0, n: 0 };
+    this.restless = new Set();
     this.leaps = this.turns = this.scrolls = false;
   }
   /** pictures held right now */
@@ -430,12 +437,16 @@ export class PlaceMemory {
     const { before } = this;
     const ways = before && Date.now() < until ? this.ways(before, now) : [];
     const fits = Date.now() < until ? ways.map((w) => this.match(now, w)) : [];
-    const best = choose(fits);
+    // (the page did not move, only an ad beside it goes on: that has to be where something was going on before)
+    const idle = fits.find((w) => !w.d && w.dirty && w.proof && !w.clash), sudden = !!idle && !idle.dirty!.every((p) => [-1, 0, 1].some((c) => this.restless.has(Math.floor(p.x0 / T) + c)));
+    const best = choose(sudden ? fits.filter((w) => w !== idle) : fits);
     // where pages turn, "the page ended short" is more likely the next page looking alike
     // and over empty paper nobody can tell how far it went (the student may have scrolled there too)
     // (when something changed as well, only just the distance he asked for is believed there)
     const way = best && (best.blank || (best.dirty ? this.turns && !best.exact : best.short && this.leaps && !best.proof)) ? null : best;
-    if (before && !best && fits.every((w) => w.dirty) && !now.step.jumped && now.step.down + now.step.up) {
+    const live = way ?? (sudden ? idle : fits.find((w) => w.dirty && w.exact && !w.clash));
+    for (const p of live?.dirty ?? []) this.restless.add(Math.floor(p.x0 / T));
+    if (before && !best && !idle && fits.every((w) => w.dirty) && !now.step.jumped && now.step.down + now.step.up) {
       this.leaps = true;
       if (fits.every((w) => w.clash)) this.turns = true; // (else the page may well have moved, with no printed number on both looks)
     }
@@ -491,8 +502,7 @@ export class PlaceMemory {
     const asked = step.known && !(down && up) ? (down + up) * scale : null;
     // the page ended, only an ad or a video beside it goes on
     const still = this.scrolls && !this.turns ? [stuck(a, b)] : [];
-    const lower = (p: Bounds, by: number) => Object.assign(new Bounds(), { x0: p.x0, x1: p.x1, y0: p.y0 + by, y1: p.y1 + by });
-    return [...still, ...(down ? shifts(a, b, area, asked) : []), ...(up ? shifts(b, a, area, asked).map((w) => ({ ...w, d: -w.d, dirty: w.dirty?.map((p) => lower(p, w.d)) })) : [])];
+    return [...still, ...(down ? shifts(a, b, area, asked) : []), ...(up ? shifts(b, a, area, asked).map((w) => ({ ...w, d: -w.d, dirty: w.dirty?.map((p) => Object.assign(new Bounds(), p, { y0: p.y0 + w.d, y1: p.y1 + w.d })) })) : [])];
   }
   /** Does this question stand still on the screen while the page scrolls in other columns (a passage beside it)? */
   private stands(a: Look, b: Look, { d, live }: Shift, box: Box): boolean {
