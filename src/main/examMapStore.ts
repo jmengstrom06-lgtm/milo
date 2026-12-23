@@ -150,7 +150,7 @@ async function refresh(portal: string, k: ClassRef, o: RefreshOpts): Promise<Ref
   const t0 = Date.now();
   const turn = removed.get(k.id) ?? 0;
   const gone = () => (removed.get(k.id) ?? 0) !== turn;
-  const empty: ExamMap = { v: 1, classId: k.id, at: 0, exam: null, topics: [], ask: "", files: [], news: [], newsAt: 0 };
+  const empty: ExamMap = { v: 1, classId: k.id, at: 0, exam: null, topics: [], hint: null, ask: "", files: [], news: [], newsAt: 0 };
   const had = load(k.id);
   const files = classFilesOn(k.id) ? indexClass(portal, k, { progress: o.progress }) : null;
   files?.catch(() => {}); // (looked at below)
