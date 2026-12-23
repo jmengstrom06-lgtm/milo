@@ -12,7 +12,9 @@ const nums = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) 
 const set = (a: number, b: number, y: number, gap = 150): PageQ[] => Array.from({ length: b - a + 1 }, (_, i) => ({ y: y + i * gap, n: a + i }));
 const lines = (from: number, to: number, gap: number) => Array.from({ length: Math.max(0, Math.floor((to - from) / gap)) }, (_, i) => from + i * gap);
 const said = (o: Out) => sweepSummary(o, false);
-const couldNot = (s: string) => s.match(/couldn't find/gi)?.length ?? 0;
+/** (Q1) said only when he stopped going up without reaching the top of the page */
+const MORE = (n: number) => `I started at ${n}. There may be more above it.`;
+const times = (o: Out) => said(o).match(/may be more above/gi)?.length ?? 0;
 
 /** The student at question `low` + `skip`, `between` points under the last question above. */
 async function go(above: PageQ[], low: number, between: number, fill: "passage" | "table" | "blank", o: { skip?: number; ms?: number; range?: { from: number; to: number } } = {}) {
@@ -32,48 +34,55 @@ describe("R2: something long between two questions (lowest number seen is above 
         const x = await go(set(1, 3, 40, 100), 4, between, fill, { skip });
         expect(labels(x.out), `${between} points, student at ${4 + skip}`).toEqual(nums(1, 9));
         expect(x.out.missed).toEqual([]);
-        expect(couldNot(said(x.out))).toBe(0);
+        expect(times(x.out)).toBe(0);
         expect(x.wrong).toBeNull();
       }
   }, 60_000);
-  // (two blank looks in a row may end the page, A2 of SPEC.md: then it is said, never silent)
-  it("a blank answer space, 2.7 to 5.8 areas: the questions above are on the card, or he says they are not", async () => {
-    for (const between of [1096, 1400, 2300]) {
+  // (two blank looks in a row may end the walk, A2 of SPEC.md and ruling Q2: then it is said, never silent)
+  it("a blank answer space, 2.7 to 18 areas: the questions above are on the card, or he says there may be more", async () => {
+    for (const between of [1096, 1400, 4000]) {
       const x = await go(set(1, 3, 40, 100), 4, between, "blank");
       const found = labels(x.out).includes("1");
       expect(labels(x.out), `${between} points`).toEqual(found ? nums(1, 9) : nums(4, 9));
-      expect(x.out.missed, `${between} points`).toEqual(found ? [] : ["1", "2", "3"]);
-      expect(couldNot(said(x.out)), `${between} points: ${said(x.out)}`).toBe(found ? 0 : 1);
+      expect(x.out.missed, `${between} points`).toEqual([]);
+      if (!found) expect(said(x.out), `${between} points`).toContain(MORE(4));
+      expect(times(x.out), `${between} points: ${said(x.out)}`).toBe(found ? 0 : 1);
     }
   }, 60_000);
-  it.each(["passage"] as const)("a %s of 8 screens or more: he says in one sentence what is missing", async (fill) => {
-    const x = await go(set(1, 3, 40, 100), 4, 2300, fill);
+  it("a passage of 18 screens: 6 empty screens end the walk, and he says there may be more", async () => {
+    const x = await go(set(1, 3, 40, 100), 4, 4000, "passage");
     expect(labels(x.out)).toEqual(nums(4, 9));
-    expect(x.out.missed).toEqual(["1", "2", "3"]);
-    expect(said(x.out)).toMatch(/I started at 4\. I couldn't find 1 to 3 above it\./);
-    expect(couldNot(said(x.out))).toBe(1);
+    expect(x.out.missed).toEqual([]);
+    expect(said(x.out)).toContain(MORE(4));
+    expect(times(x.out)).toBe(1);
     expect(said(x.out)).not.toContain("—");
+  }, 30_000);
+  it("10 screens up and still not at the top: said, with the lowest number he has", async () => {
+    const r = rig(page(3900, set(100, 115, 200, STEP)), { start: 14 * STEP, ms: 1000 });
+    const { out } = await run(r);
+    expect(labels(out)[0]).toBe("104");
+    expect(out.missed).toEqual([]);
+    expect(said(out)).toContain(MORE(104));
+    expect(times(out)).toBe(1);
   }, 30_000);
 });
 
-describe("R2: the sentence, when numbers are still missing at the end of the way up", () => {
-  it.each([[4, "1 to 3"], [12, "1 to 11"], [2, "1"]] as const)("the page itself starts at %i", async (low, gone) => {
+describe("R2: the top of the page was reached: nothing to say (Q1)", () => {
+  it.each([4, 12, 33, 2])("the page itself starts at %i", async (low) => {
     const r = rig(page(1500, set(low, low + 5, 40)), { start: 2 * STEP, ms: 1000 });
     const { out } = await run(r);
     expect(labels(out)).toEqual(nums(low, low + 5));
-    expect(out.missed).toEqual(nums(1, low - 1));
-    expect(said(out)).toContain(`I started at ${low}. I couldn't find ${gone} above it.`);
-    expect(couldNot(said(out))).toBe(1);
+    expect(out.missed).toEqual([]);
+    expect(said(out)).not.toMatch(/started at|above it/);
   }, 30_000);
-  it("\"5 to 10\" and the page starts at 7: said once, with 7", async () => {
+  it("\"5 to 10\" and the page starts at 7", async () => {
     const r = rig(page(1500, set(7, 12, 40)), { start: 2 * STEP, ms: 1000 });
     const { out } = await run(r, { opts: { range: { from: 5, to: 10 } } });
     expect(labels(out)).toEqual(nums(7, 10));
-    expect(out.missed).toEqual(["5", "6"]);
-    expect(said(out)).toMatch(/I started at 7\. I couldn't find 5 (to|and) 6 above it\./);
-    expect(couldNot(said(out))).toBe(1);
+    expect(out.missed).toEqual([]);
+    expect(said(out)).not.toMatch(/started at|above it/);
   }, 30_000);
-  it("nothing to say: from 1, and a picked area (he never goes up)", async () => {
+  it("from 1, and a picked area (he never goes up)", async () => {
     const whole = await run(rig(page(1500, set(1, 6, 40)), { start: 2 * STEP, ms: 1000 }));
     const picked = await run(rig(page(1500, set(4, 9, 40)), { ms: 1000 }), { opts: { noScroll: true } });
     for (const o of [whole.out, picked.out]) {
@@ -87,7 +96,7 @@ describe("R2: a screen up that was read and holds questions is on the card, unle
   it.each([1000, 30_000])("8 and 9 above 12, three empty screens between (reads of %i ms)", async (ms) => {
     const x = await go(set(8, 9, 40, 100), 12, 1100, "passage", { ms });
     expect(labels(x.out)).toEqual(["8", "9", ...nums(12, 17)]);
-    expect(said(x.out)).toContain("I started at 8. I couldn't find 1 to 7 above it.");
+    expect(said(x.out), "the page starts at 8 and he was at the top").not.toMatch(/started at|above it/);
   }, 60_000);
   it.each([2000, 30_000])("another set above (1 to 5 above a new 1) stays out (reads of %i ms)", async (ms) => {
     for (const between of [500, 1100]) {

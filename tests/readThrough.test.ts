@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readThrough, type RTDeps, type RTItem, type RTRead, type RTStep } from "../src/main/readThrough";
 import * as main from "./fixtures/sweepCoreMain";
-import type { SweepResult } from "../src/main/sweepCore";
+import { sweepSummary, type SweepResult } from "../src/main/sweepCore";
 
 beforeEach(() => void vi.useFakeTimers({ now: 0 }));
 afterEach(() => void vi.useRealTimers());
@@ -265,12 +265,13 @@ describe("the start of the set", () => {
     sound(w);
     expect(card(out)).toEqual(["8", "9", "12", "13", "14"]);
   });
-  it("... 6 empty screens in a row are, and what is missing is in `missed`", async () => {
+  it("... 6 empty screens in a row are, and he says there may be more above", async () => {
     const w = world({ qs: [...set(8, 40, 2), ...set(12, 4000, 3)], start: 4000, time: () => 2000 });
     const { out } = await go(w);
     sound(w);
     expect(card(out)).toEqual(["12", "13", "14"]);
-    expect(out.missed).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
+    expect(out.missed).toEqual([]);
+    expect(sweepSummary(out, false)).toContain("I started at 12. There may be more above it.");
   });
   it("10 screens up at most", async () => {
     const w = world({ qs: set(100, 40, 30), start: 8000 });
