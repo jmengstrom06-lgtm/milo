@@ -133,10 +133,10 @@ const sentences = (text: string): string[] => {
 /** A question whether to send ("Send it?", "Want this sent?"), never one about an older email ("the one Bob sent") nor
  *  one that needs a fact ("Who should I send it to?", "Should I send it to Sam Lee or Sam Kim?"). (pure) */
 const mayISend = (s: string) => s.trim().endsWith("?") && (GO_AHEAD.test(s) || asksToSend(s));
-/** "Should I go ahead?", "Good to go?", "Want me to fire it off?": with an email written, that is Send too. Never one with more
+/** "Should I go ahead?", "Good to go?", "Want me to fire it off?", "Shall I mail it?": with an email written, that is Send too. Never one with more
  *  in it ("Should I go ahead and add a subject?"). */
 const GO_AHEAD =
-  /^\W*(?:(?:so|ok|okay|alright|all right|great|well)\b\W+)*(?:(?:(?:should|shall|can|may|could) (?:i|we)|(?:(?:do|did) you )?want (?:me|us) to|would you like me to|(?:is it |are you |you )?(?:ok(?:ay)?|fine|alright|all right|good|happy)(?: (?:for|with) (?:me|you))? (?:to|if i)|(?:am i |are you )?ready (?:for me )?to|(?:do you )?mind if i) (?:just )?(?:go(?: ahead)?|proceed|continue|do (?:it|that|this)|finish(?: (?:it|this|up))?|(?:fire|ship|shoot|get) (?:it|this|that) (?:off|out|over)|wrap (?:it|this) up)|(?:(?:are|is|am|do) )?(?:(?:we|i|you|it|this|that|all|everything|look|looks) )*(?:good|ready|ok(?:ay)?|set|clear) to go|go ahead|proceed)(?: (?:now|then|as is|with (?:it|this|that|the (?:e-?mail|message|reply|draft))))*\W*$/i;
+  /^\W*(?:(?:so|ok|okay|alright|all right|great|well)\b\W+)*(?:(?:(?:should|shall|can|may|could) (?:i|we)|(?:(?:do|did) you )?want (?:me|us) to|would you like me to|(?:is it |are you |you )?(?:ok(?:ay)?|fine|alright|all right|good|happy)(?: (?:for|with) (?:me|you))? (?:to|if i)|(?:am i |are you )?ready (?:for me )?to|(?:do you )?mind if i) (?:just )?(?:go(?: ahead)?|proceed|continue|do (?:it|that|this)|finish(?: (?:it|this|up))?|(?:fire|ship|shoot|get) (?:it|this|that) (?:off|out|over)|(?:e-?)?mail (?:it|this|that)(?: (?:off|out|over))?|wrap (?:it|this) up)|(?:(?:are|is|am|do) )?(?:(?:we|i|you|it|this|that|all|everything|look|looks) )*(?:good|ready|ok(?:ay)?|set|clear) to go|go ahead|proceed)(?: (?:now|then|as is|with (?:it|this|that|the (?:e-?mail|message|reply|draft))))*\W*$/i;
 const asksToSend = (s: string) =>
   (/\bsend\b(?! (?:feedback|me)\b)/i.test(s) || /\b(?:be|it|this|that|them|the (?:e-?mail|message|reply|draft)) sent(?: (?:now|out|off|to\b.*))*\W*$/i.test(s)) &&
   !/\b(?:who|whom|what|which|where|when|how|why)\b.*\b(?:send|sent)\b|,\s*(?:who|whom|what|which|where|when|how)\b|^\W*did\b/i.test(s) &&
@@ -193,7 +193,8 @@ function restOf(s: string, claims: Claims): string {
   }
   if (out === s.trim()) return "";
   out = out.replace(/[\s,;:]+$/, "");
-  if (!out || claims(out)) return "";
+  // (a word about sending in what is left: then the whole sentence goes, as before)
+  if (!out || claims(out) || /\b(?:sen[dt]|sending|delivered)\b/i.test(out)) return "";
   return `${out[0].toUpperCase()}${out.slice(1)}${/[.!?]$/.test(out) ? "" : "."}`;
 }
 /** The words without what `claims` finds in them: only that part goes, everything else stays as it was. (pure) */
@@ -203,17 +204,6 @@ export function withoutClaims(text: string, claims: Claims = claimsHeSent): stri
   return kept.every((s, i) => s === all[i]) ? text : kept.filter(Boolean).join(" ");
 }
 
-/** A task that also asks for something out of the mail ("read Sam's email and answer it"). */
-const ASKS_TO_READ = /\?|\b(?:read|tell me|what(?:['\u2019]?s)?|when|where|who|which|how (?:much|many|long)|whether|check|find|look (?:at|up|for|in|through)|see (?:if|what|when|who)|summari[sz]e|search|show me|note)\b/i;
-/** Words that only say he is done, or that he wrote it: the line says that. */
-const ONLY_DONE =
-  /^\W*(?:(?:it['\u2019]?s |everything(?:['\u2019]s| is) )?(?:all )?(?:done|set|ready|finished|good)|ok(?:ay)?|here (?:it is|you go))\W*$|\b(?:press(?:ing)?|click(?:ing)?|hit(?:ting)?) send\b|\bready to send\b|^\W*(?:your|the) (?:e-?mail|reply|draft|message|response)\b[^,;]* (?:is|are) (?:now )?(?:ready|written|drafted|open|done|waiting)\b|\bI(?:['\u2019]ve| have)?(?: just)? (?:let|told|notified|informed|messaged|wrote(?: \w+)? back)\b/i;
-/** The last words of a task that wrote an email: what he read for the student, if it asked for something, then the line. (pure) */
-export function readyWith(task: string, words: string): string {
-  if (!ASKS_TO_READ.test(task.split("\n")[0])) return MAIL_SEND_LINE;
-  const read = withoutClaims(words ?? "", (s, before) => claimsHeSent(s, before) || mayISend(s) || ONLY_DONE.test(s)).trim();
-  return read ? `${read} ${MAIL_SEND_LINE}` : MAIL_SEND_LINE;
-}
 /** Once he wrote an email: what is left of the planner's question on a mail site. "" = it only asked whether to send, or
  *  said it was sent: the ready line answers that. A question that needs a fact stays. (pure) */
 export function questionLeft(words: string): string {

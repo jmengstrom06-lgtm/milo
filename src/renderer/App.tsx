@@ -2219,9 +2219,8 @@ export default function App() {
       }
       // Finished.
       // (the email lines are said whole; a ready email is one "send it" can mean)
-      const ready = !!r.text?.endsWith(MAIL_SEND_LINE); // (maybe after what he read)
-      if (ready || r.text === HANDS_OFF_LINE || r.text === SEND_PLAIN_LINE) {
-        if (ready) lastDraftAt.current = Date.now();
+      if (r.text === MAIL_SEND_LINE || r.text === HANDS_OFF_LINE || r.text === SEND_PLAIN_LINE) {
+        if (r.text === MAIL_SEND_LINE) lastDraftAt.current = Date.now();
         setMood("happy");
         await say(r.text, { full: true });
         setBubble(null);

@@ -60,7 +60,7 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { askAddressLine, draftsLine, OPEN_BLANK_LINE, readyLine, selfEmail, SEND_IS_YOURS, whoTo } from "./emailWho";
-import { cantTell, HandsOff, holdsDraft, isDesktopMail, isMailSite, isMailWindow, questionLeft, readyWith, safeInMail, MAIL_SEND_LINE, type Window as ScreenWindow } from "./commit";
+import { cantTell, HandsOff, holdsDraft, isDesktopMail, isMailSite, isMailWindow, questionLeft, safeInMail, MAIL_SEND_LINE, type Window as ScreenWindow } from "./commit";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
@@ -2542,10 +2542,9 @@ async function doTask(task: string, byAI = false) {
           const words = a.text || a.say || (a.action === "done" ? "Done." : "Should I go ahead?");
           // Email: "ready" only when text of his is really in one, and then he never asks to send, nor says it was sent.
           // If he wrote none, the planner's words stand, whatever they hold.
-          // What he read for the student stays, in front of the line.
           if (!taskMail.wrote) return { ok: true, status: a.action, text: words };
           const left = a.action === "done" ? "" : (await mailInFront()) ? questionLeft(words) : words;
-          return left ? { ok: true, status: "ask", text: left } : { ok: true, status: "done", text: readyWith(task, words) };
+          return left ? { ok: true, status: "ask", text: left } : { ok: true, status: "done", text: MAIL_SEND_LINE };
         }
 
         // Don't repeat the exact same non-click action from the last round: it already happened.

@@ -99,9 +99,9 @@ describe("G4: '- hey' and '- gmx' count only in a known browser", () => {
 
 // ---- G3 and G5: the calendar -----------------------------------------------------------------------------------------
 const NOW = new Date(2027, 0, 2, 10, 0, 0);
-const answered = async (line: string, start: string) => {
+const answered = async (line: string, start: string, now = NOW) => {
   const w: World = await mount();
-  vi.setSystemTime(NOW);
+  vi.setSystemTime(now);
   w.env.isFrustrated = () => false;
   w.env.say = async (...args: unknown[]) => {
     w.log.push({ what: "say", args });
@@ -129,7 +129,8 @@ const answered = async (line: string, start: string) => {
   await press("add dinner to my calendar tuesday");
   const before = w.calls("say").length;
   await press(line);
-  return { w, added: w.calls("g_event_add").map((a) => (a[0] as { start: string }).start), said: w.calls("say").slice(before).map((a) => String(a[0])) };
+  const starts = () => w.calls("g_event_add").map((a) => (a[0] as { start: string }).start);
+  return { w, press, starts, added: starts(), said: w.calls("say").slice(before).map((a) => String(a[0])) };
 };
 
 describe("G3: twelve said again is the same time", () => {
@@ -146,6 +147,56 @@ describe("G5: a time or day that is not clear: he asks which, adds nothing", () 
   afterEach(() => void vi.useRealTimers());
   it.each(["yes, half past", "yes the 32nd"])("'%s'", async (line) => {
     const r = await answered(line, "2027-01-05T19:00:00");
+    expect(r.added, roads(r.w)).toEqual([]);
+    expect(r.said.filter((s) => /(\b(what|which) (time|day)\b|\bwhen\b)[^?]*\?/i.test(s)).length, roads(r.w)).toBe(1);
+  });
+});
+
+// ---- round 3: L2 (midnight with a day named) and L3 ------------------------------------------------------------------
+// [clock, the event, line, the one night (00:00) those words mean]
+const NOON_WED = new Date(2026, 11, 23, 12, 0, 0); // Wednesday Dec 23
+const SIX_WED = new Date(2026, 11, 23, 18, 0, 0);
+const DEC = (d: number) => new Date(2026, 11, d, 0, 0, 0).getTime();
+const SAT = "2026-12-26T00:00:00";
+const THU = "2026-12-24T00:00:00";
+const NIGHTS: [string, Date, string, string, number][] = [
+  ["noon", NOON_WED, SAT, "yes, saturday at midnight", DEC(27)],
+  ["noon", NOON_WED, SAT, "yes, friday at midnight", DEC(26)],
+  ["noon", NOON_WED, SAT, "yes, tomorrow at midnight", DEC(25)],
+  ["6 pm", SIX_WED, THU, "yes, saturday at midnight", DEC(27)],
+  ["6 pm", SIX_WED, THU, "yes, friday at midnight", DEC(26)],
+  ["6 pm", SIX_WED, THU, "yes, tomorrow at midnight", DEC(25)],
+];
+describe("L2: a named day at midnight is the night after that day", () => {
+  afterEach(() => void vi.useRealTimers());
+  it.each(NIGHTS.map((n) => [n[0], n[3], n] as const))("clock %s: '%s'", async (_c, _l, [, now, start, line, night]) => {
+    const r = await answered(line, start, now);
+    const same = new Date(start).getTime() === night;
+    if (!same) {
+      expect(r.added, roads(r.w)).toEqual([]);
+      expect(r.said.filter((s) => s.includes("?")).length, roads(r.w)).toBe(1);
+    }
+    if (!r.starts().length) await r.press("yes");
+    expect(r.starts().map((s) => new Date(s).getTime()), roads(r.w)).toEqual([night]);
+  });
+  it.each([["noon", NOON_WED, SAT, DEC(25)], ["6 pm", SIX_WED, THU, DEC(25)]] as [string, Date, string, number][])(
+    "clock %s: 'tomorrow night' is never the old night", async (_c, now, start, night) => {
+      const r = await answered("yes, tomorrow night", start, now);
+      expect(r.added, roads(r.w)).toEqual([]);
+      expect(r.said.filter((s) => s.includes("?")).length, roads(r.w)).toBe(1);
+      await r.press("yes");
+      for (const s of r.starts()) expect(new Date(s).getTime(), roads(r.w)).toBe(night);
+    });
+  it.each([["noon", NOON_WED, SAT], ["6 pm", SIX_WED, THU]] as [string, Date, string][])("clock %s: no day named is a plain yes", async (_c, now, start) => {
+    const r = await answered("yes at midnight", start, now);
+    expect(r.added, roads(r.w)).toEqual([start]);
+  });
+});
+
+describe("L3: 'noon thirty' and 'midnight thirty' ask which time", () => {
+  afterEach(() => void vi.useRealTimers());
+  it.each([["yes, noon thirty", "2027-01-05T12:00:00"], ["yes at midnight thirty", "2027-01-05T00:00:00"], ["yes, midnight thirty", "2027-01-05T19:00:00"]])("'%s'", async (line, start) => {
+    const r = await answered(line, start);
     expect(r.added, roads(r.w)).toEqual([]);
     expect(r.said.filter((s) => /(\b(what|which) (time|day)\b|\bwhen\b)[^?]*\?/i.test(s)).length, roads(r.w)).toBe(1);
   });
