@@ -6,11 +6,40 @@ import zlib from "node:zlib";
 import { log as bb } from "./blackbox";
 import { contentTopics, d2lOrigin, fileBase64, type Course } from "./d2l";
 import type { FileRead } from "./materialIndex";
-import { dropTags, fileKind, plainText, pptxText, signInPage, type FileKind } from "./officeText";
+import { fileKind, plainText, pptxText, signInPage, unxml, type FileKind } from "./officeText";
+import { unzipStart } from "./pdfText";
 import { findBook, readSyllabus, setScheme } from "./gradebook";
 
 export type Scale = { letter: string; min: number }[];
 
+/** A Word file is read up to here: a real one is a few MB of XML at most, and this runs in the main process. */
+const DOCX_XML = 20e6;
+const DOCX_CHARS = 600000;
+/** The XML of a Word file, its first DOCX_XML bytes when it holds more. */
+function docXml(data: Buffer, method: number): string {
+  if (method === 0) return data.toString("utf8", 0, DOCX_XML);
+  try {
+    return zlib.inflateRawSync(data, { maxOutputLength: DOCX_XML }).toString("utf8");
+  } catch (e) {
+    if ((e as { code?: string }).code !== "ERR_BUFFER_TOO_LARGE") throw e;
+    return unzipStart(data, DOCX_XML).toString("utf8");
+  }
+}
+/** Its words, tags out, in one pass that stops once there is more than enough. */
+function docWords(xml: string): string {
+  const enough = DOCX_CHARS * 5; // (runs of spaces and "&lt;" get shorter below)
+  let out = "";
+  let at = 0;
+  for (let i = xml.indexOf("<"); i >= 0 && out.length < enough; i = xml.indexOf("<", at)) {
+    const end = xml.indexOf(">", i);
+    if (end < 0) break;
+    const tag = xml.slice(i, end + 1);
+    out += xml.slice(at, i) + (tag === "</w:tc>" ? " | " : tag === "</w:p>" ? "\n" : tag === "<w:tab/>" ? " " : "");
+    at = end + 1;
+  }
+  out += xml.slice(at, at + enough);
+  return unxml(out.slice(0, enough)).replace(/[ \t]+/g, " ").slice(0, DOCX_CHARS);
+}
 /** The words in a Word file (no library: a .docx is a zip, the text is word/document.xml). */
 export function docxText(buf: Buffer): string {
   for (let i = 0; i < buf.length - 30; i++) {
@@ -22,12 +51,7 @@ export function docxText(buf: Buffer): string {
     const name = buf.toString("utf8", i + 30, i + 30 + nlen);
     if (name !== "word/document.xml") continue;
     const data = buf.subarray(i + 30 + nlen + xlen, i + 30 + nlen + xlen + size);
-    const xml = method === 0 ? data.toString("utf8") : zlib.inflateRawSync(data, { maxOutputLength: 60e6 }).toString("utf8"); // (a real one is a few MB at most)
-    return dropTags(xml.replace(/<\/w:tc>/g, " | ").replace(/<\/w:p>/g, "\n").replace(/<w:tab\/>/g, " "), "")
-      .replace(/&amp;/g, "&")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/[ \t]+/g, " ");
+    return docWords(docXml(data, method));
   }
   return "";
 }
