@@ -309,8 +309,8 @@ const HARMLESS_NOT = new RegExp(
   [
     String.raw`\b(?:(?:do not|don't|can't|cannot) see )?why not\b`,
     String.raw`\bwhy don't (?:you|we)\b`,
-    String.raw`\b(?:do not|don't) (?:stop|matter)\b|\bdoesn't matter\b|\b(?:can't|won't|couldn't) hurt\b`,
-    String.raw`\b(?:do not|don't) (?:mind|worry|care)\b(?! about (?!(?:it|that)\b)| for\b)`,
+    String.raw`\b(?:do not|don't) (?:stop|matter|wait|forget|hesitate)\b|\bdoesn't matter\b|\b(?:can't|won't|couldn't) hurt\b`,
+    String.raw`\b(?:do not|don't|wouldn't) (?:mind|worry|care)\b(?! about (?!(?:it|that)\b)| for\b)`,
     String.raw`\b(?:do not|don't) (?:(?:need|have) to )?ask(?: me)?(?: again| anymore| twice| (?:every|each|next) time)?\b(?! (?!milo\b|please\b)\w)`,
     String.raw`\bi (?:can't|cannot) wait\b`,
     String.raw`(?:\bnot|n't) (?:a|an) (?:big )?(?:problem|issue|deal|bother|bad idea)\b`,
@@ -353,7 +353,7 @@ export function parseAnswer(text: string): "yes" | "no" | null {
 
 // ("one" only as a time: "at one", "one thirty")
 const A_TIME = String.raw`(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december|morning|afternoon|evening|night|week|weekend|today|tomorrow|tonight|noon|midnight|day|date|time|\d{1,4}(?::\d\d)?(?:[ap]m?|st|nd|rd|th)?|(?:at|by|around|about) one|one (?:thirty|fifteen|forty|[ap]m|o'clock)|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve`;
-const TIME_TALK = String.raw`${A_TIME}|for|at|on|in|by|around|about|the|this|next|to|of|or|and|but|a|an|it|it's|that|that's|is|let's|do|add|put|make|change|move|works|good|better|fine|please|instead|actually|maybe|different|another|other|earlier|sooner|later|before|after|half|quarter|past|o'clock|[ap]m|fifteen|twenty|thirty|forty|fifty|hours?|minutes?`;
+const TIME_TALK = String.raw`${A_TIME}|for|at|on|in|by|around|about|how|the|this|next|to|of|or|and|but|a|an|it|it's|that|that's|is|let's|do|add|put|make|change|move|works|good|better|fine|please|instead|actually|maybe|different|another|other|earlier|sooner|later|before|after|half|quarter|past|o'clock|[ap]m|fifteen|twenty|thirty|forty|fifty|hours?|minutes?`;
 const ALL_TIME = new RegExp(`^(?:(?:${TIME_TALK})(?: |$))+$`);
 const HAS_TIME = new RegExp(String.raw`\b(?:${A_TIME})(?: |$)`);
 /** Is the whole line a yes, plus at most a day, a time, or words that only add to the yes ("ok tonight at 8", "yeah, why

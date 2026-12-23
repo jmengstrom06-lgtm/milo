@@ -2267,9 +2267,10 @@ export default function App() {
       const said = yesOrNo(text);
       const short = parseAnswer(text);
       // a yes with a day or a time in it: another one than he proposed is asked about first, never added as it was
-      const named = said === "yes" || said === "later" || (pg.which && !said) ? newTime(text, pg.ev, Date.now()) : null;
+      const few = yesAndTime(said ? text : `ok ${text}`) || text.replace(/[^a-z' ]+/gi, " ").trim().split(/\s+/).length <= (said ? 6 : 0);
+      const named = few && (said === "yes" || said === "later" || (pg.which && !said)) ? newTime(text, pg.ev, Date.now()) : null;
       const again = named?.kind === "same" ? null : named ?? (pg.which && short === "yes" ? { kind: "ask" as const, line: pg.which } : null);
-      if (again && (short === "yes" || text.trim().split(/\s+/).length <= 8 || yesAndTime(text))) {
+      if (again) {
         endAnswer("new_time");
         const next = { kind: "event" as const, ev: again.kind === "new" ? again.ev : pg.ev, at: Date.now(), which: again.kind === "ask" ? again.line : undefined };
         pendingGoogle.current = next;
@@ -6804,7 +6805,7 @@ export default function App() {
       // Only listening because he just spoke, and it sounds like room chatter, not you: let it go.
       // Right after his ding, a short answer ("not now", "do it for me") is for him, never background.
       // ...and an answer to his "teach it, or do it?" is for him too, with or without "Milo"
-      const answering = (!!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!pendingGoogle.current?.which && !!newTime(text, pendingGoogle.current.ev, Date.now())) || (!!offerRef.current && !!parseOfferAnswer(text)))) || opening.current.answers(text, Date.now());
+      const answering = (!!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!pendingGoogle.current?.which && yesAndTime(`ok ${text}`) && !!newTime(text, pendingGoogle.current.ev, Date.now())) || (!!offerRef.current && !!parseOfferAnswer(text)))) || opening.current.answers(text, Date.now());
       // While he waits on the answer to his check question (W2 round 12): an untrusted line (no "Milo" heard on this
       // Mac, no press of the student's) never makes, adds to, corrects, merges or joins a card, and an answer (a number,
       // a yes / no, "no it doesn't") is never glued onto a card or taken as its go, cancel or correction: it goes on
@@ -6879,9 +6880,12 @@ export default function App() {
       }
       // (he just asked for an email address: what comes next answers him, it is never more of the last command)
       const askedAddr = !!pendingAddr.current && Date.now() - pendingAddr.current.at < 60e3;
+      // (so does a yes, a no or a time while his calendar question waits: it is never more of the last command, nor a bare "go")
+      const PG = pendingGoogle.current;
+      const answersEvent = !!PG && Date.now() - PG.at < 60e3 && (!!parseAnswer(text) || yesAndTime(text) || (!!PG.which && yesAndTime(`ok ${text}`)));
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
-      if (direct && !addressed && !askedAddr && !pendingRef.current && lastCommand.current && !writesEmail(lastCommand.current) && !startsNewEmail(text) && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
+      if (direct && !addressed && !askedAddr && !answersEvent && !pendingRef.current && lastCommand.current && !writesEmail(lastCommand.current) && !startsNewEmail(text) && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
         // (W2 round 12: while he waits, an answer never joins: it goes on alone and is graded; a line with no name that
         // is not one never joins either: he says how, and nothing of it leaves this Mac)
         if (waitHold && !answersHim(text)) return waitRoad();
@@ -7019,7 +7023,7 @@ export default function App() {
       }
       // ---- You kept talking right after a research question started: add it to the question.
       const R = researchStart.current;
-      if (!pendingRef.current && !addressed && R && Date.now() - R.at < 15000 && !isBareGo(text) &&
+      if (!pendingRef.current && !addressed && !answersEvent && R && Date.now() - R.at < 15000 && !isBareGo(text) &&
           !/^(close|stop|cancel|done|thanks|thank you|never ?mind|full ?screen|half|smaller|bigger|expand|shrink|make it|move|go to the|get out|open|launch)\b/i.test(text.trim())) {
         const q = `${R.q.replace(/[?.!\s]+$/, "")}. ${stripGo(text)}`;
         bb("merged_into_research", { was: R.q, now: q });
@@ -7030,7 +7034,7 @@ export default function App() {
 
       // ---- You kept talking right after a command started: it was one long command. Stop, merge, restart.
       const LR = lastRun.current;
-      if (!pendingRef.current && !addressed && !askedAddr && LR && !writesEmail(LR.text) && !startsNewEmail(text) && Date.now() - LR.at < 15000) {
+      if (!pendingRef.current && !addressed && !askedAddr && !answersEvent && LR && !writesEmail(LR.text) && !startsNewEmail(text) && Date.now() - LR.at < 15000) {
         const tt = text.trim().toLowerCase().replace(/[.!?]+$/, "");
         const isStop = /^(stop|cancel|never ?mind|forget it|wait|hold on|pause)\b/.test(tt) && tt.split(/\s+/).length <= 4;
         const connects = /^(and|then|also|plus|after that|so|but|with|to|in|on|about|that|which|where|make|write|type|put|have it|and then)\b/.test(tt);
@@ -7112,7 +7116,7 @@ export default function App() {
       followUntil.current = 0;
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
-      if (isBareGo(text)) {
+      if (isBareGo(text) && !answersEvent) {
         if (waitHold) return waitRoad(); // (while he waits, a "go" with no name redoes nothing: W2 round 12)
         if (waitingNow) {
           // (W2 round 14: while he waits, his own bare go with no card replays nothing either: he asks for the answer)

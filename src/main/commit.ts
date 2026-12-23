@@ -157,12 +157,14 @@ export function claimsHeSent(s: string, before = ""): boolean {
     const quoted = (lead.match(/["\u201c\u201d]/g) ?? []).length % 2 === 1;
     // ("Mom: I sent you $50", "Dr. Kim: ...", never "All done: ...")
     const named = /^\W*(?!(?:All|Done|Ok|OK|Okay|Update|Summary|Result|Status|Finished|Great|E-?mail|Reply|Note)\b)\p{Lu}[\p{L}.'\u2019]*(?: \p{Lu}[\p{L}.'\u2019]*){0,3}:/u.test(s.slice(0, m.index + m[0].length));
-    return !quoted && !named && !/(?<!\bI )\b(?:says?|said|saying|writes|wrote|told|mentions?|mentioned|according to)\b/i.test(lead);
+    // ("I opened Gmail, wrote the email, and sent it": all his own doing)
+    const his = /^\W*I(?:['\u2019]ve)?\b[^:"\u201c]*$/.test(lead) && !/\b(?:that|says?|said|told me)\b/i.test(lead);
+    return !quoted && !named && (his || !/(?<!\bI )\b(?:says?|said|saying|writes|wrote|told|mentions?|mentioned|according to)\b/i.test(lead));
   });
 }
 // Where one sentence joins two things he did or found: "..., and your class is at 9", "... and put it on your list".
 const FINITE = String.raw`(?:is|are|was|were|has|have|had|will|can|needs?|starts?|ends?|says?|said|wants?|got|went|goes|comes)`;
-const CLAUSE = String.raw`(?:(?:then|also|now|just|next) )*(?:(?:I|we|he|she|they|there)\b|(?:I|it|that|there|he|she|you|we|they)['\u2019]\w+|(?:you|it|this|that) \w+|(?:[a-z-]{2,}ed|put|set|made|found|wrote|got|took|sent|read|left|did|kept|told|let|saw)\b|(?:your|the|my|his|her|their|an?|\d+|\p{Lu}[\p{L}.]*) (?:(?!(?:that|who|which|whose|about|saying)\b)\S+ ){0,9}?${FINITE}\b|\p{L}+ (?:${FINITE}\b|(?:\S+ ){1,3}(?:is|are|was|were)\b))`;
+const CLAUSE = String.raw`(?:(?:then|also|now|just|next) )*(?:(?:I|we|he|she|they|there)\b|(?:I|it|that|there|he|she|you|we|they)['\u2019]\w+|(?:you|it) \w+|(?:this|that) ${FINITE}\b|(?:[a-z-]{2,}ed|put|set|made|found|wrote|got|took|sent|read|left|did|kept|told|let|saw)\b|(?:your|the|my|his|her|their|an?|\d+|\p{Lu}[\p{L}.]*) (?:(?!(?:that|who|which|whose|about|saying)\b)\S+ ){0,9}?${FINITE}\b|\p{L}+ (?:${FINITE}\b|(?:\S+ ){1,3}(?:is|are|was|were)\b))`;
 const JOINED = new RegExp(String.raw`((?:,\s*)?(?:\s(?:and|but|then|so)\s+)|\s*;\s+|,\s+)(?=${CLAUSE})`, "u");
 type Claims = (s: string, before?: string) => boolean;
 /** The rest of a sentence once the claim in it is out. "" = nothing that stands on its own. */
@@ -194,7 +196,7 @@ export function withoutClaims(text: string, claims: Claims = claimsHeSent): stri
 const ASKS_TO_READ = /\?|\b(?:read|tell me|what(?:['\u2019]?s)?|when|where|who|which|how (?:much|many|long)|whether|check|find|look (?:at|up|for|in|through)|see (?:if|what|when|who)|summari[sz]e|search|show me|note)\b/i;
 /** Words that only say he is done, or that he wrote it: the line says that. */
 const ONLY_DONE =
-  /^\W*(?:(?:it['\u2019]?s |everything(?:['\u2019]s| is) )?(?:all )?(?:done|set|ready|finished|good)|ok(?:ay)?|here (?:it is|you go))\W*$|\b(?:press(?:ing)?|click(?:ing)?|hit(?:ting)?) send\b|\bready to send\b|^\W*(?:your|the) (?:e-?mail|reply|draft|message|response)\b[^,;]* (?:is|are) (?:now )?(?:ready|written|drafted|open|done|waiting)\b|\bI(?:['\u2019]ve| have)?(?: just)? (?:let|told|notified|informed|messaged)\b/i;
+  /^\W*(?:(?:it['\u2019]?s |everything(?:['\u2019]s| is) )?(?:all )?(?:done|set|ready|finished|good)|ok(?:ay)?|here (?:it is|you go))\W*$|\b(?:press(?:ing)?|click(?:ing)?|hit(?:ting)?) send\b|\bready to send\b|^\W*(?:your|the) (?:e-?mail|reply|draft|message|response)\b[^,;]* (?:is|are) (?:now )?(?:ready|written|drafted|open|done|waiting)\b|\bI(?:['\u2019]ve| have)?(?: just)? (?:let|told|notified|informed|messaged|wrote(?: \w+)? back)\b/i;
 /** The last words of a task that wrote an email: what he read for the student, if it asked for something, then the line. (pure) */
 export function readyWith(task: string, words: string): string {
   if (!ASKS_TO_READ.test(task.split("\n")[0])) return MAIL_SEND_LINE;
@@ -223,6 +225,7 @@ const NO_BROWSER_ID = /^com\.(?:apple\.(?!safari)|microsoft\.(?!edge)|tinyspeck\
 const NO_BROWSER =
   /^(?:notes|messages|preview|textedit|finder|calendar|reminders|pages|numbers|keynote|terminal|iterm2?|xcode|photos|music|facetime|books|microsoft (?:word|excel|powerpoint|onenote|teams)(?: .*)?|onenote|slack|discord|mailchimp|spotify|zoom(?:\.us)?|whatsapp|telegram|signal|notion|obsidian|evernote|bear|craft|figma|canva|adobe .+|acrobat.*|cursor|code|visual studio code|sublime text|chatgpt|claude|electron|milo)$/i;
 export type Window = { app: string; title: string; url?: string; bundle?: string };
+const maybeBrowser = (w: Window) => !NO_BROWSER.test(w.app) && !NO_BROWSER_ID.test(w.bundle ?? "");
 /** A title without the browser's (or the app's own) name at its end. */
 const pageTitle = (w: Window) => {
   const t = w.title.replace(BROWSER_TAIL, "").trim();
@@ -232,10 +235,10 @@ const address = (w: Window) => (/^[a-z][\w+.-]*:/i.test(w.url ?? "") ? w.url! : 
 /** Is this window the student's mail? A mail app, by its bundle id or its name; else the tab's address; without one, the
  *  window's title, in any app that could be a browser (there are more of them than any list). (pure) */
 export const isMailWindow = (w: Window) =>
-  MAIL_BUNDLE.test(w.bundle ?? "") || MAIL_WEB_APP.test(w.app) || MAIL_APP.test(w.app) || (address(w) ? isMailSite(address(w)) : !NO_BROWSER.test(w.app) && !NO_BROWSER_ID.test(w.bundle ?? "") && MAIL_TITLE.test(pageTitle(w)) && !OTHER_PAGE.test(pageTitle(w)));
+  MAIL_BUNDLE.test(w.bundle ?? "") || MAIL_WEB_APP.test(w.app) || MAIL_APP.test(w.app) || (address(w) ? isMailSite(address(w)) : maybeBrowser(w) && MAIL_TITLE.test(pageTitle(w)) && !OTHER_PAGE.test(pageTitle(w)));
 /** Is it a desktop mail app, which a web page's keys must never reach? (pure) */
 export const isDesktopMail = (w: { app: string; bundle?: string }) => MAIL_BUNDLE.test(w.bundle ?? "") || (MAIL_APP.test(w.app) && !MAIL_WEB_APP.test(w.app));
-/** A browser (or an app that can't be named) with neither an address nor a whole title. (pure) */
-export const cantTell = (w: Window) => (!w.app || BROWSER.test(w.app)) && !address(w) && (!w.title.trim() || w.title.length >= TITLE_CUT);
+/** What could be a browser (or an app that can't be named) with neither an address nor a whole title. (pure) */
+export const cantTell = (w: Window) => !address(w) && (w.title.length >= TITLE_CUT ? maybeBrowser(w) : (!w.app || BROWSER.test(w.app)) && !w.title.trim());
 /** The only keys he presses with mail in front: they leave it (Cmd+Tab, Cmd+T) or scroll. (pure) */
 export const safeInMail = (keys: string) => /^(?:(?:cmd|command)\+(?:tab|t)|page(?:up|down))$/.test(keys.toLowerCase().replace(/\s+/g, ""));

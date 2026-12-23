@@ -11,6 +11,7 @@ const ASK_DAY: NewTime = { kind: "ask", line: "Which day should I put it on?" };
 const HOURS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 const MINUTES: Record<string, number> = { "oh 5": 5, "10": 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50 };
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const NTH = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth"];
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 /** The words with every time written in digits ("half past seven" -> "7:30"), and numbers that are no time taken out. */
@@ -25,6 +26,7 @@ function digits(text: string): string {
     .replace(/(\d)([ap])m?\b/g, "$1 $2m")
     .replace(/[^a-z0-9:'/]+/g, " ")
     .replace(/ o'?\s?clock\b/g, "")
+    .replace(new RegExp(`\\b(the|${MONTHS.join("|")}) (twenty |thirty )?(${NTH.join("|")}|thirtieth)\\b(?! one\\b)`, "g"), (_m, the: string, tens: string | undefined, w: string) => `${the} ${(tens === "twenty " ? 20 : tens ? 30 : 0) + (w === "thirtieth" ? 30 : NTH.indexOf(w) + 1)}th`)
     .replace(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) ?ish\b/g, "$1")
     .replace(/\bfor (?:about |like )?(?:an?|half an|\d+|\w+) (?:and a half )?(?:hours?|minutes?|mins?)\b(?: and a half)?/g, " ")
     .replace(/\b(?:room|chapter|section|exam|quiz|test|lab|unit|floor|hall|page|part|number|question|step) \d+\b|\b\d+ (?:people|friends|persons|of (?:us|them))\b/g, " ")
@@ -91,11 +93,11 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
   const shift = /\b(?:earlier|sooner|later|hours?|minutes?|mins?|before|after|until|till|between|quarter|half|past)\b/.test(s);
   const vague = /\b(?:another|different|other|new|change|switch|move|wrong|better)\b.*\b(?:time|day|date|hour)\b|\b(?:next|this) (?:week|month)\b|\bweekend\b|\bsometime\b|\b(?:earlier|sooner)\b|\b(?:hours?|minutes?|mins?|days?|weeks?) later\b|\bin (?:an?|half an|\d+|#|a few|a couple(?: of)?) (?:hours?|minutes?|mins?|days?|weeks?)\b/.test(s);
   if (!days.length && !times.length && !part && !vague && !/\d/.test(s)) return null;
-  if (new Set(days.map((d) => d.getTime())).size > 1 || /\b(?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|\w+teenth|twentieth|thirtieth)\b/.test(s)) return ASK_DAY;
+  if (new Set(days.map((d) => d.getTime())).size > 1) return ASK_DAY;
   if (vague && !times.length) return /\b(?:day|date|days|weeks?|weekend|month)\b/.test(s) ? ASK_DAY : ASK_TIME;
   const one = times[0];
   if (/\d/.test(s) || shift || times.some((t) => t.h !== one.h || t.m !== one.m || t.ap !== one.ap) || isNaN(old.getTime())) return ASK_TIME;
-  if (one && (one.h > 23 || one.m > 59 || (one.ap && (one.h > 12 || !one.h || (part && part !== one.ap))))) return ASK_TIME;
+  if (one && (one.h > 23 || one.m > 59 || (one.ap && (one.h > 12 || !one.h || (part && part !== one.ap && !(one.h === 12 && part === "pm")))))) return ASK_TIME;
 
   const on = days[0] ?? day(0, old);
   const at = (h: number, m: number, d = on) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m);
@@ -117,7 +119,8 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
     }
     start = at(hour, one.m);
   } else {
-    if (part && (allDay || part !== (old.getHours() < 12 ? "am" : "pm"))) return ASK_TIME;
+    const h = old.getHours();
+    if (part && (allDay || part !== (h < 12 ? "am" : "pm") || (/\bafternoon\b/.test(s) ? h >= 18 : part === "pm" && h < 17))) return ASK_TIME;
     start = allDay ? on : at(old.getHours(), old.getMinutes());
   }
   const timed = !!one || !allDay;
@@ -132,6 +135,6 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
   const long = ev.end ? new Date(allDay ? `${ev.end}T12:00` : ev.end).getTime() - old.getTime() : NaN;
   const end = isNaN(long) || (allDay && timed) ? undefined : iso(timed ? new Date(start.getTime() + long) : day(Math.round(long / 86400e3), start));
   const words = dueText(timed ? start.getTime() : at(12, 0, start).getTime(), now, Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const said = timed ? words.replace(":00 ", " ").replace("12 PM", "noon") : words.replace(/ at .*$/, "");
+  const said = timed ? words.replace(":00 ", " ").replace("12 PM", "noon").replace(/^today(?= at (?:[5-9]|1[01])(?::\d\d)? PM)/, "tonight") : words.replace(/ at .*$/, "");
   return { kind: "new", ev: { ...ev, start: iso(start), end }, line: `${said[0].toUpperCase()}${said.slice(1)} instead?` };
 }
