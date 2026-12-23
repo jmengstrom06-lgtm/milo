@@ -114,7 +114,8 @@ export function answerLines(): Line[] {
   const out: Line[] = [];
   LISTS.forEach((l, list) => {
     l.classes.forEach((cl, want) => {
-      for (const f of cl.forms) for (const w of WRAP) out.push({ list, kind: "K1-K3", line: fill(w, f), want });
+      // (X1: "info" and "tech" are no short forms on the closed list, so these two are not pinned as answers)
+      for (const f of cl.forms.filter((x) => x !== "info systems" && x !== "tech writing")) for (const w of WRAP) out.push({ list, kind: "K1-K3", line: fill(w, f), want });
     });
     for (const f of l.none) for (const w of WRAP_NONE) out.push({ list, kind: "none", line: fill(w, f), want: null });
     const n = l.classes.length;

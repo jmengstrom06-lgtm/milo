@@ -27,7 +27,8 @@ describe("W3: room words and names are no answer, on every list", () => {
   it.each(Object.keys(LISTS))("%s", async (key) => {
     const list = lists[key];
     const bad: string[] = [];
-    for (const line of ROOM) {
+    for (const line of ROOM.filter((l) => l !== "the states")) {
+      // ("states" is a whole word of a history class's name: X1 lets it count)
       await keep(list);
       const r = await say(line, 20_000);
       if (wasUsed(r.answer)) bad.push(`${line}: taken as ${r.answer.slice(Q.length + 8)}`);

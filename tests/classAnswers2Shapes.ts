@@ -51,7 +51,7 @@ export const REVIEWER = ["open my calc 7.3 homework", "open calc 3.2 homework", 
 export const ROOM = ["kim", "hey kim", "hey milo", "cow", "holy cow", "cream", "ice cream", "the cream", "i want cream", "icon", "the icon", "cam", "camp", "grim", "i'm grim", "krim", "justus", "jen", "gin", "kem", "marco", "stacks", "stets", "argo", "ergo", "cack", "kim and jen", "hey jen", "kim's here", "marco polo", "go camp", "cam, come here", "the states", "state"];
 
 /** Full-length course numbers that are on none of the lists, after a department or class word (W1's exception). */
-const NOT_HIS = ["19999", "39997", "4998"];
+const NOT_HIS = ["19999", "39997", "49998"];
 const WORDS: Record<string, string> = {
   MATH: "MATH|math|calc", ENGL: "ENGL|english", CHEM: "CHEM|chem", PSYC: "PSYC|psych", CRJU: "CRJU|crim", SPAN: "SPAN|spanish",
   MARK: "MARK|marketing", ACCT: "ACCT|accounting", INSC: "INSC", ECON: "ECON|econ", MANA: "MANA|management", GEOL: "GEOL|geology", PHYS: "PHYS|physics", BIOL: "BIOL|bio",
