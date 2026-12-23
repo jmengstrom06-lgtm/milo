@@ -9,11 +9,13 @@ import PlannerView from "./PlannerView";
 import PocketView from "./PocketView";
 import SheetView, { type SheetHandle } from "./SheetView";
 import SketchView from "./SketchView";
+import ExamMapCard from "./ExamMapCard";
 import StudyDeck, { type StudyHandle } from "./StudyDeck";
 import { cleanProgress, type StudyProgress } from "./studyProgress";
 import { ClassBar, ClassesEditor } from "./Classes";
 import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
 import { wantsClassGuide } from "../../main/classGuide";
+import type { MapTopic } from "../../main/examMap";
 import { startersFor } from "./subjects";
 import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
 
@@ -345,6 +347,17 @@ const KitHost = forwardRef<KitHandle, {
         if (libId && deck.kept.waiting) keepPlace(deck);
       })
       .catch(() => {});
+  };
+  /** A topic tapped on the Exam Map: practice on it, from the words of its own files when it has any. */
+  const studyTopic = async (classId: string, t: MapTopic) => {
+    const request = `practice problems: ${t.name}`;
+    task.current = { classId, how: "card" };
+    void window.milo.kit.taskClass({ request, classId });
+    const ids = t.files.flatMap((f) => f.pieces);
+    const got = ids.length ? await window.milo.kit.studyPieces(classId, ids).catch(() => null) : null;
+    if (activeRef.current !== classId) return; // they already went to another class
+    // (always something to go by: a topic called "Chapter 8" must not make him look at the screen instead)
+    await loadStudy(request, "practice", (got?.ok && got.text) || `Exam topic: ${t.name}${t.detail ? ` (${t.detail})` : ""}`);
   };
   /** "Shade above 80" / "add labels": change what's showing instead of starting over. */
   const editRequest = (r: string) =>
@@ -740,6 +753,7 @@ const KitHost = forwardRef<KitHandle, {
       />
     ) : (
       <>
+        {activeClass && <ExamMapCard key={activeClass.id} cls={activeClass} portal={portalNow()} onStudy={(t) => void studyTopic(activeClass.id, t)} />}
         <StudyStart subject={subject} onGo={(r, m) => loadStudy(r, m)} />
         <RecentShelf app="study" cls={activeClass} onOpen={openItem} onAll={() => openLibrary("study")} />
       </>
@@ -833,6 +847,9 @@ const KitHost = forwardRef<KitHandle, {
 });
 
 function AskBox({ placeholder, onGo }: { placeholder: string; onGo: (q: string) => void }) {
+  // ready to type, but without scrolling what stands above it (the Exam Map) out of sight
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => box.current?.focus({ preventScroll: true }), []);
   return (
     <form
       className="sd-input kit-ask"
@@ -842,7 +859,7 @@ function AskBox({ placeholder, onGo }: { placeholder: string; onGo: (q: string) 
         if (v) onGo(v);
       }}
     >
-      <input name="q" placeholder={placeholder} autoFocus />
+      <input ref={box} name="q" placeholder={placeholder} />
       <button className="kit-btn kit-btn--primary">Go</button>
     </form>
   );

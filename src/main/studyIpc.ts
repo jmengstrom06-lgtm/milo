@@ -36,7 +36,7 @@ function answer(raw: unknown): StudentSaid | null {
 }
 
 export function registerStudyMap(): void {
-  const reply = (k: Klass, map: ExamMap | null) => ({ ok: true as const, map, on: classFilesOn(k.id), first: neverUsed(k.id), line: map ? mapLine(map) : "", site: mapSite(k.id), mine: ownFiles(k.id) });
+  const reply = (k: Klass, map: ExamMap | null) => ({ ok: true as const, map, on: classFilesOn(k.id), first: neverUsed(k.id), line: map ? mapLine(map) : "", site: mapSite(k.id), mine: ownFiles(k.id), skipped: loadSaid(k.id).skip ?? [] });
 
   ipcMain.handle("kit:study-map", (_e, classId: unknown) => {
     const k = ownClass(classId);

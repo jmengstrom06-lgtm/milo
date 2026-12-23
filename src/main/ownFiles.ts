@@ -38,12 +38,14 @@ export async function addOwnFile(classId: string, file: string): Promise<Added> 
   const key = `mine:${createHash("sha1").update(buf).digest("hex")}`;
   const kind = fileKind(buf, ext);
   let pieces: FileEntry["pieces"] = [];
+  let cut: FileEntry["cut"];
   try {
     if (kind === "pdf") {
       const r = await pdfPages(buf);
       if (r.why === "locked") return no("It's locked with a password.");
       if (r.why === "scanned") return no("It's a scan or pictures. I can only read files with real text.");
       if (r.why) return no("I couldn't open it. The file looks damaged.");
+      if (r.cut) cut = { read: r.cut.read, of: r.total };
       pieces = cutPieces(key, { kind, pages: r.pages });
     } else if (kind === "pptx") pieces = cutPieces(key, { kind, text: await pptxText(buf) });
     else if (kind === "docx") pieces = cutPieces(key, { kind, text: docxText(buf) });
@@ -58,7 +60,7 @@ export async function addOwnFile(classId: string, file: string): Promise<Added> 
   if (!pieces.length) return no("I couldn't find any words in it.");
   if (!classFilesOn(classId) || (offs.get(classId) ?? 0) !== turn) return no("Class files are off for this class.");
   const title = name.slice(0, name.length - ext.length - 1).trim() || name;
-  const entry: FileEntry = { key, title, path: "", url: "", stamp: key.slice(5), at: Date.now(), status: "ok", why: "", pieces, units: coverage(title)?.units ?? [], source: "mine" };
+  const entry: FileEntry = { key, title, path: "", url: "", stamp: key.slice(5), at: Date.now(), status: "ok", why: "", pieces, units: coverage(title)?.units ?? [], source: "mine", ...(cut ? { cut } : {}) };
   const ix: ClassIndex = loadIndex(classId) ?? { v: 1, classId, at: 0, files: [], more: 0 };
   saveIndex({ ...ix, files: [...ix.files.filter((f) => f.key !== key), entry] });
   bb("own_files", "added", { kind, pieces: pieces.length, bytes: buf.length });

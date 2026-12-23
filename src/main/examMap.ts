@@ -226,6 +226,9 @@ function newsOf(m: ExamMap, i: MapInput): Pick<ExamMap, "news" | "newsAt"> {
   const p = i.prev;
   if (!p?.exam || !m.exam || examKey(p.exam.name) !== examKey(m.exam.name)) return { news: [], newsAt: 0 };
   const lines: string[] = [];
+  // (what the student told Milo is no news to the student)
+  const { date, dateFrom } = m.exam;
+  if (date && p.exam.date && dateFrom !== "student" && p.exam.dateFrom !== "student" && dayStart(Date.parse(date)) !== dayStart(Date.parse(p.exam.date))) lines.push(`The exam moved to ${monthDay(Date.parse(date))}.`);
   const were = new Set(p.files);
   const fresh = p.blind || m.blind ? [] : (i.index?.files ?? []).filter((f) => m.files.includes(f.key) && !were.has(f.key));
   if (fresh.length) {
@@ -235,9 +238,6 @@ function newsOf(m: ExamMap, i: MapInput): Pick<ExamMap, "news" | "newsAt"> {
     const more = fresh.length > 3 ? ` and ${fresh.length - 3} more` : "";
     lines.push(`New since ${since}: ${fresh.slice(0, 3).map((f) => f.title).join(", ")}${more}.${now.length ? ` It covers ${now.length > 1 ? `${now.slice(0, -1).join(", ")} and ${now[now.length - 1]}` : now[0]}.`.replace(/^ It covers/, fresh.length > 1 ? " They cover" : " It covers") : ""}`);
   }
-  // (what the student told Milo is no news to the student)
-  const { date, dateFrom } = m.exam;
-  if (date && p.exam.date && dateFrom !== "student" && p.exam.dateFrom !== "student" && dayStart(Date.parse(date)) !== dayStart(Date.parse(p.exam.date))) lines.push(`The exam moved to ${monthDay(Date.parse(date))}.`);
   const same = p.blind === m.blind; // files read now and not then: a chapter may only have got its name
   const added = p.topics.length && same ? m.topics.filter((t) => t.said.from !== "student" && !p.topics.some((o) => o.key === t.key) && !p.topics.some((o) => o.said.from === "student")) : [];
   if (added.length && !i.said.skip?.some((k) => added.some((t) => t.key === k))) lines.push(`Now on it: ${added.slice(0, 3).map((t) => t.name).join(", ")}.`);

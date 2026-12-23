@@ -7,10 +7,12 @@ import path from "node:path";
 import { log as bb } from "./blackbox";
 import { readClasses, syllabusOf } from "./classData";
 import { classFilesOn, firstUse, indexClass, loadIndex, onFilesOff } from "./classFiles";
+import type { GuideDeps } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
 import { courses, d2lOrigin, type Course } from "./d2l";
 import { examMap, type ExamMap, type MapInput, type StudentSaid } from "./examMap";
 import { examKey } from "./examText";
+import { signInPage } from "./officeText";
 import { pdfPages } from "./pdfText";
 import { courseForClass, type TaskClass } from "./taskClass";
 
@@ -126,7 +128,7 @@ async function readSources(portal: string, k: ClassRef, had: Kept): Promise<Sour
     or("calendar", d.calendar(), []),
     or("quiz", d.quizzes(), []),
     or("announcement", d.announcements(), []),
-    or("syllabus", d.syllabus().then(async (s) => s?.text || (course ? await pdfSyllabus(portal, course) : "")), ""),
+    or("syllabus", syllabusWords(d, portal, course), ""),
     course ? within(readClasses(portal, course.name), 25000).then((s) => s.classes.filter((c) => c.course.id === course.id).flatMap((c) => c.grades.filter((g) => g.score !== null).map((g) => g.name)), () => []) : [],
   ]);
   // a part that didn't come, and the kept map stands on it: that map is better than one with a hole in it
@@ -134,10 +136,15 @@ async function readSources(portal: string, k: ClassRef, had: Kept): Promise<Sour
   if ((missed.has("calendar") && missed.has("quiz")) || [...missed].some((m) => stands.has(m))) return null;
   return { calendar, quizzes, announcements, syllabus: syllabus.slice(0, 300000), graded };
 }
-/** A syllabus that is a PDF, in words. */
-async function pdfSyllabus(portal: string, course: Course): Promise<string> {
-  const s = await within(syllabusOf(portal, course), 20000);
-  return s?.pdf ? (await pdfPages(Buffer.from(s.pdf, "base64"))).pages.join("\n\n") : "";
+/** The syllabus in words. (The guide leaves out one that is a PDF: here its pages are read.) */
+async function syllabusWords(d: GuideDeps, portal: string, course: Course | null): Promise<string> {
+  let text = (await d.syllabus())?.text ?? "";
+  if (!text && course) {
+    const s = await within(syllabusOf(portal, course), 20000);
+    if (s?.pdf) text = (await pdfPages(Buffer.from(s.pdf, "base64"))).pages.join("\n\n");
+  }
+  if (text && signInPage(text)) throw new Error("sign-in page");
+  return text;
 }
 
 export type Refreshed = ExamMap & { offline?: true };
