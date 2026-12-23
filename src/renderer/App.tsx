@@ -6936,6 +6936,10 @@ export default function App() {
       if (heardWake) wakeFlow.current?.close();
       if (pushToTalk) missHint.current.heard();
       const trusted = pushToTalk || heardWake;
+      // (E4: said before the student's press, and not surely his: nobody's words now, not even an answer or a stop. Asked
+      // before it goes to speech to text, and again when its words are back)
+      const beforePress = () => opened && !trusted && startedAt < pressedAt.current;
+      if (beforePress()) return;
       if (trusted) trustNow();
       else {
         turnTrusted.current = false;
@@ -6955,8 +6959,7 @@ export default function App() {
       // student talked, while the line waited, during its name check or during the STT await (W2 round 12)
       const shownCard = pendingShown;
       const r = already != null ? { ok: true as const, text: already } : await window.milo.stt(wav);
-      // (E4: said before the student's press, and not surely his: nobody's words now, not even an answer or a stop)
-      if (opened && !trusted && startedAt < pressedAt.current) return void bb("before_press", { chars: r.ok ? r.text.length : 0 });
+      if (beforePress()) return;
       // (W2 round 9: another line's handle may have run during that await and set the turn's trust for itself: from
       // here on this line's own trust is the live one again)
       turnTrusted.current = trusted;
