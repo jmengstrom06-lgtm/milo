@@ -33,7 +33,6 @@ vi.mock("../src/main/gateway", async (orig) => {
 vi.mock("../src/main/blackbox", () => ({ log: () => {}, onLog: () => {} }));
 
 import { Ears } from "../src/renderer/ears";
-import { MISS_HINT } from "../src/renderer/listenFlow";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = readFileSync(resolve(ROOT, "src/renderer/App.tsx"), "utf8");
@@ -720,6 +719,8 @@ const roads = (w: World) => JSON.stringify(w.log.filter((l) => ["route", "runPen
 import KitRing from "../src/renderer/kit/KitRing";
 import { TOOLS } from "../src/main/toolRegistry";
 import { KIT_APPS } from "../src/renderer/kit/types";
+/** (part C, C9: the bubble on a mic Milo reopened himself never says "Didn't catch my name") */
+const NEW_HINT = "Press the mic to tell me something new.";
 
 (globalThis as unknown as { window: Record<string, unknown> }).window.innerWidth = 1280;
 (globalThis as unknown as { window: Record<string, unknown> }).window.innerHeight = 800;
@@ -1044,8 +1045,8 @@ describe("T5 (P6, ruled Dec 21; reopened-mic fix): a no-name line on the reopene
   // kit". That is the finding the fix closes, so it is flipped on purpose (a deliberate behavior change, not a test repair).)
   // The lines are the ones main ran on the mic Milo reopened himself (mode "once", auto): not trusted, no name. Now each one
   // starts nothing: no kit, no handler, no IPC (no convo.resolve, no Home base echo, no router), no card, no route; the
-  // student sees MISS_HINT and the log gets only the label with the length.
-  it("a no-name line on the reopened mic starts nothing: no kit, no IPC, no route, no card; it shows MISS_HINT and logs only its length", async () => {
+  // student sees NEW_HINT and the log gets only the label with the length.
+  it("a no-name line on the reopened mic starts nothing: no kit, no IPC, no route, no card; it shows NEW_HINT and logs only its length", async () => {
     for (const m of MILO_SIDE) {
       fresh();
       const w = await world();
@@ -1062,7 +1063,7 @@ describe("T5 (P6, ruled Dec 21; reopened-mic fix): a no-name line on the reopene
       expect(w.calls("route"), `${m.door}: no route`).toEqual([]);
       expect(w.calls("runPending"), `${m.door}: no runPending`).toEqual([]);
       expect(w.calls("setPendingCmd"), `${m.door}: no card`).toEqual([]);
-      expect(w.calls("bubble").some((a) => a[0] === MISS_HINT), `${m.door}: the hint bubble shows`).toBe(true);
+      expect(w.calls("bubble").some((a) => a[0] === NEW_HINT), `${m.door}: the hint bubble shows`).toBe(true);
       expect(w.calls("bb").find((a) => a[0] === "reopened_needs_name")?.[1], `${m.door}: only the length is logged`).toEqual({ chars: m.line.length });
       expect(cloud.audio.mock.calls.length, `${m.door}: no live audio is sent`).toBe(0);
       vi.useRealTimers();

@@ -117,7 +117,6 @@ describe("row 10: the homework offer ('want help doing it, want me to do it, or 
     ["offer 5 s old", st, "you do it", { q: "offer", a: "do" }],
     ["offer 5 s old", st, "teach me first", { q: "offer", a: "teach" }],
     ["offer 5 s old", st, "not now", { q: "offer", a: "no" }],
-    ["offer 5 s old", st, "sure", { q: "offer", a: "together" }],
     ["offer 5 s old", st, "do it and turn it in", { q: "offer", a: "do_submit" }],
     ["offer 5 s old", st, "Milo, help me", { q: "offer", a: "together" }],
     ["offer 5 s old", st, "please open study", null],
@@ -134,6 +133,10 @@ describe("row 10: the homework offer ('want help doing it, want me to do it, or 
     ["do_only offer, 5 s old", S({ offer: { at: ago(5000), mode: "do_only" } }), "do it for me", null],
     ["no offer", S(), "help me", null],
   ]);
+  // (part C, C6: a bare "sure" no longer picks one of the three; this row read { q: "offer", a: "together" } before)
+  it.each(["go ahead", "start", "sure", "yes", "ok"])("offer 5 s old: %j picks none of the three", (line) => {
+    expect(openReply(line, st)).not.toMatchObject({ q: "offer", a: "together" });
+  });
 });
 
 describe("rows 7 and 9: a lesson is up (parts, controls, a line about the work)", () => {

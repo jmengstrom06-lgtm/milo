@@ -4,7 +4,7 @@
 //
 // The rule: on a mic Milo reopened himself (mode "once", auto), a line with no press and no "Milo" is tested ONCE against
 // the questions he really has open (openReply). One that answers goes ONLY to that question's own handler. Any other line
-// starts nothing: no card, no router, no kit, no words in the log or in what he says; MISS_HINT shows (thanks / okay / got
+// starts nothing: no card, no router, no kit, no words in the log or in what he says; NEW_HINT shows (thanks / okay / got
 // it drop in silence). Press, "Milo, ...", the wait answer, and a card's go still work as before.
 //
 // Same harness as tests/roomWordHoles.test.ts (a real Ears on a fake clock, App's own microphone effect, routeRef, routeNow
@@ -46,9 +46,10 @@ vi.mock("../src/main/gateway", async (orig) => {
 vi.mock("../src/main/blackbox", () => ({ log: () => {}, onLog: () => {} }));
 
 import { Ears } from "../src/renderer/ears";
-import { MISS_HINT } from "../src/renderer/listenFlow";
 import { OpeningAsk, OPENING_SURE_DO } from "../src/main/lessonParts";
 import { NO_OFFER } from "../src/main/lessonDecider";
+/** (part C, C9: the bubble on a mic Milo reopened himself never says "Didn't catch my name") */
+const NEW_HINT = "Press the mic to tell me something new.";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = readFileSync(resolve(ROOT, "src/renderer/App.tsx"), "utf8");
@@ -930,11 +931,11 @@ const ipcOf = (w: World) => w.log.filter((l) => IPC.includes(l.what)).map((l) =>
 /** The line went on by itself on any road a line takes toward a command: the router, the card, the card's skip list. */
 const startedLine = (w: World, text: string) => ["route", "runPending", "setPendingCmd"].some((k) => w.calls(k).some((a) => a[0] === text));
 const anyRoad = (w: World) => ["route", "runPending", "setPendingCmd", "confirmPending", "card_run", "runSweep", "research"].filter((k) => w.calls(k).length > 0);
-const missShown = (w: World) => bubbles(w).includes(MISS_HINT);
-/** Every logged call that is not a bubble showing MISS_HINT, as text (so a room word anywhere in it is found). */
+const missShown = (w: World) => bubbles(w).includes(NEW_HINT);
+/** Every logged call that is not a bubble showing NEW_HINT, as text (so a room word anywhere in it is found). */
 const textOfLog = (w: World) =>
   w.log
-    .filter((l) => !(l.what === "bubble" && l.args[0] === MISS_HINT))
+    .filter((l) => !(l.what === "bubble" && l.args[0] === NEW_HINT))
     .map((l) => l.what + " " + JSON.stringify(l.args.filter((a) => typeof a !== "function")))
     .join("\n")
     .toLowerCase();
@@ -993,8 +994,8 @@ const STARTED_NOTHING = (w: World, host: unknown[], label: string) => {
 const DROPPED_WITH_HINT = (w: World, host: unknown[], label: string) => {
   STARTED_NOTHING(w, host, label);
   expect(ranEffects(w), `${label}: no handler and no effect ran`).toEqual([]);
-  expect(missShown(w), `${label}: the hint bubble (MISS_HINT) shows: ${roads(w)}`).toBe(true);
-  expect(bubbles(w).filter((b) => b === MISS_HINT).length, `${label}: shown once`).toBe(1);
+  expect(missShown(w), `${label}: the hint bubble (NEW_HINT) shows: ${roads(w)}`).toBe(true);
+  expect(bubbles(w).filter((b) => b === NEW_HINT).length, `${label}: shown once`).toBe(1);
 };
 
 const ROOM_LINES = ["open study", "make me a study set for chapter 3", "what's due this week", "open my notes", "tell sarah i failed the chem exam"];
@@ -1012,7 +1013,7 @@ const ROOM_WORDS = ["study set", "chapter 3", "due this week", "my notes", "sara
 // =================================================================================================================
 // T1 to T4: the promise, and what still works
 // =================================================================================================================
-describe("T1 (fails on main): no lesson, a no-name line on the reopened mic starts nothing and shows MISS_HINT", () => {
+describe("T1 (fails on main): no lesson, a no-name line on the reopened mic starts nothing and shows NEW_HINT", () => {
   afterEach(() => void vi.useRealTimers());
   it.each(ROOM_LINES)("'%s': no kit, no IPC, no route, no card, no handler; the hint shows once; the mic is released", async (line) => {
     const { w, host } = await reopened();
@@ -1724,7 +1725,10 @@ describe("T20: free text with no name is strict: 'Which problem?' and 'say their
     const { w, host } = await reopened((x) => hisLine(x, "Which problem? Point me to it or say its number.", 1000));
     await roomLine(w, "number five");
     await settle(w);
-    DROPPED_WITH_HINT(w, host, "number five");
+    // (part C, C9, deliberate: he asked and the line looks like the answer, so it is never met with silence: one spoken
+    // hint. Still nothing is picked)
+    STARTED_NOTHING(w, host, "number five");
+    expect(said(w)).toEqual(["Press the mic to answer that."]);
   });
   it("FIX PROVES: his 'say their email' then an address with no name: no draft is made, nothing is sent, the hint shows", async () => {
     const { w, host } = await reopened((x) => {
@@ -2061,7 +2065,7 @@ const startFreeWorld = async (a: FreeAsk, ageMs = 2000, askedAgo = 1000) => {
 const NO_WORDS = async (w: World, line: string, label: string) => {
   const { redactWords } = (await vi.importActual("../src/main/blackbox")) as { redactWords: (v: unknown, k?: string) => unknown };
   const body = w.log
-    .filter((l) => !((l.what === "say" || l.what === "bubble") && [FREE_TEXT_HOW, MISS_HINT, ADDR_HOW].includes(String(l.args[0]))))
+    .filter((l) => !((l.what === "say" || l.what === "bubble") && [FREE_TEXT_HOW, NEW_HINT, ADDR_HOW].includes(String(l.args[0]))))
     .map((l) => l.what + " " + JSON.stringify(l.args.filter((a) => typeof a !== "function")))
     .join("\n")
     .toLowerCase();
@@ -2085,7 +2089,7 @@ describe("R2-2 (fails on b1c5536): a free-text ask is open: a room yes / ok / su
       expect(w.calls("routeAgain"), "row 14 did not fire (no routeAgain)").toEqual([]);
       expect(w.calls("route"), "nothing was handed to the router road").toEqual([]);
       expect(hintsShown(w, FREE_TEXT_HOW), `the fixed hint, said once: ${roads(w)}`).toEqual({ said: 1, bubble: 0 });
-      expect(missShown(w), "one fixed hint, not MISS_HINT as well").toBe(false);
+      expect(missShown(w), "one fixed hint, not NEW_HINT as well").toBe(false);
       expect(a.open(w), "the ask is still open").toBe(true);
       expect(ranEffects(w).filter((k) => k !== "say"), "no handler or effect ran").toEqual([]);
       await NO_WORDS(w, line, `${a.name} '${line}'`);

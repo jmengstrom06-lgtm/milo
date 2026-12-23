@@ -26,7 +26,6 @@ vi.mock("../src/main/gateway", async (orig) => {
 vi.mock("../src/main/blackbox", () => ({ log: () => {}, onLog: () => {} }));
 
 import { Ears } from "../src/renderer/ears";
-import { MISS_HINT } from "../src/renderer/listenFlow";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = readFileSync(resolve(ROOT, "src/renderer/App.tsx"), "utf8");
@@ -645,6 +644,8 @@ afterEach(() => void vi.useRealTimers());
 import { decideOnMac } from "../src/main/lessonDecider";
 import { parse } from "../src/renderer/commands";
 import { isSure } from "../src/renderer/exact";
+/** (part C, C9: the bubble on a mic Milo reopened himself never says "Didn't catch my name") */
+const NEW_HINT = "Press the mic to tell me something new.";
 
 const PROBLEM = "Equipment costs 50,000 with a 5,000 salvage value and a 10 year life. Straight-line depreciation.";
 const K_NUM = "Your turn. What is the depreciation expense for one year? 4,500";
@@ -1062,7 +1063,7 @@ describe("R2-6 (a): a named first line, then a room line with no name (the join 
     expect(rest.filter((l) => l.what === "joined_rest" || l.what === "merged_into_last_command"), "no join or merge was logged").toEqual([]);
     expect(w.calls("setPendingCmd").some((a) => /open my chem notes/.test(String(a[0]))), `no joined card: ${roads(w)}`).toBe(false);
     expect(rest.filter((l) => ["route", "runPending", "setPendingCmd", "getRoute", "ai_route", "convo"].includes(l.what)), `'notes' went nowhere: ${roads(w)}`).toEqual([]);
-    expect(bubblesOf(w).slice(-3), `the hint shows: ${roads(w)}`).toContain(MISS_HINT);
+    expect(bubblesOf(w).slice(-3), `the hint shows: ${roads(w)}`).toContain(NEW_HINT);
   });
 });
 
@@ -1076,7 +1077,7 @@ describe("R2-6 (b): round 5 matrix, the first line named so the join guard is re
     expect(w.calls("setPendingCmd"), `no card: ${roads(w)}`).toEqual([]);
     expect(sentOn(w), "nothing sent on").toEqual([]);
     expect(w.env.lastCommand.current, "nothing stored as the last command").toBe("");
-    expect(bubblesOf(w), "the hint shows").toContain(MISS_HINT);
+    expect(bubblesOf(w), "the hint shows").toContain(NEW_HINT);
     expect(JSON.stringify(w.log.filter((l) => !(l.what === "bubble"))).toLowerCase(), "its words are in no log call").not.toContain("dad lost");
   });
   for (const tail of [", um", " and", " so", ""]) {

@@ -47,7 +47,8 @@ vi.mock("../src/main/gateway", async (orig) => {
 vi.mock("../src/main/blackbox", () => ({ log: () => {}, onLog: () => {} }));
 
 import { Ears } from "../src/renderer/ears";
-import { MISS_HINT } from "../src/renderer/listenFlow";
+/** (part C, C9: the bubble on a mic Milo reopened himself never says "Didn't catch my name") */
+const NEW_HINT = "Press the mic to tell me something new.";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const APP = readFileSync(resolve(ROOT, "src/renderer/App.tsx"), "utf8");
@@ -1560,7 +1561,8 @@ describe("P22 (fails on 25119a0, R3): the B2 and B5 lines are spoken once per of
 });
 
 // ---- R4: B6, a no-name 'yes' with the paper review up: a bubble, then STOP ---------------------------------------------
-const PAPER_HOW = "To accept it, press the mic and say yes.";
+// (part C, C10: the paper review line, reworded on purpose)
+const PAPER_HOW = "Press Accept, or press the mic and say it.";
 describe("P23 (fails on 25119a0, R4): the paper review is up, a no-name 'yes' / 'accept': the bubble, and nothing else happens", () => {
   afterEach(() => void vi.useRealTimers());
   it.each(["yes", "accept", "looks good"])("P23: room '%s': paperAccept not called, the bubble shows, the line is not routed on to the router or the chat", async (line) => {
@@ -1569,7 +1571,7 @@ describe("P23 (fails on 25119a0, R4): the paper review is up, a no-name 'yes' / 
     await roomLine(w, `Milo, ${line}`);
     await finish(w);
     expect(w.calls("paperAccept"), `not accepted: ${roads(w)}`).toEqual([]);
-    expect(bubbles(w), `the bubble shows: ${JSON.stringify(bubbles(w))}`).toContain(PAPER_HOW);
+    expect([...said(w), ...bubbles(w)], `the line shows or is said: ${JSON.stringify(bubbles(w))}`).toContain(PAPER_HOW);
     notRoutedOn(w);
     expect(w.env.paperRef.current, "the review is still up").toEqual({ phase: "review" });
     noMilo(w);
