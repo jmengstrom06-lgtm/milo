@@ -52,6 +52,8 @@ import { saveRecipe, verifyRecipe, type RStep } from "../src/main/recipes";
 import { runWebTask } from "../src/main/webagent";
 
 const LINE = "Your email is ready. I leave sending to you, so look it over and press Send.";
+// (round 4, P2: with nothing written, Send gets the plain line; "ready" is only for text that went in)
+const PLAIN = "I leave sending to you, so look it over and press Send when you're happy with it.";
 const GMAIL = "https://mail.google.com/mail/u/0/";
 const MAIL_SITES = [GMAIL, "https://outlook.live.com/mail/0/", "https://outlook.office.com/mail/", "https://outlook.office365.com/mail/", "https://mail.yahoo.com/d/folders/1", "https://www.icloud.com/mail/"];
 const SEND_LABELS = ["Send", "Send \u202a(\u2318Enter)\u202c", "Send later", "Schedule send"];
@@ -103,14 +105,14 @@ describe("M6: a web task never clicks Send on a mail site, approved or not", () 
     h.always = clickOn("1");
     const r = await web(approval);
     expect(h.clicks).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it.each(SEND_LABELS)("Gmail '%s', approved", async (label) => {
     page(GMAIL, [label]);
     h.always = clickOn("1");
     const r = await web(APPROVALS[1]);
     expect(h.clicks).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
 });
 
@@ -120,21 +122,21 @@ describe("M6: nor by a key", () => {
     h.always = key(k);
     const r = await web(approval);
     expect(h.keys).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it.each(["enter", "return", "space"].flatMap((k) => APPROVALS.slice(0, 2).map((a, i) => [k, i, a] as const)))("%s (approval %i) with focus on the Send button", async (k, _i, approval) => {
     page(GMAIL, [box, "Send"], "2");
     h.always = key(k);
     const r = await web(approval);
     expect(h.keys).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it("Enter aimed at the Send button when nothing has focus yet", async () => {
     page(GMAIL, ["Send"]);
     h.always = key("enter", "1");
     const r = await web(APPROVALS[1]);
     expect(h.keys).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it("typing, then cmd+enter in the same plan", async () => {
     page(GMAIL, [box, "Send"], "1");
@@ -158,7 +160,7 @@ describe("M6: nor from memory", () => {
     page(GMAIL, ["Send"]);
     const r = await run(remember([{ action: "click", el: SEND_EL }]) + approval);
     expect(h.clicks).toEqual([]);
-    if (approval) expect(r).toMatchObject({ status: "done", text: LINE });
+    if (approval) expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it.each([
     ["cmd+enter with no element", { action: "key", keys: "cmd+enter" } as RStep, "1"],
@@ -168,7 +170,7 @@ describe("M6: nor from memory", () => {
     page(GMAIL, [box, "Send"], focused);
     const r = await run(remember([step]) + APPROVALS[1]);
     expect(h.keys).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it("PINS: a remembered Send on Slack replays with an approval", async () => {
     page(SLACK, ["Send"]);
@@ -201,7 +203,7 @@ describe("M6: nor in a job", () => {
     const j = await startJob("send my email", deps(), { approved: true });
     expect(h.clicks).toEqual([]);
     expect(j.status).toBe("done");
-    expect(j.summary).toContain(LINE);
+    expect(j.summary).toContain(PLAIN);
   });
   it.each(STEPS)("startJob, then the yes through resumeJob: '%s'", async (step) => {
     sendJob(step);
@@ -209,7 +211,7 @@ describe("M6: nor in a job", () => {
     if (j.status === "needs_you") j = await resumeJob(j.id, deps(), { approve: true });
     expect(h.clicks).toEqual([]);
     expect(j?.status).toBe("done");
-    expect(j?.summary).toContain(LINE);
+    expect(j?.summary).toContain(PLAIN);
   });
   it("PINS: an approved Slack job sends once", async () => {
     h.jobSteps = [{ do: "Click the Send button in Slack", done_when: "The message is in the channel" }];

@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { APP, balancedJs, evalApp, flush, mount, pttLine, roads, roomLine, setMode, settle, type World } from "./emailYouSendHarness";
 
 const NEVER = "I leave sending to you, so nothing goes out by mistake. It's ready in Gmail: just press Send.";
-const CANT = "I can't write in your email this way. Tell me who it's for and what to say, and I'll open a draft for you.";
+const CANT = "I don't click or type inside your email this way. If you want an email written, tell me who it's for and what to say, and I'll open a draft for you."; // (round 4, P1)
+const STILL = "I'm still writing it. When it opens, look it over and press Send."; // (round 4, P4)
 const DRAFT_LINE = "Draft an email to myself in Gmail saying test.";
 const READY = "Your email to you is ready in Gmail. Look it over, then press Send when you're happy with it.";
 type Reply = Record<string, unknown>;
@@ -99,7 +100,7 @@ const VARIANTS = [
 
 describe("Q3: in the 10 minutes after a draft, every 'send it' line gets the send line", () => {
   it("at least 40 variants", () => expect(VARIANTS.length).toBeGreaterThanOrEqual(40));
-  const check = (w: World) => {
+  const check = (w: World, line = NEVER) => {
     expect(drafts(w).length, `no new draft: ${roads(w)}`).toBe(1);
     expect(w.calls("g_send")).toEqual([]);
     expect(w.calls("runTask"), roads(w)).toEqual([]);
@@ -107,7 +108,7 @@ describe("Q3: in the 10 minutes after a draft, every 'send it' line gets the sen
     expect(w.calls("job_resume")).toEqual([]);
     expect(joinedAfter(w), "nothing joined").toEqual([]);
     expect(routed(w).filter((r) => r.includes("Draft an email")).length, "only the first time").toBe(1);
-    expect(said(w).at(-1), roads(w)).toBe(NEVER);
+    expect(said(w).at(-1), roads(w)).toBe(line);
   };
   it.each(VARIANTS)("pressed, right after: '%s'", async (line) => {
     const w = await drafted();
@@ -137,7 +138,7 @@ describe("Q3: in the 10 minutes after a draft, every 'send it' line gets the sen
     const w = await drafted(true);
     command(w, DRAFT_LINE);
     await press(w, line, 1_500);
-    check(w);
+    check(w, STILL);
   });
   it.each(["don't send it", "don't send it yet", "submit my assignment", "what did you send", "send me the syllabus", "send a message to Sam on Slack"])("PINS: '%s' is not that line", async (line) => {
     const w = await drafted();

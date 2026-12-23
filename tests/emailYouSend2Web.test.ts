@@ -49,6 +49,8 @@ h.dir = mkdtempSync(join(tmpdir(), "milo-email2-web-"));
 import { startJob, type JobDeps } from "../src/main/jobs";
 import { runWebTask } from "../src/main/webagent";
 
+// (round 4, P2: nothing was written in these, so Send gets the plain line)
+const PLAIN = "I leave sending to you, so look it over and press Send when you're happy with it.";
 const LINE = "Your email is ready. I leave sending to you, so look it over and press Send.";
 const GMAIL = "https://mail.google.com/mail/u/0/";
 const SLACK = "https://app.slack.com/client/T1/C1";
@@ -80,7 +82,7 @@ describe("R2: a web task never clicks an odd Send", () => {
     h.always = { action: "click", id: "1", say: "" };
     const r = await web(APPROVED);
     expect(h.clicks).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
 });
 
@@ -90,21 +92,21 @@ describe("R2: nor by a key", () => {
     h.always = key(k);
     const r = await web(APPROVED);
     expect(h.keys).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it.each(["enter", "space"])("%s with the focus unknown", async (k) => {
     page(GMAIL, [box, "Send"], null);
     h.always = key(k);
     const r = await web(APPROVED);
     expect(h.keys).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it.each(["enter", "space"])("%s with the focus on something not on the page list", async (k) => {
     page(GMAIL, [box, "Send"], "99");
     h.always = key(k);
     const r = await web(APPROVED);
     expect(h.keys).toEqual([]);
-    expect(r).toMatchObject({ status: "done", text: LINE });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it("PINS: enter with the focus unknown on Slack is pressed", async () => {
     page(SLACK, [box], null);
@@ -118,7 +120,7 @@ describe("R4: a question about sending, on a mail site, becomes the line", () =>
   it.each(["Want me to send it?", "Should I press Send?", "The email is ready. Do you want me to send it now?"])("'%s'", async (q) => {
     page(GMAIL, [box, "Send"], "1");
     h.plans.push({ action: "ask", text: q, say: "" });
-    expect(await web()).toMatchObject({ status: "done", text: LINE });
+    expect(await web()).toMatchObject({ status: "done", text: PLAIN });
     expect(h.clicks).toEqual([]);
   });
   it("PINS: another question on a mail site is asked", async () => {

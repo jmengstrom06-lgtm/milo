@@ -7,8 +7,9 @@ import { mainScope } from "./emailYouSendMainScope";
 vi.mock("electron", () => ({ app: { getPath: () => "/tmp/milo-email3-main", getVersion: () => "0.0.0", isPackaged: false, getAppPath: () => "/tmp" }, shell: {}, clipboard: {} }));
 vi.mock("../src/main/blackbox", () => ({ log: () => {}, onLog: () => {} }));
 
-const CANT = "I can't write in your email this way. Tell me who it's for and what to say, and I'll open a draft for you.";
-const READY = "Your email is ready. I leave sending to you, so look it over and press Send.";
+// (round 4, P1 and P2: with mail in front no click, typing or key, whatever the task; nothing written = the plain line)
+const HANDS = "I don't click or type inside your email this way. If you want an email written, tell me who it's for and what to say, and I'll open a draft for you.";
+const PLAIN = "I leave sending to you, so look it over and press Send when you're happy with it.";
 type Step = { action: string; say?: string; keys?: string; text?: string; x?: number; y?: number; url?: string; app?: string };
 type Front = { app?: string; url?: string; win?: string };
 const GMAIL: Front = { url: "https://mail.google.com/mail/u/0/#inbox", win: "Inbox - Gmail - Google Chrome" };
@@ -58,12 +59,12 @@ const NOT_EMAIL = [
   "find the message about Friday", "add the exam to my calendar", "write my name in the doc", "respond to the discussion post", "fill in the form on D2L",
   "open a new tab and search for email etiquette",
 ];
-describe("Q4: a task that is not writing an email runs as on main with Gmail in front", () => {
+describe("P1: a task that is not writing an email stops too with Gmail in front", () => {
   it("at least 20 tasks", () => expect(NOT_EMAIL.length).toBeGreaterThanOrEqual(20));
   it.each(NOT_EMAIL)("'%s'", async (task) => {
     const { r, acted } = await screen(task, PLAN);
-    expect(acted).toEqual(AS_MAIN);
-    expect(r).toMatchObject({ ok: true, text: "Done." });
+    expect(acted).toEqual([]);
+    expect(r).toMatchObject({ ok: true, text: HANDS });
   });
 });
 
@@ -75,7 +76,7 @@ describe("Q4: a task that writes an email: no click, typing, Enter or Space on a
   it.each(WRITES)("'%s'", async (task) => {
     const { r, acted } = await screen(task, PLAN);
     expect(acted).toEqual([]);
-    expect(r).toMatchObject({ ok: true, text: CANT });
+    expect(r).toMatchObject({ ok: true, text: HANDS });
   });
   it.each([
     [{ action: "type", text: "walrus", say: "Typing" }],
@@ -85,12 +86,12 @@ describe("Q4: a task that writes an email: no click, typing, Enter or Space on a
   ] as Step[][])("first action %j", async (step) => {
     const { r, acted } = await screen("reply to Sam", [[step]]);
     expect(acted).toEqual([]);
-    expect(r).toMatchObject({ text: CANT });
+    expect(r).toMatchObject({ text: HANDS });
   });
   it("opening an app or an address always runs", async () => {
-    const { r, acted } = await screen("email Sam that I'm late", [[{ action: "open_app", app: "Google Chrome", say: "Opening Chrome" }, { action: "open_url", url: "https://mail.google.com/", say: "Opening Gmail" }, click("Compose")]]);
+    const { r, acted } = await screen("email Sam that I'm late", [[{ action: "open_app", app: "Google Chrome", say: "Opening Chrome" }, { action: "open_url", url: "https://mail.google.com/", say: "Opening Gmail" }], [click("Compose")]]);
     expect(acted).toEqual(["app Google Chrome", "open https://mail.google.com/"]);
-    expect(r).toMatchObject({ text: CANT });
+    expect(r).toMatchObject({ text: HANDS });
   });
 });
 
@@ -113,30 +114,30 @@ describe("Q4: only with a mail site really in front", () => {
   ] as Front[])("no tab address, a browser window ending like mail: %j", async (front) => {
     const { r, acted } = await screen("reply to Sam", PLAN, front);
     expect(acted).toEqual([]);
-    expect(r).toMatchObject({ text: CANT });
+    expect(r).toMatchObject({ text: HANDS });
   });
   it.each(["https://us.mail.yahoo.com/d/folders/1", "https://beta.icloud.com/mail/", "https://outlook.office.com.mcas.ms/mail/"])("new mail host %s", async (url) => {
     const { r, acted } = await screen("reply to Sam", PLAN, { url });
     expect(acted).toEqual([]);
-    expect(r).toMatchObject({ text: CANT });
+    expect(r).toMatchObject({ text: HANDS });
   });
 });
 
-describe("Q4: a send click or a sending key always stops", () => {
+describe("P1: a send click or a sending key stops with the hands-off line", () => {
   it.each([
     [click("Clicking Send")], [{ action: "key", keys: "cmd+enter", say: "" }], [{ action: "key", keys: "alt+s", say: "" }],
     [{ action: "key", keys: "enter", say: "Press Enter to send" }],
   ] as Step[][])("in 'message Sam on Slack' while Gmail is still in front: %j", async (step) => {
     const { r, acted } = await screen("message Sam on Slack", [[step]]);
     expect(acted).toEqual([]);
-    expect(r).toMatchObject({ ok: true, text: READY });
+    expect(r).toMatchObject({ ok: true, text: HANDS });
   });
 });
 
 describe("Q6: short questions about sending, in screen mode", () => {
   it.each(["Send it?", "Send this to Sam?", "Good to send?", "Want this sent?", "Ready for me to send?"])("'%s': the line", async (q) => {
     const { r } = await screen("open my email", [[{ action: "ask", text: q, say: "" }]]);
-    expect(r).toMatchObject({ status: "done", text: READY });
+    expect(r).toMatchObject({ status: "done", text: PLAIN });
   });
   it("PINS: who to send it to is asked", async () => {
     const { r } = await screen("open my email", [[{ action: "ask", text: "Who should I send it to?", say: "" }]]);
@@ -153,13 +154,13 @@ describe("C2: (a) a send click or a sending key always stops", () => {
     for (const step of [click("Clicking Send"), { action: "key", keys: "cmd+enter", say: "" }, { action: "key", keys: "alt+s", say: "" }, { action: "key", keys: "enter", say: "Press Enter to send" }] as Step[]) {
       const { r, acted } = await screen("read the newest email", [[step]], inApp(app));
       expect(acted, JSON.stringify(step)).toEqual([]);
-      expect(r, JSON.stringify(step)).toMatchObject({ ok: true, text: READY });
+      expect(r, JSON.stringify(step)).toMatchObject({ ok: true, text: HANDS });
     }
   });
   it("Apple Mail's own send key, cmd+shift+d", async () => {
     const { r, acted } = await screen("read the newest email", [[{ action: "key", keys: "cmd+shift+d", say: "" }]], inApp("Mail"));
     expect(acted).toEqual([]);
-    expect(r).toMatchObject({ text: READY });
+    expect(r).toMatchObject({ text: HANDS });
   });
 });
 
@@ -168,21 +169,21 @@ describe("C2: (b) a writing task stops", () => {
     for (const step of [click("Compose"), { action: "type", text: "walrus", say: "Typing" }, { action: "key", keys: "enter", say: "" }, { action: "key", keys: "space", say: "" }] as Step[]) {
       const { r, acted } = await screen("reply to Sam", [[step]], inApp(app));
       expect(acted, JSON.stringify(step)).toEqual([]);
-      expect(r, JSON.stringify(step)).toMatchObject({ ok: true, text: CANT });
+      expect(r, JSON.stringify(step)).toMatchObject({ ok: true, text: HANDS });
     }
   });
   it("opening the app runs, then nothing is written", async () => {
     const { r, acted } = await screen("email Sam that I'm late", [[{ action: "open_app", app: "Mail", say: "Opening Mail" }], PLAN[0]], inApp("Mail"));
     expect(acted).toEqual(["app Mail"]);
-    expect(r).toMatchObject({ text: CANT });
+    expect(r).toMatchObject({ text: HANDS });
   });
 });
 
-describe("C2: everything else in a mail app runs as on main", () => {
-  it.each(APPS.flatMap((a) => READS.map((t) => [a, t])))("PINS: %s, '%s'", async (app, task) => {
+describe("P1: reading and deleting in a mail app stop too", () => {
+  it.each(APPS.flatMap((a) => READS.map((t) => [a, t])))("%s, '%s'", async (app, task) => {
     const { r, acted } = await screen(task, PLAN, inApp(app));
-    expect(acted).toEqual(AS_MAIN);
-    expect(r).toMatchObject({ ok: true, text: "Done." });
+    expect(acted).toEqual([]);
+    expect(r).toMatchObject({ ok: true, text: HANDS });
   });
 });
 

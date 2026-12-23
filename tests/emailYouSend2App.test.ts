@@ -5,7 +5,7 @@ import { spokenPart } from "../src/renderer/progressLine";
 import { APP, balancedJs, declOf, evalApp, flush, mount, pttLine, roads, roomLine, setMode, settle, type World } from "./emailYouSendHarness";
 
 const LINE = "Your email is ready. I leave sending to you, so look it over and press Send.";
-const CANT = "I can't write in your email this way. Tell me who it's for and what to say, and I'll open a draft for you.";
+const CANT = "I don't click or type inside your email this way. If you want an email written, tell me who it's for and what to say, and I'll open a draft for you."; // (round 4, P1)
 const NEVER = "I leave sending to you, so nothing goes out by mistake. It's ready in Gmail: just press Send.";
 const NONE = "I don't have an email ready. Tell me who it's for and what to say.";
 const DRAFT_LINE = "Draft an email to myself in Gmail saying test.";

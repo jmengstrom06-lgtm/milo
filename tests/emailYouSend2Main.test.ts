@@ -71,8 +71,8 @@ describe("R11: the student's own address is never used for someone else", () => 
 });
 
 // ---- R3: screen mode -----------------------------------------------------------------------------------------------
-const CANT = "I can't write in your email this way. Tell me who it's for and what to say, and I'll open a draft for you.";
-const READY = "Your email is ready. I leave sending to you, so look it over and press Send.";
+const CANT = "I don't click or type inside your email this way. If you want an email written, tell me who it's for and what to say, and I'll open a draft for you."; // (round 4, P1)
+const PLAIN = "I leave sending to you, so look it over and press Send when you're happy with it.";
 type Step = { action: string; say?: string; keys?: string; text?: string; x?: number; y?: number; url?: string };
 type Front = { url?: string; tab?: string; win?: string };
 const GMAIL: Front = { url: "https://mail.google.com/mail/u/0/#inbox", tab: "Inbox - Gmail", win: "Inbox - Gmail - Google Chrome" };
@@ -155,9 +155,11 @@ describe("R3: in screen mode he never starts writing on a mail site", () => {
     expect(hands(acted)).toEqual([]);
     expect(r).toMatchObject({ text: CANT });
   });
-  it.each(["open my email", "check my email", "read the newest email from Bob", "open the message from Professor Lee", "read Sam's reply"])("PINS: '%s' still clicks", async (task) => {
-    const { acted } = await screen(task, [[click("Opening it", 100), { action: "key", keys: "enter", say: "Open it" }]]);
-    expect(acted).toEqual(["click 100", "key enter"]);
+  // (round 4, P1: no task check: a reading task does not click or press in mail either)
+  it.each(["open my email", "check my email", "read the newest email from Bob", "open the message from Professor Lee", "read Sam's reply"])("'%s' does not click", async (task) => {
+    const { r, acted } = await screen(task, [[click("Opening it", 100), { action: "key", keys: "enter", say: "Open it" }]]);
+    expect(acted).toEqual([]);
+    expect(r).toMatchObject({ ok: true, text: CANT });
   });
   it.each([
     [click("Clicking Send")],
@@ -173,9 +175,9 @@ describe("R3: in screen mode he never starts writing on a mail site", () => {
     const { acted } = await screen("read the newest email", [[step]]);
     expect(acted).toEqual([]);
   });
-  it.each(["Want me to send it?", "Should I press Send?"])("the planner asks '%s': the ready line, not the question", async (q) => {
+  it.each(["Want me to send it?", "Should I press Send?"])("the planner asks '%s': the plain line, not the question", async (q) => {
     const { r } = await screen("read the newest email", [[{ action: "ask", text: q, say: "" }]]);
-    expect(r).toMatchObject({ ok: true, status: "done", text: READY });
+    expect(r).toMatchObject({ ok: true, status: "done", text: PLAIN });
   });
   it("PINS: another question on a mail site is still asked", async () => {
     const { r } = await screen("open the email from Sam", [[{ action: "ask", text: "Which Sam do you mean?", say: "" }]]);

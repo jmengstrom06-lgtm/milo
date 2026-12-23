@@ -55,7 +55,8 @@ import { saveRecipe, verifyRecipe, type RStep } from "../src/main/recipes";
 import { runWebTask } from "../src/main/webagent";
 
 const LINE = "Your email is ready. I leave sending to you, so look it over and press Send.";
-const CANT = "I can't write in your email this way. Tell me who it's for and what to say, and I'll open a draft for you.";
+const CANT = "I don't click or type inside your email this way. If you want an email written, tell me who it's for and what to say, and I'll open a draft for you."; // (round 4, P1)
+const PLAIN = "I leave sending to you, so look it over and press Send when you're happy with it.";
 const GMAIL = "https://mail.google.com/mail/u/0/";
 const SLACK = "https://app.slack.com/client/T1/C1";
 beforeEach(() => {
@@ -96,7 +97,7 @@ const job = async (steps: string[], out: (first: string) => Out = () => ({ statu
   return { j, ran };
 };
 
-describe("Q5: 'I can't write in your email' skips only its own step", () => {
+describe("Q5: the hands-off line skips only its own step", () => {
   const STEPS = ["Reply to Sam's email", "Open the calendar and add dinner on Friday", "Open my notes"];
   const out = (first: string) => ({ status: "done", text: first === STEPS[0] ? CANT : "Added." });
   it.each([false, true])("the other steps go on, and the end says so (approved = %s)", async (approved) => {
@@ -128,18 +129,19 @@ const SEND_ONLY = [
   "Send the email to Sam",
 ];
 describe("Q6: a job never asks permission to send an email", () => {
-  const noAsk = (j: Awaited<ReturnType<typeof job>>["j"]) => {
+  const noAsk = (j: Awaited<ReturnType<typeof job>>["j"], line = LINE) => {
     expect(j.question ?? "").toBe("");
     expect(j.status).toBe("done");
-    expect(j.summary?.endsWith(LINE), j.summary).toBe(true);
+    expect(j.summary?.endsWith(line), j.summary).toBe(true);
     expect(h.clicks).toEqual([]);
   };
-  const sent = (f: string) => ({ status: "done", text: /\bsend\b/i.test(f) && !/write|draft/i.test(f) ? LINE : "Done." });
+  // (round 4, P2: the write step says "ready", as after it really typed; alone, a send step has nothing written)
+  const sent = (f: string) => ({ status: "done", text: /write|draft|\bsend\b/i.test(f) ? LINE : "Done." });
   it.each(SEND_ONLY)("on a mail site: '%s'", async (s) => {
-    noAsk((await job([s], sent, GMAIL)).j);
+    noAsk((await job([s], sent, GMAIL)).j, PLAIN);
   });
   it.each(SEND_ONLY)("after writing the email in the same job: '%s'", async (s) => {
-    noAsk((await job(["Write an email to Sam about Friday", s], sent)).j);
+    noAsk((await job(["Write an email to Sam about Friday", s], sent, GMAIL)).j);
   });
   it("the steps after it still run", async () => {
     const steps = ["Draft an email to Sam about Friday", "Send the email", "Open the calendar and add dinner on Friday"];
@@ -173,7 +175,7 @@ describe("Q6: a question about sending, in any short form, on a mail site", () =
     h.plans.push({ action: "ask", text: q, say: "" });
     return run("look after the errand");
   };
-  it.each(MAY)("'%s' becomes the line", async (q) => expect(await ask(GMAIL, q)).toMatchObject({ status: "done", text: LINE }));
+  it.each(MAY)("'%s' becomes the line", async (q) => expect(await ask(GMAIL, q)).toMatchObject({ status: "done", text: PLAIN }));
   it.each(FACTS)("PINS: '%s' reaches the student", async (q) => expect(await ask(GMAIL, q)).toMatchObject({ status: "ask", text: q }));
   it.each(MAY)("PINS: '%s' on Slack is asked", async (q) => expect(await ask(SLACK, q)).toMatchObject({ status: "ask", text: q }));
 });

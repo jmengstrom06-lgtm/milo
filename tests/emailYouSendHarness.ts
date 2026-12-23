@@ -226,7 +226,7 @@ for (const m of APP.matchAll(/^import\s+(?!type\s)([\s\S]*?)\s+from\s+"([^"]+)";
 /** Modules never loaded here (sound, voice, React components with side effects): their names stay stubs. */
 const SKIP_MODULE = /(?:^|\/)(?:sfx|tts|voice|Milo|audio)(?:\.tsx?)?$/;
 const MODS = new Map<string, Record<string, unknown>>();
-const loadFor = async (code: string) => {
+export const loadFor = async (code: string) => {
   const ids = new Set([...code.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)/g)].map((m) => m[1]));
   for (const id of ids) {
     const imp = IMPORTS.get(id);

@@ -62,7 +62,7 @@ export function mainScope(env: Record<string, unknown>) {
   return scope;
 }
 const handlerSrc = (channel: string) => {
-  const at = MAIN.indexOf(`ipcMain.handle("${channel}"`);
+  const at = new RegExp(`ipcMain\\.handle\\(\\s*"${channel}"`).exec(MAIN)?.index ?? -1;
   if (at < 0) throw new Error(`main.ts has no handler for ${channel}`);
   const open = MAIN.indexOf("(", at);
   const inner = MAIN.slice(open + 1, closeOf(MAIN, open));
@@ -70,7 +70,7 @@ const handlerSrc = (channel: string) => {
 };
 
 export type Reply = Record<string, unknown> & { ok: boolean; text: string };
-export type MailOpts = { helper?: boolean; gmailApi?: boolean; profile?: Record<string, string>; account?: { email: string; guest: boolean; signedIn: boolean } };
+export type MailOpts = { helper?: boolean; gmailApi?: boolean; profile?: Record<string, string>; account?: { email: string; guest: boolean; signedIn: boolean }; env?: Record<string, unknown> };
 /** The shared state the mocks read (the test file creates it with vi.hoisted). */
 export type Shared = { ai: { to: string; subject: string; body: string }; lookup: string; profile: Record<string, string> };
 
@@ -104,12 +104,15 @@ export async function mailMain(h: Shared, o: MailOpts = {}) {
     openUrl: async (u: string) => void opened.push(u),
     did: (e: { title?: string }) => (did.push(e), `a${did.length}`),
     track: (...a: unknown[]) => void tracked.push(a),
+    // (round 4: a test adds the Mac's hands and eyes, so the draft handler and doTask share one main.ts)
+    ...(o.env ?? {}),
   };
   const scope = mainScope(env);
   const handler = (channel: string) => new Function("scope", `with (scope) { return ${js(`(${handlerSrc(channel)})`)}; }`)(scope) as (...a: unknown[]) => Promise<Reply>;
   const draftH = handler("milo:google-draft");
   const urls = () => [...opened, ...commands.filter((c) => c.cmd === "new_tab").map((c) => String(c.args?.url))];
   return {
+    scope, handler,
     did, tracked, commands, apiDrafts, apiSends, urls,
     draft: (request: string, opts?: unknown) => draftH({}, request, opts),
     send: (draftId: string) => handler("milo:google-send")({}, draftId),
