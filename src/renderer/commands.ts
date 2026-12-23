@@ -388,6 +388,8 @@ export function canReplay(prev: string | null | undefined, depth: number, ageMs:
 export function stripGo(text: string): string {
   // "class is over", "lecture's over", "game over": "over" is the meaning there, not the radio-style end word
   if (/\b(is|'s|are|was|game|all)\s+over[.!?]*$/i.test(text.trim())) return text.trim();
+  // ("no problem, go ahead" is a yes only with its "go ahead")
+  if (/^(?:milo\W+)?no (?:problem|worries)\b/i.test(text.trim())) return text.trim();
   const out = text.replace(/[\s,.!-]*\b(okay |ok |alright )?(go|go ahead|go now|go for it|do it|do it now|complete( the)? task|execute|send( it)?|that'?s it|over|thanks)[.!?]*$/i, "").trim();
   return out || text.trim();
 }
@@ -420,6 +422,10 @@ const ASKED = String.raw`^(?:(?:hey |okay |ok )?milo,? )?(?:(?:please|can you|co
 const EMAIL_THING = new RegExp(String.raw`\be-?mail (?!is\b|was\b)${EMAIL_NOUN}\b`, "g");
 // ("remind me to email Bob" writes a reminder)
 const REMINDS = new RegExp(`${ASKED}(?:remind me|set (?:a |an )?(?:reminder|alarm|timer)|(?:add|put)\\b.*\\b(?:list|to-?dos?|planner|reminders)\\b)`);
+/** The vacation responder and the rest of mail's settings: turned on or changed, nothing is written to anybody. */
+const MAIL_SETTING = new RegExp(
+  `${ASKED}(?:open|go to|turn|switch|set|put|change|update|edit|fix|enable|disable|activate|start|stop|add|create|make)\\b.*\\b(?:vacation (?:responder|reply|replies|message|mode)|auto(?:matic)?[- ]?(?:reply|replies|responder|response)|out[- ]of[- ](?:the[- ])?office|away message|signature|settings|notifications?|filters?|forwarding)\\b`
+);
 const READS = new RegExp(`${ASKED}(?:open|check|read|show|look|find|search|tell me|what|who|when|did|do i|any)\\b`);
 /** "Reply", "respond", "forward" or "compose" with no email in it: school work, or a video. */
 const NOT_A_LETTER = new RegExp(
@@ -434,6 +440,7 @@ export function writesEmail(text: string): boolean {
   if (parseGoogle(text)?.do === "draft") return true;
   const t = text.toLowerCase().replace(EMAIL_THING, " ");
   if (REMINDS.test(t) && !/\b(?:and|then) (?:e-?mail|reply|respond|forward|send|write)\b/.test(t)) return false;
+  if (MAIL_SETTING.test(text.toLowerCase()) && !/\b(?:and|then) (?:e-?mail|reply|respond|forward|send|write|tell)\b|\b(?:e-?mail|message|reply|note) to\b/.test(t)) return false;
   const mail = /\b(?:e-?mails?|gmail)\b/.test(t);
   if (!mail && (!/\b(?:reply|respond|forward|compose|write back)\b/.test(t) || NOT_A_LETTER.test(t) || /\b(?:slack|discord|imessage|text|group ?chat|chatgpt|teams)\b/.test(t))) return false;
   // ("open my email" only reads)

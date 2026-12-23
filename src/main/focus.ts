@@ -35,12 +35,13 @@ export async function activeTab(app: string): Promise<{ url: string; title: stri
 }
 
 /** Front app, and its focused window's position (points, whole-screen coordinates). */
-export async function frontWindow(): Promise<{ app: string; title: string; frame: { x: number; y: number; w: number; h: number } | null }> {
+export async function frontWindow(): Promise<{ app: string; bundle?: string; title: string; frame: { x: number; y: number; w: number; h: number } | null }> {
   const r = await native("window", {}, 1500);
   if (r?.ok && typeof r.name === "string") {
     const has = typeof r.x === "number" && typeof r.w === "number";
     return {
       app: r.name,
+      ...(r.bundle ? { bundle: String(r.bundle) } : {}), // (the same on every Mac, whatever language the name is in)
       title: String(r.title ?? ""),
       frame: has ? { x: r.x as number, y: r.y as number, w: r.w as number, h: r.h as number } : null,
     };
@@ -50,11 +51,12 @@ export async function frontWindow(): Promise<{ app: string; title: string; frame
   return { app, title: "", frame: null };
 }
 
-/** The window a click at this point would land in: its app and title, front to back, never one of Milo's own. An open
+/** The window a click at this point would land in: its app (and bundle id, if it can be read) and title, front to back, never one of Milo's own. An open
  *  menu or popover counts only for `front` (other apps' overlays are see-through). Null = nothing there, or unknown. */
 // (1 = on screen only, 16 = no desktop icons, 0 = no window: plain numbers, the bridge may not know the names)
 const WINDOW_AT = `function run(argv) {
   ObjC.import("CoreGraphics");
+  ObjC.import("AppKit");
   const x = Number(argv[0]), y = Number(argv[1]);
   const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0));
   for (let i = 0; i < list.count; i++) {
@@ -62,18 +64,25 @@ const WINDOW_AT = `function run(argv) {
     const b = w.kCGWindowBounds;
     if (!b || w.kCGWindowAlpha === 0 || String(w.kCGWindowOwnerPID) === argv[2]) continue;
     if (w.kCGWindowLayer !== 0 && w.kCGWindowOwnerName !== argv[3]) continue;
-    if (x >= b.X && x < b.X + b.Width && y >= b.Y && y < b.Y + b.Height) return JSON.stringify({ app: w.kCGWindowOwnerName || "", title: w.kCGWindowName || "" });
+    if (x >= b.X && x < b.X + b.Width && y >= b.Y && y < b.Y + b.Height) {
+      const hit = { app: w.kCGWindowOwnerName || "", title: w.kCGWindowName || "" };
+      try {
+        const id = ObjC.unwrap($.NSRunningApplication.runningApplicationWithProcessIdentifier(w.kCGWindowOwnerPID).bundleIdentifier);
+        if (id) hit.bundle = String(id);
+      } catch (e) {}
+      return JSON.stringify(hit);
+    }
   }
   return "";
 }`;
-export async function windowAt(x: number, y: number, front: string): Promise<{ app: string; title: string } | null> {
+export async function windowAt(x: number, y: number, front: string): Promise<{ app: string; title: string; bundle?: string } | null> {
   if (process.platform !== "darwin") return null;
   const out = await new Promise<string>((resolve) =>
     execFile("osascript", ["-l", "JavaScript", "-e", WINDOW_AT, String(Math.round(x)), String(Math.round(y)), String(process.pid), front], { timeout: 2500 }, (err, o) => resolve(err ? "" : String(o).trim()))
   );
   try {
-    const w = JSON.parse(out) as { app?: unknown; title?: unknown };
-    return { app: String(w.app ?? ""), title: String(w.title ?? "") };
+    const w = JSON.parse(out) as { app?: unknown; title?: unknown; bundle?: unknown };
+    return { app: String(w.app ?? ""), title: String(w.title ?? ""), ...(w.bundle ? { bundle: String(w.bundle) } : {}) };
   } catch {
     return null;
   }

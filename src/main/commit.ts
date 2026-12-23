@@ -36,15 +36,17 @@ export const TURN_IN_LINE = "It's all filled in and open for you. Look it over a
 const IN_FRONT = String.raw`(?:\/+(?:owa|mail\/\d+|u\/\d+|\d+|[\w-]+(?:\.[\w-]+)+|[\w.+-]+(?:@|%40)[\w.-]+))*`;
 const NOT_THE_MAILBOX = String.raw`(?!${IN_FRONT}\/+(?:calendar|book|bookwithme|bookings|people|tasks|files|todo)(?![\w.-]))`;
 const MAIL_SITE = new RegExp(
-  String.raw`^https?:\/\/(?:mail\.google\.com|(?:outlook\.(?:live|office|office365)\.com|outlook\.cloud\.microsoft|(?:www\.)?outlook\.com)(?:\.mcas\.ms)?(?::\d+)?${NOT_THE_MAILBOX}|(?:[\w-]+\.)*mail\.yahoo\.com|mail\.(?:aol|protonmail)\.com|mail\.proton\.me|(?:(?:www|beta)\.)?icloud\.com\/mail|[\w.-]+(?::\d+)?\/owa${NOT_THE_MAILBOX})(?![\w.-])`,
+  String.raw`^https?:\/\/(?:mail\.google\.com|(?:outlook\.(?:live|office|office365)\.com|outlook\.cloud\.microsoft|(?:www\.)?outlook\.com)(?:\.mcas\.ms)?(?::\d+)?${NOT_THE_MAILBOX}|(?:[\w-]+\.)*mail\.yahoo\.com|mail\.(?:aol|protonmail)\.com|mail\.proton\.me|(?:app\.|www\.)?fastmail\.com\/mail|app\.hey\.com(?!\/+calendar\b)|mail\.zoho\.(?:com(?:\.(?:au|cn))?|eu|in|jp|ca|sa|uk)|(?:[\w-]+\.)*gmx\.(?:com|net|at|ch|fr|es|co\.uk)\/mail|(?:(?:www|beta)\.)?icloud\.com\/mail|[\w.-]+(?::\d+)?\/owa${NOT_THE_MAILBOX})(?![\w.-])`,
   "i"
 );
-// (a browser's title when its address can't be read: it ENDS in the mail site's name, or, on a school's own Gmail, in
+// (a window's title when its address can't be read: it ENDS in the mail site's name, or, on a school's own Gmail, in
 // "jake@tcu.edu - Texas Christian University Mail")
-const MAIL_TITLE = /(?:(?:^|[-|\u2013\u2014])\s*(?:gmail|outlook|yahoo mail|icloud mail|aol mail|proton ?mail)|\S+@\S+\s+[-\u2013\u2014]\s+.{1,60}\bmail)$/i;
+const MAIL_TITLE = /(?:(?:^|[-|\u2013\u2014])\s*(?:gmail|outlook|yahoo mail|icloud mail|aol mail|proton ?mail|fastmail|zoho mail)|[-|\u2013\u2014]\s*(?:hey|gmx)|\S+@\S+\s+[-\u2013\u2014]\s+.{1,60}\bmail)$/i;
 const BROWSER_NAMES = String.raw`google chrome(?: (?:beta|dev|canary))?|chromium|mozilla firefox|firefox(?: developer edition)?|microsoft edge|safari(?: technology preview)?|brave(?: browser)?|arc|opera|vivaldi|dia|zen(?: browser)?|orion|duckduckgo|comet|chatgpt atlas`;
 const BROWSER_TAIL = new RegExp(String.raw`\s[-\u2013\u2014]\s(?:${BROWSER_NAMES})(?:\s[-\u2013\u2014]\s.*)?$`, "i");
 const BROWSER = new RegExp(`^(?:${BROWSER_NAMES})$`, "i");
+// (Outlook's and Fastmail's other pages end in the same name: "Calendar - Jake Engstrom - Outlook")
+const OTHER_PAGE = /^(?:\(\d+\)\s*)?(?:\S+@\S+\s+[-|\u2013\u2014]\s+)?(?:calendar|people|contacts|tasks|to do|bookings|files|notes)\s+[-|\u2013\u2014]\s.*\b(?:outlook|fastmail)$/i;
 /** Milo's helper cuts a window title here: a cut title has lost its end, so it says nothing about the site. */
 const TITLE_CUT = 120;
 // (anything that starts with "Send", and "Schedule send"; never "Send feedback" or what only opens options)
@@ -75,6 +77,8 @@ const MESSAGE_ABROAD =
 export const isMailSearch = (labels: string[]) => labels.some((l) => /^(?:has the words|doesn['\u2019]t have|keywords)\b/i.test((l ?? "").trim()));
 /** A compose link that already holds the text. (pure) */
 export const holdsDraft = (url: string) => isMailSite(url) && /[?&](?:su|subject|body)=[^&#]/i.test(url);
+/** A mail site's settings (the vacation responder has a "Subject" and a "Message" too), with no compose open on it. (pure) */
+export const isMailSettings = (url: string) => /#settings\b|\/(?:options|settings)\b/i.test(url ?? "") && !/\bcompose\b/i.test(url ?? "");
 export const isMailSite = (url: string) => MAIL_SITE.test(url ?? "");
 /** Is this a button that sends an email, on a mail site? (pure) */
 export function sendsEmail(label: string, url: string): boolean {
@@ -96,11 +100,33 @@ export function keySendsEmail(keys: string, focused: string, url: string): boole
   if (!isMailSite(url)) return false;
   return keyHasSendMod(keys) || (keyPresses(keys) && (!focused || sendsEmail(focused, url)));
 }
-const sentences = (text: string) => (text ?? "").split(/(?<=[.!?])\s+/).filter((x) => x.trim());
+/** Does the sentence go on after this "."? ("Dr. Lee", "9 a.m. Friday", "J. K. Hall", "Jan. 12", "St. James") */
+const STARTS_NEW = /^\W*(?:I|He|She|We|They|You|It|Your|The|My|This|That|There|And|But|Then|Also|Next)\b/;
+const DAY_OR_MONTH = /^(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December|(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.|[ECMP][SD]?T\b)/;
+function goesOn(head: string, next: string): boolean {
+  if (/(?:^|[^\p{L}.])(?:dr|prof|profs|mr|mrs|ms|mx|rev)\.$/iu.test(head)) return true;
+  if (/\b[ap]\.\s?m\.$/i.test(head)) return !/^\W*\p{Lu}/u.test(next) || DAY_OR_MONTH.test(next);
+  if (/\p{L}\.\p{L}+\.$/u.test(head) && /^\p{Ll}/u.test(next)) return true; // ("U.S. history", "Ph.D. advisor")
+  if (/(?:^|[^\p{L}\p{N}])(?:(?:\p{Lu}\.)+|St\.)$/u.test(head)) return !STARTS_NEW.test(next);
+  return /(?:^|[^\p{L}])(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|no|p|pp|pg|ch|vol|fig)\.$/iu.test(head) && /^\d/.test(next);
+}
+const sentences = (text: string): string[] => {
+  const out: string[] = [];
+  for (const part of (text ?? "").split(/(?<=[.!?])\s+/)) {
+    if (!part.trim()) continue;
+    if (out.length && goesOn(out[out.length - 1], part)) out[out.length - 1] += ` ${part}`;
+    else out.push(part);
+  }
+  return out;
+};
 /** A question whether to send ("Send it?", "Want this sent?"), never one about an older email ("the one Bob sent") nor
  *  one that needs a fact ("Who should I send it to?", "Should I send it to Sam Lee or Sam Kim?"). (pure) */
-const mayISend = (s: string) =>
-  s.trim().endsWith("?") &&
+const mayISend = (s: string) => s.trim().endsWith("?") && (GO_AHEAD.test(s) || asksToSend(s));
+/** "Should I go ahead?", "Good to go?", "Want me to fire it off?": with an email written, that is Send too. Never one with more
+ *  in it ("Should I go ahead and add a subject?"). */
+const GO_AHEAD =
+  /^\W*(?:(?:so|ok|okay|alright|all right|great|well)\b\W+)*(?:(?:(?:should|shall|can|may|could) (?:i|we)|(?:(?:do|did) you )?want (?:me|us) to|would you like me to|(?:is it |are you |you )?(?:ok(?:ay)?|fine|alright|all right|good|happy)(?: (?:for|with) (?:me|you))? (?:to|if i)|(?:am i |are you )?ready (?:for me )?to|(?:do you )?mind if i) (?:just )?(?:go(?: ahead)?|proceed|continue|do (?:it|that|this)|finish(?: (?:it|this|up))?|(?:fire|ship|shoot|get) (?:it|this|that) (?:off|out|over)|wrap (?:it|this) up)|(?:(?:are|is|am|do) )?(?:(?:we|i|you|it|this|that|all|everything|look|looks) )*(?:good|ready|ok(?:ay)?|set|clear) to go|go ahead|proceed)(?: (?:now|then|as is|with (?:it|this|that|the (?:e-?mail|message|reply|draft))))*\W*$/i;
+const asksToSend = (s: string) =>
   (/\bsend\b(?! (?:feedback|me)\b)/i.test(s) || /\b(?:be|it|this|that|them|the (?:e-?mail|message|reply|draft)) sent(?: (?:now|out|off|to\b.*))*\W*$/i.test(s)) &&
   !/\b(?:who|whom|what|which|where|when|how|why)\b.*\b(?:send|sent)\b|,\s*(?:who|whom|what|which|where|when|how)\b|^\W*did\b/i.test(s) &&
   !/\bsend\b[^?]*\bor\b(?! (?:not|later|leave|save|keep|wait|hold|edit|change|make|add|just|let|do|should|would|will|can|is|are|you)\b)/i.test(s) &&
@@ -110,12 +136,14 @@ const mayISend = (s: string) =>
 /** Does this sentence say that an email went out just now ("I sent it", "Email sent!", "It's on its way")? Not one that
  *  tells when or by whom an older one was sent. (pure) */
 const OLDER = String.raw`(?! (?:it |them |this |that |you )?(?:by|from|on|at|yesterday|last|earlier|this (?:morning|week)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d)| (?:folder|mail|items|box|messages|e-?mails)\b| to (?:you|me)\b)`;
+const TO_WHOM = String.raw`(?: to (?:(?!\b(?:says?|that|who|which|from|by)\b)[^,;:!?]){1,60}?)?`;
 const CLAIMS_SENT = [
   /\bI(?:['\u2019]ve| have)?(?: (?:just|already|now|successfully|went ahead and|wrote and))* (?:sent|e-?mailed|replied|responded|forwarded)\b/i,
   new RegExp(String.raw`(?:^|[.!?,;:]|\b(?:and|then)\b)[^\p{L}\p{N}]*(?:sent\b|sending (?:it|this|the|your|now)\b)${OLDER}`, "iu"),
   new RegExp(String.raw`(?:^|[.!?])[^\p{L}\p{N}]*(?:(?:all )?(?:done|set|ok|okay)[^\p{L}\p{N}]+)?(?:e-?mailed|replied|responded|forwarded)\b${OLDER}`, "iu"),
-  new RegExp(String.raw`\b(?:e-?mails?|messages?|reply|response|note|it)(?:['\u2019]s)?(?: (?:is|was|were|has|have|been|got|now|just|already|successfully|all))* (?:sent|delivered|forwarded)\b${OLDER}`, "i"),
-  /\b(?:it|e-?mail|message|reply)(?:['\u2019]s| is| went)(?: now)? (?:on its way|out)\b/i,
+  new RegExp(String.raw`\b(?:(?:e-?mails?|messages?|reply|response|note)${TO_WHOM}|it)(?:['\u2019]s)?(?: (?:is|was|were|has|have|been|got|now|just|already|successfully|all))* (?:sent|delivered|forwarded)\b${OLDER}`, "i"),
+  new RegExp(String.raw`\byour (?:e-?mail|message|reply|response|note)${TO_WHOM} (?:was|is|has been|got)(?: (?:just|now|already|successfully))* sent (?:at|today)\b`, "i"),
+  new RegExp(String.raw`\b(?:it|(?:e-?mail|message|reply)${TO_WHOM})(?:['\u2019]s| is| went)(?: now)? (?:on its way|out)\b`, "i"),
 ];
 /** Does this sentence say that MILO sent an email? Not what somebody wrote ("Professor Lee says: I sent the grades"), nor
  *  another sender's mail ("The confirmation email was sent"). `before` = the sentence in front of it, for "It's on its way". (pure) */
@@ -132,6 +160,47 @@ export function claimsHeSent(s: string, before = ""): boolean {
     return !quoted && !named && !/(?<!\bI )\b(?:says?|said|saying|writes|wrote|told|mentions?|mentioned|according to)\b/i.test(lead);
   });
 }
+// Where one sentence joins two things he did or found: "..., and your class is at 9", "... and put it on your list".
+const FINITE = String.raw`(?:is|are|was|were|has|have|had|will|can|needs?|starts?|ends?|says?|said|wants?|got|went|goes|comes)`;
+const CLAUSE = String.raw`(?:(?:then|also|now|just|next) )*(?:(?:I|we|he|she|they|there)\b|(?:I|it|that|there|he|she|you|we|they)['\u2019]\w+|(?:you|it|this|that) \w+|(?:[a-z-]{2,}ed|put|set|made|found|wrote|got|took|sent|read|left|did|kept|told|let|saw)\b|(?:your|the|my|his|her|their|an?|\d+|\p{Lu}[\p{L}.]*) (?:(?!(?:that|who|which|whose|about|saying)\b)\S+ ){0,9}?${FINITE}\b|\p{L}+ (?:${FINITE}\b|(?:\S+ ){1,3}(?:is|are|was|were)\b))`;
+const JOINED = new RegExp(String.raw`((?:,\s*)?(?:\s(?:and|but|then|so)\s+)|\s*;\s+|,\s+)(?=${CLAUSE})`, "u");
+type Claims = (s: string, before?: string) => boolean;
+/** The rest of a sentence once the claim in it is out. "" = nothing that stands on its own. */
+function restOf(s: string, claims: Claims): string {
+  const parts = s.split(JOINED); // [part, joint, part, ...]
+  let out = "";
+  let noI = false; // the "I" of what follows went with the claim ("I emailed Sam and put it on your list")
+  for (let i = 0; i < parts.length; i += 2) {
+    const part = parts[i].trim();
+    const bare = /^(?:I )?(?:(?:just|then|also) )?(?:wrote|drafted|typed|composed|finished|checked|reviewed|read)\W*$/i.test(part);
+    if (bare || claims(part, parts[i - 2])) {
+      if (!out && /^\W*(?:\w+\W+){0,3}?I\b/.test(part)) noI = true;
+    } else if (out) out += parts[i - 1] + part;
+    else out = noI && /^(?:(?:then|also|now|just|next) )*(?:[a-z-]{2,}ed|put|set|made|found|wrote|got|took|read|left|did|kept|told|let|saw)\b/.test(part) ? `I ${part}` : part;
+  }
+  if (out === s.trim()) return "";
+  out = out.replace(/[\s,;:]+$/, "");
+  if (!out || claims(out)) return "";
+  return `${out[0].toUpperCase()}${out.slice(1)}${/[.!?]$/.test(out) ? "" : "."}`;
+}
+/** The words without what `claims` finds in them: only that part goes, everything else stays as it was. (pure) */
+export function withoutClaims(text: string, claims: Claims = claimsHeSent): string {
+  const all = sentences(text);
+  const kept = all.map((s, i) => (claims(s, all[i - 1]) ? restOf(s, claims) : s));
+  return kept.every((s, i) => s === all[i]) ? text : kept.filter(Boolean).join(" ");
+}
+
+/** A task that also asks for something out of the mail ("read Sam's email and answer it"). */
+const ASKS_TO_READ = /\?|\b(?:read|tell me|what(?:['\u2019]?s)?|when|where|who|which|how (?:much|many|long)|whether|check|find|look (?:at|up|for|in|through)|see (?:if|what|when|who)|summari[sz]e|search|show me|note)\b/i;
+/** Words that only say he is done, or that he wrote it: the line says that. */
+const ONLY_DONE =
+  /^\W*(?:(?:it['\u2019]?s |everything(?:['\u2019]s| is) )?(?:all )?(?:done|set|ready|finished|good)|ok(?:ay)?|here (?:it is|you go))\W*$|\b(?:press(?:ing)?|click(?:ing)?|hit(?:ting)?) send\b|\bready to send\b|^\W*(?:your|the) (?:e-?mail|reply|draft|message|response)\b[^,;]* (?:is|are) (?:now )?(?:ready|written|drafted|open|done|waiting)\b|\bI(?:['\u2019]ve| have)?(?: just)? (?:let|told|notified|informed|messaged)\b/i;
+/** The last words of a task that wrote an email: what he read for the student, if it asked for something, then the line. (pure) */
+export function readyWith(task: string, words: string): string {
+  if (!ASKS_TO_READ.test(task.split("\n")[0])) return MAIL_SEND_LINE;
+  const read = withoutClaims(words ?? "", (s, before) => claimsHeSent(s, before) || mayISend(s) || ONLY_DONE.test(s)).trim();
+  return read ? `${read} ${MAIL_SEND_LINE}` : MAIL_SEND_LINE;
+}
 /** Once he wrote an email: what is left of the planner's question on a mail site. "" = it only asked whether to send, or
  *  said it was sent: the ready line answers that. A question that needs a fact stays. (pure) */
 export function questionLeft(words: string): string {
@@ -145,14 +214,27 @@ export function questionLeft(words: string): string {
 
 // Mail in its own window: a mail site installed as an app, or a desktop mail app (the app's whole name).
 const MAIL_WEB_APP = /^(?:gmail|outlook|(?:yahoo|icloud|aol|proton) mail)(?: \(pwa\))?$/i;
-const MAIL_APP = /^(?:(?:[\w.]+ )*mail|microsoft outlook|spark(?: desktop)?|airmail(?: \d)?|thunderbird|superhuman|mimestream|shortwave|missive|mailmate|bluemail|postbox)$/i;
-export type Window = { app: string; title: string; url?: string };
+const MAIL_APP = /^(?:(?:[\w.]+ )*mail|microsoft outlook|spark(?: desktop| [-\u2013] .*)?|airmail(?: \d)?|thunderbird|superhuman|mimestream|canary|newton|hey|shortwave|missive|mailmate|bluemail|postbox)$/i;
+/** The same apps by their bundle id: Apple Mail is "\u041f\u043e\u0447\u0442\u0430" on a Russian Mac. The name still counts too, so an id that isn't
+ *  the right one opens nothing. */
+const MAIL_BUNDLE = /^(?:com\.apple\.mail|com\.microsoft\.outlook|com\.readdle\.(?:smartemail|sparkdesktop)[\w.-]*|com\.superhuman\.[\w.-]+|it\.bloop\.airmail\w*|io\.canarymail\.[\w.-]+|com\.mimestream\.[\w.-]+|com\.cloudmagic\.[\w.-]+|com\.hey\.[\w.-]+|org\.mozilla\.thunderbird\w*|ch\.protonmail\.desktop)$/i;
+/** Apps that are surely no browser: a note named "Ideas - Gmail" is not the mailbox. (Every app of Apple's but Safari.) */
+const NO_BROWSER_ID = /^com\.(?:apple\.(?!safari)|microsoft\.(?!edge)|tinyspeck\.|hnc\.discord)/i;
+const NO_BROWSER =
+  /^(?:notes|messages|preview|textedit|finder|calendar|reminders|pages|numbers|keynote|terminal|iterm2?|xcode|photos|music|facetime|books|microsoft (?:word|excel|powerpoint|onenote|teams)(?: .*)?|onenote|slack|discord|mailchimp|spotify|zoom(?:\.us)?|whatsapp|telegram|signal|notion|obsidian|evernote|bear|craft|figma|canva|adobe .+|acrobat.*|cursor|code|visual studio code|sublime text|chatgpt|claude|electron|milo)$/i;
+export type Window = { app: string; title: string; url?: string; bundle?: string };
+/** A title without the browser's (or the app's own) name at its end. */
+const pageTitle = (w: Window) => {
+  const t = w.title.replace(BROWSER_TAIL, "").trim();
+  return w.app && t.length > w.app.length && t.endsWith(w.app) ? t.slice(0, -w.app.length).replace(/\s[-\u2013\u2014]\s$/, "") : t;
+};
 const address = (w: Window) => (/^[a-z][\w+.-]*:/i.test(w.url ?? "") ? w.url! : ""); // ("missing value" is no address)
-/** Is this window the student's mail? A mail app; else the tab's address; without one, a browser window's title. (pure) */
+/** Is this window the student's mail? A mail app, by its bundle id or its name; else the tab's address; without one, the
+ *  window's title, in any app that could be a browser (there are more of them than any list). (pure) */
 export const isMailWindow = (w: Window) =>
-  MAIL_WEB_APP.test(w.app) || MAIL_APP.test(w.app) || (address(w) ? isMailSite(address(w)) : BROWSER.test(w.app) && MAIL_TITLE.test(w.title.replace(BROWSER_TAIL, "").trim()));
+  MAIL_BUNDLE.test(w.bundle ?? "") || MAIL_WEB_APP.test(w.app) || MAIL_APP.test(w.app) || (address(w) ? isMailSite(address(w)) : !NO_BROWSER.test(w.app) && !NO_BROWSER_ID.test(w.bundle ?? "") && MAIL_TITLE.test(pageTitle(w)) && !OTHER_PAGE.test(pageTitle(w)));
 /** Is it a desktop mail app, which a web page's keys must never reach? (pure) */
-export const isDesktopMail = (app: string) => MAIL_APP.test(app) && !MAIL_WEB_APP.test(app);
+export const isDesktopMail = (w: { app: string; bundle?: string }) => MAIL_BUNDLE.test(w.bundle ?? "") || (MAIL_APP.test(w.app) && !MAIL_WEB_APP.test(w.app));
 /** A browser (or an app that can't be named) with neither an address nor a whole title. (pure) */
 export const cantTell = (w: Window) => (!w.app || BROWSER.test(w.app)) && !address(w) && (!w.title.trim() || w.title.length >= TITLE_CUT);
 /** The only keys he presses with mail in front: they leave it (Cmd+Tab, Cmd+T) or scroll. (pure) */

@@ -34,8 +34,9 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { NO_DRAFT_LINE, SEND_IS_YOURS, STILL_WRITING_LINE } from "../main/emailWho";
 import { HANDS_OFF_LINE, MAIL_SEND_LINE, SEND_PLAIN_LINE } from "../main/commit";
-import { putsOff, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
-import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, yesAtATime, type DecideState } from "./decide";
+import { JOB_YES, yesOrNo, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
+import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, yesAndTime, type DecideState } from "./decide";
+import { newTime } from "./eventTime";
 import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
@@ -2055,8 +2056,9 @@ export default function App() {
       }
       // Finished.
       // (the email lines are said whole; a ready email is one "send it" can mean)
-      if (r.text === MAIL_SEND_LINE || r.text === HANDS_OFF_LINE || r.text === SEND_PLAIN_LINE) {
-        if (r.text === MAIL_SEND_LINE) lastDraftAt.current = Date.now();
+      const ready = !!r.text?.endsWith(MAIL_SEND_LINE); // (maybe after what he read)
+      if (ready || r.text === HANDS_OFF_LINE || r.text === SEND_PLAIN_LINE) {
+        if (ready) lastDraftAt.current = Date.now();
         setMood("happy");
         await say(r.text, { full: true });
         setBubble(null);
@@ -2109,7 +2111,8 @@ export default function App() {
   const jobSaid = useRef<string>("");
   // Google: an event waiting to be added needs a yes. An email is never Milo's to send: he only remembers that one
   // is ready (or being written), for "send it".
-  const pendingGoogle = useRef<{ kind: "event"; ev: { title: string; start: string; end?: string; where?: string }; at: number } | null>(null);
+  // (`which` = he asked which time or day it should be: only a line that names one goes on)
+  const pendingGoogle = useRef<{ kind: "event"; ev: { title: string; start: string; end?: string; where?: string }; at: number; which?: string } | null>(null);
   const lastDraftAt = useRef(0);
   const writingDraft = useRef(false);
   const taskAskAt = useRef(0); // when the hands task last asked its question
@@ -2261,7 +2264,26 @@ export default function App() {
     }
     const pg = pendingGoogle.current;
     if (pg && Date.now() - pg.at < 60e3) {
-      const ans = parseAnswer(t);
+      const said = yesOrNo(text);
+      const short = parseAnswer(text);
+      // a yes with a day or a time in it: another one than he proposed is asked about first, never added as it was
+      const named = said === "yes" || said === "later" || (pg.which && !said) ? newTime(text, pg.ev, Date.now()) : null;
+      const again = named?.kind === "same" ? null : named ?? (pg.which && short === "yes" ? { kind: "ask" as const, line: pg.which } : null);
+      if (again && (short === "yes" || text.trim().split(/\s+/).length <= 8 || yesAndTime(text))) {
+        endAnswer("new_time");
+        const next = { kind: "event" as const, ev: again.kind === "new" ? again.ev : pg.ev, at: Date.now(), which: again.kind === "ask" ? again.line : undefined };
+        pendingGoogle.current = next;
+        bb("google_voice", { do: "event", from: "new_time", clear: again.kind === "new" });
+        setMood("happy");
+        say(again.line).then(() => {
+          setBubble(null);
+          if (pendingGoogle.current !== next) return;
+          next.at = Date.now();
+          waitForAnswer(again.kind === "new" ? undefined : "say the day and time");
+        });
+        return true;
+      }
+      const ans = named?.kind === "same" && said !== "later" ? "yes" : short;
       if (ans === "yes") {
         endAnswer("yes");
         pendingGoogle.current = null;
@@ -2410,7 +2432,7 @@ export default function App() {
       return true;
     }
     // ("sure, later" and "please don't" approve nothing)
-    if (j?.status === "needs_you" && /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/.test(t) && !putsOff(t)) {
+    if (j?.status === "needs_you" && yesOrNo(text, JOB_YES) === "yes") {
       setBubble("Going!");
       void window.milo.jobResume(true);
       return true;
@@ -5020,7 +5042,7 @@ export default function App() {
       startProgress(raw);
     }
     const asked = pendingGoogle.current; // (a calendar question)
-    const said = asked && Date.now() - asked.at < 60e3 && yesAtATime(raw) ? raw : stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
+    const said = asked && Date.now() - asked.at < 60e3 && yesAndTime(raw) ? raw : stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
     // (W2 round 9: the line's own trust, read once now that it is accepted, before it waits behind earlier turns.
     // It goes with the line: a line heard while it waits never lends it its trust, or takes it away)
     const sure = !spoken || turnTrusted.current;
@@ -6782,7 +6804,7 @@ export default function App() {
       // Only listening because he just spoke, and it sounds like room chatter, not you: let it go.
       // Right after his ding, a short answer ("not now", "do it for me") is for him, never background.
       // ...and an answer to his "teach it, or do it?" is for him too, with or without "Milo"
-      const answering = (!!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!offerRef.current && !!parseOfferAnswer(text)))) || opening.current.answers(text, Date.now());
+      const answering = (!!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!pendingGoogle.current?.which && !!newTime(text, pendingGoogle.current.ev, Date.now())) || (!!offerRef.current && !!parseOfferAnswer(text)))) || opening.current.answers(text, Date.now());
       // While he waits on the answer to his check question (W2 round 12): an untrusted line (no "Milo" heard on this
       // Mac, no press of the student's) never makes, adds to, corrects, merges or joins a card, and an answer (a number,
       // a yes / no, "no it doesn't") is never glued onto a card or taken as its go, cancel or correction: it goes on

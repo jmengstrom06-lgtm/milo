@@ -60,7 +60,7 @@ import { mergeD2l } from "./classSync";
 import { parsePaperAsk, type PaperAsk } from "./paperFormat";
 import { composeEmail, parseEvent, sayCalendar, sayMail } from "./googleai";
 import { askAddressLine, draftsLine, OPEN_BLANK_LINE, readyLine, selfEmail, SEND_IS_YOURS, whoTo } from "./emailWho";
-import { cantTell, HandsOff, holdsDraft, isDesktopMail, isMailSite, isMailWindow, questionLeft, safeInMail, MAIL_SEND_LINE, type Window as ScreenWindow } from "./commit";
+import { cantTell, HandsOff, holdsDraft, isDesktopMail, isMailSite, isMailWindow, questionLeft, readyWith, safeInMail, MAIL_SEND_LINE, type Window as ScreenWindow } from "./commit";
 import { feedUrl } from "./school";
 import { checkMath, fixNote, isQuantitative, mathHint, mathNote, type MathVerdict } from "./mathcheck";
 import { COULDNT } from "./verify";
@@ -2248,11 +2248,15 @@ function openedPage(url: string) {
   if (isMailSite(url)) mailOpenedAt = Date.now();
   if (holdsDraft(url)) taskMail.wrote = true;
 }
-async function inFront() {
+/** The app in front, by its name and its bundle id. */
+async function frontOne() {
   const win = await frontWindow();
-  const app = win?.app || (await frontApp());
+  return { win, app: win?.app || (await frontApp()), bundle: win?.bundle };
+}
+async function inFront() {
+  const { win, app, bundle } = await frontOne();
   const tab = await activeTab(app);
-  return { app, title: win?.title || tab?.title || "", url: tab?.url ?? "", frame: win?.frame ?? null };
+  return { app, bundle, title: win?.title || tab?.title || "", url: tab?.url ?? "", frame: win?.frame ?? null };
 }
 /** (a browser that can't be read is mail only in the 10 minutes after he opened a mail page in it) */
 function isMail(w: ScreenWindow) {
@@ -2292,7 +2296,7 @@ async function keysAt(keys: string) {
 }
 /** The Chrome helper's keys: it reads the page and stops at Send itself. They must only never reach a desktop mail app. */
 async function pageKeys(keys: string) {
-  if (isDesktopMail(await frontApp())) throw new HandsOff();
+  if (isDesktopMail(await frontOne())) throw new HandsOff();
   await pressKeys(keys);
 }
 
@@ -2455,9 +2459,10 @@ async function doTask(task: string, byAI = false) {
           const words = a.text || a.say || (a.action === "done" ? "Done." : "Should I go ahead?");
           // Email: "ready" only when text of his is really in one, and then he never asks to send, nor says it was sent.
           // If he wrote none, the planner's words stand, whatever they hold.
+          // What he read for the student stays, in front of the line.
           if (!taskMail.wrote) return { ok: true, status: a.action, text: words };
           const left = a.action === "done" ? "" : (await mailInFront()) ? questionLeft(words) : words;
-          return left ? { ok: true, status: "ask", text: left } : { ok: true, status: "done", text: MAIL_SEND_LINE };
+          return left ? { ok: true, status: "ask", text: left } : { ok: true, status: "done", text: readyWith(task, words) };
         }
 
         // Don't repeat the exact same non-click action from the last round: it already happened.
