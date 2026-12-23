@@ -92,7 +92,7 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
   // ---- what time ----
   const times = take(/\b(\d{1,2})(?::(\d\d))?(?: ([ap]m))?\b(?![:/])/g, (m) => ({ h: +m[1], m: +(m[2] ?? 0), ap: m[3] ?? "" }));
   const part = /\bmorning\b/.test(s) ? "am" : /\b(?:afternoon|evening|night)\b/.test(s) ? "pm" : "";
-  const shift = /\b(?:earlier|sooner|later|hours?|minutes?|mins?|before|after|until|till|between|quarter|half|past)\b/.test(s);
+  const shift = /\b(?:earlier|sooner|later|hours?|minutes?|mins?|before|after|until|till|between|quarter|half|past)\b|#\s+(?:oh|fifteen|twenty|thirty|forty|fifty)\b/.test(s); // ("noon thirty")
   const vague = /\b(?:another|different|other|new|change|switch|move|wrong|better)\b.*\b(?:time|day|date|hour)\b|\b(?:next|this) (?:week|month)\b|\bweekend\b|\bsometime\b|\b(?:half|quarter) (?:past|after|to|till)\b|\b(?:earlier|sooner)\b|\b(?:hours?|minutes?|mins?|days?|weeks?) later\b|\bin (?:an?|half an|\d+|#|a few|a couple(?: of)?) (?:hours?|minutes?|mins?|days?|weeks?)\b/.test(s);
   if (!days.length && !times.length && !part && !vague && !/\d/.test(s)) return null;
   if (noSuchDay || new Set(days.map((d) => d.getTime())).size > 1) return ASK_DAY;
@@ -109,8 +109,8 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
     let hour = one.h;
     if (ap && hour <= 12) {
       if (hour === 12 && !one.ap) return ASK_TIME; // ("12 tonight")
-      // (midnight ends the day it is said of, but the proposed midnight said again is that one)
-      const again = !allDay && !old.getHours() && on.toDateString() === old.toDateString();
+      // (midnight ends the day it is said of; with no day named, the proposed midnight said again is that one)
+      const again = !allDay && !old.getHours() && !days.length;
       hour = (hour % 12) + (ap === "pm" ? 12 : one.h === 12 && !again ? 24 : 0);
     } else if (hour >= 1 && hour <= 12) {
       // no am or pm: the same half of the day as the proposed time when it is that hour, else the nearest one that is
@@ -125,7 +125,9 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
   } else {
     const h = old.getHours();
     if (part && (allDay || part !== (h < 12 ? "am" : "pm") || (/\bafternoon\b/.test(s) ? h >= 18 : part === "pm" && h < 17))) return ASK_TIME;
-    start = allDay ? on : at(old.getHours(), old.getMinutes());
+    // (another day for an event at midnight: the night after that day too)
+    const night = !h && !old.getMinutes() && on.toDateString() !== old.toDateString();
+    start = allDay ? on : at(night ? 24 : h, old.getMinutes());
   }
   const timed = !!one || !allDay;
   if (soonest && timed && start.getTime() <= now) start.setDate(start.getDate() + 7);
@@ -139,6 +141,9 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
   const long = ev.end ? new Date(allDay ? `${ev.end}T12:00` : ev.end).getTime() - old.getTime() : NaN;
   const end = isNaN(long) || (allDay && timed) ? undefined : iso(timed ? new Date(start.getTime() + long) : day(Math.round(long / 86400e3), start));
   const words = dueText(timed ? start.getTime() : at(12, 0, start).getTime(), now, Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const said = timed ? words.replace(":00 ", " ").replace("12 PM", "noon").replace(/^today(?= at (?:[5-9]|1[01])(?::\d\d)? PM)/, "tonight") : words.replace(/ at .*$/, "");
+  // (midnight belongs to two days: he says the night. "Friday night at midnight", "Friday night, Jan 15, at midnight")
+  const eve = day(-1, start);
+  const far = eve.getTime() >= day(7).getTime() ? `, ${eve.toLocaleDateString("en-US", { month: "short", day: "numeric" })},` : "";
+  const said = timed && !/^to(?:night|morrow)/.test(words) && / at midnight$/.test(words) ? `${eve.toLocaleDateString("en-US", { weekday: "long" })} night${far} at midnight` : timed ? words.replace(":00 ", " ").replace("12 PM", "noon").replace(/^today(?= at (?:[5-9]|1[01])(?::\d\d)? PM)/, "tonight") : words.replace(/ at .*$/, "");
   return { kind: "new", ev: { ...ev, start: iso(start), end }, line: `${said[0].toUpperCase()}${said.slice(1)} instead?` };
 }

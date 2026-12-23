@@ -7,7 +7,7 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
-import { HandsOff, holdsDraft, isMailSearch, isMailSite, isMailSetting, isMessageBox, questionLeft, readyWith, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { HandsOff, holdsDraft, isMailSearch, isMailSite, isMailSetting, isMessageBox, questionLeft, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -80,9 +80,9 @@ const bare = (url: string) => url.split(/[?#]/)[0];
 /** Email in this task: has text really gone into one, was a mail page opened? */
 export type Mail = { wrote: boolean; opened: boolean };
 /** Stop at Send. "Ready" only if he wrote something. (No address or subject in the log.) */
-const leaveSend = (mail: Mail, ready = MAIL_SEND_LINE): WebResult => {
+const leaveSend = (mail: Mail): WebResult => {
   bb("web", "mail_send_left", {});
-  return { status: "done", text: mail.wrote ? ready : SEND_PLAIN_LINE };
+  return { status: "done", text: mail.wrote ? MAIL_SEND_LINE : SEND_PLAIN_LINE };
 };
 /** An address he opened. */
 function openedPage(mail: Mail, url: string) {
@@ -151,16 +151,16 @@ export async function runWebTask(
       if (a.action === "done") {
         const risky = trace.some((t) => RISKY.test(t.el?.label ?? ""));
         if (traceOk && trace.length && (!risky || APPROVED.test(task))) saveRecipe(task, trace);
-        // An email he wrote is ready, never sent: that is the last word, after what he read for the student. If he
-        // wrote none, the planner's words are what he read: they stand, whatever they hold.
-        if (mail.wrote) return leaveSend(mail, readyWith(task, a.text || a.say || ""));
+        // An email he wrote is ready, never sent: that is the last word, whatever the task was. If he wrote none, the
+        // planner's words are what he read: they stand, whatever they hold.
+        if (mail.wrote) return leaveSend(mail);
         return { status: "done", text: a.text || a.say || "Done." };
       }
       if (a.action === "ask") {
         // (with an email he wrote in front there is no asking to send, and no saying it was sent: the student sends)
         const words = a.text || a.say || "Should I go ahead?";
         const left = mail.wrote && isMailSite(snap.url) ? questionLeft(words) : words;
-        return left ? { status: "ask", text: left } : leaveSend(mail, readyWith(task, words));
+        return left ? { status: "ask", text: left } : leaveSend(mail);
       }
       if (a.action === "use_screen") return { status: "need_screen", text: a.text || "", history };
 
