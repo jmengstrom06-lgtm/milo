@@ -71,7 +71,7 @@ const NOT_EXAM = /\b(papers?|projects?|essays?|labs?|homework|hw|discussions?|pr
 /** "Venture Math Test": a name that ends in "test", when D2L itself files it as a quiz or an exam. Not a try-out of the
  *  computer ("LockDown Browser Test"). */
 const NAMED_TEST = /\btest\s*$/i;
-const TRYOUT = /\b(?:lock ?down|proctor\w*|browser|tech(?:nology|nical)?|set-?up|sample|demo|syllabus)\b/i;
+const TRYOUT = /\b(?:lock ?down|proctor\w*|browser|tech(?:nology|nical)?|set-?up|sample|demo|syllabus|integrity|honesty|plagiarism|safety|placement|diagnostic|typing)\b/i;
 /** Is this title (a calendar item, a quiz, a syllabus line) an exam? `quizOk`: the student asked about a quiz. (pure) */
 export function isExam(title: string, quizOk = false, typed = false): boolean {
   const t = String(title ?? "");
@@ -82,7 +82,7 @@ export function isExam(title: string, quizOk = false, typed = false): boolean {
 }
 /** The Drive folder for a class: one spelling everywhere, so a class with "/" in its name can't get two. (pure) */
 export const folderName = (className: string) => String(className ?? "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "General";
-export const UNIT = /\b(chapter|chapters|ch|chs|module|modules|unit|units|week|weeks|lecture|lectures|section|sections)\.?\s*(\d{1,2})(?:\s*(?:-|–|—|to|through|thru)\s*(\d{1,2}))?((?:\s*(?:,\s*(?:and|&)|,|and|&)\s*\d{1,2})*)/gi;
+export const UNIT = /\b(chapter|chapters|ch|chs|module|modules|unit|units|week|weeks|lecture|lectures|section|sections)\.?\s*(\d{1,2})(?:\s*(?:-|–|—|to|through|thru)\s*(\d{1,2}))?((?:\s*(?:\([^()]{0,80}\)\s*)?(?:,\s*(?:and|&)|,|and|&)\s*\d{1,2})*)/gi;
 const WORD: Record<string, string> = { ch: "chapter", chs: "chapter", chapters: "chapter", modules: "module", units: "unit", weeks: "week", lectures: "lecture", sections: "section" };
 
 /** A request to build a study guide for a class or an exam (not one for what's on screen, a book, or a question
@@ -105,7 +105,7 @@ export function coverage(text: string): { word: string; units: number[] } | null
     const b = m[3] ? Number(m[3]) : a;
     if (b < a || b - a > 12) continue;
     for (let i = a; i <= b; i++) out.add(i);
-    for (const x of (m[4] ?? "").match(/\d{1,2}/g) ?? []) out.add(Number(x));
+    for (const x of (m[4] ?? "").replace(/\([^()]*\)/g, "").match(/\d{1,2}/g) ?? []) out.add(Number(x));
     word ||= WORD[m[1].toLowerCase()] ?? m[1].toLowerCase();
   }
   return out.size ? { word, units: [...out].sort((x, y) => x - y) } : null;
@@ -120,10 +120,13 @@ export function unitsLabel(word: string, units: number[]): string {
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** A text without its fractions, every other letter where it was: "worth 1/4 of your grade" and "1/2 credit" are no days. (pure) */
+export const noFractions = (s: string): string =>
+  s.replace(/\b(?:worth|counts?(?:\s+(?:for|as))?)\s+(?:about\s+|roughly\s+)?\d{1,2}\/\d{1,2}(?=\s*(?:$|[.,;)]|of\b|the\b|your\b))|\b\d{1,2}\/\d{1,2}(?=(?:rds?|ths?)?[\s-]*(?:of|credit|points?|pts?|off|the (?:grade|points|weight)|your (?:grade|score))\b)/gi, (x) => x.replace(/\d/g, "_"));
 /** A date written in a syllabus line ("Dec 10", "December 10th", "12/10"), as the next such day on or after
  *  `now` and within five months (at noon, so no time zone moves it). Null when the line has none, or it is past. (pure) */
 export function dateIn(line: string, now: number): number | null {
-  const t = line.toLowerCase();
+  const t = noFractions(line).toLowerCase();
   let mo = -1;
   let day = 0;
   const a = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/);

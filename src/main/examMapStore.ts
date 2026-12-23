@@ -18,7 +18,7 @@ import { courseForClass, type TaskClass } from "./taskClass";
 
 type ClassRef = { id: string; name: string; code: string; subject?: TaskClass["subject"] };
 /** What D2L last said, kept so an answer of the student makes the map again without asking D2L. */
-type Sources = Pick<MapInput, "calendar" | "quizzes" | "announcements" | "syllabus" | "graded">;
+type Sources = Pick<MapInput, "calendar" | "quizzes" | "announcements" | "syllabus" | "graded"> & { /** a part didn't come: what is made of it is old from the start */ holes?: true };
 /** `saidFor`: the exam the student's answers are about. `been`: exams whose day is over. `site`: the school's D2L, the only place its files may open. */
 type Kept = { v: 1; classId: string; map: ExamMap | null; said: StudentSaid; saidFor: string; been: string[]; sources: Sources | null; site: string };
 
@@ -96,16 +96,21 @@ function make(classId: string, how?: "off" | "unread"): ExamMap | null {
   const over = k.map?.exam?.date && new Date(k.map.exam.date).setHours(23, 59, 59) < now ? [k.map.exam.name] : [];
   const been = [...new Set([...k.been, ...over])].slice(-20);
   const filesOn = how !== "off" && classFilesOn(classId);
-  const sources = k.sources ?? { calendar: [], quizzes: [], announcements: [], syllabus: "", graded: [] };
+  const { holes: _holes, ...sources } = k.sources ?? { calendar: [], quizzes: [], announcements: [], syllabus: "", graded: [] };
   const input: MapInput = { ...sources, classId, now, index: filesOn && !how ? loadIndex(classId) : null, filesOn, been, said: k.said, prev: how === "off" ? null : k.map };
   let said = k.said;
   let m = examMap(input);
-  // the answers were about another exam (that one is over): they don't count for this one
-  if (k.saidFor && m.exam && examKey(m.exam.name) !== k.saidFor && (said.exam || said.date || said.covers)) {
-    said = said.skip ? { skip: said.skip } : {};
+  // the answers were about another exam (that one is over): they don't count for this one, the skips neither
+  if (k.saidFor && m.exam && examKey(m.exam.name) !== k.saidFor && Object.keys(said).length) {
+    said = {};
     m = examMap({ ...input, said });
   }
-  if (!k.sources || how === "unread") m = { ...m, at: 0 }; // old from the start: it is made again as soon as it can be
+  // D2L has a day of its own now, and that one is used
+  if (said.date && m.exam && m.exam.dateFrom !== "student") {
+    const { date: _over, ...rest } = said;
+    said = rest;
+  }
+  if (!k.sources || k.sources.holes || how === "unread") m = { ...m, at: 0 }; // old from the start: it is made again as soon as it can be
   keep(classId, { map: m, said, been, saidFor: Object.keys(said).length ? examOf(m) : "" });
   return m;
 }
@@ -134,7 +139,7 @@ async function readSources(portal: string, k: ClassRef, had: Kept): Promise<Sour
   // a part that didn't come, and the kept map stands on it: that map is better than one with a hole in it
   const stands = new Set<string | null | undefined>([had.map?.exam?.dateFrom, ...(had.map?.topics ?? []).map((t) => t.said.from)]);
   if ((missed.has("calendar") && missed.has("quiz")) || [...missed].some((m) => stands.has(m))) return null;
-  return { calendar, quizzes, announcements, syllabus: syllabus.slice(0, 300000), graded };
+  return { calendar, quizzes, announcements, syllabus: syllabus.slice(0, 300000), graded, ...(missed.has("calendar") ? { holes: true as const } : {}) };
 }
 /** The syllabus in words. (The guide leaves out one that is a PDF: here its pages are read.) */
 async function syllabusWords(d: GuideDeps, portal: string, course: Course | null): Promise<string> {
