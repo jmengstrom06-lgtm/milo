@@ -5,6 +5,7 @@
 //  - cards:    flashcards
 //  - test:     timed, silent until the end, then a full breakdown
 // Remembers every skill you practice (mastery bars), and serves your weak spots back.
+// Every item from a class's files says which page it is from (Receipt.tsx); the page opens once you answered.
 // Tells the Kit where you are after every step (onProgress), so a set you left opens where you left it.
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
@@ -12,6 +13,7 @@ import MathText, { speakMath, stripMath } from "../MathText";
 import { sfx } from "../sfx";
 import { topicKey } from "../../main/topicKey";
 import Graph from "./Graph";
+import Receipt from "./Receipt";
 import { resumeLine, type StudyProgress, type StudyResult } from "./studyProgress";
 import type { StudyItem, StudyMode, StudySet } from "./types";
 
@@ -335,24 +337,27 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
         {isTest && (
           <div className="sd-review">
             {set.items.map((it, k) => (
-              <button key={it.id} className={`sd-rq ${results[k]?.correct ? "sd-rq--right" : "sd-rq--wrong"}`} onClick={() => setReview(review === k ? null : k)}>
-                <span className="sd-rq__n">{k + 1}</span>
-                <span className="sd-rq__p">
-                  <MathText text={it.prompt.length > 110 ? it.prompt.slice(0, 107) + "…" : it.prompt} />
-                  {review === k && (
-                    <span className="sd-rq__more">
-                      <span>
-                        You said: {results[k]?.answer || "(skipped)"} · Answer: <MathText text={it.answer} />
-                      </span>
-                      {it.steps.map((s, j) => (
-                        <span key={j} className="sd-rq__step">
-                          <MathText text={s.write} />
+              <div key={it.id} className={`sd-rq ${results[k]?.correct ? "sd-rq--right" : "sd-rq--wrong"}`}>
+                <button className="sd-rq__q" aria-expanded={review === k} onClick={() => setReview(review === k ? null : k)}>
+                  <span className="sd-rq__n">{k + 1}</span>
+                  <span className="sd-rq__p">
+                    <MathText text={it.prompt.length > 110 ? it.prompt.slice(0, 107) + "…" : it.prompt} />
+                    {review === k && (
+                      <span className="sd-rq__more">
+                        <span>
+                          You said: {results[k]?.answer || "(skipped)"} · Answer: <MathText text={it.answer} />
                         </span>
-                      ))}
-                    </span>
-                  )}
-                </span>
-              </button>
+                        {it.steps.map((s, j) => (
+                          <span key={j} className="sd-rq__step">
+                            <MathText text={s.write} />
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                  </span>
+                </button>
+                <Receipt item={it} classId={set.classId} answered />
+              </div>
             ))}
           </div>
         )}
@@ -372,6 +377,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
     return (
       <div className="sd">
         {resumeRow && <div className="sd-progress">{resumeRow}</div>}
+        {set.note && <div className="sd-note">{set.note}</div>}
         <div className="sd-lesson">
           {set.lesson.points.slice(0, lessonShown).map((pt, k) => (
             <div key={k} className="sd-point">
@@ -390,6 +396,8 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   if (!item) return null;
 
   const mpct = known(item.skill);
+  /** The answer is out: the page behind it may open now. (In a test, not before the end.) */
+  const seen = !isTest && (isCards ? flipped : solvesItself || !["ask", "checking"].includes(phase));
   const showGraph = !!item.graph && !isCards && !isTest && (shown > 0 || phase === "right" || phase === "wrong" || phase === "solved");
 
   return (
@@ -414,6 +422,8 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
         )}
       </div>
 
+      {set.note && i === 0 && !hasLesson && <div className="sd-note">{set.note}</div>}
+
       {isCards ? (
         <div className={`sd-card ${flipped ? "sd-card--flipped" : ""}`} onClick={() => setFlipped(true)}>
           <div className="sd-card__face sd-card__front">
@@ -429,6 +439,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
           <MathText text={item.prompt} />
         </div>
       )}
+      <Receipt key={item.id} item={item} classId={set.classId} answered={seen} wait={isTest ? "I'll show you the page when the test is over" : undefined} />
 
       {showGraph && (
         <div className="sd-graph">
