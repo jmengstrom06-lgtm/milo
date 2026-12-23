@@ -789,7 +789,7 @@ export function keepSignedIn() {
 }
 
 // ---------- course files (syllabus) ----------
-type Topic = { Title: string; Url: string; TypeIdentifier: string };
+type Topic = { Title: string; Url: string; TypeIdentifier: string; LastModifiedDate?: string };
 type Mod = { Title: string; Topics?: Topic[]; Modules?: Mod[] };
 /** Every file/page in a course's Content, with where it sits ("Administrative > Syllabus"). */
 export async function contentTopics(portal: string, c: Course): Promise<(Topic & { path: string })[]> {

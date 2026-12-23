@@ -12,6 +12,7 @@ import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
+import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
@@ -350,10 +351,6 @@ export function registerKit(d: Deps) {
   });
   /** "Make me a study guide for my next stats exam": from the class's own D2L files, into Google Docs
    *  (classGuide.ts). The class is the task's (decided before this runs); without one Milo asks, he doesn't guess. */
-  const noteOfClass = (n: Note, k: Klass) => {
-    const c = (n.course || "").toLowerCase();
-    return !!c && [k.name, k.code].filter(Boolean).some((w) => c === w.toLowerCase() || c.includes(w.toLowerCase()));
-  };
   const linkNote = (id: string, url: string) => {
     const notes = load<Note[]>("notes.json", []);
     const n = notes.find((x) => x.id === id);
@@ -401,6 +398,45 @@ export function registerKit(d: Deps) {
     } catch (err) {
       bb("guide", "doc_failed", { error: (err as Error).message.slice(0, 120) });
       return { ok: false as const, text: "I couldn't save it to Google Docs. It's still in Milo's notes." };
+    }
+  });
+  // ---- "Use my class files for studying" (classFiles.ts). The class is the one asked about, never the open tab, and
+  // only one of the student's own: an id that isn't is refused before anything is read.
+  const ownClass = (id: unknown): Klass | null => (typeof id === "string" ? classById(id) : null);
+  const NOT_YOURS = { ok: false as const, text: "I don't know that class." };
+  ipcMain.handle("kit:study-files", (_e, classId: unknown) => {
+    const k = ownClass(classId);
+    if (!k) return NOT_YOURS;
+    const ix = loadIndex(k.id);
+    const files = ix?.files.filter((f) => f.source === "d2l") ?? [];
+    return { ok: true as const, on: classFilesOn(k.id), first: neverUsed(k.id), files: files.length, unreadable: files.filter((f) => f.status !== "ok").map((f) => ({ title: f.title, why: f.why })), at: ix?.at ?? 0 };
+  });
+  ipcMain.handle("kit:study-files-set", (_e, classId: unknown, on: unknown) => {
+    const k = ownClass(classId);
+    if (!k || typeof on !== "boolean") return NOT_YOURS;
+    setClassFiles(k.id, on);
+    return { ok: true as const, on: classFilesOn(k.id) };
+  });
+  ipcMain.handle("kit:study-index", async (e, classId: unknown, portal: unknown) => {
+    const k = ownClass(classId);
+    if (!k) return NOT_YOURS;
+    const progress = (done: number, total: number) => {
+      try {
+        e.sender.send("kit:study-index-progress", { classId: k.id, done, total });
+      } catch {
+        /* the window is gone: the reading goes on */
+      }
+    };
+    try {
+      const r = await indexClass(typeof portal === "string" ? portal : "", k, { progress });
+      if (!("index" in r)) return { ok: true as const, ...r };
+      if (!r.reached) return { ok: true as const, offline: true as const };
+      firstUse(k.id);
+      const files = r.index.files.filter((f) => f.source === "d2l");
+      return { ok: true as const, files: files.length, unreadable: files.filter((f) => f.status !== "ok").length, more: r.index.more, added: r.added, changed: r.changed, removed: r.removed, at: r.index.at };
+    } catch (err) {
+      bb("study", "index_failed", { class: k.id, error: (err as Error).message.slice(0, 120) });
+      return { ok: false as const, text: "I couldn't read your class files just now. Try again." };
     }
   });
   handle("kit:notes-ask", (_e, q: string) => askNotes(String(q ?? ""), load<Note[]>("notes.json", [])));

@@ -1575,6 +1575,8 @@ body,
 .cls-rows { display: flex; flex-direction: column; gap: 6px; }
 .cls-row { display: grid; grid-template-columns: 10px 96px 1fr 150px 24px; gap: 8px; align-items: center; }
 .cls-row input, .cls-row select { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #ece9f5; border-radius: 8px; padding: 6px 8px; font-size: 12.5px; min-width: 0; }
+.cls-files { grid-column: 2 / -1; display: flex; align-items: center; gap: 7px; font-size: 12px; color: rgba(255,255,255,0.65); cursor: pointer; }
+.cls-row .cls-files input { margin: 0; padding: 0; accent-color: #a78bfa; }
 .kit-starters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .kit-starters__lab { width: 100%; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: rgba(255,255,255,0.45); font-weight: 700; }
 .sh-chart { margin: 0 0 10px; }

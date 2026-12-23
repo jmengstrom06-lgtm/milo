@@ -143,10 +143,43 @@ export function fileKind(buf: Buffer, ext = ""): FileKind {
   if (head[0] === 0x89 || head[0] === 0xff || head.subarray(0, 3).toString("latin1") === "GIF" || head.readUInt32BE(0) === 0xd0cf11e0) return "other";
   return "text";
 }
+/** Every "<...>" out, `by` in its place. One pass (as slideWords): a file of "<" with no ">" costs one look, not one
+ *  for each of them. (pure) */
+export function dropTags(s: string, by: string): string {
+  const out: string[] = [];
+  let at = 0;
+  for (let i = s.indexOf("<"); i >= 0; i = s.indexOf("<", i)) {
+    if (s[i + 1] === ">") { i++; continue; } // "<>" is no tag
+    const end = s.indexOf(">", i + 1);
+    if (end < 0) break;
+    out.push(s.slice(at, i), by);
+    at = i = end + 1;
+  }
+  return out.join("") + s.slice(at);
+}
+/** The code and the styles inside a web page out, also in one pass. */
+function dropScripts(s: string): string {
+  const out: string[] = [];
+  let at = 0;
+  const never = new Set<string>(); // a tag whose end is nowhere further on: no need to look again
+  const open = /<(script|style)\b/gi;
+  for (let m = open.exec(s); m; m = open.exec(s)) {
+    const tag = m[1].toLowerCase();
+    const gt = s.indexOf(">", open.lastIndex);
+    if (gt < 0) break;
+    if (never.has(tag)) continue;
+    const close = tag === "script" ? /<\/script>/gi : /<\/style>/gi;
+    close.lastIndex = gt + 1;
+    if (!close.exec(s)) { never.add(tag); continue; }
+    out.push(s.slice(at, m.index), " ");
+    at = open.lastIndex = close.lastIndex;
+  }
+  return out.join("") + s.slice(at);
+}
 /** A web page or text file as plain words; "" when it isn't really text. */
 export function plainText(buf: Buffer): string {
   try {
-    const t = buf.subarray(0, 3e6).toString("utf8").replace(/<(script|style)\b[^>]*>[^]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+    const t = dropTags(dropScripts(buf.subarray(0, 3e6).toString("utf8")), " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
     return looksLikeText(t) ? unxml(t) : "";
   } catch {
     return "";

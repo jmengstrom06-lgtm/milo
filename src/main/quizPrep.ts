@@ -3,9 +3,12 @@
 // Milo never takes or submits the real quiz from here. Ranking is pure (tested).
 
 import { log as bb } from "./blackbox";
+import { classFilesOn } from "./classFiles";
+import { loadClasses } from "./classes";
 import { contentTopics, type Course } from "./d2l";
 import { makeExam } from "./exam";
 import { readTopic } from "./syllabus";
+import { classForCourse } from "./taskClass";
 import type { QuizInfo } from "./classData";
 
 type T = { Title: string; Url: string; TypeIdentifier?: string; path: string };
@@ -57,15 +60,24 @@ export function pickMaterial(topics: T[], quiz: { name: string; about?: string }
   return scored.slice(0, n).map((x) => x.t);
 }
 
+/** May this course's files be used for studying? The switch is per class of the student's, and only the D2L course is
+ *  known here. When no one class is clearly it, any class it could be that is off counts. */
+function courseFilesOn(c: Course): boolean {
+  const { classes } = loadClasses();
+  const mine = classForCourse(c, classes);
+  return mine ? classFilesOn(mine.id) : !classes.some((k) => !classFilesOn(k.id) && classForCourse(c, [k]));
+}
+
 /** Build the practice quiz. `quiz` is what D2L knows about the real one (or just its name). */
 export async function prepQuiz(portal: string, c: Course, quiz: Pick<QuizInfo, "name" | "about" | "minutes" | "due"> | null, progress: (t: string) => void) {
   const name = quiz?.name || "the next quiz";
   progress(`Finding what ${name} covers…`);
-  const topics = (await contentTopics(portal, c).catch(() => [])) as T[];
+  const topics = (courseFilesOn(c) ? await contentTopics(portal, c).catch(() => []) : []) as T[];
   const picks = pickMaterial(topics, { name, about: quiz?.about });
   const docs: string[] = [];
   const texts: string[] = [];
   for (const t of picks) {
+    if (!courseFilesOn(c)) break; // turned off just now
     const got = await readTopic(portal, t).catch(() => null);
     if (got?.pdf && docs.length < 2) docs.push(got.pdf);
     else if (got?.text) texts.push(`## ${t.path} > ${t.Title}\n${got.text.slice(0, 15000)}`);

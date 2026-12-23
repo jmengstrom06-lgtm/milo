@@ -55,6 +55,14 @@ contextBridge.exposeInMainWorld("milo", {
       return () => ipcRenderer.removeListener("kit:guide-progress", h);
     },
     parseClasses: (text: string, useScreen: boolean) => ipcRenderer.invoke("kit:classes-parse", text, useScreen),
+    studyFiles: (classId: string) => ipcRenderer.invoke("kit:study-files", classId),
+    setStudyFiles: (classId: string, on: boolean) => ipcRenderer.invoke("kit:study-files-set", classId, on),
+    studyIndex: (classId: string, portal: string) => ipcRenderer.invoke("kit:study-index", classId, portal),
+    onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => {
+      const h = (_e: unknown, p: { classId: string; done: number; total: number }) => fn(p);
+      ipcRenderer.on("kit:study-index-progress", h);
+      return () => ipcRenderer.removeListener("kit:study-index-progress", h);
+    },
   },
   log: (src: string, ev: string, data: Record<string, unknown> = {}) => ipcRenderer.send("milo:log", src, ev, data),
   flag: (note?: string) => ipcRenderer.invoke("milo:log-flag", note ?? ""),

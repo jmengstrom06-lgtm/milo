@@ -196,6 +196,12 @@ declare global {
         >;
         guideToDocs: (noteId: string) => Promise<{ ok: true; url: string; text: string } | { ok: false; text: string }>;
         onGuideProgress: (fn: (t: string) => void) => () => void;
+        /** "Use my class files for studying", per class. `first`: Milo has not used them yet, so he says once that he does. */
+        studyFiles: (classId: string) => Promise<{ ok: true; on: boolean; first: boolean; files: number; unreadable: { title: string; why: string }[]; at: number } | { ok: false; text: string }>;
+        setStudyFiles: (classId: string, on: boolean) => Promise<{ ok: true; on: boolean } | { ok: false; text: string }>;
+        /** Read what is new in the class's files. Off or offline: nothing was read, nothing was lost. */
+        studyIndex: (classId: string, portal: string) => Promise<{ ok: true; files: number; unreadable: number; more: number; added: string[]; changed: string[]; removed: string[]; at: number } | { ok: true; off: true } | { ok: true; offline: true } | { ok: false; text: string }>;
+        onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => () => void;
         parseClasses: (text: string, useScreen: boolean) => Promise<import("./kit/types").Res<{ classes: { name: string; code?: string; subject: import("./kit/types").Subject }[]; say: string }>>;
       };
       log: (src: string, ev: string, data?: Record<string, unknown>) => void;

@@ -5,7 +5,7 @@
 import zlib from "node:zlib";
 import { log as bb } from "./blackbox";
 import { contentTopics, d2lOrigin, fileBase64, type Course } from "./d2l";
-import { fileKind, plainText, pptxText } from "./officeText";
+import { dropTags, fileKind, plainText, pptxText, type FileKind } from "./officeText";
 import { findBook, readSyllabus, setScheme } from "./gradebook";
 
 export type Scale = { letter: string; min: number }[];
@@ -21,12 +21,8 @@ export function docxText(buf: Buffer): string {
     const name = buf.toString("utf8", i + 30, i + 30 + nlen);
     if (name !== "word/document.xml") continue;
     const data = buf.subarray(i + 30 + nlen + xlen, i + 30 + nlen + xlen + size);
-    const xml = method === 0 ? data.toString("utf8") : zlib.inflateRawSync(data).toString("utf8");
-    return xml
-      .replace(/<\/w:tc>/g, " | ")
-      .replace(/<\/w:p>/g, "\n")
-      .replace(/<w:tab\/>/g, " ")
-      .replace(/<[^>]+>/g, "")
+    const xml = method === 0 ? data.toString("utf8") : zlib.inflateRawSync(data, { maxOutputLength: 60e6 }).toString("utf8"); // (a real one is a few MB at most)
+    return dropTags(xml.replace(/<\/w:tc>/g, " | ").replace(/<\/w:p>/g, "\n").replace(/<w:tab\/>/g, " "), "")
       .replace(/&amp;/g, "&")
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")
@@ -92,20 +88,31 @@ export function syllabusScore(t: { Title: string; Url: string; path?: string }):
 }
 const AI_WORDS = /\b(artificial intelligence|generative|chatgpt|gen ?ai|large language|\bai\b (tools?|use|policy)|use of ai|ai-generated)/i;
 
-export async function readTopic(portal: string, t: { Title: string; Url: string }): Promise<{ text: string; pdf?: string; title: string; ext: string } | null> {
-  const ext = (t.Url.match(/\.(\w+)(?:\?|$)/)?.[1] ?? "").toLowerCase();
-  const b64 = await fileBase64(portal, t.Url).catch(() => null);
+const extOf = (url: string) => (url.match(/\.(\w+)(?:\?|$)/)?.[1] ?? "").toLowerCase();
+/** One course file: what it really is, its words, and the file itself (a PDF's words are read elsewhere). Null: the
+ *  download didn't come. */
+async function topicFile(portal: string, url: string): Promise<{ kind: FileKind; text: string; b64: string; buf: Buffer } | null> {
+  const b64 = await fileBase64(portal, url).catch(() => null);
   if (!b64) return null;
   const buf = Buffer.from(b64, "base64");
-  let text = "";
-  let pdf: string | undefined;
   // by what the file really is: a spreadsheet or a picture read as text is junk, never material (Dec 4 review)
-  const kind = fileKind(buf, ext);
-  if (kind === "docx") text = docxText(buf); // a .docx, even behind a link with no extension
-  else if (kind === "pptx") text = await pptxText(buf);
-  else if (kind === "pdf") pdf = b64;
-  else if (kind === "text") text = plainText(buf);
-  return text || pdf ? { text, pdf, title: t.Title, ext } : null;
+  const kind = fileKind(buf, extOf(url));
+  // a .docx, even behind a link with no extension
+  const text = kind === "docx" ? docxText(buf) : kind === "pptx" ? await pptxText(buf) : kind === "text" ? plainText(buf) : "";
+  return { kind, text, b64, buf };
+}
+export async function readTopic(portal: string, t: { Title: string; Url: string }): Promise<{ text: string; pdf?: string; title: string; ext: string } | null> {
+  const f = await topicFile(portal, t.Url);
+  const pdf = f?.kind === "pdf" ? f.b64 : undefined;
+  return f && (f.text || pdf) ? { text: f.text, pdf, title: t.Title, ext: extOf(t.Url) } : null;
+}
+/** Files with no words Milo can read, by name: not even downloaded (a recorded lecture is hundreds of megabytes). */
+const WORDLESS = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|mp[34]|m4[av]|mov|avi|wmv|webm|mkv|wav|zip|rar|7z|dmg|exe|xlsx?|xlsm|key|numbers|pages)$/;
+/** The same file for the material index: its kind, with a PDF's bytes or the words of the others. */
+export async function readTopicKind(portal: string, t: { Url: string }): Promise<{ kind: FileKind; pdf?: Buffer; text?: string } | null> {
+  if (WORDLESS.test(extOf(t.Url))) return { kind: "other" };
+  const f = await topicFile(portal, t.Url);
+  return f && (f.kind === "pdf" ? { kind: f.kind, pdf: f.buf } : { kind: f.kind, text: f.text });
 }
 
 /** Find a class's syllabus in D2L Content and read it: text (Word/page) or the PDF itself. Null if there isn't one.
