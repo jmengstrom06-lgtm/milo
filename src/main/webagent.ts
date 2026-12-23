@@ -7,7 +7,7 @@ import { webActions, WebAction } from "./brain";
 import { log as bb } from "./blackbox";
 import { activateApp, quitApp } from "./hands";
 import { detectBlocker } from "./blockers";
-import { HandsOff, holdsDraft, isMailSearch, isMailSite, isMailSettings, isMessageBox, questionLeft, readyWith, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
+import { HandsOff, holdsDraft, isMailSearch, isMailSite, isMailSetting, isMessageBox, questionLeft, readyWith, SEND_PLAIN_LINE, keyHasSendMod, keyPresses, keySendsEmail, MAIL_SEND_LINE, sendsEmail, TURN_IN_LINE, turnsInGradedWork } from "./commit";
 import { APPROVED, describeEl, fill, findEl, needsYes, recipeFor, RISKY, RStep, saveRecipe } from "./recipes";
 
 type El = {
@@ -90,8 +90,10 @@ function openedPage(mail: Mail, url: string) {
   if (holdsDraft(url)) mail.wrote = true;
 }
 /** Text that really went into the subject or message on a mail site (`now` = what the box holds after it, if known). */
-const typedMail = (s: Snap, label: string, text: string, now?: string) =>
-  isMailSite(s.url) && !isMailSettings(s.url) && isMessageBox(label) && !(/subject/i.test(label) && isMailSearch((s.elements ?? []).map((e) => e.label))) && !!text.trim() && now?.trim() !== "";
+const typedMail = (s: Snap, label: string, text: string, now?: string) => {
+  const labels = (s.elements ?? []).map((e) => e.label);
+  return isMailSite(s.url) && isMessageBox(label) && !isMailSetting(label, s.url, labels) && !(/subject/i.test(label) && isMailSearch(labels)) && !!text.trim() && now?.trim() !== "";
+};
 
 export async function runWebTask(
   task: string,

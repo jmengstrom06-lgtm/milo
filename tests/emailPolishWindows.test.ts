@@ -35,7 +35,7 @@ const ANY_BROWSER_MAIL = ["Google Chrome", "Ladybird", "SigmaOS", "Waterfox", "M
 ]);
 const OTHER_TITLES = [
   "Calendar - Jacob Engstrom - Outlook", "Calendar - Jake - Outlook", "People - Jacob Engstrom - Outlook", "Tasks - Jacob Engstrom - Outlook",
-  "Bookings - Outlook", "Bookings - Jacob Engstrom - Outlook", "jake@tcu.edu - Calendar - Outlook",
+  "Bookings - Outlook", "Bookings - Jacob Engstrom - Outlook", // (round 2, G2: exactly these shapes; others are mail)
 ];
 const NOT_MAIL_TITLES = ["Google Chrome", "Safari", "SigmaOS"].flatMap((a) => OTHER_TITLES.map((t) => W(a, a === "Google Chrome" ? `${t} - Google Chrome` : t)));
 
@@ -70,7 +70,8 @@ describe("P5: web mail also known", () => {
     "Mail - Engstrom, Jacob - Outlook",
   ])("by its title when the address can't be read: '%s'", (t) => {
     expect(isMail(W("Google Chrome", `${t} - Google Chrome`))).toBe(true);
-    expect(isMail(W("SigmaOS", t))).toBe(true);
+    // (round 2, G4: "- hey" and "- gmx" count only in a known browser)
+    if (!/- (hey|gmx)$/i.test(t)) expect(isMail(W("SigmaOS", t))).toBe(true);
   });
 });
 
