@@ -1,12 +1,11 @@
 // The kept Exam Map of each class, the student's own answers about it, and the real D2L behind examMap.ts. One file per
 // class in userData/exam-map, on this Mac only: never synced, and the words in it never reach a log.
 import { app } from "electron";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { readClasses, syllabusOf } from "./classData";
-import { classFilesOn, firstUse, indexClass, loadIndex, onFilesOff } from "./classFiles";
+import { classFileName, classFilesOn, firstUse, indexClass, loadIndex, onClassesSwept, onFilesOff } from "./classFiles";
 import type { GuideDeps } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
 import { courses, d2lOrigin, type Course } from "./d2l";
@@ -24,14 +23,12 @@ type Kept = { v: 1; classId: string; map: ExamMap | null; said: StudentSaid; sai
 
 // ---------- the file ----------
 const folder = () => path.join(app.getPath("userData"), "exam-map");
-/** An id that isn't a plain file name gets a safe one of its own, so it can't leave the folder. */
-const fileName = (id: string) => (/^[a-z0-9_-]{1,80}$/.test(id) ? `${id}.json` : `${id.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 40)}-${createHash("sha1").update(id).digest("hex").slice(0, 16)}.json`);
 const isMap = (m: ExamMap | null | undefined): m is ExamMap =>
   m?.v === 1 && Array.isArray(m.files) && Array.isArray(m.news) && Array.isArray(m.topics) && m.topics.every((t) => typeof t?.key === "string" && typeof t.name === "string" && !!t.said && Array.isArray(t.files) && t.files.every((f) => typeof f?.key === "string" && Array.isArray(f.pieces)));
 function load(classId: string): Kept {
   const none: Kept = { v: 1, classId, map: null, said: {}, saidFor: "", been: [], sources: null, site: "" };
   try {
-    const k = JSON.parse(fs.readFileSync(path.join(folder(), fileName(classId)), "utf8")) as Kept;
+    const k = JSON.parse(fs.readFileSync(path.join(folder(), classFileName(classId)), "utf8")) as Kept;
     if (k?.v !== 1 || k.classId !== classId) return none;
     return { ...none, ...k, map: isMap(k.map) ? k.map : null, said: k.said && typeof k.said === "object" ? k.said : {}, been: Array.isArray(k.been) ? k.been : [] };
   } catch {
@@ -39,7 +36,7 @@ function load(classId: string): Kept {
   }
 }
 function keep(classId: string, part: Partial<Kept>): void {
-  const file = path.join(folder(), fileName(classId));
+  const file = path.join(folder(), classFileName(classId));
   try {
     fs.mkdirSync(folder(), { recursive: true });
     fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...load(classId), ...part }));
@@ -64,27 +61,12 @@ export function forgetMapFiles(classId: string): void {
 }
 onFilesOff(forgetMapFiles);
 
-/** Goes up when a class is removed, so a refresh that was on its way doesn't bring its map back. */
+/** Goes up when a class is removed, so a refresh that was on its way doesn't bring its map back. (The file itself goes with
+ *  the class's index: classFiles.ts sweepRemovedClasses.) */
 const removed = new Map<string, number>();
-/** Only these classes are left: the maps of all others go. */
-export function forgetMapsBut(classIds: string[]): void {
-  const stay = new Set(classIds.map(fileName));
-  for (const id of going.keys()) if (!classIds.includes(id)) removed.set(id, (removed.get(id) ?? 0) + 1);
-  let files: string[] = [];
-  try {
-    files = fs.readdirSync(folder());
-  } catch {
-    /* no map yet */
-  }
-  for (const f of files) {
-    if (stay.has(f.replace(/\.tmp$/, "")) && !f.endsWith(".tmp")) continue;
-    try {
-      fs.rmSync(path.join(folder(), f), { force: true });
-    } catch (e) {
-      bb("exam_map", "delete_failed", { error: (e as Error).message.slice(0, 80) });
-    }
-  }
-}
+onClassesSwept((left) => {
+  for (const id of going.keys()) if (!left.includes(id)) removed.set(id, (removed.get(id) ?? 0) + 1);
+});
 
 // ---------- making it ----------
 /** The map from what is on this Mac: D2L's last word, the kept index, the student's answers. `how`: without the files.

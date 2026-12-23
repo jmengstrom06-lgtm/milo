@@ -14,7 +14,6 @@ import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classG
 import { guideDeps } from "./classGuideWire";
 import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles, sweepRemovedClasses } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
-import { forgetMapsBut } from "./examMapStore";
 import { registerStudyMap } from "./studyIpc";
 import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
@@ -82,7 +81,7 @@ const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promi
 const REFERS_TO_SCREEN = /\b(this|these|that|screen|page|on here|my notes|the notes|lecture|slides?|chapter|reading|pdf|from (my|the) (screen|page|class)|what'?s open|d2l|canvas)\b/i;
 
 export function registerKit(d: Deps) {
-  // a removed class's kept files go with it
+  // a removed class's kept files and its exam map go with it
   sweepRemovedClasses();
   onClassesSaved(sweepRemovedClasses);
   /** Every Kit step is tailored to the class of the task in play. The class was decided once, when the task started
@@ -252,7 +251,6 @@ export function registerKit(d: Deps) {
   ipcMain.handle("kit:classes-save", (_e, classes: Klass[], active: string | null) => {
     const saved = saveClasses({ classes: Array.isArray(classes) ? classes : [], active: active ?? null });
     unfileMissing(saved.classes.map((c) => c.id)); // a removed class's work stays, just unfiled
-    forgetMapsBut(saved.classes.map((c) => c.id)); // its exam map does not
     return saved;
   });
   ipcMain.handle("kit:class-active", (_e, id: string | null) => {
