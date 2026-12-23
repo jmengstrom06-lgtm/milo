@@ -7,6 +7,7 @@ import { log as bb } from "./blackbox";
 import { account, onAccountChange, rest, userId } from "./account";
 import { applyLibraryRows, librarySyncRows, onLibraryChange, type SyncRow } from "./library";
 import { loadClasses, onClassesChange, saveClasses } from "./classes";
+import { applyStudyRows, onStudyChange, studySyncRows } from "./studyStore";
 
 type Kind = "library" | "classes" | "gameplan";
 type Remote = { item_id: string; updated: number | string; deleted: boolean; data?: unknown };
@@ -68,9 +69,11 @@ export async function syncNow(reason: string) {
   }
   running = true;
   try {
-    const changed: Kind[] = [];
-    const lib = await exchange("library", librarySyncRows());
+    const changed: (Kind | "study")[] = [];
+    // the study memory's rows travel as "library" rows (ids "sm2:..."): each side takes only its own
+    const lib = await exchange("library", [...librarySyncRows(), ...studySyncRows()]);
     if (lib && applyLibraryRows(lib)) changed.push("library");
+    if (lib && applyStudyRows(lib)) changed.push("study");
 
     const c = loadClasses();
     // classes set up before sync existed have no edit time: count them as very old, so a newer list elsewhere wins
@@ -102,6 +105,7 @@ export function startSync(w: BrowserWindow) {
     debounce = setTimeout(() => void syncNow(reason), 4000);
   };
   onLibraryChange(() => soon("library_change"));
+  onStudyChange(() => soon("study_change"));
   onClassesChange(() => soon("classes_change"));
   onAccountChange(() => account().signedIn && void syncNow("signed_in"));
   setTimeout(() => void syncNow("startup"), 6000);

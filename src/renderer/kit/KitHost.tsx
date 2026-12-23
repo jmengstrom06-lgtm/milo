@@ -10,6 +10,7 @@ import PocketView from "./PocketView";
 import SheetView, { type SheetHandle } from "./SheetView";
 import SketchView from "./SketchView";
 import StudyDeck, { type StudyHandle } from "./StudyDeck";
+import { cleanProgress, type StudyProgress } from "./studyProgress";
 import { ClassBar, ClassesEditor } from "./Classes";
 import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
 import { wantsClassGuide } from "../../main/classGuide";
@@ -60,6 +61,25 @@ export function studyModeFor(req: string): { mode: StudyMode; count: number } {
   return { mode: "worked", count: count || 1 };
 }
 
+/** A study set on screen. `kept` belongs to THIS set, whatever else is opened, filed or switched meanwhile: where it
+ *  is in the library (null until it is filed) and where the student is in it. So progress can't land in another set. */
+type OpenSet = { set: StudySet; mode: StudyMode; id: number; kept: { libId: string | null; progress: unknown; waiting: boolean } };
+let decks = 0;
+const openSet = (set: StudySet, mode: StudyMode, libId: string | null = null, progress: unknown = null): OpenSet => ({ set, mode, id: ++decks, kept: { libId, progress, waiting: false } });
+/** A study set from the library. (Flashcards from a lecture or a reading are filed as the bare set, with no mode.) */
+const reopenSet = (it: LibItem | null): OpenSet | null => {
+  const d = it?.data as ({ set?: StudySet; mode?: StudyMode; progress?: unknown } & Partial<StudySet>) | null | undefined;
+  const set = d?.set ?? (d as StudySet | null | undefined);
+  return it && Array.isArray(set?.items) ? openSet(set, d?.mode ?? "cards", it.id, d?.progress) : null;
+};
+/** Save the student's place into the set's own library item. No class is sent: the set stays filed where it is. */
+const keepPlace = (s: OpenSet) => {
+  s.kept.waiting = !s.kept.libId; // not filed yet: saved as soon as it is
+  if (!s.kept.libId) return;
+  window.milo.lib.save({ id: s.kept.libId, app: "study", title: s.set.title, data: { set: s.set, mode: s.mode, progress: s.kept.progress } }).catch(() => {});
+};
+const placeIn = (s: OpenSet): StudyProgress | null => cleanProgress(s.kept.progress, s.set.items.length, s.mode === "learn" && !!s.set.lesson?.points?.length);
+
 const KitHost = forwardRef<KitHandle, {
   style: React.CSSProperties;
   size: PanelSize;
@@ -76,7 +96,7 @@ const KitHost = forwardRef<KitHandle, {
   const [app, setApp] = useState<KitApp | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [study, setStudy] = useState<{ set: StudySet; mode: StudyMode; id: number } | null>(null);
+  const [study, setStudy] = useState<OpenSet | null>(null);
   const [sketch, setSketch] = useState<Sketch | null>(null);
   const [table, setTable] = useState<Table | null>(null);
   const [plan, setPlanState] = useState<Plan | null>(() => {
@@ -137,10 +157,7 @@ const KitHost = forwardRef<KitHandle, {
       setTable((t?.data as Table) ?? null);
       setTableKey((k) => k + 1);
     }
-    if (!busy || app !== "study") {
-      const d = st?.data as { set: StudySet; mode: StudyMode } | undefined;
-      setStudy(d ? { set: d.set, mode: d.mode, id: Date.now() } : null);
-    }
+    if (!busy || app !== "study") setStudy(reopenSet(st));
     if (!busy || app !== "planner") setPlan((pl?.data as Plan) ?? null);
     const cur = app === "sketch" ? s : app === "sheet" ? t : app === "study" ? st : app === "planner" ? pl : null;
     if (!busy) setItem(cur ? { id: cur.id, app: cur.app, classId: cur.classId, fresh: false } : null);
@@ -190,11 +207,12 @@ const KitHost = forwardRef<KitHandle, {
   const [lib, setLib] = useState<{ filter: LibFilter; cls: string | null | "all" } | null>(null);
   const [tableKey, setTableKey] = useState(0);
   const sheetSave = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** Save what Milo just made under the right class: the one named in the request, else the class that's on. */
-  const file = async (a: LibApp, title: string, data: unknown, request: string, isEdit = false) => {
+  /** Save what Milo just made under the right class: the one named in the request, else the class that's on.
+   *  Gives its library id (null: it wasn't saved). */
+  const file = async (a: LibApp, title: string, data: unknown, request: string, isEdit = false): Promise<string | null> => {
     if (isEdit && item && item.app === a) {
       await window.milo.lib.save({ id: item.id, app: a, title, data });
-      return;
+      return item.id;
     }
     // the task's class (decided when it started); with no task, the class tab that's on
     let classId = task.current ? task.current.classId : activeRef.current ?? null;
@@ -203,7 +221,7 @@ const KitHost = forwardRef<KitHandle, {
     const clash = classId ? await window.milo.kit.fileCheck({ content: `${title}. ${set?.subject ?? ""}`, classId }).catch(() => null) : null;
     if (clash && !clash.ok) classId = null;
     const saved = await window.milo.lib.save({ app: a, title, data, classId });
-    if (!saved) return;
+    if (!saved) return null;
     const move = (id: string | null) => {
       void window.milo.lib.move(saved.id, id);
       task.current = { classId: id, how: "card" };
@@ -218,7 +236,7 @@ const KitHost = forwardRef<KitHandle, {
       remember(null, a, saved.id);
       setItem({ id: saved.id, app: a, classId: null, fresh: true });
       p.ask?.("File it under...", chip.slice(0, 3).map((c) => ({ label: c.label.slice(0, 32), run: () => move(c.id) })));
-      return;
+      return saved.id;
     }
     if (clash && !clash.ok) {
       task.current = { classId: null, how: "none" }; // main unpinned it too: nothing more goes under that class
@@ -226,12 +244,13 @@ const KitHost = forwardRef<KitHandle, {
       setItem({ id: saved.id, app: a, classId: null, fresh: true });
       p.ask?.(clash.question, clash.options.map((c) => ({ label: c.label.slice(0, 32), run: () => move(c.id) })));
       void p.say(clash.question);
-      return;
+      return saved.id;
     }
     if (saved.classId !== activeRef.current) void pickClass(saved.classId);
     remember(saved.classId, a, saved.id);
     setItem({ id: saved.id, app: a, classId: saved.classId, fresh: true });
     setTimeout(() => setItem((it) => (it && it.id === saved.id ? { ...it, fresh: false } : it)), 2600);
+    return saved.id;
   };
   const moveItem = async (classId: string | null) => {
     if (!item) return;
@@ -259,10 +278,8 @@ const KitHost = forwardRef<KitHandle, {
     else if (it.app === "sheet") {
       setTable(it.data as Table);
       setTableKey((k) => k + 1);
-    } else if (it.app === "study") {
-      const d = it.data as { set: StudySet; mode: StudyMode };
-      setStudy({ set: d.set, mode: d.mode, id: Date.now() });
-    } else if (it.app === "planner") setPlan(it.data as Plan);
+    } else if (it.app === "study") setStudy(reopenSet(it));
+    else if (it.app === "planner") setPlan(it.data as Plan);
     show(it.app);
     task.current = { classId: it.classId, how: "tab" }; // marks and saves on a reopened set stay with its class
     remember(it.classId, it.app, it.id);
@@ -276,10 +293,7 @@ const KitHost = forwardRef<KitHandle, {
         const find = (a: LibApp) => (mem[a] ? all.find((x) => x.id === mem[a]) ?? null : null);
         if (keep !== "sketch") setSketch((find("sketch")?.data as Sketch) ?? null);
         if (keep !== "sheet") setTable((find("sheet")?.data as Table) ?? null);
-        if (keep !== "study") {
-          const d = find("study")?.data as { set: StudySet; mode: StudyMode } | undefined;
-          setStudy(d ? { set: d.set, mode: d.mode, id: Date.now() } : null);
-        }
+        if (keep !== "study") setStudy(reopenSet(find("study")));
         if (keep !== "planner") setPlan((find("planner")?.data as Plan) ?? null);
       });
     }
@@ -323,8 +337,14 @@ const KitHost = forwardRef<KitHandle, {
     if (id !== req.current) return;
     if (!r.ok || !r.data.items.length) return fail(id, r.ok ? "No problems came back." : r.text);
     setLoading(null);
-    setStudy({ set: r.data, mode: m, id: Date.now() });
-    void file("study", r.data.title, { set: r.data, mode: m }, request);
+    const deck = openSet(r.data, m);
+    setStudy(deck);
+    void file("study", r.data.title, { set: r.data, mode: m }, request)
+      .then((libId) => {
+        deck.kept.libId = libId;
+        if (libId && deck.kept.waiting) keepPlace(deck);
+      })
+      .catch(() => {});
   };
   /** "Shade above 80" / "add labels": change what's showing instead of starting over. */
   const editRequest = (r: string) =>
@@ -712,6 +732,11 @@ const KitHost = forwardRef<KitHandle, {
         mode={study.mode}
         say={p.say}
         onMore={(r, m) => loadStudy(r, m)}
+        progress={placeIn(study)}
+        onProgress={(at) => {
+          study.kept.progress = at; // also for when the deck closes and opens again (the library, another app)
+          keepPlace(study);
+        }}
       />
     ) : (
       <>
