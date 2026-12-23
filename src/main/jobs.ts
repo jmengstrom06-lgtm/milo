@@ -10,7 +10,7 @@ import { log as bb } from "./blackbox";
 import { callTool, persona } from "./brain";
 import { models } from "./gateway";
 import { failRecipe, verifyRecipe } from "./recipes";
-import { claimsHeSent, HANDS_OFF_LINE, isMailSite, MAIL_SEND_LINE, questionLeft, SEND_PLAIN_LINE, TURN_IN_LINE, turnInStep } from "./commit";
+import { claimsHeSent, HANDS_OFF_LINE, isMailSite, MAIL_SEND_LINE, questionLeft, readyWith, SEND_PLAIN_LINE, TURN_IN_LINE, turnInStep, withoutClaims } from "./commit";
 import { budget, readMeter, startMeter, stopMeter } from "./usage";
 import { profileText } from "./profile";
 import { CHECK_MS, COULDNT, within } from "./verify";
@@ -298,14 +298,16 @@ function aboutLeftMail(j: Job, m: string): boolean {
   if (NAMES_MAIL.test(m)) return emailSkipped(j) || SENDS.test(m);
   return SEND_ONLY.test(m) && !NAMES_CHAT.test([j.goal, ...j.steps.map((s) => s.do)].join(" "));
 }
-/** The summary: the checker's words, except a claim that Milo sent an email (what he read in one stays), then the line on the email that was left
- *  to send or the step that was skipped. */
+/** His hands' last words when he wrote an email: the line, maybe after what he read. */
+const endsReady = (text?: string) => !!text?.endsWith(MAIL_SEND_LINE);
+/** The summary: the checker's words without a claim that Milo sent an email (only the claim goes; what he read in one stays),
+ *  then the line on the email that was left to send or the step that was skipped. */
 function withMailLines(j: Job, text: string): string {
   const mail = emailLeft(j) || emailSkipped(j);
   const chat = NAMES_CHAT.test([j.goal, ...j.steps.map((s) => s.do)].join(" "));
-  const kept = text.split(/(?<=[.!?])\s+/).filter((s, i, all) => !(mail && claimsHeSent(s, all[i - 1]) && !NAMES_CHAT.test(s) && (NAMES_MAIL.test(s) || !chat)));
+  const kept = mail ? withoutClaims(text, (s, before) => claimsHeSent(s, before) && !NAMES_CHAT.test(s) && (/\be-?mailed\b/i.test(s) || NAMES_MAIL.test(s) || !chat)) : text;
   const has = (note: string) => j.steps.some((s) => s.note === note);
-  return [...kept, emailLeft(j) ? MAIL_SEND_LINE : "", has(HANDS_OFF) ? HANDS_OFF_LINE : "", has(NOT_WRITTEN) ? SEND_PLAIN_LINE : ""].filter(Boolean).join(" ");
+  return [kept, emailLeft(j) ? MAIL_SEND_LINE : "", has(HANDS_OFF) ? HANDS_OFF_LINE : "", has(NOT_WRITTEN) ? SEND_PLAIN_LINE : ""].filter(Boolean).join(" ");
 }
 
 async function runJob(j: Job, deps: JobDeps): Promise<Job> {
@@ -330,7 +332,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
   // (remembered whatever comes of the step: "ready" at the end is only for text that went in during this job)
   const hands = async (t: string) => {
     const r = await deps.doTask(t);
-    if (r.wroteMail || r.text === MAIL_SEND_LINE) j.wroteMail = true;
+    if (r.wroteMail || endsReady(r.text)) j.wroteMail = true;
     return r;
   };
   const stopNow = () => {
@@ -441,7 +443,7 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
           if (r.status === "ask" && r.text && j.wroteMail && (await onMail())) {
             // (an email written earlier in this job: a later step never asks to send it either)
             const left = questionLeft(r.text);
-            r = left ? { ...r, text: left } : { ...r, status: "done", text: MAIL_SEND_LINE };
+            r = left ? { ...r, text: left } : { ...r, status: "done", text: readyWith(step.do, r.text) };
           }
           if (r.status === "ask" && !/all filled in/i.test(r.text ?? "") && !RISKY.test(`${r.text ?? ""} ${step.do}`)) {
             // his hands asked something that isn't about submitting / sending / buying: don't bother the student
@@ -456,8 +458,10 @@ async function runJob(j: Job, deps: JobDeps): Promise<Job> {
             j.actions++;
             if (r.status === "stopped" || deps.aborted()) return stopNow();
           }
-          if (r.status === "done" && (r.text === MAIL_SEND_LINE || (r.text === SEND_PLAIN_LINE && j.wroteMail))) {
-            // his hands stopped at Send: this step is done, the rest of the job goes on
+          if (r.status === "done" && (endsReady(r.text) || (r.text === SEND_PLAIN_LINE && j.wroteMail))) {
+            // his hands stopped at Send: this step is done, the rest of the job goes on (with what he read in it)
+            const read = endsReady(r.text) ? r.text!.slice(0, -MAIL_SEND_LINE.length).trim() : "";
+            if (read) step.found = read.slice(0, 400);
             step.status = "done";
             step.note = LEFT_TO_SEND;
             ok = true;

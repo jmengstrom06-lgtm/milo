@@ -296,51 +296,76 @@ export function parseGoogle(text: string): GoogleAsk | null {
   return null;
 }
 
+// ---------- yes or no ----------
 // A yes with one of these in it isn't a yes now: with a refusal it's a "no", otherwise neither. (A time it adds,
 // "yes, tomorrow at 5", takes nothing away.)
-const REFUSED = /\bnot\b|(?<!\bca)n't\b|\bnever\b|\bstop\b/;
-const DELAYED = /\bcan't\b|\bwait\b|\bhold on\b|\bhang on\b|\blater\b|\bin (?:an hour|a minute|a bit)\b/;
+const REFUSED = /\bnot\b|(?<!\bca)n't\b|\bnever\b|\bstop\b|\b(?:nope|nah)\b|\bno(?=$| (?:no|thanks|thank you|sorry|actually|milo|please)\b)/;
+const DELAYED = /\bcan't\b|\bcannot\b|\bwait\b|\bhold (?:on|off|up)\b|\bhang on\b|\blater\b|\bin (?:an hour|a minute|a bit|a sec(?:ond)?|a while)\b|\b(?:one|a|just a) (?:sec|second|minute|moment)\b/;
 /** ("not yet" is a refusal word too) */
-const ALSO_HELD = /\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|add|tell)\b/;
+const ALSO_HELD = /\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|tell|add (?!(?:it|that|this)\b))\b/;
 /** Words with a "not" in them that refuse nothing: "sure, I don't see why not", "yes, I don't mind", "yes, don't stop",
- *  "yeah, not a problem". */
-const HARMLESS_NOT = /\b(?:(?:do not|don't|can't|cannot) see )?why not\b|\b(?:do not|don't) stop\b|\b(?:do not|don't) (?:mind|worry)\b(?! about (?!(?:it|that)\b))|\bnot (?:a|an) (?:big )?(?:problem|issue|deal|bother)\b/g;
-const sansHarmless = (t: string) => t.replace(HARMLESS_NOT, "");
-/** Does the line put it off or refuse it? (pure) */
-export const putsOff = (text: string): boolean => {
-  const t = sansHarmless(text.toLowerCase().replace(/[’‘]/g, "'"));
-  return REFUSED.test(t) || DELAYED.test(t);
-};
-
-/** A spoken answer to Milo's own yes/no question (Alexa-style follow-up). "yes but make it 4" is NOT a plain yes. */
-export function parseAnswer(text: string): "yes" | "no" | null {
-  const t = text
+ *  "yes, you don't need to ask", "yes, I can't wait", "yeah, it isn't a problem". */
+const HARMLESS_NOT = new RegExp(
+  [
+    String.raw`\b(?:(?:do not|don't|can't|cannot) see )?why not\b`,
+    String.raw`\bwhy don't (?:you|we)\b`,
+    String.raw`\b(?:do not|don't) (?:stop|matter|wait|forget|hesitate)\b|\bdoesn't matter\b|\b(?:can't|won't|couldn't) hurt\b`,
+    String.raw`\b(?:do not|don't|wouldn't) (?:mind|worry|care)\b(?! about (?!(?:it|that)\b)| for\b)`,
+    String.raw`\b(?:do not|don't) (?:(?:need|have) to )?ask(?: me)?(?: again| anymore| twice| (?:every|each|next) time)?\b(?! (?!milo\b|please\b)\w)`,
+    String.raw`\bi (?:can't|cannot) wait\b`,
+    String.raw`(?:\bnot|n't) (?:a|an) (?:big )?(?:problem|issue|deal|bother|bad idea)\b`,
+  ].join("|"),
+  "g"
+);
+const sansHarmless = (t: string) => t.replace(HARMLESS_NOT, " ").replace(/\s+/g, " ").trim();
+/** The line's words as a yes or no is read: small letters, no name in front, "dont" written "don't". */
+const spokenWords = (text: string) =>
+  text
     .toLowerCase()
     .replace(/[’‘]/g, "'")
     .replace(/[^a-z' ]+/g, " ")
+    .replace(/\b(ca|wo|do|does|did|is|are|was|were|would|could|should|have|has)nt\b/g, "$1n't")
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/^(hey |hi |ok |okay )?(milo|mylo|my low)\b\s*/, "");
-  if (!t || t.split(" ").length > 6) return null;
-  if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(t)) return null;
-  if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t)) return "no";
-  if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) {
-    const rest = sansHarmless(t);
-    if (REFUSED.test(rest)) return "no";
-    return DELAYED.test(rest) || ALSO_HELD.test(rest) ? null : "yes";
-  }
-  return null;
+    .replace(/^(hey |hi |ok |okay )?(milo|mylo|my low)\b\s*(?=\S)/, "");
+const YES_WORDS = /^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/;
+/** The words that say yes to a waiting job. */
+export const JOB_YES = /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/;
+/** "No problem, go ahead": a yes that starts with a "no". */
+const NO_PROBLEM_GO = /^no (?:problem|worries)(?: at all)? (?:(?:please|just|and|you can) )*(?:yes|yeah|yep|sure|go ahead|go for it|do it|add it|save it|put it in|submit it)\b/;
+/** The one yes-or-no rule, for the calendar and for a waiting job: a yes word in front, and nothing after it that
+ *  refuses ("no") or puts it off ("later"). `yes` = the words that say yes to this question. (pure) */
+export function yesOrNo(text: string, yes = YES_WORDS): "yes" | "no" | "later" | null {
+  const t = spokenWords(text);
+  if (!yes.test(t) && !NO_PROBLEM_GO.test(t)) return /^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t) ? "no" : null;
+  const rest = sansHarmless(t);
+  return REFUSED.test(rest) ? "no" : DELAYED.test(rest) ? "later" : "yes";
 }
 
-const TIME_WORDS =
-  /^(?:(?:for|at|on|in|by|around|the|this|next|it'?s|that'?s|add|put|it|works|please|morning|afternoon|evening|night|week|weekend|today|tomorrow|tonight|noon|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2}(?::\d\d)?(?:[ap]m)?|[ap]m|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: |$))+$/;
-/** "Ok tonight at 8", "yeah, tomorrow": a yes and a time, nothing else. stripFiller takes the "ok" for a filler, so
- *  this line is kept whole while a calendar question waits. (pure) */
-export const yesAtATime = (text: string): boolean => {
-  const t = text.toLowerCase().replace(/[\u2019\u2018]/g, "'").replace(/[.,!?]+/g, " ").replace(/\s+/g, " ").trim();
-  const rest = /^(?:(?:hey )?milo )?(?:ok|okay|yeah) (.+)$/.exec(t)?.[1] ?? "";
-  return TIME_WORDS.test(rest) && /\b(?:today|tomorrow|tonight|noon|\w+day|week|weekend|(?:at|by|around) \w+)\b/.test(rest) && parseAnswer(text) === "yes";
-};
+/** A spoken answer to Milo's own yes/no question (Alexa-style follow-up). "yes but make it 4" is NOT a plain yes. */
+export function parseAnswer(text: string): "yes" | "no" | null {
+  const t = spokenWords(text);
+  if (!t || t.split(" ").length > 6 || /^ok(?:ay)? (?:milo|mylo|my low)$/.test(t)) return null; // ("okay Milo" calls him)
+  if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(t)) return null;
+  const a = yesOrNo(t);
+  return a === "later" || (a === "yes" && ALSO_HELD.test(t)) ? null : a;
+}
+
+// ("one" only as a time: "at one", "one thirty")
+const A_TIME = String.raw`(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december|morning|afternoon|evening|night|week|weekend|today|tomorrow|tonight|noon|midnight|day|date|time|\d{1,4}(?::\d\d)?(?:[ap]m?|st|nd|rd|th)?|(?:at|by|around|about) one|one (?:thirty|fifteen|forty|[ap]m|o'clock)|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve`;
+const TIME_TALK = String.raw`${A_TIME}|for|at|on|in|by|around|about|how|the|this|next|to|of|or|and|but|a|an|it|it's|that|that's|is|let's|do|add|put|make|change|move|works|good|better|fine|please|instead|actually|maybe|different|another|other|earlier|sooner|later|before|after|half|quarter|past|o'clock|[ap]m|fifteen|twenty|thirty|forty|fifty|hours?|minutes?`;
+const ALL_TIME = new RegExp(`^(?:(?:${TIME_TALK})(?: |$))+$`);
+const HAS_TIME = new RegExp(String.raw`\b(?:${A_TIME})(?: |$)`);
+/** Is the whole line a yes, plus at most a day, a time, or words that only add to the yes ("ok tonight at 8", "yeah, why
+ *  not")? stripFiller takes that "ok" or "yeah" for a filler: such a line is kept whole while a calendar question
+ *  waits. (pure) */
+export function yesAndTime(text: string): boolean {
+  const t = text.toLowerCase().replace(/[\u2019\u2018]/g, "'").replace(/\b([ap])\.\s?m\b\.?/g, "$1m").replace(/[.,!?]+/g, " ").replace(/\b(do|does|ca|wo|is)nt\b/g, "$1n't").replace(/\s+/g, " ").trim();
+  const said = /^(?:(?:hey )?milo )?(?:ok|okay|yeah)(?: (.*))?$/.exec(t);
+  if (!said) return false;
+  const rest = sansHarmless(said[1] ?? "");
+  return (HAS_TIME.test(rest) && ALL_TIME.test(rest)) || /^(?:(?:i|you|that|it|that's|it's|is|do|works|good|fine|please|add)(?: |$))*$/.test(rest);
+}
 
 /** "What's on my calendar this week, and any new emails?" = two questions. Only read-only asks are split
  *  (calendar + mail), so nothing that changes anything ever runs twice or by accident. */

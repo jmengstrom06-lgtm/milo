@@ -37,8 +37,9 @@ import QuizPanel, { QuizHandle } from "./QuizPanel";
 import { BriefCard, BriefLoader, BriefState, SignInPanel } from "./Brief";
 import { NO_DRAFT_LINE, SEND_IS_YOURS, STILL_WRITING_LINE } from "../main/emailWho";
 import { HANDS_OFF_LINE, MAIL_SEND_LINE, SEND_PLAIN_LINE } from "../main/commit";
-import { putsOff, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
-import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, yesAtATime, type DecideState } from "./decide";
+import { JOB_YES, yesOrNo, parseAnswer, parseGoogle, parseGoogleMulti, parseRemember, spokenEmail } from "./decide";
+import { fastDecide, ignoreAsBackground, parseExam, parseFinalWeight, parseForecast, parseGradeNow, parseScore, parseSyllabus, parseHomework, parsePlanVoice, parseRadar, stripFiller, firstOffer, parseOfferAnswer, yesAndTime, type DecideState } from "./decide";
+import { newTime } from "./eventTime";
 import { alertBatch, alertLine, askOutcome, cardBadges, dedupe, DONE_TRUSTED_MS, doneNow, dueLine, isEvent, listDue, morningBrief, emptyRadar, markWarned, mergeScan, ON_CALENDAR, pendingAlerts, radarAsk, shown, uncheckedIn, unsureIn, upcoming, whenText, type Covers, type Radar, type RadarAskHandle, type RadarItem, type ScanItem, type Warn } from "./radar";
 import RadarCard, { type RadarView } from "./RadarCard";
 import { fitBubble, rectOf, type Rect } from "./bubbleFit";
@@ -2186,8 +2187,9 @@ export default function App() {
       }
       // Finished.
       // (the email lines are said whole; a ready email is one "send it" can mean)
-      if (r.text === MAIL_SEND_LINE || r.text === HANDS_OFF_LINE || r.text === SEND_PLAIN_LINE) {
-        if (r.text === MAIL_SEND_LINE) lastDraftAt.current = Date.now();
+      const ready = !!r.text?.endsWith(MAIL_SEND_LINE); // (maybe after what he read)
+      if (ready || r.text === HANDS_OFF_LINE || r.text === SEND_PLAIN_LINE) {
+        if (ready) lastDraftAt.current = Date.now();
         setMood("happy");
         await say(r.text, { full: true });
         setBubble(null);
@@ -2240,7 +2242,8 @@ export default function App() {
   const jobSaid = useRef<string>("");
   // Google: an event waiting to be added needs a yes. An email is never Milo's to send: he only remembers that one
   // is ready (or being written), for "send it".
-  const pendingGoogle = useRef<{ kind: "event"; ev: { title: string; start: string; end?: string; where?: string }; at: number } | null>(null);
+  // (`which` = he asked which time or day it should be: only a line that names one goes on)
+  const pendingGoogle = useRef<{ kind: "event"; ev: { title: string; start: string; end?: string; where?: string }; at: number; which?: string } | null>(null);
   const lastDraftAt = useRef(0);
   const writingDraft = useRef(false);
   const googleConnecting = useRef(false);
@@ -2404,7 +2407,27 @@ export default function App() {
     }
     const pg = pendingGoogle.current;
     if (pg && Date.now() - pg.at < 60e3) {
-      const ans = parseAnswer(t);
+      const said = yesOrNo(text);
+      const short = parseAnswer(text);
+      // a yes with a day or a time in it: another one than he proposed is asked about first, never added as it was
+      const few = short === "yes" || yesAndTime(said ? text : `ok ${text}`) || text.replace(/[^a-z' ]+/gi, " ").trim().split(/\s+/).length <= (said ? 6 : 0);
+      const named = sure && few && (said === "yes" || said === "later" || (pg.which && !said)) ? newTime(text, pg.ev, Date.now()) : null;
+      const again = named?.kind === "same" ? null : named ?? (sure && pg.which && short === "yes" ? { kind: "ask" as const, line: pg.which } : null);
+      if (again) {
+        endAnswer("new_time");
+        const next = { kind: "event" as const, ev: again.kind === "new" ? again.ev : pg.ev, at: Date.now(), which: again.kind === "ask" ? again.line : undefined };
+        pendingGoogle.current = next;
+        bb("google_voice", { do: "event", from: "new_time", clear: again.kind === "new" });
+        setMood("happy");
+        say(again.line).then(() => {
+          setBubble(null);
+          if (pendingGoogle.current !== next) return;
+          next.at = Date.now();
+          waitForAnswer(again.kind === "new" ? undefined : "press the mic and say the day and time");
+        });
+        return true;
+      }
+      const ans = named?.kind === "same" && said !== "later" ? "yes" : short;
       if (ans === "yes") {
         if (!sure) {
           // (the draft stays; only a yes surely his sends it. He says how once per draft, then only shows it)
@@ -2568,7 +2591,7 @@ export default function App() {
       return true;
     }
     // ("sure, later" and "please don't" approve nothing)
-    if (j?.status === "needs_you" && /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/.test(t) && !putsOff(t)) {
+    if (j?.status === "needs_you" && yesOrNo(text, JOB_YES) === "yes") {
       // (B8: only a line surely the student's approves the job; any other leaves it waiting, with one hint)
       if (!sure) {
         bb("job_yes_needs_press", {});
@@ -5291,7 +5314,7 @@ export default function App() {
       startProgress(raw);
     }
     const asked = pendingGoogle.current; // (a calendar question)
-    const said = asked && Date.now() - asked.at < 60e3 && yesAtATime(raw) ? raw : stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
+    const said = asked && Date.now() - asked.at < 60e3 && yesAndTime(raw) ? raw : stripFiller(raw.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'));
     // (W2 round 9: the line's own trust, read once now that it is accepted, before it waits behind earlier turns.
     // It goes with the line: a line heard while it waits never lends it its trust, or takes it away)
     const sure = !spoken || turnTrusted.current;
@@ -7092,7 +7115,7 @@ export default function App() {
       // Only listening because he just spoke, and it sounds like room chatter, not you: let it go.
       // Right after his ding, a short answer ("not now", "do it for me") is for him, never background.
       // ...and an answer to his "teach it, or do it?" is for him too, with or without "Milo"
-      const answering = (!!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!offerRef.current && !!parseOfferAnswer(text)))) || opening.current.answers(text, Date.now());
+      const answering = (!!answerUntil.current && Date.now() < answerUntil.current + 3000 && (!!parseAnswer(text) || (!!pendingGoogle.current?.which && yesAndTime(`ok ${text}`) && !!newTime(text, pendingGoogle.current.ev, Date.now())) || (!!offerRef.current && !!parseOfferAnswer(text)))) || opening.current.answers(text, Date.now());
       // While he waits on the answer to his check question (W2 round 12): an untrusted line (no "Milo" heard on this
       // Mac, no press of the student's) never makes, adds to, corrects, merges or joins a card, and an answer (a number,
       // a yes / no, "no it doesn't") is never glued onto a card or taken as its go, cancel or correction: it goes on
@@ -7167,9 +7190,14 @@ export default function App() {
       }
       // (he just asked for an email address: what comes next answers him, it is never more of the last command)
       const askedAddr = !!pendingAddr.current && Date.now() - pendingAddr.current.at < 60e3;
+      // (so does a yes, a no or a time while his calendar question waits: it is never more of the last command, nor a bare "go")
+      const PG = pendingGoogle.current;
+      const answersEvent = !!PG && Date.now() - PG.at < 60e3 && (!!parseAnswer(text) || yesAndTime(text) || (!!PG.which && yesAndTime(`ok ${text}`)));
+      // ("go ahead" to it is a yes to it, never a bare "go")
+      const goToEvent = answersEvent && isBareGo(text) && !waitingNow && (trusted || answerUntil.current > Date.now());
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
-      if (direct && !addressed && !askedAddr && !pendingRef.current && lastCommand.current && !writesEmail(lastCommand.current) && !startsNewEmail(text) && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
+      if (direct && !addressed && !askedAddr && !answersEvent && !pendingRef.current && lastCommand.current && !writesEmail(lastCommand.current) && !startsNewEmail(text) && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
         // (W2 round 12: while he waits, an answer never joins: it goes on alone and is graded; a line with no name that
         // is not one never joins either: he says how, and nothing of it leaves this Mac)
         if (waitHold && !answersHim(text)) return waitRoad();
@@ -7307,7 +7335,7 @@ export default function App() {
       }
       // ---- You kept talking right after a research question started: add it to the question.
       const R = researchStart.current;
-      if (!pendingRef.current && !addressed && R && R.sure && Date.now() - R.at < 8000 && !isBareGo(text) &&
+      if (!pendingRef.current && !addressed && !answersEvent && R && R.sure && Date.now() - R.at < 8000 && !isBareGo(text) &&
           /^(and|also|plus|but|with|about|in|for|especially|specifically|including|only|not)\b/i.test(text.trim()) && text.trim().split(/\s+/).length <= 15 &&
           !/^(close|stop|cancel|done|thanks|thank you|never ?mind|full ?screen|half|smaller|bigger|expand|shrink|make it|move|go to the|get out|open|launch)\b/i.test(text.trim())) {
         const q = `${R.q.replace(/[?.!\s]+$/, "")}. ${stripGo(text)}`;
@@ -7319,7 +7347,7 @@ export default function App() {
 
       // ---- You kept talking right after a command started: it was one long command. Stop, merge, restart.
       const LR = lastRun.current;
-      if (!pendingRef.current && !addressed && !askedAddr && LR && !writesEmail(LR.text) && !startsNewEmail(text) && Date.now() - LR.at < 15000) {
+      if (!pendingRef.current && !addressed && !askedAddr && !answersEvent && LR && !writesEmail(LR.text) && !startsNewEmail(text) && Date.now() - LR.at < 15000) {
         const tt = text.trim().toLowerCase().replace(/[.!?]+$/, "");
         const isStop = /^(stop|cancel|never ?mind|forget it|wait|hold on|pause)\b/.test(tt) && tt.split(/\s+/).length <= 4;
         const connects = /^(and|then|also|plus|after that|so|but|with|to|in|on|about|that|which|where|make|write|type|put|have it|and then)\b/.test(tt);
@@ -7408,6 +7436,7 @@ export default function App() {
 
       followUntil.current = 0;
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
+      if (goToEvent) return void routeRef.current(text);
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
         if (waitHold) return waitRoad(); // (while he waits, a "go" with no name redoes nothing: W2 round 12)
