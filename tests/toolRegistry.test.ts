@@ -76,7 +76,8 @@ const EXPECTED_ENTRIES = {
     what: "Makes worked examples, practice problems, flashcards and practice tests, and checks answers.",
     workspace: "Study",
     run: {
-      channels: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study-section", "milo:study-stop", "kit:guide", "kit:guide-docs"],
+      // the three kit:study-files / kit:study-index channels and index_materials: added for the study kit, waiting for Jake's OK
+      channels: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study-section", "milo:study-stop", "kit:guide", "kit:guide-docs", "kit:study-files", "kit:study-files-set", "kit:study-index"],
       claims: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study", "kit:guide"],
       main: [
         { channel: "kit:study", file: "src/main/kit.ts", fn: "makeStudySet" },
@@ -89,6 +90,7 @@ const EXPECTED_ENTRIES = {
     buttons: [{ file: "src/renderer/kit/KitHost.tsx", calls: "window.milo.kit.study(" }],
     steps: [
       { name: "open_study", writes: "none", needs: "none" },
+      { name: "index_materials", writes: "none", needs: "none" },
       { name: "make_study_set", writes: "none", needs: "none" },
       { name: "check_answers", writes: "none", needs: "none" },
       { name: "record_progress", writes: "none", needs: "none" },

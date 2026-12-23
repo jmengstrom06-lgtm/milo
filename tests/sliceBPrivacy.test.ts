@@ -291,6 +291,10 @@ const CHANNELS_TODAY = [
   "kit:save-image",
   "kit:sketch",
   "kit:study",
+  // added for the study kit (S2), waiting for Jake's OK
+  "kit:study-files",
+  "kit:study-files-set",
+  "kit:study-index",
   "kit:table",
   "kit:table-ops",
   "kit:task-class",
