@@ -66,8 +66,7 @@ describe("cutPieces: a page or a slide is a piece", () => {
     expect(cutPieces("f", { kind: "pdf", pages: [page] })).toHaveLength(1);
   });
 
-  // The spec says both "pieces with fewer than 3 words are dropped" and "joined together they hold every word".
-  // PROPOSED RULE: a cut never leaves a tail that is then dropped.
+  // a cut never leaves a tail of under 3 words, which would then be dropped
   it("cutting never loses a two word tail", () => {
     const page = `${Array.from({ length: 18 }, (_, i) => line99(i)).join("\n")}\nthe end`;
     expect(page.length).toBeGreaterThan(1800);
@@ -140,6 +139,38 @@ describe("cutPieces: everything else is parts of at most 1,200 characters", () =
     expect(p.length).toBeLessThanOrEqual(5);
   });
 
+  // The cut order: an empty line, else a line end that ends a sentence, else a sentence end, else any line end, else
+  // a space. In each text the better place comes first and the worse ones follow, still inside the 1,200.
+  const plain = (i: number) => line99(i);
+  const closed = (i: number) => `${line99(i).slice(0, 98)}.`;
+  /** A line with a sentence end in its middle and none at its end. */
+  const middle = (i: number) => `${line99(i).slice(0, 45)}. Then ${line99(i)}`.slice(0, 99);
+  const many = (f: (i: number) => string, from: number, n: number) => Array.from({ length: n }, (_, k) => f(from + k));
+
+  it("an empty line comes before a later line that ends a sentence", () => {
+    const first = many(closed, 0, 9).join("\n");
+    const p = check(`${first}\n\n${many(closed, 9, 9).join("\n")}`);
+    expect(p[0].text).toBe(first);
+  });
+
+  it("a line end that ends a sentence comes before a later sentence end and a later line end", () => {
+    const first = [...many(plain, 0, 8), closed(8)].join("\n");
+    const p = check(`${first}\n${many(middle, 9, 3).join("\n")}\n${many(plain, 12, 6).join("\n")}`);
+    expect(p[0].text).toBe(first);
+  });
+
+  it("a sentence end comes before a later line end that ends no sentence", () => {
+    const head = many(plain, 0, 9).join("\n");
+    const p = check(`${head}\n${middle(9)}\n${many(plain, 10, 8).join("\n")}`);
+    expect(p[0].text).toBe(`${head}\n${middle(9).slice(0, 46)}`);
+  });
+
+  it("a cut never leaves a tail of under 3 words", () => {
+    const text = `${many(plain, 0, 12).join("\n")}\nthe end`;
+    expect(text.length).toBeGreaterThan(1200);
+    check(text);
+  });
+
   it("nothing to say: no pieces", () => {
     expect(cutPieces("t", { kind: "text", text: "" })).toEqual([]);
     expect(cutPieces("t", { kind: "text", text: "  \n\n  " })).toEqual([]);
@@ -165,6 +196,7 @@ function world() {
     syllabus: null as { title: string; text: string } | null,
     notes: [] as { id: string; title: string; body: string; updated: number }[],
     kept: new Map<string, string>(),
+    asked: 0, // times the syllabus was asked for
     reads: [] as string[],
     saves: [] as ClassIndex[],
     logs: [] as { ev: string; data: Record<string, unknown> }[],
@@ -190,7 +222,7 @@ function world() {
           const f = w.files.get(t.Title);
           return f ? f() : textOf(t.Title);
         },
-        syllabus: async () => w.syllabus,
+        syllabus: async () => (w.asked++, w.syllabus),
         notes: () => w.notes,
         load: (id) => (w.kept.has(id) ? (JSON.parse(w.kept.get(id)!) as ClassIndex) : null),
         save: (ix) => {
@@ -351,6 +383,30 @@ describe("buildIndex: what is read again", () => {
     w.now = T0 + 7 * DAY + 60e3; // 7 days from when it was read, not from when it was last looked at
     await w.build();
     expect(w.reads).toEqual(["Undated"]);
+  });
+
+  it("no syllabus is remembered, and asked for again after 24 hours", async () => {
+    const hour = 3600e3;
+    const w = world().add("One");
+    const a = await w.build();
+    expect(w.asked).toBe(1);
+    expect((a.index as ClassIndex & { syllabusAt?: number }).syllabusAt).toBe(T0);
+    for (const h of [1, 23]) {
+      w.now = T0 + h * hour;
+      await w.build();
+    }
+    expect(w.asked).toBe(1);
+    w.now = T0 + 24 * hour + 60e3; // 24 hours from when it was asked, not from the last build
+    await w.build();
+    expect(w.asked).toBe(2);
+    w.now = T0 + 30 * hour; // still none: remembered again
+    await w.build();
+    expect(w.asked).toBe(2);
+    w.syllabus = { title: "Syllabus", text: "Posted late: exam two covers chapter six." };
+    w.now = T0 + 49 * hour;
+    const late = await w.build();
+    expect(w.asked).toBe(3);
+    expect(late.index.files.filter((f) => f.source === "syllabus").map((f) => f.title)).toEqual(["Syllabus"]);
   });
 
   it("locked, scanned, unknown kind and empty are not tried again; a failed download and a broken file are", async () => {

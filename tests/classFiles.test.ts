@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   topics: [] as { Title: string; Url: string; TypeIdentifier: string; path: string; LastModifiedDate?: string }[],
   files: new Map<string, string>(),
   downloads: [] as string[],
+  calls: 0, // every file read asked of D2L, found or not
   onDownload: null as null | ((url: string) => void),
   signedOut: false,
   noCourse: false,
@@ -33,6 +34,7 @@ vi.mock("../src/main/d2l", async () => ({
     return h.topics.map((t) => ({ ...t }));
   },
   fileBase64: async (_portal: string, url: string) => {
+    h.calls++;
     const f = h.files.get(url);
     if (f === undefined) return null;
     h.downloads.push(url);
@@ -196,6 +198,15 @@ describe("indexClass", () => {
     fs.writeFileSync(path.join(h.dir, "notes.json"), JSON.stringify([note("mine", K.name), note("guide", K.name, "guide"), note("other", "Marketing Management")]));
     const r = await built();
     expect(r.index.files.filter((f) => f.source === "note").map((f) => f.key)).toEqual(["note:mine"]);
+  });
+
+  it("no syllabus anywhere: remembered, so the next build asks D2L for no file at all", async () => {
+    slides();
+    const r = await built();
+    expect(r.index.files.filter((f) => f.source === "syllabus")).toEqual([]);
+    h.calls = 0;
+    await built();
+    expect(h.calls).toBe(0);
   });
 
   it("off: { off: true }, nothing downloaded, nothing kept", async () => {

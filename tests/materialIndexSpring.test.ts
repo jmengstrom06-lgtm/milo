@@ -97,8 +97,8 @@ beforeAll(async () => {
   firstDownloads = h.downloads.length;
   h.downloads.length = 0;
   await run();
-  // (not counted: ENGL's course menu syllabus, which is never kept because it is turned down)
-  secondDownloads = h.downloads.filter((u) => !u.includes("ENGL20803_Syllabus")).length;
+  // ENGL's syllabus is turned down, and that is remembered too
+  secondDownloads = h.downloads.length;
 }, 60000);
 afterAll(async () => {
   vi.restoreAllMocks();
@@ -133,15 +133,13 @@ describe("the spring classes, indexed", () => {
           if (!ok) lost.push(`${code(c)} ${d.title}: ${s}`);
         }
       }
-      // PROPOSED RULE for the syllabus: its parts are cut at printed line ends, which fall inside sentences, so a
-      // sentence may run from one part into the next. It must be there, whole and in order.
+      // the syllabus is parts, cut at sentence ends before any other line end, so each sentence is whole in one
       const syl = ix.files.find((f) => f.source === "syllabus");
       if (!syl && code(c) === "ENGL") continue;
       expect(syl, code(c)).toBeDefined();
-      const all = flat(syl!.pieces.map((p) => p.text).join(" "));
       for (const s of sentences(seeded(c).syllabus)) {
         n++;
-        if (!all.includes(s)) lost.push(`${code(c)} syllabus: ${s}`);
+        if (!syl!.pieces.some((p) => p.where.kind === "part" && flat(p.text).includes(s))) lost.push(`${code(c)} syllabus: ${s}`);
       }
     }
     expect(n).toBeGreaterThan(90);

@@ -393,9 +393,8 @@ describe("real writers' PDFs: at least 99 percent of the words, in order", () =>
     expect(norm((await pdfPages(fixture("reportlab"))).pages[0])).toContain("DRAFT COPY");
   });
 
-  // The spec says both "reading order" and "lines top to bottom, words left to right", which disagree on two columns.
-  // PROPOSED RULE: either column by column or row by row, but every printed column line stays whole and each column
-  // reads top to bottom.
+  // Every printed column line stays whole and each column reads top to bottom. Left column before right is wanted
+  // when the gap is clear, not required, so row by row passes too.
   it("two columns: every column line whole, each column in order", async () => {
     const [[title, ...rest]] = expected("columns");
     const left = rest.slice(0, 5);
