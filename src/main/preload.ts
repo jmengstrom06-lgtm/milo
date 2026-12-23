@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld("milo", {
     counts: () => ipcRenderer.invoke("lib:counts"),
   },
   kit: {
-    study: (request: string, mode: string, count: number, context?: string) => ipcRenderer.invoke("kit:study", request, mode, count, context),
+    study: (request: string, mode: string, count: number, context?: string, extra?: { topics?: string[] }) => ipcRenderer.invoke("kit:study", request, mode, count, context, extra),
     mastery: () => ipcRenderer.invoke("kit:mastery"),
     check: (item: unknown, answer: string) => ipcRenderer.invoke("kit:check", item, answer),
     mark: (skill: string, correct: boolean, item?: string) => ipcRenderer.invoke("kit:mark", skill, correct, item),
@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld("milo", {
     addStudyFile: (classId: string) => ipcRenderer.invoke("kit:study-file-add", classId),
     removeStudyFile: (classId: string, key: string) => ipcRenderer.invoke("kit:study-file-remove", classId, key),
     studyPieces: (classId: string, ids: string[]) => ipcRenderer.invoke("kit:study-pieces", classId, ids),
+    studyPiece: (classId: string, pieceId: string) => ipcRenderer.invoke("kit:study-piece", classId, pieceId),
     onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => {
       const h = (_e: unknown, p: { classId: string; done: number; total: number }) => fn(p);
       ipcRenderer.on("kit:study-index-progress", h);

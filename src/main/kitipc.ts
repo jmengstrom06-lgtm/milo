@@ -12,6 +12,7 @@ import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
+import { classRoad } from "./classSet";
 import { classFilesOn, firstUse, forgetIndex, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { forgetMapsBut } from "./examMapStore";
@@ -142,12 +143,21 @@ export function registerKit(d: Deps) {
   }
 
   // ---- Study Deck
-  handle("kit:study", async (_e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string) => {
+  handle("kit:study", async (_e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string, extra?: { topics?: string[] }) => {
     // this class's weak spots only: a stats miss never shapes a marketing set
-    const weak = weakTopics(topicStates(stepClass()?.id ?? null)).map((s) => s.name);
-    const src = context ? {} : await screen(String(request ?? ""));
+    const k = stepClass();
+    const weak = weakTopics(topicStates(k?.id ?? null)).map((s) => s.name);
     const n = Math.max(1, Math.min(20, Number(count) || (mode === "worked" ? 1 : mode === "test" ? 8 : mode === "learn" ? 3 : 5)));
-    return makeStudySet(String(request ?? ""), { mode, count: n, weak, ...src, context: typeof context === "string" ? context : undefined });
+    const ask = String(request ?? "");
+    const keys = Array.isArray(extra?.topics) ? extra.topics.filter((t): t is string => typeof t === "string").slice(0, 60) : [];
+    // from the class's own files, with a receipt on every item, unless it is about something else in front of him
+    const way = context ? null : classRoad({ k, request: ask, mode, count: n, weak, keys });
+    if (way?.road === "class") return way.go();
+    // (a topic tapped on the Exam Map, like "Chapter 8", is never about the screen)
+    const src = context || keys.length ? {} : await screen(ask);
+    const r = await makeStudySet(ask, { mode, count: n, weak, ...src, context: typeof context === "string" ? context : undefined });
+    if (r.ok && way?.tried) r.data.items = r.data.items.map((i) => ({ ...i, src: null, checked: "none" }));
+    return r;
   });
   handle("kit:check", async (_e, item: { id?: string; prompt: string; answer: string; skill?: string }, student: string) => {
     const classId = stepClass()?.id ?? null; // before the check: the student may tap another class while it runs

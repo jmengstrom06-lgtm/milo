@@ -85,6 +85,15 @@ export function registerStudyMap(): void {
     }
     return { ok: true as const, text };
   });
+  /** The page behind a receipt, from this Mac. */
+  ipcMain.handle("kit:study-piece", (_e, classId: unknown, id: unknown) => {
+    const k = ownClass(classId);
+    if (!k) return NOT_YOURS;
+    const ix = classFilesOn(k.id) ? loadIndex(k.id) : null;
+    const got = ix && typeof id === "string" ? pieceById(ix, id) : null;
+    if (!got) return { ok: false as const, text: "That page isn't on this Mac any more." };
+    return { ok: true as const, title: got.file.title, label: whereLabel(ix!, got.piece.id) ?? got.file.title, text: got.piece.text, url: got.file.url };
+  });
   /** The Mac's own file dialog: a path never comes from the window. */
   ipcMain.handle("kit:study-file-add", async (e, classId: unknown) => {
     const k = ownClass(classId);
