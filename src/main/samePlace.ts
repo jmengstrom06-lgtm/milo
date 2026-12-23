@@ -7,18 +7,22 @@
 // Pure on purpose: pictures live only in this memory (never on disk, in a log or on the network) and are dropped when
 // the run ends.
 
+import { pageStep, rewritten } from "./pageEnd";
+
 export type Gray = { w: number; h: number; d: Uint8Array };
 export type Box = { x: number; y: number; width: number; height: number };
 /** One question the AI read. `printed`: its number is on the page (undefined = the AI was not asked). Boxes are pixels. */
 export type PlaceItem = { label: string; box: Box; answer?: string; printed?: boolean };
 export type Place = { place: number; fuller: boolean };
-/** What Milo did to the page. `by`: points he asked for (absent = a Page Down, distance unknown); `area`: where, in pixels. */
-export type Move = { kind: "down" | "up"; by?: number; area?: Box } | { kind: "top" } | { kind: "next" };
+/** What Milo did to the page. `by`: points he asked for (absent = a Page Down, distance unknown); `area`: where, in pixels.
+ *  "back": to where the student was, the look remembered with `anchor()`. */
+export type Move = { kind: "down" | "up"; by?: number; area?: Box; /** something floats there over the page (a zoom bar): it does not count */ floats?: Box[] } | { kind: "top" } | { kind: "next" } | { kind: "back"; area?: Box };
 
 const MAX_AGE = 10 * 60_000;
 const BUDGET = 3000; // ms for one look; when it runs out everything is new
 const WAITING = 12; // kept looks that nobody has asked about yet
 const T = 12; // pixels: the side of a tile
+const HOME = 40; // points: how far off the way back may end
 const NEAR = 40; // points a box may be off when the page itself prints the question's number
 const PATCH = { width: 320, height: 48 }; // points: one small change (a caret, a spinner, a typed answer)
 const BUBBLE = { width: 140, height: 40 }; // points: something that floats over the paper (a page bubble)
@@ -27,9 +31,9 @@ const HEAD = { width: 320, height: 48, end: 120 }; // points: a button that chan
 const COUNTER = { width: 160, height: 28, white: 160, top: 280, end: 60, pad: 12 }; // points: a page counter or a timer in a bar; how far down a bar can be (as white as the paper, or not), and the empty part under it
 
 /** What Milo did since the last look: scrolls add up; `jumped` = he pressed Next or went to the top in between. */
-type Step = { down: number; up: number; known: boolean; jumped: boolean; area?: Box };
+type Step = { down: number; up: number; known: boolean; jumped: boolean; area?: Box; back?: boolean; floats?: Box[] };
 const REST: Step = { down: 0, up: 0, known: true, jumped: false };
-type Look = { g: Gray; mask: Box | null; scale: number; at: number; items: PlaceItem[]; step: Step };
+type Look = { g: Gray; mask: Box[]; scale: number; at: number; items: PlaceItem[]; step: Step };
 /** `fixed`: it stands still on the screen while the page scrolls beside it (its box is where it is on the screen). */
 type Spot = PlaceItem & { place: number; fixed?: boolean };
 /** One way the page may have moved: pixels down. `live`: the columns where anything moved at all. `far`: further than he
@@ -43,7 +47,7 @@ type Shift = { d: number; live?: (box: Box) => boolean; far?: boolean; short?: b
 type Fit = Shift & { known: (Spot | undefined)[]; clash: boolean; proof: number; slack: { sum: number; n: number } };
 
 // ---------- how far did the page move? -----------------------------------------------------------
-const inside = (k: Box | null, x: number, y: number) => !!k && x >= k.x && x < k.x + k.width && y >= k.y && y < k.y + k.height;
+const inside = (all: Box[], x: number, y: number) => all.some((k) => x >= k.x && x < k.x + k.width && y >= k.y && y < k.y + k.height);
 /** Pixels of a tile that differ: [at all, plainly]. (x, y) in b, dy lower in a. The mouse pointer does not count. */
 function differ(a: Look, b: Look, x: number, y: number, dy: number, w = T, h = T): [number, number] {
   let some = 0, plain = 0;
@@ -382,6 +386,7 @@ export class PlaceMemory {
   private before: Look | null = null; // the look just before: the only picture that has to be kept
   private waiting: Look[] = []; // looks nobody has asked about yet (a page being filled in)
   private step = REST;
+  private home: { look: Look; spots: Spot[]; position: number } | null = null; // the way back (`anchor`)
   private spots: Spot[] = []; // every question of this stretch, and where it is on the page
   private position = 0; // how far down the stretch the last look was, in pixels
   // never starts over, not even in a new run: a number handed out twice would hide a question
@@ -400,7 +405,7 @@ export class PlaceMemory {
     this.run = run;
   }
   end(): void {
-    this.run = this.before = null;
+    this.run = this.before = this.home = null;
     this.waiting = [];
     this.spots = [];
     this.step = REST;
@@ -412,19 +417,25 @@ export class PlaceMemory {
   get held(): number {
     const fine = (L: Look) => Date.now() - L.at < MAX_AGE;
     if (this.before && !fine(this.before)) this.before = null;
+    if (this.home && !fine(this.home.look)) this.home = null;
     this.waiting = this.waiting.filter(fine);
-    return this.waiting.length + (this.before ? 1 : 0);
+    return this.waiting.length + (this.before ? 1 : 0) + (this.home && this.home.look !== this.before ? 1 : 0);
+  }
+  /** The last look is where the student was: Milo comes back to it (`moved({ kind: "back" })`). */
+  anchor(): void {
+    this.home = this.before && { look: this.before, spots: [...this.spots], position: this.position };
   }
   /** Milo scrolled, went to the top or pressed Next. Several scrolls between two looks add up. */
   moved(m: Move): void {
     const s = this.step;
-    if (m.kind === "top" || m.kind === "next") this.step = { ...s, jumped: true };
-    else this.step = { ...s, [m.kind]: s[m.kind] + (m.by ?? 1), known: s.known && m.by !== undefined, area: m.area };
+    if (m.kind === "back") this.step = { ...REST, jumped: true, back: true, area: m.area };
+    else if (m.kind === "top" || m.kind === "next") this.step = { ...s, jumped: true };
+    else this.step = { ...s, [m.kind]: s[m.kind] + (m.by ?? 1), known: s.known && m.by !== undefined, area: m.area, floats: [...(s.floats ?? []), ...(m.floats ?? [])] };
   }
   /** Remember a look without working out its places: that waits until someone asks (the next `look`). */
   keep(gray: Gray, items: PlaceItem[], scale: number, mask?: Box | null): void {
     void this.held; // (drops what is too old)
-    this.waiting = [...this.waiting, { g: gray, mask: mask ?? null, scale, at: Date.now(), items, step: this.step }].slice(-WAITING);
+    this.waiting = [...this.waiting, { g: gray, mask: mask ? [mask] : [], scale, at: Date.now(), items, step: this.step }].slice(-WAITING);
     this.step = REST;
   }
   /** Which place each question is in: a number it had before, or a new one. */
@@ -437,7 +448,13 @@ export class PlaceMemory {
     return out;
   }
   private settle(now: Look, until: number): Place[] {
-    const { before } = this;
+    if (now.step.back && this.home) {
+      this.before = this.home.look;
+      this.position = this.home.position;
+      this.spots = [...this.home.spots];
+    }
+    const { before } = this, { floats } = now.step;
+    if (before && floats?.length) for (const L of [before, now]) L.mask = [...L.mask, ...floats];
     const ways = before && Date.now() < until ? this.ways(before, now) : [];
     const fits = Date.now() < until ? ways.map((w) => this.match(now, w)) : [];
     // (the page did not move, only an ad beside it goes on: that has to be where something was going on before)
@@ -500,12 +517,27 @@ export class PlaceMemory {
       const also = (dir: number, by: number) => (by && !step.jumped ? repeats(b, area, step.known && !(down && up) ? by * scale : null).map((d) => ({ d: dir * d })) : []);
       return [{ d: 0 }, ...also(1, down), ...also(-1, up)];
     }
+    if (step.back) return this.back(a, b, area);
     if (step.jumped) return [];
     if (!down && !up) return inPlace.fits(PATCH.width * scale, PATCH.height * scale) ? [{ d: 0 }] : [];
     const asked = step.known && !(down && up) ? (down + up) * scale : null;
     // the page ended, only an ad or a video beside it goes on
     const still = this.scrolls && !this.turns ? [stuck(a, b)] : [];
     return [...still, ...(down ? shifts(a, b, area, asked) : []), ...(up ? shifts(b, a, area, asked).map((w) => ({ ...w, d: -w.d, dirty: w.dirty?.map((p) => Object.assign(new Bounds(), p, { y0: p.y0 + w.d, y1: p.y1 + w.d })) })) : [])];
+  }
+  /** Back where the student was? Only the same picture there says so: what is on the page stands where it stood, or all of it
+   *  went one short way and nothing else changed. */
+  private back(a: Look, b: Look, area: Box): Shift[] {
+    const masks = [...a.mask, ...b.mask];
+    if (pageStep(a.g, b.g, area, b.scale, { masks }).kind === "still") {
+      // (but a question with other words in its box now is another question)
+      const others = rewritten(a.g, b.g, area, b.scale, masks);
+      this.spots = this.spots.filter(({ box }) => !others.some((o) => common(box.x, box.width, o.x, o.width) > 0 && common(box.y - this.position, box.height, o.y, o.height) > 0));
+      return [{ d: 0 }];
+    }
+    const near = (ws: Shift[]) => ws.filter((w) => !w.blank && w.d <= HOME * b.scale);
+    const all = [...near(shifts(a, b, area, null)), ...near(shifts(b, a, area, null)).map((w) => ({ ...w, d: -w.d }))];
+    return all.length === 1 ? all : [];
   }
   /** Does this question stand still on the screen while the page scrolls in other columns (a passage beside it)? */
   private stands(a: Look, b: Look, { d, live }: Shift, box: Box): boolean {
