@@ -133,3 +133,97 @@ export function drawPointer(g: Gray, x: number, y: number, scale: number) {
   for (let r = 0; r < 12 * scale; r++) rect(g, x * scale, y * scale + r, Math.max(2, Math.round(r * 0.7)), 1, 20);
   rect(g, x * scale + 2 * scale, y * scale + 10 * scale, 3 * scale, 5 * scale, 20);
 }
+
+// ---------- a document viewer (tests/pageEnd.test.ts, tests/sweepFastMain.test.ts) ----------------
+// A screen of 800 x 600 points: a browser bar, the viewer's own scroll pane (gray gutter, white pages), and another
+// window beside it where something is always going on. Everything a real viewer changes while it scrolls can be asked for.
+export const VIEW = { width: 800, height: 600 };
+export const PANE: Box = { x: 0, y: 60, width: 560, height: 540 };
+export type DocLine = { y: number; s: string };
+export type Doc = { lines: DocLine[]; height: number; pageHeight: number };
+
+const rnd = (n: number) => {
+  let v = Math.imul(n ^ 0x5bd1e995, 2246822507);
+  v = Math.imul(v ^ (v >>> 13), 3266489909);
+  return ((v ^ (v >>> 16)) >>> 0) / 4294967296;
+};
+const words = (seed: number, chars: number) =>
+  Array.from({ length: chars }, (_, i) => (i % 6 === 5 ? " " : "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(rnd(seed * 97 + i) * 26)])).join("");
+/** Lines of made-up words every 34 points; nothing inside the `gaps` (document points). */
+export function makeDoc(height: number, gaps: [number, number][] = [], seed = 1, pageHeight = 700): Doc {
+  const lines: DocLine[] = [];
+  for (let y = 24, i = 0; y + 14 < height; y += 34, i++) {
+    if (gaps.some(([a, b]) => y + 14 > a && y < b)) continue;
+    if (y % pageHeight > pageHeight - 30 || y % pageHeight < 18) continue;
+    lines.push({ y, s: words(seed * 1000 + i, 14 + Math.floor(rnd(seed + i * 7) * 16)) });
+  }
+  return { lines, height, pageHeight };
+}
+export type ViewOpt = {
+  scroll?: number;
+  scale?: number;
+  /** "preview": a dark gutter, a title bar inside the window and a highlighted thumbnail */
+  look?: "d2l" | "preview";
+  /** the small gray zoom bar at the bottom of the pane: 0 = gone, 1 = fully there */
+  zoom?: number;
+  /** the page counter over the gutter */
+  counter?: string;
+  /** the window beside the viewer: another picture for every number */
+  busy?: number;
+  clock?: string;
+  spinner?: number;
+  /** a changing picture in the right gutter of the pane */
+  ad?: number;
+  video?: number;
+  /** a text cursor on the paper */
+  caret?: boolean;
+  pointer?: { x: number; y: number };
+};
+export function viewer(doc: Doc, opt: ViewOpt = {}): Gray {
+  const { scroll = 0, scale = 1, look = "d2l" } = opt;
+  const g: Gray = { w: VIEW.width * scale, h: VIEW.height * scale, d: new Uint8Array(VIEW.width * scale * VIEW.height * scale).fill(look === "d2l" ? 150 : 90) };
+  const top = PANE.y * scale, bottom = (PANE.y + PANE.height) * scale;
+  const box = (x: number, y: number, w: number, h: number, v: number) => rect(g, Math.round(x * scale), Math.round(y * scale), w * scale, h * scale, v, top, bottom);
+  for (let p = 0; p * doc.pageHeight < doc.height; p++) box(70, PANE.y + p * doc.pageHeight - scroll + 8, 410, Math.min(doc.pageHeight, doc.height - p * doc.pageHeight) - 8, 255);
+  for (const l of doc.lines) text(g, l.s, 84, PANE.y + l.y - scroll, scale, 0, top, bottom);
+  // the scroll bar
+  box(548, PANE.y, 10, PANE.height, 190);
+  const track = PANE.height - 40;
+  box(549, PANE.y + Math.round((track * scroll) / Math.max(1, doc.height - PANE.height)), 8, 40, 100);
+  if (opt.counter) text(g, opt.counter, 6, PANE.y + 8, scale, 0, top, bottom);
+  if (opt.zoom) {
+    const a = Math.min(1, opt.zoom);
+    for (let y = 552 * scale; y < 580 * scale; y++)
+      for (let x = 205 * scale; x < 345 * scale; x++) {
+        const i = y * g.w + x, inner = x > 225 * scale && x < 325 * scale && y > 562 * scale && y < 570 * scale && Math.floor(x / (6 * scale)) % 2 === 0;
+        g.d[i] = Math.round(g.d[i] * (1 - a) + (inner ? 235 : 110) * a);
+      }
+  }
+  const noise = (x0: number, y0: number, w: number, h: number, n: number) => {
+    for (let y = y0 * scale; y < (y0 + h) * scale; y++)
+      for (let x = x0 * scale; x < (x0 + w) * scale; x++) g.d[y * g.w + x] = Math.floor(rnd((Math.floor(x / scale) >> 3) * 131 + (Math.floor(y / scale) >> 3) * 7 + n * 7919) * 256);
+  };
+  if (opt.ad !== undefined) noise(486, 140, 56, 110, opt.ad);
+  if (opt.video !== undefined) noise(486, 330, 58, 90, opt.video + 500);
+  if (opt.spinner !== undefined) {
+    const a = opt.spinner * 0.9;
+    box(515, 100, 22, 22, 150);
+    box(523 + Math.round(8 * Math.cos(a)), 108 + Math.round(8 * Math.sin(a)), 5, 5, 20);
+  }
+  if (opt.caret) box(300, 290, 1, 18, 0);
+  if (look === "preview") {
+    box(0, PANE.y, VIEW.width, 24, 60);
+    text(g, "HOMEWORK.PDF", 90, PANE.y + 5, scale, 230);
+    for (let i = 0; i < 4; i++) box(14, 120 + i * 80, 40, 56, i === Math.floor((scroll + 270) / doc.pageHeight) ? 230 : 140);
+  }
+  // the browser bar, and the window beside it
+  rect(g, 0, 0, g.w, top, 60);
+  text(g, "D2L   HOMEWORK 4   FILE  VIEW", 10, 20, scale, 255);
+  if (opt.clock) text(g, opt.clock, 690, 20, scale, 255);
+  rect(g, 560 * scale, top, g.w - 560 * scale, g.h - top, 240);
+  const n = opt.busy ?? 0;
+  for (let i = 0; i < 14; i++) text(g, words(n * 53 + i + 77, 6 + Math.floor(rnd(n * 11 + i) * 12)), 572, 80 + i * 34, scale, 30);
+  if (opt.pointer) drawPointer(g, opt.pointer.x, opt.pointer.y, scale);
+  return g;
+}
+export const maxScroll = (doc: Doc) => Math.max(0, doc.height - PANE.height);
