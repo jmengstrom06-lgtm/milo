@@ -594,7 +594,12 @@ export class Ears {
 
   /** Events from Deepgram Flux (forwarded by the app). */
   handleFlux(ev: MiloFluxEvent) {
-    if (ev.type === "open") this.oldStream = false;
+    const stream = (ev as { stream?: number }).stream ?? 0; // (which connection it came from, counted up: src/main/flux.ts)
+    if (stream && stream < this.streamNow) return; // an older one, already replaced
+    if (ev.type === "open") {
+      this.oldStream = false;
+      this.streamNow = stream;
+    }
     // (E4: what the stream closed by the student's press still has to say is about the sound from before it)
     if (this.oldStream && !(ev.type === "error" && ev.text === "key")) return;
     switch (ev.type) {
@@ -730,6 +735,7 @@ export class Ears {
     this.claimTimer = setTimeout(() => expire(this.uttId), ONCE_TIMEOUT_MS);
   }
   private oldStream = false;
+  private streamNow = 0;
   /** The student pressed the mic while it was open by Milo's own doing (E4): "I am talking now". What was heard so far
    *  is thrown away here (no line, no words, no sound before the press is kept or sent), the mic stays on, and the next
    *  line, from this moment on, is the student's. False (nothing done): any other mic, or one already claimed. */

@@ -7237,7 +7237,7 @@ export default function App() {
       // (E4: said before the student's press, and not surely his: nobody's words now, not even an answer or a stop. Asked
       // before it goes to speech to text, and again when its words are back)
       const beforePress = () => opened && !pushToTalk && !heardWake && startedAt < pressedAt.current;
-      if (beforePress()) return;
+      if (beforePress()) return startedAt ? undefined : hintBubble(ROOM_HOW); // (its start was never reported: not used, not silent)
       // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
       // may be someone else in the room: it can't open new windows, and its words stay out of the log.
       // The request said right after "Hey Milo" (the go-ahead window): it goes straight through, once. It has no
@@ -7267,7 +7267,7 @@ export default function App() {
       // student talked, while the line waited, during its name check or during the STT await (W2 round 12)
       const shownCard = pendingShown;
       const r = already != null ? { ok: true as const, text: already } : await window.milo.stt(wav);
-      if (beforePress()) return;
+      if (beforePress()) return startedAt ? undefined : hintBubble(ROOM_HOW); // (its start was never reported: not used, not silent)
       // (W2 round 9: another line's handle may have run during that await and set the turn's trust for itself: from
       // here on this line's own trust is the live one again)
       turnTrusted.current = trusted;
@@ -7381,7 +7381,7 @@ export default function App() {
       const may = roomMay({
         room: reopenedLine,
         other: !!reply || offWord || (room && quietDrop(text)),
-        at: startedAt,
+        at: startedAt || Infinity, // (a start that was never reported finishes nothing)
         command: lastCommand.current ? { text: lastCommand.current, at: lastCommandAt.current, sure: lastCommandSure.current } : null,
         run: lastRun.current,
         research: researchStart.current && { ...researchStart.current, text: researchStart.current.q },
@@ -7877,7 +7877,8 @@ export default function App() {
   }
   /** The one card for a line that could be anyone, whatever road it came on (join, merge, card, research): it shows the
    *  words and waits. No router, no early look, no countdown, no log of the words, and nothing that runs is stopped. */
-  function roomCard(text: string, room: RoomHalf) {
+  function roomCard(raw: string, room: RoomHalf) {
+    const text = raw.replace(/\b(and|so|like)[\s.,]+(?=\1\b)/gi, ""); // ("... and" + "and the lab notes")
     turnTrusted.current = runNowSure.current = false;
     bb("card_room", { chars: text.length });
     pendingRef.current = { text, started: Date.now(), unfinished: false, needsOk: true, sure: false, room };
