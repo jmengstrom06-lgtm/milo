@@ -82,7 +82,7 @@ export function classNamed(text: string): Klass | null {
   const s = loadClasses();
   const r = resolveClass(text, s.classes.map(asResolvable));
   if (r.course) return r.course.k;
-  if (r.ambiguous) return null;
+  if (r.ambiguous || r.notTheirs) return null;
   // a subject word for an oddly named class, only as a short answer ("bio", "my stats one"), one class of that subject
   if (text.trim().split(/\s+/).length > 4) return null;
   const hits = s.classes.filter((c) => c.subject !== "other" && SUBJECT_WORDS[c.subject].test(text.toLowerCase()));
@@ -98,6 +98,7 @@ export function classFor(request: string): Klass | null {
   // named in any words (the one resolver every feature uses)
   const r = resolveClass(request, s.classes.map(asResolvable));
   if (r.course) return r.course.k;
+  if (r.notTheirs) return null; // "SPAN 10213", not one of theirs: the open class is not it either
   if (!r.ambiguous) {
     // "<subject> class" for an oddly named class (one class of that subject)
     const hits = s.classes.filter((c) => c.subject !== "other" && SUBJECT_WORDS[c.subject].test(t) && /\b(class|course)\b/.test(t));

@@ -134,6 +134,7 @@ export function decideClass(q: { said: string; classes: TaskClass[]; screen?: Sc
     return got(k, "named", named.confidence, `named (${named.match})`);
   }
   if (named.ambiguous) return ask(named.options.map((o) => o.k), "two named");
+  if (named.notTheirs) return ask(named.options.map((o) => o.k), "a course number that is not theirs");
   const saidSubject = subjectIn(said);
   if (saidSubject && /\b(class|course)\b/i.test(said) && SUBJECT_NAMES[saidSubject].test(said)) {
     const hits = ofSubject(saidSubject);

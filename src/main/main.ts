@@ -80,7 +80,7 @@ import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, t
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
 import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
-import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusTurn, type DueResult } from "./classData";
+import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusTurn, whichClassLine, type DueResult } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
@@ -2140,9 +2140,11 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
   if (!portal) return { ok: false, text: "Connect your school's D2L first, then ask me about your classes." };
   const t0 = Date.now();
   try {
-    const asked = await withRecentClass(portal, ask);
-    let snap = await readClasses(portal, asked, { fresh: !!q.fresh });
     const all = await courses(portal).catch(() => null); // cached for 6 hours; a failed read just means the plain follow-up rule
+    const which = all && whichClassLine(portal, ask, all, Date.now()); // "which class?" got an answer that fits none
+    if (which) return { ok: true, answer: which, rows: [], course: "", action: { kind: "none" } };
+    const asked = await withRecentClass(portal, ask);
+    let snap = await readClasses(portal, asked, { fresh: !!q.fresh, said: ask });
     const turn = await syllabusTurn(portal, asked, snap, Date.now(), all ? { said: ask, all } : undefined); // a syllabus question reads the syllabus itself
     let r = await answerClasses(turn.ask, snap, Date.now(), turn.parts);
     if (r.ok && r.data.needMore && !snap.all) {
