@@ -156,6 +156,7 @@ const singular = (w: string) => (w.length > 4 && w.endsWith("s") && !w.endsWith(
  *  (two for long ones like "statistical"). Words that are other subjects or everyday look-alikes never stretch. */
 function near(tok: string, target: string, generic: boolean): boolean {
   if (tok === target || singular(tok) === singular(target)) return true;
+  if (/^m[ai]cro/.test(tok) && /^m[ai]cro/.test(target) && tok[1] !== target[1]) return false; // macro is not a slip of micro
   if (generic || OTHER_SUBJECTS.has(tok) || tok.length < 5 || target.length < 6) return false;
   const allow = target.length >= 10 ? 2 : 1;
   return dist(tok, target, allow) <= allow;
@@ -179,6 +180,12 @@ function prepare<C extends ClassLike>(c: C): Prepared<C> {
 export type MatchKind = "code" | "full" | "dept" | "name" | "initials" | "weak" | "none";
 const NUMBER_CUE = new Set(["in", "for", "of", "class", "course", "my", "the"]);
 
+/** Is this word a word for that department ("psych", "geology", "geolgy")? */
+function meansDept(t: string, subject: string): boolean {
+  const nick = NICK[t] ?? NICK[singular(t)] ?? (t.length >= 6 ? Object.entries(NICK).find(([k]) => k.length >= 7 && near(t, k, false))?.[1] : undefined);
+  return !!subject && !!nick && nick.some((x) => x.toLowerCase() === subject);
+}
+
 /** How strongly the words name this class (0 = not at all), and how. */
 function scoreClass<C extends ClassLike>(p: Prepared<C>, w: string[]): { score: number; kind: MatchKind } {
   let best = 0;
@@ -201,8 +208,7 @@ function scoreClass<C extends ClassLike>(p: Prepared<C>, w: string[]): { score: 
     const t = w[i];
     const next = w[i + 1] ?? "";
     const codeWord = p.subject.length >= 3 && t === p.subject && (!CODE_WORDS.has(t) || /^\d+$/.test(next) || /^(class|course)$/.test(next));
-    const nick = NICK[t] ?? NICK[singular(t)] ?? (t.length >= 6 ? Object.entries(NICK).find(([k]) => k.length >= 7 && near(t, k, false))?.[1] : undefined);
-    if (codeWord || (nick && p.subject && nick.some((x) => x.toLowerCase() === p.subject))) (dept = true), deptAt.add(i);
+    if (codeWord || meansDept(t, p.subject)) (dept = true), deptAt.add(i);
   }
   if (dept) bump(60, "dept");
   // the name: every word ("writing as inquiry"), two or more ("org behavior"), or one word that only this kind of
@@ -335,6 +341,7 @@ export function resolveClass<C extends ClassLike>(said: string, courses: C[], op
   if (top && top.score >= SURE && rivals.length) {
     return result(null, "none", 0, null, [top, ...rivals].map((r) => r.p.c), true);
   }
+  if (top && top.score >= SURE && top.how === "named" && otherNumber(top.p, w)) return result(null, "none", 0, null, [top.p.c]);
   if (top && top.score >= SURE) {
     const conf = top.how === "item" ? 0.8 : top.score >= 90 ? 0.95 : top.score >= 60 ? 0.9 : 0.75;
     // a draft or recent item in the same class counts when nothing else was named
@@ -364,6 +371,186 @@ export function resolveClass<C extends ClassLike>(said: string, courses: C[], op
   const isLab = (c: C) => prepared.find((x) => x.c === c)?.isLab ?? false;
   const ranked = [...pool].sort((a, b) => (wantLab ? Number(isLab(b)) - Number(isLab(a)) : 0) || soon(a.id) - soon(b.id)); // "the lab": the labs first
   return result(null, "none", 0, null, [...weak, ...ranked.filter((c) => !weak.includes(c))], false);
+}
+
+/** "SPAN 10213" when his Spanish class is 10203, "calc 3" when his calculus is Calculus I: the number right after
+ *  the word that names the class is not this class's, so it is not the class he means. */
+function otherNumber<C extends ClassLike>(p: Prepared<C>, w: string[]): boolean {
+  const { words: own, level } = nameWords(p.c);
+  return w.some((t, i) => {
+    const n = numberOf(t);
+    const prev = w[i - 1] ?? "";
+    if (STOP.has(prev) || GENERIC_ITEM.has(prev)) return false; // "the 3", "geology lab 3"
+    if (!n || t === "one" || n === p.num || own.includes(n) || /^(pages?|words?|points?|percent|problems?|questions?|minutes?|hours?|days?|weeks?|times?)$/.test(w[i + 1] ?? "")) return false;
+    if (n.length < 4 ? !(level && n.length === 1) : n.length !== p.num.length) return false;
+    return prev === p.subject || meansDept(prev, p.subject) || own.some((x) => partOf(prev, x));
+  });
+}
+
+// ---------- a short answer to "which class?" ----------
+/** Words that may sit beside a class name in an answer to "which class?". */
+export const FILLER = new Set(["its", "it's", "it", "is", "for", "the", "my", "in", "on", "of", "and", "a", "class", "course", "content", "syllabus", "lab", "lecture", "one", "that", "i", "mean", "meant", "ok", "okay", "yeah", "yes", "um", "uh", "please", "thanks"]);
+/** Request words: alone (no other word of the class beside them) they ask for something, they don't name a class. */
+export const REQUEST = new Set(["quiz", "review", "study", "test", "exam", "homework", "grades", "notes", "lab"]);
+/** More words that change nothing about which class is meant. */
+const SMALL_TALK = new Set("hey milo so well like just think guess probably yep yup sure umm uhh hmm to or but this thats was with im talking about too would be duh lol professor prof".split(" "));
+const isFiller = (t: string) => FILLER.has(t) || SMALL_TALK.has(t);
+/** Words that ask for something, or start one: never (the start of) a class's name on their own. */
+const ASKING = new Set([...REQUEST, ..."quizzes tests exams grade hw midterm final finals assignment assignments essay paper project discussion post professor teacher due today tomorrow now next last first practice problems open play read write show stop drop call check what when where who how why any all new his her him has had can see me real free".split(" ")]);
+/** Short forms that are not the start of the word they stand for. */
+const SHORT_FOR: Record<string, string> = { orgo: "organic", mgmt: "management", mktg: "marketing", acct: "accounting", us: "american", govt: "government", biz: "business", pysch: "psychology" };
+/** Words for a subject, his or not: with nothing else but these, a line that fits no class was meant as an answer. */
+const SUBJECTS = new Set([...Object.keys(NICK), ...ABBREV, ..."french german italian latin greek chinese japanese arabic portuguese russian korean asl literature algebra geometry precalculus arithmetic art music dance theater theatre film drama design architecture nursing nutrition kinesiology engineering robotics programming coding business law government politics political science journalism advertising education humanities ethics logic culture genetics ecology environmental criminal justice health writing composition speech rhetoric ballet painting drawing ceramics pottery photography graphics ranching fashion".split(" ")]);
+const SUBJECT_END = /^\w{2,}(ology|onomy|istry|graphy|sophy|nomics|matics|metry)$/;
+/** Words that go with a subject: "world history", "gen chem", "intro to french". */
+const WITH_SUBJECT = /^(gen|beg|beginning|beginner|inter|intermediate|elementary|elem|introductory|organic|inorganic|linear|discrete|international|sci|european|asian|us|financial|managerial|business)$/;
+/** What voice-to-text may write for a short form. Too everyday to trust in a sentence: only tried when a whole answer
+ *  to "which class?" names nothing as heard. */
+const HEARD: Record<string, string> = { kem: "chem", kim: "chem", cam: "chem", kemistry: "chemistry", jen: "gen", gin: "gen", cream: "crim", grim: "crim", krim: "crim", justus: "justice", stacks: "stats", stets: "stats", icon: "econ", argo: "orgo", ergo: "orgo", camp: "comp", cow: "calc", cack: "calc", marco: "macro" };
+const NUMERAL: Record<string, string> = { i: "1", ii: "2", iii: "3", iv: "4", won: "1", to: "2", too: "2" };
+/** A number, said as a digit, a word or a roman numeral ("2", "two", "ii"); "" when it is not one for sure. */
+const numberOf = (t: string) => (/^\d+$/.test(t) ? t : /^i{2,3}$|^iv$/.test(t) ? NUMERAL[t] : NUM_WORD[t] ? String(NUM_WORD[t]) : "");
+/** The words of a class's whole name, in order, its numerals as digits; and its own small number (Calculus II: 2). */
+function nameWords(c: ClassLike): { words: string[]; level: string } {
+  const digits = (n: string) => words(n).map((t) => (t === "one" ? t : numberOf(t) || (t === "i" ? "1" : t)));
+  return { words: digits(c.name), level: digits(c.short || c.name).find((t, i) => i > 0 && /^\d$/.test(t)) ?? "" };
+}
+/** Is the said word this word of a class's name: the word, a plain typo of it, or the start of it (3 letters or more)? */
+function partOf(t: string, x: string): boolean {
+  if (/^\d/.test(t) || /^\d/.test(x)) return t === x;
+  const stem = SHORT_FOR[t] ?? (t.length > 3 ? t.replace(/s$/, "") : t);
+  return t === x || (stem.length >= 3 && x.startsWith(stem)) || near(t, x, GENERIC_NAME.has(x));
+}
+
+/** Do all these words name this class, and nothing else? In the name's own order ("gen chem", never "chem gen"),
+ *  with filler between; a word for its department, its initials or its course number may stand anywhere. "whole":
+ *  every word of its name was said. `dept` false: a lab that has its lecture beside it, where a word for the
+ *  department ("geology") means the lecture. */
+function namesOnly<C extends ClassLike>(p: Prepared<C>, w: string[], dept = true): "no" | "yes" | "whole" {
+  const { words: own, level } = nameWords(p.c);
+  const sections = new Set(`${p.c.name} ${p.c.code ?? ""}`.match(/(?<!\d)\d{3}(?!\d)/g)); // "the 055 one"
+  const said = new Set<number>();
+  let at = 0; // the place in the name reached so far
+  let named = false;
+  let after = false; // the word before this one was part of the name
+  const take = (t: string, k: number) => {
+    said.add(k);
+    at = k;
+    after = true;
+    if (!ASKING.has(t) && !isFiller(t) && !/^\d{1,2}$/.test(t)) named = true;
+  };
+  const find = (t: string) => own.findIndex((x, k) => k >= at && partOf(t, x));
+  for (let i = 0; i < w.length; i++) {
+    const t = w[i];
+    // "calc one", "calculus I", "comp to": a number only as the last thing said, right after the name
+    const last = w.slice(i + 1).every((x) => isFiller(x) && !/^(mean|meant|think|guess|the|its)$/.test(x));
+    const soft = after && last && (t === "one" || t === "i" || t === "to" || t === "too" || t === "won") ? NUMERAL[t] ?? "1" : "";
+    const n = soft || (t === "one" ? "" : numberOf(t));
+    if (n) {
+      if (!said.size && /^[a-z]/.test(t) && w[i - 1] === "the") continue; // "the two geology ones"
+      if (sections.has(n)) {
+        named = after = true;
+        continue;
+      }
+      const k = n === p.num ? -1 : own.indexOf(n, at);
+      if (n === p.num) named = after = true;
+      else if (k >= 0) take(n, k);
+      else if (!soft || !isFiller(t) || (level && !(t === "one" && i === w.length - 1 && w.includes("the")))) return "no"; // ("the calc one" is no number)
+      continue;
+    }
+    // one word heard as two: "pre calc", "in query", "comp sci" for his COSC class
+    const pair = t.length > 1 && w[i + 1] && !numberOf(w[i + 1]) ? t + w[i + 1] : "";
+    const start = pair.length >= 6 ? own.findIndex((x, j) => j >= at && x.startsWith(pair)) : -1;
+    const k = isFiller(t) || start >= 0 ? -1 : find(t);
+    if (k >= 0) {
+      take(t, k);
+      continue;
+    }
+    const two = start >= 0 || pair.length < 6 ? start : find(pair);
+    if (two >= 0 || (dept && NICK[pair]?.includes(p.subject.toUpperCase()))) {
+      if (two >= 0) take(pair, two);
+      named = after = true;
+      i++;
+      continue;
+    }
+    const elsewhere = own.some((x) => partOf(t, x));
+    const initials = t.length >= 2 && t.length <= 4 && !NOT_INITIALS.has(t) && p.initials.includes(t);
+    if (dept && !elsewhere && (t === p.subject || meansDept(t, p.subject) || initials)) named = after = true;
+    else if (isFiller(t)) after = false;
+    else return "no";
+  }
+  return !named ? "no" : p.sig.every((x) => [...said].some((k) => own[k] === x)) ? "whole" : "yes";
+}
+
+/** What a line said right after "which class?" is: one of his classes; a miss (an answer, but it fits none of them,
+ *  or two: `options`); open (nothing said yet, or taken back); or something else altogether. */
+export type ClassAnswer<C> = { kind: "class"; course: C } | { kind: "miss"; options: C[] } | { kind: "open" } | { kind: "other" };
+export function classAnswer<C extends ClassLike>(said: string, courses: C[]): ClassAnswer<C> {
+  const w = words(said.slice(0, MAX_CHARS).replace(/thank you/gi, "thanks").replace(/\bone oh? one\b(?! (oh?|zero|one|two|three|four|five|six|seven|eight|nine)\b)/gi, "101").replace(/^\W*oh\b(?!\W*(yeah|bee?)\b)/i, " "));
+  const as = readAnswer(w, courses);
+  if (as.kind === "class" || as.kind === "open" || (as.kind === "miss" && as.options.length) || !w.some((t) => HEARD[t])) return as;
+  const heard = readAnswer(w.map((t) => HEARD[t] ?? t), courses);
+  return heard.kind === "class" || heard.kind === "miss" ? heard : as;
+}
+function readAnswer<C extends ClassLike>(w: string[], courses: C[]): ClassAnswer<C> {
+  const prepared = courses.map(prepare);
+  const read = (w: string[]): ClassAnswer<C> => {
+    if (w.every(isFiller)) return w.length ? { kind: "open" } : { kind: "other" };
+    // a class and its lab: the lab only when he says so
+    const lab = w.includes("lab");
+    const lecture = (p: Prepared<C>) => prepared.some((q) => !q.isLab && !!q.num && q.num === p.num && q.subject === p.subject);
+    let fits = prepared.map((p) => ({ p, how: namesOnly(p, w, lab || !p.isLab || !lecture(p)) })).filter((x) => x.how !== "no");
+    if (fits.some((x) => x.p.isLab === lab)) fits = fits.filter((x) => x.p.isLab === lab);
+    const whole = fits.filter((x) => x.how === "whole");
+    if (whole.length === 1) fits = whole;
+    const one = fits[0]?.p;
+    // (two sections of one course are one choice)
+    if (one && fits.every(({ p }) => p === one || (p.base === one.base && p.subject === one.subject && p.num === one.num))) return { kind: "class", course: one.c };
+    if (fits.length) return { kind: "miss", options: fits.map((x) => x.p.c) };
+    const two = split(w);
+    if (two) return { kind: "miss", options: two };
+    // an answer all the same? "french", "calc 3", "MATH 10534", "for robotics", "the pottery class"
+    const rest = w.filter((t) => !isFiller(t));
+    const subject = (t: string) => SUBJECTS.has(t) || SUBJECT_END.test(t) || /^\d{4,5}$/.test(t) || prepared.some((p) => t === p.subject || p.sig.some((x) => partOf(t, x)));
+    if (rest.some((t) => ASKING.has(t))) return { kind: "other" };
+    const framed = rest.length <= 2 && (/\bfor( the| my)? \w+( \w+)?$/.test(w.join(" ")) || (/^(the|my)$/.test(w.find((t) => !isFiller(t) || t === "the" || t === "my")!) && /^(class|course)$/.test(w[w.length - 1])));
+    return framed || (rest.some(subject) && rest.every((t) => subject(t) || numberOf(t) || GENERIC_NAME.has(t) || WITH_SUBJECT.test(t))) ? { kind: "miss", options: [] } : { kind: "other" };
+  };
+  /** Two different classes, one after the other ("stats and geology"). */
+  const split = (w: string[]): [C, C] | null => {
+    for (let k = 1; k < w.length; k++) {
+      if (numberOf(w[k])) continue; // a number belongs to the word before it
+      const a = prepared.filter((p) => namesOnly(p, w.slice(0, k)) !== "no");
+      const b = a.length === 1 ? prepared.filter((p) => namesOnly(p, w.slice(k)) !== "no") : [];
+      if (b.length === 1 && a[0] !== b[0]) return [a[0].c, b[0].c];
+    }
+    return null;
+  };
+  // the class he ends on: "geology, no wait, stats", "i meant stats", "stats, not geology", "not geology, stats"
+  const parts: { w: string[]; not: boolean }[] = [{ w: [], not: false }];
+  let back = false; // the last thing said takes it back
+  for (let i = 0; i < w.length; i++) {
+    const meant = w[i] === "i" && /^(meant|mean)$/.test(w[i + 1] ?? "");
+    if (meant || /^(no|nope|nah|wait|actually|sorry|oops|rather)$/.test(w[i])) {
+      back = /^(no|nope|nah|wait)$/.test(w[i]) || (back && !parts[parts.length - 1].w.length);
+      if (parts[parts.length - 1].w.length) parts.push({ w: [], not: false });
+      if (meant) i++;
+    } else if (/^(not|isnt)$/.test(w[i])) parts.push({ w: [], not: true });
+    else parts[parts.length - 1].w.push(w[i]);
+  }
+  const said2 = parts.filter((p) => p.w.length);
+  const reads = said2.map((p) => read(p.w));
+  if (reads.some((r) => r.kind === "other")) return { kind: "other" };
+  if (!parts[parts.length - 1].w.length && back) return { kind: "open" };
+  for (let i = said2.length - 1; i >= 0; i--) {
+    if (!said2[i].not) {
+      if (reads[i].kind !== "open") return reads[i];
+    } else if (reads[i].kind === "miss" && i === said2.length - 1) {
+      const two = split(said2[i].w);
+      if (two) return { kind: "class", course: two[1] };
+    }
+  }
+  return said2.some((p) => p.not) ? { kind: "miss", options: [] } : said2.length || back ? { kind: "open" } : { kind: "other" };
 }
 
 // ---------- conversation memory ----------

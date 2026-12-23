@@ -56,10 +56,11 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
   // ---------- workers ----------
   async function classes(text: string): Promise<Out> {
     const asked = await withRecentClass(env.portal, text);
-    let snap = await readClasses(env.portal, asked);
+    let snap = await readClasses(env.portal, asked, { said: text });
     // the same call the app's handler makes (main.ts "milo:classes-ask"): the words as said plus the class list
     // ride along as the fifth argument; the typed cast lets this compile before syllabusTurn declares it
     const turn = await (syllabusTurn as unknown as (portal: string, ask: string, snap: typeof snap, now: number, raw: { said: string; all: Course[] }) => ReturnType<typeof syllabusTurn>)(env.portal, asked, snap, Date.now(), { said: text, all: await allCourses() });
+    if (turn.say) return out("classes", turn.say); // the same line the app says when the class he named fits none
     let r = await answerClasses(turn.ask, snap, Date.now(), turn.parts);
     if (r.ok && r.data.needMore && !snap.all) {
       snap = await readClasses(env.portal, "all classes");
