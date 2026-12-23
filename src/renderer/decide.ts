@@ -331,13 +331,15 @@ const spokenWords = (text: string) =>
 const YES_WORDS = /^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/;
 /** The words that say yes to a waiting job. */
 export const JOB_YES = /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|turn (it|this) in|hand it in|send it|approved?)\b/;
-/** "No problem, go ahead": a yes that starts with a "no". */
-const NO_PROBLEM_GO = /^no (?:problem|worries)(?: at all)? (?:(?:please|just|and|you can) )*(?:yes|yeah|yep|sure|go ahead|go for it|do it|add it|save it|put it in|submit it)\b/;
+/** "No problem, go ahead": a yes that starts with a "no". Only when the whole line is the go-ahead: any other word
+ *  after it ("submit it tomorrow", "go ahead and cancel it") makes it no yes. */
+const GO = String.raw`(?:yes|yeah|yep|sure|(?:go ahead|go for it|do it|add it|save it|put it in|submit it)(?: (?:with (?:it|that)|(?:to|in|on) (?:my|the) calendar|my calendar|for me))?)`;
+const NO_PROBLEM_GO = new RegExp(String.raw`^no (?:problem|worries)(?: at all)?(?: (?:please|just|you can))* ${GO}(?: (?:and )?(?:just )?${GO})*(?: (?:please|thanks|thank you|now|right now|milo|i))*$`);
 /** The one yes-or-no rule, for the calendar and for a waiting job: a yes word in front, and nothing after it that
  *  refuses ("no") or puts it off ("later"). `yes` = the words that say yes to this question. (pure) */
 export function yesOrNo(text: string, yes = YES_WORDS): "yes" | "no" | "later" | null {
   const t = spokenWords(text);
-  if (!yes.test(t) && !NO_PROBLEM_GO.test(t)) return /^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t) ? "no" : null;
+  if (!yes.test(t) && !NO_PROBLEM_GO.test(sansHarmless(t))) return /^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t) ? "no" : null;
   const rest = sansHarmless(t);
   return REFUSED.test(rest) ? "no" : DELAYED.test(rest) ? "later" : "yes";
 }

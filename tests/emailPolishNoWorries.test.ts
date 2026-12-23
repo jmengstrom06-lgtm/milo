@@ -16,7 +16,9 @@ const NOT_YES = [
 ];
 describe("'no worries' plus a go-ahead", () => {
   it.each(OPEN.flatMap((o) => YES.map((y) => `${o}, ${y}`)))("yes: %s", (l) => {
-    expect(parseAnswer(l)).toBe("yes");
+    // (the calendar's answer is 6 words at most, for every yes: a longer one goes on to be read as a new line)
+    const words = l.replace(/^milo,? /i, "").split(/\s+/).length;
+    expect(parseAnswer(l)).toBe(words <= 6 ? "yes" : null);
     expect(yesOrNo(l, JOB_YES)).toBe("yes");
   });
   it.each(OPEN.flatMap((o) => NOT_YES.map((y) => `${o}, ${y}`)))("never a yes: %s", (l) => {
