@@ -12,10 +12,12 @@ import SketchView from "./SketchView";
 import ExamMapCard from "./ExamMapCard";
 import StudyDeck, { type StudyHandle } from "./StudyDeck";
 import { cleanProgress, type StudyProgress } from "./studyProgress";
+import { dayOf, mayGreet, miloWords, TODAY_ASK, todayWords } from "./todayText";
 import { ClassBar, ClassesEditor } from "./Classes";
 import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
 import { wantsClassGuide } from "../../main/classGuide";
 import type { MapTopic } from "../../main/examMap";
+import type { More } from "../../main/studyToday";
 import { topicKey } from "../../main/topicKey";
 import { startersFor } from "./subjects";
 import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
@@ -41,6 +43,8 @@ export type KitHandle = {
   saveToNotes: (body: string, title?: string) => Promise<void>;
   /** "my classes are stats, English comp, ..." (or no text: open the setup) */
   setupClasses: (text?: string) => void;
+  /** Today's questions for the next exam. No class: the one today's plan picks. size: 5, 12 or 40 minutes. */
+  today: (classId?: string | null, size?: number) => void;
 };
 
 /** "Uh, okay, can you please…" -> the actual words. */
@@ -82,6 +86,14 @@ const keepPlace = (s: OpenSet) => {
   window.milo.lib.save({ id: s.kept.libId, app: "study", title: s.set.title, data: { set: s.set, mode: s.mode, progress: s.kept.progress } }).catch(() => {});
 };
 const placeIn = (s: OpenSet): StudyProgress | null => cleanProgress(s.kept.progress, s.set.items.length, s.mode === "learn" && !!s.set.lesson?.points?.length);
+
+/** After the app started, and the once-a-day word about today's plan. (App's own heads-up about the week comes at 4.) */
+const GREET_AFTER = 6 * 60e3;
+/** The day he said it. */
+const toldToday = { get: () => localStorage.getItem("milo.todaySaid") ?? "", set: (day: string) => localStorage.setItem("milo.todaySaid", day) };
+/** A card, a panel, a lesson, a question of Milo's or a line of the student's is on screen: he doesn't bring up
+ *  something else, and his question never takes the place of another one. */
+const somethingOn = () => !!document.querySelector(".offer, .got-it, .kit-ring, .notebook, .rp, .rd, .wc, .hud, .gp, .lec, .mc, .fr, .ear-ring, .pf, .jb--planning, .jb--running, .jb--checking, [class^='lk'], [class^='bubble']");
 
 const KitHost = forwardRef<KitHandle, {
   style: React.CSSProperties;
@@ -343,13 +355,87 @@ const KitHost = forwardRef<KitHandle, {
     setLoading(null);
     const deck = openSet(r.data, m);
     setStudy(deck);
-    void file("study", r.data.title, { set: r.data, mode: m }, request)
+    fileSet(deck, request);
+  };
+  /** Into the library, under the task's class. What the student did in it before that is saved then too. */
+  const fileSet = (deck: OpenSet, request: string) =>
+    void file("study", deck.set.title, { set: deck.set, mode: deck.mode }, request)
       .then((libId) => {
         deck.kept.libId = libId;
         if (libId && deck.kept.waiting) keepPlace(deck);
       })
       .catch(() => {});
+  /** Today's 10: what is ready opens at once, and the questions still being made join the set that is open. */
+  const today = async (classId?: string | null, size?: number) => {
+    setEditClasses(null);
+    let id = begin("study", "Getting your questions ready");
+    let k = classId || null;
+    if (!k) {
+      const r = await window.milo.kit.studyToday(portalNow()).catch(() => null);
+      if (id !== req.current) return;
+      const plan = r?.ok ? r.plan : null;
+      if (!plan || plan.full) {
+        setLoading(null);
+        return void p.say(plan ? todayWords(plan) : r?.ok ? "I don't see an exam coming up. Tell me a topic and I'll quiz you on it." : "I couldn't plan today just now. Try again.");
+      }
+      k = plan.classId;
+      size = plan.minutes;
+    }
+    // the class is known: every answer counts for it (and its tab comes on, without the set it had open)
+    if (!(await startTask("study", "today's 10", () => {}, { classId: k })) || id !== req.current) return;
+    id = ++req.current;
+    const r = await window.milo.kit.startStudyToday(k, size).catch(() => ({ ok: false as const, text: "I couldn't get your questions ready. Try again." }));
+    if (id !== req.current) return;
+    setLoading(null);
+    if (!r.ok) {
+      setError(r.text);
+      return void p.say(r.text);
+    }
+    toldToday.set(dayOf(Date.now())); // (the student came by himself: no word about it later today)
+    const deck = openSet(r.data, "practice");
+    growing.current[r.data.id] = deck;
+    early.current.splice(0).forEach(grow);
+    setStudy(deck);
+    fileSet(deck, "today's 10");
   };
+  /** Sets that questions are still being made for, and questions that came before their set was open. */
+  const growing = useRef<Record<string, OpenSet>>({});
+  const early = useRef<More[]>([]);
+  const [, setGrown] = useState(0);
+  const grow = (m: More) => {
+    const deck = growing.current[m.id];
+    if (!deck) return void early.current.push(m);
+    if (m.done) delete growing.current[m.id];
+    if (!m.items.length) return;
+    deck.set.items.push(...m.items); // the same set, only longer: a new one would start the question on screen over
+    keepPlace(deck);
+    setGrown((n) => n + 1);
+  };
+  useEffect(() => window.milo.kit.onStudyTodayMore(grow), []);
+
+  // Once a day Milo brings it up himself: a card with Start and Later, and he says the line.
+  const appOpen = useRef<KitApp | null>(null);
+  appOpen.current = app;
+  const greet = useRef(async () => {});
+  greet.current = async () => {
+    if (toldToday.get() === dayOf(Date.now()) || appOpen.current || somethingOn()) return;
+    const [r, prefs, pause, job, lecture] = await Promise.all([window.milo.kit.studyToday(portalNow()), window.milo.prefs.get(), window.milo.pause.get(), window.milo.jobLast(), window.milo.lecture.now()]);
+    const working = !!lecture || ["planning", "running", "checking"].includes(job?.status ?? "");
+    const plan = r.ok ? r.plan : null;
+    if (!plan || !mayGreet({ now: Date.now(), lastDay: toldToday.get(), prefs, paused: pause.on, busy: working || !!appOpen.current || somethingOn(), plan })) return;
+    toldToday.set(dayOf(Date.now())); // (before he says it: never twice, whatever happens next)
+    p.ask?.(miloWords(plan), [{ label: "Start", run: () => void today(plan.classId, plan.minutes) }, { label: "Later", run: () => {} }]);
+    void p.say(miloWords(plan));
+  };
+  useEffect(() => {
+    const go = () => void greet.current().catch(() => {});
+    const first = window.setTimeout(go, GREET_AFTER);
+    const again = window.setInterval(go, 10 * 60e3);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(again);
+    };
+  }, []);
   /** A topic tapped on the Exam Map: practice on it, from its own files when it has any (main finds them). */
   const studyTopic = (classId: string, t: MapTopic) => {
     const request = `practice problems: ${t.name}`;
@@ -482,6 +568,7 @@ const KitHost = forwardRef<KitHandle, {
     }
     const meaningful = r && !/^(open |show |pull up |bring up )?(up )?(your |my |the )?(notes|study( deck)?|sketch( ?pad)?|sheet|spreadsheet|planner|pocket|kit|tool ?box|tools)( app)?$/i.test(r);
     setError(null);
+    if (a === "study" && TODAY_ASK.test(clean(r))) return void today();
     if (!meaningful) {
       req.current++;
       setLoading(null);
@@ -527,6 +614,7 @@ const KitHost = forwardRef<KitHandle, {
   };
   useImperativeHandle(ref, () => ({
     open,
+    today: (classId, size) => void today(classId, size),
     close: () => {
       req.current++;
       setLoading(null);

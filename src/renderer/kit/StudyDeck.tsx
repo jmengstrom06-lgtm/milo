@@ -246,6 +246,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
 
   const finish = () => {
     run.current++;
+    ended.current = set.items.length;
     keep({ finished: true });
     setFinished(true);
     refreshMastery();
@@ -263,6 +264,15 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
       keep({ i: i + 1 });
       setI(i + 1);
     } else finish();
+  };
+  /** Questions that came after the student was through all there were (a set of today that was still being made). */
+  const ended = useRef(set.items.length);
+  const added = finished ? set.items.length - ended.current : 0;
+  const goOn = () => {
+    const k = ended.current;
+    keep({ i: k, finished: false });
+    setFinished(false);
+    setI(k);
   };
   const markCard = (gotIt: boolean) => {
     if (!item) return;
@@ -362,7 +372,8 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
           </div>
         )}
         <div className="sd-actions">
-          {missed.length > 0 && <button className="kit-btn kit-btn--primary" onClick={() => onMore(`practice: ${missed.join(", ")}`, "practice")}>Practice what I missed</button>}
+          {added > 0 && <button className="kit-btn kit-btn--primary" onClick={goOn}>{added} more {added === 1 ? "is" : "are"} ready</button>}
+          {missed.length > 0 && <button className={`kit-btn ${added > 0 ? "" : "kit-btn--primary"}`} onClick={() => onMore(`practice: ${missed.join(", ")}`, "practice")}>Practice what I missed</button>}
           <button className="kit-btn" onClick={() => onMore(set.title, "practice")}>More problems</button>
           {!isTest && <button className="kit-btn" onClick={() => onMore(set.title, "test")}>Practice test</button>}
           <button className="kit-btn" onClick={() => onMore(set.title, "cards")}>Flashcards</button>

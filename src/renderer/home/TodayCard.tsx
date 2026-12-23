@@ -1,0 +1,198 @@
+// Today's 10 on Home base: the next exam, how long today is, what needs it, and Start. After the exam it asks once how it
+// went. Main decides everything (main/studyToday.ts); this only shows it. Nothing to study for: no card at all.
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Ready } from "../../main/studyPlan";
+import { barsOf, estimateWords, examCalled, readyWords, todayWords } from "../kit/todayText";
+
+type Reply = Extract<StudyTodayReply, { ok: true }>;
+type Due = { title: string; course: string; due_iso?: string; kind?: string };
+type Klass = { id: string; name: string; color: string };
+export type Today = { reply: Reply | null; score: (classId: string, exam: string, score: number | null) => Promise<string> };
+
+/** Today's plan, asked for again when the due list changes, when the student is back at this window, and now and then. */
+export function useToday(M: Window["milo"], portal: string, due: Due[] | null, on: boolean): Today {
+  const [reply, setReply] = useState<Reply | null>(null);
+  const items = useRef(due);
+  items.current = due;
+  const asked = useRef(0);
+  const load = useCallback(async () => {
+    const n = ++asked.current;
+    const r = await M.kit.studyToday(portal, (items.current ?? []).map(({ title, course, due_iso, kind }) => ({ title, course, due_iso, kind }))).catch(() => null);
+    if (n === asked.current && r?.ok) setReply(r);
+  }, [M, portal]);
+  useEffect(() => {
+    if (!on) return;
+    void load();
+    const again = () => void load();
+    const t = window.setInterval(again, 5 * 60e3);
+    window.addEventListener("focus", again);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener("focus", again);
+    };
+  }, [on, load, due]);
+  // while today's questions are being made, look again soon: the line about it goes when they are there
+  const building = !!reply?.building;
+  useEffect(() => {
+    if (!building || !on) return;
+    const t = window.setInterval(() => void load(), 8e3);
+    return () => window.clearInterval(t);
+  }, [building, on, load]);
+  const score = async (classId: string, exam: string, n: number | null) => {
+    const r = await M.kit.studyScore(classId, exam, n).catch(() => null);
+    if (!r?.ok) throw new Error(r?.text ?? "I couldn't keep that. Try again.");
+    return r.line;
+  };
+  return { reply, score };
+}
+
+/** Bars before "Show all". */
+const MOST = 6;
+
+export default function TodayCard({ today, classes, onStart }: { today: Today; classes: Klass[]; onStart: (classId: string, size: number) => void }) {
+  const [pressed, setPressed] = useState(false);
+  const [all, setAll] = useState(false);
+  // what was said about a score stays on screen, though main no longer asks
+  const [asked, setAsked] = useState<{ classId: string; exam: string; line: string } | null>(null);
+  useEffect(() => {
+    if (!pressed) return;
+    const t = window.setTimeout(() => setPressed(false), 20e3);
+    const back = () => setPressed(false);
+    window.addEventListener("focus", back);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("focus", back);
+    };
+  }, [pressed]);
+
+  const { plan, ready, estimate, ask, building } = today.reply ?? { plan: null, ready: [], estimate: null, ask: undefined, building: undefined };
+  const colorOf = (id: string) => classes.find((c) => c.id === id)?.color ?? "var(--purple)";
+  const nameOf = (id: string) => classes.find((c) => c.id === id)?.name ?? "";
+  const over = asked ?? (ask ? { ...ask, line: "" } : null);
+  if (!plan && !over) return null;
+
+  const bars = all ? ready : barsOf(ready, plan, MOST);
+  return (
+    <section className="hb-today hb-rise" aria-label="Study for your next exam">
+      {over && (
+        <ScoreRow
+          key={`${over.classId}|${over.exam}`}
+          name={examCalled(nameOf(over.classId), over.exam)}
+          color={colorOf(over.classId)}
+          line={over.line}
+          onScore={async (n) => setAsked({ classId: over.classId, exam: over.exam, line: await today.score(over.classId, over.exam, n) })}
+        />
+      )}
+      {plan && (
+        <div className="hb-td-plan">
+          <div className="hb-td-main">
+            <span className="hb-kicker">
+              <i className="hb-td-dot" style={{ background: colorOf(plan.classId) }} aria-hidden="true" />
+              NEXT EXAM
+            </span>
+            <h2>{plan.line}</h2>
+            <p>{todayWords(plan)}</p>
+            {!plan.full && (
+              <div className="hb-row">
+                {pressed ? (
+                  <span className="hb-td-wait" role="status">
+                    <span className="hb-spin" aria-hidden="true" />
+                    Getting your questions ready
+                  </span>
+                ) : (
+                  <>
+                    <button className="hb-primary" onClick={() => (setPressed(true), onStart(plan.classId, plan.minutes))}>
+                      Start
+                    </button>
+                    {plan.sizes.filter((s) => s !== plan.minutes).map((s) => (
+                      <button key={s} className="hb-ghost" aria-label={`Start with ${s} minutes`} onClick={() => (setPressed(true), onStart(plan.classId, s))}>
+                        {s} min
+                      </button>
+                    ))}
+                    {building && (
+                      <span className="hb-td-wait" role="status">
+                        <span className="hb-spin" aria-hidden="true" />
+                        Getting your questions ready
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="hb-td-side">
+            <ul className="hb-td-bars" aria-label="How ready you are, topic by topic">
+              {bars.map((r) => (
+                <Bar key={r.key} r={r} />
+              ))}
+            </ul>
+            {bars.length < ready.length && (
+              <button className="hb-link" onClick={() => setAll(true)}>
+                Show all {ready.length} topics
+              </button>
+            )}
+            {estimate && <p className="hb-td-guess">{estimateWords(estimate)}</p>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Bar({ r }: { r: Ready }) {
+  return (
+    <li className={r.score === null ? "new" : ""}>
+      <span className="hb-td-name" title={r.name}>
+        {r.name}
+      </span>
+      <span className="hb-td-bar" aria-hidden="true">
+        {r.score !== null && <i style={{ width: `${Math.max(3, r.score)}%` }} />}
+      </span>
+      <span className="hb-td-num">
+        {readyWords(r)}
+        {r.due && <em>due</em>}
+      </span>
+    </li>
+  );
+}
+
+/** "How did the midterm go?": a number or Skip, once. Then what was said and what came. */
+function ScoreRow({ name, color, line, onScore }: { name: string; color: string; line: string; onScore: (n: number | null) => Promise<void> }) {
+  const [v, setV] = useState("");
+  const [note, setNote] = useState("");
+  const n = Number(v.replace(/%\s*$/, ""));
+  const good = v.trim() !== "" && Number.isFinite(n) && n >= 0 && n <= 150;
+  const give = (x: number | null) => void onScore(x).catch((e: Error) => setNote(e.message));
+  return (
+    <div className="hb-td-score">
+      <span className="hb-kicker">
+        <i className="hb-td-dot" style={{ background: color }} aria-hidden="true" />
+        {name.toUpperCase()}
+      </span>
+      {line ? (
+        <h2 role="status">{line}</h2>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (good) give(n);
+          }}
+        >
+          <h2>
+            <label htmlFor="hb-td-score">How did it go?</label>
+          </h2>
+          <div className="hb-row">
+            <input id="hb-td-score" inputMode="decimal" autoComplete="off" maxLength={6} placeholder="Score" value={v} onChange={(e) => (setV(e.target.value), setNote(""))} />
+            <button className="hb-primary" disabled={!good}>
+              Save
+            </button>
+            <button type="button" className="hb-ghost" onClick={() => give(null)}>
+              Skip
+            </button>
+          </div>
+        </form>
+      )}
+      {note && <p role="status">{note}</p>}
+    </div>
+  );
+}

@@ -40,6 +40,7 @@ import { findAssignment } from "./assignmentMatch";
 import { undoChanges, type Change, type DocIO } from "./docAgent";
 import { runWebTask } from "./webagent";
 import { registerKit } from "./kitipc";
+import { prebuild } from "./studyToday";
 import { screenSeen, seenFromLocate } from "./taskClass";
 import { registerLibrary } from "./library";
 import { quitAfterTest, runSelfTest, selfTestOn } from "./selftest";
@@ -3069,6 +3070,12 @@ registerKit({
   windowTitle: () => frontWindow().then((w) => w.title),
   courses: (portal) => courses(portal),
 });
+// Today's 10 is built ahead: soon after the start, then looked at again now and then (a new day, a pause that is over, a
+// build that failed). prebuild() itself keeps to once a day.
+setTimeout(() => {
+  void prebuild();
+  setInterval(() => void prebuild(), 15 * 60e3);
+}, 90e3);
 
 // "Milo, look at my screen and find out when my next exam is": answer from the page text (Chrome) + a screenshot.
 ipcMain.handle("milo:screen-ask", async (_e, question: string) => {

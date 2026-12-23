@@ -4,7 +4,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { MapFile, MapTopic, StudentSaid } from "../../main/examMap";
 import { addedLine, dateLine, daysLeft, dayValue, fileLink, gapLine, lastCheck, mapIsOld, saidLine } from "./examMapText";
+import { estimateWords, readyWords } from "./todayText";
 import type { Klass } from "./types";
+import type { Estimate, Ready } from "../../main/studyPlan";
 
 type Reply = Extract<StudyMapReply, { ok: true }>;
 /** Topics shown before "Show all". */
@@ -88,6 +90,13 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
     show(await window.milo.kit.studyMap(cls.id));
   };
 
+  // how ready the student is for each topic, from the answers so far
+  const [known, setKnown] = useState<{ ready: Ready[]; estimate: Estimate } | null>(null);
+  useEffect(() => {
+    void window.milo.kit.studyReady(cls.id).then((x) => here.current && x.ok && setKnown(x)).catch(() => {});
+  }, [cls.id, r?.map]);
+  const started = !!known?.ready.some((x) => x.score !== null);
+
   const map = r?.map ?? null;
   const exam = map?.exam ?? null;
   const reading = busy && !!r?.on;
@@ -154,11 +163,12 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
         {topics.length > 0 && (
           <ul className="em-topics" aria-label={`What is on ${exam.name}`}>
             {topics.map((t) => (
-              <TopicRow key={t.key} t={t} site={r.site} off={map.blind === "off"} looking={unread} busy={reading} onStudy={() => onStudy(t)} onSkip={() => void say({ skip: [...r.skipped, t.key] })} />
+              <TopicRow key={t.key} t={t} ready={started ? known!.ready.find((x) => x.key === t.key) : undefined} site={r.site} off={map.blind === "off"} looking={unread} busy={reading} onStudy={() => onStudy(t)} onSkip={() => void say({ skip: [...r.skipped, t.key] })} />
             ))}
           </ul>
         )}
         {topics.length < map.topics.length && <button className="em-quiet" onClick={() => setAll(true)}>Show all {map.topics.length} topics</button>}
+        {known?.estimate && !edit && <p className="em-line em-guess">{estimateWords(known.estimate)}</p>}
         {!edit && !map.ask && !(unread && reading) && (
           <div className="em-foot">
             <p className="em-line">{map.blind === "off" ? "Class files are off. Turn them on to see what you have for each topic." : unread ? "I haven't read your class files yet." : gapLine(map, r.line)}</p>
@@ -211,16 +221,23 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
 }
 
 /** One topic: tap it to study it, tap a file to open it. */
-function TopicRow({ t, site, off, looking, busy, onStudy, onSkip }: { t: MapTopic; site: string; off: boolean; looking: boolean; busy: boolean; onStudy: () => void; onSkip: () => void }) {
+function TopicRow({ t, ready, site, off, looking, busy, onStudy, onSkip }: { t: MapTopic; ready?: Ready; site: string; off: boolean; looking: boolean; busy: boolean; onStudy: () => void; onSkip: () => void }) {
   const [more, setMore] = useState(false);
   const good = t.files.filter((f) => f.pieces.length);
   const list = good.length ? good : t.files;
   const gap = !off && !looking && !t.covered;
   return (
     <li className={`em-topic ${t.covered ? "em-topic--on" : ""}`}>
-      <button className="em-name" onClick={onStudy} title={saidLine(t)} aria-label={`Practice ${t.name}${off || looking ? "" : t.covered ? ", you have material for it" : ", nothing in your files yet"}`}>
+      <button className="em-name" onClick={onStudy} title={saidLine(t)} aria-label={`Practice ${t.name}${off || looking ? "" : t.covered ? ", you have material for it" : ", nothing in your files yet"}${ready ? `. ${ready.score === null ? "Not started" : `${ready.score} out of 100${ready.due ? ", due today" : ""}`}` : ""}`}>
         <span className={`em-dot ${looking && busy ? "em-dot--wait" : ""}`} aria-hidden />
         <span className="em-name__t">{t.name}</span>
+        {ready && (
+          <span className="em-ready" aria-hidden>
+            {ready.due && <em>due</em>}
+            {ready.score !== null && <i><b style={{ width: `${Math.max(3, ready.score)}%` }} /></i>}
+            <span>{readyWords(ready)}</span>
+          </span>
+        )}
         <svg className="em-go" viewBox="0 0 16 16" width="11" height="11" aria-hidden><path d="M5.5 2.5L11 8l-5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
       {!off && !(looking && !busy) && (

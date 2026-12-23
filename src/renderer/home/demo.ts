@@ -48,6 +48,18 @@ export function withDemo(real: Window["milo"]): Window["milo"] {
     { id: "x3", at: now - 26 * H, kind: "job", title: "Did: Turn in Discussion post: Week 11", detail: "with your yes", canUndo: false, noUndo: "Sites don't let anyone take back a submission.", proof: { level: "checked", how: "I checked the finished result on screen before calling it done." } },
     { id: "x4", at: now - 27 * H, kind: "email_draft", title: "Wrote an email to your professor: Extension request (in your drafts)", canUndo: true, proof: { level: "confirmed", how: "Gmail saved the draft." } },
   ];
+  const midterm = { classId: "d3", className: "Cell Biology", exam: "Biology Midterm 2", date: items[2].due_iso, days: 3, minutes: 12, sizes: [5, 12, 40], fits: true, full: false, count: 10 };
+  const today: StudyTodayReply = {
+    ok: true,
+    plan: { ...midterm, line: "Biology Midterm 2 in 3 days", focus: "Enzyme kinetics and Cell signaling need it most.", topics: [{ key: "enzyme kinetics", name: "Enzyme kinetics", count: 6, why: "due" }, { key: "cell signaling", name: "Cell signaling", count: 4, why: "weak" }] },
+    ready: [
+      { key: "membranes", name: "Membranes", score: 84, due: false, answers: 14, missed: false },
+      { key: "enzyme kinetics", name: "Enzyme kinetics", score: 38, due: true, answers: 11, missed: true },
+      { key: "cell signaling", name: "Cell signaling", score: 57, due: false, answers: 8, missed: false },
+      { key: "respiration", name: "Respiration", score: null, due: false, answers: 0, missed: false },
+    ],
+    estimate: { low: 40, high: 65, answers: 33 },
+  };
   const steps: ((s: { say: string; action: string }) => void)[] = [];
   const echo: ((e: { kind: string; payload: unknown }) => void)[] = [];
   const answer = (text: string) => {
@@ -68,8 +80,8 @@ export function withDemo(real: Window["milo"]): Window["milo"] {
     ...real,
     d2lDue: () => P({ ok: true as const, items }),
     d2lCheck: () => P({ ok: true, signin: false, text: "", via: "chrome", chrome: true }),
-    kit: { ...real.kit, classes: () => P({ classes, active: null }), notes: () => P([{ id: "dn1", title: "Enzyme kinetics", course: "Cell Biology", body: "Enzyme kinetics\n\n⚠️ THE PROFESSOR FLAGGED (likely on the exam)\n• Know Vmax and Km cold\n• One question reads a Lineweaver-Burk plot\n", created: now - 2 * D, updated: now }]) },
-    home: { ...real.home, grades: () => P([{ name: "Intro to Statistics", grade: 88.4 }, { name: "American Writers", grade: 92.1 }, { name: "Cell Biology", grade: 84.7 }]), onEcho: (cb: (e: { kind: string; payload: unknown }) => void) => (echo.push(cb), () => {}), route: (t: string) => answer(t), action: (a: { kind: string; item: { title: string } }) => answer(`${a.kind === "do" ? "Do" : "Start"} ${a.item.title}`) },
+    kit: { ...real.kit, classes: () => P({ classes, active: null }), studyToday: () => P(today), studyScore: () => P({ ok: true as const, line: "Demo: nothing is saved." }), notes: () => P([{ id: "dn1", title: "Enzyme kinetics", course: "Cell Biology", body: "Enzyme kinetics\n\n⚠️ THE PROFESSOR FLAGGED (likely on the exam)\n• Know Vmax and Km cold\n• One question reads a Lineweaver-Burk plot\n", created: now - 2 * D, updated: now }]) },
+    home: { ...real.home, grades: () => P([{ name: "Intro to Statistics", grade: 88.4 }, { name: "American Writers", grade: 92.1 }, { name: "Cell Biology", grade: 84.7 }]), onEcho: (cb: (e: { kind: string; payload: unknown }) => void) => (echo.push(cb), () => {}), route: (t: string) => answer(t), action: (a: { kind: string; item?: { title: string } }) => answer(a.item ? `${a.kind === "do" ? "Do" : "Start"} ${a.item.title}` : "Quiz me for my midterm") },
     activity: { ...real.activity, list: () => P(acts), undo: () => P({ ok: true, text: "Demo: nothing real to undo." }) },
     onTaskStep: (cb: (s: { say: string; action: string }) => void) => (steps.push(cb), () => {}),
     google: { ...real.google, status: () => P({ ready: true, connected: true, email: "sample.student@demo.edu" }) },

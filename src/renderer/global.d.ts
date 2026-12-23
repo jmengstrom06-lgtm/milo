@@ -41,6 +41,7 @@ declare global {
   type MiloClassAction = { kind: "none" } | { kind: "forecast"; course: string; letter: string; exam: string } | { kind: "open"; course: string; page: string } | { kind: "discussion"; course: string; topic: string } | { kind: "quiz_prep"; course: string; quiz: string };
   type MiloClassesResult = { ok: true; answer: string; rows: { label: string; value: string; note?: string }[]; course: string; action: MiloClassAction; url?: string } | { ok: false; text: string; signin?: boolean };
   type StudyMapReply = { ok: true; map: import("../main/examMap").ExamMap | null; on: boolean; first: boolean; line: string; site: string; mine: { key: string; title: string }[]; skipped: string[]; offline?: true } | { ok: false; text: string };
+  type StudyTodayReply = ({ ok: true } & import("../main/studyToday").Look) | { ok: false; text: string };
   type MiloDraft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[] };
   type MiloDraftResult =
     | { ok: true; draft: MiloDraft; course: string; topic: string; prompt: string; due: string | null; req: { minWords: number; replies: number }; already: boolean; repliesOnly?: boolean; url: string; voice: boolean; classNote?: string }
@@ -213,6 +214,14 @@ declare global {
         studyPieces: (classId: string, ids: string[]) => Promise<{ ok: true; text: string } | { ok: false; text: string }>;
         /** The page behind a receipt, from this Mac. */
         studyPiece: (classId: string, pieceId: string) => Promise<import("./kit/types").StudyPage | { ok: false; text: string }>;
+        /** Today's 10 (main/studyToday.ts). `due`: what the window already knows is due. `building`: today's set is being made. */
+        studyToday: (portal: string, due?: { title: string; course: string; due_iso?: string; kind?: string }[]) => Promise<StudyTodayReply>;
+        /** Today's questions for one class; the rest of them follow on onStudyTodayMore under the set's `id`. */
+        startStudyToday: (classId: string, size?: number) => Promise<import("./kit/types").Res<import("./kit/types").StudySet & { id: string; classId: string }>>;
+        onStudyTodayMore: (fn: (m: import("../main/studyToday").More) => void) => () => void;
+        /** How the exam went; null: skipped. */
+        studyScore: (classId: string, exam: string, score: number | null) => Promise<{ ok: true; line: string } | { ok: false; text: string }>;
+        studyReady: (classId: string) => Promise<{ ok: true; ready: import("../main/studyPlan").Ready[]; estimate: import("../main/studyPlan").Estimate } | { ok: false; text: string }>;
         onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => () => void;
         parseClasses: (text: string, useScreen: boolean) => Promise<import("./kit/types").Res<{ classes: { name: string; code?: string; subject: import("./kit/types").Subject }[]; say: string }>>;
       };
@@ -333,14 +342,15 @@ declare global {
       home: {
         open: () => Promise<void>;
         route: (text: string) => void;
-        action: (a: { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } }) => void;
+        action: (a: { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number }) => void;
         talk: () => void;
         grades: (portal: string, fresh?: boolean) => Promise<{ name: string; grade: number | null }[]>;
         onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => () => void;
         onD2lState: (fn: (s: { ok: boolean }) => void) => () => void;
         echo: (kind: string, payload: unknown) => void;
         onRouteText: (fn: (text: string) => void) => () => void;
-        onAction: (fn: (a: { kind: string; item: { title: string; course: string; due: string } }) => void) => () => void;
+        /** (classId and size: only with "study_today", which has no item) */
+        onAction: (fn: (a: { kind: string; item: { title: string; course: string; due: string }; classId?: string; size?: number }) => void) => () => void;
       };
       lecture: {
         start: (said: string, confirmed?: boolean) => Promise<{ id: string; course: string; startedAt: number; blocked?: "class" | "paused" | "ask"; classId?: string | null }>;

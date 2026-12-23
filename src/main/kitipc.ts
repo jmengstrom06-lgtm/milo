@@ -17,6 +17,8 @@ import { classFilesOn, firstUse, forgetIndex, indexClass, loadIndex, neverUsed, 
 import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { forgetMapsBut } from "./examMapStore";
 import { registerStudyMap } from "./studyIpc";
+import { forgetTodayBut } from "./studyToday";
+import { registerStudyToday } from "./studyTodayIpc";
 import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
@@ -263,6 +265,7 @@ export function registerKit(d: Deps) {
     for (const c of before) if (!saved.classes.some((x) => x.id === c.id)) forgetIndex(c.id);
     unfileMissing(saved.classes.map((c) => c.id)); // a removed class's work stays, just unfiled
     forgetMapsBut(saved.classes.map((c) => c.id)); // its exam map does not
+    forgetTodayBut(saved.classes.map((c) => c.id)); // nor the questions built from its files
     return saved;
   });
   ipcMain.handle("kit:class-active", (_e, id: string | null) => {
@@ -460,6 +463,7 @@ export function registerKit(d: Deps) {
     }
   });
   registerStudyMap(); // the Exam Map (studyIpc.ts)
+  registerStudyToday(); // Today's 10 (studyTodayIpc.ts)
   handle("kit:notes-ask", (_e, q: string) => askNotes(String(q ?? ""), load<Note[]>("notes.json", [])));
   handle("kit:note-export", (_e, n: Note) => {
     // Copy into Apple Notes (a real note the student keeps).

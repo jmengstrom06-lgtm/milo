@@ -65,6 +65,15 @@ contextBridge.exposeInMainWorld("milo", {
     removeStudyFile: (classId: string, key: string) => ipcRenderer.invoke("kit:study-file-remove", classId, key),
     studyPieces: (classId: string, ids: string[]) => ipcRenderer.invoke("kit:study-pieces", classId, ids),
     studyPiece: (classId: string, pieceId: string) => ipcRenderer.invoke("kit:study-piece", classId, pieceId),
+    studyToday: (portal: string, due?: unknown[]) => ipcRenderer.invoke("kit:study-today", portal, due),
+    startStudyToday: (classId: string, size?: number) => ipcRenderer.invoke("kit:study-today-start", classId, size),
+    studyScore: (classId: string, exam: string, score: number | null) => ipcRenderer.invoke("kit:study-score", classId, exam, score),
+    studyReady: (classId: string) => ipcRenderer.invoke("kit:study-ready", classId),
+    onStudyTodayMore: (fn: (m: unknown) => void) => {
+      const h = (_e: unknown, m: unknown) => fn(m);
+      ipcRenderer.on("kit:study-today-more", h);
+      return () => ipcRenderer.removeListener("kit:study-today-more", h);
+    },
     onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => {
       const h = (_e: unknown, p: { classId: string; done: number; total: number }) => fn(p);
       ipcRenderer.on("kit:study-index-progress", h);

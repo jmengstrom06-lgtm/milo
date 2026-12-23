@@ -1342,6 +1342,13 @@ body,
 .em-topic--on .em-dot { border-color: #a78bfa; background: #a78bfa; }
 .em-dot--wait { animation: emWait 1.4s ease-in-out infinite; }
 @keyframes emWait { 50% { opacity: .3; } }
+/* how ready, next to the topic's name */
+.em-ready { flex: none; display: inline-flex; align-items: center; gap: 8px; font: 500 12px/1.4 -apple-system, "Inter", sans-serif; color: rgba(255,255,255,0.55); font-variant-numeric: tabular-nums; }
+.em-ready em { font-style: normal; font-weight: 600; color: #c4b5fd; }
+.em-ready i { width: 56px; height: 5px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; }
+.em-ready b { display: block; height: 100%; border-radius: 99px; background: #a78bfa; }
+.em-ready i + span { min-width: 17px; text-align: right; font-weight: 600; color: rgba(255,255,255,0.85); }
+.em-guess { color: rgba(255,255,255,0.78); }
 .em-files { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; padding-left: 19px; font-size: 12px; line-height: 1.5; min-width: 0; }
 .em-file { all: unset; min-width: 0; overflow-wrap: anywhere; border-radius: 4px; color: rgba(255,255,255,0.62); cursor: pointer; text-decoration: underline; text-decoration-color: rgba(255,255,255,0.22); text-underline-offset: 2.5px; }
 .em-file:hover { color: #fff; text-decoration-color: rgba(255,255,255,0.6); }

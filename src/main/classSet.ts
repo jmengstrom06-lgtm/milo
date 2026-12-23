@@ -18,7 +18,8 @@ import { within } from "./verify";
 /** A second reading that takes longer than this did not come: the set is shown, and says it was not double-checked. */
 const CHECK_MS = 45_000;
 
-function deps(k: Klass): ItemDeps {
+/** The real calls behind makeClassSet for one class. (studyToday.ts makes its sets with them too.) */
+export function itemDeps(k: Klass): ItemDeps {
   const allowed = () => classFilesOn(k.id) && !!classById(k.id);
   /** `still`: these words may not go out a second time once the switch is off. */
   const send = <T>(a: Ask, still: () => boolean) => callTool<T>(a.body, a.tool, still);
@@ -100,7 +101,7 @@ export function classRoad(q: { k: Klass | null; request: string; mode: Mode; cou
   return {
     road: "class",
     go: async () => {
-      const r = await makeClassSet(ask, deps(k));
+      const r = await makeClassSet(ask, itemDeps(k));
       return r.ok ? { ok: true, data: { ...r.data, classId: k.id } } : r;
     },
   };

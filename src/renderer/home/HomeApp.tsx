@@ -12,6 +12,7 @@ import ShareSheet, { type Moment } from "./Share";
 import { demoOn, setDemo, withDemo } from "./demo";
 import { WEEK_ASK } from "./weekFix";
 import WeekPanel from "./WeekPanel";
+import TodayCard, { useToday } from "./TodayCard";
 import { DEFAULT_KOKORO_VOICE, KOKORO_VOICES } from "../../main/models";
 
 // Home base talks to the Mac through M. In demo mode, reads come from a labeled sample student instead.
@@ -508,6 +509,7 @@ export default function HomeApp() {
     }
   }, [growth.level]);
   const examCls = exam ? classOf(exam.course) : null;
+  const today = useToday(M, portal, due, view === "today");
   useEffect(() => {
     if (!exam) return;
     const first = exam.course.split(" ")[0];
@@ -722,6 +724,7 @@ export default function HomeApp() {
                 sets={examSets}
                 hidden={duePending > 0 ? 0 : Math.max(0, thisWeek.length - 1)}
                 outfit={outfit}
+                weak={today.reply?.plan && today.reply.plan.classId === examCls?.id ? today.reply.plan.topics[0]?.name : undefined}
                 onSend={send}
                 onShowAll={() => setShowAll(true)}
               />
@@ -867,6 +870,8 @@ export default function HomeApp() {
                   </div>
                 </div>
               </div>
+
+              {!paused?.on && <TodayCard today={today} classes={classes.map((c) => ({ ...c, color: dotFor(c) }))} onStart={(classId, size) => M.home.action({ kind: "study_today", classId, size })} />}
 
               {online && welcomed && !dueErr && due && duePending === 0 && !thisWeek.length && (
                 <section className="hb-clear" aria-label="Nothing due this week">

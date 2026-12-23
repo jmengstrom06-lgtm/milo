@@ -8,6 +8,7 @@ import { dayAt, mapLine, type ExamMap, type StudentSaid } from "./examMap";
 import { loadMap, loadSaid, mapSite, refreshMap, remakeMap, saveSaid } from "./examMapStore";
 import { pieceById, whereLabel } from "./materialIndex";
 import { addOwnFile, OWN_KINDS, ownFiles, removeOwnFile } from "./ownFiles";
+import { prebuild } from "./studyToday";
 
 const NOT_YOURS = { ok: false as const, text: "I don't know that class." };
 const ownClass = (id: unknown): Klass | null => (typeof id === "string" ? classById(id) : null);
@@ -54,6 +55,7 @@ export function registerStudyMap(): void {
     };
     try {
       const { offline, ...map } = await refreshMap(typeof portal === "string" ? portal : "", k, { progress });
+      void prebuild(); // (the map may have an exam now that today's questions can be built for)
       return { ...reply(k, offline ? loadMap(k.id) : map), ...(offline ? { offline } : {}) };
     } catch (err) {
       bb("exam_map", "failed", { class: k.id, error: (err as Error).message.slice(0, 120) });
