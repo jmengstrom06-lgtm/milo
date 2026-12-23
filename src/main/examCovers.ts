@@ -84,7 +84,7 @@ function outUnits(whole: string, word: string): Units[] {
 
 // ---------- the object ----------
 const ENTRY = new RegExp(String.raw`^(?:(${WORDS})\.?\s*)?(\d{1,2}(?:\s*(?:-|–|—|to|through|thru)\s*(?:(?:${WORDS})\.?\s*)?\d{1,2})?)(?![\d%/]|[.:]\d|\s*(?:st|nd|rd|th|points?|pts|minutes|questions|percent)\b)`, "i");
-const NEXT_UNIT = new RegExp(String.raw`[\s,;]*(?:\b(?:and|plus)\s+|&\s*)?\b(?:${WORDS})\.?\s*\d`, "i");
+const NEXT_UNIT = new RegExp(String.raw`[\s,;]*(?:\b(?:and|plus)\s+|&\s*)?\b(?:${WORDS})\.?\s*\d|[,;]\s*(?:and\s+|&\s*)?\d{1,2}\s*[:–—-]\s*(?=\p{L})`, "iu");
 /** The units an object starts with, each with its own name when it has one: "Chapters 5 (Bonds), 6 (Stocks) and 7". The
  *  rest is what stands after them. */
 function unitList(text: string): { all: Units[]; topics: Topic[]; rest: string } {
@@ -128,8 +128,8 @@ function unitList(text: string): { all: Units[]; topics: Topic[]; rest: string }
       const body = after.replace(/^\s*[:–—-]\s*/, "");
       const next = body.search(NEXT_UNIT);
       const commas = cutAt(body, /[,;]/g);
-      if (next < 0 && !topics.length && commas.length > 1) {
-        rest = `: ${body}`; // "Chapter 5: torts, contracts, agency": the list of that one chapter
+      if (next < 0 && (shared || (!topics.length && commas.length > 1))) {
+        rest = `: ${body}`; // "Chapter 5: torts, contracts, agency", "chapters 5 & 6: torts, contracts": the list of all of them
         topics.push({ name: "", detail: "", units: u.units });
         return { all: merged(all), topics, rest };
       }
