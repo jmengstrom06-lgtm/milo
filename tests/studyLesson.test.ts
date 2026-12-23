@@ -42,7 +42,7 @@ describe("sectionsFor a study guide", () => {
     expect(new Set(r.sections.map((s) => s.key)).size).toBe(2);
   });
   it("odd headings: a heading with no points is left out, Windows line ends, spaces, no '#' in a title", () => {
-    const body = "Intro line\r\n\r\n##   Cost   flow  \r\n- first point\r\n\r\n## Nothing under me\r\n\r\n## Only sources\r\nSources: a.pdf\r\n\r\n### A smaller heading\r\n- deeper point\r\n## Last: (odd) one?\r\n- last point\r\nSources: Ch 6 Slides";
+    const body = "Intro line\r\n\r\n##   Cost   flow  \r\n- first point\r\n\r\n### A smaller heading\r\n- deeper point\r\n\r\n## Nothing under me\r\n\r\n## Only sources\r\nSources: a.pdf\r\n## Last: (odd) one?\r\n- last point\r\nSources: Ch 6 Slides";
     const titles = guide(body).sections.map((s) => s.title.replace(/\s+/g, " "));
     expect(titles[0]).toBe("Cost flow");
     expect(titles[titles.length - 1]).toBe("Last: (odd) one?");
