@@ -3,26 +3,37 @@
 // forms, word order and corrections are read here and nowhere else: a class named inside a request ("open my calc 7.3
 // homework") is classResolve.ts, which every other feature uses. Pure, deterministic, no AI call.
 
-import { ABBREV, GENERIC_NAME, MAX_CHARS, meansDept, near, NICK, NOT_INITIALS, NUM_WORD, prepare, words, type ClassLike, type Prepared } from "./classResolve";
+import { CODE_WORDS, GENERIC_NAME, MAX_CHARS, meansDept, near, NICK, NOT_INITIALS, NUM_WORD, prepare, words, type ClassLike, type Prepared } from "./classResolve";
 
 /** Words that may sit beside a class name in an answer to "which class?". */
 export const FILLER = new Set(["its", "it's", "it", "is", "for", "the", "my", "in", "on", "of", "and", "a", "class", "course", "content", "syllabus", "lab", "lecture", "one", "that", "i", "mean", "meant", "ok", "okay", "yeah", "yes", "um", "uh", "please", "thanks"]);
 /** Request words: alone (no other word of the class beside them) they ask for something, they don't name a class. */
 export const REQUEST = new Set(["quiz", "review", "study", "test", "exam", "homework", "grades", "notes", "lab"]);
 /** More words that change nothing about which class is meant. */
-const SMALL_TALK = new Set("milo so well like just think guess probably yep yup sure umm uhh hmm to or but this thats was with im talking about too would be duh lol professor prof".split(" "));
+const SMALL_TALK = new Set("milo so well just think guess probably yep yup sure umm uhh hmm to too or but thats would be professor prof".split(" "));
 const isFiller = (t: string) => FILLER.has(t) || SMALL_TALK.has(t);
 /** Words that ask for something, or start one: never (the start of) a class's name on their own. */
-const ASKING = new Set([...REQUEST, ..."quizzes tests exams grade hw midterm final finals assignment assignments essay paper project discussion post professor teacher due today tomorrow now next last first practice problems open play read write show stop drop call check what when where who how why any all new his her him has had can see me real free state states".split(" ")]);
-/** Short forms, and the words (or starts of words) of a class name they stand for. */
-const SHORT_FOR: Record<string, string[]> = { orgo: ["organic"], mgmt: ["management"], mktg: ["marketing"], acct: ["accounting"], stat: ["statist"], stats: ["statist"], behaviour: ["behavior"], beginner: ["beginning"], us: ["american", "united"], govt: ["government"], biz: ["business"] };
+const ASKING = new Set([...REQUEST, ..."quizzes tests exams grade hw midterm final finals assignment assignments essay paper project discussion post professor teacher due today tomorrow now next last first practice problems open play read write show stop drop call check what when where who how why any all new his her him has had can see me real free".split(" ")]);
+/** The short forms students use, each with the whole name words it stands for. Closed: no other cut-off word names a
+ *  class ("man" is not management, "cal" is not calculus). */
+const SHORT: Record<string, string[]> = Object.fromEntries(
+  `calc calculus|precalc precalculus|trig trigonometry|alg algebra|lin linear|diff differential|eq equations|prob probability|stat,stats statistics statistical
+  econ economics economic|micro microeconomics microeconomic microbiology|macro macroeconomics macroeconomic|acct accounting|fin finance financial|mktg marketing|mgmt management|biz business|org organizational organization organic|ops operations
+  psych,psy psychology|soc,socio sociology|anthro anthropology|crim criminal criminology|phil,philo philosophy|hist history|gov,govt government|poli political politics|geog geography
+  bio biology|chem chemistry|orgo organic|phys physics|physio physiology|anat anatomy|astro astronomy|geo geology geography|kines kinesiology|env environmental
+  comp composition computer|lit literature|eng,engl english|span spanish|comm,comms communication communications|info information|tech technical technology|sci science sciences|sys systems|lang language|civ civilization|dev developmental
+  intro introduction introductory|gen general|amer,am american|us american united|inter intermediate|elem elementary|beginner beginning|behaviour behavior`
+    .split(/\||\n/)
+    .map((line) => line.trim().split(" "))
+    .flatMap(([forms, ...full]) => forms.split(",").map((f) => [f, full]))
+);
+/** Everyday words, and short forms, that name a class only with "class", "for" or a second word of its name. */
+const EVERYDAY = new Set([...GENERIC_NAME, ..."gen intro us am amer org info tech sci sys lang civ dev inter elem beginner lin diff eq prob management system year college beginning united state states structures engineers concepts intermediate first financial organizational".split(" ")].filter((t) => t !== "history"));
 /** Two words for a department. */
 const TWO_WORDS: Record<string, string[]> = { polisci: ["posc", "pols"], politicalscience: ["posc", "pols"], compsci: ["cosc", "cs", "csc"], computerscience: ["cosc", "cs", "csc"] };
 /** Words for a subject, his or not: with nothing else but these, a line that fits no class was meant as an answer. */
-const SUBJECTS = new Set([...Object.keys(NICK), ...ABBREV, ..."french german italian latin greek chinese japanese arabic portuguese russian korean asl literature algebra geometry precalculus arithmetic art music dance theater theatre film drama design architecture nursing nutrition kinesiology engineering robotics programming coding business law government politics political science journalism advertising education humanities ethics logic culture genetics ecology environmental criminal justice health writing composition speech rhetoric ballet painting drawing ceramics pottery photography graphics ranching fashion".split(" ")]);
+const SUBJECTS = new Set([...Object.keys(NICK), ...Object.keys(SHORT), ..."french german italian latin greek chinese japanese arabic portuguese russian korean asl literature algebra geometry precalculus arithmetic art music dance theater theatre film drama design architecture nursing nutrition kinesiology engineering robotics programming coding business law government politics political science journalism advertising education humanities ethics logic culture genetics ecology environmental criminal justice health writing composition speech rhetoric ballet painting drawing ceramics pottery photography graphics ranching fashion".split(" ")]);
 const SUBJECT_END = /^\w{2,}(ology|onomy|istry|graphy|sophy|nomics|matics|metry)$/;
-/** Words that go with a subject: "world history", "gen chem", "intro to french". */
-const WITH_SUBJECT = /^(gen|beg|beginning|beginner|inter|intermediate|elementary|elem|introductory|organic|inorganic|linear|discrete|international|sci|european|asian|us|financial|managerial|business)$/;
 const NUMERAL: Record<string, string> = { i: "1", ii: "2", iii: "3", iv: "4", won: "1", to: "2", too: "2" };
 /** A number, said as a digit, a word or a roman numeral ("2", "two", "ii"); "" when it is not one for sure. */
 const numberOf = (t: string) => (/^\d+$/.test(t) ? t : /^i{2,3}$|^iv$/.test(t) ? NUMERAL[t] : NUM_WORD[t] ? String(NUM_WORD[t]) : "");
@@ -31,12 +42,8 @@ function nameWords(c: ClassLike): { words: string[]; level: string } {
   const digits = (n: string) => words(n).map((t) => (t === "one" ? t : numberOf(t) || (t === "i" ? "1" : t)));
   return { words: digits(c.name), level: digits(c.short || c.name).find((t, i) => i > 0 && /^\d$/.test(t)) ?? "" };
 }
-/** Is the said word this word of a class's name: the word, a plain typo of it, or the start of it (3 letters or more)? */
-function partOf(t: string, x: string): boolean {
-  if (/^\d/.test(t) || /^\d/.test(x)) return t === x;
-  const starts = SHORT_FOR[t] ?? [t.length > 3 ? t.replace(/s$/, "") : t];
-  return t === x || starts.some((s) => s.length >= 3 && x.startsWith(s)) || (!SHORT_FOR[t] && near(t, x, GENERIC_NAME.has(x))); // ("stats" is no slip of "states")
-}
+/** Is the said word this word of a class's name: the word, a short form of it, or a plain typo of it (6 letters or more)? */
+const partOf = (t: string, x: string) => (/^\d/.test(t) || /^\d/.test(x) ? t === x : SHORT[t] ? t === x || SHORT[t].includes(x) : near(t, x, GENERIC_NAME.has(x)));
 
 /** A class with its name read once, its section numbers ("the 055 one"), and what each said word is to it: which
  *  words of the name, and whether it means the department (looked up once per word, however often a line is tried). */
@@ -45,17 +52,17 @@ function readName<C extends ClassLike>(c: C): Named<C> {
   const p = { ...prepare(c), ...nameWords(c), sections: new Set(`${c.name} ${c.code ?? ""}`.match(/(?<!\d)\d{3}(?!\d)/g)) };
   const seen = new Map<string, { name: boolean[]; dept: boolean }>();
   const look = (t: string) => {
-    const was = seen.get(t) ?? { name: p.words.map((x) => partOf(t, x)), dept: t === p.subject || meansDept(t, p.subject) };
+    const was = seen.get(t) ?? { name: p.words.map((x) => partOf(t, x)), dept: (t === p.subject && !(CODE_WORDS.has(t) && !SHORT[t])) || meansDept(t, p.subject) };
     seen.set(t, was);
     return was;
   };
   return { ...p, look };
 }
 
-/** Do all these words name this class, and nothing else? A cut-off word only in the name's own order ("gen chem",
- *  never "chem gen"), with filler between; a word for its department, its initials or its course number may
- *  stand anywhere. "whole": every word of its name was said. `dept` false: a lab that has its lecture beside it, where a word for the
- *  department ("geology") means the lecture. */
+/** Do all these words name this class, and nothing else? In the name's own order ("gen chem", never "chem gen")
+ *  unless one is a whole word of it ("business calc"), with filler between; a word for its department, its initials
+ *  or its course number may stand anywhere. "whole": every word of its name was said. `dept` false: a lab that has
+ *  its lecture beside it, where a word for the department ("geology") means the lecture. */
 function namesOnly<C extends ClassLike>(p: Named<C>, w: string[], dept = true): "no" | "yes" | "whole" {
   const { words: own, level, sections, look } = p;
   const said = new Set<number>();
@@ -68,12 +75,10 @@ function namesOnly<C extends ClassLike>(p: Named<C>, w: string[], dept = true): 
     after = true;
     if (!ASKING.has(t) && !isFiller(t) && !/^\d{1,2}$/.test(t)) named = true;
   };
-  // (whole words and known short forms may also come out of order: "business calc", never "chem gen")
-  const known = (t: string) => !ASKING.has(t) && (ABBREV.has(t) || own.includes(t));
   let turned = false; // the words are out of the name's order
   const find = (t: string) => {
     const k = look(t).name.findIndex((hit, j) => hit && j >= at);
-    if (k >= 0 || !at || !known(t)) return k;
+    if (k >= 0 || ASKING.has(t)) return k;
     const back = look(t).name.indexOf(true);
     if (back >= 0) turned = true;
     return back;
@@ -81,7 +86,8 @@ function namesOnly<C extends ClassLike>(p: Named<C>, w: string[], dept = true): 
   for (let i = 0; i < w.length; i++) {
     const t = w[i];
     // "calc one", "calculus I", "comp to": a number only as the last thing said, right after the name
-    const last = w.slice(i + 1).every((x) => isFiller(x) && !/^(mean|meant|think|guess|the|its)$/.test(x));
+    const rest = w.slice(i + 1);
+    const last = rest.every(isFiller) && !/^(the|its|mean|meant|think|guess)$/.test(rest[0] ?? "") && (t === "one" || t === "i" || !rest.includes("think"));
     const soft = after && last && (t === "one" || t === "i" || t === "to" || t === "too" || t === "won") ? NUMERAL[t] ?? "1" : "";
     const n = soft || (t === "one" ? "" : numberOf(t));
     if (n) {
@@ -93,31 +99,30 @@ function namesOnly<C extends ClassLike>(p: Named<C>, w: string[], dept = true): 
       const k = n === p.num ? -1 : own.indexOf(n, at);
       if (n === p.num) named = after = true;
       else if (k >= 0) take(n, k);
-      else if (!soft || !isFiller(t) || (level && !(t === "one" && i === w.length - 1 && w.includes("the")))) return "no"; // ("the calc one" is no number)
+      else if (!soft || !isFiller(t) || (level && !(t === "one" && w.includes("the") && !rest.includes("class")))) return "no"; // ("the calc one" is no number)
       continue;
     }
-    // one word heard as two: "pre calc", "in query", "comp sci" for his COSC class
-    const pair = t.length > 1 && w[i + 1] && !numberOf(w[i + 1]) ? t + w[i + 1] : "";
-    const start = pair.length >= 6 ? own.findIndex((x, j) => j >= at && x.startsWith(pair)) : -1;
-    const k = isFiller(t) || start >= 0 ? -1 : find(t);
-    if (k >= 0) {
-      take(t, k);
-      continue;
-    }
-    const two = start >= 0 || pair.length < 6 ? start : find(pair);
-    if (two >= 0 || (dept && TWO_WORDS[pair]?.includes(p.subject))) {
-      if (two >= 0) take(pair, two);
+    // two words for the department, read first: "poli sci" for his American Politics; "pre calc" is one word
+    const next = w[i + 1] ?? "";
+    if (dept && TWO_WORDS[t + next]?.includes(p.subject) && !(look(t).name.includes(true) && look(next).name.includes(true))) {
       named = after = true;
       i++;
       continue;
     }
+    const k = isFiller(t) ? -1 : find(t);
+    const pair = k < 0 && t.length > 1 && next && !numberOf(next) && (t + next).length >= 6 ? find(t + next) : -1;
+    if (k >= 0 || pair >= 0) {
+      take(k >= 0 ? t : t + next, Math.max(k, pair));
+      if (pair >= 0) i++;
+      continue;
+    }
     const elsewhere = look(t).name.includes(true);
-    const initials = t.length >= 2 && t.length <= 4 && !NOT_INITIALS.has(t) && p.initials.includes(t);
-    if (dept && !elsewhere && (look(t).dept || initials)) named = after = true;
+    const initials = t.length >= 2 && t.length <= 4 && !NOT_INITIALS.has(t) && p.sig.length >= 2 && (t === p.initials || (p.sig.length >= 3 && p.initials.startsWith(t)));
+    if (dept && !elsewhere && (look(t).dept || initials || (t === p.subject && /^\d{3,5}$/.test(next)))) named = after = true;
     else if (isFiller(t)) after = false;
     else return "no";
   }
-  if (turned && !w.every((t) => isFiller(t) || known(t))) return "no";
+  if (turned && !w.some((t) => !isFiller(t) && own.includes(t) && !/^\d/.test(t))) return "no";
   return !named ? "no" : p.sig.every((x) => [...said].some((k) => own[k] === x)) ? "whole" : "yes";
 }
 
@@ -146,10 +151,11 @@ export function classAnswer<C extends ClassLike>(said: string, courses: C[]): Cl
     if (two) return { kind: "miss", options: two };
     // an answer all the same? "french", "calc 3", "MATH 10534", "for robotics", "the pottery class"
     const rest = w.filter((t) => !isFiller(t));
-    const subject = (t: string) => SUBJECTS.has(t) || SUBJECT_END.test(t) || /^\d{4,5}$/.test(t) || prepared.some((p) => t === p.subject || p.sig.some((x) => partOf(t, x)));
+    const subject = (t: string) => SUBJECTS.has(t) || SUBJECT_END.test(t) || (/^[a-z]/.test(t) && prepared.some((p) => p.look(t).dept || p.look(t).name.includes(true)));
     if (rest.some((t) => ASKING.has(t))) return { kind: "other" };
     const framed = rest.length <= 2 && (/\bfor( the| my)? \w+( \w+)?$/.test(w.join(" ")) || (/^(the|my)$/.test(w.find((t) => !isFiller(t) || t === "the" || t === "my")!) && /^(class|course)$/.test(w[w.length - 1])));
-    return framed || (rest.some(subject) && rest.every((t) => subject(t) || numberOf(t) || GENERIC_NAME.has(t) || WITH_SUBJECT.test(t))) ? { kind: "miss", options: [] } : { kind: "other" };
+    const code = /^[a-z]{2,5} \d{3,5}$|^\d{4,5}$/.test(rest.join(" "));
+    return framed || code || (rest.some(subject) && rest.every((t) => subject(t) || numberOf(t) || EVERYDAY.has(t))) ? { kind: "miss", options: [] } : { kind: "other" };
   };
   /** Two different classes, one after the other ("stats and geology"). */
   const split = (w: string[]): [C, C] | null => {
@@ -193,6 +199,14 @@ export function classAnswer<C extends ClassLike>(said: string, courses: C[]): Cl
     }
   }
   return said2.some((p) => p.not) ? { kind: "miss", options: [] } : said2.length || back ? { kind: "open" } : { kind: "other" };
+}
+
+/** Room talk, though every word is filler or could be a class's: "in calc", "on the bus", "earth", "business". ("the
+ *  earth class", "for business" are answers.) */
+export function roomTalk(said: string): boolean {
+  const w = words(said.slice(0, MAX_CHARS).replace(/\bin the (course )?content\b/i, " "));
+  const rest = w.filter((t) => !isFiller(t) && (!numberOf(t) || /^\d{3,5}$/.test(t)));
+  return w.some((t) => t === "in" || t === "on") || (rest.length === 1 && EVERYDAY.has(rest[0]) && !w.some((t) => t === "class" || t === "for"));
 }
 
 /** A reply to Milo's own line. To "Is it A?": a yes, or a no (the question is over). To "Which one: A or B?": the

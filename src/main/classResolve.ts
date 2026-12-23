@@ -54,10 +54,10 @@ const ITEM_IDENT_TOO = new Set(["reflection", "reflections", "journal"]);
 /** Subjects a student may name that aren't one of their classes: matched exactly, never "fixed" into one that is. */
 const OTHER_SUBJECTS = new Set("biology bio chemistry chem physics history economics econ sociology philosophy physiology anatomy astronomy spanish french german theology religion music art marketing finance accounting nursing nutrition kinesiology government theory state status statement reliable relief".split(" "));
 /** Department codes that are everyday words: only with a course number or "class" right after ("mark 30023"). */
-const CODE_WORDS = new Set("mark art arts film life data play read will game form busy span come".split(" "));
+export const CODE_WORDS = new Set("mark art arts film life data play read will game form busy span come".split(" "));
 /** Short forms students use for a word of a class name ("calc" for calculus). Only these count as the start of a
  *  name word: "mark" is not marketing, "market" is not marketing, "gene" is not general. */
-export const ABBREV = new Set("calc precalc trig alg stat stats psych crim geo geol bio chem orgo ochem econ phys physio anat anthro poli philo hist astro micro macro kines acct mktg mgmt comp gov govt lit soc socio org intro".split(" "));
+const ABBREV = new Set("calc precalc trig alg stat stats psych crim geo geol bio chem orgo ochem econ phys physio anat anthro poli philo hist astro micro macro kines acct mktg mgmt comp gov govt lit soc socio org intro".split(" "));
 /** 2 to 4 letter words that are never initials. */
 export const NOT_INITIALS = new Set("is it in on at as an am be by do go he if me my no of oh ok or so to up us we hi ya yo im id rn lol pls idk tho the and but for you can".split(" "));
 /** Department words a student says -> the codes they mean. Exact words only (plus plain typos of the long ones):
@@ -187,18 +187,18 @@ export function meansDept(t: string, subject: string): boolean {
   const nick = NICK[t] ?? NICK[singular(t)] ?? (t.length >= 6 ? Object.entries(NICK).find(([k]) => k.length >= 7 && near(t, k, false))?.[1] : undefined);
   return !!subject && !!nick && nick.some((x) => x.toLowerCase() === subject);
 }
-/** "SPAN 10213" when his Spanish class is 10203: a department or class word followed by a full-length course number
- *  that is not the number of a class it names. The classes that word does name (maybe none), else null. A 4-digit
- *  number under 2100 is a year or a word count ("history 1945", "english 1000 word essay"), never a course here. */
-function otherCourse<C extends ClassLike>(prepared: Prepared<C>[], w: string[]): Prepared<C>[] | null {
+/** "SPAN 19999": a department or class word followed by a 5-digit course number that none of his classes has. The
+ *  classes that word does name (maybe none), else null. "$15000" and "15000 words" are no course numbers. */
+function otherCourse<C extends ClassLike>(prepared: Prepared<C>[], w: string[], said: string): Prepared<C>[] | null {
   for (let i = 1; i < w.length; i++) {
-    if (!/^\d{4,5}$/.test(w[i]) || (w[i].length === 4 && (Number(w[i]) < 2100 || /^words?$/.test(w[i + 1] ?? "")))) continue;
-    const t = w[i - 1];
+    const [t, n] = [w[i - 1], w[i]];
+    if (!/^\d{5}$/.test(n) || prepared.some((p) => p.num === n) || said.includes(`$${n}`) || UNIT.test(w[i + 1] ?? "")) continue;
     const named = prepared.filter((p) => t === p.subject || meansDept(t, p.subject) || p.sig.some((x) => !GENERIC_NAME.has(x) && (near(t, x, false) || (ABBREV.has(t) && x.startsWith(singular(t))))));
-    if ((named.length || NICK[t] || ABBREV.has(t)) && named.every((p) => p.num && p.num !== w[i]) && prepared.some((p) => p.num)) return named;
+    if ((named.length || NICK[t] || ABBREV.has(t)) && named.every((p) => p.num) && prepared.some((p) => p.num)) return named;
   }
   return null;
 }
+const UNIT = /^(words?|characters?|letters?|dollars?|bucks|steps?|points?|pages?|lines?|people|students|years?|miles?|times|percent)$/;
 
 /** How strongly the words name this class (0 = not at all), and how. */
 function scoreClass<C extends ClassLike>(p: Prepared<C>, w: string[]): { score: number; kind: MatchKind } {
@@ -352,7 +352,7 @@ export function resolveClass<C extends ClassLike>(said: string, courses: C[], op
     ask: course ? null : askFor(options.slice(0, 3)),
   });
 
-  const other = otherCourse(prepared, w);
+  const other = otherCourse(prepared, w, said);
   if (other) return { ...result(null, "none", 0, null, other.map((p) => p.c)), notTheirs: true };
   if (top && top.score >= SURE && rivals.length) {
     return result(null, "none", 0, null, [top, ...rivals].map((r) => r.p.c), true);

@@ -6,7 +6,7 @@
 
 import { log as bb } from "./blackbox";
 import { CALENDAR_BACK_DAYS, calendarAssignment, calendarDue, calendarRead, courses, d2lGet, D2L_LE as LE, d2lStatus, d2lStrip, matchCourse, myUserId, myUserIdQuiet, type CalendarDue, type Course } from "./d2l";
-import { classAnswer, FILLER, replyTo, REQUEST, type ClassAnswer } from "./classAnswer";
+import { classAnswer, FILLER, replyTo, REQUEST, roomTalk, type ClassAnswer } from "./classAnswer";
 import { asksSyllabus, dueAt, gradeLine, storeFacts, syllabusLookup } from "./lms/compute";
 import { syllabusSource } from "./syllabus";
 import { loadSyllabus, saveSyllabus } from "./syllabusStore";
@@ -772,12 +772,16 @@ function answerOf(said: string, all: Course[], shown: Course[] = []): ClassAnswe
   return a.kind === "miss" && n > MAX_MISS_WORDS ? { kind: "other" } : a;
 }
 /** Asked before each classes ask is read: a kept question got an answer that fits none of his classes, or two. The
- *  first time, the question stays (still 2 minutes from when it was asked) and this is Milo's whole reply; else null. */
+ *  first time, the question stays (still 2 minutes from when it was asked) and this is Milo's whole reply; else null.
+ *  Any line that is no answer ends the question here. */
 export function whichClassLine(portal: string, said: string, all: Course[], now: number): string | null {
   const pending = waiting(portal, now);
-  if (!pending || pending.missed || !all.length) return null;
-  const answer = answerOf(said, all);
-  if (answer.kind !== "miss") return null;
+  if (!pending || !all.length) return null;
+  const answer = answerOf(said, all, pending.shown);
+  const talk = roomTalk(said) && !(pending.shown?.length && replyTo(said, pending.shown));
+  if (answer.kind === "open" || (answer.kind === "class" && !talk)) return null;
+  pendingSyllabus = null; // anything else ends the question, but for one miss
+  if (answer.kind !== "miss" || talk || pending.missed) return null;
   const shown = answer.options.length ? answer.options : all.length === 1 ? all : [];
   pendingSyllabus = { ...pending, missed: true, shown };
   // (short to say: more than 4 classes are not read out)
