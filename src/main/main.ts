@@ -74,7 +74,7 @@ import { chooseTopic, discussionPlan, draftDiscussion, requirementsOf, toHtml, t
 import { classMem, forgetClassContext, guessedClassLine, namesOtherClass, pickD2lClass, withRecentClass } from "./classPick";
 import { draftHolder, type OpenDraft } from "./classResolve";
 import { askedWhichClass, convo, draftReplaceAsk, resolveTurn, routeLine, wantsReplace } from "./convoState";
-import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusFor, type DueResult } from "./classData";
+import { dueRead, forgetClasses, SLOW_D2L, gradeAnswer, readClasses, syllabusTurn, type DueResult } from "./classData";
 import { answerClasses } from "./classesAsk";
 import { prepQuiz } from "./quizPrep";
 import { openAssignment, type OpenedAssignment } from "./assignmentOpen";
@@ -2064,10 +2064,12 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
   try {
     const asked = await withRecentClass(portal, ask);
     let snap = await readClasses(portal, asked, { fresh: !!q.fresh });
-    let r = await answerClasses(asked, snap, Date.now(), await syllabusFor(portal, asked, snap)); // a syllabus question reads the syllabus itself
+    const all = await courses(portal).catch(() => null); // cached for 6 hours; a failed read just means the plain follow-up rule
+    const turn = await syllabusTurn(portal, asked, snap, Date.now(), all ? { said: ask, all } : undefined); // a syllabus question reads the syllabus itself
+    let r = await answerClasses(turn.ask, snap, Date.now(), turn.parts);
     if (r.ok && r.data.needMore && !snap.all) {
       snap = await readClasses(portal, "all classes", {});
-      r = await answerClasses(asked, snap);
+      r = await answerClasses(turn.ask, snap);
     }
     if (!r.ok) return { ok: false, text: r.text || "I couldn't read that. Try again." };
     const a = r.data;
@@ -2086,7 +2088,7 @@ ipcMain.handle("milo:classes-ask", async (_e, q: { ask: string; portal: string; 
       } else answer = `${answer} Which class should I open?`.trim();
     }
     if (course) classMem.note(course.id, null, course.short);
-    bb("classes", "answer", { ms: Date.now() - t0, classes: snap.classes.length, all: snap.all, action: a.action.kind, rows: a.rows.length, course: course?.short ?? null, followUp: asked !== ask });
+    bb("classes", "answer", { ms: Date.now() - t0, classes: snap.classes.length, all: snap.all, action: a.action.kind, rows: a.rows.length, course: course?.short ?? null, followUp: asked !== ask || turn.ask !== asked });
     track("classes_ask", { action: a.action.kind, all: snap.all, ms: Date.now() - t0 });
     return { ok: true, answer, rows: a.rows, course: course?.short ?? a.course, action: a.action, url };
   } catch (e) {
