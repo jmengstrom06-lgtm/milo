@@ -1,5 +1,5 @@
 // The saved Exam Map and its channels (spec S3): examMapStore.ts, the switch and class removal, kit:study-map,
-// -refresh, -say and kit:study-pieces. The real kitipc and stores; D2L faked at d2l.ts.
+// -refresh and -say. The real kitipc and stores; D2L faked at d2l.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import fs from "node:fs";
@@ -230,21 +230,9 @@ describe("the channels", () => {
     expect(store.loadSaid(K.id) ?? {}).toEqual({});
     expect(await call("kit:study-map-say", K.id, { date: "2027-02-22" })).toMatchObject({ ok: true }); // today counts
   });
-  it("kit:study-pieces gives the words of whole pieces, at most 12,000 characters", async () => {
-    const piece = (n: number) => ({ id: `/a.txt#p${n}`, file: "/a.txt", where: { kind: "part" as const, n }, text: `start${n} ${"word ".repeat(300)}end${n}` });
-    const pieces = Array.from({ length: 12 }, (_, i) => piece(i + 1));
-    cf.saveIndex({ v: 1, classId: K.id, at: NOW, more: 0, files: [{ key: "/a.txt", title: "A", path: "", url: "/a.txt", stamp: "s", at: NOW, status: "ok", why: "", pieces, units: [], source: "d2l" }] });
-    const r = await call("kit:study-pieces", K.id, ["/a.txt#p2", "nope#p1", ...pieces.map((p) => p.id)]);
-    expect(r.ok).toBe(true);
-    expect(r.text.length).toBeLessThanOrEqual(12000);
-    expect(r.text.length).toBeGreaterThan(9000);
-    for (let n = 1; n <= 12; n++) expect(r.text.includes(`start${n} `), `piece ${n} is whole`).toBe(new RegExp(`\\bend${n}\\b`).test(r.text));
-    cf.setClassFiles(K.id, false);
-    expect((await call("kit:study-pieces", K.id, ["/a.txt#p1"])).text ?? "").toBe("");
-  });
   it("a class that is not the student's is refused and nothing is read or kept", async () => {
     for (const bad of ["nope", "../classes", "", null]) {
-      for (const [ch, args] of [["kit:study-map", []], ["kit:study-map-refresh", [PORTAL]], ["kit:study-map-say", [{ date: "2027-03-10" }]], ["kit:study-pieces", [["a#p1"]]]] as const) {
+      for (const [ch, args] of [["kit:study-map", []], ["kit:study-map-refresh", [PORTAL]], ["kit:study-map-say", [{ date: "2027-03-10" }]]] as const) {
         expect(await call(ch, bad, ...args), `${ch} ${bad}`).toMatchObject({ ok: false });
       }
     }
@@ -253,7 +241,7 @@ describe("the channels", () => {
   it("the registry: the study tool owns the channels and has the step build_exam_map after index_materials", async () => {
     const { toolById, toolForChannel } = await import("../src/main/toolRegistry");
     const study = toolById("study")!;
-    for (const c of ["kit:study-map", "kit:study-map-refresh", "kit:study-map-say", "kit:study-file-add", "kit:study-file-remove", "kit:study-pieces"]) expect(toolForChannel(c), c).toBe(study);
+    for (const c of ["kit:study-map", "kit:study-map-refresh", "kit:study-map-say", "kit:study-file-add", "kit:study-file-remove"]) expect(toolForChannel(c), c).toBe(study);
     const steps = study.steps.map((s) => s.name);
     expect(steps[steps.indexOf("index_materials") + 1]).toBe("build_exam_map");
     expect(study.steps).toContainEqual({ name: "build_exam_map", writes: "none", needs: "none" });
