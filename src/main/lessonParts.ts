@@ -919,6 +919,10 @@ export class OpeningAsk {
   pending(now: number) {
     return !!this.ask && now - this.ask.at <= OPENING_WAIT_MS;
   }
+  /** When it was asked (0 = nothing asked). */
+  askedAt() {
+    return this.ask?.at ?? 0;
+  }
   /** Would this line answer the question? (a look, nothing changes) */
   answers(text: string, now: number) {
     return answersOpening(text, this.ask, now);

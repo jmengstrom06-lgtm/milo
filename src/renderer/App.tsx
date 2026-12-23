@@ -5,7 +5,7 @@ import { stitchCount } from "./newmilo/moments";
 import { divePlan, diveBoxAt, moveTime, type DivePlan } from "./newmilo/dive";
 import Notebook, { NotebookHandle } from "./Notebook";
 import { Ears, EarState } from "./ears";
-import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
+import { cardStep, chimeAllowed, mayConfirm, MISS_HINT, MissHint, namedByRoom, roomMay, showLiveWords, WakeFlow, type RouteHint } from "./listenFlow";
 import { controlWords, expectMsFor, followOpen, followUntilFor, handsFreeWanted, HANDS_FREE_IDLE_MS, migrateHandsFree, shouldAutoPause, type Control } from "./micPolicy";
 import { runTool, type RunCtx, type ToolHost } from "./runTool";
 import { splitPasted, WRITING_WORK, WRITING_VERB, Intent, canReplay, isBareGo, isFinishPaper, isReaction, parse, soundsUnfinished, stripGo, stripWake, FILL_IN, SHOW_ONLY, talkSpeedAsked, wholeRepeat } from "./commands";
@@ -47,7 +47,7 @@ import { askLine, askOrder, askQuestion } from "./askKind";
 import { CLEAR_AREA, isSure, LOCKIN_START, PICK_AREA, pickSpoken } from "./exact";
 import AreaPicker, { AreaFlash } from "./AreaPicker";
 import { aboutSection, onScreen, parseStudyNav, sayHeading, sectionAsk, sectionRef, type StudyThread } from "./studyNav";
-import { openReply, quietDrop, yesLike, type OpenReply, type OpenState } from "./openQuestions";
+import { answerLike, openReply, paperYes, quietDrop, yesLike, type OpenReply, type OpenState } from "./openQuestions";
 import { inOrder, namedOne, paceFrom, paceChoice, problemSet, QUEUE_LINES, queueVoice, spoken as spokenLabel, wantsAll, type Problem } from "./problemQueue";
 import { ClassesCard, DiscussionCard, EditsCard, QuestionsCard, SourcesCard, WorkPanel, type Work } from "./WritingCards";
 import { PaperPanel, type PaperState } from "./PaperPanel";
@@ -171,8 +171,14 @@ const DO_NEEDS_PRESS = "To have me do it, tap Do it for me, or press the mic and
 const PICK_HOW = "To pick one, tap it, or press the mic and say it.";
 /** A draft waits on an email address and the address has no press (B9): once per ask. */
 const ADDR_HOW = "To give the address, press the mic and say it.";
+/** A line with no name or press that is nothing he may take, on the mic he reopened (part C, C9). */
+const ROOM_HOW = "Press the mic to tell me something new.";
+/** ...that looks like the answer to a question he asked (C9): said once per question. */
+const ANSWER_HOW = "Press the mic to answer that.";
+/** A yes to a choice picks nothing (C6): he says the choices once more. */
+const CHOICES = { queue: "All of them nonstop, or one at a time?", offer: "Want help doing it, want me to do it, or teach it first?" };
 /** The paper review is up and an accept with no press comes (B6). */
-const PAPER_ACCEPT_HOW = "To accept it, press the mic and say yes.";
+const PAPER_ACCEPT_HOW = "Press Accept, or press the mic and say it.";
 /** The paper review is up and a save or an export with no press comes (B10). */
 const PAPER_DO_HOW = "To do that, press the mic and say it.";
 /** A task stopped at a sign-in and an "ok, I'm in" with no press comes (B7). */
@@ -1191,7 +1197,7 @@ export default function App() {
           bb("problem_set", { n: all.length, first: all[0].label, target: r.label, range, pace, area: !!r.area });
           const set = { list: all, i: 0, nonstop: true, mode: m, byVoice, waiting: false, first: r, area: !!r.area };
           if (pace) return void startProblems(set, pace === "all");
-          problemQ.current = { ...set, waiting: true, choosing: true };
+          problemQ.current = { ...set, waiting: true, choosing: true, askedAt: Date.now() };
           setBox(b);
           setOthers(r.others ?? []);
           setOffer({
@@ -1815,7 +1821,7 @@ export default function App() {
   };
 
   // ---- a set of problems: number order, nonstop or one at a time ----
-  type ProblemRun = { list: Problem[]; i: number; nonstop: boolean; mode: MiloMode; byVoice: boolean; waiting: boolean; choosing?: boolean; first: LookOk | null; area?: boolean };
+  type ProblemRun = { list: Problem[]; i: number; nonstop: boolean; mode: MiloMode; byVoice: boolean; waiting: boolean; choosing?: boolean; askedAt?: number; first: LookOk | null; area?: boolean };
   const problemQ = useRef<ProblemRun | null>(null);
   /** Work problem i of the set (the first one reuses what Milo already read, if it's the one he picked). */
   const problemsGo = (i: number) => {
@@ -1904,6 +1910,7 @@ export default function App() {
       return problemsGo(q.i + 1);
     }
     q.waiting = true;
+    q.askedAt = Date.now();
     setOffer({
       seen: `Done with ${spokenLabel(cur.label)}`,
       options: [
@@ -2181,6 +2188,14 @@ export default function App() {
     if (freeTextTold.current === at) return hintBubble(FREE_TEXT_HOW);
     freeTextTold.current = at;
     void say(FREE_TEXT_HOW).then(() => setBubble(null));
+  };
+  const roomTold = useRef(""); // the question he last said a hint for ("answer:<when it was asked>"): once each (part C)
+  /** A hint for a line that is not surely the student's: said once per `key`, then only shown. `then`: after it is said. */
+  const sayOnce = (key: string, msg: string, then?: () => void) => {
+    if (roomTold.current.split(" ").includes(key)) return hintBubble(msg);
+    roomTold.current = `${roomTold.current} ${key}`.slice(-400);
+    setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+    void say(msg, { aside: true }).then(() => (setBubble((b) => (b === msg ? null : b)), then?.()));
   };
   const offerHowTold = useRef(false); // he has said how to have him do it for this offer (B2: once per offer)
   const googleYesTold = useRef(false); // he has said how to send this draft / add this event (B5: once per draft)
@@ -5044,6 +5059,7 @@ export default function App() {
   // "and when is it due?", "what about calc", "no, the stats one", "yes" become the thing they point at, or Milo
   // asks which one. Then the words go on to the rules and the router as before.
   const turnChain = useRef<Promise<unknown>>(Promise.resolve());
+  const lastAskOnly = useRef(false); // the next line routed is the fixed yes / no to his last question (set just before, read at once)
   routeRef.current = (raw: string, spoken = true) => {
     if (!spoken) trustNow(); // typed or clicked: surely the student
     // "quit", "stop listening", "mute": answered at once (typed or said), never queued behind a slow turn
@@ -5054,6 +5070,8 @@ export default function App() {
     // (W2 round 17: handle's "this is his wait answer" for this exact line, taken now so no later line can use it)
     const waitAnswer = spoken && waitAnswerLine.current !== null && waitAnswerLine.current === raw;
     waitAnswerLine.current = null;
+    const lastOnly = lastAskOnly.current;
+    lastAskOnly.current = false;
     if (!spoken) {
       // typed: the request (and its timing marks, and its progress watch) starts here
       progress.current.stop();
@@ -5069,7 +5087,7 @@ export default function App() {
     // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
     // (W2 round 17: his wait answer never goes through convo.resolve: a "yes", "2" or "no" is graded as said, never
     // rewritten into Milo's own pending question)
-    turnChain.current = turnChain.current.then(() => (waitAnswer ? routeWaitAnswer(said, spoken, sure) : resolveAndRoute(said, spoken, sure))).catch(() => {});
+    turnChain.current = turnChain.current.then(() => (waitAnswer ? routeWaitAnswer(said, spoken, sure) : resolveAndRoute(said, spoken, sure, lastOnly))).catch(() => {});
   };
   /** His wait answer, carried from handle: routeNow's top check grades it on the carried flag (W2 round 17). */
   const routeWaitAnswer = (said: string, spoken: boolean, sure: boolean) => {
@@ -5080,7 +5098,7 @@ export default function App() {
       waitAnswerCall.current = false;
     }
   };
-  const resolveAndRoute = (said: string, spoken: boolean, sure: boolean) =>
+  const resolveAndRoute = (said: string, spoken: boolean, sure: boolean, lastOnly = false) =>
     window.milo.convo
       .resolve(said, portal || "", localQuestion())
       .catch(() => ({ kind: "none" as const }))
@@ -5100,6 +5118,8 @@ export default function App() {
             return void chooseHow({ title: r.item.title, course: r.item.course ?? "", due: r.item.due ?? "" }, spoken);
           }
         }
+        // (C8: an older question that is still open would take this yes / no in routeNow: it is not its answer)
+        if (lastOnly && r.kind === "none" && openReply(said, { ...openState(), lastSaid: "" })) return sayOnce(`answer:${saidDoneAt.current}`, ANSWER_HOW);
         routeNow(r.kind === "rewrite" ? r.text : said, spoken, sure);
       });
   /** A line routed again later (after a pause, after the step before it, or "continue") with the trust of the turn
@@ -6208,19 +6228,22 @@ export default function App() {
   };
   const lessonLineRef = useRef(lessonLineIn);
   lessonLineRef.current = lessonLineIn;
+  const lineStart = useRef(0); // when the mic's line being handled STARTED: a question takes only a line said after it (part C, C7)
   const openState = (): OpenState => ({
-    now: Date.now(),
+    now: lineStart.current || Date.now(),
     lastSaid: lastSaid.current,
     saidAt: saidDoneAt.current,
     saidStartAt: saidStartAt.current,
     freeAsk: freeAskAt(),
     opening: opening.current.pending(Date.now()),
-    queue: problemQ.current?.waiting ? { choosing: !!problemQ.current.choosing } : null,
+    openingAt: opening.current.pending(Date.now()) ? opening.current.askedAt() : 0,
+    queue: problemQ.current?.waiting ? { choosing: !!problemQ.current.choosing, at: problemQ.current.askedAt } : null,
     lesson: lessonRef.current && partCtl.current ? { multi: !!partCtl.current.multi, waiting: !!partCtl.current.waiting(), about: `${lessonRef.current.topic ?? ""} ${lessonText.current.slice(0, 900)}`, free: lessonFree.current } : null,
     walkAt: walkRef.current.open ? walkRef.current.at : 0,
     workedAt: workedAsk.current?.at ?? 0,
     offer: offerRef.current ? { at: offerRef.current.at, mode: offerRef.current.mode } : null,
     task: taskAsked(),
+    taskAt: taskAskAt.current,
     googleAt: pendingGoogle.current?.at ?? 0,
     feedAt: feedOfferRef.current?.at ?? 0,
     local: paperRef.current?.phase === "review",
@@ -6229,6 +6252,8 @@ export default function App() {
   answerOpenRef.current = (r, t) => {
     switch (r.q) {
       case "queue": return void problemSetAnswer(t);
+      case "choices": // (C6: nothing is picked; he says the choices once, and listens for the pick as when he first asked)
+        return sayOnce(`choices:${r.of === "queue" ? problemQ.current?.askedAt ?? 0 : offerRef.current?.at ?? 0}`, CHOICES[r.of], () => void listen());
       case "stop": return stopEverything();
       case "speed": return void setTalkSpeed(r.dir).then((line) => afterSpeedChange(line));
       case "repeat": return void say(lastSaid.current).then(() => setBubble(null));
@@ -6239,7 +6264,9 @@ export default function App() {
       case "task": return taskAnswer(r.yes, false); // (part B1: a yes never runs it)
       case "google": return void googleVoice(t, false); // (part B5: a yes never sends)
       case "feed": return void feedAnswer(t);
-      case "said": return routeAgain(r.yes ? "yes" : "no", true, false); // (one fixed word, never the line)
+      case "said": // (one fixed word, never the line; for his last question only, never an older one: C8)
+        lastAskOnly.current = true;
+        return routeAgain(r.yes ? "yes" : "no", true, false);
     }
   };
   const lessonDoor = (text: string, spoken: boolean, rt: MiloRoute | null, local: Intent, sure: boolean): boolean => {
@@ -6586,16 +6613,18 @@ export default function App() {
     // the "Got it" card is noted under that number; the line's words come back with the same number and carry that
     // text through take and handle to the go. A card that came or changed while the student talked, while the line
     // waited in the queue, or during its name check, is never what that line's "go" approves.
-    const shownAt = new Map<number, string>();
+    // (part C: with it, when the line started: that is when a question must already have been asked)
+    const shownAt = new Map<number, { text: string; at: number }>();
     e.onLineStart = (line) => {
       if (shownAt.has(line)) return;
-      shownAt.set(line, pendingRef.current?.text ?? "");
+      shownAt.set(line, { text: pendingRef.current?.text ?? "", at: Date.now() });
       if (shownAt.size > 16) shownAt.delete(shownAt.keys().next().value as number); // (lines that never came back)
     };
-    /** The card text noted when this line began ("" = none, or the start was never reported: the go approves nothing). */
-    const shownFor = (line?: number): string => {
-      if (!line) return "";
-      const t = shownAt.get(line) ?? "";
+    /** The card text noted when this line began ("" = none, or the start was never reported: the go approves nothing),
+     *  and when that was (0 = never reported: it answers nothing). */
+    const shownFor = (line?: number): { text: string; at: number } => {
+      if (!line) return { text: "", at: 0 };
+      const t = shownAt.get(line) ?? { text: "", at: 0 };
       shownAt.delete(line);
       return t;
     };
@@ -6626,7 +6655,7 @@ export default function App() {
     /** opened: the line came on a mic Milo opened to hear it ("once" mode, his own reopen included): it is for him,
      *  but only push-to-talk (the student's own press) or "Milo" heard makes it trusted (W2 round 9). */
     /** pendingShown: the card's text when this line began (shownFor), carried with the line to the go (W2 round 12). */
-    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean; opened?: boolean; pendingShown?: string };
+    type Heard = { wav: ArrayBuffer; text?: string; pushToTalk: boolean; forced: boolean; heardWake?: boolean; opened?: boolean; pendingShown?: string; startedAt?: number };
     const queued: Heard[] = []; // waiting utterances, in order (never drop any)
     e.onPause = (p) => setPause(p);
     e.onDebug = (ev, d) => window.milo.log("ears", ev, d);
@@ -6807,7 +6836,7 @@ export default function App() {
       }
       inFlight = true;
       try {
-        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake, h.opened, h.pendingShown);
+        await handle(h.wav, h.pushToTalk, h.forced, h.text, h.heardWake, h.opened, h.pendingShown, h.startedAt);
       } finally {
         inFlight = false;
         goAheadTurn.current = false;
@@ -6816,12 +6845,12 @@ export default function App() {
       }
     };
     e.onUtterance = (wav, pushToTalk, forced, heardWake, line) => {
-      const pendingShown = shownFor(line);
-      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown });
+      const { text: pendingShown, at: startedAt } = shownFor(line);
+      if (!testDeaf.current) take({ wav, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown, startedAt });
     };
     // Smart ears: the words are already transcribed (and Flux decided you were done).
     e.onTranscript = (text, pushToTalk, forced, wav, heardWake, line) => {
-      const pendingShown = shownFor(line);
+      const { text: pendingShown, at: startedAt } = shownFor(line);
       // the live words (if they were showing) turn solid: that's the whole line
       if (liveShown.current && text.trim()) {
         setLive(text.length > 140 ? "…" + text.slice(-140) : text);
@@ -6830,7 +6859,7 @@ export default function App() {
       } else setLive(null);
       liveShown.current = false;
       if (testDeaf.current) return;
-      take({ wav, text, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown });
+      take({ wav, text, pushToTalk, forced, heardWake, opened: e.mode === "once", pendingShown, startedAt });
     };
     // Your words, live, while you're still talking: only after a wake ("Milo" heard on this Mac in this line, or the
     // request said in the window it opened) or push-to-talk. Nothing for a line without a wake.
@@ -6856,7 +6885,7 @@ export default function App() {
         setTimeout(() => setLive(null), ms);
       }
     });
-    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false, opened = false, pendingShown = "") => {
+    const handle = async (wav: ArrayBuffer, pushToTalk: boolean, forced: boolean, already?: string, heardWake = false, opened = false, pendingShown = "", startedAt = 0) => {
       // Surely for Milo: push-to-talk, or "Milo" heard on this Mac. Anything else (a follow-up window, a barge-in)
       // may be someone else in the room: it can't open new windows, and its words stay out of the log.
       // The request said right after "Hey Milo" (the go-ahead window): it goes straight through, once. It has no
@@ -6904,7 +6933,9 @@ export default function App() {
         return;
       }
       let text = r.text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"'); // "What’s" -> "What's" so every command matches
-      const addressed = stripWake(r.text, true).woke;
+      // The mic he reopened by himself, no press, no name confirmed on this Mac: it could be anyone (part C)
+      const reopenedLine = opened && !trusted && !goAhead;
+      const addressed = reopenedLine ? namedByRoom(r.text) : stripWake(r.text, true).woke;
       // Only listening because he just spoke, and it sounds like room chatter, not you: let it go.
       // Right after his ding, a short answer ("not now", "do it for me") is for him, never background.
       // ...and an answer to his "teach it, or do it?" is for him too, with or without "Milo"
@@ -6970,17 +7001,36 @@ export default function App() {
         turnTrusted.current = false;
         return void lessonLineRef.current(text, "mac");
       };
+      // (part C) What a line that could be anyone may do is decided here, once, for every road below: roomMay.
+      const room = reopenedLine && !addressed;
+      lineStart.current = startedAt || 1; // (a start that was never reported answers nothing)
+      const asks = room && !waitingNow && !pendingRef.current ? openState() : null; // (a card up, or his check question: their own roads below)
+      const reply = asks ? openReply(text, openState()) : null;
+      const offWord = /^(?:(?:oh|ok|okay|no|um|uh|actually|just),? )*(?:never ?mind|forget it|scratch that|cancel(?: that| it)?|don'?t do (?:it|that))[.!]*$/i.test(text.trim());
+      const may = roomMay({
+        room,
+        other: !!reply || offWord || (room && quietDrop(text)),
+        at: startedAt,
+        command: lastCommand.current ? { text: lastCommand.current, at: lastCommandAt.current, sure: lastCommandSure.current } : null,
+        run: lastRun.current,
+        research: researchStart.current && { ...researchStart.current, text: researchStart.current.q },
+        card: pendingRef.current && { ...pendingRef.current, at: pendingRef.current.first ?? pendingRef.current.started },
+      });
+      /** (D4) A card finished by such a line runs by its countdown only when the router says it is harmless, like a line in
+       *  the go-ahead window: anything that changes something waits for the student's click or press. */
+      const cardAsks = () => void (room && pendingRef.current && (pendingRef.current.needsOk = true));
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
-      if (direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
+      if (may.join && direct && !addressed && !pendingRef.current && lastCommand.current && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
         // (W2 round 12: while he waits, an answer never joins: it goes on alone and is graded; a line with no name that
         // is not one never joins either: he says how, and nothing of it leaves this Mac)
         if (waitHold && !answersHim(text)) return waitRoad();
         if (!waitHold) {
-          const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${text}`.trim();
+          const joined = `${lastCommand.current.replace(/[\s,]*(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*)?$/i, "")} ${room ? stripGo(text) : text}`.trim();
           bb("joined_rest", { first: lastCommand.current.slice(0, 80), rest: text.slice(0, 80) });
           hush();
-          setPendingCmd(joined, true, trusted && lastCommandSure.current); // (sure only if both halves were)
+          setPendingCmd(joined, !room, trusted && lastCommandSure.current); // (sure only if both halves were)
+          cardAsks();
           return;
         }
       }
@@ -7068,7 +7118,7 @@ export default function App() {
         }
         text = w.rest;
       } else {
-        const sw = stripWake(text);
+        const sw = room ? { woke: false, rest: text } : stripWake(text);
         if (sw.woke && !sw.rest.replace(/[^a-z0-9]/gi, "")) {
           // Just "Milo." — he's listening, wait for the actual command.
           setMood("listening");
@@ -7092,7 +7142,8 @@ export default function App() {
       // (W2 round 13: the answer check reads the line with the name stripped: "Milo, go" is a go, never an answer)
       waitHold = waitingNow && (!trusted || answersHim(text));
       // E) "...never mind" / "cancel that" at the end cancels the whole thing.
-      if (/(never ?mind|forget it|scratch that|cancel( that| it)?|don'?t do (it|that))[.!]*$/i.test(text.trim())) {
+      // (part C: from a line that could be anyone only when that is all it says)
+      if (room ? offWord : /(never ?mind|forget it|scratch that|cancel( that| it)?|don'?t do (it|that))[.!]*$/i.test(text.trim())) {
         bb("cancelled_by_speaker", { text });
         if (pendingRef.current) cancelPending();
         else {
@@ -7110,7 +7161,7 @@ export default function App() {
       }
       // ---- You kept talking right after a research question started: add it to the question.
       const R = researchStart.current;
-      if (!pendingRef.current && !addressed && R && R.sure && Date.now() - R.at < 8000 && !isBareGo(text) &&
+      if (may.research && !pendingRef.current && !addressed && R && R.sure && Date.now() - R.at < 8000 && !isBareGo(text) &&
           /^(and|also|plus|but|with|about|in|for|especially|specifically|including|only|not)\b/i.test(text.trim()) && text.trim().split(/\s+/).length <= 15 &&
           !/^(close|stop|cancel|done|thanks|thank you|never ?mind|full ?screen|half|smaller|bigger|expand|shrink|make it|move|go to the|get out|open|launch)\b/i.test(text.trim())) {
         const q = `${R.q.replace(/[?.!\s]+$/, "")}. ${stripGo(text)}`;
@@ -7122,7 +7173,7 @@ export default function App() {
 
       // ---- You kept talking right after a command started: it was one long command. Stop, merge, restart.
       const LR = lastRun.current;
-      if (!pendingRef.current && !addressed && LR && Date.now() - LR.at < 15000) {
+      if (may.merge && !pendingRef.current && !addressed && LR && Date.now() - LR.at < 15000) {
         const tt = text.trim().toLowerCase().replace(/[.!?]+$/, "");
         const isStop = /^(stop|cancel|never ?mind|forget it|wait|hold on|pause)\b/.test(tt) && tt.split(/\s+/).length <= 4;
         const connects = /^(and|then|also|plus|after that|so|but|with|to|in|on|about|that|which|where|make|write|type|put|have it|and then)\b/.test(tt);
@@ -7150,7 +7201,8 @@ export default function App() {
             }
             runId.current++; // cancels a lesson/look that was starting
             hush();
-            setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
+            setPendingCmd(`${LR.text.replace(/[.!?]+$/, "")} ${stripGo(text)}`.trim(), !room && stripGo(text) !== text.trim(), trusted && LR.sure); // (sure only if both lines were)
+            cardAsks();
             return;
           }
         }
@@ -7199,43 +7251,50 @@ export default function App() {
         }
         // (B4: a line with no name or press may only finish the student's own unfinished sentence, in the first 8 s)
         const restOfSentence = !!P.sure && !!P.unfinished && Date.now() - (P.first ?? P.started) < 8000;
-        if (!trusted && !restOfSentence) {
+        if (!trusted && !(restOfSentence && may.card)) {
           bb("card_add_needs_name", { chars: text.length }); // (never the words; the card is not changed)
           return hintBubble(CARD_CHANGE_HOW);
         }
         const added = stripGo(text);
         bb("card_added", { was: P.text, added });
-        setPendingCmd(`${P.text} ${added}`.trim(), added !== text.trim(), !!P.sure && trusted); // ended with "go" -> run now (sure only if both lines were)
+        setPendingCmd(`${P.text} ${added}`.trim(), !room && added !== text.trim(), !!P.sure && trusted); // ended with "go" -> run now (sure only if both lines were)
         return;
       }
 
       followUntil.current = 0;
+      if (reopenedLine && !reply && !waitingNow && paperRef.current?.phase === "review" && paperYes(text)) {
+        // (C10: the paper review's yes, with or without his name in it: it writes nothing)
+        turnTrusted.current = false;
+        bb("paper_accept_needs_press", {});
+        return sayOnce(`paper:${paperRef.current.view?.id ?? ""}`, PAPER_ACCEPT_HOW);
+      }
       // A mic Milo reopened himself, no press, no "Milo" in the line: it could be anyone in the room. The line is tested
       // against the questions he has open right now (openQuestions.ts). One that answers goes ONLY to that question's
-      // own handler. Any other line starts nothing: no card, no router, no words kept. (A bare go: the block below.)
-      if (opened && !trusted && !goAhead && !addressed && !waitingNow) {
+      // own handler. Any other line starts nothing: no card, no router, no words kept, a bare go repeats nothing.
+      if (asks) {
         turnTrusted.current = false;
-        const r = openReply(text, openState());
-        if (r) {
-          bb("reopened_reply", { kind: r.q, chars: text.length }); // (a label key of the quiet log; never the words)
+        if (reply) {
+          bb("reopened_reply", { kind: reply.q, chars: text.length }); // (a label key of the quiet log; never the words)
           setBubble(null);
-          return void answerOpenRef.current(r, text.trim());
+          return void answerOpenRef.current(reply, text.trim());
         }
-        const freeAsk = freeAskAt();
-        if (freeAsk && yesLike(text)) {
+        setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+        if (asks.freeAsk && asks.freeAsk <= startedAt && yesLike(text)) {
           // (R2-2: a free-text ask is open: a room yes / ok / sure / do it is no answer to it. One fixed hint, the ask stays)
-          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
           bb("reopened_needs_name", { chars: text.length });
-          return void freeTextHint(freeAsk);
+          return void freeTextHint(asks.freeAsk);
         }
-        if (!isBareGo(text)) {
-          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
-          if (quietDrop(text)) return void bb("reopened_quiet", { chars: text.length });
+        // (C9: it looks like the answer to his question: never silence. Not while he is still talking: that would cut him off)
+        const question = asks.saidAt >= (asks.saidStartAt ?? 0) ? answerLike(text, asks) : 0;
+        if (question) {
           bb("reopened_needs_name", { chars: text.length });
-          setBubble(MISS_HINT);
-          setTimeout(() => setBubble((b) => (b === MISS_HINT ? null : b)), 7000);
-          return;
+          return sayOnce(`answer:${question}`, ANSWER_HOW);
         }
+        // (C4: a go repeats nothing)
+        if (isBareGo(text) && !(lastCommand.current && Date.now() - lastCommandAt.current < 60000)) return hintBubble("Tell me what to do first, then say go.");
+        if (!isBareGo(text) && quietDrop(text)) return void bb("reopened_quiet", { chars: text.length });
+        bb("reopened_needs_name", { chars: text.length });
+        return hintBubble(ROOM_HOW);
       }
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
       // A bare "go" with nothing waiting: redo the last command if it was recent.
