@@ -483,7 +483,8 @@ declare global {
       sweepFill: (item: SweepItem, opts?: { next?: boolean }) => Promise<{ ok: true } | Err>;
       studySection: (want: { name: string } | { after: string } | { before: string }, request: string, known: string[]) => Promise<{ ok: true; section: string; next: string | null; prev: string | null; headings: string[]; notes: string; box: MiloBox; lesson: MiloLesson } | { ok: false; why: string; headings: string[] }>;
       studyStop: () => Promise<void>;
-      scrollPage: (area?: MiloRect, up?: boolean) => Promise<{ ok: true; moved?: boolean } | Err>;
+      /** `once`: one scroll whatever it did (without it, a page that did not move is scrolled once more, longer) */
+      scrollPage: (area?: MiloRect, up?: boolean, once?: boolean) => Promise<{ ok: true; moved?: boolean } | Err>;
       build: (req: string) => Promise<boolean>;
       stopBuild: () => void;
       onBuild: (cb: (ev: { type: "code"; delta: string } | { type: "done"; title: string; html: string } | { type: "error"; text: string }) => void) => () => void;

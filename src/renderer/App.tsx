@@ -1800,7 +1800,7 @@ export default function App() {
       const mv = moves[k];
       if (mv !== "here") {
         // switching to up: first go back past where it started
-        const s = await window.milo.scrollPage(undefined, mv === "up").catch(() => null);
+        const s = await window.milo.scrollPage(undefined, mv === "up", true).catch(() => null);
         if (!s || !s.ok || s.moved === false) {
           if (mv === "down" && dir === "down") {
             dir = "up";

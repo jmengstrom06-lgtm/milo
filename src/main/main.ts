@@ -68,6 +68,7 @@ import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
 import { inArea } from "./sweepCore";
 import { PlaceMemory, type Place } from "./samePlace";
+import { areaPixels, moveOn, type Picture } from "./pageMove";
 import { onD2lState, recheckOnConnect, d2lOrigin, calendarFeedUrl, subscribePageUrl, d2lCheck, keepSignedIn, courses as d2lCourses, gradeSheet as d2lSheet, matchCourse as d2lMatch, links as d2lLinks, SignInNeeded, courses, matchCourse, discussionTopics, topicPosts, myUserId, postToTopic, deletePost, topicUrl, fileBase64, type Course, type DTopic, type DPost } from "./d2l";
 import { editPaper, undoEdits, citePaper, removeBlock } from "./writing";
 import { docIdFrom } from "./docEdit";
@@ -2505,8 +2506,7 @@ function placeItems(run: PlaceRun, shot: Shot, mouse: { x: number; y: number }, 
   const first = !run.looks++;
   if (show) qs.forEach((q, i) => typeof q.printed === "boolean" && (items[i].printed = q.printed));
   const read = qs.map((q, i) => ({ label: items[i].label, answer: String(items[i].answer), printed: items[i].printed, box: { x: q.box.x / k, y: q.box.y / k, width: q.box.width / k, height: q.box.height / k } }));
-  const pt = shot.pxPerPt;
-  const mask = { x: (mouse.x - shot.bounds.x - 16) * pt, y: (mouse.y - shot.bounds.y - 16) * pt, width: 32 * pt, height: 32 * pt };
+  const pt = shot.pxPerPt, mask = mouseMask(shot, mouse);
   run.typed ||= items.some((it) => it.kind !== "none");
   const gray = placeGray(shot.full);
   if (!show && run.typed && !first) return places.keep(gray, read, pt, mask);
@@ -2640,34 +2640,30 @@ ipcMain.handle("milo:scroll-top", async () => {
     overlay?.setFocusable(true);
   }
 });
-ipcMain.handle("milo:scroll-page", async (_e, frame?: ScreenRect, up?: boolean) => {
-  // Scroll ~60% of what Milo is looking at (the picked area / the work window / the screen), with the pointer
-  // over it so the right pane scrolls. Then compare: if nothing moved, that was the end of the page.
+/** The part of the screen he is working in: the frame the AI saw, the picked area, the work window, or all of it. */
+function scrollArea(frame?: ScreenRect): ScreenRect {
+  const display = screen.getPrimaryDisplay();
+  const ok = (b?: ScreenRect) => !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 40 && b.height > 40;
+  return (ok(frame) ? frame : null) ?? pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, display.bounds) ? workWindow.box : null) ?? display.workArea;
+}
+/** Around the mouse pointer, in the picture's pixels: what is there does not count when two pictures are compared. */
+function mouseMask(shot: Shot, mouse = screen.getCursorScreenPoint()) {
+  const pt = shot.pxPerPt;
+  return { x: (mouse.x - shot.bounds.x - 16) * pt, y: (mouse.y - shot.bounds.y - 16) * pt, width: 32 * pt, height: 32 * pt };
+}
+/** The page as it is now. Quiet: his card must not blink at every step (content protection keeps him out of the picture). */
+async function lookNow(): Promise<{ ok: true; pic: Picture<Shot> } | { ok: false; text: string }> {
+  const cap = await captureScreen(true);
+  return cap.ok ? { ok: true, pic: { shot: cap.shot, gray: placeGray(cap.shot.full), scale: cap.shot.pxPerPt, mask: mouseMask(cap.shot) } } : cap;
+}
+/** Milo's hands are on the page: his own window must not catch the click or the keys. */
+async function withHands<R>(work: () => Promise<R>): Promise<R | { ok: false; text: string }> {
   handsBusy++;
   overlay?.setFocusable(false);
   overlay?.blur();
   applyClickable();
   try {
-    const wa = screen.getPrimaryDisplay().workArea;
-    const ok = (b?: ScreenRect) => !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 40 && b.height > 40;
-    const area = (ok(frame) ? frame : null) ?? pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, screen.getPrimaryDisplay().bounds) ? workWindow.box : null) ?? wa;
-    const before = await captureScreen();
-    const cx = area!.x + area!.width / 2;
-    const cy = area!.y + area!.height / 2;
-    const amount = Math.max(150, area!.height * 0.55);
-    const native = await scrollAt(cx, cy, up ? -amount : amount);
-    // tell the homework memory how the page moved: which way, how far (a Page Down: not known), and where in the picture
-    const { bounds } = screen.getPrimaryDisplay(), pt = before.ok ? before.shot.pxPerPt : 1;
-    places.moved({ kind: up ? "up" : "down", ...(native ? { by: Math.round(amount) } : {}), area: { x: (area!.x - bounds.x) * pt, y: (area!.y - bounds.y) * pt, width: area!.width * pt, height: area!.height * pt } });
-    if (!native) {
-      await pressKeys("escape"); // older helper: keyboard (leave any text box so the page itself scrolls)
-      await pressKeys(up ? "pageup" : "pagedown");
-    }
-    await sleep(650);
-    const after = await captureScreen();
-    const moved = before.ok && after.ok ? changed(thumb(before.shot.full), thumb(after.shot.full)) : true;
-    bb("sweep", "scroll", { native, moved, up: !!up });
-    return { ok: true, moved };
+    return await work();
   } catch (err) {
     return { ok: false, text: (err as Error).message };
   } finally {
@@ -2675,7 +2671,35 @@ ipcMain.handle("milo:scroll-page", async (_e, frame?: ScreenRect, up?: boolean) 
     applyClickable();
     overlay?.setFocusable(true);
   }
-});
+}
+/** The wheel in the middle of the area, so that the right pane scrolls; an older helper only knows Page Up and Page Down. */
+async function wheel(area: ScreenRect, dy: number): Promise<boolean> {
+  if (await scrollAt(area.x + area.width / 2, area.y + area.height / 2, dy)) return true;
+  await pressKeys("escape"); // (leave any text box, so that the page itself scrolls)
+  await pressKeys(dy < 0 ? "pageup" : "pagedown");
+  return false;
+}
+ipcMain.handle("milo:scroll-page", (_e, frame?: ScreenRect, up?: boolean, once?: boolean) =>
+  withHands(async () => {
+    const area = scrollArea(frame);
+    const before = await lookNow();
+    if (!before.ok) return before;
+    const { bounds } = screen.getPrimaryDisplay(), box = (p: { scale: number }) => areaPixels(area, bounds, p.scale);
+    let native = true;
+    const r = await moveOn(
+      // tell the homework memory how the page moved: which way, how far (a Page Down: not known), and where in the picture
+      { look: lookNow, wait: sleep, scroll: async (dy) => (native = await wheel(area, dy)), told: (by) => places.moved({ kind: up ? "up" : "down", ...(by === undefined ? {} : { by }), area: box(before.pic) }) },
+      before.pic,
+      area.height,
+      box,
+      { up: !!up, once: !!once }
+    );
+    if (!r.ok) return r;
+    const moved = once ? r.moved : !r.ended;
+    bb("sweep", "scroll", { native, moved, up: !!up });
+    return { ok: true, moved };
+  })
+);
 
 // ---------- watch me work ------------------------------------------------------------------
 let lastThumb: Buffer | null = null;
