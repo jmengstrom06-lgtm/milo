@@ -221,6 +221,32 @@ describe("E3: a line on the go-ahead of a running command", () => {
   });
 });
 
+describe("E1: 30 s, by the room card's own clock", () => {
+  it.each(ROADS.flatMap((r) => [false, true].map((loud) => [r.name, loud ? "someone still talking for its first 8 s" : "a quiet room", loud] as const)))("%s road, %s: up at 29.7 s, gone at 30.3 s", async (name, _q, loud) => {
+    const phrase = "population of brazil";
+    const { w, from } = await up(road(name), phrase);
+    if (loud) w.env.earStateRef.current = "hearing";
+    await wait(8000);
+    w.env.earStateRef.current = "waiting";
+    await wait(21_700);
+    expect(holds(w, phrase), "29.7 s").toBe(true);
+    await wait(600);
+    expect(holds(w, phrase), "30.3 s").toBe(false);
+    expect(acts(w, from)).toEqual([]);
+  });
+  it.each(ROADS.map((r) => r.name))("%s road: a sentence the router already called harmless still waits (it was asked a moment ago)", async (name) => {
+    const { w, from, head, said } = await up(road(name), "population of brazil");
+    const known = evalApp("routeKnown", w.env, w.missing) as { current: Map<string, unknown> };
+    known.current.set(cardText(w)!.trim().toLowerCase(), { kind: "chat" });
+    await wait(29_000);
+    expect(acts(w, from), "nothing ran").toEqual([]);
+    expect(holds(w, "population of brazil")).toBe(true);
+    await wait(2000);
+    expect(holds(w, "population of brazil")).toBe(false);
+    expect(heardBy(w, said, head, from)).toEqual([]);
+  });
+});
+
 describe("E8: 6 s, and not 8", () => {
   const start = async (head: string, ageMs: number) => {
     const w = await cardWorld({ setup: harmless });
