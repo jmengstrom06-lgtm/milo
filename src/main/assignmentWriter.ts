@@ -649,7 +649,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   // and the made-up research process and invented company Jake found by hand)
   const leftover: string[] = [];
   const unchecked: string[] = [];
-  if (opts.selfCheck !== false) {
+  if (opts.selfCheck !== false && !yours.every(Boolean)) {
     tell("writing", "Checking it against the instructions…", undefined, { say: liveOn ? "Every part's written. Now I'm checking it against the instructions." : undefined });
     // the check itself can fail (an error, a timeout, an answer that can't be read): one more try, then the
     // student is told plainly which parts weren't checked. Never a silent pass (RC4).

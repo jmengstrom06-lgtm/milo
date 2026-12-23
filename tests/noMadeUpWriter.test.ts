@@ -84,6 +84,16 @@ describe("the part about the student's own process, not answered", () => {
   });
 });
 
+it("an assignment that is only about their process: one spot, nothing claimed unchecked", async () => {
+  const s = spec();
+  s.parts = [s.parts[1]];
+  const r = await writeToSpec("Reflect on your research process.", s, {}, { onProgress: () => {}, makeDoc: async () => ({ url: "doc://x" }) });
+  expect(writer).not.toHaveBeenCalled();
+  expect(r.texts).toHaveLength(1);
+  expect(r.texts[0]).toMatch(/^\[YOUR EXAMPLE:[^\]]*\]$/);
+  expect(r.checks.some((c) => /couldn't/i.test(c.label))).toBe(false);
+});
+
 describe("the net in the writer", () => {
   it("the made-up step in the ordinary part is highlighted and counted", async () => {
     const { r } = await run();

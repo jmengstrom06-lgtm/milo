@@ -40,7 +40,7 @@ export function asksOwnProcess(p: Asks): boolean {
   const heading = you(p.heading).replace(/^(?:part|section)?\s*\d*\s*[:.)-]\s*/i, "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   if (OWN_HEADING.test(heading) || asks(heading)) return true;
   const goal = you(p.goal);
-  if (PROCEDURE.test(heading) && YOU_DID.test(goal)) return true;
+  if (PROCEDURE.test(heading.split(":")[0].trim()) && YOU_DID.test(`${heading} ${goal}`)) return true;
   const tasks = goal.split(TASKS).filter((x) => x.trim());
   if (tasks.length && asks(tasks[0]) && tasks.every((x) => asks(x) || MORE_OF_IT.test(x))) return true;
   // the ask is in the required structure: only when that's all (or most of) what the part is
@@ -118,7 +118,7 @@ const NOT_DONE = [
   re(String.raw`\b(?:I|we)(?:'ve|\s+have)?\s+${LY}${PAPER_VERB}\b(?=[^.;]{0,40}\b${IN_PAPER}\b)`, "giu"),
   re(String.raw`\b(?:I|we)\s+have\s+${LY}(?:argued|shown|outlined)\b`, "giu"),
   re(String.raw`\bwe\s+(?:have\s+)?(?:covered|discussed|studied|learned|read|saw|talked about)\b(?=(?:\s+\p{L}+){0,4}?\s+(?:in|during|from|this) (?:this |our |the )?(?:class|course|lectures?|readings?|textbook|semester|week|unit|module)\b)`, "giu"),
-  re(String.raw`\bwe\s+(?:used to\b|once\s+|have\s+${LY}(?:long|known|come|become|seen|learned|grown|moved|evolved|limited)\b)`, "giu"),
+  re(String.raw`\bwe\s+(?:used to\b|once\s+|have\s+${LY}(?:long|known|come|become|reached|seen|learned|grown|moved|evolved|limited)\b)`, "giu"),
   re(String.raw`\bas (?:a|an) (?:society|nation|species|country|people|culture|civilization|field),?\s+we\b`, "giu"),
   // World War I ended, Phase I trials showed
   /\b(?:War|Phase|Type|Title|Class|Stage|Level|Section|Chapter|Article|Part|Division|Topic|Study|Experiment|Group|Model|Table|Figure|Appendix|Volume|Tier|Schedule|Elizabeth|Charles|James|Francis|Napoleon|Richard|Henry) I\b/g,
@@ -143,7 +143,7 @@ export function ownClaim(sentence: string, prev = ""): boolean {
 }
 
 // in a part the student answered, "I did" is their story; a sentence about the paper's own sources needs their word
-const ABOUT_SOURCES = /\b(?:(?:sources?|references|articles|studies|citations?|abstracts?|meta-analys[ie]s|literature)(?!\s+of\b|['’]s\b)|textbooks?|librarians?|page numbers|(?<!data )entr(?:y|ies)(?!-|\s+(?:fee|level|point|door)))\b/i;
+const ABOUT_SOURCES = /\b(?:(?:sources?|references|articles|studies|citations?|abstracts?|meta-analys[ie]s|literature)(?!\s+of\b|['’]s\b)|textbooks?|librarians?|page numbers|(?:this|these|the|each|every)\s+(?:\w+\s+)?entr(?:y|ies)(?!-|\s+(?:fee|level|point|door)))\b/i;
 const sourceClaim = (s: string, prev: string) => isProcess(s, prev) || (ownClaim(s, prev) && ABOUT_SOURCES.test(s) && !everyday(s));
 
 /** The sentences nothing stands behind. `said` is only the student's own words for this part (never the assignment's

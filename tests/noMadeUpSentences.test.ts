@@ -67,6 +67,7 @@ const MADE_UP = [
   "The feedback made me rethink my argument.",
   "My sources came mostly from the library.",
   "We've worked together since freshman year.",
+  "I spent most of the week on the leadership entry.",
   "I put the articles in a table and compared their samples.",
   "For this entry, I relied on the textbook and two articles.",
 ];
@@ -98,7 +99,11 @@ describe("a part with no answer", () => {
   it("a quote over two sentences is all the speaker's", () => expect(madeUpOwn('One nurse said, "I checked each chart. I never trusted the screen" (Kim, 2018).')).toEqual([]));
 });
 
+const KITCHEN = "I work at my uncle's restaurant. Last fall we ran out of inventory every Friday, so I started a paper checklist and asked each cook to count at 4pm. Waste dropped and my uncle was happy.";
+const KITCHEN_STORY = ["I sorted the orders by date before the shift.", "I used the checklist to track each source of waste.", "I drafted a new count sheet for the cooks.", "I found the source of the problem in the walk-in.", "I searched the storeroom for missing cases.", "I checked the references of two new cooks.", "I made an entry in the log each night.", "I revised the checklist after a week.", "We put the articles we no longer sold in storage."];
+
 describe("a part the student answered", () => {
+  it.each(KITCHEN_STORY.map((s) => [s]))("a work story with words that only sound like research: %s", (s) => expect(madeUpOwn(s, KITCHEN)).toEqual([]));
   for (const [said, theirs, added] of SAID) {
     it.each(theirs.map((s) => [s]))("theirs: %s", (s) => expect(madeUpOwn(s, said)).toEqual([]));
     it.each(added.map((s) => [s]))("added by the writer: %s", (s) => expect(madeUpOwn(s, said)).toEqual([s]));
@@ -128,6 +133,7 @@ describe("which part is the student's process", () => {
     p("Research Process Note", ""),
     p("Part 8: Research process note (250 words)", "Close the journal."),
     p("Procedure", "What you did, step by step."),
+    p("Procedure: what you did", "Write it step by step."),
     p("AI disclosure statement", "State the tools."),
     p("Closing note", "A short note on how the sources were found and checked."),
     p("My research process", "Explain where I searched."),
