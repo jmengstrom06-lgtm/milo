@@ -149,6 +149,8 @@ describe("milo:scroll-page knows when the page has ended (A2, A3)", () => {
     const titles = ["WHAT IS A TARIFF", "NAME A PUBLIC GOOD", "DEFINE SUNK COST", "WHO SETS THE RATE"];
     let n = 0;
     open(thin(titles[0]));
+    // nothing else on this screen changes: the flip is all there is to see
+    h.frame = () => ({ ...viewer(doc, { busy: 1 }), tag: "at:0" });
     h.onScroll = () => void (doc = thin(titles[++n]));
     for (let i = 1; i < titles.length; i++) expect((await scrollPage()).moved, titles[i]).toBe(true);
   }, 30_000);
