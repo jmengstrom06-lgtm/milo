@@ -125,9 +125,21 @@ describe("main.ts", () => {
     expect(asked.length, "the old picture was not sent again").toBe(old + 2);
     expect(got?.ok, "the old read is answered").toBe(false);
   }, 30_000);
-  it("R8: a new command tells main at once (closeOthers drops the pictures)", () => {
-    const app = fs.readFileSync("src/renderer/App.tsx", "utf8");
-    const body = app.slice(app.indexOf("const closeOthers = () => {"));
-    expect(body.slice(0, body.indexOf("\n  };"))).toMatch(/sweepDrop\(\)|stopTask\(\)/);
-  });
+  it("Z3/Z5: the AI request can be cancelled, and Stop or the run's end cancels it", async () => {
+    let signal: AbortSignal | undefined;
+    const answer = h.plan!;
+    for (const [run, how] of [["end", "milo:sweep-drop"], ["stop", "milo:task-stop"]] as const) {
+      h.plan = answer;
+      await first(run);
+      const look = await step();
+      h.plan = async (...a: any[]) => ((signal = a[5]?.signal), new Promise<never>(() => {}));
+      void read(look);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(signal, "sweepPlan gets a signal in its options").toBeInstanceOf(AbortSignal);
+      expect(signal!.aborted).toBe(false);
+      for (const f of h.listeners.get(how)!) f({});
+      expect(signal!.aborted, how).toBe(true);
+      signal = undefined;
+    }
+  }, 30_000);
 });

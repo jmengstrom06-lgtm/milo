@@ -256,10 +256,10 @@ export function brainTrouble(status: number, detail: string): string {
 
 /** The last error the AI service sent back (for the log and the benches). */
 export let lastApiError = "";
-async function callClaude(body: Record<string, unknown>): Promise<ApiOk<Block[]> | ApiErr> {
+async function callClaude(body: Record<string, unknown>, signal?: AbortSignal): Promise<ApiOk<Block[]> | ApiErr> {
   fixImageTypes(body);
   try {
-    const res = await anthropic({ model: model(), ...body });
+    const res = await anthropic({ model: model(), ...body }, signal);
     if (!res.ok) {
       const limit = await limitText(res);
       if (limit) return { ok: false, text: limit };
@@ -318,13 +318,14 @@ export function unwrapJsonFields<T>(out: T, schema: unknown): T {
   }
   return out;
 }
-async function callTool<T>(body: Record<string, unknown>, toolName: string): Promise<ApiOk<T> | ApiErr> {
+async function callTool<T>(body: Record<string, unknown>, toolName: string, signal?: AbortSignal): Promise<ApiOk<T> | ApiErr> {
   const rule = `Always respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
   // a system prompt given as blocks (e.g. one marked for caching) keeps its blocks; the rule goes last
   const sys = Array.isArray(body.system) ? [...(body.system as object[]), { type: "text", text: `\n\n${rule}` }] : `${body.system ?? ""}\n\n${rule}`;
   const schema = ((body.tools as { name?: string; input_schema?: unknown }[] | undefined) ?? []).find((t) => t.name === toolName)?.input_schema;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await callClaude({ ...body, system: sys });
+    if (signal?.aborted) return { ok: false, text: "Stopped." }; // (nobody waits for it any more: no second try)
+    const r = await callClaude({ ...body, system: sys }, signal);
     if (!r.ok) return r;
     const out = toolInput<T>(r.data, toolName);
     if (out) return { ok: true, data: unwrapJsonFields(out, schema) };
@@ -1420,7 +1421,7 @@ export async function sweepPlan(
   skip: string[],
   extra = "",
   name = "",
-  opts: { area?: boolean; show?: boolean } = {}
+  opts: { area?: boolean; show?: boolean; signal?: AbortSignal } = {}
 ): Promise<ApiOk<{ questions: SweepItem[]; more_below: boolean; next_button?: { x: number; y: number }; scroll_area?: { x: number; y: number; width: number; height: number } }> | ApiErr> {
   return callTool(
     {
@@ -1445,7 +1446,8 @@ What the student asked: "${extra}". If they say an answer is wrong or name quest
         },
       ],
     },
-    SWEEP_TOOL.name
+    SWEEP_TOOL.name,
+    opts.signal
   );
 }
 

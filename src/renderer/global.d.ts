@@ -482,7 +482,7 @@ declare global {
       sweepPlan: (skip: string[], extra?: string, name?: string, opts?: { run: string; show: boolean }) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect; /** the number of its picture */ look?: number; /** the window he is working in */ window?: MiloBox } | Err>;
       /** Showing answers (readThrough.ts): move the page and keep a picture, read a kept one, let one go (no number: all). */
       sweepStep: (to: "up" | "down" | "back" | "next", at?: unknown, area?: unknown) => Promise<{ ok: true; look: number; ended: boolean; travelled: number; nothingNew: boolean; home?: boolean; blank?: boolean } | Err>;
-      sweepRead: (look: number, extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | (Err & { busy?: boolean; limit?: boolean })>;
+      sweepRead: (look: number, extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | (Err & { busy?: boolean; limit?: boolean; dead?: boolean })>;
       sweepDrop: (look?: number) => void;
       /** The answer tags follow these questions (their boxes in the picture the AI read). None: nothing is followed any more. */
       tagsSet: (boxes: MiloBox[]) => Promise<{ ok: boolean }>;
