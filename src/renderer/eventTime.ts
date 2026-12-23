@@ -58,9 +58,11 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
   };
 
   // ---- which day ----
+  let noSuchDay = false; // "the 32nd"
   const byDate = (month: number | null, date: number) => {
     const d = new Date(today.getFullYear(), month ?? today.getMonth(), date);
     if (d < day(0)) month === null ? d.setMonth(d.getMonth() + 1) : d.setFullYear(d.getFullYear() + 1);
+    if (d.getDate() !== date || (month ?? 0) > 11) noSuchDay = true;
     return d;
   };
   const days = [
@@ -91,9 +93,9 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
   const times = take(/\b(\d{1,2})(?::(\d\d))?(?: ([ap]m))?\b(?![:/])/g, (m) => ({ h: +m[1], m: +(m[2] ?? 0), ap: m[3] ?? "" }));
   const part = /\bmorning\b/.test(s) ? "am" : /\b(?:afternoon|evening|night)\b/.test(s) ? "pm" : "";
   const shift = /\b(?:earlier|sooner|later|hours?|minutes?|mins?|before|after|until|till|between|quarter|half|past)\b/.test(s);
-  const vague = /\b(?:another|different|other|new|change|switch|move|wrong|better)\b.*\b(?:time|day|date|hour)\b|\b(?:next|this) (?:week|month)\b|\bweekend\b|\bsometime\b|\b(?:earlier|sooner)\b|\b(?:hours?|minutes?|mins?|days?|weeks?) later\b|\bin (?:an?|half an|\d+|#|a few|a couple(?: of)?) (?:hours?|minutes?|mins?|days?|weeks?)\b/.test(s);
+  const vague = /\b(?:another|different|other|new|change|switch|move|wrong|better)\b.*\b(?:time|day|date|hour)\b|\b(?:next|this) (?:week|month)\b|\bweekend\b|\bsometime\b|\b(?:half|quarter) (?:past|after|to|till)\b|\b(?:earlier|sooner)\b|\b(?:hours?|minutes?|mins?|days?|weeks?) later\b|\bin (?:an?|half an|\d+|#|a few|a couple(?: of)?) (?:hours?|minutes?|mins?|days?|weeks?)\b/.test(s);
   if (!days.length && !times.length && !part && !vague && !/\d/.test(s)) return null;
-  if (new Set(days.map((d) => d.getTime())).size > 1) return ASK_DAY;
+  if (noSuchDay || new Set(days.map((d) => d.getTime())).size > 1) return ASK_DAY;
   if (vague && !times.length) return /\b(?:day|date|days|weeks?|weekend|month)\b/.test(s) ? ASK_DAY : ASK_TIME;
   const one = times[0];
   if (/\d/.test(s) || shift || times.some((t) => t.h !== one.h || t.m !== one.m || t.ap !== one.ap) || isNaN(old.getTime())) return ASK_TIME;
@@ -107,7 +109,9 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
     let hour = one.h;
     if (ap && hour <= 12) {
       if (hour === 12 && !one.ap) return ASK_TIME; // ("12 tonight")
-      hour = (hour % 12) + (ap === "pm" ? 12 : one.h === 12 ? 24 : 0); // (midnight ends the day it is said of)
+      // (midnight ends the day it is said of, but the proposed midnight said again is that one)
+      const again = !allDay && !old.getHours() && on.toDateString() === old.toDateString();
+      hour = (hour % 12) + (ap === "pm" ? 12 : one.h === 12 && !again ? 24 : 0);
     } else if (hour >= 1 && hour <= 12) {
       // no am or pm: the same half of the day as the proposed time when it is that hour, else the nearest one that is
       // still ahead and not in the small hours. He says which it is when he asks.

@@ -41,12 +41,15 @@ const MAIL_SITE = new RegExp(
 );
 // (a window's title when its address can't be read: it ENDS in the mail site's name, or, on a school's own Gmail, in
 // "jake@tcu.edu - Texas Christian University Mail")
-const MAIL_TITLE = /(?:(?:^|[-|\u2013\u2014])\s*(?:gmail|outlook|yahoo mail|icloud mail|aol mail|proton ?mail|fastmail|zoho mail)|[-|\u2013\u2014]\s*(?:hey|gmx)|\S+@\S+\s+[-\u2013\u2014]\s+.{1,60}\bmail)$/i;
+const MAIL_TITLE = /(?:(?:^|[-|\u2013\u2014])\s*(?:gmail|outlook|yahoo mail|icloud mail|aol mail|proton ?mail|fastmail|zoho mail)|\S+@\S+\s+[-\u2013\u2014]\s+.{1,60}\bmail)$/i;
 const BROWSER_NAMES = String.raw`google chrome(?: (?:beta|dev|canary))?|chromium|mozilla firefox|firefox(?: developer edition)?|microsoft edge|safari(?: technology preview)?|brave(?: browser)?|arc|opera|vivaldi|dia|zen(?: browser)?|orion|duckduckgo|comet|chatgpt atlas`;
 const BROWSER_TAIL = new RegExp(String.raw`\s[-\u2013\u2014]\s(?:${BROWSER_NAMES})(?:\s[-\u2013\u2014]\s.*)?$`, "i");
 const BROWSER = new RegExp(`^(?:${BROWSER_NAMES})$`, "i");
-// (Outlook's and Fastmail's other pages end in the same name: "Calendar - Jake Engstrom - Outlook")
-const OTHER_PAGE = /^(?:\(\d+\)\s*)?(?:\S+@\S+\s+[-|\u2013\u2014]\s+)?(?:calendar|people|contacts|tasks|to do|bookings|files|notes)\s+[-|\u2013\u2014]\s.*\b(?:outlook|fastmail)$/i;
+// (words that end other titles too: only in a known browser)
+const SHORT_TITLE = /[-|\u2013\u2014]\s*(?:hey|gmx)$/i;
+// (Outlook's and Fastmail's other pages end in the same name: exactly "Calendar - Jake Engstrom - Outlook" or "Calendar -
+// Outlook". With more in it, it is an email's subject: "Calendar - invite for Friday - Jake Engstrom - Outlook")
+const OTHER_PAGE = /^(?:Calendar|People|Contacts|Tasks|To Do|Bookings|Files)(?: [-\u2013\u2014] (?:(?! [-|\u2013\u2014] ).)+)? [-\u2013\u2014] (?:Outlook|Fastmail)$/;
 /** Milo's helper cuts a window title here: a cut title has lost its end, so it says nothing about the site. */
 const TITLE_CUT = 120;
 // (anything that starts with "Send", and "Schedule send"; never "Send feedback" or what only opens options)
@@ -77,8 +80,16 @@ const MESSAGE_ABROAD =
 export const isMailSearch = (labels: string[]) => labels.some((l) => /^(?:has the words|doesn['\u2019]t have|keywords)\b/i.test((l ?? "").trim()));
 /** A compose link that already holds the text. (pure) */
 export const holdsDraft = (url: string) => isMailSite(url) && /[?&](?:su|subject|body)=[^&#]/i.test(url);
-/** A mail site's settings (the vacation responder has a "Subject" and a "Message" too), with no compose open on it. (pure) */
-export const isMailSettings = (url: string) => /#settings\b|\/(?:options|settings)\b/i.test(url ?? "") && !/\bcompose\b/i.test(url ?? "");
+/** The vacation responder's, the automatic replies' or the signature's own box, by its name. */
+const SETTING_BOX = /^\W*(?:(?:vacation|out[- ]of[- ](?:the[- ])?office|away)\b|auto(?:matic)?[- ]?repl(?:y|ies)\b|(?:e-?mail |new |edit )?signature\b)/i;
+/** Gmail's and Outlook's settings pages, by where the page's own part of the address starts ("#search/settings" is mail). */
+const SETTINGS_PAGE = /^https?:\/\/(?:mail\.google\.com\/[^#]*#settings(?![\w-])|[^/?#]+\/(?:mail\/(?:\d+\/)?options(?![\w-])|owa\/?[?#]path=\/options(?![\w-])))/i;
+/** The message of an open compose window. */
+const COMPOSE_BODY = /^\W*(?:message body|cuerpo del mensaje|corpo da mensagem|corps du message|nachrichtentext|corpo del messaggio|berichttekst|meddelandetext)\b/i;
+/** Is this box a mail setting and no email? Its own name says so, or it is on the settings page with no compose window open
+ *  (the responder has a "Subject" and a "Message" too). `labels` = every box on the page. (pure) */
+export const isMailSetting = (label: string, url: string, labels: string[]) =>
+  SETTING_BOX.test(label ?? "") || (SETTINGS_PAGE.test(url ?? "") && !/[?&]compose=/i.test(url) && !labels.some((l) => COMPOSE_BODY.test(l ?? "")));
 export const isMailSite = (url: string) => MAIL_SITE.test(url ?? "");
 /** Is this a button that sends an email, on a mail site? (pure) */
 export function sendsEmail(label: string, url: string): boolean {
@@ -235,7 +246,7 @@ const address = (w: Window) => (/^[a-z][\w+.-]*:/i.test(w.url ?? "") ? w.url! : 
 /** Is this window the student's mail? A mail app, by its bundle id or its name; else the tab's address; without one, the
  *  window's title, in any app that could be a browser (there are more of them than any list). (pure) */
 export const isMailWindow = (w: Window) =>
-  MAIL_BUNDLE.test(w.bundle ?? "") || MAIL_WEB_APP.test(w.app) || MAIL_APP.test(w.app) || (address(w) ? isMailSite(address(w)) : maybeBrowser(w) && MAIL_TITLE.test(pageTitle(w)) && !OTHER_PAGE.test(pageTitle(w)));
+  MAIL_BUNDLE.test(w.bundle ?? "") || MAIL_WEB_APP.test(w.app) || MAIL_APP.test(w.app) || (address(w) ? isMailSite(address(w)) : maybeBrowser(w) && (MAIL_TITLE.test(pageTitle(w)) || (BROWSER.test(w.app) && SHORT_TITLE.test(pageTitle(w)))) && !OTHER_PAGE.test(pageTitle(w)));
 /** Is it a desktop mail app, which a web page's keys must never reach? (pure) */
 export const isDesktopMail = (w: { app: string; bundle?: string }) => MAIL_BUNDLE.test(w.bundle ?? "") || (MAIL_APP.test(w.app) && !MAIL_WEB_APP.test(w.app));
 /** What could be a browser (or an app that can't be named) with neither an address nor a whole title. (pure) */
