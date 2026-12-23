@@ -4,6 +4,7 @@
 // reach a log.
 import { createHash } from "node:crypto";
 import { ADMIN, coverage } from "./classGuide";
+import { signInPage } from "./officeText";
 import { pdfPages } from "./pdfText";
 
 export type Where = { kind: "page" | "slide" | "part"; n: number }; // 1-based
@@ -17,15 +18,20 @@ export type FileEntry = {
   stamp: string;
   at: number;
   status: "ok" | "unreadable";
-  why: "" | "locked" | "scanned" | "broken" | "kind" | "empty" | "failed";
+  why: "" | "locked" | "scanned" | "broken" | "kind" | "empty" | "big" | "failed";
   pieces: Piece[];
   units: number[];
-  source: "d2l" | "syllabus" | "note";
+  source: "d2l" | "syllabus" | "note" | "mine"; // mine: a file the student added (ownFiles.ts)
+  /** Not all of it was read: the first `read` of `of` pages. */
+  cut?: { read: number; of: number };
+  /** What is kept can't be trusted to be all there is (the time ran out): read again on the next build. */
+  again?: true;
 };
 /** `more`: files left out by the cap. `syllabusAt`: when D2L last had no syllabus to give. */
 export type ClassIndex = { v: 1; classId: string; at: number; files: FileEntry[]; more: number; syllabusAt?: number };
 type Topic = { Title: string; Url: string; path: string; LastModifiedDate?: string };
-export type FileRead = { kind: "pdf" | "pptx" | "docx" | "text" | "other"; pdf?: Buffer; text?: string };
+/** "big": it is there, and over what Milo downloads. `signIn`: the school's sign-in page came in its place. */
+export type FileRead = { kind: "pdf" | "pptx" | "docx" | "text" | "other" | "big"; pdf?: Buffer; text?: string; signIn?: boolean };
 export type IndexDeps = {
   now: () => number;
   /** Throws when D2L can't be reached. */
@@ -129,10 +135,18 @@ const short = (s: string) => s.slice(0, 60);
 const same = (a: FileEntry, b: FileEntry) => a.why === b.why && a.pieces.length === b.pieces.length && a.pieces.every((p, i) => p.text === b.pieces[i].text);
 
 /** Read again? Not when D2L says it is the same file; one without a date is trusted for a week. A download that did
- *  not come, or a broken file, is tried again every time. */
+ *  not come, a broken file, or one whose reading ran out of time is tried again every time. */
 function fresh(e: FileEntry, stamp: string, now: number): boolean {
-  if (e.why === "failed" || e.why === "broken" || e.stamp !== stamp) return false;
+  if (e.why === "failed" || e.why === "broken" || e.again || e.stamp !== stamp) return false;
   return !!stamp || now - e.at < 7 * DAY;
+}
+
+/** Is the new reading worse than what is kept? Then the old words stay, with their old date, so it is tried again. */
+function worse(before: FileEntry | undefined, e: FileEntry): boolean {
+  if (before?.status !== "ok") return false;
+  if (e.why === "failed" || e.why === "broken") return true;
+  // cut short by a busy Mac: only better than an earlier reading of the same file when it got further
+  return !!e.again && (e.status !== "ok" || (before.stamp === e.stamp && (before.cut?.read ?? Infinity) >= (e.cut?.read ?? 0)));
 }
 
 const running = new Map<string, Promise<IndexResult>>();
@@ -174,12 +188,14 @@ async function build(classId: string, d: IndexDeps, cap: number): Promise<IndexR
   let syllabus = had.files.find((f) => f.source === "syllabus") ?? null;
   let syllabusAt = had.syllabusAt;
   let notes = had.files.filter((f) => f.source === "note");
+  /** What the student added or took out, as it is on disk right now: never lost to a reading that was going on. */
+  const mine = () => (d.load(classId)?.files ?? []).filter((f) => f.source === "mine");
   /** The index as it is now, files in course order. */
   const whole = (): ClassIndex => ({
     v: 1,
     classId,
     at: d.now(),
-    files: [...list.map(([key]) => entries.get(key)).filter((e): e is FileEntry => !!e), ...(syllabus ? [syllabus] : []), ...notes],
+    files: [...list.map(([key]) => entries.get(key)).filter((e): e is FileEntry => !!e), ...(syllabus ? [syllabus] : []), ...notes, ...mine()],
     more: topics.size - list.length,
     ...(syllabusAt !== undefined ? { syllabusAt } : {}),
   });
@@ -198,8 +214,7 @@ async function build(classId: string, d: IndexDeps, cap: number): Promise<IndexR
       if (stopped()) return;
       const e = await entryOf(key, t, got, d);
       const before = entries.get(key);
-      // it was fine and now it doesn't come: the old words stay (with their old date, so it is tried again next time)
-      if (before?.status !== "ok" || (e.why !== "failed" && e.why !== "broken")) {
+      if (!worse(before, e)) {
         entries.set(key, e);
         if (!before || before.why === "failed") {
           if (e.why !== "failed") added.add(key);
@@ -231,22 +246,30 @@ async function build(classId: string, d: IndexDeps, cap: number): Promise<IndexR
   return { index, added: inOrder(added), changed: inOrder(changed), removed, reached: true };
 }
 
+/** Something else came in the file's place: a page for a PDF, a Word file or slides, or a sign-in page for a page. Nothing
+ *  is learned from it. */
+const notTheFile = (key: string, got: FileRead) => got.kind === "text" && (/\.(?:pdf|docx?|pptx?)$/.test(key) || !!got.signIn || signInPage(got.text ?? ""));
+
 /** One downloaded file as an entry: its pieces, or the plain reason there are none. */
 async function entryOf(key: string, t: Topic, got: FileRead | null, d: IndexDeps): Promise<FileEntry> {
   let why: FileEntry["why"] = "";
   let pieces: Piece[] = [];
   let pages: { read: number; of: number } | null = null;
-  if (!got) why = "failed";
+  let cut: FileEntry["cut"];
+  let again = false;
+  if (!got || notTheFile(key, got)) why = "failed";
   else if (got.kind === "other") why = "kind";
+  else if (got.kind === "big") why = "big";
   else if (got.kind === "pdf") {
     const r = await pdfPages(got.pdf ?? Buffer.alloc(0));
     pages = { read: r.pages.length, of: r.total };
+    if (r.cut) (cut = { read: r.cut.read, of: r.total }), (again = r.cut.by === "time");
     why = r.why;
     if (!why) pieces = cutPieces(key, { kind: "pdf", pages: r.pages });
   } else pieces = cutPieces(key, { kind: got.kind, text: got.text });
   if (!why && !pieces.length) why = "empty";
-  d.log("index_file", { title: short(t.Title), kind: got?.kind ?? null, why, pieces: pieces.length, ...(pages ?? {}) });
-  return { key, title: t.Title, path: t.path, url: t.Url, stamp: t.LastModifiedDate ?? "", at: d.now(), status: why ? "unreadable" : "ok", why, pieces, units: unitsOf(t.Title, t.path), source: "d2l" };
+  d.log("index_file", { title: short(t.Title), kind: got?.kind ?? null, why, pieces: pieces.length, ...(pages ?? {}), ...(cut ? { cut: again ? "time" : "size" } : {}) });
+  return { key, title: t.Title, path: t.path, url: t.Url, stamp: t.LastModifiedDate ?? "", at: d.now(), status: why ? "unreadable" : "ok", why, pieces, units: unitsOf(t.Title, t.path), source: "d2l", ...(cut ? { cut } : {}), ...(again ? { again: true as const } : {}) };
 }
 
 const stampOf = (s: string) => createHash("sha1").update(s).digest("hex");
@@ -279,8 +302,8 @@ function stem(w: string): string {
   }
   return s.length > 2 && s.endsWith("e") ? s.slice(0, -1) : s;
 }
-/** The words that count, as stems. */
-function terms(text: string): string[] {
+/** The words that count, as stems. (pure) */
+export function terms(text: string): string[] {
   const t = text
     .normalize("NFKC")
     .toLowerCase()
@@ -351,6 +374,11 @@ export function pieceById(ix: ClassIndex, pieceId: string): { file: FileEntry; p
   const file = ix.files.find((f) => f.key === id.slice(0, id.lastIndexOf("#")));
   const piece = file?.pieces.find((p) => p.id === id);
   return file && piece ? { file, piece } : null;
+}
+/** Is this a piece as cutPieces makes them? (what is on disk could be anything) (pure) */
+export function isPiece(p: unknown, key: string): p is Piece {
+  const x = p as Piece | null;
+  return !!x && typeof x.id === "string" && x.id.startsWith(`${key}#`) && x.file === key && typeof x.text === "string" && !!x.where && ["page", "slide", "part"].includes(x.where.kind) && Number.isInteger(x.where.n) && x.where.n > 0;
 }
 /** Where a piece is from, as a student reads it: "Ch 6 Slides: Cost Flow Assumptions, page 2". (pure) */
 export function whereLabel(ix: ClassIndex, pieceId: string): string | null {

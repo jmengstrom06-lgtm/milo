@@ -8,7 +8,8 @@ import path from "node:path";
 import { log as bb } from "./blackbox";
 import { syllabusOf } from "./classData";
 import { contentTopics, courses, d2lOrigin, type Course } from "./d2l";
-import { buildIndex, type ClassIndex, type IndexResult } from "./materialIndex";
+import { buildIndex, isPiece, type ClassIndex, type FileEntry, type IndexResult } from "./materialIndex";
+import { signInPage } from "./officeText";
 import { pdfPages } from "./pdfText";
 import { readTopicKind } from "./syllabus";
 import { courseForClass } from "./taskClass";
@@ -52,20 +53,27 @@ function keepChoices(c: Choices) {
 export function classFilesOn(classId: string | null): boolean {
   return !classId || !choices().off.includes(classId);
 }
+/** Told when a class's files are turned off, so what others made from them goes too (the Exam Map). */
+const offListeners: ((classId: string) => void)[] = [];
+export const onFilesOff = (fn: (classId: string) => void) => void offListeners.push(fn);
 export function setClassFiles(classId: string, on: boolean): void {
+  if (!on) for (const fn of offListeners) fn(classId);
   const c = choices();
   keepChoices({ ...c, off: on ? c.off.filter((x) => x !== classId) : [...new Set([...c.off, classId])] });
-  if (!on) {
-    turnedOff.set(classId, (turnedOff.get(classId) ?? 0) + 1);
-    for (const f of [indexFile(classId), `${indexFile(classId)}.tmp`]) {
-      try {
-        fs.rmSync(f, { force: true });
-      } catch (e) {
-        bb("class_files", "delete_failed", { error: (e as Error).message.slice(0, 80) });
-      }
+  if (!on) forgetIndex(classId);
+  bb("class_files", "switch", { class: classId, on });
+}
+/** Delete what is kept of a class's files (they were turned off, or the class was removed). A reading that is going on
+ *  stops and keeps nothing. */
+export function forgetIndex(classId: string): void {
+  turnedOff.set(classId, (turnedOff.get(classId) ?? 0) + 1);
+  for (const f of [indexFile(classId), `${indexFile(classId)}.tmp`]) {
+    try {
+      fs.rmSync(f, { force: true });
+    } catch (e) {
+      bb("class_files", "delete_failed", { error: (e as Error).message.slice(0, 80) });
     }
   }
-  bb("class_files", "switch", { class: classId, on });
 }
 /** Has Milo not used this class's files yet? Asking doesn't change it. */
 export const neverUsed = (classId: string): boolean => !choices().told.includes(classId);
@@ -87,10 +95,19 @@ function indexFile(classId: string): string {
 export function loadIndex(classId: string): ClassIndex | null {
   try {
     const ix = JSON.parse(fs.readFileSync(indexFile(classId), "utf8")) as ClassIndex;
-    return ix?.v === 1 && ix.classId === classId && Array.isArray(ix.files) && ix.files.every((f) => typeof f?.key === "string" && Array.isArray(f.pieces)) ? ix : null;
+    if (ix?.v !== 1 || ix.classId !== classId || !Array.isArray(ix.files)) return null;
+    return { ...ix, files: ix.files.map(sound).filter((f): f is FileEntry => !!f) };
   } catch {
     return null;
   }
+}
+/** An entry from disk with only its sound pieces. One that lost some is read again on the next build; one that isn't an
+ *  entry at all is as if it was never read. */
+function sound(f: FileEntry | null): FileEntry | null {
+  if (!f || [f.key, f.title, f.path, f.url, f.stamp].some((x) => typeof x !== "string") || typeof f.at !== "number" || !["ok", "unreadable"].includes(f.status) || !["d2l", "syllabus", "note", "mine"].includes(f.source)) return null;
+  if (!Array.isArray(f.pieces) || !Array.isArray(f.units) || !f.units.every((u) => typeof u === "number")) return null;
+  const pieces = f.pieces.filter((p) => isPiece(p, f.key));
+  return pieces.length === f.pieces.length ? f : { ...f, pieces, stamp: f.source === "d2l" ? f.stamp : "", again: true };
 }
 /** Never writes for a class that is off, whoever asks. */
 export function saveIndex(ix: ClassIndex): void {
@@ -161,6 +178,8 @@ async function readClass(portal: string, k: ClassRef, stopped: () => boolean, pr
     syllabus: async () => {
       const s = await within(syllabusOf(portal, course), 60000);
       const text = s?.text || (s?.pdf ? (await pdfPages(Buffer.from(s.pdf, "base64"))).pages.join("\n\n") : "");
+      // (thrown, not "there is none", which would be remembered for a day)
+      if (text && signInPage(text)) throw new Error("sign-in page");
       return text ? { title: s?.title || "Syllabus", text } : null;
     },
     notes: () => notesOf(k),

@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
-import { PDFDocument, StandardFonts } from "pdf-lib";
+import zlib from "node:zlib";
+import { PDFDocument, PDFHexString, StandardFonts } from "pdf-lib";
 import { docxOf } from "../evals/fakeD2L/server";
 
 const h = vi.hoisted(() => ({ dir: "", handlers: new Map<string, (...a: any[]) => any>(), picked: [] as string[], opened: 0 }));
@@ -40,6 +41,49 @@ async function pdf(text: string) {
   const page = d.addPage();
   if (text) page.drawText(text, { x: 40, y: 700, size: 12, font: await d.embedFont(StandardFonts.Helvetica) });
   return Buffer.from(await d.save());
+}
+/** A PDF that asks for a password: the same kind of page, with an /Encrypt entry in its trailer. */
+async function lockedPdf() {
+  const d = await PDFDocument.create();
+  d.addPage().drawText("Words behind a password, never to be read.", { x: 40, y: 700, size: 12, font: await d.embedFont(StandardFonts.Helvetica) });
+  const key = () => PDFHexString.of("ab".repeat(32));
+  d.context.trailerInfo.Encrypt = d.context.register(d.context.obj({ Filter: "Standard", V: 1, R: 2, O: key(), U: key(), P: -4 }));
+  return Buffer.from(await d.save({ useObjectStreams: false }));
+}
+/** A real .pptx as far as words go: a zip with one deflated XML file for each slide. */
+function pptx(...slides: string[]) {
+  const files: [string, string][] = [["[Content_Types].xml", "<Types/>"], ["ppt/presentation.xml", "<p:presentation/>"], ...slides.map((t, i): [string, string] => [`ppt/slides/slide${i + 1}.xml`, `<?xml version="1.0"?><p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>${t}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`])];
+  const locals: Buffer[] = [];
+  const central: Buffer[] = [];
+  let at = 0;
+  for (const [name, text] of files) {
+    const data = zlib.deflateRawSync(Buffer.from(text));
+    const n = Buffer.from(name);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(Buffer.byteLength(text), 22);
+    local.writeUInt16LE(n.length, 26);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0);
+    c.writeUInt16LE(8, 10);
+    c.writeUInt32LE(data.length, 20);
+    c.writeUInt32LE(Buffer.byteLength(text), 24);
+    c.writeUInt16LE(n.length, 28);
+    c.writeUInt32LE(at, 42);
+    locals.push(local, n, data);
+    central.push(c, n);
+    at += 30 + n.length + data.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(at, 16);
+  return Buffer.concat([...locals, cd, end]);
 }
 const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
 
@@ -78,6 +122,21 @@ describe("adding a file", () => {
     const one = mine().find((f) => f.title === "Ch 5 Outline")!;
     expect(one).toMatchObject({ key: `mine:${createHash("sha1").update(txt).digest("hex")}`, status: "ok", why: "" });
     expect(mi.findPieces(cf.loadIndex(K.id)!, "merchandising")[0].piece.file).toBe(one.key);
+  });
+  it("a PowerPoint: one piece a slide, with its number", async () => {
+    const r = await add(file("Week 3 Deck.pptx", pptx("Liquidity ratios compare current assets and liabilities.", "Solvency ratios look at long term debt.")));
+    expect([r.problems, r.added.length]).toEqual([[], 1]);
+    expect(mine()[0].title).toBe("Week 3 Deck");
+    expect(mine()[0].pieces.map((p) => [p.where.kind, p.where.n])).toEqual([["slide", 1], ["slide", 2]]);
+    expect(words()).toContain("Liquidity ratios");
+    expect(words()).toContain("long term debt");
+  });
+  it("a PDF locked with a password is said so and not added", async () => {
+    const r = await add(file("Locked.pdf", await lockedPdf()));
+    expect([r.added, r.problems.length]).toEqual([[], 1]);
+    expect(r.problems[0].name).toContain("Locked");
+    expect(r.problems[0].why).toMatch(/lock|password/i);
+    expect(mine()).toEqual([]);
   });
   it("only the words are kept, not the file", async () => {
     const bytes = await pdf("Inventory turnover compares cost of goods sold with inventory.");

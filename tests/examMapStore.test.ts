@@ -160,6 +160,15 @@ describe("the switch and removing a class", () => {
     expect(names(m)).toEqual(["Inventory cost flow", "Merchandising"]);
     expect(m.topics.map((t) => [t.covered, t.files])).toEqual([[false, []], [false, []]]);
   });
+  it("a removed class's map is gone from disk, words and answers with it", async () => {
+    await store.refreshMap(PORTAL, K);
+    store.saveSaid(K.id, { covers: "zebra accounting" });
+    expect(mapsOnDisk()).not.toEqual([]);
+    await call("kit:classes-save", [MARK], MARK.id);
+    expect(store.loadMap(K.id)).toBeNull();
+    expect(store.loadSaid(K.id) ?? {}).toEqual({});
+    expect(diskText()).not.toMatch(/zebra|acct1/i);
+  });
   it("removing a class deletes its map and its index, and no other's", async () => {
     await store.refreshMap(PORTAL, K);
     store.saveMap({ ...store.loadMap(K.id)!, classId: MARK.id });
@@ -181,6 +190,19 @@ describe("the channels", () => {
     h.asked = [];
     expect(await call("kit:study-map", K.id)).toMatchObject({ ok: true, map: r.map, on: true, line: r.line });
     expect(h.asked).toEqual([]);
+  });
+  it("first use is marked when a refresh really read files, and not before", async () => {
+    const first = async () => (await call("kit:study-map", K.id)).first;
+    h.signedOut = true;
+    await call("kit:study-map-refresh", K.id, PORTAL);
+    expect(await first()).toBe(true);
+    h.signedOut = false;
+    cf.setClassFiles(K.id, false);
+    await call("kit:study-map-refresh", K.id, PORTAL);
+    expect(await first()).toBe(true);
+    cf.setClassFiles(K.id, true);
+    await call("kit:study-map-refresh", K.id, PORTAL);
+    expect(await first()).toBe(false);
   });
   it("kit:study-map-refresh says offline", async () => {
     const r = await call("kit:study-map-refresh", K.id, PORTAL);

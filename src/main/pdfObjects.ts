@@ -3,7 +3,8 @@
 // pdf-lib is not used for this step on purpose. Its parser goes back over the same bytes again and again on a broken
 // file (an 80 KB file of percent signs holds it for 14 seconds, a 12 MB one for days, with Milo frozen), and it
 // unpacks object streams with no size limit. A course file is untrusted, so here every step costs from one budget
-// (Meter), every unpacked stream has a size limit, and nothing is read twice.
+// (Meter), which also looks at the clock and lets the rest of Milo have a turn, however the cost is hidden: in
+// numbers no step uses, in one endless list, in a stream many pages share.
 import zlib from "node:zlib";
 
 /** A name keeps its slash ("/Type"), so it can't be mistaken for a text (Str). */
@@ -15,14 +16,57 @@ export class Stream { constructor(readonly dict: Dict, readonly raw: Buffer) {} 
 export type Obj = null | boolean | number | string | Str | Ref | Op | Stream | Dict | Obj[];
 export const isDict = (o: Obj | undefined): o is Dict => o instanceof Map;
 
-/** Thrown when a file costs more than any real one: caught in pdfPages, never by a caller of it. */
-export class TooMuch extends Error {}
-export const STREAM_MAX = 32e6;
-/** What one file may cost: bytes parsed as objects, and bytes unpacked. */
+/** Thrown when a file costs more than any real one: caught in pdfPages, never by a caller of it. "object" and "stream"
+ *  are about one thing in the file, which is then left out; the others end the reading. */
+export class TooMuch extends Error {
+  constructor(readonly what: "time" | "work" | "object" | "stream") { super(what); }
+}
+/** One stream unpacked: with zlib, and with the slower filters written here. */
+export const STREAM_MAX = 16e6;
+const SLOW_MAX = 8e6;
+/** Bytes, numbers and names in one object or one list. */
+const OBJECT_PARTS = 200000;
+const TOKEN_MAX = 1e6;
+/** How long one stretch of work may hold Milo up before others get their turn. */
+const TURN_MS = 12;
+/** A look at the clock after this much work: 1 MB read, or 4,096 numbers, names and steps. */
+const LOOK = 1e6;
+export const STEP = 256;
+
+/** What one file may cost, and the clock. */
 export class Meter {
-  constructor(public parse: number, public unpack: number) {}
-  parsed(n: number) { if ((this.parse -= n) < 0) throw new TooMuch("parse"); }
-  unpacked(n: number) { if ((this.unpack -= n) < 0) throw new TooMuch("unpack"); }
+  private work = 0;
+  private looked = 0;
+  private now: number;
+  private turn: number;
+  constructor(
+    private readonly stop: number,
+    /** bytes read as objects, bytes read as drawing steps or maps, bytes unpacked */
+    private readonly left: { objects: number; steps: number; unpacked: number },
+    /** things remembered for the whole file (letters of a map, widths, places) */
+    private room = 600000,
+  ) {
+    this.now = this.turn = Date.now();
+  }
+  spend(what: "objects" | "steps" | "unpacked", n: number) {
+    if ((this.left[what] -= n) < 0) throw new TooMuch("work");
+  }
+  /** False: there is no room to remember one more thing. */
+  keep(): boolean { return --this.room >= 0; }
+  /** `n` bytes' worth of work was done. Throws when the time is over. */
+  did(n: number) {
+    this.work += n;
+    if (this.work - this.looked < LOOK) return;
+    this.looked = this.work;
+    this.now = Date.now();
+    if (this.now >= this.stop) throw new TooMuch("time");
+  }
+  /** Time to let others have a turn: `if (meter.late) await meter.rest()`. */
+  get late(): boolean { return this.now - this.turn > TURN_MS; }
+  async rest() {
+    await new Promise<void>((r) => setImmediate(r));
+    this.turn = this.now = Date.now();
+  }
 }
 
 // ---------- the words of the file format ----------
@@ -35,12 +79,18 @@ for (const c of "()<>[]{}/%") WORD[c.charCodeAt(0)] = 0;
 const digit = (c: number) => c >= 48 && c <= 57;
 const hexOf = (c: number) => (digit(c) ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1);
 const DEPTH = 60;
+const looksRef = (b: Buffer, q: number) => b[q] === 82 && (q + 1 >= b.length || !WORD[b[q + 1]]);
 const CLOSE = new Op("]");
 const END = new Op(">>");
 
 /** One pass over bytes, one object or operator at a time. `refs`: "5 0 R" is a reference (not so inside a page). */
 export class Lexer {
-  constructor(readonly b: Buffer, public p = 0, private readonly refs = false) {}
+  private parts = 0;
+  constructor(readonly b: Buffer, readonly m: Meter, public p = 0, private readonly refs = false) {}
+  private cost(bytes: number) {
+    this.m.spend(this.refs ? "objects" : "steps", this.refs ? bytes : bytes + 6);
+    this.m.did(bytes + STEP);
+  }
   skip() {
     const { b } = this;
     for (; this.p < b.length; this.p++) {
@@ -51,7 +101,15 @@ export class Lexer {
   }
   /** The next thing, or undefined at the end. */
   read(depth = 0): Obj | undefined {
-    if (depth > DEPTH) throw new TooMuch("nested");
+    if (!depth) this.parts = 0;
+    if (depth > DEPTH || ++this.parts > OBJECT_PARTS) throw new TooMuch("object");
+    const from = this.p;
+    const o = this.next(depth);
+    // (a list has paid for what is in it; a dictionary takes far more memory than its few bytes)
+    this.cost(o instanceof Map ? 100 : Array.isArray(o) ? 1 : this.p - from);
+    return o;
+  }
+  private next(depth: number): Obj | undefined {
     const { b } = this;
     for (;;) {
       this.skip();
@@ -91,7 +149,7 @@ export class Lexer {
     const gap = () => { const s = q; while (q < s + 20 && SPACE[b[q]]) q++; return q > s; };
     if (!gap() || !digit(b[q])) return v;
     for (const s = q; q < s + 5 && digit(b[q]); ) q++;
-    if (!gap() || b[q] !== 82 || (q + 1 < b.length && WORD[b[q + 1]])) return v;
+    if (!gap() || !looksRef(b, q)) return v;
     this.p = q + 1;
     return new Ref(v);
   }
@@ -111,6 +169,7 @@ export class Lexer {
       else if (b[end] === 40) deep++;
       else if (b[end] === 41 && --deep === 0) break;
     }
+    if (end - this.p > TOKEN_MAX) this.tooLong(end);
     const out = Buffer.allocUnsafe(Math.min(end, b.length) - this.p);
     let n = 0;
     for (this.p++; this.p < end && this.p < b.length; this.p++) {
@@ -131,10 +190,15 @@ export class Lexer {
     this.p = Math.min(end + 1, b.length);
     return new Str(out.toString("latin1", 0, n));
   }
+  private tooLong(end: number): never {
+    this.cost(end - this.p);
+    throw new TooMuch("object");
+  }
   private hex(): Str {
     const { b } = this;
     const found = b.indexOf(62, this.p);
     const end = found < 0 ? b.length : found;
+    if (end - this.p > TOKEN_MAX) this.tooLong(end);
     const out = Buffer.allocUnsafe(((end - this.p) >> 1) + 1);
     let n = 0;
     let half = -1;
@@ -250,9 +314,11 @@ function runLength(b: Buffer, max: number): Buffer {
 }
 /** Undoes the "difference from the row above" step (the file's own tables are saved that way). */
 function unpredict(b: Buffer, kind: number, colors: number, bits: number, columns: number): Buffer {
+  if (kind < 2) return b;
+  if (b.length > SLOW_MAX) throw new TooMuch("stream");
   const step = Math.max(1, (colors * bits) >> 3);
   const row = (columns * colors * bits + 7) >> 3;
-  if (kind < 2 || !(row > 0 && row < 1e6)) return b;
+  if (!(row > 0 && row < 1e6)) return b;
   if (kind === 2) {
     if (bits !== 8) return b;
     const out = Buffer.from(b);
@@ -283,94 +349,120 @@ function unpredict(b: Buffer, kind: number, colors: number, bits: number, column
   return out;
 }
 
+/** Hex figures as bytes, up to ">". */
+function asciiHex(b: Buffer): Buffer {
+  const out = Buffer.allocUnsafe((b.length >> 1) + 1);
+  let n = 0;
+  let half = -1;
+  for (const c of b) {
+    if (c === 62) break;
+    const h = hexOf(c);
+    if (h < 0) continue;
+    if (half < 0) half = h;
+    else (out[n++] = half * 16 + h), (half = -1);
+  }
+  if (half >= 0) out[n++] = half * 16;
+  return out.subarray(0, n);
+}
+
 // ---------- the file ----------
 type Place = { off: number } | { inside: number };
-export type Page = { dict: Dict; res: Dict; box: number[] | null; rotate: number };
+export type Page = { dict: Dict; res: Obj; box: Obj; rotate: Obj };
 const num = (o: Obj | undefined, or = 0) => (typeof o === "number" ? o : or);
 const PAGES_MAX = 50000;
-const OBJECTS_MAX = 1e6;
+const OBJECTS_MAX = 300000;
+/** Unpacked object streams kept at one time. */
+const PACKS_MAX = 40e6;
+const EMPTY: Dict = new Map();
 
 export class PdfFile {
   private places = new Map<number, Place | null>();
   private kept = new Map<number, Obj>();
   private busy = new Set<number>();
   private packs = new Map<number, { b: Buffer; at: Map<number, number> } | null>();
+  private packed = 0;
   private rebuilt = false;
   private base = 0;
   private trailer: Dict = new Map();
-  constructor(private readonly b: Buffer, readonly meter: Meter) {}
+  constructor(private readonly b: Buffer, readonly m: Meter) {}
 
-  /** Finds the file's objects. False: this is not a PDF that can be opened. */
-  open(): boolean {
+  /** Finds the file's objects: "ok", "locked", or "broken" when this is not a PDF that can be opened. */
+  async open(): Promise<"ok" | "locked" | "broken"> {
     this.base = this.b.subarray(0, 1024).indexOf("%PDF-");
-    if (this.base < 0) return false;
+    if (this.base < 0) return "broken";
     const tail = Math.max(0, this.b.length - 2048);
     const at = this.b.subarray(tail).lastIndexOf("startxref");
     try {
-      if (at >= 0) this.table(num(new Lexer(this.b, tail + at + 9).read(), -1));
+      if (at >= 0) await this.table(num(new Lexer(this.b, this.m, tail + at + 9).read(), -1));
     } catch (e) {
-      if (e instanceof TooMuch && this.meter.parse < 0) throw e;
+      if (!(e instanceof TooMuch) || e.what === "time" || e.what === "work") throw e;
     }
-    if (!this.locked && !this.root()) this.rebuild();
-    return this.locked || !!this.root();
+    if (await this.locked()) return "locked";
+    if (!(await this.root()) && !this.rebuilt) await this.rebuild();
+    return (await this.locked()) ? "locked" : (await this.root()) ? "ok" : "broken";
   }
-  get locked(): boolean {
-    return isDict(this.get(this.trailer.get("/Encrypt")));
+  private async locked(): Promise<boolean> {
+    return isDict(await this.get(this.trailer.get("/Encrypt")));
   }
-  private root(): Dict | null {
-    const cat = this.get(this.trailer.get("/Root"));
-    const tree = isDict(cat) ? this.get(cat.get("/Pages")) : null;
+  private async root(): Promise<Dict | null> {
+    const cat = await this.get(this.trailer.get("/Root"));
+    const tree = isDict(cat) ? await this.get(cat.get("/Pages")) : null;
     return isDict(tree) ? tree : null;
   }
 
   /** What a reference stands for (null when it's nowhere). */
-  get(o: Obj | undefined): Obj {
+  get(o: Obj | undefined): Obj | Promise<Obj> {
+    return o instanceof Ref ? this.follow(o) : o ?? null;
+  }
+  private async follow(o: Obj): Promise<Obj> {
     for (let hop = 0; o instanceof Ref; hop++) {
       if (hop > 10) return null;
-      o = this.object(o.n);
+      o = await this.object(o.n);
     }
-    return o ?? null;
+    return o;
   }
-  dict(o: Obj | undefined): Dict | null {
-    const d = this.get(o);
+  async dict(o: Obj | undefined): Promise<Dict | null> {
+    const d = await this.get(o);
     return isDict(d) ? d : d instanceof Stream ? d.dict : null;
   }
-  private object(n: number): Obj {
+  private async object(n: number): Promise<Obj> {
     const had = this.kept.get(n);
     if (had !== undefined) return had;
     if (this.busy.has(n)) return null; // an object that needs itself
     this.busy.add(n);
     try {
-      let got = this.fetch(n);
-      if (got === undefined && !this.rebuilt) this.rebuild(), (got = this.fetch(n));
+      let got = await this.fetch(n);
+      if (got === undefined && !this.rebuilt) await this.rebuild(), (got = await this.fetch(n));
       this.kept.set(n, got ?? null);
       return got ?? null;
+    } catch (e) {
+      if (!(e instanceof TooMuch) || e.what === "time" || e.what === "work") throw e;
+      this.kept.set(n, null); // an object no real file has: it is nothing
+      return null;
     } finally {
       this.busy.delete(n);
     }
   }
   /** undefined: the table says it's here, and it isn't. */
-  private fetch(n: number): Obj | undefined {
+  private async fetch(n: number): Promise<Obj | undefined> {
     const p = this.places.get(n);
     if (!p) return null;
     if ("off" in p) return this.parseAt(p.off, n);
-    const pack = this.pack(p.inside);
+    const pack = await this.pack(p.inside);
     const at = pack?.at.get(n);
     if (!pack || at === undefined) return undefined;
-    const lx = new Lexer(pack.b, at, true);
-    const o = lx.read();
-    this.meter.parsed(lx.p - at);
+    const o = new Lexer(pack.b, this.m, at, true).read();
     return o instanceof Op ? null : o;
   }
-  private parseAt(off: number, n: number): Obj | undefined {
+  private async parseAt(off: number, n: number): Promise<Obj | undefined> {
     const b = this.b;
     if (!(off >= 0 && off < b.length)) return undefined;
-    const lx = new Lexer(b, off, true);
+    if (this.m.late) await this.m.rest();
+    const lx = new Lexer(b, this.m, off, true);
     const [a, g, w] = [lx.read(), lx.read(), lx.read()];
-    if (a !== n || typeof g !== "number" || !(w instanceof Op) || !w.op.startsWith("obj")) return this.meter.parsed(lx.p - off), undefined;
+    if (a !== n || typeof g !== "number" || !(w instanceof Op) || !w.op.startsWith("obj")) return undefined;
     if (w.op.length > 3) lx.p -= w.op.length - 3; // "obj" with nothing between it and the next word
     const o = lx.read();
-    this.meter.parsed(lx.p - off);
     if (o === undefined || o instanceof Op) return null;
     if (!isDict(o)) return o;
     lx.skip();
@@ -378,19 +470,21 @@ export class PdfFile {
     let from = lx.p + 6;
     if (b[from] === 13 && b[from + 1] === 10) from += 2;
     else if (b[from] === 10 || b[from] === 13) from++;
-    const len = num(this.get(o.get("/Length")), -1);
+    const len = num(await this.get(o.get("/Length")), -1);
     let to = from + len;
     // the written length is right when "endstream" follows it; else look for that word
     if (len < 0 || to > b.length || !/^\s{0,4}end/.test(b.toString("latin1", to, to + 8))) {
       to = b.indexOf("endstream", from);
       if (to < 0) to = b.length;
-      this.meter.parsed((to - from) >> 4); // (a native search: about 16 times cheaper than parsing)
+      // (a native search: about 16 times cheaper than reading)
+      this.m.spend("objects", (to - from) >> 4);
+      this.m.did((to - from) >> 4);
     }
     return new Stream(o, b.subarray(from, to));
   }
 
   /** The table of where every object is, newest first. */
-  private table(start: number) {
+  private async table(start: number) {
     const todo = [start];
     const seen = new Set<number>();
     while (todo.length && seen.size < 1000) {
@@ -398,7 +492,7 @@ export class PdfFile {
       if (!(off >= 0) || seen.has(off)) continue;
       seen.add(off);
       for (const base of this.base ? [0, this.base] : [0]) {
-        const t = this.section(off + base);
+        const t = await this.section(off + base);
         if (!t) continue;
         for (const [k, v] of t) if (!this.trailer.has(k)) this.trailer.set(k, v);
         if (typeof t.get("/XRefStm") === "number") todo.unshift(t.get("/XRefStm") as number);
@@ -408,35 +502,36 @@ export class PdfFile {
     }
   }
   private place(n: number, p: Place | null) {
-    if (this.places.size > OBJECTS_MAX) throw new TooMuch("objects");
+    if (this.places.size > OBJECTS_MAX) throw new TooMuch("object");
     if (!this.places.has(n)) this.places.set(n, p);
   }
-  private section(off: number): Dict | null {
+  private async section(off: number): Promise<Dict | null> {
     const b = this.b;
     if (off >= b.length) return null;
-    const lx = new Lexer(b, off, true);
+    const lx = new Lexer(b, this.m, off);
     const first = lx.read();
     if (first instanceof Op && first.op === "xref") {
       for (;;) {
         const a = lx.read();
         if (a instanceof Op && a.op === "trailer") {
-          const t = lx.read();
-          this.meter.parsed(lx.p - off);
+          const t = new Lexer(b, this.m, lx.p, true).read();
           return t !== undefined && isDict(t) ? t : null;
         }
         const count = lx.read();
-        if (typeof a !== "number" || typeof count !== "number") return this.meter.parsed(lx.p - off), null;
+        if (typeof a !== "number" || typeof count !== "number") return null;
         for (let i = 0; i < count; i++) {
           const [at, gen, kind] = [lx.read(), lx.read(), lx.read()];
-          if (typeof at !== "number" || typeof gen !== "number" || !(kind instanceof Op)) return this.meter.parsed(lx.p - off), null;
+          if (typeof at !== "number" || typeof gen !== "number" || !(kind instanceof Op)) return null;
           this.place(a + i, kind.op === "n" ? { off: at + this.base } : null);
+          if (this.m.late) await this.m.rest();
         }
+        if (this.m.late) await this.m.rest();
       }
     }
-    if (typeof first !== "number") return this.meter.parsed(lx.p - off), null;
-    const s = this.parseAt(off, first);
+    if (typeof first !== "number") return null;
+    const s = await this.parseAt(off, first);
     if (!(s instanceof Stream) || s.dict.get("/Type") !== "/XRef") return null;
-    const data = this.bytes(s);
+    const data = await this.bytes(s);
     const w = (s.dict.get("/W") as Obj[] | undefined) ?? [];
     if (!data || !Array.isArray(w) || w.length < 3) return null;
     const [w0, w1, w2] = w.map((x) => Math.min(8, Math.max(0, num(x) | 0)));
@@ -451,20 +546,24 @@ export class PdfFile {
         const kind = w0 ? val(p, w0) : 1;
         const v = val(p + w0, w1);
         this.place(parts[k] + i, kind === 1 ? { off: v + this.base } : kind === 2 ? { inside: v } : null);
+        this.m.did(row + 16);
+        if (this.m.late) await this.m.rest();
       }
     }
     return s.dict;
   }
 
   /** The table is missing or wrong: find every "12 0 obj" in the file instead. */
-  private rebuild() {
+  private async rebuild() {
     this.rebuilt = true;
-    const b = this.b;
+    const { b, m } = this;
     this.places = new Map();
     this.kept.clear();
     this.packs.clear();
     const starts: { off: number; n: number }[] = [];
     for (let i = b.indexOf("obj"); i >= 0; i = b.indexOf("obj", i + 3)) {
+      m.did(STEP);
+      if (m.late) await m.rest();
       let p = i - 1;
       const back = (test: (c: number) => boolean, most: number) => { const s = p; while (p >= 0 && s - p < most && test(b[p])) p--; return s - p; };
       back((c) => !!SPACE[c], 20);
@@ -477,109 +576,141 @@ export class PdfFile {
     const holder = (at: number) => {
       let lo = 0;
       let hi = starts.length;
-      while (lo < hi) { const m = (lo + hi) >> 1; if (starts[m].off <= at) lo = m + 1; else hi = m; }
+      while (lo < hi) { const k = (lo + hi) >> 1; if (starts[k].off <= at) lo = k + 1; else hi = k; }
       return lo ? starts[lo - 1] : null;
     };
-    const trailers: Dict[] = [];
-    for (let i = b.indexOf("trailer"); i >= 0; i = b.indexOf("trailer", i + 7)) {
-      const lx = new Lexer(b, i + 7, true);
-      lx.skip();
-      if (b[lx.p] !== 60) continue;
-      const t = lx.read();
-      this.meter.parsed(lx.p - i);
-      if (t !== undefined && isDict(t)) trailers.push(t);
-    }
-    const each = (word: string, fn: (s: { off: number; n: number }) => void) => {
-      let last = -1;
-      for (let i = b.indexOf(word); i >= 0; i = b.indexOf(word, i + word.length)) {
-        const s = holder(i);
-        if (s && s.off !== last) (last = s.off), fn(s);
+    /** Something here may be one of those no real file has: it is passed over. */
+    const tried = async <T,>(fn: () => T | Promise<T>): Promise<T | null> => {
+      try {
+        return await fn();
+      } catch (e) {
+        if (!(e instanceof TooMuch) || e.what === "time" || e.what === "work") throw e;
+        return null;
       }
     };
-    each("/XRef", ({ off, n }) => { const s = this.parseAt(off, n); if (s instanceof Stream && s.dict.get("/Type") === "/XRef") trailers.push(s.dict); });
+    const trailers: Dict[] = [];
+    const note = (t: Dict) => { const few: Dict = new Map(); for (const k of ["/Root", "/Encrypt"]) if (t.has(k)) few.set(k, t.get(k)!); if (few.size && trailers.length < 10000) trailers.push(few); };
+    for (let i = b.indexOf("trailer"); i >= 0; i = b.indexOf("trailer", i + 7)) {
+      m.did(STEP);
+      if (m.late) await m.rest();
+      const lx = new Lexer(b, m, i + 7, true);
+      lx.skip();
+      if (b[lx.p] !== 60) continue;
+      const t = await tried(() => lx.read());
+      if (t && isDict(t)) note(t);
+    }
+    const each = async (word: string, fn: (s: { off: number; n: number }) => Promise<void>) => {
+      let last = -1;
+      for (let i = b.indexOf(word); i >= 0; i = b.indexOf(word, i + word.length)) {
+        m.did(STEP);
+        if (m.late) await m.rest();
+        const s = holder(i);
+        if (s && s.off !== last) (last = s.off), await fn(s);
+      }
+    };
+    await each("/XRef", async ({ off, n }) => { const s = await tried(() => this.parseAt(off, n)); if (s instanceof Stream && s.dict.get("/Type") === "/XRef") note(s.dict); });
     const direct = new Set(this.places.keys());
-    each("/ObjStm", ({ n }) => { for (const m of this.pack(n)?.at.keys() ?? []) if (!direct.has(m) && this.places.size < OBJECTS_MAX) this.places.set(m, { inside: n }); });
+    await each("/ObjStm", async ({ n }) => { for (const k of (await tried(() => this.pack(n)))?.at.keys() ?? []) if (!direct.has(k) && this.places.size < OBJECTS_MAX) this.places.set(k, { inside: n }); });
     this.trailer = new Map();
-    for (const t of trailers) for (const k of ["/Root", "/Encrypt"]) if (t.has(k)) this.trailer.set(k, t.get(k)!);
-    if (this.locked || this.root()) return;
+    for (const t of trailers) for (const [k, v] of t) this.trailer.set(k, v);
+    if ((await this.locked()) || (await this.root())) return;
     // no trailer that leads anywhere: the catalog itself
-    const isCat = (n: number) => { const d = this.get(new Ref(n)); return isDict(d) && d.get("/Type") === "/Catalog" && isDict(this.get(d.get("/Pages"))); };
-    each("/Catalog", ({ n }) => { if (isCat(n)) this.trailer.set("/Root", new Ref(n)); });
-    if (!this.root()) for (const [n, p] of this.places) if (p && "inside" in p && isCat(n)) { this.trailer.set("/Root", new Ref(n)); break; }
+    const isCat = async (n: number) => { const d = await this.get(new Ref(n)); return isDict(d) && d.get("/Type") === "/Catalog" && isDict(await this.get(d.get("/Pages"))); };
+    await each("/Catalog", async ({ n }) => { if (await isCat(n)) this.trailer.set("/Root", new Ref(n)); });
+    if (!(await this.root())) for (const [n, p] of this.places) if (p && "inside" in p && (await isCat(n))) { this.trailer.set("/Root", new Ref(n)); break; }
   }
 
   /** A stream that holds other objects: its bytes, and where each object starts. */
-  private pack(n: number) {
+  private async pack(n: number) {
     const had = this.packs.get(n);
     if (had !== undefined) return had;
     this.packs.set(n, null); // (one that sits inside itself)
     const p = this.places.get(n);
-    const s = p && "off" in p ? this.object(n) : null;
+    const s = p && "off" in p ? await this.object(n) : null;
     if (!(s instanceof Stream) || s.dict.get("/Type") !== "/ObjStm") return null;
-    const b = this.bytes(s);
+    const b = await this.bytes(s);
     if (!b) return null;
-    const first = num(this.get(s.dict.get("/First")));
-    const count = Math.min(num(this.get(s.dict.get("/N"))), b.length / 2, 200000);
-    const lx = new Lexer(b);
+    const first = num(await this.get(s.dict.get("/First")));
+    const count = Math.min(num(await this.get(s.dict.get("/N"))), b.length / 2);
+    const lx = new Lexer(b, this.m);
     const at = new Map<number, number>();
-    for (let i = 0; i < count; i++) {
-      const [m, off] = [lx.read(), lx.read()];
-      if (typeof m !== "number" || typeof off !== "number") break;
-      at.set(m, first + off);
+    for (let i = 0; i < count && this.m.keep(); i++) {
+      const [k, off] = [lx.read(), lx.read()];
+      if (typeof k !== "number" || typeof off !== "number") break;
+      at.set(k, first + off);
+      if (this.m.late) await this.m.rest();
     }
-    this.meter.parsed(lx.p);
     const pack = { b, at };
+    if ((this.packed += b.length) > PACKS_MAX) this.packs.clear(), (this.packed = b.length);
     this.packs.set(n, pack);
     return pack;
   }
 
   /** A stream unpacked, or null (a picture, a filter that isn't text, broken, or over the size limit). */
-  bytes(s: Stream): Buffer | null {
-    const list = (o: Obj) => (Array.isArray(o) ? o.map((x) => this.get(x)) : o == null ? [] : [o]);
-    const filters = list(this.get(s.dict.get("/Filter") ?? s.dict.get("/F")));
-    const parms = list(this.get(s.dict.get("/DecodeParms") ?? s.dict.get("/DP")));
+  async bytes(s: Stream): Promise<Buffer | null> {
+    const list = async (o: Obj) => { const out: Obj[] = []; for (const x of Array.isArray(o) ? o.slice(0, 9) : o == null ? [] : [o]) out.push(await this.get(x)); return out; };
+    const filters = await list(await this.get(s.dict.get("/Filter") ?? s.dict.get("/F")));
+    const parms = await list(await this.get(s.dict.get("/DecodeParms") ?? s.dict.get("/DP")));
     if (filters.length > 8) return null;
     let b = s.raw;
-    try {
-      for (let i = 0; i < filters.length; i++) {
-        const f = filters[i];
-        const d = parms[i];
-        const parm = (k: string, or: number) => (d != null && isDict(d) ? num(this.get(d.get(k)), or) : or);
+    for (let i = 0; i < filters.length; i++) {
+      const f = filters[i];
+      const d = parms[i];
+      const parm = async (k: string, or: number) => (d != null && isDict(d) ? num(await this.get(d.get(k)), or) : or);
+      const early = (await parm("/EarlyChange", 1)) ? 1 : 0;
+      const row = [await parm("/Predictor", 1), await parm("/Colors", 1), await parm("/BitsPerComponent", 8), await parm("/Columns", 1)] as const;
+      // each step is one stretch nobody can interrupt, so there is a turn for others in between
+      if (this.m.late) await this.m.rest();
+      try {
+        const slow = b.length > SLOW_MAX;
         if (f === "/FlateDecode" || f === "/Fl") b = inflate(b, STREAM_MAX);
-        else if (f === "/LZWDecode" || f === "/LZW") b = lzw(b, parm("/EarlyChange", 1) ? 1 : 0, STREAM_MAX);
-        else if (f === "/ASCII85Decode" || f === "/A85") b = ascii85(b, STREAM_MAX);
-        else if (f === "/ASCIIHexDecode" || f === "/AHx") b = Buffer.from(b.toString("latin1", 0, b.indexOf(">") < 0 ? b.length : b.indexOf(">")).replace(/[^0-9a-fA-F]+/g, ""), "hex");
-        else if (f === "/RunLengthDecode" || f === "/RL") b = runLength(b, STREAM_MAX);
+        else if (slow) throw new TooMuch("stream");
+        else if (f === "/LZWDecode" || f === "/LZW") b = lzw(b, early, SLOW_MAX);
+        else if (f === "/ASCII85Decode" || f === "/A85") b = ascii85(b, SLOW_MAX);
+        else if (f === "/ASCIIHexDecode" || f === "/AHx") b = asciiHex(b);
+        else if (f === "/RunLengthDecode" || f === "/RL") b = runLength(b, SLOW_MAX);
         else return null;
-        this.meter.unpacked(b.length);
-        if (parm("/Predictor", 1) > 1) b = unpredict(b, parm("/Predictor", 1), parm("/Colors", 1), parm("/BitsPerComponent", 8), parm("/Columns", 1));
+      } catch (e) {
+        // over the limit is a stream left out, and it costs a full one: a file full of them ends soon
+        if ((e as { code?: string }).code !== "ERR_BUFFER_TOO_LARGE" && !(e instanceof TooMuch)) return null;
+        this.m.spend("unpacked", STREAM_MAX);
+        this.m.did(STREAM_MAX / 4);
+        return null;
       }
-      return b;
-    } catch (e) {
-      // over the limit once is a stream left out, and it costs a full one: a file full of them ends soon
-      if ((e as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" || (e instanceof TooMuch && e.message === "stream")) this.meter.unpacked(STREAM_MAX);
-      else if (e instanceof TooMuch) throw e;
-      return null;
+      this.m.spend("unpacked", b.length);
+      this.m.did(b.length / 4);
+      if (row[0] > 1) {
+        if (this.m.late) await this.m.rest();
+        try {
+          b = unpredict(b, ...row);
+        } catch {
+          return null;
+        }
+        this.m.did(b.length);
+      }
     }
+    return b;
   }
 
   /** Every page in order, with what it takes over from the tree above it. */
-  pages(): Page[] {
+  async pages(): Promise<Page[]> {
     const out: Page[] = [];
-    const root = this.root();
+    const root = await this.root();
     if (!root) return out;
     type Up = { res: Obj; box: Obj; rotate: Obj };
     const todo: { o: Obj; up: Up }[] = [{ o: root, up: { res: null, box: null, rotate: null } }];
     const seen = new Set<Dict>();
     for (let steps = 0; todo.length && out.length < PAGES_MAX && steps < 4 * PAGES_MAX; steps++) {
+      this.m.did(STEP);
+      if (this.m.late) await this.m.rest();
       const { o, up } = todo.pop()!;
-      const d = this.get(o);
+      const d = await this.get(o);
       if (!isDict(d)) {
-        out.push({ dict: new Map(), res: new Map(), box: null, rotate: 0 }); // a page that is gone keeps its number
+        out.push({ dict: EMPTY, res: null, box: null, rotate: null }); // a page that is gone keeps its number
         continue;
       }
       const mine = { res: d.get("/Resources") ?? up.res, box: d.get("/MediaBox") ?? up.box, rotate: d.get("/Rotate") ?? up.rotate };
-      const kids = this.get(d.get("/Kids"));
+      const kids = await this.get(d.get("/Kids"));
       if (Array.isArray(kids) && d.get("/Type") !== "/Page") {
         if (seen.has(d)) continue;
         seen.add(d);
@@ -587,9 +718,7 @@ export class PdfFile {
         continue;
       }
       if (d === root && d.get("/Type") !== "/Page") continue; // a tree with no pages
-      const box = this.get(mine.box);
-      const four = Array.isArray(box) ? box.slice(0, 4).map((x) => num(this.get(x), NaN)) : [];
-      out.push({ dict: d, res: this.dict(mine.res) ?? new Map(), box: four.length === 4 && four.every(Number.isFinite) ? four : null, rotate: (((num(this.get(mine.rotate)) % 360) + 360) % 360) });
+      out.push({ dict: d, ...mine });
     }
     return out;
   }
