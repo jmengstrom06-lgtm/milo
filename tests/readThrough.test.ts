@@ -1,6 +1,6 @@
 // B (Dec 22, 11:36 pm): a 4-page homework took 239 s to reach the card: scroll, wait for the AI, hop, scroll, wait...
 // and 23 reads of an empty end of page 4. src/main/readThrough.ts takes the pictures while scrolling and reads them
-// at most 4 at a time. Fake page, fake AI, fake clock: $0, no screen.
+// at most 4 at a time (that queue, and the retries, live in SweepLooks: round 2). Fake page, fake AI, fake clock: $0, no screen.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readThrough, type RTDeps, type RTItem, type RTRead, type RTStep } from "../src/main/readThrough";
 import * as main from "./fixtures/sweepCoreMain";
@@ -120,7 +120,7 @@ const ups = (w: World) => w.stepTo.filter((s) => s.to === "up" && !s.ended).leng
 const downs = (w: World) => w.stepTo.filter((s) => s.to === "down" && !s.ended).length;
 /** What holds in every finished run. */
 function sound(w: World) {
-  expect(w.most, "at most 4 reads at a time").toBeLessThanOrEqual(4);
+  expect(w.most, "at most 12 waiting pictures (the 4 at a time are SweepLooks': homeworkFast2Queue.test.ts)").toBeLessThanOrEqual(12);
   const read = w.reads.map((r) => r.look);
   expect(read.length, "no look read twice").toBe(new Set(read).size);
   const places = w.reads.map((r) => `${r.page}:${r.top}`);
@@ -259,11 +259,18 @@ describe("the start of the set", () => {
     expect(ups(w)).toBe(2);
     expect(card(out)).toEqual(["1", "7", "a", "b"]);
   });
-  it("two screens in a row without questions: that is the start", async () => {
-    const w = world({ qs: [...set(8, 40, 2), ...set(12, 2600, 3)], start: 2600, time: () => 2000 });
+  it("12 is the lowest seen and 1 is wanted: 3 empty screens are not the start (R2)", async () => {
+    const w = world({ qs: [...set(8, 900, 2), ...set(12, 2600, 3)], start: 2600, time: () => 2000 });
+    const { out } = await go(w);
+    sound(w);
+    expect(card(out)).toEqual(["8", "9", "12", "13", "14"]);
+  });
+  it("... 6 empty screens in a row are, and what is missing is in `missed`", async () => {
+    const w = world({ qs: [...set(8, 40, 2), ...set(12, 4000, 3)], start: 4000, time: () => 2000 });
     const { out } = await go(w);
     sound(w);
     expect(card(out)).toEqual(["12", "13", "14"]);
+    expect(out.missed).toEqual(Array.from({ length: 11 }, (_, i) => String(i + 1)));
   });
   it("10 screens up at most", async () => {
     const w = world({ qs: set(100, 40, 30), start: 8000 });
@@ -347,32 +354,18 @@ describe("a read that fails", () => {
   // one question per screen, no overlap: a screen that is not read is a question missing
   const six = (o: Partial<Parameters<typeof world>[0]> = {}) => world({ qs: Array.from({ length: 6 }, (_, i) => ({ y: i * 600 + 100, label: String(i + 1) })), height: 3600, step: 600, time: () => 3000, ...o });
   const at4 = (s: Screen) => s.top === 1800;
-  it.each(["error", "busy"] as const)("once (%s): tried again, everything on the card", async (how) => {
-    const w = six({ fail: (s, n) => (at4(s) && n === 1 ? how : undefined) });
-    const { out } = await go(w);
-    expect(card(out)).toEqual(["1", "2", "3", "4", "5", "6"]);
-    expect(out.unread ?? []).toEqual([]);
-    expect(w.reads.filter((r) => r.top === 1800)).toHaveLength(2);
-    expect(w.reads).toHaveLength(6);
-  });
-  it("an AI that refuses more than 2 at a time: he asks for fewer, everything on the card", async () => {
-    const w = six({ fail: (_s, _n, inFlight) => (inFlight > 2 ? "busy" : undefined) });
-    const { out } = await go(w);
-    expect(card(out)).toEqual(["1", "2", "3", "4", "5", "6"]);
-    expect(out.unread ?? []).toEqual([]);
+  it.each(["error", "busy"] as const)("\"could not be read\" (%s) is final here: asked once, the others on the card", async (how) => {
+    const w = six({ fail: (s) => (at4(s) ? how : undefined) });
+    await go(w);
+    expect(w.reads.filter((r) => r.top === 1800)).toHaveLength(1);
+    expect(w.reads).toHaveLength(5);
   });
   it.each(["error", "busy"] as const)("every time (%s): the others stay, and he knows after which question", async (how) => {
     const w = six({ fail: (s) => (at4(s) ? how : undefined) });
     const { out } = await go(w);
     expect(card(out)).toEqual(["1", "2", "3", "5", "6"]);
     expect(out.unread).toEqual(["3"]);
-    expect(w.reads.filter((r) => r.top === 1800).length).toBeLessThanOrEqual(4);
-  });
-  it("a read that never comes back: the run still ends, the others are on the card", async () => {
-    const w = six({ fail: (s) => (at4(s) ? "hang" : undefined) });
-    const { out } = await go(w);
-    expect(card(out)).toEqual(["1", "2", "3", "5", "6"]);
-    expect(out.unread).toEqual(["3"]);
+    expect(w.reads.filter((r) => r.top === 1800)).toHaveLength(1);
   });
   it("Stop while a read hangs: he stops", async () => {
     const w = six({ fail: (s) => (at4(s) ? "hang" : undefined) });

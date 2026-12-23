@@ -274,18 +274,18 @@ describe("milo:sweep-step and milo:sweep-read", () => {
     expect(clicks).toEqual([[300, 560]]);
     expect([s.ended, s.nothingNew]).toEqual([false, false]);
   }, 30_000);
-  it("a failed read can be tried again with the same picture; a read one is dropped", async () => {
+  it("a failed read is tried again here, with the same picture; a read one is dropped", async () => {
     open(makeDoc(2800));
     await first("f");
     const { look } = await step("down");
     let n = 0;
     ai = async () => ({ fail: !n++ });
-    expect((await read(look)).ok).toBe(false);
-    expect((await read(look)).ok).toBe(true);
-    expect(asked.slice(-2)[0]).toBe(asked.at(-1));
     const sent = asked.length;
+    expect((await read(look)).ok).toBe(true);
+    expect(asked.length).toBe(sent + 2);
+    expect(asked.slice(-2)[0]).toBe(asked.at(-1));
     expect((await read(look)).ok).toBe(false);
-    expect(asked.length).toBe(sent);
+    expect(asked.length).toBe(sent + 2);
   }, 30_000);
   const gone = async (look: number) => {
     const sent = asked.length;
