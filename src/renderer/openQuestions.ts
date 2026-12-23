@@ -76,7 +76,7 @@ export function yesNo(text: string): "yes" | "no" | null {
   return only(t, YESNO, 5) ? parseAnswer(t) : null;
 }
 /** When his last line was asked. A little less, so that a question set just before he says it counts as this line's. */
-export const lastLineAt = (s: Pick<OpenState, "saidAt" | "saidStartAt">) => (s.saidStartAt || s.saidAt) - 100;
+export const lastLineAt = (s: Pick<OpenState, "saidAt" | "saidStartAt">) => (s.saidStartAt ? s.saidStartAt - 100 : s.saidAt - 1000); // (no start noted: about a second)
 /** His last line is the lesson's own "Ready for part B?" (lessonParts.ts readyLine). */
 export const navAsked = (lastSaid: string) => /\bready\b[^.?!]*\?\s*$/i.test(lastSaid);
 /** Which open question this line answers, or null. The newest question it could be about wins (part C, C8). */
