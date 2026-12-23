@@ -62,7 +62,7 @@ describe.each([1, 2])("pageStep at %ix", (scale) => {
     expect(see(empty, { scroll: 300, zoom: 1, busy: 1 }, { scroll: 300 + STEP, zoom: 0, busy: 2 }, scale).kind).toBe("blank");
   });
   it("the newly shown strip has no ink: newInk is false (bars that stay do not count)", () => {
-    const d = makeDoc(1400, [[700, 1400]]);
+    const d = makeDoc(1400, [[700, 1400]], 1, 1400);
     const from = 700 - H; // the last line is already on screen
     const r = see(d, { scroll: from, look: "preview" }, { scroll: from + STEP, look: "preview", zoom: 1 }, scale);
     expect(r.kind).toBe("moved");
