@@ -7115,8 +7115,10 @@ export default function App() {
 
       followUntil.current = 0;
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
+      // ("go ahead" while his calendar question waits is a yes to it)
+      if (answersEvent && isBareGo(text) && !waitingNow && (trusted || answerUntil.current > Date.now())) return void routeRef.current(text);
       // A bare "go" with nothing waiting: redo the last command if it was recent.
-      if (isBareGo(text) && !answersEvent) {
+      if (isBareGo(text)) {
         if (waitHold) return waitRoad(); // (while he waits, a "go" with no name redoes nothing: W2 round 12)
         if (waitingNow) {
           // (W2 round 14: while he waits, his own bare go with no card replays nothing either: he asks for the answer)
