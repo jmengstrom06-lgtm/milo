@@ -1,5 +1,6 @@
 // The words of a PDF, page by page: bytes in, words out. Pure. It runs in a worker thread (pdfText.ts), handed over as
-// source text, so it and the three files it stands on may import nothing but each other and node:zlib.
+// source text, so it and the three files it stands on may import nothing but each other. Nor may they
+// call into Node's own machinery (zlib above all): a thread that is ended inside it can take the whole app down.
 //   pdfObjects.ts  the file: objects, streams, pages, with limits on what a file may cost
 //   pdfFonts.ts    what a font's codes say and how wide they are
 //   pdfLayout.ts   letters on a page into lines and words

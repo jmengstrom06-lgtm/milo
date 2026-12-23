@@ -5,7 +5,6 @@
 // unpacks object streams with no size limit. A course file is untrusted, so here every step costs from one budget
 // (Meter), which also looks at the clock and lets the rest of Milo have a turn, however the cost is hidden: in
 // numbers no step uses, in one endless list, in a stream many pages share.
-import zlib from "node:zlib";
 
 /** A name keeps its slash ("/Type"), so it can't be mistaken for a text (Str). */
 export class Str { constructor(readonly s: string) {} }
@@ -21,7 +20,7 @@ export const isDict = (o: Obj | undefined): o is Dict => o instanceof Map;
 export class TooMuch extends Error {
   constructor(readonly what: "time" | "work" | "object" | "stream") { super(what); }
 }
-/** One stream unpacked: with zlib, and with the slower filters written here. */
+/** One stream unpacked: the usual kind, and the ones written here. */
 export const STREAM_MAX = 16e6;
 const SLOW_MAX = 8e6;
 /** Bytes, numbers and names in one object or one list. */
@@ -237,11 +236,34 @@ export class Lexer {
 }
 
 // ---------- streams ----------
-/** Zip data without its checksum: a file with a wrong or missing one (cut off by a bad writer) still reads. */
-function inflate(b: Buffer, max: number): Buffer {
-  const o = { maxOutputLength: max, finishFlush: zlib.constants.Z_SYNC_FLUSH };
+/** What is used of pako, zlib written in JavaScript. Node's own zlib is never used here: a thread that is ended while it is
+ *  inside takes the whole app down with it ("close before init"), and this one is made to be ended. */
+export type Pako = { Inflate: new (o: { raw: boolean; chunkSize: number }) => { push(data: Uint8Array, mode: number): boolean; onData: (chunk: Uint8Array) => void; onEnd: (status: number) => void; err: number } };
+let pako: Pako | null = null;
+/** Handed in (pdfText.ts), because this file runs where no package can be loaded. */
+export function usePako(p: Pako): void {
+  pako ??= p;
+}
+const SYNC_FLUSH = 2; // zlib's name for "give me all there is so far"
+/** Zip data without its checksum: a file with a wrong or missing one, or cut off by a bad writer, still reads. Unpacked
+ *  piece by piece, so a small file that holds gigabytes stops at the limit. */
+function inflate(b: Buffer, max: number, m: Meter): Buffer {
+  if (!pako) throw new Error("no pako");
+  if (!b.length) return b;
   const head = b.length > 2 && (b[0] & 15) === 8 && ((b[0] << 8) | b[1]) % 31 === 0;
-  return zlib.inflateRawSync(head ? b.subarray(2) : b, o);
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  const z = new pako.Inflate({ raw: true, chunkSize: Math.min(65536, Math.max(1024, b.length * 4)) });
+  z.onData = (chunk) => {
+    if ((n += chunk.length) > max) throw new TooMuch("stream");
+    m.did(chunk.length / 4);
+    parts.push(chunk);
+  };
+  let failed = 0;
+  z.onEnd = (status) => void (failed = status);
+  z.push(head ? b.subarray(2) : b, SYNC_FLUSH);
+  if (failed) throw new Error("not zip data");
+  return parts.length === 1 ? Buffer.from(parts[0].buffer, parts[0].byteOffset, n) : Buffer.concat(parts, n);
 }
 function lzw(b: Buffer, early: number, max: number): Buffer {
   let out = Buffer.allocUnsafe(Math.min(max, Math.max(1024, b.length * 4)));
@@ -663,7 +685,7 @@ export class PdfFile {
       if (this.m.late) await this.m.rest();
       try {
         const slow = b.length > SLOW_MAX;
-        if (f === "/FlateDecode" || f === "/Fl") b = inflate(b, STREAM_MAX);
+        if (f === "/FlateDecode" || f === "/Fl") b = inflate(b, STREAM_MAX, this.m);
         else if (slow) throw new TooMuch("stream");
         else if (f === "/LZWDecode" || f === "/LZW") b = lzw(b, early, SLOW_MAX);
         else if (f === "/ASCII85Decode" || f === "/A85") b = ascii85(b, SLOW_MAX);
@@ -672,13 +694,14 @@ export class PdfFile {
         else return null;
       } catch (e) {
         // over the limit is a stream left out, and it costs a full one: a file full of them ends soon
-        if ((e as { code?: string }).code !== "ERR_BUFFER_TOO_LARGE" && !(e instanceof TooMuch)) return null;
+        if (!(e instanceof TooMuch)) return null;
+        if (e.what === "time") throw e;
         this.m.spend("unpacked", STREAM_MAX);
         this.m.did(STREAM_MAX / 4);
         return null;
       }
       this.m.spend("unpacked", b.length);
-      this.m.did(b.length / 4);
+      if (f !== "/FlateDecode" && f !== "/Fl") this.m.did(b.length / 4);
       if (row[0] > 1) {
         if (this.m.late) await this.m.rest();
         try {

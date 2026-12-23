@@ -7,6 +7,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { StandardFontEmbedder, StandardFonts } from "pdf-lib";
 import { useStdFonts, type StdFonts, type StdName } from "./pdfFonts";
+import { usePako, type Pako } from "./pdfObjects";
 import { PDF_LIMITS, readPages, whyOf, type OnPage, type PdfPages } from "./pdfReader";
 
 export type { PdfPages } from "./pdfReader";
@@ -35,9 +36,13 @@ function stdFonts(): StdFonts {
   return (fonts = out);
 }
 
+/** pako, which pdf-lib brings with it: one plain file. Looked for from pdf-lib, wherever that sits. */
+const pakoFile = () => require.resolve("pako/dist/pako_inflate.js", { paths: [path.dirname(require.resolve("pdf-lib"))] });
+
 /** The reader itself, in this thread: what the worker runs, for the tests of words and pages. The app uses pdfPages. */
 export async function readPdf(buf: Buffer, lim: Limits = {}): Promise<PdfPages> {
   useStdFonts(stdFonts());
+  usePako(require(pakoFile()) as Pako);
   return readPages(buf, lim);
 }
 
@@ -58,15 +63,15 @@ function code(): Record<string, string> {
       out[name] = transformSync(fs.readFileSync(path.join(__dirname, `${name}.ts`), "utf8"), { loader: "ts", format: "cjs", target: "es2022" }).code;
     }
   }
+  out.pako = fs.readFileSync(pakoFile(), "utf8");
   return (sources = out);
 }
-/** Runs in the worker (our own code): loads the reader from the text it was given, which can reach zlib and nothing
- *  else, and says each page as it is done. */
+/** Runs in the worker (our own code): loads the reader from the text it was given, which can reach nothing else,
+ *  and says each page as it is done. */
 const WORKER = `"use strict";
 const { parentPort, workerData: d } = require("node:worker_threads");
 const mods = Object.create(null);
 function load(name) {
-  if (name === "node:zlib") return require("node:zlib");
   const id = name.replace(/^\\.\\//, "");
   if (mods[id]) return mods[id].exports;
   if (!Object.prototype.hasOwnProperty.call(d.code, id)) throw new Error("blocked module " + name);
@@ -75,6 +80,7 @@ function load(name) {
   return module.exports;
 }
 load("./pdfFonts").useStdFonts(d.fonts);
+load("./pdfObjects").usePako(load("pako"));
 load("./pdfReader").readPages(Buffer.from(d.file), d.lim, (m) => parentPort.postMessage(m)).then(
   (r) => parentPort.postMessage({ done: { total: r.total, why: r.why, cut: r.cut } }),
 );
