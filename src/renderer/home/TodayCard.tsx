@@ -2,7 +2,7 @@
 // went. Main decides everything (main/studyToday.ts); this only shows it. Nothing to study for: no card at all.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ready } from "../../main/studyPlan";
-import { barsOf, estimateWords, examCalled, readyWords, todayWords } from "../kit/todayText";
+import { askWords, barsOf, estimateWords, readyWords, todayWords } from "../kit/todayText";
 
 type Reply = Extract<StudyTodayReply, { ok: true }>;
 type Due = { title: string; course: string; due_iso?: string; kind?: string };
@@ -77,7 +77,8 @@ export default function TodayCard({ today, classes, onStart }: { today: Today; c
       {over && (
         <ScoreRow
           key={`${over.classId}|${over.exam}`}
-          name={examCalled(nameOf(over.classId), over.exam)}
+          name={nameOf(over.classId)}
+          exam={over.exam}
           color={colorOf(over.classId)}
           line={over.line}
           onScore={async (n) => setAsked({ classId: over.classId, exam: over.exam, line: await today.score(over.classId, over.exam, n) })}
@@ -157,7 +158,7 @@ function Bar({ r }: { r: Ready }) {
 }
 
 /** "How did the midterm go?": a number or Skip, once. Then what was said and what came. */
-function ScoreRow({ name, color, line, onScore }: { name: string; color: string; line: string; onScore: (n: number | null) => Promise<void> }) {
+function ScoreRow({ name, exam, color, line, onScore }: { name: string; exam: string; color: string; line: string; onScore: (n: number | null) => Promise<void> }) {
   const [v, setV] = useState("");
   const [note, setNote] = useState("");
   const n = Number(v.replace(/%\s*$/, ""));
@@ -179,7 +180,7 @@ function ScoreRow({ name, color, line, onScore }: { name: string; color: string;
           }}
         >
           <h2>
-            <label htmlFor="hb-td-score">How did it go?</label>
+            <label htmlFor="hb-td-score">{askWords(exam)}</label>
           </h2>
           <div className="hb-row">
             <input id="hb-td-score" inputMode="decimal" autoComplete="off" maxLength={6} placeholder="Score" value={v} onChange={(e) => (setV(e.target.value), setNote(""))} />

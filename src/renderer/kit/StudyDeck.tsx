@@ -413,7 +413,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
 
   return (
     <div className="sd">
-      <div className={`sd-progress ${resumeRow ? "sd-progress--resume" : ""}`}>
+      <div className={`sd-progress ${resumeRow ? "sd-progress--resume" : ""} ${set.items.length > 16 ? "sd-progress--many" : ""}`}>
         {set.items.map((_, k) => (
           <span
             key={k}

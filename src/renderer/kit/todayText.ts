@@ -1,8 +1,8 @@
 // The words of Today's 10 (home/TodayCard.tsx, the Exam Map card, and what Milo says by himself once a day). Pure. Calm by
 // rule: no missed day, no streak, no promise, and a number for the exam is always called an estimate.
-import { examCalled, inDays, scoreWords } from "../../main/examWords";
+import { askWords, examCalled, inDays, scoreWords } from "../../main/examWords";
 import type { DayPlan, Estimate, Ready } from "../../main/studyPlan";
-export { examCalled, inDays, scoreWords };
+export { askWords, examCalled, inDays, scoreWords };
 
 /** How long today is and what needs it. When the calendar was not read: "About", and no word on whether it fits. */
 export function todayWords(p: DayPlan): string {

@@ -1398,6 +1398,7 @@ body,
 @container (min-width: 520px) {
   .em-topic { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 18px; align-items: baseline; }
   .em-name__t { flex: 0 1 auto; }
+  .em-ready { margin-left: auto; }
   .em-topic > .em-name:only-child { grid-column: 1 / -1; }
   .em-files { padding-left: 0; line-height: 1.55; }
 }
@@ -1411,6 +1412,11 @@ body,
 .sd-dot--right { background: #34d399; }
 .sd-dot--wrong { background: #fb7185; }
 .sd-skill { margin-left: auto; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: rgba(255,255,255,0.45); }
+/* a long set (40 minutes): smaller dots, and the skill goes under them when there is no room beside */
+.sd-progress--many { flex-wrap: wrap; gap: 6px 3px; }
+.sd-progress--many .sd-dot { flex: none; width: 6px; height: 6px; }
+.sd-progress--many .sd-dot--on { width: 14px; }
+.sd-progress--many .sd-skill { flex: 1 0 auto; max-width: 100%; text-align: right; }
 /* a set picked up again: one quiet line where the skill label sits */
 .sd-resume { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 11.5px; color: rgba(255,255,255,0.55); white-space: nowrap; }
 .sd-progress--resume { flex-wrap: wrap; row-gap: 8px; }

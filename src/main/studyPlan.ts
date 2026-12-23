@@ -92,15 +92,22 @@ const SIZES = [5, 12, 40];
 const WEAK = 70;
 const need = (r: Ready) => (r.score === null ? 65 : Math.max(1, 100 - r.score));
 
-/** Which topics, and how many questions on each. Due ones first (missed, then lowest), then the lowest, then the new. */
+const low = (a: Ready, b: Ready) => Number(a.score === null) - Number(b.score === null) || (a.score ?? 0) - (b.score ?? 0);
+/** Due topics (missed first, then the lowest), and the others: the lowest first, then the ones not started. */
+const inOrder = (ready: Ready[]) => ({
+  due: ready.filter((r) => r.due).sort((a, b) => Number(!!b.missed) - Number(!!a.missed) || low(a, b)),
+  rest: ready.filter((r) => !r.due).sort(low),
+});
+const weakOrNew = (r: Ready) => r.score === null || r.score < WEAK;
+
+/** Which topics, and how many questions on each. */
 function share(ready: Ready[], count: number): DayPlan["topics"] {
-  const low = (a: Ready, b: Ready) => Number(a.score === null) - Number(b.score === null) || (a.score ?? 0) - (b.score ?? 0);
-  const due = ready.filter((r) => r.due).sort((a, b) => Number(!!b.missed) - Number(!!a.missed) || low(a, b));
-  const rest = ready.filter((r) => !r.due).sort(low);
-  // a few topics well, not all of them thin
+  const { due, rest } = inOrder(ready);
+  // a few topics well, not all of them thin; and what is due never takes all the places from what is weak or new
   const most = Math.min(Math.floor(count / 2), Math.max(2, Math.ceil(count / 3)));
-  const cap = rest.some((r) => r.score === null || r.score < WEAK) ? Math.floor(count * 0.6) : count;
-  const first = due.slice(0, Math.min(most, Math.floor(cap / 2)));
+  const capped = rest.some(weakOrNew);
+  const cap = capped ? Math.floor(count * 0.6) : count;
+  const first = due.slice(0, Math.min(Math.floor(cap / 2), most - (capped ? Math.min(rest.length, Math.floor(most / 2)) : 0)));
   const on = [...first, ...rest.slice(0, most - first.length)].map((r) => ({ r, n: 2 }));
   const dueCount = () => on.filter((x) => x.r.due).reduce((n, x) => n + x.n, 0);
   for (let left = count - 2 * on.length; left > 0; left--) {
@@ -129,7 +136,10 @@ export function dayPlan(q: { now: number; exams: ExamAhead[]; free: number | nul
   const minutes = full ? 0 : sizes.filter((s) => s <= want).pop() ?? sizes[0];
   const count = COUNT[minutes] ?? 0;
   const topics = count ? share(e.ready, count) : [];
-  const names = (topics.length ? topics : share(e.ready, 4)).slice(0, 2).map((t) => t.name);
+  // (a strong topic can be in the plan, but it is never called one that needs it, unless all are strong)
+  const { due, rest } = inOrder(e.ready);
+  const needy = [...due, ...rest.filter(weakOrNew)];
+  const names = (needy.length ? needy : rest).slice(0, 2).map((t) => t.name);
   return {
     classId: e.classId,
     className: e.className,
@@ -143,7 +153,7 @@ export function dayPlan(q: { now: number; exams: ExamAhead[]; free: number | nul
     topics,
     count,
     line: `${examCalled(e.className, e.exam)} ${inDays(days)}`,
-    focus: `${names.join(" and ")} ${names.length > 1 ? "need" : "needs"} it most.`,
+    focus: e.ready.every((r) => r.score === null) ? `We start with ${names.join(" and ")}.` : `${names.join(" and ")} ${names.length > 1 ? "need" : "needs"} it most.`,
   };
 }
 
