@@ -608,6 +608,7 @@ export default function App() {
     }
   });
   const sweepStop = useRef(false);
+  const sweepLive = useRef(false); // a worksheet run goes on right now
   const sweepRun = useRef(0); // one per worksheet run: a run that was closed or replaced shows and does nothing more
 
   const posRef = useRef(pos);
@@ -1984,6 +1985,7 @@ export default function App() {
         setBubble(null);
         return false;
       }
+      endSweepRun();
       runId.current++;
       hush();
       setChatOpen(false);
@@ -4150,6 +4152,8 @@ export default function App() {
     sweepStop.current = false;
     const mine = ++sweepRun.current;
     window.milo.sweepDrop(); // (nothing of a run before this one is sent any more)
+    sweepLive.current = true;
+    const over = () => void (mine === sweepRun.current && (sweepLive.current = false));
     const results: SweepState["results"] = [];
     let state: SweepState = { items: [], index: -1, status: "scanning", results };
     const show = (patch: Partial<SweepState>) => {
@@ -4282,14 +4286,16 @@ export default function App() {
       { fill: sweepFill.current, start: fromTop ? "top" : "here", noScroll: areaOn.current, range }
     );
     if (mine !== sweepRun.current) return; // closed, or another run took over
-    if (out.stopped) return show({ status: "stopped", items: [], index: -1 });
+    if (out.stopped) return over(), show({ status: "stopped", items: [], index: -1 });
     if (out.error) {
+      over();
       setMood("idle");
       setBox(null);
       show({ status: "error", message: out.error, items: [], index: -1 }); // (what he had is on the card)
       return void say(out.error).then(() => setBubble(null));
     }
     if (out.empty) {
+      over();
       setMood("idle");
       await say("I don't see any questions to answer on this page.");
       setBubble(null);
@@ -4314,6 +4320,7 @@ export default function App() {
     await say(sweepSummary(out, sweepFill.current && !out.readOnly));
     setBubble(null);
     await hops;
+    over();
     if (mine === sweepRun.current) setMood("happy");
   };
   /** Milo hops along the questions on the screen, the purple frame around each, and leaves its answer beside it: 3 seconds
@@ -4357,9 +4364,20 @@ export default function App() {
     }, 250);
     return () => window.clearTimeout(t);
   }, [sweep?.live, sweep?.status, box, tagsUp, cardAt, moveTo]);
+  /** Something else begins while a run goes on: the run ends, its pictures and what waits for the AI go. (Nothing else is
+   *  stopped, and nothing happens when there is no run.) */
+  const endSweepRun = () => {
+    if (!sweepLive.current) return;
+    sweepLive.current = false;
+    sweepRun.current++;
+    window.milo.sweepDrop();
+    setBox(null);
+    setSweep((s) => (s && s.status !== "done" ? { ...s, status: "stopped", items: [], index: -1 } : s));
+  };
   const closeSweep = () => {
     if (sweep && sweep.status !== "done") stopSweep();
     sweepStop.current = true;
+    sweepLive.current = false;
     sweepRun.current++;
     window.milo.sweepDrop(); // (nothing of the page is kept)
     setSweep(null);
@@ -4377,8 +4395,7 @@ export default function App() {
     setLesson(null);
     setBox(null);
     setResearchQ(null);
-    sweepRun.current++; // (a worksheet run that still goes on ends here, its pictures and what waits for the AI too)
-    window.milo.sweepDrop();
+    endSweepRun();
     setSweep(null);
   };
   const startBuild = (request: string) => {

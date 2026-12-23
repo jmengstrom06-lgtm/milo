@@ -12,8 +12,8 @@ import { floating, pageStep } from "./pageEnd";
 import { moveOn, settle, STEP, ticking, type MoveDeps, type Picture, type Trip } from "./pageMove";
 import type { Box, Gray, Move, Place, PlaceItem, PlaceMemory } from "./samePlace";
 
-/** `busy`: the AI has too much to do right now. `limit`: today's limit, no call can work any more. */
-type Fail = { ok: false; text: string; busy?: boolean; limit?: boolean };
+/** `busy`: the AI has too much to do right now. `limit`: today's limit, `dead`: it does not answer; no call can work any more. */
+type Fail = { ok: false; text: string; busy?: boolean; limit?: boolean; dead?: boolean };
 export type StepReply = { ok: true; look: number; ended: boolean; travelled: number; nothingNew: boolean; /** it ended with nothing of the page in sight: there may be more */ blank?: boolean; /** after "back": it is the student's place, seen in the picture */ home?: boolean };
 /** What the AI saw: `placed` = its questions as places need them (pixels), `reply` = what goes to the page. */
 export type Answer<R> = { ok: true; placed: PlaceItem[]; reply: R; put: (at: Place[]) => void } | Fail;
@@ -21,18 +21,23 @@ export type LookDeps<S, J, R> = Omit<MoveDeps<S>, "told" | "stopped"> & {
   places: PlaceMemory;
   /** the picture as the AI gets it (small) */
   shrink: (shot: S) => Promise<J>;
-  ask: (sent: J, extra: string, name: string) => Promise<Answer<R>>;
+  /** `signal`: the request is cancelled when it takes too long, or when the run is over */
+  ask: (sent: J, extra: string, name: string, signal: AbortSignal) => Promise<Answer<R>>;
   click: (at: { x: number; y: number }) => Promise<void>;
   log: (known: number, fresh: number, ms: number) => void;
 };
 /** `asked`: somebody waits for it. `sent`: it has its place among the AI calls. `end`: read, or not needed or given up. */
-type Look<J, R> = { n: number; gray: Gray; mask: Box | null; scale: number; moves: Move[]; back: boolean; small: Promise<J> | null; asked: [extra: string, name: string] | null; sent: boolean; end: Answer<R> | null; tell: (r: R | Fail) => void; told: Promise<R | Fail> };
+type Look<J, R> = { n: number; gray: Gray; mask: Box | null; scale: number; moves: Move[]; back: boolean; small: Promise<J> | null; asked: [extra: string, name: string] | null; nth: number /* of those asked for */; sent: boolean; end: Answer<R> | null; tell: (r: R | Fail) => void; told: Promise<R | Fail> };
 /** One object per run: what belongs to a run that is over does nothing any more. */
 class Run {
   calls = 0; // looks that are with the AI, or in the pause before their next try
   atOnce = AT_ONCE;
   good = 0; // answers since it was busy
-  limit: Fail | null = null;
+  limit: Fail | null = null; // (or the AI is dead)
+  open = new Set<AbortController>(); // requests
+  asked = 0;
+  answered = 0; // the last look with an answer, by `nth`
+  late = new Set<number>(); // looks given up because no answer came, by `nth`
 }
 type Area = { box: Box; pixels: (p: { scale: number }) => Box };
 
@@ -67,6 +72,7 @@ export class SweepLooks<S, J, R> {
   /** Everything is dropped; what still waits is told. */
   end(): void {
     const { looks } = this;
+    for (const c of this.run.open) c.abort();
     this.run = new Run();
     this.looks = [];
     this.carried = [];
@@ -226,7 +232,7 @@ export class SweepLooks<S, J, R> {
     // (made small in the background: the full picture is not kept)
     const small = new Promise<void>((r) => setTimeout(r, 0)).then(() => this.d.shrink(shot));
     small.catch(() => {});
-    this.looks.push({ n: ++this.count, gray, mask, scale, moves: this.carried, back, small, asked: null, sent: false, end: null, tell, told });
+    this.looks.push({ n: ++this.count, gray, mask, scale, moves: this.carried, back, small, asked: null, nth: 0, sent: false, end: null, tell, told });
     this.carried = [];
     return this.count;
   }
@@ -238,6 +244,7 @@ export class SweepLooks<S, J, R> {
     const L = this.looks.find((x) => x.n === n), { limit } = this.run;
     if (!L || L.asked || L.end) return limit ?? GONE;
     L.asked = [extra, name];
+    L.nth = ++this.run.asked;
     limit ? this.finish(L, limit) : this.send();
     return L.told;
   }
@@ -271,26 +278,46 @@ export class SweepLooks<S, J, R> {
         // (right before the call: is it still wanted?)
         if (this.run !== run || L.end || !small) return GONE;
         if (run.limit) return run.limit;
-        r = await inTime(this.d.ask(small, extra, name));
+        r = await this.call((signal) => this.d.ask(small, extra, name, signal), run);
       } catch (err) {
         r = { ok: false, text: (err as Error).message };
       }
       if (r.ok) {
         if (++run.good >= 3) run.atOnce = AT_ONCE;
+        run.answered = Math.max(run.answered, L.nth);
         return r;
       }
       if (r.limit) return this.stopAll(run, r);
       if (r.busy) (run.atOnce = AT_ONCE / 2), (run.good = 0);
       if (r === LATE) late++;
+      if (late >= 2 && this.isDead(run, L)) return this.stopAll(run, DEAD);
       if (tries >= TRIES || late >= 2) return r;
       await this.d.wait(r.busy ? BUSY_PAUSE : PAUSE);
     }
   }
-  /** Today's limit: whoever waits hears it now. (What is with the AI already may still come back.) */
-  private stopAll(run: Run, limit: Fail): Fail {
-    run.limit = limit;
-    if (this.run === run) for (const L of [...this.looks]) if (L.asked && !L.sent) this.finish(L, limit);
-    return limit;
+  /** The answer, or LATE when it takes too long: then the request is cancelled. */
+  private async call(ask: (signal: AbortSignal) => Promise<Answer<R>>, run: Run): Promise<Answer<R>> {
+    const c = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    run.open.add(c);
+    try {
+      return await Promise.race([ask(c.signal), new Promise<Fail>((r) => (timer = setTimeout(() => (r(LATE), c.abort()), GIVE_UP)))]);
+    } finally {
+      clearTimeout(timer);
+      run.open.delete(c);
+    }
+  }
+  /** This look never got an answer. Neither did the one beside it, nor any after them, and others still wait? */
+  private isDead(run: Run, L: Look<J, R>): boolean {
+    run.late.add(L.nth);
+    return (run.late.has(L.nth - 1) || run.late.has(L.nth + 1)) && run.answered < L.nth && this.looks.some((x) => x !== L && x.asked && !x.end);
+  }
+  /** Today's limit, or a dead AI: whoever waits hears it now. (With the limit, what is with the AI may still come back.) */
+  private stopAll(run: Run, why: Fail): Fail {
+    run.limit = why;
+    if (this.run === run) for (const L of [...this.looks]) if (L.asked && (!L.sent || why.dead)) this.finish(L, why);
+    if (why.dead) for (const c of run.open) c.abort();
+    return why;
   }
   private finish(L: Look<J, R>, end: Answer<R>): void {
     if (L.end) return;
@@ -324,12 +351,4 @@ export class SweepLooks<S, J, R> {
   }
 }
 const LATE: Fail = { ok: false, text: "The answer never came." };
-/** The answer, or LATE when it takes too long. */
-async function inTime<T>(call: Promise<T>): Promise<T | Fail> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([call, new Promise<Fail>((r) => (timer = setTimeout(r, GIVE_UP, LATE)))]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const DEAD: Fail = { ok: false, text: "I'm not getting answers right now. Here's what I have so far.", dead: true };

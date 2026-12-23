@@ -13,7 +13,7 @@ import type { Box } from "./samePlace";
 import { inOrder, keyOf, loneLetter, sweepLines } from "./sweepLines";
 
 export type RTItem = SweepItemCore & { box: Box /* overlay points */ };
-export type RTRead<T> = { ok: true; items: T[]; more: boolean; next?: unknown; area?: unknown } | { ok: false; text: string; busy?: boolean; /** today's limit: no other picture can be read either */ limit?: boolean };
+export type RTRead<T> = { ok: true; items: T[]; more: boolean; next?: unknown; area?: unknown } | { ok: false; text: string; busy?: boolean; /** today's limit, or the AI does not answer: no other picture can be read either */ limit?: boolean; dead?: boolean };
 export type RTStep =
   | { ok: true; look: number; ended: boolean /* no new picture: the page is at its end */; travelled: number /* points, down positive, best known */; nothingNew: boolean; home?: boolean /* after "back": it is the student's place */; blank?: boolean /* it ended in an empty stretch: perhaps not the end of the page */ }
   | { ok: false; text: string };
@@ -66,7 +66,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
       if (d.stopped() || s.state !== "reading") return wake();
       if (r.ok) (s.state = "read"), (s.items = r.items), (s.next = r.next);
       else s.state = "unread";
-      if (!r.ok && r.limit) error = r.text;
+      if (!r.ok && (r.limit || r.dead)) error = r.text;
       letGo();
       show();
       wake();
@@ -150,11 +150,11 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     return d.stopped() || !r ? { ok: false, text: "Stopped." } : r;
   };
   let away = 0, turned = 0, isHome = true;
-  const room = () => until(() => out() < AHEAD);
+  const room = () => until(() => !!error || out() < AHEAD);
   /** One step up or down. false = this way is done. */
   const go = async (to: "up" | "down", onto: Screen<T>[]): Promise<boolean> => {
     await room();
-    if (d.stopped()) return false;
+    if (d.stopped() || error) return false; // (the limit may be known while he waited)
     const r = await trip(to);
     if (!r.ok) return (error = r.text), false;
     away += r.travelled; // (also when it ended: an empty stretch may have gone by)
@@ -205,8 +205,8 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
       let i = downs.length - 1, moved = 0;
       while (i >= 0 && downs[i].state === "nothing") moved += downs[i--].travelled;
       const last = i >= 0 ? downs[i] : here;
-      await until(() => last.state !== "reading"); // (read, or not needed any more)
-      if (!last.next || d.stopped() || known().ended) break;
+      await until(() => !!error || last.state !== "reading"); // (read, or not needed any more)
+      if (!last.next || d.stopped() || error || known().ended) break;
       const r = await trip("next", moved ? higher(last.next, moved) : last.next);
       if (!r.ok) error = r.text;
       if (!r.ok || r.ended) break;
