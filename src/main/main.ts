@@ -604,9 +604,8 @@ ipcMain.handle("milo:feed-source", async () => {
 // The answer tags of a homework follow the page like a lesson's box does, but with a region of their own: a lesson never
 // sees it. The picture is the one the AI read, so a tag can only come where that same question is now.
 let tagRegion: (Region & { words: ({ x: number; y: number; words: Words } | null)[] }) | null = null;
-const regionFor = (whose: unknown) => (whose === "tags" ? tagRegion : lessonRegion);
 /** Follow the page by all its questions together (a page with little on it: by the biggest one that has enough to see),
- *  and remember the words of each. */
+ *  and remember the words of each. No boxes: the tags are gone, nothing is followed. */
 function setTagRegion(boxes: Box[]): { ok: boolean } {
   const shot = looks.home;
   tagRegion = null;
@@ -623,6 +622,19 @@ function setTagRegion(boxes: Box[]): { ok: boolean } {
     return { ok: true };
   }
   return { ok: false };
+}
+/** Where are the questions of the tags now, and is each of them really there? One local screenshot: no AI, nothing leaves the Mac. */
+async function checkTags(): Promise<RegionReply> {
+  const R = tagRegion, t0 = Date.now();
+  if (!R?.fol) return SKIP;
+  const cap = await captureScreen(true);
+  if (tagRegion !== R || !cap.ok) return SKIP; // (nobody can tell: no tags)
+  const capMs = Date.now() - t0, still = R.last?.found ? followStill(R.fol, patchOf(cap.shot, R.fol)) : null, r = still ?? follow(R.fol, viewsOf(cap.shot));
+  const settled = sameFound(R.last, r);
+  if (!settled) bb("sweep", r.found ? "tags_moved" : "tags_hidden", { ...(r.found ? { dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : {}), ms: Date.now() - t0 });
+  R.last = r;
+  const there = (q: { x: number; y: number; words: Words } | null) => !!q && r.found && areThere(q.words, patchAt(cap.shot, { x: q.x + r.dx, y: q.y + r.dy, width: q.words.w, height: q.words.h })?.g ?? null);
+  return { ...regionReply(R, r, settled, Date.now() - t0 - capMs), quick: !!still, cap: capMs, ...(r.found ? { seen: R.words.map(there) } : {}) };
 }
 /** A piece of a screenshot; null = not wholly on it. */
 function patchAt(shot: Shot, b: Box): { x: number; y: number; g: Gray } | null {
@@ -641,8 +653,7 @@ ipcMain.handle("milo:region-set", async (_e, box: Box | Box[], label: string, re
 });
 // The lesson is over (or a new look starts): nothing is watched, and "look again" has nothing to act on.
 let regionEpoch = 0; // one per clear: a region-set that was still taking its picture when the lesson changed is dropped
-ipcMain.on("milo:region-clear", (_e, whose?: unknown) => {
-  if (whose === "tags") return void (tagRegion = null);
+ipcMain.on("milo:region-clear", () => {
   regionEpoch++;
   lessonRegion = null;
   recorder.stop();
@@ -660,7 +671,8 @@ const SKIP: RegionReply = { ...STILL, skip: true };
 const sameFound = (a: Found | null, b: Found) => !!a && a.found === b.found && (!a.found || !b.found || (a.dx === b.dx && a.dy === b.dy && a.vis?.y0 === b.vis?.y0 && a.vis?.y1 === b.vis?.y1));
 /** Where is the problem now? Local screenshots only: no AI, nothing leaves the Mac. */
 ipcMain.handle("milo:region-check", async (_e, whose?: unknown): Promise<RegionReply> => {
-  const R = regionFor(whose), tags = whose === "tags";
+  if (whose === "tags") return checkTags();
+  const R = lessonRegion;
   if (!R) return SKIP;
   const t0 = Date.now();
   if (!R.fol) {
@@ -678,7 +690,7 @@ ipcMain.handle("milo:region-check", async (_e, whose?: unknown): Promise<RegionR
     const c = process.cpuUsage(cpu0);
     return Math.round((c.user + c.system) / 1000); // CPU milliseconds this check used in this process
   };
-  const stale = () => regionFor(whose) !== R || R.fol !== fol; // the lesson ended, or "look again" replaced the picture meanwhile
+  const stale = () => lessonRegion !== R || R.fol !== fol; // the lesson ended, or "look again" replaced the picture meanwhile
   // ONE screenshot per check (Dec 7, Jake's Mac: each screenshot takes about 0.3 s whatever its size, and a check
   // that took three made the box 1 to 2 s late).
   const cap = await captureScreen(true);
@@ -696,12 +708,11 @@ ipcMain.handle("milo:region-check", async (_e, whose?: unknown): Promise<RegionR
   }
   const quick = !!r;
   r ??= follow(fol, viewsOf(cap.shot));
-  if (recorder.on && !tags && !sameFound(R.last, r)) recorder.frame(grayOf(cap.shot.full), r); // (only with MILO_RECORD=1)
+  if (recorder.on && !sameFound(R.last, r)) recorder.frame(grayOf(cap.shot.full), r); // (only with MILO_RECORD=1)
   const settled = sameFound(R.last, r);
-  if (!settled) bb(tags ? "sweep" : "lesson", r.found ? "box_moved" : "box_hidden", { ...(r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : { why: "not_on_screen" }), ms: Date.now() - t0, cap: capMs });
+  if (!settled) bb("lesson", r.found ? "box_moved" : "box_hidden", { ...(r.found ? { dx: Math.round(r.dx / R.pxPerPt), dy: Math.round(r.dy / R.pxPerPt), partial: r.partial } : { why: "not_on_screen" }), ms: Date.now() - t0, cap: capMs });
   R.last = r;
-  const seen = tags && r.found ? tagRegion!.words.map((q) => !!q && areThere(q.words, patchAt(cap.shot, { x: q.x + r.dx, y: q.y + r.dy, width: q.words.w, height: q.words.h })?.g ?? null)) : undefined;
-  return { ...regionReply(R, r, settled, cost()), quick, cap: capMs, ...(seen ? { seen } : {}) };
+  return { ...regionReply(R, r, settled, cost()), quick, cap: capMs };
 });
 /** The full-size screenshot with only the problem's patch filled in (where it was found last, plus a pixel around):
  *  all the quick "still there?" question needs. */

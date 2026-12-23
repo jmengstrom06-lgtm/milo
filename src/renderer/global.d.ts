@@ -288,7 +288,7 @@ declare global {
       /** "Look again": one small call finds the problem in a fresh picture. Only on the student's own move. */
       regionRelocate: () => Promise<{ ok: boolean; why?: string; from?: MiloBox; to?: MiloBox; vis?: { top: number; bottom: number } | null; changed?: boolean }>;
       /** The lesson is over (or a new look starts): stop watching its problem. */
-      regionClear: (whose?: "tags") => void;
+      regionClear: () => void;
       /** The main display as a live-feed source: its id, its size in pixels, its width in points, and where the
        *  overlay's (0, 0) sits on it (points). null = not available. */
       feedSource: () => Promise<{ id: string; width: number; height: number; ptWidth: number; offX: number; offY: number } | null>;
@@ -483,7 +483,7 @@ declare global {
       sweepStep: (to: "up" | "down" | "back" | "next", at?: unknown, area?: unknown) => Promise<{ ok: true; look: number; ended: boolean; travelled: number; nothingNew: boolean; home?: boolean } | Err>;
       sweepRead: (look: number, extra?: string, name?: string) => Promise<{ ok: true; items: SweepItem[]; more: boolean; next?: { x: number; y: number }; area?: MiloRect } | (Err & { busy?: boolean })>;
       sweepDrop: (look?: number) => void;
-      /** The answer tags follow these questions (their boxes in the picture the AI read). */
+      /** The answer tags follow these questions (their boxes in the picture the AI read). None: nothing is followed any more. */
       tagsSet: (boxes: MiloBox[]) => Promise<{ ok: boolean }>;
       scrollTop: () => Promise<{ ok: true } | Err>;
       sweepFill: (item: SweepItem, opts?: { next?: boolean }) => Promise<{ ok: true } | Err>;

@@ -146,7 +146,7 @@ contextBridge.exposeInMainWorld("milo", {
   },
   regionCheck: (whose?: "tags") => ipcRenderer.invoke("milo:region-check", whose),
   regionRelocate: () => ipcRenderer.invoke("milo:region-relocate"),
-  regionClear: (whose?: "tags") => ipcRenderer.send("milo:region-clear", whose),
+  regionClear: () => ipcRenderer.send("milo:region-clear"),
   feedSource: () => ipcRenderer.invoke("milo:feed-source"),
   regionSet: (box: unknown, label: string, request: string) => ipcRenderer.invoke("milo:region-set", box, label, request),
   refine: (box: unknown, topic: string) => ipcRenderer.invoke("milo:refine", box, topic),

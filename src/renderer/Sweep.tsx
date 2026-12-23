@@ -123,7 +123,7 @@ export function AnswerTags({ items, show, win, avoid = [], onUp, onView }: { ite
     const stop = watchTags(items.map((it) => it.box), {
       set: (boxes) => window.milo.tagsSet(boxes),
       check: () => window.milo.regionCheck("tags").catch(() => null),
-      clear: () => window.milo.regionClear("tags"),
+      clear: () => void window.milo.tagsSet([]),
       feed: async () => {
         const src = await window.milo.feedSource?.();
         const feed = src && (await startScreenFeed(src)), z = feed?.size();
