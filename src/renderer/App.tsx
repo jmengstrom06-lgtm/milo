@@ -6883,6 +6883,8 @@ export default function App() {
       // (so does a yes, a no or a time while his calendar question waits: it is never more of the last command, nor a bare "go")
       const PG = pendingGoogle.current;
       const answersEvent = !!PG && Date.now() - PG.at < 60e3 && (!!parseAnswer(text) || yesAndTime(text) || (!!PG.which && yesAndTime(`ok ${text}`)));
+      // ("go ahead" to it is a yes to it, never a bare "go")
+      const goToEvent = answersEvent && isBareGo(text) && !waitingNow && (trusted || answerUntil.current > Date.now());
       // The rest of what you were just saying (you paused, the first half already ran): join them and redo it.
       // (W2 round 11: a trusted line never joins an untrusted one: it goes on alone with its own trust)
       if (direct && !addressed && !askedAddr && !answersEvent && !pendingRef.current && lastCommand.current && !writesEmail(lastCommand.current) && !startsNewEmail(text) && Date.now() - lastCommandAt.current < 6000 && !isBareGo(text) && /(?:\b(um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(lastCommand.current.trim()) && lastCommandSure.current) {
@@ -7115,8 +7117,7 @@ export default function App() {
 
       followUntil.current = 0;
       if (opening.current.answers(text, Date.now())) return void routeRef.current(text); // "do it" / "teach me" answers his "teach it, or do it?"
-      // ("go ahead" while his calendar question waits is a yes to it)
-      if (answersEvent && isBareGo(text) && !waitingNow && (trusted || answerUntil.current > Date.now())) return void routeRef.current(text);
+      if (goToEvent) return void routeRef.current(text);
       // A bare "go" with nothing waiting: redo the last command if it was recent.
       if (isBareGo(text)) {
         if (waitHold) return waitRoad(); // (while he waits, a "go" with no name redoes nothing: W2 round 12)
