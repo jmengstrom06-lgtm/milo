@@ -144,7 +144,8 @@ export class SweepLooks<S, J, R> {
     // slides: every scroll brought another page. (Where one scroll was measured it is a page that scrolls, and one that
     // could not be measured went as far as it was told, more or less.)
     const slides = way.some((t) => t.how === "flip") && !way.some((t) => t.how === "measured");
-    const by = -way.reduce((n, t) => n + (t.how === "flip" && !slides ? t.asked : t.by), 0);
+    const length = (trips: Trip[]) => -trips.reduce((n, t) => n + (t.how === "flip" && !slides ? t.asked : t.by), 0), by = length(way);
+    const maybe = way.filter((t) => t.how === "blank"); // scrolls that may have done nothing
     // every step was measured, and the wheel went as far as it was told (the last one may have come to the end of the page)
     const measured = way.every((t, i) => t.how === "measured" && (Math.abs(t.by - t.asked) < 1.5 || (i === 0 && Math.abs(t.by) < Math.abs(t.asked))));
     /** 0 = his place: the picture is his first one again. Else how far below it the page is; null = nobody can tell. */
@@ -188,12 +189,12 @@ export class SweepLooks<S, J, R> {
     };
     const at = way.length ? null : await off();
     let away: 0 | "above" | null | Fail = at === 0 || typeof at === "object" ? at : null;
-    if (way.length && !slides) away = await land(by); // (he knows how far: in one go)
+    // he knows how far: in one go. (Two, when some of it may not have been: first what is sure.)
+    if (!slides) for (const to of new Set([length(way.filter((t) => t.how !== "blank")), by])) if (away === null && to !== gone) away = await land(to - gone);
     if (away === null && way.length) {
       // step by step, as he went (up again at the very end nothing can be missed any more: there the first ones go fast)
-      // `maybe`: scrolls that may have done nothing
       if (gone) await go(-gone);
-      const maybe = way.filter((t) => t.how === "blank"), fast = dir < 0 ? way.length - maybe.length - 2 : 0;
+      const fast = dir < 0 ? way.length - maybe.length - 2 : 0;
       let to = 0;
       for (let i = 0; i < way.length && away === null; i++) {
         to -= way[i].asked;

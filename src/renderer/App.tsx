@@ -4286,7 +4286,8 @@ export default function App() {
     if (out.error) {
       setMood("idle");
       setBox(null);
-      return show({ status: "error", message: out.error, items: [], index: -1 }); // (what he had is on the card)
+      show({ status: "error", message: out.error, items: [], index: -1 }); // (what he had is on the card)
+      return void say(out.error).then(() => setBubble(null));
     }
     if (out.empty) {
       setMood("idle");

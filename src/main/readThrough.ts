@@ -205,7 +205,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
       let i = downs.length - 1, moved = 0;
       while (i >= 0 && downs[i].state === "nothing") moved += downs[i--].travelled;
       const last = i >= 0 ? downs[i] : here;
-      await until(() => last.state === "read" || last.state === "unread");
+      await until(() => last.state !== "reading"); // (read, or not needed any more)
       if (!last.next || d.stopped() || known().ended) break;
       const r = await trip("next", moved ? higher(last.next, moved) : last.next);
       if (!r.ok) error = r.text;
