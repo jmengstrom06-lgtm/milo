@@ -57,7 +57,7 @@ let nth = 0;
 const ABC = "abcdefghijklmnopqrstuvwxyz";
 const fresh = () => `${ABC[Math.floor(nth / 26)]}${ABC[nth++ % 26]}q`;
 const run = (task: string) => runWebTask(`${task} ${fresh()}`, [], () => {}, () => false, async () => {});
-const open = { action: "open_url", url: COMPOSE, say: "" };
+const open = { action: "navigate", url: COMPOSE, say: "" };
 const done = (text: string) => ({ action: "done", text, say: "" });
 const ask = (text: string) => ({ action: "ask", text, say: "" });
 
