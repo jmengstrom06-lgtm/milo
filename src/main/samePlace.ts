@@ -354,9 +354,12 @@ function fit(old: PlaceItem, now: PlaceItem, scale: number, others: PlaceItem[])
 /** Which way did the page move? When the ways that fit do not agree about the questions, printed numbers decide; else
  *  nobody knows (null: everything is new). */
 function choose(all: Fit[]): Fit | null {
-  // something changed whichever way it went: the way that most printed numbers prove
-  const [first, second] = all.filter((w) => w.dirty && w.proof && !w.clash).sort((p, q) => q.proof - p.proof);
-  if (first) return first.proof > (second?.proof ?? 0) ? first : null;
+  if (!all.some((w) => !w.dirty && !w.far && !w.blank)) {
+    // something changed whichever way it went: the way that most printed numbers prove (one that is doubtful for another reason
+    // still makes the others doubtful)
+    const [first, second] = all.filter((w) => w.dirty && w.proof).sort((p, q) => q.proof - p.proof);
+    if (first) return !first.clash && first.proof > (second?.proof ?? 0) ? first : null;
+  }
   all = all.filter((w) => !w.dirty);
   const agree = (ws: Fit[]) => ws.every((w) => ws[0].known.every((s, i) => s === w.known[i]));
   // where he asked it to go, and questions are known there: what is further than he can have gone does not count
