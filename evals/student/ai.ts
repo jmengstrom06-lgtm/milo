@@ -2,6 +2,7 @@
 // with everything else and count toward the run's budget. Cheapest model that works (the fast tier).
 import { anthropic, models } from "../../src/main/gateway";
 import { costOf } from "../../src/main/usage";
+import { cameBack } from "./agent";
 import type { ModelCall, Usage } from "./types";
 
 // The harness models (never Milo's own): HARNESS_MODEL sets the fake student and the judge, HARNESS_JUDGE_MODEL
@@ -25,11 +26,11 @@ export function realModel(model = studentModel()): ModelCall {
         }
         throw new Error(`AI call failed: ${last}`);
       }
-      const data = (await res.json()) as { content?: { type: string; name?: string; input?: Record<string, unknown> }[]; usage?: Usage };
+      const data = (await res.json()) as { content?: { type: string; name?: string; input?: Record<string, unknown> }[]; usage?: Usage; stop_reason?: string };
       const use = data.content?.find((b) => b.type === "tool_use" && b.name === tool.name);
       const usage = data.usage ?? {};
-      if (use?.input) return { input: use.input, usage, usd: costOf(model, usage) };
-      last = "no tool call in the answer";
+      if (use?.input) return { input: use.input, usage, usd: costOf(model, usage), stop: data.stop_reason };
+      last = `no tool call in the answer ${cameBack(data.stop_reason, usage)}`;
     }
     throw new Error(`AI call failed: ${last}`);
   };
