@@ -18,7 +18,7 @@ contextBridge.exposeInMainWorld("milo", {
     study: (request: string, mode: string, count: number, context?: string) => ipcRenderer.invoke("kit:study", request, mode, count, context),
     mastery: () => ipcRenderer.invoke("kit:mastery"),
     check: (item: unknown, answer: string) => ipcRenderer.invoke("kit:check", item, answer),
-    mark: (skill: string, correct: boolean) => ipcRenderer.invoke("kit:mark", skill, correct),
+    mark: (skill: string, correct: boolean, item?: string) => ipcRenderer.invoke("kit:mark", skill, correct, item),
     weak: () => ipcRenderer.invoke("kit:weak"),
     sketch: (request: string, context?: string) => ipcRenderer.invoke("kit:sketch", request, context),
     image: (prompt: string) => ipcRenderer.invoke("kit:image", prompt),

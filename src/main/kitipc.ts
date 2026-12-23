@@ -14,6 +14,7 @@ import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classG
 import { guideDeps } from "./classGuideWire";
 import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles, sweepRemovedClasses } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
+import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
 type Deps = {
@@ -143,19 +144,18 @@ export function registerKit(d: Deps) {
 
   // ---- Study Deck
   handle("kit:study", async (_e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string) => {
-    const mem = load<Memory>("study-memory.json", { skills: {} });
-    const weak = Object.entries(mem.skills)
-      .filter(([, s]) => s.wrong > s.right * 0.5)
-      .sort((a, b) => b[1].wrong - a[1].wrong)
-      .slice(0, 4)
-      .map(([k]) => k);
+    // this class's weak spots only: a stats miss never shapes a marketing set
+    const weak = weakTopics(topicStates(stepClass()?.id ?? null)).map((s) => s.name);
     const src = context ? {} : await screen(String(request ?? ""));
     const n = Math.max(1, Math.min(20, Number(count) || (mode === "worked" ? 1 : mode === "test" ? 8 : mode === "learn" ? 3 : 5)));
     return makeStudySet(String(request ?? ""), { mode, count: n, weak, ...src, context: typeof context === "string" ? context : undefined });
   });
-  handle("kit:check", async (_e, item: { prompt: string; answer: string; skill?: string }, student: string) => {
+  handle("kit:check", async (_e, item: { id?: string; prompt: string; answer: string; skill?: string }, student: string) => {
+    const classId = stepClass()?.id ?? null; // before the check: the student may tap another class while it runs
     const r = await checkStudy(item, String(student ?? ""));
     if (r.ok && item.skill) {
+      // first, so the one time move of the old file (studyStore.ts) never sees the answer written below
+      recordAnswer({ classId, topic: item.skill, right: r.data.correct, item: item.id });
       const mem = load<Memory>("study-memory.json", { skills: {} });
       const s = (mem.skills[item.skill] ??= { right: 0, wrong: 0, last: 0 });
       if (r.data.correct) s.right++;
@@ -165,7 +165,8 @@ export function registerKit(d: Deps) {
     }
     return r;
   });
-  handle("kit:mark", (_e, skill: string, correct: boolean) => {
+  handle("kit:mark", (_e, skill: string, correct: boolean, item?: string) => {
+    recordAnswer({ classId: stepClass()?.id ?? null, topic: String(skill), right: !!correct, item });
     const mem = load<Memory>("study-memory.json", { skills: {} });
     const s = (mem.skills[String(skill)] ??= { right: 0, wrong: 0, last: 0 });
     if (correct) s.right++;
@@ -175,14 +176,17 @@ export function registerKit(d: Deps) {
     save("study-memory.json", mem);
     return true;
   });
-  handle("kit:mastery", () => load<Memory>("study-memory.json", { skills: {} }).skills);
+  /** How well the student knows each topic of this class, by topic key (topicKey.ts). */
+  handle("kit:mastery", () =>
+    Object.fromEntries(topicStates(stepClass()?.id ?? null).map((s) => [s.key, { name: s.name, right: s.right, wrong: s.wrong, mastery: s.mastery, due: s.due, missed: s.missed }]))
+  );
+  /** "My weak spots": what they get wrong in this class, then what is due to come back. */
   handle("kit:weak", () => {
-    const mem = load<Memory>("study-memory.json", { skills: {} });
-    return Object.entries(mem.skills)
-      .filter(([, s]) => s.wrong > 0)
-      .sort((a, b) => b[1].wrong - b[1].right - (a[1].wrong - a[1].right))
-      .slice(0, 8)
-      .map(([skill, s]) => ({ skill, ...s }));
+    const now = Date.now();
+    const states = topicStates(stepClass()?.id ?? null, now);
+    const weak = weakTopics(states, 8);
+    const due = dueTopics(states, now).filter((s) => !weak.includes(s));
+    return [...weak, ...due].slice(0, 8).map((s) => ({ skill: s.name, right: s.right, wrong: s.wrong, mastery: s.mastery, due: s.due }));
   });
 
   // ---- Sketch
