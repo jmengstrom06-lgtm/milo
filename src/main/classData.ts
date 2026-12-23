@@ -775,21 +775,27 @@ function whichLine(options: Course[], all: Course[]): string {
   if (names.length === 1) return `Is it ${names[0]}?`;
   return options.length ? `Which one: ${list("or")}?` : `You have ${list("and")}. Which class is it?`;
 }
+/** Asked before each classes ask is read: a kept question got an answer that fits none of his classes, or two. The
+ *  first time, the question stays (still 2 minutes from when it was asked) and this is Milo's whole reply; else null. */
+export function whichClassLine(portal: string, said: string, all: Course[], now: number): string | null {
+  const pending = waiting(portal, now);
+  if (!pending || pending.missed || !all.length) return null;
+  const answer = answerOf(said, all);
+  if (answer.kind !== "miss") return null;
+  pendingSyllabus = { ...pending, missed: true };
+  return whichLine(answer.options, all);
+}
 /** One classes ask: syllabusFor, plus: a syllabus question asked with no single class is kept; the next ask, on the
  *  same portal within 2 minutes, picking exactly one class and only naming that class, is answered as the kept
- *  question about that class. Every call reads and clears the slot first, so it is used at most once. With the
- *  student's own words (`raw`), one answer that fits no class keeps it once more, and `say` is Milo's whole reply. */
-export async function syllabusTurn(portal: string, ask: string, snap: Snapshot, now: number, raw?: { said: string; all: Course[] }): Promise<{ ask: string; parts: SyllabusPart[]; say?: string }> {
+ *  question about that class. Every call reads and clears the slot first, so it is used at most once. (An
+ *  answer that fits no class goes to whichClassLine first.) */
+export async function syllabusTurn(portal: string, ask: string, snap: Snapshot, now: number, raw?: { said: string; all: Course[] }): Promise<{ ask: string; parts: SyllabusPart[] }> {
   const pending = waiting(portal, now);
   pendingSyllabus = null;
   const one = !snap.all && snap.classes.length === 1 ? snap.classes[0].course : null;
   const answer = pending && raw ? answerOf(raw.said, raw.all) : null;
   if (pending && one && (answer ? answer.kind === "class" && String(answer.course.id) === String(one.id) : onlyNamesClass(ask, one))) {
     return { ask: `${pending.q} (${one.short})`, parts: await syllabusFor(portal, pending.q, snap) };
-  }
-  if (pending && answer?.kind === "miss" && !pending.missed && raw!.all.length) {
-    pendingSyllabus = { ...pending, missed: true };
-    return { ask, parts: await syllabusFor(portal, ask, snap), say: whichLine(answer.options, raw!.all) };
   }
   if (pending && answer?.kind === "open") pendingSyllabus = pending; // "ok", "geology, no wait": still waiting
   else if (asksSyllabus(ask) && !one) pendingSyllabus = { q: raw ? raw.said : ask, portal, at: now };

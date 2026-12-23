@@ -9,7 +9,7 @@
 import type { Page } from "playwright";
 import { askMilo, askScreen, checkAnswer, classify, findOption, makePractice, makeQuiz, readBrief, sweepPlan, teachFromScreen, type ChatMessage, type Mode, type TeachResult } from "../../src/main/brain";
 import { answerClasses } from "../../src/main/classesAsk";
-import { dueList, dueRead, readClasses, syllabusTurn } from "../../src/main/classData";
+import { dueList, dueRead, readClasses, syllabusTurn, whichClassLine } from "../../src/main/classData";
 import { courses, discussionTopics, links, matchCourse, myUserId, SignInNeeded, topicPosts, type Course, type DPost, type DTopic } from "../../src/main/d2l";
 import { chooseTopic, discussionPlan, draftDiscussion, type DiscPlan, type Draft } from "../../src/main/discussions";
 import { classMem, guessedClassLine, namesOtherClass, pickD2lClass, recentD2lClass, withRecentClass } from "../../src/main/classPick";
@@ -55,12 +55,13 @@ export function headlessMilo(env: { portal: string; page: () => Page }) {
 
   // ---------- workers ----------
   async function classes(text: string): Promise<Out> {
+    const which = whichClassLine(env.portal, text, await allCourses(), Date.now()); // as the app's handler: an answer to "which class?" that fits none
+    if (which) return out("classes", which);
     const asked = await withRecentClass(env.portal, text);
     let snap = await readClasses(env.portal, asked, { said: text });
     // the same call the app's handler makes (main.ts "milo:classes-ask"): the words as said plus the class list
     // ride along as the fifth argument; the typed cast lets this compile before syllabusTurn declares it
     const turn = await (syllabusTurn as unknown as (portal: string, ask: string, snap: typeof snap, now: number, raw: { said: string; all: Course[] }) => ReturnType<typeof syllabusTurn>)(env.portal, asked, snap, Date.now(), { said: text, all: await allCourses() });
-    if (turn.say) return out("classes", turn.say); // the same line the app says when the class he named fits none
     let r = await answerClasses(turn.ask, snap, Date.now(), turn.parts);
     if (r.ok && r.data.needMore && !snap.all) {
       snap = await readClasses(env.portal, "all classes");
