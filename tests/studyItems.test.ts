@@ -68,7 +68,7 @@ const data = async (p: ReturnType<typeof makeClassSet>) => {
 };
 const prompts = (items: { prompt: string }[]) => items.map((i) => i.prompt);
 const byPrompt = (items: ClassItem[], r: Raw) => items.find((i) => i.prompt === r.prompt);
-const SHORT = (n: number) => `I made ${n} good ones. The rest didn't pass my check.`;
+const SHORT = (n: number) => `I made ${n} good ${n === 1 ? "one" : "ones"}. The rest didn't pass my check.`;
 const SORRY = "I couldn't make questions I'm sure of from that. Try a smaller topic.";
 
 describe("a good set", () => {
