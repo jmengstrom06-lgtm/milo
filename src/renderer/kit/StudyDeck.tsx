@@ -5,11 +5,14 @@
 //  - cards:    flashcards
 //  - test:     timed, silent until the end, then a full breakdown
 // Remembers every skill you practice (mastery bars), and serves your weak spots back.
+// Tells the Kit where you are after every step (onProgress), so a set you left opens where you left it.
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import MathText, { speakMath, stripMath } from "../MathText";
 import { sfx } from "../sfx";
+import { topicKey } from "../../main/topicKey";
 import Graph from "./Graph";
+import { resumeLine, type StudyProgress, type StudyResult } from "./studyProgress";
 import type { StudyItem, StudyMode, StudySet } from "./types";
 
 export type StudyHandle = {
@@ -25,19 +28,37 @@ export type StudyHandle = {
 };
 
 type Phase = "lesson" | "intro" | "ask" | "checking" | "right" | "wrong" | "solving" | "solved";
-type Result = { correct: boolean; answer: string; feedback: string } | undefined;
 const SECS_PER_TEST_Q = 150;
+const CLOCK_SAVE_MS = 15_000;
 
-const StudyDeck = forwardRef<StudyHandle, {
+type Props = {
   set: StudySet;
   mode: StudyMode;
   say: (t: string, opts?: { minMs?: number }) => Promise<void>;
   onMore: (request: string, mode: StudyMode) => void;
-}>(function StudyDeck({ set, mode, say, onMore }, ref) {
+  /** Where the student left this set (through cleanProgress). Read once, when the deck opens. */
+  progress?: StudyProgress | null;
+  onProgress?: (p: StudyProgress | null) => void;
+};
+
+/** "Start over" is a new deck from nothing: every answer, timer, sentence and check of the old one goes with it. */
+const StudyDeck = forwardRef<StudyHandle, Props>(function StudyDeck({ progress, ...p }, ref) {
+  const [start, setStart] = useState(progress ?? null);
+  const [take, setTake] = useState(0);
+  const startOver = () => {
+    p.onProgress?.(null);
+    setStart(null);
+    setTake((n) => n + 1);
+  };
+  return <Deck key={take} ref={ref} {...p} start={start} onStartOver={startOver} />;
+});
+
+const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyProgress | null; onStartOver: () => void }>(function Deck({ set, mode, say, onMore, onProgress, start, onStartOver }, ref) {
   const hasLesson = mode === "learn" && !!set.lesson?.points?.length;
-  const [i, setI] = useState(0);
-  const [phase, setPhase] = useState<Phase>(hasLesson ? "lesson" : "intro");
-  const [lessonShown, setLessonShown] = useState(0);
+  const heard = hasLesson && start && start.lesson > 0 ? Math.min(start.lesson, set.lesson!.points.length) : 0;
+  const [i, setI] = useState(start?.i ?? 0);
+  const [phase, setPhase] = useState<Phase>(hasLesson && (!start || heard > 0) ? "lesson" : "intro");
+  const [lessonShown, setLessonShown] = useState(heard);
   const [shown, setShown] = useState(0);
   const [typed, setTyped] = useState("");
   const [work, setWork] = useState("");
@@ -45,11 +66,11 @@ const StudyDeck = forwardRef<StudyHandle, {
   const [feedback, setFeedback] = useState("");
   const [hintOn, setHintOn] = useState(false);
   const [flipped, setFlipped] = useState(false);
-  const [results, setResults] = useState<Result[]>([]);
+  const [results, setResults] = useState<StudyResult[]>(start?.results ?? []);
   const [streak, setStreak] = useState(0);
-  const [finished, setFinished] = useState(false);
-  const [mastery, setMastery] = useState<Record<string, { right: number; wrong: number }>>({});
-  const [left, setLeft] = useState(SECS_PER_TEST_Q * set.items.length);
+  const [finished, setFinished] = useState(start?.finished ?? false);
+  const [mastery, setMastery] = useState<Awaited<ReturnType<typeof window.milo.kit.mastery>>>({});
+  const [left, setLeft] = useState(Math.min(start?.left ?? Infinity, SECS_PER_TEST_Q * set.items.length));
   const [review, setReview] = useState<number | null>(null);
   const run = useRef(0);
   const item: StudyItem | undefined = set.items[i];
@@ -57,35 +78,63 @@ const StudyDeck = forwardRef<StudyHandle, {
   const isTest = mode === "test";
   const solvesItself = mode === "worked" || (mode === "learn" && i === 0);
   const score = results.filter((r) => r?.correct).length;
+  /** The question this deck was reopened on: it is not announced again. */
+  const reopenedOn = start && !heard ? start.i : null;
+  const resume = phase === "lesson" || (start && start.i > 0 && i === start.i) ? resumeLine(start, set.items.length) : null;
+
+  // ---- where the student is. A ref, not the state: an answer and the move to the next question are one step, told
+  // once, with the newest of both.
+  const spot = useRef<StudyProgress>({ i, lesson: phase === "lesson" ? heard : -1, results, left: isTest ? left : null, finished, at: 0 });
+  const telling = useRef(false);
+  const toldAt = useRef(Date.now());
+  const keep = (change: Partial<StudyProgress>) => {
+    spot.current = { ...spot.current, ...change, at: Date.now() };
+    toldAt.current = Date.now();
+    if (telling.current) return;
+    telling.current = true;
+    queueMicrotask(() => {
+      telling.current = false;
+      onProgress?.(spot.current);
+    });
+  };
 
   const refreshMastery = () => window.milo.kit.mastery().then(setMastery).catch(() => {});
   useEffect(() => {
     refreshMastery();
   }, []);
 
-  // closing the Study app stops the lesson mid-sentence (no more lines after it's gone)
+  // closing the Study app stops the lesson mid-sentence (no more lines after it's gone), and an answer still being
+  // checked no longer moves anything: the set may be open again by then
+  const closed = useRef(0);
   useEffect(
     () => () => {
       run.current++;
+      closed.current++;
     },
     []
   );
 
   // ---- the mini-lesson (learn mode)
   useEffect(() => {
-    if (!hasLesson) return;
+    if (!hasLesson || phase !== "lesson") return;
     const id = ++run.current;
     (async () => {
-      if (set.say) await say(set.say);
-      for (let k = 0; k < set.lesson!.points.length; k++) {
+      if (set.say && !heard) await say(set.say);
+      for (let k = heard; k < set.lesson!.points.length; k++) {
         if (run.current !== id) return;
         setLessonShown(k + 1);
+        keep({ lesson: k + 1 });
         sfx.tick();
         await say(set.lesson!.points[k].say, { minMs: 1100 });
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [set]);
+  const endLesson = () => {
+    run.current++;
+    keep({ lesson: -1 });
+    setPhase("intro");
+  };
 
   // ---- walk through a solution: each step is written while Milo says it
   const solve = async () => {
@@ -107,8 +156,9 @@ const StudyDeck = forwardRef<StudyHandle, {
   // ---- each new item
   const lessonDone = phase !== "lesson";
   useEffect(() => {
-    if (!item || !lessonDone) return;
-    run.current++;
+    if (!item || !lessonDone || finished) return;
+    const id = ++run.current;
+    const quiet = i === reopenedOn;
     setShown(0);
     setTyped("");
     setWork("");
@@ -119,11 +169,12 @@ const StudyDeck = forwardRef<StudyHandle, {
     if (solvesItself) {
       (async () => {
         setPhase("intro");
-        await say(hasLesson && i === 0 ? "Here's an example." : i === 0 && set.say ? set.say : "Here's the next one.");
-        solve();
+        if (!quiet) await say(hasLesson && i === 0 ? "Here's an example." : i === 0 && set.say ? set.say : "Here's the next one.");
+        if (run.current === id) solve();
       })();
     } else {
       setPhase("ask");
+      if (quiet) return;
       if (i === 0 && set.say && !hasLesson) say(set.say);
       else if (mode === "learn" && i === 1) say("Your turn.");
     }
@@ -133,7 +184,13 @@ const StudyDeck = forwardRef<StudyHandle, {
   // ---- test clock
   useEffect(() => {
     if (!isTest || finished) return;
-    const t = window.setInterval(() => setLeft((s) => Math.max(0, s - 1)), 1000);
+    const t = window.setInterval(() => {
+      const s = Math.max(0, (spot.current.left ?? 0) - 1);
+      spot.current = { ...spot.current, left: s };
+      setLeft(s);
+      // the clock alone is told every 15 s, and not before anything was done (there is nothing to pick up yet)
+      if (s && Date.now() - toldAt.current >= CLOCK_SAVE_MS && (spot.current.i > 0 || spot.current.results.some(Boolean))) keep({});
+    }, 1000);
     return () => window.clearInterval(t);
   }, [isTest, finished]);
   useEffect(() => {
@@ -141,25 +198,31 @@ const StudyDeck = forwardRef<StudyHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [left]);
 
-  const record = (k: number, r: Result) =>
-    setResults((x) => {
-      const y = [...x];
-      y[k] = r;
-      return y;
-    });
+  const record = (k: number, r: StudyResult) => {
+    const y = [...spot.current.results];
+    while (y.length < k) y.push(null); // no gaps: a question that was passed by has no answer
+    y[k] = r;
+    setResults(y);
+    keep({ results: y });
+  };
 
   const check = async (answer: string) => {
     if (!item || !answer.trim() || phase === "checking") return;
     setPhase("checking");
     const student = showWork && work.trim() ? `My work:\n${work.trim()}\nFinal answer: ${answer}` : answer;
-    const r = await window.milo.kit.check({ prompt: item.prompt, answer: item.answer, skill: item.skill }, student);
+    const open = closed.current;
+    const r = await window.milo.kit.check({ id: item.id, prompt: item.prompt, answer: item.answer, skill: item.skill }, student);
+    if (closed.current !== open) return;
+    const here = spot.current.i === i && !spot.current.finished; // or they went on ("next", Skip) while it was checked
     if (!r.ok) {
+      if (!here) return;
       setFeedback(r.text);
       setPhase("ask");
       return;
     }
     record(i, { correct: r.data.correct, answer, feedback: r.data.feedback });
     refreshMastery();
+    if (!here) return;
     if (isTest) {
       sfx.tick(); // tests stay quiet: straight on to the next one
       return next();
@@ -181,24 +244,27 @@ const StudyDeck = forwardRef<StudyHandle, {
 
   const finish = () => {
     run.current++;
+    keep({ finished: true });
     setFinished(true);
     refreshMastery();
   };
-  // Announce the score once the last answer has landed.
+  // Announce the score once the last answer has landed (not again when a finished set is reopened).
   useEffect(() => {
-    if (!finished || mode === "worked") return;
+    if (!finished || start?.finished || mode === "worked") return;
     const total = results.filter(Boolean).length;
     say(total ? `You got ${score} of ${total}.` : "That's the set.");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished]);
   const next = () => {
     run.current++;
-    if (i + 1 < set.items.length) setI(i + 1);
-    else finish();
+    if (i + 1 < set.items.length) {
+      keep({ i: i + 1 });
+      setI(i + 1);
+    } else finish();
   };
   const markCard = (gotIt: boolean) => {
     if (!item) return;
-    window.milo.kit.mark(item.skill, gotIt);
+    window.milo.kit.mark(item.skill, gotIt, item.id);
     record(i, { correct: gotIt, answer: "", feedback: "" });
     next();
   };
@@ -208,7 +274,7 @@ const StudyDeck = forwardRef<StudyHandle, {
   useImperativeHandle(ref, () => ({
     awaiting: () => !finished && !isCards && phase === "ask",
     answer: (t) => (isCards ? setFlipped(true) : check(t)),
-    next: () => (phase === "lesson" ? (run.current++, setPhase("intro")) : next()),
+    next: () => (phase === "lesson" ? endLesson() : next()),
     hint: () => {
       setHintOn(true);
       if (item?.hint) say(speakMath(item.hint));
@@ -219,6 +285,20 @@ const StudyDeck = forwardRef<StudyHandle, {
     easier,
     harder,
   }));
+
+  /** How well they know a skill, in percent (null: never practiced). */
+  const known = (skill: string): number | null => {
+    const k = topicKey(skill);
+    const m = Object.prototype.hasOwnProperty.call(mastery, k) ? mastery[k] : null; // (a skill can be called "constructor")
+    if (!m || !(m.right + m.wrong)) return null;
+    return Math.round((m.mastery ?? m.right / (m.right + m.wrong)) * 100);
+  };
+  const resumeRow = resume && (
+    <span className="sd-resume">
+      {resume}
+      <button className="sd-resume__btn" onClick={onStartOver}>Start over</button>
+    </span>
+  );
 
   // ---------------------------------------------------------------- results
   if (finished) {
@@ -239,15 +319,15 @@ const StudyDeck = forwardRef<StudyHandle, {
         </div>
         <div className="sd-mastery">
           {skills.map((sk) => {
-            const m = mastery[sk];
-            const pct = m && m.right + m.wrong ? Math.round((m.right / (m.right + m.wrong)) * 100) : 0;
+            const kn = known(sk);
+            const pct = kn ?? 0;
             return (
               <div key={sk} className="sd-mrow">
                 <span className="sd-mname">{sk}</span>
                 <span className="sd-mbar">
                   <i style={{ width: `${pct}%` }} className={pct >= 80 ? "sd-mbar--good" : pct >= 50 ? "sd-mbar--ok" : "sd-mbar--low"} />
                 </span>
-                <span className="sd-mpct">{m ? `${pct}%` : "–"}</span>
+                <span className="sd-mpct">{kn !== null ? `${pct}%` : "–"}</span>
               </div>
             );
           })}
@@ -281,6 +361,7 @@ const StudyDeck = forwardRef<StudyHandle, {
           <button className="kit-btn" onClick={() => onMore(set.title, "practice")}>More problems</button>
           {!isTest && <button className="kit-btn" onClick={() => onMore(set.title, "test")}>Practice test</button>}
           <button className="kit-btn" onClick={() => onMore(set.title, "cards")}>Flashcards</button>
+          <button className="kit-btn" onClick={onStartOver}>Start over</button>
         </div>
       </div>
     );
@@ -290,6 +371,7 @@ const StudyDeck = forwardRef<StudyHandle, {
   if (phase === "lesson" && set.lesson) {
     return (
       <div className="sd">
+        {resumeRow && <div className="sd-progress">{resumeRow}</div>}
         <div className="sd-lesson">
           {set.lesson.points.slice(0, lessonShown).map((pt, k) => (
             <div key={k} className="sd-point">
@@ -298,7 +380,7 @@ const StudyDeck = forwardRef<StudyHandle, {
           ))}
         </div>
         <div className="sd-actions">
-          <button className="kit-btn kit-btn--primary" onClick={() => { run.current++; setPhase("intro"); }}>
+          <button className="kit-btn kit-btn--primary" onClick={endLesson}>
             {lessonShown >= set.lesson.points.length ? "Show me an example" : "Skip to the example"}
           </button>
         </div>
@@ -307,24 +389,24 @@ const StudyDeck = forwardRef<StudyHandle, {
   }
   if (!item) return null;
 
-  const mm = mastery[item.skill];
-  const mpct = mm && mm.right + mm.wrong ? Math.round((mm.right / (mm.right + mm.wrong)) * 100) : null;
+  const mpct = known(item.skill);
   const showGraph = !!item.graph && !isCards && !isTest && (shown > 0 || phase === "right" || phase === "wrong" || phase === "solved");
 
   return (
     <div className="sd">
-      <div className="sd-progress">
+      <div className={`sd-progress ${resumeRow ? "sd-progress--resume" : ""}`}>
         {set.items.map((_, k) => (
           <span
             key={k}
             className={`sd-dot ${k === i ? "sd-dot--on" : ""} ${!isTest && results[k]?.correct === true ? "sd-dot--right" : !isTest && results[k]?.correct === false ? "sd-dot--wrong" : isTest && results[k] ? "sd-dot--done" : ""}`}
           />
         ))}
+        {resumeRow}
         {isTest ? (
           <span className={`sd-clock ${left < 60 ? "sd-clock--low" : ""}`}>
             {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
           </span>
-        ) : (
+        ) : resumeRow ? null : (
           <span className="sd-skill">
             {item.skill}
             {mpct !== null && <em> · {mpct}%</em>}
