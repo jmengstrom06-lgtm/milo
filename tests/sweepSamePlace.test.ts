@@ -199,6 +199,26 @@ describe("S4: show mode goes by place", () => {
     expect(r.o.readOnly).toBe(true);
     expect(r.card).toEqual([["1", "a"], ["2", "b"], ["3", "c"]]);
   });
+  it("round 4: a numbered PDF whose page counter changes while it scrolls: no \"3 (2)\" on the card", async () => {
+    const page: Block[] = ["WHAT IS A PRICE FLOOR?", "NAME TWO CAUSES OF DEBT.", "WHY DO FIRMS EXIT?", "WHAT DOES GDP COUNT?", "NAME ONE PUBLIC GOOD.", "WHO SETS THE RATE?", "DEFINE A SUNK COST.", "WHAT IS A MONOPOLY?", "WHY DO CEILINGS FAIL?", "WHAT IS A TARIFF?", "WHEN IS SUPPLY FLAT?", "HOW DO BANKS LEND?"].map((a, i) => ({ id: String(i + 1), lines: [`${i + 1}. ${a}`, "SHOW YOUR WORK."], gap: 60 }));
+    const mem = new PlaceMemory();
+    mem.start("run-1");
+    let top = 0, n = 0;
+    const plan = async () => {
+      const s = shoot(page, { scroll: top, counter: `${++n} / 9` });
+      const read = s.boxes.filter((b) => b.visible === b.full).map((b) => ({ label: b.id, box: b.box, printed: true, answer: `answer ${b.id}` }));
+      const got = mem.look(s.gray, read, 1);
+      return { ok: true as const, more: top < 926, items: read.map((r, i) => ({ label: r.label, answer: r.answer, printed: true, kind: "none" as const, ...got[i] })) };
+    };
+    const scroll = async () => {
+      const to = Math.min(top + 330, 926), moved = to !== top;
+      top = to;
+      mem.moved({ kind: "down", by: 330, area: { x: 0, y: 0, width: 480, height: SCREEN.height } });
+      return moved;
+    };
+    const o = await sweepCore<SweepItemCore>({ plan, fill: async () => false, scroll, top: async () => void ((top = 0), mem.moved({ kind: "top" })), stopped: () => false }, { fill: false, start: "top" });
+    expect(o.results.map((r) => r.label)).toEqual(page.map((b) => b.id));
+  });
   it("a range that is all there is never reported as not found", async () => {
     const f = looks([[it_("1", "a", 1)], [it_("1", "b", 2)]]);
     const o = await sweepCore<Item>(f.deps, { fill: false, start: "top", range: { from: 1, to: 2 } });
@@ -639,6 +659,19 @@ describe("S3: milo:sweep-plan", () => {
     see(0); // no Milo move
     await plan({ run: "m5", show: true });
     expect(placeLogs().map((l) => [l.known, l.fresh])).toEqual([[0, 2], [2, 0], [0, 2]]);
+  });
+  it("round 4: through the real handlers, a page counter that changes with the scroll: the numbered question stays known", async () => {
+    printed = ["seats", "budget"];
+    const counted = (scroll: number, counter: string) => {
+      see(scroll);
+      h.picture = shoot(PAGE, { scroll, counter }).gray;
+    };
+    counted(0, "1 / 9");
+    const first = await plan({ run: "r4", show: true });
+    h.onScroll = () => counted(10, "2 / 9");
+    await call("milo:scroll-page");
+    const again = await plan({ run: "r4", show: true });
+    expect(again.map((i) => i.place)).toEqual(first.map((i) => i.place));
   });
   it("logs counts only, and no picture is written or logged", async () => {
     await plan({ run: "c", show: true });
