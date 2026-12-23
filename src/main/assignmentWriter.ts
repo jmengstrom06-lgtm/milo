@@ -17,7 +17,8 @@ import { CHECK_MS, COULDNT, settle, within } from "./verify";
 import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
-import { leaveProcessForStudent, madeUpProcess, processChecks, unhighlightProcess } from "./researchProcess";
+import { asksOwnProcess, forPart, leaveOwnForStudent, madeUpOwn, needsSources, processSpot } from "./noMadeUp";
+import { processChecks, unhighlightProcess } from "./researchProcess";
 
 type Part = { heading: string; goal: string; words: number; components: string[]; searches: string[]; sources: number; experience: boolean };
 type Src = Cite & { notes: string };
@@ -79,6 +80,9 @@ function hasNumber(label: string, n: number): boolean {
 }
 /** The questions that belong to this part. (pure) */
 function questionsFor(spec: Spec, heading: string, i: number) {
+  // how they worked: only an answer about that, never a story they told for another part
+  const own = spec.parts[i];
+  if (own && asksOwnProcess(own)) return spec.questions.filter((q) => forPart(q, own));
   const h = heading.toLowerCase();
   return spec.questions.filter((q) => {
     const p = q.part.toLowerCase();
@@ -223,7 +227,7 @@ export const REVIEW_MS = 90_000;
 export const genericHeading = (h: string) =>
   /^(executive summary|summary|abstract|introduction|background|context|options?|alternatives|recommendations?|conclusions?|discussion|analysis|methods?|methodology|literature review|results|findings|implications|limitations|reflection|integrative synthesis.*|synthesis.*|application plan|overview|next steps)$/i.test(h.replace(/^[^:]*:\s*/, "").replace(/\(.*?\)/g, "").trim());
 type Search = typeof scholarly;
-async function sourcesFor(p: Part, need: number, used: Set<string>, field: string, topic: string, until = Date.now() + RESEARCH_BUDGET_MS, search: Search = scholarly): Promise<Src[]> {
+async function sourcesFor(p: Part, need: number, used: Set<string>, field: string, topic: string, until = Date.now() + RESEARCH_BUDGET_MS, search: Search = scholarly, ran: string[] = []): Promise<Src[]> {
   // a section heading says nothing about what to search for: use the assignment's topic for the wide searches
   const about = genericHeading(p.heading) ? topic : p.heading;
   const out: Src[] = [];
@@ -237,6 +241,7 @@ async function sourcesFor(p: Part, need: number, used: Set<string>, field: strin
     for (const q of rounds[round]) {
       if (pool.length >= 30 || Date.now() > until) break; // never stall a part on slow research
       const found = await search(q, 20).catch(() => []);
+      if (found.length) ran.push(q);
       for (const f of found) {
         const key = (f.doi || f.url || f.title).toLowerCase();
         if (seen.has(key) || !f.notes || f.notes.length < 80 || !f.authors.length) continue;
@@ -532,7 +537,7 @@ function limiter(n: number) {
 }
 
 /** Where a paper got to: saved after every step so a stop, a quit, a crash or Google signing out never loses work. */
-export type WriteState = { plan: { title: string; parts: Part[] }; srcs: Src[][]; researched: boolean[]; texts: string[] };
+export type WriteState = { plan: { title: string; parts: Part[] }; srcs: Src[][]; researched: boolean[]; texts: string[]; searched?: string[] };
 /** Parts that still need writing: anything under 85% of its length. (pure) */
 export const partsLeft = (st: Pick<WriteState, "plan" | "texts">) => st.plan.parts.map((p, i) => i).filter((i) => countWords(unhighlightProcess(st.texts[i] ?? "")) < st.plan.parts[i].words * 0.85);
 export class Stopped extends Error {
@@ -550,13 +555,16 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const plan = back?.plan ?? (await finalParts(brief, spec, answers));
   plan.parts.forEach((p, i) => (status[i].heading = p.heading));
   const outline = `The whole assignment (other parts are written separately; don't repeat them):\n${plan.parts.map((p, n) => `${n + 1}. ${p.heading}: ${p.goal}`).join("\n")}`;
-  const texts: string[] = plan.parts.map((_, i) => back?.texts[i] ?? "");
+  // a part about how the student worked, and they didn't say: never written, only a spot for them (below)
+  const yours = spec.parts.map((p, i) => asksOwnProcess(p) && !experienceFor(spec, answers, p.heading, i));
+  const texts: string[] = plan.parts.map((_, i) => (yours[i] ? "" : back?.texts[i] ?? ""));
+  const searched: string[] = [...(back?.searched ?? [])];
   const srcs: Src[][] = plan.parts.map((_, i) => back?.srcs[i] ?? []);
   const researched: boolean[] = plan.parts.map((_, i) => !!back?.researched[i]);
   const used = new Set<string>(srcs.flat().map((f) => (f.doi || f.url || f.title).toLowerCase()));
   const save = () => {
     try {
-      opts.save?.({ plan, srcs, researched, texts });
+      opts.save?.({ plan, srcs, researched, texts, searched });
     } catch {
       /* saving progress must never stop the writing */
     }
@@ -607,12 +615,12 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   for (let i = 0; i < plan.parts.length; i++) {
     if (opts.aborted?.()) break;
     const p = plan.parts[i];
-    if (status[i].status === "done") continue;
-    const need = Math.max(p.sources, spec.sourceRule.perPart);
+    if (status[i].status === "done" || yours[i]) continue;
+    const need = needsSources(spec.parts[i], spec.sourceRule.perPart);
     if (need && !researched[i]) {
       status[i].status = "sources";
       tell("writing", `Finding research for ${p.heading}…`);
-      srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`, plan.title.replace(/^(policy brief|research paper|essay|report|assignment)\s*[:\-]\s*/i, ""), Date.now() + (opts.researchMs ?? RESEARCH_BUDGET_MS), opts.search).catch(() => []);
+      srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`, plan.title.replace(/^(policy brief|research paper|essay|report|assignment)\s*[:\-]\s*/i, ""), Date.now() + (opts.researchMs ?? RESEARCH_BUDGET_MS), opts.search, searched).catch(() => []);
       status[i].status = "waiting";
       researched[i] = true;
       save();
@@ -626,14 +634,16 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   }
   await Promise.all(writing);
   if (opts.aborted?.()) throw new Stopped(); // everything written so far is saved: a resume writes only what's left
-  // never the student's research process stated as fact (Dec 1 nightly: the journal's "Research Process Note").
+  yours.forEach((mine, i) => mine && Object.assign(status[i], { words: 0, target: 0, status: "done" }));
+  // never what the student did stated as fact unless they said it (Dec 1 nightly: the journal's "Research Process Note").
   // Nothing is ever deleted: each such sentence stays word for word inside a yellow [CHECK: ...] highlight (below).
   // If the reviewer flags the part anyway, its one self-check rewrite is also told about them; no extra AI call.
   const exps = plan.parts.map((p, i) => experienceFor(spec, answers, p.heading, i));
   const fulls = plan.parts.map((p, i) => fullyAnswered(spec, answers, p.heading, i));
-  const madeUp = plan.parts.map((_, i) => (texts[i] ? madeUpProcess(texts[i], exps[i]) : []));
+  const everything = spec.questions.map((q) => answerText(answers[q.id])).filter(Boolean).join("\n\n");
+  const madeUp = plan.parts.map((_, i) => (texts[i] ? madeUpOwn(texts[i], exps[i], everything) : []));
   madeUp.forEach((bad, i) => bad.length && bb("assignment", "made_up_process", { n: i + 1, sentences: bad.length, first: bad[0].slice(0, 120) }));
-  const processFix = (bad: string[]) => `- It states as fact how the student did their research, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts or tools; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
+  const processFix = (bad: string[]) => `- It states as fact how the student did their research, or something else they did or felt, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts, tools or experiences; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
   // Milo checks his own work before the student sees it: a reviewer reads every part against the instructions,
   // and any part with a real problem is rewritten once with the problems spelled out (Nov 29: the reel lesson,
   // and the made-up research process and invented company Jake found by hand)
@@ -660,7 +670,8 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
           const reviewer = flagged.find((x) => x.n === i + 1);
           tell("writing", `Fixing ${p.heading}…`);
           const t = opts.aborted?.() ? "" : plainText(await writePartFull(brief, spec, p, i, srcs[i], exps[i], outline, problems.join("\n"), fulls[i]).catch(() => ""));
-          if (t && countWords(t) >= p.words * 0.85 && !notAssignmentText(t)) {
+          // (shorter by no more than the made-up sentences it dropped is a good rewrite, not a cut-off one)
+          if (t && countWords(t) + countWords(madeUp[i].join(" ")) >= p.words * 0.85 && !notAssignmentText(t)) {
             texts[i] = t;
             status[i].words = countWords(t);
             save();
@@ -670,16 +681,22 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
       )
     );
   }
-  // whatever still states a research step Milo can't know (or came back in a rewrite) is highlighted for the student,
+  // whatever still states something the student did that Milo can't know (or came back in a rewrite) is highlighted for the student,
   // word for word: no citation, claim or word is lost. Then the part's length and status are counted again.
   plan.parts.forEach((p, i) => {
     if (!texts[i]) return;
-    const t = leaveProcessForStudent(texts[i], exps[i]);
+    const t = leaveOwnForStudent(texts[i], exps[i], everything);
     if (t === texts[i]) return;
     texts[i] = t;
     status[i].words = countWords(unhighlightProcess(t)); // the notes aren't the paper's words
     status[i].status = status[i].words < p.words * 0.85 ? "short" : "done";
     bb("assignment", "process_highlighted", { n: i + 1, sentences: processChecks(t), words: status[i].words, target: p.words });
+    save();
+  });
+  yours.forEach((mine, i) => {
+    if (!mine) return;
+    texts[i] = processSpot(plan.parts[i], { searches: searched, kept: srcs.flat().length });
+    if (liveOn) opts.live!.show(i, plan.parts.length, texts[i]);
     save();
   });
   // the reference list, then the whole doc in one go
@@ -713,14 +730,14 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
         ? texts[i].split(/\n\s*\n/).map((x) => ({ text: x.trim(), role: "body" as const }))
         : [{ text: `[MILO DIDN'T WRITE THIS PART: ${p.goal} Your sources for it are in the reference list.]`, role: "body" as const }]),
       // research couldn't be reached for a part that needs it: say so right there, not just in a list
-      ...(texts[i] && Math.max(p.sources, spec.sourceRule.perPart) > 0 && !kept[i].length ? [{ text: "[ADD: this part needs a source or two. I couldn't reach the research databases for it.]", role: "body" as const }] : []),
+      ...(texts[i] && needsSources(spec.parts[i], spec.sourceRule.perPart) > 0 && !kept[i].length ? [{ text: "[ADD: this part needs a source or two. I couldn't reach the research databases for it.]", role: "body" as const }] : []),
     ]),
     ...(all.length || bookCited.some(Boolean) ? [{ text: style === "APA" ? "References" : "Works Cited", role: "cited_title" as const }, ...[...all.map((x) => citeLine(x, style)), ...books.filter((_, j) => bookCited[j]).map((b) => b.reference)].sort((a, b) => a.localeCompare(b)).map((text) => ({ text, role: "cited" as const }))] : []),
   ];
   tell("doc", liveOn ? "Formatting it and adding your references…" : "Putting it in your Google Doc…", undefined, { say: liveOn ? "Formatting it and adding your references." : undefined });
   // the live doc gets the finished paper; if that fails for any reason, a fresh doc made in one go
   const doc = (liveOn ? await opts.live!.finish(paras, spec.style === "MLA" ? "MLA" : "APA").catch((e) => (bb("assignment", "live_finish_failed", { error: (e as Error).message.slice(0, 100) }), null)) : null) ?? (await (opts.makeDoc ?? googleDoc)(plan.title, paras, spec.style));
-  const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: kept[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length, steps: processChecks(texts[i]) }));
+  const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: kept[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length, steps: processChecks(texts[i]), yours: yours[i] }));
   const notWritten = plan.parts.filter((_, i) => !texts[i]).map((p) => p.heading);
   const checks = complianceOf(spec, done, all.length);
   const words = done.reduce((n, d) => n + d.words, 0);

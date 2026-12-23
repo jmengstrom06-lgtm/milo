@@ -89,11 +89,11 @@ const IRREGULAR = "was|were|had|did|didn't|went|began|came|became|saw|took|got|m
 const DONE = "been|done|gone|come|seen|taken|gotten|chosen|written|given|grown|known|driven|spoken|fallen|always|never|read|put|set";
 const PAST = `(?:${ED}|${IRREGULAR})`;
 const LY = String.raw`(?:(?:\p{L}+ly|also|then|first|next|later|once|often|always|never|just|still|even|soon|again|almost|both|all|each|myself|ourselves|too)\s+){0,3}`;
-const ASIDE = String.raw`(?:,[^,]{1,40},\s*)?`;
+const ASIDE = String.raw`(?:,[^,]{1,40},)?`;
 const re = (x: string, f = "iu") => new RegExp(x, f);
 const OWN = [
   // I began, we measured, I've struggled, my partner and I built, "Only then did I realize"
-  re(String.raw`\b(?:I|we)\s*${ASIDE}(?:\s*|'ve\s+|'d\s+|(?:have|had)(?:n't|\s+not)?\s+)${LY}${PAST}\b(?!\s+(?:to\s+be\s+true)\b)`),
+  re(String.raw`\b(?:I|we)${ASIDE}(?:'ve|'d|\s+(?:have|had)(?:n't|\s+not)?)?\s+${LY}${PAST}\b`),
   re(String.raw`\b(?:I|we)(?:'ve|\s+have(?:n't|\s+not)?)\s+${LY}(?:${DONE})\b`),
   re(String.raw`\bI\s+${LY}(?:read|put|set|cut|hit|quit|let)\b`),
   re(String.raw`\bdid\s+I\b`),
