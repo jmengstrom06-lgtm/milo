@@ -149,7 +149,7 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
       </div>
     );
     const topics = all || map.topics.length <= FIRST + 1 ? map.topics : map.topics.slice(0, FIRST);
-    const line = dateLine(exam);
+    const line = dateLine(askDay ? { ...exam, date: null } : exam); // (a day he only read is in the question, not above it)
     const source = sourceLine(map);
     // (the new line itself stands right below, with its question)
     const news = map.hint ? map.news.filter((n) => !/Still right\?$/.test(n)) : map.news;
@@ -189,7 +189,7 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
         {topics.length > 0 && (
           <ul className="em-topics" aria-label={`What is on ${exam.name}`}>
             {topics.map((t) => (
-              <TopicRow key={t.key} t={t} site={r.site} off={map.blind === "off"} looking={unread} busy={reading} onStudy={() => onStudy(t)} onSkip={() => void say({ skip: [...r.skipped, t.key] })} />
+              <TopicRow key={t.key} t={t} site={r.site} off={map.blind === "off"} looking={unread} busy={reading} onStudy={() => onStudy(t)} onSkip={() => void say({ skip: [...r.skipped, t.key] })} onUse={(files) => void say({ uses: { [t.key]: files } })} />
             ))}
           </ul>
         )}
@@ -231,7 +231,7 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
             <span key={f.key} className="em-mine">
               <span title={f.title}>{f.title}</span>
               <button onClick={() => void removeFile(f.key)} aria-label={`Take out ${f.title}`} title="Take it out">
-                <svg viewBox="0 0 16 16" width="8" height="8" aria-hidden><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg>
+                <Cross />
               </button>
             </span>
           ))}
@@ -249,14 +249,16 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
 }
 
 /** One topic: tap it to study it, tap a file to open it. */
-function TopicRow({ t, site, off, looking, busy, onStudy, onSkip }: { t: MapTopic; site: string; off: boolean; looking: boolean; busy: boolean; onStudy: () => void; onSkip: () => void }) {
+function TopicRow({ t, site, off, looking, busy, onStudy, onSkip, onUse }: { t: MapTopic; site: string; off: boolean; looking: boolean; busy: boolean; onStudy: () => void; onSkip: () => void; /** the files the student chose for this topic, all of them */ onUse: (files: string[]) => void }) {
   const [more, setMore] = useState(false);
   const good = t.files.filter((f) => f.pieces.length);
   const list = good.length ? good : t.files;
+  const chosen = t.files.filter((f) => f.used).map((f) => f.key);
+  const named = looking || t.covered ? [] : t.mentioned ?? [];
   const gap = !off && !looking && !t.covered;
   return (
     <li className={`em-topic ${t.covered ? "em-topic--on" : ""}`}>
-      <button className="em-name" onClick={onStudy} title={saidLine(t)} aria-label={`Practice ${t.name}${off || (looking && !t.covered) ? "" : t.covered ? ", you have material for it" : ", not found in your files"}`}>
+      <button className="em-name" onClick={onStudy} title={saidLine(t)} aria-label={`Practice ${t.name}${off || (looking && !t.covered) ? "" : t.covered ? ", you have material for it" : `, not found in your files${t.mentioned?.length ? `. ${mentionedLine(t)}` : ""}`}`}>
         <span className={`em-dot ${looking && busy && !t.covered ? "em-dot--wait" : ""}`} aria-hidden />
         <span className="em-name__t">{t.name}</span>
         <svg className="em-go" viewBox="0 0 16 16" width="11" height="11" aria-hidden><path d="M5.5 2.5L11 8l-5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -267,29 +269,45 @@ function TopicRow({ t, site, off, looking, busy, onStudy, onSkip }: { t: MapTopi
             <i className="em-bone em-bone--file" aria-hidden />
           ) : list.length ? (
             <>
-              {(more ? list : list.slice(0, 1)).map((f) => <FileName key={f.key} f={f} site={site} />)}
+              {(more ? list : list.slice(0, 1)).map((f) => <FileName key={f.key} f={f} site={site} onDrop={f.used ? () => onUse(chosen.filter((k) => k !== f.key)) : undefined} />)}
               {!more && list.length > 1 && <button className="em-quiet" onClick={() => setMore(true)} aria-label={`Show ${list.length - 1} more files for ${t.name}`}>{list.length - 1} more</button>}
             </>
           ) : (
             <span className="em-none">Not found in your files</span>
           )}
-          {!looking && mentionedLine(t) && <span className="em-none em-named">{mentionedLine(t)}</span>}
+          {(more ? named : named.slice(0, 1)).map((f, i) => (
+            <span key={f.key} className="em-named">
+              <span className="em-where">
+                {i === 0 && <span className="em-none">Mentioned in:</span>}
+                <FileName f={{ ...f, pieces: ["-"] }} site={site} />
+                {!more && named.length > 1 && <button className="em-quiet em-rest" onClick={() => setMore(true)} aria-label={`Show ${named.length - 1} more files that mention ${t.name}`}>{named.length - 1} more</button>}
+              </span>
+              <button className="em-use" onClick={() => onUse([...chosen, f.key])} aria-label={`Use ${f.title} for ${t.name}`}>Use it</button>
+            </span>
+          ))}
           {gap && <button className="em-quiet em-skip" onClick={onSkip} aria-label={`Skip ${t.name}`}>Skip</button>}
         </div>
       )}
     </li>
   );
 }
-function FileName({ f, site }: { f: MapFile; site: string }) {
+function FileName({ f, site, onDrop }: { f: MapFile; site: string; onDrop?: () => void }) {
   const link = fileLink(f.url, site);
   const bad = !f.pieces.length;
   const what = bad ? `I can't read ${f.title}` : f.title;
-  return link ? (
+  const name = link ? (
     <button className={`em-file ${bad ? "em-file--bad" : ""}`} onClick={() => window.milo.openUrl(link)} title={`Open ${f.title} in D2L`}>{what}</button>
   ) : (
     <span className={`em-file em-file--own ${bad ? "em-file--bad" : ""}`} title={f.title}>{what}</span>
   );
+  return onDrop ? (
+    <span className="em-chose">
+      {name}
+      <button onClick={onDrop} aria-label={`Don't use ${f.title}`} title="Don't use it"><Cross /></button>
+    </span>
+  ) : name;
 }
+const Cross = () => <svg viewBox="0 0 16 16" width="8" height="8" aria-hidden><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg>;
 
 function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) {
   return (
