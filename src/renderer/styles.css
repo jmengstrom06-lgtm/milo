@@ -1349,6 +1349,11 @@ body,
 .em-ready b { display: block; height: 100%; border-radius: 99px; background: #a78bfa; }
 .em-ready i + span { min-width: 17px; text-align: right; font-weight: 600; color: rgba(255,255,255,0.85); }
 .em-guess { color: rgba(255,255,255,0.78); }
+.em-row { display: flex; align-items: baseline; gap: 10px; }
+.em-row .em-name { flex: 1; min-width: 0; }
+.em-teach { all: unset; flex: none; cursor: pointer; padding: 3px 10px; border-radius: 99px; border: 1px solid rgba(167,139,250,0.35); font: 600 11.5px/1.4 -apple-system, "Inter", sans-serif; color: #c4b5fd; transition: background .15s ease, color .15s ease; }
+.em-teach:hover { color: #fff; background: rgba(139,92,246,0.22); }
+.em-teach:focus-visible { outline: 2px solid rgba(167,139,250,0.8); outline-offset: 2px; }
 .em-files { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; padding-left: 19px; font-size: 12px; line-height: 1.5; min-width: 0; }
 .em-file { all: unset; min-width: 0; overflow-wrap: anywhere; border-radius: 4px; color: rgba(255,255,255,0.62); cursor: pointer; text-decoration: underline; text-decoration-color: rgba(255,255,255,0.22); text-underline-offset: 2.5px; }
 .em-file:hover { color: #fff; text-decoration-color: rgba(255,255,255,0.6); }
@@ -1488,6 +1493,45 @@ body,
 .rc-used { font-size: 13px; line-height: 1.6; color: #fff; overflow-wrap: anywhere; padding-left: 10px; border-left: 2px solid rgba(139,92,246,0.7); }
 .rc-open { all: unset; cursor: pointer; border-radius: 4px; font: 500 12px/1.5 -apple-system, "Inter", sans-serif; color: #c4b5fd; }
 .rc-open:hover { color: #fff; }
+/* a lesson: how far he is, the moment between two sections, the end */
+.ls { display: flex; flex-direction: column; gap: 16px; }
+.ls-head { display: flex; flex-direction: column; gap: 9px; }
+.ls-line { list-style: none; margin: 0; padding: 0; display: flex; gap: 4px; }
+.ls-seg { position: relative; flex: 1; height: 3px; border-radius: 99px; background: rgba(255,255,255,0.12); transition: background .4s ease; }
+.ls-seg::after { content: ""; position: absolute; inset: -7px 0; } /* (a line this thin is hard to point at) */
+.ls-seg--now { background: #a78bfa; }
+.ls-seg--done { background: #34d399; }
+.ls-seg--shaky { background: #fbbf24; }
+.ls-where { display: flex; align-items: baseline; gap: 12px; font-size: 12.5px; line-height: 1.45; }
+.ls-title { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; color: rgba(255,255,255,0.82); }
+.ls-title em { margin-right: 8px; font-style: normal; font-weight: 500; font-variant-numeric: tabular-nums; color: rgba(255,255,255,0.5); }
+.ls .sd-point { font-size: 15.5px; transition: opacity .3s ease; }
+.ls .sd-point--told { opacity: .62; }
+.ls .sd-point--told:hover, .ls .sd-point--told:focus-within { opacity: 1; }
+.ls-wait { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: rgba(255,255,255,0.65); }
+.ls-moment { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 30px 8px 22px; animation: rpIn .3s ease; }
+.ls-mark { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 99px; color: #c4b5fd; background: rgba(139,92,246,0.16); }
+.ls-mark--good { color: #6ee7b7; background: rgba(52,211,153,0.14); }
+.ls-moment h3 { margin: 4px 0 0; max-width: 420px; font: 700 20px/1.3 -apple-system, "Inter", sans-serif; letter-spacing: -.01em; color: #fff; text-wrap: balance; }
+.ls-moment p { margin: 0; min-height: 20px; font-size: 13.5px; line-height: 1.5; color: rgba(255,255,255,0.65); text-wrap: balance; overflow-wrap: anywhere; }
+.ls-missed { list-style: none; margin: 10px 0 0; padding: 0; width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.ls-missed li { padding: 11px 13px; border-radius: 12px; font-size: 13.5px; line-height: 1.5; color: rgba(255,255,255,0.72); background: rgba(255,255,255,0.04); }
+.ls-missed li > div { margin-top: 5px; font-weight: 600; color: #fff; }
+.ls-end h3 { margin: 6px 0 0; font: 700 21px/1.25 -apple-system, "Inter", sans-serif; letter-spacing: -.01em; color: #fff; }
+.ls-went { list-style: none; margin: 0; padding: 0; }
+.ls-went li { display: flex; align-items: baseline; gap: 11px; padding: 10px 0; font-size: 14px; line-height: 1.4; }
+.ls-went li + li { border-top: 1px solid rgba(255,255,255,0.07); }
+.ls-went i { flex: none; width: 8px; height: 8px; border-radius: 99px; background: rgba(255,255,255,0.25); transform: translateY(-1px); }
+.ls-went--strong i { background: #34d399; }
+.ls-went--shaky i { background: #fbbf24; }
+.ls-went__t { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; color: #fff; }
+.ls-went__how { flex: none; max-width: 45%; text-align: right; font-size: 12.5px; color: rgba(255,255,255,0.65); }
+.ls-went__how em { display: block; font-style: normal; color: rgba(255,255,255,0.5); }
+.ls-card { display: flex; flex-direction: column; gap: 9px; padding: 14px 15px 15px; border-radius: 14px; background: linear-gradient(135deg, rgba(124,77,255,0.16), rgba(56,189,248,0.07)); }
+.ls-card .ls-line { margin-bottom: 3px; }
+.ls-card__of { font-size: 12px; font-weight: 600; color: #c4b5fd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-card p { margin: 0; font: 600 15.5px/1.4 -apple-system, "Inter", sans-serif; color: #fff; text-wrap: pretty; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .ls-moment { animation: none; } .ls .sd-point, .ls-seg { transition: none; } }
 .sd-done { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 18px 0; animation: rpIn .3s ease; }
 .sd-score b { font-size: 54px; font-weight: 800; background: linear-gradient(135deg, #c4b5fd, #67e8f9); -webkit-background-clip: text; color: transparent; }
 .sd-score span { font-size: 22px; color: rgba(255,255,255,0.5); margin-left: 4px; }

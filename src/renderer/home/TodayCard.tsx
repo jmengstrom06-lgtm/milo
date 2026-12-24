@@ -1,24 +1,30 @@
 // Today's 10 on Home base: the next exam, how long today is, what needs it, and Start. After the exam it asks once how it
 // went. Main decides everything (main/studyToday.ts); this only shows it. Nothing to study for: no card at all.
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Resume } from "../../main/lessonPlace";
 import type { Ready } from "../../main/studyPlan";
 import { askWords, barsOf, estimateWords, readScore, readyWords, todayWords } from "../kit/todayText";
 
 type Reply = Extract<StudyTodayReply, { ok: true }>;
 type Due = { title: string; course: string; due_iso?: string; kind?: string };
 type Klass = { id: string; name: string; color: string };
-export type Today = { reply: Reply | null; score: (classId: string, exam: string, score: number | null) => Promise<string> };
+/** `lesson`: only when there is no exam to plan for. */
+export type Today = { reply: Reply | null; lesson: Resume | null; score: (classId: string, exam: string, score: number | null) => Promise<string> };
 
 /** Today's plan, asked for again when the due list changes, when the student is back at this window, and now and then. */
 export function useToday(M: Window["milo"], portal: string, due: Due[] | null, on: boolean): Today {
   const [reply, setReply] = useState<Reply | null>(null);
+  const [lesson, setLesson] = useState<Resume | null>(null);
   const items = useRef(due);
   items.current = due;
   const asked = useRef(0);
   const load = useCallback(async () => {
     const n = ++asked.current;
     const r = await M.kit.studyToday(portal, (items.current ?? []).map(({ title, course, due_iso, kind }) => ({ title, course, due_iso, kind }))).catch(() => null);
-    if (n === asked.current && r?.ok) setReply(r);
+    if (n !== asked.current) return;
+    if (r?.ok) setReply(r);
+    const l = r?.ok && r.plan ? null : await M.kit.studyLessonResume(null).catch(() => null);
+    if (n === asked.current) setLesson(l?.ok ? l.lesson : null);
   }, [M, portal]);
   useEffect(() => {
     if (!on) return;
@@ -43,13 +49,13 @@ export function useToday(M: Window["milo"], portal: string, due: Due[] | null, o
     if (!r?.ok) throw new Error(r?.text ?? "I couldn't keep that. Try again.");
     return r.line;
   };
-  return { reply, score };
+  return { reply, lesson, score };
 }
 
 /** Bars before "Show all". */
 const MOST = 6;
 
-export default function TodayCard({ today, classes, onStart }: { today: Today; classes: Klass[]; onStart: (classId: string, size: number) => void }) {
+export default function TodayCard({ today, classes, onStart, onLesson }: { today: Today; classes: Klass[]; onStart: (classId: string, size: number) => void; onLesson?: (id: string, over: boolean) => void }) {
   const [pressed, setPressed] = useState(false);
   const [all, setAll] = useState(false);
   // what was said about a score stays on screen, though main no longer asks
@@ -69,11 +75,12 @@ export default function TodayCard({ today, classes, onStart }: { today: Today; c
   const colorOf = (id: string) => classes.find((c) => c.id === id)?.color ?? "var(--purple)";
   const nameOf = (id: string) => classes.find((c) => c.id === id)?.name ?? "";
   const over = asked ?? (ask ? { ...ask, line: "" } : null);
-  if (!plan && !over) return null;
+  const lesson = !plan && onLesson ? today.lesson : null;
+  if (!plan && !over && !lesson) return null;
 
   const bars = all ? ready : barsOf(ready, plan, MOST);
   return (
-    <section className="hb-today hb-rise" aria-label="Study for your next exam">
+    <section className="hb-today hb-rise" aria-label={plan || over ? "Study for your next exam" : "Your lesson"}>
       {over && (
         <ScoreRow
           key={`${over.classId}|${over.exam}`}
@@ -83,6 +90,40 @@ export default function TodayCard({ today, classes, onStart }: { today: Today; c
           line={over.line}
           onScore={async (n) => setAsked({ classId: over.classId, exam: over.exam, line: await today.score(over.classId, over.exam, n) })}
         />
+      )}
+      {lesson && (
+        <div className="hb-td-plan hb-td-lesson">
+          <div className="hb-td-main">
+            <span className="hb-kicker">
+              <i className="hb-td-dot" style={{ background: colorOf(lesson.classId ?? "") }} aria-hidden="true" />
+              YOUR LESSON
+            </span>
+            <h2>{lesson.line}</h2>
+            {lesson.title !== lesson.section && <p>{lesson.title}</p>}
+            <div className="hb-row">
+              {pressed ? (
+                <span className="hb-td-wait" role="status">
+                  <span className="hb-spin" aria-hidden="true" />
+                  Opening your lesson
+                </span>
+              ) : (
+                <>
+                  <button className="hb-primary" onClick={() => (setPressed(true), onLesson!(lesson.id, false))}>
+                    Go on
+                  </button>
+                  <button className="hb-ghost" onClick={() => (setPressed(true), onLesson!(lesson.id, true))}>
+                    Start over
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="hb-td-line" aria-hidden="true">
+            {Array.from({ length: lesson.of }, (_, k) => (
+              <i key={k} className={k < lesson.i ? "done" : k === lesson.i ? "now" : ""} />
+            ))}
+          </div>
+        </div>
       )}
       {plan && (
         <div className="hb-td-plan">

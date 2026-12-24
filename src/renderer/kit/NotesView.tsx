@@ -30,8 +30,10 @@ const NotesView = forwardRef<NotesHandle, {
   answer?: string | null;
   say: (t: string) => Promise<void>;
   onStudy: (note: Note, mode: "practice" | "cards" | "test") => void;
+  /** A study guide, taught section by section. */
+  onTeach?: (note: Note) => void;
   cls?: Klass | null;
-}>(function NotesView({ focusId, answer, say, onStudy, cls }, ref) {
+}>(function NotesView({ focusId, answer, say, onStudy, onTeach, cls }, ref) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [openId, setOpenId] = useState<string | null>(focusId ?? null);
   const [editing, setEditing] = useState(false);
@@ -120,7 +122,8 @@ const NotesView = forwardRef<NotesHandle, {
         {answer && <div className="nt-answer">{answer}</div>}
         <Rendered body={open.body} />
         <div className="sd-actions">
-          <button className="kit-btn kit-btn--primary" onClick={() => onStudy(open, "practice")}>Quiz me on this</button>
+          {open.kind === "guide" && onTeach && <button className="kit-btn kit-btn--primary" onClick={() => onTeach(open)}>Teach me this</button>}
+          <button className={`kit-btn ${open.kind === "guide" && onTeach ? "" : "kit-btn--primary"}`} onClick={() => onStudy(open, "practice")}>Quiz me on this</button>
           <button className="kit-btn" onClick={() => onStudy(open, "cards")}>Flashcards</button>
 {open.doc && <button className="kit-btn" onClick={() => window.milo.openUrl(open.doc!)}>Open Google Doc</button>}
           <button className="kit-btn" onClick={() => { setDraft(open); setEditing(true); }}>Edit</button>

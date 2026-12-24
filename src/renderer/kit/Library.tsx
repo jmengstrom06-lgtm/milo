@@ -7,6 +7,7 @@ import Drawing from "./Drawing";
 import Graph from "./Graph";
 import { KitIcon } from "./icons";
 import { resolveClass } from "../../main/classResolve";
+import { lessonIn } from "../../main/lessonPlace";
 import type { ClassStore, GraphSpec, Klass, KitApp, LibApp, LibItem, Note, Plan, Sketch, StudySet, Table } from "./types";
 
 export type LibFilter = LibApp | "notes" | "all";
@@ -126,6 +127,16 @@ export function Thumb({ item }: { item: LibItem }) {
   }
   if (item.app === "study") {
     const d = item.data as { set: StudySet; mode: string };
+    const course = lessonIn(item.data)?.course;
+    if (course) {
+      const done = course.sections.filter((s) => s.status === "done").length;
+      return (
+        <div className="lib-thumb lib-thumb--study">
+          <b>{done}/{course.sections.length}</b>
+          <span>lesson</span>
+        </div>
+      );
+    }
     const n = d?.set?.items?.length ?? 0;
     const kind = d?.mode === "cards" ? "flashcards" : d?.mode === "test" ? "test questions" : d?.mode === "learn" ? "lesson + practice" : n === 1 ? "worked problem" : "problems";
     return (

@@ -38,7 +38,7 @@ export default function Receipt({ item, classId, answered, wait = FIRST, inGener
               <path d="M3.5 1.8h6l3 3v9.4h-9zM9.3 1.8v3.2h3.2M5.8 8h4.4M5.8 10.8h4.4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round" />
             </svg>
             {/* the file's name may be cut short, the page never */}
-            <span className="rc-file">{at > 0 ? src.label.slice(0, at) : src.label}</span>
+            <span className="rc-file" title={src.label}>{at > 0 ? src.label.slice(0, at) : src.label}</span>
             {at > 0 && <span className="rc-page">{src.label.slice(at)}</span>}
           </button>
         ) : (

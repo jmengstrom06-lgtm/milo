@@ -121,7 +121,7 @@ const ownWords = (request: string) => request.replace(/\blike:.*$/s, "");
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]);
 
 /** What the open set gets later under its `id`: more items, and with the last ones its line and its note. */
-export type More = { id: string; items: ClassItem[]; done: boolean; say?: string; note?: string };
+export type More = { id: string; items: ClassItem[]; done: boolean; say?: string; note?: string; /** right after this one, not at the end */ after?: string };
 export type ClassRoad =
   /** `step`: what he is doing. `more`: a practice set that opened early gets the rest there. */
   | { road: "class"; go: (o?: { step?: (line: string) => void; more?: (m: More) => void }) => Promise<ApiOk<ClassSet & { classId: string; id: string; /** more is coming */ growing?: true }> | ApiErr> }

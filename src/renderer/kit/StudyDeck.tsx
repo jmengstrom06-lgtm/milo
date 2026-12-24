@@ -11,6 +11,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import MathText, { speakMath, stripMath } from "../MathText";
 import { sfx } from "../sfx";
+import { stopCount, stopTalking } from "../spoken";
+import { LOST } from "../../main/lessonPlace";
 import { topicKey } from "../../main/topicKey";
 import Graph from "./Graph";
 import Receipt, { allGeneral, SetLine } from "./Receipt";
@@ -27,6 +29,17 @@ export type StudyHandle = {
   more: () => void;
   easier: () => void;
   harder: () => void;
+  /** Only in a lesson. "Keep going": on from the line he was stopped at, else as next(). */
+  goOn?: () => void;
+  /** Only in a lesson, after a miss: a different example is offered, and "yes" takes it. */
+  offers?: () => boolean;
+};
+/** The deck plays one section of a lesson (LessonDeck.tsx): he waits where he was stopped, a miss gets one different
+ *  example, and what comes after the last question is the lesson's. */
+export type LessonPart = {
+  retaught: number;
+  another: (missed: StudyItem) => Promise<StudyItem | null>;
+  add: (after: StudyItem, item: StudyItem) => void;
 };
 
 type Phase = "lesson" | "intro" | "ask" | "checking" | "right" | "wrong" | "solving" | "solved";
@@ -36,13 +49,14 @@ const CLOCK_SAVE_MS = 15_000;
 type Props = {
   set: StudySet;
   mode: StudyMode;
-  say: (t: string, opts?: { minMs?: number }) => Promise<void>;
+  say: (t: string, opts?: { minMs?: number; full?: boolean }) => Promise<void>;
   onMore: (request: string, mode: StudyMode) => void;
   /** Where the student left this set (through cleanProgress). Read once, when the deck opens. */
   progress?: StudyProgress | null;
   onProgress?: (p: StudyProgress | null) => void;
   /** More questions for this set are still being checked. They are added to it: it never gets shorter. */
   growing?: boolean;
+  lesson?: LessonPart;
 };
 
 /** "Start over" is a new deck from nothing: every answer, timer, sentence and check of the old one goes with it. */
@@ -57,7 +71,7 @@ const StudyDeck = forwardRef<StudyHandle, Props>(function StudyDeck({ progress, 
   return <Deck key={take} ref={ref} {...p} start={start} onStartOver={startOver} />;
 });
 
-const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyProgress | null; onStartOver: () => void }>(function Deck({ set, mode, say, onMore, onProgress, growing, start, onStartOver }, ref) {
+const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyProgress | null; onStartOver: () => void }>(function Deck({ set, mode, say, onMore, onProgress, growing, lesson, start, onStartOver }, ref) {
   const hasLesson = mode === "learn" && !!set.lesson?.points?.length;
   const heard = hasLesson && start && start.lesson > 0 ? Math.min(start.lesson, set.lesson!.points.length) : 0;
   const [i, setI] = useState(start?.i ?? 0);
@@ -124,39 +138,74 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
     []
   );
 
+  // ---- stopped in the middle ("Milo, stop", Esc, Pause): in a lesson he waits there, and goes on from that line
+  const [paused, setPaused] = useState(false);
+  const fromHere = useRef(() => {});
+  const wait = () => {
+    run.current++;
+    setPaused(true);
+  };
+  const pickUp = () => {
+    setPaused(false);
+    fromHere.current();
+  };
+  /** One line. False: he was cut off in it, or the deck went on meanwhile. (Outside a lesson only the last counts.) */
+  const line = async (id: number, text: string, minMs: number | undefined, again: () => void): Promise<boolean> => {
+    fromHere.current = again;
+    const said = say(text, lesson ? { minMs, full: true } : { minMs });
+    const n = stopCount();
+    await said;
+    if (run.current !== id) return false;
+    if (!lesson || stopCount() === n) return true;
+    wait();
+    return false;
+  };
+
   // ---- the mini-lesson (learn mode)
+  const [toldAll, setToldAll] = useState(false);
+  const teach = async (from: number, first = "") => {
+    const id = ++run.current;
+    setPaused(false);
+    if (first && !(await line(id, first, undefined, () => teach(from)))) return;
+    for (let k = from; k < set.lesson!.points.length; k++) {
+      if (run.current !== id) return;
+      setLessonShown(k + 1);
+      keep({ lesson: k + 1 });
+      sfx.tick();
+      if (!(await line(id, set.lesson!.points[k].say || set.lesson!.points[k].write, 1100, () => teach(k)))) return;
+    }
+    setToldAll(true);
+  };
   useEffect(() => {
     if (!hasLesson || phase !== "lesson") return;
-    const id = ++run.current;
-    (async () => {
-      if (set.say && !heard) await say(set.say);
-      for (let k = heard; k < set.lesson!.points.length; k++) {
-        if (run.current !== id) return;
-        setLessonShown(k + 1);
-        keep({ lesson: k + 1 });
-        sfx.tick();
-        await say(set.lesson!.points[k].say, { minMs: 1100 });
-      }
-    })();
+    // (a lesson picked up again: the point he was in is told again, whole)
+    void (lesson && heard ? teach(heard - 1, "Okay, where we were.") : teach(heard, heard ? "" : set.say));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [set]);
   const endLesson = () => {
     run.current++;
+    if (lesson) stopTalking();
     keep({ lesson: -1 });
     setPhase("intro");
   };
 
   // ---- walk through a solution: each step is written while Milo says it
-  const solve = async () => {
+  const solve = async (from = 0) => {
     if (!item) return;
     const id = ++run.current;
+    setPaused(false);
+    // (shown how before he answered: in a lesson that is a miss, so he gets another one to try)
+    if (lesson && i !== example && !spot.current.results[i]) {
+      record(i, { correct: false, answer: "", feedback: "" });
+      more(item);
+    }
     setPhase("solving");
-    setShown(0);
-    for (let k = 0; k < item.steps.length; k++) {
+    setShown(from);
+    for (let k = from; k < item.steps.length; k++) {
       if (run.current !== id) return;
       setShown(k + 1);
       sfx.tick();
-      await say(item.steps[k].say, { minMs: 900 });
+      if (!(await line(id, item.steps[k].say, 900, () => solve(k)))) return;
     }
     if (run.current !== id) return;
     setPhase("solved");
@@ -175,11 +224,12 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
     setFeedback("");
     setHintOn(false);
     setFlipped(false);
+    setPaused(false);
     if (isCards) return setPhase("ask");
     if (solvesItself) {
       (async () => {
         setPhase("intro");
-        if (!quiet) await say(hasLesson && i === 0 ? "Here's an example." : i === 0 && set.say ? set.say : "Here's the next one.");
+        if (!quiet && !(await line(id, hasLesson && i === 0 ? "Here's an example." : i === 0 && set.say ? set.say : "Here's the next one.", undefined, () => solve()))) return;
         if (run.current === id) solve();
       })();
     } else {
@@ -243,12 +293,13 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
       setStreak(s);
       setPhase("right");
       sfx.success();
-      await say(s === 3 ? `${r.data.feedback} That's three in a row. Want harder ones?` : r.data.feedback);
+      await say(!lesson && s === 3 ? `${r.data.feedback} That's three in a row. Want harder ones?` : r.data.feedback);
     } else {
       setStreak(0);
       setPhase("wrong");
-      sfx.alert();
-      await say(r.data.feedback);
+      if (lesson) more(item);
+      else sfx.alert();
+      await say(lesson && !lost() ? `${r.data.feedback} Want to try a different one?` : r.data.feedback);
     }
   };
 
@@ -261,17 +312,55 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   };
   // Announce the score once the last answer has landed (not again when a finished set is reopened).
   useEffect(() => {
-    if (!finished || start?.finished || mode === "worked") return;
+    if (!finished || start?.finished || mode === "worked" || lesson) return;
     const total = results.filter(Boolean).length;
     say(total ? `You got ${score} of ${total}.` : "That's the set.");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished]);
   const next = () => {
     run.current++;
+    if (lesson) stopTalking(); // (what he was still saying about this one)
+    if (lesson && lost()) return finish(); // two misses: not a third question, another explanation
+    if (lesson && growing && i + 1 >= set.items.length) return setAtEnd(true);
     if (i + 1 < set.items.length) {
       keep({ i: i + 1 });
       setI(i + 1);
     } else finish();
+  };
+  // ---- in a lesson
+  /** Through all there is, and more is on its way: it goes on by itself when that is there. */
+  const [atEnd, setAtEnd] = useState(false);
+  useEffect(() => {
+    if (!atEnd || (growing && i + 1 >= set.items.length)) return;
+    setAtEnd(false);
+    next();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [atEnd, growing, set.items.length]);
+  /** It didn't land the first time: he tells it another way, whatever is left to ask. */
+  const lost = () => !!lesson && lesson.retaught < 1 && spot.current.results.filter((r, k) => k !== example && r && !r.correct).length >= LOST;
+  /** One different example after a miss. It is made as soon as the answer was wrong, so it is there when he wants it. */
+  const spare = useRef<{ of: string; item: Promise<StudyItem | null> } | null>(null);
+  const more = (x: StudyItem) => {
+    if (lesson && !lost() && spare.current?.of !== x.id) spare.current = { of: x.id, item: lesson.another(x).catch(() => null) };
+  };
+  const [fetching, setFetching] = useState(false);
+  const different = async () => {
+    if (!item || !lesson || fetching) return;
+    more(item);
+    const id = ++run.current;
+    setPaused(false);
+    setFetching(true);
+    const x = await spare.current?.item;
+    if (closed.current || run.current !== id) return setFetching(false);
+    setFetching(false);
+    if (!x) {
+      spare.current = null;
+      return void say("I couldn't make another one just now. Let's go on.");
+    }
+    stopTalking();
+    lesson.add(item, x);
+    keep({ i: i + 1 });
+    setI(i + 1);
   };
   /** Questions that came after the student was through all there were (the set was still being made). */
   const ended = useRef(set.items.length);
@@ -294,14 +383,23 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   useImperativeHandle(ref, () => ({
     awaiting: () => !finished && !isCards && phase === "ask",
     answer: (t) => (isCards ? setFlipped(true) : check(t)),
-    next: () => (phase === "lesson" ? endLesson() : next()),
+    next: () => (phase !== "lesson" ? next() : lesson && lessonShown < set.lesson!.points.length ? void teach(lessonShown) : endLesson()),
+    ...(lesson
+      ? {
+          goOn: () => {
+            if (paused) pickUp();
+            else if (phase === "lesson" ? toldAll : ["right", "wrong", "solved"].includes(phase)) phase === "lesson" ? endLesson() : next(); // (he is talking, or waits for an answer: nothing is skipped)
+          },
+          offers: () => missed && !lost() && !fetching,
+        }
+      : {}),
     hint: () => {
       setHintOn(true);
       if (item?.hint) say(speakMath(item.hint));
     },
     show: () => (isCards ? setFlipped(true) : solve()),
     replay: () => solve(),
-    more: () => onMore(`more like: ${item ? stripMath(item.prompt) : set.title}`, mode === "worked" || mode === "learn" ? "practice" : mode),
+    more: () => lesson ? (missed ? void different() : next()) : onMore(`more like: ${item ? stripMath(item.prompt) : set.title}`, mode === "worked" || mode === "learn" ? "practice" : mode),
     easier,
     harder,
   }));
@@ -316,11 +414,32 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   const resumeRow = resume && (
     <span className="sd-resume">
       {resume}
-      <button className="sd-resume__btn" onClick={onStartOver}>Start over</button>
+      {!lesson && <button className="sd-resume__btn" onClick={onStartOver}>Start over</button>}
     </span>
   );
+  /** This question was missed (or shown how). */
+  const missed = !!lesson && !!results[i] && !results[i]!.correct && i !== example;
+  const pauseBtn = lesson && (
+    <button
+      className={`kit-btn ${paused ? "kit-btn--primary" : ""}`}
+      onClick={() => {
+        if (paused) return pickUp();
+        wait();
+        stopTalking();
+      }}
+    >
+      {paused ? "Go on" : "Pause"}
+    </button>
+  );
+  // the point he is in stays in sight
+  const newest = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (lesson && lessonShown > 1) newest.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lessonShown]);
 
   // ---------------------------------------------------------------- results
+  if (finished && lesson) return null; // (what comes next is the lesson's to say)
   if (finished) {
     const total = results.filter(Boolean).length;
     const skills = [...new Set(set.items.map((x) => x.skill))];
@@ -401,14 +520,15 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
         <SetLine set={set} />
         <div className="sd-lesson">
           {set.lesson.points.slice(0, lessonShown).map((pt, k) => (
-            <div key={k} className="sd-point">
+            <div key={k} ref={k === lessonShown - 1 ? newest : undefined} className={`sd-point ${lesson && k < lessonShown - 1 && !toldAll ? "sd-point--told" : ""}`}>
               <MathText text={pt.write || pt.say} />
               <Receipt item={pt} classId={set.classId} answered inGeneral={inGeneral && !pt.src && (pt.checked === "none") === (set.items[0].checked === "none")} />
             </div>
           ))}
         </div>
         <div className="sd-actions">
-          <button className="kit-btn kit-btn--primary" onClick={endLesson}>
+          {!toldAll && pauseBtn}
+          <button className={`kit-btn ${lesson && !toldAll ? "" : "kit-btn--primary"}`} onClick={endLesson}>
             {example < 0 ? (lessonShown >= set.lesson.points.length ? "Let me try" : "Skip to the questions") : lessonShown >= set.lesson.points.length ? "Show me an example" : "Skip to the example"}
           </button>
         </div>
@@ -523,7 +643,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
             </form>
             {!isTest && <button className={`kit-btn ${showWork ? "kit-btn--on" : ""}`} onClick={() => setShowWork((v) => !v)}>Show my work</button>}
             {!isTest && <button className="kit-btn" onClick={() => setHintOn(true)}>Hint</button>}
-            {!isTest && <button className="kit-btn" onClick={solve}>Show me</button>}
+            {!isTest && <button className="kit-btn" onClick={() => solve()}>Show me</button>}
             {isTest && (
               <button className="kit-btn" onClick={() => { record(i, { correct: false, answer: "", feedback: "" }); next(); }}>
                 Skip
@@ -531,15 +651,34 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
             )}
           </>
         ) : phase === "solving" || phase === "intro" ? (
-          <button className="kit-btn" onClick={() => { run.current++; setShown(item.steps.length); setPhase("solved"); }}>
-            Skip ahead
-          </button>
+          <>
+            {pauseBtn}
+            <button className="kit-btn" onClick={() => { run.current++; setPaused(false); if (lesson) stopTalking(); setShown(item.steps.length); setPhase("solved"); }}>
+              Skip ahead
+            </button>
+          </>
+        ) : lesson ? (
+          atEnd ? (
+            <span className="ls-wait" role="status"><span className="rp-spin" />Getting your questions ready</span>
+          ) : (
+            <>
+              {missed && !lost() && (
+                <button className="kit-btn kit-btn--primary" disabled={fetching} onClick={() => void different()}>
+                  {fetching ? "Making one for you" : "A different example"}
+                </button>
+              )}
+              {phase === "solved" ? <button className="kit-btn" onClick={() => solve()}>Replay</button> : item.steps.length > 0 && <button className="kit-btn" onClick={() => solve()}>See the steps</button>}
+              <button className={`kit-btn ${missed && !lost() ? "" : "kit-btn--primary"}`} onClick={next}>
+                {lost() ? "Show me another way" : i === example ? "Let me try one" : "Go on"}
+              </button>
+            </>
+          )
         ) : (
           <>
             {phase === "wrong" && <button className="kit-btn" onClick={() => { setFeedback(""); setTyped(""); setPhase("ask"); }}>Try again</button>}
             {phase === "wrong" && <button className="kit-btn" onClick={easier}>Easier one</button>}
-            {(phase === "wrong" || phase === "right") && <button className="kit-btn" onClick={solve}>See the steps</button>}
-            {phase === "solved" && <button className="kit-btn" onClick={solve}>Replay</button>}
+            {(phase === "wrong" || phase === "right") && <button className="kit-btn" onClick={() => solve()}>See the steps</button>}
+            {phase === "solved" && <button className="kit-btn" onClick={() => solve()}>Replay</button>}
             {phase === "right" && streak >= 3 ? (
               <button className="kit-btn" onClick={harder}>Harder ones</button>
             ) : (

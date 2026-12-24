@@ -871,7 +871,7 @@ export default function HomeApp() {
                 </div>
               </div>
 
-              {!paused?.on && <TodayCard today={today} classes={classes.map((c) => ({ ...c, color: dotFor(c) }))} onStart={(classId, size) => M.home.action({ kind: "study_today", classId, size })} />}
+              {!paused?.on && <TodayCard today={today} classes={classes.map((c) => ({ ...c, color: dotFor(c) }))} onStart={(classId, size) => M.home.action({ kind: "study_today", classId, size })} onLesson={(id, over) => void M.kit.studyLessonResume(null, { id, over }).catch(() => {})} />}
 
               {online && welcomed && !dueErr && due && duePending === 0 && !thisWeek.length && (
                 <section className="hb-clear" aria-label="Nothing due this week">

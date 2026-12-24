@@ -155,7 +155,7 @@ function once(id: string, f: () => Promise<LessonReply>): Promise<LessonReply> {
   going.set(id, p);
   return p;
 }
-const inClass = (it: LibItem, set: ClassSet): ClassSet => ({ ...set, id: newId(), ...(it.classId ? { classId: it.classId } : {}) });
+const inClass = (it: LibItem, set: ClassSet): LessonData["set"] => ({ ...set, id: newId(), ...(it.classId ? { classId: it.classId } : {}) });
 
 async function goOn(id: string): Promise<LessonReply> {
   const k = kept(id);
