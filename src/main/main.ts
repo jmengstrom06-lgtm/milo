@@ -20,6 +20,7 @@ import {
 import path from "node:path";
 import fs from "node:fs";
 import { execFile } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
 import dotenv from "dotenv";
 import { speak } from "./voice";
 import { closeLocalVoice, exitSafely } from "./onDevice";
@@ -70,6 +71,7 @@ import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
 import { inArea } from "./sweepCore";
+import { chooseWindow, cut, middle, isBubble, questionOwner, scrollSpot, seesTwo, type Win } from "./runWindow";
 import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
 import { SweepLooks } from "./sweepLooks";
@@ -123,7 +125,7 @@ import { setStudentContext, type StudentContext } from "./studentContext";
 import { checklist, problems, type FixKind, type Probe } from "./checkup";
 import { clampRect, decideTarget, namesATarget, needsWhichCheck, worthFocusing, inRegion } from "./areaRules";
 import { docxText, syllabusSource } from "./syllabus";
-import { activeTab, frontWindow, windowAt } from "./focus";
+import { activeTab, frontWindow, windowAt, windowsOnScreen } from "./focus";
 import { checkForUpdate, installUpdate, startUpdater, startUpdates, updateReady } from "./updater";
 import { Action, askMilo, askMiloStream, noteChat, classify, RouteCtx, makeQuiz, readBrief, setUserName, sweepPlan, type SweepItem, watchCheck, ChatMessage, checkAnswer, locateInCrop, nextActions, setCharacter, makePractice, Mode, teachFromScreen, TeachResult, locateProblem, streamLesson, type ProblemFound } from "./brain";
 import { stepsLine } from "./researchProcess";
@@ -370,7 +372,8 @@ async function focusFor(
   small: { b64: string; size: { width: number; height: number }; k: number },
   said = "",
   named = true,
-  quiet = false // (a check before anything is shown: never flash the area)
+  quiet = false, // (a check before anything is shown: never flash the area)
+  run: PlaceRun | null = null // (a homework run has its own window)
 ): Promise<{ box: ScreenRect | null; how: string; label?: string } | { ask: { question: string; options: { label: string; box: ScreenRect }[]; redo: string } }> {
   const k = small.k * shot.pxPerPt;
   const toPx = (b: ScreenRect) => clampRect({ x: (b.x - shot.bounds.x) * k, y: (b.y - shot.bounds.y) * k, width: b.width * k, height: b.height * k }, small.size.width, small.size.height);
@@ -388,7 +391,8 @@ async function focusFor(
     }
     if (d.kind === "ask") return { ask: { question: "Which one?", options: d.options.map((o) => ({ label: o.label, box: screenToOverlay(toScreen(o.box)) })), redo: said } };
   }
-  if (workWindow && worthFocusing(workWindow.box, shot.bounds)) return { box: toPx(workWindow.box), how: "window" };
+  const win = windowBox(run);
+  if (win) return { box: toPx(win), how: "window" };
   return { box: null, how: "screen" };
 }
 
@@ -412,9 +416,9 @@ function dimOutside(img: Electron.NativeImage, box: ScreenRect): Electron.Native
 }
 
 /** The picture for the AI: downscaled, with everything but the part that matters dimmed. */
-async function focusedJpeg(shot: Shot, max: number, said = "", named = true) {
+async function focusedJpeg(shot: Shot, max: number, said = "", named = true, run: PlaceRun | null = null) {
   const small = toJpeg(shot.full, max);
-  const f = await focusFor(shot, small, said, named);
+  const f = await focusFor(shot, small, said, named, false, run);
   if ("ask" in f) {
     overlay?.webContents.send("milo:target-ask", f.ask);
     return { ask: true as const, small };
@@ -2649,7 +2653,12 @@ async function doTask(task: string, byAI = false) {
 // Where each question of this run is on the page (samePlace.ts), told how Milo moves it (scroll-page, scroll-top, Next).
 // The pictures stay in this Mac's memory and are dropped by a new run, Stop, or 2 minutes after the last look.
 const places = new PlaceMemory();
-type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */ };
+type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null };
+/** The window of a homework run, screen points: chosen in its first look (chooseFor), gone with the run. `id` null = the list
+ *  of windows does not know it: then all is as if there was no list. `at` = over the questions, when they are not in the
+ *  window he works in and there is no list. */
+type RunWindow = { box: ScreenRect; at?: Point; id: number | null; listed?: ScreenRect /* its box in the list */; under?: number[] /* the windows that lay on it from the start: they cover nothing */; list: Win[] /* as last told */; ask: boolean /* wait for a new one before the first scroll */; asking?: Promise<void> | null };
+type Point = { x: number; y: number };
 let placeRun: PlaceRun | null = null;
 let placeTimer: ReturnType<typeof setTimeout> | null = null;
 function forgetPlaces() {
@@ -2726,7 +2735,7 @@ function placeItems(run: PlaceRun, gray: Gray, pt: number, mask: Box, { placed, 
 
 ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, name?: string, opts?: { run?: string; show?: boolean }) => {
   if (placeTimer) clearTimeout(placeTimer); // (a slow answer must not cost him his memory)
-  if (opts?.run && placeRun?.id !== opts.run) forgetPlaces(), (placeRun = { id: opts.run, found: false, typed: false, over: new AbortController() });
+  if (opts?.run && placeRun?.id !== opts.run) forgetPlaces(), (placeRun = { id: opts.run, found: false, typed: false, over: new AbortController(), win: null });
   const run = opts?.run ? placeRun : null;
   if (run) places.start(run.id);
   try {
@@ -2737,11 +2746,17 @@ ipcMain.handle("milo:sweep-plan", async (_e, skip: string[], extra?: string, nam
 });
 const askWords = (extra?: string) => String(extra ?? "").slice(0, 400), askName = (name?: string) => String(name ?? "").slice(0, 40);
 async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], extra?: string, name?: string) {
+  // the first look of a run: its questions choose the window (the windows are asked for while the picture is taken)
+  const choosing = !!run && !run.win && !pickedArea, front = workWindow; // (he may click elsewhere while the AI reads)
+  let list = null as Win[] | null;
+  const asked = choosing ? listWindows().then((l) => void (list = l)) : null;
   const cap = await captureScreen();
   if (!cap.ok) return cap;
+  if (asked) await Promise.race([asked, sleep(LIST_WAIT)]);
   const { shot } = cap;
   const mask = mouseMask(shot);
-  const fj = await focusedJpeg(shot, 1568, "", false);
+  const whole = choosing && seesTwo(list, front?.box ?? null, shot.bounds); // (nothing dimmed)
+  const fj = whole ? { ask: false as const, small: toJpeg(shot.full, 1568), how: "screen", box: null } : await focusedJpeg(shot, 1568, "", false, run);
   const small = fj.small;
   // a picked area: only the questions in it (Nov 30: it answered the whole page around the area)
   const area = !fj.ask && fj.how === "picked" ? fj.box : null;
@@ -2749,63 +2764,164 @@ async function sweepLook(run: PlaceRun | null, show: boolean, skip: string[], ex
   const r = await sweepPlan(small.b64, small.size, skip ?? [], askWords(extra), askName(name), { area: !!area, show, signal: run?.over.signal });
   if (!r.ok) return r;
   if (area) r.data.questions = (r.data.questions ?? []).filter((q) => q?.box && inArea(q.box, area));
+  if (run?.win) r.data.questions = inWindow(r.data.questions ?? [], runBox(run), shot, small.k);
+  if (choosing) r.data.questions = chooseFor(run, r.data.questions ?? [], shot, small.k, list, front); // (a late list counts as well)
   const seen = sweepItems(r.data, shot, small.k, show);
   if (!run || run !== placeRun) return seen.reply; // (not after a Stop)
-  const gray = placeGray(shot.full);
+  const gray = onlyWindow(placeGray(shot.full), shot, run);
   placeItems(run, gray, shot.pxPerPt, mask, seen, show);
-  return { ...seen.reply, look: looks.begin({ shot, gray, scale: shot.pxPerPt, mask }), window: windowNow() };
+  return { ...seen.reply, look: looks.begin({ shot, gray, scale: shot.pxPerPt, mask }), window: windowNow(run) };
 }
-/** The window he is working in, over the screen: answer tags stay inside it. */
-function windowNow(): Box | undefined {
-  const { bounds } = screen.getPrimaryDisplay();
-  return workWindow && worthFocusing(workWindow.box, bounds) ? screenToOverlay(workWindow.box) : undefined;
+/** The window that counts: the one of this homework run, else the one he is working in. null = look at the whole screen. */
+function windowBox(run: PlaceRun | null): ScreenRect | null {
+  const box = run?.win?.box ?? workWindow?.box;
+  return box && worthFocusing(box, screen.getPrimaryDisplay().bounds) ? box : null;
+}
+/** The same, over the screen: answer tags stay inside it. */
+function windowNow(run: PlaceRun): Box | undefined {
+  const box = windowBox(run);
+  return box ? screenToOverlay(box) : undefined;
+}
+
+// ---- The window of a homework run (runWindow.ts): the questions choose it, once, and the whole run stays in it ----
+const LIST_WAIT = 500; // ms he waits for the list of windows at most (it may hang)
+const listWindows = async () => (isPaused() || smokeOn() ? null : windowsOnScreen());
+const LOST = { ok: false as const, text: "I lost the homework window. Click it and ask me again." };
+
+/** A box of the AI (its pixels) on the screen (points). `k` = the AI's pixels per point. */
+const aiToScreen = (b: Box, bounds: ScreenRect, k: number): ScreenRect => ({ x: bounds.x + b.x / k, y: bounds.y + b.y / k, width: b.width / k, height: b.height / k });
+/** The window this run stays in. null = a picked area, or nobody knows the windows: every question counts, as ever. */
+const runBox = (run: PlaceRun | null) => (pickedArea || !run?.win || run.win.id === null ? null : run.win.box);
+/** The later looks: another window is dimmed, but the AI may read it all the same. */
+const inWindow = (all: SweepItem[], win: ScreenRect | null, { bounds, pxPerPt }: Pick<Shot, "bounds" | "pxPerPt">, shrunk: number) => (win ? all.filter((q) => q?.box && inRegion(aiToScreen(q.box, bounds, shrunk * pxPerPt), win)) : all);
+
+/** The first look was read: choose the window. Returns the questions without those in other windows. `shrunk` = the AI's pixels
+ *  per pixel of the picture, `front` = the window he worked in when the picture was taken: it stays, unless the questions are
+ *  in another one. The list only corrects. */
+function chooseFor(run: PlaceRun, all: SweepItem[], { bounds, pxPerPt }: Shot, shrunk: number, list: Win[] | null, front: typeof workWindow): SweepItem[] {
+  const k = shrunk * pxPerPt, boxes = all.filter((q) => q?.box && q.answer).map((q) => aiToScreen(q.box, bounds, k));
+  const elsewhere = !!front && boxes.filter((b) => !inRegion(b, front.box)).length > boxes.length / 2;
+  const two = !!list && seesTwo(list, front?.box ?? null, bounds), chosen = two ? chooseWindow(boxes, list, front?.app ?? "") : null;
+  // his window in the list
+  const near = (a: ScreenRect, b: ScreenRect) => (["x", "y", "width", "height"] as const).every((side) => Math.abs(a[side] - b[side]) <= 4);
+  const his = front && list?.find((w) => w.app === front.app && near(w.box, front.box));
+  // (his window is not in the list as he knows it, but the questions are in it: it stays)
+  const other = chosen && chosen !== his && (his || elsewhere || chosen.app !== front?.app) ? chosen : null;
+  bb("sweep", "window", { windows: list?.length ?? null, window: other ? "questions" : his ? "front" : "unknown" });
+  const win = other ?? his;
+  // (he sees this window and works in it: what lies on it now is see-through, or leaves enough of it)
+  const under = win && list ? list.slice(0, list.indexOf(win)).filter((w) => cut(w.box, win.box)).map((w) => w.id) : [];
+  if (list && win) run.win = { id: win.id, box: (other && cut(other.box, bounds)) ?? front?.box ?? bounds, listed: win.box, under, list, ask: two };
+  else if (!list && elsewhere) {
+    const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y));
+    const over = { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x, height: Math.max(...boxes.map((b) => b.y + b.height)) - y };
+    run.win = { id: null, box: bounds, list: [], ask: false, at: middle(over) };
+  } else run.win = { id: null, box: front?.box ?? bounds, list: [], ask: false };
+  return list && chosen ? all.filter((q) => q?.box && questionOwner(middle(aiToScreen(q.box, bounds, k)), list) === chosen) : all;
+}
+
+/** Ask for the windows again, never twice at a time. It lands in this run's own window: a late one changes no other run. */
+const askList = (win: RunWindow) => (win.asking ??= listWindows().then((list) => ((win.list = list ?? win.list), void (win.asking = null))));
+/** What scrolls, and where the pointer goes. In a run: in its window and nowhere else. null = that one is gone, or covered. */
+function scrollSpotFor(run: PlaceRun | null, frame?: ScreenRect): { area: ScreenRect; at: Point } | null {
+  const win = pickedArea ? null : run?.win, { bounds, workArea } = screen.getPrimaryDisplay();
+  if (!win || win.id === null) {
+    const area = scrollArea(run, frame);
+    return { area, at: win?.at && inRegion({ ...win.at, width: 0, height: 0 }, area) ? win.at : middle(area) };
+  }
+  const now = win.list.find((w) => w.id === win.id)?.box, on = now && cut(now, bounds);
+  if (!on) return null;
+  if (!isDeepStrictEqual(now, win.listed)) (win.box = on), (win.listed = now); // (it moved)
+  // beside everything that lies on it, if there is such a place; else only what came later covers it
+  const spot = (list: Win[]) => scrollSpot(windowBox(run) ?? workArea, list, win.id!, frame), old = (w: Win) => !!win.under?.includes(w.id);
+  const over = (w: Win) => isDeepStrictEqual(cut(w.box, on), on); // (all of it)
+  return spot(win.list) ?? spot(win.list.filter((w) => !(old(w) && over(w)))) ?? spot(win.list.filter((w) => !old(w)));
+}
+/** Scroll there. The windows are asked for in the background, for the next time (only the first scroll beside another window
+ *  waits for them). It moved nothing: is the window still where it was? If not, once more where it is now. */
+async function scrollIn<R>(frame: ScreenRect | undefined, scroll: (area: ScreenRect, at: Point) => Promise<R>, still: (r: R) => boolean): Promise<R | { ok: false; text: string }> {
+  const run = placeRun, win = run?.win && run.win.id !== null && !pickedArea ? run.win : null;
+  const asked = win && askList(win);
+  if (win?.ask) {
+    win.ask = false;
+    await Promise.race([asked, sleep(LIST_WAIT)]);
+    if (run !== placeRun) return { ok: false, text: "Stopped." }; // (an old run never scrolls in a new one)
+  }
+  const spot = scrollSpotFor(run, frame);
+  if (!spot) return LOST;
+  const r = await scroll(spot.area, spot.at);
+  if (!win || run !== placeRun || !still(r)) return r;
+  const now = scrollSpotFor(run, frame);
+  if (!now) return LOST;
+  return isDeepStrictEqual(now, spot) ? r : scroll(now.area, now.at);
+}
+/** For the memory of places: everything outside the run's window is blank, so nothing that goes on there makes a question new.
+ *  (White, like paper: samePlace.ts takes the most common gray for the paper.) */
+function onlyWindow(gray: Gray, { bounds, pxPerPt }: Shot, run: PlaceRun | null): Gray {
+  if (!run?.win) return gray;
+  const b = areaPixels(run.win.box, bounds, pxPerPt), { w, h } = gray, d = new Uint8Array(w * h).fill(255);
+  const x0 = Math.max(0, Math.round(b.x)), x1 = Math.min(w, Math.round(b.x + b.width));
+  for (let y = Math.max(0, Math.round(b.y)); y < Math.min(h, Math.round(b.y + b.height)); y++) d.set(gray.d.subarray(y * w + x0, y * w + x1), y * w + x0);
+  return { w, h, d };
 }
 
 // ---- Showing answers: he scrolls and takes pictures while the AI reads them, several at once (readThrough.ts) ----
 type SweptReply = ReturnType<typeof sweepItems>["reply"];
 /** Is his own bar (top center, nearly black) in a quiet picture, where the first one, taken with him faded out, had none?
  *  Then this Mac does not keep him out of the pictures, and he has to fade for each of them, as before. */
-function barShows(first: Picture<Shot>, now: Picture<Shot>): boolean {
+function barShows(first: Shot, now: Picture<Shot>): boolean {
   const { bounds, workArea } = now.shot, pt = now.scale;
   const x0 = Math.round((workArea.x - bounds.x + workArea.width / 2 - 150) * pt), y0 = Math.round((workArea.y - bounds.y + 18) * pt);
+  const was = placeGray(first.full.crop({ x: x0, y: y0, width: Math.round(300 * pt), height: Math.round(36 * pt) })); // (the whole picture: his bar is not inside every window)
   let dark = 0, came = 0, n = 0;
-  for (let y = y0; y < y0 + 36 * pt; y += 3) for (let x = x0; x < x0 + 300 * pt; x += 3, n++) if (now.gray.d[y * now.gray.w + x] < 45) dark++, (came += first.gray.d[y * first.gray.w + x] > 70 ? 1 : 0);
+  for (let y = y0; y < y0 + 36 * pt; y += 3) for (let x = x0; x < x0 + 300 * pt; x += 3, n++) if (now.gray.d[y * now.gray.w + x] < 45) dark++, (came += was.d[(y - y0) * was.w + x - x0] > 70 ? 1 : 0);
   return dark > 0.6 * n && came > 0.5 * n;
 }
 let fades: string | null = null; // the run in which he has to fade
 async function lookAtPage() {
-  const run = placeRun?.id ?? "", first = looks.untouched, got = await lookNow(fades !== run);
-  if (!got.ok || !first || fades === run || !barShows(first, got.pic)) return got;
-  fades = run;
-  bb("sweep", "shows_in_pictures", {});
-  return lookNow(false);
+  const run = placeRun, id = run?.id ?? "", first = looks.untouched;
+  let got = await lookNow(fades !== id);
+  if (got.ok && first && fades !== id && barShows(first.shot, got.pic)) {
+    fades = id;
+    bb("sweep", "shows_in_pictures", {});
+    got = await lookNow(false);
+  }
+  return got.ok ? { ok: true as const, pic: { ...got.pic, gray: onlyWindow(got.pic.gray, got.pic.shot, run) } } : got;
 }
-const looks = new SweepLooks<Shot, { jpeg: string; size: { width: number; height: number }; k: number; shot: Omit<Shot, "full"> }, SweptReply>({
+const looks = new SweepLooks<Shot, { jpeg: string; size: { width: number; height: number }; k: number; shot: Omit<Shot, "full">; win: ScreenRect | null }, SweptReply>({
   places,
   look: lookAtPage,
   wait: sleep,
-  scroll: (dy) => wheel(stepArea, dy),
+  scroll: (dy) => wheel(stepAt, dy),
   click: (at) => click(at.x, at.y),
+  bubbles: (scale) => {
+    const list = placeRun?.win?.list ?? [], mine = list.find((w) => w.id === placeRun?.win?.id);
+    return mine ? list.slice(0, list.indexOf(mine)).filter((w) => isBubble(w, mine)).map((w) => areaPixels(w.box, screen.getPrimaryDisplay().bounds, scale)) : [];
+  },
   shrink: async (shot) => {
-    const { small } = await focusedJpeg(shot, 1568, "", false);
-    return { jpeg: small.b64, size: small.size, k: small.k, shot: { pxPerPt: shot.pxPerPt, bounds: shot.bounds, workArea: shot.workArea } };
+    const win = runBox(placeRun); // (as it is in this picture)
+    const { small } = await focusedJpeg(shot, 1568, "", false, placeRun);
+    return { jpeg: small.b64, size: small.size, k: small.k, shot: { pxPerPt: shot.pxPerPt, bounds: shot.bounds, workArea: shot.workArea }, win };
   },
   ask: async (sent, extra, name, signal) => {
     const r = await sweepPlan(sent.jpeg, sent.size, [], askWords(extra), askName(name), { area: false, show: true, signal });
     if (!r.ok) return { ok: false, text: r.text, busy: /overloaded|a lot of requests|hiccup|couldn't reach/i.test(r.text), limit: /today's limit/i.test(r.text) };
+    r.data.questions = inWindow(r.data.questions ?? [], sent.win, sent.shot, sent.k);
     const { placed, reply } = sweepItems(r.data, sent.shot as Shot, sent.k, true);
     return { ok: true, placed, reply, put: (at) => at.forEach((p, i) => Object.assign(reply.items[i], p)) };
   },
   log: (known, fresh, ms) => bb("sweep", "sweep_place", { known, fresh, ms }),
 });
-let stepArea: ScreenRect = { x: 0, y: 0, width: 0, height: 0 };
+let stepAt: Point = { x: 0, y: 0 }; // the pointer, during a step
 ipcMain.handle("milo:sweep-step", async (_e, to: "up" | "down" | "back" | "next", at?: { x: number; y: number }, frame?: ScreenRect) => {
   const t0 = Date.now();
   keepPlaces();
-  const r = await withHands(() => {
-    const area = (stepArea = scrollArea(frame)), { bounds } = screen.getPrimaryDisplay();
+  const step = (area: ScreenRect, spot: Point) => {
+    const { bounds } = screen.getPrimaryDisplay();
+    stepAt = spot;
     return looks.step(to, at, { box: area, pixels: (p) => areaPixels(area, bounds, p.scale) });
-  });
+  };
+  const r = await withHands(() => scrollIn(frame, step, (did) => did.ok && did.ended && to !== "next"));
   bb("sweep", "step", r.ok ? { to, look: r.look, ended: r.ended, by: Math.round(r.travelled), nothing_new: r.nothingNew, ...(r.home === undefined ? {} : { home: r.home }), ms: Date.now() - t0 } : { to, ok: false, ms: Date.now() - t0 });
   return r;
 });
@@ -2871,17 +2987,18 @@ ipcMain.handle("milo:scroll-top", async () => {
   handsBusy++;
   overlay?.setFocusable(false);
   overlay?.blur();
-  places.moved({ kind: "top" });
-  try {
-    const wa = screen.getPrimaryDisplay().workArea;
-    const area = pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, screen.getPrimaryDisplay().bounds) ? workWindow.box : null) ?? wa;
+  const top = async (_area: ScreenRect, at: Point) => {
+    places.moved({ kind: "top" });
     // the wheel works even when a text box has focus (where ⌘↑ would just move the cursor)
-    if (!(await scrollAt(area.x + area.width / 2, area.y + area.height / 2, -30000))) {
+    if (!(await scrollAt(at.x, at.y, -30000))) {
       await pressKeys("escape");
       await pressKeys("cmd+up");
     }
     await sleep(700);
     return { ok: true };
+  };
+  try {
+    return await scrollIn(undefined, top, () => false);
   } catch (err) {
     return { ok: false, text: (err as Error).message };
   } finally {
@@ -2889,11 +3006,10 @@ ipcMain.handle("milo:scroll-top", async () => {
     overlay?.setFocusable(true);
   }
 });
-/** The part of the screen he scrolls: the frame the AI saw, the picked area, the work window, or all of it. */
-function scrollArea(frame?: ScreenRect): ScreenRect {
-  const display = screen.getPrimaryDisplay();
+/** The part of the screen he scrolls: the frame the AI saw, the picked area, the window that counts, or all of it. */
+function scrollArea(run: PlaceRun | null, frame?: ScreenRect): ScreenRect {
   const ok = (b?: ScreenRect) => !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 40 && b.height > 40;
-  return (ok(frame) ? frame : null) ?? pickedArea?.box ?? (workWindow && worthFocusing(workWindow.box, display.bounds) ? workWindow.box : null) ?? display.workArea;
+  return (ok(frame) ? frame : null) ?? pickedArea?.box ?? windowBox(run) ?? screen.getPrimaryDisplay().workArea;
 }
 /** Around the mouse pointer, in the picture's pixels: what is there does not count when two pictures are compared. */
 function mouseMask(shot: Shot, mouse = screen.getCursorScreenPoint()) {
@@ -2921,23 +3037,23 @@ async function withHands<R>(work: () => Promise<R>): Promise<R | { ok: false; te
     overlay?.setFocusable(true);
   }
 }
-/** The wheel in the middle of the area, so that the right pane scrolls; an older helper only knows Page Up and Page Down. */
-async function wheel(area: ScreenRect, dy: number): Promise<boolean> {
-  if (await scrollAt(area.x + area.width / 2, area.y + area.height / 2, dy)) return true;
+/** The wheel in the middle of the area (or beside what covers it), so that the right pane scrolls; an older helper only knows Page Up and Page Down. */
+async function wheel(at: Point, dy: number): Promise<boolean> {
+  if (await scrollAt(at.x, at.y, dy)) return true;
   await pressKeys("escape"); // (leave any text box, so that the page itself scrolls)
   await pressKeys(dy < 0 ? "pageup" : "pagedown");
   return false;
 }
-ipcMain.handle("milo:scroll-page", (_e, frame?: ScreenRect, up?: boolean, once?: boolean) =>
-  withHands(async () => {
-    const area = scrollArea(frame);
+ipcMain.handle("milo:scroll-page", (_e, frame?: ScreenRect, up?: boolean, once?: boolean) => {
+  const run = placeRun;
+  const page = async (area: ScreenRect, at: Point) => {
     const before = await lookNow();
     if (!before.ok) return before;
     const { bounds } = screen.getPrimaryDisplay(), box = (p: { scale: number }) => areaPixels(area, bounds, p.scale);
     let native = true;
     const r = await moveOn(
       // tell the homework memory how the page moved: which way, how far (a Page Down: not known), and where in the picture
-      { look: () => lookNow(), wait: sleep, scroll: async (dy) => (native = await wheel(area, dy)), told: (by) => places.moved({ kind: up ? "up" : "down", ...(by === undefined ? {} : { by }), area: box(before.pic) }) },
+      { look: () => lookNow(), wait: sleep, scroll: async (dy) => (native = await wheel(at, dy)), told: (by) => places.moved({ kind: up ? "up" : "down", ...(by === undefined ? {} : { by }), area: box(before.pic) }), stopped: () => run !== placeRun },
       before.pic,
       area.height,
       box,
@@ -2946,9 +3062,10 @@ ipcMain.handle("milo:scroll-page", (_e, frame?: ScreenRect, up?: boolean, once?:
     if (!r.ok) return r;
     const moved = once ? r.moved : !r.ended;
     bb("sweep", "scroll", { native, moved, up: !!up });
-    return { ok: true, moved };
-  })
-);
+    return { ok: true as const, moved };
+  };
+  return withHands(() => scrollIn(frame, page, (did) => did.ok && !did.moved));
+});
 
 // ---------- watch me work ------------------------------------------------------------------
 let lastThumb: Buffer | null = null;

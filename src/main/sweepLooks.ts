@@ -24,6 +24,8 @@ export type LookDeps<S, J, R> = Omit<MoveDeps<S>, "told" | "stopped"> & {
   /** `signal`: the request is cancelled when it takes too long, or when the run is over */
   ask: (sent: J, extra: string, name: string, signal: AbortSignal) => Promise<Answer<R>>;
   click: (at: { x: number; y: number }) => Promise<void>;
+  /** what lies over the page and does not move with it (a bubble of the browser), in the picture's pixels */
+  bubbles?: (scale: number) => Box[];
   log: (known: number, fresh: number, ms: number) => void;
 };
 /** `asked`: somebody waits for it. `sent`: it has its place among the AI calls. `end`: read, or not needed or given up. */
@@ -114,7 +116,7 @@ export class SweepLooks<S, J, R> {
     if (!r.ok || this.run !== run) return r.ok ? GONE : r;
     this.last = { pic: r.pic, at: Date.now() };
     // (a zoom bar is up while he scrolls, and the page goes on under it)
-    const floats = r.dy ? floating(before.gray, r.pic.gray, area.pixels(r.pic), r.pic.scale, r.dy) : [];
+    const floats = [...(r.dy ? floating(before.gray, r.pic.gray, area.pixels(r.pic), r.pic.scale, r.dy) : []), ...(this.d.bubbles?.(r.pic.scale) ?? [])];
     this.carried.push(...moves.map((m) => ({ ...m, floats })));
     this.trail.push(...r.trips); // (also when it ended: a blank page may have moved all the same)
     if (r.ended) return { ok: true, look: -1, ended: true, travelled: r.trips.reduce((n, t) => n + t.by, 0), nothingNew: true, blank: r.trips.length > 0 };

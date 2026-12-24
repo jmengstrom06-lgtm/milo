@@ -227,6 +227,8 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     const before = list.slice(0, i).flatMap((x) => x.items.map(keyOf));
     unread.push(all.filter((l) => before.includes(l.key)).at(-1)?.label ?? "");
   });
+  // the AI saw that the page goes on, and it never moved: one screen is all he has
+  const stuck = first.read.more && !o.noScroll && taken() === 1 && !known().ended;
   const low = start()?.more, above = low === undefined ? undefined : all.find((l) => labelNum(l.label) === low) ?? all[0];
   const seen = new Set([...all.map((l) => l.label), ...list.flatMap((s) => s.items.map((it) => it.label))].map(labelNum));
   const unseen = range ? Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i).filter((n) => !seen.has(n)).map(String) : [];
@@ -240,6 +242,7 @@ export async function readThrough<T extends RTItem>(d: RTDeps<T>, first: { look:
     here: (now?.items ?? []).flatMap((it) => ((l) => (l ? [{ ...it, label: l.label, answer: l.answer }] : []))(byKey.get(keyOf(it)))),
     ...(above && !error ? { from: above.label } : {}),
     ...(unread.length && !error ? { unread: [...new Set(unread)] } : {}),
+    ...(stuck && !error ? { stuck } : {}),
     ...(error ? { error } : {}),
     ...(boxes > 0.3 * list.flatMap((s) => s.items).length ? { boxes: true } : {}),
   };

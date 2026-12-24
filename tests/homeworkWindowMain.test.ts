@@ -1,0 +1,547 @@
+// The window of a homework run through the real main.ts (window spec, W1 to W3 and W5; harness of homeworkFast2Main.test.ts
+// and sweepFastMain.test.ts). A fake screen with two windows that scroll on their own; the wheel goes to the window
+// under the pointer. The bug of Dec 24: questions left, chat in front on the right: he scrolled the chat.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+type Rect = { x: number; y: number; width: number; height: number };
+type Win = { id: number; app: string; title: string; box: Rect };
+const h = vi.hoisted(() => ({
+  handlers: new Map<string, any>(),
+  listeners: new Map<string, any[]>(),
+  logs: [] as unknown[][],
+  plan: null as null | ((...a: any[]) => Promise<any>),
+  frame: null as null | (() => { w: number; h: number; d: Uint8Array }),
+  onScroll: null as null | ((x: number, y: number, dy: number) => void),
+  ticks: [] as (() => unknown)[],
+  front: null as null | { app: string; title: string; frame: { x: number; y: number; w: number; h: number } },
+  list: null as null | Win[],
+  listed: 0,
+}));
+vi.mock("../src/main/hands", async (orig) => ({
+  ...(await orig<typeof import("../src/main/hands")>()),
+  scrollAt: async (x: number, y: number, dy: number) => (h.onScroll?.(x, y, dy), true),
+  pressKeys: async () => {},
+  click: async () => {},
+  typeText: async () => {},
+  frontApp: async () => h.front?.app ?? "",
+}));
+vi.mock("../src/main/focus", async (orig) => ({
+  ...(await orig<typeof import("../src/main/focus")>()),
+  frontWindow: async () => h.front ?? { app: "", title: "", frame: null },
+  windowsOnScreen: async () => (h.listed++, h.list && structuredClone(h.list)),
+}));
+vi.mock("electron", async () => {
+  const stub: any = await vi.importActual("./stubs/electron");
+  const noop = stub.default;
+  type Pic = { w: number; h: number; d: Uint8Array };
+  /** how bright each half of the screen is in the picture: all the fake AI needs to know what was dimmed */
+  const halves = (p: Pic) =>
+    [0, 1].map((half) => {
+      let sum = 0, n = 0;
+      for (let y = Math.floor(p.h / 6); y < p.h - 10; y += 2) for (let x = Math.floor((half * p.w) / 2) + 6; x < ((half + 1) * p.w) / 2 - 6; x += 2) (sum += p.d[y * p.w + x]), n++;
+      return Math.round(sum / n);
+    });
+  const image = (p: Pic): any => ({
+    isEmpty: () => false,
+    getSize: () => ({ width: p.w, height: p.h }),
+    resize: ({ width, height }: { width: number; height?: number }) => {
+      const H = height ?? Math.round((p.h * width) / p.w);
+      const d = new Uint8Array(width * H);
+      for (let y = 0; y < H; y++) for (let x = 0; x < width; x++) d[y * width + x] = p.d[Math.floor((y * p.h) / H) * p.w + Math.floor((x * p.w) / width)];
+      return image({ w: width, h: H, d });
+    },
+    crop: (r: Rect) => {
+      const d = new Uint8Array(r.width * r.height);
+      for (let y = 0; y < r.height; y++) for (let x = 0; x < r.width; x++) d[y * r.width + x] = p.d[(y + r.y) * p.w + x + r.x];
+      return image({ w: r.width, h: r.height, d });
+    },
+    toBitmap: () => {
+      const b = Buffer.alloc(p.w * p.h * 4, 255);
+      for (let i = 0; i < p.d.length; i++) b[i * 4] = b[i * 4 + 1] = b[i * 4 + 2] = p.d[i];
+      return b;
+    },
+    toJPEG: () => Buffer.from(JSON.stringify(halves(p))),
+    toPNG: () => Buffer.from(JSON.stringify(halves(p))),
+  });
+  const display = () => ({ id: 1, bounds: { x: 0, y: 0, width: 800, height: 600 }, workArea: { x: 0, y: 24, width: 800, height: 576 }, scaleFactor: 1, size: { width: 800, height: 600 } });
+  const app = new Proxy({}, {
+    get: (_t, k) => (k === "then" ? undefined : k === "whenReady" ? () => new Promise(() => {}) : k === "getPath" || k === "getAppPath" ? () => "/nonexistent-milo-test" : k === "isPackaged" ? false : noop),
+  });
+  return {
+    ...stub,
+    app,
+    nativeImage: { createFromBitmap: (b: Buffer, o: { width: number; height: number }) => image({ w: o.width, h: o.height, d: Uint8Array.from({ length: o.width * o.height }, (_, i) => b[i * 4]) }) },
+    ipcMain: { handle: (c: string, f: unknown) => h.handlers.set(c, f), on: (c: string, f: unknown) => h.listeners.set(c, [...(h.listeners.get(c) ?? []), f]), once: () => {}, removeHandler: () => {}, removeAllListeners: () => {} },
+    screen: { getPrimaryDisplay: display, getAllDisplays: () => [display()], getDisplayNearestPoint: display, getDisplayMatching: display, getCursorScreenPoint: () => ({ x: 795, y: 595 }), on: () => {} },
+    desktopCapturer: { getSources: async () => [{ display_id: "1", thumbnail: image(h.frame!()) }] },
+    systemPreferences: { getMediaAccessStatus: () => "granted" },
+  };
+});
+vi.mock("../src/main/blackbox", async (orig) => ({ ...(await orig<typeof import("../src/main/blackbox")>()), log: (...a: unknown[]) => void h.logs.push(a), saveClip: () => {} }));
+vi.mock("../src/main/account", async (orig) => ({ ...(await orig<typeof import("../src/main/account")>()), backend: async () => null }));
+vi.mock("../src/main/brain", async (orig) => {
+  const real = await orig<typeof import("../src/main/brain")>();
+  return { ...real, sweepPlan: (...a: Parameters<typeof real.sweepPlan>) => h.plan!(...a) };
+});
+
+import { PlaceMemory } from "../src/main/samePlace";
+import { makeDoc, text, type Doc, type Gray } from "./fixtures/pixelPage";
+
+// ---------- the fake screen ----------------------------------------------------------------------
+const LEFT: Rect = { x: 0, y: 30, width: 400, height: 570 };
+const RIGHT: Rect = { x: 400, y: 30, width: 400, height: 570 };
+const BAR = 40; // the window's own toolbar
+type Pane = { id: number; app: string; box: Rect; doc: Doc; pos: number; asks: boolean };
+let panes: Pane[] = []; // front to back, what is really on the screen
+let wheels: { x: number; y: number; dy: number; hit: number | null }[] = [];
+let sent: number[][] = []; // brightness of [left, right] in every picture the AI got
+let aiArgs: unknown[] = [];
+let miloBar = false; // this Mac does not keep Milo's own bar out of the pictures
+let label: ((n: number) => string) | null = null; // what number the page prints on question n
+const MILO_BAR: Rect = { x: 250, y: 42, width: 300, height: 36 };
+
+const pane = (id: number, box: Rect, asks: boolean): Pane => ({ id, app: asks ? "SECRETAPPHOME" : `SECRETAPPOTHER${id}`, box: { ...box }, doc: makeDoc(2800, [], id), pos: 0, asks });
+const home = () => panes.find((p) => p.id === 1)!, other = () => panes.find((p) => p.id === 2)!;
+const has = (b: Rect, x: number, y: number) => x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
+const listOf = () => panes.map((p) => ({ id: p.id, app: p.app, title: `SECRETTITLE${p.id}`, box: { ...p.box } }));
+/** what macOS tells: the list, and the front app's window */
+function tell() {
+  h.list = listOf();
+}
+/** the student is in this window: the 3 s watcher of main.ts sees it */
+async function front(p: Pane) {
+  h.front = { app: p.app, title: `SECRETTITLE${p.id}`, frame: { x: p.box.x, y: p.box.y, w: p.box.width, h: p.box.height } };
+  for (const t of h.ticks) await t();
+}
+function draw(): Gray {
+  const g: Gray = { w: 800, h: 600, d: new Uint8Array(800 * 600).fill(150) };
+  const fill = (b: Rect, v: number) => {
+    for (let y = Math.max(0, b.y); y < Math.min(g.h, b.y + b.height); y++) g.d.fill(v, y * g.w + Math.max(0, b.x), y * g.w + Math.min(g.w, b.x + b.width));
+  };
+  for (const p of [...panes].reverse()) {
+    fill(p.box, 255);
+    for (const l of p.doc.lines) {
+      const y = p.box.y + BAR + l.y - p.pos;
+      text(g, l.s.slice(0, Math.floor((p.box.width - 20) / 12)), p.box.x + 10, y, 1, 0, p.box.y + BAR, p.box.y + p.box.height);
+    }
+    fill({ ...p.box, height: BAR }, 90);
+  }
+  if (miloBar) fill(MILO_BAR, 20);
+  return g;
+}
+const maxPos = (p: Pane) => Math.max(0, p.doc.height - (p.box.height - BAR));
+/** every 5th line of a window with homework is a question, where it is on the screen now */
+const questions = () =>
+  panes.flatMap((p) =>
+    !p.asks
+      ? []
+      : p.doc.lines.flatMap((l, i) => {
+          const y = p.box.y + BAR + l.y - p.pos;
+          return i % 5 === 1 && y >= p.box.y + BAR && y + 14 <= p.box.y + p.box.height
+            ? [{ label: label?.((i - 1) / 5 + 1) ?? String((i - 1) / 5 + 1), box: { x: p.box.x + 10, y, width: Math.min(l.s.length * 12, p.box.width - 20), height: 14 }, work: "w", answer: `A${p.id}-${i}`, printed: true, input: { kind: "none" } }]
+            : [];
+        })
+  );
+
+const call = (channel: string, ...args: unknown[]) => h.handlers.get(channel)!({}, ...args);
+const fire = (channel: string) => {
+  for (const f of h.listeners.get(channel) ?? []) f({});
+};
+let runs = 0;
+const first = async (show = true) => {
+  const r = await call("milo:sweep-plan", [], "do it", "Jake", { run: `win ${++runs}`, show });
+  expect(r.ok).toBe(true);
+  return r as { ok: true; items: { answer: string }[]; window?: Rect };
+};
+const step = (to = "down", frame?: Rect) => call("milo:sweep-step", to, undefined, frame) as Promise<{ ok: boolean; text?: string; look: number; travelled: number }>;
+const bright = 100;
+/** the wheel only ever landed in the homework window, and the other one never moved */
+function onlyHome(where = home()) {
+  expect(wheels.length, "he scrolled").toBeGreaterThan(0);
+  expect(wheels.map((w) => w.hit), "every wheel lands in the homework window").toEqual(wheels.map(() => where.id));
+  for (const p of panes) if (p.id !== where.id) expect(p.pos, "the other window did not move").toBe(0);
+}
+/** left: homework, right: something else (or the other way around) */
+function two(homeworkOn: "left" | "right" = "left") {
+  panes = [pane(2, homeworkOn === "left" ? RIGHT : LEFT, false), pane(1, homeworkOn === "left" ? LEFT : RIGHT, true)];
+  tell();
+}
+
+beforeEach(async () => {
+  if (!h.handlers.has("milo:scroll-page")) {
+    vi.useFakeTimers();
+    const spy = vi.spyOn(globalThis, "setInterval").mockImplementation(((f: () => unknown, ms: number) => (ms === 3000 && h.ticks.push(f), { ref() {}, unref() {} })) as never);
+    await import("../src/main/main");
+    spy.mockRestore();
+    vi.useRealTimers();
+    expect(h.ticks.length, "main.ts's 3 s window watcher was caught").toBeGreaterThan(0);
+  }
+  fire("milo:sweep-drop");
+  await call("milo:area-set", null);
+  h.logs.length = 0;
+  h.listed = 0;
+  miloBar = false;
+  label = null;
+  wheels = [];
+  sent = [];
+  aiArgs = [];
+  h.frame = draw;
+  h.onScroll = (x, y, dy) => {
+    const p = panes.find((q) => has(q.box, x, y));
+    wheels.push({ x, y, dy, hit: p?.id ?? null });
+    if (p && y >= p.box.y + BAR) p.pos = Math.max(0, Math.min(maxPos(p), p.pos + Math.round(dy)));
+  };
+  h.plan = async (b64: string, ...rest: unknown[]) => {
+    sent.push(JSON.parse(Buffer.from(b64, "base64").toString()));
+    aiArgs.push(rest.slice(0, 4));
+    return { ok: true, data: { more_below: true, questions: questions() } };
+  };
+}, 60_000);
+
+const toOverlay = (b: Rect) => ({ ...b, y: b.y - 24 });
+
+describe("W1, W2: the questions choose the window", () => {
+  it.each([
+    ["left", "show"],
+    ["right", "show"],
+    ["left", "fill"],
+  ])("homework %s, the chat in front (%s): nothing dimmed on the first look, the homework scrolls", async (side, mode) => {
+    two(side as "left" | "right");
+    await front(other());
+    const r = await first(mode === "show");
+    expect(sent[0].every((v) => v > bright), `first picture, nothing dimmed: ${sent[0]}`).toBe(true);
+    expect(r.items.length).toBeGreaterThan(0);
+    expect(r.window).toEqual(toOverlay(home().box));
+    expect((await step()).ok).toBe(true);
+    onlyHome();
+    expect(home().pos).toBeGreaterThan(100);
+  }, 30_000);
+
+  it("the homework in front: the same, the first picture whole", async () => {
+    two();
+    await front(home());
+    await first();
+    expect(sent[0].every((v) => v > bright), `${sent[0]}`).toBe(true);
+    await step();
+    onlyHome();
+  }, 30_000);
+
+  it("questions in another window are left out of the reply", async () => {
+    two();
+    await front(other());
+    h.plan = async () => ({ ok: true, data: { more_below: true, questions: [...questions(), { label: "9", box: { x: 420, y: 300, width: 200, height: 14 }, work: "w", answer: "CHAT", printed: true, input: { kind: "none" } }] } });
+    const r = await first();
+    expect(r.items.map((i) => i.answer)).not.toContain("CHAT");
+    expect(r.items.length).toBe(questions().length);
+  }, 30_000);
+
+  it("later pictures: the other window is dimmed, the homework is not", async () => {
+    two();
+    await front(other());
+    await first();
+    const s = await step();
+    const n = sent.length;
+    expect((await call("milo:sweep-read", s.look, "do it", "Jake")).ok).toBe(true);
+    expect(sent.length).toBeGreaterThan(n);
+    const [left, right] = sent.at(-1)!;
+    expect(left, "homework bright").toBeGreaterThan(bright);
+    expect(right, "the chat dimmed").toBeLessThan(bright / 2);
+  }, 30_000);
+
+  it("up and back stay in the window", async () => {
+    two();
+    home().pos = 600;
+    await front(other());
+    await first();
+    await step("up");
+    await step("back");
+    onlyHome();
+    expect(Math.abs(home().pos - 600)).toBeLessThanOrEqual(3);
+  }, 30_000);
+
+  it("scroll-page and scroll-top in a run", async () => {
+    two();
+    home().pos = 600;
+    await front(other());
+    await first();
+    expect((await call("milo:scroll-page", undefined, false)).moved).toBe(true);
+    expect((await call("milo:scroll-page", undefined, true)).moved).toBe(true);
+    expect((await call("milo:scroll-top")).ok).toBe(true);
+    onlyHome();
+    expect(home().pos).toBe(0);
+  }, 30_000);
+
+  it("the student clicks another app in the middle of a run: nothing changes", async () => {
+    two();
+    await front(home());
+    await first();
+    await step();
+    await front(other());
+    await step();
+    await call("milo:scroll-page", undefined, false);
+    onlyHome();
+  }, 30_000);
+
+  it("a frame from the AI counts only inside this window", async () => {
+    two();
+    await front(other());
+    await first();
+    expect((await step("down", other().box)).ok).toBe(true);
+    onlyHome();
+    const frame = { x: 40, y: 150, width: 200, height: 250 };
+    wheels = [];
+    await step("down", frame);
+    onlyHome();
+    expect(wheels.every((w) => has(frame, w.x, w.y)), "inside the frame").toBe(true);
+  }, 30_000);
+});
+
+describe("W3: never the wrong window", () => {
+  it("the window moved before the first scroll: its new box is used", async () => {
+    two();
+    await front(home()); // (the 3 s guess stays on its old box)
+    await first();
+    [home().box, other().box] = [{ ...RIGHT }, { ...LEFT }];
+    tell();
+    expect((await step()).ok).toBe(true);
+    onlyHome();
+  }, 30_000);
+
+  it("it moved in the middle of the run (a scroll moves nothing): the list is asked again", async () => {
+    two();
+    await front(home()); // (the 3 s guess stays on its old box)
+    await first();
+    await step();
+    const at = home().pos;
+    panes = [home()]; // the chat is closed, the homework is dragged to the right: the old spot is bare desktop
+    home().box = { ...RIGHT };
+    tell();
+    await step();
+    await step();
+    expect(home().pos).toBeGreaterThan(at);
+    expect(wheels.at(-1)!.hit).toBe(1);
+  }, 30_000);
+
+  it.each(["gone", "covered"])("the window is %s: no wheel at all, and he says so", async (how) => {
+    two();
+    await front(other());
+    await first();
+    if (how === "gone") panes = [other()];
+    else panes = [pane(3, { x: 0, y: 30, width: 800, height: 570 }, false), ...panes];
+    tell();
+    const r = await step();
+    expect(r.ok).toBe(false);
+    expect(r.text).toBe("I lost the homework window. Click it and ask me again.");
+    await call("milo:scroll-page", undefined, false);
+    await call("milo:scroll-top");
+    expect(wheels).toEqual([]);
+  }, 30_000);
+
+  it("a small window over the middle: the wheel goes beside it", async () => {
+    two();
+    await front(other());
+    await first();
+    panes = [pane(3, { x: 80, y: 220, width: 240, height: 190 }, false), ...panes];
+    tell();
+    expect((await step()).ok).toBe(true);
+    onlyHome();
+    expect(home().pos).toBeGreaterThan(100);
+  }, 30_000);
+});
+
+describe("as today (W1 a, b, d) and after the run", () => {
+  it("one window that fills the screen: nothing dimmed, the wheel in the middle of the screen", async () => {
+    panes = [pane(1, { x: 0, y: 24, width: 800, height: 576 }, true)];
+    tell();
+    await front(home());
+    await first();
+    expect(sent[0].every((v) => v > bright)).toBe(true);
+    await step();
+    expect([wheels[0].x, wheels[0].y]).toEqual([400, 312]);
+  }, 30_000);
+
+  it("one window on half the screen: the same picture as before (the rest dimmed), the wheel in its middle", async () => {
+    panes = [pane(1, LEFT, true)];
+    tell();
+    await front(home());
+    await first();
+    expect(sent[0][0]).toBeGreaterThan(bright);
+    expect(sent[0][1]).toBeLessThan(bright / 2);
+    await step();
+    expect([wheels[0].x, wheels[0].y]).toEqual([200, 315]);
+  }, 30_000);
+
+  it("a picked area: as today", async () => {
+    two();
+    await front(other());
+    await call("milo:area-set", toOverlay(LEFT));
+    await first();
+    expect(sent[0][0]).toBeGreaterThan(bright);
+    expect(sent[0][1]).toBeLessThan(bright / 2);
+    await call("milo:scroll-page", undefined, false);
+    expect([wheels[0].x, wheels[0].y]).toEqual([200, 315]);
+  }, 30_000);
+
+  it("list unknown, most questions outside the front window: he scrolls over the questions, the whole screen is the area", async () => {
+    two();
+    h.list = null;
+    await front(other());
+    const r = await first();
+    expect(r.items.length).toBeGreaterThan(0);
+    expect(r.window?.x ?? 0, "not the chat's box").toBeLessThan(400);
+    const s = await step();
+    expect(s.ok).toBe(true);
+    onlyHome();
+    await call("milo:sweep-read", s.look, "do it", "Jake");
+    expect(sent.at(-1)![0], "the homework is not dimmed").toBeGreaterThan(bright);
+  }, 30_000);
+
+  it("list unknown, the questions in the front window: as today", async () => {
+    two();
+    h.list = null;
+    await front(home());
+    await first();
+    await step();
+    onlyHome();
+    expect([wheels[0].x, wheels[0].y]).toEqual([200, 315]);
+  }, 30_000);
+
+  it.each(["stop", "drop", "2 minutes"])("after %s the front window counts again", async (how) => {
+    two();
+    await front(other());
+    if (how === "2 minutes") {
+      vi.useFakeTimers();
+      try {
+        const p = first();
+        await vi.advanceTimersByTimeAsync(5000);
+        await p;
+        await vi.advanceTimersByTimeAsync(2 * 60_000 + 1000);
+      } finally {
+        vi.useRealTimers();
+      }
+    } else {
+      await first();
+      fire(how === "stop" ? "milo:task-stop" : "milo:sweep-drop");
+    }
+    wheels = [];
+    await call("milo:scroll-page", undefined, false);
+    expect(wheels.length).toBeGreaterThan(0);
+    expect(wheels.every((w) => w.hit === 2), "workWindow is the chat").toBe(true);
+  }, 30_000);
+
+  it("a new run chooses again", async () => {
+    two();
+    await front(other());
+    await first();
+    two("right");
+    await front(other());
+    await first();
+    await step();
+    onlyHome();
+    expect(wheels.every((w) => w.x > 400)).toBe(true);
+  }, 30_000);
+});
+
+// ---------- W5: one question, one line -----------------------------------------------------------
+type Read = { ok: boolean; items: { answer: string; label: string; place: number }[] };
+let said = 0;
+/** the other window is a chat: it writes and scrolls by itself */
+function chatter() {
+  said++;
+  other().doc = makeDoc(2800, [], 20 + said);
+  other().pos = (said * 70) % 400;
+}
+/** one run: the first look, a second look with nothing moved, up, back, down, and a scroll-page with its look */
+async function readings(): Promise<Read[]> {
+  const run = `one ${++runs}`;
+  const plan = async () => (await call("milo:sweep-plan", [], "do it", "Jake", { run, show: true })) as Read;
+  const got = [await plan()];
+  chatter();
+  got.push(await plan());
+  for (const to of ["up", "back", "down"]) {
+    chatter();
+    const s = await step(to);
+    expect(s.ok, to).toBe(true);
+    chatter();
+    got.push((await call("milo:sweep-read", s.look, "do it", "Jake")) as Read);
+  }
+  chatter();
+  expect((await call("milo:scroll-page", undefined, true)).moved).toBe(true);
+  chatter();
+  got.push(await plan());
+  expect(got.map((r) => r.ok)).toEqual(got.map(() => true));
+  return got;
+}
+/** every question (its answer says which one it is) keeps one place, and no two share one */
+function oneEach(got: Read[]) {
+  const by = new Map<string, Set<number>>();
+  for (const r of got) for (const i of r.items) by.set(i.answer, (by.get(i.answer) ?? new Set()).add(i.place));
+  expect(Object.fromEntries([...by].map(([a, p]) => [a, p.size])), "places per question").toEqual(Object.fromEntries([...by].map(([a]) => [a, 1])));
+  expect(new Set([...by.values()].map((p) => [...p][0])).size, "two questions never share a place").toBe(by.size);
+  expect(got.reduce((n, r) => n + r.items.length, 0), "known questions were read again").toBeGreaterThan(by.size);
+}
+
+describe("W5: what goes on in the other window never makes a known question new", () => {
+  it.each(["home", "chat"])("the chat writes and scrolls between the looks (%s in front)", async (who) => {
+    two();
+    home().pos = 600;
+    await front(who === "home" ? home() : other());
+    oneEach(await readings());
+    expect(wheels.every((w) => w.hit === 1)).toBe(true);
+  }, 60_000);
+
+  it("two different questions with the same number stay two, a real scroll still finds the known ones", async () => {
+    two();
+    home().pos = 600;
+    label = () => "1";
+    await front(home());
+    oneEach(await readings());
+  }, 60_000);
+
+  it("the pictures for the places are one flat gray outside the window, from the first look on", async () => {
+    const seen: number[] = [];
+    const keep = PlaceMemory.prototype.keep;
+    const spy = vi.spyOn(PlaceMemory.prototype, "keep").mockImplementation(function (this: PlaceMemory, g, ...rest) {
+      const values = new Set<number>();
+      for (let y = 40; y < 590; y++) for (let x = 410; x < 790; x++) values.add(g.d[y * g.w + x]);
+      seen.push(values.size);
+      return keep.call(this, g, ...rest);
+    });
+    try {
+      two();
+      home().pos = 600;
+      await front(home());
+      await readings();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen.length).toBeGreaterThanOrEqual(6);
+    expect(seen).toEqual(seen.map(() => 1));
+  }, 60_000);
+
+  // his own bar is at the top center, half over the homework window and half beside it: that check needs the whole picture
+  it.each([true, false])("\"shows_in_pictures\" as today (his bar is in the pictures: %s)", async (shows) => {
+    two();
+    await front(home());
+    await first();
+    miloBar = shows;
+    expect((await step()).ok).toBe(true);
+    expect(h.logs.some((l) => l.includes("shows_in_pictures"))).toBe(shows);
+  }, 30_000);
+});
+
+describe("privacy", () => {
+  it("the list is used, and no title or app name of it reaches the AI or the log", async () => {
+    two();
+    await front(other());
+    h.logs.length = 0;
+    await first();
+    const s = await step();
+    await call("milo:sweep-read", s.look, "do it", "Jake");
+    await call("milo:scroll-page", undefined, false);
+    expect(h.listed, "the list was asked for").toBeGreaterThan(0);
+    const all = JSON.stringify([h.logs, aiArgs]);
+    expect(all).not.toContain("SECRETTITLE");
+    expect(all).not.toContain("SECRETAPP");
+  }, 30_000);
+});
