@@ -6287,6 +6287,9 @@ export default function App() {
         else if (a.kind === "study_today")
           // Today's 10: the Study app opens as at every door (toolHost's own way), then today's questions for that class
           runTool({ study: (x, ctx) => (toolHost.current.study?.({ app: "study" }, ctx), kitRef.current?.today(a.classId, a.size)) }, "study", { step: "review_today", classId: a.classId, size: a.size }, { via: "home", sure: true, spoken: false }, (n, d) => bb(n, d));
+        else if (a.kind === "study_lesson")
+          // his lesson, at its place: as above
+          runTool({ study: (x, ctx) => (toolHost.current.study?.({ app: "study" }, ctx), kitRef.current?.lesson({ id: a.id, over: a.over, classId: a.classId, topic: a.topic })) }, "study", { step: "teach_lesson" }, { via: "home", sure: true, spoken: false }, (n, d) => bb(n, d));
         else void doItForMeRef.current(a.item);
       }),
     []

@@ -58,6 +58,7 @@ const MOST = 6;
 export default function TodayCard({ today, classes, onStart, onLesson }: { today: Today; classes: Klass[]; onStart: (classId: string, size: number) => void; onLesson?: (id: string, over: boolean) => void }) {
   const [pressed, setPressed] = useState(false);
   const [all, setAll] = useState(false);
+  const [asking, setAsking] = useState(false); // "Start this lesson over?"
   // what was said about a score stays on screen, though main no longer asks
   const [asked, setAsked] = useState<{ classId: string; exam: string; line: string } | null>(null);
   useEffect(() => {
@@ -98,7 +99,7 @@ export default function TodayCard({ today, classes, onStart, onLesson }: { today
               <i className="hb-td-dot" style={{ background: colorOf(lesson.classId ?? "") }} aria-hidden="true" />
               YOUR LESSON
             </span>
-            <h2>{lesson.line}</h2>
+            <h2>{asking ? "Start this lesson over?" : lesson.line}</h2>
             {lesson.title !== lesson.section && <p>{lesson.title}</p>}
             <div className="hb-row">
               {pressed ? (
@@ -106,12 +107,21 @@ export default function TodayCard({ today, classes, onStart, onLesson }: { today
                   <span className="hb-spin" aria-hidden="true" />
                   Opening your lesson
                 </span>
+              ) : asking ? (
+                <>
+                  <button className="hb-primary" onClick={() => (setAsking(false), setPressed(true), onLesson!(lesson.id, true))}>
+                    Start over
+                  </button>
+                  <button className="hb-ghost" onClick={() => setAsking(false)}>
+                    Keep my place
+                  </button>
+                </>
               ) : (
                 <>
                   <button className="hb-primary" onClick={() => (setPressed(true), onLesson!(lesson.id, false))}>
                     Go on
                   </button>
-                  <button className="hb-ghost" onClick={() => (setPressed(true), onLesson!(lesson.id, true))}>
+                  <button className="hb-ghost" onClick={() => setAsking(true)}>
                     Start over
                   </button>
                 </>

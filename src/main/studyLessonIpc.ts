@@ -4,7 +4,7 @@
 //
 // Two write to the item: the window (the section the student is on) and main (the sections still to come). Main always
 // reads it again right before it writes, and what the window saves goes through mergeLesson: neither undoes the other.
-import { app, BrowserWindow, ipcMain, net } from "electron";
+import { app, ipcMain, net } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
@@ -13,10 +13,13 @@ import { classFilesOn, loadIndex } from "./classFiles";
 import { classById, type Klass } from "./classes";
 import { itemDeps, type More } from "./classSet";
 import { loadMap } from "./examMapStore";
-import { listItems, onWindowSave, saveItem, type LibItem } from "./library";
+import { listItems, onLibraryChange, onRowIn, onWindowSave, saveItem, type LibItem } from "./library";
 import { isPaused } from "./pause";
 import type { ClassItem, ClassSet } from "./studyItems";
-import { fitLesson, lessonIn, LOST, makeSection, mergeLesson, moreQuestions, nextStep, noQuestions, planFor, resumeOf, sectionsFor, withProgress, wrongs, type Course, type LessonData, type LessonFrom, type LessonStep, type SectionDeps } from "./studyLesson";
+import { topicStates } from "./studyStore";
+import { bringsBack } from "./studyToday";
+import { topicKey } from "./topicKey";
+import { fitLesson, lessonIn, LOST, makeSection, mergeLesson, moreQuestions, nextStep, noQuestions, planFor, putBack, resumeOf, sectionsFor, topicFor, withProgress, wrongs, type Course, type LessonData, type LessonFrom, type LessonStep, type SectionDeps } from "./studyLesson";
 import { budget } from "./usage";
 
 const NOT_YOURS: ApiErr = { ok: false, text: "I don't know that class." };
@@ -25,7 +28,7 @@ const FAILED: ApiErr = { ok: false, text: "I couldn't get that ready just now. Y
 /** A lesson filed under no class (its class was removed): taught as general. */
 const NO_CLASS = { id: "", name: "", code: "", subject: "other", color: "" } as Klass;
 /** `growing`: its questions follow on kit:study-more. `resumed`: there was one already, at its place. */
-export type LessonReply = { ok: true; item: LibItem; step?: LessonStep["step"]; missed?: boolean; growing?: true; resumed?: true } | { ok: true; items: ClassItem[] } | ApiErr;
+export type LessonReply = { ok: true; item: LibItem; step?: LessonStep["step"]; missed?: boolean; growing?: true; resumed?: true } | { ok: true; items: ClassItem[] } | { ok: true; back: (number | null)[] } | ApiErr;
 type Tell = { step: (line: string) => void; more: (m: More) => void };
 
 const text = (x: unknown, n = 200): string => (typeof x === "string" ? x.trim().slice(0, n) : "");
@@ -62,8 +65,13 @@ function sourceOf(k: Klass, from: Course["from"]): LessonFrom {
 }
 const depsFor = (k: Klass, c: Course, i: number, step?: Tell["step"]): SectionDeps => {
   const q = sourceOf(k, c.from);
-  return { ...itemDeps(k), step, ix: q.ix, plan: planFor(c, i, q) };
+  return { ...itemDeps(k), step, ix: q.ix, plan: planFor(c, i, q), topic: topicOf(k, c, i)?.name };
 };
+/** The exam topic the answers of section `i` count for. */
+const topicOf = (k: Klass, c: Course, i: number) => topicFor(c.from.kind === "topic" ? c.from.title : c.sections[i].title, loadMap(k.id)?.topics ?? []);
+/** Made from the class's pages? Then it is not opened once they are switched off. */
+const fromFiles = (s: ClassSet) => s.items.some((x) => x.src) || !!s.lesson?.points.some((p) => p.src);
+const mayOpen = (k: Klass, s: ClassSet) => !fromFiles(s) || (!!classById(k.id) && classFilesOn(k.id));
 const classOf = (it: LibItem): Klass => classById(it.classId) ?? NO_CLASS;
 
 // ---------- the sections to come ----------
@@ -159,6 +167,7 @@ const inClass = (it: LibItem, set: ClassSet): LessonData["set"] => ({ ...set, id
 
 /** `past`: it could not be told another way just now, so he goes on, and it stays a weak topic. */
 async function goOn(id: string, past = false): Promise<LessonReply> {
+  let never = false; // no question could be made for it
   const k = kept(id);
   if (!k) return GONE;
   const { course, progress } = k.d;
@@ -173,8 +182,10 @@ async function goOn(id: string, past = false): Promise<LessonReply> {
       const item = write(now.it, withProgress({ ...now.d, set }, { ...progress, i: now.d.set.items.length, finished: false }));
       return item ? { ok: true, item, step: "stay" } : FAILED;
     }
+    if (!r.ok && !net.isOnline()) return r;
+    never = true;
   }
-  const told = nextStep(course);
+  const told: LessonStep = never ? { step: course.sections[at + 1] ? "next" : "finished", missed: false } : nextStep(course);
   const step: LessonStep = past && told.step === "again" ? { step: course.sections[at + 1] ? "next" : "finished", missed: true } : told;
   if (step.step === "stay") return { ok: true, item: k.it, step: "stay" };
   const done = (c: Course): Course => ({ ...c, sections: c.sections.map((s, n) => (n === at ? { ...s, status: "done" } : s)) });
@@ -185,9 +196,16 @@ async function goOn(id: string, past = false): Promise<LessonReply> {
   }
   const again = step.step === "again";
   const to = again ? at : at + 1;
-  const ready = again ? null : course.sections[to].set;
-  const key = slot(id, course, to);
-  const r = ready ? { ok: true as const, data: ready } : await section(k, to);
+  const mine = classOf(k.it);
+  let from = k; // (a section that was made from the files, and they are off now: made again without them)
+  if (!again && course.sections[to].set && !mayOpen(mine, course.sections[to].set!)) from = { it: k.it, d: { ...k.d, course: { ...course, sections: course.sections.map((s, n) => (n === to ? { ...s, set: null } : s)) } } };
+  const ready = again ? null : from.d.course.sections[to].set;
+  const key = slot(id, from.d.course, to);
+  let r = ready ? { ok: true as const, data: ready } : await section(from, to);
+  if (r.ok && !mayOpen(mine, r.data)) {
+    making.delete(key);
+    r = await section(from, to);
+  }
   if (!r.ok) return again ? goOn(id, true) : r;
   const now = kept(id);
   if (!now) return GONE;
@@ -225,17 +243,92 @@ async function another(id: string, itemId: string): Promise<LessonReply> {
   return r.ok ? { ok: true, items: r.data.map((x) => ({ ...x, worked: false })) } : r;
 }
 
+/** When each part comes back, of the ones Today's 10 will really bring: null for the others. */
+function comesBack(id: string): LessonReply {
+  const k = kept(id);
+  if (!k) return GONE;
+  const cls = classById(k.it.classId);
+  const { course } = k.d;
+  const due = new Map(cls ? topicStates(cls.id).map((s) => [s.key, s.due]) : []);
+  return { ok: true, back: course.sections.map((_, i) => {
+    const key = topicKey((cls && topicOf(cls, course, i)?.name) ?? "");
+    const at = due.get(key);
+    return cls && at && bringsBack(cls, key, at) ? at : null;
+  }) };
+}
+
+// ---------- a Milo that knows no lessons ----------
+/** It opens the section's set, and saves only that. So each lesson's course is also kept here, small: no words of the
+ *  sets, which are made again when they are needed. */
+type Copy = { course: Course; ids: (string | undefined)[] };
+const copiesFile = () => path.join(app.getPath("userData"), "lesson-places.json");
+let copies: Record<string, Copy> | null = null;
+function allCopies(): Record<string, Copy> {
+  if (copies) return copies;
+  try {
+    const raw = JSON.parse(fs.readFileSync(copiesFile(), "utf8")) as Record<string, Copy>;
+    copies = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    copies = {};
+  }
+  return copies;
+}
+const copyOf = (d: LessonData): Copy => ({
+  ids: d.course.sections.map((s, i) => (i === d.course.i ? d.set.id : (s.set as LessonData["set"] | null)?.id)),
+  course: { ...d.course, sections: d.course.sections.map((s) => ({ ...s, set: null, progress: s.progress && { ...s.progress, results: s.progress.results.map((r) => r && { correct: r.correct, answer: "", feedback: "" }) } })) },
+});
+function keepCopies(): void {
+  const was = allCopies();
+  const now: Record<string, Copy> = {};
+  for (const it of listItems({ app: "study" })) {
+    const d = lessonIn(it.data);
+    const c = d ? copyOf(d) : Object.prototype.hasOwnProperty.call(was, it.id) ? was[it.id] : null;
+    if (c) now[it.id] = c;
+  }
+  if (JSON.stringify(now) === JSON.stringify(was)) return;
+  copies = now;
+  try {
+    fs.writeFileSync(`${copiesFile()}.tmp`, JSON.stringify(now));
+    fs.renameSync(`${copiesFile()}.tmp`, copiesFile());
+  } catch (e) {
+    bb("lesson", "copy_failed", { error: (e as Error).message.slice(0, 80) });
+  }
+}
+/** A lesson that came without its course, with it again. `cur`: as this Mac has it. Null: it was no lesson. */
+function whole(id: string, cur: LessonData | null, data: unknown): LessonData | null {
+  if (lessonIn(data)) return null;
+  const c = cur ? copyOf(cur) : Object.prototype.hasOwnProperty.call(allCopies(), id) ? allCopies()[id] : null;
+  if (!c || (data as { course?: unknown } | null)?.course) return null;
+  // (a broken copy: read like any lesson)
+  const d = lessonIn(putBack(cur?.course ?? c.course, c.ids, data));
+  return d ? (cur ? mergeLesson(cur, d) : d) : cur;
+}
+const titled = (d: LessonData) => `Lesson: ${d.course.from.title}`;
+
 export function registerStudyLesson(): void {
-  onWindowSave((cur, data) => {
-    const [a, b] = [lessonIn(cur.data), lessonIn(data)];
-    if (!a || !b) return data;
+  onWindowSave((cur, said) => {
+    const a = lessonIn(cur.data);
+    if (!a) return said;
+    const b = lessonIn(said.data) ?? whole(cur.id, a, said.data);
+    if (!b) return said;
     const d = mergeLesson(a, b);
     // (after it is kept, so that a second miss is known)
     if (wrongs(d.course.sections[d.course.i]) >= LOST) setTimeout(() => ahead(cur.id), 0);
-    return fitLesson(d);
+    return { ...said, title: titled(d), data: fitLesson(d) };
   });
+  onRowIn((cur, row) => {
+    const d = row.app === "study" ? whole(row.id, lessonIn(cur?.data), row.data) : null;
+    // (newer than what came, so that the other Macs get the whole lesson back too)
+    return d ? { ...row, title: titled(d), data: fitLesson(d), updated: Math.max(Date.now(), row.updated + 1) } : row;
+  });
+  // an older Milo ran on this Mac
+  for (const it of listItems({ app: "study" })) {
+    const d = whole(it.id, null, it.data);
+    if (d) saveItem({ id: it.id, app: "study", title: titled(d), data: fitLesson(d) });
+  }
+  onLibraryChange(keepCopies);
   ipcMain.handle("kit:study-lesson", async (e, raw: unknown): Promise<LessonReply> => {
-    const q = (raw && typeof raw === "object" ? raw : {}) as { id?: unknown; over?: unknown; another?: unknown; classId?: unknown; from?: { kind?: unknown; id?: unknown; title?: unknown } };
+    const q = (raw && typeof raw === "object" ? raw : {}) as { id?: unknown; over?: unknown; another?: unknown; back?: unknown; classId?: unknown; from?: { kind?: unknown; id?: unknown; title?: unknown } };
     const send = (ch: string, x: unknown) => {
       try {
         e.sender.send(ch, x);
@@ -246,6 +339,7 @@ export function registerStudyLesson(): void {
     const id = text(q.id);
     if (id) {
       if (text(q.another)) return another(id, text(q.another)).catch(() => FAILED);
+      if (q.back === true) return comesBack(id);
       return once(id, () => (q.over === true ? startOver(id) : goOn(id)));
     }
     const k = ownClass(q.classId);
@@ -262,13 +356,11 @@ export function registerStudyLesson(): void {
     starting.set(key, p);
     return p;
   });
-  /** The lesson to go on with, of one class or of all. `open`: Home base asks the Study app to open it. */
-  ipcMain.handle("kit:study-lesson-resume", (_e, classId: unknown, open: unknown) => {
+  /** The lesson to go on with, of one class or of all. */
+  ipcMain.handle("kit:study-lesson-resume", (_e, classId: unknown) => {
     const all = classId === null || classId === undefined;
     if (!all && !ownClass(classId)) return NOT_YOURS;
     const lesson = resumeOf(listItems({ classId: all ? "all" : (classId as string), app: "study" }), Date.now());
-    const o = open as { id?: unknown; over?: unknown } | null | undefined;
-    if (o && typeof o.id === "string" && kept(o.id)) for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("kit:study-lesson-open", { id: o.id, over: o.over === true });
     return { ok: true as const, lesson };
   });
 }

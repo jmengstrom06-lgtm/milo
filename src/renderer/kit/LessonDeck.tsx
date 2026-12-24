@@ -6,8 +6,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import MathText from "../MathText";
 import { sfx } from "../sfx";
-import { topicKey } from "../../main/topicKey";
-import { lessonIn, LOST, nextStep, withProgress, wrongs, type LessonData } from "../../main/lessonPlace";
+import { isOver, lessonIn, LOST, nextStep, withProgress, wrongs, type LessonData } from "../../main/lessonPlace";
 import { endWords, missedIn, momentOf, wentOf, whenBack } from "./lessonText";
 import StudyDeck, { type LessonPart, type StudyHandle } from "./StudyDeck";
 import { cleanProgress, type StudyProgress } from "./studyProgress";
@@ -20,6 +19,8 @@ type Props = {
   /** The section is done: what comes next. (Main decides, and has it ready.) */
   onNext: () => Promise<StudyLessonReply> | void;
   onGo?: (item: LibItem) => void;
+  /** Part by part: when it comes back, null when nothing will bring it. */
+  comesBack?: () => Promise<(number | null)[]>;
   onMore?: (request: string, mode: StudyMode) => void;
   onOver?: () => void;
   onClose?: () => void;
@@ -31,10 +32,10 @@ type Props = {
 const MOMENT_MS = 1500;
 const pause = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
-const LessonDeck = forwardRef<StudyHandle, Props>(function LessonDeck({ data, say, onProgress, onNext, onGo, onMore, onOver, onClose, another, add, growing }, ref) {
+const LessonDeck = forwardRef<StudyHandle, Props>(function LessonDeck({ data, say, onProgress, onNext, onGo, onMore, onOver, onClose, comesBack, another, add, growing }, ref) {
   const { course, set } = data;
   const at = course.sections[course.i];
-  const over = course.sections.every((s) => s.status === "done");
+  const over = isOver(course);
   /** How the section on screen ended. (It may have ended before Milo was closed, with the last answer or the second miss:
    *  then it goes on from there, and nothing answered is asked again.) */
   const [ended, setEnded] = useState<StudyProgress | null>(() => {
@@ -56,7 +57,7 @@ const LessonDeck = forwardRef<StudyHandle, Props>(function LessonDeck({ data, sa
     easier: () => deck.current?.show(),
     harder: () => deck.current?.next(),
   }));
-  if (over) return <End data={data} say={say} onMore={onMore} onOver={onOver} onClose={onClose} />;
+  if (over) return <End data={data} say={say} comesBack={comesBack} onMore={onMore} onOver={onOver} onClose={onClose} />;
   const now = ended ? withProgress(data, ended) : data;
   return (
     <div className="ls">
@@ -109,7 +110,7 @@ function Head({ data, onOver }: { data: LessonData; onOver?: () => void }) {
       <div className="ls-where">
         {ask ? (
           <>
-            <span className="ls-title">Start again from the beginning?</span>
+            <span className="ls-title">Start this lesson over?</span>
             <button className="em-quiet" onClick={() => onOver?.()}>Start over</button>
             <button className="em-quiet" onClick={() => setAsk(false)}>Keep my place</button>
           </>
@@ -192,20 +193,19 @@ function Moment({ data, say, onNext, onGo }: { data: LessonData; say: Props["say
 }
 
 /** The end: what is strong, and what comes back when (the review dates of the answers). */
-function End({ data, say, onMore, onOver, onClose }: { data: LessonData; say: Props["say"]; onMore: Props["onMore"]; onOver: Props["onOver"]; onClose: Props["onClose"] }) {
+function End({ data, say, comesBack, onMore, onOver, onClose }: { data: LessonData; say: Props["say"]; comesBack: Props["comesBack"]; onMore: Props["onMore"]; onOver: Props["onOver"]; onClose: Props["onClose"] }) {
   const { course } = data;
-  const [back, setBack] = useState<{ all: string; of: Record<string, string> } | null>(null);
+  const [back, setBack] = useState<{ all: string; of: string[] } | null>(null);
   const told = useRef(false);
-  const names = course.sections.map((s) => topicKey(course.from.kind === "topic" ? course.from.title : s.title));
   const went = course.sections.map(wentOf);
   useEffect(() => {
-    void window.milo.kit.mastery().catch(() => ({}) as Awaited<ReturnType<typeof window.milo.kit.mastery>>).then((known) => {
+    void (comesBack?.() ?? Promise.resolve([])).catch(() => [] as (number | null)[]).then((due) => {
       const now = Date.now();
-      const due = names.map((n) => (Object.prototype.hasOwnProperty.call(known, n) ? known[n].due : 0));
-      const shaky = due.filter((d, k) => d && went[k] === "shaky");
-      const first = Math.min(...(shaky.length ? shaky : due.filter(Boolean)));
-      const all = Number.isFinite(first) ? whenBack(first, now) : "";
-      setBack({ all, of: Object.fromEntries(names.flatMap((n, k) => (due[k] ? [[n, whenBack(due[k], now)]] : []))) });
+      // (what he says is about the parts that were hard, when there are any: one day, true for all of them)
+      const about = course.sections.flatMap((_, k) => (!went.includes("shaky") || went[k] === "shaky" ? [due[k] ?? null] : []));
+      const days = new Set(about.map((d) => (d ? whenBack(d, now) : "")));
+      const all = days.size === 1 ? [...days][0] : "";
+      setBack({ all, of: course.sections.map((_, k) => (due[k] ? whenBack(due[k]!, now) : "")) });
       if (told.current) return;
       told.current = true;
       sfx.success();
@@ -213,7 +213,7 @@ function End({ data, say, onMore, onOver, onClose }: { data: LessonData; say: Pr
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const each = new Set(names).size > 1; // (the parts of one topic come back together)
+  const each = course.from.kind === "guide"; // (the parts of one topic come back together)
   const weak = course.sections.filter((_, k) => went[k] === "shaky").map((s) => s.title);
   const one = course.from.title;
   return (
@@ -226,7 +226,7 @@ function End({ data, say, onMore, onOver, onClose }: { data: LessonData; say: Pr
             <span className="ls-went__t" title={s.title}>{s.title}</span>
             <span className="ls-went__how">
               {went[k] === "strong" ? "Strong" : went[k] === "shaky" ? "Worth another look" : "No questions answered"}
-              {each && back?.of[names[k]] && <em>back {back.of[names[k]]}</em>}
+              {each && back?.of[k] ? <em>back {back.of[k]}</em> : back && went[k] === "shaky" && <em>Do this one again soon</em>}
             </span>
           </li>
         ))}

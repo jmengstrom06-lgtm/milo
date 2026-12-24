@@ -1,5 +1,6 @@
 // The words of a lesson (LessonDeck.tsx, LessonCard.tsx, KitHost). Pure. Kind and plain: a miss is never "wrong", and
 // nothing is praised that did not go well.
+import { topicKey } from "../../main/topicKey";
 import { wrongs, type Course, type CourseSection, type LessonStep } from "../../main/lessonPlace";
 
 /** Things that are gone on with too, but are no lesson. */
@@ -8,7 +9,7 @@ const START = "(?:please |milo,? )*(?:let'?s )?(?:go on|keep going|carry on|cont
 /** "Go on with my lesson" (topic ""), "keep going with receivables". Null: not about a lesson. "Keep going" alone is the
  *  line he was stopped at, never a lesson. */
 export function lessonAsk(text: string): { topic: string } | null {
-  const t = text.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ");
+  const t = text.trim().replace(/[.!?]+$/, "").replace(/\s+/g, " ").replace(/(?:,? (?:please|now|again|today|milo|thanks|thank you))+$/i, "");
   const m = new RegExp(`^${START}(?: with| to| on)? (?:my |the |our )?(?:(.{2,60}?) )?lesson(?: (?:on|about) (.{2,80}))?$`, "i").exec(t);
   if (m) {
     const topic = (m[2] ?? m[1] ?? "").trim();
@@ -19,6 +20,9 @@ export function lessonAsk(text: string): { topic: string } | null {
 }
 
 const part = (s: CourseSection, i: number) => (/^Part \d+$/.test(s.title) ? `part ${i + 1}` : s.title);
+/** Is a lesson called that? The whole name, word for word. "" : any lesson. */
+export const lessonCalled = (topic: string, title: string): boolean => !topic || (topicKey(topic) !== "" && topicKey(topic) === topicKey(title));
+
 /** Between two sections. `say`: out loud and on screen. */
 export function momentOf(c: Course, step: LessonStep): { say: string; next: string; good: boolean } {
   const s = c.sections[c.i];
@@ -28,7 +32,7 @@ export function momentOf(c: Course, step: LessonStep): { say: string; next: stri
   const miss = wrongs(s);
   const missed = "missed" in step && step.missed;
   const last = [...(s.progress?.results ?? [])].reverse().find(Boolean);
-  const say = missed ? "That one is hard. We'll come back to it." : !n ? "Okay, on we go." : !miss ? "You've got that." : last?.correct ? "There it is. You worked it out." : "Close. We'll look at that one again later.";
+  const say = missed ? "That one is hard. Do it again soon." : !n ? "Okay, on we go." : !miss ? "You've got that." : last?.correct ? "There it is. You worked it out." : "Close. Do this one again soon.";
   return { say, next: after ? `Next: ${part(after, c.i + 1)}` : "", good: !missed && n > 0 && (!miss || !!last?.correct) };
 }
 
@@ -54,13 +58,13 @@ export function whenBack(due: number, now: number): string {
   return days < 7 ? new Date(due).toLocaleDateString("en-US", { weekday: "long" }) : new Date(due).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
-/** The end, out loud: what is strong, and what comes back when. Two names at most, the rest is on screen. */
+/** The end, out loud: what is strong, and what comes back when. `back`: "" when nothing will bring it back: no day then. Two names at most, the rest is on screen. */
 export function endWords(c: Course, back: string): string {
   const of = (w: Went) => c.sections.filter((s) => wentOf(s) === w).map((s, i) => part(s, i)).filter((t) => !/^part \d+$/.test(t));
   const [strong, shaky] = [of("strong"), of("shaky")];
   const all = c.sections.every((s) => wentOf(s) === "strong");
   const first = c.sections.length === 1 ? "That's the lesson." : "That's the whole lesson.";
   const good = all ? "You've got all of it." : strong.length && strong.length <= 2 ? `You're strong on ${list(strong)}.` : strong.length ? "You're strong on most of it." : "";
-  const again = shaky.length && shaky.length <= 2 ? `We'll look at ${list(shaky)} again${back ? ` ${back === "today" || back === "tomorrow" ? back : `on ${back}`}` : ""}.` : back ? `It comes back ${back === "today" || back === "tomorrow" ? back : `on ${back}`}.` : "";
+  const again = shaky.length && shaky.length <= 2 ? (back ? `We'll look at ${list(shaky)} again ${back === "today" || back === "tomorrow" ? back : `on ${back}`}.` : `Do ${list(shaky)} again soon.`) : back && !shaky.length ? `It comes back ${back === "today" || back === "tomorrow" ? back : `on ${back}`}.` : "";
   return [first, good, again].filter(Boolean).join(" ");
 }

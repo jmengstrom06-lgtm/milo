@@ -193,9 +193,9 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
     if (!item) return;
     const id = ++run.current;
     setPaused(false);
-    // (shown how before he answered: in a lesson that is a miss, so he gets another one to try)
+    // (shown how before he answered: no miss, and in a lesson he gets another one to try)
     if (lesson && i !== example && !spot.current.results[i]) {
-      record(i, { correct: false, answer: "", feedback: "" });
+      setGaveUp(item.id);
       more(item);
     }
     setPhase("solving");
@@ -343,6 +343,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
     if (lesson && !lost() && spare.current?.of !== x.id) spare.current = { of: x.id, item: lesson.another(x).catch(() => null) };
   };
   const [fetching, setFetching] = useState(false);
+  const [gaveUp, setGaveUp] = useState("");
   const different = async () => {
     if (!item || !lesson || fetching) return;
     more(item);
@@ -417,7 +418,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
     </span>
   );
   /** This question was missed (or shown how). */
-  const missed = !!lesson && !!results[i] && !results[i]!.correct && i !== example;
+  const missed = !!lesson && i !== example && (results[i] ? !results[i]!.correct : gaveUp === item?.id);
   const pauseBtn = lesson && (
     <button
       className={`kit-btn ${paused ? "kit-btn--primary" : ""}`}

@@ -13,7 +13,7 @@ import SketchView from "./SketchView";
 import ExamMapCard from "./ExamMapCard";
 import LessonCard from "./LessonCard";
 import LessonDeck from "./LessonDeck";
-import { lessonAsk } from "./lessonText";
+import { lessonAsk, lessonCalled } from "./lessonText";
 import StudyDeck, { type StudyHandle } from "./StudyDeck";
 import { cleanProgress, type StudyProgress } from "./studyProgress";
 import { dayOf, jobBusy, mayGreet, miloWords, NO_PLAN, TODAY_ASK, todayWords } from "./todayText";
@@ -22,7 +22,7 @@ import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse,
 import { wantsClassGuide } from "../../main/classGuide";
 import type { More } from "../../main/classSet";
 import type { MapTopic } from "../../main/examMap";
-import { lessonIn, resumeOf, withProgress, type Course, type LessonData } from "../../main/lessonPlace";
+import { isOver, lessonIn, resumeOf, withProgress, type Course, type LessonData } from "../../main/lessonPlace";
 import { topicKey } from "../../main/topicKey";
 import { startersFor } from "./subjects";
 import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
@@ -50,6 +50,9 @@ export type KitHandle = {
   setupClasses: (text?: string) => void;
   /** Today's questions for the next exam. No class: the one today's plan picks. size: 5, 12 or 40 minutes. */
   today: (classId?: string | null, size?: number) => void;
+  /** The student pressed for a lesson somewhere else: on with this one (`over`: from its start), or a topic of a class's
+   *  exam. */
+  lesson: (q: { id?: string; over?: boolean; classId?: string; topic?: string }) => void;
 };
 
 /** "Uh, okay, can you please…" -> the actual words. */
@@ -83,8 +86,9 @@ const reopenSet = (it: LibItem | null): OpenSet | null => {
   const d = it?.data as ({ set?: StudySet; mode?: StudyMode; progress?: unknown } & Partial<StudySet>) | null | undefined;
   const set = d?.set ?? (d as StudySet | null | undefined);
   if (!it || !Array.isArray(set?.items)) return null;
-  const course = lessonIn(it.data)?.course;
-  return { ...openSet(set, d?.mode ?? "cards", it.id, d?.progress), ...(course ? { course } : {}) };
+  const lesson = lessonIn(it.data);
+  if (lesson) return { ...openSet(lesson.set as StudySet, "learn", it.id, lesson.progress), course: lesson.course };
+  return openSet(set, d?.mode ?? "cards", it.id, d?.progress);
 };
 const lessonOf = (s: OpenSet): LessonData => withProgress({ set: s.set as LessonData["set"], mode: "learn", progress: null, course: s.course! }, s.kept.progress as StudyProgress | null);
 /** Save the student's place into the set's own library item. No class is sent: the set stays filed where it is. */
@@ -187,7 +191,7 @@ const KitHost = forwardRef<KitHandle, {
     if (activeRef.current !== classId) return; // they already clicked somewhere else
     const find = (a: LibApp) => (mem[a] ? all.find((x) => x.id === mem[a]) ?? null : null);
     const busy = keepLoading && req.current !== ticket;
-    const s = find("sketch"), t = find("sheet"), st = find("study"), pl = find("planner");
+    const s = find("sketch"), t = find("sheet"), st = noLesson(find("study")), pl = find("planner");
     if (!busy || app !== "sketch") setSketch((s?.data as Sketch) ?? null);
     if (!busy || app !== "sheet") {
       setTable((t?.data as Table) ?? null);
@@ -332,7 +336,7 @@ const KitHost = forwardRef<KitHandle, {
         const find = (a: LibApp) => (mem[a] ? all.find((x) => x.id === mem[a]) ?? null : null);
         if (keep !== "sketch") setSketch((find("sketch")?.data as Sketch) ?? null);
         if (keep !== "sheet") setTable((find("sheet")?.data as Table) ?? null);
-        if (keep !== "study") setStudy(openAgain(find("study")));
+        if (keep !== "study") setStudy(openAgain(noLesson(find("study"))));
         if (keep !== "planner") setPlan((find("planner")?.data as Plan) ?? null);
       });
     }
@@ -345,6 +349,11 @@ const KitHost = forwardRef<KitHandle, {
 
   const lastApp = useRef<KitApp>("sketch");
   const show = (a: KitApp | null) => {
+    // a lesson that is left is not still open when Study comes back: he teaches only after a press (its card)
+    if (app === "study" && a !== "study" && study?.course) {
+      setStudy(null);
+      remember(activeRef.current, "study", null);
+    }
     if (a && a !== "pocket") lastApp.current = a;
     if (a !== app) {
       const id = a && a !== "notes" && a !== "pocket" ? tabs.current[tabKey(activeRef.current)]?.[a as LibApp] : undefined;
@@ -391,6 +400,8 @@ const KitHost = forwardRef<KitHandle, {
     growing.current[deck.set.id!] = deck;
     early.current.splice(0).forEach(grow);
   };
+  /** A class tab that comes on never starts a lesson: the Study page has its card. */
+  const noLesson = (it: LibItem | null) => (it && lessonIn(it.data) ? null : it);
   /** A set from the library. Closed and opened again while its questions are made: they come to the one that is open now. */
   const openAgain = (it: LibItem | null, more = false): OpenSet | null => {
     const deck = reopenSet(it);
@@ -455,8 +466,8 @@ const KitHost = forwardRef<KitHandle, {
     openGrowing(r.data, "practice", "today's 10");
   };
   // ---- lessons (LessonDeck.tsx; made and moved on in main/studyLessonIpc.ts)
-  type Via = "button" | "voice" | "route" | "home";
-  /** Labels only. (App alone makes the shared call of the tools: a lesson opened by a line came through it.) */
+  type Via = "button" | "home";
+  /** Labels only. (App alone makes the shared call of the tools.) */
   const teaching = (via: Via, run: () => Promise<void>) => {
     window.milo.log("kit", "teach_lesson", { via });
     void run();
@@ -489,27 +500,31 @@ const KitHost = forwardRef<KitHandle, {
       if (!r.ok) return fail(id, r.text, r.text);
       openLesson(r.item);
     });
-  /** "Go on with my lesson", "keep going with receivables". */
-  const askLesson = async (topic: string, via: Via) => {
-    const mine = (x: LibItem) => !activeRef.current || x.classId === activeRef.current;
-    const all = await window.milo.lib.list({ classId: "all", app: "study" }).catch(() => [] as LibItem[]);
-    const key = ` ${topicKey(topic)} `;
-    const about = (x: LibItem) => { const c = lessonIn(x.data)?.course; return !!c && [c.from.title, ...c.sections.map((s) => s.title)].some((t) => ` ${topicKey(t)} `.includes(key)); };
-    const xs = topic ? all.filter(about) : all;
-    const found = resumeOf(xs.filter(mine), Date.now()) ?? resumeOf(xs, Date.now());
-    if (found) return goLesson(found.id, false, via);
-    const cls = activeRef.current;
-    const map = topic && cls ? await window.milo.kit.studyMap(cls).catch(() => null) : null;
-    const t = map?.ok ? map.map?.topics.find((x) => ` ${topicKey(x.name)} `.includes(key)) : undefined;
-    if (cls && t) return teach(cls, { kind: "topic", id: t.key, title: t.name }, via);
-    if (topic) return open("study", `teach me ${topic}`);
-    if (appOpen.current !== "study") show("study");
-    void p.say("You have no lesson open. Tap Teach me on a topic, and I'll start one.");
-  };
-  const asksLesson = (text: string, via: Via): boolean => {
+  /** "Go on with my lesson", "keep going with receivables": only about a lesson that is there, and then it only opens the
+   *  Study page with that lesson's card. No line starts a lesson, asks the AI or makes him talk; the one he is in goes on. */
+  const asksLesson = (text: string): boolean => {
     const q = lessonAsk(text);
-    if (q) void askLesson(q.topic, via);
-    return !!q;
+    if (!q) return false;
+    const on = inLesson();
+    if (on && lessonCalled(q.topic, on.course!.from.title)) return studyRef.current?.goOn?.(), true;
+    const fits = lessons.current.filter((l) => lessonCalled(q.topic, l.title));
+    const found = fits.find((l) => l.classId === activeRef.current) ?? fits[0];
+    if (!found) return false;
+    req.current++;
+    setLoading(null);
+    setError(null);
+    setEditClasses(null);
+    setLib(null);
+    setStudy(null);
+    remember(activeRef.current, "study", null);
+    if (found.classId && found.classId !== activeRef.current) {
+      remember(found.classId, "study", null); // (its card, not what that class had open)
+      switchClass(found.classId);
+    }
+    setWanted(found.id);
+    show("study");
+    setItem(null);
+    return true;
   };
   const teachNote = (n: Note, picked?: string) => {
     const k = picked ?? classes.classes.find((c) => noteInClass(n, c))?.id ?? activeRef.current;
@@ -518,10 +533,17 @@ const KitHost = forwardRef<KitHandle, {
     p.ask?.("Which class is this for?", classes.classes.slice(0, 3).map((c) => ({ label: classLabel(c).slice(0, 32), run: () => teachNote(n, c.id) })));
     void p.say("Which class is this for?");
   };
-  // Home base's lesson card. (Main passes it on: a click in one window opens the Study app in this one.)
-  const fromHome = useRef(goLesson);
-  fromHome.current = goLesson;
-  useEffect(() => window.milo.kit.onStudyLessonOpen((x) => fromHome.current(x.id, x.over, "home")), []);
+  /** The unfinished lessons, known here so that a line can be judged at once: is it about one of them? */
+  const lessons = useRef<{ id: string; title: string; classId: string | null }[]>([]);
+  const lookLessons = () =>
+    void window.milo.lib.list({ classId: "all", app: "study" }).then((xs) => {
+      lessons.current = xs.flatMap((x) => { const r = resumeOf([x], Date.now()); return r ? [{ id: r.id, title: r.title, classId: r.classId }] : []; });
+    }).catch(() => {});
+  useEffect(lookLessons, [app, lib, study]);
+  useEffect(() => window.milo.onSyncNow((changed) => changed.includes("library") && lookLessons()), []);
+  /** The lesson he is in right now, and not at its end. */
+  const inLesson = () => (app === "study" && !lib && !editClasses && !loading && study?.course && !isOver(study.course) ? study : null);
+  const [wanted, setWanted] = useState<string | null>(null);
   // Once a day Milo brings it up himself: a card with Start and Later, and he says the line.
   const appOpen = useRef<KitApp | null>(null);
   appOpen.current = app;
@@ -685,7 +707,7 @@ const KitHost = forwardRef<KitHandle, {
     const meaningful = r && !/^(open |show |pull up |bring up )?(up )?(your |my |the )?(notes|study( deck)?|sketch( ?pad)?|sheet|spreadsheet|planner|pocket|kit|tool ?box|tools)( app)?$/i.test(r);
     setError(null);
     if (a === "study" && TODAY_ASK.test(clean(r))) return void today();
-    if (a === "study" && r && asksLesson(clean(r), "route")) return;
+    if (a === "study" && r && asksLesson(clean(r))) return;
     if (!meaningful) {
       req.current++;
       setLoading(null);
@@ -732,6 +754,7 @@ const KitHost = forwardRef<KitHandle, {
   useImperativeHandle(ref, () => ({
     open,
     today: (classId, size) => void today(classId, size),
+    lesson: (q) => (q.id ? goLesson(q.id, !!q.over, "home") : q.classId && q.topic ? teach(q.classId, { kind: "topic", id: q.topic, title: q.topic }, "home") : undefined),
     close: () => {
       req.current++;
       setLoading(null);
@@ -755,7 +778,7 @@ const KitHost = forwardRef<KitHandle, {
       }
       // "save this to bio" / "move it to my stats class"
       if (fileTo(t)) return true;
-      if (asksLesson(t, "voice")) return true; // "go on with my lesson"
+      if (asksLesson(t)) return true; // "go on with my lesson"
       // "show my math sketches" / "open my bio folder" / "open my last drawing"
       const br = parseBrowse(t);
       if (br) {
@@ -787,7 +810,7 @@ const KitHost = forwardRef<KitHandle, {
       if (app === "study" && study && studyRef.current) {
         const s = studyRef.current;
         // in a lesson: on from the line he was stopped at, and "yes" to "want to try a different one?"
-        if (s.goOn && /^(keep going|continue|go on|go ahead|carry on|resume)$/.test(t)) return s.goOn(), true;
+        if (inLesson() && s.goOn && /^(keep going|continue|go on|go ahead|carry on|resume)$/.test(t)) return s.goOn(), true;
         if (s.offers?.() && /^(yes|yep|yes please|sure|let'?s do it|try (one|it|another)|(a |another )?different (one|example)|another( (one|example))?)$/.test(t)) return s.more(), true;
         if (/^(next|next one|next problem|keep going|continue|go on)$/.test(t)) return s.next(), true;
         if (/^(hint|give me a hint|i'?m stuck)$/.test(t)) return s.hint(), true;
@@ -823,7 +846,7 @@ const KitHost = forwardRef<KitHandle, {
       if (!app) return false;
       const t = clean(text);
       if (fileTo(t)) return true; // "save this to English" moves what's open; it never makes something new
-      if (asksLesson(t, "route")) return true;
+      if (asksLesson(t)) return true;
       if (app === "study") {
         const s = studyRef.current;
         if (study && s) {
@@ -968,6 +991,7 @@ const KitHost = forwardRef<KitHandle, {
           if (study.set.id) growing.current[study.set.id] ??= study;
           grow({ id: study.set.id ?? "", after: after.id, items: [x] as More["items"], done: !study.growing, say: study.set.say, note: study.set.note });
         }}
+        comesBack={() => window.milo.kit.studyLesson({ id: study.kept.libId ?? "", back: true }).then((r) => (r.ok ? r.back : []))}
         onMore={(r, m) => loadStudy(r, m, undefined, topicsOf(study.set, r))}
         onOver={() => goLesson(study.kept.libId ?? "", true)}
         onClose={() => {
@@ -996,7 +1020,7 @@ const KitHost = forwardRef<KitHandle, {
       <>
         {/* what went wrong, over the page where the student can say it another way or add a file */}
         {error && <div className="rp-error" role="status">{error}</div>}
-        <LessonCard key={`lesson ${classes.active}`} classId={classes.active} onGo={(id, over) => goLesson(id, over)} />
+        <LessonCard key={`lesson ${classes.active} ${wanted}`} classId={classes.active} want={wanted} onGo={(id, over) => goLesson(id, over)} />
         {activeClass && <ExamMapCard key={activeClass.id} cls={activeClass} portal={portalNow()} onStudy={(t) => void studyTopic(activeClass.id, t)} onTeach={(t) => teach(activeClass.id, { kind: "topic", id: t.key, title: t.name })} />}
         <StudyStart subject={subject} onGo={(r, m) => loadStudy(r, m)} />
         <RecentShelf app="study" cls={activeClass} onOpen={openItem} onAll={() => openLibrary("study")} />

@@ -134,6 +134,14 @@ export function deleteItem(id: string): boolean {
   return true;
 }
 
+/** What comes over an item that is there, from a window or from another Mac, looked at before it is kept
+ *  (studyLessonIpc.ts: main writes to a lesson too, the window's copy can be older, and an older Milo knows no lessons). */
+type Said = { title?: string; data?: unknown };
+let mend: (cur: LibItem, said: Said) => Said = (_cur, said) => said;
+let mendRow: (cur: LibItem | undefined, row: LibItem) => LibItem = (_cur, row) => row;
+export const onWindowSave = (fn: typeof mend) => void (mend = fn);
+export const onRowIn = (fn: typeof mendRow) => void (mendRow = fn);
+
 // ---- sync ----
 export type SyncRow = { id: string; updated: number; deleted?: boolean; data?: unknown };
 /** Everything here, plus remembered deletes, in sync's shape. */
@@ -157,7 +165,7 @@ export function applyLibraryRows(rows: SyncRow[]): number {
     const d = r.data as Partial<LibItem> | null;
     if (!d || !APPS.includes(d.app as LibApp)) continue;
     if (tombstones().some((t) => t.id === r.id && t.at >= r.updated)) continue; // deleted here after that edit
-    const item: LibItem = { id: r.id, classId: d.classId ?? null, app: d.app as LibApp, title: String(d.title ?? "Untitled"), created: Number(d.created) || r.updated, updated: r.updated, data: d.data };
+    const item = mendRow(items[i], { id: r.id, classId: d.classId ?? null, app: d.app as LibApp, title: String(d.title ?? "Untitled"), created: Number(d.created) || r.updated, updated: r.updated, data: d.data });
     if (i >= 0) items[i] = item;
     else items.push(item);
     n++;
@@ -195,15 +203,11 @@ export function unfileMissing(classIds: string[]) {
   if (changed) persist();
 }
 
-/** What a window saves over an item that is there, looked at before it is kept (studyLessonIpc.ts: main writes to a lesson
- *  too, and the window's copy can be older). */
-let mend: (cur: LibItem, data: unknown) => unknown = (_cur, data) => data;
-export const onWindowSave = (fn: typeof mend) => void (mend = fn);
 
 export function registerLibrary() {
   ipcMain.handle("lib:save", (_e, item) => {
     const cur = item?.id && item.app === "study" ? all().find((x) => x.id === item.id) : undefined;
-    return saveItem(cur ? { ...item, data: mend(cur, item.data) } : item);
+    return saveItem(cur ? { ...item, ...mend(cur, item) } : item);
   });
   ipcMain.handle("lib:list", (_e, f) => listItems(f ?? {}));
   ipcMain.handle("lib:move", (_e, id: string, classId: string | null) => moveItem(String(id), classId ? String(classId) : null));

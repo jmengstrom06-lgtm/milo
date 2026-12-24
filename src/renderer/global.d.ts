@@ -230,10 +230,11 @@ declare global {
         studyLesson: {
           (q: { classId: string; from: { kind: "topic" | "guide"; id: string; title: string } } | { id: string; over?: boolean }): Promise<StudyLessonReply>;
           (q: { id: string; another: string }): Promise<{ ok: true; items: import("./kit/types").StudyItem[] } | { ok: false; text: string }>;
+          /** Part by part: when Today's 10 will bring it back, null when nothing will. */
+          (q: { id: string; back: true }): Promise<{ ok: true; back: (number | null)[] } | { ok: false; text: string }>;
         };
-        /** The lesson to go on with, of one class or of all (null). `open`: the Study app opens this one (Home base). */
-        studyLessonResume: (classId: string | null, open?: { id: string; over?: boolean }) => Promise<{ ok: true; lesson: import("../main/lessonPlace").Resume | null } | { ok: false; text: string }>;
-        onStudyLessonOpen: (fn: (x: { id: string; over: boolean }) => void) => () => void;
+        /** The lesson to go on with, of one class or of all (null). */
+        studyLessonResume: (classId: string | null) => Promise<{ ok: true; lesson: import("../main/lessonPlace").Resume | null } | { ok: false; text: string }>;
         /** How the exam went; null: skipped. */
         studyScore: (classId: string, exam: string, score: number | null) => Promise<{ ok: true; line: string } | { ok: false; text: string }>;
         studyReady: (classId: string) => Promise<{ ok: true; ready: import("../main/studyPlan").Ready[]; estimate: import("../main/studyPlan").Estimate } | { ok: false; text: string }>;
@@ -357,15 +358,15 @@ declare global {
       home: {
         open: () => Promise<void>;
         route: (text: string) => void;
-        action: (a: { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number }) => void;
+        action: (a: { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
         talk: () => void;
         grades: (portal: string, fresh?: boolean) => Promise<{ name: string; grade: number | null }[]>;
         onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => () => void;
         onD2lState: (fn: (s: { ok: boolean }) => void) => () => void;
         echo: (kind: string, payload: unknown) => void;
         onRouteText: (fn: (text: string) => void) => () => void;
-        /** (classId and size: only with "study_today", which has no item) */
-        onAction: (fn: (a: { kind: string; item: { title: string; course: string; due: string }; classId?: string; size?: number }) => void) => () => void;
+        /** (classId and size: with "study_today"; id and over, or classId and topic: with "study_lesson". Those have no item.) */
+        onAction: (fn: (a: { kind: string; item: { title: string; course: string; due: string }; classId?: string; size?: number; id?: string; over?: boolean; topic?: string }) => void) => () => void;
       };
       lecture: {
         start: (said: string, confirmed?: boolean) => Promise<{ id: string; course: string; startedAt: number; blocked?: "class" | "paused" | "ask"; classId?: string | null }>;

@@ -5,7 +5,7 @@ import { LOST, type Course } from "./lessonPlace";
 import { pieceById, type ClassIndex, type Piece } from "./materialIndex";
 import { makeClassSet, pickMaterial, saysSomething, type ClassItem, type ClassSet, type ItemDeps, type SetAsk } from "./studyItems";
 import { topicKey } from "./topicKey";
-export { fitLesson, lessonIn, mergeLesson, nextStep, noQuestions, resumeOf, withProgress, wrongs, type Course, type CourseSection, type LessonData, type LessonStep, type Resume } from "./lessonPlace";
+export { fitLesson, isOver, lessonIn, mergeLesson, nextStep, noQuestions, putBack, resumeOf, topicFor, withProgress, wrongs, type Course, type CourseSection, type LessonData, type LessonStep, type Resume } from "./lessonPlace";
 export { LOST };
 
 /** What a section is made from. Not kept in the lesson: it is found again when it is needed (planFor). */
@@ -94,7 +94,7 @@ export function planFor(c: Course, i: number, q: LessonFrom): SectionPlan {
 }
 
 // ---------- one section ----------
-export type SectionDeps = ItemDeps & { ix: ClassIndex | null; plan: SectionPlan; /** the lesson and its example can be opened; the questions follow */ taught?: (set: ClassSet) => void };
+export type SectionDeps = ItemDeps & { ix: ClassIndex | null; plan: SectionPlan; /** the exam topic its answers count for; none: its own title */ topic?: string; /** the lesson and its example can be opened; the questions follow */ taught?: (set: ClassSet) => void };
 const said = (xs: string[], n: number) => xs.map((x) => `- ${x.replace(/\s+/g, " ").slice(0, 220)}`).join("\n").slice(0, n);
 /** Only this section's own pages. */
 const only = (ix: ClassIndex, pieces: string[]): ClassIndex | null => {
@@ -116,10 +116,8 @@ function askFor(c: Course, i: number, d: SectionDeps) {
     outline: on ? d.plan.outline : [],
     before,
     ix: on && d.ix ? only(d.ix, d.plan.pieces) : null,
-    topics: [{ name: named, detail: on && s.title !== named ? s.title : "", pieces: d.plan.pieces }],
+    topics: [{ name: d.topic ?? named, detail: on && s.title !== (d.topic ?? named) ? s.title : "", pieces: d.plan.pieces }],
     avoid: on ? c.sections.flatMap((x) => (x.set?.items ?? []).map((q) => q.prompt)) : [],
-    /** An answer counts for the topic the lesson is about. */
-    named,
   };
 }
 
