@@ -4,8 +4,9 @@
 //
 // NEVER DELETE. A sentence that looks like a made-up research step stays exactly as written, wrapped in a yellow
 // [CHECK: ...] highlight that tells the student to keep it only if it's true. Nothing the writer wrote is lost: no
-// citation, no claim, no word. A wrong guess only highlights a real sentence, so detection can be generous; a short
-// list of everyday contexts (a flight, a resume, customers, a job, a class) keeps highlights rare in reflections.
+// citation, no claim, no word. A wrong guess only highlights a real sentence, so detection can be generous.
+// This file knows sentences, research steps and the highlight. The rule itself (what counts as made up, and which
+// parts Milo never writes) is in noMadeUp.ts.
 // Brackets are the student's own spots (and Milo's own notes) and never count.
 
 // ---- sentences: split the way a reader would ----
@@ -64,17 +65,21 @@ function unitsOf(t: string): Unit[] {
 // ---- what counts as a research step ----
 
 const TOOL = new RegExp(
-  String.raw`\b(?:google scholar|scholar\.google|jstor|ebsco(?:host)?|proquest|pubmed|medline|psyc(?:info|articles)|web of science|scopus|business source (?:complete|premier|ultimate)|academic search (?:complete|premier|ultimate)|lexis ?nexis|nexis uni|westlaw|science ?direct|springer ?link|wiley online|sage journals|semantic scholar|researchgate|cinahl|abi/inform|factiva|statista|ibisworld|mergent|library(?:'s)? (?:catalog(?:ue)?|website|portal|search(?:es)?|databases?)|(?:university|school's|school|campus|college|TCU|online|public) library|librarians?|reference desk|research guides?|libguides?|interlibrary loan|databases|(?:library|research|academic|scholarly|online|article|journal|university|school(?:'s)?|TCU|EBSCO|ProQuest) databases?|database search(?:es)?|(?:my|our) (?:search|searches|search process)|search (?:terms?|strings?|quer(?:y|ies)|bar|box|filters?|limiters?|results)|keywords?|boolean|(?:using|with|for) the (?:key ?|search )?terms|chat ?gpt|gpt-?\d\w*|claude|gemini|copilot|perplexity|grammarly|quillbot|zotero|mendeley|endnote|refworks|easybib|scribbr|citation (?:generators?|managers?|machine|tools?)|generative ai|ai (?:tools?|assistants?|chatbots?|models?)|milo|abstracts?|full[- ]texts?|peer[- ]review(?:ed)?|(?:journal|scholarly|academic|empirical|research) (?:articles?|sources?|journals?|studies)|annotated bibliography|(?:literature|synthesis|source) matrix|spreadsheets? of (?:sources|articles|studies|references)|(?:a |my |our )?list of (?:sources|articles|studies|references)|by (?:theme|topic|relevance|date))\b`,
+  String.raw`\b(?:google scholar|scholar\.google|jstor|ebsco(?:host)?|proquest|pubmed|medline|psyc(?:info|articles)|web of science|scopus|business source (?:complete|premier|ultimate)|academic search (?:complete|premier|ultimate)|lexis ?nexis|nexis uni|westlaw|science ?direct|springer ?link|wiley online|sage journals|semantic scholar|researchgate|cinahl|abi/inform|factiva|statista|ibisworld|mergent|library(?:'s)? (?:catalog(?:ue)?|website|portal|search(?:es)?|databases?)|(?:university|school's|school|campus|college|TCU|online|public) library|librarians?|reference desk|research guides?|libguides?|interlibrary loan|databases|(?:library|research|academic|scholarly|online|article|journal|university|school(?:'s)?|TCU|EBSCO|ProQuest) databases?|database search(?:es)?|(?:my|our) (?:search|searches|search process)|search (?:terms?|strings?|quer(?:y|ies)|bar|box|filters?|limiters?|results)|keywords?|boolean|(?:using|with|for) the (?:key ?|search )?terms|chat ?gpt|gpt-?\d\w*|claude|gemini|copilot|perplexity|grammarly|quillbot|zotero|mendeley|endnote|refworks|easybib|scribbr|citation (?:generators?|managers?|machine|tools?)|generative ai|ai (?:tools?|assistants?|chatbots?|models?)|milo|abstracts?|full[- ]texts?|peer[- ]review(?:ed)?|(?:journal|scholarly|academic|empirical|research) (?:articles?|sources?|journals?|studies)|annotated bibliography|(?:course|assigned|class) textbooks?|textbook(?:['’]s)? (?:chapters?|framing)|original (?:articles?|sources?|stud(?:y|ies)|papers?)|(?:literature|synthesis|source) matrix|spreadsheets? of (?:sources|articles|studies|references)|(?:a |my |our )?list of (?:sources|articles|studies|references)|by (?:theme|topic|relevance))\b`,
   "i"
 );
 const TOOL_CASED = /\b(?:ERIC|AI)\b/; // "Eric" is a person; "AI" alone only in capitals
-const hasTool = (x: string) => TOOL.test(x) || TOOL_CASED.test(x);
+export const hasTool = (x: string) => TOOL.test(x) || TOOL_CASED.test(x);
 const BIB = String.raw`(?:citations?|references?|sources?|articles?|stud(?:y|ies)|papers?|journals?|quot(?:es|ations?)|DOIs?|bibliography|reference list|works cited|readings?|publications?|scholarship)`;
 const BIB_WORD = new RegExp(`\\b${BIB}\\b`, "i");
 // "the sources OF the delays", "the study'S findings": about something else
 const NOT_BIB_USE = String.raw`(?!\s+of\b|['’]s\b)`;
-// everyday life, not research for this paper: highlights stay rare in reflections and work stories
+// everyday life, not research for this paper: in a part the student answered, a work story stays theirs. It never
+// excuses a sentence that names scholarly work ("peer-reviewed articles on motivation, which we covered in lectures")
 const EVERYDAY = /\b(?:flights?|hotels?|trips?|vacation|airfare|r[eé]sum[eé]s?|cover letters?|customers?|clients?|(?:customer|purchase|sales) orders?|tickets?|inventory|warehouse|shipments?|suppliers?|vendors?|invoices?|at work|at my job|for the job|for my job|on the job|for work|coworkers?|my boss|internship|patents?|steel|cheap(?:er|est)?|prices?|apartments?|recipes?|in class|during class|lectures?|exams?|quizz?(?:es)?|emails?|SKUs?)\b/i;
+
+const SCHOLARLY = /\b(?:peer[- ]review\w*|scholar\w*|jstor|ebsco\w*|proquest|psycinfo|pubmed|library databases?|studies|articles)\b/i;
+export const everyday = (x: string) => EVERYDAY.test(x) && !SCHOLARLY.test(x);
 
 // who did it: the student ("I", "we", "my research"), or "the research" only as a process ("The research followed...")
 const SUBJ = String.raw`(?:\b(?:I|we)(?:['’](?:ve|m|d|ll))?|\b(?:my|our)(?: own)? (?:research(?: process)?|search(?: process| strategy)?|process|approach|first step|method)|\bthe (?:research|search)(?: process| strategy)?(?= (?:followed|began|started|involved|included|consisted|relied)\b))`;
@@ -98,10 +103,11 @@ const CHECKED = new RegExp(`${SUBJ}${GAP}\\s+${CHECK}${DET}\\s+${BIB}\\b${NOT_BI
 // "I found my sources", "I picked sources that were recent and credible"
 const MY_SOURCES = new RegExp(`${SUBJ}${GAP}\\s+${PICK}\\s+(?:my|our|the) (?:sources|articles|studies|references|research)\\b${NOT_BIB_USE}`, "i");
 const PICKED_BY = new RegExp(`${SUBJ}${GAP}\\s+${PICK}${DET}\\s+${BIB}\\b${NOT_BIB_USE}.*\\b(?:recent|credible|relevant|reliable|reputable|current|scholarly|authoritative|up-to-date|trustworthy)\\b`, "i");
-const NOTES = new RegExp(`${SUBJ}\\b.*\\b(?:(?:took|take|takes|taking|organi[sz]ed|kept|compiled|sorted|coded|typed up)\\s+(?:\\w+\\s+){0,2}?notes|annotat(?:ed|ing))\\b`, "i");
+const WHO = new RegExp(`${SUBJ}\\b`, "i");
+const NOTES = new RegExp(`\\b(?:(?:took|take|takes|taking|organi[sz]ed|kept|compiled|sorted|coded|typed up)\\s+(?:\\w+\\s+){0,2}?notes|annotat(?:ed|ing))\\b`, "i");
 const NARROWED = new RegExp(`${SUBJ}${GAP}\\s+(?:narrow|limit|filter|restrict|sort)(?:ed|s|ing)?\\s+(?:the |my |our )?(?:results|search(?:es)?|sources|articles|studies|list|it|them)\\b`, "i");
 const REVISED = new RegExp(`${SUBJ}${GAP}\\s+(?:revis(?:e|ed|es|ing)|edit(?:ed|s|ing)|proofread(?:s|ing)?|rewr(?:ote|ite|ites|iting)|draft(?:ed|s|ing))\\b`, "i");
-const REVISED_WHAT = /\b(?:drafts?|passes|in (?:two|three|several|multiple) rounds|(?:this|the|my) (?:paper|essay|journal|note|brief|assignment|draft|reflection))\b/i;
+const REVISED_WHAT = /\b(?:drafts?|passes|in (?:two|three|several|multiple) rounds|(?:this|the|my|each|every) (?:paper|essay|journal|note|brief|assignment|draft|reflection|entry|entries))\b/i;
 const BARE_STEP = /^(?:Searched|Used|Consulted|Queried|Browsed|Checked|Double-checked|Cross-checked|Verified|Narrowed|Filtered|Limited|Screened|Skimmed|Ran|Started|Began|Selected|Chose|Proofread|Revised|Compiled|Organized|Gathered)\b/;
 // "Using Google Scholar, I found...", "Through JSTOR, I located...", "After reading several abstracts, I chose..."
 const TOOL_FIRST = /^(?:Using|Through|With|Via|On|In|From|After|Before|Starting with|Beginning with|To find)\b([^,]{0,90}),\s*(?:I|we)\b/i;
@@ -109,22 +115,36 @@ const TOOL_FIRST = /^(?:Using|Through|With|Via|On|In|From|After|Before|Starting 
 const TERMS = /\bsearch (?:terms?|strings?|quer(?:y|ies)|phrases?|keywords?)\s+(?:were|was|included|consisted|used|like|such as|:)/i;
 const MY_TOOL = /\b(?:was|were|became|served as|remained)\s+(?:my|our)\s+(?:\w+\s+){0,2}?(?:tool|source|database|resource|starting point|search engine|go-to|first stop)\b/i;
 // passives about this paper's own sources
-const P_CHECK = new RegExp(`\\b(?:each|every|all|the|my|our|these|both)(?:\\s+(?:of the|one of the|in-text|cited|final|remaining))?\\s+${BIB}\\b(?!\\s+of\\b)(?:\\s+(?!(?:was|were|has|have|had|is|are)\\b)\\S+){0,3}\\s+(?:was|were|has been|have been|had been|is|are)\\s+(?:\\w+ly\\s+)?(?:double-|cross-|re-?)?(?:checked|verified|confirmed|screened|vetted|fact-checked|proofread|reviewed)\\b`, "i");
+const P_CHECK = new RegExp(`\\b(?:each|every|all|the|my|our|these|both)(?:\\s+(?:of the|one of the|in-text|cited|final|remaining))?\\s+${BIB}\\b(?!\\s+of\\b)(?:\\s+(?!(?:was|were|has|have|had|is|are)\\b)\\S+){0,3}\\s+(?:was|were|has been|have been|had been|is|are)\\s+(?:\\w+ly\\s+)?(?:double-|cross-|re-?)?(?:checked|verified|confirmed|screened|vetted|fact-checked|proofread|reviewed|read|matched)\\b`, "i");
 const P_PICK = new RegExp(`(?:^|\\b(?:the|my|our|these|all|each|every|most|both)\\s+)(?:(?:final|remaining|chosen|selected|scholarly|academic)\\s+)?(?:sources|articles|studies|references|readings)\\s+(?:were|was|have been|had been)\\s+(?:\\w+ly\\s+)?(?:selected|chosen|picked|gathered|found|located|evaluated|screened|identified|collected|compiled|organized|kept|retained|included|excluded)\\b`, "i");
 const P_FIND = /\b(?:was|were|has been|have been|had been|is|are)\s+(?:\w+ly\s+)?(?:conducted|carried out|done|performed|located|found|gathered|retrieved|identified|selected|chosen|collected|obtained|pulled|drawn|screened|filtered|limited|narrowed|sourced|searched|consulted|queried|used|accessed)\b/i;
 // "...by the historian", "...by two coders": someone else did it ("by searching", "by me" are this paper's own)
-const OTHER_DOER = /\bby\s+(?!me\b|us\b|myself\b|\w+ing\b|relevance\b|recency\b|date\b|theme\b|topic\b)\w+/i;
-const THIRD_PARTY = /\b(?:the authors?|researchers|the reviewers?|coders|participants|meta-analys[ie]s|systematic review|their (?:review|study|search))\b/i;
-const CITE = /\([^()]*\b\d{4}[a-z]?\b[^()]*\)|\bet al\.|\p{Lu}[\p{L}'’-]+\s+\(\d{4}/u;
+export const OTHER_DOER = /\bby\s+(?!me\b|us\b|myself\b|\w+ing\b|relevance\b|recency\b|date\b|theme\b|topic\b)\w+/i;
+export const THIRD_PARTY = /\b(?:the authors?|researchers|the reviewers?|coders|participants|meta-analys[ie]s|systematic review|their (?:review|study|search))\b/i;
+export const CITE = /\((?=[^()]*\))[^()]*\b\d{4}[a-z]?\b|\bet al\.|\p{Lu}[\p{L}'’-]{1,60}\s{1,9}\(\d{4}/u;
 const THIS_PAPER = /\bthis (?:paper|journal|essay|note|brief|report|assignment|project)\b/i;
+
+/** The text without its [bracketed] spots: from each "[" to the next "]". (A loop: a regex tries again from every "[".) (pure) */
+export function withoutBrackets(t: string): string {
+  let out = "";
+  let at = 0;
+  for (let open = t.indexOf("["); open >= 0; open = t.indexOf("[", at)) {
+    const close = t.indexOf("]", open);
+    if (close < 0) break;
+    out += `${t.slice(at, open)} `;
+    at = close + 1;
+  }
+  return out + t.slice(at);
+}
 
 /** Does this sentence state a research step as fact? `prev` is the sentence before it in the same paragraph (a
  *  passive right after a cited study is about that study). (pure) */
-function isProcess(sentence: string, prev = ""): boolean {
-  const x = sentence.replace(/\[[^\]]*\]/g, " ").replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
-  if (!x || EVERYDAY.test(x)) return false;
+export function isProcess(sentence: string, prev = ""): boolean {
+  const x = withoutBrackets(sentence).replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
+  if (!x || everyday(x)) return false;
   for (const m of x.matchAll(ACTIVE)) if (hasTool(restAfter(x, m))) return true;
-  if (SEARCH_BIB.test(x) || TURN_LIT.test(x) || CHECKED.test(x) || MY_SOURCES.test(x) || PICKED_BY.test(x) || NARROWED.test(x) || NOTES.test(x)) return true;
+  const who = x.search(WHO); // (anything after the first "I" counts)
+  if (SEARCH_BIB.test(x) || TURN_LIT.test(x) || CHECKED.test(x) || MY_SOURCES.test(x) || PICKED_BY.test(x) || NARROWED.test(x) || (who >= 0 && NOTES.test(x.slice(who)))) return true;
   if (STRONG_SUBJ.test(x) && (hasTool(x) || BIB_WORD.test(x))) return true;
   const rev = x.match(REVISED);
   if (rev && REVISED_WHAT.test(restAfter(x, rev))) return true;
@@ -158,14 +178,23 @@ function studentSaid(sentence: string, experience: string): boolean {
   });
 }
 
-function flagged(t: string, experience: string): Unit[] {
-  // (a sentence already marked with the note before it is left alone)
-  return unitsOf(t).filter((u) => !t.slice(0, u.at).endsWith(PROCESS_NOTE_BEFORE) && !u.text.startsWith(PROCESS_NOTE_BEFORE.trim()) && isProcess(u.text, u.prev) && !studentSaid(u.text, experience));
+/** The text with a source's quoted words blanked out, every other character where it was: "I searched for months" in
+ *  a quote is the speaker's, not the student's. (pure) */
+export const withoutQuotes = (t: string) => t.replace(/(?<!\d)"[^"\n]*"|“[^”\n]*”|«[^»\n]*»/g, (m) => `"${"-".repeat(m.length - 2)}"`);
+type Claim = (sentence: string, prev: string) => boolean;
+/** The sentences `claim` says are the student's own doings and the student never said. (pure) */
+export function unsaid(t: string, said: string, claim: Claim): Unit[] {
+  const bare = withoutQuotes(t);
+  let prev = "";
+  return unitsOf(t).filter((u) => {
+    const before = u.prev && prev;
+    prev = bare.slice(u.at, u.end);
+    // (a sentence already marked with the note before it is left alone)
+    return !t.slice(0, u.at).endsWith(PROCESS_NOTE_BEFORE) && !u.text.startsWith(PROCESS_NOTE_BEFORE.trim()) && claim(prev, before) && !studentSaid(u.text, said);
+  });
 }
-/** Sentences that state the student's research process as fact when the student never gave it. (pure) */
-export function madeUpProcess(t: string, experience = ""): string[] {
-  return flagged(t, experience).map((u) => u.text);
-}
+/** Sentences that state a research step as fact when the student never gave it. (pure) */
+export const madeUpProcess = (t: string, experience = ""): string[] => unsaid(t, experience, isProcess).map((u) => u.text);
 
 /** The yellow highlight around a research step Milo can't know. Starts with "[CHECK:" so the doc highlights the whole
  *  thing (paperFormat MARKER), and it counts as a spot the student must look at. */
@@ -191,16 +220,17 @@ export function asStatedFact(t: string): string {
 /** The text with the highlights taken off: exactly what the writer wrote. (pure) */
 export const unhighlightProcess = (t: string) => t.replace(PROCESS_CHECKED, "$1").split(PROCESS_NOTE_BEFORE).join("");
 
-/** Each research step Milo can't know gets a yellow [CHECK: ...] highlight around it, kept word for word. Nothing is
- *  ever removed or reworded, so every citation and claim stays. (pure) */
-export function leaveProcessForStudent(t: string, experience = ""): string {
+/** Each of these sentences gets a yellow [CHECK: ...] highlight around it, kept word for word. Nothing is ever
+ *  removed or reworded, so every citation and claim stays. (pure) */
+export function highlight(t: string, units: Unit[]): string {
   let out = t;
-  for (const u of flagged(t, experience).sort((a, b) => b.at - a.at)) {
+  for (const u of [...units].sort((a, b) => b.at - a.at)) {
     const s = out.slice(u.at, u.end);
     out = /[[\]]/.test(s) ? `${out.slice(0, u.at)}${PROCESS_NOTE_BEFORE}${s}${out.slice(u.end)}` : `${out.slice(0, u.at)}${PROCESS_CHECK}${s}]${out.slice(u.end)}`;
   }
   return out;
 }
+export const leaveProcessForStudent = (t: string, experience = ""): string => highlight(t, unsaid(t, experience, isProcess));
 
 /** What Milo tells the student about highlighted research steps (separate from their own-example spots). (pure) */
 export const stepsLine = (n = 0) => (n ? ` ${n === 1 ? "One research step is" : `${n} research steps are`} highlighted in yellow: keep each only if it's true, or replace it with what you actually did.` : "");

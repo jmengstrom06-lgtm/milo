@@ -14,10 +14,11 @@ import { scholarly } from "./writing";
 import { checkCitations } from "./citeCheck";
 import { repairCitations, whoOf, type Checker } from "./citeRepair";
 import { CHECK_MS, COULDNT, settle, within } from "./verify";
-import { complianceOf, type Answers, type Spec, type Written } from "./assignmentSpec";
+import { complianceOf, wordsToWrite, type Answers, type Spec, type Written } from "./assignmentSpec";
 import type { PaperProgress } from "./paper";
 import { skeletonOf, type LiveDoc } from "./liveDoc";
-import { leaveProcessForStudent, madeUpProcess, processChecks, unhighlightProcess } from "./researchProcess";
+import { asksOwnProcess, foldedNote, forPart, isNoteQuestion, leaveOwnForStudent, madeUpOwn, needsSources, noteQuestion, noteSpot, ownWork, processSpot, withoutNoteSpot } from "./noMadeUp";
+import { processChecks, unhighlightProcess } from "./researchProcess";
 
 type Part = { heading: string; goal: string; words: number; components: string[]; searches: string[]; sources: number; experience: boolean };
 type Src = Cite & { notes: string };
@@ -79,8 +80,12 @@ function hasNumber(label: string, n: number): boolean {
 }
 /** The questions that belong to this part. (pure) */
 function questionsFor(spec: Spec, heading: string, i: number) {
+  // how they worked: only an answer about that, never a story they told for another part
+  const own = spec.parts[i];
+  if (own && asksOwnProcess(own)) return spec.questions.filter((q) => forPart(q, own));
   const h = heading.toLowerCase();
   return spec.questions.filter((q) => {
+    if (isNoteQuestion(q) && !(own && forPart(q, own))) return false; // how they worked on another part
     const p = q.part.toLowerCase();
     return p === "all" || h.includes(p) || p.includes(h) || hasNumber(p, i + 1) || (spec.parts[i] && p.includes(spec.parts[i].heading.toLowerCase()));
   });
@@ -91,6 +96,23 @@ export function experienceFor(spec: Spec, a: Answers, heading: string, i: number
     .map((q) => answerText(a[q.id]))
     .filter(Boolean)
     .join("\n\n");
+}
+/** Milo's side of a part that also asks how the student worked: what they said about that (if anything), what they
+ *  said about the rest, and the part as the writer and the self-check see it. Null for every other part. (pure) */
+function foldedPart(spec: Spec, a: Answers, p: Part, i: number) {
+  const own = spec.parts[i];
+  const fold = own && foldedNote(own);
+  if (!fold) return null;
+  const qs = questionsFor(spec, p.heading, i);
+  const text = (of: typeof qs) => of.map((q) => answerText(a[q.id])).filter(Boolean).join("\n\n");
+  const rest = qs.filter((q) => !noteQuestion(q, own));
+  const how = text(qs.filter((q) => noteQuestion(q, own)));
+  // the plan can reword a goal: split its own words when that's sure, else keep them whole
+  const now = foldedNote(p) ?? fold;
+  const part: Part = how
+    ? { ...p, experience: true }
+    : { ...p, components: now.components, goal: `${(now.content || p.goal).replace(/[.\s]*$/, "")}. (The student writes this themselves, it is left out on purpose: "${fold.note}". Write nothing about it and no placeholder for it.)` };
+  return { note: fold.note, how, said: text(rest), full: rest.length > 0 && rest.every((q) => answerText(a[q.id]) !== ""), part };
 }
 /** True when the part has at least one question and every one of them has a real answer. (pure) */
 export function fullyAnswered(spec: Spec, a: Answers, heading: string, i: number): boolean {
@@ -223,7 +245,7 @@ export const REVIEW_MS = 90_000;
 export const genericHeading = (h: string) =>
   /^(executive summary|summary|abstract|introduction|background|context|options?|alternatives|recommendations?|conclusions?|discussion|analysis|methods?|methodology|literature review|results|findings|implications|limitations|reflection|integrative synthesis.*|synthesis.*|application plan|overview|next steps)$/i.test(h.replace(/^[^:]*:\s*/, "").replace(/\(.*?\)/g, "").trim());
 type Search = typeof scholarly;
-async function sourcesFor(p: Part, need: number, used: Set<string>, field: string, topic: string, until = Date.now() + RESEARCH_BUDGET_MS, search: Search = scholarly): Promise<Src[]> {
+async function sourcesFor(p: Part, need: number, used: Set<string>, field: string, topic: string, until = Date.now() + RESEARCH_BUDGET_MS, search: Search = scholarly, ran: string[] = []): Promise<Src[]> {
   // a section heading says nothing about what to search for: use the assignment's topic for the wide searches
   const about = genericHeading(p.heading) ? topic : p.heading;
   const out: Src[] = [];
@@ -237,6 +259,7 @@ async function sourcesFor(p: Part, need: number, used: Set<string>, field: strin
     for (const q of rounds[round]) {
       if (pool.length >= 30 || Date.now() > until) break; // never stall a part on slow research
       const found = await search(q, 20).catch(() => []);
+      if (found.length) ran.push(q);
       for (const f of found) {
         const key = (f.doi || f.url || f.title).toLowerCase();
         if (seen.has(key) || !f.notes || f.notes.length < 80 || !f.authors.length) continue;
@@ -532,9 +555,9 @@ function limiter(n: number) {
 }
 
 /** Where a paper got to: saved after every step so a stop, a quit, a crash or Google signing out never loses work. */
-export type WriteState = { plan: { title: string; parts: Part[] }; srcs: Src[][]; researched: boolean[]; texts: string[] };
+export type WriteState = { plan: { title: string; parts: Part[] }; srcs: Src[][]; researched: boolean[]; texts: string[]; searched?: string[] };
 /** Parts that still need writing: anything under 85% of its length. (pure) */
-export const partsLeft = (st: Pick<WriteState, "plan" | "texts">) => st.plan.parts.map((p, i) => i).filter((i) => countWords(unhighlightProcess(st.texts[i] ?? "")) < st.plan.parts[i].words * 0.85);
+export const partsLeft = (st: Pick<WriteState, "plan" | "texts">) => st.plan.parts.map((p, i) => i).filter((i) => countWords(unhighlightProcess(withoutNoteSpot(st.texts[i] ?? ""))) < st.plan.parts[i].words * 0.85);
 export class Stopped extends Error {
   constructor() {
     super("Stopped");
@@ -550,13 +573,26 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const plan = back?.plan ?? (await finalParts(brief, spec, answers));
   plan.parts.forEach((p, i) => (status[i].heading = p.heading));
   const outline = `The whole assignment (other parts are written separately; don't repeat them):\n${plan.parts.map((p, n) => `${n + 1}. ${p.heading}: ${p.goal}`).join("\n")}`;
-  const texts: string[] = plan.parts.map((_, i) => back?.texts[i] ?? "");
+  // a part about how the student worked, and they didn't say: never written, only a spot for them (below)
+  const yours = spec.parts.map((p, i) => asksOwnProcess(p) && !experienceFor(spec, answers, p.heading, i));
+  // a part with other content too: Milo writes the rest, and the note alone is theirs unless they told him
+  const folded = plan.parts.map((p, i) => foldedPart(spec, answers, p, i));
+  const asWritten = plan.parts.map((p, i) => folded[i]?.part ?? p);
+  const expOf = (i: number) => (folded[i] && !folded[i]!.how ? folded[i]!.said : experienceFor(spec, answers, plan.parts[i].heading, i));
+  const fullOf = (i: number) => (folded[i] && !folded[i]!.how ? folded[i]!.full : fullyAnswered(spec, answers, plan.parts[i].heading, i));
+  const texts: string[] = plan.parts.map((_, i) => {
+    const t = back?.texts[i] ?? "";
+    // (they answered the note since: the part is written again with it)
+    if (yours[i] || (folded[i]?.how && withoutNoteSpot(t) !== t)) return "";
+    return withoutNoteSpot(t);
+  });
+  const searched: string[] = [...(back?.searched ?? [])];
   const srcs: Src[][] = plan.parts.map((_, i) => back?.srcs[i] ?? []);
   const researched: boolean[] = plan.parts.map((_, i) => !!back?.researched[i]);
   const used = new Set<string>(srcs.flat().map((f) => (f.doi || f.url || f.title).toLowerCase()));
   const save = () => {
     try {
-      opts.save?.({ plan, srcs, researched, texts });
+      opts.save?.({ plan, srcs, researched, texts, searched });
     } catch {
       /* saving progress must never stop the writing */
     }
@@ -584,7 +620,7 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
     for (let attempt = 0; attempt < 2 && countWords(texts[i]) < p.words * 0.85; attempt++) {
       if (opts.aborted?.()) return;
       // a second attempt starts fresh (a broken first try isn't patched)
-      const t = await writePartFull(brief, spec, p, i, srcs[i], experienceFor(spec, answers, p.heading, i), outline, "", fullyAnswered(spec, answers, p.heading, i)).catch((e) => {
+      const t = await writePartFull(brief, spec, asWritten[i], i, srcs[i], expOf(i), outline, "", fullOf(i)).catch((e) => {
         bb("assignment", "part_error", { n: i + 1, attempt, error: (e as Error).message.slice(0, 100) });
         return "";
       });
@@ -607,12 +643,12 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   for (let i = 0; i < plan.parts.length; i++) {
     if (opts.aborted?.()) break;
     const p = plan.parts[i];
-    if (status[i].status === "done") continue;
-    const need = Math.max(p.sources, spec.sourceRule.perPart);
+    if (status[i].status === "done" || yours[i]) continue;
+    const need = needsSources(spec.parts[i], spec.sourceRule.perPart);
     if (need && !researched[i]) {
       status[i].status = "sources";
       tell("writing", `Finding research for ${p.heading}…`);
-      srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`, plan.title.replace(/^(policy brief|research paper|essay|report|assignment)\s*[:\-]\s*/i, ""), Date.now() + (opts.researchMs ?? RESEARCH_BUDGET_MS), opts.search).catch(() => []);
+      srcs[i] = await sourcesFor(p, need, used, `${plan.title}. ${brief.slice(0, 300)}`, plan.title.replace(/^(policy brief|research paper|essay|report|assignment)\s*[:\-]\s*/i, ""), Date.now() + (opts.researchMs ?? RESEARCH_BUDGET_MS), opts.search, searched).catch(() => []);
       status[i].status = "waiting";
       researched[i] = true;
       save();
@@ -626,26 +662,32 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   }
   await Promise.all(writing);
   if (opts.aborted?.()) throw new Stopped(); // everything written so far is saved: a resume writes only what's left
-  // never the student's research process stated as fact (Dec 1 nightly: the journal's "Research Process Note").
+  yours.forEach((mine, i) => mine && Object.assign(status[i], { words: 0, target: 0, status: "done" }));
+  // never what the student did stated as fact unless they said it (Dec 1 nightly: the journal's "Research Process Note").
   // Nothing is ever deleted: each such sentence stays word for word inside a yellow [CHECK: ...] highlight (below).
   // If the reviewer flags the part anyway, its one self-check rewrite is also told about them; no extra AI call.
-  const exps = plan.parts.map((p, i) => experienceFor(spec, answers, p.heading, i));
-  const fulls = plan.parts.map((p, i) => fullyAnswered(spec, answers, p.heading, i));
-  const madeUp = plan.parts.map((_, i) => (texts[i] ? madeUpProcess(texts[i], exps[i]) : []));
+  const exps = plan.parts.map((_, i) => expOf(i));
+  const fulls = plan.parts.map((_, i) => fullOf(i));
+  // what stands behind a sentence: their answers for the part's content (a note about sources is no story), and
+  // whether the part is about work they did themselves, where a passive hides an "I"
+  const said = plan.parts.map((_, i) => folded[i]?.said ?? exps[i]);
+  const lab = spec.parts.map(ownWork);
+  const everything = spec.questions.map((q) => answerText(answers[q.id])).filter(Boolean).join("\n\n");
+  const madeUp = plan.parts.map((_, i) => (texts[i] ? madeUpOwn(texts[i], said[i], everything, lab[i]) : []));
   madeUp.forEach((bad, i) => bad.length && bb("assignment", "made_up_process", { n: i + 1, sentences: bad.length, first: bad[0].slice(0, 120) }));
-  const processFix = (bad: string[]) => `- It states as fact how the student did their research, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts or tools; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
+  const processFix = (bad: string[]) => `- It states as fact how the student did their research, or something else they did or felt, which they never told you: "${bad.slice(0, 3).join('" "')}". Don't describe their searches, databases, checks, drafts, tools or experiences; where the instructions ask for that, write one "[YOUR EXAMPLE: ...]" placeholder telling them what to describe.`;
   // Milo checks his own work before the student sees it: a reviewer reads every part against the instructions,
   // and any part with a real problem is rewritten once with the problems spelled out (Nov 29: the reel lesson,
   // and the made-up research process and invented company Jake found by hand)
   const leftover: string[] = [];
   const unchecked: string[] = [];
-  if (opts.selfCheck !== false) {
+  if (opts.selfCheck !== false && !yours.every(Boolean)) {
     tell("writing", "Checking it against the instructions…", undefined, { say: liveOn ? "Every part's written. Now I'm checking it against the instructions." : undefined });
     // the check itself can fail (an error, a timeout, an answer that can't be read): one more try, then the
     // student is told plainly which parts weren't checked. Never a silent pass (RC4).
     // in small batches side by side; a batch that errored is tried once more, one that timed out may still be
     // running (and billing), so never twice. Parts no batch answered for are named, never passed.
-    const { review, missing, how } = await selfReview(brief, spec, plan, texts, exps, fulls, opts.aborted);
+    const { review, missing, how } = await selfReview(brief, spec, { parts: asWritten }, texts, exps, fulls, opts.aborted);
     const flagged = (review ?? []).filter((x) => !x.ok && x.problems.length && texts[x.n - 1]);
     const notReviewed = review ? missing.map((i) => plan.parts[i].heading) : [];
     if (!review) unchecked.push(COULDNT.selfCheck);
@@ -659,8 +701,9 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
           const p = plan.parts[i];
           const reviewer = flagged.find((x) => x.n === i + 1);
           tell("writing", `Fixing ${p.heading}…`);
-          const t = opts.aborted?.() ? "" : plainText(await writePartFull(brief, spec, p, i, srcs[i], exps[i], outline, problems.join("\n"), fulls[i]).catch(() => ""));
-          if (t && countWords(t) >= p.words * 0.85 && !notAssignmentText(t)) {
+          const t = opts.aborted?.() ? "" : plainText(await writePartFull(brief, spec, asWritten[i], i, srcs[i], exps[i], outline, problems.join("\n"), fulls[i]).catch(() => ""));
+          // (shorter by no more than the made-up sentences it dropped is a good rewrite, not a cut-off one)
+          if (t && countWords(t) + countWords(madeUp[i].join(" ")) >= p.words * 0.85 && !notAssignmentText(t)) {
             texts[i] = t;
             status[i].words = countWords(t);
             save();
@@ -670,11 +713,11 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
       )
     );
   }
-  // whatever still states a research step Milo can't know (or came back in a rewrite) is highlighted for the student,
+  // whatever still states something the student did that Milo can't know (or came back in a rewrite) is highlighted for the student,
   // word for word: no citation, claim or word is lost. Then the part's length and status are counted again.
   plan.parts.forEach((p, i) => {
     if (!texts[i]) return;
-    const t = leaveProcessForStudent(texts[i], exps[i]);
+    const t = leaveOwnForStudent(texts[i], said[i], everything, lab[i]);
     if (t === texts[i]) return;
     texts[i] = t;
     status[i].words = countWords(unhighlightProcess(t)); // the notes aren't the paper's words
@@ -704,6 +747,19 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
   const kept = srcs.map((list) => list.filter(() => cc.cited[k++]));
   const all = kept.flat();
   if (cc.unknown.length || all.length < srcs.flat().length) bb("assignment", "citations", { unknown: cc.unknown.map((u) => u.raw).slice(0, 8), uncited: srcs.flat().length - all.length });
+  // the student's own spots go in last: what the assignment asks for isn't a citation of the paper
+  yours.forEach((mine, i) => {
+    if (!mine) return;
+    texts[i] = processSpot(plan.parts[i], { searches: searched, kept: srcs.flat().length });
+    if (liveOn) opts.live!.show(i, plan.parts.length, texts[i]);
+    save();
+  });
+  folded.forEach((f, i) => {
+    if (!f || f.how || !texts[i]) return;
+    texts[i] = `${texts[i]}\n\n${noteSpot(f.note, { searches: searched, kept: srcs.flat().length })}`;
+    if (liveOn) opts.live!.show(i, plan.parts.length, texts[i]);
+    save();
+  });
   const paras: Para[] = [
     ...header,
     { text: plan.title, role: "title" },
@@ -713,23 +769,24 @@ export async function writeToSpec(brief: string, spec: Spec, answers: Answers, o
         ? texts[i].split(/\n\s*\n/).map((x) => ({ text: x.trim(), role: "body" as const }))
         : [{ text: `[MILO DIDN'T WRITE THIS PART: ${p.goal} Your sources for it are in the reference list.]`, role: "body" as const }]),
       // research couldn't be reached for a part that needs it: say so right there, not just in a list
-      ...(texts[i] && Math.max(p.sources, spec.sourceRule.perPart) > 0 && !kept[i].length ? [{ text: "[ADD: this part needs a source or two. I couldn't reach the research databases for it.]", role: "body" as const }] : []),
+      ...(texts[i] && needsSources(spec.parts[i], spec.sourceRule.perPart) > 0 && !kept[i].length ? [{ text: "[ADD: this part needs a source or two. I couldn't reach the research databases for it.]", role: "body" as const }] : []),
     ]),
     ...(all.length || bookCited.some(Boolean) ? [{ text: style === "APA" ? "References" : "Works Cited", role: "cited_title" as const }, ...[...all.map((x) => citeLine(x, style)), ...books.filter((_, j) => bookCited[j]).map((b) => b.reference)].sort((a, b) => a.localeCompare(b)).map((text) => ({ text, role: "cited" as const }))] : []),
   ];
   tell("doc", liveOn ? "Formatting it and adding your references…" : "Putting it in your Google Doc…", undefined, { say: liveOn ? "Formatting it and adding your references." : undefined });
   // the live doc gets the finished paper; if that fails for any reason, a fresh doc made in one go
   const doc = (liveOn ? await opts.live!.finish(paras, spec.style === "MLA" ? "MLA" : "APA").catch((e) => (bb("assignment", "live_finish_failed", { error: (e as Error).message.slice(0, 100) }), null)) : null) ?? (await (opts.makeDoc ?? googleDoc)(plan.title, paras, spec.style));
-  const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: kept[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length, steps: processChecks(texts[i]) }));
+  const done: Written[] = plan.parts.map((p, i) => ({ heading: p.heading, words: status[i].words, sources: kept[i].length, placeholders: (texts[i].match(/\[YOUR EXAMPLE:/g) ?? []).length, steps: processChecks(texts[i]), yours: yours[i] }));
   const notWritten = plan.parts.filter((_, i) => !texts[i]).map((p) => p.heading);
   const checks = complianceOf(spec, done, all.length);
   const words = done.reduce((n, d) => n + d.words, 0);
-  bb("assignment", "written", { parts: done.length, words, target: spec.totalWords, sources: all.length, seconds: Math.round((Date.now() - t0) / 1000), met: checks.filter((c) => c.ok).length, of: checks.length });
+  const target = wordsToWrite(spec, done); // a part left whole for the student isn't Milo's to reach
+  bb("assignment", "written", { parts: done.length, words, target, sources: all.length, seconds: Math.round((Date.now() - t0) / 1000), met: checks.filter((c) => c.ok).length, of: checks.length });
   tell("done", "Done", doc.url);
   if (leftover.length) checks.push({ ok: false, label: `Check these: ${leftover.join("; ")}` });
   for (const u of unchecked) checks.push({ ok: false, label: u });
   if (cc.unknown.length) checks.push({ ok: false, label: `${cc.unknown.length} citation${cc.unknown.length > 1 ? "s" : ""} not in the reference list (highlighted to check)` });
   if (notWritten.length) checks.unshift({ ok: false, label: `Not written: ${notWritten.join(", ")} (highlighted in the doc)` });
   const spots = plan.parts.filter((_, i) => /\[YOUR EXAMPLE:/.test(texts[i])).map((p) => p.heading.replace(/^Topic \d+ \((OB|Strategy)\):\s*/, ""));
-  return { url: doc.url, title: plan.title, words, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, steps: done.reduce((n, d) => n + (d.steps ?? 0), 0), notWritten, unknownCites: cc.unknown.length, citeIssues: cc.unknown.map((u) => u.raw), texts, paras };
+  return { url: doc.url, title: plan.title, words, target, sources: all.length, checks, placeholders: done.reduce((n, d) => n + d.placeholders, 0), spots, steps: done.reduce((n, d) => n + (d.steps ?? 0), 0), notWritten, unknownCites: cc.unknown.length, citeIssues: cc.unknown.map((u) => u.raw), texts, paras };
 }

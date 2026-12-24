@@ -202,7 +202,7 @@ describe("writeToSpec with a writer that keeps making up the process", () => {
     title: "Journal",
     style: "APA",
     total_words: 120,
-    parts: [{ heading: "Research Process Note", goal: "How the sources were found", words: 120, sources: 1 }],
+    parts: [{ heading: "Goal setting", goal: "Explain goal setting theory", words: 120, sources: 1 }],
     source_rule: { min_total: 1, scholarly: true },
   });
   const locke = { kind: "article" as const, title: "Goal setting", authors: ["Edwin Locke", "Gary Latham"], year: 2002, container: "American Psychologist", url: "https://doi.org/10/x", notes: "abstract" };

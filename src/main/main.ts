@@ -2029,9 +2029,9 @@ async function writeOpened(o: { key: string; a: OpenedAssignment; spec: Spec }, 
     const r = await writeToSpec(o.a.text, o.spec, answers, { course: o.a.course.name, name: studentName ? String(studentName).slice(0, 60) : undefined, onProgress: send, aborted: () => paperStop, resume, save: keep, live: liveDoc({ create: docsNew, batch: docsBatch, read: docsFull }) });
     clearPaper();
     did({ kind: "doc", title: `Wrote ${o.a.name}`, detail: `${r.words.toLocaleString()} words, ${r.sources} sources`, link: r.url, noUndo: "Milo can't delete Google Docs. Move it to the trash in Google Docs if you don't want it." });
-    track("assignment_written", { words: r.words, target: o.spec.totalWords, sources: r.sources, met: r.checks.filter((c) => c.ok).length, of: r.checks.length, holes: r.placeholders, resumed: !!resume });
+    track("assignment_written", { words: r.words, target: r.target, sources: r.sources, met: r.checks.filter((c) => c.ok).length, of: r.checks.length, holes: r.placeholders, resumed: !!resume });
     const misses = r.checks.filter((c) => !c.ok).map((c) => c.label);
-    const unfinished = r.words < o.spec.totalWords * 0.9;
+    const unfinished = r.words < r.target * 0.9;
     const noSyl = o.spec.checks.some((c) => /syllabus wasn't used/.test(c)) ? " I didn't have your syllabus, so check its requirements before you turn it in." : "";
     return {
       ok: !unfinished,

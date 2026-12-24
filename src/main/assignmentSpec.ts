@@ -3,6 +3,7 @@
 // choose (topics), and what only the student knows (their own experiences), asked in a short form first.
 // Nothing personal is ever made up. Normalizing and the compliance check are pure (tested).
 
+import { ownProcessSpec } from "./noMadeUp";
 import { callTool, persona } from "./brain";
 import { log as bb } from "./blackbox";
 import { models } from "./gateway";
@@ -178,7 +179,7 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
   // the parts' own lengths (worked out from "three pages each") win; a stated total only ever stretches short parts
   if (parts.length && sum && sum < total * 0.85) for (const p of parts) p.words = Math.max(60, Math.round((p.words / sum) * total));
   const style = (["APA", "MLA", "Chicago"] as const).includes(raw.style as never) ? (raw.style as Spec["style"]) : "APA";
-  return {
+  return ownProcessSpec({
     title: str(raw.title, 160) || "Assignment",
     style,
     voice: str(raw.voice, 200),
@@ -205,7 +206,7 @@ export function cleanSpec(raw: Record<string, unknown>): Spec {
       })
       .filter((b) => b.reference && b.names.length)
       .slice(0, 6),
-  };
+  });
 }
 
 const PARTS_TOOL = {
@@ -285,14 +286,18 @@ export async function buildSpec(brief: string): Promise<Spec | null> {
   return s.parts.length ? s : null;
 }
 
-export type Written = { heading: string; words: number; sources: number; placeholders: number; steps?: number };
+export type Written = { heading: string; words: number; sources: number; placeholders: number; steps?: number; yours?: boolean };
+/** The words Milo was to write: a part left whole for the student isn't one of his. (pure) */
+export const wordsToWrite = (spec: Pick<Spec, "totalWords" | "parts">, done: Pick<Written, "yours">[]) => spec.totalWords - spec.parts.reduce((n, p, i) => n + (done[i]?.yours ? p.words : 0), 0);
 /** Did the finished work meet the spec? One line per requirement, true when met. (pure) */
 export function complianceOf(spec: Spec, done: Written[], distinctSources: number): { ok: boolean; label: string }[] {
   const out: { ok: boolean; label: string }[] = [];
   out.push({ ok: done.length >= spec.parts.length, label: `${done.length} of ${spec.parts.length} parts` });
   const total = done.reduce((n, d) => n + d.words, 0);
-  out.push({ ok: total >= spec.totalWords * 0.9, label: `${total.toLocaleString()} words (needs about ${spec.totalWords.toLocaleString()})` });
-  const short = done.filter((d, i) => spec.parts[i] && d.words < spec.parts[i].words * 0.85);
+  const need = wordsToWrite(spec, done);
+  out.push({ ok: total >= need * 0.9, label: `${total.toLocaleString()} words (needs about ${need.toLocaleString()})` });
+  for (const d of done) if (d.yours) out.push({ ok: false, label: `${d.heading}: yours to write` });
+  const short = done.filter((d, i) => spec.parts[i] && !d.yours && d.words < spec.parts[i].words * 0.85);
   if (short.length) out.push({ ok: false, label: `Short: ${short.map((d) => d.heading).join(", ")}` });
   if (spec.sourceRule.minTotal) out.push({ ok: distinctSources >= spec.sourceRule.minTotal, label: `${distinctSources} ${spec.sourceRule.scholarly ? "peer-reviewed " : ""}sources (needs ${spec.sourceRule.minTotal}+)` });
   const thin = done.filter((d, i) => spec.parts[i] && d.sources < spec.parts[i].sources);
