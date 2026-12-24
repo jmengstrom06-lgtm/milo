@@ -70,7 +70,7 @@ describe("freeMinutes", () => {
     expect(q({ events: [{ start: at(13), end: at(23) }] })).toBe(0);
     expect(q({ events: [{ start: at(15, 0, 1), end: at(19, 0, 1) }] })).toBe(480);
     expect(q({ sleepHour: 20 })).toBe(360);
-    expect(q({ now: at(22, 30) })).toBe(0);
+    expect(q({ now: at(22, 30) })).toBe(15); // S5 round 1, point 5: late, at most 15
   });
   it("takes off what is due before tomorrow noon, but not exams or quizzes, never under 0", () => {
     expect(q({ due: [due("Problem Set 3", at(23, 59))] })).toBe(360);

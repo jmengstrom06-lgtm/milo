@@ -96,6 +96,7 @@ describe("todayFor", () => {
     h.google = true;
     expect(await today.todayFor(PORTAL)).toMatchObject({ fits: true, minutes: 12 });
     h.busy = [{ title: "Shift", start: NOW - 3600e3, end: NOW + 13 * 3600e3 }];
+    vi.setSystemTime(NOW + 11 * 60e3); // (round 1, point 4: one calendar read in 10 minutes)
     expect(await today.todayFor(PORTAL)).toMatchObject({ full: true, count: 0 });
   });
   it("no exam in 21 days: nothing", async () => {
@@ -162,10 +163,12 @@ describe("prebuild", () => {
     await build();
     expect(asked()).toBe(10);
     expect(savedSet(h.dir, ART.id)).toBeNull();
+    // round 1, point 3: nobody opened it, so tomorrow it is the same set under the new day, and nothing is made
+    const items = savedSet(h.dir, MKT.id)!.set.items;
     vi.setSystemTime(NOW + DAY);
     await build();
-    expect(h.writes.length).toBeGreaterThan(1);
-    expect(savedSet(h.dir, MKT.id)!.day).toBe(new Date().toLocaleDateString("en-CA"));
+    expect(asked()).toBe(10);
+    expect(savedSet(h.dir, MKT.id)).toMatchObject({ day: new Date().toLocaleDateString("en-CA"), set: { items } });
   });
   it("a failure is tried once more an hour later, and not again that day", async () => {
     h.fail = true;
