@@ -7,7 +7,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import MathText from "../MathText";
 import { sfx } from "../sfx";
 import { topicKey } from "../../main/topicKey";
-import { lessonIn, nextStep, withProgress, type LessonData } from "../../main/lessonPlace";
+import { lessonIn, LOST, nextStep, withProgress, wrongs, type LessonData } from "../../main/lessonPlace";
 import { endWords, missedIn, momentOf, wentOf, whenBack } from "./lessonText";
 import StudyDeck, { type LessonPart, type StudyHandle } from "./StudyDeck";
 import { cleanProgress, type StudyProgress } from "./studyProgress";
@@ -35,8 +35,13 @@ const LessonDeck = forwardRef<StudyHandle, Props>(function LessonDeck({ data, sa
   const { course, set } = data;
   const at = course.sections[course.i];
   const over = course.sections.every((s) => s.status === "done");
-  /** How the section on screen ended. (It may have ended before Milo was closed: then it goes on from there.) */
-  const [ended, setEnded] = useState<StudyProgress | null>(() => (!over && data.progress?.finished ? data.progress : null));
+  /** How the section on screen ended. (It may have ended before Milo was closed, with the last answer or the second miss:
+   *  then it goes on from there, and nothing answered is asked again.) */
+  const [ended, setEnded] = useState<StudyProgress | null>(() => {
+    const p = over ? null : data.progress;
+    const lost = at.retaught < 1 && wrongs({ ...at, progress: p }) >= LOST;
+    return p && (p.finished || lost || nextStep(withProgress(data, p).course).step !== "stay") ? { ...p, finished: true } : null;
+  });
   const deck = useRef<StudyHandle>(null);
   useImperativeHandle(ref, () => ({
     awaiting: () => deck.current?.awaiting() ?? false,
@@ -57,7 +62,15 @@ const LessonDeck = forwardRef<StudyHandle, Props>(function LessonDeck({ data, sa
     <div className="ls">
       <Head data={now} onOver={onOver} />
       {ended ? (
-        <Moment data={now} say={say} onNext={onNext} onGo={onGo} />
+        <Moment
+          data={now}
+          say={say}
+          onNext={() => {
+            if (!data.progress?.finished) onProgress(ended); // (first, so that main knows it has ended)
+            return onNext();
+          }}
+          onGo={onGo}
+        />
       ) : (
         <StudyDeck
           ref={deck}

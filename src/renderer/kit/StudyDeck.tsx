@@ -11,7 +11,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import MathText, { speakMath, stripMath } from "../MathText";
 import { sfx } from "../sfx";
-import { stopCount, stopTalking } from "../spoken";
+import { saidWhole, stopTalking } from "../spoken";
 import { LOST } from "../../main/lessonPlace";
 import { topicKey } from "../../main/topicKey";
 import Graph from "./Graph";
@@ -153,10 +153,9 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   const line = async (id: number, text: string, minMs: number | undefined, again: () => void): Promise<boolean> => {
     fromHere.current = again;
     const said = say(text, lesson ? { minMs, full: true } : { minMs });
-    const n = stopCount();
-    await said;
+    const whole = lesson ? await saidWhole(said) : (await said, true);
     if (run.current !== id) return false;
-    if (!lesson || stopCount() === n) return true;
+    if (whole) return true;
     wait();
     return false;
   };
@@ -411,10 +410,10 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
     if (!m || !(m.right + m.wrong)) return null;
     return Math.round((m.mastery ?? m.right / (m.right + m.wrong)) * 100);
   };
-  const resumeRow = resume && (
+  const resumeRow = resume && !lesson && ( // (a lesson says where he is by itself)
     <span className="sd-resume">
       {resume}
-      {!lesson && <button className="sd-resume__btn" onClick={onStartOver}>Start over</button>}
+      <button className="sd-resume__btn" onClick={onStartOver}>Start over</button>
     </span>
   );
   /** This question was missed (or shown how). */
@@ -520,7 +519,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
         <SetLine set={set} />
         <div className="sd-lesson">
           {set.lesson.points.slice(0, lessonShown).map((pt, k) => (
-            <div key={k} ref={k === lessonShown - 1 ? newest : undefined} className={`sd-point ${lesson && k < lessonShown - 1 && !toldAll ? "sd-point--told" : ""}`}>
+            <div key={k} ref={k === lessonShown - 1 ? newest : undefined} className={`sd-point ${lesson && k < lessonShown - 1 ? (toldAll ? "sd-point--old" : "sd-point--old sd-point--told") : ""}`}>
               <MathText text={pt.write || pt.say} />
               <Receipt item={pt} classId={set.classId} answered inGeneral={inGeneral && !pt.src && (pt.checked === "none") === (set.items[0].checked === "none")} />
             </div>
@@ -557,7 +556,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
           <span className={`sd-clock ${left < 60 ? "sd-clock--low" : ""}`}>
             {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
           </span>
-        ) : resumeRow ? null : (
+        ) : resumeRow || lesson ? null : (
           <span className="sd-skill">
             {item.skill}
             {mpct !== null && <em> · {mpct}%</em>}

@@ -228,7 +228,6 @@ function TopicRow({ t, ready, site, off, looking, busy, onStudy, onTeach, onSkip
   const gap = !off && !looking && !t.covered;
   return (
     <li className={`em-topic ${t.covered ? "em-topic--on" : ""}`}>
-      <div className="em-row">
       <button className="em-name" onClick={onStudy} title={saidLine(t)} aria-label={`Practice ${t.name}${off || (looking && !t.covered) ? "" : t.covered ? ", you have material for it" : ", nothing in your files yet"}${ready ? `. ${ready.score === null ? "Not started" : `${ready.score} out of 100${ready.due ? ", due today" : ""}`}` : ""}`}>
         <span className={`em-dot ${looking && busy && !t.covered ? "em-dot--wait" : ""}`} aria-hidden />
         <span className="em-name__t">{t.name}</span>
@@ -241,11 +240,9 @@ function TopicRow({ t, ready, site, off, looking, busy, onStudy, onTeach, onSkip
         )}
         <svg className="em-go" viewBox="0 0 16 16" width="11" height="11" aria-hidden><path d="M5.5 2.5L11 8l-5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
-      {onTeach && <button className="em-teach" onClick={onTeach} aria-label={`Teach me ${t.name}`}>Teach me</button>}
-      </div>
-      {!off && !(looking && !busy && !list.length) && (
+      {(onTeach || (!off && !(looking && !busy && !list.length))) && (
         <div className="em-files">
-          {looking && !list.length ? (
+          {off || (looking && !busy && !list.length) ? null : looking && !list.length ? (
             <i className="em-bone em-bone--file" aria-hidden />
           ) : list.length ? (
             <>
@@ -256,6 +253,7 @@ function TopicRow({ t, ready, site, off, looking, busy, onStudy, onTeach, onSkip
             <span className="em-none">Nothing in your files yet</span>
           )}
           {gap && <button className="em-quiet em-skip" onClick={onSkip} aria-label={`Skip ${t.name}`}>Skip</button>}
+          {onTeach && <button className={`em-teach ${gap ? "" : "em-teach--end"}`} onClick={onTeach} aria-label={`Teach me ${t.name}`}>Teach me</button>}
         </div>
       )}
     </li>

@@ -30,7 +30,8 @@ export function shares(q: WriteAsk): (WriteAsk & { share?: { n: number; of: numb
   const rest = q.count - lead;
   const more = Math.min(WRITERS - 1, Math.ceil(rest / EACH));
   const counts = [lead, ...Array.from({ length: more }, (_, i) => Math.floor(rest / more) + (i < rest % more ? 1 : 0))];
-  const own = q.material.length >= 2 * counts.length;
+  // (a lesson is told from all of its pages)
+  const own = q.mode !== "learn" && q.material.length >= 2 * counts.length;
   return counts.map((count, i) => ({
     ...q,
     count,

@@ -1349,9 +1349,9 @@ body,
 .em-ready b { display: block; height: 100%; border-radius: 99px; background: #a78bfa; }
 .em-ready i + span { min-width: 17px; text-align: right; font-weight: 600; color: rgba(255,255,255,0.85); }
 .em-guess { color: rgba(255,255,255,0.78); }
-.em-row { display: flex; align-items: baseline; gap: 10px; }
-.em-row .em-name { flex: 1; min-width: 0; }
 .em-teach { all: unset; flex: none; cursor: pointer; padding: 3px 10px; border-radius: 99px; border: 1px solid rgba(167,139,250,0.35); font: 600 11.5px/1.4 -apple-system, "Inter", sans-serif; color: #c4b5fd; transition: background .15s ease, color .15s ease; }
+.em-files .em-quiet { align-self: baseline; }
+.em-teach--end { margin-left: auto; }
 .em-teach:hover { color: #fff; background: rgba(139,92,246,0.22); }
 .em-teach:focus-visible { outline: 2px solid rgba(167,139,250,0.8); outline-offset: 2px; }
 .em-files { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; padding-left: 19px; font-size: 12px; line-height: 1.5; min-width: 0; }
@@ -1495,6 +1495,7 @@ body,
 .rc-open:hover { color: #fff; }
 /* a lesson: how far he is, the moment between two sections, the end */
 .ls { display: flex; flex-direction: column; gap: 16px; }
+.rp--full .ls { width: 100%; max-width: 720px; margin: 0 auto; padding-top: 14px; }
 .ls-head { display: flex; flex-direction: column; gap: 9px; }
 .ls-line { list-style: none; margin: 0; padding: 0; display: flex; gap: 4px; }
 .ls-seg { position: relative; flex: 1; height: 3px; border-radius: 99px; background: rgba(255,255,255,0.12); transition: background .4s ease; }
@@ -1506,7 +1507,9 @@ body,
 .ls-title { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; color: rgba(255,255,255,0.82); }
 .ls-title em { margin-right: 8px; font-style: normal; font-weight: 500; font-variant-numeric: tabular-nums; color: rgba(255,255,255,0.5); }
 .ls .sd-point { font-size: 15.5px; transition: opacity .3s ease; }
-.ls .sd-point--told { opacity: .62; }
+.ls .sd-point--old { animation: none; } /* (written once, not again when it is no longer the newest) */
+.ls .sd-point--told { opacity: .6; }
+.ls .sd-input { flex-basis: 100%; }
 .ls .sd-point--told:hover, .ls .sd-point--told:focus-within { opacity: 1; }
 .ls-wait { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: rgba(255,255,255,0.65); }
 .ls-moment { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 30px 8px 22px; animation: rpIn .3s ease; }

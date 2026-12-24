@@ -28,7 +28,7 @@ export function momentOf(c: Course, step: LessonStep): { say: string; next: stri
   const miss = wrongs(s);
   const missed = "missed" in step && step.missed;
   const last = [...(s.progress?.results ?? [])].reverse().find(Boolean);
-  const say = missed ? "That one is hard. We'll come back to it another day." : !n ? "Okay, on we go." : !miss ? "You've got that." : last?.correct ? "There it is. You worked it out." : "Close. We'll look at that one again another day.";
+  const say = missed ? "That one is hard. We'll come back to it." : !n ? "Okay, on we go." : !miss ? "You've got that." : last?.correct ? "There it is. You worked it out." : "Close. We'll look at that one again later.";
   return { say, next: after ? `Next: ${part(after, c.i + 1)}` : "", good: !missed && n > 0 && (!miss || !!last?.correct) };
 }
 

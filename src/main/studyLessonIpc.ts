@@ -113,7 +113,7 @@ function start(k: Klass, from: Course["from"], tell: Tell): Promise<LessonReply>
   const plans = sectionsFor(sourceOf(k, from));
   const course: Course = { v: 1, from, i: 0, sections: plans.sections.map((s, n) => ({ title: s.title, key: s.key, status: n ? "todo" : "now", set: null, progress: null, retaught: 0 })) };
   bb("lesson", "start", { class: k.id, from: from.kind, sections: course.sections.length, general: plans.general });
-  if (course.sections.length > 1) tell.step(`${course.sections.length} short parts`);
+  if (course.sections.length > 1) tell.step(`${course.sections.length} short parts. First, ${course.sections[0].title}`);
   return new Promise((resolve) => {
     const setId = newId();
     let item: LibItem | null = null;
@@ -157,7 +157,8 @@ function once(id: string, f: () => Promise<LessonReply>): Promise<LessonReply> {
 }
 const inClass = (it: LibItem, set: ClassSet): LessonData["set"] => ({ ...set, id: newId(), ...(it.classId ? { classId: it.classId } : {}) });
 
-async function goOn(id: string): Promise<LessonReply> {
+/** `past`: it could not be told another way just now, so he goes on, and it stays a weak topic. */
+async function goOn(id: string, past = false): Promise<LessonReply> {
   const k = kept(id);
   if (!k) return GONE;
   const { course, progress } = k.d;
@@ -173,7 +174,8 @@ async function goOn(id: string): Promise<LessonReply> {
       return item ? { ok: true, item, step: "stay" } : FAILED;
     }
   }
-  const step = nextStep(course);
+  const told = nextStep(course);
+  const step: LessonStep = past && told.step === "again" ? { step: course.sections[at + 1] ? "next" : "finished", missed: true } : told;
   if (step.step === "stay") return { ok: true, item: k.it, step: "stay" };
   const done = (c: Course): Course => ({ ...c, sections: c.sections.map((s, n) => (n === at ? { ...s, status: "done" } : s)) });
   if (step.step === "finished") {
@@ -186,7 +188,7 @@ async function goOn(id: string): Promise<LessonReply> {
   const ready = again ? null : course.sections[to].set;
   const key = slot(id, course, to);
   const r = ready ? { ok: true as const, data: ready } : await section(k, to);
-  if (!r.ok) return r;
+  if (!r.ok) return again ? goOn(id, true) : r;
   const now = kept(id);
   if (!now) return GONE;
   if (now.d.course.i !== at || now.d.course.sections[at].retaught !== course.sections[at].retaught) return { ok: true, item: now.it, step: "stay" };

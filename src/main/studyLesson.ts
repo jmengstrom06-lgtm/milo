@@ -139,9 +139,10 @@ export async function makeSection(c: Course, i: number, d: SectionDeps): Promise
   const q: SetAsk = { ix: a.ix, request, mode: "learn", count: COUNT, topics: a.topics, weak: [], avoid: a.avoid };
   const finish = (x: ClassSet): ClassSet => ({ ...x, say: openingOf(c, i, !!s.set, !a.ix), lesson: x.lesson && { points: x.lesson.points.slice(0, MOST_POINTS) } });
   const r = await makeClassSet(q, { ...d, grown: undefined, taught: d.taught && ((x) => d.taught!(finish(x))) });
-  if (!r.ok || r.data.lesson || !a.ix) return r.ok ? { ok: true, data: finish(r.data) } : r;
-  // not one point of the pages held: the idea is told from what every textbook says
+  if (r.ok ? r.data.lesson || !a.ix : !a.ix) return r.ok ? { ok: true, data: finish(r.data) } : r;
+  // not one point of the pages held (or no question): the idea is told from what every textbook says
   const plain = await makeClassSet({ ...q, ix: null }, { ...d, grown: undefined, taught: undefined });
+  if (!r.ok) return plain.ok ? { ok: true, data: { ...finish(plain.data), say: openingOf(c, i, !!s.set, true) } } : r;
   return { ok: true, data: finish({ ...r.data, lesson: plain.ok && plain.data.lesson ? { points: plain.data.lesson.points.map((p) => ({ ...p, src: null })) } : null }) };
 }
 /** What he says before the first point. */
@@ -151,7 +152,7 @@ function openingOf(c: Course, i: number, again: boolean, general: boolean): stri
   const n = c.sections.length;
   const { title } = c.sections[i];
   if (i) return `Now ${/^Part \d+$/.test(title) ? title.toLowerCase() : title}.${from}`;
-  return n > 1 ? `We'll take this in ${n} short parts. ${/^Part \d+$/.test(title) ? "" : `First, ${title}.`}${from}`.trim() : `Let's go through it, one idea at a time.${from}`;
+  return n > 1 ? `${n} short parts. ${/^Part \d+$/.test(title) ? "" : `First, ${title}.`}${from}`.trim() : `Let's go through it, one idea at a time.${from}`;
 }
 
 /** More questions for section `i`: another example after a miss (`missed`), or the ones that never came. */
