@@ -98,10 +98,17 @@ const EXAM = new RegExp(
     `\\b(?:my|the|our|this|next|upcoming|that)\\b(?:\\s+[\\w-]+){0,2}?\\s+(?:(?:exam|midterm)s?\\b(?! (?:paper|project|essay)s?\\b)|final(?: exam\\b|${THEN}))`,
     `\\b(?:my|the|our|this|next|upcoming|that)\\s+(?:(?:next|upcoming|practice)\\s+)?tests?${THEN}`,
     `\\b(?:exam|midterm|final|(?<=^\\s*|\\b(?:an?|practice|my|the)\\s+)test) (?:prep|review|tomorrow|tonight|on ${DAYS})\\b`,
+    `\\btests? on (?:the \\d|${DAYS}\\b)`,
     `\\b(?:exam|midterm|test)\\s*#?\\s*\\d{1,2}\\b`,
   ].join("|"),
   "gi",
 );
+/** "My accounting test" is the test of the accounting class: read as "my test". */
+function ownTest(request: string, k: Klass): string {
+  const own = topicKey(`${k.name} ${k.code} ${k.subject}`).split(" ").filter((w) => w.length > 2 && !SMALL.has(w));
+  const is = (w: string) => own.includes(w) || (w.replace(/s$/, "").length > 2 && own.some((o) => o.startsWith(w.replace(/s$/, ""))));
+  return request.replace(/\bmy((?:\s+[\w-]+){1,3})\s+(tests?)\b/gi, (m, between: string, test: string) => (topicKey(between).split(" ").every((w) => is(w) || SMALL.has(w) || /^(?:\d+|class|next|practice)$/.test(w)) ? `my ${test}` : m));
+}
 const saysExam = (s: string) => s.search(EXAM) >= 0;
 const COUNT: Record<string, string> = { one: "1", two: "2", three: "3", four: "4", five: "5" };
 /** The exams a request calls by name: "Exam 3", "the final". */
@@ -186,7 +193,8 @@ export type ClassRoad =
 
 /** Which way a study request goes. Nothing is sent before `go`. */
 export function classRoad(q: { k: Klass | null; request: string; mode: Mode; count: number; weak: string[]; keys: string[]; /** the window's name for this set */ id?: string }): ClassRoad {
-  const { k, request, keys } = q;
+  const { k, keys } = q;
+  const request = k ? ownTest(q.request, k) : q.request;
   const said = ownWords(request);
   const map = k ? loadMap(k.id) : null;
   if (!keys.length && meansScreen(said, map?.topics.map((t) => t.name))) return { road: "today", tried: false, screen: "sure" };
@@ -227,7 +235,7 @@ export function classRoad(q: { k: Klass | null; request: string; mode: Mode; cou
           else if (s.items.length > shown) o.more?.({ id, items: s.items.slice(shown), done: false });
           shown = s.items.length;
         };
-        void makeClassSet({ ix, request, mode: q.mode, count: q.count, topics, exam, weak: q.weak }, { ...itemDeps(k, o.left), step: (line) => o.step?.(line, id), ...(o.more ? { grown } : {}) }).then((r) => {
+        void makeClassSet({ ix, request: q.request, mode: q.mode, count: q.count, topics, exam, weak: q.weak }, { ...itemDeps(k, o.left), step: (line) => o.step?.(line, id), ...(o.more ? { grown } : {}) }).then((r) => {
           if (!shown) return resolve(r.ok ? mine(r.data) : r);
           // it is open already: what is there stays, whatever became of the rest
           const n = r.ok ? r.data.items.length : shown;
