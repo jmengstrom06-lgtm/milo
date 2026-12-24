@@ -33,9 +33,10 @@ const numbers = (x: unknown) => Array.isArray(x) && x.every(number);
 const FROM = ["syllabus", "quiz", "calendar", "announcement", "file", "student"];
 const isSaid = (s: any) => !!s && FROM.includes(s.from) && text(s.quote);
 const isExam = (e: any) => text(e.name) && day(e.date) && (e.dateFrom === null || FROM.includes(e.dateFrom)) && (e.weight === null || number(e.weight)) && numbers(e.units) && text(e.unitWord) && typeof e.cumulative === "boolean" && (e.label === undefined || text(e.label)) && (e.d2l === undefined || day(e.d2l));
-const isTopic = (t: any) => text(t.key) && text(t.name) && text(t.detail) && numbers(t.units) && isSaid(t.said) && typeof t.covered === "boolean" && list(t.files, (f) => text(f.key) && text(f.title) && text(f.url) && list(f.pieces, text));
+const isStands = (s: any) => !!s && text(s.read) && text(s.line) && list(s.heard, text) && text(s.day);
+const isTopic = (t: any) => (t.mentioned === undefined || list(t.mentioned, (f) => text(f.key) && text(f.title) && text(f.url))) && text(t.key) && text(t.name) && text(t.detail) && numbers(t.units) && isSaid(t.said) && typeof t.covered === "boolean" && list(t.files, (f) => text(f.key) && text(f.title) && text(f.url) && list(f.pieces, text));
 const isMap = (m: any): m is ExamMap =>
-  !!m && m.v === 1 && text(m.classId) && number(m.at) && number(m.newsAt) && ["", "exam", "date", "chapters"].includes(m.ask) && [undefined, "off", "unread"].includes(m.blind) && list(m.files, text) && list(m.news, text) && list(m.topics, isTopic) && (m.exam === null || (!!m.exam && isExam(m.exam))) && (!m.hint || (isSaid(m.hint) && text(m.hint.guess))) && (!m.source || isSaid(m.source)) && [undefined, true, false].includes(m.confirmed) && (m.reading === undefined || text(m.reading));
+  !!m && m.v === 1 && text(m.classId) && number(m.at) && number(m.newsAt) && ["", "exam", "date", "chapters"].includes(m.ask) && [undefined, "off", "unread"].includes(m.blind) && list(m.files, text) && list(m.news, text) && list(m.topics, isTopic) && (m.exam === null || (!!m.exam && isExam(m.exam))) && (!m.hint || (isSaid(m.hint) && text(m.hint.guess))) && (!m.source || isSaid(m.source)) && [undefined, true, false].includes(m.confirmed) && [undefined, true, false].includes(m.dayOk) && (!m.day || isSaid(m.day)) && (m.stands === undefined || isStands(m.stands));
 const isSources = (s: any): s is Sources =>
   !!s && text(s.syllabus) && list(s.calendar, (e) => text(e.title) && text(e.end)) && list(s.quizzes, (q) => text(q.name) && (q.due === null || text(q.due)) && (q.about === undefined || text(q.about))) && list(s.announcements, (a) => text(a.title) && text(a.text)) && list(s.graded, text);
 /** The student's answers that can be read. */
@@ -45,6 +46,9 @@ function saidOf(x: unknown): StudentSaid {
   for (const k of ["exam", "date", "covers"] as const) if (text(s[k])) out[k] = s[k];
   if (list(s.skip, text)) out.skip = s.skip as string[];
   if (s.ok === true) out.ok = true;
+  if (s.dayOk === true) out.dayOk = true;
+  if (isStands(s.since)) out.since = s.since as StudentSaid["since"];
+  if (text(s.day)) out.day = s.day;
   return out;
 }
 function load(classId: string): Kept {
@@ -78,7 +82,7 @@ const examOf = (m: ExamMap | null) => (m?.exam ? examKey(m.exam.name) : "");
 export function forgetMapFiles(classId: string): void {
   const m = loadMap(classId);
   if (!m) return;
-  saveMap({ ...m, topics: m.topics.filter((t) => t.said.from !== "file").map((t) => ({ ...t, files: [], covered: false })), files: [], news: [], newsAt: 0, blind: "off" });
+  saveMap({ ...m, topics: m.topics.filter((t) => t.said.from !== "file").map((t) => ({ ...t, files: [], covered: false, mentioned: [] })), files: [], news: [], newsAt: 0, blind: "off" });
   make(classId, "off"); // (a chapter that a folder gave its name is a number again)
 }
 onFilesOff(forgetMapFiles);
@@ -114,10 +118,17 @@ function make(classId: string, how?: "off" | "unread"): ExamMap | null {
     const { date: _over, ...rest } = said;
     said = rest;
   }
-  // what was right has changed since: the yes is over
-  if (said.ok && !m.confirmed) {
-    const { ok: _over, ...rest } = said;
-    said = rest;
+  // a yes is kept with what it was a yes to, and ends with it
+  said = { ...said };
+  if (m.confirmed) said.since ??= m.stands;
+  else {
+    delete said.ok;
+    if (!said.covers) delete said.since;
+  }
+  if (said.dayOk && m.dayOk) said.day ??= m.stands?.day;
+  else {
+    delete said.dayOk;
+    delete said.day;
   }
   if (!k.sources || k.sources.holes || how === "unread") m = { ...m, at: 0 }; // old from the start: it is made again as soon as it can be
   keep(classId, { map: m, said, been, saidFor: Object.keys(said).length ? examOf(m) : "" });
@@ -177,7 +188,7 @@ async function refresh(portal: string, k: ClassRef, o: RefreshOpts): Promise<Ref
   const t0 = Date.now();
   const turn = removed.get(k.id) ?? 0;
   const gone = () => (removed.get(k.id) ?? 0) !== turn;
-  const empty: ExamMap = { v: 1, classId: k.id, at: 0, exam: null, topics: [], hint: null, confirmed: false, ask: "", files: [], news: [], newsAt: 0 };
+  const empty: ExamMap = { v: 1, classId: k.id, at: 0, exam: null, topics: [], hint: null, confirmed: false, dayOk: false, ask: "", files: [], news: [], newsAt: 0 };
   const had = load(k.id);
   const files = classFilesOn(k.id) ? indexClass(portal, k, { progress: o.progress }) : null;
   files?.catch(() => {}); // (looked at below)
