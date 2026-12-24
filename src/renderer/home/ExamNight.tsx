@@ -18,6 +18,7 @@ export default function ExamNight({
   sets,
   hidden,
   outfit,
+  weak,
   onSend,
   onShowAll,
 }: {
@@ -27,6 +28,8 @@ export default function ExamNight({
   sets: number;
   hidden: number;
   outfit: FrogOutfit;
+  /** the topic today's plan starts with */
+  weak?: string;
   onSend: (text: string) => void;
   onShowAll: () => void;
 }) {
@@ -49,7 +52,7 @@ export default function ExamNight({
     [notes]
   );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const plan = useMemo(() => planTonight(Date.now(), examAt), [examAt, Math.floor(now / 300e3)]);
+  const plan = useMemo(() => planTonight(Date.now(), examAt, weak), [examAt, weak, Math.floor(now / 300e3)]);
   const course = exam.course;
 
   return (

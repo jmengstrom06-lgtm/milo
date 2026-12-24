@@ -3,6 +3,7 @@
 
 import { KitIcon } from "./icons";
 import { KIT_APPS, type KitApp } from "./types";
+import { ON_SCREEN } from "../onScreen";
 
 const BTN = 64; // button size
 const MIN_R = 126; // closest the ring gets to Milo
@@ -72,7 +73,7 @@ export default function KitRing({
 }) {
   const L = ringLayout(center, window.innerWidth, window.innerHeight);
   return (
-    <div className="kit-ring" onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className={ON_SCREEN.apps} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <button className="kit-ring__scrim" onClick={onClose} aria-label="Close" />
       {KIT_APPS.map((a, k) => (
         <button

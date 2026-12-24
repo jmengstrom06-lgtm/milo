@@ -19,8 +19,28 @@ export type StudyItem = {
   hint: string;
   steps: { say: string; write: string }[];
   graph: GraphSpec | null;
+  /** The page it is from, and how it was checked (main/studyItems.ts). A set that didn't look at class files has neither. */
+  src?: import("../../main/studyItems").Receipt | null;
+  checked?: import("../../main/studyItems").Checked;
+  /** In a learn set from a class: this one is solved for the student (none is: it starts with practice). */
+  worked?: boolean;
 };
-export type StudySet = { title: string; subject: string; items: StudyItem[]; say: string; lesson?: { points: { say: string; write: string }[] } | null };
+export type StudySet = {
+  title: string;
+  subject: string;
+  items: StudyItem[];
+  say: string;
+  lesson?: { points: ({ say: string; write: string } & Pick<StudyItem, "src" | "checked">)[] } | null;
+  /** Made from a class's files: a line when some questions didn't pass, the exam topics, and whose files they are. */
+  note?: string;
+  fromClass?: boolean;
+  topics?: string[];
+  classId?: string;
+  /** Which set later questions belong to (kit.onStudyMore). */
+  id?: string;
+};
+/** The page behind a receipt. */
+export type StudyPage = { ok: true; title: string; label: string; text: string; url: string };
 export type StudyMode = "worked" | "practice" | "cards" | "test" | "learn";
 export type Sketch = { title: string; say: string; graph: GraphSpec | null; svg?: string | null; image_prompt: string | null };
 export type Table = { title: string; columns: string[]; rows: (string | number)[][]; say: string; chart?: ChartPick | null };

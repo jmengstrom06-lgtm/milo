@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Mood } from "./Milo";
 import { sfx } from "./sfx";
+import { ON_SCREEN } from "./onScreen";
 
 // Lock-in mode: Milo studies with you. Drift to TikTok and he walks over to that window and knocks on it.
 // Stay gone and he covers it with a card that takes you straight back to your work, same app, same tab.
@@ -415,7 +416,7 @@ const LockIn = forwardRef<LockInHandle, { api: LockInApi; miloPos: Pos; onActive
   return (
     <>
       {intro && (
-        <div className="lk-intro">
+        <div className={ON_SCREEN.lockInStart}>
           <div className="lk-intro__vignette" />
           <div className="lk-intro__text">
             <div className="lk-intro__title">LOCKED IN</div>
@@ -428,7 +429,7 @@ const LockIn = forwardRef<LockInHandle, { api: LockInApi; miloPos: Pos; onActive
 
       {s && (
         <div
-          className={`lk-hud ${onBreak ? "lk-hud--break" : ""} ${state?.status === "distracted" && !onBreak && !graceLeft ? "lk-hud--warn" : ""}`}
+          className={`${ON_SCREEN.lockIn} ${onBreak ? "lk-hud--break" : ""} ${state?.status === "distracted" && !onBreak && !graceLeft ? "lk-hud--warn" : ""}`}
           style={{ left: Math.max(8, Math.min(window.innerWidth - 236, miloPos.x + MILO_W / 2 - 34)), top: Math.max(8, miloPos.y - 66) }}
           onMouseEnter={() => {
             api.hover(true);
@@ -497,7 +498,7 @@ const LockIn = forwardRef<LockInHandle, { api: LockInApi; miloPos: Pos; onActive
       )}
 
       {recap && (
-        <div className="lk-recap" onMouseEnter={() => api.hover(true)} onMouseMove={() => api.hover(true)} onMouseLeave={() => api.hover(false)}>
+        <div className={ON_SCREEN.lockInEnd} onMouseEnter={() => api.hover(true)} onMouseMove={() => api.hover(true)} onMouseLeave={() => api.hover(false)}>
           <div className="lk-recap__eyebrow">{recap.completed ? "Session complete" : "Session ended"}</div>
           <div className="lk-recap__title">{recap.topic ? `Locked in on ${recap.topic}` : "Locked in"}</div>
           <div className="lk-recap__grid">

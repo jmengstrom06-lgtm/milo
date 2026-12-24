@@ -89,6 +89,9 @@ export function saveItem(input: Partial<LibItem> & { app: LibApp; data: unknown 
     persist();
     return items[i];
   }
+  // A study set is only saved again to keep the student's place in it. Deleted meanwhile (here or on another Mac):
+  // it stays deleted, it doesn't come back as a new, unfiled copy.
+  if (input.id && input.app === "study") return null;
   const item: LibItem = {
     id: `${input.app[0]}${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     classId: input.classId ?? null,
@@ -131,6 +134,14 @@ export function deleteItem(id: string): boolean {
   return true;
 }
 
+/** What comes over an item that is there, from a window or from another Mac, looked at before it is kept
+ *  (studyLessonIpc.ts: main writes to a lesson too, the window's copy can be older, and an older Milo knows no lessons). */
+type Said = { title?: string; data?: unknown };
+let mend: (cur: LibItem, said: Said) => Said = (_cur, said) => said;
+let mendRow: (cur: LibItem | undefined, row: LibItem) => LibItem = (_cur, row) => row;
+export const onWindowSave = (fn: typeof mend) => void (mend = fn);
+export const onRowIn = (fn: typeof mendRow) => void (mendRow = fn);
+
 // ---- sync ----
 export type SyncRow = { id: string; updated: number; deleted?: boolean; data?: unknown };
 /** Everything here, plus remembered deletes, in sync's shape. */
@@ -142,6 +153,7 @@ export function applyLibraryRows(rows: SyncRow[]): number {
   const items = all();
   let n = 0;
   for (const r of rows) {
+    if (r.id.startsWith("sm2:")) continue; // study memory rides on the same kind (studyStore.ts): not a library item, also when deleted
     const i = items.findIndex((x) => x.id === r.id);
     if (i >= 0 && items[i].updated >= r.updated) continue;
     if (r.deleted) {
@@ -153,7 +165,7 @@ export function applyLibraryRows(rows: SyncRow[]): number {
     const d = r.data as Partial<LibItem> | null;
     if (!d || !APPS.includes(d.app as LibApp)) continue;
     if (tombstones().some((t) => t.id === r.id && t.at >= r.updated)) continue; // deleted here after that edit
-    const item: LibItem = { id: r.id, classId: d.classId ?? null, app: d.app as LibApp, title: String(d.title ?? "Untitled"), created: Number(d.created) || r.updated, updated: r.updated, data: d.data };
+    const item = mendRow(items[i], { id: r.id, classId: d.classId ?? null, app: d.app as LibApp, title: String(d.title ?? "Untitled"), created: Number(d.created) || r.updated, updated: r.updated, data: d.data });
     if (i >= 0) items[i] = item;
     else items.push(item);
     n++;
@@ -191,8 +203,12 @@ export function unfileMissing(classIds: string[]) {
   if (changed) persist();
 }
 
+
 export function registerLibrary() {
-  ipcMain.handle("lib:save", (_e, item) => saveItem(item));
+  ipcMain.handle("lib:save", (_e, item) => {
+    const cur = item?.id && item.app === "study" ? all().find((x) => x.id === item.id) : undefined;
+    return saveItem(cur ? { ...item, ...mend(cur, item) } : item);
+  });
   ipcMain.handle("lib:list", (_e, f) => listItems(f ?? {}));
   ipcMain.handle("lib:move", (_e, id: string, classId: string | null) => moveItem(String(id), classId ? String(classId) : null));
   ipcMain.handle("lib:delete", (_e, id: string) => deleteItem(String(id)));

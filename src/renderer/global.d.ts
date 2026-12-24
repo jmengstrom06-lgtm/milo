@@ -40,6 +40,9 @@ declare global {
   type MiloSpec = { parts: { heading: string; words: number }[]; totalWords: number; minSources: number; scholarly: boolean; choices: { id: string; question: string; options: string[]; pick: number }[]; questions: { id: string; question: string; hint: string; part: string }[]; checks: string[]; aiPolicy: string; usedSyllabus: boolean };
   type MiloClassAction = { kind: "none" } | { kind: "forecast"; course: string; letter: string; exam: string } | { kind: "open"; course: string; page: string } | { kind: "discussion"; course: string; topic: string } | { kind: "quiz_prep"; course: string; quiz: string };
   type MiloClassesResult = { ok: true; answer: string; rows: { label: string; value: string; note?: string }[]; course: string; action: MiloClassAction; url?: string } | { ok: false; text: string; signin?: boolean };
+  type StudyMapReply = { ok: true; map: import("../main/examMap").ExamMap | null; on: boolean; first: boolean; line: string; site: string; mine: { key: string; title: string }[]; skipped: string[]; offline?: true } | { ok: false; text: string };
+  type StudyLessonReply = { ok: true; item: import("./kit/types").LibItem; step?: "stay" | "again" | "next" | "finished"; missed?: boolean; /** its questions follow on onStudyMore */ growing?: true; /** there was one already */ resumed?: true } | { ok: false; text: string };
+  type StudyTodayReply = ({ ok: true } & import("../main/studyToday").Look) | { ok: false; text: string };
   type MiloDraft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[] };
   type MiloDraftResult =
     | { ok: true; draft: MiloDraft; course: string; topic: string; prompt: string; due: string | null; req: { minWords: number; replies: number }; already: boolean; repliesOnly?: boolean; url: string; voice: boolean; classNote?: string }
@@ -156,11 +159,12 @@ declare global {
         counts: () => Promise<Record<string, Record<import("./kit/types").LibApp, number>>>;
       };
       kit: {
-        mastery: () => Promise<Record<string, { right: number; wrong: number; last: number }>>;
-        study: (request: string, mode: import("./kit/types").StudyMode, count: number, context?: string) => Promise<import("./kit/types").Res<import("./kit/types").StudySet>>;
-        check: (item: { prompt: string; answer: string; skill?: string }, answer: string) => Promise<import("./kit/types").Res<{ correct: boolean; feedback: string }>>;
-        mark: (skill: string, correct: boolean) => Promise<boolean>;
-        weak: () => Promise<{ skill: string; right: number; wrong: number; last: number }[]>;
+        /** This class's topics, by topicKey (main/topicKey.ts). */
+        mastery: () => Promise<Record<string, { name: string; right: number; wrong: number; mastery: number | null; due: number; missed: boolean }>>;
+        study: (request: string, mode: import("./kit/types").StudyMode, count: number, context?: string, /** topics: topic keys of the Exam Map. id: the name this set goes by. stop: the student left the request with this id */ extra?: { topics?: string[]; id?: string; stop?: string }) => Promise<import("./kit/types").Res<import("./kit/types").StudySet & { /** opened early: the rest comes on onStudyMore */ growing?: true }>>;
+        check: (item: { id?: string; prompt: string; answer: string; skill?: string }, answer: string) => Promise<import("./kit/types").Res<{ correct: boolean; feedback: string }>>;
+        mark: (skill: string, correct: boolean, item?: string) => Promise<boolean>;
+        weak: () => Promise<{ skill: string; right: number; wrong: number; mastery: number | null; due: number }[]>;
         sketch: (request: string, context?: string) => Promise<import("./kit/types").Res<import("./kit/types").Sketch>>;
         image: (prompt: string) => Promise<{ ok: true; b64: string } | { ok: false; text: string }>;
         hasImages: () => Promise<boolean>;
@@ -195,7 +199,47 @@ declare global {
           | { ok: false; text: string }
         >;
         guideToDocs: (noteId: string) => Promise<{ ok: true; url: string; text: string } | { ok: false; text: string }>;
+        /** While kit.study works: "Writing questions", and for which set. */
+        onStudyProgress: (fn: (t: string, id: string) => void) => () => void;
+        /** Questions for a set that was opened early (its `id`). `done`: these are the last. */
+        onStudyMore: (fn: (m: import("../main/classSet").More) => void) => () => void;
         onGuideProgress: (fn: (t: string) => void) => () => void;
+        /** "Use my class files for studying", per class. `first`: Milo has not used them yet, so he says once that he does. */
+        studyFiles: (classId: string) => Promise<{ ok: true; on: boolean; first: boolean; files: number; unreadable: { title: string; why: string }[]; /** read only in part: "only the first 300 of 400 pages" */ cut: { title: string; read: number; of: number; text: string }[]; at: number } | { ok: false; text: string }>;
+        setStudyFiles: (classId: string, on: boolean) => Promise<{ ok: true; on: boolean } | { ok: false; text: string }>;
+        /** Read what is new in the class's files. Off or offline: nothing was read, nothing was lost. */
+        studyIndex: (classId: string, portal: string) => Promise<{ ok: true; files: number; unreadable: number; more: number; added: string[]; changed: string[]; removed: string[]; at: number } | { ok: true; off: true } | { ok: true; offline: true } | { ok: false; text: string }>;
+        /** The Exam Map of a class (main/examMap.ts), from this Mac, at once. `site`: the school's D2L, the only place its
+         *  files may open. `mine`: files the student added. `skipped`: keys of the topics they skipped. */
+        studyMap: (classId: string) => Promise<StudyMapReply>;
+        refreshStudyMap: (classId: string, portal: string) => Promise<StudyMapReply>;
+        sayStudyMap: (classId: string, said: import("../main/examMap").StudentSaid) => Promise<StudyMapReply>;
+        addStudyFile: (classId: string) => Promise<{ ok: true; added: string[]; problems: { name: string; why: string }[] } | { ok: false; text: string }>;
+        removeStudyFile: (classId: string, key: string) => Promise<{ ok: true } | { ok: false; text: string }>;
+        /** The page behind a receipt, from this Mac. */
+        studyPiece: (classId: string, pieceId: string) => Promise<import("./kit/types").StudyPage | { ok: false; text: string }>;
+        /** Today's 10 (main/studyToday.ts). `due`: what the window already knows is due. `building`: today's set is being made. */
+        studyToday: (portal: string, due?: { title: string; course: string; due_iso?: string; kind?: string }[]) => Promise<StudyTodayReply>;
+        /** Today's questions for one class; the rest of them follow on onStudyTodayMore under the set's `id`. */
+        startStudyToday: (classId: string, size?: number) => Promise<import("./kit/types").Res<import("./kit/types").StudySet & { id: string; classId: string; growing?: true }>>;
+        /** The student is on question `at` of the open set `id`: near its end the next ones are made. */
+        studyTodayAt: (classId: string, id: string, at: number) => Promise<unknown>;
+        onStudyTodayMore: (fn: (m: import("../main/classSet").More) => void) => () => void;
+        /** A lesson from a study guide or an exam topic (main/studyLessonIpc.ts): start one, go on after a section, start it
+         *  over, or one more example after question `another` was missed. The item is the library item, saved. */
+        studyLesson: {
+          (q: { classId: string; from: { kind: "topic" | "guide"; id: string; title: string } } | { id: string; over?: boolean }): Promise<StudyLessonReply>;
+          /** `ahead`: nobody pressed for it yet; none when the AI budget is low. */
+          (q: { id: string; another: string; ahead?: boolean }): Promise<{ ok: true; items: import("./kit/types").StudyItem[] } | { ok: false; text: string }>;
+          /** Does Today's 10 have a plan for its class? */
+          (q: { id: string; planned: true }): Promise<{ ok: true; planned: boolean } | { ok: false; text: string }>;
+        };
+        /** The lesson to go on with, of one class or of all (null). */
+        studyLessonResume: (classId: string | null) => Promise<{ ok: true; lesson: import("../main/lessonPlace").Resume | null } | { ok: false; text: string }>;
+        /** How the exam went; null: skipped. */
+        studyScore: (classId: string, exam: string, score: number | null) => Promise<{ ok: true; line: string } | { ok: false; text: string }>;
+        studyReady: (classId: string) => Promise<{ ok: true; ready: import("../main/studyPlan").Ready[]; estimate: import("../main/studyPlan").Estimate } | { ok: false; text: string }>;
+        onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => () => void;
         parseClasses: (text: string, useScreen: boolean) => Promise<import("./kit/types").Res<{ classes: { name: string; code?: string; subject: import("./kit/types").Subject }[]; say: string }>>;
       };
       log: (src: string, ev: string, data?: Record<string, unknown>) => void;
@@ -315,14 +359,15 @@ declare global {
       home: {
         open: () => Promise<void>;
         route: (text: string) => void;
-        action: (a: { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } }) => void;
+        action: (a: { kind: "together" | "do" | "do_submit" | "teach"; item: { title: string; course: string; due: string } } | { kind: "study_today"; classId: string; size?: number } | { kind: "study_lesson"; id: string; over?: boolean } | { kind: "study_lesson"; classId: string; topic: string }) => void;
         talk: () => void;
         grades: (portal: string, fresh?: boolean) => Promise<{ name: string; grade: number | null }[]>;
         onEcho: (fn: (e: { kind: string; payload: unknown }) => void) => () => void;
         onD2lState: (fn: (s: { ok: boolean }) => void) => () => void;
         echo: (kind: string, payload: unknown) => void;
         onRouteText: (fn: (text: string) => void) => () => void;
-        onAction: (fn: (a: { kind: string; item: { title: string; course: string; due: string } }) => void) => () => void;
+        /** (classId and size: with "study_today"; id and over, or classId and topic: with "study_lesson". Those have no item.) */
+        onAction: (fn: (a: { kind: string; item: { title: string; course: string; due: string }; classId?: string; size?: number; id?: string; over?: boolean; topic?: string }) => void) => () => void;
       };
       lecture: {
         start: (said: string, confirmed?: boolean) => Promise<{ id: string; course: string; startedAt: number; blocked?: "class" | "paused" | "ask"; classId?: string | null }>;

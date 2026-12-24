@@ -1,13 +1,38 @@
 import katex from "katex";
 
+/** Is what stands between two dollar signs math, and not two amounts of money ("$6 now and $8 later")? What begins with a
+ *  number is money unless it is a number or a formula from sign to sign; plain words between spaces are no math either. */
+function isMath(body: string, after: string): boolean {
+  const words = body.replace(/\\(?:text|mathrm|textbf|operatorname)\s*\{[^{}]*\}|\\[a-zA-Z]+/g, "");
+  if (/^\s*[\d.]/.test(body)) return !/^\s|\s$/.test(body) && !/\d/.test(after) && !/[a-zA-Z]{2,}|[-+*/=(,]$/.test(words) && words.split("(").length === words.split(")").length;
+  return !/^\s/.test(body) || /[=+\-*/^_<>\\]/.test(body) || !/[a-zA-Z]{3,}/.test(words);
+}
+/** Text in stretches of plain words and $...$ math. A dollar sign is also money, and "\$" always is. (pure) */
+export function splitMath(text: string): { math: boolean; s: string }[] {
+  const out: { math: boolean; s: string }[] = [];
+  const plain = (s: string) => s && out.push({ math: false, s: s.replace(/\\\$/g, "$") });
+  let from = 0;
+  const open = /(?<!\\)\$/g;
+  for (let m = open.exec(text); m; m = open.exec(text)) {
+    const body = /^(?:\\[^]|[^$\\])+(?=\$)/.exec(text.slice(m.index + 1))?.[0];
+    if (!body) continue;
+    const end = m.index + body.length + 2;
+    if (!isMath(body, text[end] ?? "")) continue;
+    plain(text.slice(from, m.index));
+    out.push({ math: true, s: body });
+    from = open.lastIndex = end;
+  }
+  plain(text.slice(from));
+  return out;
+}
+
 // Renders text where math is wrapped in $...$ (inline LaTeX).
 export default function MathText({ text, className }: { text: string; className?: string }) {
-  const parts = text.split(/(\$[^$]+\$)/g).filter(Boolean);
   return (
     <span className={className}>
-      {parts.map((p, i) => {
-        if (p.startsWith("$") && p.endsWith("$") && p.length > 2) {
-          const html = katex.renderToString(p.slice(1, -1), { throwOnError: false, displayMode: false });
+      {splitMath(text).map(({ math, s: p }, i) => {
+        if (math) {
+          const html = katex.renderToString(p, { throwOnError: false, displayMode: false });
           return <span key={i} dangerouslySetInnerHTML={{ __html: html }} />;
         }
         // **bold** in plain text
@@ -47,10 +72,10 @@ function plainMath(inner: string, voice: boolean): string {
 
 // Plain text version (for clipboard / screen text): \mu -> μ.
 export function stripMath(text: string) {
-  return text.replace(/\$([^$]+)\$/g, (_m, inner: string) => plainMath(inner, false));
+  return splitMath(text).map((p) => (p.math ? plainMath(p.s, false) : p.s)).join("");
 }
 
 // For Milo's voice: \mu -> "mu", \frac{a}{b} -> "a over b", so no symbol is silently dropped.
 export function speakMath(text: string) {
-  return text.replace(/\$([^$]+)\$/g, (_m, inner: string) => plainMath(inner, true)).replace(/\s+([?.,!])/g, "$1").replace(/\s{2,}/g, " ");
+  return splitMath(text).map((p) => (p.math ? plainMath(p.s, true) : p.s)).join("").replace(/\s+([?.,!])/g, "$1").replace(/\s{2,}/g, " ");
 }

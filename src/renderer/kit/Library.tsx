@@ -7,6 +7,7 @@ import Drawing from "./Drawing";
 import Graph from "./Graph";
 import { KitIcon } from "./icons";
 import { resolveClass } from "../../main/classResolve";
+import { lessonIn } from "../../main/lessonPlace";
 import type { ClassStore, GraphSpec, Klass, KitApp, LibApp, LibItem, Note, Plan, Sketch, StudySet, Table } from "./types";
 
 export type LibFilter = LibApp | "notes" | "all";
@@ -126,6 +127,16 @@ export function Thumb({ item }: { item: LibItem }) {
   }
   if (item.app === "study") {
     const d = item.data as { set: StudySet; mode: string };
+    const course = lessonIn(item.data)?.course;
+    if (course) {
+      const done = course.sections.filter((s) => s.status === "done").length;
+      return (
+        <div className="lib-thumb lib-thumb--study">
+          <b>{done}/{course.sections.length}</b>
+          <span>lesson</span>
+        </div>
+      );
+    }
     const n = d?.set?.items?.length ?? 0;
     const kind = d?.mode === "cards" ? "flashcards" : d?.mode === "test" ? "test questions" : d?.mode === "learn" ? "lesson + practice" : n === 1 ? "worked problem" : "problems";
     return (
@@ -173,7 +184,11 @@ export default function Library({
     window.milo.lib.list({ classId: "all" }).then(setItems).catch(() => {});
     window.milo.kit.notes().then(setNotes).catch(() => {});
   };
-  useEffect(reload, []);
+  useEffect(() => {
+    reload();
+    // something came in from another Mac: a tap must open the newest copy (a study set carries the student's place)
+    return window.milo.onSyncNow((changed) => changed.includes("library") && reload());
+  }, []);
 
   const klass = (id: string | null) => classes.classes.find((c) => c.id === id) ?? null;
   const inClass = (r: Row) =>
@@ -368,7 +383,9 @@ export function SavedPill({ classes, classId, onMove, fresh }: { classes: Klass[
 export function RecentShelf({ app, cls, onOpen, onAll }: { app: LibApp; cls: Klass | null; onOpen: (item: LibItem) => void; onAll: () => void }) {
   const [items, setItems] = useState<LibItem[]>([]);
   useEffect(() => {
-    window.milo.lib.list({ classId: cls ? cls.id : "all", app }).then((xs) => setItems(xs.slice(0, 6))).catch(() => {});
+    const load = () => void window.milo.lib.list({ classId: cls ? cls.id : "all", app }).then((xs) => setItems(xs.slice(0, 6))).catch(() => {});
+    load();
+    return window.milo.onSyncNow((changed) => changed.includes("library") && load()); // as in Library above
   }, [app, cls?.id]);
   if (!items.length) return null;
   return (
