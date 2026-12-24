@@ -18,34 +18,36 @@ import { within } from "./verify";
 /** The longest the student waits for one step of the AI. A check that takes longer did not come: the item says it was
  *  not double-checked. */
 const STEP_MS = 30_000;
-/** Questions one writer makes at most, so that he is done well inside that time, and writers at the same time. */
-const EACH = 4;
-const WRITERS = 5;
+/** One writer for up to 6 questions, two for up to 12, then one for every 8: each is a call that carries the pages. */
+const writersFor = (count: number) => (count <= 6 ? 1 : count <= 12 ? 2 : Math.ceil(count / 8));
+/** A writer of many questions needs longer than one step gets. */
+const writeMs = (count: number) => Math.max(STEP_MS, 5000 * count);
 
-/** One set, several writers at once: the first makes the two questions the student starts with (or the lesson and its
- *  example), so those are there long before the last one is. Each gets pages of its own when there are enough. (pure) */
+/** One set, several writers at once when it is big. In a practice set the first one makes only a few, so the student can
+ *  start long before the last question is there. Each gets pages of its own when there are enough. (pure) */
 export function shares(q: WriteAsk): (WriteAsk & { share?: { n: number; of: number } })[] {
-  const lead = q.mode === "learn" ? 1 : 2;
-  if (q.count <= (q.mode === "learn" ? 1 : 3)) return [q];
+  const of = writersFor(q.count);
+  if (of === 1) return [q];
+  const lead = q.mode === "practice" ? Math.max(2, q.count - 8 * (of - 1)) : Math.ceil(q.count / of);
   const rest = q.count - lead;
-  const more = Math.min(WRITERS - 1, Math.ceil(rest / EACH));
-  const counts = [lead, ...Array.from({ length: more }, (_, i) => Math.floor(rest / more) + (i < rest % more ? 1 : 0))];
-  const own = q.material.length >= 2 * counts.length;
+  const counts = [lead, ...Array.from({ length: of - 1 }, (_, i) => Math.floor(rest / (of - 1)) + (i < rest % (of - 1) ? 1 : 0))];
+  const own = q.material.length >= 2 * of;
   return counts.map((count, i) => ({
     ...q,
     count,
     ...(q.mode === "learn" && i ? { lesson: false, worked: false } : {}),
-    material: own ? q.material.filter((_, k) => k % counts.length === i) : q.material,
-    ...(own ? {} : { share: { n: i + 1, of: counts.length } }),
+    material: own ? q.material.filter((_, k) => k % of === i) : q.material,
+    ...(own ? {} : { share: { n: i + 1, of } }),
   }));
 }
 
-/** The real calls behind makeClassSet for one class. (studyToday.ts makes its sets with them too.) */
-export function itemDeps(k: Klass): ItemDeps {
+/** The real calls behind makeClassSet for one class. (studyToday.ts makes its sets with them too.) `left`: the
+ *  student went on to something else. */
+export function itemDeps(k: Klass, left: () => boolean = () => false): ItemDeps {
   const allowed = () => classFilesOn(k.id) && !!classById(k.id);
   const late: ApiErr = { ok: false, text: "That took too long. Try again." };
   /** `still`: these words may not go out a second time once the switch is off. */
-  const send = <T>(a: Ask, still: () => boolean): Promise<ApiOk<T> | ApiErr> => within(callTool<T>(a.body, a.tool, still), STEP_MS, late);
+  const send = <T>(a: Ask, still: () => boolean, ms = STEP_MS): Promise<ApiOk<T> | ApiErr> => within(callTool<T>(a.body, a.tool, still), ms, late);
   const slow = new Set<string>(); // one that ran out of time may still be running, and billing: it is not asked again
   /** The list in the tool's answer. (It came back cut off or empty: no line for anyone, so it is asked again.) */
   const rows = async <T>(a: Ask, prompts: string[], still: () => boolean): Promise<ApiOk<T[]> | ApiErr> => {
@@ -55,29 +57,30 @@ export function itemDeps(k: Klass): ItemDeps {
     return r.ok ? { ok: true, data: Array.isArray(r.data[a.tool]) ? r.data[a.tool] : [] } : r;
   };
   let material = false; // a general set carries no class words: the switch has no say in it
-  const still = () => !material || allowed();
+  const still = () => !left() && (!material || allowed());
   return {
     write: async (q, part) => {
       material = q.material.length > 0;
       const who = `${persona()}${classLine(k)}`;
       const all = await Promise.all(
-        shares(q).map(async (x): Promise<ApiOk<RawSet> | ApiErr> => {
-          const r = await send<RawSet>(writeAsk(x, who), still);
+        shares(q).map(async (x, i, xs): Promise<ApiOk<RawSet> | ApiErr> => {
+          const r = await send<RawSet>(writeAsk(x, who), still, writeMs(x.count));
           if (!r.ok) return r;
           if (!Array.isArray(r.data.items)) return { ok: false, text: "I got my wires crossed. Try again?" };
-          part?.(r.data);
+          part?.({ ...r.data, lead: xs.length === 1 || i === 0 });
           return r;
         }),
       );
       const came = all.flatMap((r) => (r.ok ? [r.data] : []));
       const bad = all.find((r): r is ApiErr => !r.ok);
       if (!came.length && bad) return bad;
-      return { ok: true, data: { ...came[0], lesson: came.find((c) => c.lesson)?.lesson, items: came.flatMap((c) => c.items), short: !!bad } };
+      return { ok: true, data: { ...came[0], lesson: came.find((c) => c.lesson)?.lesson, items: came.flatMap((c) => c.items), short: !!bad, lead: false } };
     },
     read: (q) => rows(readAsk(q.items), q.items.map((i) => i.prompt), still),
     same: (q) => rows(sameAsk(q.items), q.items.map((i) => i.prompt), still),
     math: (problem, answer, steps) => checkMath(problem, answer, undefined, undefined, problem, { steps, still }),
     allowed,
+    left,
     log: (ev, data) => bb("study", ev, { class: k.id, ...data }),
   };
 }
@@ -108,14 +111,25 @@ export function topicsAsked(m: ExamMap | null, request: string, keys: string[]):
   return other && examKey(other) !== examKey(m.exam.name) ? [] : m.topics;
 }
 
-/** Words that mean what is in front of the student right now. ("Chapter 6", "the slides" and "my notes" are looked for in
- *  the class's files first.) */
-const RIGHT_HERE =
-  /\b(?:screen(?:shot)?|on here|what'?s open|(?:have|got) open|looking at|clipboard|copied|pasted?|picture|photo|this|these|those|d2l|canvas)\b(?! (?:exam|midterm|final|test|quiz|week|weekend|class|course|chapter|unit|module|semester|term)s?\b)|\bthat\b(?=\s*(?:$|[.?!,]|page|slide|problem|question|one|section|pdf|doc|reading|article|chapter))|\b(?:the|from) page\b/i;
+/** "This" and "that" with what they may stand before and still not mean the screen: the exam, the class, the week, and a
+ *  chapter with its number. */
+const NOT_HERE = /\b(?:this|that|these|those)\s+(?:(?:next|coming|past|last|whole|upcoming)\s+)?(?:(?:[\w-]+\s+)?(?:exam|midterm|final|test)s?(?!\w)|(?:(?:class|course|week|weekend|month|semester|year)(?:'?s)?|term(?:'s)?)(?!\w)|(?:chapter|ch|unit|module|week|lecture|section)\.?\s*\d+)/gi;
+/** "problems that cover FIFO", "make sure that I ...": this "that" points at nothing. */
+const JOINS = /\b(?:problems?|questions?|cards?|flashcards?|examples?|things?|stuff|ones?|topics?|parts?|terms?|ideas?|concepts?|formulas?|costs?|methods?|words?|sets?|tests?|quiz(?:zes)?|exams?|everything|anything|something|all|so|sure|know|think|guess|[a-z]+s)\s+that\s+(?=\w)|\bthat\s+(?=(?:is|are|was|were|will|would|can|could|should|might|may|must|has|have|had|do|does|did|the|an?|i|you|we|he|she|it|they|my|your|our|there)\b)|\b(?:those|these)\s+(?=(?:who|that|which|of)\b)/gi;
+const POINTS = /\b(?:this|that|these|those)\b/i;
+/** What is open in front of the student, said in other words. */
+const OPEN_NOW = /\b(?:screen(?:shot)?|on here|what'?s open|(?:have|got|is) open|(?:looking at|watching)|clipboard|copied|pasted?|picture|photo|d2l|canvas|(?:the|from) page)\b/i;
+/** Is this about what is in front of the student right now, whatever his class's files hold? ("that video", "this one",
+ *  "my screen"; not "this exam", "this week", "problems that cover FIFO".) `topics`: the exam map's names, said in full. (pure) */
+export function meansScreen(request: string, topics: string[] = []): boolean {
+  const said = request.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ");
+  if (OPEN_NOW.test(said)) return true;
+  const key = ` ${topicKey(said)} `;
+  if (topics.some((t) => topicKey(t) && key.includes(` ${topicKey(t)} `))) return false;
+  return POINTS.test(said.replace(NOT_HERE, " ").replace(JOINS, " "));
+}
 /** Words that may mean the screen: they do when the class's files have nothing on it. */
 export const REFERS_TO_SCREEN = /\b(this|these|that|screen|page|on here|my notes|the notes|lecture|slides?|chapter|reading|pdf|from (my|the) (screen|page|class)|what'?s open|d2l|canvas)\b/i;
-/** Said about a window that is open, in words the rule above doesn't know. */
-export const OPEN_NOW = /\b(?:looking at|(?:have|got) open)\b/i;
 /** "More like: <a question>": that question is Milo's, only what stands before it is the student's. */
 const ownWords = (request: string) => request.replace(/\blike:.*$/s, "");
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]);
@@ -123,19 +137,20 @@ const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).jo
 /** What the open set gets later under its `id`: more items, and with the last ones its line and its note. */
 export type More = { id: string; items: ClassItem[]; done: boolean; say?: string; note?: string };
 export type ClassRoad =
-  /** `step`: what he is doing. `more`: a practice set that opened early gets the rest there. */
-  | { road: "class"; go: (o?: { step?: (line: string) => void; more?: (m: More) => void }) => Promise<ApiOk<ClassSet & { classId: string; id: string; /** more is coming */ growing?: true }> | ApiErr> }
+  /** `left`: the student went on to something else. `opened`: the set went out early. `step`: what he is doing. `more`: a practice set that opened early gets the rest there. */
+  | { road: "class"; go: (o?: { left?: () => boolean; opened?: () => void; step?: (line: string, id: string) => void; more?: (m: More) => void }) => Promise<ApiOk<ClassSet & { classId: string; id: string; /** more is coming */ growing?: true }> | ApiErr> }
   /** Not from the class's files. `tried`: they were what it should have come from, so the set says it is general.
-   *  `about`: the exam topics it is for. `screen`: it may be about the screen. */
-  | { road: "today"; tried: boolean; screen: boolean; about?: string }
+   *  `about`: the exam topics it is for. `screen`: it may be about the screen; "sure": it is. */
+  | { road: "today"; tried: boolean; screen: boolean | "sure"; about?: string }
   | { road: "none"; text: string };
 
 /** Which way a study request goes. Nothing is sent before `go`. */
-export function classRoad(q: { k: Klass | null; request: string; mode: Mode; count: number; weak: string[]; keys: string[] }): ClassRoad {
+export function classRoad(q: { k: Klass | null; request: string; mode: Mode; count: number; weak: string[]; keys: string[]; /** the window's name for this set */ id?: string }): ClassRoad {
   const { k, request, keys } = q;
   const said = ownWords(request);
-  if (!k || (!keys.length && RIGHT_HERE.test(said))) return { road: "today", tried: false, screen: true };
-  const map = loadMap(k.id);
+  const map = k ? loadMap(k.id) : null;
+  if (!keys.length && meansScreen(said, map?.topics.map((t) => t.name))) return { road: "today", tried: false, screen: "sure" };
+  if (!k) return { road: "today", tried: false, screen: true };
   const asked = topicsAsked(map, request, keys);
   const saved = classFilesOn(k.id) ? loadIndex(k.id) : null;
   const ix = saved?.files.some((f) => f.source !== "syllabus" && f.pieces.length) ? saved : null;
@@ -157,18 +172,20 @@ export function classRoad(q: { k: Klass | null; request: string; mode: Mode; cou
     road: "class",
     go: (o = {}) =>
       new Promise((resolve) => {
-        const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+        const id = q.id || `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
         const mine = (s: ClassSet) => ({ ok: true as const, data: { ...s, classId: k.id, id } });
         let shown = 0;
         const grown = (s: ClassSet) => {
-          if (!shown) resolve({ ok: true, data: { ...mine(s).data, growing: true } });
+          if (!shown) (o.opened?.(), resolve({ ok: true, data: { ...mine(s).data, growing: true } }));
           else if (s.items.length > shown) o.more?.({ id, items: s.items.slice(shown), done: false });
           shown = s.items.length;
         };
-        void makeClassSet({ ix, request, mode: q.mode, count: q.count, topics, exam, weak: q.weak }, { ...itemDeps(k), step: o.step, ...(o.more ? { grown } : {}) }).then((r) => {
+        void makeClassSet({ ix, request, mode: q.mode, count: q.count, topics, exam, weak: q.weak }, { ...itemDeps(k, o.left), step: (line) => o.step?.(line, id), ...(o.more ? { grown } : {}) }).then((r) => {
           if (!shown) return resolve(r.ok ? mine(r.data) : r);
           // it is open already: what is there stays, whatever became of the rest
-          o.more?.(r.ok ? { id, items: r.data.items.slice(shown), done: true, say: r.data.say, note: r.data.note } : { id, items: [], done: true });
+          const n = r.ok ? r.data.items.length : shown;
+          const all = `That's all I could check. ${n} ${n === 1 ? "question" : "questions"}.`;
+          o.more?.(r.ok ? { id, items: r.data.items.slice(shown), done: true, say: r.data.say, note: r.data.note || (n < q.count ? all : "") } : { id, items: [], done: true, say: `Here are ${n}.`, note: all });
         });
       }),
   };
