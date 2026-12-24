@@ -573,3 +573,31 @@ describe("R5", () => {
     expect(block).not.toMatch(/setSweep\(null\)|results\.(splice|length = 0)|results: \[\]/);
   });
 });
+
+// ---------- Small follow-up (F1, F3) --------------------------------------------------------------
+describe("F1 and F3: a chat's numbered lines are no homework", () => {
+  /** what the fake AI lists as questions in the other window: numbered lines */
+  const numbered = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ label: String(i + 1), box: { x: other().box.x + 10, y: 80 + i * 50, width: 200, height: 14 }, work: "w", answer: `LINE-${i + 1}`, printed: true, input: { kind: "none" } }));
+  /** the homework on the left with its 3 questions on the first screen, the other window on the right with `lines` */
+  async function scene(homeworkApp: string, otherApp: string, inFront: "homework" | "other", lines: number) {
+    two();
+    home().app = homeworkApp;
+    other().app = otherApp;
+    tell();
+    expect(questions().length, "3 on the first screen").toBe(3);
+    h.frame = () => ({ ...draw(), q: [...questions(), ...numbered(lines)] });
+    await front(inFront === "homework" ? home() : other());
+  }
+  it.each<[string, string, "homework" | "other", number]>([
+    ["the Claude app on the right and in front", "Claude", "other", 9],
+    ["the homework in front, the Claude app beside it", "Claude", "homework", 9],
+    ["a web chat in Chrome in front with 2 numbered lines", "Google Chrome", "other", 2],
+  ])("%s: every wheel in the homework, only its answers on the card", async (_n, theirs, inFront, lines) => {
+    await scene("Preview", theirs, inFront, lines);
+    const x = await through();
+    expect(x.window).toEqual(toOverlay(LEFT));
+    onlyHome();
+    whole(x); // (all of the homework's answers and not one line of the other window)
+  }, 60_000);
+});
