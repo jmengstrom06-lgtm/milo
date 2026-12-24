@@ -122,13 +122,19 @@ function goesOn(head: string, next: string): boolean {
   return /(?:^|[^\p{L}])(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|no|p|pp|pg|ch|vol|fig)\.$/iu.test(head) && /^\d/.test(next);
 }
 const sentences = (text: string): string[] => {
-  const out: string[] = [];
+  const out: string[][] = [];
+  let tail = ""; // goesOn reads only the last word or two: never the whole sentence again for every part
   for (const part of (text ?? "").split(/(?<=[.!?])\s+/)) {
     if (!part.trim()) continue;
-    if (out.length && goesOn(out[out.length - 1], part)) out[out.length - 1] += ` ${part}`;
-    else out.push(part);
+    if (out.length && goesOn(tail, part)) {
+      out[out.length - 1].push(part);
+      tail = `${tail} ${part}`.slice(-80);
+    } else {
+      out.push([part]);
+      tail = part.slice(-80);
+    }
   }
-  return out;
+  return out.map((parts) => parts.join(" "));
 };
 /** A question whether to send ("Send it?", "Want this sent?"), never one about an older email ("the one Bob sent") nor
  *  one that needs a fact ("Who should I send it to?", "Should I send it to Sam Lee or Sam Kim?"). (pure) */

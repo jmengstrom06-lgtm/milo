@@ -300,8 +300,19 @@ export function parseGoogle(text: string): GoogleAsk | null {
 // A yes with one of these in it isn't a yes now. Acting on it can't be undone, asking again costs nothing: a refusal or
 // a take-back makes it a "no", a delay or a condition "later". (A time it adds, "yes, tomorrow at 5", is a new time for
 // the calendar, and "later" for a waiting job.)
-const REFUSED = /\bnot\b|(?<!\bca)n't\b|\bnever\b|\bstop\b|\b(?:nope|nah)\b|\bno(?=$| (?:no|thanks|thank you|sorry|actually|milo|please)\b)/;
-const DELAYED = /\bcan't\b|\bcannot\b|\bwait\b|\bhold (?:on|off|up)\b|\bhang on\b|\blater\b|\bin (?:an hour|a minute|a bit|a sec(?:ond)?|a while)\b|\b(?:one|a|just a) (?:sec|second|minute|moment)\b/;
+const REFUSED = /\bnot\b|(?<!\bca)n't\b|\bnever(?:mind)?\b|\bnvm\b|\bstop\b|\b(?:nope|nah)\b|\bno(?=$| (?:no|thanks|thank you|sorry|actually|milo|please)\b)/;
+const LOOKS = "(?:check|double check|see|look|read|reread|review|proofread|think|go over)";
+const DELAYED = new RegExp(
+  [
+    String.raw`\bcan't\b|\bcannot\b|\bwait\b|\bhold (?:on|off|up)\b|\bhang on\b|\blater\b|\bin (?:an hour|a minute|a bit|a sec(?:ond)?|a while)\b|\b(?:one|a|just a) (?:sec|second|minute|moment)\b`,
+    String.raw`\bsoon\b|\bmaybe\b|\bin a (?:little|short|tiny) (?:bit|while)\b(?! (?:more|less)\b)`,
+    String.raw`\bgive me some time\b|\b(?:in|give me|i need) a few(?=$| (?:secs?|seconds?|mins?|minutes?|moments?|hours?|days?|please|thanks|milo|i|i'm|and|but|or|ok|okay)\b)`,
+    // ("let me check first", "I need to read it over", "show me first": he looks before it is done)
+    String.raw`\blet me (?:(?:just|first|quickly|really) )*${LOOKS}\b`,
+    String.raw`\b(?:i'?ll|i (?:will|need to|have to|want to|gotta|should)|i'd like to) (?:(?:just|first|quickly) )*${LOOKS}(?=$| (?:it|that|this|them|first|over|about|with|at|on|the (?:draft|e?mail|message|essay|paper))\b)`,
+    String.raw`\b(?:show|ask|${LOOKS})(?: [a-z']+){0,3} first(?=$| (?:please|thanks|milo|though|and|but|then|before|i|ok|okay)\b)|\bfirst (?:show|ask|${LOOKS})\b`,
+  ].join("|")
+);
 // ("yes, cancel it" takes it back; "yes, cancel my alarm" says what to do. "instead" is a new wish, "instead of me" isn't)
 const ITSELF = String.raw`(?= (?:it|everything|all of it|(?:the|this|that) draft)\b| (?:this|that)(?=$| ${"(?:please|now|and|i|i'm|milo|thanks|actually|sorry|to|for)"}\b)|$| (?:please|now|and|i|i'm|milo|thanks|actually|sorry|for now)\b)`;
 const CHANGED = new RegExp(String.raw`(?<!\b(?:the|an?|any|last|first|one|this|that) )\bchange${ITSELF}|\binstead\b(?! of\b)`);
@@ -319,6 +330,7 @@ const HARMLESS = new RegExp(
     String.raw`\bif you(?:'d| would)? (?:can|want(?: to)?|like(?: to)?|don't mind)${THATS_ALL}`,
     String.raw`\bif (?:that's|that is|it's|it is) (?:ok|okay|alright|all right|fine)(?: with you)?${THATS_ALL}`,
     String.raw`\b(?:when|whenever) you(?:'re| are) ready${THATS_ALL}|\b(?:when|whenever|as soon as) you (?:can|(?:get|have) (?:a|the) chance)${THATS_ALL}|\bas soon as possible\b`,
+    String.raw`\b(?:let me know|tell me) (?:when|once|as soon as) (?:it's|it is|that's|that is|you're|you are|you've|you have) (?:all )?(?:done|finished|sent|submitted)(?: (?:it|that|with (?:it|that)))?${THATS_ALL}`,
     String.raw`\bonce and for all\b|\bno changes?\b(?: needed\b)?|\bnothing to change\b|\bbefore i forget\b(?! to\b)`,
     String.raw`\b(?:(?:do not|don't|can't|cannot) see )?why not\b`,
     String.raw`\bwhy don't (?:you|we)\b`,
@@ -374,7 +386,7 @@ export function yesOrNo(text: string, yes = YES_WORDS): "yes" | "no" | "later" |
   const t = spokenWords(text);
   const job = yes === JOB_YES;
   if (CALLS_HIM.test(t)) return null;
-  if (!yes.test(t) && !NO_PROBLEM_GO.test(sansHarmless(t))) return /^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t) ? "no" : null;
+  if (!yes.test(t) && !NO_PROBLEM_GO.test(sansHarmless(t))) return /^(no|nope|nah|don'?t|do not|cancel|never ?mind|nvm|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t) ? "no" : null;
   if (!job && THEIR_CALENDAR.test(t)) return null;
   const rest = sansHarmless(t);
   if (REFUSED.test(rest)) return "no";
