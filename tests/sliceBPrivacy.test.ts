@@ -144,6 +144,7 @@ describe("P2: which router answers may run without a long pause (real listenFlow
 const GATE_LINES_TODAY = [
   "import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isDoIt, isResume, isStop, isThinkingTalk, MISSED, NO_OFFER, NO_SKIPS, NO_TURN, NO_WAIT, NOTHING_TO_RESUME, onlySkips, otherProblem, resumeSpot, skipChain, turnPending, walkOffer, walkReply, yesNoCheck, yourTurn, type AnswerWait, type LessonDo, type SkipChain, type TurnState, type WaitEvent, type WalkOffer } from \"../main/lessonDecider\";",
   "const SWEEP_NEEDS_NAME = \"To have me do the whole sheet, say “Milo” first, or type it.\";",
+  // Dec 21 part B round 2: the offer's refusal uses DO_NEEDS_PRESS (not a gate line); the earlier added line is gone.
   "if (steps.some((st) => st.kind === \"sweep\") && !sure) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));",
   "if (!sureTurn) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));",
   "if (rt.kind === \"look\" && doLookNoName(rt.mode ?? lessonModeRef.current)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));",
@@ -160,7 +161,9 @@ const GATE_LINES_TODAY = [
 ];
 describe("P1: the no-name gates are unchanged (drift guard)", () => {
   it("the gate sentences are word for word", () => {
-    expect(DO_NEEDS_NAME).toBe("To have me do it, say \u201cMilo, do it\u201d, or tap Do it.");
+    // (Dec 21 part A round 2, R2-3, deliberate: DO_NEEDS_NAME is reached by the reopened-mic gate, where "Milo" never makes a
+    // line sure, so it says press or tap only, in the same words as DO_NEEDS_PRESS. The old pin was the text with "Milo, do it".)
+    expect(DO_NEEDS_NAME).toBe("To have me do it, tap Do it for me, or press the mic and say do it for me.");
     expect(ANSWER_NEEDS_NAME).toBe("If that's your answer, say Milo, then your answer.");
     expect(read("src/renderer/App.tsx")).toContain('const SWEEP_NEEDS_NAME = "To have me do the whole sheet, say \u201cMilo\u201d first, or type it.";');
   });
@@ -531,5 +534,47 @@ describe("P7: no new IPC channel (drift guard)", () => {
   it("the list is sorted and has no duplicates (so a bad edit shows up)", () => {
     expect([...CHANNELS_TODAY]).toEqual([...CHANNELS_TODAY].sort());
     expect(new Set(CHANNELS_TODAY).size).toBe(CHANNELS_TODAY.length);
+  });
+});
+
+// ======================================================================================================================
+// P1b (Dec 21 part A round 2, R2-3): no hint the reopened-mic gate can show says "Milo".
+// ======================================================================================================================
+// On a mic Milo reopened himself, "Milo" never makes a line sure, so every hint the gate or its handlers can show or
+// say tells the student to press or tap. These are the constants those paths reach, read from the source by name.
+// Left as they are on purpose (the brief's known list, not reached by the gate): CARD_GO_HOW, WAIT_NEEDS_NAME,
+// SWEEP_NEEDS_NAME, and with them CARD_CHANGED, BARGE_HINT and ANSWER_NEEDS_NAME (not reached by the gate either).
+describe("P1b: every hint the reopened-mic gate can show is press-only (no \"Milo\")", () => {
+  const stringConst = (file: string, name: string): string | null => {
+    const m = new RegExp(`(?:^|\\n)(?:export )?const ${name} = ("(?:[^"\\\\]|\\\\.)*")\\s*;`).exec(read(file));
+    return m ? (new Function(`return ${m[1]}`)() as string) : null;
+  };
+  const GATE_HINTS: [string, string][] = [
+    ["MISS_HINT", "src/renderer/listenFlow.ts"],
+    ["FREE_TEXT_HOW", "src/renderer/App.tsx"],
+    ["TASK_YES_HOW", "src/renderer/App.tsx"],
+    ["GOOGLE_YES_HOW", "src/renderer/App.tsx"],
+    ["CARD_CHANGE_HOW", "src/renderer/App.tsx"],
+    ["PICK_HOW", "src/renderer/App.tsx"],
+    ["ADDR_HOW", "src/renderer/App.tsx"],
+    ["DO_NEEDS_PRESS", "src/renderer/App.tsx"],
+    ["OPENING_SURE_DO", "src/main/lessonParts.ts"],
+    ["DO_NEEDS_NAME", "src/main/lessonDecider.ts"],
+  ];
+  it.each(GATE_HINTS)("%s exists and does not say Milo", (name, file) => {
+    const v = stringConst(file, name);
+    expect(v, `${file}: const ${name} = "..." not found`).not.toBeNull();
+    expect(v, `${name} says Milo: ${v}`).not.toMatch(/milo/i);
+    expect(v!.length, `${name} is a real sentence`).toBeGreaterThan(10);
+  });
+  it("every other hint constant that says Milo is on the known list (a new one must be signed off by a reviewer)", () => {
+    const KNOWN = new Set(["SWEEP_NEEDS_NAME", "CARD_CHANGED", "WAIT_NEEDS_NAME", "CARD_GO_HOW", "BARGE_HINT", "ANSWER_NEEDS_NAME"]);
+    const found: string[] = [];
+    for (const file of ["src/renderer/App.tsx", "src/main/lessonDecider.ts", "src/main/lessonParts.ts", "src/renderer/listenFlow.ts"]) {
+      for (const m of read(file).matchAll(/(?:^|\n)(?:export )?const ([A-Z][A-Z0-9_]*) = ("(?:[^"\\]|\\.)*")\s*;/g)) {
+        if (/milo/i.test(m[2])) found.push(m[1]);
+      }
+    }
+    expect(found.filter((n) => !KNOWN.has(n)), "string constants that tell the student to say Milo and are not on the known list").toEqual([]);
   });
 });
