@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ON_SCREEN } from "./onScreen";
 
 export type PanelSize = "compact" | "half" | "full";
 type Source = { url: string; title: string; age?: string };
@@ -114,7 +115,7 @@ export default function ResearchPanel({
 
   return (
     <div
-      className={`rp rp--${size} ${working ? "rp--working" : ""}`}
+      className={`${ON_SCREEN.panel} rp--${size} ${working ? "rp--working" : ""}`}
       style={style}
       onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)}
       onMouseLeave={() => hover(false)}

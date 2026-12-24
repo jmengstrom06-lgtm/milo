@@ -17,7 +17,7 @@ export type Fast =
   | { do: "hold" }
   | { do: "drop"; target?: string }
   | { do: "save_notes" }
-  | { do: "open_kit"; app: KitAppId }
+  | { do: "open_kit"; app: KitAppId; /** what to do there */ request?: string }
   | { do: "close_chrome_then"; rest: string }
   | { do: "close_own"; then?: string }
   | { do: "resize"; size: "full" | "half" | "compact" }

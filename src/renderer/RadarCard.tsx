@@ -4,6 +4,7 @@
 // (in class)", noTurnIn) shows "Event" / "Calendar" instead, and no Start button.
 
 import { chipText, isEvent, type Alert, type RadarItem } from "./radar";
+import { ON_SCREEN } from "./onScreen";
 
 const KIND: Record<string, string> = { quiz: "Quiz", exam: "Exam", discussion: "Discussion", project: "Project", reading: "Reading" };
 
@@ -38,7 +39,7 @@ export default function RadarCard({
   scanning: boolean;
 }) {
   return (
-    <div className={`rd rd--${view.mode}`} style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className={`${ON_SCREEN.radar} rd--${view.mode}`} style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="rd-head">
         <div>
           <div className="rd-kicker">

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ON_SCREEN } from "./onScreen";
 
 // What Milo shows after working on the student's real writing: every edit (with undo), the sources he added,
 // and a discussion post they can edit before anything is posted. Same look as the chat panel.
@@ -23,7 +24,7 @@ export function EditsCard({ r, style, hover, onClose, onUndone }: { r: Extract<M
   const left = r.applied.map((_, i) => i).filter((i) => !gone.has(i));
   const delta = r.wordsAfter - r.wordsBefore;
   return (
-    <div className="wc" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Edits to your paper">
+    <div className={ON_SCREEN.writing} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Edits to your paper">
       <div className="wc__head">
         <div>
           <b>Changes to “{r.title}”</b>
@@ -82,7 +83,7 @@ export function EditsCard({ r, style, hover, onClose, onUndone }: { r: Extract<M
 /** "Find sources for my paper": what he added and where. */
 export function SourcesCard({ r, style, hover, onClose }: { r: Extract<MiloCiteResult, { ok: true }>; style: React.CSSProperties; hover: Hover; onClose: () => void }) {
   return (
-    <div className="wc" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Sources added">
+    <div className={ON_SCREEN.writing} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Sources added">
       <div className="wc__head">
         <div>
           <b>{r.sources.length} real sources · {r.style}</b>
@@ -142,7 +143,7 @@ export function DiscussionCard({
   const repliesOk = !r.req.replies || d.replies.filter((x) => x.body.trim()).length >= r.req.replies;
   const copy = () => void navigator.clipboard?.writeText([d.body, ...d.replies.map((x) => `\n\nReply to ${x.to}:\n${x.body}`)].join("")).catch(() => {});
   return (
-    <div className="wc wc--tall" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Your discussion post">
+    <div className={`${ON_SCREEN.writing} wc--tall`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Your discussion post">
       <div className="wc__head">
         <div>
           <b>
@@ -220,7 +221,7 @@ export function DiscussionCard({
 /** "Ask anything about my classes": Milo's answer, the D2L facts behind it, and a link to the page. */
 export function ClassesCard({ r, style, hover, onClose }: { r: Extract<MiloClassesResult, { ok: true }>; style: React.CSSProperties; hover: Hover; onClose: () => void }) {
   return (
-    <div className="wc" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Your classes">
+    <div className={ON_SCREEN.writing} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Your classes">
       <div className="wc__head">
         <div>
           <b>{r.course || "Your classes"}</b>
@@ -281,7 +282,7 @@ export function QuestionsCard({
     });
   const answered = spec.questions.filter((q) => String(a[q.id] ?? "").trim()).length;
   return (
-    <div className="wc wc--tall" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label={`Before I write ${name}`}>
+    <div className={`${ON_SCREEN.writing} wc--tall`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label={`Before I write ${name}`}>
       <div className="wc__head">
         <div>
           <b>{name}</b>
@@ -373,7 +374,7 @@ export function WorkPanel({
   ];
   const doneParts = (w.parts ?? []).filter((p) => p.status === "done" || p.status === "short").length;
   return (
-    <div className="wc wc--tall" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label={`Working on ${w.name}`}>
+    <div className={`${ON_SCREEN.writing} wc--tall`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label={`Working on ${w.name}`}>
       <div className="wc__head">
         <div>
           <b>{w.name}</b>

@@ -5,11 +5,41 @@
 import zlib from "node:zlib";
 import { log as bb } from "./blackbox";
 import { contentTopics, d2lOrigin, fileBase64, type Course } from "./d2l";
-import { fileKind, plainText, pptxText } from "./officeText";
+import type { FileRead } from "./materialIndex";
+import { fileKind, plainText, pptxText, signInPage, unxml, type FileKind } from "./officeText";
+import { unzipStart } from "./pdfText";
 import { findBook, readSyllabus, setScheme } from "./gradebook";
 
 export type Scale = { letter: string; min: number }[];
 
+/** A Word file is read up to here: a real one is a few MB of XML at most, and this runs in the main process. */
+const DOCX_XML = 20e6;
+const DOCX_CHARS = 600000;
+/** The XML of a Word file, its first DOCX_XML bytes when it holds more. */
+function docXml(data: Buffer, method: number): string {
+  if (method === 0) return data.toString("utf8", 0, DOCX_XML);
+  try {
+    return zlib.inflateRawSync(data, { maxOutputLength: DOCX_XML }).toString("utf8");
+  } catch (e) {
+    if ((e as { code?: string }).code !== "ERR_BUFFER_TOO_LARGE") throw e;
+    return unzipStart(data, DOCX_XML).toString("utf8");
+  }
+}
+/** Its words, tags out, in one pass that stops once there is more than enough. */
+function docWords(xml: string): string {
+  const enough = DOCX_CHARS * 5; // (runs of spaces and "&lt;" get shorter below)
+  let out = "";
+  let at = 0;
+  for (let i = xml.indexOf("<"); i >= 0 && out.length < enough; i = xml.indexOf("<", at)) {
+    const end = xml.indexOf(">", i);
+    if (end < 0) break;
+    const tag = xml.slice(i, end + 1);
+    out += xml.slice(at, i) + (tag === "</w:tc>" ? " | " : tag === "</w:p>" ? "\n" : tag === "<w:tab/>" ? " " : "");
+    at = end + 1;
+  }
+  out += xml.slice(at, at + enough);
+  return unxml(out.slice(0, enough)).replace(/[ \t]+/g, " ").slice(0, DOCX_CHARS);
+}
 /** The words in a Word file (no library: a .docx is a zip, the text is word/document.xml). */
 export function docxText(buf: Buffer): string {
   for (let i = 0; i < buf.length - 30; i++) {
@@ -21,16 +51,7 @@ export function docxText(buf: Buffer): string {
     const name = buf.toString("utf8", i + 30, i + 30 + nlen);
     if (name !== "word/document.xml") continue;
     const data = buf.subarray(i + 30 + nlen + xlen, i + 30 + nlen + xlen + size);
-    const xml = method === 0 ? data.toString("utf8") : zlib.inflateRawSync(data).toString("utf8");
-    return xml
-      .replace(/<\/w:tc>/g, " | ")
-      .replace(/<\/w:p>/g, "\n")
-      .replace(/<w:tab\/>/g, " ")
-      .replace(/<[^>]+>/g, "")
-      .replace(/&amp;/g, "&")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/[ \t]+/g, " ");
+    return docWords(docXml(data, method));
   }
   return "";
 }
@@ -92,20 +113,43 @@ export function syllabusScore(t: { Title: string; Url: string; path?: string }):
 }
 const AI_WORDS = /\b(artificial intelligence|generative|chatgpt|gen ?ai|large language|\bai\b (tools?|use|policy)|use of ai|ai-generated)/i;
 
-export async function readTopic(portal: string, t: { Title: string; Url: string }): Promise<{ text: string; pdf?: string; title: string; ext: string } | null> {
-  const ext = (t.Url.match(/\.(\w+)(?:\?|$)/)?.[1] ?? "").toLowerCase();
-  const b64 = await fileBase64(portal, t.Url).catch(() => null);
+const extOf = (url: string) => (url.match(/\.(\w+)(?:\?|$)/)?.[1] ?? "").toLowerCase();
+/** One course file: what it really is, its words, and the file itself (a PDF's words are read elsewhere). Null: the
+ *  download didn't come. */
+async function topicFile(portal: string, url: string, tooBig?: () => void): Promise<{ kind: FileKind; text: string; b64: string; buf: Buffer } | null> {
+  const b64 = await fileBase64(portal, url, undefined, tooBig).catch(() => null);
   if (!b64) return null;
   const buf = Buffer.from(b64, "base64");
-  let text = "";
-  let pdf: string | undefined;
   // by what the file really is: a spreadsheet or a picture read as text is junk, never material (Dec 4 review)
-  const kind = fileKind(buf, ext);
-  if (kind === "docx") text = docxText(buf); // a .docx, even behind a link with no extension
-  else if (kind === "pptx") text = await pptxText(buf);
-  else if (kind === "pdf") pdf = b64;
-  else if (kind === "text") text = plainText(buf);
-  return text || pdf ? { text, pdf, title: t.Title, ext } : null;
+  const kind = fileKind(buf, extOf(url));
+  // a .docx, even behind a link with no extension
+  const text = kind === "docx" ? docxText(buf) : kind === "pptx" ? await pptxText(buf) : kind === "text" ? plainText(buf) : "";
+  return { kind, text, b64, buf };
+}
+export async function readTopic(portal: string, t: { Title: string; Url: string }): Promise<{ text: string; pdf?: string; title: string; ext: string } | null> {
+  const f = await topicFile(portal, t.Url);
+  const pdf = f?.kind === "pdf" ? f.b64 : undefined;
+  return f && (f.text || pdf) ? { text: f.text, pdf, title: t.Title, ext: extOf(t.Url) } : null;
+}
+/** Files with no words Milo can read, by name: not even downloaded (a recorded lecture is hundreds of megabytes). */
+const WORDLESS = /^(png|jpe?g|gif|webp|heic|bmp|tiff?|mp[34]|m4[av]|mov|avi|wmv|webm|mkv|wav|zip|rar|7z|dmg|exe|xlsx?|xlsm|key|numbers|pages)$/;
+/** The same file for the material index: its kind, with a PDF's bytes or the words of the others. What was sent in its
+ *  place (a sign-in page) is told apart there. */
+export async function readTopicKind(portal: string, t: { Url: string }): Promise<FileRead | null> {
+  if (WORDLESS.test(extOf(t.Url))) return { kind: "other" };
+  let big = false;
+  const f = await topicFile(portal, t.Url, () => (big = true));
+  if (!f) return big ? { kind: "big" } : null;
+  if (f.kind === "pdf") return { kind: "pdf", pdf: f.buf };
+  if (f.kind === "docx" || f.kind === "pptx") return { kind: f.kind, text: f.text };
+  if (/^(?:pdf|docx?|pptx?)$/.test(extOf(t.Url))) {
+    // the address promises a document, so its bytes must be one. Anything else (a sign-in page, a page that only sends the
+    // browser on, nothing readable) came in its place
+    const head = f.buf.toString("latin1", 0, 1024);
+    if (head.includes("%PDF-")) return { kind: "pdf", pdf: f.buf }; // (some writers put a line before it)
+    return /^\xd0\xcf\x11\xe0|^\{\\rtf/.test(head) ? { kind: "other" } : null; // an old Word or PowerPoint file
+  }
+  return f.kind === "text" ? { kind: "text", text: f.text, signIn: signInPage(f.text, f.buf.toString("utf8", 0, 200000)) } : { kind: f.kind };
 }
 
 /** Find a class's syllabus in D2L Content and read it: text (Word/page) or the PDF itself. Null if there isn't one.

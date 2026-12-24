@@ -258,12 +258,28 @@ async function chromeFetch(portal: string, path: string, binary = false, maxByte
   if (second) bb("d2l", "chrome_retry_ok", {});
   return second;
 }
+/** The address of a sign-in page. Whole words, so "Lesson 3.pdf" and "Association.html" ("sso") are not one. */
+const SIGN_IN_ADDRESS = /okta|login|(?<![a-z])(?:web)?sso(?![a-z])|saml|microsoftonline/i;
+/** Was a request sent on to a sign-in page? `final`: the address the answer came from. A file that was asked for by such a
+ *  name ("Login help.pdf") and came from there is that file. (pure) */
+export function sentToSignIn(final: string | undefined, asked: string): boolean {
+  if (!final || !SIGN_IN_ADDRESS.test(final)) return false;
+  const place = (u: string) => {
+    try {
+      const x = new URL(u, final);
+      return decodeURIComponent(x.origin + x.pathname);
+    } catch {
+      return u;
+    }
+  };
+  return place(final) !== place(asked);
+}
 async function chromeFetchOnce(portal: string, path: string, binary = false, maxBytes = 12e6, text = false): Promise<Raw | null> {
   if (!bridgeConnected() || Date.now() < chromeOutUntil || Date.now() < chromeSlowUntil) return null;
   const url = /^https?:/.test(path) ? path : `${originOf(portal)}${path}`;
   try {
     const r = await limited(() => ext<Raw>("d2l_fetch", { url, binary, maxBytes, text }, binary ? 30000 : 12000), binary ? 32000 : 14000);
-    const signedOut = r.s === 401 || r.s === 403 || (!binary && !text && r.s === 200 && !r.t.includes("json")) || /okta|login|sso|saml|microsoftonline/i.test(r.url ?? "");
+    const signedOut = r.s === 401 || r.s === 403 || (!binary && !text && r.s === 200 && !r.t.includes("json")) || sentToSignIn(r.url, url);
     if (signedOut) {
       chromeOutUntil = Date.now() + 15e3;
       let where = "";
@@ -789,7 +805,7 @@ export function keepSignedIn() {
 }
 
 // ---------- course files (syllabus) ----------
-type Topic = { Title: string; Url: string; TypeIdentifier: string };
+type Topic = { Title: string; Url: string; TypeIdentifier: string; LastModifiedDate?: string };
 type Mod = { Title: string; Topics?: Topic[]; Modules?: Mod[] };
 /** Every file/page in a course's Content, with where it sits ("Administrative > Syllabus"). */
 export async function contentTopics(portal: string, c: Course): Promise<(Topic & { path: string })[]> {
@@ -808,7 +824,9 @@ export async function contentTopics(portal: string, c: Course): Promise<(Topic &
  *  one still arriving is never cut off), and in any case by FILE_MAX_MS. */
 export const FILE_IDLE_MS = PAGE_FETCH_ABORT_MS;
 export const FILE_MAX_MS = 180000;
-/** The JavaScript for one read-only file GET on Milo's D2L page: base64, or null if it isn't there or is over `maxBytes`.
+/** What the page says for a file over `maxBytes` (never base64: "!" isn't in it). */
+const TOO_BIG = "!big";
+/** The JavaScript for one read-only file GET on Milo's D2L page: base64, null if it isn't there, TOO_BIG over `maxBytes`.
  *  Aborted (AbortController) when nothing arrives for `idleMs`, or after `maxMs` in all; read chunk by chunk, so the
  *  idle clock restarts with every chunk and a file over the cap stops as soon as it passes it. */
 const fileGetJs = (url: string, maxBytes: number, idleMs = FILE_IDLE_MS, maxMs = FILE_MAX_MS) =>
@@ -821,6 +839,8 @@ const fileGetJs = (url: string, maxBytes: number, idleMs = FILE_IDLE_MS, maxMs =
     return fetch(${JSON.stringify(url)}, { credentials: "include", signal: c.signal })
       .then(async (r) => {
         if (!r.ok) return null;
+        // sent on to the sign-in page: that page is not the file
+        if (r.redirected && ${SIGN_IN_ADDRESS}.test(r.url)) { c.abort(); return null; }
         kick();
         const parts = [];
         let n = 0;
@@ -831,13 +851,13 @@ const fileGetJs = (url: string, maxBytes: number, idleMs = FILE_IDLE_MS, maxMs =
             if (done) break;
             kick();
             n += value.length;
-            if (n > ${maxBytes}) { c.abort(); return null; }
+            if (n > ${maxBytes}) { c.abort(); return "${TOO_BIG}"; }
             parts.push(value);
           }
         } else {
           const u = new Uint8Array(await r.arrayBuffer());
           n = u.length;
-          if (n > ${maxBytes}) return null;
+          if (n > ${maxBytes}) return "${TOO_BIG}";
           parts.push(u);
         }
         const u = new Uint8Array(n);
@@ -849,13 +869,16 @@ const fileGetJs = (url: string, maxBytes: number, idleMs = FILE_IDLE_MS, maxMs =
       })
       .finally(() => { clearTimeout(idle); clearTimeout(all); });
   })()`;
-/** Download a course file through the signed-in D2L page. Base64, or null if too big / not there. */
-export async function fileBase64(portal: string, url: string, maxBytes = 12e6): Promise<string | null> {
+/** Download a course file through the signed-in D2L page. Base64, or null if too big / not there. `tooBig` is called
+ *  when it is there and over `maxBytes`: asking again won't help. */
+export async function fileBase64(portal: string, url: string, maxBytes = 12e6, tooBig?: () => void): Promise<string | null> {
   const c = await chromeFetch(portal, url, true, maxBytes);
+  if (c?.s === 413) tooBig?.(); // (the extension's own answer for a file over the limit)
   if (c) return c.s === 200 ? c.b : null;
   const w = await d2lPage(portal);
   // a slow download that keeps arriving completes; one that stalls ends as null about FILE_IDLE_MS after its last chunk
   const b64 = (await w.webContents.executeJavaScript(`${fileGetJs(url, maxBytes)}.catch(() => null)`, true)) as string | null;
+  if (b64 === TOO_BIG) return tooBig?.(), null;
   return b64;
 }
 

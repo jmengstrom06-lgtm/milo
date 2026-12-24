@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { ON_SCREEN } from "./onScreen";
 
 // Glowing marker ring that draws itself around the target, plus a soft spotlight.
 // label: "Part A of 3" on the box while a problem with parts is being taught (nothing for a single part).
@@ -131,7 +132,7 @@ export function Confetti({ x, y, seed, colors: palette, z }: { x: number; y: num
 export function Bubble({ text, style, heard, live }: { text: string; style: React.CSSProperties; heard?: boolean; live?: boolean }) {
   // live: words still arriving (faded); they turn solid when the line is done
   return (
-    <div className={`bubble-say ${heard ? "bubble-say--heard" : ""} ${live ? "bubble-say--live" : ""}`} style={style}>
+    <div className={`${ON_SCREEN.bubble} ${heard ? "bubble-say--heard" : ""} ${live ? "bubble-say--live" : ""}`} style={style}>
       {text}
     </div>
   );

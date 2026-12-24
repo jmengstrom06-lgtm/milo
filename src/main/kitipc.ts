@@ -6,13 +6,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { bridgeConnected, call as ext } from "./bridge";
-import { classById, classLine, classNamed, loadClasses, parseClasses, saveClasses, type Klass } from "./classes";
+import { classById, classLine, classNamed, loadClasses, onClassesSaved, parseClasses, saveClasses, type Klass } from "./classes";
 import { unfileMissing } from "./library";
 import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
+import { classRoad, REFERS_TO_SCREEN } from "./classSet";
+import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles, sweepRemovedClasses } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
+import { registerStudyMap } from "./studyIpc";
+import { registerStudyLesson } from "./studyLessonIpc";
+import { registerStudyToday } from "./studyTodayIpc";
+import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
 type Deps = {
@@ -75,9 +81,10 @@ const SOFT_APPS = new Set(["sketch", "sheet", "planner"]);
 export const kitTask = taskPin();
 const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
 
-const REFERS_TO_SCREEN = /\b(this|these|that|screen|page|on here|my notes|the notes|lecture|slides?|chapter|reading|pdf|from (my|the) (screen|page|class)|what'?s open|d2l|canvas)\b/i;
-
 export function registerKit(d: Deps) {
+  // a removed class's kept files and its exam map go with it
+  sweepRemovedClasses();
+  onClassesSaved(sweepRemovedClasses);
   /** Every Kit step is tailored to the class of the task in play. The class was decided once, when the task started
    *  (kit:task-class): a step never works out a class from its own arguments. (Dec 4: it did, from the first
    *  argument, so `kit:mark "Confidence interval formula"` was stats and `kit:mark "Margin of error formula"`
@@ -138,20 +145,60 @@ export function registerKit(d: Deps) {
   }
 
   // ---- Study Deck
-  handle("kit:study", async (_e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string) => {
-    const mem = load<Memory>("study-memory.json", { skills: {} });
-    const weak = Object.entries(mem.skills)
-      .filter(([, s]) => s.wrong > s.right * 0.5)
-      .sort((a, b) => b[1].wrong - a[1].wrong)
-      .slice(0, 4)
-      .map(([k]) => k);
-    const src = context ? {} : await screen(String(request ?? ""));
+  /** The set being made for the window, until it is there: the student can leave it. */
+  let making: { id: string; left: boolean; open: boolean } | null = null;
+  const growingSets = new Map<string, { left: boolean }>();
+  handle("kit:study", async (e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string, extra?: { topics?: string[]; id?: string; stop?: string }) => {
+    // the student left this request before its set was on screen: nothing more is asked for it
+    if (typeof extra?.stop === "string") {
+      if (making?.id === extra.stop) making.left = true;
+      const set = growingSets.get(extra.stop);
+      if (set) set.left = true;
+      return { ok: false as const, text: "" };
+    }
+    if (making && !making.open) making.left = true; // another set is wanted now
+    const id = typeof extra?.id === "string" && /^[\w-]{1,40}$/.test(extra.id) ? extra.id : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const mine = { id, left: false, open: false };
+    making = mine;
+    // this class's weak spots only: a stats miss never shapes a marketing set
+    const k = stepClass();
+    const weak = weakTopics(topicStates(k?.id ?? null)).map((s) => s.name);
     const n = Math.max(1, Math.min(20, Number(count) || (mode === "worked" ? 1 : mode === "test" ? 8 : mode === "learn" ? 3 : 5)));
-    return makeStudySet(String(request ?? ""), { mode, count: n, weak, ...src, context: typeof context === "string" ? context : undefined });
+    const ask = String(request ?? "");
+    const keys = Array.isArray(extra?.topics) ? extra.topics.filter((t): t is string => typeof t === "string").slice(0, 60) : [];
+    // from the class's own files, with a receipt on every item, unless it is about something else in front of him
+    const way = context ? null : classRoad({ k, request: ask, mode, count: n, weak, keys, id });
+    if (way?.road === "none") return { ok: false as const, text: way.text };
+    const tell = (ch: string, ...x: unknown[]) => {
+      try {
+        e.sender.send(ch, ...x);
+      } catch {
+        /* the window is gone */
+      }
+    };
+    if (way?.road === "class") {
+      growingSets.set(id, mine);
+      return way.go({
+        left: () => mine.left || !!e.sender.isDestroyed?.(),
+        opened: () => (mine.open = true),
+        step: (line, set) => tell("kit:study-progress", line, set),
+        more: (m) => (m.done && growingSets.delete(id), tell("kit:study-more", m)),
+      }).then((r) => {
+        if (!mine.open) growingSets.delete(id);
+        return r;
+      });
+    }
+    const src = way?.screen ? await screen(ask, way.screen === "sure") : {};
+    const r = await makeStudySet(ask, { mode, count: n, weak, ...src, context: typeof context === "string" && context ? context : way?.about });
+    if (r.ok && way?.tried) r.data.items = r.data.items.map((i) => ({ ...i, src: null, checked: "none" }));
+    return r;
   });
-  handle("kit:check", async (_e, item: { prompt: string; answer: string; skill?: string }, student: string) => {
+  handle("kit:check", async (_e, item: { id?: string; prompt: string; answer: string; skill?: string }, student: string) => {
+    const classId = stepClass()?.id ?? null; // before the check: the student may tap another class while it runs
     const r = await checkStudy(item, String(student ?? ""));
     if (r.ok && item.skill) {
+      // first, so the one time move of the old file (studyStore.ts) never sees the answer written below
+      recordAnswer({ classId, topic: item.skill, right: r.data.correct, item: item.id });
       const mem = load<Memory>("study-memory.json", { skills: {} });
       const s = (mem.skills[item.skill] ??= { right: 0, wrong: 0, last: 0 });
       if (r.data.correct) s.right++;
@@ -161,7 +208,8 @@ export function registerKit(d: Deps) {
     }
     return r;
   });
-  handle("kit:mark", (_e, skill: string, correct: boolean) => {
+  handle("kit:mark", (_e, skill: string, correct: boolean, item?: string) => {
+    recordAnswer({ classId: stepClass()?.id ?? null, topic: String(skill), right: !!correct, item });
     const mem = load<Memory>("study-memory.json", { skills: {} });
     const s = (mem.skills[String(skill)] ??= { right: 0, wrong: 0, last: 0 });
     if (correct) s.right++;
@@ -171,14 +219,17 @@ export function registerKit(d: Deps) {
     save("study-memory.json", mem);
     return true;
   });
-  handle("kit:mastery", () => load<Memory>("study-memory.json", { skills: {} }).skills);
+  /** How well the student knows each topic of this class, by topic key (topicKey.ts). */
+  handle("kit:mastery", () =>
+    Object.fromEntries(topicStates(stepClass()?.id ?? null).map((s) => [s.key, { name: s.name, right: s.right, wrong: s.wrong, mastery: s.mastery, due: s.due, missed: s.missed }]))
+  );
+  /** "My weak spots": what they get wrong in this class, then what is due to come back. */
   handle("kit:weak", () => {
-    const mem = load<Memory>("study-memory.json", { skills: {} });
-    return Object.entries(mem.skills)
-      .filter(([, s]) => s.wrong > 0)
-      .sort((a, b) => b[1].wrong - b[1].right - (a[1].wrong - a[1].right))
-      .slice(0, 8)
-      .map(([skill, s]) => ({ skill, ...s }));
+    const now = Date.now();
+    const states = topicStates(stepClass()?.id ?? null, now);
+    const weak = weakTopics(states, 8);
+    const due = dueTopics(states, now).filter((s) => !weak.includes(s));
+    return [...weak, ...due].slice(0, 8).map((s) => ({ skill: s.name, right: s.right, wrong: s.wrong, mastery: s.mastery, due: s.due }));
   });
 
   // ---- Sketch
@@ -350,10 +401,6 @@ export function registerKit(d: Deps) {
   });
   /** "Make me a study guide for my next stats exam": from the class's own D2L files, into Google Docs
    *  (classGuide.ts). The class is the task's (decided before this runs); without one Milo asks, he doesn't guess. */
-  const noteOfClass = (n: Note, k: Klass) => {
-    const c = (n.course || "").toLowerCase();
-    return !!c && [k.name, k.code].filter(Boolean).some((w) => c === w.toLowerCase() || c.includes(w.toLowerCase()));
-  };
   const linkNote = (id: string, url: string) => {
     const notes = load<Note[]>("notes.json", []);
     const n = notes.find((x) => x.id === id);
@@ -403,6 +450,48 @@ export function registerKit(d: Deps) {
       return { ok: false as const, text: "I couldn't save it to Google Docs. It's still in Milo's notes." };
     }
   });
+  // ---- "Use my class files for studying" (classFiles.ts). The class is the one asked about, never the open tab, and
+  // only one of the student's own: an id that isn't is refused before anything is read.
+  const ownClass = (id: unknown): Klass | null => (typeof id === "string" ? classById(id) : null);
+  const NOT_YOURS = { ok: false as const, text: "I don't know that class." };
+  ipcMain.handle("kit:study-files", (_e, classId: unknown) => {
+    const k = ownClass(classId);
+    if (!k) return NOT_YOURS;
+    const ix = loadIndex(k.id);
+    const files = ix?.files.filter((f) => f.source === "d2l") ?? [];
+    return { ok: true as const, on: classFilesOn(k.id), first: neverUsed(k.id), files: files.length, unreadable: files.filter((f) => f.status !== "ok").map((f) => ({ title: f.title, why: f.why })), cut: files.filter((f) => f.cut).map((f) => ({ title: f.title, ...f.cut!, text: f.cut!.read ? `only the first ${f.cut!.read} of ${f.cut!.of} pages` : `only part of its ${f.cut!.of} pages` })), at: ix?.at ?? 0 };
+  });
+  ipcMain.handle("kit:study-files-set", (_e, classId: unknown, on: unknown) => {
+    const k = ownClass(classId);
+    if (!k || typeof on !== "boolean") return NOT_YOURS;
+    setClassFiles(k.id, on);
+    return { ok: true as const, on: classFilesOn(k.id) };
+  });
+  ipcMain.handle("kit:study-index", async (e, classId: unknown, portal: unknown) => {
+    const k = ownClass(classId);
+    if (!k) return NOT_YOURS;
+    const progress = (done: number, total: number) => {
+      try {
+        e.sender.send("kit:study-index-progress", { classId: k.id, done, total });
+      } catch {
+        /* the window is gone: the reading goes on */
+      }
+    };
+    try {
+      const r = await indexClass(typeof portal === "string" ? portal : "", k, { progress });
+      if (!("index" in r)) return { ok: true as const, ...r };
+      if (!r.reached) return { ok: true as const, offline: true as const };
+      firstUse(k.id);
+      const files = r.index.files.filter((f) => f.source === "d2l");
+      return { ok: true as const, files: files.length, unreadable: files.filter((f) => f.status !== "ok").length, more: r.index.more, added: r.added, changed: r.changed, removed: r.removed, at: r.index.at };
+    } catch (err) {
+      bb("study", "index_failed", { class: k.id, error: (err as Error).message.slice(0, 120) });
+      return { ok: false as const, text: "I couldn't read your class files just now. Try again." };
+    }
+  });
+  registerStudyMap(); // the Exam Map (studyIpc.ts)
+  registerStudyToday(); // Today's 10 (studyTodayIpc.ts)
+  registerStudyLesson(); // lessons from a guide or a topic (studyLessonIpc.ts)
   handle("kit:notes-ask", (_e, q: string) => askNotes(String(q ?? ""), load<Note[]>("notes.json", [])));
   handle("kit:note-export", (_e, n: Note) => {
     // Copy into Apple Notes (a real note the student keeps).

@@ -1,6 +1,7 @@
 // The real D2L, Google and writer behind classGuide.ts (which is pure and tested with fakes).
 import { log as bb } from "./blackbox";
 import { quizzesOf, syllabusOf } from "./classData";
+import { classFilesOn } from "./classFiles";
 import { docRequests, type GuideDeps, type Topic } from "./classGuide";
 import { assignmentsFor, calendarDue, contentTopics, courses, D2L_LE, d2lGet, d2lOptional, d2lStrip, type Course } from "./d2l";
 import { docsCreateIn, googleStatus, GoogleNotConnected } from "./google";
@@ -28,8 +29,12 @@ export async function guideDeps(portal: string, k: TaskClass, store: Store, prog
       return s?.text ? { title: s.title || "Syllabus", text: s.text } : null;
     },
     announcements: async () => ((await within(d2lOptional<News[]>(portal, `${L}/news/`), 12000)) ?? []).slice(0, 15).map((n) => ({ title: String(n.Title ?? ""), text: n.Body?.Text || d2lStrip(n.Body?.Html ?? "") })),
-    topics: async () => (await within(contentTopics(portal, c!), 15000)) as Topic[],
+    // off for this class: no course files (its syllabus, calendar and quizzes stay). Asked again for every file, so
+    // turning it off half way stops the reading there.
+    filesOff: () => !classFilesOn(k.id),
+    topics: async () => (classFilesOn(k.id) ? ((await within(contentTopics(portal, c!), 15000)) as Topic[]) : []),
     readTopic: async (t) => {
+      if (!classFilesOn(k.id)) return null;
       const got = await within(readTopic(portal, t), 25000);
       return got ? { text: got.text, pdf: got.pdf } : null;
     },

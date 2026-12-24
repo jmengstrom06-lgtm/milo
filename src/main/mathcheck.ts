@@ -402,6 +402,12 @@ function scan(t: string): Num[] {
 export function numbersIn(text: string): number[] {
   return scan(normalize(text, false)).map((n) => n.v);
 }
+/** The same numbers, each with half a unit of the last digit it is written with ("7.50" stands for 7.495 to 7.505), and
+ *  what stands right after it (its unit). */
+export function numbersWritten(text: string): { v: number; half: number; pct: boolean; money: boolean; after: string }[] {
+  const t = normalize(text, false);
+  return scan(t).map(({ v, half, pct, money, end }) => ({ v, half, pct, money, after: t.slice(end, end + 24) }));
+}
 
 // ---------------------------------------------------------------- parts (pure)
 // W1 round 2: structure first. A part is known from (1) the lesson's own step `part` field, (2) a label at the start
@@ -1020,8 +1026,9 @@ type Step = { part?: string; say: string; write: string };
 
 /** Work every part out in code and compare it to the lesson's part results and its answer. Never throws.
  *  `problem` is the lesson text (its steps carry each part's result); `given` is the problem as printed.
- *  opts.steps: the lesson's steps with their own `part` field, so a step labeled only by its field is checked. */
-export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath, given = "", opts: { steps?: Step[] } = {}): Promise<MathVerdict> {
+ *  opts.steps: the lesson's steps with their own `part` field, so a step labeled only by its field is checked.
+ *  opts.still: may the problem still be sent? Asked before a second try (callTool). */
+export async function checkMath(problem: string, answer: string, jpeg?: string, run: (code: string) => Promise<MathRun> = runMath, given = "", opts: { steps?: Step[]; still?: () => boolean } = {}): Promise<MathVerdict> {
   if (!isQuantitative(problem, answer)) return { status: "not_math" };
   const r = await within(
     callTool<{ code: string; checkable: boolean; parts?: unknown; units?: unknown; answer_part?: unknown }>(
@@ -1040,7 +1047,8 @@ export async function checkMath(problem: string, answer: string, jpeg?: string, 
           },
         ],
       },
-      COMPUTE.name
+      COMPUTE.name,
+      opts?.still
     ),
     CHECK_MS,
     { ok: false as const, text: "timed out" }

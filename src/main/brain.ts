@@ -318,12 +318,14 @@ export function unwrapJsonFields<T>(out: T, schema: unknown): T {
   }
   return out;
 }
-async function callTool<T>(body: Record<string, unknown>, toolName: string, signal?: AbortSignal): Promise<ApiOk<T> | ApiErr> {
+/** `still`: asked again before the second try. No: what this request carries may not be sent any more.
+ *  `signal`: stops the request itself, and no second try is made once it is aborted. */
+async function callTool<T>(body: Record<string, unknown>, toolName: string, still?: () => boolean, signal?: AbortSignal): Promise<ApiOk<T> | ApiErr> {
   const rule = `Always respond by calling the ${toolName} tool exactly once. Do not reply with plain text.`;
   // a system prompt given as blocks (e.g. one marked for caching) keeps its blocks; the rule goes last
   const sys = Array.isArray(body.system) ? [...(body.system as object[]), { type: "text", text: `\n\n${rule}` }] : `${body.system ?? ""}\n\n${rule}`;
   const schema = ((body.tools as { name?: string; input_schema?: unknown }[] | undefined) ?? []).find((t) => t.name === toolName)?.input_schema;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 2 && (!attempt || !still || still()); attempt++) {
     if (signal?.aborted) return { ok: false, text: "Stopped." }; // (nobody waits for it any more: no second try)
     const r = await callClaude({ ...body, system: sys }, signal);
     if (!r.ok) return r;
@@ -1447,6 +1449,7 @@ What the student asked: "${extra}". If they say an answer is wrong or name quest
       ],
     },
     SWEEP_TOOL.name,
+    undefined,
     opts.signal
   );
 }

@@ -102,7 +102,7 @@ export const TOOLS: readonly ToolEntry[] = deepFreeze([
     what: "Makes worked examples, practice problems, flashcards and practice tests, and checks answers.",
     workspace: "Study",
     run: {
-      channels: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study-section", "milo:study-stop", "kit:guide", "kit:guide-docs"],
+      channels: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study-section", "milo:study-stop", "kit:guide", "kit:guide-docs", "kit:study-files", "kit:study-files-set", "kit:study-index", "kit:study-map", "kit:study-map-refresh", "kit:study-map-say", "kit:study-file-add", "kit:study-file-remove", "kit:study-piece", "kit:study-today", "kit:study-today-start", "kit:study-score", "kit:study-ready", "kit:study-lesson", "kit:study-lesson-resume"],
       claims: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study", "kit:guide"],
       main: [
         { channel: "kit:study", file: "src/main/kit.ts", fn: "makeStudySet" },
@@ -115,6 +115,11 @@ export const TOOLS: readonly ToolEntry[] = deepFreeze([
     buttons: [{ file: "src/renderer/kit/KitHost.tsx", calls: "window.milo.kit.study(" }],
     steps: [
       { name: "open_study", writes: "none", needs: "none" },
+      { name: "index_materials", writes: "none", needs: "none" },
+      { name: "build_exam_map", writes: "none", needs: "none" },
+      { name: "verify_items", writes: "none", needs: "none" },
+      { name: "review_today", writes: "none", needs: "none" },
+      { name: "teach_lesson", writes: "none", needs: "none" },
       { name: "make_study_set", writes: "none", needs: "none" },
       { name: "check_answers", writes: "none", needs: "none" },
       { name: "record_progress", writes: "none", needs: "none" },

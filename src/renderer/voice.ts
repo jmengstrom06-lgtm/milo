@@ -2,6 +2,7 @@
 // otherwise the best Mac voice, rendered to audio. EVERYTHING plays through this page's own audio
 // (Web Audio), so the mic's echo cancelling can remove Milo's voice and he doesn't hear himself.
 import { FIRST_MAX, speechChunks } from "../main/speechChunks";
+import { noteStop, setStopper } from "./spoken";
 
 type Clip = { ok: true; bytes: Uint8Array; engine: "kokoro" | "elevenlabs" | "mac" } | { ok: false };
 const cache = new Map<string, Promise<Clip>>();
@@ -349,7 +350,9 @@ export function speechLevel(): number | null {
   return Math.min(1, Math.sqrt(sum / levelBuf.length) * 4.5);
 }
 
+setStopper(() => stop());
 export function stop() {
+  noteStop();
   speakToken++;
   if (current) {
     try {
