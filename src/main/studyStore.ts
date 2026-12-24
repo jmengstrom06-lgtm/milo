@@ -349,6 +349,14 @@ export function topicStates(classId: string | null, now: number = Date.now()): T
   return replay(store().logs.filter((l) => l.classId === (classId || null)), now);
 }
 
+/** The last answer to each question of one class: when, and was it right. (Old answers that became counts have none.) */
+export function lastAnswers(classId: string): Map<string, { at: number; right: boolean }> {
+  const last = new Map<string, { at: number; right: boolean }>();
+  for (const l of store().logs)
+    if (l.classId === classId) for (const a of l.log) if (a.i && a.t >= (last.get(a.i)?.at ?? -Infinity)) last.set(a.i, { at: a.t, right: a.r === 1 });
+  return last;
+}
+
 // ---------------------------------------------------------------- sync (rides on the "library" kind)
 
 const rowId = (l: DeviceLog) => `sm2:${l.dev}:${l.classId ?? "-"}`;

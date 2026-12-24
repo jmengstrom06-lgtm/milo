@@ -1,6 +1,7 @@
 import { forwardRef, useImperativeHandle, useState } from "react";
 import MathText, { stripMath } from "./MathText";
 import { GRADE_BUSY_LINE, gradeFlow } from "../main/lessonParts";
+import { ON_SCREEN } from "./onScreen";
 
 type Props = {
   lesson: MiloLesson;
@@ -125,7 +126,7 @@ const Notebook = forwardRef<NotebookHandle, Props>(function Notebook(p, ref) {
 
   return (
     <div
-      className="notebook"
+      className={ON_SCREEN.lesson}
       style={p.style}
       onMouseEnter={() => p.hover(true)} onMouseMove={() => p.hover(true)}
       onMouseLeave={() => p.hover(false)}

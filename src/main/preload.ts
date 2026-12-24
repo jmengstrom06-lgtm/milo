@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld("milo", {
     counts: () => ipcRenderer.invoke("lib:counts"),
   },
   kit: {
-    study: (request: string, mode: string, count: number, context?: string) => ipcRenderer.invoke("kit:study", request, mode, count, context),
+    study: (request: string, mode: string, count: number, context?: string, extra?: { topics?: string[]; id?: string; stop?: string }) => ipcRenderer.invoke("kit:study", request, mode, count, context, extra),
     mastery: () => ipcRenderer.invoke("kit:mastery"),
     check: (item: unknown, answer: string) => ipcRenderer.invoke("kit:check", item, answer),
     mark: (skill: string, correct: boolean, item?: string) => ipcRenderer.invoke("kit:mark", skill, correct, item),
@@ -49,6 +49,17 @@ contextBridge.exposeInMainWorld("milo", {
     fileCheck: (q: unknown) => ipcRenderer.invoke("kit:file-check", q),
     guide: (request: string, portal?: string) => ipcRenderer.invoke("kit:guide", request, portal ?? ""),
     guideToDocs: (noteId: string) => ipcRenderer.invoke("kit:guide-docs", noteId),
+    // what Milo is doing while he makes a study set, and the questions that join a set that is open already
+    onStudyProgress: (fn: (t: string, id: string) => void) => {
+      const h = (_e: unknown, t: string, id: string) => fn(t, id);
+      ipcRenderer.on("kit:study-progress", h);
+      return () => ipcRenderer.removeListener("kit:study-progress", h);
+    },
+    onStudyMore: (fn: (m: unknown) => void) => {
+      const h = (_e: unknown, m: unknown) => fn(m);
+      ipcRenderer.on("kit:study-more", h);
+      return () => ipcRenderer.removeListener("kit:study-more", h);
+    },
     onGuideProgress: (fn: (t: string) => void) => {
       const h = (_e: unknown, t: string) => fn(t);
       ipcRenderer.on("kit:guide-progress", h);
@@ -58,6 +69,24 @@ contextBridge.exposeInMainWorld("milo", {
     studyFiles: (classId: string) => ipcRenderer.invoke("kit:study-files", classId),
     setStudyFiles: (classId: string, on: boolean) => ipcRenderer.invoke("kit:study-files-set", classId, on),
     studyIndex: (classId: string, portal: string) => ipcRenderer.invoke("kit:study-index", classId, portal),
+    studyMap: (classId: string) => ipcRenderer.invoke("kit:study-map", classId),
+    refreshStudyMap: (classId: string, portal: string) => ipcRenderer.invoke("kit:study-map-refresh", classId, portal),
+    sayStudyMap: (classId: string, said: unknown) => ipcRenderer.invoke("kit:study-map-say", classId, said),
+    addStudyFile: (classId: string) => ipcRenderer.invoke("kit:study-file-add", classId),
+    removeStudyFile: (classId: string, key: string) => ipcRenderer.invoke("kit:study-file-remove", classId, key),
+    studyPiece: (classId: string, pieceId: string) => ipcRenderer.invoke("kit:study-piece", classId, pieceId),
+    studyToday: (portal: string, due?: unknown[]) => ipcRenderer.invoke("kit:study-today", portal, due),
+    startStudyToday: (classId: string, size?: number) => ipcRenderer.invoke("kit:study-today-start", classId, size),
+    studyTodayAt: (classId: string, id: string, at: number) => ipcRenderer.invoke("kit:study-today-start", classId, undefined, { id, at }),
+    studyScore: (classId: string, exam: string, score: number | null) => ipcRenderer.invoke("kit:study-score", classId, exam, score),
+    studyReady: (classId: string) => ipcRenderer.invoke("kit:study-ready", classId),
+    studyLesson: (q: unknown) => ipcRenderer.invoke("kit:study-lesson", q),
+    studyLessonResume: (classId: string | null) => ipcRenderer.invoke("kit:study-lesson-resume", classId),
+    onStudyTodayMore: (fn: (m: unknown) => void) => {
+      const h = (_e: unknown, m: unknown) => fn(m);
+      ipcRenderer.on("kit:study-today-more", h);
+      return () => ipcRenderer.removeListener("kit:study-today-more", h);
+    },
     onStudyIndexProgress: (fn: (p: { classId: string; done: number; total: number }) => void) => {
       const h = (_e: unknown, p: { classId: string; done: number; total: number }) => fn(p);
       ipcRenderer.on("kit:study-index-progress", h);

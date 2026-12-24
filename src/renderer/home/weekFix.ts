@@ -1,9 +1,9 @@
 // "Milo, what's next?": look at everything due this week plus the calendar, find the problems
 // (pile-ups, not enough time, things due at 8 AM), and propose study blocks that fix them.
 // Pure: no clock, no network. The same engine runs the first-run demo and the real week.
+import { estimate, freeSlots, type WEvent, type WItem } from "../../main/freeTime";
+export { estimate, freeSlots, type WEvent, type WItem };
 
-export type WItem = { id: string; title: string; course: string; dueAt: number; kind?: "exam" | "quiz" | "assignment"; minutes?: number };
-export type WEvent = { title: string; start: number; end: number };
 export type Problem = { kind: "crunch" | "tight" | "early"; text: string; items: string[] };
 export type Block = { id: string; itemId: string; title: string; course: string; start: number; end: number; why: string };
 export type WeekFix = { problems: Problem[]; blocks: Block[]; minutes: number; doneEarly: number; say: string };
@@ -11,19 +11,6 @@ export type WeekFix = { problems: Problem[]; blocks: Block[]; minutes: number; d
 const MIN = 60e3;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-
-/** How long a thing usually takes, in minutes, from its title. Students can't tell us, so guess sensibly. */
-export function estimate(it: Pick<WItem, "title" | "kind" | "minutes">): number {
-  if (it.minutes && it.minutes > 0) return Math.min(600, Math.round(it.minutes));
-  const t = it.title.toLowerCase();
-  if (it.kind === "exam" || /\b(midterm|final|exam)\b/.test(t)) return 180;
-  if (it.kind === "quiz" || /\bquiz\b/.test(t)) return 60;
-  if (/\b(paper|essay|draft|report|research)\b/.test(t)) return 150;
-  if (/\b(problem set|homework|hw|ps ?\d|worksheet|lab)\b/.test(t)) return 120;
-  if (/\b(response|reflection|reading)\b/.test(t)) return 75;
-  if (/\b(discussion|post|reply|forum)\b/.test(t)) return 30;
-  return 60;
-}
 
 const dayStart = (t: number) => {
   const d = new Date(t);
@@ -50,29 +37,6 @@ export function piles(items: WItem[], now: number): { night: number; items: WIte
 /** "Wednesday" or, when some of it is due the next morning, "by Tuesday morning". (pure) */
 export const pileLabel = (p: { night: number; byMorning: boolean }) => (p.byMorning ? `by ${label(p.night + DAY + 12 * HOUR)} morning` : label(p.night));
 const label = (t: number) => new Date(t).toLocaleDateString("en-US", { weekday: "long" });
-
-/** Free time from now through `days`, between wakeHour and sleepHour, around the calendar (15 min buffer). */
-export function freeSlots(now: number, events: WEvent[], days = 7, wakeHour = 9, sleepHour = 22): { start: number; end: number }[] {
-  const busy = events
-    .filter((e) => e.end > now && e.end > e.start)
-    .map((e) => ({ start: e.start - 15 * MIN, end: e.end + 15 * MIN }))
-    .sort((a, b) => a.start - b.start);
-  const out: { start: number; end: number }[] = [];
-  const first = Math.ceil(now / (30 * MIN)) * 30 * MIN;
-  for (let d = 0; d < days; d++) {
-    const day = dayStart(now) + d * DAY;
-    let s = Math.max(at(day, wakeHour), first);
-    const e = at(day, sleepHour);
-    for (const b of busy) {
-      if (b.end <= s || b.start >= e) continue;
-      if (b.start > s) out.push({ start: s, end: Math.min(b.start, e) });
-      s = Math.max(s, b.end);
-      if (s >= e) break;
-    }
-    if (e - s >= 30 * MIN) out.push({ start: s, end: e });
-  }
-  return out.filter((x) => x.end - x.start >= 30 * MIN);
-}
 
 /** Find this week's problems and the study blocks that fix them. */
 export function fixWeek(items: WItem[], events: WEvent[], now: number, opts: { wakeHour?: number; sleepHour?: number; maxBlock?: number; maxDay?: number } = {}): WeekFix {

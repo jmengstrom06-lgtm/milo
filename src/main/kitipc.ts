@@ -12,8 +12,12 @@ import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
+import { classRoad, REFERS_TO_SCREEN } from "./classSet";
 import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles, sweepRemovedClasses } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
+import { registerStudyMap } from "./studyIpc";
+import { registerStudyLesson } from "./studyLessonIpc";
+import { registerStudyToday } from "./studyTodayIpc";
 import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
 
@@ -77,10 +81,8 @@ const SOFT_APPS = new Set(["sketch", "sheet", "planner"]);
 export const kitTask = taskPin();
 const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
 
-const REFERS_TO_SCREEN = /\b(this|these|that|screen|page|on here|my notes|the notes|lecture|slides?|chapter|reading|pdf|from (my|the) (screen|page|class)|what'?s open|d2l|canvas)\b/i;
-
 export function registerKit(d: Deps) {
-  // a removed class's kept files go with it
+  // a removed class's kept files and its exam map go with it
   sweepRemovedClasses();
   onClassesSaved(sweepRemovedClasses);
   /** Every Kit step is tailored to the class of the task in play. The class was decided once, when the task started
@@ -143,12 +145,53 @@ export function registerKit(d: Deps) {
   }
 
   // ---- Study Deck
-  handle("kit:study", async (_e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string) => {
+  /** The set being made for the window, until it is there: the student can leave it. */
+  let making: { id: string; left: boolean; open: boolean } | null = null;
+  const growingSets = new Map<string, { left: boolean }>();
+  handle("kit:study", async (e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string, extra?: { topics?: string[]; id?: string; stop?: string }) => {
+    // the student left this request before its set was on screen: nothing more is asked for it
+    if (typeof extra?.stop === "string") {
+      if (making?.id === extra.stop) making.left = true;
+      const set = growingSets.get(extra.stop);
+      if (set) set.left = true;
+      return { ok: false as const, text: "" };
+    }
+    if (making && !making.open) making.left = true; // another set is wanted now
+    const id = typeof extra?.id === "string" && /^[\w-]{1,40}$/.test(extra.id) ? extra.id : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const mine = { id, left: false, open: false };
+    making = mine;
     // this class's weak spots only: a stats miss never shapes a marketing set
-    const weak = weakTopics(topicStates(stepClass()?.id ?? null)).map((s) => s.name);
-    const src = context ? {} : await screen(String(request ?? ""));
+    const k = stepClass();
+    const weak = weakTopics(topicStates(k?.id ?? null)).map((s) => s.name);
     const n = Math.max(1, Math.min(20, Number(count) || (mode === "worked" ? 1 : mode === "test" ? 8 : mode === "learn" ? 3 : 5)));
-    return makeStudySet(String(request ?? ""), { mode, count: n, weak, ...src, context: typeof context === "string" ? context : undefined });
+    const ask = String(request ?? "");
+    const keys = Array.isArray(extra?.topics) ? extra.topics.filter((t): t is string => typeof t === "string").slice(0, 60) : [];
+    // from the class's own files, with a receipt on every item, unless it is about something else in front of him
+    const way = context ? null : classRoad({ k, request: ask, mode, count: n, weak, keys, id });
+    if (way?.road === "none") return { ok: false as const, text: way.text };
+    const tell = (ch: string, ...x: unknown[]) => {
+      try {
+        e.sender.send(ch, ...x);
+      } catch {
+        /* the window is gone */
+      }
+    };
+    if (way?.road === "class") {
+      growingSets.set(id, mine);
+      return way.go({
+        left: () => mine.left || !!e.sender.isDestroyed?.(),
+        opened: () => (mine.open = true),
+        step: (line, set) => tell("kit:study-progress", line, set),
+        more: (m) => (m.done && growingSets.delete(id), tell("kit:study-more", m)),
+      }).then((r) => {
+        if (!mine.open) growingSets.delete(id);
+        return r;
+      });
+    }
+    const src = way?.screen ? await screen(ask, way.screen === "sure") : {};
+    const r = await makeStudySet(ask, { mode, count: n, weak, ...src, context: typeof context === "string" && context ? context : way?.about });
+    if (r.ok && way?.tried) r.data.items = r.data.items.map((i) => ({ ...i, src: null, checked: "none" }));
+    return r;
   });
   handle("kit:check", async (_e, item: { id?: string; prompt: string; answer: string; skill?: string }, student: string) => {
     const classId = stepClass()?.id ?? null; // before the check: the student may tap another class while it runs
@@ -446,6 +489,9 @@ export function registerKit(d: Deps) {
       return { ok: false as const, text: "I couldn't read your class files just now. Try again." };
     }
   });
+  registerStudyMap(); // the Exam Map (studyIpc.ts)
+  registerStudyToday(); // Today's 10 (studyTodayIpc.ts)
+  registerStudyLesson(); // lessons from a guide or a topic (studyLessonIpc.ts)
   handle("kit:notes-ask", (_e, q: string) => askNotes(String(q ?? ""), load<Note[]>("notes.json", [])));
   handle("kit:note-export", (_e, n: Note) => {
     // Copy into Apple Notes (a real note the student keeps).

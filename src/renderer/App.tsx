@@ -5568,7 +5568,7 @@ export default function App() {
         kitRef.current?.saveToNotes(lastAnswer());
         return;
       case "open_kit":
-        openKitVia(f.app as KitApp, "", { via: spoken ? "voice" : "typed", sure, spoken });
+        openKitVia(f.app as KitApp, f.request ?? "", { via: spoken ? "voice" : "typed", sure, spoken });
         return;
       case "close_chrome_then":
         runTask("close this Chrome tab", spoken).then(() => routeAgain(f.rest, spoken, sureTurn));
@@ -6284,6 +6284,12 @@ export default function App() {
         homeQuietUntil.current = Date.now() + 120e3;
         if (a.kind === "together") void startHomeworkRef.current(`${a.item.title} ${a.item.course}`.trim(), false, { target: "", here: false }, a.item);
         else if (a.kind === "teach") void teachFirstRef.current(a.item);
+        else if (a.kind === "study_today")
+          // Today's 10: the Study app opens as at every door (toolHost's own way), then today's questions for that class
+          runTool({ study: (x, ctx) => (toolHost.current.study?.({ app: "study" }, ctx), kitRef.current?.today(a.classId, a.size)) }, "study", { step: "review_today", classId: a.classId, size: a.size }, { via: "home", sure: true, spoken: false }, (n, d) => bb(n, d));
+        else if (a.kind === "study_lesson")
+          // his lesson, at its place: as above
+          runTool({ study: (x, ctx) => (toolHost.current.study?.({ app: "study" }, ctx), kitRef.current?.lesson({ id: a.id, over: a.over, classId: a.classId, topic: a.topic })) }, "study", { step: "teach_lesson" }, { via: "home", sure: true, spoken: false }, (n, d) => bb(n, d));
         else void doItForMeRef.current(a.item);
       }),
     []

@@ -21,7 +21,7 @@ export type FileEntry = {
   why: "" | "locked" | "scanned" | "broken" | "kind" | "empty" | "big" | "failed";
   pieces: Piece[];
   units: number[];
-  source: "d2l" | "syllabus" | "note";
+  source: "d2l" | "syllabus" | "note" | "mine"; // mine: a file the student added (ownFiles.ts)
   /** Not all of it was read: the first `read` of `of` pages. */
   cut?: { read: number; of: number };
   /** How often the reading of the version of this date ran out of time (see TRIES). */
@@ -205,12 +205,14 @@ async function build(classId: string, d: IndexDeps, cap: number): Promise<IndexR
   let syllabus = had.files.find((f) => f.source === "syllabus") ?? null;
   let syllabusAt = had.syllabusAt;
   let notes = had.files.filter((f) => f.source === "note");
+  /** What the student added or took out, as it is on disk right now: never lost to a reading that was going on. */
+  const mine = () => (d.load(classId)?.files ?? []).filter((f) => f.source === "mine");
   /** The index as it is now, files in course order. */
   const whole = (): ClassIndex => ({
     v: 1,
     classId,
     at: d.now(),
-    files: [...list.map(([key]) => entries.get(key)).filter((e): e is FileEntry => !!e), ...(syllabus ? [syllabus] : []), ...notes],
+    files: [...list.map(([key]) => entries.get(key)).filter((e): e is FileEntry => !!e), ...(syllabus ? [syllabus] : []), ...notes, ...mine()],
     more: topics.size - list.length,
     ...(syllabusAt !== undefined ? { syllabusAt } : {}),
   });
@@ -326,8 +328,8 @@ function stem(w: string): string {
   }
   return s.length > 2 && s.endsWith("e") ? s.slice(0, -1) : s;
 }
-/** The words that count, as stems. */
-function terms(text: string): string[] {
+/** The words that count, as stems. (pure) */
+export function terms(text: string): string[] {
   const t = text
     .normalize("NFKC")
     .toLowerCase()

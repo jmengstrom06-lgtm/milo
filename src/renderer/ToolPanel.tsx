@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PanelSize } from "./ResearchPanel";
+import { ON_SCREEN } from "./onScreen";
 
 export type SavedTool = { id: string; title: string; html: string; created: number };
 
@@ -90,7 +91,7 @@ export default function ToolPanel({
   };
 
   return (
-    <div className={`rp rp--${size} ${phase === "building" ? "rp--working" : ""}`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className={`${ON_SCREEN.panel} rp--${size} ${phase === "building" ? "rp--working" : ""}`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="rp-inner">
         <div className="rp-head">
           <span className={`rp-orb ${phase === "building" ? "rp-orb--on" : ""}`} />
