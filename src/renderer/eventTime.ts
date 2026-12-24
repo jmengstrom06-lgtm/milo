@@ -81,7 +81,8 @@ export function newTime(text: string, ev: CalEvent, now: number): NewTime | null
   let soonest = false; // a bare weekday that is today: next week once its time is past
   for (const { w, next } of named) {
     if (days.some((d) => d.getDay() === w)) continue;
-    if (old.getDay() === w && !days.length) days.push(day(0, old));
+    // ("next Saturday" for this Saturday's event is the one after it; for one a week or more away it is that one)
+    if (old.getDay() === w && !days.length) days.push(day(next && old < day(7) ? 7 : 0, old));
     else if (next) days.push(day(7 - ((today.getDay() + 6) % 7) + ((w + 6) % 7)));
     else {
       soonest = w === today.getDay();

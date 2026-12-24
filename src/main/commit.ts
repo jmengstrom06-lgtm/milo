@@ -178,17 +178,33 @@ const FINITE = String.raw`(?:is|are|was|were|has|have|had|will|can|needs?|starts
 const CLAUSE = String.raw`(?:(?:then|also|now|just|next) )*(?:(?:I|we|he|she|they|there)\b|(?:I|it|that|there|he|she|you|we|they)['\u2019]\w+|(?:you|it) \w+|(?:this|that) ${FINITE}\b|(?:[a-z-]{2,}ed|put|set|made|found|wrote|got|took|sent|read|left|did|kept|told|let|saw)\b|(?:your|the|my|his|her|their|an?|\d+|\p{Lu}[\p{L}.]*) (?:(?!(?:that|who|which|whose|about|saying)\b)\S+ ){0,9}?${FINITE}\b|\p{L}+ (?:${FINITE}\b|(?:\S+ ){1,3}(?:is|are|was|were)\b))`;
 const JOINED = new RegExp(String.raw`((?:,\s*)?(?:\s(?:and|but|then|so)\s+)|\s*;\s+|,\s+)(?=${CLAUSE})`, "u");
 type Claims = (s: string, before?: string) => boolean;
+// What follows his claim and leans on it: "he got it", "it's in her inbox", "Mom has it", "I told him the plan".
+const LEAD_IN = String.raw`^(?:(?:and|then|also|now|just|so|but) )*`;
+const PERSON = String.raw`(?:(?:your|the|his|her|their) [a-z]+|\p{Lu}[\p{L}.'\u2019-]*(?: \p{Lu}[\p{L}.'\u2019-]*){0,2}|every(?:one|body)|some(?:one|body))`;
+const LEANS = new RegExp(
+  [
+    String.raw`${LEAD_IN}(?:he|she|they|it|that|this)\b`,
+    String.raw`${LEAD_IN}(?:I )?(?:(?:also|just|then) )?(?:told|informed|notified) (?!you\b|me\b)`,
+    String.raw`${LEAD_IN}${PERSON} (?:(?:just|already|now|should|will|have) )*(?:got|gets?|has|have|received|receives?|sees?|saw|seen) (?:it|this|that|them|everything|(?:the|your|my) (?:e-?mail|message|note|reply|draft|plan|details|news))\b`,
+    String.raw`${LEAD_IN}${PERSON} (?:was|were|is|has been|have been) (?:(?:just|already|now) )?told\b`,
+    String.raw`\bin (?:his|her|their|\p{Lu}[\p{L}]*['\u2019]s) inbox\b`,
+  ].join("|"),
+  "u"
+);
 /** The rest of a sentence once the claim in it is out. "" = nothing that stands on its own. */
 function restOf(s: string, claims: Claims): string {
   const parts = s.split(JOINED); // [part, joint, part, ...]
   let out = "";
+  let after = false; // the claim is behind us
   let noI = false; // the "I" of what follows went with the claim ("I emailed Sam and put it on your list")
   for (let i = 0; i < parts.length; i += 2) {
     const part = parts[i].trim();
     const bare = /^(?:I )?(?:(?:just|then|also) )?(?:wrote|drafted|typed|composed|finished|checked|reviewed|read)\W*$/i.test(part);
     if (bare || claims(part, parts[i - 2])) {
+      after ||= !bare;
       if (!out && /^\W*(?:\w+\W+){0,3}?I\b/.test(part)) noI = true;
-    } else if (out) out += parts[i - 1] + part;
+    } else if (after && LEANS.test(part)) return "";
+    else if (out) out += parts[i - 1] + part;
     else out = noI && /^(?:(?:then|also|now|just|next) )*(?:[a-z-]{2,}ed|put|set|made|found|wrote|got|took|read|left|did|kept|told|let|saw)\b/.test(part) ? `I ${part}` : part;
   }
   if (out === s.trim()) return "";

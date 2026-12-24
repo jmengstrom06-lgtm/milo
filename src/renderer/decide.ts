@@ -297,16 +297,29 @@ export function parseGoogle(text: string): GoogleAsk | null {
 }
 
 // ---------- yes or no ----------
-// A yes with one of these in it isn't a yes now: with a refusal it's a "no", otherwise neither. (A time it adds,
-// "yes, tomorrow at 5", takes nothing away.)
+// A yes with one of these in it isn't a yes now. Acting on it can't be undone, asking again costs nothing: a refusal or
+// a take-back makes it a "no", a delay or a condition "later". (A time it adds, "yes, tomorrow at 5", is a new time for
+// the calendar, and "later" for a waiting job.)
 const REFUSED = /\bnot\b|(?<!\bca)n't\b|\bnever\b|\bstop\b|\b(?:nope|nah)\b|\bno(?=$| (?:no|thanks|thank you|sorry|actually|milo|please)\b)/;
 const DELAYED = /\bcan't\b|\bcannot\b|\bwait\b|\bhold (?:on|off|up)\b|\bhang on\b|\blater\b|\bin (?:an hour|a minute|a bit|a sec(?:ond)?|a while)\b|\b(?:one|a|just a) (?:sec|second|minute|moment)\b/;
+// ("yes, cancel it" takes it back; "yes, cancel my alarm" says what to do. "instead" is a new wish, "instead of me" isn't)
+const ITSELF = String.raw`(?= (?:it|everything|all of it|(?:the|this|that) draft)\b| (?:this|that)(?=$| ${"(?:please|now|and|i|i'm|milo|thanks|actually|sorry|to|for)"}\b)|$| (?:please|now|and|i|i'm|milo|thanks|actually|sorry|for now)\b)`;
+const CHANGED = new RegExp(String.raw`(?<!\b(?:the|an?|any|last|first|one|this|that) )\bchange${ITSELF}|\binstead\b(?! of\b)`);
+const TAKEN_BACK = new RegExp(
+  String.raw`${CHANGED.source}|\b(?:cancel|delete|remove|undo|discard)${ITSELF}|\bforget (?:it|that|about (?:it|that))\b|\bscratch (?:it|that)\b|\bleave it\b|\bchange of (?:plans?|mind)\b|\bchanged my mind\b|\b(?:i'?ll|i will|let me) (?:just )?(?:do|submit|send|add|handle|finish|turn|hand|save) (?:it|that|this)\b|\b(?:do|submit|send|add) (?:it|that|this) myself\b`
+);
+const CONDITION = /\b(?:if|unless|until|till|when|whenever|after|as (?:long|soon) as)\b|(?<!\b(?:at|this|just) )\bonce\b(?! (?:more|again)\b|$)|(?<!\b(?:as|like) )\bbefore\b/;
 /** ("not yet" is a refusal word too) */
 const ALSO_HELD = /\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|tell|add (?!(?:it|that|this)\b))\b/;
-/** Words with a "not" in them that refuse nothing: "sure, I don't see why not", "yes, I don't mind", "yes, don't stop",
- *  "yes, you don't need to ask", "yes, I can't wait", "yeah, it isn't a problem". */
-const HARMLESS_NOT = new RegExp(
+/** Words with a "not", an "if" or a "when" in them that take nothing away: "sure, I don't see why not", "yes, I don't
+ *  mind", "yes, don't stop", "yes, you don't need to ask", "yes, I can't wait", "yes, if you can", "sure, when you're ready". */
+const THATS_ALL = String.raw`(?=$| (?:please|thanks|thank you|milo|now|and|just|yes|yeah|go ahead|do it|add it|submit it|send it)\b)`;
+const HARMLESS = new RegExp(
   [
+    String.raw`\bif you(?:'d| would)? (?:can|want(?: to)?|like(?: to)?|don't mind)${THATS_ALL}`,
+    String.raw`\bif (?:that's|that is|it's|it is) (?:ok|okay|alright|all right|fine)(?: with you)?${THATS_ALL}`,
+    String.raw`\b(?:when|whenever) you(?:'re| are) ready${THATS_ALL}|\b(?:when|whenever|as soon as) you (?:can|(?:get|have) (?:a|the) chance)${THATS_ALL}|\bas soon as possible\b`,
+    String.raw`\bonce and for all\b|\bno changes?\b(?: needed\b)?|\bnothing to change\b|\bbefore i forget\b(?! to\b)`,
     String.raw`\b(?:(?:do not|don't|can't|cannot) see )?why not\b`,
     String.raw`\bwhy don't (?:you|we)\b`,
     String.raw`\b(?:do not|don't) (?:stop|matter|wait|forget|hesitate)\b|\bdoesn't matter\b|\b(?:can't|won't|couldn't) hurt\b`,
@@ -317,13 +330,13 @@ const HARMLESS_NOT = new RegExp(
   ].join("|"),
   "g"
 );
-const sansHarmless = (t: string) => t.replace(HARMLESS_NOT, " ").replace(/\s+/g, " ").trim();
+const sansHarmless = (t: string) => t.replace(HARMLESS, " ").replace(/\s+/g, " ").trim();
 /** The line's words as a yes or no is read: small letters, no name in front, "dont" written "don't". */
-const spokenWords = (text: string) =>
+const spokenWords = (text: string, other = /[^a-z' ]+/g) =>
   text
     .toLowerCase()
     .replace(/[’‘]/g, "'")
-    .replace(/[^a-z' ]+/g, " ")
+    .replace(other, " ")
     .replace(/\b(ca|wo|do|does|did|is|are|was|were|would|could|should|have|has)nt\b/g, "$1n't")
     .replace(/\s+/g, " ")
     .trim()
@@ -335,22 +348,49 @@ export const JOB_YES = /^(yes|yeah|yep|sure|go ahead|do it|ok(ay)?|submit( it)?|
  *  after it ("submit it tomorrow", "go ahead and cancel it") makes it no yes. */
 const GO = String.raw`(?:yes|yeah|yep|sure|(?:go ahead|go for it|do it|add it|save it|put it in|submit it)(?: (?:with (?:it|that)|(?:to|in|on) (?:my|the) calendar|my calendar|for me))?)`;
 const NO_PROBLEM_GO = new RegExp(String.raw`^no (?:problem|worries)(?: at all)?(?: (?:please|just|you can))* ${GO}(?: (?:and )?(?:just )?${GO})*(?: (?:please|thanks|thank you|now|right now|milo|i))*$`);
+const CALLS_HIM = /^ok(?:ay)? (?:milo|mylo|my low)$/; // ("okay Milo" says his name, "yes Milo" is a yes)
+/** Somebody else's calendar: "Sam's", "my mom's", "his" (never "my", "the" or "today's"). */
+const THEIR_CALENDAR = /\b(?:(?!(?:it|that|what|here|there|let|today|tomorrow|week|month)'s\b)[a-z]{1,30}'s|[a-z]{1,30}s'|his|her|their) (?:[a-z]{1,20} )?calendar\b/;
+
+// ---- a waiting job: when he said to do it, if that isn't now ----
+const NUMBER = "(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty)";
+const CLOCK = String.raw`(?:(?:at|by|around) (?:about )?(?:\d{1,2}(?::\d\d)?(?![\d:])|${NUMBER})\b(?! (?:percent|pages?|points?|words?)\b)|\b\d{1,2}(?::\d\d)? ?(?:[ap] ?m|o'clock)\b|\b${NUMBER} (?:[ap] ?m|o'clock)\b|(?:at )?(?:noon|midnight)\b)`;
+const DAY = String.raw`(?:(?:(?:on|by|this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun)days?|tomorrow|tonight|next (?:week|month|weekend|year|semester|time)|(?:this|the) weekend|(?:this|in the|tomorrow|the next) (?:afternoon|evening|night|morning)(?<!this morning))\b(?!')`;
+const MONTH = "(?:january|february|march|april|may|june|july|august|september|october|november|december)";
+const NTH = String.raw`(?:\d{1,2}(?:st|nd|rd|th)|first|second|third|[a-z]{2,10}(?:th|first|second|third))`;
+const MONTH_DAY = String.raw`(?:on )?${MONTH} (?:the )?(?:\d{1,2}|${NTH}|(?!one\b)${NUMBER})\b|(?:on )?(?:the )?${NTH} of ${MONTH}\b|\bon the \d{1,2}(?:st|nd|rd|th)\b(?! (?:page|question|problem|part|one)\b)`;
+const AWAY = String.raw`in (?:an?|half an|a few|a couple(?: of)?|\d{1,3}|${NUMBER}) (?:seconds?|minutes?|mins?|hours?|days?|weeks?|months?)\b|in (?:\d{1,3}|${NUMBER})$`;
+const ANY_WHEN = `(?:${CLOCK}|${DAY}|${MONTH_DAY}|${AWAY})`;
+const WHEN = new RegExp(String.raw`\b${ANY_WHEN}|\b(?:another|some other) (?:time|day)\b|\bsometime\b`);
+/** "due tomorrow", "the essay for Friday": the day names the work. Not "add it for tomorrow", "schedule it for Friday". */
+const NAMES_WORK = new RegExp(String.raw`(?:\bdue|(?<!\b(?:it|that|this|them|schedule|scheduled|set|save|book|plan) )\bfor)(?: (?:on|at|by))?(?: ${ANY_WHEN}){1,3}`, "g");
+/** Did he say to do it at a time that isn't now? `yes` = the words the line starts with. (pure) */
+const notNow = (text: string, yes: RegExp) => WHEN.test(sansHarmless(spokenWords(text, /[^a-z0-9:' ]+/g)).replace(yes, "").replace(NAMES_WORK, " "));
+
 /** The one yes-or-no rule, for the calendar and for a waiting job: a yes word in front, and nothing after it that
- *  refuses ("no") or puts it off ("later"). `yes` = the words that say yes to this question. (pure) */
+ *  refuses or takes it back ("no"), or puts it off or hangs it on something ("later"). `yes` = the words that say yes to
+ *  this question. (pure) */
 export function yesOrNo(text: string, yes = YES_WORDS): "yes" | "no" | "later" | null {
   const t = spokenWords(text);
+  const job = yes === JOB_YES;
+  if (CALLS_HIM.test(t)) return null;
   if (!yes.test(t) && !NO_PROBLEM_GO.test(sansHarmless(t))) return /^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t) ? "no" : null;
+  if (!job && THEIR_CALENDAR.test(t)) return null;
   const rest = sansHarmless(t);
-  return REFUSED.test(rest) ? "no" : DELAYED.test(rest) ? "later" : "yes";
+  if (REFUSED.test(rest)) return "no";
+  // ("yes, change it to 8" and "yes, Friday instead" give the calendar a new time: newTime asks with it)
+  if (TAKEN_BACK.test(rest)) return !job && notNow(text, yes) && !TAKEN_BACK.test(rest.replace(CHANGED, " ")) ? "later" : "no";
+  return DELAYED.test(rest) || CONDITION.test(rest) || (job && notNow(text, yes)) ? "later" : "yes";
 }
 
 /** A spoken answer to Milo's own yes/no question (Alexa-style follow-up). "yes but make it 4" is NOT a plain yes. */
 export function parseAnswer(text: string): "yes" | "no" | null {
   const t = spokenWords(text);
-  if (!t || t.split(" ").length > 6 || /^ok(?:ay)? (?:milo|mylo|my low)$/.test(t)) return null; // ("okay Milo" calls him)
-  if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(t)) return null;
+  if (!t || t.split(" ").length > 6) return null;
+  const rest = sansHarmless(t);
+  if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(rest)) return null;
   const a = yesOrNo(t);
-  return a === "later" || (a === "yes" && ALSO_HELD.test(t)) ? null : a;
+  return a === "later" || (a === "yes" && ALSO_HELD.test(rest)) ? null : a;
 }
 
 // ("one" only as a time: "at one", "one thirty")
