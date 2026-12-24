@@ -2,7 +2,8 @@
 // and the index of the files are handed in (examMapStore.ts gets them). No AI. Every topic is made of words that stand in
 // a source and keeps that quote; what no source says is asked, never guessed.
 import { findNextExam, isExam } from "./classGuide";
-import { best, readObject, saysOf, unitName, unitsIn, type Says, type Topic, type Units } from "./examCovers";
+import { best, CAUTION, OTHER, speaksOf, statementsOf, unitName, unitsIn, type Statement, type Topic, type Units } from "./examCovers";
+import { changed, guess, readWords } from "./examGuess";
 import { filesOf, type MapFile } from "./examFiles";
 import { examDays, examKey, examTitle, linesOf, mentions, saysNoExams, sentencesOf } from "./examText";
 import type { ClassIndex } from "./materialIndex";
@@ -17,8 +18,17 @@ export type ExamMap = {
   v: 1;
   classId: string;
   at: number;
-  exam: { name: string; date: string | null; dateFrom: Said["from"] | null; weight: number | null; units: number[]; unitWord: string; cumulative: boolean; /** the student gave the day: the one D2L has beside it, if any */ d2l?: string | null } | null;
+  exam: { name: string; date: string | null; dateFrom: Said["from"] | null; weight: number | null; units: number[]; unitWord: string; cumulative: boolean; /** "Sections 3.1 to 3.5, 4.1 to 4.4": finer than the units */ label?: string; /** the student gave the day: the one D2L has beside it, if any */ d2l?: string | null } | null;
   topics: MapTopic[];
+  /** Something is said about what is on it, but not so plainly that Milo reads it by himself: the line, and what it may
+   *  mean ("" when there is no good guess). Never a fact until the student says so. */
+  hint: { quote: string; from: Said["from"]; guess: string } | null;
+  /** The words that say what is on it (null: nothing was read). */
+  source?: Said | null;
+  /** The student said that what Milo read is right (or said it himself). Until then it is shown with a question. */
+  confirmed: boolean;
+  /** What was read, to tell when it changes: the words, the units, the day (what the files call a chapter isn't in it). */
+  reading?: string;
   ask: "" | "exam" | "date" | "chapters";
   /** Keys of every d2l file and note seen, to tell what is new next time. */
   files: string[];
@@ -27,8 +37,8 @@ export type ExamMap = {
   /** The files were not looked at: "off" (the student's switch), "unread" (not read yet). So nothing is a gap. */
   blind?: "off" | "unread";
 };
-/** skip: topic keys. All of it is about one exam and ends with it. */
-export type StudentSaid = { exam?: string; date?: string; covers?: string; skip?: string[] };
+/** skip: topic keys. ok: "Yes, that is right" about what Milo read. All of it is about one exam and ends with it. */
+export type StudentSaid = { exam?: string; date?: string; covers?: string; skip?: string[]; ok?: true };
 export type MapInput = {
   classId: string;
   now: number;
@@ -66,7 +76,7 @@ const dayStart = (t: number) => new Date(t).setHours(0, 0, 0, 0);
 // ---------- which exam ----------
 type Next = { name: string; key: string; at: number | null; from: Said["from"] | null; d2l?: number | null; /** the day an announcement moved it to, when D2L's calendar still has another */ moved?: number };
 /** The next exam: the student's word, else what D2L has with a day, else one the syllabus names without one. */
-function nextExam(i: MapInput, said: StudentSaid, syllabus: Says[]): Next | null {
+function nextExam(i: MapInput, said: StudentSaid): Next | null {
   const done = new Set(i.graded.filter((g) => examItem(g, true)).flatMap((g) => [flat(g), flat(examKey(nameOf(g)))]));
   const graded = (name: string, key = examKey(name)) => done.has(flat(name)) || done.has(flat(key));
   const calendar = i.calendar.filter((e) => examItem(e.title, e.kind === "exam" || e.kind === "quiz") && !graded(nameOf(e.title)) && !graded(e.title));
@@ -96,8 +106,7 @@ function nextExam(i: MapInput, said: StudentSaid, syllabus: Says[]): Next | null
   const over = [...written.filter((d) => d.past).map((d) => d.key), ...(i.been ?? []).map(examKey), ...i.graded.filter((g) => examItem(g, true)).map((g) => examKey(nameOf(g))), ...i.calendar.filter((e) => examItem(e.title, true) && Date.parse(e.end) < i.now).map((e) => examKey(nameOf(e.title)))];
   const order = (key: string) => key.match(/^([a-z]+?)(\d+)$/);
   const been = (key: string) => over.some((o) => o === key || (order(o) && order(key) && order(o)![1] === order(key)![1] && Number(order(o)![2]) > Number(order(key)![2])));
-  const covers = new Set(syllabus.map((s) => s.key));
-  const undated = written.filter((d) => !been(d.key) && !has.has(d.key) && !graded(d.name, d.key) && !/^(?:exam|test|practical)$/.test(d.key) && (!d.own || covers.has(d.key) || examWeight(i.syllabus, d.name) !== null));
+  const undated = written.filter((d) => !been(d.key) && !has.has(d.key) && !graded(d.name, d.key) && !/^(?:exam|test|practical)$/.test(d.key) && (!d.own || statementsOf(i.syllabus, d.key).length > 0 || examWeight(i.syllabus, d.name) !== null));
   const early = undated.find((d) => d.key !== "final");
   let next: Next | null = null;
   if (found?.date) {
@@ -153,46 +162,73 @@ function unitTopics(u: Units, said: Said, i: MapInput, lines: string[]): Found[]
 const resolved = (topics: Topic[], u: Units | null, said: Said, i: MapInput, lines: string[]): Found[] =>
   topics.flatMap((t) => (t.name || !u ? [{ ...t, said }] : unitTopics({ word: u.word, units: t.units }, said, i, lines))).filter((t) => t.name);
 
-/** The topics and the units one exam has, from the best place that says them. */
-function whatIsOn(e: { name: string; key: string }, i: MapInput, said: StudentSaid, lines: string[], syllabus: Says[]): { topics: Found[]; units: Units | null; cumulative: boolean } {
-  const mine = (from: Said["from"], says: Says[]) => says.filter((s) => s.key === e.key).map((s) => ({ ...s, from }));
-  const about = { name: e.name, key: e.key };
-  const isIt = (title: string) => examKey(nameOf(title)) === e.key;
-  const says = [
-    ...mine("syllabus", syllabus),
-    ...i.quizzes.filter((q) => isIt(q.name) && !ABOUT.test(q.name)).flatMap((q) => [...mine("quiz", saysOf(q.about ?? "", about)), ...mine("quiz", saysOf(q.name))]),
-    ...i.announcements.flatMap((a) => (mentions(a.title).length === 1 && mentions(a.title)[0].key === e.key ? mine("announcement", saysOf(a.text, about)) : mine("announcement", saysOf(a.text)))),
-    ...i.announcements.flatMap((a) => mine("announcement", saysOf(a.title))),
-    ...i.calendar.filter((c) => isIt(c.title) && !ABOUT.test(c.title)).flatMap((c) => mine("calendar", saysOf(c.title))),
-  ];
-  const cumulative = says.some((s) => s.cumulative);
+type OnIt = { said: Said | null; topics: Found[]; units: Units | null; label: string; cumulative: boolean; hint: ExamMap["hint"] };
+const GONE = /\b(?:dropp?ed|removed|omitt?ed|skipp?ed|skip|omit|cut|no|not|no longer|\w+n['’]t)\b/i;
+type From = Statement & { from: Said["from"] };
+/** What is on an exam: the student's word, else what is said so plainly that every word is understood. Something else said
+ *  about it, or two places that disagree: nothing, and the line to ask about. */
+function whatIsOn(e: { name: string; key: string }, i: MapInput, said: StudentSaid, lines: string[]): OnIt {
+  const none: OnIt = { said: null, topics: [], units: null, label: "", cumulative: false, hint: null };
   if (said.covers && !/^\W*(?:(?:i )?(?:don['’]?t|do not) know|not sure|idk|no idea|none|nothing|n\/?a)\b|^\W*$/i.test(said.covers)) {
-    const o = readObject(said.covers, true);
-    const topics = resolved(o.topics, best(o.units), { from: "student", quote: said.covers }, i, lines);
-    if (topics.length) return { topics, units: best(o.units), cumulative };
+    const o = readWords(said.covers);
+    const own: Said = { from: "student", quote: said.covers };
+    const topics = resolved(o.topics, o.units, own, i, lines);
+    if (topics.length) return { ...none, said: own, topics, units: o.units, label: o.label };
   }
-  // "Exam 2 will not cover Chapter 9", wherever that stands
-  const notUnits = new Set(says.flatMap((s) => s.not.units.flatMap((u) => u.units.map((n) => `${u.word} ${n}`))));
-  const notNames = new Set(says.flatMap((s) => s.not.names));
-  const left = (u: Units | null): Units | null => {
-    const units = u?.units.filter((n) => !notUnits.has(`${u.word} ${n}`)) ?? [];
-    return u && units.length ? { word: u.word, units } : null;
+  const isIt = (title: string) => examKey(nameOf(title)) === e.key;
+  const mine = (from: Said["from"], xs: Statement[]): From[] => xs.map((s) => ({ ...s, from }));
+  // the newest word first: it is the one to ask about
+  const all: From[] = [
+    ...i.announcements.flatMap((a) => {
+      const about = mentions(a.title).some((m) => m.key === e.key) || (examItem(a.title, true) && isIt(a.title));
+      return [...mine("announcement", statementsOf(a.text, e.key, about, !mentions(a.title).length || about)), ...mine("announcement", statementsOf(a.title, e.key))];
+    }),
+    ...i.quizzes.filter((q) => isIt(q.name) && !ABOUT.test(q.name)).flatMap((q) => [...mine("quiz", statementsOf(q.about ?? "", e.key, true)), ...mine("quiz", statementsOf(q.name, e.key))]),
+    ...i.calendar.filter((c) => isIt(c.title) && !ABOUT.test(c.title)).flatMap((c) => mine("calendar", statementsOf(c.title, e.key))),
+    ...mine("syllabus", statementsOf(i.syllabus, e.key)),
+  ];
+  const read = all.filter((s) => s.read);
+  // "Note: geometry is dropped this year", wherever the syllabus says it
+  const late = read.length ? lines.find((x) => x.length < 300 && GONE.test(x) && !OTHER.test(x) && mentions(x).every((m) => m.key === e.key) && !all.some((y) => y.quote.includes(x)) && read.some((y) => speaksOf(x, y.read!))) : undefined;
+  if (late) all.push({ quote: late, read: null, weak: false, from: "syllabus" });
+  // an announcement about this exam that says something of what is on it: "Chaucer is off the table"
+  for (const a of i.announcements) {
+    const about = mentions(a.title).some((m) => m.key === e.key);
+    const said = (x: string) => about || ((/\b(?:exam|test|midterm|final)\b/i.test(x) || CAUTION.test(x)) && !OTHER.test(x));
+    const more = (x: string) => about && /\b(?:also|too|as well|add(?:ed|ing)?|fair game)\b/i.test(x) && /\b(?:on|in) (?:it|there|the (?:exam|test))\b/i.test(x);
+    const s = linesOf(a.text).flatMap((l) => sentencesOf(l.text)).find((x) => said(x) && !all.some((y) => y.quote.includes(x)) && (more(x) || read.some((y) => speaksOf(x, y.read!))));
+    if (s) all.unshift({ quote: s, read: null, weak: false, from: "announcement" });
+  }
+  const cumulative = read.some((s) => s.read!.cumulative);
+  const unclear = all.find((s) => !s.read && (!s.weak || !read.length));
+  const words = (s: From) => s.read!.topics.filter((t) => t.name).map((t) => topicKey(t.name)).sort().join("|");
+  const numbers = (s: From) => s.read!.units.map((u) => `${u.word} ${u.units.join()}`).join();
+  const differ = (f: (s: From) => string) => new Set(read.map(f).filter(Boolean)).size > 1;
+  const clash = differ(words) || differ(numbers) ? read[0] : undefined;
+  const first = read[0]?.read;
+  const ask = (s: From, no = false): OnIt => {
+    // the sentence itself, when it is shown together with the one before it
+    const line = s.read ? "" : read.reduce((t, r) => t.replace(r.quote, " "), s.quote);
+    const g = no ? "" : first && !cumulative ? changed({ topics: first.topics, units: first.units[0] ?? null, label: first.label }, line) : guess(s.quote, e.key);
+    return { ...none, cumulative: cumulative && !unclear, hint: { quote: s.quote.slice(0, 600), from: s.from, guess: g } };
   };
-  const from = (s: (typeof says)[number]): Said => ({ from: s.from, quote: s.quote });
-  // the first that names topics, else the first that gives units; "Unit 3 Test" is on unit 3
-  const named = says.find((s) => s.topics.some((t) => t.name));
-  const counted = named?.units.length ? named : says.find((s) => left(best(s.units)));
-  const units = left(best(counted?.units ?? unitsIn(e.name)));
-  let topics: Found[] = [];
-  if (named) topics = resolved(named.topics, best(named.units), from(named), i, lines);
-  else if (units) topics = unitTopics(units, counted ? from(counted) : sourceOfName(e.name, i), i, lines);
-  topics = topics.filter((t) => !notNames.has(topicKey(t.name)) && !(units && t.units.length && !t.units.some((n) => units.units.includes(n))));
+  if (unclear || clash) return ask(unclear ?? clash!);
+  const named = read.find((s) => s.read!.topics.some((t) => t.name)) ?? read.find((s) => s.read!.topics.length);
+  const counted = read.find((s) => s.read!.units.length);
+  const from = (s: From): Said => ({ from: s.from, quote: s.quote });
+  const units = counted?.read!.units[0] ?? best(unitsIn(e.name));
+  const own = cumulative ? read.find((s) => s.read!.cumulative)! : named;
+  let topics = named ? resolved(named.read!.topics, named.read!.units[0] ?? null, from(named), i, lines) : units ? unitTopics(units, sourceOfName(e.name, i), i, lines) : [];
   if (cumulative) {
-    const others = [...new Map(syllabus.filter((s) => s.key !== e.key && s.key !== "final").map((s) => [s.key, s.name]))];
-    const before = others.flatMap(([key, name]) => whatIsOn({ key, name }, { ...i, quizzes: [], announcements: [], calendar: [] }, {}, lines, syllabus.map((s) => ({ ...s, cumulative: false }))).topics);
-    topics = [...before.filter((t) => !notNames.has(topicKey(t.name))), ...topics];
+    // all that the exams before it cover, when every one of them says so plainly
+    const others = [...new Map(lines.flatMap((l) => mentions(l)).filter((m) => m.key !== e.key && /^(?:exam|test|midterm|prelim)\d*$/.test(m.key)).map((m) => [m.key, m.name]))];
+    const parts = others.map(([key, name]) => whatIsOn({ key, name }, { ...i, quizzes: [], announcements: [], calendar: [] }, {}, lines));
+    // (one that only the grades know was on something too)
+    const known = i.graded.filter((g) => examItem(g, true)).map((g) => examKey(nameOf(g)));
+    if (!parts.length || known.some((k) => k !== e.key && !others.some(([key]) => key === k)) || parts.some((p) => !p.topics.length)) return ask(read.find((s) => s.read!.cumulative)!, true);
+    topics = [...parts.flatMap((p) => p.topics), ...topics];
   }
-  return { topics, units, cumulative };
+  return { said: own ? from(own) : topics.length ? sourceOfName(e.name, i) : null, topics, units, label: counted?.read!.label ?? "", cumulative, hint: null };
 }
 /** Where an exam's own name stands ("Unit 3 Test"), in the source's words. */
 function sourceOfName(name: string, i: MapInput): Said {
@@ -258,18 +294,19 @@ export function examMap(i: MapInput): ExamMap {
     at: i.now,
     exam: null,
     topics: [],
+    hint: null,
+    confirmed: false,
     ask: "",
     files: (ix?.files ?? []).filter((f) => f.source === "d2l" || f.source === "note").map((f) => f.key),
     news: [],
     newsAt: 0,
     ...(!i.filesOn ? { blind: "off" as const } : !ix?.at ? { blind: "unread" as const } : {}),
   };
-  const syllabus = saysOf(i.syllabus);
-  const next = nextExam(i, said, syllabus);
+  const next = nextExam(i, said);
   if (!next) return { ...m, ask: saysNoExams(i.syllabus) ? "" : "exam" };
   const lines = linesOf(i.syllabus).flatMap((l) => sentencesOf(l.text));
-  const on = whatIsOn(next, i, said, lines, syllabus);
-  m.exam = { name: next.name, date: next.at === null ? null : new Date(next.at).toISOString(), dateFrom: next.from, weight: examWeight(i.syllabus, next.name), units: on.units?.units ?? [], unitWord: on.units?.word ?? "", cumulative: on.cumulative, ...(next.from === "student" ? { d2l: next.d2l ? new Date(next.d2l).toISOString() : null } : {}) };
+  const on = whatIsOn(next, i, said, lines);
+  m.exam = { name: next.name, date: next.at === null ? null : new Date(next.at).toISOString(), dateFrom: next.from, weight: examWeight(i.syllabus, next.name), units: on.units?.units ?? [], unitWord: on.units?.word ?? "", cumulative: on.cumulative, ...(on.label ? { label: on.label } : {}), ...(next.from === "student" ? { d2l: next.d2l ? new Date(next.d2l).toISOString() : null } : {}) };
   const seen = new Set<string>(said.skip ?? []);
   for (const t of on.topics) {
     const key = topicKey(t.name);
@@ -278,8 +315,21 @@ export function examMap(i: MapInput): ExamMap {
     m.topics.push({ key, name: t.name, detail: t.detail, units: t.units, said: t.said, files: [], covered: false });
   }
   if (ix) filesOf(m.topics, on.units?.word ?? "", ix).forEach((f, k) => Object.assign(m.topics[k], f));
+  m.hint = on.hint;
+  m.source = on.said;
   m.ask = next.at === null ? "date" : on.topics.length ? "" : "chapters";
-  return { ...m, ...newsOf(m, i, next.moved) };
+  // a yes is about this exam and this reading: another line, other topics or another day, and he asks again
+  const read = [on.said ? flat(on.said.quote) : "", on.units ? `${on.units.word} ${on.units.units.join()}` : "", on.label, on.cumulative, ...on.topics.map((t) => t.units.join() || topicKey(t.name))].join("|");
+  const written = next.at !== null && (next.from === "syllabus" || next.from === "announcement") ? monthDay(next.at) : "";
+  m.reading = `${read}\n${written}`;
+  const was = i.prev?.exam && examKey(i.prev.exam.name) !== next.key ? null : i.prev?.reading?.split("\n");
+  const same = was === undefined || (!!was && was[0] === read && (!written || was[1] === written));
+  m.confirmed = on.topics.length > 0 && (on.said?.from === "student" || (!!said.ok && same));
+  const changed = !!said.ok && !!was && !same && !m.confirmed;
+  const { news, newsAt } = newsOf(m, i, next.moved);
+  const line = [on.said?.from, on.hint?.from, written && next.from].every((f) => !f || f === "syllabus") ? "Your syllabus changed. Look again." : "What's on it changed. Look again.";
+  const kept = m.confirmed || changed ? news.filter((n) => !n.endsWith("Look again.")) : news;
+  return { ...m, news: changed ? [line, ...kept].slice(0, 3) : kept, newsAt: changed ? i.now : kept.length ? newsAt : 0 };
 }
 
 /** "2 of 4 topics have material." (pure) */

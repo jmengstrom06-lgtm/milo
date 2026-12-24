@@ -39,6 +39,26 @@ function stdFonts(): StdFonts {
 /** pako, which pdf-lib brings with it: one plain file. Looked for from pdf-lib, wherever that sits. */
 const pakoFile = () => require.resolve("pako/dist/pako_inflate.js", { paths: [path.dirname(require.resolve("pdf-lib"))] });
 
+/** The first `max` bytes of zip data, however much more it holds (Node's own zlib gives all or nothing). */
+export function unzipStart(data: Buffer, max: number): Buffer {
+  const { Inflate } = require(pakoFile()) as Pako;
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  const full = new Error("enough");
+  const z = new Inflate({ raw: true, chunkSize: 65536 });
+  z.onEnd = () => {};
+  z.onData = (chunk) => {
+    parts.push(chunk);
+    if ((n += chunk.length) >= max) throw full;
+  };
+  try {
+    z.push(data, 2);
+  } catch (e) {
+    if (e !== full) throw e;
+  }
+  return Buffer.concat(parts).subarray(0, max);
+}
+
 /** The reader itself, in this thread: what the worker runs, for the tests of words and pages. The app uses pdfPages. */
 export async function readPdf(buf: Buffer, lim: Limits = {}): Promise<PdfPages> {
   useStdFonts(stdFonts());

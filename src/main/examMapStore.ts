@@ -23,14 +23,36 @@ type Kept = { v: 1; classId: string; map: ExamMap | null; said: StudentSaid; sai
 
 // ---------- the file ----------
 const folder = () => path.join(app.getPath("userData"), "exam-map");
-const isMap = (m: ExamMap | null | undefined): m is ExamMap =>
-  m?.v === 1 && Array.isArray(m.files) && Array.isArray(m.news) && Array.isArray(m.topics) && m.topics.every((t) => typeof t?.key === "string" && typeof t.name === "string" && !!t.said && Array.isArray(t.files) && t.files.every((f) => typeof f?.key === "string" && Array.isArray(f.pieces)));
+// (what is on disk could be anything: a part with a wrong shape is left out, and made again)
+type Any = Record<string, unknown>;
+const text = (x: unknown): x is string => typeof x === "string";
+const list = (x: unknown, ok: (y: any) => boolean): boolean => Array.isArray(x) && x.every((y) => !!y && ok(y));
+const day = (x: unknown) => x === null || (text(x) && !Number.isNaN(Date.parse(x)));
+const number = (x: unknown) => typeof x === "number" && Number.isFinite(x);
+const numbers = (x: unknown) => Array.isArray(x) && x.every(number);
+const FROM = ["syllabus", "quiz", "calendar", "announcement", "file", "student"];
+const isSaid = (s: any) => !!s && FROM.includes(s.from) && text(s.quote);
+const isExam = (e: any) => text(e.name) && day(e.date) && (e.dateFrom === null || FROM.includes(e.dateFrom)) && (e.weight === null || number(e.weight)) && numbers(e.units) && text(e.unitWord) && typeof e.cumulative === "boolean" && (e.label === undefined || text(e.label)) && (e.d2l === undefined || day(e.d2l));
+const isTopic = (t: any) => text(t.key) && text(t.name) && text(t.detail) && numbers(t.units) && isSaid(t.said) && typeof t.covered === "boolean" && list(t.files, (f) => text(f.key) && text(f.title) && text(f.url) && list(f.pieces, text));
+const isMap = (m: any): m is ExamMap =>
+  !!m && m.v === 1 && text(m.classId) && number(m.at) && number(m.newsAt) && ["", "exam", "date", "chapters"].includes(m.ask) && [undefined, "off", "unread"].includes(m.blind) && list(m.files, text) && list(m.news, text) && list(m.topics, isTopic) && (m.exam === null || (!!m.exam && isExam(m.exam))) && (!m.hint || (isSaid(m.hint) && text(m.hint.guess))) && (!m.source || isSaid(m.source)) && [undefined, true, false].includes(m.confirmed) && (m.reading === undefined || text(m.reading));
+const isSources = (s: any): s is Sources =>
+  !!s && text(s.syllabus) && list(s.calendar, (e) => text(e.title) && text(e.end)) && list(s.quizzes, (q) => text(q.name) && (q.due === null || text(q.due)) && (q.about === undefined || text(q.about))) && list(s.announcements, (a) => text(a.title) && text(a.text)) && list(s.graded, text);
+/** The student's answers that can be read. */
+function saidOf(x: unknown): StudentSaid {
+  const s = (x && typeof x === "object" ? x : {}) as Any;
+  const out: StudentSaid = {};
+  for (const k of ["exam", "date", "covers"] as const) if (text(s[k])) out[k] = s[k];
+  if (list(s.skip, text)) out.skip = s.skip as string[];
+  if (s.ok === true) out.ok = true;
+  return out;
+}
 function load(classId: string): Kept {
   const none: Kept = { v: 1, classId, map: null, said: {}, saidFor: "", been: [], sources: null, site: "" };
   try {
     const k = JSON.parse(fs.readFileSync(path.join(folder(), classFileName(classId)), "utf8")) as Kept;
     if (k?.v !== 1 || k.classId !== classId) return none;
-    return { ...none, ...k, map: isMap(k.map) ? k.map : null, said: k.said && typeof k.said === "object" ? k.said : {}, been: Array.isArray(k.been) ? k.been : [] };
+    return { ...none, map: isMap(k.map) ? k.map : null, said: saidOf(k.said), saidFor: text(k.saidFor) ? k.saidFor : "", been: list(k.been, text) ? k.been : [], sources: isSources(k.sources) ? k.sources : null, site: text(k.site) ? k.site : "" };
   } catch {
     return none;
   }
@@ -92,6 +114,11 @@ function make(classId: string, how?: "off" | "unread"): ExamMap | null {
     const { date: _over, ...rest } = said;
     said = rest;
   }
+  // what was right has changed since: the yes is over
+  if (said.ok && !m.confirmed) {
+    const { ok: _over, ...rest } = said;
+    said = rest;
+  }
   if (!k.sources || k.sources.holes || how === "unread") m = { ...m, at: 0 }; // old from the start: it is made again as soon as it can be
   keep(classId, { map: m, said, been, saidFor: Object.keys(said).length ? examOf(m) : "" });
   return m;
@@ -150,7 +177,7 @@ async function refresh(portal: string, k: ClassRef, o: RefreshOpts): Promise<Ref
   const t0 = Date.now();
   const turn = removed.get(k.id) ?? 0;
   const gone = () => (removed.get(k.id) ?? 0) !== turn;
-  const empty: ExamMap = { v: 1, classId: k.id, at: 0, exam: null, topics: [], ask: "", files: [], news: [], newsAt: 0 };
+  const empty: ExamMap = { v: 1, classId: k.id, at: 0, exam: null, topics: [], hint: null, confirmed: false, ask: "", files: [], news: [], newsAt: 0 };
   const had = load(k.id);
   const files = classFilesOn(k.id) ? indexClass(portal, k, { progress: o.progress }) : null;
   files?.catch(() => {}); // (looked at below)

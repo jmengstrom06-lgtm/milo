@@ -36,7 +36,7 @@ export function zipEntries(buf: Buffer): Map<string, Entry> {
 const inflate = (data: Buffer, max: number) => new Promise<Buffer>((ok, no) => zlib.inflateRaw(data, { maxOutputLength: max }, (e, b) => (e ? no(e) : ok(b))));
 /** One pass over the entities (names are case-sensitive, as in XML), so "&amp;lt;" stays the text "&lt;" (decoding "&amp;" first would turn it into "<"). */
 const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-const unxml = (s: string) =>
+export const unxml = (s: string) =>
   s.replace(/&(amp|lt|gt|quot|apos|#[xX][0-9a-fA-F]{1,8}|#\d{1,10});/g, (m, e: string) =>
     e[0] === "#" ? codePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : NAMED[e] ?? m,
   );
