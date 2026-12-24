@@ -144,6 +144,7 @@ describe("P2: which router answers may run without a long pause (real listenFlow
 const GATE_LINES_TODAY = [
   "import { afterCheck, afterQuestion, answerWait, BARGE_HINT, decideLesson, decideOnMac, DO_NEEDS_NAME, finishEvent, isDoIt, isResume, isStop, isThinkingTalk, MISSED, NO_OFFER, NO_SKIPS, NO_TURN, NO_WAIT, NOTHING_TO_RESUME, onlySkips, otherProblem, resumeSpot, skipChain, turnPending, walkOffer, walkReply, yesNoCheck, yourTurn, type AnswerWait, type LessonDo, type SkipChain, type TurnState, type WaitEvent, type WalkOffer } from \"../main/lessonDecider\";",
   "const SWEEP_NEEDS_NAME = \"To have me do the whole sheet, say “Milo” first, or type it.\";",
+  // Dec 21 part B round 2: the offer's refusal uses DO_NEEDS_PRESS (not a gate line); the earlier added line is gone.
   "if (steps.some((st) => st.kind === \"sweep\") && !sure) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));",
   "if (!sureTurn) return void say(SWEEP_NEEDS_NAME).then(() => setBubble(null));",
   "if (rt.kind === \"look\" && doLookNoName(rt.mode ?? lessonModeRef.current)) return void say(DO_NEEDS_NAME).then(() => setBubble(null));",
