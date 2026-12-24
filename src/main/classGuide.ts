@@ -82,7 +82,7 @@ export function isExam(title: string, quizOk = false, typed = false): boolean {
 }
 /** The Drive folder for a class: one spelling everywhere, so a class with "/" in its name can't get two. (pure) */
 export const folderName = (className: string) => String(className ?? "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "General";
-export const UNIT = /\b(chapter|chapters|ch|chs|module|modules|unit|units|week|weeks|lecture|lectures|section|sections)\.?\s*(\d{1,2})(?:\s*(?:-|–|—|to|through|thru)\s*(\d{1,2}))?((?:\s*(?:\([^()]{0,80}\)\s*)?(?:,\s*(?:and|&)|,|and|&)\s*\d{1,2})*)/gi;
+export const UNIT = /\b(chapter|chapters|ch|chs|module|modules|unit|units|week|weeks|lecture|lectures|section|sections)\.?\s*(\d{1,2})(?:\s*(?:-|–|—|to|through|thru)\s*(\d{1,2}))?((?:\s*(?:\([^()]{0,80}\)\s*)?(?:,\s*(?:and|&)|,|and|&)\s*\d{1,2}(?!\d|[/:.]\d|\s*(?:%|percent\b|points?\b|pts\b|problems?\b|pages?\b|questions?\b|exercises?\b|items?\b|essays?\b|minutes?\b|mins?\b|hours?\b|hrs?\b|days?\b|weeks?\b|multiple\b|short\b)))*)/gi;
 const WORD: Record<string, string> = { ch: "chapter", chs: "chapter", chapters: "chapter", modules: "module", units: "unit", weeks: "week", lectures: "lecture", sections: "section" };
 
 /** A request to build a study guide for a class or an exam (not one for what's on screen, a book, or a question
@@ -126,10 +126,12 @@ const WEEKDAY = "(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)
 const DAY_AFTER = new RegExp(`\\b(?:on|dates?|due|by|until|before|after|week of|${WEEKDAY}),?\\s*$`, "i");
 /** Or a place where a day may stand: the start, a cell, after ":" or a comma or another day. */
 const DAY_PLACE = /(?:^|[|:(\[,;–—-]|\b(?:is|was|be|to|from|through|and|&)|\d\/\d{1,2})\s*$/i;
+/** The exam's own name, or the next column. */
+const EXAM_BEFORE = /(?:\b(?:exam|midterm|test|final|practical)(?:\s+exam)?(?:\s*#?\s*\d{1,2})?\s+|\t\s*)$/i;
 const NO_DAY_AFTER = /\b(?:worth|counts?(?:\s+(?:for|as))?|covers?|about|roughly|than|only|the|a|an|answer|takes?(?:\s+\d+)?|first|last|another|other|up to)\s*$/i;
 const PART_OF = /^(?:rds?|ths?|nds?)?[\s-]*(?:of|credit|points?|pts?|off|multiple|problems?|questions?|free|objective|subjective|written|essays?|short|true|hours?|page|(?:the|your)\s+(?:grade|points?|weight|score|total)|is\s+(?:multiple|short|essay|from|on|problems?))\b/i;
 /** What may come right after a day: nothing, a mark, a time, the exam itself, or a small word. */
-const DAY_ENDS = /^\s*(?:$|[)\],.;:|–—-]|(?:at|in)\b|\d{1,2}(?::\d\d|\s*[ap]\.?m)|(?:to|through|and|&)\s*\d{1,2}\/\d|(?:covers?|covering)\b|(?:exam|midterm|test|final|quiz)\b)/i;
+const DAY_ENDS = /^\s*(?:$|[)\],.;:|@–—-]|(?:at|in)\b|\d{1,2}(?::\d\d|\s*[ap]\.?m)|(?:to|through|and|&)\s*\d{1,2}\/\d|(?:covers?|covering)\b|(?:exam|midterm|test|final|quiz)\b)/i;
 const DAY_GOES_ON = /^\s*(?:\p{Lu}|\d|(?:at|in|from|to|during|and|or|for|by|on|with|we|is|will|was|noon|covers?|covering|chapters?|chs?|units?|exams?|midterm|tests?|final|quiz|no|due|because|instead|room)\b)/u;
 /** A text without its fractions, every other letter where it was: "1/2 multiple choice" and "worth 1/4" are no days. A day
  *  is only what stands where a day stands. (pure) */
@@ -143,7 +145,7 @@ export function noFractions(s: string): string {
     const after = s.slice(at + x.length, at + x.length + 30);
     // "2/3 objective, 1/3 written"
     const whole = (shares.get(share(a, b, true)) ?? 0) > (share(a, b) === share(a, b, true) ? 1 : 0);
-    const day = !whole && !PART_OF.test(after) && !NO_DAY_AFTER.test(before) && (DAY_AFTER.test(before) || DAY_ENDS.test(after) || (DAY_PLACE.test(before) && DAY_GOES_ON.test(after)));
+    const day = !whole && !PART_OF.test(after) && !NO_DAY_AFTER.test(before) && (DAY_AFTER.test(before) || EXAM_BEFORE.test(before) || DAY_ENDS.test(after) || (DAY_PLACE.test(before) && DAY_GOES_ON.test(after)));
     return day ? x : x.replace(/\d/g, "_");
   });
 }
