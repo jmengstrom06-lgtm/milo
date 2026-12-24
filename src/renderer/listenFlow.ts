@@ -99,6 +99,24 @@ export function mayConfirm(card: Pick<Card, "needsOk">, line: { heardWake: boole
   return !card.needsOk || line.heardWake || line.pushToTalk;
 }
 
+// ---- the mic he reopened by himself (part C) ----------------------------------------------------------------------
+/** On that mic the name counts only spelled "milo", at the start or the end of the line, or right after hey / ok. (pure) */
+export function namedByRoom(text: string): boolean {
+  return /^[^a-z0-9]*milo\b(?!['’]s)|\b(?:hey|ok|okay)[^a-z0-9]+milo\b(?!['’]s)|\bmilo[^a-z0-9]*$/i.test(text);
+}
+/** What the student said before this line: the last command, the research question, the card. */
+export type Before = { text: string; at: number; sure?: boolean; unfinished?: boolean } | null | undefined;
+/** The student's own sentence may be finished by a line this long after it. */
+export const FINISH_MS = 6000;
+/** THE rule for a line that came on a mic he reopened by himself, with no press and no name (`room`): it could be
+ *  anyone. It may finish the student's own unfinished sentence, soon after it, on a card that waits for his OK (App's
+ *  roomCard), and nothing else (what answers an open question goes to openQuestions.ts). `other`: the line is something
+ *  by itself (an answer, a stop, an "ok"), so it finishes nothing. `at`: when the line started. Any other line: as always. (pure) */
+export function roomMay(o: { room: boolean; other: boolean; at: number; command?: Before; run?: Before; research?: Before; card?: Before }) {
+  const finish = (b: Before) => !o.room || (!o.other && !!b?.sure && o.at - b.at < FINISH_MS && (b.unfinished ?? /(?:\b(?:um+|uh+|uhm|er|like|so|and)[.,]*|,)$/i.test(b.text.trim())));
+  return { join: finish(o.command), merge: finish(o.run), research: finish(o.research), card: finish(o.card) };
+}
+
 /** The soft chime plays only when sounds are on, Milo's voice is on, and it isn't quiet hours. Otherwise the
  *  listening state alone shows he woke. (pure) */
 export function chimeAllowed(s: { sounds: boolean; voice: boolean; quiet?: boolean; quietFrom?: number; quietTo?: number; hour: number }): boolean {
