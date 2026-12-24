@@ -45,6 +45,8 @@ export type ItemDeps = {
   step?: (line: string) => void;
   /** A practice set that can be opened already, and each time it grew after that. It never shrinks. */
   grown?: (set: ClassSet) => void;
+  /** A lesson that can be opened already: its points and its worked example are checked. Its questions follow. Once. */
+  taught?: (set: ClassSet) => void;
 };
 export type SetAsk = { ix: ClassIndex | null; request: string; mode: Mode; count: number; topics: SetTopic[]; exam?: string; weak: string[]; avoid?: string[] };
 export type ClassSet = Omit<StudySet, "lesson" | "items"> & { lesson: { points: ClassPoint[] } | null; items: ClassItem[]; note: string; fromClass: boolean; topics: string[] };
@@ -338,6 +340,8 @@ function sayOf(items: ClassItem[], ix: ClassIndex | null, names: string[], exam:
   return n === 1 ? `Here's one${what}.` : `Here are ${n}${what}.`;
 }
 
+const exampleFirst = (xs: ClassItem[]) => xs.sort((a, b) => Number(!!b.worked) - Number(!!a.worked));
+
 async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
   const on = d.allowed();
   const chosen = q.ix && on ? choose(q.ix, q) : [];
@@ -382,6 +386,13 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
     topics: names,
   });
 
+  let shown = false; // the lesson is open already: what is in it keeps its order
+  const tellLesson = () => {
+    if (!learn || shown || !d.taught || !points.length || !kept.some((x) => x.worked) || kept.length >= q.count) return;
+    shown = true;
+    exampleFirst(kept);
+    d.taught(set(true));
+  };
   // a second time only for what is missing, and never a third
   while (rounds < 2 && kept.length < q.count && (!rounds || Object.keys(lost).length)) {
     go();
@@ -432,6 +443,7 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
         check(drafts, lesson, passage, d, { go, drop: lose, early, out })
           .then((ps) => {
             if (ps.length) points = ps;
+            tellLesson();
           })
           .catch((e) => void (broke ??= e))
           .finally(() => (open -= mineOpen)),
@@ -468,7 +480,7 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
   go();
   d.log("class_set", { asked: q.count, made: kept.length, rounds, pages: material.length, receipts: kept.filter((x) => x.src).length, unchecked: kept.filter((x) => x.checked === "none").length, ...lost });
   if (!kept.length) return { ok: false, text: NOT_SURE };
-  if (learn) kept.sort((a, b) => Number(!!b.worked) - Number(!!a.worked)); // the worked example first; none: it starts with practice
+  if (learn && !shown) exampleFirst(kept); // (none: it starts with practice)
   return { ok: true, data: set(false) };
 }
 

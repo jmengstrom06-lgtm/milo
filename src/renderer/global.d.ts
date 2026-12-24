@@ -41,6 +41,7 @@ declare global {
   type MiloClassAction = { kind: "none" } | { kind: "forecast"; course: string; letter: string; exam: string } | { kind: "open"; course: string; page: string } | { kind: "discussion"; course: string; topic: string } | { kind: "quiz_prep"; course: string; quiz: string };
   type MiloClassesResult = { ok: true; answer: string; rows: { label: string; value: string; note?: string }[]; course: string; action: MiloClassAction; url?: string } | { ok: false; text: string; signin?: boolean };
   type StudyMapReply = { ok: true; map: import("../main/examMap").ExamMap | null; on: boolean; first: boolean; line: string; site: string; mine: { key: string; title: string }[]; skipped: string[]; offline?: true } | { ok: false; text: string };
+  type StudyLessonReply = { ok: true; item: import("./kit/types").LibItem; step?: "stay" | "again" | "next" | "finished"; missed?: boolean; /** its questions follow on onStudyMore */ growing?: true; /** there was one already */ resumed?: true } | { ok: false; text: string };
   type StudyTodayReply = ({ ok: true } & import("../main/studyToday").Look) | { ok: false; text: string };
   type MiloDraft = { subject: string; body: string; replies: { parentId: number; to: string; excerpt: string; body: string }[]; checklist: string[] };
   type MiloDraftResult =
@@ -224,6 +225,15 @@ declare global {
         /** The student is on question `at` of the open set `id`: near its end the next ones are made. */
         studyTodayAt: (classId: string, id: string, at: number) => Promise<unknown>;
         onStudyTodayMore: (fn: (m: import("../main/classSet").More) => void) => () => void;
+        /** A lesson from a study guide or an exam topic (main/studyLessonIpc.ts): start one, go on after a section, start it
+         *  over, or one more example after question `another` was missed. The item is the library item, saved. */
+        studyLesson: {
+          (q: { classId: string; from: { kind: "topic" | "guide"; id: string; title: string } } | { id: string; over?: boolean }): Promise<StudyLessonReply>;
+          (q: { id: string; another: string }): Promise<{ ok: true; items: import("./kit/types").StudyItem[] } | { ok: false; text: string }>;
+        };
+        /** The lesson to go on with, of one class or of all (null). `open`: the Study app opens this one (Home base). */
+        studyLessonResume: (classId: string | null, open?: { id: string; over?: boolean }) => Promise<{ ok: true; lesson: import("../main/lessonPlace").Resume | null } | { ok: false; text: string }>;
+        onStudyLessonOpen: (fn: (x: { id: string; over: boolean }) => void) => () => void;
         /** How the exam went; null: skipped. */
         studyScore: (classId: string, exam: string, score: number | null) => Promise<{ ok: true; line: string } | { ok: false; text: string }>;
         studyReady: (classId: string) => Promise<{ ok: true; ready: import("../main/studyPlan").Ready[]; estimate: import("../main/studyPlan").Estimate } | { ok: false; text: string }>;

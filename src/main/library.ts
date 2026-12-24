@@ -195,8 +195,16 @@ export function unfileMissing(classIds: string[]) {
   if (changed) persist();
 }
 
+/** What a window saves over an item that is there, looked at before it is kept (studyLessonIpc.ts: main writes to a lesson
+ *  too, and the window's copy can be older). */
+let mend: (cur: LibItem, data: unknown) => unknown = (_cur, data) => data;
+export const onWindowSave = (fn: typeof mend) => void (mend = fn);
+
 export function registerLibrary() {
-  ipcMain.handle("lib:save", (_e, item) => saveItem(item));
+  ipcMain.handle("lib:save", (_e, item) => {
+    const cur = item?.id && item.app === "study" ? all().find((x) => x.id === item.id) : undefined;
+    return saveItem(cur ? { ...item, data: mend(cur, item.data) } : item);
+  });
   ipcMain.handle("lib:list", (_e, f) => listItems(f ?? {}));
   ipcMain.handle("lib:move", (_e, id: string, classId: string | null) => moveItem(String(id), classId ? String(classId) : null));
   ipcMain.handle("lib:delete", (_e, id: string) => deleteItem(String(id)));

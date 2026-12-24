@@ -16,6 +16,7 @@ import { classRoad, OPEN_NOW, REFERS_TO_SCREEN } from "./classSet";
 import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles, sweepRemovedClasses } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { registerStudyMap } from "./studyIpc";
+import { registerStudyLesson } from "./studyLessonIpc";
 import { registerStudyToday } from "./studyTodayIpc";
 import { dueTopics, recordAnswer, topicStates, weakTopics } from "./studyStore";
 import { askNotes, tableOps, checkStudy, generateImage, makeNote, makePlan, makeSketch, makeStudySet, makeTable, setClassCtx } from "./kit";
@@ -465,6 +466,7 @@ export function registerKit(d: Deps) {
   });
   registerStudyMap(); // the Exam Map (studyIpc.ts)
   registerStudyToday(); // Today's 10 (studyTodayIpc.ts)
+  registerStudyLesson(); // lessons from a guide or a topic (studyLessonIpc.ts)
   handle("kit:notes-ask", (_e, q: string) => askNotes(String(q ?? ""), load<Note[]>("notes.json", [])));
   handle("kit:note-export", (_e, n: Note) => {
     // Copy into Apple Notes (a real note the student keeps).

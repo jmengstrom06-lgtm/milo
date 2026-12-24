@@ -1,18 +1,8 @@
 // Where the student left a study set, so opening it again picks up there. Pure: kept inside the set's own library
 // item (data.progress), which already saves and syncs.
 
-export type StudyResult = { correct: boolean; answer: string; feedback: string } | null;
-export type StudyProgress = {
-  /** the question the student is on */
-  i: number;
-  /** lesson points already shown (learn mode); -1 when the lesson is over or there is none */
-  lesson: number;
-  results: StudyResult[];
-  /** test seconds left, else null */
-  left: number | null;
-  finished: boolean;
-  at: number;
-};
+import type { StudyProgress, StudyResult } from "../../main/lessonPlace";
+export type { StudyProgress, StudyResult };
 
 const TEXT_MAX = 2000;
 const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);

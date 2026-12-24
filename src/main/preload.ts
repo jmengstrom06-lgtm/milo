@@ -80,6 +80,13 @@ contextBridge.exposeInMainWorld("milo", {
     studyTodayAt: (classId: string, id: string, at: number) => ipcRenderer.invoke("kit:study-today-start", classId, undefined, { id, at }),
     studyScore: (classId: string, exam: string, score: number | null) => ipcRenderer.invoke("kit:study-score", classId, exam, score),
     studyReady: (classId: string) => ipcRenderer.invoke("kit:study-ready", classId),
+    studyLesson: (q: unknown) => ipcRenderer.invoke("kit:study-lesson", q),
+    studyLessonResume: (classId: string | null, open?: unknown) => ipcRenderer.invoke("kit:study-lesson-resume", classId, open),
+    onStudyLessonOpen: (fn: (x: { id: string; over: boolean }) => void) => {
+      const h = (_e: unknown, x: { id: string; over: boolean }) => fn(x);
+      ipcRenderer.on("kit:study-lesson-open", h);
+      return () => ipcRenderer.removeListener("kit:study-lesson-open", h);
+    },
     onStudyTodayMore: (fn: (m: unknown) => void) => {
       const h = (_e: unknown, m: unknown) => fn(m);
       ipcRenderer.on("kit:study-today-more", h);
