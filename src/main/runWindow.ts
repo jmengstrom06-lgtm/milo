@@ -54,9 +54,12 @@ export function ownerOf(at: Point, list: Win[]): Win | null {
 /** The window a question at this point belongs to: the frontmost one, but never a bubble on its own app's window. */
 export function questionOwner(at: Point, list: Win[]): Win | null {
   const w = ownerOf(at, list), below = w && questionOwner(at, list.slice(list.indexOf(w) + 1));
-  if (!w || !below || below.app !== w.app || size(w.box) >= BUBBLE * size(below.box)) return w;
-  const on = cut(w.box, below.box);
-  return on && size(on) === size(w.box) ? below : w; // (completely inside)
+  return w && below && isBubble(w, below) ? below : w;
+}
+/** Is `w` only a part of `of`: the same app, completely inside it, and small? */
+export function isBubble(w: Win, of: Win): boolean {
+  const on = cut(w.box, of.box);
+  return w.app === of.app && size(w.box) < BUBBLE * size(of.box) && !!on && size(on) === size(w.box);
 }
 
 /** Is there more than one place the homework could be? (Not when the front window fills the screen, or nobody knows.) */
