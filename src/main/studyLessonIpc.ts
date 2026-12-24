@@ -135,7 +135,7 @@ function start(k: Klass, from: Course["from"], tell: Tell): Promise<LessonReply>
           const there = (now?.d ?? (item.data as LessonData)).set.items;
           const items = r.ok ? r.data.items.filter((x) => !there.some((y) => y.id === x.id)) : [];
           if (now && now.d.set.id === setId && items.length) write(now.it, withProgress({ ...now.d, set: { ...now.d.set, items: [...there, ...items] } }, now.d.progress));
-          tell.more({ id: setId, items, done: true, say: "", note: r.ok ? r.data.note : "" });
+          tell.more({ id: setId, items, done: true, say: (item.data as LessonData).set.say, note: r.ok ? r.data.note : "" });
         }
         if (item) ahead((item as LibItem).id);
       });

@@ -3,7 +3,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { PanelSize } from "../ResearchPanel";
 import { somethingOn } from "../onScreen";
-import { runTool, type RunVia } from "../runTool";
 import { stripMath } from "../MathText";
 import KitPanel, { KitLoading } from "./KitPanel";
 import NotesView, { type NotesHandle } from "./NotesView";
@@ -456,8 +455,12 @@ const KitHost = forwardRef<KitHandle, {
     openGrowing(r.data, "practice", "today's 10");
   };
   // ---- lessons (LessonDeck.tsx; made and moved on in main/studyLessonIpc.ts)
-  /** Every way to a lesson goes through the one shared call, as the step teach_lesson. */
-  const teaching = (via: RunVia, run: () => Promise<void>) => void runTool({ study: () => void run() }, "study", { step: "teach_lesson" }, { via, sure: true, spoken: via === "voice" }, (n, d) => window.milo.log("kit", n, d));
+  type Via = "button" | "voice" | "route" | "home";
+  /** Labels only. (App alone makes the shared call of the tools: a lesson opened by a line came through it.) */
+  const teaching = (via: Via, run: () => Promise<void>) => {
+    window.milo.log("kit", "teach_lesson", { via });
+    void run();
+  };
   const NO_LESSON = { ok: false as const, text: "I couldn't open that lesson. Try again." };
   /** Its answers count for its class, whatever tab was on. */
   const openLesson = (it: LibItem, more = false) => {
@@ -465,7 +468,7 @@ const KitHost = forwardRef<KitHandle, {
     openItem(it, { fresh: true, more });
   };
   /** "Teach me": from a topic of the exam or a study guide. One that was begun already goes on at its place. */
-  const teach = (classId: string, from: Course["from"], via: RunVia = "button") =>
+  const teach = (classId: string, from: Course["from"], via: Via = "button") =>
     teaching(via, async () => {
       setEditClasses(null);
       const id = begin("study", "Planning your lesson");
@@ -477,7 +480,7 @@ const KitHost = forwardRef<KitHandle, {
       openLesson(r.item, r.growing);
     });
   /** On with a lesson, exactly where it was; `over`: from its first part again. */
-  const goLesson = (libId: string, over: boolean, via: RunVia = "button") =>
+  const goLesson = (libId: string, over: boolean, via: Via = "button") =>
     teaching(via, async () => {
       setEditClasses(null);
       const id = begin("study", over ? "Starting over" : "Opening your lesson");
@@ -487,7 +490,7 @@ const KitHost = forwardRef<KitHandle, {
       openLesson(r.item);
     });
   /** "Go on with my lesson", "keep going with receivables". */
-  const askLesson = async (topic: string, via: RunVia) => {
+  const askLesson = async (topic: string, via: Via) => {
     const mine = (x: LibItem) => !activeRef.current || x.classId === activeRef.current;
     const all = await window.milo.lib.list({ classId: "all", app: "study" }).catch(() => [] as LibItem[]);
     const key = ` ${topicKey(topic)} `;
@@ -503,7 +506,7 @@ const KitHost = forwardRef<KitHandle, {
     if (appOpen.current !== "study") show("study");
     void p.say("You have no lesson open. Tap Teach me on a topic, and I'll start one.");
   };
-  const asksLesson = (text: string, via: RunVia): boolean => {
+  const asksLesson = (text: string, via: Via): boolean => {
     const q = lessonAsk(text);
     if (q) void askLesson(q.topic, via);
     return !!q;
