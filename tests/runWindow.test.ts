@@ -97,6 +97,27 @@ describe("chooseWindow: the questions choose", () => {
   it.each(cases)("%s", async (_n, qs, list, front, want) => expect((await load()).chooseWindow(qs, list, front)?.id ?? null).toBe(want));
 });
 
+// R2 (Dec 24): a small window inside another one of the SAME app (a video call bubble, a popup) is not a window of its own
+describe("chooseWindow: a bubble never wins against its own window", () => {
+  const app = "Google Chrome";
+  const big = w(1, app, r(0, 34, 855, 1010));
+  const under = [r(60, 120, 200, 60), r(60, 220, 200, 60), r(400, 800, 200, 60)]; // two of three under the bubble
+  const bubble = w(20, app, r(20, 80, 370, 260));
+  const cases: [string, Win[], number][] = [
+    ["inside, same app, under a quarter: the one below", [bubble, big], 1],
+    ["at the other edge too", [w(21, app, r(0, 60, 420, 300)), big], 1],
+    ["another app: it is a window of its own", [w(22, "Zoom", bubble.box), big], 22],
+    ["bigger than a quarter: a window of its own", [w(23, app, r(0, 34, 600, 500)), big], 23],
+    ["not completely inside: a window of its own", [w(24, app, r(-30, 80, 370, 260)), big], 24],
+  ];
+  it.each(cases)("%s", async (_n, list, want) => expect((await load()).chooseWindow(under, list, app)?.id).toBe(want));
+  it("all of them under the bubble: still the window below", async () => expect((await load()).chooseWindow(under.slice(0, 2), [bubble, big], "Finder")?.id).toBe(1));
+  it("the pointer keeps off it", async () => {
+    const m = await load(), list = [w(20, app, r(300, 440, 260, 200)), big], got = m.scrollSpot(big.box, list, 1)!;
+    expect(m.ownerOf(got.at, list)?.id).toBe(1);
+  });
+});
+
 describe("scrollSpot", () => {
   const middle = (b: Rect) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
   const cases: [string, Rect | undefined, Rect][] = [
