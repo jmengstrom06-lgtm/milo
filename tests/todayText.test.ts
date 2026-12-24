@@ -2,7 +2,7 @@
 // S5 RULE (the spec names no exports): todayWords(plan) the card's second line, estimateWords(estimate),
 // miloWords(plan) what Milo says by himself, scoreWords(estimate the card gave, score | "skipped").
 import { describe, expect, it } from "vitest";
-import { NO_PLAN, TODAY_ASK, estimateWords, jobBusy, mayGreet, miloWords, readScore, scoreWords, todayWords } from "../src/renderer/kit/todayText";
+import { NOT_A_SCORE, NO_PLAN, TODAY_ASK, estimateWords, jobBusy, mayGreet, miloWords, readScore, scoreWords, todayWords } from "../src/renderer/kit/todayText";
 import { fastDecide } from "../src/renderer/decide";
 import type { DayPlan } from "../src/main/studyPlan";
 
@@ -57,9 +57,12 @@ describe("what Milo says by himself", () => {
 
 describe("voice and typed", () => {
   const idle = { kitOpen: null, researchOpen: false, toolOpen: false, lessonOpen: false, hasLastAnswer: false };
-  it("start my study, today's 10, what should I study today open the Study app", () => {
-    for (const line of ["start my study", "Start my study.", "today's 10", "todays 10", "Milo, what should I study today?", "what should i study today"])
-      expect(fastDecide(line, idle), line).toMatchObject({ do: "open_kit", app: "study" });
+  // (round 2, point 1: no instant rule any more. The router carries these to KitHost as study, request "today's 10".)
+  it("start my study, today's 10, what should I study today are known, and are not an instant command", () => {
+    for (const line of ["start my study", "Start my study.", "today's 10", "todays 10", "what should I study today"]) {
+      expect(TODAY_ASK.test(line.toLowerCase().replace(/\.$/, "")), line).toBe(true);
+      expect(fastDecide(line, idle), line).toBeNull();
+    }
   });
   it("other lines about studying are not it", () => {
     for (const line of ["what should I study for a career in marketing", "start my study group email"]) expect(fastDecide(line, idle), line).not.toMatchObject({ do: "open_kit", app: "study" });
@@ -75,9 +78,10 @@ describe("round 1", () => {
     expect(todayWords(plan({ days: 1, late: true, minutes: 5, count: 4, line: "Marketing midterm tomorrow" }))).toBe("Your exam is tomorrow. 5 minutes, then sleep.");
   });
   it("point 7: a score is plain digits, 0 to 120, one decimal at most", () => {
-    for (const [raw, score] of [["78", 78], [" 78.5 ", 78.5], ["0", 0], ["100", 100], ["120", 120]] as const) expect(readScore(raw), raw).toEqual({ score });
-    for (const bad of ["", "  ", "121", "120.1", "-5", "78.55", ".5", "1e2", "0x5A", "78,5", "78%", "B+", "abc", "Infinity", "NaN", "７８", "45/0", "61/50", "45/50/2", "/50", "45/"]) expect(readScore(bad), JSON.stringify(bad)).toBeNull();
+    for (const [raw, score] of [["78", 78], [" 78.5 ", 78.5], ["0", 0], ["100", 100], ["120", 120], ["78%", 78], ["78.55", 78.6]] as const) expect(readScore(raw), raw).toEqual({ score });
+    for (const bad of ["", "  ", "121", "120.1", "-5", "78%%", "%78", ".5", "1e2", "0x5A", "78,5", "B+", "abc", "Infinity", "NaN", "７８", "45/0", "61/50", "45/50/2", "/50", "45/"]) expect(readScore(bad), JSON.stringify(bad)).toBeNull();
   });
+  it("round 2, point 9: anything else is answered with this", () => expect(NOT_A_SCORE).toBe("Type a number, like 78."));
   it("point 7: '45 out of 50' is read out of 100 and shown first", () => {
     expect(readScore("45/50")).toEqual({ score: 90, check: "That's 90 out of 100?" });
     expect(readScore("45 / 50")).toEqual({ score: 90, check: "That's 90 out of 100?" });

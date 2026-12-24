@@ -1,7 +1,6 @@
 // Instant decisions: the few things Milo does WITHOUT asking his brain, because they can't be misread.
 // Everything else goes to the AI router, which knows what's open. Every rule here is unit-tested
 // (tests/decide.test.ts): a rule may only match a WHOLE short command, never the start of a sentence.
-import { TODAY_ASK } from "./kit/todayText";
 
 export type KitAppId = "study" | "sketch" | "notes" | "sheet" | "planner" | "pocket";
 export type DecideState = {
@@ -92,9 +91,6 @@ export function fastDecide(raw: string, s: DecideState): Fast | null {
   // "open sheets" / "open the sheet" / "open up notes" = Milo's apps. "Google Sheets", "Apple Notes", "Microsoft Excel" = the products.
   const ko = t.match(/^(?:open|show|pull up|bring up|go to)\s+(?:up\s+)?(?:your\s+|the\s+|my\s+)?(notes|study deck|study|sketch ?pad|sketch|sheets?|spread ?sheets?|excel( sheet)?|planner|pocket)(?: app)?$/);
   if (ko) return { do: "open_kit", app: KIT_WORDS[ko[1].replace(/\s+/g, " ")] ?? KIT_WORDS[ko[1].replace(/\s+/g, "")] ?? "sheet" };
-
-  // "start my study", "today's 10", "what should I study today": the day's plan for the next exam
-  if (TODAY_ASK.test(t)) return { do: "open_kit", app: "study", request: "today's 10" };
 
   // "Close that Chrome tab. I meant your sheets…": close the tab, then the rest.
   const cc = text.match(/^close (?:that|the|this) (?:chrome|google|browser)(?: browser| tab| window| page)?[.,;!]+\s*(?:(?:no|sorry)[, ]+)?(.{6,})$/i);

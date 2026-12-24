@@ -12,7 +12,7 @@ import { askedWhichClass, convo } from "./convoState";
 import { classForCourse, courseIdInUrl, decideClass, fileClash, screenSeen, taskPin, type How, type ScreenHints } from "./taskClass";
 import { buildClassGuide, docRequests, folderName, GUIDE_FOLDER } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
-import { classRoad, OPEN_NOW, REFERS_TO_SCREEN } from "./classSet";
+import { classRoad, REFERS_TO_SCREEN } from "./classSet";
 import { classFilesOn, firstUse, indexClass, loadIndex, neverUsed, noteOfClass, setClassFiles, sweepRemovedClasses } from "./classFiles";
 import { docsCreateIn, docsFile, googleConnect } from "./google";
 import { registerStudyMap } from "./studyIpc";
@@ -145,7 +145,21 @@ export function registerKit(d: Deps) {
   }
 
   // ---- Study Deck
-  handle("kit:study", async (e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string, extra?: { topics?: string[] }) => {
+  /** The set being made for the window, until it is there: the student can leave it. */
+  let making: { id: string; left: boolean; open: boolean } | null = null;
+  const growingSets = new Map<string, { left: boolean }>();
+  handle("kit:study", async (e, request: string, mode: "worked" | "practice" | "cards" | "test" | "learn", count: number, context?: string, extra?: { topics?: string[]; id?: string; stop?: string }) => {
+    // the student left this request before its set was on screen: nothing more is asked for it
+    if (typeof extra?.stop === "string") {
+      if (making?.id === extra.stop) making.left = true;
+      const set = growingSets.get(extra.stop);
+      if (set) set.left = true;
+      return { ok: false as const, text: "" };
+    }
+    if (making && !making.open) making.left = true; // another set is wanted now
+    const id = typeof extra?.id === "string" && /^[\w-]{1,40}$/.test(extra.id) ? extra.id : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const mine = { id, left: false, open: false };
+    making = mine;
     // this class's weak spots only: a stats miss never shapes a marketing set
     const k = stepClass();
     const weak = weakTopics(topicStates(k?.id ?? null)).map((s) => s.name);
@@ -153,17 +167,28 @@ export function registerKit(d: Deps) {
     const ask = String(request ?? "");
     const keys = Array.isArray(extra?.topics) ? extra.topics.filter((t): t is string => typeof t === "string").slice(0, 60) : [];
     // from the class's own files, with a receipt on every item, unless it is about something else in front of him
-    const way = context ? null : classRoad({ k, request: ask, mode, count: n, weak, keys });
+    const way = context ? null : classRoad({ k, request: ask, mode, count: n, weak, keys, id });
     if (way?.road === "none") return { ok: false as const, text: way.text };
-    const tell = (ch: string, x: unknown) => {
+    const tell = (ch: string, ...x: unknown[]) => {
       try {
-        e.sender.send(ch, x);
+        e.sender.send(ch, ...x);
       } catch {
         /* the window is gone */
       }
     };
-    if (way?.road === "class") return way.go({ step: (line) => tell("kit:study-progress", line), more: (m) => tell("kit:study-more", m) });
-    const src = way?.screen ? await screen(ask, OPEN_NOW.test(ask)) : {};
+    if (way?.road === "class") {
+      growingSets.set(id, mine);
+      return way.go({
+        left: () => mine.left || !!e.sender.isDestroyed?.(),
+        opened: () => (mine.open = true),
+        step: (line, set) => tell("kit:study-progress", line, set),
+        more: (m) => (m.done && growingSets.delete(id), tell("kit:study-more", m)),
+      }).then((r) => {
+        if (!mine.open) growingSets.delete(id);
+        return r;
+      });
+    }
+    const src = way?.screen ? await screen(ask, way.screen === "sure") : {};
     const r = await makeStudySet(ask, { mode, count: n, weak, ...src, context: typeof context === "string" && context ? context : way?.about });
     if (r.ok && way?.tried) r.data.items = r.data.items.map((i) => ({ ...i, src: null, checked: "none" }));
     return r;

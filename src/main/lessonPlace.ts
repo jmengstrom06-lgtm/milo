@@ -16,6 +16,8 @@ export type StudyProgress = {
   left: number | null;
   finished: boolean;
   at: number;
+  /** how many questions there were when it was finished (a set can get more after that) */
+  of?: number;
 };
 
 /** `retaught`: how often it was explained another way. */

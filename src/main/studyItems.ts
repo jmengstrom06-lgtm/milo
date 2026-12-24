@@ -25,21 +25,23 @@ export type SetTopic = { name: string; detail: string; pieces: string[] };
 /** What the writer sends back. It is the AI's: any of it can be missing or of the wrong kind. */
 type Said = { source?: string | null; quote?: string | null };
 export type RawItem = Partial<Omit<StudyItem, "id">> & Said & { worked?: boolean };
-export type RawSet = { title: string; subject: string; say?: string; lesson?: { points: (StudyStep & Said)[] } | null; items: RawItem[]; /** part of it never came */ short?: boolean };
+export type RawSet = { title: string; subject: string; say?: string; lesson?: { points: (StudyStep & Said)[] } | null; items: RawItem[]; /** part of it never came */ short?: boolean; /** from the writer the lesson and its example were asked of (one of several) */ lead?: boolean };
 export type Verdict = "same" | "different" | "unclear";
 /** `topics`: as the writer reads them ("name: detail"); `skills`: their names. `lesson`, `worked`: in a learn set, is the
  *  mini-lesson, is the worked example still to be written? */
-export type WriteAsk = { request: string; mode: Mode; count: number; topics: string[]; skills?: string[]; exam?: string; weak: string[]; material: Material[]; avoid: string[]; lesson?: boolean; worked?: boolean };
+export type WriteAsk = { request: string; mode: Mode; count: number; topics: string[]; skills?: string[]; exam?: string; weak: string[]; material: Material[]; avoid: string[]; lesson?: boolean; worked?: boolean; /** the lesson and its example are wanted before the questions */ early?: boolean };
 export type ReadRow = { n: number; answer: string; unclear?: boolean; /** does the quoted sentence itself settle it? */ quoted?: boolean };
 export type ItemDeps = {
   /** `part`: may be given what is written so far, so its check can begin before the rest is there. */
   write: (q: WriteAsk, part?: (raw: RawSet) => void) => Promise<ApiOk<RawSet> | ApiErr>;
   /** Answers the questions WITHOUT being shown our answers. A lesson's points come as statements to judge. */
-  read: (q: { items: { n: number; prompt: string; passage: string | null; quote?: string }[] }) => Promise<ApiOk<ReadRow[]> | ApiErr>;
+  read: (q: { items: { n: number; prompt: string; passage: string | null; quote?: string; /** what the question is */ kind?: "card" | "problem" | "statement" }[] }) => Promise<ApiOk<ReadRow[]> | ApiErr>;
   same: (q: { items: { n: number; prompt: string; ours: string; theirs: string; passage: string | null }[] }) => Promise<ApiOk<{ n: number; verdict: Verdict }[]> | ApiErr>;
   math: (problem: string, answer: string, steps: StudyStep[]) => Promise<MathVerdict>;
   /** The class's switch, asked again right before every call that carries class words. */
   allowed: () => boolean;
+  /** The student went on to something else: no further call is started. */
+  left?: () => boolean;
   log: (ev: string, data: Record<string, unknown>) => void;
   /** What he is doing, in words for the student. */
   step?: (line: string) => void;
@@ -62,8 +64,8 @@ const CHARS = 20_000;
 const ASKING =
   /\b(quiz(zes)?|tests?|drill|teach|help|show|give|make|create|write|build|want|need|try|let|start|practi[cs]e|study(ing)?|review|prep(are)?|learn|understand|go over|walk|step by step|flash ?cards?|cards?|problems?|questions?|examples?|worked|exams?|midterms?|finals?|mock|set|mix|more|another|some|few|easy|easier|simpler|hard|harder|tougher|like|class(es)?|course|slides?|lectures?|notes?|reading|pdf|file|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\b/gi;
 
-/** Does the request name nothing it is about ("make me a practice test")? (pure) */
-export const asksOnly = (request: string): boolean => !coverage(request) && !terms(request.replace(ASKING, " ")).some((w) => !/^\d+$/.test(w));
+/** Does the request name nothing it is about ("make me a practice test", "quiz me on this week")? (pure) */
+export const asksOnly = (request: string): boolean => !coverage(request) && !terms(request.replace(ASKING, " ").replace(/\b(?:this|past|last|next) (?:week|month|semester|term|year)(?:['’]?s)?\b/gi, " ")).some((w) => !/^\d+$/.test(w));
 
 /** The pieces that are about these words, best first. Pages that only share a stray word with what was asked (`name`) are
  *  not about it: then there is no material, and the set says it is general. */
@@ -138,94 +140,159 @@ export function receiptFor(ix: ClassIndex, material: Material[], said: Said & { 
 const ROUNDED = /\b(?:about|approx\w*|around|roughly|nearly|thousand|million|billion|trillion)\b|[≈~]|\\approx/i;
 /** Words that make a number written without a sign a negative one. */
 const DOWN = /\b(?:loss|lost|losing|decreas\w*|declin\w*|down|below|under|deficit|short\w*|less|lower\w*|drop\w*|fell|falls?|credit\w*|owed?|outflow|unfavorable|reduc\w*)\b/i;
-const UNITS: [string, RegExp][] = [
-  ["$", /\$\s*-?[\d.(]|\d[\d,.]*\s*(?:[a-z]+\s+)?dollars?\b/i],
-  ["%", /\d\s*\\?%|\d\s*percent\b/i],
-  ["cents", /\d\s*(?:cents?\b|¢)/i],
-  ["mm", /\d\s*(?:mm|millimet\w+)\b/i], ["cm", /\d\s*(?:cm|centimet\w+)\b/i], ["m", /(?<!\$[\d.,]*)\d\s*(?:m|met(?:er|re)s?)\b/], ["km", /\d\s*(?:km|kilomet\w+)\b/i],
-  ["in", /\d\s*inch(?:es)?\b/i], ["ft", /\d\s*(?:ft|feet|foot)\b/i], ["mi", /\d\s*(?:mi|miles?)\b/i],
-  ["mg", /\d\s*(?:mg|milligrams?)\b/i], ["g", /\d\s*(?:g|grams?)\b/], ["kg", /\d\s*(?:kg|kilograms?|kilos?)\b/i], ["lb", /\d\s*(?:lbs?|pounds?)\b/i],
-  ["ml", /\d\s*(?:ml|millilit\w+)\b/i], ["l", /\d\s*(?:L|lit(?:er|re)s?)\b/],
-  ["ms", /\d\s*(?:ms|milliseconds?)\b/i], ["s", /\d(?:\s+s|\s*(?:sec|seconds?))\b/], ["min", /\d\s*(?:min|minutes?)\b/i], ["h", /\d\s*(?:h|hrs?|hours?)\b/i], ["days", /\d\s*days?\b/i], ["weeks", /\d\s*weeks?\b/i], ["months", /\d\s*months?\b/i], ["years", /\d\s*(?:years?|yrs?)\b/i],
-  ["bits", /\d\s*(?:bits?|[KMGT]b|[kmg]bps|[KMG]bps)\b/], ["bytes", /\d\s*(?:bytes?|[KMGT]B)\b/],
+/** Units, by what they measure and how much of its base unit they are. Only what can't be another word is here ("in" can). */
+const UNITS: [RegExp, string, number][] = [
+  [/^\s*(?:cents?\b|¢)/i, "money", 0.01], [/^\s*(?:[a-z]+\s+)?dollars?\b/i, "money", 1], [/^\s*(?:\\?%|percent\b)/i, "share", 0.01],
+  [/^\s*(?:mm|millimet\w+)\b/, "length", 0.001], [/^\s*(?:cm|centimet\w+)\b/, "length", 0.01], [/^\s*(?:km|kilomet\w+)\b/, "length", 1000], [/^\s*(?:m|met(?:er|re)s?)\b/, "length", 1],
+  [/^\s*inch(?:es)?\b/, "length", 0.0254], [/^\s*(?:ft|feet|foot)\b/, "length", 0.3048], [/^\s*(?:mi|miles?)\b/, "length", 1609.344],
+  [/^\s*(?:mg|milligrams?)\b/, "mass", 0.001], [/^\s*(?:kg|kilograms?|kilos?)\b/, "mass", 1000], [/^\s*(?:g|grams?)\b/, "mass", 1], [/^\s*(?:lbs?|pounds?)\b/, "mass", 453.592],
+  [/^\s*(?:m[lL]|millilit\w+)\b/, "volume", 0.001], [/^\s*(?:L|lit(?:er|re)s?)\b/, "volume", 1],
+  [/^\s*(?:ms|milliseconds?)\b/, "time", 0.001], [/^(?:\s+s|\s*(?:sec|seconds?))\b/, "time", 1], [/^\s*(?:min|minutes?)\b/, "time", 60], [/^\s*(?:h|hrs?|hours?)\b/, "time", 3600],
+  [/^\s*days?\b/, "time", 86400], [/^\s*weeks?\b/, "time", 604800], [/^\s*months?\b/, "time", 2629800], [/^\s*(?:years?|yrs?)\b/, "time", 31557600],
 ];
-const unitsIn = (s: string) => UNITS.filter(([, re]) => re.test(s)).map(([u]) => u);
-/** 0.25 and 25%, $0.71 and 71 cents: the same amount in hundredths. */
-const HUNDREDTHS: [string, string | null][] = [["%", null], ["cents", "$"]];
-/** Clearly not the same kind of number: cm and m, $ and %. Only when both say what theirs is. */
-function unitsClash(a: string, b: string): boolean {
-  const [x, y] = [unitsIn(a), unitsIn(b)];
-  if (!x.length || !y.length || x.some((u) => y.includes(u))) return false;
-  return !HUNDREDTHS.some(([h, big]) => big && ((x.includes(h) && y.includes(big)) || (y.includes(h) && x.includes(big))));
+/** One number of an answer: as written, and in the base unit of what it measures ("" when it doesn't say). */
+type Num = { v: number; half: number; of: string; by: number };
+type Side = { nums: Num[]; loose: boolean; down: boolean; brackets: boolean; text: string };
+const FRACTIONS: Record<string, string> = { "½": "1/2", "⅓": "1/3", "⅔": "2/3", "¼": "1/4", "¾": "3/4", "⅕": "1/5", "⅛": "1/8" };
+const decimal = (n: number) => String(Math.round(n * 1e9) / 1e9);
+/** The ways to write a number that the number reader takes for something else: "1½", "5 x 10^3", "(500)" for a loss, and the
+ *  dollar signs around math, which are no money. */
+function written(s: string): string {
+  return s
+    .replace(/(?<![\\\d])\$((?:\\.|[^$\\\s]){1,60}|[^$]{0,80}[\\^_=+*/][^$]{0,80})\$(?!\d)/g, " $1 ")
+    .replace(/(\d*)\s?([½⅓⅔¼¾⅕⅛])/g, (_m, w: string, f: string) => `${w ? `${w} ` : ""}${FRACTIONS[f]}`)
+    .replace(/(?<![\d./])(\d{1,4}) (\d{1,2})\/(\d{1,3})(?![\d/])/g, (m, w: string, a: string, b: string) => (+a < +b ? decimal(+w + +a / +b) : m))
+    .replace(/(\d+(?:\.\d+)?)\s*(?:x|×|\*|\\times|\\cdot)\s*10\s*\^\s*\{?\s*(-?\d{1,2})\s*\}?/gi, "$1e$2")
+    .replace(/(^|[\s=:])\(\s*(\$?)\s*([\d][\d.,]*)\s*\)(?=$|[\s.,;])/g, "$1-$2$3");
 }
-type Num = { v: number; half: number };
-/** The same number, as far as it is written out? `x`, `y`: the texts they stand in (their sign words and units). */
-function equal(a: Num, x: string, b: Num, y: string): boolean {
+function sideOf(raw: string): Side {
+  const text = written(raw);
+  const nums = numbersWritten(text).map(({ v, half, pct, money, after }): Num => {
+    if (pct) return { v, half, of: "share", by: 0.01 };
+    if (money) return { v, half, of: "money", by: 1 };
+    const u = UNITS.find(([re]) => re.test(after));
+    return { v, half, of: u?.[1] ?? "", by: u?.[2] ?? 1 };
+  });
+  // "3 hours 30 minutes" is one amount
+  if (nums.length > 1 && nums[0].of && nums.every((n, i) => n.of === nums[0].of && (!i || n.by < nums[i - 1].by))) nums.push({ v: nums.reduce((s, n) => s + n.v * n.by, 0), half: nums[nums.length - 1].half * nums[nums.length - 1].by, of: nums[0].of, by: 1 });
+  return { nums, loose: ROUNDED.test(raw), down: DOWN.test(raw), brackets: /\(\s*\$?\s*\d[\d.,]*\s*\)/.test(raw), text: raw };
+}
+/** The one written shorter is the other one rounded: 3 is 2.5 and 7.5 is not 7. */
+function near(p: number, ph: number, q: number, qh: number): boolean {
+  const [short, long, h] = ph > qh ? [p, q, ph] : [q, p, qh];
+  const off = Math.abs(p - q);
+  const slack = h * 1e-6 + Math.abs(p) * 1e-9;
+  return off < h - slack || (off <= h + slack && Math.abs(short) >= Math.abs(long) - slack);
+}
+/** The same number, as far as it is written out, whatever unit it is given in? */
+function equal(a: Num, x: Side, b: Num, y: Side): boolean {
+  if (a.of && b.of && a.of !== b.of) return false;
   // "about 12 million" is any 11.5 to 12.5
-  const loose = ROUNDED.test(x) || ROUNDED.test(y);
-  const wide = (n: Num) => (loose && Number.isInteger(n.v) ? Math.max(n.half, 0.5 * 10 ** (/0*$/.exec(String(Math.abs(n.v)))?.[0].length ?? 0)) : n.half);
-  /** The one written shorter is the other one rounded: 3 is 2.5 and 7.5 is not 7. */
-  const near = (p: number, ph: number, q: number, qh: number) => {
-    const [short, long, h] = ph > qh ? [p, q, ph] : [q, p, qh];
-    const off = Math.abs(p - q);
-    const slack = h * 1e-6;
-    return off < h - slack || (off <= h + slack && Math.abs(short) >= Math.abs(long));
-  };
-  // "-500" is "a loss of 500", never "a profit of 500"
-  const agree = (p: Num, q: Num) => near(p.v, wide(p), q.v, wide(q)) || (p.v < 0 !== q.v < 0 && DOWN.test(p.v < 0 ? y : x) && near(Math.abs(p.v), wide(p), Math.abs(q.v), wide(q)));
-  if (agree(a, b)) return true;
-  const [ux, uy] = [unitsIn(x), unitsIn(y)];
-  const times = (n: Num): Num => ({ v: n.v * 100, half: n.half * 100 });
-  return HUNDREDTHS.some(([h]) => (ux.includes(h) && !uy.includes(h) && agree(a, times(b))) || (uy.includes(h) && !ux.includes(h) && agree(times(a), b)));
+  const half = (n: Num) => (x.loose || y.loose) && Number.isInteger(n.v) ? Math.max(n.half, 0.5 * 10 ** (/0*$/.exec(String(Math.abs(n.v)))?.[0].length ?? 0)) : n.half;
+  const agree = (p: number, ph: number, q: number, qh: number) =>
+    near(p, ph, q, qh) ||
+    // "-500" is "a loss of 500", never "a profit of 500"; "(500)" can be either
+    (p < 0 !== q < 0 && (x.brackets || y.brackets || (p < 0 ? y : x).down) && near(Math.abs(p), ph, Math.abs(q), qh));
+  if (a.of === b.of || a.of === "share" || b.of === "share") if (agree(a.v * a.by, half(a) * a.by, b.v * b.by, half(b) * b.by)) return true;
+  // one of them doesn't say what it is in: as written
+  return (!a.of || !b.of) && agree(a.v, half(a), b.v, half(b));
 }
-/** Two answers that can't both be right, whatever a judge says: both give numbers and share none, or their units differ.
- *  (pure) */
+/** More than this is a table, not an answer. */
+const TOO_MANY = 40;
+const TOO_LONG = 2000;
+/** Two answers that can't both be right, whatever a judge says: both give numbers, and none of one is any of the other. When
+ *  that can't be told, no: the judge decides. (pure) */
 export function numbersClash(ours: string, theirs: string): boolean {
-  const [a, b] = [numbersWritten(ours), numbersWritten(theirs)];
-  if (!a.length || !b.length) return false;
-  return unitsClash(ours, theirs) || !a.some((x) => b.some((y) => equal(x, ours, y, theirs)));
+  if (ours.length > TOO_LONG || theirs.length > TOO_LONG) return false;
+  const [x, y] = [sideOf(ours), sideOf(theirs)];
+  if (!x.nums.length || !y.nums.length || x.nums.length > TOO_MANY || y.nums.length > TOO_MANY) return false;
+  // "5 m" can be five million
+  if ([[ours, theirs], [theirs, ours]].some(([p, q]) => /\d\s?m\b/i.test(p) && /million/i.test(q))) return false;
+  return !x.nums.some((a) => y.nums.some((b) => equal(a, x, b, y)));
 }
 
 /** Numbers that only point somewhere ("see step 3") and asides with words ("(from 3 x 4)") are no result. */
 const bare = (s: string) => s.replace(/\b(?:step|part|problem|question|line|page|chapter|equation|eq\.?|table|figure)s?\s*#?\d+/gi, " ").replace(/\([^()]*[a-z]{2,}[^()]*\)/gi, " ");
 const COMES_TO = /=|≈|\\approx|→|:|\b(?:is|are|equals?|gives?|get|totals?|comes to)\b/gi;
 /** What a line comes to: the number after its last "=" (or "is"), else its last number. */
-function resultOf(line: string): { n: Num; text: string } | null {
+function resultOf(line: string): Side | null {
   const said = bare(line).split(COMES_TO);
-  for (let i = said.length - 1; i > 0; i--) if (numbersWritten(said[i]).length) return { n: numbersWritten(said[i])[0], text: said[i] };
-  const all = numbersWritten(said[0] ?? "");
-  return all.length ? { n: all[all.length - 1], text: said[0] } : null;
+  for (let i = said.length - 1; i >= 0; i--) {
+    const s = sideOf(said[i]);
+    if (s.nums.length) return { ...s, nums: [s.nums[i ? 0 : s.nums.length - 1]], down: DOWN.test(line), loose: ROUNDED.test(line) };
+  }
+  return null;
 }
-/** Do the worked steps end on the answer they are shown with? Only a last step that comes to a number can disagree. (pure) */
+/** A look back at the result, not the result ("Check: 2 + 2 = 4"). */
+const CHECKING = /^\W*(?:(?:double[- ]?)?check|verify|proof)\b/i;
+/** Do the worked steps end on the answer they are shown with? The last step that comes to a number is the one that states
+ *  it; steps that come to none can't disagree. (pure) */
 export function stepsAgree(steps: StudyStep[], answer: string): boolean {
-  const last = steps[steps.length - 1];
-  const line = last ? last.write || last.say : "";
-  const got = resultOf(line);
+  let got: Side | null = null;
+  for (let i = steps.length - 1; i >= 0 && !got; i--) {
+    const line = (steps[i].write || steps[i].say).slice(0, TOO_LONG);
+    if (!CHECKING.test(line) && !CHECKING.test(steps[i].say)) got = resultOf(line);
+  }
   if (!got) return true;
   // "x = 2 or x = -3" has two results; "$7.50 per unit" has one number and no "="
-  const parts = bare(answer).split(/\bor\b|\band\b|;|,\s/i);
-  const want = parts.flatMap((p) => {
-    const r = p.search(COMES_TO) >= 0 ? resultOf(p) : null;
-    return r ? [r] : numbersWritten(p).map((n) => ({ n, text: p }));
-  });
-  const sign = `${got.text} ${DOWN.exec(line)?.[0] ?? ""}`;
-  return !want.length || want.some((w) => equal(got.n, sign, w.n, DOWN.test(answer) ? `${w.text} ${DOWN.exec(answer)![0]}` : w.text) && !unitsClash(got.text, w.text));
+  const down = DOWN.test(answer);
+  const want = bare(answer.slice(0, TOO_LONG))
+    .split(/\bor\b|\band\b|;|,\s/i)
+    .map((p) => ({ ...((p.search(COMES_TO) >= 0 ? resultOf(p) : null) ?? sideOf(p)), down }))
+    .filter((s) => s.nums.length);
+  return !want.length || want.some((w) => w.nums.some((n) => equal(got.nums[0], got, n, w)));
 }
 
 // ---------- the set ----------
 /** The switch went off while the set was being made. */
 const STOP = Symbol("files off");
+/** The student left the request. */
+const LEFT = Symbol("left");
 const text = (x: unknown): string => (typeof x === "string" ? x.trim() : typeof x === "number" ? String(x) : "");
 const stepsOf = (x: unknown): StudyStep[] =>
   (Array.isArray(x) ? x : []).map((s) => ({ say: text((s as StudyStep | null)?.say), write: text((s as StudyStep | null)?.write) })).filter((s) => s.say || s.write);
 const pointsOf = (x: unknown) => (Array.isArray(x) ? x : []).map((p) => ({ say: text(p?.say), write: text(p?.write), said: { source: p?.source, quote: p?.quote } as Said })).filter((p) => p.say || p.write);
 /** Calculator checks at the same time. (Each one starts a sandbox of its own.) */
 const MATHS = 6;
-async function sideBySide<T>(xs: T[], n: number, f: (x: T) => Promise<void>): Promise<void> {
-  const left = [...xs];
-  await Promise.all(Array.from({ length: Math.min(n, left.length) }, async () => {
-    for (let x = left.shift(); x !== undefined; x = left.shift()) await f(x);
-  }));
+/** At most `n` at the same time, whoever asks. */
+function gate(n: number) {
+  let free = n;
+  const waiting: (() => void)[] = [];
+  return async <T>(f: () => Promise<T>): Promise<T> => {
+    if (free > 0) free--;
+    else await new Promise<void>((r) => waiting.push(r));
+    try {
+      return await f();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free++;
+    }
+  };
+}
+
+// ---------- the same question again ----------
+/** What makes a question another one: its content words, those of what it asks in the end (one long case can carry several
+ *  questions), its numbers, and every "not". */
+type Gist = { words: Set<string>; asks: Set<string>; hard: string; said: string; answer: Set<string> };
+const NOT = /^(?:not|no|never|without|except|non|isnt|arent|doesnt|dont|cannot|cant)$/;
+const contentWords = (s: string) => s.normalize("NFKC").toLowerCase().replace(/['’]/g, "").split(/[^\p{L}\p{N}+#]+/u).filter(Boolean).flatMap((w) => (NOT.test(w) ? [w] : terms(w).length ? terms(w) : w.length === 1 && w !== "a" ? [w] : []));
+function gistOf(prompt: string, answer = ""): Gist {
+  const words = contentWords(prompt.slice(0, TOO_LONG));
+  const last = prompt.slice(-600).split(/\n+|(?<=[.?!])\s+/).map(contentWords).filter((w) => w.length > 1).pop();
+  return { words: new Set(words), asks: new Set(last ?? words), said: answer, hard: words.filter((w) => /\d/.test(w) || NOT.test(w)).sort().join(" "), answer: new Set(contentWords(answer.slice(0, 300))) };
+}
+const shared = (a: Set<string>, b: Set<string>) => {
+  let n = 0;
+  for (const x of a) if (b.has(x)) n++;
+  return n / (a.size + b.size - n || 1);
+};
+/** The same question in other words: the same content words in any order, or 85 percent of them. Other numbers, a "not" more
+ *  or less, or (when a word differs) quite another answer make it another question. */
+function reworded(a: Gist, b: Gist): boolean {
+  if (!a.words.size || !b.words.size || a.hard !== b.hard) return false;
+  const s = Math.min(shared(a.words, b.words), shared(a.asks, b.asks));
+  return s === 1 || (s >= 0.85 && !numbersClash(a.said, b.said) && (!a.answer.size || !b.answer.size || shared(a.answer, b.answer) >= 0.5));
 }
 
 /** Ask about these numbers; those with no usable line are asked once more. No answer after that: not in the map. */
@@ -235,7 +302,7 @@ async function lines<T>(ns: number[], ask: (ns: number[]) => Promise<ApiOk<unkno
     const left = ns.filter((n) => !got.has(n));
     if (!left.length) break;
     const r = await ask(left).catch((e) => {
-      if (e === STOP) throw e;
+      if (e === STOP || e === LEFT) throw e;
       return null;
     });
     for (const row of r?.ok && Array.isArray(r.data) ? r.data : []) {
@@ -264,7 +331,7 @@ async function check(
   points: (StudyStep & { src: Receipt | null })[],
   passage: (src: Receipt | null) => string | null,
   d: ItemDeps,
-  h: { go: () => void; drop: (why: Why) => void; early: boolean; out: (items: ClassItem[]) => void },
+  h: { go: () => void; drop: (why: Why) => void; early: boolean; math: ReturnType<typeof gate>; out: (items: ClassItem[]) => void },
 ): Promise<ClassPoint[]> {
   const found = new Map<Draft, Checked | null>(); // null: dropped
   const drop = (x: Draft, why: Why) => (found.set(x, null), h.drop(why));
@@ -272,12 +339,16 @@ async function check(
 
   const sums = drafts.filter((x) => isQuantitative(x.prompt, x.answer));
   for (const x of sums) if (!stepsAgree(x.steps, x.answer)) drop(x, "steps");
-  await sideBySide(sums.filter((x) => !found.has(x)), MATHS, async (x) => {
-    h.go();
-    const v = await (async () => d.math(x.prompt, x.answer, x.steps))().catch(() => null);
-    if (v?.status === "match") found.set(x, "math");
-    else if (v?.status === "mismatch") drop(x, "math");
-  });
+  await Promise.all(
+    sums.filter((x) => !found.has(x)).map((x) =>
+      h.math(async () => {
+        h.go();
+        const v = await (async () => d.math(x.prompt, x.answer, x.steps))().catch(() => null);
+        if (v?.status === "match") found.set(x, "math");
+        else if (v?.status === "mismatch") drop(x, "math");
+      }),
+    ),
+  );
 
   const rest = drafts.filter((x) => !found.has(x));
   const settled = drafts.filter((x) => found.get(x));
@@ -287,8 +358,8 @@ async function check(
   const point = (n: number) => points[n - 1 - rest.length];
   const ask = (n: number) =>
     n <= rest.length
-      ? { n, prompt: item(n).prompt, passage: passage(item(n).src), ...(item(n).src ? { quote: item(n).src!.quote } : {}) }
-      : { n, prompt: `${POINT}\n${pointText(point(n))}`, passage: passage(point(n).src) };
+      ? { n, kind: item(n).kind, prompt: item(n).prompt, passage: passage(item(n).src), ...(item(n).src ? { quote: item(n).src!.quote } : {}) }
+      : { n, kind: "statement" as const, prompt: `${POINT}\n${pointText(point(n))}`, passage: passage(point(n).src) };
   const said = await lines<{ answer: string; unclear: boolean; quoted: boolean }>(
     [...rest, ...points].map((_, i) => i + 1),
     async (ns) => (h.go(), d.read({ items: ns.map(ask) })),
@@ -297,7 +368,7 @@ async function check(
       if (row.unclear !== true && !answer) return undefined;
       // two answers to one question that are not the same one: he doesn't know
       const unclear = row.unclear === true || !!before?.unclear || (!!before && tidy(before.answer) !== tidy(answer));
-      return { answer, unclear, quoted: row.quoted !== false && before?.quoted !== false };
+      return { answer, unclear, quoted: row.quoted === true && before?.quoted !== false };
     },
   );
   for (const [n, a] of said) if (n <= rest.length && a.unclear) drop(item(n), "unclear");
@@ -322,9 +393,10 @@ async function check(
   return points.flatMap((p, i): ClassPoint[] => {
     const a = said.get(rest.length + i + 1);
     if (!a) return [{ ...p, checked: "none" }];
-    if (!a.unclear && /^supported\b/i.test(a.answer)) return [{ ...p, checked: p.src ? "source" : "second" }];
-    if (!a.unclear && /^(?:wrong|false|not\b|unsupported)/i.test(a.answer)) return [];
-    return [{ ...p, src: null, checked: "none" }];
+    const word = tidy(a.answer).replace(/[^\p{L}\p{N} ]+/gu, "").trim();
+    if (a.unclear || word === "unclear") return [{ ...p, src: null, checked: "none" }];
+    // one word keeps it, and nothing but that word ("supported in part, but the formula is wrong" does not)
+    return word === "supported" ? [{ ...p, checked: p.src ? "source" : "second" }] : [];
   });
 }
 
@@ -353,6 +425,7 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
   const passage = (src: Receipt | null) => (src && pages.get(src.piece)) || null;
   /** Before every call, and after the last: class words go no further once the switch is off. */
   const go = () => {
+    if (d.left?.()) throw LEFT;
     if (material.length && !d.allowed()) throw STOP;
   };
   /** The exam topic an item counts under: the writer's pick, else the one its page was taken for. */
@@ -367,10 +440,12 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
   let points: ClassPoint[] = [];
   let taught = false; // the lesson went to be checked
   const asked = [...(q.avoid ?? [])];
-  const seen = new Set(asked.map(tidy));
+  const seen: Gist[] = asked.map((x) => gistOf(x));
+  const tidied = new Set(asked.map(tidy));
+  const maths = gate(MATHS);
   const lost: Lost = {};
   const lose = (why: Why | "short") => (lost[why] = (lost[why] ?? 0) + 1);
-  const failed = () => Object.entries(lost).some(([why, n]) => why !== "short" && n);
+  const failed = () => Object.entries(lost).some(([why, n]) => why !== "short" && why !== "repeat" && n);
   let head: RawSet | null = null;
   let rounds = 0;
   let open = 0; // being checked
@@ -399,34 +474,37 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
     const checks: Promise<void>[] = [];
     let broke: unknown; // the first thing that went wrong while the writer was still at it
     const taken = new Set<unknown>();
-    const parts: Set<string>[] = []; // the questions of each part: two writers can ask the same
+    let parts = 0;
     const example = learn && !kept.some((x) => x.worked);
     /** What was written goes to be checked at once. */
-    const take = (raw: RawSet | null | undefined) => {
+    let led = false; // the worked example is found
+    const take = (raw: RawSet | null | undefined, last = false) => {
       head ??= raw ?? null;
       const items = (Array.isArray(raw?.items) ? raw.items : []).filter((x) => !taken.has(x));
       const drafts: Draft[] = [];
-      const mine = new Set<string>();
-      const first = example && !parts.length && !items.some((x) => x?.worked === true) ? items[0] : undefined;
+      // the worked example is the first item of the writer who was asked for it, and no other, whatever an item says of itself
+      const lead = raw?.lead ?? (items[0]?.worked === true || pointsOf(raw?.lesson?.points).length > 0 || ((last || rounds > 0) && !parts));
+      const first = example && !led && lead ? items[0] : undefined;
+      led ||= !!first;
       for (const x of items) {
         if (kept.length + open + drafts.length >= q.count) break;
         if (x && typeof x === "object") taken.add(x);
         const [prompt, answer] = [text(x?.prompt), text(x?.answer)];
-        const t = tidy(prompt);
-        if (!prompt || !answer || seen.has(t)) {
-          lose(!prompt || !answer ? "empty" : parts.some((p) => p.has(t)) ? "short" : "repeat");
+        const gist = gistOf(prompt, answer);
+        if (!prompt || !answer || tidied.has(tidy(prompt)) || seen.some((s) => reworded(s, gist))) {
+          lose(!prompt || !answer ? "empty" : "repeat");
           continue;
         }
-        seen.add(t);
-        mine.add(t);
+        seen.push(gist);
+        tidied.add(tidy(prompt));
         asked.push(prompt);
         const src = q.ix ? receiptFor(q.ix, material, x) : null;
         const graph = x.graph && typeof x.graph === "object" ? x.graph : null;
         const steps = stepsOf(x.steps);
-        const worked = learn ? { worked: example && steps.length > 0 && (x === first || x.worked === true) } : {};
+        const worked = learn ? { worked: steps.length > 0 && x === first } : {};
         drafts.push({ id: `${id}-${asked.length}`, kind: q.mode === "cards" ? "card" : "problem", skill: skill(text(x.skill), src), prompt, answer, hint: text(x.hint), steps, graph, src, ...worked });
       }
-      parts.push(mine);
+      parts++;
       const lesson = learn && !taught ? pointsOf(raw?.lesson?.points).map(({ said, ...p }) => ({ ...p, src: q.ix ? receiptFor(q.ix, material, { ...said, prompt: pointText(p) }) : null })) : [];
       taught ||= lesson.length > 0;
       if (!drafts.length && !lesson.length) return;
@@ -440,7 +518,7 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
         if (early && kept.length >= 2 && kept.length < q.count) d.grown!(set(true));
       };
       checks.push(
-        check(drafts, lesson, passage, d, { go, drop: lose, early, out })
+        check(drafts, lesson, passage, d, { go, drop: lose, early, math: maths, out })
           .then((ps) => {
             if (ps.length) points = ps;
             tellLesson();
@@ -453,7 +531,7 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
     d.step?.("Writing questions");
     const ask: WriteAsk = {
       request: q.request, mode: q.mode, count: q.count - kept.length, topics: topics.map((t) => (t.detail ? `${t.name}: ${t.detail}` : t.name)), skills: names, exam: q.exam, weak: q.weak, material, avoid: [...asked],
-      ...(learn ? { lesson: !rounds, worked: example } : {}),
+      ...(learn ? { lesson: !rounds, worked: example, ...(d.taught && !rounds ? { early: true } : {}) } : {}),
     };
     const w = await d
       .write(ask, (raw) => {
@@ -468,7 +546,7 @@ async function make(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassSet> | ApiErr> {
     if (w.ok && broke === undefined) {
       go();
       if (w.data?.short) lose("short");
-      take(w.data);
+      take(w.data, true);
     }
     await Promise.all(checks);
     if (broke !== undefined) throw broke;
@@ -491,6 +569,7 @@ export async function makeClassSet(q: SetAsk, d: ItemDeps): Promise<ApiOk<ClassS
     return await make(q, d);
   } catch (e) {
     if (e === STOP) return { ok: false, text: FILES_OFF };
+    if (e === LEFT) return { ok: false, text: "You went on to something else." };
     try {
       d.log("class_set_failed", { error: String((e as Error)?.message ?? e).slice(0, 80) });
     } catch {

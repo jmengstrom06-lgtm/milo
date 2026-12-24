@@ -119,7 +119,7 @@ describe("kit:study and the exam map's topics (needs S3's examMapStore)", () => 
   beforeEach(async () => {
     const at = "../src/main/examMapStore";
     const store = await import(/* @vite-ignore */ at);
-    store.saveMap({ v: 1, classId: ACCT, at: Date.now(), exam: { name: "Exam 2", date: null, dateFrom: null, weight: null, units: [], unitWord: "Chapter", cumulative: false }, topics: [topic(INV, P_INV, IX.files[0].key), topic(CASH, P_BANK, IX.files[1].key)], ask: "", files: [], news: [], newsAt: 0 });
+    store.saveMap({ v: 1, classId: ACCT, confirmed: true, at: Date.now(), exam: { name: "Exam 2", date: null, dateFrom: null, weight: null, units: [], unitWord: "Chapter", cumulative: false }, topics: [topic(INV, P_INV, IX.files[0].key), topic(CASH, P_BANK, IX.files[1].key)], ask: "", files: [], news: [], newsAt: 0 });
   });
   const made = async (request: string, extra?: { topics?: string[] }) => {
     h.calls = [];

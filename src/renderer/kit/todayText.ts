@@ -1,7 +1,7 @@
 // The words of Today's 10 (home/TodayCard.tsx, the Exam Map card, and what Milo says by himself once a day). Pure. Calm by
 // rule: no missed day, no streak, no promise, and a number for the exam is always called an estimate.
 import { askWords, examCalled, inDays, scoreWords } from "../../main/examWords";
-import type { DayPlan, Estimate, Ready } from "../../main/studyPlan";
+import type { DayPlan, Estimate, Ready, ToCheck } from "../../main/studyPlan";
 export { askWords, examCalled, inDays, scoreWords };
 
 /** How long today is and what needs it. When the calendar was not read: "About", and no word on whether it fits. */
@@ -27,12 +27,16 @@ export const TODAY_ASK = /^(?:today'?s (?:10|ten)|start my study(?:ing)?(?: for 
 /** No exam in the next three weeks, and he was asked for today's plan. */
 export const NO_PLAN = "No exam is close enough for a daily plan. What do you want to study?";
 
-/** A score as the student types it: 0 to 120 (extra credit), at most one decimal. "45/50" is read as 90, and `check`
- *  shows it before it is kept. Null: not a score. */
+/** The exam is known, but not yet for sure what is on it. */
+export const checkWords = (c: ToCheck): string => `Your ${examCalled(c.className, c.exam)} is ${inDays(c.days)}. Check what's on it and I'll plan it.`;
+
+export const NOT_A_SCORE = "Type a number, like 78.";
+/** A score as the student types it: 0 to 120 (extra credit), kept with one decimal, "78%" too. "45/50" is read as 90, and
+ *  `check` shows it before it is kept. Null: not a score. */
 export function readScore(raw: string): { score: number; check?: string } | null {
-  const m = /^\s*(\d{1,4}(?:\.\d)?)(?:\s*\/\s*(\d{1,4}(?:\.\d)?))?\s*$/.exec(raw);
+  const m = /^\s*(\d{1,4}(?:\.\d{1,4})?)(?:\s*%|\s*\/\s*(\d{1,4}(?:\.\d{1,4})?))?\s*$/.exec(raw);
   if (!m || (m[2] !== undefined && !Number(m[2]))) return null;
-  const score = m[2] === undefined ? Number(m[1]) : Math.round((1000 * Number(m[1])) / Number(m[2])) / 10;
+  const score = Math.round((m[2] === undefined ? Number(m[1]) : (100 * Number(m[1])) / Number(m[2])) * 10 + 1e-6) / 10;
   if (score > 120) return null;
   return m[2] === undefined ? { score } : { score, check: `That's ${score} out of 100?` };
 }
@@ -52,13 +56,16 @@ export function barsOf(ready: Ready[], plan: Pick<DayPlan, "topics"> | null, mos
   return ready.filter((r) => show.has(r.key));
 }
 
+/** (the same hours as main/prefs.ts inQuiet, which can't be loaded in a window) */
+export function quietNow(prefs: { quiet: boolean; quietFrom: number; quietTo: number }, now: number): boolean {
+  const { quiet, quietFrom: from, quietTo: to } = prefs;
+  const h = new Date(now).getHours();
+  return quiet && from !== to && (from < to ? h >= from && h < to : h >= from || h < to);
+}
 /** May Milo bring it up by himself now? Once a day, never in quiet hours, paused, or while something is going on. */
 export function mayGreet(q: { now: number; lastDay: string; prefs: { quiet: boolean; quietFrom: number; quietTo: number } | null; paused: boolean; busy: boolean; plan: DayPlan | null }): boolean {
   if (!q.plan || q.plan.full || !q.prefs || q.paused || q.busy || q.lastDay === dayOf(q.now)) return false;
-  const { quiet, quietFrom: from, quietTo: to } = q.prefs;
-  const h = new Date(q.now).getHours();
-  // (the same hours as main/prefs.ts inQuiet, which can't be loaded in a window)
-  return !(quiet && from !== to && (from < to ? h >= from && h < to : h >= from || h < to));
+  return !quietNow(q.prefs, q.now);
 }
 /** The day on this computer's clock: 2027-02-22. */
 export const dayOf = (t: number): string => new Date(t).toLocaleDateString("en-CA");

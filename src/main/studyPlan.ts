@@ -27,10 +27,12 @@ export type DayPlan = {
   count: number;
   line: string;
   focus: string;
-  /** after 22:00: only a short one */
+  /** late in the evening, or in the night: only a short one */
   late?: true;
 };
 export type ExamAhead = { classId: string; className: string; exam: string; date: string; weight: number | null; ready: Ready[] };
+/** An exam whose topics the student has not said yes to: nothing is planned on them. */
+export type ToCheck = { classId: string; className: string; exam: string; days: number };
 /** A question made before. missed: its last answer was wrong. answeredAt: when that was. */
 export type BankItem = ClassItem & { missed?: boolean; answeredAt?: number };
 
@@ -78,12 +80,18 @@ const LEAST = 5;
 const SLEEP = 22;
 /** What a short warm-up may take once it is late. */
 const LATE_MOST = 15;
-export const isLate = (now: number, sleepHour = SLEEP): boolean => new Date(now).getHours() >= sleepHour;
+const NIGHT_ENDS = 5;
+/** From a quarter of an hour before bedtime (what is left until then is no more than a late warm-up) until 5:00. */
+export function isLate(now: number, sleepHour = SLEEP): boolean {
+  const d = new Date(now);
+  return d.getHours() < NIGHT_ENDS || d.getHours() * 60 + d.getMinutes() >= sleepHour * 60 - LATE_MOST;
+}
 type Room = { now: number; events: { start: number; end: number }[]; due: { title: string; kind?: string; dueAt: number }[]; sleepHour?: number };
 /** The free stretches left today, in minutes: until bedtime, or when that is past until midnight. */
 export function freeGaps(q: Pick<Room, "now" | "events" | "sleepHour">): number[] {
   const end = q.sleepHour ?? SLEEP;
-  const slots = freeSlots(q.now, q.events.map((e) => ({ ...e, title: "" })), 1, 0, isLate(q.now, end) ? 24 : end, 1);
+  const late = isLate(q.now, end) && new Date(q.now).getHours() >= NIGHT_ENDS;
+  const slots = freeSlots(q.now, q.events.map((e) => ({ ...e, title: "" })), 1, 0, late ? 24 : end, 1);
   return slots.map((s) => Math.floor((s.end - s.start) / 60e3)).filter((m) => m >= LEAST);
 }
 const isTest = (d: { title: string; kind?: string }) => d.kind === "exam" || d.kind === "quiz" || (!d.kind && (isExam(d.title) || /\bquiz\b/i.test(d.title)));

@@ -59,7 +59,7 @@ const writer = () => h.calls.filter((c) => (c.params.tools[0].input_schema.prope
 const index = (files: FileEntry[]) => cf.saveIndex({ v: 1, classId: ACCT, at: 1, more: 0, files } as ClassIndex);
 function map(...topics: [name: string, detail?: string][]) {
   saveMap({
-    v: 1, classId: ACCT, at: Date.now(), ask: "", files: [], news: [], newsAt: 0,
+    v: 1, classId: ACCT, confirmed: true, at: Date.now(), ask: "", files: [], news: [], newsAt: 0,
     exam: { name: "Exam 2", date: null, dateFrom: null, weight: null, units: [], unitWord: "Chapter", cumulative: false },
     topics: topics.map(([name, detail = ""]) => ({ key: topicKey(name), name, detail, units: [], said: { from: "syllabus", quote: name }, files: [], covered: false })),
   });
@@ -170,6 +170,6 @@ describe("10. the first questions come while the rest are still being checked", 
     await done();
     expect(r.data.items.length).toBe(2);
     expect(more().flatMap((m) => m.items)).toEqual([]);
-    expect(more().at(-1).note).toBe("I made 2 good ones. The rest didn't pass my check.");
+    expect(more().at(-1).note).toBe("That's all I could check. 2 questions.");
   });
 });

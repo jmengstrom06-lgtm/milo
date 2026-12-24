@@ -14,13 +14,15 @@ import ExamMapCard from "./ExamMapCard";
 import LessonCard from "./LessonCard";
 import LessonDeck from "./LessonDeck";
 import { lessonAsk, lessonCalled } from "./lessonText";
+import PlanCard from "./PlanCard";
 import StudyDeck, { type StudyHandle } from "./StudyDeck";
-import { cleanProgress, type StudyProgress } from "./studyProgress";
-import { dayOf, jobBusy, mayGreet, miloWords, NO_PLAN, TODAY_ASK, todayWords } from "./todayText";
+import { cleanProgress, wholeSet, type StudyProgress } from "./studyProgress";
+import { checkWords, dayOf, jobBusy, mayGreet, miloWords, NO_PLAN, quietNow, TODAY_ASK, todayWords } from "./todayText";
 import { ClassBar, ClassesEditor } from "./Classes";
 import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
 import { wantsClassGuide } from "../../main/classGuide";
 import type { More } from "../../main/classSet";
+import type { Look } from "../../main/studyToday";
 import type { MapTopic } from "../../main/examMap";
 import { isOver, lessonIn, resumeOf, withProgress, type Course, type LessonData } from "../../main/lessonPlace";
 import { topicKey } from "../../main/topicKey";
@@ -48,7 +50,8 @@ export type KitHandle = {
   saveToNotes: (body: string, title?: string) => Promise<void>;
   /** "my classes are stats, English comp, ..." (or no text: open the setup) */
   setupClasses: (text?: string) => void;
-  /** Today's questions for the next exam. No class: the one today's plan picks. size: 5, 12 or 40 minutes. */
+  /** The student pressed for today's questions of a class. size: 5, 12 or 40 minutes; 0: only its Study page. No class:
+   *  the plan is shown. */
   today: (classId?: string | null, size?: number) => void;
   /** The student pressed for a lesson somewhere else: on with this one (`over`: from its start), or a topic of a class's
    *  exam. */
@@ -88,7 +91,7 @@ const reopenSet = (it: LibItem | null): OpenSet | null => {
   if (!it || !Array.isArray(set?.items)) return null;
   const lesson = lessonIn(it.data);
   if (lesson) return { ...openSet(lesson.set as StudySet, "learn", it.id, lesson.progress), course: lesson.course };
-  return openSet(set, d?.mode ?? "cards", it.id, d?.progress);
+  return openSet(wholeSet(set), d?.mode ?? "cards", it.id, d?.progress);
 };
 const lessonOf = (s: OpenSet): LessonData => withProgress({ set: s.set as LessonData["set"], mode: "learn", progress: null, course: s.course! }, s.kept.progress as StudyProgress | null);
 /** Save the student's place into the set's own library item. No class is sent: the set stays filed where it is. */
@@ -101,10 +104,11 @@ const keepPlace = (s: OpenSet) => {
 };
 /** What Milo is doing, each line up long enough to be read. Gives the way to stop. */
 const LINE_MS = 1100;
-function stepLines(show: (t: string) => void): () => void {
+function stepLines(set: string, show: (t: string) => void): () => void {
   let next = 0;
   const waiting: number[] = [];
-  const off = window.milo.kit.onStudyProgress((t) => {
+  const off = window.milo.kit.onStudyProgress((t, id) => {
+    if (id && id !== set) return; // about a set he left
     const at = Math.max(next, Date.now());
     next = at + LINE_MS;
     waiting.push(window.setTimeout(() => show(t), at - Date.now()));
@@ -205,6 +209,7 @@ const KitHost = forwardRef<KitHandle, {
   /** The student tapped a class (or said "switch to bio"): switch tabs. */
   const switchClass = (id: string | null) => {
     task.current = { classId: id, how: "tab" };
+    setPlanOn(null);
     if (id === classes.active) return;
     req.current++;
     setLoading(null);
@@ -312,6 +317,7 @@ const KitHost = forwardRef<KitHandle, {
    *  can be older than its place.) `more`: its last questions are still being made. */
   const openItem = (it: LibItem, o: { fresh?: boolean; more?: boolean } = {}) => {
     if (!o.fresh && lessonIn(it.data)) return void goLesson(it.id, false, "button");
+    setPlanOn(null);
     req.current++;
     setLoading(null);
     setError(null);
@@ -320,9 +326,8 @@ const KitHost = forwardRef<KitHandle, {
     else if (it.app === "sheet") {
       setTable(it.data as Table);
       setTableKey((k) => k + 1);
-    } else if (it.app === "study") {
-      setStudy(openAgain(it, o.more));
-    } else if (it.app === "planner") setPlan(it.data as Plan);
+    } else if (it.app === "study") setStudy(openAgain(it, o.more));
+    else if (it.app === "planner") setPlan(it.data as Plan);
     show(it.app);
     task.current = { classId: it.classId, how: "tab" }; // marks and saves on a reopened set stay with its class
     remember(it.classId, it.app, it.id);
@@ -367,6 +372,7 @@ const KitHost = forwardRef<KitHandle, {
     show(a);
     setLib(null);
     setError(null);
+    setPlanOn(null);
     setLoading(text);
     return ++req.current;
   };
@@ -377,6 +383,15 @@ const KitHost = forwardRef<KitHandle, {
     p.say(say);
   };
 
+  /** The study set he is waiting for. He goes on to anything else (closes the app, another class, another set): Milo stops
+   *  asking for it. A set that is on screen is always finished. */
+  const making = useRef<{ req: number; id: string } | null>(null);
+  const stopMaking = (id: string) => void window.milo.kit.study("", "practice", 0, undefined, { stop: id }).catch(() => {});
+  useEffect(() => {
+    if (!making.current || making.current.req === req.current) return;
+    stopMaking(making.current.id);
+    making.current = null;
+  });
   /** Sets that opened early, by their id, and questions that came before their set was open. */
   const growing = useRef<Record<string, OpenSet>>({});
   const early = useRef<More[]>([]);
@@ -389,7 +404,12 @@ const KitHost = forwardRef<KitHandle, {
     // the same set, only longer: a new one would start the question on screen over
     const at = m.after ? deck.set.items.findIndex((i) => i.id === m.after) + 1 : 0;
     deck.set.items.splice(at || deck.set.items.length, 0, ...m.items.filter((x) => !deck.set.items.some((i) => i.id === x.id)));
-    if (m.done) (deck.set.say = m.say ?? ""), (deck.set.note = m.note ?? "");
+    if (m.done) {
+      const n = deck.set.items.length;
+      deck.set.say = m.say ?? (n === 1 ? "Here's one." : `Here are ${n}.`);
+      deck.set.note = m.note ?? (m.items.length ? "" : `That's all I could check. ${n} ${n === 1 ? "question" : "questions"}.`);
+    }
+    if (m.title) deck.set.title = m.title;
     keepPlace(deck);
     setGrown((n) => n + 1);
   };
@@ -402,10 +422,13 @@ const KitHost = forwardRef<KitHandle, {
   };
   /** A class tab that comes on never starts a lesson: the Study page has its card. */
   const noLesson = (it: LibItem | null) => (it && lessonIn(it.data) ? null : it);
-  /** A set from the library. Closed and opened again while its questions are made: they come to the one that is open now. */
+  /** A set out of the library. One that is still growing is the same one, not a copy that would miss the rest. (Not when
+   *  the item holds another set by now: a lesson that went on, or was started over.) `more`: its questions follow. */
   const openAgain = (it: LibItem | null, more = false): OpenSet | null => {
     const deck = reopenSet(it);
-    if (deck?.set.id && (more || growing.current[deck.set.id])) growOn(deck);
+    const on = Object.values(growing.current).find((d) => !!it && d.kept.libId === it.id && d.set.id === deck?.set.id);
+    if (on) return on;
+    if (deck?.set.id && more) growOn(deck);
     return deck;
   };
   /** topics: Exam Map topics (their keys) the request is about, when that is known and not only said. */
@@ -413,10 +436,13 @@ const KitHost = forwardRef<KitHandle, {
     const { mode, count } = studyModeFor(request);
     const m = forced ?? mode;
     const id = begin("study", m === "worked" ? "Writing a problem" : m === "learn" ? "Planning your lesson" : m === "cards" ? "Making flashcards" : m === "test" ? "Building your practice test" : "Writing practice problems");
-    const off = stepLines((t) => id === req.current && setLoading(t));
-    const r = await window.milo.kit.study(request, m, forced && forced !== mode ? (m === "worked" ? 1 : m === "cards" ? 10 : m === "test" ? 8 : 5) : count, context, topics.length ? { topics } : undefined);
+    const setId = `${Date.now().toString(36)}-${id}`;
+    making.current = { req: id, id: setId };
+    const off = stepLines(setId, (t) => id === req.current && setLoading(t));
+    const r = await window.milo.kit.study(request, m, forced && forced !== mode ? (m === "worked" ? 1 : m === "cards" ? 10 : m === "test" ? 8 : 5) : count, context, { id: setId, ...(topics.length ? { topics } : {}) });
     off();
-    if (id !== req.current) return;
+    if (making.current?.id === setId) making.current = null;
+    if (id !== req.current) return void stopMaking(setId);
     if (!r.ok || !r.data.items.length) return fail(id, r.ok ? "No problems came back." : r.text, r.ok ? undefined : r.text);
     setLoading(null);
     openGrowing(r.data, m, request);
@@ -436,26 +462,41 @@ const KitHost = forwardRef<KitHandle, {
         if (libId && deck.kept.waiting) keepPlace(deck);
       })
       .catch(() => {});
-  /** Today's 10: what is ready opens at once, and the questions still being made join the set that is open. */
-  const today = async (classId?: string | null, size?: number) => {
+  /** Today's plan on the Study page. */
+  const [planOn, setPlanOn] = useState<Pick<Look, "plan" | "check"> | null>(null);
+  /** "Today's 10", said or typed: the plan is SHOWN, with buttons, and nothing else happens: no question made, no class
+   *  tab changed, no day marked. A line can come from anyone in the room, so only a press starts (today(), below). */
+  const showToday = async () => {
     setEditClasses(null);
-    let id = begin("study", "Getting your questions ready");
-    let k = classId || null;
-    if (!k) {
-      const r = await window.milo.kit.studyToday(portalNow()).catch(() => null);
-      if (id !== req.current) return;
-      const plan = r?.ok ? r.plan : null;
-      if (!plan || plan.full) {
-        setLoading(null);
-        return void p.say(plan ? todayWords(plan) : r?.ok ? NO_PLAN : "I couldn't plan today just now. Try again.");
-      }
-      k = plan.classId;
-      size = plan.minutes;
+    const id = begin("study", "Looking at today");
+    const r = await window.milo.kit.studyToday(portalNow()).catch(() => null);
+    if (id !== req.current) return;
+    setLoading(null);
+    if (!r?.ok) return void p.say("I couldn't plan today just now. Try again.");
+    const { plan, check } = r;
+    setPlanOn(plan || check ? { plan, check } : { plan: null });
+    void p.say(plan ? (plan.full ? todayWords(plan) : miloWords(plan)) : check ? checkWords(check) : NO_PLAN);
+  };
+  /** Today's 10, PRESSED (Home base's card, the plan above, Milo's own card): what is ready opens at once, and the
+   *  questions still being made join the set that is open. size 0: only the Study page of that class. */
+  const today = async (classId: string, size?: number) => {
+    setEditClasses(null);
+    setPlanOn(null);
+    if (size === 0) {
+      req.current++;
+      setLoading(null);
+      setError(null);
+      show("study");
+      task.current = { classId, how: "tab" };
+      void pickClass(classId);
+      setStudy(null); // (the page with its exam, not the set that was open)
+      return;
     }
+    let id = begin("study", "Getting your questions ready");
     // the class is known: every answer counts for it (and its tab comes on, without the set it had open)
-    if (!(await startTask("study", "today's 10", () => {}, { classId: k })) || id !== req.current) return;
+    if (!(await startTask("study", "today's 10", () => {}, { classId })) || id !== req.current) return;
     id = ++req.current;
-    const r = await window.milo.kit.startStudyToday(k, size).catch(() => ({ ok: false as const, text: "I couldn't get your questions ready. Try again." }));
+    const r = await window.milo.kit.startStudyToday(classId, size).catch(() => ({ ok: false as const, text: "I couldn't get your questions ready. Try again." }));
     if (id !== req.current) return;
     setLoading(null);
     if (!r.ok) {
@@ -483,7 +524,7 @@ const KitHost = forwardRef<KitHandle, {
     teaching(via, async () => {
       setEditClasses(null);
       const id = begin("study", "Planning your lesson");
-      const off = stepLines((t) => id === req.current && setLoading(t));
+      const off = stepLines("", (t) => id === req.current && setLoading(t));
       const r = await window.milo.kit.studyLesson({ classId, from }).catch(() => ({ ok: false as const, text: "I couldn't make that lesson just now. Try again." }));
       off();
       if (id !== req.current) return; // (it is kept: the Study page offers it)
@@ -557,7 +598,9 @@ const KitHost = forwardRef<KitHandle, {
   const greet = useRef(async () => {});
   greet.current = async () => {
     if (toldToday.get() === dayOf(Date.now()) || appOpen.current || somethingOn()) return;
-    const [r, prefs, pause, job, lecture] = await Promise.all([window.milo.kit.studyToday(portalNow()), window.milo.prefs.get(), window.milo.pause.get(), window.milo.jobLast(), window.milo.lecture.now()]);
+    const [prefs, pause, job, lecture] = await Promise.all([window.milo.prefs.get(), window.milo.pause.get(), window.milo.jobLast(), window.milo.lecture.now()]);
+    if (pause.on || quietNow(prefs, Date.now())) return; // (before anything is looked up)
+    const r = await window.milo.kit.studyToday(portalNow());
     const working = !!lecture || paper.current || jobBusy(jobNow.current, Date.now()) || jobBusy(job, Date.now());
     const plan = r.ok ? r.plan : null;
     if (!plan || !mayGreet({ now: Date.now(), lastDay: toldToday.get(), prefs, paused: pause.on, busy: working || !!appOpen.current || somethingOn(), plan })) return;
@@ -706,7 +749,7 @@ const KitHost = forwardRef<KitHandle, {
     }
     const meaningful = r && !/^(open |show |pull up |bring up )?(up )?(your |my |the )?(notes|study( deck)?|sketch( ?pad)?|sheet|spreadsheet|planner|pocket|kit|tool ?box|tools)( app)?$/i.test(r);
     setError(null);
-    if (a === "study" && TODAY_ASK.test(clean(r))) return void today();
+    if (a === "study" && TODAY_ASK.test(clean(r))) return void showToday();
     if (a === "study" && r && asksLesson(clean(r))) return;
     if (!meaningful) {
       req.current++;
@@ -753,7 +796,7 @@ const KitHost = forwardRef<KitHandle, {
   };
   useImperativeHandle(ref, () => ({
     open,
-    today: (classId, size) => void today(classId, size),
+    today: (classId, size) => void (classId ? today(classId, size) : showToday()),
     lesson: (q) => (q.id ? goLesson(q.id, !!q.over, "home") : q.classId && q.topic ? teach(q.classId, { kind: "topic", id: q.topic, title: q.topic }, "home") : undefined),
     close: () => {
       req.current++;
@@ -845,6 +888,7 @@ const KitHost = forwardRef<KitHandle, {
     direct: (text) => {
       if (!app) return false;
       const t = clean(text);
+      if (app === "study" && TODAY_ASK.test(t)) return void showToday(), true;
       if (fileTo(t)) return true; // "save this to English" moves what's open; it never makes something new
       if (asksLesson(t)) return true;
       if (app === "study") {
@@ -973,7 +1017,7 @@ const KitHost = forwardRef<KitHandle, {
   else if (loading) body = <KitLoading text={loading} />;
   else if (error && app !== "study") body = <div className="rp-error">{error}</div>;
   else if (app === "study") {
-    body = study?.course && !error ? (
+    body = study?.course && !error && !planOn ? (
       <LessonDeck
         key={study.id}
         ref={studyRef}
@@ -1000,7 +1044,7 @@ const KitHost = forwardRef<KitHandle, {
           remember(activeRef.current, "study", null);
         }}
       />
-    ) : study && !error ? (
+    ) : study && !error && !planOn ? (
       <StudyDeck
         key={study.id}
         ref={studyRef}
@@ -1020,6 +1064,7 @@ const KitHost = forwardRef<KitHandle, {
       <>
         {/* what went wrong, over the page where the student can say it another way or add a file */}
         {error && <div className="rp-error" role="status">{error}</div>}
+        {planOn && !error && <PlanCard {...planOn} classes={classes.classes} onStart={(id, size) => void today(id, size)} onLater={() => setPlanOn(null)} />}
         <LessonCard key={`lesson ${classes.active} ${wanted}`} classId={classes.active} want={wanted} onGo={(id, over) => goLesson(id, over)} />
         {activeClass && <ExamMapCard key={activeClass.id} cls={activeClass} portal={portalNow()} onStudy={(t) => void studyTopic(activeClass.id, t)} onTeach={(t) => teach(activeClass.id, { kind: "topic", id: t.key, title: t.name })} />}
         <StudyStart subject={subject} onGo={(r, m) => loadStudy(r, m)} />

@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { MapFile, MapTopic, StudentSaid } from "../../main/examMap";
-import { addedLine, dateLine, daysLeft, dayValue, fileLink, gapLine, lastCheck, mapIsOld, saidLine } from "./examMapText";
+import { addedLine, dateLine, dayLine, daysLeft, dayValue, fileLink, gapLine, hintLine, lastCheck, mapIsOld, saidLine, sourceLine } from "./examMapText";
 import { estimateWords, readyWords } from "./todayText";
 import type { Klass } from "./types";
 import type { Estimate, Ready } from "../../main/studyPlan";
@@ -105,6 +105,7 @@ export default function ExamMapCard({ cls, portal, onStudy, onTeach }: { cls: Kl
   const status = busy ? (map && !unread ? "Checking D2L" : "") : offline && map?.at ? `From your last check, ${lastCheck(map.at, Date.now())}` : "";
   const files = (on: boolean) => <Switch on={on} label={`Use my class files for studying: ${cls.name}`} onChange={(v) => void turn(v)} />;
 
+  const change = exam && <button className="em-quiet" onClick={() => setEdit(true)} aria-label={`Change the day or the topics of ${exam.name}`}>Change</button>;
   let body: React.ReactNode;
   if (!r || (!map && busy))
     body = (
@@ -145,6 +146,7 @@ export default function ExamMapCard({ cls, portal, onStudy, onTeach }: { cls: Kl
   else {
     const topics = all || map.topics.length <= FIRST + 1 ? map.topics : map.topics.slice(0, FIRST);
     const line = dateLine(exam);
+    const source = sourceLine(map);
     body = (
       <>
         <div className="em-head">
@@ -158,7 +160,16 @@ export default function ExamMapCard({ cls, portal, onStudy, onTeach }: { cls: Kl
         ) : map.ask === "date" ? (
           <Tell ask="When is it?" what={["date"]} onSay={say} />
         ) : map.ask === "chapters" ? (
-          <Tell ask="Which chapters are on it?" what={["covers"]} onSay={say} />
+          map.hint ? (
+            <div className="em-hint">
+              {dayLine(map) && <p className="em-source">{dayLine(map)}</p>}
+              <p className="em-line">{hintLine(map.hint).who}</p>
+              <blockquote className="em-quote">{hintLine(map.hint).quote}</blockquote>
+              <Tell key={map.hint.quote} ask={map.hint.guess ? "Is this what's on it?" : "What's on it?"} what={["covers"]} guess={map.hint.guess} onSay={say} />
+            </div>
+          ) : (
+            <Tell ask="What's on it?" what={["covers"]} onSay={say} />
+          )
         ) : null}
         {topics.length > 0 && (
           <ul className="em-topics" aria-label={`What is on ${exam.name}`}>
@@ -169,6 +180,18 @@ export default function ExamMapCard({ cls, portal, onStudy, onTeach }: { cls: Kl
         )}
         {topics.length < map.topics.length && <button className="em-quiet" onClick={() => setAll(true)}>Show all {map.topics.length} topics</button>}
         {known?.estimate && !edit && <p className="em-line em-guess">{estimateWords(known.estimate)}</p>}
+        {source && !edit && (
+          <div className="em-source">
+            <span>{source}</span>{" "}
+            {map.confirmed ? change : (
+              <span className="em-right">
+                <span>Is this right?</span>
+                <button className="em-yes" onClick={() => void say({ ok: true })} aria-label={`Yes, this is what is on ${exam.name}`}>Yes</button>
+                {change}
+              </span>
+            )}
+          </div>
+        )}
         {!edit && !map.ask && !(unread && reading) && (
           <div className="em-foot">
             <p className="em-line">{map.blind === "off" ? "Class files are off. Turn them on to see what you have for each topic." : unread ? "I haven't read your class files yet." : gapLine(map, r.line, r.skipped.length)}</p>
@@ -186,7 +209,7 @@ export default function ExamMapCard({ cls, portal, onStudy, onTeach }: { cls: Kl
         <span>Next exam</span>
         <span className="em-status" role="status">{status}</span>
         {offline && map && !busy && <button className="em-quiet" onClick={() => void refresh()}>Try again</button>}
-        {exam && !edit && !map!.ask && !offline && !busy && <button className="em-quiet" onClick={() => setEdit(true)} aria-label={`Change the day or the topics of ${exam.name}`}>Change</button>}
+        {exam && !edit && !map!.ask && !sourceLine(map!) && !offline && !busy && change}
       </div>
       {body}
       {reading && (read || unread) && (
@@ -228,7 +251,7 @@ function TopicRow({ t, ready, site, off, looking, busy, onStudy, onTeach, onSkip
   const gap = !off && !looking && !t.covered;
   return (
     <li className={`em-topic ${t.covered ? "em-topic--on" : ""}`}>
-      <button className="em-name" onClick={onStudy} title={saidLine(t)} aria-label={`Practice ${t.name}${off || (looking && !t.covered) ? "" : t.covered ? ", you have material for it" : ", nothing in your files yet"}${ready ? `. ${ready.score === null ? "Not started" : `${ready.score} out of 100${ready.due ? ", due today" : ""}`}` : ""}`}>
+      <button className="em-name" onClick={onStudy} title={saidLine(t)} aria-label={`Practice ${t.name}${off || (looking && !t.covered) ? "" : t.covered ? ", you have material for it" : ", not found in your files"}${ready ? `. ${ready.score === null ? "Not started" : `${ready.score} out of 100${ready.due ? ", due today" : ""}`}` : ""}`}>
         <span className={`em-dot ${looking && busy && !t.covered ? "em-dot--wait" : ""}`} aria-hidden />
         <span className="em-name__t">{t.name}</span>
         {ready && (
@@ -250,7 +273,7 @@ function TopicRow({ t, ready, site, off, looking, busy, onStudy, onTeach, onSkip
               {!more && list.length > 1 && <button className="em-quiet" onClick={() => setMore(true)} aria-label={`Show ${list.length - 1} more files for ${t.name}`}>{list.length - 1} more</button>}
             </>
           ) : (
-            <span className="em-none">Nothing in your files yet</span>
+            <span className="em-none">Not found in your files</span>
           )}
           {gap && <button className="em-quiet em-skip" onClick={onSkip} aria-label={`Skip ${t.name}`}>Skip</button>}
           {onTeach && <button className={`em-teach ${gap ? "" : "em-teach--end"}`} onClick={onTeach} aria-label={`Teach me ${t.name}`}>Teach me</button>}
@@ -279,9 +302,9 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
 }
 
 /** What Milo can't find he asks, in one small box. */
-function Tell({ ask, what, was, onSay, onDone }: { ask?: string; what: ("exam" | "date" | "covers")[]; was?: StudentSaid; onSay: (s: StudentSaid) => Promise<boolean>; onDone?: () => void }) {
-  const [v, setV] = useState<StudentSaid>(was ?? {});
-  const set = (k: "exam" | "date" | "covers") => (e: React.ChangeEvent<HTMLInputElement>) => setV((x) => ({ ...x, [k]: e.target.value }));
+function Tell({ ask, what, was, guess, onSay, onDone }: { ask?: string; what: ("exam" | "date" | "covers")[]; was?: StudentSaid; /** what may be on it: in the box, to accept or change */ guess?: string; onSay: (s: StudentSaid) => Promise<boolean>; onDone?: () => void }) {
+  const [v, setV] = useState<StudentSaid>(was ?? (guess ? { covers: guess } : {}));
+  const set = (k: "exam" | "date" | "covers") => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setV((x) => ({ ...x, [k]: e.target.value }));
   const said = Object.fromEntries(what.filter((k) => v[k]?.trim() && v[k] !== was?.[k]).map((k) => [k, v[k]])) as StudentSaid;
   const ready = Object.keys(said).length > 0 && (!what.includes("exam") || !!said.exam);
   return (
@@ -294,7 +317,10 @@ function Tell({ ask, what, was, onSay, onDone }: { ask?: string; what: ("exam" |
     >
       {ask && <label className="em-ask" htmlFor="em-first-box">{ask}</label>}
       <div className="em-boxes">
-        {what.map((k, i) => (
+        {what.map((k, i) => guess ? (
+          // (it grows with the guess: a "Yes" is only fair when all of it can be read)
+          <textarea key={k} id="em-first-box" rows={1} maxLength={300} value={v[k] ?? ""} onChange={set(k)} placeholder="Chapters 5 to 7, or the topics" aria-label="What is on it" onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && (e.preventDefault(), e.currentTarget.form?.requestSubmit())} />
+        ) : (
           <input
             key={k}
             id={i === 0 ? "em-first-box" : undefined}
@@ -308,7 +334,7 @@ function Tell({ ask, what, was, onSay, onDone }: { ask?: string; what: ("exam" |
             aria-label={k === "exam" ? "The name of the exam" : k === "date" ? "The day of the exam" : "What is on it"}
           />
         ))}
-        <button className="kit-btn kit-btn--primary" disabled={!ready}>Save</button>
+        <button className="kit-btn kit-btn--primary" disabled={!ready}>{guess && v.covers === guess ? "Yes" : "Save"}</button>
         {onDone && was && <button type="button" className="kit-btn" onClick={onDone}>Cancel</button>}
       </div>
     </form>

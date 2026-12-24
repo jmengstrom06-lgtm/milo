@@ -71,7 +71,7 @@ const NOT_EXAM = /\b(papers?|projects?|essays?|labs?|homework|hw|discussions?|pr
 /** "Venture Math Test": a name that ends in "test", when D2L itself files it as a quiz or an exam. Not a try-out of the
  *  computer ("LockDown Browser Test"). */
 const NAMED_TEST = /\btest\s*$/i;
-const TRYOUT = /\b(?:lock ?down|proctor\w*|browser|tech(?:nology|nical)?|set-?up|sample|demo|syllabus|integrity|honesty|plagiarism|safety|placement|diagnostic|typing)\b/i;
+const TRYOUT = /\b(?:lock ?down|proctor\w*|browser|tech(?:nology|nical)?|set-?up|sample|demo|syllabus|integrity|honesty|plagiarism|safety|placement|diagnostic|typing|respondus|honorlock|web-?cam|camera|microphone|mic|orientation|mock|check|equipment|connection|internet|upload|zoom|log-?in|access|attendance|audio|canvas|d2l|brightspace|getting started|introduction|trial|submit|submission|ignore|tool)\b/i;
 /** Is this title (a calendar item, a quiz, a syllabus line) an exam? `quizOk`: the student asked about a quiz. (pure) */
 export function isExam(title: string, quizOk = false, typed = false): boolean {
   const t = String(title ?? "");
@@ -120,9 +120,33 @@ export function unitsLabel(word: string, units: number[]): string {
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-/** A text without its fractions, every other letter where it was: "worth 1/4 of your grade" and "1/2 credit" are no days. (pure) */
-export const noFractions = (s: string): string =>
-  s.replace(/\b(?:worth|counts?(?:\s+(?:for|as))?)\s+(?:about\s+|roughly\s+)?\d{1,2}\/\d{1,2}(?=\s*(?:$|[.,;)]|of\b|the\b|your\b))|\b\d{1,2}\/\d{1,2}(?=(?:rds?|ths?)?[\s-]*(?:of|credit|points?|pts?|off|the (?:grade|points|weight)|your (?:grade|score))\b)/gi, (x) => x.replace(/\d/g, "_"));
+const SLASH = /(?<![\d/.])(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?(?![\d/%])/g;
+const WEEKDAY = "(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?s?\\.?";
+/** Right before a day: "on", "due", "Tue". */
+const DAY_AFTER = new RegExp(`\\b(?:on|dates?|due|by|until|before|after|week of|${WEEKDAY}),?\\s*$`, "i");
+/** Or a place where a day may stand: the start, a cell, after ":" or a comma or another day. */
+const DAY_PLACE = /(?:^|[|:(\[,;–—-]|\b(?:is|was|be|to|from|through|and|&)|\d\/\d{1,2})\s*$/i;
+const NO_DAY_AFTER = /\b(?:worth|counts?(?:\s+(?:for|as))?|covers?|about|roughly|than|only|the|a|an|answer|takes?(?:\s+\d+)?|first|last|another|other|up to)\s*$/i;
+const PART_OF = /^(?:rds?|ths?|nds?)?[\s-]*(?:of|credit|points?|pts?|off|multiple|problems?|questions?|free|objective|subjective|written|essays?|short|true|hours?|page|(?:the|your)\s+(?:grade|points?|weight|score|total)|is\s+(?:multiple|short|essay|from|on|problems?))\b/i;
+/** What may come right after a day: nothing, a mark, a time, the exam itself, or a small word. */
+const DAY_ENDS = /^\s*(?:$|[)\],.;:|–—-]|(?:at|in)\b|\d{1,2}(?::\d\d|\s*[ap]\.?m)|(?:to|through|and|&)\s*\d{1,2}\/\d|(?:covers?|covering)\b|(?:exam|midterm|test|final|quiz)\b)/i;
+const DAY_GOES_ON = /^\s*(?:\p{Lu}|\d|(?:at|in|from|to|during|and|or|for|by|on|with|we|is|will|was|noon|covers?|covering|chapters?|chs?|units?|exams?|midterm|tests?|final|quiz|no|due|because|instead|room)\b)/u;
+/** A text without its fractions, every other letter where it was: "1/2 multiple choice" and "worth 1/4" are no days. A day
+ *  is only what stands where a day stands. (pure) */
+export function noFractions(s: string): string {
+  const all = [...s.matchAll(SLASH)];
+  const share = (a: string, b: string, rest = false) => (rest ? 1 - Number(a) / Number(b) : Number(a) / Number(b)).toFixed(6);
+  const shares = new Map<string, number>();
+  for (const m of all) shares.set(share(m[1], m[2]), (shares.get(share(m[1], m[2])) ?? 0) + 1);
+  return s.replace(SLASH, (x, a: string, b: string, at: number) => {
+    const before = s.slice(Math.max(0, at - 30), at);
+    const after = s.slice(at + x.length, at + x.length + 30);
+    // "2/3 objective, 1/3 written"
+    const whole = (shares.get(share(a, b, true)) ?? 0) > (share(a, b) === share(a, b, true) ? 1 : 0);
+    const day = !whole && !PART_OF.test(after) && !NO_DAY_AFTER.test(before) && (DAY_AFTER.test(before) || DAY_ENDS.test(after) || (DAY_PLACE.test(before) && DAY_GOES_ON.test(after)));
+    return day ? x : x.replace(/\d/g, "_");
+  });
+}
 /** A date written in a syllabus line ("Dec 10", "December 10th", "12/10"), as the next such day on or after
  *  `now` and within five months (at noon, so no time zone moves it). Null when the line has none, or it is past. (pure) */
 export function dateIn(line: string, now: number): number | null {

@@ -1130,32 +1130,54 @@ describe("T5 (P6, ruled Dec 21): a no-name line on the reopened mic behaves as o
 // =================================================================================================================
 describe("S5: 'start my study', 'today's 10', 'what should I study today' through App's own routing", () => {
   afterEach(() => void vi.useRealTimers());
-  const LINES = ["start my study", "today's 10", "what should I study today"];
+  // (after review round 2, point 1: no instant rule; the router carries it. KitHost's side is in studyTodayRound2.)
+  const LINES = ["start my study", "today's 10", "what should I study today", "todays ten", "start my studying for today"];
+  const ASKS = { kind: "kit", app: "study", request: "today's 10" };
 
-  it("typed", async () => {
+  it("a room line does what it does on main: the Got it card, then the router, and nothing opens", async () => {
     for (const line of LINES) {
       const { w, host } = await doorWorld();
-      await typedLine(w, line);
-      expect(host.map((c) => c.args), `${line}: ${roads(w)}`).toEqual([{ app: "study", request: "today's 10" }]);
-      expect(host[0].ctx, line).toEqual({ via: "typed", sure: true, spoken: false });
-      expect(kitOpens(w), line).toEqual([["study", "today's 10", undefined]]);
+      w.routeAnswer.current = { kind: "chat", text: "ok" };
+      await setMode(w.e, "once", { auto: true });
+      await flush();
+      await roomLine(w, line);
+      await settle(w);
+      // (the trace of main's App.tsx and decide.ts for these lines)
+      expect(JSON.parse(roads(w)), line).toEqual([["setPendingCmd", line, false, false], ["bubble", null], ["route", line], ["getRoute", line], ["bubble", null]]);
+      expect(host, line).toEqual([]);
+      expect(kitOpens(w), line).toEqual([]);
+      expect(w.calls("kit_direct"), line).toEqual([]);
       vi.useRealTimers();
     }
   });
 
-  it("push-to-talk and with Milo's name", async () => {
-    for (const how of ["ptt", "named"] as const) {
+  it("a room line the router calls today's plan ends at most in KitHost's open, never sure", async () => {
+    const { w, host } = await doorWorld();
+    w.routeAnswer.current = ASKS;
+    await setMode(w.e, "once", { auto: true });
+    await flush();
+    await roomLine(w, "start my study");
+    await settle(w);
+    for (const c of host) expect(c.ctx).toMatchObject({ sure: false });
+    for (const o of kitOpens(w)) expect(o.slice(0, 2)).toEqual(["study", "today's 10"]);
+  });
+
+  it("typed, push-to-talk and with Milo's name: the router is asked, and its answer reaches KitHost as today's 10", async () => {
+    for (const how of ["typed", "ptt", "named"] as const) {
       for (const line of LINES) {
         const w = await world();
         const host = watchHost(w);
-        if (how === "ptt") {
+        w.routeAnswer.current = ASKS;
+        if (how === "typed") await typedLine(w, line);
+        else if (how === "ptt") {
           await setMode(w.e, "once", { auto: true });
           await flush();
           await pttLine(w, line);
         } else await namedLine(w, line);
         await settle(w);
-        expect(kitOpens(w), `${how} ${line}: ${roads(w)}`).toEqual([["study", "today's 10", undefined]]);
-        expect(host[0].ctx, `${how} ${line}`).toEqual({ via: "voice", sure: true, spoken: true });
+        expect(w.calls("getRoute").length, `${how} ${line}: ${roads(w)}`).toBe(1);
+        expect(kitOpens(w).map((o) => o.slice(0, 2)), `${how} ${line}: ${roads(w)}`).toEqual([["study", "today's 10"]]);
+        expect(host[0].ctx, `${how} ${line}`).toMatchObject({ sure: true });
         vi.useRealTimers();
       }
     }

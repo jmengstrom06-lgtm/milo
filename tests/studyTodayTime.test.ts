@@ -12,9 +12,20 @@ const gaps = (now: number, events: [number, number][] = []) => freeGaps({ now, e
 describe("point 5: the evening", () => {
   it("counts to 22:00, and under 5 minutes is nothing", () => {
     expect(free(at(20))).toBe(120);
-    expect(free(at(21, 50))).toBe(10);
-    expect(free(at(21, 55))).toBe(5);
-    expect(free(at(21, 56))).toBe(0);
+    expect(free(at(21, 44))).toBe(16);
+  });
+  // (round 2, point 7: from 21:45 the late rule holds already)
+  it("from 21:45 the late rule holds: 15, and 'full' never flips to '5 minutes'", () => {
+    for (const m of [45, 50, 55, 56, 59]) expect(free(at(21, m)), `21:${m}`).toBe(15);
+    for (let m = 40; m <= 70; m++) {
+      const now = at(21, m);
+      expect(plan({ now, free: free(now), gaps: gaps(now) }).full, `21:00 + ${m}`).toBe(false);
+    }
+  });
+  it("before 5:00 at most 15 minutes count", () => {
+    for (const now of [at(0), at(2, 30), at(4, 59)]) expect(free(now)).toBe(15);
+    expect(free(at(5))).toBe(17 * 60);
+    expect(plan({ now: at(2), free: free(at(2)), gaps: gaps(at(2)) })).toMatchObject({ minutes: 5, late: true, full: false });
   });
   it("when 22:00 is past it counts to midnight, 15 minutes at most", () => {
     expect(free(at(22))).toBe(15);
@@ -61,13 +72,12 @@ describe("point 10: the days the clocks change (Mar 14 and Nov 7, 2027)", () => 
     expect(on(11, 8, 0) - on(11, 7, 0)).toBe(25 * 3600e3);
   });
   it("counts real minutes until 22:00 on that day's clock", () => {
-    expect(free(on(3, 14, 0))).toBe(21 * 60);
-    expect(free(on(3, 14, 1))).toBe(20 * 60);
-    expect(free(on(3, 14, 10))).toBe(12 * 60);
-    expect(free(on(11, 7, 0))).toBe(23 * 60);
-    expect(free(on(11, 7, 10))).toBe(12 * 60);
-    expect(free(on(3, 13, 0))).toBe(22 * 60);
-    expect(free(on(11, 6, 0))).toBe(22 * 60);
+    // (round 2, point 7: before 5:00 only 15; the clocks have changed by then, so 5:00 to 22:00 is 17 real hours)
+    for (const [m, d] of [[3, 14], [11, 7]]) {
+      for (const [hh, mm] of [[0, 0], [1, 0], [3, 0], [4, 59]]) expect(free(on(m, d, hh, mm)), `${m}/${d} ${hh}:${mm}`).toBe(15);
+      expect(free(on(m, d, 5)), `${m}/${d}`).toBe(17 * 60);
+      expect(free(on(m, d, 10)), `${m}/${d}`).toBe(12 * 60);
+    }
   });
   it("around the calendar, late, and with work due next morning", () => {
     for (const [m, d] of [[3, 14], [11, 7]]) {

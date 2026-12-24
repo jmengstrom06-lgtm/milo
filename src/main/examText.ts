@@ -77,7 +77,7 @@ export function splitTopics(list: string): { name: string; detail: string }[] {
 // ---------- lines and sentences ----------
 export const BULLET = /^(?:[-–—•·▪●◦*]|o(?= )|\(?\d{1,2}[.)]|\(?[a-z][.)])\s+(?=\S)/;
 const VERB = /\b(?:is|are|was|were|will|be|been|has|have|must|should|may|can|cannot|you|your|we|our|please|due|no|not)\b/i;
-export type Line = { text: string; bullet: boolean; /** follows the line before with no empty line between */ next: boolean };
+export type Line = { text: string; bullet: boolean; /** follows the line before with no empty line between */ next: boolean; /** put together from short lines with no comma between them: who knows where one thing ends */ loose?: true };
 
 /** Does the next printed line go on with this one? (A PDF breaks its lines anywhere.) */
 function goesOn(a: string, b: string, width: number): boolean {
@@ -139,13 +139,17 @@ export function linesOf(text: string): Line[] {
       continue;
     }
     const bullet = BULLET.test(l);
-    while (raw[i + 1] && goesOn(l, raw[i + 1], width)) l = `${l} ${raw[++i]}`;
-    out.push({ text: l, bullet, next: !gap });
+    let loose = false;
+    while (raw[i + 1] && goesOn(l, raw[i + 1], width)) {
+      loose ||= raw[i].length < 45 && /[\p{L}\p{N}]$/u.test(l) && !/^(?:and|or|of|in|for|with|to|on|by|from|plus)\b/.test(raw[i + 1]) && !/\b(?:and|or|of|the|in|for|with|to|a|an|on|by|from|plus|covers?|covering)$/i.test(l);
+      l = `${l} ${raw[++i]}`;
+    }
+    out.push({ text: l, bullet, next: !gap, ...(loose ? { loose } : {}) });
     gap = false;
   }
   return out;
 }
-const SHORT = /\b(?:chs?|dr|prof|mr|mrs|ms|vs|no|nos|secs?|pp?|st|fig|approx|e\.g|i\.e|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|u\.s|a\.m|p\.m)\.$/i;
+const SHORT = /\b(?:chs?|vols?|dr|prof|mr|mrs|ms|vs|no|nos|secs?|pp?|st|fig|approx|e\.g|i\.e|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun|u\.s|a\.m|p\.m)\.$/i;
 /** The sentences of a line ("Ch. 5" and "........" end none). (pure) */
 export function sentencesOf(line: string): string[] {
   const out: string[] = [];

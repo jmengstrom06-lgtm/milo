@@ -165,9 +165,9 @@ const ANSWERS = rows(
     why: { type: "string", description: "First: the words on the page that settle it, or the working, in one or two short lines." },
     answer: { type: "string", description: "Then the answer alone, short. Empty when unclear." },
     unclear: { type: "boolean", description: "True when it can't be answered for certain." },
-    quoted: { type: "boolean", description: "Only for a question with a quoted sentence: does that sentence by itself settle the question?" },
+    quoted: { type: "boolean", description: "Does the quoted sentence by itself settle the question? False when there is none." },
   },
-  ["why", "answer", "unclear"],
+  ["why", "answer", "unclear", "quoted"],
 );
 /** Room for one answer: a number is worked out step by step first. */
 const room = (prompt: string) => (/\d/.test(prompt) ? 700 : 350);
@@ -183,15 +183,16 @@ ${OUTSIDE}
 - A question with a page: answer it from that page. You may do arithmetic and use what words normally mean, and a method the page gives, or one everyone uses, may be used on the numbers in the question. If neither the page nor the numbers in the question settle it, set unclear, even if you know the answer from somewhere else.
 - A question with page none: answer it from what every standard textbook says. Set unclear when you are not sure.
 - Also set unclear when two different answers would both be right, or when the question can't be understood on its own.
+- kind says what it is. problem: a question to answer or work out. card: the front of a flashcard, often a bare term or a formula's name; the answer is what belongs on its back (what the term means, what the formula is; for a meaning, the term). A bare term on a card is a complete question, never unclear for that. statement: something to judge.
 - A question may come with a quoted sentence of its page. quoted is true only when that one sentence (with the numbers in the question) settles it, not when it is merely about the same subject.
-- Some ask you to judge a statement: answer with one word, supported, wrong or unclear. Supported: the page says so, or it is plainly true everywhere. Wrong: the page or plain fact says otherwise.
+- A statement: answer with one word and nothing else, supported, wrong or unclear. Supported: the page says so, or it is plainly true everywhere. Wrong: the page or plain fact says otherwise.
 - Work numbers out step by step in why, before you answer. Give every question exactly one line.`,
       tools: [ANSWERS],
       tool_choice: { type: "auto" },
       messages: [
         {
           role: "user",
-          content: [pages.text, items.map((i) => `<question n="${i.n}" page="${pages.tag(i.passage)}">\n${inside(i.prompt)}\n${i.quote ? `<quoted>${inside(i.quote)}</quoted>\n` : ""}</question>`).join("\n")].filter(Boolean).join("\n\n"),
+          content: [pages.text, items.map((i) => `<question n="${i.n}" kind="${i.kind ?? "problem"}" page="${pages.tag(i.passage)}">\n${inside(i.prompt)}\n${i.quote ? `<quoted>${inside(i.quote)}</quoted>\n` : ""}</question>`).join("\n")].filter(Boolean).join("\n\n"),
         },
       ],
     },

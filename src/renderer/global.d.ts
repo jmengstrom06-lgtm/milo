@@ -161,7 +161,7 @@ declare global {
       kit: {
         /** This class's topics, by topicKey (main/topicKey.ts). */
         mastery: () => Promise<Record<string, { name: string; right: number; wrong: number; mastery: number | null; due: number; missed: boolean }>>;
-        study: (request: string, mode: import("./kit/types").StudyMode, count: number, context?: string, /** topics: topic keys of the Exam Map */ extra?: { topics?: string[] }) => Promise<import("./kit/types").Res<import("./kit/types").StudySet & { /** opened early: the rest comes on onStudyMore */ growing?: true }>>;
+        study: (request: string, mode: import("./kit/types").StudyMode, count: number, context?: string, /** topics: topic keys of the Exam Map. id: the name this set goes by. stop: the student left the request with this id */ extra?: { topics?: string[]; id?: string; stop?: string }) => Promise<import("./kit/types").Res<import("./kit/types").StudySet & { /** opened early: the rest comes on onStudyMore */ growing?: true }>>;
         check: (item: { id?: string; prompt: string; answer: string; skill?: string }, answer: string) => Promise<import("./kit/types").Res<{ correct: boolean; feedback: string }>>;
         mark: (skill: string, correct: boolean, item?: string) => Promise<boolean>;
         weak: () => Promise<{ skill: string; right: number; wrong: number; mastery: number | null; due: number }[]>;
@@ -199,8 +199,8 @@ declare global {
           | { ok: false; text: string }
         >;
         guideToDocs: (noteId: string) => Promise<{ ok: true; url: string; text: string } | { ok: false; text: string }>;
-        /** While kit.study works: "Writing questions". */
-        onStudyProgress: (fn: (t: string) => void) => () => void;
+        /** While kit.study works: "Writing questions", and for which set. */
+        onStudyProgress: (fn: (t: string, id: string) => void) => () => void;
         /** Questions for a set that was opened early (its `id`). `done`: these are the last. */
         onStudyMore: (fn: (m: import("../main/classSet").More) => void) => () => void;
         onGuideProgress: (fn: (t: string) => void) => () => void;
