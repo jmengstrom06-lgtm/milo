@@ -157,8 +157,8 @@ export function classRoad(q: { k: Klass | null; request: string; mode: Mode; cou
   if (!k) return { road: "today", tried: false, screen: true };
   const asked = topicsAsked(map, request, keys);
   // What Milo read off a syllabus by himself is a question until the student said yes. A topic the student taps or names is
-  // his own choice; "my exam" is all of them, so he looks at them first. (Every map made now says which it is.)
-  if (asked.length && map?.confirmed === false && !keys.length && !asked.some((t) => namesTopic(request, t))) return { road: "none", text: "Check what's on your exam first." };
+  // his own choice; "my exam" is all of them, so he looks at them first.
+  if (asked.length && map?.confirmed !== true && !keys.length && !asked.some((t) => namesTopic(request, t))) return { road: "none", text: "Check what's on your exam first." };
   const saved = classFilesOn(k.id) ? loadIndex(k.id) : null;
   const ix = saved?.files.some((f) => f.source !== "syllabus" && f.pieces.length) ? saved : null;
   const setTopic = (t: MapTopic): SetTopic => ({ name: t.name, detail: t.detail, pieces: t.files.flatMap((f) => f.pieces) });
