@@ -365,13 +365,9 @@ const lastPage = async (id: string) => {
   return { said: w.said.join(" "), seen: w.text() };
 };
 
-describe("2. a day is promised only when Today's 10 will really bring the topic back", () => {
-  it("a confirmed exam map that holds the topic, its day ahead: the day is said", async () => {
-    const r = await lastPage(await endOfLesson());
-    expect(r.said).toMatch(DAY_WORD);
-    expect(r.said).not.toMatch(/again soon/i);
-  });
+describe("2. no day is promised, whatever Today's 10 will bring back (round 2, point 1)", () => {
   const none: [string, () => Promise<void>][] = [
+    ["a confirmed exam map that holds the topic, its day ahead", async () => {}],
     ["the map does not hold the topic", () => saveMap({ topics: ["Merchandising"] })],
     ["no exam", () => saveMap({ exam: null })],
     ["a map the student has not confirmed", () => saveMap({ confirmed: false })],
