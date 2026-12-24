@@ -273,10 +273,15 @@ export type GoogleAsk =
   | { do: "doc"; title: string }
   | { do: "draft"; request: string }
   | { do: "event"; request: string };
+/** After "email", these make it a thing, not somebody to write to ("email notifications that keep popping up"). */
+export const EMAIL_NOUN = String.raw`(?:address(?:es)?|is|was|notifications?|signatures?|lists?|marketing|accounts?|settings|passwords?|alerts?|apps?|filters?|templates?)`;
 export function parseGoogle(text: string): GoogleAsk | null {
   const t = text.trim().replace(/[.!?]+$/, "").replace(/^(hey |ok |okay )?(milo,?\s*)?/i, "").replace(/[’‘]/g, "'");
   const low = t.toLowerCase();
-  if (/^(connect|link|hook up|set up|sign (me )?in to|add) (my )?(google|gmail|google (calendar|drive|docs)|google account)\b/.test(low)) return { do: "connect" };
+  // ("connect google docs to notion" is about another app; "sign in to google with my school account" is not)
+  const elsewhere = /\bdocs to (?:my )?(?:notion|slack|zoom|discord|teams|canvas|d2l|quizlet|word|chatgpt|claude|figma|canva|outlook|onenote|evernote|dropbox|github)\b/.test(low);
+  if (!elsewhere && /^(connect|link|hook up|set up|sign (me )?in to|add) (my )?(google|gmail|google (calendar|drive|docs)|google account)\b/.test(low)) return { do: "connect" };
+  if (/^(?:(?:can|could) you |please |i (?:need|have|want) to )?(?:re-?connect(?:ing)?(?: to)?|connect(?:ing)? to|connecting|sign (?:me )?back in(?: to|to)?|log (?:me )?back (?:in to|into|in)) (?:my )?(?:gmail|google(?: (?:account|calendar|drive|docs|slides|sheets))?)(?: account)?(?: please| again)?$/.test(low)) return { do: "connect" };
   // add to calendar (before reading it)
   if (/\b(add|adds|added|put|puts|schedule|stick)\b.+\b(on|to|in|onto) my (google )?calendar\b/.test(low) || /^(schedule|set up) (a |an )?(meeting|study (group|session)|call)\b/.test(low)) return { do: "event", request: t.replace(/^adds\b/i, "add") };
   if (/\b(calendar|schedule|events|meetings)\b/.test(low) && /\b(what'?s|what is|what do i have|anything|check|read|show|tell me|how'?s|look at)\b/.test(low)) {
@@ -287,9 +292,25 @@ export function parseGoogle(text: string): GoogleAsk | null {
   if (/\b(e-?mails?|inbox|gmail)\b/.test(low) && /\b(any|new|unread|check|read|what'?s|do i have|got)\b/.test(low) && !/\b(write|draft|send|email (him|her|them|professor|prof|my))\b/.test(low)) return { do: "mail" };
   const doc = t.match(/^(?:make|create|start|open)(?: me)? (?:a |an )?(?:new )?google doc(?:ument)?(?:\s+(?:called|named|titled|for|about))?\s*(.*)$/i);
   if (doc) return { do: "doc", title: (doc[1] || "Untitled").replace(/^["']|["']$/g, "").trim() || "Untitled" };
-  if (/\b(draft|write|compose|send)( up)?( an?| me an?)? (e-?mail|gmail)\b/.test(low) || /^e-?mail (professor|prof|dr|mr|ms|mrs|my|[a-z]+@)/.test(low)) return { do: "draft", request: t.replace(/^(?:go into|open( up)?|in) my gmail,? and /i, "") };
+  if (/\b(draft|write|compose|send)( up)?( an?| me an?)? (e-?mail|gmail)\b/.test(low) || /^e-?mail (professor|prof|dr|mr|ms|mrs|my|[a-z]+@)/.test(low) || new RegExp(`^e-?mail (?!${EMAIL_NOUN}\\b)[a-z]+ (that|saying) `).test(low)) return { do: "draft", request: t.replace(/^(?:go into|open( up)?|in) my gmail,? and /i, "") };
   return null;
 }
+
+// A yes with one of these in it isn't a yes now: with a refusal it's a "no", otherwise neither. (A time it adds,
+// "yes, tomorrow at 5", takes nothing away.)
+const REFUSED = /\bnot\b|(?<!\bca)n't\b|\bnever\b|\bstop\b/;
+const DELAYED = /\bcan't\b|\bwait\b|\bhold on\b|\bhang on\b|\blater\b|\bin (?:an hour|a minute|a bit)\b/;
+/** ("not yet" is a refusal word too) */
+const ALSO_HELD = /\bfirst\b|\bafter\b|\bbefore\b|\bto \w+ (?:too|also|as well)\b|\band (?:cc|also|add|tell)\b/;
+/** Words with a "not" in them that refuse nothing: "sure, I don't see why not", "yes, I don't mind", "yes, don't stop",
+ *  "yeah, not a problem". */
+const HARMLESS_NOT = /\b(?:(?:do not|don't|can't|cannot) see )?why not\b|\b(?:do not|don't) stop\b|\b(?:do not|don't) (?:mind|worry)\b(?! about (?!(?:it|that)\b))|\bnot (?:a|an) (?:big )?(?:problem|issue|deal|bother)\b/g;
+const sansHarmless = (t: string) => t.replace(HARMLESS_NOT, "");
+/** Does the line put it off or refuse it? (pure) */
+export const putsOff = (text: string): boolean => {
+  const t = sansHarmless(text.toLowerCase().replace(/[’‘]/g, "'"));
+  return REFUSED.test(t) || DELAYED.test(t);
+};
 
 /** A spoken answer to Milo's own yes/no question (Alexa-style follow-up). "yes but make it 4" is NOT a plain yes. */
 export function parseAnswer(text: string): "yes" | "no" | null {
@@ -302,10 +323,24 @@ export function parseAnswer(text: string): "yes" | "no" | null {
     .replace(/^(hey |hi |ok |okay )?(milo|mylo|my low)\b\s*/, "");
   if (!t || t.split(" ").length > 6) return null;
   if (/\b(but|change|instead|actually|except|make it|move it)\b/.test(t)) return null;
-  if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on)\b/.test(t)) return "no";
-  if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) return "yes";
+  if (/^(no|nope|nah|don'?t|do not|cancel|never ?mind|not yet|not now|wait|stop|hold on|(absolutely|definitely|of course) not)\b/.test(t)) return "no";
+  if (/^(yes|yeah|yea|yep|yup|ya|sure|do it|go ahead|go for it|send it|add it|save it|ok|okay|sounds good|perfect|please|correct|that'?s right|confirm|absolutely|definitely|of course)\b/.test(t)) {
+    const rest = sansHarmless(t);
+    if (REFUSED.test(rest)) return "no";
+    return DELAYED.test(rest) || ALSO_HELD.test(rest) ? null : "yes";
+  }
   return null;
 }
+
+const TIME_WORDS =
+  /^(?:(?:for|at|on|in|by|around|the|this|next|it'?s|that'?s|add|put|it|works|please|morning|afternoon|evening|night|week|weekend|today|tomorrow|tonight|noon|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2}(?::\d\d)?(?:[ap]m)?|[ap]m|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: |$))+$/;
+/** "Ok tonight at 8", "yeah, tomorrow": a yes and a time, nothing else. stripFiller takes the "ok" for a filler, so
+ *  this line is kept whole while a calendar question waits. (pure) */
+export const yesAtATime = (text: string): boolean => {
+  const t = text.toLowerCase().replace(/[\u2019\u2018]/g, "'").replace(/[.,!?]+/g, " ").replace(/\s+/g, " ").trim();
+  const rest = /^(?:(?:hey )?milo )?(?:ok|okay|yeah) (.+)$/.exec(t)?.[1] ?? "";
+  return TIME_WORDS.test(rest) && /\b(?:today|tomorrow|tonight|noon|\w+day|week|weekend|(?:at|by|around) \w+)\b/.test(rest) && parseAnswer(text) === "yes";
+};
 
 /** "What's on my calendar this week, and any new emails?" = two questions. Only read-only asks are split
  *  (calendar + mail), so nothing that changes anything ever runs twice or by accident. */

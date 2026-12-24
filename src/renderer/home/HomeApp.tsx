@@ -1508,7 +1508,7 @@ export default function HomeApp() {
                       <i className={`hb-dot ${google?.connected ? "ok" : "off"}`} aria-hidden="true" />
                       Google
                     </b>
-                    <span>{google?.connected ? `Calendar, Gmail drafts and Docs as ${google.email}. Sending and adding always wait for your yes.` : "Calendar, Gmail drafts and Docs."}</span>
+                    <span>{google?.connected ? `Calendar, Gmail drafts and Docs as ${google.email}. Adding waits for your yes, and you press Send yourself.` : "Calendar, Gmail drafts and Docs."}</span>
                   </div>
                   {google?.connected ? (
                     <button
