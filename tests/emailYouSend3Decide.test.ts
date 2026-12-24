@@ -12,9 +12,10 @@ const norm = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[
 describe("Q1: 'cancel' and a separate 'no' take no yes away", () => {
   const YES = ["yes", "yeah", "sure", "ok", "okay", "go ahead", "sounds good", "do it", "please", "absolutely", "of course", "yep"];
   const TAILS = [
-    "no worries", "no rush", "no problem", "no pressure", "no hurry", "no doubt", "no biggie", "cancel that", "cancel it", "cancel the meeting",
+    "no worries", "no rush", "no problem", "no pressure", "no hurry", "no doubt", "no biggie", "cancel the meeting",
     "cancel my alarm", "cancel my class", "there's no rush", "why not", "with no title",
   ];
+  // (Dec 24, E1: "yes, cancel it" takes the yes back, "yes, cancel the meeting" names what to do)
   const ALL = YES.flatMap((y) => TAILS.map((t) => `${y} ${t}`)).filter((l) => mainParseAnswer(l) === "yes");
   it("compared with main", () => {
     expect(ALL.length).toBeGreaterThan(100);
@@ -22,6 +23,7 @@ describe("Q1: 'cancel' and a separate 'no' take no yes away", () => {
   });
   it.each(["sure, no worries", "yes, no rush", "yes cancel my alarm", "ok cancel the meeting", "sure why not"])("yes: '%s'", (l) => expect(parseAnswer(l)).toBe("yes"));
   it.each(["no", "no thanks", "cancel", "cancel that", "no, don't", "sure, not today", "yes don't", "ok stop", "sure, never", "yeah you shouldn't"])("no: '%s'", (l) => expect(parseAnswer(l)).toBe("no"));
+  it.each(["yes cancel it", "ok cancel that"])("E1, not a yes: '%s'", (l) => expect(parseAnswer(l)).not.toBe("yes"));
   it.each(["sure, no, later", "yes, no, wait"])("still not a yes: '%s'", (l) => expect(parseAnswer(l)).not.toBe("yes"));
 });
 
