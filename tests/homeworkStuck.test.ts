@@ -77,7 +77,7 @@ describe("W6: what is not on the screen is said, not made up", () => {
     vi.unstubAllGlobals();
     delete process.env.ANTHROPIC_API_KEY;
   });
-  it.each([true, false])("the request holds the rule (showing: %s)", async (show) => {
+  it.each([true, false])("the rule is in the request only when showing (showing: %s)", async (show) => {
     let sent = "";
     process.env.ANTHROPIC_API_KEY = "test-key-not-real";
     vi.stubGlobal("fetch", async (_u: string, init: { body: string }) => {
@@ -86,7 +86,9 @@ describe("W6: what is not on the screen is said, not made up", () => {
     });
     await sweepPlan("aGk=", { width: 1280, height: 800 }, [], "", "", { show });
     const system = (JSON.parse(sent).system as { text: string }[]).map((s) => s.text).join("");
-    expect(system).toMatch(/not on the screen/i);
-    expect(system).toMatch(/missing/i);
+    if (show) {
+      expect(system).toMatch(/not on the screen/i);
+      expect(system).toMatch(/missing/i);
+    } else expect(system).not.toMatch(/not on the screen/i); // (filling: byte for byte as before, sweepSamePlace S6)
   });
 });
