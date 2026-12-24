@@ -43,7 +43,7 @@ import { chatRect, chatTuckedLine, chatWouldTuck, placeChat, placeSidePanel, sty
 import { backNudge, weekNudge, type Nudge } from "./nudges";
 import { checkupLine, type CheckItem } from "../main/checkup";
 import { asksSyllabus } from "../main/lms/compute";
-import { sweepCore, sweepSummary, wantedRange } from "../main/sweepCore";
+import { sweepCore, sweepSummary, wantedRange, type SweepOutcome } from "../main/sweepCore";
 import { readThrough } from "../main/readThrough";
 import { followsUpDraft } from "../main/classResolve";
 import { askLine, askOrder, askQuestion } from "./askKind";
@@ -4153,7 +4153,11 @@ export default function App() {
     const mine = ++sweepRun.current;
     window.milo.sweepDrop(); // (nothing of a run before this one is sent any more)
     sweepLive.current = true;
-    const over = () => void (mine === sweepRun.current && (sweepLive.current = false));
+    const over = () => {
+      if (mine !== sweepRun.current) return;
+      sweepLive.current = false;
+      window.milo.sweepDrop(); // (the run's window is forgotten with it)
+    };
     const results: SweepState["results"] = [];
     let state: SweepState = { items: [], index: -1, status: "scanning", results };
     const show = (patch: Partial<SweepState>) => {
@@ -4210,6 +4214,11 @@ export default function App() {
     let showing = !sweepFill.current; // as the loop sees it: switching on the progress bar mid-way does not change it
     const range = wantedRange(ask), stopped = () => sweepStop.current || mine !== sweepRun.current;
     let onScreen: SweepItem[] = []; // showing answers: the questions where the student is, for the tags
+    /** He could not scroll (the homework window is gone): the run ends here, and what he has stays on the card. */
+    const scrolled = <R extends { ok: true } | { ok: false; text: string }>(r: R) => {
+      if (!r.ok) throw new Error(r.text);
+      return r as Extract<R, { ok: true }>;
+    };
     // the same loop the worksheet test bench runs (sweepCore.ts)
     const out = await sweepCore<SweepItem>(
       {
@@ -4245,19 +4254,19 @@ export default function App() {
         },
         scroll: async (area) => {
           await clearPage("scrolling");
-          const r = await window.milo.scrollPage(area as MiloRect | undefined);
+          const r = scrolled(await window.milo.scrollPage(area as MiloRect | undefined));
           show({ status: "scanning" });
-          return r.ok && r.moved !== false;
+          return r.moved !== false;
         },
         top: async () => {
           await clearPage("scanning");
-          await window.milo.scrollTop();
+          scrolled(await window.milo.scrollTop());
         },
         up: async () => {
           await clearPage("scrolling");
-          const r = await window.milo.scrollPage(undefined, true);
+          const r = scrolled(await window.milo.scrollPage(undefined, true));
           show({ status: "scanning" });
-          return r.ok && r.moved !== false;
+          return r.moved !== false;
         },
         next: async (at) => {
           // one question per page: press Next (never Submit) like a student would
@@ -4284,7 +4293,7 @@ export default function App() {
       },
       // start where they are; a picked area never scrolls; "1 through 13" stops at 13
       { fill: sweepFill.current, start: fromTop ? "top" : "here", noScroll: areaOn.current, range }
-    );
+    ).catch((err: Error): SweepOutcome => ({ results, missed: [], ...(stopped() ? { stopped: true } : { error: err.message }) }));
     if (mine !== sweepRun.current) return; // closed, or another run took over
     if (out.stopped) return over(), show({ status: "stopped", items: [], index: -1 });
     if (out.error) {

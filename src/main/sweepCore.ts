@@ -51,7 +51,7 @@ export type SweepDeps<T extends SweepItemCore> = {
   /** showing answers: from the first reading on, the fast loop takes over (readThrough.ts). Absent = this loop does it. */
   through?: (first: { look: number; read: SweepReading<T> }, o: { fromTop: boolean }) => Promise<SweepOutcome>;
 };
-export type SweepOutcome = { results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean; /** The read-back that checks the answers landed couldn't run (RC4). */ unchecked?: boolean; /** showing: labels after which a part of the page could not be read */ unread?: string[]; /** showing: the question he started at, when there may be more above it */ from?: string; /** showing: many of the questions do have somewhere to type */ boxes?: boolean; /** showing: every answer is on the card */ onCard?: boolean };
+export type SweepOutcome = { results: SweepResult[]; missed: string[]; unseen?: string[]; empty?: boolean; error?: string; stopped?: boolean; readOnly?: boolean; /** The read-back that checks the answers landed couldn't run (RC4). */ unchecked?: boolean; /** showing: labels after which a part of the page could not be read */ unread?: string[]; /** showing: the question he started at, when there may be more above it */ from?: string; /** showing: there is more, but no scroll moved the page */ stuck?: boolean; /** showing: many of the questions do have somewhere to type */ boxes?: boolean; /** showing: every answer is on the card */ onCard?: boolean };
 export type SweepRange = { from: number; to: number };
 
 /** Is a question inside the area they picked? Its center, with a little slack for a loose box. (pure) */
@@ -341,8 +341,9 @@ export function sweepSummary(o: SweepOutcome, fill: boolean): string {
   const gaps = (o.unread ?? []).map((l) => (l ? `after number ${l}` : "before the first one"));
   const notRead = !fill && gaps.length ? ` I couldn't read ${gaps.length === 1 ? "the part" : "the parts"} ${gaps.join(" and ")}, so check there.` : "";
   const above = !fill && o.from ? ` I started at ${o.from}. There may be more above it.` : "";
-  if (o.readOnly) return `This page can't be typed into, so ${n === 1 ? "the answer is" : n === 2 ? "both answers are" : `all ${n} answers are`} on the card.${above}${notFound}${notRead}`;
-  if (!fill) return `Done. ${n} answer${n === 1 ? "" : "s"} on ${o.onCard ? "the card" : "screen"} for you to type in.${above}${notFound}${notRead}`;
+  const only = !fill && o.stuck ? " I could only read what is on the screen. The page didn't move when I scrolled, so there may be more." : "";
+  if (o.readOnly) return `This page can't be typed into, so ${n === 1 ? "the answer is" : n === 2 ? "both answers are" : `all ${n} answers are`} on the card.${only}${above}${notFound}${notRead}`;
+  if (!fill) return `${only ? "" : "Done. "}${n} answer${n === 1 ? "" : "s"} on ${o.onCard ? "the card" : "screen"} for you to type in.${only}${above}${notFound}${notRead}`;
   const unseen = o.unseen?.length ? ` I never saw ${nums(o.unseen)}, so check ${o.unseen.length === 1 ? "it's" : "they're"} answered.` : "";
   const check = o.unchecked ? ` ${COULDNT.readBack}` : "";
   if (!o.missed.length) return unseen || check ? `Filled ${filled}.${unseen}${check}` : `Done. All ${filled} filled in. Give it a quick look before you submit.`;
