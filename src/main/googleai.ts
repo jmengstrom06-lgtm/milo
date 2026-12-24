@@ -46,14 +46,17 @@ Rules: never use placeholders like [Subject], [Name] or [Your name]. No subject 
   const body = r.data.body.replace(/\[(your name|name|student'?s? name)\]/gi, me.name?.split(" ")[0] ?? "").trim();
   // a name, not an address: find it in their email (someone they've written to or heard from)
   let found = true;
-  if (!/@/.test(to)) {
+  let looked = false; // (the address came from their own mail, not from the AI)
+  // (several names, or "me", are never looked up: one person's address must not stand in for all of them)
+  if (!/@/.test(to) && /[,;&]|\band\b|^(?:me|myself|self)$/i.test(to)) found = false;
+  else if (!/@/.test(to)) {
     // a name, not an address: find it in emails they've gotten from that person
     const name = to.replace(/^(professor|prof\.?|dr\.?|mr\.?|ms\.?|mrs\.?)\s+/i, "").trim();
     const addr = await findAddress(name).catch(() => "");
-    if (addr) to = addr;
+    if (addr) (to = addr), (looked = true);
     else found = false;
   }
-  return { ok: true as const, data: { ...r.data, subject, body, to, found } };
+  return { ok: true as const, data: { ...r.data, subject, body, to, found, looked } };
 }
 
 const EVENT_TOOL = {

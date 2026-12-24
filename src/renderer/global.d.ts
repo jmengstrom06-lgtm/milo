@@ -448,7 +448,7 @@ declare global {
         calendar: (days: number, range: string) => Promise<GoogleReply>;
         mail: () => Promise<GoogleReply>;
         doc: (title: string, text?: string) => Promise<GoogleReply>;
-        draft: (request: string) => Promise<GoogleReply & { draftId?: string; to?: string; subject?: string; needAddress?: string }>;
+        draft: (request: string, opts?: { blank?: boolean }) => Promise<GoogleReply & { to?: string; subject?: string; needAddress?: string; opened?: boolean }>;
         send: (draftId: string) => Promise<GoogleReply>;
         eventParse: (request: string) => Promise<GoogleReply & { ev?: { title: string; start: string; end?: string; where?: string } }>;
         eventAdd: (ev: { title: string; start: string; end?: string; where?: string }) => Promise<GoogleReply>;
