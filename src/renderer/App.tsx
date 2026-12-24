@@ -4941,6 +4941,7 @@ export default function App() {
     // (W2 round 9: the line's own trust, read once now that it is accepted, before it waits behind earlier turns.
     // It goes with the line: a line heard while it waits never lends it its trust, or takes it away)
     const sure = !spoken || turnTrusted.current;
+    if (!sure) window.milo.quietLog(60_000);
     // one turn at a time: a slow lookup can't let a later turn overtake an earlier one
     // (W2 round 17: his wait answer never goes through convo.resolve: a "yes", "2" or "no" is graded as said, never
     // rewritten into Milo's own pending question)
@@ -5132,6 +5133,7 @@ export default function App() {
     // as the live trust first, so what reads that below sees this line's own)
     turnTrusted.current = sure;
     const sureTurn = sure ?? (!spoken || turnTrusted.current);
+    if (spoken && !sureTurn) window.milo.quietLog(60_000);
     // (W2 round 16b) While he waits, a line that is not surely the student's and reads as his answer goes ONLY to
     // grading: none of the roads below (email, flag, name, lock-in, Home base's echo, ...) ever runs on it. Room talk
     // such as "email my professor" can read as an answer. Trusted lines go on as before.
@@ -7052,6 +7054,27 @@ export default function App() {
         }
       }
       if (waitHold && !answersHim(text)) return waitRoad();
+      // A mic Milo reopened himself, no press, no "Milo" in the line: it could be anyone in the room. It is heard only
+      // as a reply to him. With a lesson up, any other line is handled inside the lesson only. Else it starts nothing.
+      if (opened && !trusted && !goAhead && !addressed && !waitingNow && !answering) {
+        const t = stripGo(text);
+        const q = problemQ.current;
+        const reply =
+          ["answer", "yes", "no", "hush", "repeat", "talk_speed"].includes(kind) ||
+          (/\?\s*$/.test(lastSaid.current.trim()) && (BARE_YES_NO.test(t.trim()) || BARE_OK.test(t.trim()))) ||
+          !!lessonSays(t) ||
+          (!!offerRef.current && !!parseOfferAnswer(t)) ||
+          (!!q?.waiting && (q.choosing ? /\b(one at a time|one by one|each one|all|every|them all|the whole)\b/i.test(t) : !!queueVoice(t)));
+        if (!reply) {
+          followUntil.current = 0;
+          if (inLesson) return void lessonLineRef.current(t, "mac");
+          bb("reopened_needs_name", { chars: text.length }); // (never the words)
+          setMood((m) => (m === "thinking" || m === "listening" ? "idle" : m));
+          setBubble(MISS_HINT);
+          setTimeout(() => setBubble((b) => (b === MISS_HINT ? null : b)), 7000);
+          return;
+        }
+      }
       if (forced || (instant && !(goAhead && kind === "fill"))) {
         const t = stripGo(text);
         // (a no-name room line graded as his lesson answer is never kept: a typed "continue" must not replay it)

@@ -723,7 +723,7 @@ const refusedRoomSweep = async () => {
   const w = await mount();
   await setMode(w.e, "once", { auto: true });
   await flush();
-  await roomLine(w, "do the whole worksheet");
+  await roomLine(w, "Milo, do the whole worksheet"); // (reopened-mic fix: setup line now says the name)
   await cardCountsDown(w);
   expect(sweeps(w), `the room line runs no sweep: ${roads(w)}`).toBe(0);
   expect(saysOf(w), "it is refused with SWEEP_NEEDS_NAME").toContain(SWEEP_LINE);
@@ -831,7 +831,7 @@ describe("guards", () => {
       const w = await mount();
       await setMode(w.e, "once", { auto: true });
       await flush();
-      await roomLine(w, "do the whole worksheet");
+      await roomLine(w, "Milo, do the whole worksheet"); // (reopened-mic fix: setup line now says the name)
       if (w.pendingRef.current) await cardCountsDown(w);
       const before = sweeps(w);
       await typedContinueSendsNothing(w, /whole worksheet/, word);
@@ -1008,13 +1008,13 @@ describe("nothing joins or merges onto an untrusted room line (round 5)", () => 
     const w = await mount();
     await setMode(w.e, "once", { auto: true });
     await flush();
-    await roomLine(w, "open my chem, um");
+    await roomLine(w, "Milo, open my chem, um"); // (reopened-mic fix: setup line now says the name)
     await flush();
     if (w.pendingRef.current) await cardCountsDown(w);
     w.env.lastRun.current = { text: "open my chem, um", at: Date.now(), sure: false };
     vi.advanceTimersByTime(2000);
     const from = w.log.length;
-    await roomLine(w, "notes", 1);
+    await roomLine(w, "Milo, notes", 1); // (reopened-mic fix: setup line now says the name)
     await flush();
     // (no card countdown here: the harness cannot run App's isFrustrated on a second run; the card's text is what is checked)
     const rest = w.log.slice(from);
