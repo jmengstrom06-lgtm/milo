@@ -2,7 +2,7 @@
 // material when it is named after the topic with nothing in its title that Milo doesn't understand ("Inventory Slides", not
 // "Inventory Essay"), or when the student chose it (added it, or tapped "Use it"). The student's no takes any of them off.
 // Every other file that names the topic is only somewhere it is mentioned.
-import { unitsIn } from "./examCovers";
+import { unitName, unitsIn } from "./examCovers";
 import { terms, type ClassIndex, type FileEntry, type Piece } from "./materialIndex";
 
 type Name = { key: string; title: string; url: string };
@@ -30,23 +30,33 @@ function wantOf(name: string): Want {
 }
 const has = (words: string[], w: Want) => w.need > 0 && w.stems.filter((s) => words.includes(s)).length >= w.need;
 /** What a file to study from is called, beside its topic. */
-const KIND = "slides?|decks?|powerpoints?|pptx?|pdf|docx?|html?|notes?|lectures?|handouts?|readings?|textbooks?|guides?|study|review|references?|formulas?|sheets?|cheat|summary|summaries|introduction|intro|basics|examples?|worked|explained";
-const PLACE = String.raw`chapters?|chs?|units?|modules?|weeks?|parts?|sections?|class|[ivx]{1,4}|\d+|st|nd|rd|th|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?:mon|tues|wednes|thurs|fri|satur|sun)day`;
-const SMALL = "and|or|the|an?|of|to|for|in|on|with|by|from|at|my|your|our";
-const TEACHES = new RegExp(`^(?:${KIND}|${PLACE}|${SMALL})$`);
-const SAYS_KIND = new RegExp(`\\b(?:${KIND})\\b`, "i");
+const KIND = /^(?:slides?|decks?|powerpoints?|pptx?|pdf|docx?|html?|notes?|lectures?|handouts?|readings?|study|review|references?|formulas?|sheets?|cheat|summary|summaries|introduction|intro|basics|examples?|worked|explained)$/;
+/** Which one, and when: "Chapter 6", "Part II", "Oct 12". */
+const PLACE = /^(?:chapters?|chs?|units?|modules?|weeks?|parts?|sections?|[ivx]{1,4}|\d+|st|nd|rd|th|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?:mon|tues|wednes|thurs|fri|satur|sun)day)$/;
+const SMALL = /^(?:and|or|the|an?|of|to|for|in|on|with|by|from|at|my|your|our)$/;
+/** "Pricing Guide" teaches, "Textbook Pricing for Fall" sells: only beside a teaching word, or with nothing but the topic. */
+const GUIDE = /^(?:guides?|textbooks?)$/;
+const STORE = /\b(?:book ?)?(?:stores?|shops?|orders?|admin\w*)\b/i;
+/** What a class does, or how it is run: a subtitle or a folder with one of these is not what one studies from. */
+const WORK = /\b(?:quiz(?:zes)?|home ?works?|hw|assignments?|problem sets?|worksheets?|pre-?labs?|labs?|laboratory|recitations?|discussions?|projects?|guidelines|rubrics?|checklists?|reflections?|tips|to[- ]?dos?|reminders?|schedule|calendar|syllabus|syllabi|at a glance|by week|welcome|office hours|important dates|information|info|about (?:this|the) (?:course|class)|agenda|reading list|outline|plan|overview|objectives?|goals|zoom|links?|answers?|keys?|solutions?|credit|kahoot|surveys?|posts?|prompts?|due|cancell?ed|sign(?:[- ]?ups?)?|games?|exams?|tests?|essays?|papers?|cases?|simulations?|submissions?|dropbox|attendance|grades?|recordings?|announcements?|part(?:y|ies)|tournaments?|contests?)\b/giu;
+/** (a name is a line, not a page) */
+const LINE = 300;
+const wordsOf = (text: string) => text.toLowerCase().match(/\p{L}+(?:['’]\p{L}+)*|\p{N}+/gu) ?? [];
+const works = (text: string, known: string[]) => (text.match(WORK) ?? []).some((x) => !stemsOf(x).every((s) => known.includes(s)));
 /** Is every word of it a teaching word, a number, a small word, or one of these? */
-const understood = (text: string, known: string[]) => (text.toLowerCase().match(/\p{L}+(?:['’]\p{L}+)*|\p{N}+/gu) ?? []).every((w) => TEACHES.test(w) || known.includes(stem(w)));
-/** "Week 6: Pricing and Channels", in its two halves. Null: it has no such form. */
-const halves = (title: string) => /^([^:–—-]+?)\s*(?::|–|—|\s-)\s+(.+)$/u.exec(title.trim());
-/** Is this the title of something that teaches these topics? ("Ch 6 Slides: Cost Flow Assumptions" says so itself.) */
-const teaches = (title: string, known: string[]) => {
-  if (understood(title, known)) return /[\p{L}\p{N}]/u.test(title);
-  const h = halves(title);
-  return !!h && understood(h[1], known) && SAYS_KIND.test(h[1]);
-};
-/** Does one item of this list ("Pricing and Channels", "Bits, Bytes and Bandwidth") hold the topic, and nothing strange? */
-const inList = (list: string, w: Want, known: string[]) => list.split(/,|&|\band\b/i).some((x) => has(stemsOf(x), w) && understood(x, known));
+function understood(text: string, known: string[]): boolean {
+  if (/\bfor \p{L}+day\b/iu.test(text)) return false;
+  const words = wordsOf(text.replace(/\bclass notes\b/gi, "notes"));
+  const own = words.filter((w) => !known.includes(stem(w)));
+  if (!own.every((w) => KIND.test(w) || PLACE.test(w) || SMALL.test(w) || GUIDE.test(w))) return false;
+  return !own.some((w) => GUIDE.test(w)) || own.some((w) => KIND.test(w) || PLACE.test(w)) || (own.length === 1 && words.length > 1);
+}
+/** The one rule for a title and for a folder: its first part is understood, and so is every part after ":", "-" or a comma,
+ *  or that part goes on about the topic ("Ch 6 Slides: Cost Flow Assumptions") and is no course work. */
+function teaches(name: string, known: string[]): boolean {
+  const [head, ...rest] = name.split(/:|–|—|\s-\s|,/).filter((x) => /[\p{L}\p{N}]/u.test(x));
+  return !!head && understood(head, known) && rest.every((x) => understood(x, known) || (!works(x, known) && stemsOf(x).some((s) => s && known.includes(s))));
+}
 
 /** The words of a topic stand together when they are this near, in one sentence. */
 const NEAR = 90;
@@ -97,30 +107,39 @@ export function filesOf(topics: Topic[], unitWord: string, ix: ClassIndex, uses:
   const says = (of: Chosen, t: Topic, f: FileEntry) => !!t.key && Object.hasOwn(of, t.key) && of[t.key].includes(f.key);
   for (const f of ix.files) {
     if (f.source === "syllabus") continue;
-    const title = stemsOf(f.title);
-    const both = [...title, ...stemsOf(f.path)];
+    const name = f.title.slice(0, LINE);
+    const folders = f.path.slice(-LINE).split(" > ");
+    const title = stemsOf(name);
     // (other topics of the exam in a title are no strange words)
     const others = want.flatMap((w) => (has(title, w) ? w.stems : []));
-    const plain = teaches(f.title, others);
+    const plain = teaches(name, others);
     const unit = (s: string) => (unitWord ? unitsIn(s).find((u) => u.word === unitWord) : undefined);
-    const own = unit(f.title) ?? unit(f.path);
+    const own = unit(name) ?? folders.map(unit).filter(Boolean).pop();
+    const kind = wordsOf(name).some((w) => KIND.test(w) || GUIDE.test(w));
+    const sold = wordsOf(name).some((w) => GUIDE.test(w)) && STORE.test(f.path);
     topics.forEach((t, k) => {
       const w = want[k];
       const at = f.pieces.map((p) => ({ id: p.id, n: count(p, t.name, w) })).filter((p) => p.n);
       const times = at.reduce((n, p) => n + p.n, 0);
-      const known = [...others, ...w.stems];
-      const half = halves(f.title);
       const named = has(title, w);
+      const mine = (u: ReturnType<typeof unit>) => !!t.units.length && !!u && u.units.some((n) => t.units.includes(n));
+      // the topic's words, its details, and what the class's own folder calls its chapter
+      const called = t.units.flatMap((n) => folders.flatMap((x) => stemsOf(unitName(x, n, unitWord, true)?.name ?? "")));
+      const known = [...others, ...w.stems, ...parts[k].flatMap((d) => d.stems), ...called].filter(Boolean);
+      // a folder says what a file is about only when it passes the rule itself, and none around it is course work
+      const good = folders.filter((x) => teaches(x, known));
+      const clean = !folders.some((x) => works(x, known));
+      const inFolder = clean && has([...title, ...good.flatMap(stemsOf)], w);
+      const listed = inFolder && !works(name, known) && parts[k].some((d) => name.split(/,|&|\band\b/i).some((x) => has(stemsOf(x), d) && understood(x, known)));
       const byName =
-        t.units.length && own // a chapter's own files are its material; another chapter's are not, whatever words they share
-          ? own.units.some((u) => t.units.includes(u)) && (plain || teaches(f.title, known))
-          : named
-            ? understood(f.title, known) || (!!half && understood(half[1], known) && inList(half[2], w, known))
-            : has(both, w) && (teaches(f.title, known) || parts[k].some((d) => inList(f.title, d, [...known, ...d.stems])));
+        !sold &&
+        (t.units.length && own // a chapter's own files are its material; another chapter's are not, whatever words they share
+          ? mine(own) && teaches(name, known) && (unit(name) ? kind || clean : clean && good.some((x) => mine(unit(x))))
+          : (teaches(name, known) && (named ? kind || clean : inFolder)) || listed);
       const used = says(uses, t, f);
       const its = used || (!says(not, t, f) && (byName || (f.source === "mine" && (times > 0 || named))));
       if (!its) {
-        const near = times + (named || byName || (t.units.length && unit(f.title)?.units.some((u) => t.units.includes(u))) ? 1 : 0);
+        const near = times + (named || byName || mine(unit(name)) ? 1 : 0);
         // (a title that names it and still isn't its material is most often course work)
         return void (near && only[k].push({ f, score: near + (plain ? 1e6 : named ? -1e6 : 0) }));
       }
@@ -128,9 +147,9 @@ export function filesOf(topics: Topic[], unitWord: string, ix: ClassIndex, uses:
       hits[k].push({ f, used, ok: f.status === "ok" && f.pieces.length > 0, score: (used ? 1e6 : byName ? 1e5 : 0) + times, pieces: (ids.length ? ids : f.pieces.map((p) => p.id)).slice(0, 6) });
     });
   }
-  const name = ({ key, title, url }: FileEntry): Name => ({ key, title, url });
+  const plainly = ({ key, title, url }: FileEntry): Name => ({ key, title, url });
   return hits.map((h, k) => {
     const top = h.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score).slice(0, 4);
-    return { files: top.map(({ f, ok, pieces, used }) => ({ ...name(f), pieces: ok ? pieces : [], ...(used ? { used } : {}) }) as MapFile), covered: top.some((x) => x.ok), mentioned: only[k].sort((a, b) => b.score - a.score).slice(0, 3).map((x) => name(x.f)) };
+    return { files: top.map(({ f, ok, pieces, used }) => ({ ...plainly(f), pieces: ok ? pieces : [], ...(used ? { used } : {}) }) as MapFile), covered: top.some((x) => x.ok), mentioned: only[k].sort((a, b) => b.score - a.score).slice(0, 3).map((x) => plainly(x.f)) };
   });
 }
