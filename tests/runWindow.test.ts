@@ -98,7 +98,7 @@ describe("chooseWindow: the questions choose", () => {
   it.each(cases)("%s", async (_n, qs, list, front, want) => expect((await load()).chooseWindow(qs, list, front)?.id ?? null).toBe(want));
 });
 
-// Small follow-up (Dec 24): the window he works in, and a chat is no homework.
+// Small follow-up (Dec 24): a chat is no homework.
 // Each row: the windows front to back as [app, questions in it], the front app, the place in that list of the one chosen.
 type Row = [string, [string, number][], string, number | null];
 const COLUMNS = [0, 570, 1140].map((x) => r(x, 34, 560, 1010)); // side by side, none over another
@@ -120,30 +120,17 @@ describe("chooseWindow F1: a chat, mail or terminal window is no homework", () =
     ["two chats in front of the homework", [["Claude", 9], ["Slack", 5], ["Preview", 1]], "Slack", 2],
     ["only the chat has questions, it is in front", [["Claude", 9], ["Preview", 0]], "Claude", 0],
     ["only the chat has questions, the homework app is in front", [["Preview", 0], ["Claude", 9]], "Preview", 1],
-    ["two chats only: the one he works in", [["Claude", 9], ["Slack", 2]], "Slack", 1],
+    ["two chats only, a tie: the one he works in", [["Claude", 2], ["Slack", 2]], "Slack", 1],
     ["two chats only, neither in front: the most", [["Claude", 2], ["Slack", 9]], "Finder", 1],
     ["no question at all, a chat in front", [["Claude", 0], ["Preview", 0]], "Claude", null],
   ])("%s", row);
+  // (a chat in a browser is no app of the list: the most questions still win)
+  it("a web chat in Chrome in front with 2 numbered lines, homework in Preview with 3: Preview", async () => expect(await pick([["Google Chrome", 2], ["Preview", 3]], "Google Chrome")).toBe(1));
   // only the whole name counts
-  it.each(["Claude Notes", "Slack Reader", "Mailbox", "My Terminal", "Signals and Systems", "Spark Notes"])("%s is no chat: in front it stays, behind it can win", async (app) => {
-    expect(await pick([[app, 1], ["Preview", 9]], app)).toBe(0);
+  it.each(["Claude Notes", "Slack Reader", "Mailbox", "My Terminal", "Signals and Systems", "Spark Notes"])("%s is no chat: with the most questions it wins, in front or behind", async (app) => {
+    expect(await pick([[app, 9], ["Preview", 1]], app)).toBe(0);
     expect(await pick([["Preview", 1], [app, 9]], "Finder")).toBe(1);
   });
-});
-
-describe("chooseWindow F2: the window he works in wins with one question", () => {
-  it.each<Row>([
-    ["in front with 1, another browser with 9", [["Google Chrome", 1], ["Safari", 9]], "Google Chrome", 0],
-    ["in front with 3, another app with 4", [["Preview", 3], ["Word", 4]], "Preview", 0],
-    ["his app is not the frontmost in the list", [["Safari", 9], ["Google Chrome", 1]], "Google Chrome", 1],
-    ["three windows, his has the fewest", [["Word", 4], ["Safari", 6], ["Preview", 1]], "Preview", 2],
-    ["two windows of his app: the one with more", [["Google Chrome", 1], ["Google Chrome", 3], ["Safari", 9]], "Google Chrome", 1],
-    ["two windows of his app, a tie: the frontmost of them", [["Safari", 9], ["Google Chrome", 2], ["Google Chrome", 2]], "Google Chrome", 1],
-    ["two windows of his app, one has none", [["Google Chrome", 0], ["Google Chrome", 1], ["Safari", 9]], "Google Chrome", 1],
-    ["a chat behind it with more", [["Preview", 2], ["Claude", 9]], "Preview", 0],
-    ["his window has none: the other one", [["Google Chrome", 0], ["Safari", 2]], "Google Chrome", 1],
-    ["no question at all", [["Google Chrome", 0], ["Safari", 0]], "Google Chrome", null],
-  ])("%s", row);
 });
 
 describe("chooseWindow F3: else the most questions, a tie goes to the frontmost", () => {
@@ -168,8 +155,7 @@ describe("chooseWindow: a bubble never wins against its own window", () => {
   const cases: [string, Win[], number][] = [
     ["inside, same app, under a quarter: the one below", [bubble, big], 1],
     ["at the other edge too", [w(21, app, r(0, 60, 420, 300)), big], 1],
-    // (Dec 24, F2) the front app's window has a question: it wins, however many the other has
-    ["another app: it is a window of its own", [w(22, "Zoom", bubble.box), big], 1],
+    ["another app: it is a window of its own", [w(22, "Zoom", bubble.box), big], 22],
     ["bigger than a quarter: a window of its own", [w(23, app, r(0, 34, 600, 500)), big], 23],
     ["not completely inside: a window of its own", [w(24, app, r(-30, 80, 370, 260)), big], 24],
   ];

@@ -574,27 +574,27 @@ describe("R5", () => {
   });
 });
 
-// ---------- Small follow-up (F1, F2) --------------------------------------------------------------
-describe("F1 and F2: a chat's numbered lines are no homework, and the window he works in stays", () => {
-  /** what the fake AI lists as questions in the other window: 9 numbered lines */
-  const nine = () =>
-    Array.from({ length: 9 }, (_, i) => ({ label: String(i + 1), box: { x: other().box.x + 10, y: 80 + i * 50, width: 200, height: 14 }, work: "w", answer: `LINE-${i + 1}`, printed: true, input: { kind: "none" } }));
-  /** the homework on the left with its 3 questions on the first screen, the other window on the right with 9 */
-  async function scene(homeworkApp: string, otherApp: string, inFront: "homework" | "other") {
+// ---------- Small follow-up (F1, F3) --------------------------------------------------------------
+describe("F1 and F3: a chat's numbered lines are no homework", () => {
+  /** what the fake AI lists as questions in the other window: numbered lines */
+  const numbered = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ label: String(i + 1), box: { x: other().box.x + 10, y: 80 + i * 50, width: 200, height: 14 }, work: "w", answer: `LINE-${i + 1}`, printed: true, input: { kind: "none" } }));
+  /** the homework on the left with its 3 questions on the first screen, the other window on the right with `lines` */
+  async function scene(homeworkApp: string, otherApp: string, inFront: "homework" | "other", lines: number) {
     two();
     home().app = homeworkApp;
     other().app = otherApp;
     tell();
     expect(questions().length, "3 on the first screen").toBe(3);
-    h.frame = () => ({ ...draw(), q: [...questions(), ...nine()] });
+    h.frame = () => ({ ...draw(), q: [...questions(), ...numbered(lines)] });
     await front(inFront === "homework" ? home() : other());
   }
-  it.each<[string, string, string, "homework" | "other"]>([
-    ["the Claude app on the right and in front", "Preview", "Claude", "other"],
-    ["the homework in front, the Claude app beside it", "Preview", "Claude", "homework"],
-    ["a browser homework in front, another browser window with more questions", "Google Chrome", "Safari", "homework"],
-  ])("%s: every wheel in the homework, only its answers on the card", async (_n, mine, theirs, inFront) => {
-    await scene(mine, theirs, inFront);
+  it.each<[string, string, "homework" | "other", number]>([
+    ["the Claude app on the right and in front", "Claude", "other", 9],
+    ["the homework in front, the Claude app beside it", "Claude", "homework", 9],
+    ["a web chat in Chrome in front with 2 numbered lines", "Google Chrome", "other", 2],
+  ])("%s: every wheel in the homework, only its answers on the card", async (_n, theirs, inFront, lines) => {
+    await scene("Preview", theirs, inFront, lines);
     const x = await through();
     expect(x.window).toEqual(toOverlay(LEFT));
     onlyHome();
