@@ -439,6 +439,9 @@ export function statementsOf(text: string, key: string, about = false, any = abo
         else if (after && !mentions(after).length && /[,;]|\d/.test(after)) (said = { quote: `${s} ${after}`, read: readPart(` covers ${after}`, false), weak: false }), li++;
         else said = null;
       }
+      // (short lines with no commas, or a list that goes on after an empty line: where it ends isn't sure)
+      const after = lines[li + 1];
+      if (said?.read?.topics.some((t) => t.name) && (line.loose || (si === all.length - 1 && !/[.!?]$/.test(s) && !!after && !after.bullet && /^\p{Ll}/u.test(after.text)))) said = { ...said, read: null };
       if (said) out.push(said);
       if (mine || (any && !near)) near = { said, left: 4 };
       else if (said && near) near.said = said;
