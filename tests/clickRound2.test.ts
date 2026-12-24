@@ -379,7 +379,7 @@ describe("K2 every card takes clicks back on a mouse move", () => {
     ["Feedback", "FeedbackPanel.tsx", ['"jb fb"']],
     ["WrongReport", "WrongReportPanel.tsx", ['"jb fb wr"']],
     ["Activity", "ActivityPanel.tsx", ['"jb act"']],
-    ["LockIn hud, card and recap", "LockIn.tsx", ["lk-hud ", '"lk-card"', "ON_SCREEN.lockInEnd"]],
+    ["LockIn hud, card and recap", "LockIn.tsx", ["ON_SCREEN.lockIn} ", '"lk-card"', "ON_SCREEN.lockInEnd"]],
   ];
   for (const [name, file, classes] of CARDS) {
     it(name, () => {
