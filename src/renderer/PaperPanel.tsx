@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ON_SCREEN } from "./onScreen";
 
 // The paper panel: the student's paper beside Milo with his changes shown like tracked changes
 // (red = out, green = in, new sections highlighted, formatting tagged). Tap any change to keep your original.
@@ -65,7 +66,7 @@ export function PaperPanel({ p, rejected, style, hover, onToggle, onAccept, onEx
   }, [p.phase]);
   let reveal = 0;
   return (
-    <div className="wc wc--tall pp" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Your paper">
+    <div className={`${ON_SCREEN.writing} wc--tall pp`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)} role="dialog" aria-label="Your paper">
       <div className="wc__head">
         <div>
           <b>{p.title}</b>

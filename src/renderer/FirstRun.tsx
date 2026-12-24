@@ -10,6 +10,7 @@ import { dayWord, goodGrade, LINES, sayCourse, sayTitle, countLine, hasUnknownLa
 import { readSchool, saveSchool, scarfColor, type School } from "./schools";
 import { sfx } from "./sfx";
 import { prefetch, voiceReady } from "./voice";
+import { ON_SCREEN } from "./onScreen";
 
 /** The offer: the soonest live item, else a past-due one that is not turned in (never "all caught up" over it). */
 const pickOffer = (week: DueItem[]): DueItem | null => firstOffer(week) ?? week.find((x) => isLate(x)) ?? null;
@@ -424,7 +425,7 @@ export default function FirstRun({
   const soonRows = week.filter((x) => !isLate(x));
   const lateRows = week.filter((x) => isLate(x));
   return (
-    <div className={`fr ${shifted ? "fr--left" : ""}`} style={{ "--fr-accent": accent } as React.CSSProperties}>
+    <div className={`${ON_SCREEN.setup} ${shifted ? "fr--left" : ""}`} style={{ "--fr-accent": accent } as React.CSSProperties}>
       <div className="fr-glow" />
       <div className="fr-row">
         {/* Milo, big, with his own speech bubble */}

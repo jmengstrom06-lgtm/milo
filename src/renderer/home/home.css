@@ -526,7 +526,8 @@ kbd { font-family: var(--mono); font-weight: 600; font-size: 11px; color: var(--
 .hb-td-guess { margin: 0; padding-top: 12px; width: 100%; border-top: 1px solid #231e31; font-size: 13px; color: var(--text2); text-wrap: pretty; }
 .hb-td-score { padding: 22px 26px; }
 .hb-td-score + .hb-td-plan { border-top: 1px solid #2a2340; }
-.hb-td-score form { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 24px; }
+.hb-td-ask { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 24px; }
+.hb-td-said { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
 .hb-td-score p { margin: 10px 0 0; font-size: 13px; color: var(--text2); }
 .hb-td-score input { width: 96px; height: 40px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 10px; background: #0f0d16; color: var(--text); font: inherit; font-size: 15px; font-weight: 600; }
 .hb-td-score input::placeholder { color: var(--muted); font-weight: 400; }

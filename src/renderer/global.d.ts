@@ -221,6 +221,8 @@ declare global {
         studyToday: (portal: string, due?: { title: string; course: string; due_iso?: string; kind?: string }[]) => Promise<StudyTodayReply>;
         /** Today's questions for one class; the rest of them follow on onStudyTodayMore under the set's `id`. */
         startStudyToday: (classId: string, size?: number) => Promise<import("./kit/types").Res<import("./kit/types").StudySet & { id: string; classId: string; growing?: true }>>;
+        /** The student is on question `at` of the open set `id`: near its end the next ones are made. */
+        studyTodayAt: (classId: string, id: string, at: number) => Promise<unknown>;
         onStudyTodayMore: (fn: (m: import("../main/classSet").More) => void) => () => void;
         /** How the exam went; null: skipped. */
         studyScore: (classId: string, exam: string, score: number | null) => Promise<{ ok: true; line: string } | { ok: false; text: string }>;

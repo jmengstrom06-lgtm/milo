@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld("milo", {
     studyPiece: (classId: string, pieceId: string) => ipcRenderer.invoke("kit:study-piece", classId, pieceId),
     studyToday: (portal: string, due?: unknown[]) => ipcRenderer.invoke("kit:study-today", portal, due),
     startStudyToday: (classId: string, size?: number) => ipcRenderer.invoke("kit:study-today-start", classId, size),
+    studyTodayAt: (classId: string, id: string, at: number) => ipcRenderer.invoke("kit:study-today-start", classId, undefined, { id, at }),
     studyScore: (classId: string, exam: string, score: number | null) => ipcRenderer.invoke("kit:study-score", classId, exam, score),
     studyReady: (classId: string) => ipcRenderer.invoke("kit:study-ready", classId),
     onStudyTodayMore: (fn: (m: unknown) => void) => {

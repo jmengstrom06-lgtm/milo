@@ -4,7 +4,7 @@ import { log as bb } from "./blackbox";
 import { classById, type Klass } from "./classes";
 import { keepScore } from "./examScores";
 import { scoreWords } from "./examWords";
-import { lookToday, readyFor, startToday, type DueItem } from "./studyToday";
+import { goOn, lookToday, readyFor, startToday, type DueItem } from "./studyToday";
 
 const NOT_YOURS = { ok: false as const, text: "I don't know that class." };
 const ownClass = (id: unknown): Klass | null => (typeof id === "string" ? classById(id) : null);
@@ -28,9 +28,15 @@ export function registerStudyToday(): void {
       return { ok: false as const, text: "I couldn't plan today just now." };
     }
   });
-  ipcMain.handle("kit:study-today-start", async (e, classId: unknown, size: unknown) => {
+  ipcMain.handle("kit:study-today-start", async (e, classId: unknown, size: unknown, on: unknown) => {
     const k = ownClass(classId);
     if (!k) return NOT_YOURS;
+    // a set that is open: where the student is in it, so the next questions are made in time
+    if (on && typeof on === "object") {
+      const { id, at } = on as { id?: unknown; at?: unknown };
+      if (typeof id === "string" && typeof at === "number") goOn(id, at);
+      return { ok: true as const };
+    }
     try {
       return await startToday(k.id, typeof size === "number" && Number.isFinite(size) ? size : undefined, (more) => {
         try {
@@ -48,8 +54,8 @@ export function registerStudyToday(): void {
   ipcMain.handle("kit:study-score", (_e, classId: unknown, exam: unknown, score: unknown) => {
     const k = ownClass(classId);
     if (!k) return NOT_YOURS;
-    // (over 100 is extra credit)
-    if (typeof exam !== "string" || !(score === null || (typeof score === "number" && score >= 0 && score <= 150))) return { ok: false as const, text: "That doesn't look like a score. Try a number, like 78." };
+    // (over 100 is extra credit; one decimal at most)
+    if (typeof exam !== "string" || !(score === null || (typeof score === "number" && score >= 0 && score <= 120 && Math.abs(score * 10 - Math.round(score * 10)) < 1e-6))) return { ok: false as const, text: "That doesn't look like a score. Try a number, like 78." };
     const kept = keepScore(k.id, exam, score ?? "skipped");
     return kept ? { ok: true as const, line: scoreWords(kept.said, score ?? "skipped") } : { ok: false as const, text: "I don't know that exam." };
   });

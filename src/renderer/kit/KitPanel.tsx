@@ -3,6 +3,7 @@
 import type { PanelSize } from "../ResearchPanel";
 import { KitIcon } from "./icons";
 import type { KitApp } from "./types";
+import { ON_SCREEN } from "../onScreen";
 
 export default function KitPanel({
   app,
@@ -32,7 +33,7 @@ export default function KitPanel({
   children: React.ReactNode;
 }) {
   return (
-    <div className={`rp kit kit--${app} rp--${size} ${working ? "rp--working" : ""}`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className={`${ON_SCREEN.panel} kit kit--${app} rp--${size} ${working ? "rp--working" : ""}`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="rp-inner">
         <div className="rp-head">
           <span className="kit-badge">

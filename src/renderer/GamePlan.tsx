@@ -1,6 +1,7 @@
 // The Game Plan: "start my stats homework" turned into small steps you can actually begin.
 // Checklist with minutes, a progress bar, the due date, "Do step N with me" and "Lock in".
 
+import { ON_SCREEN } from "./onScreen";
 const KIND_ICON: Record<PlanStep["kind"], string> = { read: "📖", solve: "✏️", write: "📝", research: "🔎", review: "🔁", submit: "📤" };
 
 export type SavedPlan = { key: string; plan: GamePlan; done: number[]; at: number };
@@ -111,7 +112,7 @@ export default function GamePlanCard({
     );
 
   return (
-    <div className="gp" style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className={ON_SCREEN.gamePlan} style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="gp-head">
         <div>
           <div className="gp-kicker">Game plan{plan.course ? ` · ${plan.course}` : ""}</div>

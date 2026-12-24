@@ -5568,7 +5568,7 @@ export default function App() {
         kitRef.current?.saveToNotes(lastAnswer());
         return;
       case "open_kit":
-        openKitVia(f.app as KitApp, "", { via: spoken ? "voice" : "typed", sure, spoken });
+        openKitVia(f.app as KitApp, f.request ?? "", { via: spoken ? "voice" : "typed", sure, spoken });
         return;
       case "close_chrome_then":
         runTask("close this Chrome tab", spoken).then(() => routeAgain(f.rest, spoken, sureTurn));

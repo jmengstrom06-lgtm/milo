@@ -2,6 +2,7 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { PanelSize } from "../ResearchPanel";
+import { somethingOn } from "../onScreen";
 import { stripMath } from "../MathText";
 import KitPanel, { KitLoading } from "./KitPanel";
 import NotesView, { type NotesHandle } from "./NotesView";
@@ -12,7 +13,7 @@ import SketchView from "./SketchView";
 import ExamMapCard from "./ExamMapCard";
 import StudyDeck, { type StudyHandle } from "./StudyDeck";
 import { cleanProgress, type StudyProgress } from "./studyProgress";
-import { dayOf, mayGreet, miloWords, TODAY_ASK, todayWords } from "./todayText";
+import { dayOf, jobBusy, mayGreet, miloWords, NO_PLAN, TODAY_ASK, todayWords } from "./todayText";
 import { ClassBar, ClassesEditor } from "./Classes";
 import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
 import { wantsClassGuide } from "../../main/classGuide";
@@ -106,10 +107,6 @@ const placeIn = (s: OpenSet): StudyProgress | null => cleanProgress(s.kept.progr
 const GREET_AFTER = 6 * 60e3;
 /** The day he said it. */
 const toldToday = { get: () => localStorage.getItem("milo.todaySaid") ?? "", set: (day: string) => localStorage.setItem("milo.todaySaid", day) };
-/** A card, a panel, a lesson, a question of Milo's or a line of the student's is on screen: he doesn't bring up
- *  something else, and his question never takes the place of another one. */
-const somethingOn = () => !!document.querySelector(".offer, .got-it, .kit-ring, .notebook, .rp, .rd, .wc, .hud, .gp, .lec, .mc, .fr, .ear-ring, .pf, .jb--planning, .jb--running, .jb--checking, [class^='lk'], [class^='bubble']");
-
 const KitHost = forwardRef<KitHandle, {
   style: React.CSSProperties;
   size: PanelSize;
@@ -368,7 +365,7 @@ const KitHost = forwardRef<KitHandle, {
     if (!deck) return void early.current.push(m);
     if (m.done) delete growing.current[m.id];
     deck.growing = !m.done;
-    deck.set.items.push(...m.items); // the same set, only longer: a new one would start the question on screen over
+    deck.set.items.push(...m.items.filter((x) => !deck.set.items.some((i) => i.id === x.id))); // the same set, only longer: a new one would start the question on screen over
     if (m.done) (deck.set.say = m.say ?? ""), (deck.set.note = m.note ?? "");
     keepPlace(deck);
     setGrown((n) => n + 1);
@@ -418,7 +415,7 @@ const KitHost = forwardRef<KitHandle, {
       const plan = r?.ok ? r.plan : null;
       if (!plan || plan.full) {
         setLoading(null);
-        return void p.say(plan ? todayWords(plan) : r?.ok ? "I don't see an exam coming up. Tell me a topic and I'll quiz you on it." : "I couldn't plan today just now. Try again.");
+        return void p.say(plan ? todayWords(plan) : r?.ok ? NO_PLAN : "I couldn't plan today just now. Try again.");
       }
       k = plan.classId;
       size = plan.minutes;
@@ -439,11 +436,18 @@ const KitHost = forwardRef<KitHandle, {
   // Once a day Milo brings it up himself: a card with Start and Later, and he says the line.
   const appOpen = useRef<KitApp | null>(null);
   appOpen.current = app;
+  // (jobLast gives an unfinished job before the one that is going now: what the jobs say themselves comes first)
+  const jobNow = useRef<MiloJob | null>(null);
+  const paper = useRef(false);
+  useEffect(() => {
+    const offs = [window.milo.onJob((j) => (jobNow.current = j)), window.milo.onPaperProgress((x) => (paper.current = x.stage !== "done" && x.stage !== "error"))];
+    return () => offs.forEach((off) => off());
+  }, []);
   const greet = useRef(async () => {});
   greet.current = async () => {
     if (toldToday.get() === dayOf(Date.now()) || appOpen.current || somethingOn()) return;
     const [r, prefs, pause, job, lecture] = await Promise.all([window.milo.kit.studyToday(portalNow()), window.milo.prefs.get(), window.milo.pause.get(), window.milo.jobLast(), window.milo.lecture.now()]);
-    const working = !!lecture || ["planning", "running", "checking"].includes(job?.status ?? "");
+    const working = !!lecture || paper.current || jobBusy(jobNow.current, Date.now()) || jobBusy(job, Date.now());
     const plan = r.ok ? r.plan : null;
     if (!plan || !mayGreet({ now: Date.now(), lastDay: toldToday.get(), prefs, paused: pause.on, busy: working || !!appOpen.current || somethingOn(), plan })) return;
     toldToday.set(dayOf(Date.now())); // (before he says it: never twice, whatever happens next)
@@ -864,6 +868,7 @@ const KitHost = forwardRef<KitHandle, {
         onProgress={(at) => {
           study.kept.progress = at; // also for when the deck closes and opens again (the library, another app)
           keepPlace(study);
+          if (study.growing && at && study.set.id && study.set.classId) void window.milo.kit.studyTodayAt(study.set.classId, study.set.id, at.i).catch(() => {});
         }}
       />
     ) : (
