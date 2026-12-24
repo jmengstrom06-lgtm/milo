@@ -28,7 +28,7 @@ vi.mock("../src/main/d2l", async (orig) => ({
   ...(await orig<object>()),
   courses: async () => [COURSE],
   contentTopics: async () => [{ Title: "Course Syllabus", Url: "/content/enforced/3015/Course_Syllabus.txt", TypeIdentifier: "File", path: "Unit", LastModifiedDate: "2027-02-01T00:00:00.000Z" }],
-  fileBase64: async () => Buffer.from("Midterm covers segmentation, pricing.\nSegmentation splits a market. Pricing sets what a buyer pays.").toString("base64"),
+  fileBase64: async () => Buffer.from("Midterm covers segmentation, pricing.").toString("base64"),
   calendarDue: async () => [{ title: "Midterm", courseId: 3015, course: "", end: new Date(2027, 1, 28, 14).toISOString(), kind: "exam" }],
   d2lGet: async (_p: string, url: string) => (/\/quizzes\/$/.test(url) ? { Objects: [] } : []),
   d2lOptional: async () => [],
@@ -205,11 +205,35 @@ describe("the saved set goes away", () => {
 });
 
 describe("a map refresh builds ahead", () => {
-  it("after kit:study-map-refresh the set of today is made", async () => {
-    const r = await call("kit:study-map-refresh", MKT.id, PORTAL);
+  const refresh = () => call("kit:study-map-refresh", MKT.id, PORTAL);
+  it("a fresh map, not confirmed yet, builds nothing: not one AI call", async () => {
+    const r = await refresh();
     expect(r.map.exam.name).toBe("Midterm");
+    expect(r.map.confirmed).toBe(false);
+    await settle();
+    expect(h.writes).toEqual([]);
+    expect(savedSet(h.dir, MKT.id)).toBeNull();
+  });
+  it("after kit:study-map-refresh of a confirmed map the set of today is made", async () => {
+    await refresh();
+    await settle();
+    // the yes, put in the store itself: only the refresh below can ask for the set
+    const { loadSaid, saveSaid, remakeMap } = await import("../src/main/examMapStore");
+    saveSaid(MKT.id, { ...loadSaid(MKT.id), ok: true });
+    expect(remakeMap(MKT.id)!.confirmed).toBe(true);
+    expect(h.writes).toEqual([]);
+    await refresh();
     await settle();
     expect(savedSet(h.dir, MKT.id)!.set.items).toHaveLength(10);
+  });
+  it("saying Yes on the map builds it at once", async () => {
+    await refresh();
+    await settle();
+    expect(h.writes).toEqual([]);
+    const r = await call("kit:study-map-say", MKT.id, { ok: true });
+    expect(r.map.confirmed).toBe(true);
+    await settle();
+    expect(savedSet(h.dir, MKT.id)?.set.items).toHaveLength(10);
   });
 });
 

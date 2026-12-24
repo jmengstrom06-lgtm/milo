@@ -383,7 +383,7 @@ describe("point 11: a drifted topic name is taken only when one topic fits", () 
 });
 
 describe("point 12: an exam map he has not confirmed", () => {
-  // (S3's ExamMap.confirmed; a map without it counts as confirmed)
+  // (S3's ExamMap.confirmed: only true counts)
   const unsure = (classId = MKT.id) => examMap((m) => ({ ...m, confirmed: false }), classId);
   const WORDS = "Your Marketing midterm is in 6 days. Check what's on it and I'll plan it.";
   it("no plan, nothing built, no AI call: the card asks him to check it", async () => {

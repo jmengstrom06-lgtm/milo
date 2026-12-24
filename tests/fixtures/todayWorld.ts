@@ -27,7 +27,7 @@ export async function seedMap(classId: string, days: number, topics: string[] = 
   setClassFiles(classId, true);
   saveIndex({ v: 1, classId, at: Date.now(), more: 0, files: [{ key, title: "Notes", path: "", url: key, stamp: "s", at: 1, status: "ok", why: "", pieces, units: [], source: "d2l" }] });
   saveMap({
-    v: 1, classId, at: Date.now(), ask: "", files: [key], news: [], newsAt: 0,
+    v: 1, classId, at: Date.now(), ask: "", confirmed: true, hint: null, files: [key], news: [], newsAt: 0,
     exam: { name: exam, date: examDate(days), dateFrom: "calendar", weight: 20, units: [], unitWord: "Chapter", cumulative: false },
     topics: topics.map((name, i) => ({ key: keyOf(name), name, detail: "", units: [], said: { from: "syllabus", quote: name }, covered: true, files: [{ key, title: "Notes", url: key, pieces: [pieces[i].id] }] })),
   });
