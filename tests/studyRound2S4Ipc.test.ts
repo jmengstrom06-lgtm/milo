@@ -321,3 +321,95 @@ describe("an exam map the student hasn't said yes to", () => {
     expect(writer()).toContain("Quillfish");
   });
 });
+
+// S4.md "Small fixes after the OK of 4b22390". The map is Exam 2: inventory cost flow (Ch 6) and bad debts (Ch 7).
+const TOPICS = /Inventory cost flow|Bad debts/;
+/** One request on its own: what came back, what the writer was told, the calls, the screen. */
+async function fresh(request: string) {
+  Object.assign(h, { calls: [], shots: 0, sent: [] });
+  const r = await study(request);
+  return { r, told: writer(), calls: h.calls.length, shots: h.shots };
+}
+/** The requests that don't hold, each with what happened instead. */
+async function wrongOf<T extends string>(requests: readonly T[], holds: (x: Awaited<ReturnType<typeof fresh>>, request: T) => boolean) {
+  const wrong: string[] = [];
+  for (const request of requests) {
+    const x = await fresh(request);
+    if (!holds(x, request)) wrong.push(`${request} => ${x.r.ok ? "a set" : x.r.text} (calls ${x.calls}, screen ${x.shots})`);
+  }
+  return wrong;
+}
+
+describe("small fix 1. another exam never gets this exam's topics", () => {
+  const OTHER: Record<string, string> = {
+    "practice test for exam 3": "Exam 3", "quiz me for exam 3": "Exam 3", "quiz me on exam 3": "Exam 3", "practice problems for exam 1": "Exam 1",
+    "exam 1 review": "Exam 1", "study for exam 4": "Exam 4", "practice test for the final": "final", "quiz me for the final": "final",
+    "final exam review": "final", "practice problems for the midterm": "midterm",
+  };
+  const THIS = ["practice test for exam 2", "quiz me for exam 2", "exam 2 review", "practice problems for exam 2", "my exam", "practice test", "quiz me for my exam", "practice test for the exam", "study for this exam"];
+  it("with no pages for it: he says what he has, and no AI call", async () => {
+    map();
+    const wrong = await wrongOf(Object.keys(OTHER), (x, request) => {
+      const what = OTHER[request];
+      const said = String(x.r.text);
+      return !x.r.ok && x.calls === 0 && (what.startsWith("Exam") ? said === `I only have Exam 2 mapped. What's on ${what}?` : new RegExp(`^I only have Exam 2 mapped\\. What's on .*${what}.*\\?$`, "i").test(said));
+    });
+    expect(wrong).toEqual([]);
+  });
+  it("this exam, by name or not: its topics' pages", async () => {
+    map();
+    expect(await wrongOf(THIS, (x) => x.r.ok && /Zebracorn|Quillfish/.test(x.told) && x.shots === 0)).toEqual([]);
+  });
+  it("with pages for the other exam: those, and none of this one's", async () => {
+    const review = entry("/content/1/Exam3.pdf", "Exam 3 Review", ["Exam 3 review. Wombatly leases: a finance lease puts the asset on the books of the lessee."], [9]);
+    cf.saveIndex({ v: 1, classId: ACCT, at: 1, more: 0, files: [CH6, CH7, review] } as ClassIndex);
+    map();
+    const wrong = await wrongOf(["practice test for exam 3", "quiz me for exam 3", "exam 3 review"], (x) => x.r.ok && x.told.includes("Wombatly") && !/Zebracorn|Quillfish/.test(x.told) && !TOPICS.test(x.told));
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe("small fix 2. a test that is a subject is not the exam", () => {
+  const SUBJECT = [
+    "quiz me on the t test", "practice problems on a t test", "flashcards on the t test", "quiz me on the chi-square test", "practice problems on the chi square test",
+    "practice problems on the ratio test", "flashcards on the ratio test", "quiz me on the acid test", "practice problems on the acid test ratio", "test the theorem",
+    "practice problems on how to test the theorem", "quiz me on a test cross", "practice problems on the test cross", "quiz me on the blood test", "practice problems on a blood test",
+  ];
+  const EXAM_SAID = [
+    "practice test", "quiz me for my test", "quiz me for the test", "quiz me for this test", "quiz me for the next test", "help me prep for the upcoming test", "give me my practice test",
+    "make the practice test", "quiz me for test 2", "study for the test on friday", "quiz me, test on monday", "practice test for Exam 2", "practice test on Exam 2", "review for my test", "quiz me for the upcoming practice test",
+  ];
+  // the map is not confirmed, so anything taken for the exam is asked about first
+  it(`${SUBJECT.length} subjects go straight ahead, with no exam topic`, async () => {
+    map(false);
+    expect(await wrongOf(SUBJECT, (x) => x.r.ok && x.calls > 0 && !TOPICS.test(x.told))).toEqual([]);
+  });
+  it(`${EXAM_SAID.length} ways to say the exam get the question, and no AI call`, async () => {
+    map(false);
+    expect(await wrongOf(EXAM_SAID, (x) => !x.r.ok && x.r.text === "Check what's on your exam first." && x.calls === 0)).toEqual([]);
+  });
+});
+
+describe("small fix 3. words that only sound like pointing at the screen", () => {
+  const NOT_SCREEN = [
+    "make sure that I know inventory cost flow", "make sure that you quiz me on FIFO", "I think that I need practice on bad debts", "I think that FIFO is hard, quiz me on it",
+    "quiz me on FIFO so that I can pass", "practice problems on inventory cost flow so that it sticks", "make sure that the questions on FIFO are hard",
+    // (nothing in the class's files on these: the second gate)
+    "make sure that I understand photosynthesis", "I think that we covered mitosis, quiz me on mitosis", "quiz me on supply and demand so that the idea sticks",
+    "quiz me on the big picture", "practice problems on the open market", "quiz me on open market operations", "flashcards on open source software",
+    "quiz me on page rank", "practice problems on canvas painting", "quiz me on the big picture of inventory cost flow",
+  ];
+  const SCREEN_SAID = [
+    "quiz me on that", "quiz me on this graph", "make sure you quiz me on this", "so quiz me on that video", "I think you should quiz me on that", "quiz me on this picture",
+    "quiz me on the picture I copied", "practice problems from what's open", "quiz me on my screen", "quiz me from this page", "practice problems from the page I have open",
+    "quiz me on my canvas page", "quiz me on what I'm looking at", "flashcards from my clipboard", "make sure the questions come from that slide",
+  ];
+  it(`${NOT_SCREEN.length} requests: the screen is left alone`, async () => {
+    map();
+    expect(await wrongOf(NOT_SCREEN, (x) => x.r.ok && x.shots === 0 && !x.told.includes(SHOT))).toEqual([]);
+  });
+  it(`${SCREEN_SAID.length} requests that do point: the screen`, async () => {
+    map();
+    expect(await wrongOf(SCREEN_SAID, (x) => x.shots === 1 && x.told.includes(SHOT))).toEqual([]);
+  });
+});
