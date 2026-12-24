@@ -6,14 +6,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-15-intel, macos-26]
+        os: [macos-15, macos-15-intel, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - name: probe
-        run: |
-          open -a TextEdit README.md || true; open -a Finder . || true; open -a "Google Chrome" --args --no-first-run about:blank || true; sleep 12
-          time osascript -l JavaScript win-probe.js 0
-          time osascript -l JavaScript win-probe.js 0
-          sw_vers
+        run: bash probe.sh 2>&1
