@@ -693,3 +693,43 @@ describe("subtitles and folders: the last hole", () => {
     expect(best).toBeLessThan(400);
   }, 60000);
 });
+
+// ---------- "Subtitles, closed by default" ----------
+describe("subtitles are closed by default", () => {
+  const BIO = "Exam 2 covers photosynthesis, enzymes, and membranes.";
+  const ACCT = "Exam 2 covers Chapter 8: Depreciation, Chapter 9: Liabilities, and Chapter 10: Bonds.";
+  const BODY3 = "Please read this page. Photosynthesis, enzymes, membranes, depreciation, liabilities and bonds are named here once.";
+  const WORK = ["Activity", "Assessment", "Knowledge Check", "Self Check", "Reading Check", "Check-In", "Participation", "Peer Review", "Group Work", "Exit Ticket", "Exit Slip", "Forum", "Poll", "Journal", "Report", "Task", "Draft", "Response", "Feedback", "Template", "Form", "Bonus", "Challenge", "Presentation", "Makeup", "Study Group"];
+  const UNKNOWN = ["Bingo", "Scavenger Hunt", "Jigsaw", "Escape Room", "Potluck"];
+
+  it(`"Week 5: Enzymes ..." with each of ${WORK.length} course work words`, () => {
+    expect(titled(BIO, rows("Content", "", ...WORK.map((w) => `Week 5: Enzymes ${w}`)), BODY3)).toEqual([]);
+  });
+  it(`"Slides: Enzymes ..." with each of ${WORK.length} course work words`, () => {
+    expect(titled(BIO, rows("Content", "", ...WORK.map((w) => `Slides: Enzymes ${w}`)), BODY3)).toEqual([]);
+  });
+  it("a word Milo doesn't know, after a week or a chapter, is only a mention", () => {
+    expect(titled(BIO, rows("Content", "", ...UNKNOWN.map((w) => `Week 5: Enzymes ${w}`)), BODY3)).toEqual([]);
+    expect(titled(ACCT, rows("Content", "", ...UNKNOWN.map((w) => `Chapter 8: Depreciation ${w}`)), BODY3)).toEqual([]);
+    const m = map(BIO, [["Week 5: Enzymes Bingo", "Content", BODY3]]);
+    expect(m.topics.find((t) => t.name.toLowerCase() === "enzymes")!.mentioned!.map((f) => f.title)).toEqual(["Week 5: Enzymes Bingo"]);
+  });
+  it("the same words in a folder keep its files out", () => {
+    expect(titled(BIO, rows("Week 5: Enzymes Activity", "", "Part 1"), BODY3)).toEqual([]);
+    expect(titled(ACCT, [...rows("Chapter 8: Depreciation > Chapter 8 Activity", "", "Part 1"), ...rows("Chapter 8 Activity", "", "Part 1")], BODY3)).toEqual([]);
+  });
+  it("real materials still count", () => {
+    const bio: Row[] = [
+      ...rows("Content", "enzymes", "Week 5: Enzymes", "Enzymes Lecture Notes", "Enzymes Slides", "Slides: Enzymes", "Lecture 4: Enzymes"),
+      ...rows("Content", "enzymes|membranes", "Week 5: Enzymes and Membranes"),
+      ...rows("Content", "membranes", "Membranes Reading"),
+      ...rows("Content", "photosynthesis", "Photosynthesis Study Guide"),
+    ];
+    const acct: Row[] = [
+      ...rows("Content", "depreciation", "Ch 8 Slides: Depreciation Methods", "Chapter 8: Depreciation", "Ch 8 Lecture Notes"),
+      ...rows("Content", "liabilities", "Chapter 9: Liabilities"),
+      ...rows("Content", "bonds", "Chapter 10 Slides"),
+    ];
+    expect([...titled(BIO, bio, BODY3), ...titled(ACCT, acct, BODY3)]).toEqual([]);
+  });
+});

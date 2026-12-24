@@ -38,7 +38,7 @@ const SMALL = /^(?:and|or|the|an?|of|to|for|in|on|with|by|from|at|my|your|our)$/
 const GUIDE = /^(?:guides?|textbooks?)$/;
 const STORE = /\b(?:book ?)?(?:stores?|shops?|orders?|admin\w*)\b/i;
 /** What a class does, or how it is run: a subtitle or a folder with one of these is not what one studies from. */
-const WORK = /\b(?:quiz(?:zes)?|home ?works?|hw|assignments?|problem sets?|worksheets?|pre-?labs?|labs?|laboratory|recitations?|discussions?|projects?|guidelines|rubrics?|checklists?|reflections?|tips|to[- ]?dos?|reminders?|schedule|calendar|syllabus|syllabi|at a glance|by week|welcome|office hours|important dates|information|info|about (?:this|the) (?:course|class)|agenda|reading list|outline|plan|overview|objectives?|goals|zoom|links?|answers?|keys?|solutions?|credit|kahoot|surveys?|posts?|prompts?|due|cancell?ed|sign(?:[- ]?ups?)?|games?|exams?|tests?|essays?|papers?|cases?|simulations?|submissions?|dropbox|attendance|grades?|recordings?|announcements?|part(?:y|ies)|tournaments?|contests?)\b/giu;
+const WORK = /\b(?:quiz(?:zes)?|home ?works?|hw|assignments?|problem sets?|worksheets?|pre-?labs?|labs?|laboratory|recitations?|discussions?|projects?|guidelines|rubrics?|checklists?|reflections?|tips|to[- ]?dos?|reminders?|schedule|calendar|syllabus|syllabi|at a glance|by week|welcome|office hours|important dates|information|info|about (?:this|the) (?:course|class)|agenda|reading list|outline|plan|overview|objectives?|goals|zoom|links?|answers?|keys?|solutions?|credit|kahoot|surveys?|posts?|prompts?|due|cancell?ed|sign(?:[- ]?ups?)?|games?|exams?|tests?|essays?|papers?|cases?|simulations?|submissions?|dropbox|attendance|grades?|recordings?|announcements?|part(?:y|ies)|tournaments?|contests?|activit(?:y|ies)|assessments?|(?:knowledge|self|reading)[- ]checks?|check-?ins?|participation|peer reviews?|(?:group|class) ?work|study groups?|exit (?:tickets?|slips?)|forums?|polls?|journals?|reports?|tasks?|drafts?|responses?|feedback|templates?|forms?|bonus|challenges?|presentations?|make-?ups?)\b/giu;
 /** (a name is a line, not a page) */
 const LINE = 300;
 const wordsOf = (text: string) => text.toLowerCase().match(/\p{L}+(?:['’]\p{L}+)*|\p{N}+/gu) ?? [];
@@ -52,10 +52,14 @@ function understood(text: string, known: string[]): boolean {
   return !own.some((w) => GUIDE.test(w)) || own.some((w) => KIND.test(w) || PLACE.test(w)) || (own.length === 1 && words.length > 1);
 }
 /** The one rule for a title and for a folder: its first part is understood, and so is every part after ":", "-" or a comma,
- *  or that part goes on about the topic ("Ch 6 Slides: Cost Flow Assumptions") and is no course work. */
-function teaches(name: string, known: string[]): boolean {
+ *  or that part goes on about the topic and is no course work, after a first part that says what the file is
+ *  ("Ch 6 Slides: Cost Flow Assumptions"; not "Week 6: Inventory Bingo"), or as one of a list ("Week 6: Pricing and Channels").
+ *  `own`: the words that are no course work here, the topic's; without the name a folder gives its chapter. */
+function teaches(name: string, known: string[], own = known): boolean {
   const [head, ...rest] = name.split(/:|–|—|\s-\s|,/).filter((x) => /[\p{L}\p{N}]/u.test(x));
-  return !!head && understood(head, known) && rest.every((x) => understood(x, known) || (!works(x, known) && stemsOf(x).some((s) => s && known.includes(s))));
+  const about = (x: string) => stemsOf(x).some((s) => s && known.includes(s));
+  const kind = !!head && wordsOf(head).some((w) => KIND.test(w));
+  return !!head && understood(head, known) && rest.every((x) => understood(x, known) || (!works(x, own) && (kind ? about(x) : /&|\band\b/i.test(x) && x.split(/&|\band\b/i).some((y) => about(y) && understood(y, known)))));
 }
 
 /** The words of a topic stand together when they are this near, in one sentence. */
@@ -125,17 +129,18 @@ export function filesOf(topics: Topic[], unitWord: string, ix: ClassIndex, uses:
       const mine = (u: ReturnType<typeof unit>) => !!t.units.length && !!u && u.units.some((n) => t.units.includes(n));
       // the topic's words, its details, and what the class's own folder calls its chapter
       const called = t.units.flatMap((n) => folders.flatMap((x) => stemsOf(unitName(x, n, unitWord, true)?.name ?? "")));
-      const known = [...others, ...w.stems, ...parts[k].flatMap((d) => d.stems), ...called].filter(Boolean);
+      const topical = [...others, ...w.stems, ...parts[k].flatMap((d) => d.stems)].filter(Boolean);
+      const known = [...topical, ...called].filter(Boolean);
       // a folder says what a file is about only when it passes the rule itself, and none around it is course work
-      const good = folders.filter((x) => teaches(x, known));
-      const clean = !folders.some((x) => works(x, known));
+      const good = folders.filter((x) => teaches(x, known, topical));
+      const clean = !folders.some((x) => works(x, topical));
       const inFolder = clean && has([...title, ...good.flatMap(stemsOf)], w);
-      const listed = inFolder && !works(name, known) && parts[k].some((d) => name.split(/,|&|\band\b/i).some((x) => has(stemsOf(x), d) && understood(x, known)));
+      const listed = inFolder && !works(name, topical) && parts[k].some((d) => name.split(/,|&|\band\b/i).some((x) => has(stemsOf(x), d) && understood(x, known)));
       const byName =
         !sold &&
         (t.units.length && own // a chapter's own files are its material; another chapter's are not, whatever words they share
-          ? mine(own) && teaches(name, known) && (unit(name) ? kind || clean : clean && good.some((x) => mine(unit(x))))
-          : (teaches(name, known) && (named ? kind || clean : inFolder)) || listed);
+          ? mine(own) && teaches(name, known, topical) && (unit(name) ? kind || clean : clean && good.some((x) => mine(unit(x))))
+          : (teaches(name, known, topical) && (named ? kind || clean : inFolder)) || listed);
       const used = says(uses, t, f);
       const its = used || (!says(not, t, f) && (byName || (f.source === "mine" && (times > 0 || named))));
       if (!its) {
