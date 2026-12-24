@@ -13,6 +13,9 @@ type Store = { classes: Klass[]; active: string | null; updated?: number };
 // sync: told when the class list changes (not when you just switch classes)
 const listeners: (() => void)[] = [];
 export const onClassesChange = (fn: () => void) => listeners.push(fn);
+// the kept class files: told of every change of the list, also one that came from another Mac
+const savedListeners: (() => void)[] = [];
+export const onClassesSaved = (fn: () => void) => savedListeners.push(fn);
 
 export const SUBJECTS: Subject[] = ["math", "stats", "science", "english", "history", "language", "cs", "business", "arts", "other"];
 export const COLORS = ["#a78bfa", "#38bdf8", "#34d399", "#f472b6", "#fbbf24", "#fb923c", "#60a5fa"];
@@ -49,6 +52,7 @@ export function saveClasses(s: Store, fromSync?: number) {
     /* ignore */
   }
   if (changed && fromSync === undefined) for (const fn of listeners) fn();
+  if (changed) for (const fn of savedListeners) fn();
   return clean;
 }
 

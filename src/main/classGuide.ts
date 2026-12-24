@@ -37,6 +37,8 @@ export type GuideDeps = {
   announcements: () => Promise<{ title: string; text: string }[]>;
   topics: () => Promise<Topic[]>;
   readTopic: (t: Topic) => Promise<{ text?: string; pdf?: string } | null>;
+  /** The student turned this class's files off for studying: then that is why there are none, not D2L. */
+  filesOff?: () => boolean;
   homework: () => Promise<string[]>;
   /** Milo's saved notes for this class (never his own earlier guides). */
   notes: () => { title: string; body: string }[];
@@ -179,7 +181,8 @@ export function examLine(className: string, e: ExamFound): string {
   return `Your next ${className} exam is ${e.name}${e.date ? ` on ${dayOf(e.date)}` : ""}${cov ? `, ${cov}` : ""}.`;
 }
 
-const ADMIN = /syllabus|rubric|schedule|calendar|welcome|course policies|start here|getting started|orientation/i;
+/** Housekeeping, not reading material. */
+export const ADMIN = /syllabus|rubric|schedule|calendar|welcome|course policies|start here|getting started|orientation/i;
 /** The course files for those units, in unit order (at most `n`). `all`: everything that isn't housekeeping. (pure) */
 export function pickFiles(topics: Topic[], units: number[], all = false, n = 8): Topic[] {
   const real = topics.filter((t) => !ADMIN.test(`${t.path} ${t.Title}`));
@@ -263,6 +266,8 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
   material.syllabus = syl ? (units.length ? syllabusTopics(syl.text, units) : syl.text.slice(0, 2000)) : "";
   const hw = d.d2l ? await safe(d.homework(), []) : [];
   material.homework = [...new Set(hw.filter((h) => (units.length ? (coverage(h)?.units ?? []).some((u) => units.includes(u)) : true)))].slice(0, 12);
+  // the switch may have been turned off while the files were read: then none of them goes to the writer
+  if (d.filesOff?.()) (material.files = []), (material.pdfs = []), capped.splice(0);
   const notes = d.notes();
   material.notes = (units.length ? notes.filter((n) => (coverage(`${n.title} ${n.body.slice(0, 400)}`)?.units ?? []).some((u) => units.includes(u))) : notes).slice(0, 6).map((n) => ({ title: n.title, body: n.body.slice(0, 6000) }));
   const sources = [...material.files.map((f) => f.name), ...material.pdfs.map((f) => f.name), ...(material.syllabus && syl ? [syl.title || "Syllabus"] : []), ...material.notes.map((n) => `your note "${n.title}"`)];
@@ -304,11 +309,12 @@ export async function buildClassGuide(ask: string, k: GuideClass, d: GuideDeps):
   // 5. say what it is, plainly
   const where = docUrl ? (filed ? `It's in Google Docs, in ${GUIDE_FOLDER}, ${k.name}.` : "It's in Google Docs. Connect Google again and I'll put it in a Milo Study Guides folder.") : connect ? "Google isn't connected, so it's only in Milo's notes. Want to connect?" : docFailed ? "I couldn't save it to Google Docs, so it's in Milo's notes." : "";
   const n = material.files.length + material.pdfs.length;
+  const none = d.filesOff?.() ? `Class files are off for ${k.name}` : `I couldn't find your ${k.name} files in D2L`;
   const from = fromD2l
     ? `I built it from ${n} class file${n === 1 ? "" : "s"}.`
     : fromClass
-      ? `I couldn't find your ${k.name} files in D2L, so this one is from ${material.notes.length ? "your saved notes" : "your syllabus"}.`
-      : `I couldn't find your ${k.name} files in D2L, so this one is from general textbook topics. Want me to use something else?`;
+      ? `${none}, so this one is from ${material.notes.length ? "your saved notes" : "your syllabus"}.`
+      : `${none}, so this one is from general textbook topics. Want me to use something else?`;
   return { ok: true, kind: "built", say: [line, from, where].filter(Boolean).join(" "), noteId: note.id, docUrl, connect, reconnect: !!docUrl && !filed, sources, fromClass, exam, title };
 }
 

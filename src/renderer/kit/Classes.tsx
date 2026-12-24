@@ -30,6 +30,24 @@ export function ClassBar({ store, onPick, onEdit }: { store: ClassStore; onPick:
   );
 }
 
+/** "Use my class files for studying", for one saved class (a class not saved yet has no switch). Off: Milo stops
+ *  reading its files at once and deletes what he kept of them (main/classFiles.ts). */
+function ClassFilesSwitch({ id, name }: { id: string; name: string }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let here = true;
+    window.milo.kit.studyFiles(id).then((r) => here && r.ok && setOn(r.on)).catch(() => {});
+    return () => void (here = false);
+  }, [id]);
+  if (on === null) return null;
+  return (
+    <label className="cls-files">
+      <input type="checkbox" checked={on} aria-label={`Use my class files for studying: ${name}`} onChange={(e) => void window.milo.kit.setStudyFiles(id, e.target.checked).then((r) => r.ok && setOn(r.on)).catch(() => {})} />
+      Use my class files for studying
+    </label>
+  );
+}
+
 export function ClassesEditor({ store, seed, courses, onSave, say }: { store: ClassStore; seed?: string; courses: string[]; onSave: (s: ClassStore) => void; say: (t: string) => void }) {
   const [list, setList] = useState<Klass[]>(store.classes.length ? store.classes : []);
   const [busy, setBusy] = useState<string | null>(null);
@@ -88,6 +106,7 @@ export function ClassesEditor({ store, seed, courses, onSave, say }: { store: Cl
               <button className="rp-icon" onClick={() => setList((l) => l.filter((_, j) => j !== i))} title="Remove">
                 <svg viewBox="0 0 16 16" width="10" height="10"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
               </button>
+              <ClassFilesSwitch id={c.id} name={c.name} />
             </div>
           ))}
         </div>
