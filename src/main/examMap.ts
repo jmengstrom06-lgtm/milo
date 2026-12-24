@@ -25,6 +25,10 @@ export type ExamMap = {
   hint: { quote: string; from: Said["from"]; guess: string } | null;
   /** The words that say what is on it (null: nothing was read). */
   source?: Said | null;
+  /** The student said that what Milo read is right (or said it himself). Until then it is shown with a question. */
+  confirmed: boolean;
+  /** What was read, to tell when it changes: the words, the units, the day (what the files call a chapter isn't in it). */
+  reading?: string;
   ask: "" | "exam" | "date" | "chapters";
   /** Keys of every d2l file and note seen, to tell what is new next time. */
   files: string[];
@@ -33,8 +37,8 @@ export type ExamMap = {
   /** The files were not looked at: "off" (the student's switch), "unread" (not read yet). So nothing is a gap. */
   blind?: "off" | "unread";
 };
-/** skip: topic keys. All of it is about one exam and ends with it. */
-export type StudentSaid = { exam?: string; date?: string; covers?: string; skip?: string[] };
+/** skip: topic keys. ok: "Yes, that is right" about what Milo read. All of it is about one exam and ends with it. */
+export type StudentSaid = { exam?: string; date?: string; covers?: string; skip?: string[]; ok?: true };
 export type MapInput = {
   classId: string;
   now: number;
@@ -291,6 +295,7 @@ export function examMap(i: MapInput): ExamMap {
     exam: null,
     topics: [],
     hint: null,
+    confirmed: false,
     ask: "",
     files: (ix?.files ?? []).filter((f) => f.source === "d2l" || f.source === "note").map((f) => f.key),
     news: [],
@@ -313,7 +318,18 @@ export function examMap(i: MapInput): ExamMap {
   m.hint = on.hint;
   m.source = on.said;
   m.ask = next.at === null ? "date" : on.topics.length ? "" : "chapters";
-  return { ...m, ...newsOf(m, i, next.moved) };
+  // a yes is about this exam and this reading: another line, other topics or another day, and he asks again
+  const read = [on.said ? flat(on.said.quote) : "", on.units ? `${on.units.word} ${on.units.units.join()}` : "", on.label, on.cumulative, ...on.topics.map((t) => t.units.join() || topicKey(t.name))].join("|");
+  const written = next.at !== null && (next.from === "syllabus" || next.from === "announcement") ? monthDay(next.at) : "";
+  m.reading = `${read}\n${written}`;
+  const was = i.prev?.exam && examKey(i.prev.exam.name) !== next.key ? null : i.prev?.reading?.split("\n");
+  const same = was === undefined || (!!was && was[0] === read && (!written || was[1] === written));
+  m.confirmed = on.topics.length > 0 && (on.said?.from === "student" || (!!said.ok && same));
+  const changed = !!said.ok && !!was && !same && !m.confirmed;
+  const { news, newsAt } = newsOf(m, i, next.moved);
+  const line = [on.said?.from, on.hint?.from, written && next.from].every((f) => !f || f === "syllabus") ? "Your syllabus changed. Look again." : "What's on it changed. Look again.";
+  const kept = m.confirmed || changed ? news.filter((n) => !n.endsWith("Look again.")) : news;
+  return { ...m, news: changed ? [line, ...kept].slice(0, 3) : kept, newsAt: changed ? i.now : kept.length ? newsAt : 0 };
 }
 
 /** "2 of 4 topics have material." (pure) */

@@ -37,11 +37,18 @@ export function saidLine(t: MapTopic): string {
   const q = short(t.said.quote, 260);
   return q ? `${FROM[t.said.from]}: "${q}"` : FROM[t.said.from];
 }
-/** The quiet line under the topics: which words they were read from. */
+const fromLine = (from: MapTopic["said"]["from"]) => (from === "student" ? "You said" : `From ${FROM[from].slice(0, 1).toLowerCase()}${FROM[from].slice(1)}`);
+/** "From your syllabus: Mar 9.": a day that Milo read somewhere, not one of D2L's own. "" when there is none. */
+export function dayLine(m: ExamMap): string {
+  const e = m.exam;
+  return e?.date && (e.dateFrom === "syllabus" || e.dateFrom === "announcement") ? `${fromLine(e.dateFrom)}: ${new Date(e.date).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.` : "";
+}
+/** The quiet line under the topics: which words they, and the day, were read from. */
 export function sourceLine(m: ExamMap): string {
   if (!m.source || !m.topics.length) return "";
-  const from = FROM[m.source.from];
-  return `${m.source.from === "student" ? "You said" : `From ${from.slice(0, 1).toLowerCase()}${from.slice(1)}`}: "${short(m.source.quote, 140)}"`;
+  const day = dayLine(m);
+  const quote = `"${short(m.source.quote, 140)}"`;
+  return day && m.exam!.dateFrom === m.source.from ? `${day} ${quote}` : `${day}${day ? " " : ""}${fromLine(m.source.from)}: ${quote}`;
 }
 /** Who says the line Milo asks about, and that line. */
 export const hintLine = (h: NonNullable<ExamMap["hint"]>): { who: string; quote: string } => ({ who: `${FROM[h.from]} says:`, quote: short(h.quote, 320) });

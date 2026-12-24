@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { MapFile, MapTopic, StudentSaid } from "../../main/examMap";
-import { addedLine, dateLine, daysLeft, dayValue, fileLink, gapLine, hintLine, lastCheck, mapIsOld, saidLine, sourceLine } from "./examMapText";
+import { addedLine, dateLine, dayLine, daysLeft, dayValue, fileLink, gapLine, hintLine, lastCheck, mapIsOld, saidLine, sourceLine } from "./examMapText";
 import type { Klass } from "./types";
 
 type Reply = Extract<StudyMapReply, { ok: true }>;
@@ -153,6 +153,7 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
         ) : map.ask === "chapters" ? (
           map.hint ? (
             <div className="em-hint">
+              {dayLine(map) && <p className="em-source">{dayLine(map)}</p>}
               <p className="em-line">{hintLine(map.hint).who}</p>
               <blockquote className="em-quote">{hintLine(map.hint).quote}</blockquote>
               <Tell key={map.hint.quote} ask={map.hint.guess ? "Is this what's on it?" : "What's on it?"} what={["covers"]} guess={map.hint.guess} onSay={say} />
@@ -170,9 +171,16 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
         )}
         {topics.length < map.topics.length && <button className="em-quiet" onClick={() => setAll(true)}>Show all {map.topics.length} topics</button>}
         {source && !edit && (
-          <p className="em-source">
-            <span>{source}</span> {change}
-          </p>
+          <div className="em-source">
+            <span>{source}</span>{" "}
+            {map.confirmed ? change : (
+              <span className="em-right">
+                <span>Is this right?</span>
+                <button className="em-yes" onClick={() => void say({ ok: true })} aria-label={`Yes, this is what is on ${exam.name}`}>Yes</button>
+                {change}
+              </span>
+            )}
+          </div>
         )}
         {!edit && !map.ask && !(unread && reading) && (
           <div className="em-foot">
