@@ -229,9 +229,10 @@ declare global {
          *  over, or one more example after question `another` was missed. The item is the library item, saved. */
         studyLesson: {
           (q: { classId: string; from: { kind: "topic" | "guide"; id: string; title: string } } | { id: string; over?: boolean }): Promise<StudyLessonReply>;
-          (q: { id: string; another: string }): Promise<{ ok: true; items: import("./kit/types").StudyItem[] } | { ok: false; text: string }>;
-          /** Part by part: when Today's 10 will bring it back, null when nothing will. */
-          (q: { id: string; back: true }): Promise<{ ok: true; back: (number | null)[] } | { ok: false; text: string }>;
+          /** `ahead`: nobody pressed for it yet; none when the AI budget is low. */
+          (q: { id: string; another: string; ahead?: boolean }): Promise<{ ok: true; items: import("./kit/types").StudyItem[] } | { ok: false; text: string }>;
+          /** Does Today's 10 have a plan for its class? */
+          (q: { id: string; planned: true }): Promise<{ ok: true; planned: boolean } | { ok: false; text: string }>;
         };
         /** The lesson to go on with, of one class or of all (null). */
         studyLessonResume: (classId: string | null) => Promise<{ ok: true; lesson: import("../main/lessonPlace").Resume | null } | { ok: false; text: string }>;

@@ -792,6 +792,7 @@ export default function App() {
   posRef.current = pos;
   messagesRef.current = messages;
   voiceRef.current = voice;
+  useEffect(() => void (voice && (homeQuietUntil.current = 0)), [voice]);
   lessonRef.current = lesson;
   lessonModeRef.current = lessonMode;
   boxRef.current = box;
@@ -926,7 +927,7 @@ export default function App() {
   // aside: not an answer to what the student asked (a heads-up Milo starts, the report card's own lines)
   // progress: the one "Reading problem 37" line (not an answer). full: say all of it (default: a long answer is
   // cut to its first 2 or 3 sentences out loud, about 15 s, and the whole of it stays on screen).
-  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void; progress?: boolean; full?: boolean } = {}) => {
+  const say = useCallback(async (text: string, opts: { minMs?: number; noBarge?: boolean; loud?: boolean; aside?: boolean; onChunk?: (chunk: number) => void; progress?: boolean; full?: boolean; home?: boolean } = {}) => {
     if (!opts.progress) progress.current.answered();
     if (!opts.progress) turns.current = noteReply(turns.current, text, Date.now(), lastFeature.current, !!opts.aside);
     // Home base sees everything Milo says (it's the same Milo)
@@ -935,8 +936,9 @@ export default function App() {
     } catch {
       /* preload not ready */
     }
-    // In class, or answering something typed in Home base: on screen only.
-    if ((inClassRef.current && !opts.loud) || Date.now() < homeQuietUntil.current) {
+    // In class, or answering something typed in Home base: on screen only. (home: a line of a lesson that Home base's card
+    // opened. It stays on screen only until the student talks to him or turns his voice on: then homeQuietUntil is 0.)
+    if ((inClassRef.current && !opts.loud) || Date.now() < homeQuietUntil.current || (opts.home && homeQuietUntil.current)) {
       setBubble(text);
       bb("say_quiet", { text: text.slice(0, 80) });
       ears.current?.answerAsked(null); // (L3: a check line shown on screen only opens no answer window, now or later)

@@ -16,9 +16,7 @@ import { loadMap } from "./examMapStore";
 import { listItems, onLibraryChange, onRowIn, onWindowSave, saveItem, type LibItem } from "./library";
 import { isPaused } from "./pause";
 import type { ClassItem, ClassSet } from "./studyItems";
-import { topicStates } from "./studyStore";
-import { bringsBack } from "./studyToday";
-import { topicKey } from "./topicKey";
+import { hasPlan } from "./studyToday";
 import { cameLater, fitLesson, lessonIn, LOST, makeSection, mergeLesson, moreQuestions, nextStep, noQuestions, planFor, putBack, resumeOf, sectionsFor, topicFor, withProgress, wrongs, type Course, type LessonData, type LessonFrom, type LessonStep, type SectionDeps } from "./studyLesson";
 import { budget } from "./usage";
 
@@ -28,7 +26,7 @@ const FAILED: ApiErr = { ok: false, text: "I couldn't get that ready just now. Y
 /** A lesson filed under no class (its class was removed): taught as general. */
 const NO_CLASS = { id: "", name: "", code: "", subject: "other", color: "" } as Klass;
 /** `growing`: its questions follow on kit:study-more. `resumed`: there was one already, at its place. */
-export type LessonReply = { ok: true; item: LibItem; step?: LessonStep["step"]; missed?: boolean; growing?: true; resumed?: true } | { ok: true; items: ClassItem[] } | { ok: true; back: (number | null)[] } | ApiErr;
+export type LessonReply = { ok: true; item: LibItem; step?: LessonStep["step"]; missed?: boolean; growing?: true; resumed?: true } | { ok: true; items: ClassItem[] } | { ok: true; planned: boolean } | ApiErr;
 type Tell = { step: (line: string) => void; more: (m: More) => void };
 
 const text = (x: unknown, n = 200): string => (typeof x === "string" ? x.trim().slice(0, n) : "");
@@ -247,27 +245,23 @@ async function startOver(id: string): Promise<LessonReply> {
   return { ok: true, item, step: "next", missed: false };
 }
 
-/** A different example on what was just missed. The window puts it in its set, right after the one that was missed. */
-async function another(id: string, itemId: string): Promise<LessonReply> {
+/** A different example on what was just missed. The window puts it in its set, right after the one that was missed.
+ *  `early`: nobody pressed for it yet. Then it is made only inside the AI budget; none: it waits for the press. */
+async function another(id: string, itemId: string, early: boolean): Promise<LessonReply> {
   const k = kept(id);
   if (!k) return GONE;
+  if (early && budget() !== "ok") return { ok: true, items: [] };
   const { course, set } = k.d;
   const r = await moreQuestions(course, course.i, 1, depsFor(classOf(k.it), course, course.i), set.items.find((x) => x.id === itemId)?.prompt);
   return r.ok ? { ok: true, items: r.data.map((x) => ({ ...x, worked: false })) } : r;
 }
 
-/** When each part comes back, of the ones Today's 10 will really bring: null for the others. */
-function comesBack(id: string): LessonReply {
+/** For the last page: does Today's 10 go on with this class? */
+function planned(id: string): LessonReply {
   const k = kept(id);
   if (!k) return GONE;
   const cls = classById(k.it.classId);
-  const { course } = k.d;
-  const due = new Map(cls ? topicStates(cls.id).map((s) => [s.key, s.due]) : []);
-  return { ok: true, back: course.sections.map((_, i) => {
-    const key = topicKey((cls && topicOf(cls, course, i)?.name) ?? "");
-    const at = due.get(key);
-    return cls && at && bringsBack(cls, key, at) ? at : null;
-  }) };
+  return { ok: true, planned: !!cls && hasPlan(cls) };
 }
 
 // ---------- a Milo that knows no lessons ----------
@@ -275,12 +269,17 @@ function comesBack(id: string): LessonReply {
  *  sets, which are made again when they are needed. */
 type Copy = { course: Course; ids: (string | undefined)[] };
 const copiesFile = () => path.join(app.getPath("userData"), "lesson-places.json");
+/** A copy has no words: read as a lesson, it needs a question. */
+const ANY_SET = { items: [{ id: "", skill: "", prompt: "", answer: "", steps: [] }] };
 let copies: Record<string, Copy> | null = null;
 function allCopies(): Record<string, Copy> {
   if (copies) return copies;
   try {
-    const raw = JSON.parse(fs.readFileSync(copiesFile(), "utf8")) as Record<string, Copy>;
-    copies = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    const raw = JSON.parse(fs.readFileSync(copiesFile(), "utf8")) as Record<string, Partial<Copy> | null> | null;
+    copies = Object.fromEntries(Object.entries(raw ?? {}).flatMap(([id, c]) => {
+      const d = Array.isArray(c?.ids) ? lessonIn({ set: ANY_SET, progress: null, course: c.course }) : null; // (a broken one is left out)
+      return d ? [[id, { ids: c!.ids!, course: d.course }]] : [];
+    }));
   } catch {
     copies = {};
   }
@@ -341,7 +340,7 @@ export function registerStudyLesson(): void {
   }
   onLibraryChange(keepCopies);
   ipcMain.handle("kit:study-lesson", async (e, raw: unknown): Promise<LessonReply> => {
-    const q = (raw && typeof raw === "object" ? raw : {}) as { id?: unknown; over?: unknown; another?: unknown; back?: unknown; classId?: unknown; from?: { kind?: unknown; id?: unknown; title?: unknown } };
+    const q = (raw && typeof raw === "object" ? raw : {}) as { id?: unknown; over?: unknown; another?: unknown; ahead?: unknown; planned?: unknown; classId?: unknown; from?: { kind?: unknown; id?: unknown; title?: unknown } };
     const send = (ch: string, x: unknown) => {
       try {
         e.sender.send(ch, x);
@@ -351,8 +350,8 @@ export function registerStudyLesson(): void {
     };
     const id = text(q.id);
     if (id) {
-      if (text(q.another)) return another(id, text(q.another)).catch(() => FAILED);
-      if (q.back === true) return comesBack(id);
+      if (text(q.another)) return another(id, text(q.another), q.ahead === true).catch(() => FAILED);
+      if (q.planned === true) return planned(id);
       return q.over === true ? once(`${id}|over`, () => startOver(id)) : going.get(`${id}|over`) ?? once(id, () => goOn(id));
     }
     const k = ownClass(q.classId);

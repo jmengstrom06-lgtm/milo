@@ -35,17 +35,17 @@ type Loose = Record<string, unknown>;
 const isObj = (x: unknown): x is Loose => !!x && typeof x === "object" && !Array.isArray(x);
 const written = (s: unknown): boolean => isObj(s) && typeof s.write === "string";
 const fromPage = (x: Loose): boolean => x.src === undefined || x.src === null || (isObj(x.src) && typeof x.src.label === "string" && typeof x.src.quote === "string");
-/** One question as it can be shown; null: nothing to ask or no answer to it. */
+/** One question as it can be shown; null: nothing to ask, no answer to it, or no question at all. */
 function cleanItem(x: unknown): Loose | null {
-  if (!isObj(x) || typeof x.prompt !== "string" || typeof x.answer !== "string") return null;
+  if (!isObj(x) || ![x.id, x.skill, x.prompt, x.answer].every((s) => typeof s === "string")) return null;
   const whole = Array.isArray(x.steps) && x.steps.every(written) && fromPage(x) && (x.hint === undefined || typeof x.hint === "string");
   return whole ? x : { ...x, steps: Array.isArray(x.steps) ? x.steps.filter(written) : [], src: fromPage(x) ? x.src : null, hint: typeof x.hint === "string" ? x.hint : "" };
 }
 /** A set as it can be shown, or null. What is whole is given back as it is. */
-function cleanSet(raw: unknown): OpenedSet | null {
+export function cleanSet(raw: unknown): OpenedSet | null {
   if (!isObj(raw) || !Array.isArray(raw.items)) return null;
   const read = raw.items.map(cleanItem);
-  const items = read.every((x, k) => x === (raw.items as unknown[])[k]) ? raw.items : read.filter(Boolean);
+  const items = read.every((x, k) => x && x === (raw.items as unknown[])[k]) ? raw.items : read.filter(Boolean);
   const points = isObj(raw.lesson) && Array.isArray(raw.lesson.points) ? raw.lesson.points : [];
   const good = points.filter((p) => written(p) && fromPage(p as Loose));
   const fine = raw.lesson === null || (points.length > 0 && good.length === points.length);

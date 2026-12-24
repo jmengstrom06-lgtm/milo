@@ -38,7 +38,8 @@ export type StudyHandle = {
  *  example, and what comes after the last question is the lesson's. */
 export type LessonPart = {
   retaught: number;
-  another: (missed: StudyItem) => Promise<StudyItem | null>;
+  /** `ahead`: before the student asks. undefined: not made ahead now, only when he asks. null: it could not be made. */
+  another: (missed: StudyItem, ahead?: boolean) => Promise<StudyItem | null | undefined>;
   add: (after: StudyItem, item: StudyItem) => void;
 };
 
@@ -338,10 +339,11 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   }, [atEnd, growing, set.items.length]);
   /** It didn't land the first time: he tells it another way, whatever is left to ask. */
   const lost = () => !!lesson && lesson.retaught < 1 && spot.current.results.filter((r, k) => k !== example && r && !r.correct).length >= LOST;
-  /** One different example after a miss. It is made as soon as the answer was wrong, so it is there when he wants it. */
-  const spare = useRef<{ of: string; item: Promise<StudyItem | null> } | null>(null);
+  /** One different example after a miss. It is made as soon as the answer was wrong, so it is there when he wants it; with little
+   *  AI budget left only when he presses for it. */
+  const spare = useRef<{ of: string; item: Promise<StudyItem | null | undefined> } | null>(null);
   const more = (x: StudyItem) => {
-    if (lesson && !lost() && spare.current?.of !== x.id) spare.current = { of: x.id, item: lesson.another(x).catch(() => null) };
+    if (lesson && !lost() && spare.current?.of !== x.id) spare.current = { of: x.id, item: lesson.another(x, true).catch(() => null) };
   };
   const [fetching, setFetching] = useState(false);
   const [gaveUp, setGaveUp] = useState("");
@@ -351,7 +353,8 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
     const id = ++run.current;
     setPaused(false);
     setFetching(true);
-    const x = await spare.current?.item;
+    let x = await spare.current?.item;
+    if (x === undefined && !closed.current && run.current === id) x = await lesson.another(item).catch(() => null);
     if (closed.current || run.current !== id) return setFetching(false);
     setFetching(false);
     if (!x) {

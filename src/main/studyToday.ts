@@ -73,13 +73,6 @@ export function readyFor(k: Klass): { ready: Ready[]; estimate: Estimate } {
   const ready = m?.exam && !isOver(m.exam, now) ? readyOf(k, m, now) : [];
   return { ready, estimate: examEstimate(ready) };
 }
-/** Will the day's plan really have this topic again on the day it is due? Only one of an exam that is planned for, and
- *  not over by then. (`sure`: the student said yes to what is on it.) */
-export function bringsBack(k: Klass, key: string, due: number): boolean {
-  const e = ahead(k, Date.now());
-  const days = e?.sure && e.ready.some((r) => r.key === key) ? daysTo(e.date, Math.max(due, Date.now())) : -1;
-  return days >= 0 && days <= 21;
-}
 /** Google is asked once in ten minutes at most, whoever looks: the card, the build, and Milo's own word. */
 const CALENDAR_AGAIN = 10 * 60e3;
 let read: { at: number; who: string; events: Promise<{ start: number; end: number }[] | null> } | null = null;
@@ -208,6 +201,8 @@ const planOf = (k: Klass, size?: number): DayPlan | null => {
   const e = ahead(k, now);
   return e?.sure ? dayPlan({ now, exams: [e], free: null, size }) : null;
 };
+/** Does Today's 10 have a plan for this class? */
+export const hasPlan = (k: Klass): boolean => !!planOf(k);
 /** The plan's own name for what the writer says a question is about, so that its answer moves that topic's bar. */
 function topicOf(said: string, plan: DayPlan): string {
   const key = topicKey(said);

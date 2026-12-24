@@ -24,7 +24,7 @@ import { wantsClassGuide } from "../../main/classGuide";
 import type { More } from "../../main/classSet";
 import type { Look } from "../../main/studyToday";
 import type { MapTopic } from "../../main/examMap";
-import { isOver, lessonIn, resumeOf, withProgress, type Course, type LessonData } from "../../main/lessonPlace";
+import { cleanSet, isOver, lessonIn, resumeOf, withProgress, type Course, type LessonData } from "../../main/lessonPlace";
 import { topicKey } from "../../main/topicKey";
 import { startersFor } from "./subjects";
 import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
@@ -91,6 +91,11 @@ const reopenSet = (it: LibItem | null): OpenSet | null => {
   if (!it || !Array.isArray(set?.items)) return null;
   const lesson = lessonIn(it.data);
   if (lesson) return { ...openSet(lesson.set as StudySet, "learn", it.id, lesson.progress), course: lesson.course };
+  if (d && "course" in d) {
+    // (a lesson that can't be read as one: the questions of it that can be)
+    const left = cleanSet(set) as StudySet | null;
+    return left?.items.length ? openSet(wholeSet(left), "learn", it.id, left.items === set.items ? d.progress : null) : null;
+  }
   return openSet(wholeSet(set), d?.mode ?? "cards", it.id, d?.progress);
 };
 const lessonOf = (s: OpenSet): LessonData => withProgress({ set: s.set as LessonData["set"], mode: "learn", progress: null, course: s.course! }, s.kept.progress as StudyProgress | null);
@@ -129,7 +134,7 @@ const KitHost = forwardRef<KitHandle, {
   size: PanelSize;
   onSize: (s: PanelSize) => void;
   hover: (on: boolean) => void;
-  say: (t: string, opts?: { minMs?: number; /** all of it out loud, however long */ full?: boolean }) => Promise<void>;
+  say: (t: string, opts?: { minMs?: number; /** all of it out loud, however long */ full?: boolean; /** of a lesson that Home base's card opened */ home?: boolean }) => Promise<void>;
   setBubble: (t: string | null) => void;
   runTask: (task: string) => Promise<boolean>;
   onOpenChange: (app: KitApp | null) => void;
@@ -509,7 +514,9 @@ const KitHost = forwardRef<KitHandle, {
   // ---- lessons (LessonDeck.tsx; made and moved on in main/studyLessonIpc.ts)
   type Via = "button" | "home";
   /** Labels only. (App alone makes the shared call of the tools.) */
+  const lessonVia = useRef<Via>("button");
   const teaching = (via: Via, run: () => Promise<void>) => {
+    lessonVia.current = via;
     window.milo.log("kit", "teach_lesson", { via });
     void run();
   };
@@ -536,7 +543,7 @@ const KitHost = forwardRef<KitHandle, {
     teaching(via, async () => {
       setEditClasses(null);
       const id = begin("study", over ? "Starting over" : "Opening your lesson");
-      const r = over ? await window.milo.kit.studyLesson({ id: libId, over }).catch(() => NO_LESSON) : await window.milo.lib.list({ classId: "all", app: "study" }).then((xs) => { const item = xs.find((x) => x.id === libId); return item ? { ok: true as const, item } : NO_LESSON; }).catch(() => NO_LESSON);
+      const r = over ? await window.milo.kit.studyLesson({ id: libId, over }).catch(() => NO_LESSON) : await window.milo.lib.list({ classId: "all", app: "study" }).then((xs) => { const item = xs.find((x) => x.id === libId); return item && reopenSet(item) ? { ok: true as const, item } : NO_LESSON; }).catch(() => NO_LESSON);
       if (id !== req.current) return;
       if (!r.ok) return fail(id, r.text, r.text);
       openLesson(r.item);
@@ -1035,7 +1042,7 @@ const KitHost = forwardRef<KitHandle, {
         key={study.id}
         ref={studyRef}
         data={lessonOf(study)}
-        say={p.say}
+        say={(t, o) => p.say(t, lessonVia.current === "home" ? { ...o, home: true } : o)}
         growing={study.growing}
         onProgress={(at) => {
           study.kept.progress = at;
@@ -1043,14 +1050,14 @@ const KitHost = forwardRef<KitHandle, {
         }}
         onNext={() => window.milo.kit.studyLesson({ id: study.kept.libId ?? "" })}
         onGo={(it) => openLesson(it)}
-        another={(missed) => window.milo.kit.studyLesson({ id: study.kept.libId ?? "", another: missed.id }).then((r) => (r.ok ? r.items[0] ?? null : null))}
+        another={(missed, ahead) => window.milo.kit.studyLesson({ id: study.kept.libId ?? "", another: missed.id, ahead }).then((r) => (r.ok ? r.items[0] : null))}
         add={(after, x) => {
           if (study.set.id) growing.current[study.set.id] ??= study;
           grow({ id: study.set.id ?? "", after: after.id, items: [x] as More["items"], done: !study.growing, say: study.set.say, note: study.set.note });
         }}
-        comesBack={() => window.milo.kit.studyLesson({ id: study.kept.libId ?? "", back: true }).then((r) => (r.ok ? r.back : []))}
+        planned={() => window.milo.kit.studyLesson({ id: study.kept.libId ?? "", planned: true }).then((r) => r.ok && r.planned)}
         onMore={(r, m) => loadStudy(r, m, undefined, topicsOf(study.set, r))}
-        onOver={() => goLesson(study.kept.libId ?? "", true)}
+        onOver={() => goLesson(study.kept.libId ?? "", true, lessonVia.current)}
         onClose={() => {
           setStudy(null);
           setItem(null);

@@ -39,32 +39,23 @@ export function momentOf(c: Course, step: LessonStep): { say: string; next: stri
 /** What was missed in a section, to look at while it is made another way. */
 export const missedIn = (s: CourseSection): { prompt: string; answer: string }[] => (s.set?.items ?? []).filter((x, k) => !x.worked && s.progress?.results[k] && !s.progress.results[k]!.correct).map((x) => ({ prompt: x.prompt, answer: x.answer }));
 
-export type Went = "strong" | "shaky" | "skipped";
-/** How a section went, for the last page. (What was told twice and then right is learned, not shaky.) */
+export type Went = "strong" | "good" | "shaky" | "skipped";
+/** How a section went, for the last page. good: after a slip, or told twice and then right: learned, not shaky. */
 export function wentOf(s: CourseSection): Went {
   const rows = (s.progress?.results ?? []).filter((r, k) => r && !s.set?.items[k]?.worked);
   if (!rows.length) return "skipped";
   const miss = rows.filter((r) => !r!.correct).length;
-  return !miss || (miss < 2 && rows[rows.length - 1]!.correct) ? "strong" : "shaky";
+  return !miss && !s.retaught ? "strong" : !miss || (miss < 2 && rows[rows.length - 1]!.correct) ? "good" : "shaky";
 }
 
-const DAY = 86400e3;
-const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0);
-/** When a topic comes back: "today", "tomorrow", "Friday", "Jan 12". */
-export function whenBack(due: number, now: number): string {
-  const days = Math.round((midnight(due) - midnight(now)) / DAY);
-  if (days <= 0) return "today";
-  if (days === 1) return "tomorrow";
-  return days < 7 ? new Date(due).toLocaleDateString("en-US", { weekday: "long" }) : new Date(due).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
-/** The end, out loud: what is strong, and what comes back when. `back`: "" when nothing will bring it back: no day then. Two names at most, the rest is on screen. */
-export function endWords(c: Course, back: string): string {
+/** The end, out loud: what is strong, and what to do again. No day is ever named. Two names at most, the rest is on screen. */
+export function endWords(c: Course): string {
   const of = (w: Went) => c.sections.filter((s) => wentOf(s) === w).map((s, i) => part(s, i)).filter((t) => !/^part \d+$/.test(t));
   const [strong, shaky] = [of("strong"), of("shaky")];
-  const all = c.sections.every((s) => wentOf(s) === "strong");
+  const all = c.sections.every((s) => ["strong", "good"].includes(wentOf(s)));
   const first = c.sections.length === 1 ? "That's the lesson." : "That's the whole lesson.";
   const good = all ? "You've got all of it." : strong.length && strong.length <= 2 ? `You're strong on ${list(strong)}.` : strong.length ? "You're strong on most of it." : "";
-  const again = shaky.length && shaky.length <= 2 ? (back ? `We'll look at ${list(shaky)} again ${back === "today" || back === "tomorrow" ? back : `on ${back}`}.` : `Do ${list(shaky)} again soon.`) : back && !shaky.length ? `It comes back ${back === "today" || back === "tomorrow" ? back : `on ${back}`}.` : "";
+  const again = shaky.length && shaky.length <= 2 ? `Do ${list(shaky)} again soon.` : "";
   return [first, good, again].filter(Boolean).join(" ");
 }

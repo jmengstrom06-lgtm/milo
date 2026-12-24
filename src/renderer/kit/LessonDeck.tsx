@@ -7,7 +7,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import MathText from "../MathText";
 import { sfx } from "../sfx";
 import { isOver, lessonIn, LOST, nextStep, withProgress, wrongs, type LessonData } from "../../main/lessonPlace";
-import { endWords, missedIn, momentOf, wentOf, whenBack } from "./lessonText";
+import { endWords, missedIn, momentOf, wentOf } from "./lessonText";
 import StudyDeck, { type LessonPart, type StudyHandle } from "./StudyDeck";
 import { cleanProgress, type StudyProgress } from "./studyProgress";
 import type { LibItem, StudyMode, StudySet } from "./types";
@@ -19,8 +19,8 @@ type Props = {
   /** The section is done: what comes next. (Main decides, and has it ready.) */
   onNext: () => Promise<StudyLessonReply> | void;
   onGo?: (item: LibItem) => void;
-  /** Part by part: when it comes back, null when nothing will bring it. */
-  comesBack?: () => Promise<(number | null)[]>;
+  /** Does Today's 10 have a plan for its class? */
+  planned?: () => Promise<boolean>;
   onMore?: (request: string, mode: StudyMode) => void;
   onOver?: () => void;
   onClose?: () => void;
@@ -32,7 +32,7 @@ type Props = {
 const MOMENT_MS = 1500;
 const pause = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
-const LessonDeck = forwardRef<StudyHandle, Props>(function LessonDeck({ data, say, onProgress, onNext, onGo, onMore, onOver, onClose, comesBack, another, add, growing }, ref) {
+const LessonDeck = forwardRef<StudyHandle, Props>(function LessonDeck({ data, say, onProgress, onNext, onGo, onMore, onOver, onClose, planned, another, add, growing }, ref) {
   const { course, set } = data;
   const at = course.sections[course.i];
   const over = isOver(course);
@@ -57,7 +57,7 @@ const LessonDeck = forwardRef<StudyHandle, Props>(function LessonDeck({ data, sa
     easier: () => deck.current?.show(),
     harder: () => deck.current?.next(),
   }));
-  if (over) return <End data={data} say={say} comesBack={comesBack} onMore={onMore} onOver={onOver} onClose={onClose} />;
+  if (over) return <End data={data} say={say} planned={planned} onMore={onMore} onOver={onOver} onClose={onClose} />;
   const now = ended ? withProgress(data, ended) : data;
   return (
     <div className="ls">
@@ -192,28 +192,22 @@ function Moment({ data, say, onNext, onGo }: { data: LessonData; say: Props["say
   );
 }
 
-/** The end: what is strong, and what comes back when (the review dates of the answers). */
-function End({ data, say, comesBack, onMore, onOver, onClose }: { data: LessonData; say: Props["say"]; comesBack: Props["comesBack"]; onMore: Props["onMore"]; onOver: Props["onOver"]; onClose: Props["onClose"] }) {
+const HOW = { strong: "Strong", good: "Good", shaky: "Do this one again soon", skipped: "No questions answered" };
+/** The end: how each part went. No day is promised. */
+function End({ data, say, planned, onMore, onOver, onClose }: { data: LessonData; say: Props["say"]; planned: Props["planned"]; onMore: Props["onMore"]; onOver: Props["onOver"]; onClose: Props["onClose"] }) {
   const { course } = data;
-  const [back, setBack] = useState<{ all: string; of: string[] } | null>(null);
+  const [daily, setDaily] = useState(false);
   const told = useRef(false);
   const went = course.sections.map(wentOf);
   useEffect(() => {
-    void (comesBack?.() ?? Promise.resolve([])).catch(() => [] as (number | null)[]).then((due) => {
-      const now = Date.now();
-      // (what he says is about the parts that were hard, when there are any: one day, true for all of them)
-      const about = course.sections.flatMap((_, k) => (!went.includes("shaky") || went[k] === "shaky" ? [due[k] ?? null] : []));
-      const days = new Set(about.map((d) => (d ? whenBack(d, now) : "")));
-      const all = days.size === 1 ? [...days][0] : "";
-      setBack({ all, of: course.sections.map((_, k) => (due[k] ? whenBack(due[k]!, now) : "")) });
-      if (told.current) return;
-      told.current = true;
-      sfx.success();
-      void say(endWords(course, all), { full: true });
-    });
+    void planned?.().then(setDaily).catch(() => {});
+    if (told.current) return;
+    told.current = true;
+    sfx.success();
+    void say(endWords(course), { full: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const each = course.from.kind === "guide"; // (the parts of one topic come back together)
+  const each = course.from.kind === "guide"; // (the parts of one topic are practiced together)
   const weak = course.sections.filter((_, k) => went[k] === "shaky").map((s) => s.title);
   const one = course.from.title;
   return (
@@ -224,14 +218,11 @@ function End({ data, say, comesBack, onMore, onOver, onClose }: { data: LessonDa
           <li key={s.key} className={`ls-went--${went[k]}`}>
             <i aria-hidden />
             <span className="ls-went__t" title={s.title}>{s.title}</span>
-            <span className="ls-went__how">
-              {went[k] === "strong" ? "Strong" : went[k] === "shaky" ? "Worth another look" : "No questions answered"}
-              {each && back?.of[k] ? <em>back {back.of[k]}</em> : back && went[k] === "shaky" && <em>Do this one again soon</em>}
-            </span>
+            <span className="ls-went__how">{HOW[went[k]]}</span>
           </li>
         ))}
       </ul>
-      {!each && back?.all && <p className="em-line">I'll bring {one} back {/^(today|tomorrow)$/.test(back.all) ? back.all : `on ${back.all}`}, so it stays.</p>}
+      {daily && <p className="em-line">Your daily study picks up what's still shaky.</p>}
       <div className="sd-actions">
         <button className="kit-btn kit-btn--primary" onClick={() => onMore?.(`practice problems: ${each && weak.length ? weak.join(", ") : one}`, "practice")}>{weak.length ? "Practice what was hard" : "Practice it"}</button>
         {onClose && <button className="kit-btn" onClick={onClose}>Back to Study</button>}

@@ -1544,11 +1544,10 @@ body,
 .ls-went li { display: flex; align-items: baseline; gap: 11px; padding: 10px 0; font-size: 14px; line-height: 1.4; }
 .ls-went li + li { border-top: 1px solid rgba(255,255,255,0.07); }
 .ls-went i { flex: none; width: 8px; height: 8px; border-radius: 99px; background: rgba(255,255,255,0.25); transform: translateY(-1px); }
-.ls-went--strong i { background: #34d399; }
+.ls-went--strong i, .ls-went--good i { background: #34d399; }
 .ls-went--shaky i { background: #fbbf24; }
 .ls-went__t { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; color: #fff; }
 .ls-went__how { flex: none; max-width: 45%; text-align: right; font-size: 12.5px; color: rgba(255,255,255,0.65); }
-.ls-went__how em { display: block; font-style: normal; color: rgba(255,255,255,0.5); }
 .ls-card { display: flex; flex-direction: column; gap: 9px; padding: 14px 15px 15px; border-radius: 14px; background: linear-gradient(135deg, rgba(124,77,255,0.16), rgba(56,189,248,0.07)); }
 .ls-card .ls-line { margin-bottom: 3px; }
 .ls-card__of { font-size: 12px; font-weight: 600; color: #c4b5fd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
