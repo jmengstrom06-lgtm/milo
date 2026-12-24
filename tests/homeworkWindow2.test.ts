@@ -51,7 +51,8 @@ vi.mock("../src/main/focus", async (orig) => ({
 vi.mock("electron", async () => {
   const stub: any = await vi.importActual("./stubs/electron");
   const noop = stub.default;
-  type Pic = { w: number; h: number; d: Uint8Array };
+  type Pic = { w: number; h: number; d: Uint8Array; q?: unknown[] /* the questions that are in the picture */ };
+  let drawn: unknown[] | undefined; // (createFromBitmap gets them from the picture before)
   /** how bright each half of the screen is in the picture: all the fake AI needs to know what was dimmed */
   const halves = (p: Pic) =>
     [0, 1].map((half) => {
@@ -66,20 +67,21 @@ vi.mock("electron", async () => {
       const H = height ?? Math.round((p.h * width) / p.w);
       const d = new Uint8Array(width * H);
       for (let y = 0; y < H; y++) for (let x = 0; x < width; x++) d[y * width + x] = p.d[Math.floor((y * p.h) / H) * p.w + Math.floor((x * p.w) / width)];
-      return image({ w: width, h: H, d });
+      return image({ w: width, h: H, d, q: p.q });
     },
     crop: (r: Rect) => {
       const d = new Uint8Array(r.width * r.height);
       for (let y = 0; y < r.height; y++) for (let x = 0; x < r.width; x++) d[y * r.width + x] = p.d[(y + r.y) * p.w + x + r.x];
-      return image({ w: r.width, h: r.height, d });
+      return image({ w: r.width, h: r.height, d, q: p.q });
     },
     toBitmap: () => {
+      drawn = p.q;
       const b = Buffer.alloc(p.w * p.h * 4, 255);
       for (let i = 0; i < p.d.length; i++) b[i * 4] = b[i * 4 + 1] = b[i * 4 + 2] = p.d[i];
       return b;
     },
-    toJPEG: () => Buffer.from(JSON.stringify(halves(p))),
-    toPNG: () => Buffer.from(JSON.stringify(halves(p))),
+    toJPEG: () => Buffer.from(JSON.stringify({ halves: halves(p), q: p.q })),
+    toPNG: () => Buffer.from(JSON.stringify({ halves: halves(p), q: p.q })),
   });
   const display = () => ({ id: 1, bounds: { x: 0, y: 0, width: 800, height: 600 }, workArea: { x: 0, y: 24, width: 800, height: 576 }, scaleFactor: 1, size: { width: 800, height: 600 } });
   const app = new Proxy({}, {
@@ -88,7 +90,7 @@ vi.mock("electron", async () => {
   return {
     ...stub,
     app,
-    nativeImage: { createFromBitmap: (b: Buffer, o: { width: number; height: number }) => image({ w: o.width, h: o.height, d: Uint8Array.from({ length: o.width * o.height }, (_, i) => b[i * 4]) }) },
+    nativeImage: { createFromBitmap: (b: Buffer, o: { width: number; height: number }) => image({ w: o.width, h: o.height, d: Uint8Array.from({ length: o.width * o.height }, (_, i) => b[i * 4]), q: drawn }) },
     ipcMain: { handle: (c: string, f: unknown) => h.handlers.set(c, f), on: (c: string, f: unknown) => h.listeners.set(c, [...(h.listeners.get(c) ?? []), f]), once: () => {}, removeHandler: () => {}, removeAllListeners: () => {} },
     screen: { getPrimaryDisplay: display, getAllDisplays: () => [display()], getDisplayNearestPoint: display, getDisplayMatching: display, getCursorScreenPoint: () => ({ x: 795, y: 595 }), on: () => {} },
     desktopCapturer: { getSources: async () => [{ display_id: "1", thumbnail: image(h.frame!()) }] },
@@ -209,16 +211,17 @@ beforeEach(async () => {
   wheels = [];
   sent = [];
   aiArgs = [];
-  h.frame = draw;
+  h.frame = () => ({ ...draw(), q: questions() });
   h.onScroll = (x, y, dy) => {
     const p = panes.find((q) => !q.ghost && has(q.box, x, y));
     wheels.push({ x, y, dy, hit: p?.id ?? null });
     if (p && y >= p.box.y + BAR) p.pos = Math.max(0, Math.min(maxPos(p), p.pos + Math.round(dy)));
   };
   h.plan = async (b64: string, ...rest: unknown[]) => {
-    sent.push(JSON.parse(Buffer.from(b64, "base64").toString()));
+    const picture = JSON.parse(Buffer.from(b64, "base64").toString());
+    sent.push(picture.halves);
     aiArgs.push(rest.slice(0, 4));
-    return { ok: true, data: { more_below: true, questions: questions() } };
+    return { ok: true, data: { more_below: true, questions: picture.q } };
   };
 }, 60_000);
 
@@ -523,7 +526,7 @@ describe("R5", () => {
       h.listeners.get("milo:sweep-drop")!.forEach((f) => f({}, up.look)); // (looks are placed in order)
     }
     const s = await step(to);
-    h.plan = async () => ({ ok: true, data: { more_below: true, questions: [...questions(), CHAT_Q] } });
+    h.plan = async () => ({ ok: true, data: { more_below: true, questions: [...questions(), CHAT_Q] } }); // (nothing moves until it is read)
     const r = (await call("milo:sweep-read", s.look, "do it", "Jake")) as { ok: boolean; items: { answer: string }[] };
     expect(r.ok).toBe(true);
     expect(r.items.map((i) => i.answer)).toEqual(questions().map((q) => q.answer));

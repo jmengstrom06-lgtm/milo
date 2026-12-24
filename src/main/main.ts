@@ -69,7 +69,7 @@ import { askForecast, setFinalWeight } from "./grades";
 import { addScore, gradeNow, readSyllabus } from "./gradebook";
 import { liveDoc } from "./liveDoc";
 import { inArea } from "./sweepCore";
-import { chooseWindow, cut, middle, ownerOf, scrollSpot, seesTwo, visibleWindows, type Win } from "./runWindow";
+import { chooseWindow, cut, middle, questionOwner, scrollSpot, seesTwo, visibleWindows, type Win } from "./runWindow";
 import { PlaceMemory, type Place } from "./samePlace";
 import { areaPixels, moveOn, type Picture } from "./pageMove";
 import { SweepLooks } from "./sweepLooks";
@@ -2537,9 +2537,10 @@ async function doTask(task: string) {
 // The pictures stay in this Mac's memory and are dropped by a new run, Stop, or 2 minutes after the last look.
 const places = new PlaceMemory();
 type PlaceRun = { id: string; found: boolean; typed: boolean; over: AbortController /* cancels its first read when the run is over */; win: RunWindow | null };
-/** The window of a homework run, screen points: chosen in its first look (chooseFor), gone with the run. `id` null = nobody
- *  knows which windows there are; then `at` = over the questions, when they are not in the window he works in. */
-type RunWindow = { id: number | null; box: ScreenRect /* what is on this screen */; list: Win[] /* as last told */; ask: boolean /* again, before the next scroll */; at?: Point };
+/** The window of a homework run, screen points: chosen in its first look (chooseFor), gone with the run. `id` null = the list
+ *  of windows does not know it: then all is as if there was no list. `at` = over the questions, when they are not in the
+ *  window he works in and there is no list. */
+type RunWindow = { box: ScreenRect; at?: Point; id: number | null; listed?: ScreenRect /* its box in the list */; list: Win[] /* as last told */; ask: boolean /* wait for a new one before the first scroll */; asking?: Promise<void> | null };
 type Point = { x: number; y: number };
 let placeRun: PlaceRun | null = null;
 let placeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2678,47 +2679,58 @@ const runBox = (run: PlaceRun | null) => (pickedArea || !run?.win || run.win.id 
 const inWindow = (all: SweepItem[], win: ScreenRect | null, { bounds, pxPerPt }: Pick<Shot, "bounds" | "pxPerPt">, shrunk: number) => (win ? all.filter((q) => q?.box && inRegion(aiToScreen(q.box, bounds, shrunk * pxPerPt), win)) : all);
 
 /** The first look was read: choose the window. Returns the questions without those in other windows. `shrunk` = the AI's pixels
- *  per pixel of the picture, `front` = the window he worked in when the picture was taken. */
+ *  per pixel of the picture, `front` = the window he worked in when the picture was taken: it stays, unless the questions are
+ *  in another one. The list only corrects. */
 function chooseFor(run: PlaceRun, all: SweepItem[], { bounds, pxPerPt }: Shot, shrunk: number, list: Win[] | null, front: typeof workWindow): SweepItem[] {
   const k = shrunk * pxPerPt, boxes = all.filter((q) => q?.box && q.answer).map((q) => aiToScreen(q.box, bounds, k));
-  const seen = visibleWindows(list ?? [], bounds).map((v) => v.win);
-  const chosen = list && seesTwo(list, front?.box ?? null, bounds) ? chooseWindow(boxes, list, front?.app ?? "") : null;
-  const win = chosen ?? seen.find((w) => w.app === front?.app) ?? seen[0];
-  bb("sweep", "window", { windows: list?.length ?? null, window: chosen ? "questions" : win ? "front" : "unknown" });
-  if (list && win) run.win = { id: win.id, box: cut(win.box, bounds) ?? bounds, list, ask: true };
-  else if (front && boxes.filter((b) => !inRegion(b, front.box)).length > boxes.length / 2) {
+  const elsewhere = !!front && boxes.filter((b) => !inRegion(b, front.box)).length > boxes.length / 2;
+  const two = !!list && seesTwo(list, front?.box ?? null, bounds), chosen = two ? chooseWindow(boxes, list, front?.app ?? "") : null;
+  // his window in the list (one that nothing of can be reached there, though he works in it, is under something see-through)
+  const near = (a: ScreenRect, b: ScreenRect) => (["x", "y", "width", "height"] as const).every((side) => Math.abs(a[side] - b[side]) <= 4);
+  const his = front && list?.find((w) => w.app === front.app && near(w.box, front.box));
+  const known = his && list && scrollSpot(his.box, list, his.id) ? his : null;
+  // (his window is not in the list as he knows it, but the questions are in it: it stays)
+  const other = chosen && chosen !== his && (his || elsewhere || chosen.app !== front?.app) ? chosen : null;
+  bb("sweep", "window", { windows: list?.length ?? null, window: other ? "questions" : known ? "front" : "unknown" });
+  const win = other ?? known;
+  if (list && win) run.win = { id: win.id, box: (other && cut(other.box, bounds)) ?? front?.box ?? bounds, listed: win.box, list, ask: two };
+  else if (!list && elsewhere) {
     const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y));
     const over = { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x, height: Math.max(...boxes.map((b) => b.y + b.height)) - y };
     run.win = { id: null, box: bounds, list: [], ask: false, at: middle(over) };
   } else run.win = { id: null, box: front?.box ?? bounds, list: [], ask: false };
-  return list && chosen ? all.filter((q) => q?.box && ownerOf(middle(aiToScreen(q.box, bounds, k)), list) === chosen) : all;
+  return list && chosen ? all.filter((q) => q?.box && questionOwner(middle(aiToScreen(q.box, bounds, k)), list) === chosen) : all;
 }
 
+/** Ask for the windows again, never twice at a time. It lands in this run's own window: a late one changes no other run. */
+const askList = (win: RunWindow) => (win.asking ??= listWindows().then((list) => ((win.list = list ?? win.list), void (win.asking = null))));
 /** What scrolls, and where the pointer goes. In a run: in its window and nowhere else. null = that one is gone, or covered. */
-async function scrollSpotFor(run: PlaceRun | null, frame?: ScreenRect): Promise<{ area: ScreenRect; at: Point } | null> {
+function scrollSpotFor(run: PlaceRun | null, frame?: ScreenRect): { area: ScreenRect; at: Point } | null {
   const win = pickedArea ? null : run?.win, { bounds, workArea } = screen.getPrimaryDisplay();
   if (!win || win.id === null) {
     const area = scrollArea(run, frame);
     return { area, at: win?.at && inRegion({ ...win.at, width: 0, height: 0 }, area) ? win.at : middle(area) };
   }
-  if (win.ask) win.list = (await Promise.race([listWindows(), sleep(LIST_WAIT).then(() => null)])) ?? win.list;
-  const now = win.list.find((w) => w.id === win.id), box = now && cut(now.box, bounds);
-  if (box) win.box = box; // (it may have moved)
-  const spot = box ? scrollSpot(windowBox(run) ?? workArea, win.list, win.id, frame) : null;
-  win.ask = !spot;
-  return spot;
+  const now = win.list.find((w) => w.id === win.id)?.box, on = now && cut(now, bounds);
+  if (!on) return null;
+  if (!isDeepStrictEqual(now, win.listed)) (win.box = on), (win.listed = now); // (it moved)
+  return scrollSpot(windowBox(run) ?? workArea, win.list, win.id, frame);
 }
-/** Scroll there. It moved nothing: is the window still where it was? If not, once more where it is now. */
+/** Scroll there. The windows are asked for in the background, for the next time (only the first scroll beside another window
+ *  waits for them). It moved nothing: is the window still where it was? If not, once more where it is now. */
 async function scrollIn<R>(frame: ScreenRect | undefined, scroll: (area: ScreenRect, at: Point) => Promise<R>, still: (r: R) => boolean): Promise<R | { ok: false; text: string }> {
-  const run = placeRun, stopped = { ok: false as const, text: "Stopped." }; // (an old run never scrolls in a new one)
-  const spot = await scrollSpotFor(run, frame);
-  if (run !== placeRun) return stopped;
+  const run = placeRun, win = run?.win && run.win.id !== null && !pickedArea ? run.win : null;
+  const asked = win && askList(win);
+  if (win?.ask) {
+    win.ask = false;
+    await Promise.race([asked, sleep(LIST_WAIT)]);
+    if (run !== placeRun) return { ok: false, text: "Stopped." }; // (an old run never scrolls in a new one)
+  }
+  const spot = scrollSpotFor(run, frame);
   if (!spot) return LOST;
   const r = await scroll(spot.area, spot.at);
-  if (!run?.win || run.win.id === null || !still(r)) return r;
-  run.win.ask = true;
-  const now = await scrollSpotFor(run, frame);
-  if (run !== placeRun) return stopped;
+  if (!win || run !== placeRun || !still(r)) return r;
+  const now = scrollSpotFor(run, frame);
   if (!now) return LOST;
   return isDeepStrictEqual(now, spot) ? r : scroll(now.area, now.at);
 }
@@ -2908,6 +2920,7 @@ async function wheel(at: Point, dy: number): Promise<boolean> {
   return false;
 }
 ipcMain.handle("milo:scroll-page", (_e, frame?: ScreenRect, up?: boolean, once?: boolean) => {
+  const run = placeRun;
   const page = async (area: ScreenRect, at: Point) => {
     const before = await lookNow();
     if (!before.ok) return before;
@@ -2915,7 +2928,7 @@ ipcMain.handle("milo:scroll-page", (_e, frame?: ScreenRect, up?: boolean, once?:
     let native = true;
     const r = await moveOn(
       // tell the homework memory how the page moved: which way, how far (a Page Down: not known), and where in the picture
-      { look: () => lookNow(), wait: sleep, scroll: async (dy) => (native = await wheel(at, dy)), told: (by) => places.moved({ kind: up ? "up" : "down", ...(by === undefined ? {} : { by }), area: box(before.pic) }) },
+      { look: () => lookNow(), wait: sleep, scroll: async (dy) => (native = await wheel(at, dy)), told: (by) => places.moved({ kind: up ? "up" : "down", ...(by === undefined ? {} : { by }), area: box(before.pic) }), stopped: () => run !== placeRun },
       before.pic,
       area.height,
       box,
