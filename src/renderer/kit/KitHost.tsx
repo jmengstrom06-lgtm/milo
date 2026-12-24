@@ -134,7 +134,7 @@ const KitHost = forwardRef<KitHandle, {
   size: PanelSize;
   onSize: (s: PanelSize) => void;
   hover: (on: boolean) => void;
-  say: (t: string, opts?: { minMs?: number; /** all of it out loud, however long */ full?: boolean; /** of a lesson that Home base's card opened */ home?: boolean }) => Promise<void>;
+  say: (t: string, opts?: { minMs?: number; /** all of it out loud, however long */ full?: boolean }) => Promise<void>;
   setBubble: (t: string | null) => void;
   runTask: (task: string) => Promise<boolean>;
   onOpenChange: (app: KitApp | null) => void;
@@ -514,9 +514,7 @@ const KitHost = forwardRef<KitHandle, {
   // ---- lessons (LessonDeck.tsx; made and moved on in main/studyLessonIpc.ts)
   type Via = "button" | "home";
   /** Labels only. (App alone makes the shared call of the tools.) */
-  const lessonVia = useRef<Via>("button");
   const teaching = (via: Via, run: () => Promise<void>) => {
-    lessonVia.current = via;
     window.milo.log("kit", "teach_lesson", { via });
     void run();
   };
@@ -1042,7 +1040,7 @@ const KitHost = forwardRef<KitHandle, {
         key={study.id}
         ref={studyRef}
         data={lessonOf(study)}
-        say={(t, o) => p.say(t, lessonVia.current === "home" ? { ...o, home: true } : o)}
+        say={p.say}
         growing={study.growing}
         onProgress={(at) => {
           study.kept.progress = at;
@@ -1057,7 +1055,7 @@ const KitHost = forwardRef<KitHandle, {
         }}
         planned={() => window.milo.kit.studyLesson({ id: study.kept.libId ?? "", planned: true }).then((r) => r.ok && r.planned)}
         onMore={(r, m) => loadStudy(r, m, undefined, topicsOf(study.set, r))}
-        onOver={() => goLesson(study.kept.libId ?? "", true, lessonVia.current)}
+        onOver={() => goLesson(study.kept.libId ?? "", true)}
         onClose={() => {
           setStudy(null);
           setItem(null);
