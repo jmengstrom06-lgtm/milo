@@ -59,7 +59,7 @@ const writer = () => h.calls.filter((c) => (c.params.tools[0].input_schema.prope
 const index = (files: FileEntry[]) => cf.saveIndex({ v: 1, classId: ACCT, at: 1, more: 0, files } as ClassIndex);
 function map(...topics: [name: string, detail?: string][]) {
   saveMap({
-    v: 1, classId: ACCT, at: Date.now(), ask: "", files: [], news: [], newsAt: 0,
+    v: 1, classId: ACCT, confirmed: true, at: Date.now(), ask: "", files: [], news: [], newsAt: 0,
     exam: { name: "Exam 2", date: null, dateFrom: null, weight: null, units: [], unitWord: "Chapter", cumulative: false },
     topics: topics.map(([name, detail = ""]) => ({ key: topicKey(name), name, detail, units: [], said: { from: "syllabus", quote: name }, files: [], covered: false })),
   });

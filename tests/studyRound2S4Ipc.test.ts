@@ -75,11 +75,12 @@ function gate() {
   const held = new Promise<void>((r) => (free = r));
   return { held, free };
 }
-const map = () =>
+/** `confirmed`: the student said yes to what is on the exam. null: the map says nothing about it. */
+const map = (confirmed: boolean | null = true) =>
   saveMap({
-    v: 1, classId: ACCT, at: Date.now(), ask: "", files: [], news: [], newsAt: 0,
+    v: 1, classId: ACCT, ...(confirmed === null ? {} : { confirmed }), at: Date.now(), ask: "", files: [], news: [], newsAt: 0,
     exam: { name: "Exam 2", date: null, dateFrom: null, weight: null, units: [], unitWord: "Chapter", cumulative: false },
-    topics: [["Inventory cost flow", CH6], ["Bad debts", CH7]].map(([name, f]: any) => ({ key: topicKey(name), name, detail: "", units: [], said: { from: "syllabus", quote: name }, files: [{ key: f.key, title: f.title, label: f.title, pieces: f.pieces.map((p: any) => p.id) }], covered: true })) as any,
+    topics: [["Inventory cost flow", CH6], ["Bad debts", CH7]].map(([name, f]: any) => ({ key: topicKey(name), name, detail: "", units: [], said: { from: "syllabus", quote: name }, files: [{ key: f.key, title: f.title, url: f.url, label: f.title, pieces: f.pieces.map((p: any) => p.id) }], covered: true })) as any,
   });
 
 beforeAll(() => registerKit({ captureJpeg: async () => (h.shots++, SHOT), frontApp: async () => "", pressKeys: async () => {}, setOverlayFocusable: () => {} }));
@@ -289,5 +290,34 @@ describe("11. how many calls a set takes", () => {
   it("5 questions with nothing wrong: one write, one read, one judge", async () => {
     await study("practice test on inventory cost flow FIFO", 5, "test");
     expect([by("write").length, by("read").length, by("judge").length, h.calls.length]).toEqual([1, 1, 1, 3]);
+  });
+});
+
+describe("an exam map the student hasn't said yes to", () => {
+  const CHECK = "Check what's on your exam first.";
+  const maps: [string, boolean | null][] = [["confirmed: false", false], ["no confirmed at all", null]];
+  it.each(maps)("%s: asking for the whole exam gets the question, and no AI call", async (_n, confirmed) => {
+    map(confirmed);
+    for (const request of ["practice test", "my exam", "practice test for Exam 2"]) {
+      h.calls = [];
+      expect(await study(request, 8, "test"), request).toEqual({ ok: false, text: CHECK });
+      expect(h.calls, request).toEqual([]);
+    }
+  });
+  it.each(maps)("%s: a topic he taps or names goes ahead, from its pages", async (_n, confirmed) => {
+    map(confirmed);
+    for (const [request, extra] of [["practice problems: Bad debts", { topics: [topicKey("Bad debts")] }], ["quiz me on bad debts", undefined]] as const) {
+      h.calls = [];
+      const r = await study(request, 2, "practice", extra);
+      expect(r.ok, `${request} ${JSON.stringify(r)}`).toBe(true);
+      expect(writer(), request).toContain("Quillfish");
+      expect(writer(), request).not.toContain("Zebracorn");
+    }
+  });
+  it("once he has said yes, the whole exam goes ahead", async () => {
+    map(true);
+    expect((await study("practice test for Exam 2", 8, "test")).ok).toBe(true);
+    expect(writer()).toContain("Zebracorn");
+    expect(writer()).toContain("Quillfish");
   });
 });
