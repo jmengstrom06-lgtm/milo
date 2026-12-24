@@ -131,15 +131,15 @@ describe("which part is the student's process", () => {
   ])("an ordinary part: $heading / $goal", (x) => expect(asksOwnProcess(x)).toBe(false));
   it.each([
     p("Research Process Note", ""),
+    p("Part 8: Research process note (250 words)", "Close the journal."),
+    p("AI disclosure statement", "State the tools."),
     p("Procedure", "What you did, step by step."),
     p("Procedure: what you did", "Write it step by step."),
     p("My research process", "Explain where I searched."),
   ])("theirs: $heading / $goal", (x) => expect(asksOwnProcess(x)).toBe(true));
-  // (Dec 24, N3: nobody in it is "you" or "your", or a bare heading whose goal asks nothing of them; were "theirs")
+  // (Dec 24, N3: nobody in it is "you" or "your"; was "theirs")
   it.each([
-    p("AI disclosure statement", "State the tools."),
     p("Closing note", "A short note on how the sources were found and checked."),
-    p("Part 8: Research process note (250 words)", "Close the journal."),
   ])("not surely theirs: $heading / $goal", (x) => expect(asksOwnProcess(x)).toBe(false));
   it("a lab procedure gets its own question, not the one about sources", () => {
     const s = ownProcessSpec({ parts: [{ ...p("Procedure", "What you did, step by step."), words: 200, sources: 0, experience: false }], questions: [] as { id: string; question: string; hint: string; part: string }[] });
