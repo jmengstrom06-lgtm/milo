@@ -53,6 +53,17 @@ export function inTextCitations(text: string, style: Style, part = 0): Found[] {
   return out;
 }
 
+// The last word of a title or an idea, never a surname: "... Academy of Management Journal and Antoni (2004)".
+const TITLE_WORDS = new Set(
+  "journal review quarterly theory model framework study studies research report article handbook management psychology science sciences proceedings bulletin perspective perspectives hypothesis effect approach".split(" "),
+);
+/** "Journal and Antoni (2004)" cites Antoni (2004): the citation without the title's word. (pure) */
+function withoutTitleWord(f: Found): Found[] {
+  if (f.raw.startsWith("(") || !TITLE_WORDS.has(f.name)) return [f];
+  const raw = f.raw.replace(/^\S+\s+(?:&|and)\s+/, "");
+  return raw === f.raw ? [f] : inTextCitations(raw, "APA", f.part).map((y) => ({ ...y, end: f.end }));
+}
+
 /** Which sources are cited, and which citations match no source. (pure) */
 export function checkCitations(texts: string[], srcs: Pick<Source, "authors" | "year">[], style: Style): { cited: boolean[]; unknown: Found[] } {
   const all = texts.map(unhighlightProcess).join("\n"); // Milo's highlight notes aren't citations
@@ -66,7 +77,7 @@ export function checkCitations(texts: string[], srcs: Pick<Source, "authors" | "
       return f.year === "n.d." ? !s.year : String(s.year ?? "") === f.year.replace(/[a-z]$/, "");
     });
   // a repair note ("[CHECK: was (Soma, 2022); matched to ...]") names the old citation for the student; it isn't one
-  const found = texts.flatMap((t, i) => inTextCitations(t.replace(REPAIR_NOTE, (m) => " ".repeat(m.length)), style, i));
+  const found = texts.flatMap((t, i) => inTextCitations(t.replace(REPAIR_NOTE, (m) => " ".repeat(m.length)), style, i)).flatMap((f) => (known(f) ? [f] : withoutTitleWord(f)));
   // MLA: a lone capitalized word in parentheses is often not a citation ("(ASME)"); only flag ones that look like one
   const unknown = found.filter((f) => !known(f) && (style === "APA" || f.year === "page" || /et al\.| and /.test(f.raw)));
   return { cited, unknown };
