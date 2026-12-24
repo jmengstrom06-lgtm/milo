@@ -266,14 +266,14 @@ describe("the files of a topic", () => {
     expect([m.topics[0].covered, m.topics[0].files]).toEqual([false, []]);
   });
   it("notes and the student's own files count; an unreadable file never covers", () => {
-    const m = acct({ index: index({ title: "My notes", source: "note", text: "Merchandising: buy goods and sell them." }, { title: "Handout", source: "mine", text: "The allowance method for receivables." }, { title: "Cash and Bank Reconciliation scan", status: "unreadable", text: "" }) });
+    const m = acct({ index: index({ title: "My notes", source: "note", text: "Merchandising: buy goods and sell them." }, { title: "Handout", source: "mine", text: "Receivables and the allowance method: what is owed to us, less what we expect to lose." }, { title: "Cash and Bank Reconciliation scan", status: "unreadable", text: "" }) });
     expect(titles(m, "Merchandising")).toEqual(["My notes"]);
     expect(titles(m, "Receivables and the allowance method")).toEqual(["Handout"]);
     expect(topic(m, "Cash and bank reconciliations").covered).toBe(false);
     expect(m.files).toContain("note:My notes");
   });
   it("at most 4 files, at most 6 pieces each", () => {
-    const long = Array.from({ length: 12 }, (_, i) => `Part ${i}: merchandising. ${"goods bought and sold every day ".repeat(35)}`).join("\n\n");
+    const long = Array.from({ length: 12 }, (_, i) => `Merchandising is the buying and selling of goods, part ${i}. ${"goods bought and sold every day ".repeat(35)}`).join("\n\n");
     const m = acct({ index: index(...[1, 2, 3, 4, 5, 6].map((i) => ({ title: `Reading ${i}`, text: long }))) });
     const t = topic(m, "Merchandising");
     expect(t.files.length).toBeGreaterThan(0);
@@ -292,8 +292,8 @@ describe("the files of a topic", () => {
 });
 
 describe("news since last time", () => {
-  const A: F = { title: "Ch 6 Slides", text: "Inventory cost flow with FIFO and LIFO." };
-  const B: F = { title: "Ch 8 Slides", text: "Receivables and the allowance method." };
+  const A: F = { title: "Ch 6 Slides", text: "Inventory cost flow is the order in which costs leave, such as FIFO or LIFO." };
+  const B: F = { title: "Ch 8 Slides", text: "Receivables and the allowance method: what is owed to us, less what we expect to lose." };
   const first = () => acct({ index: index(A) }); // made on Monday Feb 22
   const later = (days: number, prev: ExamMap, o: Partial<MapInput> = {}) => acct({ now: NOW + days * DAY, index: index(A), prev, ...o });
 

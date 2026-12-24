@@ -270,7 +270,7 @@ describe("point 5: a list of topics is not material, and a passing word is not e
     expect(nothing(material(ECON, { title: "Week plan", text: "Week 5 elasticity. Week 6 consumer choice. Week 7 production costs." }))).toEqual([]);
   });
   it("real slides still count", () => {
-    const m = material(ECON, { title: "Elasticity slides", text: "Price elasticity of demand. Elasticity is the percent change in quantity over the percent change in price." }, { title: "Lecture 9", text: "A firm's production costs: fixed and variable. Production costs rise with output." });
+    const m = material(ECON, { title: "Elasticity slides", text: "Price elasticity of demand. Elasticity is the percent change in quantity over the percent change in price." }, { title: "Lecture 9", text: "Production costs are what a firm pays to make its goods, fixed and variable." });
     expect([m["Elasticity"], m["Production costs"], m["Perfect competition"]]).toEqual([["Elasticity slides"], ["Lecture 9"], []]);
   });
   const STATS = "Exam 2 covers regression, probability, and capital budgeting.";
@@ -278,7 +278,7 @@ describe("point 5: a list of topics is not material, and a passing word is not e
   it("a topic's words stand together, within 12 words", () => {
     const apart = `We raised capital for the shop. ${filler}. Then ${filler} we talked about budgeting.`;
     expect(material(STATS, { title: "Chapter notes", text: `${apart} ${filler}. ${apart}` })["Capital budgeting"]).toEqual([]);
-    expect(material(STATS, { title: "Chapter notes", text: "Capital budgeting ranks projects. In capital budgeting we discount cash flows." })["Capital budgeting"]).toEqual(["Chapter notes"]);
+    expect(material(STATS, { title: "Chapter notes", text: "Capital budgeting is how a firm ranks its long projects. In capital budgeting we discount cash flows." })["Capital budgeting"]).toEqual(["Chapter notes"]);
   });
   it("one mention of what comes later, or came before, does not count", () => {
     for (const s of [
@@ -291,7 +291,7 @@ describe("point 5: a list of topics is not material, and a passing word is not e
       "Last week was about regression.",
       "You saw regression in chapter 3.",
     ]) expect(material(STATS, { title: "Chapter 1 Slides", path: "Chapter 1", text: `Statistics is the science of data. ${s} Today: kinds of variables.` })["Regression"], s).toEqual([]);
-    expect(material(STATS, { title: "Chapter 1 Slides", text: "A regression line fits the points. The slope of a regression is its rate. We test whether the regression is useful." })["Regression"]).toEqual(["Chapter 1 Slides"]);
+    expect(material(STATS, { title: "Chapter 1 Slides", text: "Regression is a way to fit one line through the points." })["Regression"]).toEqual(["Chapter 1 Slides"]);
   });
 });
 

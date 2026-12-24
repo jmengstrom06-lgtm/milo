@@ -298,12 +298,14 @@ const nothing = (p: Part) => !p.topics.length && !p.units.length && !p.cumulativ
 
 // ---------- everything a text says about one exam ----------
 export type Statement = { quote: string; /** null: not understood */ read: Part | null; /** it names no content plainly ("will include 5 questions"): it only counts when nothing else is said */ weak: boolean };
-type Near = { said: Statement | null; left: number };
+type Near = { said: Statement | null; left: number; /** the sentence just before */ last: string; /** something else has been talked about since */ other: boolean };
 const CUE = new RegExp(String.raw`\bcover(?:s|ed|ing|age)?\b|\btopics?\b|\bfocus\w*|\bresponsible\b|\bcumulative\b|\bcomprehensive\b|\bemphas\w*|\b${WORD}\s*(?:\d|[ivx]+\b|one|two|three|four|five|six|seven|eight|nine|ten)|\bpp?\.\s*\d|\bpages\b|\bscope\b|\bsame as\b|\bpicks? up\b|\basks? about\b|\b(?:is|are|be) (?:on|over|about|mostly)\b(?!\s+(?:${DAYS}|${DAY}|the \d))`, "i");
 const WEAK = /\b(?:includ\w*|material|contents?|tests?|study)\b/i;
 /** What may follow an exam's line about calculators and seats, whatever "no" or "only" it has. */
 const RULES = /\b(?:calculators?|phones?|pencils?|pens?|notes?|note ?cards?|make-?ups?|late|laptops?|headphones|questions?|minutes|attempts?|book|seats?|cheat\w*|id|restroom|grade[sd]?|scores?|curve[sd]?|returned|room|browser|allowed|easy|hard|open|due)\b/i;
 const CONTENT = new RegExp(String.raw`\b${WORD}\s*\d|\bcover\w*|\binclud\w*|\btest(?:ed|able)\b|\bresponsible\b|\btopics?\b|\bskip\w*|\bon (?:it|the exam|the test|this exam|the midterm|the final)\b|\bfair game\b|\bstudy\b|\bneed to know\b|\b(?:worry|forget) about\b|\bproofs?\b|\b(?:drop|omit|ignore|remove|leave|pull|add|move)\w*\b`, "i");
+/** "may also include petty cash", "also has questions on ..." */
+const MORE = /\b(?:also|may|might|could|too)\b.*\b(?:includ\w*|cover\w*|ask\w*|test(?:s|ed)?|draw\w*|contain\w*|questions?|problems?|appear\w*|on)\b|\bpostponed\b/i;
 const PRONOUN = /^(?:it|this(?: exam| test)?|the (?:exam|test))\b\s*/i;
 const OPENS = new RegExp(String.raw`^(?:(?:covers|covering)\b|topics?\s*(?:covered\s*)?(?::|include\b|are\b)|material\s*:|it\s+(?:will\s+)?covers?\b)`, "i");
 /** An exam that is not what the sentence is about: "a review for Exam 2", "the week after Exam 2". */
@@ -322,7 +324,7 @@ function sentence(s: string, ms: Mention[], key: string): Statement | null {
   const k = ms.findIndex((m) => m.key === key);
   const m = ms[k];
   const before = s.slice(k ? ms[k - 1].end : 0, m.start);
-  const unclear = (): Statement | null => (CUE.test(s) ? { quote: s, read: null, weak: false } : WEAK.test(s) ? { quote: s, read: null, weak: true } : null);
+  const unclear = (): Statement | null => (CUE.test(s) ? { quote: s, read: null, weak: false } : WEAK.test(s) ? { quote: s, read: null, weak: !MORE.test(s) } : null);
   const heading = !k && HEADING.test(before);
   if (!heading) {
     if (/\b(?:on|for|from|of|in|to|into|with|by|at)\s+(?:the\s+)?$/i.test(before) || ASIDE.test(before)) {
@@ -402,12 +404,16 @@ export function statementsOf(text: string, key: string, about = false, any = abo
       const ms = mentions(s);
       const mine = ms.some((m) => m.key === key);
       let said: Statement | null = null;
-      if (mine) said = sentence(s, ms, key);
+      if (mine) {
+        said = sentence(s, ms, key);
+        // "It covers Chapters 5 to 7. Exam 2 has been postponed.": does it still?
+        if (!said && /\bpostponed\b/i.test(s) && out.some((x) => x.read)) said = { quote: beside(near?.last ?? s, s), read: null, weak: false };
+      }
       else if (ms.length && !(about && ms.every((m) => /^(?:exam|test)$/.test(m.key)))) {
         // about another exam ("Chapter 8 moves to Exam 3" is news for this one too)
         const was = near?.said?.read;
         near = null;
-        if (was && !/\bcover/i.test(s) && (speaksOf(s, was) || /\b(?:also|again|appear|return|come back)\b/i.test(s))) out.push({ quote: s, read: null, weak: false });
+        if (was && !/\bcover/i.test(s) && (speaksOf(s, was) || /\b(?:also|again|(?:re)?appear|return|come back|come up)\b/i.test(s))) out.push({ quote: s, read: null, weak: false });
         else if (any && CAUTION.test(s) && new RegExp(`\\b${WORD}\\s*\\d`, "i").test(s)) out.push({ quote: s, read: null, weak: false });
         continue;
       } else if ((near && near.left > 0) || about || (any && /\b(?:exam|test|midterm|final)\b/i.test(s))) {
@@ -425,10 +431,16 @@ export function statementsOf(text: string, key: string, about = false, any = abo
         const more = (/\bcovers?\b|\b(?:questions?|problems?|something) (?:on|about|from)\b/i.test(s) || (any && numbered)) && !OTHER.test(s);
         // right behind what is on it: a sentence that isn't about pencils and seats says something of that ("You choose two.")
         const behind = (si > 0 || MAY.test(s) || /\b(?:might|next|also|too)\b/i.test(s)) && !!near?.said?.read && !nothing(near.said.read) && (numbered || (!HARMLESS.test(s) && !RULES.test(s))) && !OTHER.test(s) && !((p) => p && nothing(p) && !p.open)(readPart(` ${s.replace(PRONOUN, "")}`, false));
-        const caution = more || behind || (!!near?.said?.read && speaksOf(s, near.said.read) && !OTHER.test(s)) || ((CAUTION.test(s) || MAY.test(s)) && CONTENT.test(s) && (!RULES.test(s) || numbered));
-        if (plain && (!nothing(plain) || plain.open)) said = { quote: s, read: plain, weak: false };
+        const caution = more || (PRONOUN.test(s) && MORE.test(s) && (!!near?.said?.read || about)) || behind || (!!near?.said?.read && speaksOf(s, near.said.read) && !OTHER.test(s)) || ((CAUTION.test(s) || MAY.test(s)) && CONTENT.test(s) && (!RULES.test(s) || numbered));
+        // "Exam 2 is on March 9. Homework 7 is due that day. It covers Chapter 9.": who knows what does
+        const lost = !about && !!near?.other;
+        if (plain && (!nothing(plain) || plain.open)) said = { quote: about ? s : beside(near?.last ?? s, s), read: lost ? null : plain, weak: false };
         else if (caution || (goes && !plain && CUE.test(s))) said = { quote: near?.said?.read ? beside(near.said.quote, s) : s, read: null, weak: false };
-        if (near) near.left--;
+        if (near) {
+          near.left--;
+          near.last = s;
+          if (!PRONOUN.test(s) && !OPENS.test(s) && !((p) => p && nothing(p))(readPart(` ${s}`, false))) near.other = true;
+        }
       } else continue;
       // "Exam 2 topics:" and the list below it
       if (said?.read?.open) {
@@ -443,7 +455,7 @@ export function statementsOf(text: string, key: string, about = false, any = abo
       const after = lines[li + 1];
       if (said?.read?.topics.some((t) => t.name) && (line.loose || (si === all.length - 1 && !/[.!?]$/.test(s) && !!after && !after.bullet && /^\p{Ll}/u.test(after.text)))) said = { ...said, read: null };
       if (said) out.push(said);
-      if (mine || (any && !near)) near = { said, left: 4 };
+      if (mine || (any && !near)) near = { said, left: 4, last: s, other: false };
       else if (said && near) near.said = said;
     }
   }
