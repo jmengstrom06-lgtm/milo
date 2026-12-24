@@ -55,7 +55,7 @@ export function sourceLine(m: ExamMap): string {
   return one ? `${day} ${quote}` : day && m.exam!.dateFrom === m.source.from ? `${day} ${quote}` : `${day}${day ? " " : ""}${fromLine(m.source.from)}: ${quote}`;
 }
 /** "Mentioned in: Week 12, Class agenda": files that only name the topic (what a screen reader hears of them). "" when there is none. */
-export const mentionedLine = (t: MapTopic): string => (t.covered || !t.mentioned?.length ? "" : `Mentioned in: ${t.mentioned.slice(0, 2).map((f) => f.title).join(", ")}${t.mentioned.length > 2 ? " and more" : ""}`);
+export const mentionedLine = (t: MapTopic): string => (!t.mentioned?.length ? "" : `${t.covered ? "Also mentioned" : "Mentioned"} in: ${t.mentioned.slice(0, 2).map((f) => f.title).join(", ")}${t.mentioned.length > 2 ? " and more" : ""}`);
 /** Who says the line Milo asks about, and that line. */
 export const hintLine = (h: { from: MapTopic["said"]["from"]; quote: string }): { who: string; quote: string } => ({ who: `${FROM[h.from]} says:`, quote: short(h.quote, 320) });
 /** The address a file opens at: only on the school's own D2L. Null: it doesn't open. */

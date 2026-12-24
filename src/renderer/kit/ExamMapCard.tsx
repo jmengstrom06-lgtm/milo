@@ -189,7 +189,7 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
         {topics.length > 0 && (
           <ul className="em-topics" aria-label={`What is on ${exam.name}`}>
             {topics.map((t) => (
-              <TopicRow key={t.key} t={t} site={r.site} off={map.blind === "off"} looking={unread} busy={reading} onStudy={() => onStudy(t)} onSkip={() => void say({ skip: [...r.skipped, t.key] })} onUse={(files) => void say({ uses: { [t.key]: files } })} />
+              <TopicRow key={t.key} t={t} site={r.site} off={map.blind === "off"} looking={unread} busy={reading} onStudy={() => onStudy(t)} onSkip={() => void say({ skip: [...r.skipped, t.key] })} onChoose={(uses, not) => void say({ uses: { [t.key]: uses }, not: { [t.key]: not } })} />
             ))}
           </ul>
         )}
@@ -249,12 +249,15 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
 }
 
 /** One topic: tap it to study it, tap a file to open it. */
-function TopicRow({ t, site, off, looking, busy, onStudy, onSkip, onUse }: { t: MapTopic; site: string; off: boolean; looking: boolean; busy: boolean; onStudy: () => void; onSkip: () => void; /** the files the student chose for this topic, all of them */ onUse: (files: string[]) => void }) {
+function TopicRow({ t, site, off, looking, busy, onStudy, onSkip, onChoose }: { t: MapTopic; site: string; off: boolean; looking: boolean; busy: boolean; onStudy: () => void; onSkip: () => void; /** the files the student chose for this topic, and those he took off: all of them */ onChoose: (uses: string[], not: string[]) => void }) {
   const [more, setMore] = useState(false);
   const good = t.files.filter((f) => f.pieces.length);
   const list = good.length ? good : t.files;
   const chosen = t.files.filter((f) => f.used).map((f) => f.key);
-  const named = looking || t.covered ? [] : t.mentioned ?? [];
+  const taken = t.not ?? [];
+  const use = (key: string) => onChoose([...chosen, key], taken.filter((k) => k !== key));
+  const drop = (key: string) => onChoose(chosen.filter((k) => k !== key), [...taken, key]);
+  const named = looking ? [] : t.mentioned ?? [];
   const gap = !off && !looking && !t.covered;
   return (
     <li className={`em-topic ${t.covered ? "em-topic--on" : ""}`}>
@@ -269,7 +272,7 @@ function TopicRow({ t, site, off, looking, busy, onStudy, onSkip, onUse }: { t: 
             <i className="em-bone em-bone--file" aria-hidden />
           ) : list.length ? (
             <>
-              {(more ? list : list.slice(0, 1)).map((f) => <FileName key={f.key} f={f} site={site} onDrop={f.used ? () => onUse(chosen.filter((k) => k !== f.key)) : undefined} />)}
+              {(more ? list : list.slice(0, 1)).map((f) => <FileName key={f.key} f={f} site={site} onDrop={looking ? undefined : () => drop(f.key)} />)}
               {!more && list.length > 1 && <button className="em-quiet" onClick={() => setMore(true)} aria-label={`Show ${list.length - 1} more files for ${t.name}`}>{list.length - 1} more</button>}
             </>
           ) : (
@@ -278,11 +281,11 @@ function TopicRow({ t, site, off, looking, busy, onStudy, onSkip, onUse }: { t: 
           {(more ? named : named.slice(0, 1)).map((f, i) => (
             <span key={f.key} className="em-named">
               <span className="em-where">
-                {i === 0 && <span className="em-none">Mentioned in:</span>}
+                {i === 0 && <span className="em-none">{t.covered ? "Also mentioned in:" : "Mentioned in:"}</span>}
                 <FileName f={{ ...f, pieces: ["-"] }} site={site} />
                 {!more && named.length > 1 && <button className="em-quiet em-rest" onClick={() => setMore(true)} aria-label={`Show ${named.length - 1} more files that mention ${t.name}`}>{named.length - 1} more</button>}
               </span>
-              <button className="em-use" onClick={() => onUse([...chosen, f.key])} aria-label={`Use ${f.title} for ${t.name}`}>Use it</button>
+              <button className="em-use" onClick={() => use(f.key)} aria-label={`Use ${f.title} for ${t.name}`}>Use it</button>
             </span>
           ))}
           {gap && <button className="em-quiet em-skip" onClick={onSkip} aria-label={`Skip ${t.name}`}>Skip</button>}

@@ -34,7 +34,7 @@ const FROM = ["syllabus", "quiz", "calendar", "announcement", "file", "student"]
 const isSaid = (s: any) => !!s && FROM.includes(s.from) && text(s.quote);
 const isExam = (e: any) => text(e.name) && day(e.date) && (e.dateFrom === null || FROM.includes(e.dateFrom)) && (e.weight === null || number(e.weight)) && numbers(e.units) && text(e.unitWord) && typeof e.cumulative === "boolean" && (e.label === undefined || text(e.label)) && (e.d2l === undefined || day(e.d2l));
 const isStands = (s: any) => !!s && text(s.read) && text(s.line) && list(s.heard, text) && text(s.day);
-const isTopic = (t: any) => (t.mentioned === undefined || list(t.mentioned, (f) => text(f.key) && text(f.title) && text(f.url))) && text(t.key) && text(t.name) && text(t.detail) && numbers(t.units) && isSaid(t.said) && typeof t.covered === "boolean" && list(t.files, (f) => text(f.key) && text(f.title) && text(f.url) && list(f.pieces, text) && [undefined, true].includes(f.used));
+const isTopic = (t: any) => (t.not === undefined || list(t.not, text)) && (t.mentioned === undefined || list(t.mentioned, (f) => text(f.key) && text(f.title) && text(f.url))) && text(t.key) && text(t.name) && text(t.detail) && numbers(t.units) && isSaid(t.said) && typeof t.covered === "boolean" && list(t.files, (f) => text(f.key) && text(f.title) && text(f.url) && list(f.pieces, text) && [undefined, true].includes(f.used));
 const isMap = (m: any): m is ExamMap =>
   !!m && m.v === 1 && text(m.classId) && number(m.at) && number(m.newsAt) && ["", "exam", "date", "chapters"].includes(m.ask) && [undefined, "off", "unread"].includes(m.blind) && list(m.files, text) && list(m.news, text) && list(m.topics, isTopic) && (m.exam === null || (!!m.exam && isExam(m.exam))) && (!m.hint || (isSaid(m.hint) && text(m.hint.guess))) && (!m.source || isSaid(m.source)) && [undefined, true, false].includes(m.confirmed) && [undefined, true, false].includes(m.dayOk) && (!m.day || isSaid(m.day)) && (m.stands === undefined || isStands(m.stands));
 const isSources = (s: any): s is Sources =>
@@ -48,6 +48,7 @@ function saidOf(x: unknown): StudentSaid {
   for (const k of ["exam", "date", "covers"] as const) if (text(s[k])) out[k] = s[k];
   if (list(s.skip, text)) out.skip = s.skip as string[];
   if (isUses(s.uses)) out.uses = s.uses;
+  if (isUses(s.not)) out.not = s.not;
   if (s.ok === true) out.ok = true;
   if (s.dayOk === true) out.dayOk = true;
   if (isStands(s.since)) out.since = s.since as StudentSaid["since"];
@@ -83,12 +84,12 @@ const examOf = (m: ExamMap | null) => (m?.exam ? examKey(m.exam.name) : "");
 
 /** Its files were turned off: no name and no piece of them stays in the map. */
 export function forgetMapFiles(classId: string): void {
-  // (a file he chose is kept by its address, and that has its name)
-  const { uses, ...said } = loadSaid(classId);
-  if (uses) keep(classId, { said });
+  // (a file he chose or took off is kept by its address, and that has its name)
+  const { uses, not, ...said } = loadSaid(classId);
+  if (uses || not) keep(classId, { said });
   const m = loadMap(classId);
   if (!m) return;
-  saveMap({ ...m, topics: m.topics.filter((t) => t.said.from !== "file").map((t) => ({ ...t, files: [], covered: false, mentioned: [] })), files: [], news: [], newsAt: 0, blind: "off" });
+  saveMap({ ...m, topics: m.topics.filter((t) => t.said.from !== "file").map((t) => ({ ...t, files: [], covered: false, mentioned: [], not: [] })), files: [], news: [], newsAt: 0, blind: "off" });
   make(classId, "off"); // (a chapter that a folder gave its name is a number again)
 }
 onFilesOff(forgetMapFiles);

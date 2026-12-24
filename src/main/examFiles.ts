@@ -1,6 +1,7 @@
 // Which of a class's files are material for a topic. Pure. Milo never decides that from what a page says: a file is
-// material when it is named after the topic, or when the student chose it (added it, or tapped "Use it"). Every other file
-// that names the topic is only somewhere it is mentioned.
+// material when it is named after the topic with nothing in its title that Milo doesn't understand ("Inventory Slides", not
+// "Inventory Essay"), or when the student chose it (added it, or tapped "Use it"). The student's no takes any of them off.
+// Every other file that names the topic is only somewhere it is mentioned.
 import { unitsIn } from "./examCovers";
 import { terms, type ClassIndex, type FileEntry, type Piece } from "./materialIndex";
 
@@ -8,9 +9,6 @@ type Name = { key: string; title: string; url: string };
 /** pieces: ids, best first, at most 6. None: a file Milo can't read. used: the student tapped "Use it". */
 export type MapFile = Name & { pieces: string[]; used?: true };
 type Topic = { key?: string; name: string; detail: string; units: number[] };
-
-/** Course work, or a file about the course: whatever its name says, it isn't what one studies the topic from. */
-const NOT_IT = /\b(?:quiz(?:zes)?|home ?works?|hw|assignments?|problem sets?|worksheets?|pre-?labs?|labs?|laboratory|recitations?|discussions?|projects?|guidelines|rubrics?|checklists?|reflections?|tips|to[- ]?dos?|reminders?|schedule|calendar|syllabus|syllabi|at a glance|by week|welcome|office hours|important dates|information|info|about (?:this|the) (?:course|class)|agenda|reading list|readings|outline|plan|overview|objectives?|goals)\b/i;
 
 const stems = new Map<string, string>();
 const stem = (w: string) => {
@@ -27,10 +25,29 @@ type Want = { stems: string[]; need: number; /** what each word's text must have
 /** All the words of its name, or all but one when there are four or more. */
 function wantOf(name: string): Want {
   const all = [...new Set(terms(name))];
-  // (a stem and its words are the same up to the last letter or two: "strategy", "strategies")
-  return { stems: all, need: all.length >= 4 ? all.length - 1 : all.length, marks: all.map((s) => s.slice(0, Math.max(2, s.length - 1))) };
+  // (the longest first: "cycle" leads to fewer places than "cell"; a stem and its words are the same up to the last letter or two: "strategy", "strategies")
+  return { stems: all, need: all.length >= 4 ? all.length - 1 : all.length, marks: all.map((s) => s.slice(0, Math.max(2, s.length - 1))).sort((a, b) => b.length - a.length) };
 }
 const has = (words: string[], w: Want) => w.need > 0 && w.stems.filter((s) => words.includes(s)).length >= w.need;
+/** What a file to study from is called, beside its topic. */
+const KIND = "slides?|decks?|powerpoints?|pptx?|pdf|docx?|html?|notes?|lectures?|handouts?|readings?|textbooks?|guides?|study|review|references?|formulas?|sheets?|cheat|summary|summaries|introduction|intro|basics|examples?|worked|explained";
+const PLACE = String.raw`chapters?|chs?|units?|modules?|weeks?|parts?|sections?|class|[ivx]{1,4}|\d+|st|nd|rd|th|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?:mon|tues|wednes|thurs|fri|satur|sun)day`;
+const SMALL = "and|or|the|an?|of|to|for|in|on|with|by|from|at|my|your|our";
+const TEACHES = new RegExp(`^(?:${KIND}|${PLACE}|${SMALL})$`);
+const SAYS_KIND = new RegExp(`\\b(?:${KIND})\\b`, "i");
+/** Is every word of it a teaching word, a number, a small word, or one of these? */
+const understood = (text: string, known: string[]) => (text.toLowerCase().match(/\p{L}+(?:['’]\p{L}+)*|\p{N}+/gu) ?? []).every((w) => TEACHES.test(w) || known.includes(stem(w)));
+/** "Week 6: Pricing and Channels", in its two halves. Null: it has no such form. */
+const halves = (title: string) => /^([^:–—-]+?)\s*(?::|–|—|\s-)\s+(.+)$/u.exec(title.trim());
+/** Is this the title of something that teaches these topics? ("Ch 6 Slides: Cost Flow Assumptions" says so itself.) */
+const teaches = (title: string, known: string[]) => {
+  if (understood(title, known)) return /[\p{L}\p{N}]/u.test(title);
+  const h = halves(title);
+  return !!h && understood(h[1], known) && SAYS_KIND.test(h[1]);
+};
+/** Does one item of this list ("Pricing and Channels", "Bits, Bytes and Bandwidth") hold the topic, and nothing strange? */
+const inList = (list: string, w: Want, known: string[]) => list.split(/,|&|\band\b/i).some((x) => has(stemsOf(x), w) && understood(x, known));
+
 /** The words of a topic stand together when they are this near, in one sentence. */
 const NEAR = 90;
 const ENDS = /[.!?]\s|\n\s*\n/;
@@ -67,27 +84,48 @@ function count(p: Piece, name: string, w: Want): number {
 }
 
 export type FilesOf = { files: MapFile[]; covered: boolean; mentioned: Name[] };
+/** The student's own yes and no: { topic key: [file keys] }. */
+export type Chosen = Record<string, string[]>;
 /** The files of every topic of an exam, best first, at most 4 each, and up to 3 that only name it. `uses`: the files the
- *  student chose for a topic. `covered`: at least one of the files is material and Milo can read it. (pure) */
-export function filesOf(topics: Topic[], unitWord: string, ix: ClassIndex, uses: Record<string, string[]> = {}): FilesOf[] {
+ *  student chose for a topic, `not`: those he took off. `covered`: one of the files is material and Milo can read it. (pure) */
+export function filesOf(topics: Topic[], unitWord: string, ix: ClassIndex, uses: Chosen = {}, not: Chosen = {}): FilesOf[] {
   // ("Chapter 5" by itself has no words to look for: only its own files are its)
   const want = topics.map((t) => wantOf(t.units.length && unitsIn(t.name).length ? "" : t.name));
+  const parts = topics.map((t) => t.detail.split(/[,;]/).map(wantOf).filter((w) => w.need));
   const hits: { f: FileEntry; ok: boolean; score: number; pieces: string[]; used: boolean }[][] = topics.map(() => []);
   const only: { f: FileEntry; score: number }[][] = topics.map(() => []);
+  const says = (of: Chosen, t: Topic, f: FileEntry) => !!t.key && Object.hasOwn(of, t.key) && of[t.key].includes(f.key);
   for (const f of ix.files) {
     if (f.source === "syllabus") continue;
-    const work = NOT_IT.test(f.title);
-    const title = [...stemsOf(f.title), ...stemsOf(f.path)];
-    const own = unitWord ? [f.title, f.path].map((s) => unitsIn(s).find((u) => u.word === unitWord)).find(Boolean) : undefined;
+    const title = stemsOf(f.title);
+    const both = [...title, ...stemsOf(f.path)];
+    // (other topics of the exam in a title are no strange words)
+    const others = want.flatMap((w) => (has(title, w) ? w.stems : []));
+    const plain = teaches(f.title, others);
+    const unit = (s: string) => (unitWord ? unitsIn(s).find((u) => u.word === unitWord) : undefined);
+    const own = unit(f.title) ?? unit(f.path);
     topics.forEach((t, k) => {
-      const at = f.pieces.map((p) => ({ id: p.id, n: count(p, t.name, want[k]) })).filter((p) => p.n);
+      const w = want[k];
+      const at = f.pieces.map((p) => ({ id: p.id, n: count(p, t.name, w) })).filter((p) => p.n);
       const times = at.reduce((n, p) => n + p.n, 0);
-      const used = !!t.key && Object.hasOwn(uses, t.key) && uses[t.key].includes(f.key);
-      // a chapter's own files are its material; another chapter's are not, whatever words they share
-      const named = !work && (t.units.length && own ? own.units.some((u) => t.units.includes(u)) : has(title, want[k]));
-      if (!used && !named && !(f.source === "mine" && (times || has(title, want[k])))) return void (times && only[k].push({ f, score: work ? times - 1e6 : times }));
+      const known = [...others, ...w.stems];
+      const half = halves(f.title);
+      const named = has(title, w);
+      const byName =
+        t.units.length && own // a chapter's own files are its material; another chapter's are not, whatever words they share
+          ? own.units.some((u) => t.units.includes(u)) && (plain || teaches(f.title, known))
+          : named
+            ? understood(f.title, known) || (!!half && understood(half[1], known) && inList(half[2], w, known))
+            : has(both, w) && (teaches(f.title, known) || parts[k].some((d) => inList(f.title, d, [...known, ...d.stems])));
+      const used = says(uses, t, f);
+      const its = used || (!says(not, t, f) && (byName || (f.source === "mine" && (times > 0 || named))));
+      if (!its) {
+        const near = times + (named || byName || (t.units.length && unit(f.title)?.units.some((u) => t.units.includes(u))) ? 1 : 0);
+        // (a title that names it and still isn't its material is most often course work)
+        return void (near && only[k].push({ f, score: near + (plain ? 1e6 : named ? -1e6 : 0) }));
+      }
       const ids = at.sort((a, b) => b.n - a.n).map((p) => p.id);
-      hits[k].push({ f, used, ok: f.status === "ok" && f.pieces.length > 0, score: (used ? 1e6 : named ? 1e5 : 0) + times, pieces: (ids.length ? ids : f.pieces.map((p) => p.id)).slice(0, 6) });
+      hits[k].push({ f, used, ok: f.status === "ok" && f.pieces.length > 0, score: (used ? 1e6 : byName ? 1e5 : 0) + times, pieces: (ids.length ? ids : f.pieces.map((p) => p.id)).slice(0, 6) });
     });
   }
   const name = ({ key, title, url }: FileEntry): Name => ({ key, title, url });
