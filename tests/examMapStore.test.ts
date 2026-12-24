@@ -35,7 +35,7 @@ vi.mock("../src/main/d2l", async () => {
   return {
     ...((await vi.importActual("../src/main/d2l")) as object),
     courses: async () => (ask("courses"), [COURSE]),
-    contentTopics: async () => (ask("topics"), [...h.files].map(([url, f]) => ({ Title: f.title, Url: url, TypeIdentifier: "File", path: "Unit", LastModifiedDate: "2027-02-01T00:00:00.000Z" }))),
+    contentTopics: async () => (ask("topics"), [...h.files].map(([url, f]) => ({ Title: f.title, Url: url, TypeIdentifier: "File", path: "Inventory cost flow", LastModifiedDate: "2027-02-01T00:00:00.000Z" }))),
     fileBase64: async (_p: string, url: string) => (ask("file"), h.files.has(url) ? Buffer.from(h.files.get(url)!.text).toString("base64") : null),
     calendarDue: async () => (ask("calendar"), [{ title: "Exam 1", courseId: 1111, course: "", end: "2027-02-25T15:30:00.000Z", kind: "exam" }, { title: "Exam 2", courseId: 1111, course: "", end: "2027-03-03T15:30:00.000Z", kind: "exam" }]),
     d2lGet: async (_p: string, url: string) => (ask("get"), grades(url)),

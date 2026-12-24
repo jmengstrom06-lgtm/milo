@@ -100,11 +100,14 @@ const TRUTH: Record<string, Truth> = {
       ["Segmentation, targeting, positioning", ["Week 4: Segmentation, Targeting, Positioning"]],
       ["Consumer behavior", []],
       ["Pricing", ["Week 6: Pricing and Channels"]],
-      ["Channel margins", ["Week 6: Pricing and Channels"]],
-      ["Break-even", ["Week 6: Pricing and Channels"]],
+      // (the title does not have "margins" either, so by the same rule it is only mentioned there)
+      ["Channel margins", []],
+      // on purpose (S3, "Material, final rule"): no file is named after it, so Week 6 is only "Mentioned in".
+      // The spec says MARK then has 4 of 6; its own NAME rule gives 3 ("Channel margins" below), and that is tested.
+      ["Break-even", []],
       ["Customer lifetime value", ["Week 7: Customer Lifetime Value"]],
     ],
-    line: "5 of 6 topics have material.",
+    line: "3 of 6 topics have material.",
   },
   INSC: {
     exam: /^Midterm( Exam)?$/,

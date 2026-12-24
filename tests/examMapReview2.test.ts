@@ -304,9 +304,11 @@ const NOTES: F = {
 };
 
 describe("point 7: no file is put under a topic it is not about", () => {
-  it("real notes, a title that names the topic and a file of the chapter count", () => {
-    expect(found(ACCT, NOTES)).toEqual({ [INV]: ["Unit 2 Notes"], [MER]: ["Unit 2 Notes"], [CASH]: ["Unit 2 Notes"], [REC]: ["Unit 2 Notes"] });
-    expect(found(ACCT, { title: "Receivables Worksheet", text: "Problem 1. Compute the ending balance. Problem 2. Prepare the entry." })[REC]).toEqual(["Receivables Worksheet"]);
+  it("only a title that names the topic or a file of the chapter counts, never course work", () => {
+    expect(listed(ACCT, NOTES)).toEqual([]);
+    const text = "Problem 1. Compute the ending balance. Problem 2. Prepare the entry.";
+    expect(found(ACCT, { title: "Receivables Slides", text })[REC]).toEqual(["Receivables Slides"]);
+    expect(found(ACCT, { title: "Receivables Worksheet", text })[REC]).toEqual([]);
     const m = found("Exam 2 covers Chapter 5 (Elasticity) and Chapter 6 (Consumer Choice).", { title: "Chapter 4 Slides: Supply and Demand", text: "Later, in Chapter 5, we will see that elasticity measures how consumers respond. Consumer choice comes later too." }, { title: "Chapter 5 Slides", text: "Price elasticity of demand is the percent change in quantity over percent change in price." });
     expect(m).toEqual({ Elasticity: ["Chapter 5 Slides"], "Consumer Choice": [] });
   });
@@ -333,12 +335,6 @@ describe("point 7: no file is put under a topic it is not about", () => {
       expect(listed(ACCT, f).filter((x) => !(f.status && x.startsWith(REC))), f.title).toEqual([]);
     expect(examMap(input({ ...S(ACCT), index: index([{ title: "Receivables Scan", text: "", status: "unreadable" }]) })).topics.every((t) => !t.covered)).toBe(true);
     expect(listed("Exam 2 covers memory, learning, and cognition.", { title: "Sensation and Perception Slides", text: "Learning goals for today: describe transduction and absolute thresholds. Sensation is detecting energy." }, { title: "Group Project Guide", text: "Each group keeps a shared memory stick. Good teams keep learning from each other." })).toEqual([]);
-  });
-  // (review round 3: counting mentions is gone)
-  it("naming it, however often, is only a mention; a sentence that says what it is makes material", () => {
-    const named = { title: "Lecture 4", text: "We looked at receivables today. The clerk records receivables. Old receivables are written off." };
-    expect(found(ACCT, named)[REC]).toEqual([]);
-    expect(found(ACCT, { ...named, text: `${named.text} Receivables are the amounts customers still owe us.` })[REC]).toEqual(["Lecture 4"]);
   });
   it("the card says a topic was not found, not that there is nothing", () => {
     const card = fs.readFileSync(path.resolve(__dirname, "../src/renderer/kit/ExamMapCard.tsx"), "utf8");
