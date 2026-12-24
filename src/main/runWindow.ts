@@ -69,12 +69,16 @@ export function seesTwo(list: Win[] | null, front: Rect | null, screen: Rect): b
   return visibleWindows(list, screen).length > 1;
 }
 
-/** The window with most of the questions (by the middle of each box). A tie: the one of the app `front`, then the frontmost. */
+/** Apps whose numbered lines are no homework (the whole name). */
+const CHAT = /^(claude|chatgpt|messages|slack|discord|whatsapp|telegram|signal|messenger|microsoft teams|msteams|mail|microsoft outlook|spark|terminal|iterm2)$/i;
+
+/** The window with the homework, by the middle of each question's box. A chat only when no other window has a question. The
+ *  app `front` keeps its window as soon as that holds one: he works there. Else most questions; a tie: the frontmost. */
 export function chooseWindow(questions: Rect[], list: Win[], front: string): Win | null {
-  const owners = questions.map((q) => questionOwner(middle(q), list));
-  const votes = (w: Win) => owners.filter((o) => o === w).length;
-  const most = Math.max(1, ...list.map(votes)), best = list.filter((w) => votes(w) === most);
-  return best.find((w) => w.app === front) ?? best[0] ?? null;
+  const owners = questions.map((q) => questionOwner(middle(q), list)), votes = (w: Win) => owners.filter((o) => o === w).length;
+  const most = (all: Win[]) => all.reduce<Win | null>((best, w) => (!best || votes(w) > votes(best) ? w : best), null);
+  const asked = list.filter(votes), work = asked.filter((w) => !CHAT.test(w.app.trim())), from = work.length ? work : asked;
+  return most(from.filter((w) => w.app === front)) ?? most(from);
 }
 
 /** What scrolls in the window `id` (its box is `win`), and where the pointer goes: the middle, or the nearest place where no
