@@ -62,8 +62,8 @@ const CHARS = 20_000;
 const ASKING =
   /\b(quiz(zes)?|tests?|drill|teach|help|show|give|make|create|write|build|want|need|try|let|start|practi[cs]e|study(ing)?|review|prep(are)?|learn|understand|go over|walk|step by step|flash ?cards?|cards?|problems?|questions?|examples?|worked|exams?|midterms?|finals?|mock|set|mix|more|another|some|few|easy|easier|simpler|hard|harder|tougher|like|class(es)?|course|slides?|lectures?|notes?|reading|pdf|file|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\b/gi;
 
-/** Does the request name nothing it is about ("make me a practice test")? (pure) */
-export const asksOnly = (request: string): boolean => !coverage(request) && !terms(request.replace(ASKING, " ")).some((w) => !/^\d+$/.test(w));
+/** Does the request name nothing it is about ("make me a practice test", "quiz me on this week")? (pure) */
+export const asksOnly = (request: string): boolean => !coverage(request) && !terms(request.replace(ASKING, " ").replace(/\b(?:this|past|last|next) (?:week|month|semester|term|year)(?:['’]?s)?\b/gi, " ")).some((w) => !/^\d+$/.test(w));
 
 /** The pieces that are about these words, best first. Pages that only share a stray word with what was asked (`name`) are
  *  not about it: then there is no material, and the set says it is general. */
@@ -274,7 +274,7 @@ function gate(n: number) {
  *  questions), its numbers, and every "not". */
 type Gist = { words: Set<string>; asks: Set<string>; hard: string; said: string; answer: Set<string> };
 const NOT = /^(?:not|no|never|without|except|non|isnt|arent|doesnt|dont|cannot|cant)$/;
-const contentWords = (s: string) => topicKey(s.normalize("NFKC").replace(/['’]/g, "")).split(" ").flatMap((w) => (NOT.test(w) ? [w] : terms(w).length ? terms(w) : w.length === 1 && w !== "a" ? [w] : []));
+const contentWords = (s: string) => s.normalize("NFKC").toLowerCase().replace(/['’]/g, "").split(/[^\p{L}\p{N}+#]+/u).filter(Boolean).flatMap((w) => (NOT.test(w) ? [w] : terms(w).length ? terms(w) : w.length === 1 && w !== "a" ? [w] : []));
 function gistOf(prompt: string, answer = ""): Gist {
   const words = contentWords(prompt.slice(0, TOO_LONG));
   const last = prompt.slice(-600).split(/\n+|(?<=[.?!])\s+/).map(contentWords).filter((w) => w.length > 1).pop();

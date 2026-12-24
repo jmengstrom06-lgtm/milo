@@ -18,15 +18,16 @@ import { within } from "./verify";
 /** The longest the student waits for one step of the AI. A check that takes longer did not come: the item says it was
  *  not double-checked. */
 const STEP_MS = 30_000;
-/** One writer for up to 6 questions, two for up to 12, then one for every 8: each is a call that carries the pages. */
-const writersFor = (count: number) => (count <= 6 ? 1 : count <= 12 ? 2 : Math.ceil(count / 8));
+/** Practice: two writers from 4 questions up, so the first two are there soon. A set that opens whole: from 7 up. Past 12,
+ *  one for every 8. (Each is a call that carries the pages.) */
+const writersFor = (count: number, mode: Mode) => (count < (mode === "practice" ? 4 : 7) ? 1 : count <= 12 ? 2 : Math.ceil(count / 8));
 /** A writer of many questions needs longer than one step gets. */
 const writeMs = (count: number) => Math.max(STEP_MS, 5000 * count);
 
 /** One set, several writers at once when it is big. In a practice set the first one makes only a few, so the student can
  *  start long before the last question is there. Each gets pages of its own when there are enough. (pure) */
 export function shares(q: WriteAsk): (WriteAsk & { share?: { n: number; of: number } })[] {
-  const of = writersFor(q.count);
+  const of = writersFor(q.count, q.mode);
   if (of === 1) return [q];
   const lead = q.mode === "practice" ? Math.max(2, q.count - 8 * (of - 1)) : Math.ceil(q.count / of);
   const rest = q.count - lead;
@@ -91,20 +92,23 @@ const SMALL = new Set(["the", "a", "an", "and", "or", "of", "in", "to", "for", "
 const wordsOf = (s: string) => topicKey(s).split(" ").filter((w) => w && !SMALL.has(w)).map((w) => terms(w)[0] ?? w);
 const EXAM = /\b(?:my|the|our|this|next|upcoming|that)\b(?:\s+[\w-]+){0,2}?\s+(?:exam|midterm|final|test)s?\b(?! (?:statistic|paper|project|essay|draft|value|goods|inventory|cost)s?\b)|\b(?:exam|midterm|final|test) (?:prep|review|tomorrow|tonight|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 
+/** Are all the words of this name in the request? */
+const allIn = (name: string, request: string) => {
+  const said = new Set(wordsOf(request));
+  const w = wordsOf(name);
+  return w.length > 0 && w.every((x) => said.has(x));
+};
+const namesTopic = (request: string, t: MapTopic) => t.key === topicKey(request) || allIn(t.name, request);
+
 /** The exam map's topics a request is about: the ones the card named, the ones whose words are all in it, or all of
  *  them for "my exam", the exam's name, or a request that names nothing ("a practice test"). (pure) */
 export function topicsAsked(m: ExamMap | null, request: string, keys: string[]): MapTopic[] {
   if (!m?.exam || !m.topics.length) return [];
   const picked = m.topics.filter((t) => keys.includes(t.key));
   if (picked.length) return picked;
-  const said = new Set(wordsOf(request));
-  const all = (s: string) => {
-    const w = wordsOf(s);
-    return w.length > 0 && w.every((x) => said.has(x));
-  };
-  const named = m.topics.filter((t) => t.key === topicKey(request) || all(t.name));
+  const named = m.topics.filter((t) => namesTopic(request, t));
   if (named.length) return named;
-  if (wordsOf(m.exam.name).length > 1 && all(m.exam.name)) return m.topics;
+  if (wordsOf(m.exam.name).length > 1 && allIn(m.exam.name, request)) return m.topics;
   if (!EXAM.test(request)) return asksOnly(request) ? m.topics : [];
   // "my final" and "my exam 3" are not Exam 2
   const other = request.match(/\b(?:exam|midterm|test)\s*#?\s*\d+\b|\bmidterm\b|\bfinal\b/i)?.[0];
@@ -162,7 +166,7 @@ export function classRoad(q: { k: Klass | null; request: string; mode: Mode; cou
   const topics = known.map(setTopic);
   const exam = topics.length ? map?.exam?.name : undefined;
   // the words that name a topic or the exam don't mean the screen ("chapter 8", "that exam")
-  const rest = topicKey(topics.length ? said.replace(EXAM, " ") : said);
+  const rest = topicKey((topics.length ? said.replace(EXAM, " ") : said).toLowerCase().replace(NOT_HERE, " "));
   const screen = !keys.length && REFERS_TO_SCREEN.test(topics.reduce((s, t) => s.replaceAll(topicKey(t.name), " "), rest));
   if (!ix || (screen && !pages(topics))) {
     const about = topics.length && !screen ? `The exam topics it is for${exam ? `, on ${exam}` : ""}:\n${topics.map((t) => (t.detail ? `${t.name}: ${t.detail}` : t.name)).join("\n")}` : undefined;
@@ -185,7 +189,7 @@ export function classRoad(q: { k: Klass | null; request: string; mode: Mode; cou
           // it is open already: what is there stays, whatever became of the rest
           const n = r.ok ? r.data.items.length : shown;
           const all = `That's all I could check. ${n} ${n === 1 ? "question" : "questions"}.`;
-          o.more?.(r.ok ? { id, items: r.data.items.slice(shown), done: true, say: r.data.say, note: r.data.note || (n < q.count ? all : "") } : { id, items: [], done: true, say: `Here are ${n}.`, note: all });
+          o.more?.(r.ok ? { id, items: r.data.items.slice(shown), done: true, say: r.data.say, note: n < q.count ? all : "" } : { id, items: [], done: true, say: `Here are ${n}.`, note: all });
         });
       }),
   };
