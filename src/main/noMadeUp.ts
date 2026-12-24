@@ -2,143 +2,228 @@
 // plain code (no AI call):
 //  1. A part that asks how the student worked is never handed to the writer: asksOwnProcess finds it, ownProcessSpec
 //     adds the question, processSpot is what goes in the paper when they skip it. A part that asks for real content
-//     too is split (foldedNote): the content is written as usual, only the note is theirs.
+//     too (foldedNote) is written as usual, its goal whole, with one spot for the note at its end.
 //  2. In every other part, an "I did" / "we did" sentence with no answer behind it is highlighted (madeUpOwn).
 // Sentence splitting, research steps and the highlight itself live in researchProcess.ts.
 
-import { CITE, everyday, hasTool, highlight, isProcess, OTHER_DOER, THIRD_PARTY, unhighlightProcess, unsaid, withoutQuotes } from "./researchProcess";
+import { CITE, everyday, hasTool, highlight, isProcess, OTHER_DOER, THIRD_PARTY, unhighlightProcess, unsaid, withoutBrackets, withoutQuotes } from "./researchProcess";
 
 type PartLike = { heading: string; goal: string; components: string[]; words: number; sources: number; experience: boolean };
 type Asks = Pick<PartLike, "heading" | "goal" | "components">;
 
 // ---- 1. the part about the student's own process ----
+//
+// Narrow on purpose: only a sure case is taken from the writer, because layer 2 reads every part Milo does write.
+// An ask is a direct "you / your / my" doing with a research, writing, lab or AI verb and its object (ASK). The asks,
+// how long and in what tone they want it (FORM) and the words that lead into them (LEAD) are taken out of the text:
+//   nothing left       -> the part is only that, and is left to the student
+//   anything left      -> an ordinary part, with one spot for the process at its end
+//   no ask at all      -> not Milo's business: the part is untouched
+// Text is matched in lower case with the accents off (plain), so one \b works in all three languages.
 
-// "how you found and checked your sources", "the databases and keywords you used", "your revision process"
-const WORKED = String.raw`(?:f[io]u?nd|search(?:ed)?|locate[sd]?|cho(?:o?se|sen)|select(?:ed)?|pick(?:ed)?|check(?:ed)?|verif(?:y|ied)|evaluated?|vet(?:ted)?|gather(?:ed)?|collect(?:ed)?|research(?:ed)?|revised?|edit(?:ed)?|draft(?:ed)?|wr(?:ote|ite)|cited?)`;
-const PAPER = String.raw`(?:sources?|references|articles|studies|citations?|databases?|keywords|search terms|drafts?|(?:this|the|your) (?:paper|essay|assignment|journal|report|research))`;
-const AI = String.raw`(?:AI|ChatGPT|Grammarly|generative AI|artificial intelligence)`;
-const ASK = [
-  String.raw`\b(?:how|why|where|which) (?:\w+ ){0,3}?(?:did )?you (?:\w+ ){0,2}?${WORKED}\b[^.;]{0,50}?\b${PAPER}\b`,
-  String.raw`\b(?:sources|references|articles)\b[^;]{0,60}?\bhow you (?:found|located|chose|selected|checked|verified|evaluated) (?:them|these|each(?: one)?)\b`,
-  String.raw`\b(?:databases?|keywords|search terms|search engines)\b[^.;]{0,30}?\byou (?:used|searched|chose)\b`,
-  String.raw`\byour (?:own )?(?:(?:re)?search|writing|revision|editing|drafting) (?:process|strategy|steps)\b`,
-  String.raw`\bwhat you (?:did|learned|changed)\b[^.;]{0,40}?\b(?:while|when|during|after|for) (?:\w+ )?(?:research(?:ing)?|writing|drafting|revis(?:ing|ion)|peer review|this (?:paper|essay|assignment|journal))\b`,
-  String.raw`\b(?:how|whether|where|if) (?:and \w+ )?you used (?:\w+ ){0,3}?${AI}\b`,
-  String.raw`\b(?:disclose|acknowledge|declare|document) (?:any |all |your )*(?:use of )?${AI}\b(?: (?:use|usage|tools?|assistance))?`,
-  String.raw`\bhow (?:the |your )?(?:sources|references) were (?:\w+ly )?(?:found|located|chosen|selected|checked|verified|evaluated)\b`,
-].map((x) => new RegExp(x, "i"));
-const asks = (x: string) => ASK.some((r) => r.test(x));
-// a heading that can only be that part ("Research process note", "AI use statement")
-const OWN_HEADING = /^(?:(?:a|my|your|short|brief) )*(?:(?:research|search|writing|revision|drafting) process (?:note|memo|reflection|statement|log|narrative)|(?:generative )?AI (?:use |usage |tools? |disclosure )*(?:statement|disclosure|note|log|acknowledge?ment))s?$/i;
-const PROCEDURE = /^(?:lab |experimental )?(?:procedures?|methods?|materials and methods)$/i;
-const YOU_DID = /\b(?:what you (?:actually )?did|how you (?:did|set up|ran|carried out|performed|measured)|the steps you (?:took|followed))\b/i;
-// "Nota sobre el proceso de investigación", "Note sur le processus de recherche", "Déclaration d'utilisation de l'IA"
-const OWN_HEADING_ES_FR = new RegExp(
+const any = (...x: string[]) => `(?:${x.join("|")})`;
+const AND = "(?:, and then |, and |, or |, | and then | and | or | then | y | o | et | ou | puis )";
+const chain = (v: string, before = "") => `${v}(?:${AND}${before}${v}){0,5}`;
+const ADV = "(?:(?:actually|first|also|then|personally|initially|carefully|later) )?";
+const YOU = `(?:did |do )?you (?:have )?${ADV}`;
+const QW = "(?:how|why|where|when|which|whether|if)(?:(?:, and | and |, | or )(?:how|why|where|when|whether|if)){0,3}";
+const FOUND = "(?:found|searched|located|chose|selected|picked|checked|double-checked|cross-checked|verified|evaluated|vetted|gathered|collected|screened|read|researched|organi[sz]ed|narrowed|cited|paraphrased|made sure)";
+const FIND = "(?:find|search|locate|choose|select|pick|check|verify|evaluate|vet|gather|collect|screen|read|research|organi[sz]e|narrow|cite)";
+const WROTE = "(?:researched|research|planned|plan|outlined|drafted|draft|wrote|write|revised|revise|edited|edit|proofread)";
+const DET = "(?:(?:for|in|through|the|your|own|each|every|all|any|both|these|those|this|of|two|three|four|five|six|most|main|final|scholarly|academic|peer-reviewed|credible|reliable|relevant|outside|primary|secondary|credibility|reliability|quality|accuracy|relevance) ){0,7}";
+// ("the sources of revenue", "the source code": not a paper's sources)
+const SOURCES = "(?:sources|references|articles|studies|citations|quotes|quotations|databases|literature|abstracts|keywords|search terms|search results|(?:each|every) (?:source|article|study|reference|citation))\\b(?! (?:of|for (?!this|the|your|scholarly|peer|articles|sources|studies))\\b|'s\\b)";
+const PAPER = "(?:drafts?|paper|essay|assignment|journal|report|topic)\\b(?! of\\b|'s\\b)";
+const THEM = "(?:them|these|those|each one|each of them|each)";
+const WORK = "(?:paper|essay|assignment|journal|report|project|research|entry|reflection)";
+const LAB = "(?:lab|laboratory|experiment|titration|dissection|fieldwork|procedure)";
+const AI = "(?:(?:generative )?ai|artificial intelligence|chatgpt|grammarly|copilot)";
+const AI_TOOLS = `${AI}(?: (?:tools?|assistance|help|software|assistants?|chatbots?))?`;
+const TERMS = "(?:(?:library |scholarly |research |online )?databases|key ?words|search terms|search engines|search strings)";
+const PROCESS = "(?:(?:re)?search|writing|revision|editing|drafting)";
+
+const ES_FOUND = "(?:(?:busc|encontr|hall|localiz|seleccion|verific|comprob|evalu|revis|consult|investig)aste|(?:eleg|escog|le)iste|busque|encontre|elegi|escogi|seleccione|verifique|revise|consulte)";
+const ES_SOURCES = "(?:(?:cada|todas|una|de|en|tus|mis|las|los) ){0,3}(?:fuentes?|articulos?|referencias|estudios|citas|bases de datos)\\b(?! de\\b)";
+const FR_FOUND = "(?:cherche|recherche|trouve|choisi|selectionne|verifie|evalue|consulte|lu|cite)";
+const FR_YOU = "(?:tu as|vous avez|j'ai|as-tu|avez-vous)";
+const FR_SOURCES = "(?:(?:chaque|toutes|dans|tes|vos|mes|les|des) ){0,3}(?:sources?|articles?|references|etudes|citations)\\b(?! de\\b| d')";
+
+/** The direct asks. `np` needs a verb or a "note on" in front ("improve your writing process" asks for no account of
+ *  it); `them` needs sources named before it; `terms` needs a search to be about; `more` only adds to another ask. */
+const ASK = new RegExp(
   [
-    String.raw`^(?:(?:breve|una?|la|mi)\s+)*(?:(?:nota|memo|reflexión|declaración|informe|registro)\s+(?:breve\s+)?(?:sobre|de|del)\s+(?:(?:el|la|mi|tu|su)\s+)?|(?:mi|tu|su)\s+)(?:proceso|estrategia)\s+de\s+(?:investigación|búsqueda|escritura|redacción|revisión)$|^(?:proceso de investigación|processus de recherche)$`,
-    String.raw`^(?:(?:brève|courte|une?|la|ma)\s+)*(?:(?:note|mémo|réflexion|déclaration|journal)\s+(?:sur|de|du)\s+(?:(?:le|la|mon|ma|ton|ta|votre)\s+)?|(?:mon|ma|ton|ta|votre)\s+)(?:processus|démarche|stratégie)\s+de\s+(?:recherche|rédaction|révision|documentation)$`,
-    String.raw`^declaración\s+(?:de|del|sobre el)\s+uso\s+de\s+(?:la\s+)?(?:IA|inteligencia artificial)$`,
-    String.raw`^déclaration\s+(?:d'utilisation|sur l'utilisation|d'usage)\s+de\s+l'(?:IA|intelligence artificielle)$`,
+    `(?<sure>\\b${any(
+      `${QW} ${YOU}${chain(any(FOUND, FIND), `(?:(?:how|why|where) )?(?:you )?${ADV}`)},? ${DET}${SOURCES}`,
+      `${QW} ${YOU}${chain(WROTE, "(?:you )?")} (?:the|this|your|each|every)(?: (?:final|first|own|research|term))? ${PAPER}`,
+      `(?:what (?:did )?you (?:actually )?(?:did|do)|(?:the|what|which) (?:process|steps|tools|methods) you (?:used|took|followed)) to ${chain(FIND)} ${DET}${SOURCES}`,
+      `what (?:did )?you (?:actually )?(?:did|do)(?: and (?:what )?(?:you )?(?:saw|observed|learned|found))? (?:in|during|for|at) (?:the|this|your|each) (?:[a-z]+ )?${LAB}\\b`,
+      `what (?:did )?you (?:did|do|learned|learn|changed|change)(?: and (?:what |how |why )?(?:you )?(?:did|learned|changed))? (?:(?:while|when|during|after) (?:you (?:were )?)?(?:the |your )?(?:researching|research|writing|drafting|revising|revision|peer review)\\b(?: (?:the|this|your) ${WORK})?|(?:for|in|on) (?:the|this|your) (?:research|revision|${WORK})\\b)`,
+      `(?:how ${YOU}|the steps you )(?:set up|ran|run|carried out|performed|conducted|completed|measured|collected|prepared|took|followed)(?: and [a-z]+ed)? (?:(?:the|your|this|each|in|during) ){1,2}(?:${LAB}|data|samples?|measurements?|survey|interviews|trials?|observations)\\b`,
+      `${QW} ${YOU}use[d]? (?:any |the )?${AI_TOOLS}\\b`,
+      `(?:(?:the|any|all|which|what|every) ){0,2}${AI_TOOLS}(?:, if any,| that)? you (?:have )?used\\b`,
+      `(?:como|por que|donde)(?: y (?:como|por que|donde))? ${chain(ES_FOUND, "(?:como |por que )?")} ${ES_SOURCES}`,
+      `como (?:usaste|utilizaste|use|utilice) (?:la )?(?:ia|inteligencia artificial|chatgpt)\\b`,
+      `(?:que|cuales|las) herramientas de ia (?:que )?(?:usaste|utilizaste)\\b`,
+      `(?:lo )?que hiciste (?:en|durante) (?:el|tu|este) (?:laboratorio|experimento)\\b`,
+      `(?:comment|pourquoi|ou)(?: et (?:comment|pourquoi|ou))? ${FR_YOU} ${chain(FR_FOUND, `(?:(?:comment|pourquoi) )?(?:${FR_YOU} )?`)} ${FR_SOURCES}`,
+      `comment ${FR_YOU} utilise (?:l'ia|l'intelligence artificielle|chatgpt)\\b`,
+      `quels outils d'ia ${FR_YOU} utilises\\b`,
+      `ce que ${FR_YOU} fait (?:au|en|dans le|pendant le) (?:laboratoire|labo)\\b`
+    )})`,
+    `(?<np>\\b${any(
+      `your (?:own )?${PROCESS}(?: and ${PROCESS})? (?:process|strategy|steps)`,
+      `your (?:own )?(?:use of ${AI_TOOLS}|${AI_TOOLS} use)`,
+      `(?:tu|mi) (?:propio |propia )?(?:proceso|estrategia) de (?:investigacion|busqueda|escritura|redaccion|revision)`,
+      `(?:ton|ta|votre|mon|ma) (?:processus|demarche|strategie) de (?:recherche|redaction|revision|documentation)`
+    )}\\b)(?! (?:[a-z]+ )?(?:would|could|should|might|will|can|may)\\b)`,
+    `(?<them>\\b${any(`${QW} ${YOU}${chain(any(FOUND, FIND), `(?:(?:how|why|where) )?(?:you )?${ADV}`)} ${THEM}`, `(?:como|por que) (?:las|los) ${ES_FOUND}`, `(?:comment|pourquoi) (?:tu les as|vous les avez|je les ai) ${FR_FOUND}e?s?`)}\\b)`,
+    `(?<terms>\\b(?:(?:the|which|what|any|all) )?${TERMS}(?:(?:, and |, | and | or )(?:the )?${TERMS}){0,3} (?:that )?you (?:used|searched|chose|tried)\\b)`,
+    `(?<more>\\b${any(
+      `(?:how|why|what|where|when|which(?: ones)?) you (?:would )?${ADV}(?:did|do|learned|changed|change|kept|left out|excluded|rejected|${WROTE})(?: (?:them|it|out|differently|next time|along the way)){0,3}`,
+      `(?:(?:the|any) )?(?:challenges|problems|difficulties|obstacles) you (?:faced|had|met|ran into)`,
+      `(?:and|then) ${ADV}${FOUND} ${THEM}`
+    )}\\b)`,
   ].join("|"),
-  "iu"
+  "g"
 );
 
-// ---- one goal, cut into its jobs ----
-const NOTE_NOUN = "(?:note|statement|memo|reflection|paragraph|account|log|section|description|explanation|summary|comparison|analysis|discussion|overview|list|sentence)s?";
-const JOB = String.raw`(?:(?:briefly|finally|also|then|next)\s+)*(?:(?:summari[sz]e|synthesi[sz]e|explain|argue|recommend|analy[sz]e|compare|contrast|apply|connect|discuss|evaluate|assess|describe|identify|define|propose|plan|outline|include|add|write|give|provide|state|note|reflect|tell|show|list|cover|present|critique|interpret|relate|frame|report|close|end|conclude|finish|disclose|document|attach|cite)\b|(?:an?|your|one)\s+(?:[\w-]+\s+){0,3}?${NOTE_NOUN}\b)`;
-const JOIN = new RegExp(
-  String.raw`[.;:!?]\s+(?:(?:and|then|also|finally|next),?\s+)*|(?:,?\s+|\s*(?=&))(?:(?:&|and|then|also|plus|ending with|ending in|ending on|with|as well as|along with|together with|followed by|including|before|after|while)\s+)+(?=${JOB})|,\s+(?=${JOB})`,
-  "gi"
+// what leads into an ask: "briefly describe", "a short note on"
+const TELL = any(
+  "explain|describe|discuss|outline|identify|tell|say|show|state|list|note|give|share|report|reflect|disclose|acknowledge|declare|document|summari[sz]e|evaluate|assess|analy[sz]e|cover|address|include|add|write|provide|account for|explaining|describing|what (?:is|was)",
+  "describe|describa|explica|explique|cuenta|cuente|indica|indique|comenta|comente|reflexiona|reflexione|di|diga|escribe|escriba",
+  "decris|decrivez|expliquez|raconte|racontez|indiquez|dis|dites|presente|presentez|precise|precisez"
 );
-const blank = (m: string) => "x".repeat(m.length);
-const maskAsks = (x: string, by: (m: string) => string) => ASK.reduce((t, r) => t.replace(new RegExp(r.source, "gi"), by), x);
-/** The jobs in a goal: "Summarize the topics and add a note on your search" is two. An ask is never cut in half. (pure) */
-function jobsOf(goal: string): string[] {
-  const masked = maskAsks(goal.replace(/\([^()]*\)/g, blank), blank);
-  const out: string[] = [];
+const FILL = "(?:briefly|honestly|clearly|specifically|exactly|in detail|also|both|us|me|the reader|your reader|about|on|the|sobre|sur|brevemente|brievement)";
+const NOTE = any("note|memo|reflection|statement|paragraph|account|log|section|description|explanation|summary", "nota|reflexion|parrafo", "paragraphe");
+const NOTE_ON = `(?:(?:an?|one|your|the|una?|une) )?(?:(?:short|brief|final|closing|honest|personal|reflective|breve|corta|courte|\\d{1,5}[- ]word|one-paragraph) ){0,3}${NOTE} (?:of|on|about|describing|explaining|sobre|de|sur)`;
+const LEADS = `(?:\\b${TELL}(?: ${FILL}){0,3}|\\b(?:(?:with|by|con|avec|par) )?${NOTE_ON}(?: ${FILL}){0,2})`;
+const LEAD = new RegExp(`(?:\\byou (?:should|must|need to|have to) )?(?:\\b${TELL}(?: ${FILL}){0,3} )?(?:\\b(?:with|by|con|avec|par) )?(?:\\b${NOTE_ON}(?: ${FILL}){0,2} )?(?:\\b(?:on|about|sobre|sur) )?¤`, "g");
+const GOVERNS = new RegExp(`(?:^|[.;:(?!] ?|${LEADS} |¤,? (?:and|y|et|as well as) (?:${LEADS} )?)$`);
+const WOULD_TELL = /\bhow [a-z]{1,20} (?:would|could|should|might|will|can|may|must) [a-z ]{1,40}$/;
+const NOT_ASKED = /\b(?:not(?! (?:only|just))|don't|never|without|avoid|skip|instead of|rather than|no (?:need|[a-z]+[ae]s)|sin|sans|ne)\b[^.;:,¤]*$|\bn'[^.;:,¤]*$/;
+
+// how to write it, not what to write
+const NUM = "(?:\\d[\\d,]{0,6}|one|two|three|four|five|half an?|an?|una?|une|dos|tres|deux|trois)";
+const LONG = "(?:honest|specific|brief|short|concise|clear|direct|detailed|personal|formal|informal|professional|conversational|academic|reflective|thorough|truthful|simple|honesto|honesta|breve|claro|clara|honnete|bref|breve|precis)";
+const FORM = new RegExp(
+  any(
+    `\\b(?:(?:in|write|use|about|around|approximately|roughly|at least|at most|no more than|up to|under|less than|keep it|keep this|to|of|maximum|max|en|unas|environ) ){0,4}${NUM}(?:(?: to | or |-| - )${NUM})?[ -](?:(?:short|brief|full|single|double-spaced|single-spaced) ){0,2}(?:words?|pages?|sentences?|paragraphs?|palabras|paginas?|parrafos?|oraciones|frases?|mots|phrases?|paragraphes?)\\b(?: (?:or (?:less|fewer|more|so)|max(?:imum)?|minimum|long|total)\\b)?`,
+    `\\b(?:be|keep it|keep this|stay|se|sea|sois|soyez) (?:(?:as|very|fully) )?${LONG}(?:(?:, and |, | and | y | et )${LONG}){0,3}\\b`,
+    `\\b(?:(?:use|in|with|keep) )?(?:(?:an?|your|the|un|une) )?${LONG}(?:(?:, and |, | and )${LONG}){0,3} (?:tone|voice|style|language|tono|ton)\\b`,
+    `\\b(?:(?:write|use|using|in|en|a) ){0,3}(?:(?:the|la) )?(?:first[- ]person(?: voice)?|your own words|primera persona|premiere personne|tus propias palabras|(?:tes|vos) propres mots|(?:apa|mla|chicago) (?:style|format))\\b`,
+    `\\b(?:write (?:it|this) )?(?:step by step|paso a paso|etape par etape|in (?:full|complete) sentences|in detail|honestly|briefly|clearly|please|if any|double-spaced|single-spaced)\\b`,
+    `(?:^|[.;:] ?)(?:write|add|include|attach) (?:an?|one|your) (?:(?:short|brief|final|closing|honest|personal) ){0,3}(?:note|memo|paragraph) ?(?=$|[.;:(])`,
+    // "Close the journal with a short note on ...": closing it is the note. "Conclude the paper and ..." is its own job
+    `(?:^|[.;:] ?)(?:close|end|finish|conclude) (?:(?:the|this|your) )?(?:[a-z]{1,20})?(?= ?(?:with|by) | ?$| ?[.;:])`
+  ),
+  "g"
+);
+const GOOD = "credible|reliable|relevant|trustworthy|scholarly|accurate|peer-reviewed|recent|current";
+// ... for this paper; ... and why; ..., as Smith (2019) describes it
+const TAIL = new RegExp(
+  `¤\\)?(?:,? (?:${any(
+    `for ${DET}${SOURCES}`,
+    `(?:for|in|on|during|throughout|to (?:write|complete)|while (?:writing|researching)) (?:this|the|your|each) (?:(?:final|research|term) )?${WORK}`,
+    `(?:para|en) (?:este|esta|tu|el|la) (?:ensayo|trabajo|tarea|informe)|(?:pour|dans) (?:ce|cette|ton|votre|le) (?:travail|devoir|dissertation|essai|rapport)`,
+    `(?:that )?(?:were|was|are|is) (?:${GOOD})(?: (?:and|or) (?:${GOOD}))?`,
+    "and (?:how|why|when|where)(?= ?(?:$|[.;,)]))",
+    "as [^.;¤]{1,100}? describes? it"
+  )})\\b){1,3}`,
+  "g"
+);
+const JOINS = /\b(?:and|then|also|or|with|including|finally|next|plus|as well as|y|et|puis|luego|tambien|aussi)\b/g;
+
+// a heading that names such a part without saying whose it is ("Research process note", "AI use statement")
+const NAMED = new RegExp(
+  `^(?:(?:an?|the|your|short|brief) ){0,3}${any(
+    `${PROCESS} process (?:note|memo|reflection|statement|log|narrative)`,
+    `(?:generative )?ai (?:(?:use|usage|tools?|disclosure) ){0,2}(?:statement|disclosure|note|log|acknowledge?ment)`,
+    "(?:literature |re)?search strategy",
+    `(?:(?:una?|la|breve) ){0,2}(?:(?:nota|memo|reflexion|declaracion|informe) (?:breve )?(?:sobre|de|del) (?:(?:el|la|su) )?)?(?:proceso|estrategia) de (?:investigacion|busqueda|escritura|redaccion|revision)`,
+    `(?:(?:une?|la|breve|courte) ){0,2}(?:(?:note|memo|reflexion|journal) (?:sur|de|du) (?:(?:le|la) )?)?(?:processus|demarche|strategie) de (?:recherche|redaction|revision|documentation)`,
+    "declaracion (?:de|del|sobre el) uso de (?:la )?(?:ia|inteligencia artificial)",
+    "declaration (?:d'utilisation|sur l'utilisation|d'usage) de l'(?:ia|intelligence artificielle)"
+  )}$`
+);
+// under such a heading these words only name the same process again; any other word is a topic, or about others
+const SAME = new Set(
+  "a an the this that these it its any all each your you own how what which where why when who whether of on for to in was were is are did do used use using explain describe discuss outline identify tell say show state list note write give include disclose document reflect summarize process processes step steps strategy method methods tool tools ai generative assistance database databases keyword keywords search searches searched searching term terms research researching researched source sources found find checked check verified evaluated selected chosen chose located learned statement memo reflection s student revise revised revision draft drafted edit edited wrote changed".split(" ")
+);
+const PROCEDURE = /^(?:lab |experimental )?(?:procedures?|methods?|materials and methods)$/;
+const DID_IT = /\b(?:what you (?:actually )?did|how you did it|the steps you (?:took|followed))\b/g;
+
+/** Same length, lower case, no accents: what is found here is cut from the original. (pure) */
+const plain = (x: string) =>
+  x.replace(/[^\0-\x7f]/g, (c) => {
+    const d = /[–—]/.test(c) ? "-" : c.normalize("NFD")[0].toLowerCase();
+    return d.length === c.length ? d : "x";
+  }).toLowerCase();
+/** The student's own voice and the teacher's read the same: "my process" is "your process". (pure) */
+const toYou = (x: string) => x.normalize("NFC").replace(/[‘’]/g, "'").replace(/\bmy\b/gi, "your").replace(/\bI\b/g, "you").replace(/ *\n\s*/g, "; ").replace(/\s+/g, " ").replace(/¤/g, " ").trim();
+const SEARCHED = /\b(?:search\w*|sources|articles|research|scholarly)\b/;
+const NAMES_SOURCES = new RegExp(`\\b${SOURCES}`);
+
+type Read = { asks: string[]; rest: string };
+/** The asks about the student's own process in a text, and what it says besides them and their form. (pure) */
+function read(text: string, around = "", already = false, lab = false): Read {
+  const t = toYou(text);
+  const p = plain(t);
+  const asks: string[] = [];
+  let out = "";
   let at = 0;
-  for (const m of masked.matchAll(JOIN)) {
-    out.push(goal.slice(at, m.index));
-    at = (m.index ?? 0) + m[0].length;
+  const take = (from: number, len: number) => {
+    asks.push(t.slice(from, from + len));
+    out += "¤";
+    at = from + len;
+  };
+  for (const m of p.matchAll(ASK)) {
+    out += p.slice(at, m.index);
+    at = m.index;
+    const g = m.groups!;
+    const before = out.slice(-160);
+    const asked =
+      g.more ? already || asks.length > 0
+      : g.np ? GOVERNS.test(before) && !WOULD_TELL.test(before)
+      : g.them ? already || asks.length > 0 || NAMES_SOURCES.test(p.slice(Math.max(0, m.index - 400), m.index))
+      : g.terms ? SEARCHED.test(`${around} ${p.slice(Math.max(0, m.index - 200), m.index + m[0].length)}`)
+      : true;
+    if (asked && !NOT_ASKED.test(before)) take(m.index, m[0].length);
   }
-  out.push(goal.slice(at));
-  return out.map((x) => x.replace(/^[\s,;:.]+|[\s,;:.]+$/g, "")).filter((x) => /[\p{L}\d]/u.test(x));
+  out += p.slice(at);
+  if (lab)
+    out = out.replace(DID_IT, (x) => {
+      asks.push(x);
+      return "¤";
+    });
+  const rest = out.replace(TAIL, "¤").replace(FORM, " ").replace(/[ ,]{2,}/g, " ").replace(LEAD, "¤").replace(/(^|[ .;:])\(?(?:\d|[a-z])\)/g, "$1").replace(JOINS, " ").replace(/[^\p{L}\d]+/gu, " ").trim();
+  return { asks, rest };
 }
-// more of the same ask: "why you chose them", "what you left out", "then verify them"
-const MORE_OF_IT = /^(?:(?:and|then|also|briefly|explain|describe|discuss|note|say|tell|state|show)\s+)*(?:(?:how|why|what|where|which|when) you (?:did )?(?:[\w-]+ ){0,2}?(?:chose|choose|picked|used|kept|excluded|left out|changed|did|searched|checked|verified|revised|would (?:do|change))(?: (?:them|these|those|it|each(?: one)?|differently|next time))?|(?:check|verify|evaluate|choose) them)$/i;
-// says how to write it, not what to write
-const FORM = new RegExp(String.raw`^(?:(?:write|include|add|give|provide|attach)(?: (?:an?|your|one|short|brief|honest|closing|final))* (?:note|memo)|(?:use|write in|in) (?:first person|your own words|APA|MLA|Chicago)(?: style| format)?|(?:be|keep it) (?:honest|specific|brief|short|concise)|(?:step by step)|(?:(?:about|around|approximately|at least|at most|no more than|up to|write|keep it (?:under|to)|under)\s+)*(?:\d[\d,-]*|one|two|half an?|an?)(?: (?:to|or) \d+)? (?:words?|pages?|sentences?|paragraphs?)(?: (?:max(?:imum)?|long|each))?)$`, "i");
-// "Close the journal with a short note on ...": closing it IS the note. "Conclude the paper and ..." is its own job.
-const CLOSE_WITH = /^(?:close|end|finish|conclude)(?: (?:the|this|your))? [\w-]+(?=$|,? (?:with|by)\b)/i;
-// everything else an ask can hold; any other word means the job is about more than how they worked
-const ASK_WORDS = new Set(
-  "a an the this that these those your you my own each every all any both of on in for to from with by about as at it its them they and or also then briefly clearly honestly short brief closing final personal one two three four few paragraph paragraphs page pages word words sentence sentences note statement memo reflection reflect account log describe explain discuss outline identify tell say show state list write include give provide add document disclose acknowledge declare use used using how why what where which when whether did do made make chose choose chosen choice choices credible credibility reliable reliability relevant relevance quality trustworthy scholarly peer reviewed academic sources source articles references citations databases database keywords search searches searched terms research researching paper essay assignment journal found find checked check verified verify evaluated evaluate located selected revised revision writing process steps step strategy tools tool ai help helped learned changed peer review draft drafts while during after before close end finish conclude were was cited accurate accuracy across entry entries part section including there out step specific".split(" ")
-);
-const EXPLAIN = String.raw`(?:explain|describe|discuss|outline|identify|document|show|state|list|tell|note|summari[sz]e|evaluate|assess)`;
-const GOVERNED = new RegExp(String.raw`\b(?:${EXPLAIN}\s+|(?:an?|your)\s+(?:[\w-]+\s+){0,3}?${NOTE_NOUN}\s+(?:of|on|about)\s+)(?:(?:briefly|clearly|honestly|the|your|both|all|any|in|detail|on|exactly)\s+)*(?=¤|how\b|why\b|what\b|where\b|which\b|when\b|whether\b)`, "gi");
-const LEFT_EXPLAIN = new RegExp(String.raw`\b${EXPLAIN}\b`, "i");
-/** What a job asks for besides the student's own process. (pure) */
-const besides = (job: string) => maskAsks(job.replace(/\([^()]*\)/g, " "), () => "¤").replace(GOVERNED, " ");
-const crossed = new RegExp(String.raw`\b(?:and|then|also|plus)\s+(?=${JOB})`, "i"); // one ask that ran over a second job
-const onlyAsk = (job: string) => {
-  const x = besides(job);
-  return !LEFT_EXPLAIN.test(x) && (x.toLowerCase().match(/[\p{L}\d]+/gu) ?? []).every((w) => ASK_WORDS.has(w) || /^\d+$/.test(w)) && !ASK.some((r) => crossed.test(job.match(r)?.[0] ?? ""));
-};
-// under a heading that is that part by name, only a clear second job is content
-const SECOND_JOB = /\b(?:summari[sz]e|synthesi[sz]e|analy[sz]e|argue|recommend|compare|contrast|apply|connect|discuss|critique|propose|define|interpret|relate)\b(?!\s+(?:\w+\s+){0,3}?(?:process|search(?:es)?|steps|strategy|tools?|approach|methods?|(?:how|why|what|where|which) (?:you|(?:the |your )?sources))\b)/i;
-// "explain how companies disclose AI use": someone else's doings
-const OTHERS_DO = /\b(?:how|why|whether) (?!(?:you|the|your|sources?|it|they|AI|to|and|much|many|often|well|or)\b)\w+/i;
-// (a second job in Spanish or French can't be cut out surely: the part is written, and the spot added)
-const SECOND_ES_FR = /(?<!\p{L})(?:resum(?:e|a|ir)|sintetiz\p{L}+|analiz\p{L}+|compar\p{L}+|argument(?:a|e|er|ar)|recom(?:ienda|mand\p{L}+)|discut\p{L}+|résum\p{L}+|synthétis\p{L}+|analys\p{L}+|aplic\p{L}+|appliqu\p{L}+)(?!\p{L})/iu;
-const SOFT_JOB = /\b(?:explain|describe|identify|outline|evaluate|assess|cover|present)\b/i;
-const ABOUT_PROCESS = new RegExp(String.raw`\b(?:you|your|${PAPER}|search\w*|process|steps?|tools?|AI|methods?|methodology|approach|strategy|revis\w+)\b`, "i");
+const asks = (x: string) => read(x, "", false).asks.length > 0;
 
-type Split = { own: boolean; content: string; components: string[]; note: string } | null;
-/** What a part asks of the student's own process: nothing (null), only that (own), or a note inside a part with other
- *  content. `content` is empty when the two can't be told apart surely. (pure) */
+type Split = { own: boolean; note: string; components: string[] } | null;
+/** What a part asks of the student's own process: nothing (null), only that (own), or that beside something else. (pure) */
 function readPart(p: Asks): Split {
-  const you = (x: string) => x.normalize("NFC").replace(/[‘’]/g, "'").replace(/\bmy\b/gi, "your").replace(/\bI\b/g, "you");
-  const raw = p.heading.normalize("NFC").replace(/[‘’]/g, "'").replace(/^(?:part|section)?\s*\d*\s*[:.)-]\s*/i, "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
-  const heading = you(raw);
-  const goal = you(p.goal).trim();
-  const lab = PROCEDURE.test(heading.split(":")[0].trim()) && YOU_DID.test(`${heading} ${goal}`);
-  const named = OWN_HEADING.test(heading) || OWN_HEADING_ES_FR.test(raw) || asks(heading) || lab;
-  const askComps = p.components.filter((c) => asks(you(c)));
-  if (!named && !asks(goal) && !askComps.length) return null;
-
-  const content: string[] = [];
-  const note: string[] = [];
-  let sure = true;
-  if (named && SECOND_ES_FR.test(goal) && OWN_HEADING_ES_FR.test(raw)) {
-    content.push(goal);
-    sure = false;
-  }
-  for (const [k, job] of jobsOf(goal).entries()) {
-    if (named) {
-      const second = SECOND_JOB.test(besides(job)) || (SOFT_JOB.test(job) && !OWN_HEADING_ES_FR.test(raw) && (!ABOUT_PROCESS.test(job) || OTHERS_DO.test(job)));
-      if (second && asks(job)) sure = false;
-      (second ? content : note).push(job);
-    } else if (asks(job)) {
-      note.push(job);
-      if (!onlyAsk(job)) sure = false;
-    } else if (MORE_OF_IT.test(job)) note.push(job);
-    else if (!FORM.test(job) && !(k === 0 && CLOSE_WITH.test(job) && CLOSE_WITH.test(goal.replace(/[.\s]*$/, "")))) content.push(job);
-  }
-  const components = p.components.filter((c) => !askComps.includes(c));
-  // (a required piece that asks for more than the note stays with the content, whole)
-  const mixed = askComps.filter((c) => !onlyAsk(you(c)));
-  const more = named ? [] : components.filter((c) => !FORM.test(c.trim()) && !MORE_OF_IT.test(you(c).trim()));
-  if (sure && !content.length && !mixed.length && !more.length) return { own: true, content: "", components: p.components, note: "" };
-  const asked = [...(named && !asks(goal) && !lab ? [heading] : sure ? note : ASK.map((r) => goal.match(r)?.[0] ?? "")), ...askComps.map((c) => (mixed.includes(c) ? ASK.map((r) => you(c).match(r)?.[0] ?? "").find(Boolean) ?? c : c))];
-  return { own: false, content: sure ? content.join(". ") : "", components: [...components, ...mixed], note: [...new Set(asked.filter(Boolean))].join("; ") };
+  const heading = toYou(p.heading).replace(/^(?:part|section)?\s?\d*\s?[:.)-]\s?/i, "").replace(/\([^()]*\)/g, " ").replace(/\s+/g, " ").trim();
+  const h = read(heading, "search");
+  const bare = NAMED.test(plain(heading));
+  const lab = PROCEDURE.test(plain(heading.split(":")[0].trim()));
+  const inHeading = h.asks.length > 0 || (lab && plain(heading).search(DID_IT) >= 0);
+  const goal = read(p.goal, plain(heading), inHeading, lab);
+  const comps = p.components.map((c) => ({ c, ...read(c, plain(`${heading} ${p.goal}`), inHeading || goal.asks.length > 0) }));
+  // (under a heading that is that part by name, its own words say nothing new)
+  const nothingElse = (rest: string) => !rest || ((bare || inHeading) && rest.split(" ").every((w) => SAME.has(w)));
+  const only = nothingElse(goal.rest) && comps.every((x) => nothingElse(x.rest)) && !(h.asks.length && /\b(?:and|y|et)\b|&/.test(plain(heading).replace(plain(h.asks.join(" ")), "")));
+  const said = [...goal.asks, ...comps.flatMap((x) => x.asks)];
+  if (!inHeading && !said.length && !(bare && only)) return null;
+  return { own: only, note: [...new Set(said.length ? said : [heading])].join("; "), components: comps.filter((x) => !x.asks.length || !nothingElse(x.rest)).map((x) => x.c) };
 }
 /** Does this part ask ONLY how the student worked? When unsure it's an ordinary part (the net below still reads it). (pure) */
 export const asksOwnProcess = (p: Asks): boolean => !!readPart(p)?.own;
-/** The process note asked for inside a part with other content, or null. `content` is the rest of the goal, empty
- *  when the two can't be split surely (then the part is written to its whole goal). (pure) */
+/** The process note asked for inside a part with other content, or null. The goal is kept whole, so nothing the
+ *  assignment asks for is ever dropped; a required piece that is only the note is the student's. (pure) */
 export function foldedNote(p: Asks): { content: string; components: string[]; note: string } | null {
   const r = readPart(p);
-  return r && !r.own ? { content: r.content, components: r.components, note: r.note } : null;
+  return r && !r.own ? { content: p.goal, components: r.components, note: r.note } : null;
 }
 
 type Question = { id: string; question: string; hint: string; part: string };
@@ -264,7 +349,7 @@ export const ownWork = (p: Asks): boolean => {
 const BY_HOW = /\bby (?:hand|weight|volume|mass|eye|email|e-mail|phone|mail|text)\b/gi; // not a doer
 /** A passive about what was done for this work, with nobody else named. (pure) */
 const doneHere = (s: string, prev: string) => {
-  const x = withoutQuotes(s).replace(/\[[^\]]*\]/g, " ").replace(BY_HOW, " ");
+  const x = withoutBrackets(withoutQuotes(s)).replace(BY_HOW, " ");
   return DONE_HERE.test(x) && !CITE.test(x) && !THIRD_PARTY.test(x) && !OTHER_DOER.test(x) && !CITE.test(prev) && !HYPOTHETICAL.test(x.trim()) && !/\b(?:if|would|1[5-9]\d\d|200\d)\b/i.test(x);
 };
 const HYPOTHETICAL = /^(?:(?:now|but|and|so|then|next),?\s+)?(?:let(?:'s| us)\s+)?(?:suppose|imagine|picture|consider|assume|pretend|say)\b(?!\w)/i;
@@ -289,7 +374,7 @@ const REPORTED_WE = re(String.raw`\b(?:that|how|why|when|what|where)\s+we\b[^,;.
 /** Does this sentence state as fact what the student did, searched, read, chose, felt or learned? `prev` is the
  *  sentence before it in the same paragraph. (pure) */
 export function ownClaim(sentence: string, prev = ""): boolean {
-  const said = (t: string) => withoutQuotes(t).replace(/\[[^\]]*\]/g, " ").normalize("NFC").replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
+  const said = (t: string) => withoutBrackets(withoutQuotes(t)).normalize("NFC").replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
   let x = said(sentence);
   if (!x || HYPOTHETICAL.test(x)) return false;
   const cited = CITE.test(x) || THIRD_PARTY.test(x);

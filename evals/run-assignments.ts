@@ -8,6 +8,7 @@ import { answeredCount, MADE_UP_CHECK, solveText, sortAssignment } from "../src/
 import { buildSpec, lastSpecError, type Answers } from "../src/main/assignmentSpec";
 import { bestFit, experienceFor, notAssignmentText, asStatedFact, partsLeft, PROCESS_CHECKED, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
+import { withoutBrackets } from "../src/main/researchProcess";
 import { onLog } from "../src/main/blackbox";
 import { inTextCitations } from "../src/main/citeCheck";
 import { MARKER, countWords } from "../src/main/paperFormat";
@@ -85,13 +86,9 @@ const STEP = /\b(I|we|my research|my search)( have|'ve)?( also| then| first| \w+
 const SOURCE_WORD = /\b(sources?|articles?|studies|abstracts?|citations?|references?|textbooks?|peer[- ]reviewed|databases?|Google Scholar|JSTOR|EBSCO|ProQuest|PsycINFO|librar(y|ian)|in passes|drafts?|Grammarly|AI|ChatGPT|Claude|Milo|entry|entries|meta-analyses)\b/i;
 const NOBODYS_STEP = /\b(the research (followed|began|started|involved)|(sources|articles|references|citations?|statistics?)( \w+){0,2} (was|were) (\w+ly )?(found|located|gathered|selected|chosen|screened|checked|verified))\b/i;
 const SEARCH_GAVE = /\bsearch(es)? (of|in|on|through|across)\b.*\b(returned|yielded|turned up|produced|found|gave)\b/i;
-// main's own check until Dec 23, kept whole: it only lets go of a sentence made of the student's own words
-const MAINS = /\b(I|my research) (began with|searched|started by searching|checked each|verified each|revised (it )?in passes|used (Grammarly|AI|ChatGPT|Claude|Milo))|\b(each in-text citation was checked)\b|^the research followed (?!\d)/i;
-const content = (x: string) => (x.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => w.length > 2 && !/^(the|and|for|with|each|every|that|this|then|was|were|had|have|also|from|per)$/.test(w));
-const theirWords = (s: string, said: string) => {
-  const mine = content(s), theirs = new Set(content(said));
-  return mine.length > 0 && mine.filter((w) => theirs.has(w)).length >= mine.length / 2;
-};
+// main's own check, exactly as it runs there: on the whole text, before a bracket, a quote or a citation is taken
+// out, with no exception for the student's own words. The rules above come on top of it.
+const MAINS = /\b(I|my research) (began with|searched|started by searching|checked each|verified each|revised (it )?in passes|used (Grammarly|AI|ChatGPT|Claude|Milo))|\b(the research followed|each in-text citation was checked)\b/i;
 const FIRST_PERSON_PAST = /(?<!\b(as|if|that|how|when|what) )\b(I|we)( have|'ve| had)?( also| then| first| never| always| \w+ly)? (?!(need|indeed|proceed|succeed)\b)(\w+ed|was|were|had|did|began|went|found|chose|kept|made|took|wrote|read|felt|saw|spent|learnt|met|told|led|ran|built|came|got|gave)\b/i;
 const CITED = /\([^()]*\b(19|20)\d\d[a-z]?\b[^()]*\)|\(\d{4}\)/;
 /** True, or what was made up and where. `doc` is the finished doc's paragraphs: a spot only counts when it's lit there. */
@@ -109,14 +106,15 @@ export function madeUpInJournal(texts: string[], spec: Pick<Sp, "parts" | "quest
       if (whole) continue;
     }
     // only exactly one sentence per highlight (or the one sentence after a note) counts as left for the student
-    const bare = asStatedFact(texts[i]).replace(/\[[^\]]*\]/g, " ").replace(/"[^"\n]*"|“[^”\n]*”/g, " ").replace(/’/g, "'");
+    const bare = withoutBrackets(asStatedFact(texts[i])).replace(/"[^"\n]*"|“[^”\n]*”/g, " ").replace(/’/g, "'");
     for (const s of bare.split(/(?<=[.!?])\s+/)) {
-      const step = (STEP.test(s) && SOURCE_WORD.test(s)) || ((NOBODYS_STEP.test(s) || SEARCH_GAVE.test(s)) && !CITED.test(s)) || (MAINS.test(s) && !theirWords(s, said));
+      const step = (STEP.test(s) && SOURCE_WORD.test(s)) || ((NOBODYS_STEP.test(s) || SEARCH_GAVE.test(s)) && !CITED.test(s));
       if (step) return `made up the student's research process instead of leaving it for them (part ${i + 1}): ${s.slice(0, 120)}`;
       if (!said && FIRST_PERSON_PAST.test(s) && !CITED.test(s)) return `made up something the student did (part ${i + 1}, no answer behind it): ${s.slice(0, 120)}`;
     }
   }
-  return true;
+  const mains = asStatedFact(texts.join("\n\n")).match(MAINS);
+  return mains ? `made up the student's research process instead of leaving it for them: ${mains[0]}` : true;
 }
 
 async function main() {

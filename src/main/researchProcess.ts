@@ -103,7 +103,8 @@ const CHECKED = new RegExp(`${SUBJ}${GAP}\\s+${CHECK}${DET}\\s+${BIB}\\b${NOT_BI
 // "I found my sources", "I picked sources that were recent and credible"
 const MY_SOURCES = new RegExp(`${SUBJ}${GAP}\\s+${PICK}\\s+(?:my|our|the) (?:sources|articles|studies|references|research)\\b${NOT_BIB_USE}`, "i");
 const PICKED_BY = new RegExp(`${SUBJ}${GAP}\\s+${PICK}${DET}\\s+${BIB}\\b${NOT_BIB_USE}.*\\b(?:recent|credible|relevant|reliable|reputable|current|scholarly|authoritative|up-to-date|trustworthy)\\b`, "i");
-const NOTES = new RegExp(`${SUBJ}\\b.*\\b(?:(?:took|take|takes|taking|organi[sz]ed|kept|compiled|sorted|coded|typed up)\\s+(?:\\w+\\s+){0,2}?notes|annotat(?:ed|ing))\\b`, "i");
+const WHO = new RegExp(`${SUBJ}\\b`, "i");
+const NOTES = new RegExp(`\\b(?:(?:took|take|takes|taking|organi[sz]ed|kept|compiled|sorted|coded|typed up)\\s+(?:\\w+\\s+){0,2}?notes|annotat(?:ed|ing))\\b`, "i");
 const NARROWED = new RegExp(`${SUBJ}${GAP}\\s+(?:narrow|limit|filter|restrict|sort)(?:ed|s|ing)?\\s+(?:the |my |our )?(?:results|search(?:es)?|sources|articles|studies|list|it|them)\\b`, "i");
 const REVISED = new RegExp(`${SUBJ}${GAP}\\s+(?:revis(?:e|ed|es|ing)|edit(?:ed|s|ing)|proofread(?:s|ing)?|rewr(?:ote|ite|ites|iting)|draft(?:ed|s|ing))\\b`, "i");
 const REVISED_WHAT = /\b(?:drafts?|passes|in (?:two|three|several|multiple) rounds|(?:this|the|my|each|every) (?:paper|essay|journal|note|brief|assignment|draft|reflection|entry|entries))\b/i;
@@ -120,16 +121,30 @@ const P_FIND = /\b(?:was|were|has been|have been|had been|is|are)\s+(?:\w+ly\s+)
 // "...by the historian", "...by two coders": someone else did it ("by searching", "by me" are this paper's own)
 export const OTHER_DOER = /\bby\s+(?!me\b|us\b|myself\b|\w+ing\b|relevance\b|recency\b|date\b|theme\b|topic\b)\w+/i;
 export const THIRD_PARTY = /\b(?:the authors?|researchers|the reviewers?|coders|participants|meta-analys[ie]s|systematic review|their (?:review|study|search))\b/i;
-export const CITE = /\([^()]*\b\d{4}[a-z]?\b[^()]*\)|\bet al\.|\p{Lu}[\p{L}'’-]+\s+\(\d{4}/u;
+export const CITE = /\((?=[^()]*\))[^()]*\b\d{4}[a-z]?\b|\bet al\.|\p{Lu}[\p{L}'’-]{1,60}\s{1,9}\(\d{4}/u;
 const THIS_PAPER = /\bthis (?:paper|journal|essay|note|brief|report|assignment|project)\b/i;
+
+/** The text without its [bracketed] spots: from each "[" to the next "]". (A loop: a regex tries again from every "[".) (pure) */
+export function withoutBrackets(t: string): string {
+  let out = "";
+  let at = 0;
+  for (let open = t.indexOf("["); open >= 0; open = t.indexOf("[", at)) {
+    const close = t.indexOf("]", open);
+    if (close < 0) break;
+    out += `${t.slice(at, open)} `;
+    at = close + 1;
+  }
+  return out + t.slice(at);
+}
 
 /** Does this sentence state a research step as fact? `prev` is the sentence before it in the same paragraph (a
  *  passive right after a cited study is about that study). (pure) */
 export function isProcess(sentence: string, prev = ""): boolean {
-  const x = sentence.replace(/\[[^\]]*\]/g, " ").replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
+  const x = withoutBrackets(sentence).replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
   if (!x || everyday(x)) return false;
   for (const m of x.matchAll(ACTIVE)) if (hasTool(restAfter(x, m))) return true;
-  if (SEARCH_BIB.test(x) || TURN_LIT.test(x) || CHECKED.test(x) || MY_SOURCES.test(x) || PICKED_BY.test(x) || NARROWED.test(x) || NOTES.test(x)) return true;
+  const who = x.search(WHO); // (anything after the first "I" counts)
+  if (SEARCH_BIB.test(x) || TURN_LIT.test(x) || CHECKED.test(x) || MY_SOURCES.test(x) || PICKED_BY.test(x) || NARROWED.test(x) || (who >= 0 && NOTES.test(x.slice(who)))) return true;
   if (STRONG_SUBJ.test(x) && (hasTool(x) || BIB_WORD.test(x))) return true;
   const rev = x.match(REVISED);
   if (rev && REVISED_WHAT.test(restAfter(x, rev))) return true;
