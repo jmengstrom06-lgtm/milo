@@ -114,7 +114,7 @@ const TABLE: Case[] = [
   { id: "two weights that disagree", calendar: [cal("Exam 2", 3, 3)], syllabus: "Exam 2 20%\n\nIf you miss Exam 1, then Exam 2 35% and Final 45%.", exam: E2, weight: null, ...ASKS },
   { id: "lockdown names, one scored", calendar: [cal("Exam 1 - Requires Respondus LockDown Browser", 3, 1), cal("Exam 2 - Requires Respondus LockDown Browser", 3, 20)], graded: ["Exam 1"], exam: E2, day: d("03-20"), ...ASKS },
   { id: "a quiz description with rules around the list", quizzes: [{ name: "Exam 2", due: iso(3, 4, 23, 59), about: "This exam is closed book. You will have 60 minutes. It covers stoichiometry, gas laws, and thermochemistry. Bring a calculator." }], exam: E2, day: d("03-04"), topics: ["stoichiometry", "gas laws", "thermochemistry"] },
-  { id: "a final that is not cumulative", calendar: [cal("Final Exam", 5, 5)], syllabus: "Exam 1 covers chapters 1-4.\nThe final exam is not cumulative; it covers chapters 10-13.", exam: FIN, ...MUST },
+  { id: "a final that is not cumulative", calendar: [cal("Final Exam", 5, 5)], syllabus: "Exam 1 covers chapters 1-4.\nThe final exam is not cumulative; it covers chapters 10-13.", exam: FIN, ...chapters(10, 11, 12, 13) },
   { id: "no exams", syllabus: "This course has no exams. Your grade is based on four projects and weekly quizzes.", exam: null, topics: [] },
   { id: "no final, a midterm", syllabus: "There is no final exam in this course. Midterm: March 4. The midterm covers color theory, typography, and layout.", exam: MID, day: d("03-04"), topics: ["color theory", "typography", "layout"] },
   { id: "lines broken mid list", syllabus: "Exam 2 (March 16) covers time value of money, bond\nvaluation, stock valuation, and capital\nbudgeting. No make-up exams are given.\nThe final exam will be held during finals week.", exam: E2, day: d("03-16"), topics: ["time value of money", "bond valuation", "stock valuation", "capital budgeting"] },
@@ -156,7 +156,7 @@ const TABLE: Case[] = [
   { id: "integrity and safety tests", quizzes: [{ name: "Academic Integrity Test", due: iso(2, 26) }, { name: "Lab Safety Test", due: iso(2, 27) }, { name: "Exam 2", due: iso(3, 12, 23, 59) }], exam: E2, day: d("03-12"), ...ASKS },
 
   // ----- held: the same rules in other words
-  { id: "H1", held: true, calendar: on9, syllabus: "Exam 2 covers chapters 2-6, excluding chapter 4.", exam: E2, ...MUST },
+  { id: "H1", held: true, calendar: on9, syllabus: "Exam 2 covers chapters 2-6, excluding chapter 4.", exam: E2, ...chapters(2, 3, 5, 6) },
   { id: "H2", held: true, calendar: on9, syllabus: "Exam 2 includes annuities, perpetuities, and loan schedules, but not derivatives.", exam: E2, ...MUST },
   { id: "H3", held: true, calendar: on9, syllabus: "Exam 2 covers chapters 7 through 10 other than chapter 9.", exam: E2, ...MUST },
   { id: "H4", held: true, calendar: on9, syllabus: "Exam 2 doesn't cover Chapter 12.", exam: E2, ...ASKS },
