@@ -1,11 +1,10 @@
-// Spec S6, "Fixes after review round 2" (the last round), points 1 to 4, and what the builder's probes checked after round
+// Spec S6, "Fixes after review round 2" (the last round), points 1 to 3 (point 4 was dropped), and what the builder's probes checked after round
 // 1. The same whole Milo in Node as tests/studyLessonRound1.test.ts: only the AI, the sounds and Electron are fakes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { readFileSync } from "node:fs";
-import { transformSync } from "esbuild";
 
 const h = vi.hoisted(() => ({
   dir: "",
@@ -202,16 +201,15 @@ async function kit() {
   const { createElement } = await import("react");
   const { default: KitHost } = await import("../src/renderer/kit/KitHost");
   const said: string[] = [];
-  const saidAs: object[] = [];
   const asked: string[] = [];
   const opened: (string | null)[] = [];
   const ref: { current: any } = { current: null };
-  const screen = mount(createElement(KitHost as any, { ref, style: {}, size: "normal", onSize: () => {}, hover: () => {}, say: async (t: string, o?: object) => void (said.push(t), saidAs.push(o ?? {})), setBubble: () => {}, runTask: async () => false, onOpenChange: (a: string | null) => opened.push(a), briefItems: () => [], ask: (q: string) => asked.push(q) }));
+  const screen = mount(createElement(KitHost as any, { ref, style: {}, size: "normal", onSize: () => {}, hover: () => {}, say: async (t: string) => void said.push(t), setBubble: () => {}, runTask: async () => false, onOpenChange: (a: string | null) => opened.push(a), briefItems: () => [], ask: (q: string) => asked.push(q) }));
   open.push(screen);
   screens.push(screen);
   await settle();
   const k = () => ref.current;
-  return { screen, k, said, saidAs, asked, opened, text: () => screen.text() };
+  return { screen, k, said, asked, opened, text: () => screen.text() };
 }
 const mark = (w: Awaited<ReturnType<typeof kit>>) => ({ invoked: h.invoked.length, calls: h.calls.length, said: w.said.length, asked: w.asked.length, opened: w.opened.length, text: w.text() });
 const quietSince = (w: Awaited<ReturnType<typeof kit>>, m: ReturnType<typeof mark>, label: string) => {
@@ -465,74 +463,6 @@ describe("3. the spare example after a miss", () => {
     w.screen.press("A different example");
     await until(() => w.screen.buttons().includes("Hint"), "the other example");
     expect(spares()).toBe(1);
-  });
-});
-
-// ================================================================ 4. Home base's card: the way of showing stays
-describe("4. a lesson started from Home base's card stays in its first way of showing", () => {
-  const APP = readFileSync(path.resolve(__dirname, "../src/renderer/App.tsx"), "utf8");
-  /** The block that opens at the first "{" from `at`. */
-  const block = (at: number) => {
-    let depth = 0;
-    let end = APP.indexOf("{", at);
-    for (; end < APP.length; end++) {
-      if (APP[end] === "{") depth++;
-      else if (APP[end] === "}" && --depth === 0) break;
-    }
-    return APP.slice(APP.indexOf("{", at), end + 1);
-  };
-  /** App's own onAction and say, over the same refs. Every other name in them does nothing. */
-  const app = () => {
-    const log: string[] = [];
-    const env: Record<string, any> = {
-      bb: (n: string) => void log.push(n),
-      setBubble: () => {},
-      sleep: async () => {},
-      runTool: () => {},
-      window: { milo: { home: { echo: () => {} } } },
-    };
-    for (const [, name, init] of APP.matchAll(/const (\w+) = useRef(?:<[^\n]*?>)?\(([^()\n]*)\)/g)) {
-      let v: unknown = null;
-      try {
-        v = new Function(`return (${init || "null"});`)();
-      } catch {
-        /* made from something of App's own */
-      }
-      env[name] ??= { current: v };
-    }
-    const nothing: any = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : nothing), apply: () => nothing });
-    const scope = new Proxy(env, { has: (_t, k) => typeof k === "string" && (k in env || !(k in globalThis)), get: (t, k) => (typeof k === "string" && k in t ? t[k] : k === Symbol.unscopables ? undefined : nothing) });
-    const run = (code: string) => new Function("scope", `with (scope) { ${transformSync(code, { loader: "ts" }).code} return f; }`)(scope);
-    const onAction = run(`const f = (a: any) => ${block(APP.indexOf("(a) => {", APP.indexOf("window.milo.home.onAction(")))};`);
-    const sayAt = APP.indexOf("const say = useCallback(");
-    const say = run(`const f = async (text: string, opts: any = {}) => ${block(APP.indexOf("=> {", sayAt))};`);
-    /** Is a line of the lesson shown only, or said out loud? */
-    const way = async (opts: object) => {
-      log.length = 0;
-      await say("A point of the lesson.", { ...opts, minMs: 0 }).catch(() => {});
-      return log.includes("say_quiet") ? "quiet" : "aloud";
-    };
-    return { onAction, way, env };
-  };
-  afterEach(() => void vi.useRealTimers());
-
-  it.each([false, true])("the card (over: %s): the same way ten minutes and an hour later, until the student changes it", async (over) => {
-    // how the lesson's own lines are said when Home base's card opened it: what KitHost hands to App's say
-    const id = await start();
-    const w = await kit();
-    w.k().lesson({ id, over });
-    await until(() => w.said.length > 0, "a line of the lesson");
-    const opts = w.saidAs[0];
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const a = app();
-    a.onAction({ kind: "study_lesson", id, over });
-    const first = await a.way(opts);
-    for (const later of [10 * 60e3, 60 * 60e3]) {
-      vi.setSystemTime(Date.now() + later);
-      expect(await a.way(opts), `after ${later / 60e3} min`).toBe(first);
-    }
-    a.env.homeQuietUntil.current = 0; // (the student talked to him)
-    expect(await a.way(opts)).toBe("aloud");
   });
 });
 
