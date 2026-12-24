@@ -296,7 +296,7 @@ export function examDays(text: string, now: number): ExamDay[] {
         const mine = cell ?? (first ? (before && (row || filler(s.slice(before.end, m.start))) ? before : ms.length === 1 ? moved : undefined) : moved);
         const t = mine ? when(mine, now) : null;
         const lastDay = t !== null && mine!.span ? t + 6 * DAY : t;
-        out.push({ name: m.name, key: m.key, own: m.own, at: mine?.span ? null : t, past: lastDay !== null && lastDay < now - DAY / 2, quote: s, vague: t === null && days.length > 0 });
+        out.push({ name: m.name, key: m.key, own: m.own, at: mine?.span ? null : t, past: lastDay !== null && lastDay < now - DAY / 2, quote: s, vague: (t === null || mine!.span) && days.length > 0 });
       });
     }
   }

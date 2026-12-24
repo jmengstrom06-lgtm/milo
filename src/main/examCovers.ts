@@ -404,7 +404,11 @@ export function statementsOf(text: string, key: string, about = false, any = abo
       const ms = mentions(s);
       const mine = ms.some((m) => m.key === key);
       let said: Statement | null = null;
-      if (mine) said = sentence(s, ms, key);
+      if (mine) {
+        said = sentence(s, ms, key);
+        // "It covers Chapters 5 to 7. Exam 2 has been postponed.": does it still?
+        if (!said && /\bpostponed\b/i.test(s) && out.some((x) => x.read)) said = { quote: beside(near?.last ?? s, s), read: null, weak: false };
+      }
       else if (ms.length && !(about && ms.every((m) => /^(?:exam|test)$/.test(m.key)))) {
         // about another exam ("Chapter 8 moves to Exam 3" is news for this one too)
         const was = near?.said?.read;

@@ -1,6 +1,7 @@
 // Which of a class's files are material for a topic. Pure. A file is material when it is named after the topic, or when a
 // sentence in it defines or explains the topic ("Price elasticity measures ...", a heading with its text). Every other file
 // that names it (a schedule, "linear regression homework is due") is only somewhere it is mentioned.
+// One the student added himself counts when it names the topic.
 import { unitsIn } from "./examCovers";
 import { terms, type ClassIndex, type FileEntry, type Piece } from "./materialIndex";
 
@@ -120,7 +121,9 @@ export function filesOf(topics: Topic[], unitWord: string, ix: ClassIndex): File
   const only: { f: FileEntry; score: number }[][] = topics.map(() => []);
   for (const f of ix.files) {
     if (f.source === "syllabus") continue;
-    const list = LISTS.test(f.title) || (f.source === "d2l" && LISTS_TOO.test(f.title));
+    // (the student chose his own file for this exam: that it names the topic is enough)
+    const chosen = f.source === "mine";
+    const list = !chosen && (LISTS.test(f.title) || (f.source === "d2l" && LISTS_TOO.test(f.title)));
     const title = [...stemsOf(f.title), ...stemsOf(f.path)];
     const own = unitWord ? [f.title, f.path].map((s) => unitsIn(s).find((u) => u.word === unitWord)).find(Boolean) : undefined;
     topics.forEach((t, k) => {
@@ -128,7 +131,7 @@ export function filesOf(topics: Topic[], unitWord: string, ix: ClassIndex): File
       const said = w.stems.length ? speaks(f, w) : NOTHING;
       const named = w.stems.length > 0 && w.stems.filter((s) => title.includes(s)).length >= w.need;
       // a chapter's own files are its material; another chapter's are not, whatever words they share
-      const its = t.units.length && own ? own.units.some((u) => t.units.includes(u)) : named || said.tells.length > 0;
+      const its = (chosen && said.named.size > 0) || (t.units.length && own ? own.units.some((u) => t.units.includes(u)) : named || said.tells.length > 0);
       const byCount = [...said.named].sort((a, b) => b[1] - a[1]).map(([id]) => id);
       if (list || !its) return void (byCount.length && only[k].push({ f, score: list ? 0 : 1 }));
       const ids = [...new Set([...said.tells, ...byCount])];
