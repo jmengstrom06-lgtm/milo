@@ -55,7 +55,7 @@ export function registerStudyToday(): void {
     const k = ownClass(classId);
     if (!k) return NOT_YOURS;
     // (over 100 is extra credit; one decimal at most)
-    if (typeof exam !== "string" || !(score === null || (typeof score === "number" && score >= 0 && score <= 120 && Math.abs(score * 10 - Math.round(score * 10)) < 1e-6))) return { ok: false as const, text: "That doesn't look like a score. Try a number, like 78." };
+    if (typeof exam !== "string" || !(score === null || (typeof score === "number" && score >= 0 && score <= 120 && Math.abs(score * 10 - Math.round(score * 10)) < 1e-6))) return { ok: false as const, text: "Type a number, like 78." };
     const kept = keepScore(k.id, exam, score ?? "skipped");
     return kept ? { ok: true as const, line: scoreWords(kept.said, score ?? "skipped") } : { ok: false as const, text: "I don't know that exam." };
   });

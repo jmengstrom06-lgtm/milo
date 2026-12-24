@@ -17,9 +17,10 @@ import { examCalled } from "./examWords";
 import { calendarBusy, googleStatus } from "./google";
 import { listItems } from "./library";
 import { isPaused } from "./pause";
+import { inQuiet, prefs } from "./prefs";
 import { tidy } from "./quoteMatch";
 import { makeClassSet, type ClassItem, type ClassSet } from "./studyItems";
-import { dayPlan, daysTo, examEstimate, freeGaps, freeMinutes, pickBank, tooSoon, topicReady, type BankItem, type DayPlan, type Estimate, type ExamAhead, type Ready } from "./studyPlan";
+import { dayPlan, daysTo, examEstimate, freeGaps, freeMinutes, pickBank, tooSoon, topicReady, type BankItem, type DayPlan, type Estimate, type ExamAhead, type Ready, type ToCheck } from "./studyPlan";
 import { lastAnswers, onStudyChange, topicStates } from "./studyStore";
 import { topicKey } from "./topicKey";
 import { budget } from "./usage";
@@ -41,20 +42,29 @@ const localDay = (t: number) => new Date(t).toLocaleDateString("en-CA");
 const readyOf = (k: Klass, m: ExamMap | null, now: number): Ready[] => (m?.exam ? topicReady(m.topics, topicStates(k.id, now), now) : []);
 /** An exam with no hour of its own is over by this hour of its day. */
 const EVENING = 18;
-/** Is it over? By its own hour when D2L gave one. */
+/** Is its hour known? D2L gives one, but "ends 23:59" only says which day. */
+function isTimed(e: { date: string | null; dateFrom: string | null }): boolean {
+  if (!e.date || (e.dateFrom !== "calendar" && e.dateFrom !== "quiz")) return false;
+  const d = new Date(e.date);
+  return !(d.getHours() === 23 && d.getMinutes() === 59);
+}
+/** Is it over? By its own hour when that is known. */
 function isOver(e: NonNullable<ExamMap["exam"]>, now: number): boolean {
   if (!e.date) return false;
-  if (e.dateFrom === "calendar" || e.dateFrom === "quiz") return Date.parse(e.date) < now;
+  if (isTimed(e)) return Date.parse(e.date) < now;
   const days = daysTo(e.date, now);
   return days < 0 || (days === 0 && new Date(now).getHours() >= EVENING);
 }
-/** The exam a class studies for. Null: none with a day, or it is over. */
-function ahead(k: Klass, now: number): ExamAhead | null {
+/** Did the student say yes to what Milo read is on the exam? (A map from before that was asked has no answer: it counts.) */
+const sureOf = (m: ExamMap): boolean => (m as { confirmed?: unknown }).confirmed !== false;
+type Ahead = ExamAhead & { timed: boolean; sure: boolean };
+/** The exam a class has ahead. Null: none with a day, or it is over. */
+function ahead(k: Klass, now: number): Ahead | null {
   const m = loadMap(k.id);
   const e = m?.exam;
   if (!e?.date || !m!.topics.length || !Number.isFinite(Date.parse(e.date))) return null;
   if (isOver(e, now)) return null;
-  return { classId: k.id, className: k.name, exam: e.name, date: e.date, weight: e.weight, ready: readyOf(k, m, now) };
+  return { classId: k.id, className: k.name, exam: e.name, date: e.date, weight: e.weight, ready: readyOf(k, m, now), timed: isTimed(e), sure: sureOf(m!) };
 }
 /** The bars and the estimate of a class's next exam: none for one that is over. */
 export function readyFor(k: Klass): { ready: Ready[]; estimate: Estimate } {
@@ -66,32 +76,42 @@ export function readyFor(k: Klass): { ready: Ready[]; estimate: Estimate } {
 /** Google is asked once in ten minutes at most, whoever looks: the card, the build, and Milo's own word. */
 const CALENDAR_AGAIN = 10 * 60e3;
 let read: { at: number; who: string; events: Promise<{ start: number; end: number }[] | null> } | null = null;
+/** Paused, or in the student's quiet hours, Milo asks Google nothing. */
+function leaveGoogle(now: number): boolean {
+  const p = prefs();
+  return isPaused() || (p.quiet && inQuiet(new Date(now).getHours(), p.quietFrom, p.quietTo));
+}
 /** What is left of today, or null when the calendar can't be read. */
 async function freeToday(now: number, due: DueItem[]): Promise<{ free: number; gaps: number[] } | null> {
   try {
     const g = googleStatus();
     if (!g.connected) return null;
     const who = String(g.email ?? "");
-    if (!read || read.who !== who || Math.abs(now - read.at) >= CALENDAR_AGAIN) read = { at: now, who, events: calendarBusy(1).catch(() => null) };
+    if (!read || read.who !== who || Math.abs(now - read.at) >= CALENDAR_AGAIN) {
+      if (leaveGoogle(now)) return null;
+      read = { at: now, who, events: calendarBusy(1).catch(() => null) };
+    }
     const events = await within(read.events, CALENDAR_MS, null);
     return events && { free: freeMinutes({ now, events, due }), gaps: freeGaps({ now, events }) };
   } catch {
     return null;
   }
 }
-export type Look = { plan: DayPlan | null; ready: Ready[]; estimate: Estimate; ask?: { classId: string; exam: string }; building?: true };
+export type Look = { plan: DayPlan | null; ready: Ready[]; estimate: Estimate; ask?: { classId: string; exam: string }; /** the nearest exam whose topics wait for the student's yes */ check?: ToCheck; building?: true };
 /** Everything the card shows. `due`: what the window already knows is due. */
 export async function lookToday(due: DueItem[] = []): Promise<Look> {
   const now = Date.now();
   const classes = loadClasses().classes;
-  const exams = classes.map((k) => ahead(k, now)).filter((x): x is ExamAhead => !!x);
-  const near = exams.filter((e) => daysTo(e.date, now) >= 0 && daysTo(e.date, now) <= 21);
-  noteExams(near.map((e) => ({ classId: e.classId, exam: e.exam, date: e.date, said: examEstimate(e.ready) })), now);
+  const exams = classes.map((k) => ahead(k, now)).filter((x): x is Ahead => !!x && daysTo(x.date, now) >= 0 && daysTo(x.date, now) <= 21);
+  const near = exams.filter((e) => e.sure);
+  const wait = exams.filter((e) => !e.sure).sort((a, b) => Date.parse(a.date) - Date.parse(b.date))[0];
+  const check = wait && { classId: wait.classId, className: wait.className, exam: wait.exam, days: daysTo(wait.date, now) };
+  noteExams(near.map((e) => ({ classId: e.classId, exam: e.exam, date: e.date, said: examEstimate(e.ready), timed: e.timed })), now);
   const ask = examToAsk(classes.map((k) => k.id), now);
   const room = near.length ? await freeToday(now, due) : null;
   const plan = near.length ? dayPlan({ now, exams: near, free: room?.free ?? null, gaps: room?.gaps }) : null;
   const ready = near.find((e) => e.classId === plan?.classId)?.ready ?? [];
-  return { plan, ready, estimate: examEstimate(ready), ...(ask ? { ask } : {}), ...(plan && building.has(plan.classId) ? { building: true as const } : {}) };
+  return { plan, ready, estimate: examEstimate(ready), ...(ask ? { ask } : {}), ...(check ? { check } : {}), ...(plan && building.has(plan.classId) ? { building: true as const } : {}) };
 }
 /** Today's plan. (No D2L call: `portal` is who asks.) */
 export async function todayFor(_portal: string, due: DueItem[] = []): Promise<DayPlan | null> {
@@ -135,7 +155,7 @@ function forget(file: string): void {
     bb("study_today", "delete_failed", { error: (e as Error).message.slice(0, 80) });
   }
 }
-onFilesOff((classId) => forget(fileName(classId)));
+onFilesOff((classId) => (forget(fileName(classId)), openSets.delete(classId)));
 /** Only these classes are left. (Told whenever the class list changes, also from another Mac.) */
 function forgetTodayBut(classIds: string[]): void {
   const stay = new Set(classIds.map(fileName));
@@ -144,6 +164,7 @@ function forgetTodayBut(classIds: string[]): void {
   } catch {
     /* nothing was ever built */
   }
+  for (const id of openSets.keys()) if (!classIds.includes(id)) openSets.delete(id);
   forgetScoresBut(classIds);
 }
 onClassesSwept(forgetTodayBut);
@@ -178,13 +199,15 @@ function cut(items: ClassItem[], plan: DayPlan): ClassItem[] {
 const planOf = (k: Klass, size?: number): DayPlan | null => {
   const now = Date.now();
   const e = ahead(k, now);
-  return e && dayPlan({ now, exams: [e], free: null, size });
+  return e?.sure ? dayPlan({ now, exams: [e], free: null, size }) : null;
 };
 /** The plan's own name for what the writer says a question is about, so that its answer moves that topic's bar. */
 function topicOf(said: string, plan: DayPlan): string {
   const key = topicKey(said);
-  const near = plan.topics.find((t) => t.key === key) ?? plan.topics.find((t) => key && (` ${key} `.includes(` ${t.key} `) || ` ${t.key} `.includes(` ${key} `)));
-  return near?.name ?? said;
+  const same = plan.topics.find((t) => t.key === key);
+  // a name that drifted: only when it can mean just one of them
+  const near = same ? [same] : plan.topics.filter((t) => key && (` ${key} `.includes(` ${t.key} `) || ` ${t.key} `.includes(` ${key} `)));
+  return near.length === 1 ? near[0].name : said;
 }
 /** New questions for what the plan still lacks, through the class road (its files, a receipt, a second check). */
 async function make(k: Klass, plan: DayPlan, count: number, have: ClassItem[]): Promise<ApiOk<ClassItem[]> | ApiErr> {
@@ -295,102 +318,121 @@ async function build(): Promise<void> {
 }
 
 // ---------- the start ----------
-/** A set the student has open, while questions may still be added. items: as the window has them. */
-type Open = { id: string; k: Klass; plan: DayPlan; items: ClassItem[]; more: (m: More) => void; made: boolean; /** questions on their way */ making: Promise<void> | null };
+/** A set the student has open. items: as the window has them. all: every question it ever had, also those left out when
+ *  it was started again shorter. */
+type Open = { id: string; k: Klass; exam: string; plan: DayPlan; items: ClassItem[]; all: ClassItem[]; more: (m: More) => void; made: boolean; /** questions on their way */ making: Promise<void> | null; /** the plan that got no more */ ended?: DayPlan };
 /** The newest one of each class. */
-const open = new Map<string, Open>();
-/** Which of these were answered since the set was opened? (Those answered lately were left out of it.) */
-function answeredIn(o: Open): Set<string> {
+const openSets = new Map<string, Open>();
+/** The questions answered lately. (A set never starts with one of them, so in an open set: answered in it.) */
+function answeredNow(classId: string): Set<string> {
   const now = Date.now();
-  return new Set([...lastAnswers(o.k.id)].filter(([, a]) => tooSoon({ answeredAt: a.at }, now)).map(([id]) => id));
+  return new Set([...lastAnswers(classId)].filter(([, a]) => tooSoon({ answeredAt: a.at }, now)).map(([id]) => id));
 }
 /** The next questions are made when this many are left after the one the student is on. */
 const LEFT = 4;
 let sets = 0;
+const newId = () => `today-${Date.now().toString(36)}-${++sets}`;
 
-/** What is on this Mac for a plan: the set built for it first, then other questions of the class. */
-function stock(k: Klass, plan: DayPlan): ClassItem[] {
+/** What is on this Mac for a plan: `left` over from the set that was open, the set built for it, then other questions of
+ *  the class. */
+function stock(k: Klass, plan: DayPlan, left: ClassItem[] = []): ClassItem[] {
+  if (left.length === plan.count) return [...left]; // (the very same set, in its order)
+  if (left.length > plan.count) return cut(left, plan);
   const now = Date.now();
   const bank = bankOf(k.id);
   const s = loadSaved(k.id);
   const own = new Set(s && s.exam === examOf(k.id) && (s.day === localDay(now) || !s.opened) ? s.set.items.map((i) => i.id) : []);
-  const mine = bank.filter((i, n) => own.has(i.id) && !tooSoon(i, now) && bank.findIndex((x) => x.id === i.id) === n);
+  const mine: BankItem[] = [...left];
+  for (const i of bank) if (own.has(i.id) && !tooSoon(i, now) && !mine.some((x) => x.id === i.id)) mine.push(i);
   if (own.size && !s!.opened) write(path.join(folder(), fileName(k.id)), { ...s!, opened: true } satisfies Saved);
   if (mine.length >= plan.count) return cut(mine.map(bare), plan);
   const asked = new Set(mine.map((i) => tidy(i.prompt)));
   return cut([...mine, ...pickBank(bank.filter((i) => !asked.has(tidy(i.prompt))), plan, now)].map(bare), plan);
 }
-const growing = (o: Open) => o.items.length < o.plan.count && open.get(o.k.id) === o;
-const given = (o: Open): ApiOk<TodaySet> => ({ ok: true, data: { ...setOf(o.k, o.plan, [...o.items]), id: o.id, ...(growing(o) ? { growing: true as const } : {}) } });
+const growing = (o: Open) => o.items.length < o.plan.count && o.ended !== o.plan && openSets.get(o.k.id) === o;
+/** What a set that got no more is called, and says. */
+const cutShort = (o: Open) => ({ note: `That's ${o.items.length} for now.`, title: `${examCalled(o.plan.className, o.plan.exam)}, ${o.items.length} ${o.items.length === 1 ? "question" : "questions"}` });
+const given = (o: Open): ApiOk<TodaySet> => ({ ok: true, data: { ...setOf(o.k, o.plan, [...o.items]), ...(o.ended === o.plan ? cutShort(o) : {}), id: o.id, ...(growing(o) ? { growing: true as const } : {}) } });
 
 /** Starts that are still waiting for their first questions. */
 const starting = new Map<string, Promise<ApiOk<TodaySet> | ApiErr>>();
-/** Today's questions for one class, the first ones at once when there are any. `more`: gets the rest as it is made. A
- *  second start while the first one's questions are being made joins it: nothing is made twice. */
+/** Today's questions for one class, the first ones at once when there are any. `more`: gets the rest as it is made. Asked
+ *  again it is the same set, less what was answered: nothing is made twice. */
 export async function startToday(classId: string, size: number | undefined, more: (m: More) => void): Promise<ApiOk<TodaySet> | ApiErr> {
   const k = classById(classId);
-  const plan = k && planOf(k, size);
-  if (!k || !plan) return { ok: false, text: "I don't see an exam coming up for that class." };
+  if (!k) return { ok: false, text: "I don't know that class." };
+  const plan = planOf(k, size);
+  if (!plan) return { ok: false, text: ahead(k, Date.now()) ? "Check what's on that exam first, then I'll plan it." : "I don't see an exam coming up for that class." };
   const first = starting.get(k.id);
   if (first) {
     const r = await first;
-    const o = open.get(k.id);
-    if (!r.ok || !o) return r;
-    return join(o, plan, more);
+    if (!r.ok) return r;
   }
-  const was = open.get(k.id);
-  if (was?.making && growing(was)) return join(was, plan, more);
+  const was = openSets.get(k.id);
+  const again = was && was.exam === examOf(k.id) ? startAgain(was, plan, more) : null;
+  if (again) return again;
   const run = begin(k, plan, more).finally(() => starting.delete(k.id));
   starting.set(k.id, run);
   return run;
 }
-/** The same questions again, less the ones answered by now; what is on its way comes to this set too. */
-function join(o: Open, plan: DayPlan, more: Open["more"]): ApiOk<TodaySet> {
-  const done = answeredIn(o);
-  const left = o.items.filter((i) => !done.has(i.id));
-  o.items = cut(left.length ? left : o.items, plan);
-  o.plan = plan;
-  o.more = more;
+/** The set that is open, for this plan. Under a new name: what was still on its way to the old one is in it already.
+ *  Null: every question in it is answered. */
+function startAgain(o: Open, plan: DayPlan, more: Open["more"]): ApiOk<TodaySet> | null {
+  const done = answeredNow(o.k.id);
+  const left = o.all.filter((i) => !done.has(i.id));
+  if (!left.length && !o.making) return null;
+  // cut short before, and not one answered since: still that set
+  if (o.ended && o.ended.minutes === plan.minutes && left.length === o.all.length) o.ended = plan;
+  Object.assign(o, { id: newId(), plan, more, items: left.length ? stock(o.k, plan, left) : [...o.items] });
+  for (const i of o.items) if (!o.all.some((x) => x.id === i.id)) o.all.push(i);
+  if (growing(o) && o.items.length < AT_ONCE) grow(o, AT_ONCE);
   return given(o);
 }
 async function begin(k: Klass, plan: DayPlan, more: Open["more"]): Promise<ApiOk<TodaySet> | ApiErr> {
-  const o: Open = { id: `today-${Date.now().toString(36)}-${++sets}`, k, plan, items: stock(k, plan), more, made: false, making: null };
-  const had = o.items.length;
+  const exam = examOf(k.id);
+  let items = stock(k, plan);
+  const had = items.length;
   if (!had) {
     const r = await make(k, plan, Math.min(FIRST, plan.count), []);
     if (!r.ok) return r;
-    o.items = r.data.slice(0, plan.count);
-    o.made = true;
+    items = r.data.slice(0, plan.count);
   }
-  bb("study_today", "start", { class: k.id, minutes: plan.minutes, asked: plan.count, saved: had, first: o.items.length });
-  open.set(k.id, o);
-  if (o.items.length < Math.min(AT_ONCE, plan.count)) grow(o, AT_ONCE);
+  const o: Open = { id: newId(), k, exam, plan, items, all: [...items], more, made: !had, making: null };
+  bb("study_today", "start", { class: k.id, minutes: plan.minutes, asked: plan.count, saved: had, first: items.length });
+  openSets.set(k.id, o);
+  if (items.length < Math.min(AT_ONCE, plan.count)) grow(o, AT_ONCE);
   return given(o);
 }
 /** The student is on question `at` (from 0) of the set `id`: near the end the next ten are made. */
 export function goOn(id: string, at: number): void {
-  const o = [...open.values()].find((x) => x.id === id);
+  const o = [...openSets.values()].find((x) => x.id === id);
   if (o && growing(o) && at >= o.items.length - 1 - LEFT) grow(o, o.items.length + AT_ONCE);
 }
 // (an answer says where the student is, too)
 onStudyChange(() => {
-  for (const o of open.values()) {
+  for (const o of openSets.values()) {
     if (!growing(o) || o.making) continue;
-    const done = answeredIn(o);
+    const done = answeredNow(o.k.id);
     goOn(o.id, o.items.reduce((at, i, n) => (done.has(i.id) ? n : at), -1));
   }
 });
 
 /** Questions added to an open set until it has `upTo`. It only ever grows. Outside the budget, or when none come, it stays
- *  as long as it is. */
+ *  as long as it is, and says so. */
 function grow(o: Open, upTo: number): void {
-  o.making ??= fill(o, upTo).finally(() => (o.making = null));
+  o.making ??= fill(o, upTo).finally(() => {
+    o.making = null;
+    // (started again for longer while the last ones came in)
+    if (o.ended !== o.plan && growing(o) && o.items.length < Math.min(AT_ONCE, o.plan.count)) grow(o, AT_ONCE);
+  });
 }
 async function fill(o: Open, upTo: number): Promise<void> {
   const target = () => Math.min(upTo, o.plan.count);
   const add = (xs: ClassItem[]) => {
-    const fresh = xs.filter((x) => !o.items.some((h) => h.id === x.id || tidy(h.prompt) === tidy(x.prompt))).slice(0, Math.max(0, o.plan.count - o.items.length));
+    const news = xs.filter((x) => !o.items.some((h) => h.id === x.id || tidy(h.prompt) === tidy(x.prompt)));
+    const fresh = news.slice(0, Math.max(0, o.plan.count - o.items.length));
     o.items.push(...fresh);
+    o.all.push(...news.filter((x) => !o.all.some((h) => h.id === x.id))); // (one there is no room for now is kept for the next start)
     if (fresh.length) o.more({ id: o.id, items: fresh, done: o.items.length >= o.plan.count });
     return fresh.length;
   };
@@ -402,7 +444,7 @@ async function fill(o: Open, upTo: number): Promise<void> {
       await ahead;
       add(stock(o.k, o.plan));
     }
-    while (o.items.length < target() && !short) {
+    while (o.items.length < target() && !short && openSets.get(o.k.id) === o) {
       if (!mayBuild()) short = true;
       else {
         const r = await make(o.k, o.plan, Math.min(AT_ONCE, target() - o.items.length), o.items);
@@ -416,8 +458,8 @@ async function fill(o: Open, upTo: number): Promise<void> {
     bb("study_today", "fill_failed", { error: String((e as Error)?.message ?? e).slice(0, 80) });
   }
   if (o.items.length >= o.plan.count) return;
-  if (short) {
-    if (open.get(o.k.id) === o) open.delete(o.k.id);
-    o.more({ id: o.id, items: [], done: true });
+  if (short || openSets.get(o.k.id) !== o) {
+    o.ended = o.plan;
+    o.more({ id: o.id, items: [], done: true, ...cutShort(o) });
   }
 }

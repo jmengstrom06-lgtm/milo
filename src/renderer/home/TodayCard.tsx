@@ -2,7 +2,7 @@
 // went. Main decides everything (main/studyToday.ts); this only shows it. Nothing to study for: no card at all.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ready } from "../../main/studyPlan";
-import { askWords, barsOf, estimateWords, readScore, readyWords, todayWords } from "../kit/todayText";
+import { askWords, barsOf, checkWords, estimateWords, NOT_A_SCORE, readScore, readyWords, todayWords } from "../kit/todayText";
 
 type Reply = Extract<StudyTodayReply, { ok: true }>;
 type Due = { title: string; course: string; due_iso?: string; kind?: string };
@@ -65,11 +65,11 @@ export default function TodayCard({ today, classes, onStart }: { today: Today; c
     };
   }, [pressed]);
 
-  const { plan, ready, estimate, ask, building } = today.reply ?? { plan: null, ready: [], estimate: null, ask: undefined, building: undefined };
+  const { plan, ready, estimate, ask, check, building } = today.reply ?? { plan: null, ready: [], estimate: null, ask: undefined, check: undefined, building: undefined };
   const colorOf = (id: string) => classes.find((c) => c.id === id)?.color ?? "var(--purple)";
   const nameOf = (id: string) => classes.find((c) => c.id === id)?.name ?? "";
   const over = asked ?? (ask ? { ...ask, line: "" } : null);
-  if (!plan && !over) return null;
+  if (!plan && !over && !check) return null;
 
   const bars = all ? ready : barsOf(ready, plan, MOST);
   return (
@@ -134,6 +134,17 @@ export default function TodayCard({ today, classes, onStart }: { today: Today; c
             )}
             {estimate && <p className="hb-td-guess">{estimateWords(estimate)}</p>}
           </div>
+        </div>
+      )}
+      {check && (
+        <div className="hb-td-check">
+          <p>
+            <i className="hb-td-dot" style={{ background: colorOf(check.classId) }} aria-hidden="true" />
+            {checkWords(check)}
+          </p>
+          <button className={plan ? "hb-ghost" : "hb-primary"} onClick={() => onStart(check.classId, 0)}>
+            Check it
+          </button>
         </div>
       )}
     </section>
@@ -202,6 +213,7 @@ function ScoreRow({ name, exam, color, line, onScore }: { name: string; exam: st
             e.preventDefault();
             if (read?.check) setCheck(true);
             else if (read) give(read.score);
+            else setNote(NOT_A_SCORE);
           }}
         >
           <h2>
@@ -209,7 +221,7 @@ function ScoreRow({ name, exam, color, line, onScore }: { name: string; exam: st
           </h2>
           <div className="hb-row">
             <input id="hb-td-score" inputMode="decimal" autoComplete="off" maxLength={11} placeholder="Score" value={v} onChange={(e) => (setV(e.target.value), setNote(""))} />
-            <button className="hb-primary" disabled={!read}>
+            <button className="hb-primary" disabled={!v.trim()}>
               Save
             </button>
             <button type="button" className="hb-ghost" onClick={() => (again ? setAgain(false) : (setV(""), give(null)))}>

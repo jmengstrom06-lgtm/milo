@@ -380,6 +380,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
             ))}
           </div>
         )}
+        {set.note && set.id?.startsWith("today-") && !added && <div className="sd-note">{set.note}</div>}
         {growing && !added && <div className="sd-coming">More questions are coming</div>}
         <div className="sd-actions">
           {added > 0 && <button className="kit-btn kit-btn--primary" onClick={goOn}>{added} more {added === 1 ? "is" : "are"} ready</button>}

@@ -527,6 +527,12 @@ kbd { font-family: var(--mono); font-weight: 600; font-size: 11px; color: var(--
 .hb-td-score { padding: 22px 26px; }
 .hb-td-score + .hb-td-plan { border-top: 1px solid #2a2340; }
 .hb-td-ask { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 24px; }
+.hb-td-check { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; padding: 20px 26px; }
+.hb-td-check p { flex: 1 1 320px; margin: 0; font-size: 15px; line-height: 1.5; text-wrap: balance; }
+.hb-td-check .hb-td-dot { display: inline-block; margin-right: 10px; }
+.hb-td-score + .hb-td-check, .hb-td-plan + .hb-td-check { border-top: 1px solid #2a2340; }
+.hb-td-plan + .hb-td-check { padding: 14px 26px; }
+.hb-td-plan + .hb-td-check p { font-size: 13.5px; color: var(--text2); }
 .hb-td-said { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
 .hb-td-score p { margin: 10px 0 0; font-size: 13px; color: var(--text2); }
 .hb-td-score input { width: 96px; height: 40px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 10px; background: #0f0d16; color: var(--text); font: inherit; font-size: 15px; font-weight: 600; }
@@ -535,6 +541,7 @@ kbd { font-family: var(--mono); font-weight: 600; font-size: 11px; color: var(--
 @container (max-width: 699px) {
   .hb-td-plan { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 22px; }
   .hb-td-score { padding: 20px 22px 22px; }
+  .hb-td-check { padding-left: 22px !important; padding-right: 22px !important; }
   .hb-td-main .hb-row { padding-top: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .hb-td-bar i { transition: none; } }

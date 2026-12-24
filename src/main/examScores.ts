@@ -9,7 +9,8 @@ import { daysTo, type Estimate } from "./studyPlan";
 /** score: null until the student says it. */
 type Entry = { classId: string; exam: string; date: string; said: Estimate; score: number | "skipped" | null };
 type Scores = Record<string, Entry>;
-export type ExamNow = { classId: string; exam: string; date: string; said: Estimate };
+/** timed: its hour is known. */
+export type ExamNow = { classId: string; exam: string; date: string; said: Estimate; timed: boolean };
 
 const file = () => path.join(app.getPath("userData"), "exam-scores.json");
 const keyOf = (classId: string, exam: string) => `${classId}|${exam}`;
@@ -36,13 +37,14 @@ export function noteExams(exams: ExamNow[], now: number): void {
   const was = load();
   const all: Scores = {};
   // one that is still ahead and that the maps no longer have was a mistake, or got another name: it is not asked about
-  for (const [k, e] of Object.entries(was)) if (e.score !== null || Date.parse(e.date) <= now || exams.some((x) => keyOf(x.classId, x.exam) === k)) all[k] = e;
+  for (const [k, e] of Object.entries(was)) if (e.score !== null || daysTo(e.date, now) <= 0 || exams.some((x) => keyOf(x.classId, x.exam) === k)) all[k] = e;
   for (const x of exams) {
     const k = keyOf(x.classId, x.exam);
     const had = all[k];
     // the same name with its score in: only a later day makes it another exam
     if (had && had.score !== null && daysTo(x.date, Date.parse(had.date)) < 2) continue;
-    if (had && had.score === null && daysTo(x.date, now) === 0 && Date.parse(x.date) < now) continue; // it has begun
+    // it has begun, or may have: with no hour known, what was said stands from the start of its day
+    if (had && had.score === null && daysTo(x.date, now) === 0 && daysTo(had.date, now) === 0 && (!x.timed || Date.parse(x.date) < now)) continue;
     all[k] = { classId: x.classId, exam: x.exam, date: x.date, said: x.said, score: null };
   }
   if (JSON.stringify(all) !== JSON.stringify(was)) save(all);
