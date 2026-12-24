@@ -90,7 +90,48 @@ export function itemDeps(k: Klass, left: () => boolean = () => false): ItemDeps 
 const SMALL = new Set(["the", "a", "an", "and", "or", "of", "in", "to", "for", "on", "with"]);
 /** Its words, plural or not. A number and a lone letter count ("chapter 8", "vitamin C"). */
 const wordsOf = (s: string) => topicKey(s).split(" ").filter((w) => w && !SMALL.has(w)).map((w) => terms(w)[0] ?? w);
-const EXAM = /\b(?:my|the|our|this|next|upcoming|that)\b(?:\s+[\w-]+){0,2}?\s+(?:exam|midterm|final|test)s?\b(?! (?:statistic|paper|project|essay|draft|value|goods|inventory|cost)s?\b)|\b(?:exam|midterm|final|test) (?:prep|review|tomorrow|tonight|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+/** The student's exam, not a test that is a subject (the t test, a blood test) and not a final paper. */
+const DAYS = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
+const THEN = `(?=\\s*(?:$|[.,!?;:]|(?:prep|review|tomorrow|tonight|today|next|this|on (?:the|${DAYS})|in \\w+ (?:days?|weeks?|hours?)|and|is|covers?|please)\\b))`;
+const EXAM = new RegExp(
+  [
+    `\\b(?:my|the|our|this|next|upcoming|that)\\b(?:\\s+[\\w-]+){0,2}?\\s+(?:(?:exam|midterm)s?\\b(?! (?:paper|project|essay)s?\\b)|final(?: exam\\b|${THEN}))`,
+    `\\b(?:my|the|our|this|next|upcoming|that)\\s+(?:(?:next|upcoming|practice)\\s+)?tests?${THEN}`,
+    `\\b(?:exam|midterm|final|(?<=^\\s*|\\b(?:an?|practice|my|the)\\s+)test) (?:prep|review|tomorrow|tonight|on ${DAYS})\\b`,
+    `\\btests? on (?:the \\d|${DAYS}\\b)`,
+    `\\b(?:exam|midterm|test)\\s*#?\\s*\\d{1,2}\\b`,
+  ].join("|"),
+  "gi",
+);
+/** "My accounting test" is the test of the accounting class: read as "my test". */
+function ownTest(request: string, k: Klass): string {
+  const own = topicKey(`${k.name} ${k.code} ${k.subject}`).split(" ").filter((w) => w.length > 2 && !SMALL.has(w));
+  const is = (w: string) => own.includes(w) || (w.replace(/s$/, "").length > 2 && own.some((o) => o.startsWith(w.replace(/s$/, ""))));
+  return request.replace(/\bmy((?:\s+[\w-]+){1,3})\s+(tests?)\b/gi, (m, between: string, test: string) => (topicKey(between).split(" ").every((w) => is(w) || SMALL.has(w) || /^(?:\d+|class|next|practice)$/.test(w)) ? `my ${test}` : m));
+}
+const saysExam = (s: string) => s.search(EXAM) >= 0;
+const COUNT: Record<string, string> = { one: "1", two: "2", three: "3", four: "4", five: "5" };
+/** The exams a request calls by name: "Exam 3", "the final". */
+function examsNamed(request: string): string[] {
+  const said = request.toLowerCase().replace(/\b(exam|midterm|test) (one|two|three|four|five)\b/g, (_m, e: string, n: string) => `${e} ${COUNT[n]}`);
+  const up = (s: string) => s.replace(/#/g, " ").replace(/\s+/g, " ").trim().replace(/^\w/, (c) => c.toUpperCase());
+  const out = [...said.matchAll(/\b(?:(?:first|second|third|fourth) (?:exam|midterm|test)|(?:exam|midterm|test)\s*#?\s*\d{1,2})\b/g)].map((m) => up(m[0].replace(/(\d+)$/, " $1")));
+  const rest = said.replace(/\b(?:exam|midterm|test)\s*#?\s*\d{1,2}\b/g, " ");
+  if (/\bfinals? exams?\b/.test(rest) || new RegExp(`\\b(?:my|the|our|this|next|upcoming|that)(?:\\s+[\\w-]+){0,2}?\\s+finals?${THEN}|\\bfinal (?:prep|review)\\b`).test(rest)) out.push("the final");
+  if (/\b(?:my|the|our|this|next|upcoming|that)(?:\s+[\w-]+){0,2}?\s+midterm\b|\bmidterm (?:exam|prep|review)\b/.test(rest) && !/\b(?:first|second|third|fourth) midterm\b/.test(rest)) out.push("the midterm");
+  return out;
+}
+/** Is that the map's exam? "Test 2" is Exam 2, "the midterm" is Midterm 1 when that is the one there is. */
+function sameExam(name: string, map: string): boolean {
+  const key = (s: string) => examKey(s).replace(/^test(?=\d)/, "exam");
+  const [a, b] = [key(name), key(map)];
+  return a === b || (a === "midterm" && b.startsWith("midterm"));
+}
+/** The exam a request names when the map holds another one, else "". */
+const otherExam = (m: ExamMap | null, request: string): string => {
+  const named = m?.exam ? examsNamed(request) : [];
+  return named.length && !named.some((n) => sameExam(n, m!.exam!.name)) ? named[0] : "";
+};
 
 /** Are all the words of this name in the request? */
 const allIn = (name: string, request: string) => {
@@ -106,31 +147,33 @@ export function topicsAsked(m: ExamMap | null, request: string, keys: string[]):
   if (!m?.exam || !m.topics.length) return [];
   const picked = m.topics.filter((t) => keys.includes(t.key));
   if (picked.length) return picked;
+  if (otherExam(m, request)) return []; // "my final" and "exam 3" are not Exam 2, whatever else they name
   const named = m.topics.filter((t) => namesTopic(request, t));
   if (named.length) return named;
   if (wordsOf(m.exam.name).length > 1 && allIn(m.exam.name, request)) return m.topics;
-  if (!EXAM.test(request)) return asksOnly(request) ? m.topics : [];
-  // "my final" and "my exam 3" are not Exam 2
-  const other = request.match(/\b(?:exam|midterm|test)\s*#?\s*\d+\b|\bmidterm\b|\bfinal\b/i)?.[0];
-  return other && examKey(other) !== examKey(m.exam.name) ? [] : m.topics;
+  return saysExam(request) || asksOnly(request) ? m.topics : [];
 }
 
 /** "This" and "that" with what they may stand before and still not mean the screen: the exam, the class, the week, and a
  *  chapter with its number. */
-const NOT_HERE = /\b(?:this|that|these|those)\s+(?:(?:next|coming|past|last|whole|upcoming)\s+)?(?:(?:[\w-]+\s+)?(?:exam|midterm|final|test)s?(?!\w)|(?:(?:class|course|week|weekend|month|semester|year)(?:'?s)?|term(?:'s)?)(?!\w)|(?:chapter|ch|unit|module|week|lecture|section)\.?\s*\d+)/gi;
+const NOT_HERE = /\b(?:this|that|these|those)\s+(?:(?:next|coming|past|last|whole|upcoming)\s+)?(?:(?:[\w-]+\s+)?(?:exam|midterm|final)s?(?!\w)|(?:practice\s+)?tests?(?!\w)|(?:(?:class|course|week|weekend|month|semester|year)(?:'?s)?|term(?:'s)?)(?!\w)|(?:chapter|ch|unit|module|week|lecture|section)\.?\s*\d+)/gi;
 /** "problems that cover FIFO", "make sure that I ...": this "that" points at nothing. */
 const JOINS = /\b(?:problems?|questions?|cards?|flashcards?|examples?|things?|stuff|ones?|topics?|parts?|terms?|ideas?|concepts?|formulas?|costs?|methods?|words?|sets?|tests?|quiz(?:zes)?|exams?|everything|anything|something|all|so|sure|know|think|guess|[a-z]+s)\s+that\s+(?=\w)|\bthat\s+(?=(?:is|are|was|were|will|would|can|could|should|might|may|must|has|have|had|do|does|did|the|an?|i|you|we|he|she|it|they|my|your|our|there)\b)|\b(?:those|these)\s+(?=(?:who|that|which|of)\b)/gi;
 const POINTS = /\b(?:this|that|these|those)\b/i;
 /** What is open in front of the student, said in other words. */
 const OPEN_NOW = /\b(?:screen(?:shot)?|on here|what'?s open|(?:have|got|is) open|(?:looking at|watching)|clipboard|copied|pasted?|picture|photo|d2l|canvas|(?:the|from) page)\b/i;
+/** Words of a subject that only sound like a window. */
+const NO_WINDOW = /\b(?:big(?:ger)? picture|open[- ](?:market|source|economy|interval|set)s?|page ?rank|canvas paintings?)\b/gi;
+/** Without the words that point at nothing on the screen. */
+const pointing = (s: string) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ").replace(NO_WINDOW, " ").replace(NOT_HERE, " ").replace(JOINS, " ");
 /** Is this about what is in front of the student right now, whatever his class's files hold? ("that video", "this one",
  *  "my screen"; not "this exam", "this week", "problems that cover FIFO".) `topics`: the exam map's names, said in full. (pure) */
 export function meansScreen(request: string, topics: string[] = []): boolean {
-  const said = request.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ");
+  const said = request.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ").replace(NO_WINDOW, " ");
   if (OPEN_NOW.test(said)) return true;
   const key = ` ${topicKey(said)} `;
   if (topics.some((t) => topicKey(t) && key.includes(` ${topicKey(t)} `))) return false;
-  return POINTS.test(said.replace(NOT_HERE, " ").replace(JOINS, " "));
+  return POINTS.test(pointing(said));
 }
 /** Words that may mean the screen: they do when the class's files have nothing on it. */
 export const REFERS_TO_SCREEN = /\b(this|these|that|screen|page|on here|my notes|the notes|lecture|slides?|chapter|reading|pdf|from (my|the) (screen|page|class)|what'?s open|d2l|canvas)\b/i;
@@ -150,7 +193,8 @@ export type ClassRoad =
 
 /** Which way a study request goes. Nothing is sent before `go`. */
 export function classRoad(q: { k: Klass | null; request: string; mode: Mode; count: number; weak: string[]; keys: string[]; /** the window's name for this set */ id?: string }): ClassRoad {
-  const { k, request, keys } = q;
+  const { k, keys } = q;
+  const request = k ? ownTest(q.request, k) : q.request;
   const said = ownWords(request);
   const map = k ? loadMap(k.id) : null;
   if (!keys.length && meansScreen(said, map?.topics.map((t) => t.name))) return { road: "today", tried: false, screen: "sure" };
@@ -166,10 +210,14 @@ export function classRoad(q: { k: Klass | null; request: string; mode: Mode; cou
   // "Chapter 8", and nothing anywhere says what that is: nothing is made up about it
   const known = asked.filter((t) => t.detail || saysSomething(t.name) || pages([setTopic(t)]));
   if (asked.length && !known.length) return { road: "none", text: `I don't know what ${listed(asked.slice(0, 3).map((t) => t.name))} ${asked.length > 1 ? "are" : "is"} about yet. Add a file, or tell me the topic.` };
-  const topics = known.map(setTopic);
-  const exam = topics.length ? map?.exam?.name : undefined;
+  // another exam than the map's: from its own pages (a file named after it, or what else the request names), or he asks
+  const other = keys.length ? "" : otherExam(map, said);
+  const its = (ix?.files ?? []).filter((f) => other && f.source !== "syllabus" && examsNamed(`the ${f.title}`).some((n) => sameExam(n, other))).flatMap((f) => f.pieces.map((p) => p.id));
+  if (other && !its.length && !pages([])) return { road: "none", text: `I only have ${map!.exam!.name} mapped. What's on ${other}?` };
+  const topics = its.length ? [{ name: other.replace(/^the /, "").replace(/^\w/, (c) => c.toUpperCase()), detail: "", pieces: its }] : known.map(setTopic);
+  const exam = other || (topics.length ? map?.exam?.name : undefined);
   // the words that name a topic or the exam don't mean the screen ("chapter 8", "that exam")
-  const rest = topicKey((topics.length ? said.replace(EXAM, " ") : said).toLowerCase().replace(NOT_HERE, " "));
+  const rest = topicKey(pointing(topics.length ? said.replace(EXAM, " ") : said));
   const screen = !keys.length && REFERS_TO_SCREEN.test(topics.reduce((s, t) => s.replaceAll(topicKey(t.name), " "), rest));
   if (!ix || (screen && !pages(topics))) {
     const about = topics.length && !screen ? `The exam topics it is for${exam ? `, on ${exam}` : ""}:\n${topics.map((t) => (t.detail ? `${t.name}: ${t.detail}` : t.name)).join("\n")}` : undefined;
@@ -187,7 +235,7 @@ export function classRoad(q: { k: Klass | null; request: string; mode: Mode; cou
           else if (s.items.length > shown) o.more?.({ id, items: s.items.slice(shown), done: false });
           shown = s.items.length;
         };
-        void makeClassSet({ ix, request, mode: q.mode, count: q.count, topics, exam, weak: q.weak }, { ...itemDeps(k, o.left), step: (line) => o.step?.(line, id), ...(o.more ? { grown } : {}) }).then((r) => {
+        void makeClassSet({ ix, request: q.request, mode: q.mode, count: q.count, topics, exam, weak: q.weak }, { ...itemDeps(k, o.left), step: (line) => o.step?.(line, id), ...(o.more ? { grown } : {}) }).then((r) => {
           if (!shown) return resolve(r.ok ? mine(r.data) : r);
           // it is open already: what is there stays, whatever became of the rest
           const n = r.ok ? r.data.items.length : shown;

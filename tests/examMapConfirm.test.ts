@@ -83,7 +83,7 @@ async function rewrite(text: string): Promise<ExamMap> {
   return refresh();
 }
 const names = (m: ExamMap) => m.topics.map((t) => t.name);
-const looks = (m: ExamMap) => m.news.filter((n) => /Look again\./.test(n));
+const looks = (m: ExamMap) => m.news.filter((n) => /Look again\.|Still right\?/.test(n));
 
 beforeEach(async () => {
   clock = NOW;
@@ -204,13 +204,15 @@ describe("3: the day, when D2L's calendar does not give it", () => {
   beforeEach(() => {
     h.calendar = [];
   });
-  it("is part of the same yes, and another day asks again", async () => {
+  it("has its own yes, and another day asks again", async () => {
     h.syllabus = dated("March 9");
     const first = await refresh();
     expect([first.exam!.dateFrom, first.confirmed]).toEqual(["syllabus", false]);
-    expect((await yes()).confirmed).toBe(true);
+    const both = await say({ ok: true, dayOk: true });
+    expect([both.confirmed, both.dayOk]).toEqual([true, true]);
     const m = await rewrite(dated("March 11"));
-    expect([new Date(m.exam!.date!).getDate(), names(m).length, m.confirmed]).toEqual([11, 2, false]);
+    // (review round 3: the day has its own yes, so only the day is asked again)
+    expect([new Date(m.exam!.date!).getDate(), names(m).length, m.dayOk]).toEqual([11, 2, false]);
     expect(m.news).toContain(AGAIN);
   });
   it("D2L's own day moving does not ask what is on it again", async () => {

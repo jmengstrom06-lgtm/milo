@@ -228,7 +228,9 @@ export function mentions(s: string, one = false): Mention[] {
 export const MON = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
 const DATE = new RegExp(String.raw`\b(?:(${MON})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d\d))?|(?<!\b(?:exam|test|midterm|practical|week|chapter|unit|module|quiz)\s*#?\s*)(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(${MON})\b\.?(?!\s*\d{1,2}\b)(?:,?\s+(20\d\d))?|(\d{1,2})\/(\d{1,2})(?:\/(20\d\d|\d\d))?|(20\d\d)-(\d\d)-(\d\d))(?![\d%])`, "gi");
 const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-type Written = { start: number; end: number; /** "Mar 11" */ day: string; year: number | null; /** "Mar 22-26": no one day */ span: boolean };
+type Written = { start: number; end: number; /** "Mar 11" */ day: string; year: number | null; /** "Mar 22-26", "Oct 20 & 22", "Oct 22 or 27": no one day */ span: boolean };
+/** "Oct 20 & 22", "Oct 20, 22 |", "Oct 22 or Oct 27": two days, not "Mar 9 and 10 questions". */
+const PAIR = new RegExp(String.raw`^\s*(?:(?:&|and|or)\s*(?:[a-z]+day,?\s*)?(?:(?:${MON})\.?\s*)?\d{1,2}(?:\/\d{1,2})?(?:st|nd|rd|th)?|,\s*\d{1,2}(?=\s*(?:$|[|:;)])))(?!\d|\s*(?:%|:\d|am\b|pm\b|a\.m|p\.m|points?|pts|questions?|problems?|chapters?|minutes?|hours?|pages?))`, "i");
 /** The days written in a text. (pure) */
 export function datesIn(s: string): Written[] {
   const out: Written[] = [];
@@ -240,8 +242,12 @@ export function datesIn(s: string): Written[] {
     const y = m[3] ?? m[6] ?? m[9] ?? m[10];
     const end = m.index + m[0].length;
     const span = new RegExp(String.raw`^\s*(?:-|–|—|to|through)\s*(?:(?:${MON})\.?\s*)?\d{1,2}(?!\d|\s*(?::|%|am|pm|a\.m|p\.m))`, "i").test(s.slice(end));
+    const two = PAIR.test(s.slice(end, end + 40));
+    // the other end of it: "Oct 19 - Oct 23", "Oct 22 or Oct 27"
+    const last = out[out.length - 1];
+    const other = !!last?.span && /^\s*(?:-|–|—|to|through|&|and|or)\s*(?:[a-z]+day,?\s*)?$/i.test(s.slice(last.end, m.index));
     // (the "week of March 8" is no one day either)
-    out.push({ start: m.index, end, day: `${SHORT_MONTHS[mo - 1]} ${d}`, year: y ? Number(y.length === 2 ? `20${y}` : y) : null, span: span || /\bweek of\s+$/i.test(s.slice(Math.max(0, m.index - 12), m.index)) });
+    out.push({ start: m.index, end, day: `${SHORT_MONTHS[mo - 1]} ${d}`, year: y ? Number(y.length === 2 ? `20${y}` : y) : null, span: span || two || other || /\bweek of\s+$/i.test(s.slice(Math.max(0, m.index - 12), m.index)) });
   }
   return out;
 }
@@ -256,13 +262,13 @@ function when(w: Written, now: number): number | null {
 }
 /** Words that may stand between an exam and its day, its percent or what it covers. */
 const FILL = new RegExp(
-  String.raw`\b(?:is|are|will|be|held|given|scheduled|set|for|on|in|at|the|a|an|and|which|it|that|this|class|exam|test|tentative(?:ly)?|worth|of|your|our|course|total|final|grade|points?|pts|minutes|mins?|online|(?:not\s+)?(?:cumulative|comprehensive)|week|date|day|weight|value|from|to|next|counts?|also|due|has|been|was|back|moved|rescheduled|postponed|pushed|shifted|changed|now|new|am|pm|noon|take|takes|place|we|have|\d+(?:st|nd|rd|th)?|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun|(?:mon|tues|wednes|thurs|fri|satur|sun)day|${MON})\b|[^\p{L}]`,
+  String.raw`\b(?:is|are|will|be|held|given|scheduled|set|for|on|in|at|the|a|an|and|which|it|that|this|class|exam|test|tentative(?:ly)?|worth|of|your|our|course|total|final|grade|points?|pts|minutes|mins?|online|(?:not\s+)?(?:cumulative|comprehensive)|week|date|day|weight|value|from|to|next|counts?|also|due|has|been|was|back|moved|rescheduled|postponed|pushed|shifted|changed|now|new|am|pm|noon|take|takes|place|we|have|\d+(?:st|nd|rd|th)?|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun|th|tu|tr|(?:mon|tues|wednes|thurs|fri|satur|sun)day|${MON})\b|[^\p{L}]`,
   "giu",
 );
 export const filler = (s: string) => !s.replace(UNIT, " ").replace(FILL, "").trim();
 /** A sentence that names an exam and a day, but not the exam's day. */
 const NOT_ITS_DAY = /\b(?:make-?up|re-?grad\w*|returned|graded|posted|review|practice|prep\w*|sign[- ]?up|regist\w+|request\w*|conflicts?|accommodat\w+|deadline|submit\w*|turn(?:ed)? in|before|prior|after|missed)\b/i;
-export type ExamDay = { name: string; key: string; own: boolean; at: number | null; past: boolean; quote: string };
+export type ExamDay = { name: string; key: string; own: boolean; at: number | null; past: boolean; quote: string; /** it says something of the day, but no single one */ vague: boolean };
 /** The exams a text names, each with the day it gives it (null: none, or no single day). (pure) */
 export function examDays(text: string, now: number): ExamDay[] {
   const out: ExamDay[] = [];
@@ -281,7 +287,7 @@ export function examDays(text: string, now: number): ExamDay[] {
         // "moved from March 10 to March 12": the last one
         const after = days.filter((d) => d.start >= m.end && d.start < to);
         const next = after.find((d) => filler(s.slice(m.end, d.start)));
-        const moved = next && after.length === 2 && /\bto\s+\D*$/i.test(s.slice(after[0].end, after[1].start)) && /\b(?:moved?|rescheduled|postponed|pushed|shifted|changed)\b/i.test(s) ? after[1] : next;
+        const moved = next && after.length === 2 && /\bto\s+\D*$/i.test(s.slice(after[0].end, after[1].start)) && /\b(?:moved?|rescheduled|postponed|pushed|shifted|changed)\b/i.test(s) ? { ...after[1], span: false } : next;
         const before = days.filter((d) => d.start >= from && d.end <= m.start).pop();
         // a row of a schedule starts with its day; else only filler stands between them
         const row = before && ms.length === 1 && days.length === 1 && filler(s.slice(0, before.start)) && s.length < 200;
@@ -290,7 +296,7 @@ export function examDays(text: string, now: number): ExamDay[] {
         const mine = cell ?? (first ? (before && (row || filler(s.slice(before.end, m.start))) ? before : ms.length === 1 ? moved : undefined) : moved);
         const t = mine ? when(mine, now) : null;
         const lastDay = t !== null && mine!.span ? t + 6 * DAY : t;
-        out.push({ name: m.name, key: m.key, own: m.own, at: mine?.span ? null : t, past: lastDay !== null && lastDay < now - DAY / 2, quote: s });
+        out.push({ name: m.name, key: m.key, own: m.own, at: mine?.span ? null : t, past: lastDay !== null && lastDay < now - DAY / 2, quote: s, vague: (t === null || mine!.span) && days.length > 0 });
       });
     }
   }

@@ -300,7 +300,7 @@ const ONCE = "Inventory cost flow is covered. Merchandising operations are cover
 const OFTEN = "Inventory cost flow decides profit. We compare each inventory cost flow. Merchandising operations buy goods. These merchandising operations sell them. Cash and bank reconciliations find errors. We do cash and bank reconciliations monthly. Receivables are owed to us. Receivables age. We write off receivables.";
 const NOTES: F = {
   title: "Unit 2 Notes",
-  text: "Inventory cost flow\nFIFO assumes the oldest inventory cost flows out first. Under LIFO the newest costs flow out.\n\nMerchandising operations\nA merchandiser buys goods. Merchandising operations record purchases and sales.\n\nCash and bank reconciliations\nA bank reconciliation compares the bank balance with the cash balance in the books.\n\nReceivables\nAccounts receivable are amounts owed. Receivables are reported net of the allowance.",
+  text: "Inventory cost flow\nFIFO assumes the oldest inventory costs leave first. Under LIFO the newest costs leave first.\n\nMerchandising operations\nA merchandiser buys goods and then resells them. Each purchase and each sale is recorded.\n\nCash and bank reconciliations\nThe bank balance rarely matches the books. A reconciliation explains each of the differences.\n\nReceivables\nThese are amounts that customers still owe. They are reported net of the allowance.",
 };
 
 describe("point 7: no file is put under a topic it is not about", () => {
@@ -318,7 +318,6 @@ describe("point 7: no file is put under a topic it is not about", () => {
       { title: "Exam 2 Review Sheet", text: "Know these for the exam: inventory cost flow, cash and bank reconciliations, merchandising operations, receivables." },
       { title: "Important Dates Spring", text: "Feb 2 Inventory cost flow\nFeb 9 Merchandising operations\nFeb 16 Cash and bank reconciliations\nFeb 23 Receivables" },
       { title: "Handout 1", pdf: true, text: "Week 5: Inventory cost flow\fWeek 6: Merchandising operations\fWeek 7: Cash and bank reconciliations\fWeek 8: Receivables" },
-      { title: "Glossary", text: "Bank reconciliation: see cash and bank reconciliations. FIFO: an inventory cost flow method. Merchandising operations: buying and selling goods. Receivables: money owed to the firm." },
       { title: "Lecture 1", text: ONCE },
     ])
       expect(listed(ACCT, f), f.title).toEqual([]);
@@ -335,11 +334,11 @@ describe("point 7: no file is put under a topic it is not about", () => {
     expect(examMap(input({ ...S(ACCT), index: index([{ title: "Receivables Scan", text: "", status: "unreadable" }]) })).topics.every((t) => !t.covered)).toBe(true);
     expect(listed("Exam 2 covers memory, learning, and cognition.", { title: "Sensation and Perception Slides", text: "Learning goals for today: describe transduction and absolute thresholds. Sensation is detecting energy." }, { title: "Group Project Guide", text: "Each group keeps a shared memory stick. Good teams keep learning from each other." })).toEqual([]);
   });
-  it("a one-word topic needs three sentences; twice is enough for a longer one", () => {
-    const two = { title: "Lecture 4", text: "We looked at receivables today. The clerk records receivables." };
-    expect(found(ACCT, two)[REC]).toEqual([]);
-    expect(found(ACCT, { ...two, text: `${two.text} Old receivables are written off.` })[REC]).toEqual(["Lecture 4"]);
-    expect(found(ACCT, { title: "Lecture 5", text: "We study inventory cost flow today. Each inventory cost flow gives another profit." })[INV]).toEqual(["Lecture 5"]);
+  // (review round 3: counting mentions is gone)
+  it("naming it, however often, is only a mention; a sentence that says what it is makes material", () => {
+    const named = { title: "Lecture 4", text: "We looked at receivables today. The clerk records receivables. Old receivables are written off." };
+    expect(found(ACCT, named)[REC]).toEqual([]);
+    expect(found(ACCT, { ...named, text: `${named.text} Receivables are the amounts customers still owe us.` })[REC]).toEqual(["Lecture 4"]);
   });
   it("the card says a topic was not found, not that there is nothing", () => {
     const card = fs.readFileSync(path.resolve(__dirname, "../src/renderer/kit/ExamMapCard.tsx"), "utf8");

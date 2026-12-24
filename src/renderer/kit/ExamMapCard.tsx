@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { MapFile, MapTopic, StudentSaid } from "../../main/examMap";
-import { addedLine, dateLine, dayLine, daysLeft, dayValue, fileLink, gapLine, hintLine, lastCheck, mapIsOld, saidLine, sourceLine } from "./examMapText";
+import { addedLine, dateLine, dayLine, dayValue, daysLeft, fileLink, gapLine, hintLine, lastCheck, mapIsOld, mentionedLine, saidLine, sourceLine } from "./examMapText";
 import { estimateWords, readyWords } from "./todayText";
 import type { Klass } from "./types";
 import type { Estimate, Ready } from "../../main/studyPlan";
@@ -101,7 +101,9 @@ export default function ExamMapCard({ cls, portal, onStudy, onTeach }: { cls: Kl
   const exam = map?.exam ?? null;
   const reading = busy && !!r?.on;
   const unread = map?.blind === "unread";
-  const left = exam?.date ? daysLeft(exam.date, Date.now()) : "";
+  /** A day that Milo read somewhere and nobody said yes to yet. */
+  const askDay = !!exam?.date && !map!.dayOk;
+  const left = exam?.date && !askDay ? daysLeft(exam.date, Date.now()) : "";
   const status = busy ? (map && !unread ? "Checking D2L" : "") : offline && map?.at ? `From your last check, ${lastCheck(map.at, Date.now())}` : "";
   const files = (on: boolean) => <Switch on={on} label={`Use my class files for studying: ${cls.name}`} onChange={(v) => void turn(v)} />;
 
@@ -144,9 +146,23 @@ export default function ExamMapCard({ cls, portal, onStudy, onTeach }: { cls: Kl
       </>
     );
   else {
+    /** What Milo read, and one tap for all of it that is still a question. */
+    const right = (line: string, yes: StudentSaid) => (
+      <div className="em-source">
+        <span>{line}</span>
+        <span className="em-right">
+          <span>Is this right?</span>
+          <button className="em-yes" onClick={() => void say(yes)} aria-label={`Yes, this is right about ${exam.name}`}>Yes</button>
+          {change}
+        </span>
+      </div>
+    );
     const topics = all || map.topics.length <= FIRST + 1 ? map.topics : map.topics.slice(0, FIRST);
     const line = dateLine(exam);
     const source = sourceLine(map);
+    // (the new line itself stands right below, with its question)
+    const news = map.hint ? map.news.filter((n) => !/Still right\?$/.test(n)) : map.news;
+    const own = map.source?.from === "student" ? map.source.quote : "";
     body = (
       <>
         <div className="em-head">
@@ -154,15 +170,23 @@ export default function ExamMapCard({ cls, portal, onStudy, onTeach }: { cls: Kl
           {left && <div className="em-left">{left}</div>}
         </div>
         {line && <div className="em-when">{line.split(" · ").map((x) => <span key={x}>{x}</span>)}</div>}
-        {map.news.length > 0 && <div className="em-news">{map.news.map((n) => <div key={n}>{n}</div>)}</div>}
+        {news.length > 0 && <div className="em-news">{news.map((n) => <div key={n}>{n}</div>)}</div>}
+        {askDay && !source && !edit && right(dayLine(map), { dayOk: true })}
         {edit ? (
-          <Tell what={["date", "covers"]} was={{ date: exam.date ? dayValue(exam.date) : "", covers: "" }} onSay={say} onDone={() => setEdit(false)} />
+          <Tell what={["date", "covers"]} was={{ date: exam.date ? dayValue(exam.date) : "", covers: own }} onSay={say} onDone={() => setEdit(false)} />
         ) : map.ask === "date" ? (
-          <Tell ask="When is it?" what={["date"]} onSay={say} />
+          <div className="em-hint">
+            {map.day && (
+              <>
+                <p className="em-line">{hintLine(map.day).who}</p>
+                <blockquote className="em-quote">{hintLine(map.day).quote}</blockquote>
+              </>
+            )}
+            <Tell ask="When is it?" what={["date"]} onSay={say} />
+          </div>
         ) : map.ask === "chapters" ? (
           map.hint ? (
             <div className="em-hint">
-              {dayLine(map) && <p className="em-source">{dayLine(map)}</p>}
               <p className="em-line">{hintLine(map.hint).who}</p>
               <blockquote className="em-quote">{hintLine(map.hint).quote}</blockquote>
               <Tell key={map.hint.quote} ask={map.hint.guess ? "Is this what's on it?" : "What's on it?"} what={["covers"]} guess={map.hint.guess} onSay={say} />
@@ -181,16 +205,7 @@ export default function ExamMapCard({ cls, portal, onStudy, onTeach }: { cls: Kl
         {topics.length < map.topics.length && <button className="em-quiet" onClick={() => setAll(true)}>Show all {map.topics.length} topics</button>}
         {known?.estimate && !edit && <p className="em-line em-guess">{estimateWords(known.estimate)}</p>}
         {source && !edit && (
-          <div className="em-source">
-            <span>{source}</span>{" "}
-            {map.confirmed ? change : (
-              <span className="em-right">
-                <span>Is this right?</span>
-                <button className="em-yes" onClick={() => void say({ ok: true })} aria-label={`Yes, this is what is on ${exam.name}`}>Yes</button>
-                {change}
-              </span>
-            )}
-          </div>
+          map.confirmed && !askDay ? <div className="em-source"><span>{source}</span> {change}</div> : right(source, { ...(map.confirmed ? {} : { ok: true }), ...(askDay ? { dayOk: true } : {}) })
         )}
         {!edit && !map.ask && !(unread && reading) && (
           <div className="em-foot">
@@ -275,6 +290,7 @@ function TopicRow({ t, ready, site, off, looking, busy, onStudy, onTeach, onSkip
           ) : (
             <span className="em-none">Not found in your files</span>
           )}
+          {!looking && mentionedLine(t) && <span className="em-none em-named">{mentionedLine(t)}</span>}
           {gap && <button className="em-quiet em-skip" onClick={onSkip} aria-label={`Skip ${t.name}`}>Skip</button>}
           {onTeach && <button className={`em-teach ${gap ? "" : "em-teach--end"}`} onClick={onTeach} aria-label={`Teach me ${t.name}`}>Teach me</button>}
         </div>

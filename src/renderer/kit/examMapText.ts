@@ -38,20 +38,26 @@ export function saidLine(t: MapTopic): string {
   return q ? `${FROM[t.said.from]}: "${q}"` : FROM[t.said.from];
 }
 const fromLine = (from: MapTopic["said"]["from"]) => (from === "student" ? "You said" : `From ${FROM[from].slice(0, 1).toLowerCase()}${FROM[from].slice(1)}`);
-/** "From your syllabus: Mar 9.": a day that Milo read somewhere, not one of D2L's own. "" when there is none. */
-export function dayLine(m: ExamMap): string {
+/** 'From your syllabus: "Exam 2 will be on March 9." Mar 9.': a day that Milo read somewhere, not one of D2L's own. ""
+ *  when there is none. `bare`: without the words. */
+export function dayLine(m: ExamMap, bare = false): string {
   const e = m.exam;
-  return e?.date && (e.dateFrom === "syllabus" || e.dateFrom === "announcement") ? `${fromLine(e.dateFrom)}: ${new Date(e.date).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.` : "";
+  if (!e?.date || (e.dateFrom !== "syllabus" && e.dateFrom !== "announcement")) return "";
+  return `${fromLine(e.dateFrom)}: ${m.day && !bare ? `"${short(m.day.quote, 140)}" ` : ""}${new Date(e.date).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`;
 }
 /** The quiet line under the topics: which words they, and the day, were read from. */
 export function sourceLine(m: ExamMap): string {
   if (!m.source || !m.topics.length) return "";
-  const day = dayLine(m);
   const quote = `"${short(m.source.quote, 140)}"`;
-  return day && m.exam!.dateFrom === m.source.from ? `${day} ${quote}` : `${day}${day ? " " : ""}${fromLine(m.source.from)}: ${quote}`;
+  // the day and the topics from one line: that line, once
+  const one = !!dayLine(m) && m.exam!.dateFrom === m.source.from && (!m.day || m.day.quote === m.source.quote);
+  const day = dayLine(m, one);
+  return one ? `${day} ${quote}` : day && m.exam!.dateFrom === m.source.from ? `${day} ${quote}` : `${day}${day ? " " : ""}${fromLine(m.source.from)}: ${quote}`;
 }
+/** "Mentioned in: Week 12, Class agenda": files that only name the topic. "" when there is none. */
+export const mentionedLine = (t: MapTopic): string => (t.covered || !t.mentioned?.length ? "" : `Mentioned in: ${t.mentioned.slice(0, 2).map((f) => f.title).join(", ")}${t.mentioned.length > 2 ? " and more" : ""}`);
 /** Who says the line Milo asks about, and that line. */
-export const hintLine = (h: NonNullable<ExamMap["hint"]>): { who: string; quote: string } => ({ who: `${FROM[h.from]} says:`, quote: short(h.quote, 320) });
+export const hintLine = (h: { from: MapTopic["said"]["from"]; quote: string }): { who: string; quote: string } => ({ who: `${FROM[h.from]} says:`, quote: short(h.quote, 320) });
 /** The address a file opens at: only on the school's own D2L. Null: it doesn't open. */
 export function fileLink(url: string, site: string): string | null {
   if (!url || !/^https?:\/\//.test(site)) return null;

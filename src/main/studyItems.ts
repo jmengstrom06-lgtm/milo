@@ -62,10 +62,16 @@ const PIECES = 14;
 const CHARS = 20_000;
 /** The words that ask, not the ones asked about ("make me 5 hard practice problems on ..."). */
 const ASKING =
-  /\b(quiz(zes)?|tests?|drill|teach|help|show|give|make|create|write|build|want|need|try|let|start|practi[cs]e|study(ing)?|review|prep(are)?|learn|understand|go over|walk|step by step|flash ?cards?|cards?|problems?|questions?|examples?|worked|exams?|midterms?|finals?|mock|set|mix|more|another|some|few|easy|easier|simpler|hard|harder|tougher|like|class(es)?|course|slides?|lectures?|notes?|reading|pdf|file|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\b/gi;
+  /\b(quiz(zes)?|drill|teach|help|show|give|make|create|write|build|want|need|try|let|start|practi[cs]e|study(ing)?|review|prep(are)?|learn|understand|go over|walk|step by step|flash ?cards?|cards?|problems?|questions?|examples?|worked|exams?|midterms?|finals?|mock|set|mix|more|another|some|few|easy|easier|simpler|hard|harder|tougher|like|class(es)?|course|slides?|lectures?|notes?|reading|pdf|file|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|twenty)\b/gi;
+
+/** "Test" asks for one ("test me", "a practice test on FIFO") unless it stands in a name: the t test, a ratio test, a test
+ *  cross, test the theorem. */
+const ASK_TEST =
+  /(?<=(?:^|[.,!?;:]|\b(?:an?|the|my|our|this|that|next|upcoming|last|practice|mock|sample|short|quick|long|hard|harder|easy|easier|timed|full|real|big|another|more|some|me|make|give|write|build|create|want|need|please|and|to|for|\d+))\s*)\btests?\b(?=\s*(?:$|[.,!?;:\d#]|(?:me|us|my|our|for|on|about|from|with|covering|that|of|in|is|and|or|prep|review|questions?|problems?|tomorrow|tonight|today|next|this|please|out)\b))/gi;
+const askedAbout = (s: string) => s.replace(ASK_TEST, " ").replace(ASKING, " ");
 
 /** Does the request name nothing it is about ("make me a practice test", "quiz me on this week")? (pure) */
-export const asksOnly = (request: string): boolean => !coverage(request) && !terms(request.replace(ASKING, " ").replace(/\b(?:this|past|last|next) (?:week|month|semester|term|year)(?:['’]?s)?\b/gi, " ")).some((w) => !/^\d+$/.test(w));
+export const asksOnly = (request: string): boolean => !coverage(request) && !terms(askedAbout(request).replace(/\b(?:this|past|last|next) (?:week|month|semester|term|year)(?:['’]?s)?\b/gi, " ")).some((w) => !/^\d+$/.test(w));
 
 /** The pieces that are about these words, best first. Pages that only share a stray word with what was asked (`name`) are
  *  not about it: then there is no material, and the set says it is general. */
@@ -90,7 +96,7 @@ function choose(ix: ClassIndex, q: { request: string; topics: SetTopic[] }): { p
   const all = new Map(ix.files.filter((f) => keys.includes(f.key)).flatMap((f) => f.pieces).map((p) => [p.id, p]));
   const rows = q.topics.length
     ? q.topics.map((t, topic) => ({ topic, row: [...t.pieces.map((id) => all.get(id)).filter((p): p is Piece => !!p), ...about(ix, `${t.name} ${t.detail}`, keys, t.name)] }))
-    : [{ topic: -1, row: about(ix, q.request.replace(ASKING, " "), keys) }];
+    : [{ topic: -1, row: about(ix, askedAbout(q.request), keys) }];
   const out: { piece: Piece; topic: number }[] = [];
   const seen = new Set<string>(); // by its words: the same slides are often there twice
   let chars = 0;
@@ -108,7 +114,7 @@ function choose(ix: ClassIndex, q: { request: string; topics: SetTopic[] }): { p
 const tagged = (ix: ClassIndex, pieces: { piece: Piece }[]): Material[] => pieces.map(({ piece }, i) => ({ tag: `S${i + 1}`, piece, label: whereLabel(ix, piece.id) ?? "" }));
 
 /** Does a name say what it is about, and not only where it is ("Chapter 8", "Unit 3")? (pure) */
-export const saysSomething = (name: string): boolean => terms(name.replace(UNIT, " ").replace(ASKING, " ")).some((w) => !/^\d+$/.test(w));
+export const saysSomething = (name: string): boolean => terms(askedAbout(name.replace(UNIT, " "))).some((w) => !/^\d+$/.test(w));
 
 /** The class's own pages for a set: each topic's pieces turn by turn, or what the request is about. [] when the files
  *  have nothing on it. (pure) */

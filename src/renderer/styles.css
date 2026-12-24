@@ -1360,6 +1360,7 @@ body,
 .em-file--own { cursor: default; text-decoration: none; }
 .em-file--own:hover { color: rgba(255,255,255,0.62); }
 .em-none, .em-file--bad { color: rgba(255,255,255,0.5); }
+.em-named { order: 1; flex-basis: 100%; }
 .em-quiet { all: unset; flex: none; align-self: flex-start; cursor: pointer; border-radius: 5px; font: 500 12px/1.5 -apple-system, "Inter", sans-serif; color: rgba(255,255,255,0.55); }
 .em-quiet:hover { color: #fff; }
 .em-kicker .em-quiet { margin-left: 2px; font-size: 11.5px; line-height: 1.3; color: #c4b5fd; }
