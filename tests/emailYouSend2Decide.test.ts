@@ -18,7 +18,8 @@ const want = (line: string) => {
 };
 
 const OPENERS = ["yes", "yeah", "yep", "sure", "ok", "okay", "go ahead", "do it", "sounds good", "please", "absolutely", "of course", "send it", "add it", "perfect", "no", "nope", "wait", "um", "Milo, yes,"];
-const PLAIN_TAILS = ["", "Milo", "let's do it", "to me", "I'm sure", "submit it", "put it in my calendar", "thank you", "that works", "go for it", "my friend", "that's fine", "buddy", "you can", "for sure", "right now", "and send it", "to Bob", "cancel that", "and open Spotify", "too", "also", "as well"];
+// (Dec 24, E1: "yes, cancel that" takes the yes back: "cancel the meeting" stands here now)
+const PLAIN_TAILS = ["", "Milo", "let's do it", "to me", "I'm sure", "submit it", "put it in my calendar", "thank you", "that works", "go for it", "my friend", "that's fine", "buddy", "you can", "for sure", "right now", "and send it", "to Bob", "cancel the meeting", "and open Spotify", "too", "also", "as well"];
 const LISTED_TAILS = ["not yet", "don't", "never", "wait", "hold on", "hang on", "stop", "later", "tomorrow", "tonight", "in an hour", "in a minute", "in a bit", "first", "after class", "before that", "to Bob too", "to Sam also", "to Mom as well", "and cc Bob", "and also Sam", "and add Mom", "and tell him", "I can't"];
 const GENERATED = OPENERS.flatMap((o) => [...PLAIN_TAILS, ...LISTED_TAILS].map((t) => `${o} ${t}`.trim()));
 
