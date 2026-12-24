@@ -1,0 +1,293 @@
+// S4.md "Fixes after review round 2", through the real kit:study with a fake AI (brain.callTool, told apart by the shape of
+// its tool): what goes to the screen (1), the worked example (2), a set left or cut short (3), the progress lines (8),
+// what the reader is told (9), no calls for what was left (10), and how many calls a set takes (11).
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import os from "node:os";
+import fs from "node:fs";
+import path from "node:path";
+
+type Ask = { params: any; name: string; role: "write" | "read" | "judge" | "math"; said: string };
+const h = vi.hoisted(() => ({
+  dir: "", handlers: new Map<string, (...a: any[]) => any>(), calls: [] as any[], shots: 0, made: 0, sent: [] as { ch: string; data: any; more: any[] }[],
+  hold: null as null | ((c: any) => Promise<void> | void),
+  write: null as null | ((c: any, n: number) => any),
+  unclear: null as null | ((c: any) => boolean),
+  closed: false,
+}));
+h.dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-r2s4-"));
+vi.mock("electron", async () => {
+  const stub = (await vi.importActual("./stubs/electron")) as Record<string, any>;
+  return { ...stub, app: new Proxy({}, { get: (_t, k) => (k === "getPath" ? () => h.dir : stub.app[k as string]) }), ipcMain: { handle: (ch: string, fn: (...a: any[]) => any) => h.handlers.set(ch, fn), on: () => {} } };
+});
+/** `n`: a number no other item of this test has, spelled so no two questions read alike. */
+const item = (n: number, o: Record<string, unknown> = {}) => ({ kind: "card", skill: "Basics", prompt: `${n <= 2 ? "Early" : "Later"} entry ${"abcdefghij"[Math.floor(n / 10)]}${"klmnopqrst"[n % 10]}x: which costs leave first?`, answer: "the oldest ones", hint: "", steps: [], source: "S1", quote: "FIFO sends the oldest costs out first.", ...o });
+vi.mock("../src/main/brain", async (orig) => ({
+  ...(await orig<object>()),
+  callTool: async (params: any, name: string) => {
+    const said = JSON.stringify(params.messages);
+    const tool = params.tools.find((t: any) => t.name === name) ?? params.tools[0];
+    const props = tool.input_schema.properties;
+    const writes = !!props.items?.items?.properties?.prompt;
+    const list = name === "compute" ? null : writes ? null : Object.entries<any>(props).find(([, v]) => v.type === "array")!;
+    const role = name === "compute" ? "math" : writes ? "write" : list![1].items.properties.verdict ? "judge" : "read";
+    const c = { params, name, role, said };
+    h.calls.push(c);
+    await h.hold?.(c);
+    if (role === "math") return { ok: true, data: { checkable: false, code: "", parts: [] } };
+    if (role === "write") {
+      const given = h.write?.(c, h.calls.filter((x: Ask) => x.role === "write").length);
+      if (given) return given;
+      const count = Number(/Make (\d+) item/.exec(said)?.[1] ?? 2);
+      return { ok: true, data: { title: "Set", subject: "Accounting", say: "Here.", items: Array.from({ length: count }, () => item(++h.made)) } };
+    }
+    const line = role === "judge" ? { verdict: "same" } : h.unclear?.(c) ? { answer: "", unclear: true } : { answer: "the oldest ones", unclear: false, quoted: true };
+    return { ok: true, data: { [list![0]]: Array.from({ length: 41 }, (_, n) => ({ n, ...line })) } };
+  },
+}));
+
+import { registerKit } from "../src/main/kitipc";
+import * as cf from "../src/main/classFiles";
+import { saveMap } from "../src/main/examMapStore";
+import { cutPieces, type ClassIndex, type FileEntry } from "../src/main/materialIndex";
+import { topicKey } from "../src/main/topicKey";
+
+const ACCT = "acct1";
+const CLASSES = [{ id: ACCT, name: "Fundamentals of Accounting", code: "ACCT 20353", subject: "business", color: "#60a5fa" }];
+const entry = (key: string, title: string, pages: string[], units: number[]): FileEntry => ({ key, title, path: "", url: key, stamp: "s", at: 1, status: "ok", why: "", pieces: cutPieces(key, { kind: "pdf", pages }), units, source: "d2l" });
+/** Full of the words a request may point with. */
+const WORDS = "See the graph, the video, the assignment, the table, the diagram, the example, the lecture, the notes, the page, the slide, the homework, the question, the problems, the formula, the quiz and the concept.";
+const CH6 = entry("/content/1/Ch6.pdf", "Ch 6 Slides", [`Zebracorn inventory cost flow: FIFO sends the oldest costs out first. ${WORDS}`, `Zebracorn inventory cost flow, the graph and the video of this assignment table. FIFO sends the oldest costs out first.`], [6]);
+const CH7 = entry("/content/1/Ch7.pdf", "Ch 7 Slides", ["Quillfish receivables and bad debts: the allowance method estimates bad debts before they happen."], [7]);
+const SHOT = "U0hPVEJZVEVT";
+
+const sender = { send: (c: string, data: unknown, ...more: unknown[]) => void h.sent.push({ ch: c, data: JSON.parse(JSON.stringify(data)), more }), isDestroyed: () => h.closed };
+const call = (ch: string, ...a: unknown[]) => Promise.resolve(h.handlers.get(ch)!({ sender }, ...a)) as Promise<any>;
+const study = (request: string, count = 2, mode = "practice", extra?: Record<string, unknown>) => call("kit:study", request, mode, count, undefined, ...(extra ? [extra] : []));
+const by = (role: Ask["role"]) => (h.calls as Ask[]).filter((c) => c.role === role);
+const writer = () => by("write").map((c) => c.said).join("\n");
+const more = () => h.sent.filter((s) => s.ch === "kit:study-more").map((s) => s.data);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const done = async () => {
+  for (let i = 0; i < 400 && !more().some((m) => m.done); i++) await sleep(5);
+};
+function gate() {
+  let free!: () => void;
+  const held = new Promise<void>((r) => (free = r));
+  return { held, free };
+}
+const map = () =>
+  saveMap({
+    v: 1, classId: ACCT, at: Date.now(), ask: "", files: [], news: [], newsAt: 0,
+    exam: { name: "Exam 2", date: null, dateFrom: null, weight: null, units: [], unitWord: "Chapter", cumulative: false },
+    topics: [["Inventory cost flow", CH6], ["Bad debts", CH7]].map(([name, f]: any) => ({ key: topicKey(name), name, detail: "", units: [], said: { from: "syllabus", quote: name }, files: [{ key: f.key, title: f.title, label: f.title, pieces: f.pieces.map((p: any) => p.id) }], covered: true })) as any,
+  });
+
+beforeAll(() => registerKit({ captureJpeg: async () => (h.shots++, SHOT), frontApp: async () => "", pressKeys: async () => {}, setOverlayFocusable: () => {} }));
+beforeEach(() => {
+  for (const f of ["material-index", "exam-map", "class-files.json", "study-v2.json", "study-memory.json"]) fs.rmSync(path.join(h.dir, f), { recursive: true, force: true });
+  fs.writeFileSync(path.join(h.dir, "classes.json"), JSON.stringify({ classes: CLASSES, active: ACCT }));
+  cf.setClassFiles(ACCT, true);
+  cf.saveIndex({ v: 1, classId: ACCT, at: 1, more: 0, files: [CH6, CH7] } as ClassIndex);
+  Object.assign(h, { calls: [], shots: 0, made: 0, sent: [], hold: null, write: null, unclear: null, closed: false });
+});
+
+const SCREEN = [
+  "quiz me on that", "quiz me on this", "quiz me on these", "that graph", "this one",
+  "practice problems from that assignment", "practice problems from this assignment", "quiz me on that video", "practice problems on this video",
+  "make flashcards from that", "quiz me on that graph", "practice problems on these graphs", "quiz me on that table", "make practice problems from this table",
+  "quiz me on that diagram", "quiz me on that example", "quiz me on that lecture", "make flashcards from these notes", "quiz me on this page",
+  "quiz me on this slide", "practice problems like that one", "more practice like this one", "quiz me on that formula", "quiz me on that quiz",
+  "quiz me on those problems", "practice problems from this homework", "quiz me on this question", "teach me that concept", "quiz me on my screen",
+  "quiz me on that chapter",
+];
+const CLASS = [
+  "quiz me on this exam", "practice problems for that exam", "quiz me on this next exam", "quiz me on this class", "practice problems for this class",
+  "quiz me on this week", "quiz me on this chapter 6", "practice problems from that chapter 7", "quiz me on inventory cost flow",
+  "practice problems on that inventory cost flow", "quiz me on these bad debts", "practice problems on FIFO", "practice problems that cover FIFO",
+  "quiz me on inventory cost flow for that exam",
+];
+describe("1. what goes to the screen, whatever the class's files hold", () => {
+  it(`${SCREEN.length} requests about what is in front of the student: the screen, and no class page`, async () => {
+    expect(SCREEN.length + CLASS.length).toBeGreaterThanOrEqual(40);
+    map();
+    const wrong: string[] = [];
+    for (const request of SCREEN) {
+      Object.assign(h, { calls: [], shots: 0 });
+      await study(request);
+      if (h.shots !== 1 || !writer().includes(SHOT) || /Zebracorn|Quillfish/.test(writer())) wrong.push(request);
+    }
+    expect(wrong).toEqual([]);
+  });
+  it(`${CLASS.length} requests that name the exam, class, week, chapter or a topic: the class's files, no screen`, async () => {
+    map();
+    const wrong: string[] = [];
+    for (const request of CLASS) {
+      Object.assign(h, { calls: [], shots: 0 });
+      await study(request);
+      if (h.shots !== 0 || !/Zebracorn|Quillfish/.test(writer())) wrong.push(request);
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe("2. the worked example is the lead writer's first item and no other", () => {
+  const isLead = (c: Ask) => /FIRST item is a worked example/.test(c.said);
+  const solved = [{ say: "do it", write: "so: the oldest ones" }];
+  const set = (items: object[]) => ({ ok: true, data: { title: "Set", subject: "Accounting", say: "Here.", items } });
+  const claim = () => item(++h.made, { worked: true, steps: solved });
+  const learn = () => study("teach me inventory cost flow", 8, "learn");
+  async function run(lead: (mine: () => object[]) => any, lateLead = true) {
+    const others = gate();
+    h.write = (c: Ask) => {
+      if (isLead(c)) return lead(() => [claim(), claim(), claim(), claim()]);
+      return set([claim(), claim(), claim(), claim()]);
+    };
+    // the other writers answer first
+    if (lateLead) h.hold = (c: Ask) => (c.role === "write" && isLead(c) ? sleep(30) : undefined);
+    others.free();
+    const r = await learn();
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(by("write").length).toBeGreaterThanOrEqual(2);
+    return r.data.items as { prompt: string; worked?: boolean }[];
+  }
+  it("the lead comes last and every item claims to be worked: only the lead's first is", async () => {
+    let first = "";
+    const items = await run((mine) => {
+      const list = mine() as { prompt: string }[];
+      first = list[0].prompt;
+      return set(list);
+    });
+    expect(items.filter((i) => i.worked).map((i) => i.prompt)).toEqual([first]);
+    expect(items[0].prompt).toBe(first);
+  });
+  it("the lead fails: no item is the worked one", async () => {
+    const items = await run(() => ({ ok: false, text: "You've hit today's limit." }));
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.filter((i) => i.worked)).toEqual([]);
+  });
+  it("the lead's first item is dropped: none takes its place", async () => {
+    let first = "";
+    const items = await run((mine) => {
+      const list = mine() as Record<string, unknown>[];
+      // its steps end on another number than its answer
+      Object.assign(list[0], { prompt: "What is the total of 3 units at $2?", answer: "$6", steps: [{ say: "add", write: "= 9" }] });
+      first = list[0].prompt as string;
+      return set(list);
+    }, false);
+    expect(items.map((i) => i.prompt)).not.toContain(first);
+    expect(items.filter((i) => i.worked)).toEqual([]);
+  });
+});
+
+describe("3. cut short while it is open: one quiet line, and it says what is there", () => {
+  const LINE = "That's all I could check. 2 questions.";
+  async function opened() {
+    const g = gate();
+    h.hold = (c: Ask) => (c.role !== "write" && c.said.includes("Later entry") ? g.held : undefined);
+    const r = await study("practice problems on inventory cost flow FIFO", 10);
+    expect([r.data.growing, r.data.items.length]).toEqual([true, 2]);
+    return { r, free: g.free };
+  }
+  const ends = () => {
+    const last = more().at(-1);
+    expect([last.done, last.items.length, last.note]).toEqual([true, 0, LINE]);
+    expect(last.say).toMatch(/^Here are 2[ .]/);
+    expect(last.say).not.toContain("More are coming");
+    expect(more().filter((m) => m.note).length).toBe(1);
+  };
+  it("the class's files are switched off", async () => {
+    const { free } = await opened();
+    cf.setClassFiles(ACCT, false);
+    free();
+    await done();
+    ends();
+  });
+  it("everything later is dropped by the check, and the writer then hits the limit", async () => {
+    h.unclear = (c: Ask) => c.said.includes("Later entry");
+    h.write = (_c: Ask, n: number) => (n > 2 ? { ok: false, text: "You've hit today's limit." } : null);
+    const { free } = await opened();
+    free();
+    await done();
+    ends();
+  });
+});
+
+describe("8. progress lines carry the set's id", () => {
+  it("every line, the window's id", async () => {
+    const r = await study("practice problems on inventory cost flow FIFO", 5, "practice", { id: "set-77" });
+    await done();
+    const lines = h.sent.filter((s) => s.ch === "kit:study-progress");
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.map((s) => s.more[0])).toEqual(lines.map(() => "set-77"));
+    expect(r.data.id).toBe("set-77");
+  });
+});
+
+describe("9. the reader is told what each item is", () => {
+  it("a card is a term and its meaning; a problem is a problem", async () => {
+    await study("flashcards on inventory cost flow FIFO", 3, "cards");
+    expect(by("read").length).toBeGreaterThan(0);
+    for (const c of by("read")) {
+      expect(c.said).toMatch(/card/i);
+      expect(String(c.params.system)).toMatch(/card[^.]*term|term[^.]*card/i);
+    }
+    h.calls = [];
+    await study("practice problems on inventory cost flow FIFO", 3);
+    await done();
+    for (const c of by("read")) {
+      expect(c.said).toMatch(/problem/i);
+      expect(c.said).not.toMatch(/\bcard\b/i);
+    }
+  });
+});
+
+describe("10. a request the student left gets no further call", () => {
+  const A = "practice problems on inventory cost flow FIFO";
+  const B = "practice problems on receivables bad debts allowance";
+  const mine = (mark: string) => (h.calls as Ask[]).filter((c) => c.said.includes(mark));
+  const leave = {
+    "stopped before it was on screen": async () => void (await study("", 0, "practice", { stop: "set-a" })),
+    "another set is started": async () => void (await study(B, 2)),
+    "the app is closed": async () => void (h.closed = true),
+  };
+  for (const [how, go] of Object.entries(leave))
+    for (const at of ["write", "read"] as const)
+      it(`${how}, while the ${at === "write" ? "writers" : "reader"} of set A is out`, async () => {
+        const g = gate();
+        h.hold = (c: Ask) => (c.role === at && c.said.includes("inventory cost flow") && c.said.includes("Zebracorn") ? g.held : undefined);
+        const first = study(A, 10, "test", { id: "set-a" });
+        for (let i = 0; i < 100 && !mine("Zebracorn").some((c) => c.role === at); i++) await sleep(2);
+        await sleep(20);
+        await go();
+        const before = mine("Zebracorn").length;
+        expect(before).toBeGreaterThan(0);
+        g.free();
+        await first;
+        await sleep(40);
+        expect(mine("Zebracorn").length).toBe(before);
+      });
+  it("a set already on screen is finished, though another one is started", async () => {
+    const g = gate();
+    h.hold = (c: Ask) => (c.role !== "write" && c.said.includes("Later entry") && c.said.includes("Zebracorn") ? g.held : undefined);
+    const r = await study(A, 10);
+    expect(r.data.growing).toBe(true);
+    await study(B, 2);
+    g.free();
+    await done();
+    expect(r.data.items.length + more().flatMap((m) => m.items).length).toBe(10);
+  });
+});
+
+describe("11. how many calls a set takes", () => {
+  it.each([[1, 1], [5, 1], [6, 1], [7, 2], [12, 2], [13, 2], [16, 2], [17, 3], [20, 3]])("%i questions: %i writers", async (count, writers) => {
+    const r = await study("practice test on inventory cost flow FIFO", count, "test");
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(r.data.items.length).toBe(count);
+    expect(by("write").length).toBe(writers);
+    expect(by("write").reduce((n, c) => n + Number(/Make (\d+) item/.exec(c.said)![1]), 0)).toBe(count);
+  });
+  it("5 questions with nothing wrong: one write, one read, one judge", async () => {
+    await study("practice test on inventory cost flow FIFO", 5, "test");
+    expect([by("write").length, by("read").length, by("judge").length, h.calls.length]).toEqual([1, 1, 1, 3]);
+  });
+});

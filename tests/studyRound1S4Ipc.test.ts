@@ -170,6 +170,6 @@ describe("10. the first questions come while the rest are still being checked", 
     await done();
     expect(r.data.items.length).toBe(2);
     expect(more().flatMap((m) => m.items)).toEqual([]);
-    expect(more().at(-1).note).toBe("I made 2 good ones. The rest didn't pass my check.");
+    expect(more().at(-1).note).toBe("That's all I could check. 2 questions.");
   });
 });

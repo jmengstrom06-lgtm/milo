@@ -44,7 +44,7 @@ function fakes(writes: Raw[][], o: Partial<ItemDeps> & { truth?: Record<string, 
     },
     read: async (x) => {
       seen.read.push(x.items);
-      return o.read ? o.read(x) : { ok: true, data: x.items.map((i) => ({ n: i.n, answer: truth.get(i.prompt)! })) };
+      return o.read ? o.read(x) : { ok: true, data: x.items.map((i) => ({ n: i.n, answer: truth.get(i.prompt)!, quoted: true })) };
     },
     same: async (x) => {
       seen.same.push(x.items);
