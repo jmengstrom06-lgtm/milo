@@ -189,7 +189,7 @@ const index = (files: Page[]): ClassIndex => ({
 const [CI, HT, LR] = ["Confidence intervals", "Hypothesis testing", "Linear regression"];
 const STATS = "Exam 2 covers confidence intervals, hypothesis testing, and linear regression.";
 const WEEK = "This week we work on linear regression. The linear regression homework is due Friday at 11:59 PM. Take the linear regression quiz by Sunday. Post one question about linear regression on the discussion board.";
-/** Ordinary D2L pages. `of`: the topics it really explains or is named after (none: it only talks about them). */
+/** Ordinary D2L pages. `of`: the topics it is named after (none: whatever it says, it is not material). */
 const PAGES: Page[] = [
   ...["Week 12", "Module 12 Introduction", "To Do This Week", "Week 12 Checklist", "Getting Started", "Announcements", "Week 12 Overview", "Homework 9", "Discussion 6", "Quiz 9 Instructions", "Start Here"].map((title) => ({ title, path: "Week 12", text: WEEK })),
   { title: "Week 12", text: "Welcome to Week 12! This week's topic is linear regression. Read Chapter 12 and watch the two lecture videos on linear regression. Homework 9 is due Friday." },
@@ -204,19 +204,19 @@ const PAGES: Page[] = [
   { title: "Module 9 Checklist", text: "Confidence intervals: read chapter 8.\nHypothesis testing: submit the worksheet.\nLinear regression: watch the video." },
   { title: "Midweek Recap", text: "Hypothesis testing is hard for many people. Linear regression is where we go next. Confidence intervals are behind us." },
   { title: "Textbook Contents", text: "Chapter 8 Confidence Intervals page 301. Chapter 9 Hypothesis Testing page 355. Chapter 12 Linear Regression page 480." },
-  { title: "Glossary", text: "Confidence interval: a range of values that likely holds the parameter.\nHypothesis testing: a way to weigh evidence against a null.\nLinear regression: fitting a line to data.", of: [CI, HT, LR] },
+  { title: "Glossary", text: "Confidence interval: a range of values that likely holds the parameter.\nHypothesis testing: a way to weigh evidence against a null.\nLinear regression: fitting a line to data." },
   { title: "Lecture 20", text: "ANOVA compares many means. It is like linear regression with dummy variables. We covered linear regression in chapter 12." },
   // real slides and notes
-  { title: "Lecture 14", text: "A confidence interval is a range of plausible values for the parameter. Wider intervals mean less precision.", of: [CI] },
-  { title: "Lecture 15", text: "Hypothesis testing is a procedure for weighing evidence against a null hypothesis. We then compute a p-value.", of: [HT] },
-  { title: "Class notes Tuesday", text: "Linear regression\nWe fit a straight line through the cloud of points. The slope tells how much y moves when x moves by one.", of: [LR] },
-  { title: "Notes 7", text: "The confidence interval refers to the estimate plus or minus a margin of error.", of: [CI] },
-  { title: "Slides 9", text: "Hypothesis testing uses a null and an alternative to make a decision from sample data.", of: [HT] },
+  { title: "Lecture 14", text: "A confidence interval is a range of plausible values for the parameter. Wider intervals mean less precision." },
+  { title: "Lecture 15", text: "Hypothesis testing is a procedure for weighing evidence against a null hypothesis. We then compute a p-value." },
+  { title: "Class notes Tuesday", text: "Linear regression\nWe fit a straight line through the cloud of points. The slope tells how much y moves when x moves by one." },
+  { title: "Notes 7", text: "The confidence interval refers to the estimate plus or minus a margin of error." },
+  { title: "Slides 9", text: "Hypothesis testing uses a null and an alternative to make a decision from sample data." },
   { title: "Linear Regression Slides", path: "Slides", text: "Least squares. Residual plots.", of: [LR] },
   { title: "Reading", path: "Confidence Intervals", text: "Margin of error and sample size.", of: [CI] },
 ];
 
-describe("2: material is a name or a definition, never a mention", () => {
+describe("2: material is a name, never a sentence or a mention", () => {
   const make = (files: Page[]) => examMap(input({ calendar: cal, syllabus: STATS, index: index(files) }));
   it("at least 30 ordinary pages, and none of them is wrongly called material", () => {
     expect(PAGES.length).toBeGreaterThanOrEqual(30);
@@ -225,7 +225,7 @@ describe("2: material is a name or a definition, never a mention", () => {
       for (const t of make([p]).topics) if (t.files.length && !p.of?.includes(t.name)) wrong.push(`${p.title} [${p.text.slice(0, 40)}]: ${t.name}`);
     expect(wrong).toEqual([]);
   });
-  it("real slides and notes are material", () => {
+  it("files named after a topic are material", () => {
     const missed = PAGES.flatMap((p) => (p.of ?? []).filter((n) => !make([p]).topics.find((t) => t.name === n)!.files.length).map((n) => `${p.title}: ${n}`));
     expect(missed).toEqual([]);
   });
@@ -237,16 +237,11 @@ describe("2: material is a name or a definition, never a mention", () => {
     expect(mapLine(m)).toBe("0 of 3 topics have material.");
     expect(m.topics.filter((t) => t.name !== LR).map((t) => t.mentioned ?? [])).toEqual([[], []]);
   });
-  it("each way of defining counts, also after 'the'", () => {
+  // (S3, "Material, final rule": all sentence rules are gone)
+  it("not even a definition makes a file material", () => {
     const tail = "a way of fitting one line through data";
-    for (const s of [`Linear regression is ${tail}.`, `Linear regression means ${tail}.`, `Linear regression: ${tail}.`, `Linear regression = ${tail}.`, `Linear regression refers to ${tail}.`, `Linear regression uses ${tail}.`, `Linear regression measures how one thing moves with another.`, `Linear regression gives ${tail}.`, `The linear regression is ${tail}.`])
-      expect(make([{ title: "Page", text: s }]).topics.find((t) => t.name === LR)!.files.length, s).toBe(1);
-  });
-  it("a sentence about course work defines nothing", () => {
-    for (const w of ["due", "homework", "quiz", "assignment", "submit", "post", "watch", "read chapter", "office hours", "this week", "reminder", "not allowed", "bring"]) {
-      const s = `Linear regression is a ${w} matter for every student here.`;
-      expect(make([{ title: "Page", text: s }]).topics.find((t) => t.name === LR)!.files, s).toEqual([]);
-    }
+    for (const t of [`Linear regression is ${tail}.`, `Linear regression: ${tail}.`, `Linear regression refers to ${tail}.`, `Linear Regression\nWe fit a line to the points we have. The slope says how fast it rises.`])
+      expect(make([{ title: "Page", text: t }]).topics.find((x) => x.name === LR)!.files, t).toEqual([]);
   });
 });
 

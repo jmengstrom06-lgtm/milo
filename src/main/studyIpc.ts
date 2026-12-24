@@ -5,7 +5,7 @@ import { log as bb } from "./blackbox";
 import { classFilesOn, loadIndex, neverUsed } from "./classFiles";
 import { classById, type Klass } from "./classes";
 import { dayAt, mapLine, type ExamMap, type StudentSaid } from "./examMap";
-import { loadMap, loadSaid, mapSite, refreshMap, remakeMap, saveSaid } from "./examMapStore";
+import { isUses, loadMap, loadSaid, mapSite, refreshMap, remakeMap, saveSaid } from "./examMapStore";
 import { pieceById, whereLabel } from "./materialIndex";
 import { addOwnFile, OWN_KINDS, ownFiles, removeOwnFile } from "./ownFiles";
 import { prebuild } from "./studyToday";
@@ -35,6 +35,11 @@ function answer(raw: unknown): StudentSaid | null {
     if (r[k] === undefined) continue;
     if (r[k] !== true) return null;
     out[k] = true;
+  }
+  for (const k of ["uses", "not"] as const) {
+    if (r[k] === undefined) continue;
+    if (!isUses(r[k])) return null;
+    out[k] = r[k];
   }
   return Object.keys(out).length ? out : null;
 }
@@ -71,14 +76,24 @@ export function registerStudyMap(): void {
     if (!k) return NOT_YOURS;
     const said = answer(raw);
     if (!said) return { ok: false as const, text: "I couldn't use that. Try it shorter, or pick a day from today on." };
-    const all: StudentSaid = { ...loadSaid(k.id), ...said };
+    if ((said.uses || said.not) && !classFilesOn(k.id)) return { ok: false as const, text: "Class files are off for this class." };
+    const before = loadSaid(k.id);
+    const all: StudentSaid = { ...before, ...said };
     for (const x of ["exam", "date", "covers"] as const) if (!all[x]) delete all[x];
     // (an earlier yes was about something else)
     if (said.covers !== undefined && !said.ok) delete all.ok;
     if (said.covers !== undefined || said.ok) delete all.since;
-    if (said.exam !== undefined && !said.ok) delete all.ok, delete all.since, delete all.dayOk, delete all.day;
+    if (said.exam !== undefined && !said.ok) delete all.ok, delete all.since, delete all.dayOk, delete all.day, delete all.uses, delete all.not;
     if (said.date !== undefined && !said.dayOk) delete all.dayOk;
     if (said.date !== undefined || said.dayOk) delete all.day;
+    // one topic at a time: [] takes its files off again, {} all of them
+    for (const x of ["uses", "not"] as const) {
+      const mine = said[x];
+      if (!mine) continue;
+      const kept = Object.entries(Object.keys(mine).length ? { ...before[x], ...mine } : {}).filter(([, f]) => f.length);
+      if (kept.length) all[x] = Object.fromEntries(kept);
+      else delete all[x];
+    }
     saveSaid(k.id, all);
     const map = remakeMap(k.id);
     if (map?.confirmed) void prebuild(); // (his yes: today's questions can be built on it now)

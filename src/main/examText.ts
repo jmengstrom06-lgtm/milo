@@ -293,10 +293,13 @@ export function examDays(text: string, now: number): ExamDay[] {
         const row = before && ms.length === 1 && days.length === 1 && filler(s.slice(0, before.start)) && s.length < 200;
         // (or it is a row of a table, with its day alone in one cell)
         const cell = cells.length > 2 && ms.length === 1 && days.length === 1 && cells.some((c) => c.includes(s.slice(days[0].start, days[0].end)) && filler(c)) ? days[0] : undefined;
+        // two different days beside its name, and no "moved from ... to ...": no one day, however it is said
+        const near = (first ? days.filter((d) => d.start >= from && d.end <= m.start && filler(s.slice(d.end, m.start))) : []).concat(after);
+        const several = new Set(near.map((d) => d.day)).size > 1 && moved === next;
         const mine = cell ?? (first ? (before && (row || filler(s.slice(before.end, m.start))) ? before : ms.length === 1 ? moved : undefined) : moved);
         const t = mine ? when(mine, now) : null;
-        const lastDay = t !== null && mine!.span ? t + 6 * DAY : t;
-        out.push({ name: m.name, key: m.key, own: m.own, at: mine?.span ? null : t, past: lastDay !== null && lastDay < now - DAY / 2, quote: s, vague: (t === null || mine!.span) && days.length > 0 });
+        const lastDay = t !== null && (mine!.span || several) ? t + 6 * DAY : t;
+        out.push({ name: m.name, key: m.key, own: m.own, at: mine?.span || several ? null : t, past: lastDay !== null && lastDay < now - DAY / 2, quote: s, vague: (t === null || mine!.span || several) && days.length > 0 });
       });
     }
   }

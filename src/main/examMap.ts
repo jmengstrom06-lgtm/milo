@@ -4,7 +4,7 @@
 import { findNextExam, isExam } from "./classGuide";
 import { best, CAUTION, OTHER, speaksOf, statementsOf, unitName, unitsIn, type Part, type Statement, type Topic, type Units } from "./examCovers";
 import { changed, guess, readWords } from "./examGuess";
-import { filesOf, type MapFile } from "./examFiles";
+import { filesOf, type Chosen, type MapFile } from "./examFiles";
 import { examDays, examKey, examTitle, linesOf, mentions, saysNoExams, sentencesOf } from "./examText";
 import type { ClassIndex } from "./materialIndex";
 import { topicKey } from "./topicKey";
@@ -13,7 +13,7 @@ import { examWeight } from "./examText";
 
 export type Said = { from: "syllabus" | "quiz" | "calendar" | "announcement" | "file" | "student"; quote: string };
 export type { MapFile } from "./examFiles";
-export type MapTopic = { key: string; name: string; detail: string; units: number[]; said: Said; files: MapFile[]; covered: boolean; /** files that only name it: not something to study it from */ mentioned?: { key: string; title: string; url: string }[] };
+export type MapTopic = { key: string; name: string; detail: string; units: number[]; said: Said; files: MapFile[]; covered: boolean; /** files that only name it: not something to study it from */ mentioned?: { key: string; title: string; url: string }[]; /** keys of files the student took off */ not?: string[] };
 export type ExamMap = {
   v: 1;
   classId: string;
@@ -44,8 +44,9 @@ export type ExamMap = {
 /** What was read: its content, the line it came from, every line about the exam that was there, the day. (No name that the
  *  files gave a chapter.) */
 export type Stands = { read: string; line: string; heard: string[]; day: string };
-/** skip: topic keys. ok, dayOk: "Yes, that is right" about what Milo read, and which reading that was (since, day). All of it is about one exam and ends with it. */
-export type StudentSaid = { exam?: string; date?: string; covers?: string; skip?: string[]; ok?: true; dayOk?: true; since?: Stands; day?: string };
+/** skip: topic keys. ok, dayOk: "Yes, that is right" about what Milo read, and which reading that was (since, day). uses, not: the files he
+ *  chose for a topic, and those he took off. All of it is about one exam and ends with it. */
+export type StudentSaid = { exam?: string; date?: string; covers?: string; skip?: string[]; ok?: true; dayOk?: true; since?: Stands; day?: string; uses?: Chosen; not?: Chosen };
 export type MapInput = {
   classId: string;
   now: number;
@@ -192,7 +193,7 @@ function whatIsOn(e: { name: string; key: string }, i: MapInput, said: StudentSa
   const isIt = (title: string) => examKey(nameOf(title)) === e.key;
   const mine = (from: Said["from"], xs: Statement[]): From[] => xs.map((s) => ({ ...s, from }));
   // the newest word first: it is the one to ask about
-  const all: From[] = [
+  const each: From[] = [
     ...i.announcements.flatMap((a) => {
       const about = mentions(a.title).some((m) => m.key === e.key) || (examItem(a.title, true) && isIt(a.title));
       return [...mine("announcement", statementsOf(a.text, e.key, about, !mentions(a.title).length || about)), ...mine("announcement", statementsOf(a.title, e.key))];
@@ -201,8 +202,9 @@ function whatIsOn(e: { name: string; key: string }, i: MapInput, said: StudentSa
     ...i.calendar.filter((c) => isIt(c.title) && !ABOUT.test(c.title)).flatMap((c) => mine("calendar", statementsOf(c.title, e.key))),
     ...mine("syllabus", statementsOf(i.syllabus, e.key)),
   ];
+  const all = [...new Map(each.map((s) => [`${s.from} ${s.quote}`, s])).values()];
   const read = all.filter((s) => s.read);
-  const known: Part[] = [...read.map((s) => s.read!), ...(typed ? [{ topics: typed.topics, units: typed.units ? [typed.units] : [], label: "", cumulative: false, open: false }] : [])];
+  const known: Part[] = [...new Map(read.map((s) => [JSON.stringify([s.read!.topics, s.read!.units]), s.read!])).values(), ...(typed ? [{ topics: typed.topics, units: typed.units ? [typed.units] : [], label: "", cumulative: false, open: false }] : [])];
   // "Note: geometry is dropped this year", wherever the syllabus says it
   const late = known.length ? lines.find((x) => x.length < 300 && ((GONE.test(x) && mentions(x).every((m) => m.key === e.key)) || (AWAY.test(x) && !/\bcover/i.test(x))) && !OTHER.test(x) && !all.some((y) => y.quote.includes(x)) && known.some((y) => speaksOf(x, y))) : undefined;
   if (late) all.push({ quote: late, read: null, weak: false, from: "syllabus" });
@@ -298,8 +300,11 @@ function changes(m: ExamMap, i: MapInput): Pick<ExamMap, "news" | "newsAt"> {
   return p.news.length && i.now - p.newsAt < 3 * DAY ? { news: p.news, newsAt: p.newsAt } : { news: [], newsAt: 0 };
 }
 
+/** The most of one announcement or quiz text that is read. */
+const TEXT = 20000;
 /** The map of a class's next exam. (pure) */
-export function examMap(i: MapInput): ExamMap {
+export function examMap(all: MapInput): ExamMap {
+  const i: MapInput = { ...all, announcements: all.announcements.map((a) => ({ ...a, text: a.text.slice(0, TEXT) })), quizzes: all.quizzes.map((q) => ({ ...q, ...(q.about ? { about: q.about.slice(0, TEXT) } : {}) })) };
   // the student's word about an exam that has been, or has its score, is over
   const day = dayAt(i.said.date);
   const over = (day !== null && day < dayStart(i.now)) || (!!i.said.exam && i.graded.some((g) => flat(examKey(nameOf(g))) === flat(examKey(i.said.exam!))));
@@ -332,7 +337,7 @@ export function examMap(i: MapInput): ExamMap {
     seen.add(key);
     m.topics.push({ key, name: t.name, detail: t.detail, units: t.units, said: t.said, files: [], covered: false });
   }
-  if (ix) filesOf(m.topics, on.units?.word ?? "", ix).forEach((f, k) => Object.assign(m.topics[k], f));
+  if (ix) filesOf(m.topics, on.units?.word ?? "", ix, said.uses, said.not).forEach((f, k) => Object.assign(m.topics[k], f, said.not && Object.hasOwn(said.not, m.topics[k].key) ? { not: said.not[m.topics[k].key] } : {}));
   m.hint = on.hint;
   m.source = on.said;
   m.ask = next.at === null ? "date" : on.topics.length ? "" : "chapters";

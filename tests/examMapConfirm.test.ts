@@ -51,7 +51,7 @@ const K = { id: "acct1", name: "Fundamentals of Accounting", code: "ACCT 20353",
 const AGAIN = "Your syllabus changed. Look again.";
 const EXAM2 = "Exam 2 covers inventory cost flow, merchandising operations.";
 const syllabus = (two = EXAM2, extra = "") => `Exam 1 covers journal entries, closing entries.\n${two}\nExam 3 covers leases, pensions.${extra}`;
-const DECK = { url: "/content/enforced/1111/Inventory_Deck.txt", title: "Inventory Deck", path: "Unit", text: "Inventory cost flow: FIFO sends the oldest costs out first. Each inventory cost flow gives another profit." };
+const DECK = { url: "/content/enforced/1111/Inventory_Deck.txt", title: "Inventory Deck", path: "Inventory cost flow", text: "Inventory cost flow: FIFO sends the oldest costs out first. Each inventory cost flow gives another profit." };
 
 let clock = NOW;
 const call = (ch: string, ...a: unknown[]) => Promise.resolve(h.handlers.get(ch)!({ sender: { send: () => {} } }, ...a)) as Promise<any>;

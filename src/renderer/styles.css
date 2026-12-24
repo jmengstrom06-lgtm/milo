@@ -1360,7 +1360,12 @@ body,
 .em-file--own { cursor: default; text-decoration: none; }
 .em-file--own:hover { color: rgba(255,255,255,0.62); }
 .em-none, .em-file--bad { color: rgba(255,255,255,0.5); }
-.em-named { order: 1; flex-basis: 100%; }
+.em-named { order: 1; flex: 1 0 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.em-where { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0; }
+.em-use { all: unset; flex: none; cursor: pointer; border-radius: 5px; font: 600 12px/1.5 -apple-system, "Inter", sans-serif; color: #c4b5fd; }
+.em-use:hover { color: #fff; }
+.em-use:focus-visible { outline: 2px solid rgba(167,139,250,0.8); outline-offset: 2px; }
+.em-chose { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
 .em-quiet { all: unset; flex: none; align-self: flex-start; cursor: pointer; border-radius: 5px; font: 500 12px/1.5 -apple-system, "Inter", sans-serif; color: rgba(255,255,255,0.55); }
 .em-quiet:hover { color: #fff; }
 .em-kicker .em-quiet { margin-left: 2px; font-size: 11.5px; line-height: 1.3; color: #c4b5fd; }
@@ -1368,7 +1373,7 @@ body,
 .em-kicker .em-quiet:hover { color: #fff; }
 .em-skip { margin-left: auto; }
 .em-name:focus-visible { outline: 2px solid rgba(167,139,250,0.8); outline-offset: 0; }
-.em-file:focus-visible, .em-quiet:focus-visible, .em-switch:focus-visible, .em-mine button:focus-visible { outline: 2px solid rgba(167,139,250,0.8); outline-offset: 2px; }
+.em-file:focus-visible, .em-quiet:focus-visible, .em-switch:focus-visible, .em-mine button:focus-visible, .em-chose > button:last-child:focus-visible { outline: 2px solid rgba(167,139,250,0.8); outline-offset: 2px; }
 .em-foot, .em-first { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-top: 11px; border-top: 1px solid rgba(255,255,255,0.07); }
 .em-foot .kit-btn, .em-first .kit-btn { flex: none; }
 .em-check { padding-top: 0; border-top: 0; }
@@ -1380,8 +1385,8 @@ body,
 .em-extra .em-none { font-size: 12px; }
 .em-mine { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box; padding: 3px 5px 3px 10px; border-radius: 99px; font-size: 11.5px; color: rgba(255,255,255,0.75); background: rgba(255,255,255,0.06); }
 .em-mine > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.em-mine button { all: unset; flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 99px; cursor: pointer; color: rgba(255,255,255,0.55); }
-.em-mine button:hover { color: #fff; background: rgba(255,255,255,0.12); }
+.em-mine button, .em-chose > button:last-child { all: unset; flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 99px; cursor: pointer; color: rgba(255,255,255,0.55); }
+.em-mine button:hover, .em-chose > button:last-child:hover { color: #fff; background: rgba(255,255,255,0.12); }
 .em-switch { all: unset; flex: none; box-sizing: border-box; width: 34px; height: 20px; padding: 2px; border-radius: 99px; cursor: pointer; background: rgba(255,255,255,0.16); transition: background .18s ease; }
 .em-switch i { display: block; width: 16px; height: 16px; border-radius: 99px; background: #fff; transition: transform .18s ease; }
 .em-switch--on { background: #8b5cf6; }

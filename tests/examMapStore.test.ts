@@ -35,7 +35,7 @@ vi.mock("../src/main/d2l", async () => {
   return {
     ...((await vi.importActual("../src/main/d2l")) as object),
     courses: async () => (ask("courses"), [COURSE]),
-    contentTopics: async () => (ask("topics"), [...h.files].map(([url, f]) => ({ Title: f.title, Url: url, TypeIdentifier: "File", path: "Unit", LastModifiedDate: "2027-02-01T00:00:00.000Z" }))),
+    contentTopics: async () => (ask("topics"), [...h.files].map(([url, f]) => ({ Title: f.title, Url: url, TypeIdentifier: "File", path: "Inventory cost flow", LastModifiedDate: "2027-02-01T00:00:00.000Z" }))),
     fileBase64: async (_p: string, url: string) => (ask("file"), h.files.has(url) ? Buffer.from(h.files.get(url)!.text).toString("base64") : null),
     calendarDue: async () => (ask("calendar"), [{ title: "Exam 1", courseId: 1111, course: "", end: "2027-02-25T15:30:00.000Z", kind: "exam" }, { title: "Exam 2", courseId: 1111, course: "", end: "2027-03-03T15:30:00.000Z", kind: "exam" }]),
     d2lGet: async (_p: string, url: string) => (ask("get"), grades(url)),
@@ -75,7 +75,7 @@ beforeEach(async () => {
   h.gradesFail = false;
   h.files = new Map([
     [SYL, { title: "Course Syllabus", text: "Exam 1 covers journal entries, closing entries.\nExam 2 covers inventory cost flow, merchandising." }],
-    [SLIDES, { title: "Zebra Inventory Deck", text: "Inventory cost flow: FIFO sends the oldest costs out first." }],
+    [SLIDES, { title: "Inventory Deck", text: "Inventory cost flow: FIFO sends the oldest costs out first." }],
   ]);
   vi.resetModules();
   const { registerKit } = await import("../src/main/kitipc");
@@ -110,7 +110,7 @@ describe("refreshMap", () => {
     const m = await store.refreshMap(PORTAL, K);
     expect(m.exam!.name).toBe("Exam 2");
     expect(names(m)).toEqual(["Inventory cost flow", "Merchandising"]);
-    expect(m.topics[0].files.map((f) => f.title)).toEqual(["Zebra Inventory Deck"]);
+    expect(m.topics[0].files.map((f) => f.title)).toEqual(["Inventory Deck"]);
     expect(store.loadMap(K.id)).toEqual(m);
   });
   it("the grades can't be read: none counts as scored", async () => {
