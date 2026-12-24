@@ -157,7 +157,12 @@ describe("X4: ordinary numbers after a class word, on every road, as on main", (
     const at = (c: { id: number | string } | null | undefined) => (c ? String(list.findIndex((x) => String(x.id) === String(c.id))) : "-");
     const got = REQUESTS.map((said) => [at(resolveClass(said, list).course), at(resolveClass(said, list, { ctx: { recentCourseId: last.id }, onlyFallback: true }).course), at(matchCourse(said, list)), at(classFor(said)), at(classNamed(said)), namesOtherClassIn(said, list, last.id) ? "y" : "n"].join(""));
     if (SRC) {
-      const all = fs.existsSync(FROZEN) ? JSON.parse(fs.readFileSync(FROZEN, "utf8")) : {};
+      let all: Record<string, string[]> = {};
+      try {
+        all = JSON.parse(fs.readFileSync(FROZEN, "utf8"));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; // (no file yet: the first freeze makes it)
+      }
       fs.writeFileSync(FROZEN, `${JSON.stringify({ ...all, [key]: got })}\n`);
     }
     const was: string[] = JSON.parse(fs.readFileSync(FROZEN, "utf8"))[key];
