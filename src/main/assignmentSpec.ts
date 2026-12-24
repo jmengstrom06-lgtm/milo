@@ -145,7 +145,10 @@ const REF_START = new RegExp(`${AUTHOR}(?:(?:,? (?:&|and) |, )${AUTHOR}){0,20} \
 const REF_PLACE = /(?:[.;:!?)\]*\u2022\u2013\u2014-]| (?:is|are|includes?|see|read|use|buy)) (?:and )?/giu;
 const BULLET = /^ ?(?:(?:[-*\u2022\u00b7\u25aa\u25e6\u2013\u2014]|\(?\d{1,2}[.)]) ?){0,2}/u;
 /** Words that say the reference after them only shows the format; the second kind only beside a style word. */
-const SAMPLE = /\b(?:for example|examples?:|e\.g\.|sample (?:reference|citation|entry)|like this|this format|formatted)/i;
+const SAMPLE =
+  /\b(?:examples?|samples?|exemplars?|template|to illustrate|as an illustration|look(?:s|ing)? (?:\p{L}+ ){0,2}like|like (?:this|so|the following)|this format|formatted|model(?:led|ed) (?:on|after)|models? (?:\p{L}+ ){0,3}(?:references?|citations?|entry|entries|format|listing))(?![\p{L}'\u2019-])|(?:^|[.:;!?(] ?)model:|\be\.g\.|\bex[.:]/iu;
+/** "Example textbook: ...", "Sample entry for a course book: ...": the word stands right in front of the cue. */
+const SAMPLE_CUE = /\b(?:examples?|samples?|model)(?: (?:of|for|an?|the|your|APA|MLA|references?|citations?|entry|entries|listing))*:? ?$/i;
 const MAYBE_SAMPLE = /\b(?:such as|as follows|in the form|for instance)\b/i;
 const STYLE_WORD = /\b(?:APA|MLA|cit(?:e[ds]?|ing|ations?)|references?|format(?:s|ting)?)\b/i;
 /** The period of these never ends a sentence ("D.", "U.S.", "St."); a company's "Inc." may, or may not. */
@@ -163,6 +166,11 @@ const OPENERS = new Set(
     "order our please purchase read recommended rent required reserve see students submit supplemental supplementary there these they this used use we will write you your").split(" "),
 );
 const HEADINGS = new Set("in office due week exam class professor instructor grading thanks thank questions".split(" "));
+/** Behind a publisher's first word these begin the next thing on the line: "Pearson Instructor: Dr. Jane Smith". */
+const LABELS = new Set("instructor instructors professor prof dr prerequisite prerequisites corequisite corequisites hours exam midterm syllabus semester room email phone monday tuesday wednesday thursday friday".split(" "));
+/** "New York: ", "Upper Saddle River, NJ: ", "London, England: " before a publisher; any other word with a colon is a label. */
+const PLACE =
+  /^(?:[^:]{2,40}, (?:[A-Z]{2}|D\.C\.|England|UK|U\.K\.|Canada|Ontario)|New York(?: City)?|Boston|Chicago|London|Cambridge|Oxford|Philadelphia|San Francisco|San Diego|Los Angeles|Thousand Oaks|Englewood Cliffs|Upper Saddle River|Hoboken|Washington|Princeton|Toronto|Paris|Berlin|Amsterdam|Belmont|Mason|Cincinnati|Burr Ridge|Homewood|Reading|Berkeley|Stanford|Dallas|Austin|Fort Worth|New Haven|Indianapolis|Westport|Mahwah|Hillsdale|Dordrecht|Heidelberg|Sydney|Melbourne|Los Altos|Menlo Park):$/;
 const plainWord = (w: string) => w.replace(/[^\p{L}'\u2019]/gu, "").replace(/\u2019/g, "'").toLowerCase();
 const refAt = (s: string, at: number) => {
   REF_START.lastIndex = at;
@@ -179,6 +187,8 @@ function talksAbout(rest: string): boolean {
 function newStart(s: string, at: number): boolean {
   const rest = s.slice(at, at + 700);
   if (!rest || LINK.test(rest) || PRINTED_AUTHOR.test(rest.slice(BULLET.exec(rest)?.[0].length ?? 0))) return true;
+  const year = rest.search(/ \(\d{4}/); // "Pearson. Example reference: Smith, J. (2018)": a sample is shown
+  if (year > 0 && /^[\p{Lu}(]|^e\.g\./u.test(rest) && SAMPLE.test(rest.slice(0, year))) return true;
   if (!talksAbout(rest)) return false;
   // "Make it stick. Wiley.": a name behind it may be the real publisher
   return !rest.split(/[.?!)] /).slice(1).some((x) => isName(x.replace(/\.$/, "")) && !OPENERS.has(plainWord(x.split(" ")[0])));
@@ -220,7 +230,9 @@ function endOfBook(s: string, at: number, below: string): number {
     const w = raw.replace(/[,:;]$/, "");
     if (!PUBLISHER_WORD.test(w) || OPENERS.has(plainWord(w)) || w === "In") return 0;
     if (p === first && (!/^\p{Lu}/u.test(w) || HEADINGS.has(plainWord(w)))) return 0;
+    if (p !== first && LABELS.has(plainWord(w))) return 0;
     end = p + w.length;
+    if (raw.endsWith(":") && !PLACE.test(s.slice(first, end + 1))) return 0;
     if (raw.endsWith(";")) return (next === s.length && !below) || PRINTED_AUTHOR.test(s.slice(next, next + 700)) ? end : 0;
     if (w === raw) {
       const short = SHORT_WORD.test(w);
@@ -253,9 +265,13 @@ function mayStart(before: string, last: "" | "read" | "left out", ref: string, l
 /** The books on one line; `lead` is the text before its cue. ok = false: the lines after it are not its list. */
 function booksOnLine(s: string, lead: string, below: string): { books: Spec["textbooks"]; ok: boolean } {
   const books: Spec["textbooks"] = [];
-  const isSample = (before: string, after: string) => SAMPLE.test(before) || (MAYBE_SAMPLE.test(before) && STYLE_WORD.test(`${lead} ${before} ${after}`));
-  let from = 0;
   let last: Parameters<typeof mayStart>[1] = "";
+  const isSample = (text: string, after: string) => {
+    // (the title of a book that was left out says nothing: "Statistics by example. Wiley ...")
+    const before = last === "left out" ? text.replace(/^[^.?!]*(?:[.?!](?! )[^.?!]*)*[.?!] /, "") : text;
+    return SAMPLE.test(before) || SAMPLE_CUE.test(lead.replace(BOOK_CUE, "")) || (MAYBE_SAMPLE.test(before) && STYLE_WORD.test(`${lead} ${before} ${after}`));
+  };
+  let from = 0;
   let at = BULLET.exec(s)?.[0].length ?? 0;
   for (;;) {
     const before = s.slice(from, at);
@@ -303,9 +319,11 @@ export function textbooksInBrief(brief: string): Spec["textbooks"] {
   });
   return out;
 }
+/** The same surname? The spec's list may hold the whole name: "Stephen P. Robbins", "Robbins, S. P.", printed "Robbins". */
 const sameName = (a = "", b = "") => {
   const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\u2019/g, "'").toLowerCase();
-  return plain(a) === plain(b);
+  const surname = (s: string) => plain(s).split(",")[0].replace(/ (?:jr|sr|ii|iii|iv)\.?$/, "").trim();
+  return !!surname(b) && ` ${surname(a)}`.endsWith(` ${surname(b)}`);
 };
 /** The spec's textbooks plus each one printed in the brief that is not among them, listed ones first, at most 6. (pure) */
 export function withBriefTextbooks(list: Spec["textbooks"], brief: string): Spec["textbooks"] {
