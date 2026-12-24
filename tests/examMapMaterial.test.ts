@@ -6,6 +6,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { examMap, mapLine, type ExamMap, type MapInput } from "../src/main/examMap";
+import { mentionedLine } from "../src/renderer/kit/examMapText";
 import { cutPieces, type ClassIndex, type FileEntry } from "../src/main/materialIndex";
 import { topicKey } from "../src/main/topicKey";
 
@@ -106,7 +107,8 @@ const SETS: Record<string, [string, Page[], string[]]> = {
     ...p("Exams", [["Formula Sheet", "Confidence intervals: xbar, t, s. Hypothesis testing: t. Sampling distributions: SE."], ["TA Review Session Notes", "Bring questions on hypothesis testing next time."]]),
     ...p("Slides", [["Lecture 14 slides", "Sampling distributions\nA sampling distribution is the distribution of a statistic over many samples."], ["Lecture 16 slides", "Confidence intervals give a range of plausible values."]]),
     ...p("Practice", [["Hypothesis Testing Practice", "1. A sample of 25 has mean 52. Test whether the mean is 50."]]),
-  ], ["Hypothesis testing: Hypothesis Testing Practice"]],
+  // ("Practice" is not a teaching word)
+  ], []],
   psychology: ["Exam 2 covers classical conditioning, operant conditioning, working memory, and attachment theory.", [
     ...p("Module 5", [["Module 5 Introduction", "Classical conditioning is one of my favorite things to teach."], ["Video Links", "Pavlov's dogs (4 min). Baddeley on working memory (12 min)."]]),
     ...p("Resources", [["Study Skills Tips", "Working memory is limited, so do not cram."]]),
@@ -214,6 +216,146 @@ describe("uses: the file the student chose (pure)", () => {
   });
 });
 
+// ---------- "only words that are understood": titles and folders, both ways ----------
+/** [title, folder, the topics it is material for ("" none, "a|b" two)] */
+type Row = [string, string, string];
+const rows = (folder: string, t: string, ...titles: string[]): Row[] => titles.map((title) => [title, folder, t]);
+const BODY = "Please read this page. Inventory, receivables, merchandising, cash, elasticity, reconstruction, the gilded age and photosynthesis are named here once. Due Friday.";
+const TITLED: [string, string, Row[]][] = [
+  ["accounting topics", "Exam 2 covers inventory, receivables, merchandising, and cash.", [
+    ...rows("Module 6", "Inventory", "Inventory Slides", "Ch 6 Inventory.pptx", "Inventory Lecture Notes", "Inventory Study Guide", "Inventory Reading Guide"),
+    ...rows("Module 8", "Receivables", "Receivables"),
+    ...rows("Week 8: Receivables", "Receivables", "Lecture 15"),
+    ...rows("Module 6", "", "Inventory Homework", "Inventory Quiz", "Inventory Lab", "Inventory Worksheet", "Inventory Discussion", "Inventory Project Guidelines", "Inventory Case Study", "Inventory Essay Prompt", "Inventory Practice Problems", "Inventory Video", "Inventory Answer Key", "Inventory HW Solutions", "Inventory Exam", "Inventory Test Bank", "Inventory Sign-up Sheet", "Inventory Survey", "Inventory Extra Credit", "Inventory Dropbox", "Inventory Exercises", "Inventory Group Work", "Inventory Midterm Review", "Inventory Peer Review Form", "Inventory Journal Entry 3", "Inventory Attendance Activity", "Inventory Notes Template", "Inventory Excel Assignment Data", "Inventory Simulation Instructions", "Petty Cash Policy for Club Treasurers", "Cash Prize Essay Contest", "Cash Flow Statement Template", "Course Schedule", "Syllabus Quiz", "Textbook Table of Contents", "Exam 2 Topics List", "Merchandising Operations Chapter Summary"),
+    ...rows("Week 8: Receivables", "", "Week 8 Announcements", "Zoom Link", "Paper 2 Prompt", "Homework 8"),
+    ...rows("Week 5: Merchandising", "", "Exam 1 Answer Key", "Guest Speaker Bio"),
+  ]],
+  ["chapters by number", "Exam 2 covers Chapters 5-7.", [
+    ...rows("Slides", "Chapter 6", "Chapter 6 Slides"),
+    ...rows("Module", "Chapter 6", "Chapter 6 Notes", "Chapter 6 Study Guide"),
+    ...rows("Review", "Chapter 5|Chapter 6|Chapter 7", "Chapters 5-8 Review"),
+    ...rows("Chapter 7", "Chapter 7", "Slides"),
+    ...rows("Chapter 7", "", "Homework 7", "Announcement"),
+    ...rows("Module", "", "Chapter 6 Reading Quiz", "Chapter 6 Homework", "Ch. 6 HW Solutions", "Chapter 6 Exam", "Chapter 6 Test", "Chapter 6 Practice Test", "Chapter 6 Answer Key", "Chapter 6 Lab Report Template", "Chapter 6 Discussion Board", "Chapter 6 Case", "Chapter 6 Exit Ticket", "Chapter 6 Survey", "Chapter 6 Extra Credit", "Chapter 6 Outline", "Chapter 6 Learning Objectives", "Chapter 6 Video Lecture", "Chapter 6 Problem Set", "Chapter 8 Slides", "Chapter 16 Slides", "Chapter 6 Checklist", "Chapter 5 In-Class Activity", "Chapter 5 Essay", "Chapter 5 Paper Prompt", "Chapter 5 Grades", "Chapter 5 Quizlet Link", "Exam 1 (Chapters 1-5) Key", "Week 6 Slides", "Section 6 Roster", "Lecture 6", "Chapter 6 Pre-Lab", "Chapter 6 Recitation", "Chapter 6 Exercises", "6"),
+  ]],
+  ["history and biology", "Exam 2 will cover Reconstruction, the Gilded Age, and photosynthesis.", [
+    ...rows("Lectures", "Gilded Age", "Gilded Age Lecture"),
+    ...rows("Unit 3", "Photosynthesis", "Photosynthesis"),
+    ...rows("Module", "", "Reconstruction Paper Prompt", "Reconstruction Primary Sources", "Reconstruction Timeline", "Reconstruction Debate Roles", "The Gilded Age (film) permission form", "Age of Jackson", "The Gilded Cage: reading response", "Photosynthesis Lab", "Photosynthesis Quiz Review", "Photosynthesis and Respiration Concept Map", "Reconstruction of the gym: parking notice", "Midterm grades posted"),
+    ...rows("Reconstruction", "", "Reading Response 4"),
+  ]],
+  ["a subtitle, and the exam's other topics", "Exam 2 covers pricing, market segmentation, elasticity, taxes.", [
+    ...rows("Content", "Pricing", "Week 6: Pricing and Channels", "Pricing Slides", "Pricing - Lecture Notes"),
+    ...rows("Content", "elasticity|taxes", "Elasticity and Taxes Slides"),
+    ...rows("Content", "market segmentation", "Market Segmentation: Introduction"),
+    ...rows("Content", "", "Pricing Essay", "Pricing Prompt", "Week 6: Pricing Sign-Up", "Pricing Survey", "Pricing Exam Key"),
+  ]],
+];
+
+describe("a title counts only when every word of it is understood", () => {
+  for (const [name, syllabus, list] of TITLED)
+    it(`${name}: ${list.length} titles`, () => {
+      const wrong: string[] = [];
+      for (const [title, folder, want] of list) {
+        const got = map(syllabus, [[title, folder, BODY]]).topics.filter((t) => t.files.length).map((t) => t.name.toLowerCase());
+        const hoped = want ? want.split("|").map((x) => x.toLowerCase()) : [];
+        if (JSON.stringify(got.sort()) !== JSON.stringify(hoped.sort())) wrong.push(`${folder} / ${title}: material for [${got}], wanted [${hoped}]`);
+      }
+      expect(wrong).toEqual([]);
+    });
+  it("at least 80 of them", () => expect(TITLED.reduce((n, [, , list]) => n + list.length, 0)).toBeGreaterThanOrEqual(80));
+});
+
+// ---------- the reviewer's layouts ----------
+type Laid = [title: string, folder: string, text: string];
+describe("usual course layouts", () => {
+  const laid = (syllabus: string, list: Laid[]) => map(syllabus, list.map(([title, folder, text]): Page => [title, folder, text]));
+  const HIST = "Exam 2 will cover Reconstruction, the Gilded Age, and the Progressive Era.";
+  const HISTORY: Laid[] = [
+    ["Lecture 11", "Lectures", "Reconstruction began in 1865. Reconstruction ended with the Compromise of 1877. Radical Reconstruction."],
+    ["Lecture 13", "Lectures", "The Gilded Age: railroads and steel. In the Gilded Age political machines ran cities."],
+    ["Lecture 15", "Lectures", "The Progressive Era brought reform. Progressive Era muckrakers."],
+    ["Reconstruction Essay", "Papers", "Write 1200 words on whether Reconstruction failed. Due March 20."],
+    ["Gilded Age Document Analysis", "Papers", "Read the Nast cartoon about the Gilded Age. Due Friday."],
+    ["Progressive Era Debate Sign-Up", "Activities", "Pick a side for the Progressive Era debate."],
+  ];
+  it("history, numbered lectures: nothing is claimed, the lecture is the first mention, and one tap takes it", () => {
+    const m = laid(HIST, HISTORY);
+    expect(material(m)).toEqual([]);
+    expect(m.topics.map((t) => t.mentioned![0].title)).toEqual(["Lecture 11", "Lecture 13", "Lecture 15"]);
+    const t = m.topics[0];
+    const used = examMap(input({ syllabus: HIST, index: index(HISTORY.map(([a, b, c]): Page => [a, b, c])), said: { uses: { [t.key]: [t.mentioned![0].key] } } }));
+    expect(material(used)).toEqual(["Reconstruction: Lecture 11"]);
+  });
+  it("accounting, modules named by topic: the slides, not the homework or the quiz", () => {
+    const m = laid("Exam 2 covers inventory, receivables, and cash.", [
+      ["Slides", "Chapter 6: Inventory", "FIFO, LIFO and weighted average. Inventory errors."],
+      ["Homework", "Chapter 6: Inventory", "Problems on inventory. Due Friday."],
+      ["Quiz", "Chapter 6: Inventory", "Ten questions on inventory."],
+      ["Chapter 6", "Homework Solutions", "Ending inventory is 400."],
+      ["Slides", "Chapter 8: Receivables", "Receivables and the allowance method."],
+      ["Excel Template", "Chapter 8: Receivables", "Fill in the aging schedule for receivables."],
+      ["Slides", "Chapter 7: Cash and Internal Control", "Bank reconciliation. Petty cash."],
+      ["Ch 12 Statement of Cash Flows", "Chapter 12", "Cash from operations."],
+      ["Announcements", "Chapter 7: Cash and Internal Control", "No class Friday."],
+    ]);
+    expect(m.topics.map((t) => [t.name, t.files.map((f) => `${f.title} ${f.key}`)])).toEqual([["Inventory", ["Slides /content/0.html"]], ["Receivables", ["Slides /content/4.html"]], ["Cash", ["Slides /content/6.html"]]]);
+  });
+  it("biology: lectures named after the topic, no labs or activities", () => {
+    const m = laid("Exam 2 topics: mitosis; meiosis; photosynthesis; cellular respiration", [
+      ["Lecture 9 Mitosis", "Unit 2", "Prophase, metaphase."],
+      ["Lecture 10 Meiosis", "Unit 2", "Four haploid cells."],
+      ["Lecture 12", "Unit 3", "Photosynthesis happens in chloroplasts."],
+      ["Mitosis Lab", "Labs", "Count the cells in each phase of mitosis."],
+      ["Photosynthesis Lab Data", "Labs", "Photosynthesis rates by light level."],
+      ["Meiosis Coloring Activity", "Activities", "Color the chromosomes through meiosis."],
+      ["Cellular Respiration Exam Review Questions", "Review", "How many ATP from cellular respiration?"],
+      ["Unit 3 Announcements", "Unit 3", "Quiz on photosynthesis and cellular respiration is Thursday."],
+    ]);
+    expect(material(m)).toEqual(["Meiosis: Lecture 10 Meiosis", "Mitosis: Lecture 9 Mitosis"]);
+  });
+  it("marketing, weeks: only the week whose folder has the whole name", () => {
+    const m = laid("Exam 2 covers market segmentation, brand equity, pricing strategy, and distribution channels.", [
+      ["Week 8 Slides", "Week 8: Segmentation and Targeting", "Market segmentation divides a market."],
+      ["Week 9 Slides", "Week 9: Branding", "Brand equity is the value of a brand."],
+      ["Week 10 Slides", "Week 10: Pricing Strategy", "Cost-plus, value, penetration."],
+      ["Simulation Round 3", "Week 10: Pricing Strategy", "Enter your prices by Friday."],
+      ["Team Peer Evaluation", "Week 10: Pricing Strategy", "Rate your teammates."],
+      ["Week 11 Slides", "Week 11: Channels", "Distribution channels move goods."],
+      ["Brand Equity Case Write-Up Instructions", "Cases", "Two pages on brand equity."],
+    ]);
+    expect(material(m)).toEqual(["Pricing strategy: Week 10 Slides"]);
+  });
+});
+
+describe("Also mentioned in", () => {
+  it("a topic with material still shows the others, and one of them can be taken too", () => {
+    const pages: Page[] = [["Elasticity Slides", "C", "Elasticity is the percent change in quantity over the percent change in price."], ["Week 6", "C", "More on elasticity."]];
+    const t = map("Exam 2 covers elasticity.", pages).topics[0];
+    expect([t.covered, t.mentioned!.map((f) => f.title)]).toEqual([true, ["Week 6"]]);
+    expect(mentionedLine(t)).toBe("Also mentioned in: Week 6");
+    const two = map("Exam 2 covers elasticity.", pages, { uses: { [t.key]: [t.mentioned![0].key] } });
+    expect(material(two)).toEqual(["Elasticity: Elasticity Slides", "Elasticity: Week 6"]);
+    expect(fs.readFileSync(path.resolve(__dirname, "../src/renderer/kit/ExamMapCard.tsx"), "utf8")).toContain("Also mentioned in:");
+  });
+});
+
+describe("not: the student takes a file off (pure)", () => {
+  const SYL = "Exam 2 covers elasticity, taxes.";
+  const pages: Page[] = [["Elasticity and Taxes Slides", "C", "Elasticity and taxes."]];
+  const key = index(pages).files[0].key;
+  const E = topicKey("Elasticity");
+  it("for that topic only, and it is mentioned instead", () => {
+    const m = map(SYL, pages, { not: { [E]: [key] } });
+    expect(material(m)).toEqual(["Taxes: Elasticity and Taxes Slides"]);
+    expect([m.topics[0].covered, m.topics[0].mentioned!.map((f) => f.title)]).toEqual([false, ["Elasticity and Taxes Slides"]]);
+  });
+  it("his own file too", () => {
+    const own: Page[] = [["wk6 scribbles", "", "elasticity", "mine"]];
+    expect(material(map(SYL, own, { not: { [E]: [index(own).files[0].key] } }))).toEqual([]);
+  });
+});
+
 // ---------- uses, kept ----------
 const PORTAL = "https://school.example.invalid/d2l/home";
 const K = { id: "acct1", name: "Fundamentals of Accounting", code: "ACCT 20353", subject: "business" as const, color: "#60a5fa" };
@@ -298,7 +440,7 @@ describe("uses: kept with the student's words", () => {
     const m: ExamMap = (await reply()).map;
     expect([titles(m), m.topics[0].mentioned ?? []]).toEqual([[], []]);
     expect(disk()).not.toMatch(/zebra/i);
-    expect(titles(await say({ uses: { [WM]: [zebra] } }))).toEqual([]);
+    expect((await call("kit:study-map-say", K.id, { uses: { [WM]: [zebra] } })).ok).toBe(false);
   });
   it("junk is refused and changes nothing", async () => {
     const zebra = await keyOf("Zebra Week");
@@ -316,6 +458,60 @@ describe("uses: kept with the student's words", () => {
       fs.writeFileSync(file, JSON.stringify({ ...good, said: { uses } }));
       expect(titles(await say({ skip: [] })), JSON.stringify(uses)).toEqual([]);
     }
+  });
+});
+
+describe("not: kept like uses", () => {
+  const WM = topicKey("Working memory");
+  const titles = (m: ExamMap) => m.topics[0].files.map((f) => f.title);
+  let key = "";
+  beforeEach(async () => {
+    clock = Date.parse("2027-02-22T18:00:00Z");
+    vi.useFakeTimers({ toFake: ["Date"], now: clock });
+    h.dir = fs.mkdtempSync(path.join(os.tmpdir(), "milo-not-"));
+    fs.writeFileSync(path.join(h.dir, "classes.json"), JSON.stringify({ classes: [K], active: K.id }));
+    h.graded = ["Exam 1"];
+    h.files = [{ url: ZEBRA, title: "Working Memory Slides", path: "Unit", text: "Working memory." }];
+    await start();
+    key = (await refresh()).topics[0].files[0].key;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("[x] takes it off, over a refresh and a restart, and it stays in reach", async () => {
+    const m = await say({ not: { [WM]: [key] } });
+    expect([titles(m), m.topics[0].covered, m.topics[0].mentioned!.map((f) => f.key)]).toEqual([[], false, [key]]);
+    await start();
+    expect(titles(await refresh())).toEqual([]);
+  });
+  it("Use it undoes it", async () => {
+    await say({ not: { [WM]: [key] } });
+    expect(titles(await say({ uses: { [WM]: [key] }, not: { [WM]: [] } }))).toEqual(["Working Memory Slides"]);
+    expect(titles(await refresh())).toEqual(["Working Memory Slides"]);
+    expect(titles(await say({ uses: { [WM]: [] }, not: { [WM]: [key] } }))).toEqual([]);
+  });
+  it("ends with the exam", async () => {
+    await say({ not: { [WM]: [key] } });
+    h.graded = ["Exam 1", "Exam 2"];
+    const m = await refresh();
+    expect([m.exam!.name, titles(m)]).toEqual(["Exam 3", ["Working Memory Slides"]]);
+  });
+  it("junk is refused, and junk on disk is dropped", async () => {
+    for (const not of ["x", 5, null, [], { [WM]: key }, { [WM]: [1] }, { [WM]: [""] }, { [WM]: Array(21).fill(key) }, { ["k".repeat(301)]: [key] }])
+      expect((await call("kit:study-map-say", K.id, { not })).ok, JSON.stringify(not).slice(0, 60)).toBe(false);
+    expect(titles((await reply()).map)).toEqual(["Working Memory Slides"]);
+    const file = path.join(h.dir, "exam-map", "acct1.json");
+    const good = JSON.parse(fs.readFileSync(file, "utf8"));
+    for (const not of ["x", 5, [], { [WM]: "y" }, { [WM]: [null] }]) {
+      fs.writeFileSync(file, JSON.stringify({ ...good, said: { not } }));
+      expect(titles(await say({ skip: [] })), JSON.stringify(not)).toEqual(["Working Memory Slides"]);
+    }
+  });
+  it("files off: uses is refused, and no file's address stays on disk", async () => {
+    await say({ not: { [WM]: [key] } });
+    await call("kit:study-files-set", K.id, false);
+    expect(disk()).not.toMatch(/zebra/i);
+    expect((await call("kit:study-map-say", K.id, { uses: { [WM]: [key] } })).ok).toBe(false);
+    expect(disk()).not.toMatch(/zebra/i);
   });
 });
 

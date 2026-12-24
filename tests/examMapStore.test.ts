@@ -75,7 +75,7 @@ beforeEach(async () => {
   h.gradesFail = false;
   h.files = new Map([
     [SYL, { title: "Course Syllabus", text: "Exam 1 covers journal entries, closing entries.\nExam 2 covers inventory cost flow, merchandising." }],
-    [SLIDES, { title: "Zebra Inventory Deck", text: "Inventory cost flow: FIFO sends the oldest costs out first." }],
+    [SLIDES, { title: "Inventory Deck", text: "Inventory cost flow: FIFO sends the oldest costs out first." }],
   ]);
   vi.resetModules();
   const { registerKit } = await import("../src/main/kitipc");
@@ -110,7 +110,7 @@ describe("refreshMap", () => {
     const m = await store.refreshMap(PORTAL, K);
     expect(m.exam!.name).toBe("Exam 2");
     expect(names(m)).toEqual(["Inventory cost flow", "Merchandising"]);
-    expect(m.topics[0].files.map((f) => f.title)).toEqual(["Zebra Inventory Deck"]);
+    expect(m.topics[0].files.map((f) => f.title)).toEqual(["Inventory Deck"]);
     expect(store.loadMap(K.id)).toEqual(m);
   });
   it("the grades can't be read: none counts as scored", async () => {
