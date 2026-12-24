@@ -125,8 +125,10 @@ describe("the bench's own judge", () => {
   const said = { q1: "I suggested a posted daily target per picker and a 2pm check-in; misses dropped." };
   const judge = (one: string, two = SPOT, a: Answers = {}, doc = [one, two]) => madeUpInJournal([one, two], s, a, doc);
   it("a clean journal passes", () => expect(judge("Goals raise effort (Locke & Latham, 2002). As we saw above, feedback matters.")).toBe(true));
-  it("the student's own story passes", () => expect(judge("I began with a posted daily target per picker. I checked each picker's count at the 2pm check-in.", SPOT, said)).toBe(true));
-  it("a cited study's method passes", () => expect(judge("In Hackman (2002), the research followed 120 teams over two years.")).toBe(true));
+  // (Dec 24, N4: main's own check has no exception for the student's words; was "passes")
+  it("the student's own story fails on main's line", () => expect(judge("I began with a posted daily target per picker. I checked each picker's count at the 2pm check-in.", SPOT, said)).not.toBe(true));
+  // (Dec 24, N4: main's check fails "the research followed" behind a citation too; was "passes")
+  it("a cited study's method on main's line fails too", () => expect(judge("In Hackman (2002), the research followed 120 teams over two years.")).not.toBe(true));
   it.each([
     "I began with the course textbooks.", "My research began with the course textbooks.", "I searched JSTOR for studies.", "I started by searching each topic's articles.",
     "I checked each source.", "I verified each citation against its article.", "I revised it in passes.", "I used Grammarly for grammar.", "The research followed three stages.", "Each in-text citation was checked.",
