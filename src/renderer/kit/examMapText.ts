@@ -47,8 +47,9 @@ export function fileLink(url: string, site: string): string | null {
   }
 }
 /** The line under the topics. */
-export function gapLine(m: ExamMap, line: string): string {
+export function gapLine(m: ExamMap, line: string, skipped = 0): string {
   const gaps = m.topics.filter((t) => !t.covered).length;
+  if (!gaps && skipped) return m.topics.length ? "The rest have material." : "You skipped every topic.";
   if (!gaps) return m.topics.length === 1 ? "You have material for it." : "You have material for every topic.";
   return `${line} Add a file for ${m.topics.length === 1 ? "it" : gaps === 1 ? "the last one" : m.topics.length === gaps ? "them" : "the rest"}, or skip ${gaps === 1 ? "it" : "them"}.`;
 }

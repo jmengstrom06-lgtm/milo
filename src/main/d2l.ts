@@ -258,12 +258,28 @@ async function chromeFetch(portal: string, path: string, binary = false, maxByte
   if (second) bb("d2l", "chrome_retry_ok", {});
   return second;
 }
+/** The address of a sign-in page. Whole words, so "Lesson 3.pdf" and "Association.html" ("sso") are not one. */
+const SIGN_IN_ADDRESS = /okta|login|(?<![a-z])(?:web)?sso(?![a-z])|saml|microsoftonline/i;
+/** Was a request sent on to a sign-in page? `final`: the address the answer came from. A file that was asked for by such a
+ *  name ("Login help.pdf") and came from there is that file. (pure) */
+export function sentToSignIn(final: string | undefined, asked: string): boolean {
+  if (!final || !SIGN_IN_ADDRESS.test(final)) return false;
+  const place = (u: string) => {
+    try {
+      const x = new URL(u, final);
+      return decodeURIComponent(x.origin + x.pathname);
+    } catch {
+      return u;
+    }
+  };
+  return place(final) !== place(asked);
+}
 async function chromeFetchOnce(portal: string, path: string, binary = false, maxBytes = 12e6, text = false): Promise<Raw | null> {
   if (!bridgeConnected() || Date.now() < chromeOutUntil || Date.now() < chromeSlowUntil) return null;
   const url = /^https?:/.test(path) ? path : `${originOf(portal)}${path}`;
   try {
     const r = await limited(() => ext<Raw>("d2l_fetch", { url, binary, maxBytes, text }, binary ? 30000 : 12000), binary ? 32000 : 14000);
-    const signedOut = r.s === 401 || r.s === 403 || (!binary && !text && r.s === 200 && !r.t.includes("json")) || /okta|login|sso|saml|microsoftonline/i.test(r.url ?? "");
+    const signedOut = r.s === 401 || r.s === 403 || (!binary && !text && r.s === 200 && !r.t.includes("json")) || sentToSignIn(r.url, url);
     if (signedOut) {
       chromeOutUntil = Date.now() + 15e3;
       let where = "";
@@ -823,6 +839,8 @@ const fileGetJs = (url: string, maxBytes: number, idleMs = FILE_IDLE_MS, maxMs =
     return fetch(${JSON.stringify(url)}, { credentials: "include", signal: c.signal })
       .then(async (r) => {
         if (!r.ok) return null;
+        // sent on to the sign-in page: that page is not the file
+        if (r.redirected && ${SIGN_IN_ADDRESS}.test(r.url)) { c.abort(); return null; }
         kick();
         const parts = [];
         let n = 0;

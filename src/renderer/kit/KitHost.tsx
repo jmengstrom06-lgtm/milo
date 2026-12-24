@@ -16,8 +16,8 @@ import { dayOf, mayGreet, miloWords, TODAY_ASK, todayWords } from "./todayText";
 import { ClassBar, ClassesEditor } from "./Classes";
 import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
 import { wantsClassGuide } from "../../main/classGuide";
+import type { More } from "../../main/classSet";
 import type { MapTopic } from "../../main/examMap";
-import type { More } from "../../main/studyToday";
 import { topicKey } from "../../main/topicKey";
 import { startersFor } from "./subjects";
 import { KIT_APPS, SUBJECT_NAMES, type ClassStore, type GraphSpec, type KitApp, type Plan, type PocketItem, type Sketch, type StudyMode, type StudySet, type Subject, type Table, type LibApp, type LibItem, type Note } from "./types";
@@ -70,7 +70,7 @@ export function studyModeFor(req: string): { mode: StudyMode; count: number } {
 
 /** A study set on screen. `kept` belongs to THIS set, whatever else is opened, filed or switched meanwhile: where it
  *  is in the library (null until it is filed) and where the student is in it. So progress can't land in another set. */
-type OpenSet = { set: StudySet; mode: StudyMode; id: number; kept: { libId: string | null; progress: unknown; waiting: boolean } };
+type OpenSet = { set: StudySet; mode: StudyMode; id: number; kept: { libId: string | null; progress: unknown; waiting: boolean }; /** its last questions are still being checked */ growing?: boolean };
 let decks = 0;
 const openSet = (set: StudySet, mode: StudyMode, libId: string | null = null, progress: unknown = null): OpenSet => ({ set, mode, id: ++decks, kept: { libId, progress, waiting: false } });
 /** A study set from the library. (Flashcards from a lecture or a reading are filed as the bare set, with no mode.) */
@@ -85,6 +85,21 @@ const keepPlace = (s: OpenSet) => {
   if (!s.kept.libId) return;
   window.milo.lib.save({ id: s.kept.libId, app: "study", title: s.set.title, data: { set: s.set, mode: s.mode, progress: s.kept.progress } }).catch(() => {});
 };
+/** What Milo is doing, each line up long enough to be read. Gives the way to stop. */
+const LINE_MS = 1100;
+function stepLines(show: (t: string) => void): () => void {
+  let next = 0;
+  const waiting: number[] = [];
+  const off = window.milo.kit.onStudyProgress((t) => {
+    const at = Math.max(next, Date.now());
+    next = at + LINE_MS;
+    waiting.push(window.setTimeout(() => show(t), at - Date.now()));
+  });
+  return () => {
+    off();
+    waiting.forEach((w) => window.clearTimeout(w));
+  };
+}
 const placeIn = (s: OpenSet): StudyProgress | null => cleanProgress(s.kept.progress, s.set.items.length, s.mode === "learn" && !!s.set.lesson?.points?.length);
 
 /** After the app started, and the once-a-day word about today's plan. (App's own heads-up about the week comes at 4.) */
@@ -337,23 +352,50 @@ const KitHost = forwardRef<KitHandle, {
     setLoading(text);
     return ++req.current;
   };
-  const fail = (id: number, text: string) => {
+  const fail = (id: number, text: string, say = "That didn't work. Try asking a little differently.") => {
     if (id !== req.current) return;
     setLoading(null);
     setError(text);
-    p.say("That didn't work. Try asking a little differently.");
+    p.say(say);
   };
 
+  /** Sets that opened early, by their id, and questions that came before their set was open. */
+  const growing = useRef<Record<string, OpenSet>>({});
+  const early = useRef<More[]>([]);
+  const [, setGrown] = useState(0);
+  const grow = (m: More) => {
+    const deck = growing.current[m.id];
+    if (!deck) return void early.current.push(m);
+    if (m.done) delete growing.current[m.id];
+    deck.growing = !m.done;
+    deck.set.items.push(...m.items); // the same set, only longer: a new one would start the question on screen over
+    if (m.done) (deck.set.say = m.say ?? ""), (deck.set.note = m.note ?? "");
+    keepPlace(deck);
+    setGrown((n) => n + 1);
+  };
+  useEffect(() => window.milo.kit.onStudyMore(grow), []);
+  useEffect(() => window.milo.kit.onStudyTodayMore(grow), []); // (Today's 10: made in main/studyToday.ts, grown here the same way)
   /** topics: Exam Map topics (their keys) the request is about, when that is known and not only said. */
   const loadStudy = async (request: string, forced?: StudyMode, context?: string, topics: string[] = []) => {
     const { mode, count } = studyModeFor(request);
     const m = forced ?? mode;
     const id = begin("study", m === "worked" ? "Writing a problem" : m === "learn" ? "Planning your lesson" : m === "cards" ? "Making flashcards" : m === "test" ? "Building your practice test" : "Writing practice problems");
+    const off = stepLines((t) => id === req.current && setLoading(t));
     const r = await window.milo.kit.study(request, m, forced && forced !== mode ? (m === "worked" ? 1 : m === "cards" ? 10 : m === "test" ? 8 : 5) : count, context, topics.length ? { topics } : undefined);
+    off();
     if (id !== req.current) return;
-    if (!r.ok || !r.data.items.length) return fail(id, r.ok ? "No problems came back." : r.text);
+    if (!r.ok || !r.data.items.length) return fail(id, r.ok ? "No problems came back." : r.text, r.ok ? undefined : r.text);
     setLoading(null);
-    const deck = openSet(r.data, m);
+    openGrowing(r.data, m, request);
+  };
+  /** A set on screen, and into the library. `growing`: its last questions are still being made or checked. */
+  const openGrowing = ({ growing: more, ...set }: StudySet & { growing?: true }, m: StudyMode, request: string) => {
+    const deck = openSet(set, m); // (that it grew is not kept with the set: opened again later it is whole)
+    if (more && set.id) {
+      deck.growing = true;
+      growing.current[set.id] = deck;
+      early.current.splice(0).forEach(grow);
+    }
     setStudy(deck);
     fileSet(deck, request);
   };
@@ -392,27 +434,8 @@ const KitHost = forwardRef<KitHandle, {
       return void p.say(r.text);
     }
     toldToday.set(dayOf(Date.now())); // (the student came by himself: no word about it later today)
-    const deck = openSet(r.data, "practice");
-    growing.current[r.data.id] = deck;
-    early.current.splice(0).forEach(grow);
-    setStudy(deck);
-    fileSet(deck, "today's 10");
+    openGrowing(r.data, "practice", "today's 10");
   };
-  /** Sets that questions are still being made for, and questions that came before their set was open. */
-  const growing = useRef<Record<string, OpenSet>>({});
-  const early = useRef<More[]>([]);
-  const [, setGrown] = useState(0);
-  const grow = (m: More) => {
-    const deck = growing.current[m.id];
-    if (!deck) return void early.current.push(m);
-    if (m.done) delete growing.current[m.id];
-    if (!m.items.length) return;
-    deck.set.items.push(...m.items); // the same set, only longer: a new one would start the question on screen over
-    keepPlace(deck);
-    setGrown((n) => n + 1);
-  };
-  useEffect(() => window.milo.kit.onStudyTodayMore(grow), []);
-
   // Once a day Milo brings it up himself: a card with Start and Later, and he says the line.
   const appOpen = useRef<KitApp | null>(null);
   appOpen.current = app;
@@ -826,9 +849,9 @@ const KitHost = forwardRef<KitHandle, {
       />
     );
   else if (loading) body = <KitLoading text={loading} />;
-  else if (error) body = <div className="rp-error">{error}</div>;
+  else if (error && app !== "study") body = <div className="rp-error">{error}</div>;
   else if (app === "study") {
-    body = study ? (
+    body = study && !error ? (
       <StudyDeck
         key={study.id}
         ref={studyRef}
@@ -836,6 +859,7 @@ const KitHost = forwardRef<KitHandle, {
         mode={study.mode}
         say={p.say}
         onMore={(r, m) => loadStudy(r, m, undefined, topicsOf(study.set, r))}
+        growing={study.growing}
         progress={placeIn(study)}
         onProgress={(at) => {
           study.kept.progress = at; // also for when the deck closes and opens again (the library, another app)
@@ -844,6 +868,8 @@ const KitHost = forwardRef<KitHandle, {
       />
     ) : (
       <>
+        {/* what went wrong, over the page where the student can say it another way or add a file */}
+        {error && <div className="rp-error" role="status">{error}</div>}
         {activeClass && <ExamMapCard key={activeClass.id} cls={activeClass} portal={portalNow()} onStudy={(t) => void studyTopic(activeClass.id, t)} />}
         <StudyStart subject={subject} onGo={(r, m) => loadStudy(r, m)} />
         <RecentShelf app="study" cls={activeClass} onOpen={openItem} onAll={() => openLibrary("study")} />

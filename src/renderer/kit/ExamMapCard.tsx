@@ -171,8 +171,8 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
         {known?.estimate && !edit && <p className="em-line em-guess">{estimateWords(known.estimate)}</p>}
         {!edit && !map.ask && !(unread && reading) && (
           <div className="em-foot">
-            <p className="em-line">{map.blind === "off" ? "Class files are off. Turn them on to see what you have for each topic." : unread ? "I haven't read your class files yet." : gapLine(map, r.line)}</p>
-            {map.blind === "off" ? files(false) : !unread && <button className="kit-btn kit-btn--sm" onClick={() => void addFile()}>Add a file</button>}
+            <p className="em-line">{map.blind === "off" ? "Class files are off. Turn them on to see what you have for each topic." : unread ? "I haven't read your class files yet." : gapLine(map, r.line, r.skipped.length)}</p>
+            {map.blind === "off" ? files(false) : <button className="kit-btn kit-btn--sm" onClick={() => void addFile()}>Add a file</button>}
           </div>
         )}
       </>
@@ -196,7 +196,7 @@ export default function ExamMapCard({ cls, portal, onStudy }: { cls: Klass; port
         </div>
       )}
       {note && <div className="em-note" role="status">{note.split("\n").map((n) => <div key={n}>{n}</div>)}</div>}
-      {r && map && (r.mine.length > 0 || r.skipped.length > 0) && (
+      {r && (r.mine.length > 0 || r.skipped.length > 0) && (
         <div className="em-extra">
           {r.mine.length > 0 && <span className="em-none">You added</span>}
           {r.mine.map((f) => (
@@ -228,8 +228,8 @@ function TopicRow({ t, ready, site, off, looking, busy, onStudy, onSkip }: { t: 
   const gap = !off && !looking && !t.covered;
   return (
     <li className={`em-topic ${t.covered ? "em-topic--on" : ""}`}>
-      <button className="em-name" onClick={onStudy} title={saidLine(t)} aria-label={`Practice ${t.name}${off || looking ? "" : t.covered ? ", you have material for it" : ", nothing in your files yet"}${ready ? `. ${ready.score === null ? "Not started" : `${ready.score} out of 100${ready.due ? ", due today" : ""}`}` : ""}`}>
-        <span className={`em-dot ${looking && busy ? "em-dot--wait" : ""}`} aria-hidden />
+      <button className="em-name" onClick={onStudy} title={saidLine(t)} aria-label={`Practice ${t.name}${off || (looking && !t.covered) ? "" : t.covered ? ", you have material for it" : ", nothing in your files yet"}${ready ? `. ${ready.score === null ? "Not started" : `${ready.score} out of 100${ready.due ? ", due today" : ""}`}` : ""}`}>
+        <span className={`em-dot ${looking && busy && !t.covered ? "em-dot--wait" : ""}`} aria-hidden />
         <span className="em-name__t">{t.name}</span>
         {ready && (
           <span className="em-ready" aria-hidden>
@@ -240,9 +240,9 @@ function TopicRow({ t, ready, site, off, looking, busy, onStudy, onSkip }: { t: 
         )}
         <svg className="em-go" viewBox="0 0 16 16" width="11" height="11" aria-hidden><path d="M5.5 2.5L11 8l-5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
-      {!off && !(looking && !busy) && (
+      {!off && !(looking && !busy && !list.length) && (
         <div className="em-files">
-          {looking ? (
+          {looking && !list.length ? (
             <i className="em-bone em-bone--file" aria-hidden />
           ) : list.length ? (
             <>

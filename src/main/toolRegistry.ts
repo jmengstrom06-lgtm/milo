@@ -102,7 +102,7 @@ export const TOOLS: readonly ToolEntry[] = deepFreeze([
     what: "Makes worked examples, practice problems, flashcards and practice tests, and checks answers.",
     workspace: "Study",
     run: {
-      channels: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study-section", "milo:study-stop", "kit:guide", "kit:guide-docs", "kit:study-files", "kit:study-files-set", "kit:study-index", "kit:study-map", "kit:study-map-refresh", "kit:study-map-say", "kit:study-file-add", "kit:study-file-remove", "kit:study-pieces", "kit:study-piece", "kit:study-today", "kit:study-today-start", "kit:study-score", "kit:study-ready"],
+      channels: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study-section", "milo:study-stop", "kit:guide", "kit:guide-docs", "kit:study-files", "kit:study-files-set", "kit:study-index", "kit:study-map", "kit:study-map-refresh", "kit:study-map-say", "kit:study-file-add", "kit:study-file-remove", "kit:study-piece", "kit:study-today", "kit:study-today-start", "kit:study-score", "kit:study-ready"],
       claims: ["kit:study", "kit:check", "kit:mark", "kit:mastery", "kit:weak", "milo:study", "kit:guide"],
       main: [
         { channel: "kit:study", file: "src/main/kit.ts", fn: "makeStudySet" },

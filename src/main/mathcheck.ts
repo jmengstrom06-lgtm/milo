@@ -402,6 +402,8 @@ function scan(t: string): Num[] {
 export function numbersIn(text: string): number[] {
   return scan(normalize(text, false)).map((n) => n.v);
 }
+/** The same numbers, each with half a unit of the last digit it is written with ("7.50" stands for 7.495 to 7.505). */
+export const numbersWritten = (text: string): { v: number; half: number }[] => scan(normalize(text, false)).map(({ v, half }) => ({ v, half }));
 
 // ---------------------------------------------------------------- parts (pure)
 // W1 round 2: structure first. A part is known from (1) the lesson's own step `part` field, (2) a label at the start

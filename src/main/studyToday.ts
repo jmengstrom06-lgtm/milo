@@ -7,9 +7,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import type { ApiErr, ApiOk } from "./brain";
-import { classFilesOn, loadIndex, onFilesOff } from "./classFiles";
+import { classFilesOn, loadIndex, onClassesSwept, onFilesOff } from "./classFiles";
 import { classById, loadClasses, type Klass } from "./classes";
-import { itemDeps } from "./classSet";
+import { itemDeps, type More } from "./classSet";
 import type { ExamMap } from "./examMap";
 import { loadMap } from "./examMapStore";
 import { examToAsk, forgetScoresBut, noteExams } from "./examScores";
@@ -27,8 +27,7 @@ import { within } from "./verify";
 
 export type DueItem = { title: string; kind?: string; dueAt: number };
 /** A set as kit:study gives it. id: which set the `more` questions belong to. */
-export type TodaySet = ClassSet & { classId: string; id: string };
-export type More = { id: string; classId: string; items: ClassItem[]; done: boolean };
+export type TodaySet = ClassSet & { classId: string; id: string; /** more questions follow */ growing?: true };
 
 const HOUR = 3600e3;
 /** The calendar is asked every time, but a slow one never holds the card up. */
@@ -113,8 +112,8 @@ function forget(file: string): void {
   }
 }
 onFilesOff((classId) => forget(fileName(classId)));
-/** Only these classes are left. */
-export function forgetTodayBut(classIds: string[]): void {
+/** Only these classes are left. (Told whenever the class list changes, also from another Mac.) */
+function forgetTodayBut(classIds: string[]): void {
   const stay = new Set(classIds.map(fileName));
   try {
     for (const f of fs.readdirSync(folder())) if (!stay.has(f)) forget(f);
@@ -123,6 +122,7 @@ export function forgetTodayBut(classIds: string[]): void {
   }
   forgetScoresBut(classIds);
 }
+onClassesSwept(forgetTodayBut);
 
 // ---------- the questions ----------
 /** Every checked question this class has: its sets in the library, and the set built ahead (also one of another day that
@@ -277,8 +277,8 @@ export async function startToday(classId: string, size: number | undefined, more
     items = r.data.slice(0, plan.count);
   }
   bb("study_today", "start", { class: k.id, minutes: plan.minutes, asked: plan.count, saved: had, first: items.length });
-  if (items.length < plan.count) void fill(k, plan, items, !had, stock, (xs, done) => more({ id, classId: k.id, items: xs, done }));
-  return { ok: true, data: { ...setOf(k, plan, items), id } };
+  if (items.length < plan.count) void fill(k, plan, items, !had, stock, (xs, done) => more({ id, items: xs, done }));
+  return { ok: true, data: { ...setOf(k, plan, items), id, ...(items.length < plan.count ? { growing: true as const } : {}) } };
 }
 /** The rest of a set the student already has open. It only ever grows. Outside the budget it stays as long as it is. */
 async function fill(k: Klass, plan: DayPlan, first: ClassItem[], made: boolean, stock: () => ClassItem[], more: (items: ClassItem[], done: boolean) => void): Promise<void> {

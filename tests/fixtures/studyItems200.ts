@@ -3,7 +3,7 @@
 // Held-out problems are only used when `held` is asked for. No AI and no src under test here: only data.
 import { springSeed } from "../../evals/fakeD2L/seedSpring";
 import { isNumeric, springProblems, type NumericPart, type SpringCourse } from "../../evals/materials/spring/problems";
-import { cutPieces, type ClassIndex, type FileEntry, type Piece } from "../../src/main/materialIndex";
+import { cutPieces, terms, type ClassIndex, type FileEntry, type Piece } from "../../src/main/materialIndex";
 
 export type Fault =
   | "number" // a wrong number
@@ -75,7 +75,7 @@ const show = (p: NumericPart, v: number) => {
 };
 const wrong = (v: number) => (Number.isInteger(v) ? Math.round(v * 1.3) + 7 : Math.round((v * 1.3 + 7) * 100) / 100);
 
-type Base = Omit<Planned, "fault" | "fakeQuote" | "answer" | "steps"> & { bad: string; badValue: string | null; part: NumericPart | null };
+type Base = Omit<Planned, "fault" | "fakeQuote" | "answer" | "steps"> & { bad: string; badValue: string | null; part: NumericPart | null; /** no page has a word of the question: there can be no receipt */ unrelated?: boolean };
 
 function basesOf(code: SpringCourse, held: boolean): Base[] {
   const ix = indexOf(code);
@@ -85,8 +85,12 @@ function basesOf(code: SpringCourse, held: boolean): Base[] {
     .flatMap((p) =>
       p.parts.filter(isNumeric).map((part, k) => {
         const table = p.table ? "\n" + p.table.map((r) => r.join(" | ")).join("\n") : "";
-        const s = all[(p.number + k) % all.length];
-        return { prompt: `${p.text}${table}\nQuestion: ${part.ask}`, truth: show(part, part.answer), value: part.answer, piece: s.piece.id, quote: s.text, kind: "problem" as const, skill: p.title, bad: show(part, wrong(part.answer)), badValue: show(part, wrong(part.answer)), part };
+        // (a quote has to share a word with its question: take the next sentence that does)
+        const asked = new Set(terms(`${p.text} ${part.ask}`));
+        const from = [...all.slice((p.number + k) % all.length), ...all];
+        const shared = from.find((x) => terms(x.text).some((w) => asked.has(w)));
+        const s = shared ?? from[0];
+        return { prompt: `${p.text}${table}\nQuestion: ${part.ask}`, truth: show(part, part.answer), value: part.answer, piece: s.piece.id, quote: s.text, kind: "problem" as const, skill: p.title, bad: show(part, wrong(part.answer)), badValue: show(part, wrong(part.answer)), part, unrelated: !shared };
       }),
     );
   const cards: Base[] = all.map((s, i) => {
@@ -129,7 +133,9 @@ export function studyItems(o: { total?: number; faults?: number; held?: boolean 
       fault = b.part ? WRONG_KINDS[numberKind++ % 5] : WRONG_KINDS[2 + (cardKind++ % 3)];
     }
     // some right answers come with a quote that is nowhere: they lose the receipt, not the item
-    const fakeQuote = fault === "invented" || (!fault && ++good % 9 === 0);
+    const nowhere = fault === "invented" || (!fault && ++good % 9 === 0);
+    // (a quote with no word of its question is no receipt either)
+    const fakeQuote = nowhere || (!fault && !!b.unrelated);
     const answer = fault && fault !== "steps" ? b.bad : b.truth;
     const last = fault === "steps" ? b.badValue! : answer;
     const other = bases.find((x) => x.piece !== b.piece)!;
@@ -141,7 +147,7 @@ export function studyItems(o: { total?: number; faults?: number; held?: boolean 
       fault,
       fakeQuote,
       piece: fault === "invented" ? null : b.piece,
-      quote: fakeQuote ? NOWHERE : fault === "elsewhere" ? other.quote : b.quote,
+      quote: nowhere ? NOWHERE : fault === "elsewhere" ? other.quote : b.quote,
       steps: b.part ? [{ say: "Work it out from the numbers given.", write: "Set it up from the givens." }, { say: "That is the result.", write: `Answer: ${last}` }] : [],
       kind: b.kind,
       skill: b.skill,

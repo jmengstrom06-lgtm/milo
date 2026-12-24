@@ -1,12 +1,11 @@
 // The kept Exam Map of each class, the student's own answers about it, and the real D2L behind examMap.ts. One file per
 // class in userData/exam-map, on this Mac only: never synced, and the words in it never reach a log.
 import { app } from "electron";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { log as bb } from "./blackbox";
 import { readClasses, syllabusOf } from "./classData";
-import { classFilesOn, firstUse, indexClass, loadIndex, onFilesOff } from "./classFiles";
+import { classFileName, classFilesOn, firstUse, indexClass, loadIndex, onClassesSwept, onFilesOff } from "./classFiles";
 import type { GuideDeps } from "./classGuide";
 import { guideDeps } from "./classGuideWire";
 import { courses, d2lOrigin, type Course } from "./d2l";
@@ -18,20 +17,18 @@ import { courseForClass, type TaskClass } from "./taskClass";
 
 type ClassRef = { id: string; name: string; code: string; subject?: TaskClass["subject"] };
 /** What D2L last said, kept so an answer of the student makes the map again without asking D2L. */
-type Sources = Pick<MapInput, "calendar" | "quizzes" | "announcements" | "syllabus" | "graded">;
+type Sources = Pick<MapInput, "calendar" | "quizzes" | "announcements" | "syllabus" | "graded"> & { /** a part didn't come: what is made of it is old from the start */ holes?: true };
 /** `saidFor`: the exam the student's answers are about. `been`: exams whose day is over. `site`: the school's D2L, the only place its files may open. */
 type Kept = { v: 1; classId: string; map: ExamMap | null; said: StudentSaid; saidFor: string; been: string[]; sources: Sources | null; site: string };
 
 // ---------- the file ----------
 const folder = () => path.join(app.getPath("userData"), "exam-map");
-/** An id that isn't a plain file name gets a safe one of its own, so it can't leave the folder. */
-const fileName = (id: string) => (/^[a-z0-9_-]{1,80}$/.test(id) ? `${id}.json` : `${id.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 40)}-${createHash("sha1").update(id).digest("hex").slice(0, 16)}.json`);
 const isMap = (m: ExamMap | null | undefined): m is ExamMap =>
   m?.v === 1 && Array.isArray(m.files) && Array.isArray(m.news) && Array.isArray(m.topics) && m.topics.every((t) => typeof t?.key === "string" && typeof t.name === "string" && !!t.said && Array.isArray(t.files) && t.files.every((f) => typeof f?.key === "string" && Array.isArray(f.pieces)));
 function load(classId: string): Kept {
   const none: Kept = { v: 1, classId, map: null, said: {}, saidFor: "", been: [], sources: null, site: "" };
   try {
-    const k = JSON.parse(fs.readFileSync(path.join(folder(), fileName(classId)), "utf8")) as Kept;
+    const k = JSON.parse(fs.readFileSync(path.join(folder(), classFileName(classId)), "utf8")) as Kept;
     if (k?.v !== 1 || k.classId !== classId) return none;
     return { ...none, ...k, map: isMap(k.map) ? k.map : null, said: k.said && typeof k.said === "object" ? k.said : {}, been: Array.isArray(k.been) ? k.been : [] };
   } catch {
@@ -39,7 +36,7 @@ function load(classId: string): Kept {
   }
 }
 function keep(classId: string, part: Partial<Kept>): void {
-  const file = path.join(folder(), fileName(classId));
+  const file = path.join(folder(), classFileName(classId));
   try {
     fs.mkdirSync(folder(), { recursive: true });
     fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...load(classId), ...part }));
@@ -64,27 +61,12 @@ export function forgetMapFiles(classId: string): void {
 }
 onFilesOff(forgetMapFiles);
 
-/** Goes up when a class is removed, so a refresh that was on its way doesn't bring its map back. */
+/** Goes up when a class is removed, so a refresh that was on its way doesn't bring its map back. (The file itself goes with
+ *  the class's index: classFiles.ts sweepRemovedClasses.) */
 const removed = new Map<string, number>();
-/** Only these classes are left: the maps of all others go. */
-export function forgetMapsBut(classIds: string[]): void {
-  const stay = new Set(classIds.map(fileName));
-  for (const id of going.keys()) if (!classIds.includes(id)) removed.set(id, (removed.get(id) ?? 0) + 1);
-  let files: string[] = [];
-  try {
-    files = fs.readdirSync(folder());
-  } catch {
-    /* no map yet */
-  }
-  for (const f of files) {
-    if (stay.has(f.replace(/\.tmp$/, "")) && !f.endsWith(".tmp")) continue;
-    try {
-      fs.rmSync(path.join(folder(), f), { force: true });
-    } catch (e) {
-      bb("exam_map", "delete_failed", { error: (e as Error).message.slice(0, 80) });
-    }
-  }
-}
+onClassesSwept((left) => {
+  for (const id of going.keys()) if (!left.includes(id)) removed.set(id, (removed.get(id) ?? 0) + 1);
+});
 
 // ---------- making it ----------
 /** The map from what is on this Mac: D2L's last word, the kept index, the student's answers. `how`: without the files.
@@ -96,16 +78,21 @@ function make(classId: string, how?: "off" | "unread"): ExamMap | null {
   const over = k.map?.exam?.date && new Date(k.map.exam.date).setHours(23, 59, 59) < now ? [k.map.exam.name] : [];
   const been = [...new Set([...k.been, ...over])].slice(-20);
   const filesOn = how !== "off" && classFilesOn(classId);
-  const sources = k.sources ?? { calendar: [], quizzes: [], announcements: [], syllabus: "", graded: [] };
+  const { holes: _holes, ...sources } = k.sources ?? { calendar: [], quizzes: [], announcements: [], syllabus: "", graded: [] };
   const input: MapInput = { ...sources, classId, now, index: filesOn && !how ? loadIndex(classId) : null, filesOn, been, said: k.said, prev: how === "off" ? null : k.map };
   let said = k.said;
   let m = examMap(input);
-  // the answers were about another exam (that one is over): they don't count for this one
-  if (k.saidFor && m.exam && examKey(m.exam.name) !== k.saidFor && (said.exam || said.date || said.covers)) {
-    said = said.skip ? { skip: said.skip } : {};
+  // the answers were about another exam (that one is over): they don't count for this one, the skips neither
+  if (k.saidFor && m.exam && examKey(m.exam.name) !== k.saidFor && Object.keys(said).length) {
+    said = {};
     m = examMap({ ...input, said });
   }
-  if (!k.sources || how === "unread") m = { ...m, at: 0 }; // old from the start: it is made again as soon as it can be
+  // D2L has a day of its own now, and that one is used
+  if (said.date && m.exam && m.exam.dateFrom !== "student") {
+    const { date: _over, ...rest } = said;
+    said = rest;
+  }
+  if (!k.sources || k.sources.holes || how === "unread") m = { ...m, at: 0 }; // old from the start: it is made again as soon as it can be
   keep(classId, { map: m, said, been, saidFor: Object.keys(said).length ? examOf(m) : "" });
   return m;
 }
@@ -134,7 +121,7 @@ async function readSources(portal: string, k: ClassRef, had: Kept): Promise<Sour
   // a part that didn't come, and the kept map stands on it: that map is better than one with a hole in it
   const stands = new Set<string | null | undefined>([had.map?.exam?.dateFrom, ...(had.map?.topics ?? []).map((t) => t.said.from)]);
   if ((missed.has("calendar") && missed.has("quiz")) || [...missed].some((m) => stands.has(m))) return null;
-  return { calendar, quizzes, announcements, syllabus: syllabus.slice(0, 300000), graded };
+  return { calendar, quizzes, announcements, syllabus: syllabus.slice(0, 300000), graded, ...(missed.has("calendar") ? { holes: true as const } : {}) };
 }
 /** The syllabus in words. (The guide leaves out one that is a PDF: here its pages are read.) */
 async function syllabusWords(d: GuideDeps, portal: string, course: Course | null): Promise<string> {
