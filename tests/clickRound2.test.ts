@@ -373,13 +373,13 @@ describe("K2 every card takes clicks back on a mouse move", () => {
   };
   const CARDS: [string, string, string[]][] = [
     ["JobCard", "JobCard.tsx", ["jb jb--"]],
-    ["GamePlan card and pill", "GamePlan.tsx", ['"gp-pill"', '"gp"']],
-    ["RadarCard", "RadarCard.tsx", ["rd rd--"]],
+    ["GamePlan card and pill", "GamePlan.tsx", ['"gp-pill"', "ON_SCREEN.gamePlan"]],
+    ["RadarCard", "RadarCard.tsx", ["ON_SCREEN.radar} rd--"]],
     ["the lecture bar and its recording check", "App.tsx", ['"lec"', '"lec lec-ask"']],
     ["Feedback", "FeedbackPanel.tsx", ['"jb fb"']],
     ["WrongReport", "WrongReportPanel.tsx", ['"jb fb wr"']],
     ["Activity", "ActivityPanel.tsx", ['"jb act"']],
-    ["LockIn hud, card and recap", "LockIn.tsx", ["lk-hud ", '"lk-card"', '"lk-recap"']],
+    ["LockIn hud, card and recap", "LockIn.tsx", ["ON_SCREEN.lockIn} ", '"lk-card"', "ON_SCREEN.lockInEnd"]],
   ];
   for (const [name, file, classes] of CARDS) {
     it(name, () => {
