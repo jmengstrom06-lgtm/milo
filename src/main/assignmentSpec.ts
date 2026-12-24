@@ -132,30 +132,63 @@ const yearFromReference = (reference: string) => {
   return m ? validYear(m[1]) : undefined;
 };
 // ---------- the textbooks printed in the brief, read by code (the AI sometimes leaves them out of the spec) ----------
+// An entry is returned only when its end is SURE: the end of the line, the next reference, a link or ISBN, or a clear new
+// sentence. Anything else leaves the whole entry out: a missing book is better than a cut one.
 // Every repeat below is bounded and runs on text whose blank space is already single spaces, so it stays fast on any brief.
 const BOOK_CUE = /(?<![\p{L}-])(?:(?:required|course|assigned|recommended) (?:textbook|text|book|reading)s?(?!\p{L})|(?:textbook|text)s? ?:)/iu;
 const PARTICLE = "(?:(?:de|del|della|der|den|di|da|du|dos|das|la|le|van|von|ter|ten) ){0,3}";
 const SURNAME = `${PARTICLE}\\p{Lu}[\\p{L}'\u2019-]{1,40}(?: ${PARTICLE}\\p{Lu}[\\p{L}'\u2019-]{1,40}){0,2}`;
-const AUTHOR = `${SURNAME}, \\p{Lu}\\.(?: ?-?\\p{Lu}\\.){0,4}(?:, (?:Jr\\.|Sr\\.|III?|IV))?`;
+const AUTHOR = `(?!(?:And|See|Read|Use|Buy|In|Also) )${SURNAME}, \\p{Lu}\\.(?: ?-?\\p{Lu}\\.){0,4}(?:, (?:Jr\\.|Sr\\.|III?|IV))?`;
 /** "Surname, I. I., & Surname, I. (YYYY). ", at one exact place. */
-const REF_START = new RegExp(`(?!(?:And|See|Read|Use|Buy) )${AUTHOR}(?:(?:,? (?:&|and) |, )${AUTHOR}){0,20} \\((\\d{4})[a-z]?\\)\\. `, "uy");
+const REF_START = new RegExp(`${AUTHOR}(?:(?:,? (?:&|and) |, )${AUTHOR}){0,20} \\((\\d{4})[a-z]?\\)\\. `, "uy");
 /** Where a reference can start: after a sentence, a colon, a bullet, or "is", "see" and the like. Never after a name. */
 const REF_PLACE = /(?:[.;:!?)\]*\u2022\u2013\u2014-]| (?:is|are|includes?|see|read|use|buy)) (?:and )?/giu;
 const BULLET = /^ ?(?:(?:[-*\u2022\u00b7\u25aa\u25e6\u2013\u2014]|\(?\d{1,2}[.)]) ?){0,2}/u;
-/** Words that say the reference after them only shows the format. */
+/** Words that say the reference after them only shows the format; the second kind only beside a style word. */
 const SAMPLE = /\b(?:for example|examples?:|e\.g\.|sample (?:reference|citation|entry)|like this|this format|formatted)/i;
-const PUBLISHER_WORD = /^(?:\p{Lu}[\p{L}'\u2019&./-]*[,:]?|&|of|and|the|for|in|de|du|la|et|und)$/u;
-const AFTER_PUBLISHER = /^(?:[([\u2013\u2014-]|https?:|www\.|doi\b|ISBN)/i;
-/** "D.", "U.S.", "Vol.": the period does not end the sentence. */
-const SHORT_WORD = /^\(?(?:(?:\p{Lu}\.-?)+|(?:St|Dr|Mr|Mrs|Ms|Vol|No|vs|Univ)\.)$/u;
+const MAYBE_SAMPLE = /\b(?:such as|as follows|in the form|for instance)\b/i;
+const STYLE_WORD = /\b(?:APA|MLA|cit(?:e[ds]?|ing|ations?)|references?|format(?:s|ting)?)\b/i;
+/** The period of these never ends a sentence ("D.", "U.S.", "St."); a company's "Inc." may, or may not. */
+const SHORT_WORD = /(?:^|[(/&-])(?:(?:\p{Lu}\.-?){1,5}|(?:St|Ste|Mt|Ft|Wm|Chas|Geo|Jas|Thos|Dr|Mr|Mrs|Ms|Vol|No|vs|Univ)\.)$/u;
+const COMPANY_WORD = /^(?:Co|Cos|Corp|Inc|Ltd|Pty|Bros|Pubs?|Publ|Assoc)\.$/;
+const PUBLISHER_WORD = /^(?:\p{Lu}[\p{L}'\u2019&./-]*|&|of|and|the|for|in|de|du|la|et|und)$/u;
+/** An edition as its own sentence: "Eighteenth Edition.", "18th ed.", "(6th ed.).". */
+const EDITION = /^(?:\([^()]{1,60}\)|(?:Rev\. )?(?:[\p{L}\d][\p{L}\d'\u2019-]{0,20} ){0,5}(?:[Ee]d(?:ition|n)?|ED(?:ITION)?))(?:\. |\.?$)/u;
+/** A chapter, an article, or a second reference inside: never a course book. */
+const NOT_A_BOOK = /\((?:[^()\d]{1,80}, )?Eds?\.[,)]|\bpp?\. ?\d|\d ?\(\d[\d\u2013-]{0,8}\)|\b[Ii]n (?:\p{Lu}\. ){1,3}\p{Lu}|\(\d{4}[a-z]?\)|\b(?:Journal|Quarterly|Magazine)\b[^.]{0,60}\.?$|\bReview\.?$/u;
+const LINK = /^[([\u2013\u2014-]? ?(?:https?:|www\.|doi\b|e?-?ISBN|(?:Retrieved|Available) from )/i;
+/** Words that begin a sentence about the book; none of them is part of a publisher's name. */
+const OPENERS = new Set(
+  ("additional all also any available be both bring buy chapter chapters check complete copies do don't each earlier either every get have if it make must no note older optional " +
+    "order our please purchase read recommended rent required reserve see students submit supplemental supplementary there these they this used use we will write you your").split(" "),
+);
+const HEADINGS = new Set("in office due week exam class professor instructor grading thanks thank questions".split(" "));
+const plainWord = (w: string) => w.replace(/[^\p{L}'\u2019]/gu, "").replace(/\u2019/g, "'").toLowerCase();
 const refAt = (s: string, at: number) => {
   REF_START.lastIndex = at;
   return REF_START.exec(s);
 };
-/** From the title at `at` to the end of the publisher; `end` 0 = not sure, `next` = where to read on. */
-function endOfBook(s: string, at: number): { end: number; next: number } {
-  const no = (next: number) => ({ end: 0, next });
+const PRINTED_AUTHOR = new RegExp(`^(?:and )?${AUTHOR}(?=[ ,;])[^\\d]{0,200}\\(\\d{4}`, "u");
+const isName = (s: string) => /^\p{Lu}/u.test(s) && s.split(" ").every((w) => PUBLISHER_WORD.test(w.replace(/[,:]$/, "")));
+/** "Bring it to class.", "(Required)": a sentence about the book. */
+function talksAbout(rest: string): boolean {
+  const m = /^([([\u2013\u2014-]?) ?(\p{L}[\p{L}'\u2019]{0,20})(?:[.:!?)\]]|,? [\p{Ll}\d]|$)/u.exec(rest);
+  return !!m && OPENERS.has(plainWord(m[2])) && (!!m[1] || /^\p{Lu}/u.test(m[2]));
+}
+/** Is what begins at `at` surely not a part of the reference before it? */
+function newStart(s: string, at: number): boolean {
+  const rest = s.slice(at, at + 700);
+  if (!rest || LINK.test(rest) || PRINTED_AUTHOR.test(rest.slice(BULLET.exec(rest)?.[0].length ?? 0))) return true;
+  if (!talksAbout(rest)) return false;
+  // "Make it stick. Wiley.": a name behind it may be the real publisher
+  return !rest.split(/[.?!)] /).slice(1).some((x) => isName(x.replace(/\.$/, "")) && !OPENERS.has(plainWord(x.split(" ")[0])));
+}
+/** A line that may be the rest of the one above: "Pocket Books.", "[E-book]." */
+const goesOn = (line: string) => (/^[([]/.test(line) && !newStart(line, 0)) || (line.endsWith(".") && isName(line.slice(0, -1)));
+/** The end of the book whose title begins at `at`, or 0 when it is not sure. `below`: the text the next line may go on with. */
+function endOfBook(s: string, at: number, below: string): number {
   let depth = 0;
+  let unclear = false;
   let p = 0;
   let word = at;
   const stop = Math.min(s.length, at + 400);
@@ -164,66 +197,110 @@ function endOfBook(s: string, at: number): { end: number; next: number } {
     if (c === " ") word = i + 1;
     else if (c === "(") depth++;
     else if (c === ")") depth = Math.max(0, depth - 1);
-    else if (!depth && /[.?!]/.test(c) && s[i + 1] === " " && !SHORT_WORD.test(s.slice(Math.max(word, i - 12), i + 1))) p = i + 2;
+    if (depth || !/[.?!)]/.test(c) || s[i + 1] !== " ") continue;
+    const short = c === "." && SHORT_WORD.test(s.slice(Math.max(word, i - 12), i + 1));
+    if (c !== ")" && !short) p = i + 2;
+    else if (talksAbout(s.slice(i + 2, i + 40))) return 0;
+    else if (/[\p{Lu}\d]/u.test(s[i + 2] ?? "")) {
+      if (c === ")") return 0; // "ORGB (6th ed.) Cengage.": no period between title and publisher
+      unclear ||= s[i - 2] === " " || s[i - 2] === "."; // "Plan B. Wiley.", "the U.S. Wiley.": is the title over?
+    }
   }
-  if (!p) return no(at);
-  p += /^\([^()]{1,60}\)\. /.exec(s.slice(p, p + 70))?.[0].length ?? 0; // "ORGB. (6th ed.). Cengage."
+  if (unclear && !/ ed(?:\.|ition)[^()]{0,30}\)\. $/i.test(s.slice(Math.max(at, p - 60), p))) return 0; // sure only behind "(3rd ed.)."
+  if (!p) return 0;
+  for (let n = 0, m; n < 3 && (m = EDITION.exec(s.slice(p, p + 160))); n++) p += m[0].length;
+  const first = p;
   let end = 0;
-  for (let n = 0; n < 10 && p < s.length; n++) {
-    const next = refAt(s, p);
-    // no publisher ("ORGB. Hitt, M. A."): the next book is read. No period after it ("Cengage Hitt, M. A."): where one
-    // ends is a guess, so neither is
-    if (next) return no(end || next[0].split(",")[0].includes(" ") ? p + next[0].length : p - 1);
+  for (let n = 0; n < 14 && p < s.length; n++) {
+    if (refAt(s, p)) return 0; // no publisher, or no period behind it ("Cengage Hitt, M. A."): where it ends is a guess
     const gap = s.indexOf(" ", p);
-    const raw = s.slice(p, gap < 0 ? s.length : gap);
-    if (AFTER_PUBLISHER.test(raw)) return end ? { end, next: end } : no(p);
-    const w = raw.replace(/;$/, "");
-    if (!PUBLISHER_WORD.test(w) || (!end && !/^\p{Lu}/u.test(w))) return no(at);
-    end = p + w.replace(/[,:]$/, "").length;
-    if (w !== raw || gap < 0 || (w.endsWith(".") && !SHORT_WORD.test(w))) return { end, next: end };
-    p = gap + 1;
+    const next = gap < 0 ? s.length : gap + 1;
+    const raw = s.slice(p, next).trim();
+    if (/^[([\u2013\u2014-]/.test(raw) || LINK.test(raw)) return end && newStart(s, p) ? end : 0;
+    const w = raw.replace(/[,:;]$/, "");
+    if (!PUBLISHER_WORD.test(w) || OPENERS.has(plainWord(w)) || w === "In") return 0;
+    if (p === first && (!/^\p{Lu}/u.test(w) || HEADINGS.has(plainWord(w)))) return 0;
+    end = p + w.length;
+    if (raw.endsWith(";")) return (next === s.length && !below) || PRINTED_AUTHOR.test(s.slice(next, next + 700)) ? end : 0;
+    if (w === raw) {
+      const short = SHORT_WORD.test(w);
+      if (next === s.length) return !short && (!below || (w.endsWith(".") && !COMPANY_WORD.test(w) && !goesOn(below))) ? end : 0;
+      if (w.endsWith(".") && !short) {
+        if (newStart(s, next)) return end;
+        if (!COMPANY_WORD.test(w) || !/^(?:&|(?:Co|Inc|Ltd|Corp)\b)/.test(s.slice(next, next + 5))) return 0; // "& Co. Ltd."
+      }
+      if (p !== first && /^\p{Lu}\.\p{Lu}\./u.test(w)) return 0; // "Elsevier B.V. Thanks."
+    }
+    p = next;
   }
-  return end && p >= s.length ? { end, next: end } : no(at);
+  return 0;
 }
-/** The books on one line. ok = false: it shows a sample format, so nothing after that counts. */
-function booksOnLine(s: string): { books: Spec["textbooks"]; ok: boolean } {
+/** May a reference begin here? `before` is the text since the last entry. Not behind another author ("Nelson, D. L.; Quick,
+ *  J. C. (2019)"), and not when the first surname may hold the end of the text before it ("Cengage Hitt, M. A."). */
+function mayStart(before: string, last: "" | "read" | "left out", ref: string, lead: string): boolean {
+  const text = before.replace(/(?:^| )and $/i, "").trim();
+  const next = text === "" || text === "." || text === ";";
+  const surname = ref.split(",")[0];
+  const sureName = !surname.includes(" ") || new RegExp(`^${PARTICLE}\\p{Lu}[^ ]*$`, "u").test(surname.replace(/^\p{Lu}(?=\p{Ll}{1,4} )/u, (c) => c.toLowerCase()));
+  const lineStart = !last && /^(?:|.*:)$/.test(lead.trim()) && BULLET.exec(before)?.[0] === before;
+  if (!sureName && !lineStart && !(last === "read" ? next : text.endsWith(":"))) return false;
+  if (last === "read" && next) return true;
+  if (text.endsWith(";") || SHORT_WORD.test(text.split(" ").pop()!.replace(/[.:,]+$/, "."))) return false;
+  if (last === "left out") return true;
+  if (isName(/(?:^|[:.] )([^:.]+)[:.]$/.exec(text)?.[1] ?? "")) return false; // "Debra Nelson. Quick, J. C. (2019)"
+  return !/(?<!\p{L})\p{Lu}\.|, \p{Lu}\p{Ll}|\p{Ll} (?!I[IVX]|V)\p{Lu}{1,2}[:.,]/u.test(text);
+}
+/** The books on one line; `lead` is the text before its cue. ok = false: the lines after it are not its list. */
+function booksOnLine(s: string, lead: string, below: string): { books: Spec["textbooks"]; ok: boolean } {
   const books: Spec["textbooks"] = [];
+  const isSample = (before: string, after: string) => SAMPLE.test(before) || (MAYBE_SAMPLE.test(before) && STYLE_WORD.test(`${lead} ${before} ${after}`));
   let from = 0;
+  let last: Parameters<typeof mayStart>[1] = "";
   let at = BULLET.exec(s)?.[0].length ?? 0;
   for (;;) {
+    const before = s.slice(from, at);
     const m = refAt(s, at);
     if (m) {
-      if (SAMPLE.test(s.slice(from, at))) return { books, ok: false };
-      const { end, next } = endOfBook(s, at + m[0].length);
+      const title = at + m[0].length;
+      const end: number = mayStart(before, last, m[0], lead) ? endOfBook(s, title, below) : 0;
+      if (isSample(before, s.slice(end || title))) return { books, ok: false };
       const reference = s.slice(at, end);
-      const names = end ? surnamesFromReference(reference) : null;
+      const names: string[] | null = end && !NOT_A_BOOK.test(s.slice(title, end)) ? surnamesFromReference(reference) : null;
       const year = validYear(m[1]);
+      last = names && year ? "read" : "left out";
       if (names && year) books.push({ reference, names, year });
-      from = next;
+      from = last === "read" ? end : title;
     }
     REF_PLACE.lastIndex = m ? from - 1 : Math.max(0, at - 1);
-    let place = REF_PLACE.exec(s);
-    // "St. John, K.": the period of a short word is not a place to start
-    while (place && place[0][0] === "." && SHORT_WORD.test(s.slice(Math.max(0, place.index - 12), place.index + 1).split(" ").pop()!)) place = REF_PLACE.exec(s);
-    if (!place) return { books, ok: !SAMPLE.test(s.slice(from)) };
+    const place = REF_PLACE.exec(s);
+    if (!place) break;
     at = place.index + place[0].length;
   }
+  // a line that stops inside a row of authors: the next line begins with the second one
+  const tail = s.slice(from).trim();
+  const open = /(?:[,&/|+]| and| with)$/i.test(tail) || (tail.length > 1 && tail.endsWith(";")) || SHORT_WORD.test(tail.split(" ").pop()!);
+  return { books, ok: !open && !isSample(tail, "") };
 }
 /** The course books printed in the brief as APA references after a cue ("Required texts: ..."), word for word. Unsure =
  *  left out; nothing is completed. (pure) */
 export function textbooksInBrief(brief: string): Spec["textbooks"] {
   const out: Spec["textbooks"] = [];
+  const lines = brief.split(/\r?\n/).map((l) => l.normalize("NFC").replace(/\s+/g, " ").trim());
+  const beginsRef = (l: string) => !!refAt(l, BULLET.exec(l)?.[0].length ?? 0);
   let list = false; // the lines right after a cue, while they begin with a reference
-  for (const raw of brief.split(/\r?\n/)) {
-    const line = raw.normalize("NFC").replace(/\s+/g, " ").trim();
-    const listed = list && !!refAt(line, BULLET.exec(line)?.[0].length ?? 0);
+  lines.forEach((line, i) => {
+    if (!line && list && lines[i - 1].endsWith(":")) return; // one blank line between "Required texts:" and its list
+    const listed = list && beginsRef(line);
     const cue = listed ? null : BOOK_CUE.exec(line);
     list = false;
-    if (!listed && !cue) continue;
-    const got = booksOnLine(cue ? line.slice(cue.index + cue[0].length) : line);
+    if (!listed && !cue) return;
+    const below = lines[i + 1] ?? "";
+    const closed = !below || beginsRef(below) || /^(?:[-*\u2022\u00b7\u25aa\u25e6]|\(?\d{1,2}[.)]) /u.test(below);
+    const from = cue ? cue.index + cue[0].length : 0;
+    const got = booksOnLine(line.slice(from), line.slice(0, from), closed ? "" : below);
     out.push(...got.books);
     list = got.ok;
-  }
+  });
   return out;
 }
 const sameName = (a = "", b = "") => {
