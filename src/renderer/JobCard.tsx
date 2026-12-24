@@ -36,7 +36,7 @@ export default function JobCard({
   const active = job.status === "planning" || job.status === "running" || job.status === "checking";
   const pct = total ? Math.round((done / total) * 100) : 0;
   return (
-    <div className={`jb jb--${job.status}`} style={style} onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className={`jb jb--${job.status}`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="jb-head">
         <div className="jb-kicker">
           {active && <span className="jb-spin" />}

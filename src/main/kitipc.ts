@@ -513,11 +513,14 @@ export function registerKit(d: Deps) {
       const before = clipboard.readText();
       clipboard.writeText("");
       d.setOverlayFocusable(false);
-      await d.pressKeys("cmd+c");
-      await new Promise((r) => setTimeout(r, 250));
-      t = clipboard.readText();
-      d.setOverlayFocusable(true);
-      if (!t) clipboard.writeText(before); // nothing was selected: leave the clipboard as it was
+      try {
+        await d.pressKeys("cmd+c");
+        await new Promise((r) => setTimeout(r, 250));
+        t = clipboard.readText();
+      } finally {
+        d.setOverlayFocusable(true);
+        if (!t) clipboard.writeText(before); // nothing was selected: leave the clipboard as it was
+      }
     }
     if (!t.trim()) return { ok: false, text: "Select something first, then tell me to hold it." };
     const items = load<PocketItem[]>("pocket.json", []);
