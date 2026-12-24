@@ -234,7 +234,35 @@ const PARTS_TOOL = {
   },
 };
 export let lastSpecError = "";
+/** The shape (never the words) of the AI's first spec answer from the last buildSpec call; the bench prints it when a spec case fails. */
+export let lastSpecShape = "";
+const SPEC_SHAPE_KEYS = ["part_headings", "source_rule", "choices", "questions", "checks", "ai_policy", "textbooks", "total_words", "style", "title", "voice"];
+function shapeOfValue(v: unknown): string {
+  if (v === undefined) return "missing";
+  if (v === null) return "null";
+  if (Array.isArray(v)) return `array[${v.length}]`;
+  if (typeof v === "string") {
+    if (v[0] !== "[" && v[0] !== "{") return `string(${v.length})`;
+    let ok = true;
+    try { JSON.parse(v); } catch { ok = false; }
+    return `string(${v.length})json${ok ? "ok" : "bad"}`;
+  }
+  if (typeof v === "object") {
+    const keys = Object.keys(v as Record<string, unknown>).sort();
+    const shown = keys.slice(0, 8).join(",");
+    return `object{${shown}${keys.length > 8 ? `,+${keys.length - 8}` : ""}}`;
+  }
+  if (typeof v === "number") return "number";
+  if (typeof v === "boolean") return "boolean";
+  return typeof v;
+}
+/** One line describing the shape of the raw spec answer, key by key; never prints a value. (pure) */
+export function shapeOfSpecAnswer(data: Record<string, unknown> | null | undefined, retry?: { asked: boolean; fixed: boolean }): string {
+  const line = SPEC_SHAPE_KEYS.map((k) => `${k}:${shapeOfValue(data ? data[k] : undefined)}`).join(" ");
+  return retry ? `${line} retry:asked=${retry.asked},fixed=${retry.fixed}` : line;
+}
 export async function buildSpec(brief: string): Promise<Spec | null> {
+  lastSpecShape = "";
   const askSpec = () => callTool<Record<string, unknown>>(
     {
       model: models.smart(),
@@ -252,6 +280,8 @@ export async function buildSpec(brief: string): Promise<Spec | null> {
     bb("assignment", "spec_failed", { error: lastSpecError });
     return null;
   }
+  const baseShape = shapeOfSpecAnswer(r.data); // the first answer as it came, before a retry can replace its source_rule
+  lastSpecShape = baseShape;
   // the source rule sometimes comes back empty though the brief states a count: ask once more, take only its source_rule
   if (sourceRuleUnread(readSourceRule(r.data.source_rule)) && statesSourceMinimum(brief)) {
     const retry = await askSpec();
@@ -259,6 +289,7 @@ export async function buildSpec(brief: string): Promise<Spec | null> {
     const fixed = !!sr && (sr.minTotal > 0 || sr.perPart > 0);
     if (fixed && retry.ok) r.data.source_rule = retry.data.source_rule;
     bb("assignment", "spec_source_rule_retry", { fixed });
+    lastSpecShape = `${baseShape} retry:asked=true,fixed=${fixed}`;
   }
   // the parts in detail, as their own smaller step (one big nested answer came back garbled on long assignments)
   const heads = (Array.isArray(r.data.part_headings) ? r.data.part_headings : arr(r.data.part_headings)).map((h) => String(h)).filter(Boolean);

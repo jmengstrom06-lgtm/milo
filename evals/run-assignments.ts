@@ -5,7 +5,7 @@ import { liveDoc } from "../src/main/liveDoc";
 import path from "node:path";
 import dotenv from "dotenv";
 import { answeredCount, MADE_UP_CHECK, solveText, sortAssignment } from "../src/main/assignmentWork";
-import { buildSpec, lastSpecError } from "../src/main/assignmentSpec";
+import { buildSpec, lastSpecError, lastSpecShape } from "../src/main/assignmentSpec";
 import { bestFit, notAssignmentText, asStatedFact, partsLeft, PROCESS_CHECKED, rateSources, Stopped, writePartFull, writeToSpec, type WriteState } from "../src/main/assignmentWriter";
 import { ruleSort } from "../src/main/assignmentWork";
 import { onLog } from "../src/main/blackbox";
@@ -109,6 +109,7 @@ async function main() {
     const sp = await buildSpec(brief);
     const why = sp ? check(sp) : `no spec (${lastSpecError})`;
     console.log(`${why === true ? "PASS" : "FAIL"} spec: ${label}${sp ? ` -> ${sp.parts.length} parts, ${sp.totalWords} words, ${sp.sourceRule.minTotal} sources (scholarly ${sp.sourceRule.scholarly}), ${sp.choices.length} choices, ${sp.questions.length} questions` : ""}${why === true ? "" : `\n   !! ${why}`}`);
+    if (why !== true && lastSpecShape) console.log(`   [spec_shape] ${lastSpecShape}`);
     if (why !== true) specFails.push(label);
   }
   console.log(`Spec: ${SPECS_RUN.length - specFails.length}/${SPECS_RUN.length}`);
