@@ -55,8 +55,8 @@ function isOver(e: NonNullable<ExamMap["exam"]>, now: number): boolean {
   const days = daysTo(e.date, now);
   return days < 0 || (days === 0 && new Date(now).getHours() >= EVENING);
 }
-/** Did the student say yes to what Milo read is on the exam? (A map from before that was asked has no answer: it counts.) */
-const sureOf = (m: ExamMap): boolean => (m as { confirmed?: unknown }).confirmed !== false;
+/** Did the student say yes to what Milo read is on the exam? Nothing is planned before that. */
+const sureOf = (m: ExamMap): boolean => (m as { confirmed?: unknown }).confirmed === true;
 type Ahead = ExamAhead & { timed: boolean; sure: boolean };
 /** The exam a class has ahead. Null: none with a day, or it is over. */
 function ahead(k: Klass, now: number): Ahead | null {
