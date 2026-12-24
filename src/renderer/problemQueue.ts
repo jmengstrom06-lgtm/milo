@@ -66,6 +66,13 @@ export function queueVoice(text: string): "next" | "stop" | "nonstop" | null {
   return null;
 }
 
+/** Their answer to "All of them nonstop, or one at a time?". (pure) */
+export function paceChoice(text: string): "one" | "all" | null {
+  const t = text.toLowerCase();
+  return /\b(one at a time|one by one|each one|stop after|wait|continue|next|go ahead|start)\b/.test(t) ? "one" : /\b(all|nonstop|non-stop|every|straight through|the whole|them all)\b/.test(t) ? "all" : null;
+}
+
+
 const num = (n: number) => (["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][n] ?? String(n));
 /** How Milo names a problem out loud: "number 3", or its label if it isn't a number. (pure) */
 export const spoken = (label: string) => (/^\d+[a-z]?$/i.test(label.trim()) ? `number ${label.trim()}` : label.trim());

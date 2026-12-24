@@ -555,7 +555,13 @@ describe("the fake student: stop-and-explain, every rule after every move", () =
     expect(local).toContain("pauseLessonRef.current()");
     // a typed or named "stop", and "keep going" with no place to pick up, go through the same door
     const run = app.slice(app.indexOf("function runIntent(intent: Intent) {"), app.indexOf('case "fill": {'));
-    expect(run).toContain("partCtl.current.pause()");
+    // (deliberate edit, part A: the body of `case "hush"` moved into `const stopEverything`, so the pin is
+    // split in two real halves: the hush case must CALL stopEverything(), and stopEverything must pause the
+    // lesson. A comment in the hush case that merely mentions the text no longer satisfies it.)
+    expect(run).toMatch(/case "hush":\s*(\/\/[^\n]*\n\s*)*stopEverything\(\);/);
+    const stopAll = app.slice(app.indexOf("const stopEverything = () => {"), app.indexOf("const problemSetAnswer = "));
+    expect(stopAll.length).toBeGreaterThan(100);
+    expect(stopAll).toContain("partCtl.current.pause()");
     expect(run.indexOf("NOTHING_TO_RESUME")).toBeGreaterThan(-1);
     expect(run.indexOf("NOTHING_TO_RESUME")).toBeLessThan(run.indexOf("canReplay(prev"));
     // talked over in hands-free by a line that was not for him: one spoken line, never silence

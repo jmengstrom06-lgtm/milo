@@ -20,13 +20,14 @@ let connecting: WebSocket | null = null; // a stream still being opened (so quit
 let shutDown = false; // Milo is quitting: no new streams
 let opening: Promise<boolean> | null = null;
 let backlog: Buffer[] = []; // audio that arrived while the connection was opening
-let emit: (e: FluxEvent) => void = () => {};
+let emit: (e: FluxEvent & { stream?: number }) => void = () => {};
+let streams = 0; // every event says which stream it came from: words of a closed one are never taken as the next one's
 let openedAt = 0;
 let lastTurnText = "";
 
 export const fluxAvailable = () => !!process.env.DEEPGRAM_API_KEY || account().signedIn;
 
-export function onFlux(fn: (e: FluxEvent) => void) {
+export function onFlux(fn: (e: FluxEvent & { stream?: number }) => void) {
   emit = fn;
 }
 
@@ -85,6 +86,8 @@ export function openFlux(): Promise<boolean> {
     }
     const sock = new WebSocket(url(), { headers: { Authorization: auth } });
     connecting = sock;
+    const stream = ++streams;
+    const tell = (e: FluxEvent) => emit({ ...e, stream });
     let settled = false;
     const settle = (ok: boolean) => {
       if (!settled) {
@@ -106,10 +109,11 @@ export function openFlux(): Promise<boolean> {
       bb("flux", "open");
       for (const b of backlog) sock.send(b);
       backlog = [];
-      emit({ type: "open" });
+      tell({ type: "open" });
       settle(true);
     });
     sock.on("message", (raw) => {
+      if (ws !== sock) return; // (closed by us: what it still has to say is nobody's words)
       let m: any;
       try {
         m = JSON.parse(raw.toString());
@@ -121,32 +125,32 @@ export function openFlux(): Promise<boolean> {
         const text = String(m.transcript ?? "").trim();
         switch (m.event) {
           case "StartOfTurn":
-            emit({ type: "start", turn });
+            tell({ type: "start", turn });
             break;
           case "Update":
             if (text && text !== lastTurnText) {
               lastTurnText = text;
-              emit({ type: "update", turn, text });
+              tell({ type: "update", turn, text });
             }
             break;
           case "TurnResumed":
-            emit({ type: "resumed", turn });
+            tell({ type: "resumed", turn });
             break;
           case "EndOfTurn":
             lastTurnText = "";
             bb("flux", "end_of_turn", { turn, chars: text.length, confidence: m.end_of_turn_confidence, trigger: m.trigger }); // never the words (the app logs them once it knows they were for Milo)
-            emit({ type: "end", turn, text, confidence: Number(m.end_of_turn_confidence ?? 0), trigger: m.trigger });
+            tell({ type: "end", turn, text, confidence: Number(m.end_of_turn_confidence ?? 0), trigger: m.trigger });
             break;
         }
       } else if (m.type === "Error" || m.type === "error") {
         bb("flux", "server_error", { message: m.description ?? m.message ?? m });
-        emit({ type: "error", text: String(m.description ?? m.message ?? "Deepgram error") });
+        tell({ type: "error", text: String(m.description ?? m.message ?? "Deepgram error") });
       }
     });
     sock.on("unexpected-response", (_req, res) => {
       clearTimeout(timeout);
       bb("flux", "rejected", { status: res.statusCode });
-      emit({ type: "error", text: res.statusCode === 401 || res.statusCode === 403 ? "key" : `http-${res.statusCode}` });
+      tell({ type: "error", text: res.statusCode === 401 || res.statusCode === 403 ? "key" : `http-${res.statusCode}` });
       settle(false);
     });
     sock.on("error", (err) => {
@@ -158,7 +162,7 @@ export function openFlux(): Promise<boolean> {
       clearTimeout(timeout);
       if (ws === sock) ws = null;
       bb("flux", "closed", { code, reason: reason.toString(), openSeconds: openedAt ? Math.round((Date.now() - openedAt) / 1000) : 0 });
-      emit({ type: "closed", reason: String(code) });
+      tell({ type: "closed", reason: String(code) });
       settle(false);
     });
   });

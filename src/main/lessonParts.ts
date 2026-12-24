@@ -836,7 +836,7 @@ export function commandNav(cmd: string): Nav | null {
 }
 
 /** His answer to a "do it" he can't be sure was the student's (no "Milo", no push-to-talk). */
-export const OPENING_SURE_DO = "To do it, say “Milo, do it”, or tap Do it.";
+export const OPENING_SURE_DO = "To do it, tap Do it, or press the mic and say do it.";
 /** How long the opening question stays open for a short answer. */
 export const OPENING_WAIT_MS = 60e3;
 /** While the opening question is pending, a short "do it" / "teach me" answers IT, ahead of what those words
@@ -918,6 +918,10 @@ export class OpeningAsk {
   }
   pending(now: number) {
     return !!this.ask && now - this.ask.at <= OPENING_WAIT_MS;
+  }
+  /** When it was asked (0 = nothing asked). */
+  askedAt() {
+    return this.ask?.at ?? 0;
   }
   /** Would this line answer the question? (a look, nothing changes) */
   answers(text: string, now: number) {
