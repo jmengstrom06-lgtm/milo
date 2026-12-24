@@ -12,6 +12,8 @@ export type StudyProgress = {
   left: number | null;
   finished: boolean;
   at: number;
+  /** how many questions there were when it was finished (a set can get more after that) */
+  of?: number;
 };
 
 const TEXT_MAX = 2000;
@@ -32,7 +34,11 @@ export function cleanProgress(raw: unknown, itemCount: number, hasLesson: boolea
   const results = Array.from(Array.isArray(p.results) ? p.results.slice(0, itemCount) : [], cleanResult); // (Array.from also fills gaps)
   const answered = results.some(Boolean);
   let i = Math.min(itemCount - 1, Math.max(0, Math.floor(num(p.i) ?? 0)));
-  const finished = p.finished === true || (results.length === itemCount && results.every(Boolean));
+  const of = num(p.of);
+  // it got more questions after the student was through: on to the first one without an answer
+  const grew = p.finished === true && of !== null && of < itemCount && !(results.length === itemCount && results.every(Boolean));
+  if (grew) i = Array.from({ length: itemCount }, (_, k) => k).find((k) => !results[k]) ?? of;
+  const finished = (p.finished === true && !grew) || (results.length === itemCount && results.every(Boolean));
   // any answer, or a later question, means the lesson was over
   let lesson = -1;
   if (hasLesson && !finished && !answered && i === 0) {
@@ -49,7 +55,15 @@ export function cleanProgress(raw: unknown, itemCount: number, hasLesson: boolea
       }
   }
   const left = num(p.left);
-  return { i, lesson, results, left: left === null ? null : Math.max(0, left), finished, at: num(p.at) ?? 0 };
+  return { i, lesson, results, left: left === null ? null : Math.max(0, left), finished, at: num(p.at) ?? 0, ...(finished && of !== null ? { of } : {}) };
+}
+
+/** A set from the library, whole: one that was left while its last questions were still being made has what it has, and says
+ *  no more than that. */
+export function wholeSet<S extends { say?: string; items: unknown[] }>(raw: S): S {
+  const { growing: _was, ...set } = raw as S & { growing?: unknown };
+  const n = set.items.length;
+  return (typeof set.say === "string" && /More are coming\.$/.test(set.say) ? { ...set, say: n === 1 ? "Here's one." : `Here are ${n}.` } : set) as S;
 }
 
 /** The one quiet line above a set that was picked up again. */

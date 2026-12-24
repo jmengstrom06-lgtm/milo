@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld("milo", {
     counts: () => ipcRenderer.invoke("lib:counts"),
   },
   kit: {
-    study: (request: string, mode: string, count: number, context?: string, extra?: { topics?: string[] }) => ipcRenderer.invoke("kit:study", request, mode, count, context, extra),
+    study: (request: string, mode: string, count: number, context?: string, extra?: { topics?: string[]; id?: string; stop?: string }) => ipcRenderer.invoke("kit:study", request, mode, count, context, extra),
     mastery: () => ipcRenderer.invoke("kit:mastery"),
     check: (item: unknown, answer: string) => ipcRenderer.invoke("kit:check", item, answer),
     mark: (skill: string, correct: boolean, item?: string) => ipcRenderer.invoke("kit:mark", skill, correct, item),
@@ -50,8 +50,8 @@ contextBridge.exposeInMainWorld("milo", {
     guide: (request: string, portal?: string) => ipcRenderer.invoke("kit:guide", request, portal ?? ""),
     guideToDocs: (noteId: string) => ipcRenderer.invoke("kit:guide-docs", noteId),
     // what Milo is doing while he makes a study set, and the questions that join a set that is open already
-    onStudyProgress: (fn: (t: string) => void) => {
-      const h = (_e: unknown, t: string) => fn(t);
+    onStudyProgress: (fn: (t: string, id: string) => void) => {
+      const h = (_e: unknown, t: string, id: string) => fn(t, id);
       ipcRenderer.on("kit:study-progress", h);
       return () => ipcRenderer.removeListener("kit:study-progress", h);
     },

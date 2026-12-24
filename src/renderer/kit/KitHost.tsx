@@ -13,7 +13,7 @@ import SketchView from "./SketchView";
 import ExamMapCard from "./ExamMapCard";
 import PlanCard from "./PlanCard";
 import StudyDeck, { type StudyHandle } from "./StudyDeck";
-import { cleanProgress, type StudyProgress } from "./studyProgress";
+import { cleanProgress, wholeSet, type StudyProgress } from "./studyProgress";
 import { checkWords, dayOf, jobBusy, mayGreet, miloWords, NO_PLAN, quietNow, TODAY_ASK, todayWords } from "./todayText";
 import { ClassBar, ClassesEditor } from "./Classes";
 import Library, { classLabel, isNewSketch, matchClass, noteInClass, parseBrowse, RecentShelf, SavedPill, type LibFilter } from "./Library";
@@ -81,7 +81,7 @@ const openSet = (set: StudySet, mode: StudyMode, libId: string | null = null, pr
 const reopenSet = (it: LibItem | null): OpenSet | null => {
   const d = it?.data as ({ set?: StudySet; mode?: StudyMode; progress?: unknown } & Partial<StudySet>) | null | undefined;
   const set = d?.set ?? (d as StudySet | null | undefined);
-  return it && Array.isArray(set?.items) ? openSet(set, d?.mode ?? "cards", it.id, d?.progress) : null;
+  return it && Array.isArray(set?.items) ? openSet(wholeSet(set), d?.mode ?? "cards", it.id, d?.progress) : null;
 };
 /** Save the student's place into the set's own library item. No class is sent: the set stays filed where it is. */
 const keepPlace = (s: OpenSet) => {
@@ -91,10 +91,11 @@ const keepPlace = (s: OpenSet) => {
 };
 /** What Milo is doing, each line up long enough to be read. Gives the way to stop. */
 const LINE_MS = 1100;
-function stepLines(show: (t: string) => void): () => void {
+function stepLines(set: string, show: (t: string) => void): () => void {
   let next = 0;
   const waiting: number[] = [];
-  const off = window.milo.kit.onStudyProgress((t) => {
+  const off = window.milo.kit.onStudyProgress((t, id) => {
+    if (id && id !== set) return; // about a set he left
     const at = Math.max(next, Date.now());
     next = at + LINE_MS;
     waiting.push(window.setTimeout(() => show(t), at - Date.now()));
@@ -187,7 +188,7 @@ const KitHost = forwardRef<KitHandle, {
       setTable((t?.data as Table) ?? null);
       setTableKey((k) => k + 1);
     }
-    if (!busy || app !== "study") setStudy(reopenSet(st));
+    if (!busy || app !== "study") setStudy(openAgain(st));
     if (!busy || app !== "planner") setPlan((pl?.data as Plan) ?? null);
     const cur = app === "sketch" ? s : app === "sheet" ? t : app === "study" ? st : app === "planner" ? pl : null;
     if (!busy) setItem(cur ? { id: cur.id, app: cur.app, classId: cur.classId, fresh: false } : null);
@@ -310,7 +311,7 @@ const KitHost = forwardRef<KitHandle, {
     else if (it.app === "sheet") {
       setTable(it.data as Table);
       setTableKey((k) => k + 1);
-    } else if (it.app === "study") setStudy(reopenSet(it));
+    } else if (it.app === "study") setStudy(openAgain(it));
     else if (it.app === "planner") setPlan(it.data as Plan);
     show(it.app);
     task.current = { classId: it.classId, how: "tab" }; // marks and saves on a reopened set stay with its class
@@ -325,7 +326,7 @@ const KitHost = forwardRef<KitHandle, {
         const find = (a: LibApp) => (mem[a] ? all.find((x) => x.id === mem[a]) ?? null : null);
         if (keep !== "sketch") setSketch((find("sketch")?.data as Sketch) ?? null);
         if (keep !== "sheet") setTable((find("sheet")?.data as Table) ?? null);
-        if (keep !== "study") setStudy(reopenSet(find("study")));
+        if (keep !== "study") setStudy(openAgain(find("study")));
         if (keep !== "planner") setPlan((find("planner")?.data as Plan) ?? null);
       });
     }
@@ -362,6 +363,17 @@ const KitHost = forwardRef<KitHandle, {
     p.say(say);
   };
 
+  /** The study set he is waiting for. He goes on to anything else (closes the app, another class, another set): Milo stops
+   *  asking for it. A set that is on screen is always finished. */
+  const making = useRef<{ req: number; id: string } | null>(null);
+  const stopMaking = (id: string) => void window.milo.kit.study("", "practice", 0, undefined, { stop: id }).catch(() => {});
+  useEffect(() => {
+    if (!making.current || making.current.req === req.current) return;
+    stopMaking(making.current.id);
+    making.current = null;
+  });
+  /** A set out of the library. One that is still growing is the same one, not a copy that would miss the rest. */
+  const openAgain = (it: LibItem | null) => Object.values(growing.current).find((d) => !!it && d.kept.libId === it.id) ?? reopenSet(it);
   /** Sets that opened early, by their id, and questions that came before their set was open. */
   const growing = useRef<Record<string, OpenSet>>({});
   const early = useRef<More[]>([]);
@@ -372,7 +384,11 @@ const KitHost = forwardRef<KitHandle, {
     if (m.done) delete growing.current[m.id];
     deck.growing = !m.done;
     deck.set.items.push(...m.items.filter((x) => !deck.set.items.some((i) => i.id === x.id))); // the same set, only longer: a new one would start the question on screen over
-    if (m.done) (deck.set.say = m.say ?? ""), (deck.set.note = m.note ?? "");
+    if (m.done) {
+      const n = deck.set.items.length;
+      deck.set.say = m.say ?? (n === 1 ? "Here's one." : `Here are ${n}.`);
+      deck.set.note = m.note ?? (m.items.length ? "" : `That's all I could check. ${n} ${n === 1 ? "question" : "questions"}.`);
+    }
     if (m.title) deck.set.title = m.title;
     keepPlace(deck);
     setGrown((n) => n + 1);
@@ -384,10 +400,13 @@ const KitHost = forwardRef<KitHandle, {
     const { mode, count } = studyModeFor(request);
     const m = forced ?? mode;
     const id = begin("study", m === "worked" ? "Writing a problem" : m === "learn" ? "Planning your lesson" : m === "cards" ? "Making flashcards" : m === "test" ? "Building your practice test" : "Writing practice problems");
-    const off = stepLines((t) => id === req.current && setLoading(t));
-    const r = await window.milo.kit.study(request, m, forced && forced !== mode ? (m === "worked" ? 1 : m === "cards" ? 10 : m === "test" ? 8 : 5) : count, context, topics.length ? { topics } : undefined);
+    const setId = `${Date.now().toString(36)}-${id}`;
+    making.current = { req: id, id: setId };
+    const off = stepLines(setId, (t) => id === req.current && setLoading(t));
+    const r = await window.milo.kit.study(request, m, forced && forced !== mode ? (m === "worked" ? 1 : m === "cards" ? 10 : m === "test" ? 8 : 5) : count, context, { id: setId, ...(topics.length ? { topics } : {}) });
     off();
-    if (id !== req.current) return;
+    if (making.current?.id === setId) making.current = null;
+    if (id !== req.current) return void stopMaking(setId);
     if (!r.ok || !r.data.items.length) return fail(id, r.ok ? "No problems came back." : r.text, r.ok ? undefined : r.text);
     setLoading(null);
     openGrowing(r.data, m, request);

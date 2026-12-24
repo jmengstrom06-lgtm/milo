@@ -56,7 +56,7 @@ function isOver(e: NonNullable<ExamMap["exam"]>, now: number): boolean {
   return days < 0 || (days === 0 && new Date(now).getHours() >= EVENING);
 }
 /** Did the student say yes to what Milo read is on the exam? Nothing is planned before that. */
-const sureOf = (m: ExamMap): boolean => (m as { confirmed?: unknown }).confirmed === true;
+const sureOf = (m: ExamMap): boolean => m.confirmed === true;
 type Ahead = ExamAhead & { timed: boolean; sure: boolean };
 /** The exam a class has ahead. Null: none with a day, or it is over. */
 function ahead(k: Klass, now: number): Ahead | null {
@@ -433,7 +433,7 @@ async function fill(o: Open, upTo: number): Promise<void> {
     const fresh = news.slice(0, Math.max(0, o.plan.count - o.items.length));
     o.items.push(...fresh);
     o.all.push(...news.filter((x) => !o.all.some((h) => h.id === x.id))); // (one there is no room for now is kept for the next start)
-    if (fresh.length) o.more({ id: o.id, items: fresh, done: o.items.length >= o.plan.count });
+    if (fresh.length) o.more({ id: o.id, items: fresh, done: o.items.length >= o.plan.count, say: "" });
     return fresh.length;
   };
   let short = false;
@@ -460,6 +460,6 @@ async function fill(o: Open, upTo: number): Promise<void> {
   if (o.items.length >= o.plan.count) return;
   if (short || openSets.get(o.k.id) !== o) {
     o.ended = o.plan;
-    o.more({ id: o.id, items: [], done: true, ...cutShort(o) });
+    o.more({ id: o.id, items: [], done: true, say: "", ...cutShort(o) });
   }
 }

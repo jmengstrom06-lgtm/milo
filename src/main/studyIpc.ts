@@ -31,6 +31,10 @@ function answer(raw: unknown): StudentSaid | null {
     if (!Array.isArray(r.skip) || r.skip.length > 60 || !r.skip.every((x) => typeof x === "string" && x.length <= 300)) return null;
     out.skip = r.skip;
   }
+  if (r.ok !== undefined) {
+    if (r.ok !== true) return null;
+    out.ok = true;
+  }
   return Object.keys(out).length ? out : null;
 }
 
@@ -68,6 +72,7 @@ export function registerStudyMap(): void {
     if (!said) return { ok: false as const, text: "I couldn't use that. Try it shorter, or pick a day from today on." };
     const all: StudentSaid = { ...loadSaid(k.id), ...said };
     for (const x of ["exam", "date", "covers"] as const) if (!all[x]) delete all[x];
+    if (said.covers !== undefined && !said.ok) delete all.ok; // (that yes was about something else)
     saveSaid(k.id, all);
     return reply(k, remakeMap(k.id));
   });

@@ -84,9 +84,10 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   const example = mode !== "learn" ? -1 : set.items.some((x) => x.worked !== undefined) ? set.items.findIndex((x) => x.worked) : 0;
   const solvesItself = mode === "worked" || i === example;
   const inGeneral = allGeneral(set);
-  /** Where the set's note stands. In one that opened early it comes with the last questions: on the next page then, so
-   *  the question the student is reading doesn't jump. */
-  const [noteOn] = useState(growing ? 1 : 0);
+  /** Where the set's note stands. In one that opened early it comes at the end: on the student's next page then (the last
+   *  page when there is no other), so the question he is reading doesn't jump. */
+  const noteOn = useRef(growing ? -1 : 0);
+  if (noteOn.current < 0 && set.note && !growing) noteOn.current = i + 1;
   const score = results.filter((r) => r?.correct).length;
   /** The question this deck was reopened on: it is not announced again. */
   const reopenedOn = start && !heard ? start.i : null;
@@ -255,7 +256,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   const finish = () => {
     run.current++;
     ended.current = set.items.length;
-    keep({ finished: true });
+    keep({ finished: true, of: set.items.length });
     setFinished(true);
     refreshMastery();
   };
@@ -278,7 +279,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   const added = finished ? set.items.length - ended.current : 0;
   const goOn = () => {
     const k = ended.current;
-    keep({ i: k, finished: false });
+    keep({ i: k, finished: false, of: undefined });
     setFinished(false);
     setI(k);
   };
@@ -352,7 +353,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
             );
           })}
         </div>
-        {isTest && <SetLine set={set} />}
+        {(isTest || noteOn.current > i) && <SetLine set={set} />}
         {isTest && (
           <div className="sd-review">
             {set.items.map((it, k) => (
@@ -446,7 +447,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
         )}
       </div>
 
-      {(i === 0 || i === start?.i || i === noteOn) && !hasLesson && <SetLine set={set} note={i === 0 && noteOn ? "" : set.note} />}
+      {(i === 0 || i === start?.i || i === noteOn.current) && !hasLesson && <SetLine set={set} note={i === noteOn.current || i === start?.i ? set.note : ""} />}
 
       {isCards ? (
         <div className={`sd-card ${flipped ? "sd-card--flipped" : ""}`} onClick={() => setFlipped(true)}>
