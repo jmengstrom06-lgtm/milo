@@ -27,13 +27,18 @@ export async function addOwnFile(classId: string, file: string): Promise<Added> 
   if (!classFilesOn(classId)) return no("Class files are off for this class.");
   if (!OWN_KINDS.includes(ext.replace(/^htm$/, "html"))) return no("I can read PDF, PowerPoint, Word, text and web page files.");
   let buf: Buffer;
+  let open: fs.promises.FileHandle | undefined;
   try {
-    const st = await fs.promises.stat(file);
+    // (one open file for the check and the reading; a pipe is never waited for)
+    open = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    const st = await open.stat();
     if (!st.isFile()) return no("I couldn't open it.");
     if (st.size > MAX) return no("It's too big. 40 MB is the most I can read.");
-    buf = await fs.promises.readFile(file);
+    buf = await open.readFile();
   } catch {
     return no("I couldn't open it.");
+  } finally {
+    await open?.close().catch(() => {});
   }
   const key = `mine:${createHash("sha1").update(buf).digest("hex")}`;
   const kind = fileKind(buf, ext);

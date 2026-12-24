@@ -83,7 +83,7 @@ function walk(root: Root, el: any, at: string, out: (Node | string)[]): void {
   if (typeof type === "string") {
     const node: Node = { tag: type, props, kids: [] };
     if (ref) typeof ref === "function" ? ref(element()) : (ref.current ??= element());
-    if (props.dangerouslySetInnerHTML) node.kids.push(String(props.dangerouslySetInnerHTML.__html).replace(/<[^>]+>/g, ""));
+    if (props.dangerouslySetInnerHTML) node.kids.push(String(props.dangerouslySetInnerHTML.__html).split(/<[^>]+>/).join(""));
     walk(root, props.children, `${at}/${type}`, node.kids);
     return void out.push(node);
   }

@@ -206,10 +206,12 @@ function equal(a: Num, x: Side, b: Num, y: Side): boolean {
 /** More than this is a table, not an answer. */
 const TOO_MANY = 40;
 const TOO_LONG = 2000;
+/** No answer is a number this long: nothing is said about it. */
+const NO_NUMBER = /\d{40}/;
 /** Two answers that can't both be right, whatever a judge says: both give numbers, and none of one is any of the other. When
  *  that can't be told, no: the judge decides. (pure) */
 export function numbersClash(ours: string, theirs: string): boolean {
-  if (ours.length > TOO_LONG || theirs.length > TOO_LONG) return false;
+  if (ours.length > TOO_LONG || theirs.length > TOO_LONG || NO_NUMBER.test(ours) || NO_NUMBER.test(theirs)) return false;
   const [x, y] = [sideOf(ours), sideOf(theirs)];
   if (!x.nums.length || !y.nums.length || x.nums.length > TOO_MANY || y.nums.length > TOO_MANY) return false;
   // "5 m" can be five million
@@ -237,9 +239,10 @@ export function stepsAgree(steps: StudyStep[], answer: string): boolean {
   let got: Side | null = null;
   for (let i = steps.length - 1; i >= 0 && !got; i--) {
     const line = (steps[i].write || steps[i].say).slice(0, TOO_LONG);
+    if (NO_NUMBER.test(line)) return true;
     if (!CHECKING.test(line) && !CHECKING.test(steps[i].say)) got = resultOf(line);
   }
-  if (!got) return true;
+  if (!got || NO_NUMBER.test(answer.slice(0, TOO_LONG))) return true;
   // "x = 2 or x = -3" has two results; "$7.50 per unit" has one number and no "="
   const down = DOWN.test(answer);
   const want = bare(answer.slice(0, TOO_LONG))

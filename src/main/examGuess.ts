@@ -7,12 +7,15 @@ import { topicKey } from "./topicKey";
 
 export type Words = { topics: Topic[]; units: Units | null; label: string };
 const EXCEPT = /[\s,;(]*\b(?:except(?:\s+for)?|excluding|but not|not|without|minus|skip)\b\s*/i;
+/** How the student begins: "it covers", "just". */
+const LEAD = /^\W*(?:(?:i think|it['’]?s|it is|it|just|only|on|covers?|covering|topics?|are|is)\b[\s:]*)+/i;
 /** Words that name nothing by themselves: "the notes", "lecture material". */
 const EMPTY = (name: string) => !name.split(/\s+/).some((w) => /\p{L}{2}/u.test(w) && !COURSE.test(w) && !/^(?:of|and|the|for|in|to|with|a|an|on|by|only|just|all|everything|no|any)$/i.test(w));
 
 /** What the student typed: chapters, topics, or both. One odd item doesn't spoil the rest. (pure) */
 export function readWords(text: string): Words {
-  const s = squash(text.replace(/\n/g, "; ")).replace(/^\W*(?:(?:i think|it['’]?s|it is|it|just|only|on|covers?|covering|topics?|are|is)\b[\s:]*)+/i, "").replace(/\b(?:only|just)\s+/gi, "").replace(/[\s.]+$/, "");
+  const typed = squash(text.replace(/\n/g, "; "));
+  const s = typed.slice(LEAD.exec(typed)?.[0].length ?? 0).split(/\b(?:only|just)\s+/i).join("").replace(/[\s.]+$/, "");
   const p = readPart(` covers ${s}`, false);
   if (p?.topics.length) return { topics: p.topics, units: p.units[0] ?? null, label: p.label };
   const cut = EXCEPT.exec(s);

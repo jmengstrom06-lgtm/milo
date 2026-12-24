@@ -1,8 +1,8 @@
 // What an exam is called, and what is said after it. Pure, no imports that run: the window uses it too.
 import type { Estimate } from "./studyPlan";
 
-/** Words any class's exam could be called by. */
-const ANY = /^(?:mid-?terms?|finals?|exams?|examination|tests?|quiz|unit|chapter|module|lab|practical|part|\d+|[ivx]+|[\s#-]+)+$/i;
+/** Words any class's exam could be called by. (One sign at a time: a run of them can be read in one way only.) */
+const ANY = /^(?:mid-?terms?|finals?|exams?|examination|tests?|quiz|unit|chapter|module|lab|practical|part|\d|[ivx]|[\s#-])+$/i;
 /** "Marketing midterm", "Marketing Exam 2": the class says which exam it is. "Biology Midterm 2" and "Venture Math Test"
  *  say it themselves. */
 export const examCalled = (className: string, exam: string): string =>
