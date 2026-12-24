@@ -231,8 +231,8 @@ describe("W1, W2: the questions choose the window", () => {
     await front(other());
     h.plan = async () => ({ ok: true, data: { more_below: true, questions: [...questions(), { label: "9", box: { x: 420, y: 300, width: 200, height: 14 }, work: "w", answer: "CHAT", printed: true, input: { kind: "none" } }] } });
     const r = await first();
-    expect(r.items.map((i) => i.answer)).not.toContain("CHAT");
-    expect(r.items.length).toBe(questions().length);
+    // (Dec 24, F2) the window in front holds a question and is no chat app: it stays, the other window's are left out
+    expect(r.items.map((i) => i.answer)).toEqual(["CHAT"]);
   }, 30_000);
 
   it("later pictures: the other window is dimmed, the homework is not", async () => {
