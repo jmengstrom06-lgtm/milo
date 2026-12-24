@@ -355,6 +355,9 @@ export function speaksOf(s: string, read: Part): boolean {
   return read.topics.some((t) => t.name && said.includes(` ${topicKey(t.name)} `)) || unitsIn(s).some((u) => read.units.some((x) => x.word === u.word && x.units.some((n) => u.units.includes(n))));
 }
 
+/** "Homework 6 is due Wednesday.", in an announcement that is about the exam too. */
+const TASK = /\b(?:homework|hw|assignments?|quiz|papers?|projects?|labs?|readings?|sessions?|discussions?)\b.*\b(?:is|are|due|will|opens?|closes?)\b/i;
+
 /** Everything a text says about what one exam covers. `about`: the whole text is about it (a quiz's own description, an
  *  announcement with its name in the title). `any`: "the exam" is it (an announcement). (pure) */
 export function statementsOf(text: string, key: string, about = false, any = about): Statement[] {
@@ -433,13 +436,13 @@ export function statementsOf(text: string, key: string, about = false, any = abo
         const behind = (si > 0 || MAY.test(s) || /\b(?:might|next|also|too)\b/i.test(s)) && !!near?.said?.read && !nothing(near.said.read) && (numbered || (!HARMLESS.test(s) && !RULES.test(s))) && !OTHER.test(s) && !((p) => p && nothing(p) && !p.open)(readPart(` ${s.replace(PRONOUN, "")}`, false));
         const caution = more || (PRONOUN.test(s) && MORE.test(s) && (!!near?.said?.read || about)) || behind || (!!near?.said?.read && speaksOf(s, near.said.read) && !OTHER.test(s)) || ((CAUTION.test(s) || MAY.test(s)) && CONTENT.test(s) && (!RULES.test(s) || numbered));
         // "Exam 2 is on March 9. Homework 7 is due that day. It covers Chapter 9.": who knows what does
-        const lost = !about && !!near?.other;
+        const lost = !!near?.other;
         if (plain && (!nothing(plain) || plain.open)) said = { quote: about ? s : beside(near?.last ?? s, s), read: lost ? null : plain, weak: false };
         else if (caution || (goes && !plain && CUE.test(s))) said = { quote: near?.said?.read ? beside(near.said.quote, s) : s, read: null, weak: false };
         if (near) {
           near.left--;
           near.last = s;
-          if (!PRONOUN.test(s) && !OPENS.test(s) && !((p) => p && nothing(p))(readPart(` ${s}`, false))) near.other = true;
+          if (!PRONOUN.test(s) && !OPENS.test(s) && !((p) => p && nothing(p))(readPart(` ${s}`, false))) near.other = about ? near.other || TASK.test(s) : true;
         }
       } else continue;
       // "Exam 2 topics:" and the list below it
@@ -455,7 +458,7 @@ export function statementsOf(text: string, key: string, about = false, any = abo
       const after = lines[li + 1];
       if (said?.read?.topics.some((t) => t.name) && (line.loose || (si === all.length - 1 && !/[.!?]$/.test(s) && !!after && !after.bullet && /^\p{Ll}/u.test(after.text)))) said = { ...said, read: null };
       if (said) out.push(said);
-      if (mine || (any && !near)) near = { said, left: 4, last: s, other: false };
+      if (mine || (any && !near)) near = { said, left: 4, last: s, other: !mine && TASK.test(s) };
       else if (said && near) near.said = said;
     }
   }
