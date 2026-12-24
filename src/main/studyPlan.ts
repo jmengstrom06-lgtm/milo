@@ -27,6 +27,8 @@ export type DayPlan = {
   count: number;
   line: string;
   focus: string;
+  /** after 22:00: only a short one */
+  late?: true;
 };
 export type ExamAhead = { classId: string; className: string; exam: string; date: string; weight: number | null; ready: Ready[] };
 /** A question made before. missed: its last answer was wrong. answeredAt: when that was. */
@@ -73,32 +75,43 @@ export function examEstimate(ready: Ready[]): Estimate {
 // ---------- how much room today has ----------
 /** Room for less than this is no room. */
 const LEAST = 5;
+const SLEEP = 22;
+/** What a short warm-up may take once it is late. */
+const LATE_MOST = 15;
+export const isLate = (now: number, sleepHour = SLEEP): boolean => new Date(now).getHours() >= sleepHour;
+type Room = { now: number; events: { start: number; end: number }[]; due: { title: string; kind?: string; dueAt: number }[]; sleepHour?: number };
+/** The free stretches left today, in minutes: until bedtime, or when that is past until midnight. */
+export function freeGaps(q: Pick<Room, "now" | "events" | "sleepHour">): number[] {
+  const end = q.sleepHour ?? SLEEP;
+  const slots = freeSlots(q.now, q.events.map((e) => ({ ...e, title: "" })), 1, 0, isLate(q.now, end) ? 24 : end, 1);
+  return slots.map((s) => Math.floor((s.end - s.start) / 60e3)).filter((m) => m >= LEAST);
+}
 const isTest = (d: { title: string; kind?: string }) => d.kind === "exam" || d.kind === "quiz" || (!d.kind && (isExam(d.title) || /\bquiz\b/i.test(d.title)));
 /** Minutes left today around the calendar, less the work that is due before tomorrow noon. */
-export function freeMinutes(q: { now: number; events: { start: number; end: number }[]; due: { title: string; kind?: string; dueAt: number }[]; sleepHour?: number }): number {
-  const slots = freeSlots(q.now, q.events.map((e) => ({ ...e, title: "" })), 1, 0, q.sleepHour ?? 22, 1);
-  const free = slots.map((s) => Math.floor((s.end - s.start) / 60e3)).filter((m) => m >= LEAST).reduce((n, m) => n + m, 0);
+export function freeMinutes(q: Room): number {
+  const free = freeGaps(q).reduce((n, m) => n + m, 0);
   const noon = new Date(q.now);
   noon.setDate(noon.getDate() + 1);
   noon.setHours(12, 0, 0, 0);
   const work = q.due.filter((d) => d.dueAt > q.now && d.dueAt < noon.getTime() && !isTest(d)).reduce((n, d) => n + estimate({ title: d.title }), 0);
-  return Math.max(0, free - work);
+  return Math.min(isLate(q.now, q.sleepHour) ? LATE_MOST : Infinity, Math.max(0, free - work));
 }
 
 // ---------- the plan ----------
 const COUNT: Record<number, number> = { 5: 4, 12: 10, 40: 32 };
 const SIZES = [5, 12, 40];
-/** Under this a topic is weak (the same line as studyStore's weakTopics). */
-const WEAK = 70;
+/** From here on a topic is strong: it comes after what is weak or was never started. */
+const STRONG = 80;
 const need = (r: Ready) => (r.score === null ? 65 : Math.max(1, 100 - r.score));
 
-const low = (a: Ready, b: Ready) => Number(a.score === null) - Number(b.score === null) || (a.score ?? 0) - (b.score ?? 0);
-/** Due topics (missed first, then the lowest), and the others: the lowest first, then the ones not started. */
+const group = (r: Ready) => (r.score === null ? 1 : r.score < STRONG ? 0 : 2);
+const low = (a: Ready, b: Ready) => (a.score ?? 0) - (b.score ?? 0);
+/** Due topics (missed first, then the lowest), and the others: started but weak, then not started, then the strong ones. */
 const inOrder = (ready: Ready[]) => ({
   due: ready.filter((r) => r.due).sort((a, b) => Number(!!b.missed) - Number(!!a.missed) || low(a, b)),
-  rest: ready.filter((r) => !r.due).sort(low),
+  rest: ready.filter((r) => !r.due).sort((a, b) => group(a) - group(b) || low(a, b)),
 });
-const weakOrNew = (r: Ready) => r.score === null || r.score < WEAK;
+const weakOrNew = (r: Ready) => group(r) < 2;
 
 /** Which topics, and how many questions on each. */
 function share(ready: Ready[], count: number): DayPlan["topics"] {
@@ -119,9 +132,13 @@ function share(ready: Ready[], count: number): DayPlan["topics"] {
   return on.map(({ r, n }) => ({ key: r.key, name: r.name, count: n, why: r.due ? "due" : r.score === null ? "new" : "weak" }));
 }
 
+/** Does this size fit? 5 and 12 minutes are one sitting, so in one gap; 40 can be split over gaps of 10 and more. */
+const inGaps = (size: number, free: number, gaps: number[]): boolean =>
+  size < 40 ? gaps.some((g) => g >= size) : free - gaps.filter((g) => g < 10).reduce((n, g) => n + g, 0) >= size;
+
 /** Today's plan, for the exam where studying today gains the most. free: minutes, null when the calendar was not read.
- *  size: what the student asked for. Null: no exam in the next three weeks. */
-export function dayPlan(q: { now: number; exams: ExamAhead[]; free: number | null; size?: number }): DayPlan | null {
+ *  gaps: the free stretches those minutes are in (freeGaps). size: what the student asked for. Null: no exam in the next three weeks. */
+export function dayPlan(q: { now: number; exams: ExamAhead[]; free: number | null; gaps?: number[]; size?: number }): DayPlan | null {
   const near = q.exams
     .map((e) => ({ e, days: daysTo(e.date, q.now) }))
     .filter(({ e, days }) => days >= 0 && days <= 21 && e.ready.length > 0)
@@ -129,10 +146,11 @@ export function dayPlan(q: { now: number; exams: ExamAhead[]; free: number | nul
     .sort((a, b) => b.gain - a.gain || Date.parse(a.e.date) - Date.parse(b.e.date) || by(a.e.className, b.e.className) || by(a.e.classId, b.e.classId));
   if (!near.length) return null;
   const { e, days } = near[0];
-  const sizes = SIZES.filter((s) => q.free === null || s <= q.free);
+  const late = isLate(q.now);
+  const sizes = SIZES.filter((s) => (q.free === null ? !late || s <= LATE_MOST : s <= q.free && (!q.gaps || inGaps(s, q.free, q.gaps))));
   const full = !sizes.length;
-  // on the exam's own day: a warm-up, unless more is asked for
-  const want = q.size ?? (days === 0 ? 5 : 12);
+  // on the exam's own day, and late at night: a warm-up, unless more is asked for
+  const want = q.size ?? (days === 0 || late ? 5 : 12);
   const minutes = full ? 0 : sizes.filter((s) => s <= want).pop() ?? sizes[0];
   const count = COUNT[minutes] ?? 0;
   const topics = count ? share(e.ready, count) : [];
@@ -154,6 +172,7 @@ export function dayPlan(q: { now: number; exams: ExamAhead[]; free: number | nul
     count,
     line: `${examCalled(e.className, e.exam)} ${inDays(days)}`,
     focus: e.ready.every((r) => r.score === null) ? `We start with ${names.join(" and ")}.` : `${names.join(" and ")} ${names.length > 1 ? "need" : "needs"} it most.`,
+    ...(late ? { late } : {}),
   };
 }
 

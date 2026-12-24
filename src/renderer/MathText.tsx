@@ -1,8 +1,13 @@
 import katex from "katex";
 
-/** Text in stretches of plain words and $...$ math. A dollar sign is also money: "$6 now and $8 later" holds no math, so
- *  math neither begins or ends on a space (unless it is plainly LaTeX) nor closes right before a digit. "\$" is always
- *  money. (pure) */
+/** Is what stands between two dollar signs math, and not two amounts of money ("$6 now and $8 later")? What begins with a
+ *  number is money unless it is a number or a formula from sign to sign; plain words between spaces are no math either. */
+function isMath(body: string, after: string): boolean {
+  const words = body.replace(/\\(?:text|mathrm|textbf|operatorname)\s*\{[^{}]*\}|\\[a-zA-Z]+/g, "");
+  if (/^\s*[\d.]/.test(body)) return !/^\s|\s$/.test(body) && !/\d/.test(after) && !/[a-zA-Z]{2,}|[-+*/=(,]$/.test(words) && words.split("(").length === words.split(")").length;
+  return !/^\s/.test(body) || /[=+\-*/^_<>\\]/.test(body) || !/[a-zA-Z]{3,}/.test(words);
+}
+/** Text in stretches of plain words and $...$ math. A dollar sign is also money, and "\$" always is. (pure) */
 export function splitMath(text: string): { math: boolean; s: string }[] {
   const out: { math: boolean; s: string }[] = [];
   const plain = (s: string) => s && out.push({ math: false, s: s.replace(/\\\$/g, "$") });
@@ -12,7 +17,7 @@ export function splitMath(text: string): { math: boolean; s: string }[] {
     const body = /^(?:\\[^]|[^$\\])+(?=\$)/.exec(text.slice(m.index + 1))?.[0];
     if (!body) continue;
     const end = m.index + body.length + 2;
-    if (/^\s|\s$/.test(body) ? !/[\\^_{}]/.test(body) : /\d/.test(text[end] ?? "")) continue;
+    if (!isMath(body, text[end] ?? "")) continue;
     plain(text.slice(from, m.index));
     out.push({ math: true, s: body });
     from = open.lastIndex = end;

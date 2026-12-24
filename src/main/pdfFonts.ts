@@ -2,7 +2,6 @@
 // Order of trust: the file's own map to letters (ToUnicode), then the font's encoding. A code neither one explains
 // has no letters (null): it is marked as unknown, because a wrong letter is worse than a missing one, and a word that
 // goes missing without a mark ("is not deductible") is as bad.
-import { StandardFontEmbedder, StandardFonts } from "pdf-lib";
 import { isDict, Lexer, Op, Ref, Str, Stream, type Dict, STEP, type Meter, type Obj, type PdfFile } from "./pdfObjects";
 
 /** `t` null: no letters known; "": a code that shows nothing. `w`: width as a part of the font size. `gap`: the one-byte space (Tw counts for it). */
@@ -46,21 +45,18 @@ function texPictures(names: Map<number, string>): Map<number, string> | null {
   const text = has(97, 122) >= 8 && (names.has(44) || names.has(46));
   return new Map([...all].filter(([, t]) => text || /^[A-Za-z0-9]$/.test(t)));
 }
-type Std = { font: { getWidthOfGlyph: (n: string) => number | void }; encoding: { supportedCodePoints: number[]; encodeUnicodeCodePoint: (c: number) => { code: number; name: string } } };
-const stdKept = new Map<string, Std>();
-/** One of the 14 fonts every PDF reader knows, from pdf-lib: its widths and its codes. */
-function std(name: StandardFonts): Std {
-  let f = stdKept.get(name);
-  if (!f) stdKept.set(name, (f = StandardFontEmbedder.for(name as unknown as Parameters<typeof StandardFontEmbedder.for>[0]) as unknown as Std));
-  return f;
+/** The fonts every PDF reader knows by itself: the code, the letter and the name of each sign, and how wide it is. The
+ *  numbers come from pdf-lib (pdfText.ts), handed in, because this file runs where no package can be loaded. */
+export type StdName = "Helvetica" | "Helvetica-Bold" | "Times-Roman" | "Times-Bold" | "Times-Italic" | "Symbol" | "ZapfDingbats";
+export type StdFonts = Record<StdName, { signs: { cp: number; code: number; name: string }[]; widths: Record<string, number> }>;
+let std: StdFonts | null = null;
+export function useStdFonts(f: StdFonts): void {
+  std ??= f;
 }
-const encodingOf = (name: StandardFonts) => {
-  const e = std(name).encoding;
-  return e.supportedCodePoints.map((cp) => ({ cp, ...e.encodeUnicodeCodePoint(cp) }));
-};
+const encodingOf = (name: StdName) => std?.[name].signs ?? [];
 const ownKept = new Map<string, Map<number, string>>();
 /** The codes of Symbol and ZapfDingbats, which have letters of their own. */
-function ownCodes(name: StandardFonts): Map<number, string> {
+function ownCodes(name: StdName): Map<number, string> {
   let m = ownKept.get(name);
   if (!m) {
     m = new Map();
@@ -87,7 +83,7 @@ function nameTable(): Map<string, string> {
   if (names) return names;
   names = new Map();
   // the first letter of a name is the usual one ("Delta" is the Greek letter, not the increment sign)
-  for (const f of [StandardFonts.Helvetica, StandardFonts.Symbol]) for (const { cp, name } of encodingOf(f)) if (!names.has(name)) names.set(name, String.fromCodePoint(cp));
+  for (const f of ["Helvetica", "Symbol"] as const) for (const { cp, name } of encodingOf(f)) if (!names.has(name)) names.set(name, String.fromCodePoint(cp));
   const m = MORE.split(" ");
   for (let i = 0; i + 1 < m.length; i += 2) names.set(m[i], m[i + 1]);
   return names;
@@ -197,7 +193,7 @@ function clean(t: string | undefined | null, symbol: boolean): string | null {
     if (cp >= 0xf000 && cp <= 0xf0ff) {
       // Word's bullets: the code of a Symbol or Wingdings letter, in the private range
       const low = cp & 0xff;
-      out += symbol ? ownCodes(StandardFonts.Symbol).get(low) ?? "" : low === 0xb7 || low === 0xa7 || low === 0xd8 || low === 0x76 || low === 0x71 || low === 0x6c || low === 0x6e || low === 0xa8 ? "•" : low === 0xfc ? "✓" : low === 0xe0 ? "→" : low === 0x20 ? " " : "";
+      out += symbol ? ownCodes("Symbol").get(low) ?? "" : low === 0xb7 || low === 0xa7 || low === 0xd8 || low === 0x76 || low === 0x71 || low === 0x6c || low === 0x6e || low === 0xa8 ? "•" : low === 0xfc ? "✓" : low === 0xe0 ? "→" : low === 0x20 ? " " : "";
       if (!out) lost = true;
     } else if (cp === 0xad) out += "-";
     else if (cp === 9 || cp === 10 || cp === 13) out += " ";
@@ -208,7 +204,7 @@ function clean(t: string | undefined | null, symbol: boolean): string | null {
   return out || (lost ? null : "");
 }
 const namesKept = new Map<string, Map<string, string>>();
-function glyphNames(name: StandardFonts): Map<string, string> {
+function glyphNames(name: StdName): Map<string, string> {
   let m = namesKept.get(name);
   if (!m) namesKept.set(name, (m = new Map(encodingOf(name).map((e) => [String.fromCodePoint(e.cp), e.name]))));
   return m;
@@ -218,11 +214,11 @@ function stdWidth(base: string, serif: boolean): (t: string | null) => number {
   const n = base.replace(/^[A-Z]{6}\+/, "").toLowerCase();
   if (/courier|mono|consol/.test(n)) return () => 0.6;
   const bold = /bold|black/.test(n);
-  const own = /^symbol/.test(n) ? StandardFonts.Symbol : /zapf|dingbat/.test(n) ? StandardFonts.ZapfDingbats : null;
+  const own = /^symbol/.test(n) ? "Symbol" : /zapf|dingbat/.test(n) ? "ZapfDingbats" : null;
   const times = /times|serif|roman|georgia|garamond|palatino/.test(n) || serif;
-  const f = std(own ?? (times ? (bold ? StandardFonts.TimesRomanBold : /ital/.test(n) ? StandardFonts.TimesRomanItalic : StandardFonts.TimesRoman) : bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica));
-  const nameOf = glyphNames(own ?? StandardFonts.Helvetica);
-  return (t) => (t ? [...t].reduce((w, c) => w + (Number(f.font.getWidthOfGlyph(nameOf.get(c) ?? "")) || 500), 0) / 1000 : 0.5);
+  const widths = std?.[own ?? (times ? (bold ? "Times-Bold" : /ital/.test(n) ? "Times-Italic" : "Times-Roman") : bold ? "Helvetica-Bold" : "Helvetica")].widths ?? {};
+  const nameOf = glyphNames(own ?? "Helvetica");
+  return (t) => (t ? [...t].reduce((w, c) => w + (widths[nameOf.get(c) ?? ""] || 500), 0) / 1000 : 0.5);
 }
 const programs = new WeakMap<Stream, ReadonlyMap<number, string> | null>();
 /** The encoding inside a Type 1 font program ("dup 65 /A put"): LaTeX's own fonts keep theirs only there. */
@@ -277,8 +273,8 @@ async function simpleFont(f: PdfFile, d: Dict, own: CMap | null, kind: Obj): Pro
   const named = (o: Obj) => (o === "/WinAnsiEncoding" ? WIN : o === "/MacRomanEncoding" ? MAC : o === "/StandardEncoding" ? STANDARD : null);
   let codes: ReadonlyMap<number, string> | null = named(isDict(enc) ? await f.get(enc.get("/BaseEncoding")) : enc);
   if (!codes) {
-    if (symbol) codes = ownCodes(StandardFonts.Symbol);
-    else if (/zapfdingbats/i.test(plain)) codes = ownCodes(StandardFonts.ZapfDingbats);
+    if (symbol) codes = ownCodes("Symbol");
+    else if (/zapfdingbats/i.test(plain)) codes = ownCodes("ZapfDingbats");
     else if (!drawn) codes = (await programCodes(f, desc)) ?? (flags & 4 || desc?.has("/FontFile3") ? null : kind === "/TrueType" ? WIN : STANDARD);
   }
   const letters = new Map(codes ?? []);

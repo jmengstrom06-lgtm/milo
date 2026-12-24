@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import MathText, { speakMath, stripMath } from "./MathText";
 import type { PanelSize } from "./ResearchPanel";
 import { sfx } from "./sfx";
+import { ON_SCREEN } from "./onScreen";
 
 const LETTERS = ["A", "B", "C", "D"];
 const SECONDS = 30;
@@ -91,7 +92,7 @@ const QuizPanel = forwardRef<QuizHandle, Props>(function QuizPanel(p, ref) {
   const pct = Math.round((score / Math.max(1, questions.length)) * 100);
 
   return (
-    <div className={`rp rp--${p.size}`} style={p.style} onMouseEnter={() => p.hover(true)} onMouseMove={() => p.hover(true)} onMouseLeave={() => p.hover(false)}>
+    <div className={`${ON_SCREEN.panel} rp--${p.size}`} style={p.style} onMouseEnter={() => p.hover(true)} onMouseMove={() => p.hover(true)} onMouseLeave={() => p.hover(false)}>
       <div className="rp-inner">
         <div className="rp-head">
           <span className="rp-orb" />

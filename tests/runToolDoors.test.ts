@@ -1123,3 +1123,50 @@ describe("T5 (P6, ruled Dec 21): a no-name line on the reopened mic behaves as o
   });
 
 });
+
+// =================================================================================================================
+// S5 (Today's 10), fixes after review round 1, point 1: App passes fastDecide's request on. The three lines reach the
+// study handler and kit.open with "today's 10", which KitHost's today road knows (TODAY_ASK, tests/todayText.test.ts).
+// =================================================================================================================
+describe("S5: 'start my study', 'today's 10', 'what should I study today' through App's own routing", () => {
+  afterEach(() => void vi.useRealTimers());
+  const LINES = ["start my study", "today's 10", "what should I study today"];
+
+  it("typed", async () => {
+    for (const line of LINES) {
+      const { w, host } = await doorWorld();
+      await typedLine(w, line);
+      expect(host.map((c) => c.args), `${line}: ${roads(w)}`).toEqual([{ app: "study", request: "today's 10" }]);
+      expect(host[0].ctx, line).toEqual({ via: "typed", sure: true, spoken: false });
+      expect(kitOpens(w), line).toEqual([["study", "today's 10", undefined]]);
+      vi.useRealTimers();
+    }
+  });
+
+  it("push-to-talk and with Milo's name", async () => {
+    for (const how of ["ptt", "named"] as const) {
+      for (const line of LINES) {
+        const w = await world();
+        const host = watchHost(w);
+        if (how === "ptt") {
+          await setMode(w.e, "once", { auto: true });
+          await flush();
+          await pttLine(w, line);
+        } else await namedLine(w, line);
+        await settle(w);
+        expect(kitOpens(w), `${how} ${line}: ${roads(w)}`).toEqual([["study", "today's 10", undefined]]);
+        expect(host[0].ctx, `${how} ${line}`).toEqual({ via: "voice", sure: true, spoken: true });
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it("the other open_kit lines carry no request, as before", async () => {
+    for (const [line, app] of [["open study", "study"], ["open notes", "notes"], ["open the planner", "planner"]]) {
+      const { w } = await doorWorld();
+      await typedLine(w, line);
+      expect(kitOpens(w), `${line}: ${roads(w)}`).toEqual([[app, "", undefined]]);
+      vi.useRealTimers();
+    }
+  });
+});

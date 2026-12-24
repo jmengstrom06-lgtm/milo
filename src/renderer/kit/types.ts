@@ -22,18 +22,22 @@ export type StudyItem = {
   /** The page it is from, and how it was checked (main/studyItems.ts). A set that didn't look at class files has neither. */
   src?: import("../../main/studyItems").Receipt | null;
   checked?: import("../../main/studyItems").Checked;
+  /** In a learn set from a class: this one is solved for the student (none is: it starts with practice). */
+  worked?: boolean;
 };
 export type StudySet = {
   title: string;
   subject: string;
   items: StudyItem[];
   say: string;
-  lesson?: { points: { say: string; write: string }[] } | null;
+  lesson?: { points: ({ say: string; write: string } & Pick<StudyItem, "src" | "checked">)[] } | null;
   /** Made from a class's files: a line when some questions didn't pass, the exam topics, and whose files they are. */
   note?: string;
   fromClass?: boolean;
   topics?: string[];
   classId?: string;
+  /** Which set later questions belong to (kit.onStudyMore). */
+  id?: string;
 };
 /** The page behind a receipt. */
 export type StudyPage = { ok: true; title: string; label: string; text: string; url: string };

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ON_SCREEN } from "./onScreen";
 
 export type Item = { title: string; course: string; due: string; urgent: boolean; due_iso?: string; kind?: string };
 export type BriefState =
@@ -99,7 +100,7 @@ export function BriefCard({
 }) {
   const [draft, setDraft] = useState(portal);
   return (
-    <div className="rp rp--compact brief" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className={`${ON_SCREEN.panel} rp--compact brief`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="rp-inner">
         <div className="rp-head">
           <span className={`rp-orb ${state.phase === "loading" ? "rp-orb--on" : ""}`} />
@@ -187,7 +188,7 @@ export function BriefCard({
 /** One-time sign-in: the portal, live, in a panel. The login is remembered. */
 export function SignInPanel({ url, style, onDone, hover }: { url: string; style: React.CSSProperties; onDone: () => void; hover: (on: boolean) => void }) {
   return (
-    <div className="rp rp--half" style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
+    <div className={`${ON_SCREEN.panel} rp--half`} style={style} onMouseEnter={() => hover(true)} onMouseMove={() => hover(true)} onMouseLeave={() => hover(false)}>
       <div className="rp-inner">
         <div className="rp-head">
           <span className="rp-orb" />

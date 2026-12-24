@@ -48,14 +48,17 @@ export function noteExams(exams: ExamNow[], now: number): void {
   if (JSON.stringify(all) !== JSON.stringify(was)) save(all);
 }
 
+/** The morning after, not the night. */
+const MORNING = 6;
 /** An exam whose day is over and that has no score yet (the latest one). */
 export function examToAsk(classIds: string[], now: number): { classId: string; exam: string } | null {
-  const over = Object.values(load()).filter((e) => e.score === null && classIds.includes(e.classId) && daysTo(e.date, now) < 0);
+  const last = new Date(now).getHours() < MORNING ? -1 : 0;
+  const over = Object.values(load()).filter((e) => e.score === null && classIds.includes(e.classId) && daysTo(e.date, now) < last);
   over.sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
   return over[0] ? { classId: over[0].classId, exam: over[0].exam } : null;
 }
 
-/** The student's score, or that they'd rather not say. Null: an exam Milo knows nothing of. */
+/** The student's score (also a new one in its place), or that they'd rather not say. Null: an exam Milo knows nothing of. */
 export function keepScore(classId: string, exam: string, score: number | "skipped"): { said: Estimate } | null {
   const all = load();
   const k = keyOf(classId, exam);

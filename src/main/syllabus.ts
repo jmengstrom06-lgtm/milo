@@ -117,11 +117,15 @@ export async function readTopicKind(portal: string, t: { Url: string }): Promise
   const f = await topicFile(portal, t.Url, () => (big = true));
   if (!f) return big ? { kind: "big" } : null;
   if (f.kind === "pdf") return { kind: "pdf", pdf: f.buf };
-  // (a page sent for "slides.pptx" is no slides and no unknown kind: it is a page)
-  const text = f.kind === "other" ? plainText(f.buf) : f.text;
-  const page = f.buf.toString("utf8", 0, 200000);
-  const isPage = f.kind === "text" || !!text || /^\s*<(?:!doctype|html)\b/i.test(page);
-  return isPage && f.kind !== "docx" && f.kind !== "pptx" ? { kind: "text", text, signIn: signInPage(text, page) } : { kind: f.kind, text };
+  if (f.kind === "docx" || f.kind === "pptx") return { kind: f.kind, text: f.text };
+  if (/^(?:pdf|docx?|pptx?)$/.test(extOf(t.Url))) {
+    // the address promises a document, so its bytes must be one. Anything else (a sign-in page, a page that only sends the
+    // browser on, nothing readable) came in its place
+    const head = f.buf.toString("latin1", 0, 1024);
+    if (head.includes("%PDF-")) return { kind: "pdf", pdf: f.buf }; // (some writers put a line before it)
+    return /^\xd0\xcf\x11\xe0|^\{\\rtf/.test(head) ? { kind: "other" } : null; // an old Word or PowerPoint file
+  }
+  return f.kind === "text" ? { kind: "text", text: f.text, signIn: signInPage(f.text, f.buf.toString("utf8", 0, 200000)) } : { kind: f.kind };
 }
 
 /** Find a class's syllabus in D2L Content and read it: text (Word/page) or the PDF itself. Null if there isn't one.

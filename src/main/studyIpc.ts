@@ -12,8 +12,6 @@ import { prebuild } from "./studyToday";
 
 const NOT_YOURS = { ok: false as const, text: "I don't know that class." };
 const ownClass = (id: unknown): Klass | null => (typeof id === "string" ? classById(id) : null);
-/** The words of a topic's files that one request may carry. */
-const WORDS = 12000;
 
 /** What the student said, checked. Null: not something the card sends. */
 function answer(raw: unknown): StudentSaid | null {
@@ -72,20 +70,6 @@ export function registerStudyMap(): void {
     for (const x of ["exam", "date", "covers"] as const) if (!all[x]) delete all[x];
     saveSaid(k.id, all);
     return reply(k, remakeMap(k.id));
-  });
-  /** The words of these pieces, whole ones, for one request about one topic. Nothing when the files are off. */
-  ipcMain.handle("kit:study-pieces", (_e, classId: unknown, ids: unknown) => {
-    const k = ownClass(classId);
-    if (!k) return NOT_YOURS;
-    const ix = classFilesOn(k.id) ? loadIndex(k.id) : null;
-    let text = "";
-    for (const id of ix && Array.isArray(ids) ? [...new Set(ids.slice(0, 60))] : []) {
-      const got = typeof id === "string" ? pieceById(ix!, id) : null;
-      if (!got || got.file.source === "syllabus") continue;
-      const part = `${text ? "\n\n" : ""}[${whereLabel(ix!, id as string)}]\n${got.piece.text}`;
-      if (text.length + part.length <= WORDS) text += part;
-    }
-    return { ok: true as const, text };
   });
   /** The page behind a receipt, from this Mac. */
   ipcMain.handle("kit:study-piece", (_e, classId: unknown, id: unknown) => {

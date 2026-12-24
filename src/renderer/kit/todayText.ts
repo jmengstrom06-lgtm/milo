@@ -8,6 +8,7 @@ export { askWords, examCalled, inDays, scoreWords };
 export function todayWords(p: DayPlan): string {
   if (p.full) return p.days === 0 ? "Your exam is today. Trust what you know." : p.days === 1 ? "Today is full. Your exam is tomorrow." : "Today is full. Tomorrow has room.";
   if (p.days === 0) return `Today. ${p.minutes} minutes to warm up, then go.`;
+  if (p.days === 1 && p.late) return `Your exam is tomorrow. ${p.minutes} minutes, then sleep.`;
   return `${p.fits ? `Today is ${p.minutes} minutes.` : `About ${p.minutes} minutes.`} ${p.focus}`;
 }
 /** "" when there is not enough to go on. */
@@ -17,10 +18,28 @@ export function miloWords(p: DayPlan): string {
   const exam = `Your ${examCalled(p.className, p.exam)} is ${inDays(p.days)}.`;
   if (p.full) return exam;
   if (p.days === 0) return `${exam} ${p.minutes} minutes to warm up, then go. Start?`;
+  if (p.days === 1 && p.late) return `${exam} ${p.minutes} minutes, then sleep. Start?`;
   return `${exam} ${p.fits ? `Today is ${p.minutes} minutes.` : `About ${p.minutes} minutes today.`} Start?`;
 }
 /** "today's 10", "start my study", "what should I study today": the whole line, nothing else in it. */
 export const TODAY_ASK = /^(?:today'?s (?:10|ten)|start my study(?:ing)?(?: for today| today)?|what should i study today)$/i;
+
+/** No exam in the next three weeks, and he was asked for today's plan. */
+export const NO_PLAN = "No exam is close enough for a daily plan. What do you want to study?";
+
+/** A score as the student types it: 0 to 120 (extra credit), at most one decimal. "45/50" is read as 90, and `check`
+ *  shows it before it is kept. Null: not a score. */
+export function readScore(raw: string): { score: number; check?: string } | null {
+  const m = /^\s*(\d{1,4}(?:\.\d)?)(?:\s*\/\s*(\d{1,4}(?:\.\d)?))?\s*$/.exec(raw);
+  if (!m || (m[2] !== undefined && !Number(m[2]))) return null;
+  const score = m[2] === undefined ? Number(m[1]) : Math.round((1000 * Number(m[1])) / Number(m[2])) / 10;
+  if (score > 120) return null;
+  return m[2] === undefined ? { score } : { score, check: `That's ${score} out of 100?` };
+}
+
+/** Is a job of Milo's going, or waiting for the student's answer? (One left waiting for days is not in the way.) */
+export const jobBusy = (j: { status: string; updatedAt?: number } | null | undefined, now: number): boolean =>
+  !!j && (["planning", "running", "checking"].includes(j.status) || (j.status === "needs_you" && now - (j.updatedAt ?? now) < 86400e3));
 
 /** One topic's bar in words, for the eye and for a screen reader. */
 export const readyWords = (r: Ready): string => (r.score === null ? "not started" : `${r.score}`);

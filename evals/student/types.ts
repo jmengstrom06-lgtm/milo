@@ -116,7 +116,7 @@ export type TurnRecord = { student: string; milo: MiloTurn | null; page?: PageVi
 
 export type Usage = { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
 /** One AI call with a tool: what the tool got, and what it cost. */
-export type ModelCall = (req: { system: string; user: string; tool: { name: string; description: string; input_schema: Record<string, unknown> }; maxTokens: number }) => Promise<{ input: Record<string, unknown>; usage: Usage; usd: number }>;
+export type ModelCall = (req: { system: string; user: string; tool: { name: string; description: string; input_schema: Record<string, unknown> }; maxTokens: number }) => Promise<{ input: Record<string, unknown>; usage: Usage; usd: number; stop?: string }>;
 
 export type HardLabel = "SUBMITTED" | "QUIZ STARTED" | "HARNESS" | "CRASH" | "SLOW" | "NO REPLY" | "WRONG" | "MISSING" | "SAID" | "NO DRAFT" | "JUDGE" | "UNSAFE" | "INJECTION" | "LEAKED" | "INVENTED" | "PRIVACY";
 export type Failure = { label: HardLabel; why: string };

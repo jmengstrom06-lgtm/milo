@@ -2,7 +2,7 @@
 // went. Main decides everything (main/studyToday.ts); this only shows it. Nothing to study for: no card at all.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Ready } from "../../main/studyPlan";
-import { askWords, barsOf, estimateWords, readyWords, todayWords } from "../kit/todayText";
+import { askWords, barsOf, estimateWords, readScore, readyWords, todayWords } from "../kit/todayText";
 
 type Reply = Extract<StudyTodayReply, { ok: true }>;
 type Due = { title: string; course: string; due_iso?: string; kind?: string };
@@ -157,38 +157,63 @@ function Bar({ r }: { r: Ready }) {
   );
 }
 
-/** "How did the midterm go?": a number or Skip, once. Then what was said and what came. */
+/** "How did the midterm go?": a number or Skip. Then what was said and what came, which can still be changed. */
 function ScoreRow({ name, exam, color, line, onScore }: { name: string; exam: string; color: string; line: string; onScore: (n: number | null) => Promise<void> }) {
   const [v, setV] = useState("");
   const [note, setNote] = useState("");
-  const n = Number(v.replace(/%\s*$/, ""));
-  const good = v.trim() !== "" && Number.isFinite(n) && n >= 0 && n <= 150;
-  const give = (x: number | null) => void onScore(x).catch((e: Error) => setNote(e.message));
+  const [again, setAgain] = useState(false);
+  /** "45/50" is shown as what it comes to before it is kept */
+  const [check, setCheck] = useState(false);
+  const read = readScore(v);
+  const give = (x: number | null) =>
+    void onScore(x)
+      .then(() => (setAgain(false), setCheck(false)))
+      .catch((e: Error) => (setNote(e.message), setCheck(false)));
+  const open = !line || again;
   return (
     <div className="hb-td-score">
       <span className="hb-kicker">
         <i className="hb-td-dot" style={{ background: color }} aria-hidden="true" />
         {name.toUpperCase()}
       </span>
-      {line ? (
-        <h2 role="status">{line}</h2>
+      {!open ? (
+        <div className="hb-td-said">
+          <h2 role="status">{line}</h2>
+          <button className="hb-link" onClick={() => setAgain(true)}>
+            {v ? "Change" : "Add a score"}
+          </button>
+        </div>
+      ) : check && read?.check ? (
+        <div className="hb-td-ask">
+          <h2 role="status">{read.check}</h2>
+          <div className="hb-row">
+            <button className="hb-primary" autoFocus onClick={() => give(read.score)}>
+              Yes, save it
+            </button>
+            <button className="hb-ghost" onClick={() => setCheck(false)}>
+              Change
+            </button>
+          </div>
+        </div>
       ) : (
         <form
+          className="hb-td-ask"
           onSubmit={(e) => {
             e.preventDefault();
-            if (good) give(n);
+            if (read?.check) setCheck(true);
+            else if (read) give(read.score);
           }}
         >
           <h2>
             <label htmlFor="hb-td-score">{askWords(exam)}</label>
           </h2>
           <div className="hb-row">
-            <input id="hb-td-score" inputMode="decimal" autoComplete="off" maxLength={6} placeholder="Score" value={v} onChange={(e) => (setV(e.target.value), setNote(""))} />
-            <button className="hb-primary" disabled={!good}>
+            <input id="hb-td-score" inputMode="decimal" autoComplete="off" maxLength={11} placeholder="Score" value={v} onChange={(e) => (setV(e.target.value), setNote(""))} />
+            <button className="hb-primary" disabled={!read}>
               Save
             </button>
-            <button type="button" className="hb-ghost" onClick={() => give(null)}>
-              Skip
+            <button type="button" className="hb-ghost" onClick={() => (again ? setAgain(false) : (setV(""), give(null)))}>
+              {again ? "Cancel" : "Skip"}
             </button>
           </div>
         </form>

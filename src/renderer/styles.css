@@ -1456,6 +1456,12 @@ body,
 .sd-card--flipped .sd-card__front { transform: rotateY(-180deg); }
 .sd-card--flipped .sd-card__back { transform: rotateY(0); }
 .sd-card__tap { position: absolute; bottom: 12px; left: 0; right: 0; font-size: 11px; color: rgba(255,255,255,0.4); }
+/* more questions are being checked */
+.sd-dots-more { display: inline-flex; gap: 5px; }
+.sd-dots-more i { width: 7px; height: 7px; border-radius: 99px; box-sizing: border-box; border: 1.5px solid rgba(255,255,255,0.28); animation: emWait 1.4s ease-in-out infinite; }
+.sd-dots-more i:nth-child(2) { animation-delay: .2s; } .sd-dots-more i:nth-child(3) { animation-delay: .4s; }
+.sd-coming { font-size: 12.5px; color: rgba(255,255,255,0.6); }
+@media (prefers-reduced-motion: reduce) { .sd-dots-more i { animation: none; } }
 /* where an item is from: a chip, and its page */
 .sd-note { font-size: 12.5px; line-height: 1.5; color: rgba(255,255,255,0.65); }
 .rc { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -1474,11 +1480,12 @@ body,
 .rc-quiet, .rc-wait { font-size: 11.5px; line-height: 1.5; color: rgba(255,255,255,0.5); }
 .rc-panel { box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 11px 13px 12px; border-radius: 12px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09); animation: rpIn .2s ease; }
 .rc-head { display: flex; align-items: flex-start; gap: 10px; }
-.rc-title { flex: 1; min-width: 0; font-size: 11.5px; line-height: 1.5; color: rgba(255,255,255,0.6); overflow-wrap: anywhere; }
+.rc-head .rc-title { flex: 1 1 60%; } .rc-title { min-width: 0; font-size: 11.5px; line-height: 1.5; color: rgba(255,255,255,0.6); overflow-wrap: anywhere; }
 .rc-x { all: unset; flex: none; width: 20px; height: 20px; margin: -1px -4px 0 auto; display: grid; place-items: center; border-radius: 99px; cursor: pointer; color: rgba(255,255,255,0.55); }
 .rc-x:hover { color: #fff; background: rgba(255,255,255,0.12); }
 .rc-words { position: relative; max-height: 188px; overflow-y: auto; box-sizing: border-box; margin: -6px 0; padding: 8px 0; mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 12px), transparent); -webkit-mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 12px), transparent); font-size: 13px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; color: rgba(255,255,255,0.72); border-radius: 4px; }
 .rc-words mark { color: #fff; background: rgba(139,92,246,0.42); border-radius: 3px; padding: 1px 2px; margin: 0 -2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.rc-used { font-size: 13px; line-height: 1.6; color: #fff; overflow-wrap: anywhere; padding-left: 10px; border-left: 2px solid rgba(139,92,246,0.7); }
 .rc-open { all: unset; cursor: pointer; border-radius: 4px; font: 500 12px/1.5 -apple-system, "Inter", sans-serif; color: #c4b5fd; }
 .rc-open:hover { color: #fff; }
 .sd-done { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 18px 0; animation: rpIn .3s ease; }
@@ -1621,6 +1628,7 @@ body,
 .sd-clock--low { color: #fda4af; background: rgba(251,113,133,0.14); animation: clockPulse 1s ease infinite; }
 @keyframes clockPulse { 50% { opacity: .55; } }
 .sd-lesson { display: flex; flex-direction: column; gap: 10px; }
+.sd-point .rc { margin-top: 8px; font-size: 13px; }
 .sd-point { padding: 12px 14px; border-radius: 12px; font-size: 15px; line-height: 1.55; background: linear-gradient(135deg, rgba(124,77,255,0.14), rgba(56,189,248,0.06)); border-left: 3px solid #a78bfa; animation: sdWrite .5s cubic-bezier(.2,.9,.25,1) both; }
 .sd-mastery { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .sd-mrow { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr 44px; align-items: center; gap: 10px; font-size: 12.5px; }

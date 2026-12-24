@@ -87,11 +87,12 @@ export function firstUse(classId: string): boolean {
 
 // ---------- the kept index ----------
 /** One file per class. An id that isn't a plain file name gets a safe one of its own, so it can't leave the folder. */
-function indexFile(classId: string): string {
+export function classFileName(classId: string): string {
   const plain = /^[a-z0-9_-]{1,80}$/.test(classId);
   const name = plain ? classId : `${classId.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 40)}-${createHash("sha1").update(classId).digest("hex").slice(0, 16)}`;
-  return inData("material-index", `${name}.json`);
+  return `${name}.json`;
 }
+const indexFile = (classId: string) => inData("material-index", classFileName(classId));
 export function loadIndex(classId: string): ClassIndex | null {
   try {
     const ix = JSON.parse(fs.readFileSync(indexFile(classId), "utf8")) as ClassIndex;
@@ -107,7 +108,7 @@ function sound(f: FileEntry | null): FileEntry | null {
   if (!f || [f.key, f.title, f.path, f.url, f.stamp].some((x) => typeof x !== "string") || typeof f.at !== "number" || !["ok", "unreadable"].includes(f.status) || !["d2l", "syllabus", "note", "mine"].includes(f.source)) return null;
   if (!Array.isArray(f.pieces) || !Array.isArray(f.units) || !f.units.every((u) => typeof u === "number")) return null;
   const pieces = f.pieces.filter((p) => isPiece(p, f.key));
-  return pieces.length === f.pieces.length ? f : { ...f, pieces, stamp: f.source === "d2l" ? f.stamp : "", again: true };
+  return pieces.length === f.pieces.length ? f : { ...f, pieces, stamp: "damaged" };
 }
 /** Never writes for a class that is off, whoever asks. */
 export function saveIndex(ix: ClassIndex): void {
@@ -147,6 +148,43 @@ function inside(portal: string, url: string): string {
     return u.origin === new URL(d2lOrigin(portal)).origin ? u.pathname + u.search : url;
   } catch {
     return url;
+  }
+}
+
+/** Folders with one file per class, named by classFileName: the index, and the Exam Map (examMapStore.ts). */
+const PER_CLASS = ["material-index", "exam-map"];
+/** Told which classes are left, so what is being made for a removed one is not kept. */
+const sweepListeners: ((classIds: string[]) => void)[] = [];
+export const onClassesSwept = (fn: (classIds: string[]) => void) => void sweepListeners.push(fn);
+/** What is kept for classes the student no longer has goes: when Milo starts, and whenever the class list changes (here, or
+ *  on another Mac). Nothing is touched when the list itself can't be read. */
+export function sweepRemovedClasses(): void {
+  let classes: string[];
+  try {
+    const s = JSON.parse(fs.readFileSync(inData("classes.json"), "utf8")) as { classes?: { id?: unknown }[] };
+    if (!Array.isArray(s?.classes)) return;
+    classes = s.classes.map((c) => String(c?.id));
+  } catch {
+    return;
+  }
+  for (const id of going.keys()) if (!classes.includes(id)) forgetIndex(id); // (being read right now: that stops)
+  for (const fn of sweepListeners) fn(classes);
+  const keep = new Set(classes.map(classFileName));
+  for (const folder of PER_CLASS) {
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(inData(folder));
+    } catch {
+      /* nothing kept yet */
+    }
+    for (const n of names) if (!keep.has(n)) {
+      try {
+        fs.rmSync(inData(folder, n), { force: true });
+        bb("class_files", "swept", { folder });
+      } catch (e) {
+        bb("class_files", "delete_failed", { error: (e as Error).message.slice(0, 80) });
+      }
+    }
   }
 }
 

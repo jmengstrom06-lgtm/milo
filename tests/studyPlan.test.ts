@@ -70,7 +70,7 @@ describe("freeMinutes", () => {
     expect(q({ events: [{ start: at(13), end: at(23) }] })).toBe(0);
     expect(q({ events: [{ start: at(15, 0, 1), end: at(19, 0, 1) }] })).toBe(480);
     expect(q({ sleepHour: 20 })).toBe(360);
-    expect(q({ now: at(22, 30) })).toBe(0);
+    expect(q({ now: at(22, 30) })).toBe(15); // S5 round 1, point 5: late, at most 15
   });
   it("takes off what is due before tomorrow noon, but not exams or quizzes, never under 0", () => {
     expect(q({ due: [due("Problem Set 3", at(23, 59))] })).toBe(360);
@@ -159,17 +159,21 @@ describe("dayPlan: size", () => {
 });
 
 describe("dayPlan: topics and words", () => {
-  it("due first, then the lowest, then not started; at least 2 each and they add up", () => {
+  it("S5 Addition 9: due, then started under 80, then not started, then the strong ones; at least 2 each and they add up", () => {
     const p = plan(300);
     const names = p.topics.map((t) => t.name);
     expect(names.slice(0, 2)).toEqual(["Pricing", "Channel margins"]);
-    expect(["Pricing", "Channel margins", "Segmentation", "Break-even"].slice(0, names.length)).toEqual(names);
+    expect(["Pricing", "Channel margins", "Break-even", "Segmentation"].slice(0, names.length)).toEqual(names);
     expect(p.topics.map((t) => t.why).slice(0, 2)).toEqual(["due", "weak"]);
     expect(sum(p)).toBe(10);
     expect(p.topics.every((t) => t.count >= 2)).toBe(true);
     const all = plan(300, { size: 40 }).topics;
-    expect(all.map((t) => t.name)).toEqual(["Pricing", "Channel margins", "Segmentation", "Break-even"]);
-    expect([all[0].why, all[1].why, all[3].why]).toEqual(["due", "weak", "new"]);
+    expect(all.map((t) => t.name)).toEqual(["Pricing", "Channel margins", "Break-even", "Segmentation"]);
+    expect([all[0].why, all[1].why, all[2].why]).toEqual(["due", "weak", "new"]);
+  });
+  it("S5 Addition 9: 80 is strong, 79 is not; a topic never started comes before every strong one", () => {
+    const ready = [R("Strong", 80), R("New", null), R("Almost", 79)];
+    expect(plan(300, { exams: [exam({ ready })], size: 40 }).topics.map((t) => t.name)).toEqual(["Almost", "New", "Strong"]);
   });
   it("5 minutes hold at most 2 topics", () => {
     const p = plan(8);
@@ -278,14 +282,14 @@ describe("300 made-up days (seeded)", () => {
       expect(new Set(p.topics.map((t) => t.key)).size, why).toBe(p.topics.length);
       const picked = p.topics.map((t) => ready.find((r) => r.key === t.key)!);
       const left = ready.filter((r) => !picked.includes(r));
-      // due before the rest; of the rest the lowest first, then the ones not started
-      const rank = (r: Ready) => (r.due ? 0 : r.score === null ? 2 : 1);
+      // S5 Addition 9: due, then started under 80, then not started, then the strong ones; inside a group the lowest first
+      const rank = (r: Ready) => (r.due ? 0 : r.score === null ? 2 : r.score < 80 ? 1 : 3);
       expect(picked.map(rank), why).toEqual(picked.map(rank).sort());
       const rest = picked.filter((r) => !r.due);
-      for (let i = 1; i < rest.length; i++) if (rest[i].score !== null) expect(rest[i].score!, why).toBeGreaterThanOrEqual(rest[i - 1].score!);
-      for (const u of left.filter((r) => !r.due && r.score !== null)) {
-        expect(rest.every((r) => r.score !== null && r.score <= u.score!), why).toBe(true);
-      }
+      const before = (a: Ready, b: Ready) => rank(a) < rank(b) || (rank(a) === rank(b) && (a.score ?? 0) <= (b.score ?? 0));
+      for (let i = 1; i < rest.length; i++) expect(before(rest[i - 1], rest[i]), why).toBe(true);
+      // and no topic left out comes before one that is in
+      for (const u of left.filter((r) => !r.due)) expect(rest.every((r) => before(r, u)), why).toBe(true);
       if (ready.some((r) => r.due)) expect(picked.some((r) => r.due), why).toBe(true);
       if (ready.some((r) => !r.due && (r.score === null || r.score < 50))) expect(dueQs(p, ready), why).toBeLessThanOrEqual(Math.floor(p.count * 0.6));
       // one more answer changes that topic's row, and no other

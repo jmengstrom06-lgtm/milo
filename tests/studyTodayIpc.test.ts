@@ -136,15 +136,17 @@ describe("kit:study-today-start: the first question within 5 seconds", () => {
     expect((await now(call("kit:study-today-start", MKT.id, 12))).data.items).toHaveLength(10); // the saved set is not cut down
     expect(h.writes).toEqual([]);
   });
-  it("40 minutes: the saved ones at once, the rest follows", async () => {
+  it("40 minutes: the saved ones at once, the rest follows as the student goes", async () => {
     await prebuilt();
-    const g = gate();
-    h.gates = [g.p];
-    const first = (await now(call("kit:study-today-start", MKT.id, 40))).data.items;
-    expect(first.length).toBeGreaterThanOrEqual(10);
-    g.open();
-    await settle();
-    expect(new Set([...idsOf(first), ...idsOf(more())]).size).toBe(32);
+    const set = (await now(call("kit:study-today-start", MKT.id, 40))).data;
+    expect(set.items.length).toBeGreaterThanOrEqual(10);
+    // round 1, point 3: the next ten are made when the student is near the end of what there is
+    for (let len = set.items.length; len < 32; len = set.items.length + more().length) {
+      await call("kit:study-today-start", MKT.id, undefined, { id: set.id, at: len - 3 });
+      await settle();
+      expect(set.items.length + more().length, "it grows").toBeGreaterThan(len);
+    }
+    expect(new Set([...idsOf(set.items), ...idsOf(more())]).size).toBe(32);
   });
   it("saved questions only: they come while the writer is still busy, and the set only grows", async () => {
     await seedBank(MKT.id, TOPICS.flatMap((t, i) => [bankItem(`k${i}a`, t), bankItem(`k${i}b`, t)]));

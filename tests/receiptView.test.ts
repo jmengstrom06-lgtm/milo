@@ -54,10 +54,13 @@ describe("the passage", () => {
     expect(marked(html)).toEqual(["fifo sends the OLDEST costs out first"]);
     expect(marked(panel("The inven-\ntory account is updated.", "The inventory account is updated")).length).toBe(1);
   });
-  it("words that are not on the page: nothing is marked", () => {
+  it("words that are not on the page (the file changed): nothing is marked, the kept quote stands above it", () => {
     const html = panel("This page was replaced by a new one.");
     expect(marked(html)).toEqual([]);
     expect(words(html)).toContain("This page was replaced");
+    expect(words(html)).toContain("These are the words I used");
+    expect(words(html)).toContain(QUOTE);
+    expect(words(panel(`Still here: ${QUOTE}.`))).not.toContain("These are the words I used");
   });
   it("nothing in a file becomes markup", () => {
     const evil = '<script>alert(1)</script><img src=x onerror="alert(2)">';

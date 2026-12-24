@@ -26,7 +26,8 @@ const dayStart = (t: number) => {
   d.setHours(0, 0, 0, 0);
   return d.getTime();
 };
-const at = (day: number, h: number) => day + h * HOUR;
+/** That hour on that day's own clock: a day the clocks change on has 23 or 25 hours. */
+const at = (day: number, h: number) => new Date(day).setHours(h, 0, 0, 0);
 
 /** Free time from now through `days`, between wakeHour and sleepHour, around the calendar (15 min buffer). `step`: the
  *  first slot starts on a round half hour, and a gap shorter than that is no slot (both in minutes). */
@@ -38,7 +39,7 @@ export function freeSlots(now: number, events: WEvent[], days = 7, wakeHour = 9,
   const out: { start: number; end: number }[] = [];
   const first = Math.ceil(now / (step * MIN)) * step * MIN;
   for (let d = 0; d < days; d++) {
-    const day = dayStart(now) + d * DAY;
+    const day = dayStart(dayStart(now) + d * DAY + 12 * HOUR); // (noon: a changed clock never skips a day)
     let s = Math.max(at(day, wakeHour), first);
     const e = at(day, sleepHour);
     for (const b of busy) {

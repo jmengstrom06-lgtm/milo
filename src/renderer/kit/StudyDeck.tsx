@@ -13,7 +13,7 @@ import MathText, { speakMath, stripMath } from "../MathText";
 import { sfx } from "../sfx";
 import { topicKey } from "../../main/topicKey";
 import Graph from "./Graph";
-import Receipt from "./Receipt";
+import Receipt, { allGeneral, SetLine } from "./Receipt";
 import { resumeLine, type StudyProgress, type StudyResult } from "./studyProgress";
 import type { StudyItem, StudyMode, StudySet } from "./types";
 
@@ -41,6 +41,8 @@ type Props = {
   /** Where the student left this set (through cleanProgress). Read once, when the deck opens. */
   progress?: StudyProgress | null;
   onProgress?: (p: StudyProgress | null) => void;
+  /** More questions for this set are still being checked. They are added to it: it never gets shorter. */
+  growing?: boolean;
 };
 
 /** "Start over" is a new deck from nothing: every answer, timer, sentence and check of the old one goes with it. */
@@ -55,7 +57,7 @@ const StudyDeck = forwardRef<StudyHandle, Props>(function StudyDeck({ progress, 
   return <Deck key={take} ref={ref} {...p} start={start} onStartOver={startOver} />;
 });
 
-const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyProgress | null; onStartOver: () => void }>(function Deck({ set, mode, say, onMore, onProgress, start, onStartOver }, ref) {
+const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyProgress | null; onStartOver: () => void }>(function Deck({ set, mode, say, onMore, onProgress, growing, start, onStartOver }, ref) {
   const hasLesson = mode === "learn" && !!set.lesson?.points?.length;
   const heard = hasLesson && start && start.lesson > 0 ? Math.min(start.lesson, set.lesson!.points.length) : 0;
   const [i, setI] = useState(start?.i ?? 0);
@@ -78,7 +80,13 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
   const item: StudyItem | undefined = set.items[i];
   const isCards = mode === "cards" || item?.kind === "card";
   const isTest = mode === "test";
-  const solvesItself = mode === "worked" || (mode === "learn" && i === 0);
+  /** Learn: the worked example. A class set says which one that is (or that it has none); before that it was the first. */
+  const example = mode !== "learn" ? -1 : set.items.some((x) => x.worked !== undefined) ? set.items.findIndex((x) => x.worked) : 0;
+  const solvesItself = mode === "worked" || i === example;
+  const inGeneral = allGeneral(set);
+  /** Where the set's note stands. In one that opened early it comes with the last questions: on the next page then, so
+   *  the question the student is reading doesn't jump. */
+  const [noteOn] = useState(growing ? 1 : 0);
   const score = results.filter((r) => r?.correct).length;
   /** The question this deck was reopened on: it is not announced again. */
   const reopenedOn = start && !heard ? start.i : null;
@@ -178,7 +186,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
       setPhase("ask");
       if (quiet) return;
       if (i === 0 && set.say && !hasLesson) say(set.say);
-      else if (mode === "learn" && i === 1) say("Your turn.");
+      else if (mode === "learn" && i === example + 1) say("Your turn.");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [i, set, lessonDone]);
@@ -265,7 +273,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
       setI(i + 1);
     } else finish();
   };
-  /** Questions that came after the student was through all there were (a set of today that was still being made). */
+  /** Questions that came after the student was through all there were (the set was still being made). */
   const ended = useRef(set.items.length);
   const added = finished ? set.items.length - ended.current : 0;
   const goOn = () => {
@@ -344,6 +352,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
             );
           })}
         </div>
+        {isTest && <SetLine set={set} />}
         {isTest && (
           <div className="sd-review">
             {set.items.map((it, k) => (
@@ -366,11 +375,12 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
                     )}
                   </span>
                 </button>
-                <Receipt item={it} classId={set.classId} answered />
+                <Receipt item={it} classId={set.classId} answered inGeneral={inGeneral} />
               </div>
             ))}
           </div>
         )}
+        {growing && !added && <div className="sd-coming">More questions are coming</div>}
         <div className="sd-actions">
           {added > 0 && <button className="kit-btn kit-btn--primary" onClick={goOn}>{added} more {added === 1 ? "is" : "are"} ready</button>}
           {missed.length > 0 && <button className={`kit-btn ${added > 0 ? "" : "kit-btn--primary"}`} onClick={() => onMore(`practice: ${missed.join(", ")}`, "practice")}>Practice what I missed</button>}
@@ -388,17 +398,18 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
     return (
       <div className="sd">
         {resumeRow && <div className="sd-progress">{resumeRow}</div>}
-        {set.note && <div className="sd-note">{set.note}</div>}
+        <SetLine set={set} />
         <div className="sd-lesson">
           {set.lesson.points.slice(0, lessonShown).map((pt, k) => (
             <div key={k} className="sd-point">
-              <MathText text={pt.write} />
+              <MathText text={pt.write || pt.say} />
+              <Receipt item={pt} classId={set.classId} answered inGeneral={inGeneral && !pt.src && (pt.checked === "none") === (set.items[0].checked === "none")} />
             </div>
           ))}
         </div>
         <div className="sd-actions">
           <button className="kit-btn kit-btn--primary" onClick={endLesson}>
-            {lessonShown >= set.lesson.points.length ? "Show me an example" : "Skip to the example"}
+            {example < 0 ? (lessonShown >= set.lesson.points.length ? "Let me try" : "Skip to the questions") : lessonShown >= set.lesson.points.length ? "Show me an example" : "Skip to the example"}
           </button>
         </div>
       </div>
@@ -420,6 +431,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
             className={`sd-dot ${k === i ? "sd-dot--on" : ""} ${!isTest && results[k]?.correct === true ? "sd-dot--right" : !isTest && results[k]?.correct === false ? "sd-dot--wrong" : isTest && results[k] ? "sd-dot--done" : ""}`}
           />
         ))}
+        {growing && <span className="sd-dots-more" title="More questions are coming"><i /><i /><i /></span>}
         {resumeRow}
         {isTest ? (
           <span className={`sd-clock ${left < 60 ? "sd-clock--low" : ""}`}>
@@ -433,7 +445,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
         )}
       </div>
 
-      {set.note && i === 0 && !hasLesson && <div className="sd-note">{set.note}</div>}
+      {(i === 0 || i === start?.i || i === noteOn) && !hasLesson && <SetLine set={set} note={i === 0 && noteOn ? "" : set.note} />}
 
       {isCards ? (
         <div className={`sd-card ${flipped ? "sd-card--flipped" : ""}`} onClick={() => setFlipped(true)}>
@@ -450,7 +462,7 @@ const Deck = forwardRef<StudyHandle, Omit<Props, "progress"> & { start: StudyPro
           <MathText text={item.prompt} />
         </div>
       )}
-      <Receipt key={item.id} item={item} classId={set.classId} answered={seen} wait={isTest ? "I'll show you the page when the test is over" : undefined} />
+      <Receipt key={item.id} item={item} classId={set.classId} answered={seen} inGeneral={inGeneral} wait={isTest ? "I'll show you the page when the test is over" : undefined} />
 
       {showGraph && (
         <div className="sd-graph">

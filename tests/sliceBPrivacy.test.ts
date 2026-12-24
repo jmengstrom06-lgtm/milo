@@ -303,7 +303,6 @@ const CHANNELS_TODAY = [
   "kit:study-map-refresh",
   "kit:study-map-say",
   "kit:study-piece",
-  "kit:study-pieces",
   "kit:study-ready",
   "kit:study-score",
   "kit:study-today",
