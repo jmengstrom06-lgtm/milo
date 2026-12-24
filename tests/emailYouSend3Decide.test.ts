@@ -68,7 +68,8 @@ describe("Q2: jobVoice approves what main approves, unless the line holds a dela
   it("no delay or refusal word: exactly what main does (approve, keep going, or nothing)", async () => {
     const say = await run();
     const off = LINES.filter((l) => !held(norm(l))).flatMap((l) => {
-      const want = MAIN_APPROVE.test(norm(l)) ? [true] : MAIN_GO_ON.test(norm(l)) ? [false] : [];
+      // (Dec 24, E2: a yes that says tomorrow or tonight approves nothing)
+      const want = MAIN_APPROVE.test(norm(l)) && /\b(tomorrow|tonight)\b/.test(norm(l)) ? [] : MAIN_APPROVE.test(norm(l)) ? [true] : MAIN_GO_ON.test(norm(l)) ? [false] : [];
       const got = say(l);
       return JSON.stringify(got) === JSON.stringify(want) ? [] : [`${l}: ${JSON.stringify(got)} want ${JSON.stringify(want)}`];
     });

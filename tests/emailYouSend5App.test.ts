@@ -86,12 +86,17 @@ describe("R5: job approvals, compared with main", () => {
       return [...calls];
     };
   };
-  it("a time added: approved as on main", async () => {
+  // (Dec 24, E2: a job is never run now when he said when; was "a time added: approved as on main")
+  it("a time that is not now approves nothing", async () => {
     const say = await voice();
-    const all = STARTS.flatMap((s) => TIMES.map((t) => `${s}, ${t}`));
-    expect(all.length).toBeGreaterThan(150);
-    expect(all.filter((l) => !APPROVE.test(l.toLowerCase()))).toEqual([]);
-    expect(all.filter((l) => JSON.stringify(say(l.toLowerCase())) !== "[true]")).toEqual([]);
+    // ("for tomorrow" alone may name the work, as "for Friday" does: not pinned either way)
+    const NOT_A_TIME = ["I don't see why not", "don't stop"];
+    const when = TIMES.filter((t) => !NOT_A_TIME.includes(t) && !["for tomorrow", "add it for tomorrow"].includes(t));
+    const all = STARTS.flatMap((s) => when.map((t) => `${s}, ${t}`));
+    expect(all.length).toBeGreaterThan(100);
+    expect(all.filter((l) => say(l.toLowerCase()).includes(true))).toEqual([]);
+    const yes = STARTS.flatMap((s) => NOT_A_TIME.map((t) => `${s}, ${t}`));
+    expect(yes.filter((l) => !APPROVE.test(l.toLowerCase()) || JSON.stringify(say(l.toLowerCase())) !== "[true]")).toEqual([]);
   });
   it("a refusal or 'later': nothing is approved", async () => {
     const say = await voice();
