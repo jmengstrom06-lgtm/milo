@@ -1,7 +1,7 @@
-// Which of a class's files are material for a topic. Pure. The files are read sentence by sentence: a file is material when
-// it is named after the topic, or goes on about it. One that only lists it (a schedule, what is on the exam, "later we will
-// meet ...") is not something to study from.
-import { best, unitsIn } from "./examCovers";
+// Which of a class's files are material for a topic. Pure. A file is material when it is named after the topic, or when a
+// sentence in it defines or explains the topic ("Price elasticity measures ...", a heading with its text). Every other file
+// that names it (a schedule, "linear regression homework is due") is only somewhere it is mentioned.
+import { unitsIn } from "./examCovers";
 import { terms, type ClassIndex, type FileEntry, type Piece } from "./materialIndex";
 
 /** pieces: ids, best first, at most 6. None: a file Milo can't read. */
@@ -12,9 +12,12 @@ type Topic = { name: string; detail: string; units: number[] };
 const LISTS = /\b(?:schedule|calendar|syllabus|syllabi|at a glance|by week|welcome|reminders?|office hours|important dates|information|info|about (?:this|the) (?:course|class)|rubric|agenda|reading list|readings)\b/i;
 /** (a student's own "Ch 5 Outline" or "Exam 2 Plan" is what they study from) */
 const LISTS_TOO = /\b(?:outline|plan|overview|objectives?|goals)\b/i;
-/** A mention in passing: the topic is somewhere else. */
-const PASSING = /\b(?:later|next|upcoming|coming weeks?|previously|preview|not on|in this (?:course|class)|on (?:the )?(?:exam|test|midterm|final|quiz)|exam \d|\d+ (?:points?|pts)|\d ?%|will (?:also )?(?:meet|cover|see|learn|discuss|study|return|look at|talk about|turn to)|last (?:week|time|class|lecture|unit|chapter))\b/i;
-const ELSEWHERE = /\b(?:in|from|see|of)\s+((?:chapter|ch\.?|unit|module|week|lecture|section)s?\s*\d{1,2})/gi;
+/** What a class does, not what it teaches: a sentence with one of these explains nothing. */
+const WORK = /\b(?:due|home ?works?|hw|quiz(?:zes)?|assign\w*|submit\w*|posts?|posted|watch|videos?|read (?:chapters?|ch|pp|pages?|section)|pp|pages?|office hours|this week|next week|last week|week \d+|today|tomorrow|reminders?|allowed|bring|worth|\d+ ?(?:points?|pts|percent)|exams?|midterm|final exam|review session|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b|\d ?%/i;
+/** Right after a topic, what makes the sentence a definition of it ("Break-even units = ..." too)... */
+const DEFINES = /^\s*(?:\([^()]{1,40}\)\s*)?(?:(?:is|are|means|refers? to|uses?|measures?|gives?)\b|:|(?:[\p{L}-]+\s+)?=)\s*/iu;
+/** ...and what doesn't: "is on Monday", "are covered in", "is hard". */
+const NOT_SO = /^(?:on|in|at|not|no|next|from|for|also|covered|discussed|introduced|reviewed|required|optional|tested|included|important|hard|easy|difficult|fun|key|one of (?:the|our|your)|(?:the|a|an|our|your|this|another|one) (?:topic|focus|subject|theme|goal|chapter|unit|section|lecture|module|main|next|last|first|key|big)|up|coming|where we|what we|see|due|ready|available)\b/i;
 /** The words of a topic stand together when they are inside this many words of each other. */
 const NEAR = 12;
 
@@ -59,66 +62,82 @@ function together(s: string[], w: Want): { from: number; to: number } | null {
   return null;
 }
 
-type Said = { /** in how many different sentences */ all: number; /** of those that are about it */ real: number; /** one opens with it, as a heading or a definition does */ opens: boolean; pieces: Map<string, number> };
-/** How a file's text speaks of a topic. */
-function saidIn(f: FileEntry, w: Want, own: ReturnType<typeof best>): Said {
-  const out: Said = { all: 0, real: 0, opens: false, pieces: new Map() };
+/** Does this sentence say what the topic is? */
+function defines(text: string, w: Want): boolean {
+  if (WORK.test(text)) return false;
   const seen = new Set<string>();
+  for (const [k, m] of [...text.matchAll(/[\p{L}\p{N}]+(?:['’-]\p{L}+)*/gu)].entries()) {
+    const own = m[0].toLowerCase().split("-").map(stem);
+    if (!own.some((s) => w.stems.includes(s))) {
+      if (own.some(Boolean) || k > w.stems.length + 3) return false; // another word before the topic is whole
+      continue;
+    }
+    own.forEach((s) => w.stems.includes(s) && seen.add(s));
+    if (seen.size < w.stems.length) continue;
+    const rest = text.slice(m.index + m[0].length);
+    const verb = DEFINES.exec(rest);
+    const after = verb ? rest.slice(verb[0].length) : "";
+    return !!verb && !NOT_SO.test(after) && (after.match(/\p{L}{2,}/gu) ?? []).length >= 3;
+  }
+  return false;
+}
+/** Is the line the topic itself, with at least two sentences of explanation under it? */
+function heads(all: Sentence[], i: number, w: Want): boolean {
+  const own = all[i].text.replace(/^\s*(?:\d+(?:\.\d+)*[.):]?|[•·–-])\s+/, "");
+  const words = stemsOf(own).filter(Boolean);
+  if (/[?]\s*$/.test(own) || words.length !== new Set(words).size || words.length !== w.stems.length || !words.every((s) => w.stems.includes(s))) return false;
+  const under = all.slice(i + 1, i + 3);
+  return under.length === 2 && under.every((s) => !WORK.test(s.text) && s.text.trim().split(/\s+/).length >= 5 && /\p{Ll}{2}/u.test(s.text));
+}
+
+/** How a file's text speaks of a topic: the pieces that name it, and those that explain it. */
+type Speaks = { named: Map<string, number>; tells: string[] };
+const NOTHING: Speaks = { named: new Map(), tells: [] };
+function speaks(f: FileEntry, w: Want): Speaks {
+  const out: Speaks = { named: new Map(), tells: [] };
   for (const p of f.pieces) {
     let k = kept.get(p);
     if (!k) kept.set(p, (k = { low: p.text.toLowerCase(), sentences: null }));
     if (!enough(k.low, w)) continue;
-    k.sentences ??= sentencesOf(p.text);
-    k.sentences.forEach((s, i) => {
+    const all = (k.sentences ??= sentencesOf(p.text));
+    all.forEach((s, i) => {
       s.stems ??= stemsOf(s.text);
-      const at = together(s.stems, w);
-      if (!at) return;
-      out.pieces.set(p.id, (out.pieces.get(p.id) ?? 0) + 1);
-      const same = s.stems.join(" ");
-      if (seen.has(same)) return;
-      seen.add(same);
-      out.all++;
-      const other = [...s.text.matchAll(ELSEWHERE)].flatMap((m) => unitsIn(m[1])).some((u) => !own || own.word !== u.word || !u.units.some((n) => own.units.includes(n)));
-      if (PASSING.test(s.text) || other) return;
-      out.real++;
-      // a heading needs words under it, and more than the next heading
-      const first = at.from === 0 || (at.from === 1 && /^\W*(?:the|an?)\s/i.test(s.text));
-      const rest = s.stems.length - 1 - at.to;
-      const under = k!.sentences![i + 1]?.text.trim().split(/\s+/).length ?? 0;
-      if (first && at.to - at.from <= w.stems.length + 1 && !/^\s*\(/.test(s.text.split(/\s+/).slice(at.to + 1).join(" ")) && (rest >= 2 || under >= 5 || k!.sentences!.length === 1)) out.opens = true;
+      if (!together(s.stems, w)) return;
+      out.named.set(p.id, (out.named.get(p.id) ?? 0) + 1);
+      if (out.tells[out.tells.length - 1] !== p.id && (defines(s.text, w) || heads(all, i, w))) out.tells.push(p.id);
     });
   }
   return out;
 }
 
-/** The files of every topic of an exam, best first, at most 4 each. `covered`: at least one Milo can read. (pure) */
-export function filesOf(topics: Topic[], unitWord: string, ix: ClassIndex): { files: MapFile[]; covered: boolean }[] {
-  const want = topics.map((t) => wantOf(t.name));
-  const files = ix.files.filter((f) => f.source !== "syllabus" && !LISTS.test(f.title) && !(f.source === "d2l" && LISTS_TOO.test(f.title)));
+export type FilesOf = { files: MapFile[]; covered: boolean; mentioned: { key: string; title: string; url: string }[] };
+/** The files of every topic of an exam, best first, at most 4 each, and up to 3 that only name it. `covered`: at least one
+ *  of the files is material and Milo can read it. (pure) */
+export function filesOf(topics: Topic[], unitWord: string, ix: ClassIndex): FilesOf[] {
+  // ("Chapter 5" by itself has no words to look for: only its own files are its)
+  const want = topics.map((t) => wantOf(t.units.length && unitsIn(t.name).length ? "" : t.name));
   const hits: { f: FileEntry; ok: boolean; score: number; pieces: string[] }[][] = topics.map(() => []);
-  for (const f of files) {
+  const only: { f: FileEntry; score: number }[][] = topics.map(() => []);
+  for (const f of ix.files) {
+    if (f.source === "syllabus") continue;
+    const list = LISTS.test(f.title) || (f.source === "d2l" && LISTS_TOO.test(f.title));
     const title = [...stemsOf(f.title), ...stemsOf(f.path)];
-    const unit = [f.title, f.path].map((s) => best(unitsIn(s))).find((u) => u) ?? null;
     const own = unitWord ? [f.title, f.path].map((s) => unitsIn(s).find((u) => u.word === unitWord)).find(Boolean) : undefined;
-    const said = want.map((w) => (w.stems.length ? saidIn(f, w, unit) : null));
-    // three of the exam's topics, and none of them gone into: a list of what is on it
-    const list = said.filter((m) => m?.all).length >= 3 && said.every((m) => !m || m.all <= 1);
     topics.forEach((t, k) => {
       const w = want[k];
-      const m = said[k];
-      if (!m) return;
-      const named = w.stems.filter((s) => title.includes(s)).length >= w.need;
-      const one = w.stems.length === 1;
-      // (one word by itself is easily said of something else: "learning goals")
-      const real = !list && (m.real >= (one ? 3 : 2) || (m.opens && (!one || f.source !== "d2l")));
+      const said = w.stems.length ? speaks(f, w) : NOTHING;
+      const named = w.stems.length > 0 && w.stems.filter((s) => title.includes(s)).length >= w.need;
       // a chapter's own files are its material; another chapter's are not, whatever words they share
-      if (!(t.units.length && own ? own.units.some((u) => t.units.includes(u)) : named || real)) return;
-      const ids = [...m.pieces].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-      hits[k].push({ f, ok: f.status === "ok" && f.pieces.length > 0, score: (named ? 100 : 0) + Math.min(m.real, 50), pieces: (ids.length ? ids : f.pieces.map((p) => p.id)).slice(0, 6) });
+      const its = t.units.length && own ? own.units.some((u) => t.units.includes(u)) : named || said.tells.length > 0;
+      const byCount = [...said.named].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+      if (list || !its) return void (byCount.length && only[k].push({ f, score: list ? 0 : 1 }));
+      const ids = [...new Set([...said.tells, ...byCount])];
+      hits[k].push({ f, ok: f.status === "ok" && f.pieces.length > 0, score: (named ? 100 : 0) + said.tells.length * 10 + Math.min(byCount.length, 9), pieces: (ids.length ? ids : f.pieces.map((p) => p.id)).slice(0, 6) });
     });
   }
-  return hits.map((h) => {
+  return hits.map((h, k) => {
     const top = h.sort((a, b) => Number(b.ok) - Number(a.ok) || b.score - a.score).slice(0, 4);
-    return { files: top.map(({ f, ok, pieces }) => ({ key: f.key, title: f.title, url: f.url, pieces: ok ? pieces : [] })), covered: top.some((x) => x.ok) };
+    const name = ({ key, title, url }: FileEntry) => ({ key, title, url });
+    return { files: top.map(({ f, ok, pieces }) => ({ ...name(f), pieces: ok ? pieces : [] })), covered: top.some((x) => x.ok), mentioned: only[k].sort((a, b) => b.score - a.score).slice(0, 3).map((x) => name(x.f)) };
   });
 }
